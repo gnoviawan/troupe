@@ -163,6 +163,9 @@ pub struct BrowserTabView {
     pub agent_controlled: bool,
     #[serde(default)]
     pub epoch: Option<u64>,
+    /// The script dialog holding the page, when the host reports one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dialog: Option<BrowserDialog>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -179,8 +182,19 @@ pub enum BrowserDialogKind {
 pub struct BrowserDialog {
     pub kind: BrowserDialogKind,
     pub message: String,
-    #[serde(default)]
+    #[serde(default, alias = "default_text")]
     pub default_text: String,
+    /// The host's `DialogView.state` (`open` | `accepted` | `dismissed`); absent reads as open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+}
+
+impl BrowserDialog {
+    /// Whether the page is still waiting on this dialog (an answered one only reports).
+    #[must_use]
+    pub fn is_open(&self) -> bool {
+        self.state.as_deref().is_none_or(|s| s == "open")
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -366,6 +380,7 @@ pub fn step_session(state: &mut SessionState, event: SessionEvent, now_ms: u64) 
                 tab.agent_controlled = Some(view.agent_controlled);
                 tab.epoch = view.epoch;
                 tab.crashed = false;
+                tab.dialog = view.dialog.filter(BrowserDialog::is_open);
                 if view.loading {
                     tab.load_error = None;
                 }

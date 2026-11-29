@@ -50,8 +50,10 @@ pub struct PaneCallbacks<S> {
     pub on_input: fn(&mut S, &str, Value),
     /// Decides whether a key event is handled locally, forwarded to Chromium, or bubbled.
     pub on_key: fn(&mut S, &str, &KeyEvent, bool, &mut Tx) -> KeyDisposition,
-    /// Opens the custom Rune context menu on right-click / secondary press.
-    pub on_context_menu: fn(&mut S, &str, PointerPress, &mut Tx),
+    /// Opens the custom Rune context menu on right-click / secondary press,
+    /// with the press in window points (the menu's anchor) and in the
+    /// viewport's own points (the page element under it).
+    pub on_context_menu: fn(&mut S, &str, PointerPress, (f32, f32), &mut Tx),
     /// Reports the laid-out viewport dimensions `[width, height]` in points.
     pub on_layout: fn(&mut S, &str, f32, f32),
 }
@@ -151,12 +153,12 @@ pub fn surface<S: 'static>(
         };
         on_input(s, &tab_drag, ev);
     })
-    .on_secondary_press(move |s: &mut S, at: PointerPress, tx: &mut Tx| {
+    .on_secondary_press_local(move |s: &mut S, at: PointerEvent, tx: &mut Tx| {
         if !read_only {
             tx.focus(&focus_ctx, false);
         }
         on_focus(s, &tab_ctx);
-        on_context_menu(s, &tab_ctx, at, tx);
+        on_context_menu(s, &tab_ctx, at.window(), (at.x, at.y), tx);
     })
     .on_wheel(move |s: &mut S, e: WheelEvent, tx: &mut Tx| {
         if read_only {
@@ -223,6 +225,10 @@ pub enum ContextAction {
     SelectAll,
     CopyAddress,
     OpenExternal,
+    /// Opens the find bar.
+    FindInPage,
+    /// Chooses project files for the file input under the press.
+    ChooseFiles,
 }
 
 pub struct ContextMenuProps<'a> {
@@ -232,6 +238,8 @@ pub struct ContextMenuProps<'a> {
     pub can_go_forward: bool,
     pub has_url: bool,
     pub agent_controlled: bool,
+    /// The tab has a live page whose inputs can take files.
+    pub live: bool,
 }
 
 fn shortcut_label(letter: char) -> String {
@@ -295,6 +303,18 @@ pub fn build_context_menu<S: 'static>(
                 .disabled(!editable),
         )
         .item(item("Select All", ContextAction::SelectAll).shortcut(shortcut_label('A')))
+        .separator()
+        .item(
+            item("Find in page…", ContextAction::FindInPage)
+                .icon(&i::SEARCH)
+                .shortcut(shortcut_label('F'))
+                .disabled(!props.live || !editable),
+        )
+        .item(
+            item("Choose files…", ContextAction::ChooseFiles)
+                .icon(&i::PAPERCLIP)
+                .disabled(!props.live || !editable),
+        )
         .separator()
         .item(
             item("Copy page address", ContextAction::CopyAddress)

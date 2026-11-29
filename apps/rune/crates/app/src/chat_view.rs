@@ -220,11 +220,20 @@ fn question_dock(s: &State, t: &'static Tokens, q: &model::acp::approvals::Pendi
         )
 }
 
-/// `BrowserConsentCard` over the composer while a host ticket for this chat waits (the web
-/// client has no browser pane, so the card always hosts it).
+/// `BrowserConsentCard` over the composer while a host ticket for this chat waits, unless the
+/// focused browser pane's consent strip already hosts it (`useConsentStripHost`).
 fn consent_card(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> Option<El> {
     let closed = s.chat.acp.sessions.get(session_id).is_none_or(|x| x.status == model::acp::types::SessionStatus::Closed);
-    let ticket = s.chat.acp.pending_browser_consents.values().find(|v| v.get("sessionId").and_then(serde_json::Value::as_str) == Some(session_id)).filter(|_| !closed)?;
+    let request_of = |v: &serde_json::Value| v.get("requestId").and_then(serde_json::Value::as_str).map(str::to_owned);
+    let hosted = s.browser_consent_host().and_then(|(_, v)| request_of(v));
+    let ticket = s
+        .chat
+        .acp
+        .pending_browser_consents
+        .values()
+        .filter(|v| hosted.is_none() || request_of(v) != hosted)
+        .find(|v| v.get("sessionId").and_then(serde_json::Value::as_str) == Some(session_id))
+        .filter(|_| !closed)?;
     let agent = s.shown_agent_name(&crate::composer::Host::Chat(session_id.to_owned()));
     let card = ui::chat::consent::card(t, ticket, agent.as_deref().unwrap_or("The agent"), phone, |s: &mut State, request, option| s.respond_browser_consent(request, option));
     Some(

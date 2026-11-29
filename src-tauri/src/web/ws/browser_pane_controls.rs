@@ -21,8 +21,8 @@ use crate::browser_automation::engine::chromium::Tabs;
 use crate::browser_host::BrowserHost;
 
 use super::{
-    authorize_tab, drivable_tab, known_tab, parse, resolve_owner, HandlerEnv, PaneResult,
-    WsErrorCode,
+    authorize_tab, drivable_tab, known_tab, parse, refuse_agent_drive, resolve_owner, HandlerEnv,
+    PaneResult, WsErrorCode,
 };
 
 const MAX_FIND_QUERY: usize = 512;
@@ -101,7 +101,15 @@ pub(super) struct DialogPayload {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct FileChooserPayload {
     tab_id: String,
-    selector: String,
+    /// CSS selector of the file input. Either this or `x`/`y`.
+    #[serde(default)]
+    selector: Option<String>,
+    /// Viewport point (CSS px) of the file input or its label, as the pane's
+    /// context menu saw it. Either this or `selector`.
+    #[serde(default)]
+    x: Option<f64>,
+    #[serde(default)]
+    y: Option<f64>,
     files: Vec<String>,
     #[serde(default)]
     session_id: Option<String>,
@@ -503,12 +511,7 @@ async fn file_chooser(
     env: &HandlerEnv,
 ) -> PaneResult {
     let payload = payload?;
-    if payload.selector.is_empty() || payload.selector.len() > MAX_SELECTOR {
-        return Err((
-            WsErrorCode::Unsupported,
-            "invalid file input selector".to_string(),
-        ));
-    }
+    let target = file_input_target(&payload)?;
     if payload.files.len() > MAX_CHOSEN_FILES {
         return Err((
             WsErrorCode::Unsupported,
@@ -522,6 +525,9 @@ async fn file_chooser(
         payload.project_id.as_deref(),
         env,
     )?;
+    // An agent's tab picks its own files (`upload`): refuse before any
+    // chosen path is resolved on disk.
+    refuse_agent_drive(host, &payload.tab_id)?;
     let owner = resolve_owner(host, &payload.tab_id).ok_or((
         WsErrorCode::Forbidden,
         "tab owner unavailable".to_string(),
@@ -563,9 +569,9 @@ async fn file_chooser(
         &payload.tab_id,
         CdpMethod::RuntimeCallFunctionOn,
         json!({
-            "functionDeclaration": "function(p) { const el = document.querySelector(p.selector); return el && el.tagName === 'INPUT' && el.type === 'file' ? el : null; }",
+            "functionDeclaration": FILE_INPUT_LOOKUP,
             "executionContextId": context_id,
-            "arguments": [{ "value": { "selector": payload.selector } }],
+            "arguments": [{ "value": target }],
             "returnByValue": false,
             "awaitPromise": false,
         }),
@@ -583,6 +589,41 @@ async fn file_chooser(
     .await
     .map_err(|e| (WsErrorCode::Unsupported, format!("set files failed ({:?})", e.kind)))?;
     Ok(json!({ "count": verified.len() }))
+}
+
+/// Finds the file input a pane request names: by `selector`, or at the
+/// viewport point `x`/`y` (the input itself, or a label or wrapper whose
+/// control is one). Anything else answers `null`.
+const FILE_INPUT_LOOKUP: &str = "function(p) { \
+    const isFile = (el) => el && el.tagName === 'INPUT' && el.type === 'file'; \
+    if (typeof p.selector === 'string') { const el = document.querySelector(p.selector); return isFile(el) ? el : null; } \
+    let el = document.elementFromPoint(p.x, p.y); \
+    if (isFile(el)) return el; \
+    const label = el && el.closest ? el.closest('label') : null; \
+    if (label && isFile(label.control)) return label.control; \
+    const inner = el && el.querySelector ? el.querySelector('input[type=file]') : null; \
+    return isFile(inner) ? inner : null; }";
+
+/// The lookup argument of a file chooser request: exactly one of a bounded
+/// selector or a finite, non-negative point inside the largest viewport.
+fn file_input_target(payload: &FileChooserPayload) -> Result<Value, (WsErrorCode, String)> {
+    let invalid = |what: &str| Err((WsErrorCode::Unsupported, what.to_string()));
+    match (&payload.selector, payload.x, payload.y) {
+        (Some(selector), None, None) => {
+            if selector.is_empty() || selector.len() > MAX_SELECTOR {
+                return invalid("invalid file input selector");
+            }
+            Ok(json!({ "selector": selector }))
+        }
+        (None, Some(x), Some(y)) => {
+            let max = f64::from(super::MAX_VIEWPORT);
+            if !(x.is_finite() && y.is_finite() && (0.0..=max).contains(&x) && (0.0..=max).contains(&y)) {
+                return invalid("invalid file input point");
+            }
+            Ok(json!({ "x": x, "y": y }))
+        }
+        _ => invalid("name the file input by selector or by point"),
+    }
 }
 
 async fn screenshot(

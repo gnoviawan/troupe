@@ -91,6 +91,7 @@ fn session_and_control_stores_handle_lifecycle() {
             loading: false,
             agent_controlled: true,
             epoch: Some(2),
+            dialog: None,
         }),
         2000,
     );
@@ -115,4 +116,57 @@ fn policy_failure_copy_matches_known_reasons() {
     let f = parse_policy_failure("invalid_params", "invalid_origin: bad url");
     assert_eq!(f.reason.as_deref(), Some("invalid_origin"));
     assert!(describe_failure(&f).contains("https://example.com"));
+}
+
+#[test]
+fn tab_view_carries_an_open_page_dialog_and_drops_answered_ones() {
+    let mut state = SessionState::default();
+    step_session(&mut state, SessionEvent::CreateTab("t".into(), "https://a.test/".into()), 1);
+    let view = |dialog: serde_json::Value| {
+        serde_json::from_value::<BrowserTabView>(serde_json::json!({
+            "tabId": "t", "url": "https://a.test/", "title": "", "loading": false,
+            "agentControlled": false, "epoch": 1, "dialog": dialog
+        }))
+        .unwrap()
+    };
+    // The host's DialogView spells `default_text` in snake case.
+    let open = view(serde_json::json!({
+        "kind": "prompt", "message": "Name?", "default_text": "Ada", "state": "open"
+    }));
+    step_session(&mut state, SessionEvent::ApplyView(open), 2);
+    let dialog = state.tabs["t"].dialog.clone().expect("dialog shown");
+    assert_eq!(dialog.kind, BrowserDialogKind::Prompt);
+    assert_eq!(dialog.default_text, "Ada");
+
+    let answered = view(serde_json::json!({ "kind": "prompt", "message": "Name?", "state": "accepted" }));
+    step_session(&mut state, SessionEvent::ApplyView(answered), 3);
+    assert!(state.tabs["t"].dialog.is_none());
+
+    let before_unload = view(serde_json::json!({ "kind": "beforeunload", "message": "" }));
+    step_session(&mut state, SessionEvent::ApplyView(before_unload), 4);
+    assert_eq!(state.tabs["t"].dialog.as_ref().unwrap().kind, BrowserDialogKind::BeforeUnload);
+    assert_eq!(dialog_title(BrowserDialogKind::BeforeUnload, "a.test"), "Leave this page?");
+    assert_eq!(dialog_title(BrowserDialogKind::Confirm, "a.test"), "a.test says");
+    assert_eq!(dialog_title(BrowserDialogKind::Alert, ""), "This page says");
+}
+
+#[test]
+fn find_status_counts_and_reports_empty_searches() {
+    assert_eq!(find_status(0, 0, false), "");
+    assert_eq!(find_status(0, 0, true), "No results");
+    assert_eq!(find_status(3, 12, true), "3/12");
+    assert_eq!(find_status(9, 4, true), "4/4");
+}
+
+#[test]
+fn chosen_files_resolve_against_the_project_root() {
+    assert_eq!(
+        resolve_chosen_files("/work/demo/", " docs/a.pdf, ./b.png\n/abs/c.txt ,, "),
+        vec!["/work/demo/docs/a.pdf", "/work/demo/b.png", "/abs/c.txt"]
+    );
+    assert_eq!(
+        resolve_chosen_files(r"C:\work\demo", r"a.txt, D:\x.txt"),
+        vec![r"C:\work\demo\a.txt", r"D:\x.txt"]
+    );
+    assert!(resolve_chosen_files("/work", " , \n").is_empty());
 }

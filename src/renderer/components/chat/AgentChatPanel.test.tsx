@@ -2388,6 +2388,13 @@ describe('AgentChatPanel live model picks', () => {
     mockSetConfigOption.mockReset()
     mockSetModel.mockReset()
     sessionsMapRef.current = {}
+    // A seamless-resume test can leave s1 restoring; the panel then renders
+    // the preload instead of the composer, and these picks read a stale
+    // composer callback from an earlier test.
+    openingRef.current = {}
+    restoringRef.current = {}
+    launchingRef.current = {}
+    chatInputBarPropsRef.current = []
     sessionRef.current = mockAcpSession({
       id: 's1',
       agentId: 'agent-1',

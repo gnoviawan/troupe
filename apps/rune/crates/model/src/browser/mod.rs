@@ -170,6 +170,62 @@ pub fn same_origin_and_path(a: &str, b: &str) -> bool {
     }
 }
 
+/// The page dialog's heading for `kind` (Rune draws the page's own `alert`,
+/// `confirm`, `prompt` and `beforeunload` over the pane; the message is page text).
+#[must_use]
+pub fn dialog_title(kind: BrowserDialogKind, host: &str) -> String {
+    let site = if host.is_empty() { "This page" } else { host };
+    match kind {
+        BrowserDialogKind::BeforeUnload => "Leave this page?".to_owned(),
+        _ => format!("{site} says"),
+    }
+}
+
+/// The find bar's count: `3/12`, `No results` once a search came back
+/// empty, or nothing before the first search.
+#[must_use]
+pub fn find_status(current: u32, total: u32, searched: bool) -> String {
+    if total > 0 {
+        format!("{}/{total}", current.min(total))
+    } else if searched {
+        "No results".to_owned()
+    } else {
+        String::new()
+    }
+}
+
+/// Most files one chooser answer may carry (the host refuses more).
+pub const MAX_CHOSEN_FILES: usize = 32;
+
+fn is_absolute_path(p: &str) -> bool {
+    let b = p.as_bytes();
+    p.starts_with('/')
+        || p.starts_with('\\')
+        || (b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'\\' | b'/'))
+}
+
+/// The file chooser's typed answer as host paths: comma- or line-separated
+/// entries, each relative to the project `root` unless already absolute.
+/// The host still checks every path lies inside the project.
+#[must_use]
+pub fn resolve_chosen_files(root: &str, input: &str) -> Vec<String> {
+    let sep = if root.contains('\\') && !root.contains('/') { '\\' } else { '/' };
+    let base = root.trim_end_matches(['/', '\\']);
+    input
+        .split([',', '\n'])
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            if is_absolute_path(p) || base.is_empty() {
+                p.to_owned()
+            } else {
+                let rel = p.trim_start_matches("./");
+                format!("{base}{sep}{rel}")
+            }
+        })
+        .collect()
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ControlState {

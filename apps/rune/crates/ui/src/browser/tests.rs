@@ -193,7 +193,7 @@ fn surface_view(s: &SurfaceState, _cx: &mut rune::Cx<SurfaceState>) -> rune::El 
             on_focus: |s: &mut SurfaceState, _| s.focus_calls += 1,
             on_input: |s: &mut SurfaceState, _, _| s.inputs += 1,
             on_key: |_, _, _, _, _| super::KeyDisposition::Forward,
-            on_context_menu: |_, _, _, _| {},
+            on_context_menu: |_, _, _, _, _| {},
             on_layout: |_, _, _, _| {},
         },
     )

@@ -67,6 +67,10 @@ impl State {
             return KeyDisposition::Forward;
         }
         let agent_controlled = self.browser_read_only(tab_id);
+        if key.is_command('f') && !key.mods.shift && !key.mods.alt && !agent_controlled {
+            self.browser_open_find(tab_id);
+            return KeyDisposition::Handled;
+        }
         if key.is_command('c') && !key.mods.shift && !key.mods.alt {
             self.browser_clipboard(tab_id, "copy", None);
             return KeyDisposition::Handled;
@@ -93,9 +97,16 @@ impl State {
     }
 
     /// Opens the custom Rune context menu for `tab_id` at `at`.
-    pub(crate) fn open_browser_menu(&mut self, tab_id: &str, at: PointerPress, tx: &mut Tx) {
+    pub(crate) fn open_browser_menu(
+        &mut self,
+        tab_id: &str,
+        at: PointerPress,
+        local: (f32, f32),
+        tx: &mut Tx,
+    ) {
         self.browser.focused = Some(tab_id.to_owned());
         self.browser.menu = Some((tab_id.to_owned(), at));
+        self.browser.menu_point = Some(local);
         self.overlays.open(CONTEXT_MENU);
         tx.instant();
     }
@@ -129,6 +140,12 @@ impl State {
                 {
                     tx.copy(url);
                     self.toasts.push(self.now, ToastKind::Info, "Page address copied", None);
+                }
+            }
+            ContextAction::FindInPage => self.browser_open_find(tab_id),
+            ContextAction::ChooseFiles => {
+                if let Some((x, y)) = self.browser.menu_point {
+                    self.browser_open_file_pick(tab_id, x, y);
                 }
             }
             ContextAction::OpenExternal => {
@@ -175,6 +192,11 @@ impl State {
     /// Pumps browser pane visibility watches, closed-tab cleanup, resizes, and clipboard/URL effects.
     pub(crate) fn pump_browsers(&mut self, tx: &mut Tx) -> bool {
         let mut changed = false;
+
+        self.browser_find_as_typed();
+        if let Some(wait) = self.browser_track_consent() {
+            tx.wake_after(wait);
+        }
 
         for text in std::mem::take(&mut self.browser.pending_copy) {
             tx.copy(text);
@@ -282,6 +304,7 @@ impl State {
         t: &'static Tokens,
         tab: &Tab,
         phone: bool,
+        layer: &mut Vec<El>,
     ) -> Option<El> {
         let Tab::Browser { browser_tab_id, .. } = tab else {
             return None;
@@ -399,7 +422,11 @@ impl State {
                     ),
             );
         }
-        let bar = bar.child(back).child(fwd).child(reload).child(url_field);
+        let mut bar = bar.child(back).child(fwd).child(reload).child(url_field);
+        if let Some(pill) = self.browser_zoom_pill(t, &id, layer) {
+            bar = bar.child(pill);
+        }
+        let bar = bar.child(self.browser_more_menu(t, &id, phone, layer));
 
         let viewport = if !crashed
             && let Some(rt) = rt
@@ -424,8 +451,12 @@ impl State {
                     on_key: |s: &mut State, tid: &str, key: &KeyEvent, down: bool, tx: &mut Tx| {
                         s.browser_key_event(tid, key, down, tx)
                     },
-                    on_context_menu: |s: &mut State, tid: &str, at: PointerPress, tx: &mut Tx| {
-                        s.open_browser_menu(tid, at, tx);
+                    on_context_menu: |s: &mut State,
+                                      tid: &str,
+                                      at: PointerPress,
+                                      local: (f32, f32),
+                                      tx: &mut Tx| {
+                        s.open_browser_menu(tid, at, local, tx);
                     },
                     on_layout: |s: &mut State, tid: &str, w: f32, h: f32| {
                         if let Some(r) = s.browser.panes.get_mut(tid) {
@@ -462,6 +493,17 @@ impl State {
                 )
         };
 
+        // The page's dialog sits over this tab's viewport only.
+        let mut stage = col()
+            .key(format!("browser-stage-{id}"))
+            .w_full()
+            .grow(1.0)
+            .min_w(0.0)
+            .min_h(0.0)
+            .child(viewport);
+        if !crashed && let Some(overlay) = self.browser_dialog_overlay(t, &id, phone) {
+            stage = stage.child(overlay);
+        }
         Some(
             col()
                 .key(format!("tab-body-{}", tab.id()))
@@ -471,12 +513,15 @@ impl State {
                 .min_h(0.0)
                 .fill(c.background)
                 .child(bar)
-                .child(viewport),
+                .children(self.browser_consent_strip(t, &id, phone))
+                .children(self.browser_find_bar(t, &id, phone))
+                .child(stage),
         )
     }
 
     /// Pushes open browser pane overlays (context menu) onto the app overlay `layer`.
     pub(crate) fn browser_layer(&self, t: &'static Tokens, layer: &mut Vec<El>) {
+        self.browser_file_pick_dialog(t, layer);
         let Some((tab_id, at)) = self
             .browser
             .menu
@@ -493,6 +538,11 @@ impl State {
             can_go_forward: tab.is_some_and(|tb| tb.can_go_forward),
             has_url: tab.is_some_and(|tb| !tb.url.is_empty()),
             agent_controlled: self.browser_read_only(&tab_id),
+            live: self
+                .browser
+                .panes
+                .get(&tab_id)
+                .is_some_and(|rt| rt.host_tab_id.is_some()),
         };
         build_context_menu(
             props,

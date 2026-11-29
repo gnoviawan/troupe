@@ -12,7 +12,7 @@ use crate::State;
 const CHROMIUM_BANDS: &[u8] =
     include_bytes!("../../../ui/src/browser/testdata/frame-colors.jpg");
 
-fn state_with_project() -> State {
+pub(super) fn state_with_project() -> State {
     let mut s = State::default();
     s.apply(Output::Status(Status::Live));
     let project = ProjectSummary {
@@ -193,7 +193,7 @@ fn palette_shortcut_bubbles_while_plain_keys_forward_on_browser_pane() {
 }
 
 /// An agent tab opened through `browser_agent_tab`, with the sent queue cleared.
-fn state_with_agent_tab() -> State {
+pub(super) fn state_with_agent_tab() -> State {
     let mut s = state_with_project();
     s.apply(Output::RawEvent {
         sid: Some("sess-1".into()),
@@ -211,7 +211,7 @@ fn state_with_agent_tab() -> State {
     s
 }
 
-fn stop_agent(s: &mut State, stopped: bool) {
+pub(super) fn stop_agent(s: &mut State, stopped: bool) {
     s.apply(Output::RawEvent {
         sid: None,
         seq: 0,

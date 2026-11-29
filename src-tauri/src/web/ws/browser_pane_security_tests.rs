@@ -717,6 +717,31 @@ async fn project_only_tab_enforces_principal_project_and_controls() {
     )
     .await;
     assert_eq!(err_code(&escape_upload), "forbidden");
+
+    // The pane's context menu names the input by its viewport point instead:
+    // a project file passes the path checks (then meets the absent engine),
+    // while a request naming both, neither, or a point outside any viewport
+    // is refused before any path is touched.
+    let inside_file = project_dir.path().join("upload.txt");
+    std::fs::write(&inside_file, "ok").unwrap();
+    let inside = inside_file.to_string_lossy().into_owned();
+    let by_point = json!({
+        "tabId": USER_TAB, "projectId": "proj-1", "x": 120.5, "y": 48.0, "files": [inside]
+    });
+    let reply = handle_with_host("pt".into(), "browser_tab_file_chooser", &by_point, &owner_env, &rig.host).await;
+    assert_eq!(err_code(&reply), "not_found", "point-targeted chooser passes authz and paths");
+    let refused = handle_with_host("pt2".into(), "browser_tab_file_chooser", &by_point, &other_principal_env, &rig.host).await;
+    assert_eq!(err_code(&refused), "forbidden", "other principal refused on point chooser");
+    for bad in [
+        json!({ "tabId": USER_TAB, "projectId": "proj-1", "selector": "input", "x": 1.0, "y": 1.0, "files": [inside] }),
+        json!({ "tabId": USER_TAB, "projectId": "proj-1", "files": [inside] }),
+        json!({ "tabId": USER_TAB, "projectId": "proj-1", "x": 1.0, "files": [inside] }),
+        json!({ "tabId": USER_TAB, "projectId": "proj-1", "x": -1.0, "y": 4.0, "files": [inside] }),
+        json!({ "tabId": USER_TAB, "projectId": "proj-1", "x": 5000.0, "y": 4.0, "files": [inside] }),
+    ] {
+        let reply = handle_with_host("bad".into(), "browser_tab_file_chooser", &bad, &owner_env, &rig.host).await;
+        assert_eq!(err_code(&reply), "unsupported", "malformed chooser target: {bad}");
+    }
 }
 
 fn register_project(rig: &TestRig, id: &str) -> tempfile::TempDir {
@@ -833,6 +858,8 @@ fn agent_tab_refuses_user_driving_until_the_agent_is_stopped() {
     rt.block_on(async {
         let rig = TestRig::new().await;
         rig.host.mark_test_tab_live(AGENT_TAB);
+        // The file chooser resolves the agent's project root once Stop lets it through.
+        let _project_dir = register_project(&rig, "proj-1");
         let (env, _tx, _rx) = rig.client_env(&["chat-a"], Some("device-a"));
 
         let driving = [
@@ -846,6 +873,7 @@ fn agent_tab_refuses_user_driving_until_the_agent_is_stopped() {
             ("browser_tab_clipboard", json!({ "tabId": AGENT_TAB, "action": "paste", "text": "x" })),
             ("browser_tab_clipboard", json!({ "tabId": AGENT_TAB, "action": "cut" })),
             ("browser_tab_dialog", json!({ "tabId": AGENT_TAB, "action": "accept" })),
+            ("browser_tab_file_chooser", json!({ "tabId": AGENT_TAB, "x": 10.0, "y": 10.0, "files": [] })),
         ];
         let reading = [
             ("browser_tab_history", json!({ "tabId": AGENT_TAB, "action": "query" })),
