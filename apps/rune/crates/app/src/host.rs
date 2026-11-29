@@ -39,6 +39,8 @@ pub enum Fetch {
     Github(model::github::TaskId),
     /// A settings route (`/host/agent-idle-window`).
     Settings(crate::settings::IdleFetch),
+    /// A browser policy read or edit.
+    Browser(crate::settings_browser::BrowserFetch),
     /// `/shells`: the shells the host found.
     Shells,
     /// `/fs/read` of a project's `.env` for the project settings import, with what makes it stale.

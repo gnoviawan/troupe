@@ -115,7 +115,7 @@ pub const APP_PAGES: [Page; 12] = [
         Some("Agents"),
         "Globe",
         "Which sites agents may browse without asking, and whether they keep logins between chats.",
-        Owner::Later("R11"),
+        Owner::Here,
     ),
     page(
         "comu",
@@ -123,7 +123,7 @@ pub const APP_PAGES: [Page; 12] = [
         Some("Agents"),
         "Monitor",
         "Which desktop apps agents may operate on this machine, virtual cursor settings, and OS permissions.",
-        Owner::Later("R11"),
+        Owner::Here,
     ),
     page(
         "shortcuts",
@@ -175,7 +175,7 @@ pub const PROJECT_PAGES: [Page; 7] = [
         Some("Agents"),
         "KeyRound",
         "Choose the account that this project's agent chats use.",
-        Owner::Later("R9c follow-up"),
+        Owner::Here,
     ),
     page(
         "browser",
@@ -183,7 +183,7 @@ pub const PROJECT_PAGES: [Page; 7] = [
         Some("Agents"),
         "Globe",
         "Which sites agents may browse in this project without asking.",
-        Owner::Later("R11"),
+        Owner::Here,
     ),
     page(
         "comu",
@@ -191,7 +191,7 @@ pub const PROJECT_PAGES: [Page; 7] = [
         Some("Agents"),
         "Monitor",
         "Which desktop apps agents may operate in this project without asking.",
-        Owner::Later("R11"),
+        Owner::Here,
     ),
 ];
 

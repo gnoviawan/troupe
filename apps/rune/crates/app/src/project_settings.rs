@@ -93,6 +93,9 @@ impl State {
         }
         self.fetch_shells();
         self.autofill_symlinks(&p);
+        if self.project_ui.page == Some("browser") {
+            self.browser_project_opened();
+        }
         if !self.overlays.is_open(PROJECT) {
             self.overlays.open(PROJECT);
         }

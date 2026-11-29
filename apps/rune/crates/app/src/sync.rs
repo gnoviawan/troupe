@@ -375,6 +375,7 @@ impl State {
                 crate::host::Fetch::Github(task) => self.github_replied(task, result),
                 crate::host::Fetch::History(tag) => self.history_replied(tag, result),
                 crate::host::Fetch::Settings(tag) => self.idle_replied(tag, result),
+                crate::host::Fetch::Browser(tag) => self.browser_fetched(tag, result),
                 crate::host::Fetch::Shells => self.shells_listed(result),
                 crate::host::Fetch::ProjectEnv { request, project, root } => self.env_read((request, project, root), result),
                 crate::host::Fetch::Gitignore { project, why } => self.gitignore_parsed(&project, why, result),

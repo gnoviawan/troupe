@@ -22,6 +22,7 @@ pub fn page(s: &State, t: &'static Tokens, id: &str, phone: bool, layer: &mut Ve
         crate::settings_subagents::PAGE => crate::settings_subagents::page(s, t, layer),
         crate::settings_accounts::PAGE => crate::settings_accounts::page(s, t, layer),
         crate::settings_mcp::PAGE => crate::settings_mcp::page(s, t, phone),
+        "browser" => crate::settings_browser::app_page(s, t, layer),
         "preferences" => preferences(s, t, phone, layer),
         "terminal" => terminal(s, t, layer),
         "ai-agents" => agents(s, t, layer),
@@ -45,6 +46,30 @@ pub(crate) fn select(
         .value(value)
         .label(label)
         .width(240.0)
+        .open(s.settings_ui.select == Some(id))
+        .on_open(move |s: &mut State| s.open_select(id))
+        .on_pick(move |s: &mut State, i| {
+            s.close_select();
+            pick(s, i);
+        })
+        .on_close(|s: &mut State| s.close_select())
+        .build(t, layer)
+}
+
+pub(crate) fn select_raw(
+    s: &State,
+    t: &'static Tokens,
+    layer: &mut Vec<El>,
+    id: &'static str,
+    label: &str,
+    options: &[&str],
+    value: Option<usize>,
+    pick: impl Fn(&mut State, usize) + Clone + 'static,
+) -> El {
+    Select::new(format!("select-{id}"), options)
+        .value(value)
+        .label(label)
+        .width(180.0)
         .open(s.settings_ui.select == Some(id))
         .on_open(move |s: &mut State| s.open_select(id))
         .on_pick(move |s: &mut State, i| {

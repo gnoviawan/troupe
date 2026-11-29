@@ -339,6 +339,8 @@ impl State {
                 }
                 Effect::Answer(answer) => self.send_answer(answer),
                 Effect::PersistComposerOptions { config_id, patch } => self.save_picks(config_id, patch),
+                Effect::PublishBrowserPolicyChange { payload } => self.browser_policy_changed(Some(payload)),
+                Effect::RequestBrowserPolicyResync => self.browser_policy_changed(None),
                 Effect::PublishAutomationChange { payload } => match serde_json::from_value(payload) {
                     Ok(change) => self.automation_changed(Some(change)),
                     Err(e) => log::warn!("[automations] ignored an automation_changed event with an unexpected shape: {e}"),

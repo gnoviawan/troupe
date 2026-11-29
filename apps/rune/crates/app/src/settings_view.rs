@@ -100,7 +100,10 @@ impl State {
                 self.keys.recording = None;
                 self.settings_page_opened();
             }
-            Window::Project => self.project_ui.page = Some(id),
+            Window::Project => {
+                self.project_ui.page = Some(id);
+                if id == "browser" { self.browser_project_opened(); }
+            }
         }
     }
 
@@ -132,6 +135,9 @@ impl State {
         }
         if self.settings_page().id == crate::settings_accounts::PAGE {
             self.accounts_opened();
+        }
+        if self.settings_page().id == "browser" {
+            self.browser_page_opened();
         }
         if self.settings_page().id == crate::settings_subagents::PAGE {
             self.subagents_opened();
@@ -439,6 +445,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, (width, height): (f32, 
     crate::settings_mcp_dialog::server_dialog(s, t, phone, height, layer);
     crate::settings_mcp_dialog::paste_dialog(s, t, layer);
     crate::mcp_install_view::install_dialog(s, t, phone, height, layer);
+    crate::settings_browser::clear_confirm(s, t, layer);
     ConfirmDialog::new(
         RESET_ALL,
         "Reset all settings?",

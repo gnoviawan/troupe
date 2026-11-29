@@ -21,6 +21,7 @@ pub fn page(s: &State, t: &'static Tokens, id: &str, phone: bool, layer: &mut Ve
         "shell" => shell(s, t, phone, layer),
         "env-vars" => env_vars(s, t, phone),
         "symlinks" => symlinks(s, t),
+        "browser" => crate::settings_browser::project_page(s, t, layer),
         _ => Vec::new(),
     }
 }
