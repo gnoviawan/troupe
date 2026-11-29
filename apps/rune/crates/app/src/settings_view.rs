@@ -102,7 +102,7 @@ impl State {
             }
             Window::Project => {
                 self.project_ui.page = Some(id);
-                if id == "browser" { self.browser_project_opened(); }
+                self.project_policy_page_opened();
             }
         }
     }
@@ -136,8 +136,11 @@ impl State {
         if self.settings_page().id == crate::settings_accounts::PAGE {
             self.accounts_opened();
         }
-        if self.settings_page().id == "browser" {
+        if self.settings_page().id == crate::settings_browser::PAGE {
             self.browser_page_opened();
+        }
+        if self.settings_page().id == crate::settings_comu::PAGE {
+            self.comu_page_opened();
         }
         if self.settings_page().id == crate::settings_subagents::PAGE {
             self.subagents_opened();

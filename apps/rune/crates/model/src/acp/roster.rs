@@ -97,6 +97,7 @@ impl State {
             }
         }
         fx.push(Effect::RequestBrowserPolicyResync);
+        fx.push(Effect::RequestComuPolicyResync);
         fx.push(Effect::RequestAutomationResync);
     }
 
@@ -112,6 +113,9 @@ impl State {
         match kind.and_then(Value::as_str) {
             Some("browser_policy_changed") => {
                 return fx.push(Effect::PublishBrowserPolicyChange { payload });
+            }
+            Some("comu_policy_changed") => {
+                return fx.push(Effect::PublishComuPolicyChange { payload });
             }
             Some("automation_changed") => {
                 return fx.push(Effect::PublishAutomationChange { payload });

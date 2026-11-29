@@ -220,6 +220,10 @@ pub enum Effect {
     RequestBrowserPolicyResync,
     /// Hand a `browser_policy_changed` hint to the policy views.
     PublishBrowserPolicyChange { payload: Value },
+    /// Ask the Computer Use policy views to re-read: a hint may have been lost.
+    RequestComuPolicyResync,
+    /// Hand a `comu_policy_changed` hint to the policy views.
+    PublishComuPolicyChange { payload: Value },
     /// Ask the automation views to re-read: a change may have been lost.
     RequestAutomationResync,
     /// Hand an `automation_changed` hint to the automation views.

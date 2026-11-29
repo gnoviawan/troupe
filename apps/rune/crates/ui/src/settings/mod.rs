@@ -116,7 +116,13 @@ pub fn setting_stacked(t: &Tokens, key: &str, label: &str, description: &str, co
 /// `SettingsSwitchRow`: a setting whose control is a switch named by its label. The caller adds
 /// `on_press` to the switch through `wire`.
 pub fn switch_row(t: &Tokens, key: &str, label: &str, description: &str, checked: bool, wire: impl FnOnce(El) -> El) -> El {
-    let toggle = wire(Switch::new(checked).label(label).build(t).key(format!("{key}-switch")));
+    switch_row_with(t, key, label, description, checked, false, wire)
+}
+
+/// [`switch_row`] whose switch can be `disabled` (a read-only policy, or a parent switch off).
+pub fn switch_row_with(t: &Tokens, key: &str, label: &str, description: &str, checked: bool, disabled: bool, wire: impl FnOnce(El) -> El) -> El {
+    let toggle = Switch::new(checked).label(label).disabled(disabled).build(t).key(format!("{key}-switch"));
+    let toggle = if disabled { toggle } else { wire(toggle) };
     inline_setting(t, key, label, description, Some(toggle))
 }
 

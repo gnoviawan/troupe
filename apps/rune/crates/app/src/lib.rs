@@ -118,6 +118,11 @@ mod settings_accounts;
 mod settings_browser;
 #[cfg(test)]
 mod settings_browser_tests;
+mod settings_comu;
+#[cfg(test)]
+mod settings_comu_tests;
+mod settings_policy;
+mod settings_policy_view;
 mod settings_accounts_dialogs;
 mod settings_mcp;
 mod settings_mcp_dialog;
@@ -268,8 +273,10 @@ pub struct State {
     pub mcp_ui: settings_mcp::McpUi,
     pub subagents_ui: settings_subagents::SubagentsUi,
     pub accounts_ui: settings_accounts::AccountsUi,
-    /// The Browser pages' app/project policy resources and drafts.
-    pub browser_ui: settings_browser::BrowserUi,
+    /// The Browser and Computer Use pages' policy scopes, drafts and picks.
+    pub policies: settings_policy::PoliciesUi,
+    /// The Computer Use page's OS permissions check.
+    pub comu_perms: settings_comu::PermissionsUi,
     /// The browser-auth paste-back and device-code prompts.
     pub agent_auth: agent_auth::AgentAuthUi,
     pub(crate) sync: sync::Sync,
@@ -353,7 +360,8 @@ impl Default for State {
             mcp_ui: settings_mcp::McpUi::default(),
             subagents_ui: settings_subagents::SubagentsUi::default(),
             accounts_ui: settings_accounts::AccountsUi::default(),
-            browser_ui: settings_browser::BrowserUi::default(),
+            policies: settings_policy::PoliciesUi::default(),
+            comu_perms: settings_comu::PermissionsUi::default(),
             agent_auth: agent_auth::AgentAuthUi::default(),
             sync: sync::Sync::default(),
             bug: bug_report::BugReportUi::default(),

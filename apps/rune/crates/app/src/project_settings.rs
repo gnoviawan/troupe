@@ -93,11 +93,18 @@ impl State {
         }
         self.fetch_shells();
         self.autofill_symlinks(&p);
-        if self.project_ui.page == Some("browser") {
-            self.browser_project_opened();
-        }
+        self.project_policy_page_opened();
         if !self.overlays.is_open(PROJECT) {
             self.overlays.open(PROJECT);
+        }
+    }
+
+    /// The Browser or Computer Use page of the project window showed: read its rules.
+    pub(crate) fn project_policy_page_opened(&mut self) {
+        match self.project_ui.page {
+            Some(crate::settings_browser::PAGE) => self.browser_project_opened(),
+            Some(crate::settings_comu::PAGE) => self.comu_project_opened(),
+            _ => {}
         }
     }
 

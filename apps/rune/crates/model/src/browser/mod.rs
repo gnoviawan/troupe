@@ -342,8 +342,9 @@ pub const APP_PREAPPROVABLE_ACTIONS: [BrowserActionClass; 4] = [
     BrowserActionClass::TaintedExfil,
 ];
 
-pub const PROJECT_PREAPPROVABLE_ACTIONS: [BrowserActionClass; 4] = [
+pub const PROJECT_PREAPPROVABLE_ACTIONS: [BrowserActionClass; 5] = [
     BrowserActionClass::PasswordSubmit,
+    BrowserActionClass::PaymentSubmit,
     BrowserActionClass::Upload,
     BrowserActionClass::Download,
     BrowserActionClass::TaintedExfil,
