@@ -474,6 +474,16 @@ fn main() -> ExitCode {
         );
         if launch.desktop {
             desktop_mode::attach_ssh(&ws_relay, &data_paths.state_dir);
+            // Where the Tauri app runs its data migrations: after the stores,
+            // the legacy imports, the keychain self-test and the SSH manager,
+            // before any agent or listener starts. A failed migration stops
+            // the server, as it stops the app. Pinned by
+            // `desktop_startup_migrations_run_where_the_tauri_app_runs_them`.
+            if let Err(failure) = desktop_mode::run_startup_migrations(&data_paths.state_dir) {
+                error!("troupe-server: refusing to start: {failure}");
+                eprintln!("troupe-server: {failure}");
+                return ExitCode::from(1);
+            }
         }
         let (claude_limit, claude_limit_inbox) =
             termul_manager_lib::claude_limit::ClaudeLimitHandle::channel();

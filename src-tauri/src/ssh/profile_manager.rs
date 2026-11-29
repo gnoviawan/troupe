@@ -219,9 +219,7 @@ impl ProfileFile for DirectFile {
     fn save(&self, value: serde_json::Value) -> Result<(), String> {
         let mut file = read_store_file(&self.0)?;
         file.insert(STORE_KEY.to_string(), value);
-        let bytes = serde_json::to_vec_pretty(&file)
-            .map_err(|e| format!("Failed to serialize profiles: {}", e))?;
-        write_store_file(&self.0, &bytes).map_err(|e| {
+        crate::web::plugin_store_file::write(&self.0, &file).map_err(|e| {
             log::error!("[SSH] Failed to write the profile store: {}", e);
             format!("Failed to save SSH store: {}", e)
         })
@@ -234,32 +232,13 @@ pub struct ProfileManager {
     cache: Mutex<Option<Vec<SSHProfile>>>,
 }
 
-/// The whole plugin-store file: a JSON object of key to value. A missing file
-/// is empty.
+/// The whole plugin-store file.
 fn read_store_file(path: &Path) -> Result<serde_json::Map<String, serde_json::Value>, String> {
-    let bytes = match std::fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(serde_json::Map::new()),
-        Err(e) => return Err(format!("Failed to open SSH store: {}", e)),
-    };
-    serde_json::from_slice(&bytes).map_err(|e| format!("Failed to deserialize SSH profiles: {}", e))
-}
-
-/// Write through a flushed sibling temp file and a rename, so a crash leaves
-/// either the old file or the new one.
-fn write_store_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write as _;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let tmp = path.with_extension(format!("json.{}.tmp", uuid::Uuid::new_v4()));
-    let written = std::fs::File::create(&tmp)
-        .and_then(|mut file| file.write_all(bytes).and_then(|()| file.sync_all()))
-        .and_then(|()| std::fs::rename(&tmp, path));
-    if written.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    written
+    use crate::web::plugin_store_file::{read, ReadError};
+    read(path).map_err(|e| match e {
+        ReadError::Io(e) => format!("Failed to open SSH store: {}", e),
+        ReadError::Parse(e) => format!("Failed to deserialize SSH profiles: {}", e),
+    })
 }
 
 impl ProfileManager {

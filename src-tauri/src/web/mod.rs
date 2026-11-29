@@ -73,6 +73,7 @@ pub mod origin;
 pub mod parent_watch;
 #[cfg(test)]
 mod parent_watch_tests;
+pub(crate) mod plugin_store_file;
 pub mod permissions;
 pub mod presence;
 pub mod project_icon_api;

@@ -153,3 +153,69 @@ fn a_browser_host_switch_without_the_browser_host_is_refused() {
         "--browser-host-no-sandbox and --browser-host-allow-internal need --browser-host"
     );
 }
+
+#[test]
+fn desktop_startup_migrations_pass_on_a_fresh_data_dir() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(
+        crate::web::desktop_mode::run_startup_migrations(dir.path()),
+        Ok(())
+    );
+}
+
+#[test]
+fn desktop_startup_migrations_refuse_a_corrupt_settings_history() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("settings.json"),
+        r#"{"migration-history":"not a history"}"#,
+    )
+    .unwrap();
+    let failure = crate::web::desktop_mode::run_startup_migrations(dir.path()).unwrap_err();
+    assert!(
+        failure.starts_with("Data migration startup failed:\n"),
+        "{failure}"
+    );
+}
+
+/// The position of the only occurrence of `needle` in `source`.
+fn only_position(source: &str, needle: &str) -> usize {
+    let position = source
+        .find(needle)
+        .unwrap_or_else(|| panic!("{needle} not found"));
+    assert_eq!(
+        source.matches(needle).count(),
+        1,
+        "{needle} must occur once"
+    );
+    position
+}
+
+#[test]
+fn desktop_startup_migrations_run_where_the_tauri_app_runs_them() {
+    // Tauri: the SSH manager and the keychain self-test, then the migrations.
+    let tauri = include_str!("../lib.rs");
+    assert!(
+        only_position(tauri, "ssh::credential_store::self_test()")
+            < only_position(tauri, "migrations::run_startup_migrations(")
+    );
+
+    // The server: after the stores, the legacy imports, the keychain
+    // self-test and the SSH manager; before the agent manager exists.
+    let server = include_str!("../server_main.rs");
+    let migrations = only_position(server, "desktop_mode::run_startup_migrations(");
+    for before in [
+        "WebStore::open(",
+        "SessionPersistence::open(",
+        "desktop_mode::with_desktop_legacy(",
+        "desktop_mode::spawn_legacy_history_import(",
+        "desktop_mode::keychain_self_test",
+        "desktop_mode::attach_ssh(",
+    ] {
+        assert!(
+            only_position(server, before) < migrations,
+            "{before} must come before the migrations"
+        );
+    }
+    assert!(migrations < only_position(server, "AcpManager::with_persistence_and_host_agents("));
+}

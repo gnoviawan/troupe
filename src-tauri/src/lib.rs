@@ -544,14 +544,6 @@ fn is_shell_available(shell_path: &str) -> bool {
     }
 }
 
-/// Register default application migrations
-///
-/// This function is called during app setup to register all known migrations.
-/// Add new migrations here as the application schema evolves.
-fn register_default_migrations(_manager: &MigrationManager) {
-    // Intentionally left empty until real migrations are implemented.
-}
-
 fn get_main_webview_window<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> Result<tauri::WebviewWindow<R>, String> {
@@ -2099,43 +2091,11 @@ pub fn run() {
             app.manage(remote_state);
 
             // Register default migrations
-            register_default_migrations(migration_manager.as_ref());
+            migrations::register_default_migrations(migration_manager.as_ref());
 
-            let migration_result = migration_manager.run_migrations();
-            let mut migration_failures = Vec::new();
-
-            if !migration_result.success {
-                migration_failures.push(
-                    migration_result
-                        .error
-                        .clone()
-                        .unwrap_or_else(|| "unknown migration error".to_string()),
-                );
-            }
-
-            if let Some(results) = migration_result.data.as_ref() {
-                for result in results.iter().filter(|result| !result.success) {
-                    migration_failures.push(format!(
-                        "Migration {} failed: {}",
-                        result.version,
-                        result.error.as_deref().unwrap_or("unknown migration error")
-                    ));
-                }
-
-                if migration_failures.is_empty() && !results.is_empty() {
-                    log::info!(
-                        "Completed {} data migration(s) during startup",
-                        results.len()
-                    );
-                }
-            }
-
-            if !migration_failures.is_empty() {
-                let failure_message = format!(
-                    "Data migration startup failed:\n{}",
-                    migration_failures.join("\n")
-                );
-
+            if let Err(failure_message) =
+                migrations::run_startup_migrations(migration_manager.as_ref())
+            {
                 let _ = app.emit("startup-migration-failed", failure_message.clone());
                 log::error!("{}", failure_message);
 
