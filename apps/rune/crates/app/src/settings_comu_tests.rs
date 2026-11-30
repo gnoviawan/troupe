@@ -5,6 +5,14 @@ use crate::settings_comu::{APP_ALLOW, PermissionsFetch};
 use crate::settings_policy::{Kind, PolicyFetch, Which};
 use crate::tests::{loaded, present, runtime_with, tap};
 
+/// Draw again after the test changed the state directly, as a host reply would, and let the
+/// layout animations finish so taps land where the controls end up.
+fn redraw(rt: &mut rune::Runtime<crate::State>) {
+    rt.update_if(|_, _| true);
+    rt.frame(0.016);
+    rt.frame(1.0);
+}
+
 fn app_policy(revision: u64, enabled: bool) -> Value {
     json!({
         "revision": revision,
@@ -36,13 +44,14 @@ fn paths(rt: &rune::Runtime<crate::State>) -> Vec<String> {
 }
 
 fn app_page(enabled: bool) -> rune::Runtime<crate::State> {
-    let mut rt = runtime_with(loaded(), (1280.0, 800.0));
+    // Tall enough that the allowed apps editor is on screen without scrolling.
+    let mut rt = runtime_with(loaded(), (1280.0, 1400.0));
     tap(&mut rt, "rail-settings");
     tap(&mut rt, "page-comu");
     assert!(words(&rt).iter().any(|w| w == "Loading Computer Use rules…"));
     assert_eq!(paths(&rt).last().map(String::as_str), Some("/host/comu/policy/app"));
     rt.state.policy_fetched(read(Which::App, None, 1), Ok(app_policy(3, enabled)));
-    rt.frame(0.016);
+    redraw(&mut rt);
     rt
 }
 
@@ -57,7 +66,7 @@ fn the_app_page_checks_permissions_once_the_rules_are_ready() {
         PermissionsFetch::Check,
         Ok(json!({ "platform": "macos", "ready": false, "accessibilityGranted": false, "screenRecordingGranted": true, "summary": "Accessibility is off." })),
     );
-    rt.frame(0.016);
+    redraw(&mut rt);
     assert!(words(&rt).iter().any(|w| w == "System access needed"));
     assert!(present(&rt, "grant-accessibility"));
     assert!(!present(&rt, "grant-screen-recording"));
@@ -94,7 +103,7 @@ fn the_cursor_switches_lock_while_computer_use_is_off() {
 fn an_add_sends_the_trimmed_app_and_a_refusal_keeps_the_hosts_reason() {
     let mut rt = app_page(true);
     *rt.state.policies.draft_mut("comu-app-allowed-app") = rune::TextEdit::new(" Troupe ");
-    rt.frame(0.016);
+    redraw(&mut rt);
     rt.state.policies.sent.clear();
     tap(&mut rt, "add");
     assert_eq!(
@@ -106,7 +115,7 @@ fn an_add_sends_the_trimmed_app_and_a_refusal_keeps_the_hosts_reason() {
         apply(Which::App),
         Err(HttpError::Refused { status: 400, code: "invalid_params".into(), message: "invalid_app_id: Troupe itself can't be added".into() }),
     );
-    rt.frame(0.016);
+    redraw(&mut rt);
     assert!(words(&rt).iter().any(|w| w == "Troupe itself can't be added"));
     assert_eq!(rt.state.policies.draft("comu-app-allowed-app"), " Troupe ");
 }
@@ -119,6 +128,7 @@ fn remove_acts_on_exactly_the_picked_app() {
     let (x, y) = (target.rect[0] + target.rect[2] / 2.0, target.rect[1] + target.rect[3] / 2.0);
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
+    redraw(&mut rt);
     assert_eq!(
         rt.state.policies.sent.last().and_then(|(_, b)| b.clone()),
         Some(json!({ "expectedRevision": 3, "op": { "op": "remove_app", "app": "Notes" } }))
@@ -129,11 +139,11 @@ fn remove_acts_on_exactly_the_picked_app() {
 fn the_project_page_reads_its_projects_rules() {
     let mut rt = runtime_with(loaded(), (1280.0, 800.0));
     rt.state.open_project_settings(None, Some("comu"));
-    rt.frame(0.016);
+    redraw(&mut rt);
     let id = rt.state.policies.project_id.clone().expect("project");
     assert!(paths(&rt).last().is_some_and(|p| p.starts_with("/host/comu/policy/project?projectId=")));
     rt.state.policy_fetched(read(Which::Project, Some(&id), 1), Ok(json!({ "revision": 1, "readOnly": false, "allowedApps": [] })));
-    rt.frame(0.016);
+    redraw(&mut rt);
     let w = words(&rt);
     assert!(w.iter().any(|w| w == "Allowed apps in this project"));
     assert!(w.iter().any(|w| w == "None yet."));
@@ -146,3 +156,6 @@ fn a_comu_hint_never_rereads_the_browser_rules() {
     rt.state.policy_changed(Kind::Browser, Some(&json!({ "scope": "app", "revision": 9 })));
     assert!(rt.state.policies.sent.is_empty(), "the browser page never opened");
 }
+
+
+

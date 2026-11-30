@@ -5,6 +5,14 @@ use crate::settings_browser::{APP_PRE, CLEAR_CONFIRM, PROJECT_ALLOW};
 use crate::settings_policy::{Kind, PolicyFetch, Which};
 use crate::tests::{loaded, present, runtime_with, tap};
 
+/// Draw again after the test changed the state directly, as a host reply would, and let the
+/// layout animations finish so taps land where the controls end up.
+fn redraw(rt: &mut rune::Runtime<crate::State>) {
+    rt.update_if(|_, _| true);
+    rt.frame(0.016);
+    rt.frame(1.0);
+}
+
 pub(crate) fn app_policy(revision: u64) -> Value {
     json!({
         "revision": revision,
@@ -52,7 +60,7 @@ fn app_page() -> rune::Runtime<crate::State> {
     tap(&mut rt, "page-browser");
     assert_eq!(rt.state.policies.sent.last().map(|(p, _)| p.as_str()), Some("/host/browser-policy/app"));
     rt.state.policy_fetched(read(Which::App, None, 1, false), Ok(app_policy(2)));
-    rt.frame(0.016);
+    redraw(&mut rt);
     rt
 }
 
@@ -63,7 +71,7 @@ fn the_app_page_reads_then_draws_reacts_groups() {
     tap(&mut rt, "page-browser");
     assert!(words(&rt).iter().any(|w| w == "Loading browser rules…"));
     rt.state.policy_fetched(read(Which::App, None, 1, false), Ok(app_policy(2)));
-    rt.frame(0.016);
+    redraw(&mut rt);
     assert!(present(&rt, "browser-site-prompt-switch"));
     assert!(present(&rt, "browser-password-prompt-switch"));
     assert!(present(&rt, "browser-shared-profile-switch"));
@@ -88,7 +96,7 @@ fn a_refused_switch_shows_reacts_sentence_above_the_groups() {
     let mut rt = app_page();
     tap(&mut rt, "browser-site-prompt-switch");
     rt.state.policy_fetched(apply(Which::App, None), Err(refused("storage_failed: disk")));
-    rt.frame(0.016);
+    redraw(&mut rt);
     assert!(words(&rt).iter().any(|w| w == "The change could not be saved. Try again."));
 }
 
@@ -104,7 +112,7 @@ fn clear_asks_first_with_the_counts_and_clears_only_on_confirm() {
     let (_, body) = rt.state.policies.sent.last().cloned().expect("the clear");
     assert_eq!(body.and_then(|b| b.get("op").cloned()), Some(json!({ "op": "clear_global_profile" })));
     rt.state.policy_fetched(apply(Which::App, None), Err(refused("profile_clear_failed: busy")));
-    rt.frame(0.016);
+    redraw(&mut rt);
     assert!(!rt.state.overlays.is_open(CLEAR_CONFIRM), "the confirm closes either way");
     assert!(words(&rt).iter().any(|w| w == "The agent browser profile could not be cleared. Try again."));
 }
@@ -114,7 +122,7 @@ fn a_preapproval_adds_the_picked_action_and_clears_the_draft_only_on_success() {
     let mut rt = app_page();
     *rt.state.policies.draft_mut("browser-app-pre-origin") = rune::TextEdit::new("  https://x.example ");
     rt.state.policies.set_pick("browser-app-pre-action", 2);
-    rt.frame(0.016);
+    redraw(&mut rt);
     rt.state.policies.sent.clear();
     tap(&mut rt, "add");
     let (_, body) = rt.state.policies.sent.last().cloned().expect("the add");
@@ -125,7 +133,7 @@ fn a_preapproval_adds_the_picked_action_and_clears_the_draft_only_on_success() {
     assert!(rt.state.policies.scope(Kind::Browser, Which::App).busy(APP_PRE));
     rt.state.policy_fetched(apply(Which::App, None), Err(refused("invalid_origin: no")));
     assert_eq!(rt.state.policies.draft("browser-app-pre-origin"), "  https://x.example ", "a refused add keeps the draft");
-    rt.frame(0.016);
+    redraw(&mut rt);
     assert!(words(&rt).iter().any(|w| w == "Enter an http or https address such as https://example.com."));
     tap(&mut rt, "add");
     rt.state.policy_fetched(apply(Which::App, None), Ok(app_policy(3)));
@@ -145,14 +153,15 @@ fn a_change_hint_rereads_only_its_scope() {
 }
 
 fn project_page() -> rune::Runtime<crate::State> {
-    let mut rt = runtime_with(loaded(), (1280.0, 800.0));
+    // Tall enough that every editor is on screen without scrolling.
+    let mut rt = runtime_with(loaded(), (1280.0, 1400.0));
     rt.state.open_project_settings(None, Some("browser"));
-    rt.frame(0.016);
+    redraw(&mut rt);
     let id = rt.state.policies.project_id.clone().expect("the window's project");
     let (path, _) = rt.state.policies.sent.last().cloned().expect("the read");
     assert!(path.starts_with("/host/browser-policy/project?projectId="));
     rt.state.policy_fetched(read(Which::Project, Some(&id), 1, false), Ok(project_policy(5)));
-    rt.frame(0.016);
+    redraw(&mut rt);
     rt
 }
 
@@ -176,6 +185,7 @@ fn remove_acts_on_exactly_the_picked_origin_with_the_project_id() {
     let (x, y) = (target.rect[0] + target.rect[2] / 2.0, target.rect[1] + target.rect[3] / 2.0);
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
+    redraw(&mut rt);
     let (path, body) = rt.state.policies.sent.last().cloned().expect("the remove");
     assert_eq!(path, "/host/browser-policy/project");
     assert_eq!(body, Some(json!({ "expectedRevision": 5, "op": { "op": "remove_origin", "origin": "https://b.example" }, "projectId": id })));
@@ -196,7 +206,7 @@ fn a_read_only_policy_says_so_and_locks_its_controls() {
     let mut locked = app_policy(2);
     locked["readOnly"] = json!(true);
     rt.state.policy_fetched(read(Which::App, None, 1, false), Ok(locked));
-    rt.frame(0.016);
+    redraw(&mut rt);
     rt.state.policies.sent.clear();
     tap(&mut rt, "browser-site-prompt-switch");
     tap(&mut rt, "clear-agent-profile");
@@ -209,12 +219,12 @@ fn a_read_only_policy_says_so_and_locks_its_controls() {
 fn the_phone_page_has_touch_sized_add_buttons() {
     let mut rt = runtime_with(loaded(), (390.0, 844.0));
     rt.state.open_project_settings(None, Some("browser"));
-    rt.frame(0.016);
+    redraw(&mut rt);
     let id = rt.state.policies.project_id.clone().expect("project");
     rt.state.policy_fetched(read(Which::Project, Some(&id), 1, false), Ok(project_policy(5)));
-    rt.frame(0.016);
-    rt.frame(0.032);
+    redraw(&mut rt);
     let adds: Vec<f32> = rt.elements().into_iter().filter(|e| e.key.as_deref() == Some("add") && !e.exiting).map(|e| e.rect[3]).collect();
     assert!(!adds.is_empty(), "the editors draw their Add");
     assert!(adds.iter().all(|h| *h >= 44.0), "touch-sized Add: {adds:?}");
 }
+
