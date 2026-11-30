@@ -31,6 +31,8 @@ pub mod data_lock;
 pub mod diagnostics;
 mod exit_cleanup;
 mod git_remote;
+// Returns freed heap to the OS after large history reads (#2251).
+mod heap_trim;
 // GitHub issues & PRs through the host `gh` CLI; shared by the Tauri commands
 // and the `/github/*` web routes.
 mod github;

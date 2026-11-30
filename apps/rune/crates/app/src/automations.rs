@@ -46,6 +46,8 @@ pub enum AutoFetch {
     Act(Act),
     /// A draft's dry run, save, head read or position write (`automation_editor`).
     Edit(String, crate::automation_editor::EditFetch),
+    /// The Secrets dialog's list read and its writes (`automation_secrets`).
+    Vault(crate::automation_secrets::VaultFetch),
 }
 
 /// A button's call, as `AutomationDetail`'s `act` names it.
@@ -57,6 +59,8 @@ pub enum Act {
     Approve,
     Cancel,
     Seen,
+    /// The approval card's Approve (`true`) or Reject, for the run it was sent for.
+    Decide(String, bool),
 }
 
 impl Act {
@@ -69,6 +73,7 @@ impl Act {
             Act::Approve => "Could not approve",
             Act::Cancel => "Could not cancel the run",
             Act::Seen => "Could not mark the failures seen",
+            Act::Decide(..) => "Could not record the decision",
         }
     }
 }
@@ -153,6 +158,13 @@ pub struct AutomationsUi {
     pub run_flow: FlowState,
     pub inspected: Option<String>,
     pub steps_closed: bool,
+    /// The inspected step whose output is folded away; another step opens unfolded.
+    pub output_folded: Option<String>,
+    /// The approval park the open run was last seen on (`parkKey`): a new one opens its step.
+    pub park: Option<(String, Option<u64>)>,
+    /// The decision in flight: its run, and Approve (`true`) or Reject.
+    pub deciding: Option<(String, bool)>,
+    pub secrets: crate::automation_secrets::SecretsUi,
     /// Loop iterations the run view shows, by for_each id.
     pub picks: BTreeMap<String, u64>,
     /// The automation the editor is open on, and its draft.
@@ -353,6 +365,7 @@ impl State {
             self.automations.next_poll = now + RUNNING_POLL;
         }
         self.mark_seen();
+        self.follow_park();
         let working = self
             .automations
             .open_run()
@@ -373,6 +386,32 @@ impl State {
             self.automations.next_poll = now + RUNNING_POLL;
         }
         Some(self.automations.next_poll)
+    }
+
+    /// A park that begins while the run is open, or the park it opens on, brings its step into
+    /// the inspector, in the iteration that waits.
+    fn follow_park(&mut self) {
+        let Some(run) = self.automations.open_run() else {
+            return;
+        };
+        let key = model::automations::inspect::park_key(run);
+        if key == self.automations.park {
+            return;
+        }
+        let looped = key.as_ref().and_then(|(node, _)| {
+            let steps = self.automations.steps.of(&run.id).map_or(&[][..], Vec::as_slice);
+            model::automations::run::overlay(run, steps, &self.automations.picks)
+                .loop_of
+                .get(node)
+                .cloned()
+        });
+        self.automations.park = key.clone();
+        if let Some((node, iteration)) = key {
+            self.automations.inspected = Some(node);
+            if let (Some(loop_id), Some(iteration)) = (looped, iteration) {
+                self.automations.picks.insert(loop_id, iteration);
+            }
+        }
     }
 
     /// The runs list is on screen: its failures count as seen.
@@ -454,10 +493,43 @@ impl State {
             }
             AutoFetch::Act(act) => self.automation_acted(act, result),
             AutoFetch::Edit(id, edit) => self.automation_edit_replied(id, edit, result),
+            AutoFetch::Vault(fetch) => self.secret_replied(fetch, result),
         }
     }
 
     fn automation_acted(&mut self, act: Act, result: Result<Value, HttpError>) {
+        if let Act::Decide(run_id, approved) = &act {
+            // Only the reply to the decision in flight frees the card.
+            if self.automations.deciding.as_ref() == Some(&(run_id.clone(), *approved)) {
+                self.automations.deciding = None;
+            }
+            match result {
+                Err(e) => {
+                    let text = message(e);
+                    log::warn!("[automations] decide_approval failed: {text}");
+                    self.toast_error(&format!("{}: {text}", act.failure()), "");
+                    return;
+                }
+                Ok(decided) => {
+                    if decided.as_bool() == Some(false) {
+                        self.toasts.push(
+                            self.now,
+                            ui::overlay::ToastKind::Info,
+                            "This run is no longer waiting for approval.",
+                            None,
+                        );
+                    } else if decided.as_bool().is_none() {
+                        log::warn!("[automations] decide_approval returned an unexpected shape");
+                    }
+                }
+            }
+            // `onDecided`: the steps again, then everything shown.
+            if let Some(run_id) = self.automations.run_id.clone() {
+                self.load_steps(&run_id);
+            }
+            self.automations_reload();
+            return;
+        }
         if act == Act::Cancel {
             self.automations.cancelling = false;
         } else if self.automations.busy.as_ref() == Some(&act) {
@@ -468,7 +540,7 @@ impl State {
             (Act::Seen, Ok(_)) => {}
             (_, Err(e)) => {
                 let text = message(e);
-                log::warn!("[automations] {act:?} failed: {text}");
+                log::warn!("[automations] {} failed", act.failure());
                 self.toast_error(&format!("{}: {text}", act.failure()), "");
             }
             (Act::RunNow, Ok(run)) => match serde_json::from_value::<Run>(run) {
@@ -478,7 +550,7 @@ impl State {
                         run.automation_id,
                         run.id
                     );
-                    self.automations.run_id = Some(run.id);
+                    self.automation_open_run(run.id);
                 }
                 Err(e) => {
                     self.toast_error(&format!("{}: unexpected reply: {e}", act.failure()), "")
@@ -527,6 +599,9 @@ impl State {
 
     pub fn automation_open_run(&mut self, run_id: String) {
         self.automations.inspected = None;
+        self.automations.output_folded = None;
+        self.automations.park = None;
+        self.automations.deciding = None;
         self.automations.picks.clear();
         self.automations.steps_closed = false;
         self.automations.run_id = Some(run_id);
@@ -579,6 +654,88 @@ impl State {
         self.close(DELETE_CONFIRM);
         if let Some((id, _)) = self.automations.deleting.take() {
             self.act(Act::Delete, Call::Remove { id });
+        }
+    }
+
+    /// Opens a step, or the trigger, in the run inspector; none closes it.
+    pub fn automation_inspect_step(&mut self, id: Option<String>) {
+        self.automations.inspected = id;
+    }
+
+    /// The iteration picker: the loop's steps show iteration `iteration`.
+    pub fn automation_pick(&mut self, loop_id: String, iteration: u64) {
+        self.automations.picks.insert(loop_id, iteration);
+    }
+
+    /// The output's fold toggle for the inspected step.
+    pub fn automation_toggle_output(&mut self) {
+        let ui = &mut self.automations;
+        ui.output_folded = if ui.output_folded.is_some() && ui.output_folded == ui.inspected {
+            None
+        } else {
+            ui.inspected.clone()
+        };
+    }
+
+    /// Copy: the inspected step's whole output, built only now.
+    pub fn automation_copy_output(&mut self, tx: &mut rune::Tx) {
+        let ui = &self.automations;
+        let (Some(run), Some(id)) = (ui.open_run(), ui.inspected.as_deref()) else {
+            return;
+        };
+        let steps = ui.steps.of(&run.id).map_or(&[][..], Vec::as_slice);
+        let overlay = model::automations::run::overlay(run, steps, &ui.picks);
+        let Some(text) = overlay
+            .rows
+            .get(id)
+            .and_then(|row| model::automations::inspect::output_text(&row.output))
+        else {
+            return;
+        };
+        tx.copy(text);
+        self.toasts.push(
+            self.now,
+            ui::overlay::ToastKind::Success,
+            "Output copied",
+            None,
+        );
+    }
+
+    /// The approval card's Approve or Reject, with React's gates: a read-only server, a
+    /// decision in flight, and for Approve a message still loading, all refuse.
+    pub fn automation_decide(&mut self, approved: bool) {
+        if !self.writes_admitted() || self.automations.deciding.is_some() {
+            return;
+        }
+        let Some(run) = self.automations.open_run() else {
+            return;
+        };
+        let Some((node_id, _)) = model::automations::inspect::park_key(run) else {
+            return;
+        };
+        let message = model::automations::inspect::approval_message(
+            run,
+            self.automations.steps.of(&run.id).map(Vec::as_slice),
+        );
+        if approved && message.is_none() {
+            return;
+        }
+        let run_id = run.id.clone();
+        self.automations.deciding = Some((run_id.clone(), approved));
+        self.automation_send(
+            Call::DecideApproval {
+                run_id: run_id.clone(),
+                node_id,
+                approved,
+            },
+            AutoFetch::Act(Act::Decide(run_id, approved)),
+        );
+    }
+
+    /// The approval card's "Try again" after its message failed to load.
+    pub fn automation_retry_steps(&mut self) {
+        if let Some(run_id) = self.automations.run_id.clone() {
+            self.load_steps(&run_id);
         }
     }
 

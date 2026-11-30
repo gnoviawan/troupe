@@ -650,7 +650,10 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
   const launchDraftHydratedRef = useRef(false)
   const launchDraftValueRef = useRef(prompt)
   launchDraftValueRef.current = prompt
+  const previousLaunchDraftKeyRef = useRef(launchDraftKey)
   useEffect(() => {
+    const previousKey = previousLaunchDraftKeyRef.current
+    previousLaunchDraftKeyRef.current = launchDraftKey
     if (!launchDraftKey) {
       launchDraftHydratedRef.current = true
       return
@@ -658,6 +661,19 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
     let cancelled = false
     const firstHydration = !launchDraftHydratedRef.current
     launchDraftHydratedRef.current = false
+    // A switch from one project to another drops the old project's prompt
+    // here (the unmount flush has already saved it under the old key). Left in
+    // place, it would show in this project's composer, be saved under this
+    // project's key, and its canvas pills would resolve against this canvas.
+    if (previousKey !== null && previousKey !== launchDraftKey && launchDraftValueRef.current) {
+      void logFrontendError({
+        level: 'info',
+        source: 'AgentLauncher.launchDraft',
+        message: 'cleared the previous project launch prompt on a project switch'
+      })
+      launchDraftValueRef.current = ''
+      setPrompt('')
+    }
     void (async () => {
       try {
         const result = await persistenceApi.read<string>(launchDraftKey)

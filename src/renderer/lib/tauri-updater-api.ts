@@ -73,7 +73,10 @@ export type UpdateMode = 'tauri' | 'aur'
 
 const UPDATE_MODE: UpdateMode = import.meta.env.VITE_TERMUL_UPDATE_MODE === 'aur' ? 'aur' : 'tauri'
 
-export const AUR_UPDATE_COMMAND = 'yay -S troupe'
+// The AUR package is still named termul-manager: no `troupe` package exists on
+// the AUR yet (publish-aur.yml fails for it until a maintainer creates it).
+// Change this to 'yay -S troupe' once that package is published.
+export const AUR_UPDATE_COMMAND = 'yay -S termul-manager'
 
 /**
  * Default mode uses Tauri's signed updater manifest and self-update flow.

@@ -23,7 +23,7 @@ If you installed the `termul` cask before, `brew update` moves it to `troupe` fo
 ### Install script
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/gnoviawan/troupe/v0.5.0/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/gnoviawan/troupe/v0.6.0/scripts/install.sh | bash
 ```
 
 The link points to the script from a fixed release, so it can't change under you. The script still installs the newest Troupe release.
@@ -59,7 +59,7 @@ Linux builds are for 64-bit x86 (`x86_64`) only. They need WebKitGTK 2.40 or lat
 ### Install script (AppImage)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/gnoviawan/troupe/v0.5.0/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/gnoviawan/troupe/v0.6.0/scripts/install.sh | bash
 ```
 
 The script downloads the latest AppImage and checks it against the release checksums. Then it does these things:
@@ -90,13 +90,13 @@ sudo apt install ./Troupe_<version>_amd64.deb
 
 ### Arch Linux (AUR)
 
-Troupe is in the AUR as `troupe`. Install it with your AUR helper. For example:
+The AUR package still has the old name, `termul-manager`. It installs Troupe. Install it with your AUR helper. For example:
 
 ```bash
-yay -S troupe
+yay -S termul-manager
 ```
 
-The package was called `termul-manager` before 0.5.0. The `troupe` package replaces it.
+A package with the new name, `troupe`, is planned but is not on the AUR yet.
 
 ## Updates
 

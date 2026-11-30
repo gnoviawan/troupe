@@ -10,16 +10,44 @@ use parking_lot::Mutex;
 
 use crate::acp::config::{AgentId, SessionId};
 use crate::acp::manager::{AcpManager, StartedPrompt};
-use crate::acp::orchestrator::engine::{OrchestratorEngine, StartProgress};
+use crate::acp::orchestrator::engine::OrchestratorEngine;
 use crate::acp::orchestrator::run::{
     bounded, ChildRun, QueuedPrompt, RunBody, RunEnd, RunId, StopError, StopOrigin, StopOutcome,
 };
+use crate::acp::orchestrator::tasks::TaskRunOutcome;
 use crate::acp::orchestrator::wake::{WakeNotice, WakeRun};
 use crate::acp::subagents::{Subagent, SubagentWorkspaceMode};
 
 /// After a stop, how long the cancel has to settle before the child is
 /// killed outright.
 const STOP_BACKSTOP: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// What a start has made so far, for the cleanup of a start that fails or
+/// is cancelled partway.
+#[derive(Default)]
+pub(super) struct StartProgress {
+    pub(super) child: Option<AgentId>,
+    /// `(repository root, worktree path, branch)`.
+    pub(super) worktree: Option<(String, String, String)>,
+    /// Set by the cleanup: a worktree finished after it is removed by the
+    /// task that made it.
+    pub(super) abandoned: bool,
+    /// The announce card was submitted, so the chat may show the run.
+    pub(super) announced: bool,
+}
+
+/// A held capacity slot; dropping it frees the slot.
+pub(super) struct Reservation {
+    pub(super) engine: Arc<OrchestratorEngine>,
+    pub(super) run: RunId,
+    pub(super) cancel: tokio_util::sync::CancellationToken,
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        self.engine.ledger.lock().starting.remove(&self.run);
+    }
+}
 
 impl OrchestratorEngine {
     /// Clean up a start that failed, timed out or was cancelled. Nothing
@@ -34,6 +62,7 @@ impl OrchestratorEngine {
         progress: &Mutex<StartProgress>,
         end: RunEnd,
     ) {
+        let graph_end = end.clone();
         let (child, worktree, announced) = {
             let mut progress = progress.lock();
             progress.abandoned = true;
@@ -43,8 +72,13 @@ impl OrchestratorEngine {
                 progress.announced,
             )
         };
-        {
+        let root = {
             let mut ledger = self.ledger.lock();
+            let root = ledger
+                .runs
+                .get(run)
+                .map(|entry| entry.root.clone())
+                .or_else(|| ledger.starting.get(run).map(|start| start.root.clone()));
             if !announced {
                 ledger.remove(run);
             } else if let Some(entry) = ledger.runs.get_mut(run) {
@@ -53,7 +87,8 @@ impl OrchestratorEngine {
                     entry.workspace.branch = None;
                 }
             }
-        }
+            root
+        };
         if let Some(child) = child {
             self.manager.kill_detached(&child);
         }
@@ -62,6 +97,21 @@ impl OrchestratorEngine {
         }
         if announced {
             self.finish(run, end).await;
+        } else if let Some(root) = root {
+            let outcome = match graph_end {
+                RunEnd::Completed => TaskRunOutcome::Completed {
+                    result: None,
+                    at_ms: now_millis(),
+                },
+                RunEnd::Cancelled => TaskRunOutcome::Cancelled {
+                    at_ms: now_millis(),
+                },
+                RunEnd::Failed(_) => TaskRunOutcome::Failed {
+                    at_ms: now_millis(),
+                },
+            };
+            let effects = self.note_task_graph_settle(&root, run, outcome);
+            self.after_run_settled(&root, effects).await;
         }
     }
 
@@ -251,7 +301,8 @@ impl OrchestratorEngine {
     /// stat, send the settle card with the result the watcher captured, and
     /// enqueue a wake notice for the root chat when applicable.
     pub(super) async fn finish(self: &Arc<Self>, run: &RunId, end: RunEnd) {
-        let (parent_agent, mut record, content, base_commit, wake_draft) = {
+        let graph_end = end.clone();
+        let (parent_agent, mut record, content, base_commit, root, wake_draft, graph_effects) = {
             let mut ledger = self.ledger.lock();
             let Some(entry) = ledger.runs.get_mut(run) else {
                 return;
@@ -262,7 +313,8 @@ impl OrchestratorEngine {
                 (RunEnd::Cancelled, None) => true,
                 (RunEnd::Cancelled, Some(StopOrigin::Parent | StopOrigin::User)) => false,
             };
-            if !entry.settle(end, now_millis()) {
+            let settled_at = now_millis();
+            if !entry.settle(end, settled_at) {
                 return;
             }
             let waiters = std::mem::take(&mut entry.waiters);
@@ -280,6 +332,15 @@ impl OrchestratorEngine {
                 .filter(|_| entry.workspace.mode == SubagentWorkspaceMode::Worktree);
             let root = entry.root.clone();
             let summary = entry.summary();
+            let graph_outcome = match graph_end {
+                RunEnd::Completed => TaskRunOutcome::Completed {
+                    result: summary.result.clone(),
+                    at_ms: settled_at,
+                },
+                RunEnd::Cancelled => TaskRunOutcome::Cancelled { at_ms: settled_at },
+                RunEnd::Failed(_) => TaskRunOutcome::Failed { at_ms: settled_at },
+            };
+            let graph_effects = self.note_task_graph_settle(&root, run, graph_outcome);
             let wake_draft = (should_wake && entry.parent_run.is_none()).then(|| {
                 (
                     root.clone(),
@@ -295,6 +356,7 @@ impl OrchestratorEngine {
                         result: summary.result,
                         error: summary.error,
                         workspace: summary.workspace,
+                        graph_line: None,
                     },
                 )
             });
@@ -302,8 +364,24 @@ impl OrchestratorEngine {
             // A full idle window starts at the settle, not at the parent's
             // last own turn.
             ledger.touch_parent(&parent_agent);
-            (parent_agent, record, content, base_commit, wake_draft)
+            (
+                parent_agent,
+                record,
+                content,
+                base_commit,
+                root,
+                wake_draft,
+                graph_effects,
+            )
         };
+        let graph_line = graph_effects.wake_line();
+        {
+            let engine = self.clone();
+            let root = root.clone();
+            self.handle.spawn(async move {
+                engine.after_run_settled(&root, graph_effects).await;
+            });
+        }
         if let Some(workspace) = &mut record.workspace {
             if workspace.mode == SubagentWorkspaceMode::Worktree {
                 if let Some(path) = workspace.path.clone() {
@@ -356,8 +434,14 @@ impl OrchestratorEngine {
                 .get(run)
                 .is_some_and(|entry| entry.stop_origin == Some(StopOrigin::ChatClosed));
             if !closed_meanwhile {
-                if let WakeNotice::Settled { workspace, .. } = &mut notice {
+                if let WakeNotice::Settled {
+                    workspace,
+                    graph_line: notice_graph_line,
+                    ..
+                } = &mut notice
+                {
                     *workspace = updated_workspace;
+                    *notice_graph_line = graph_line;
                 }
                 self.enqueue_and_deliver(root, notice);
             }
@@ -378,7 +462,18 @@ impl OrchestratorEngine {
         let (cancel, starting) = {
             let mut ledger = self.ledger.lock();
             let starting = ledger.starting.get(run).map(|start| start.cancel.clone());
-            let entry = ledger.runs.get_mut(run)?;
+            let Some(entry) = ledger.runs.get_mut(run) else {
+                let cancel = starting?;
+                if !ledger
+                    .starting
+                    .get(run)
+                    .is_some_and(|start| start.root == root)
+                {
+                    return None;
+                }
+                cancel.cancel();
+                return Some(Ok(StopOutcome::Sent));
+            };
             if entry.root != root {
                 return None;
             }
@@ -470,6 +565,7 @@ impl OrchestratorEngine {
             (ledger.live_runs_of_root(root), starts)
         };
         self.wake.dispose_root(root);
+        self.drop_task_graph(root);
         if starts > 0 {
             log::info!(
                 "[orchestrator] chat {} closed: cancelled {starts} start(s)",
@@ -533,7 +629,15 @@ impl OrchestratorEngine {
                 for waiter in std::mem::take(&mut entry.waiters) {
                     let _ = waiter.send(());
                 }
+                let root = entry.root.clone();
                 let (_, record, content) = settle_card(entry);
+                self.note_task_graph_settle(
+                    &root,
+                    run,
+                    TaskRunOutcome::Cancelled {
+                        at_ms: now_millis(),
+                    },
+                );
                 cards.push((record, content));
             }
             let roots: std::collections::BTreeSet<String> = runs

@@ -453,7 +453,9 @@ export const automationRoutesScenarios: Scenario[] = [
       ev('runSteps', 'run/1'),
       ev('markSeen', ID),
       ev('listAgents'),
-      ev('listSecrets', 'proj 1')
+      ev('listSecrets', 'proj 1'),
+      ev('setSecret', 'proj 1', 'API KEY/é', 'not-a-real-value'),
+      ev('deleteSecret', 'proj 1', 'API KEY/é')
     ]
   }
 ]

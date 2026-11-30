@@ -535,9 +535,8 @@ impl State {
         };
         let issues = editor.draft.issues.clone();
         log::info!(
-            "[automations] saved {} ops on {}: revision {}",
+            "[automations] saved {} ops: revision {}",
             editor.draft.pending_ops().len(),
-            automation.id,
             automation.revision
         );
         editor.draft = draft::reduce(&editor.draft, Action::Saved { automation, issues });
@@ -588,7 +587,7 @@ impl State {
             .as_ref()
             .map(|e| e.draft.base.id.as_str());
         if open != Some(id.as_str()) {
-            log::info!("[automations] dropped a {tag:?} reply for {id}: its editor is gone");
+            log::info!("[automations] dropped an editor reply: its editor is gone");
             return;
         }
         match tag {

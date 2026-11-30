@@ -30,9 +30,28 @@ export async function loader({ params }: Route.LoaderArgs) {
 
 const mdxComponents = getMDXComponents()
 
+// fumadocs-ui's PageLastUpdate fills in the date only after hydration. This
+// one renders it into the prerendered HTML. A fixed locale and time zone keep
+// the server and client text the same.
+function LastUpdated({ date }: { date: Date }) {
+  return (
+    <p className="text-sm text-fd-muted-foreground">
+      Last updated:{' '}
+      <time dateTime={date.toISOString()}>
+        {date.toLocaleDateString('en-US', {
+          year: 'numeric',
+          month: 'long',
+          day: 'numeric',
+          timeZone: 'UTC'
+        })}
+      </time>
+    </p>
+  )
+}
+
 const clientLoader = browserCollections.docs.createClientLoader({
   component(
-    { toc, frontmatter, default: Mdx },
+    { toc, frontmatter, default: Mdx, lastModified },
     {
       canonicalUrl,
       markdownUrl,
@@ -66,6 +85,7 @@ const clientLoader = browserCollections.docs.createClientLoader({
         <DocsBody>
           <Mdx components={mdxComponents} />
         </DocsBody>
+        {lastModified && <LastUpdated date={new Date(lastModified)} />}
       </DocsPage>
     )
   }

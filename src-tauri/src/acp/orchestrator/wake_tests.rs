@@ -435,7 +435,11 @@ async fn recorded_wake_content_carries_structured_subagent_update_meta() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     let wakes = h.recorded_wake_blocks().await;
-    assert_eq!(wakes.len(), 1, "settled + message + question batch into one wake");
+    assert_eq!(
+        wakes.len(),
+        1,
+        "settled + message + question batch into one wake"
+    );
     let (turn_id, text, block) = &wakes[0];
     assert!(turn_id.starts_with(WAKE_TURN_PREFIX));
     assert!(text.starts_with(WAKE_PROMPT_HEADER));
@@ -475,8 +479,7 @@ async fn recorded_wake_content_carries_structured_subagent_update_meta() {
         ]
     });
     assert_eq!(
-        block["_meta"][SUBAGENT_UPDATE_META_KEY],
-        expected,
+        block["_meta"][SUBAGENT_UPDATE_META_KEY], expected,
         "recorded wake _meta"
     );
 }
@@ -758,6 +761,7 @@ fn format_wake_prompt_truncates_utf8_safely_and_includes_workspace_metadata() {
             base: Some("dev @ 1234567".to_string()),
             diff_stat: Some("2 files changed, +15 -3".to_string()),
         }),
+        graph_line: None,
     };
     let prompt = format_wake_prompt(&[notice]);
     assert_eq!(prompt.lines().next(), Some(WAKE_PROMPT_HEADER));
@@ -801,7 +805,11 @@ async fn a_resumed_run_wakes_the_parent_again_when_it_settles() {
 
     h.engine.finish(&run, RunEnd::Completed).await;
     let wakes = h.wait_for_wakes(2).await;
-    assert_eq!(wakes.len(), 2, "the second settle after a resume wakes again");
+    assert_eq!(
+        wakes.len(),
+        2,
+        "the second settle after a resume wakes again"
+    );
     assert!(wakes[1].1.contains("Resumed Run"), "body: {}", wakes[1].1);
 }
 
@@ -821,6 +829,7 @@ fn retry_backs_off_to_a_cap_and_resets_on_an_accepted_prompt() {
         result: Some("done".to_string()),
         error: None,
         workspace: None,
+        graph_line: None,
     };
     assert!(wake.enqueue(CHAT, notice));
 
@@ -883,12 +892,7 @@ fn ask_frame(token: &str, provisional: &str, question: &str) -> serde_json::Valu
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn message_parent_wakes_the_idle_parent_with_the_text() {
     let h = WakeHarness::with_turns(vec![]);
-    let run = h.seed_run(
-        "Researcher",
-        "Codex",
-        None,
-        WakeHarness::shared_workspace(),
-    );
+    let run = h.seed_run("Researcher", "Codex", None, WakeHarness::shared_workspace());
 
     h.engine
         .message_parent(
@@ -907,9 +911,7 @@ async fn message_parent_wakes_the_idle_parent_with_the_text() {
         "message wake shape: {body}"
     );
     assert!(
-        body.contains(
-            "Reply with subagent_send."
-        ),
+        body.contains("Reply with subagent_send."),
         "reply hint: {body}"
     );
 }
@@ -927,15 +929,10 @@ async fn message_parent_is_refused_for_a_plain_session_and_a_nested_run() {
     );
 
     let run = h.seed_run("Nested", "Codex", None, WakeHarness::shared_workspace());
-    h.engine
-        .ledger
-        .lock()
-        .runs
-        .get_mut(&run)
-        .unwrap()
-        .depth = 2;
+    h.engine.ledger.lock().runs.get_mut(&run).unwrap().depth = 2;
     assert_eq!(
-        h.engine.message_parent(child_caller(&run), "hi".to_string()),
+        h.engine
+            .message_parent(child_caller(&run), "hi".to_string()),
         Err(MessageParentError::Nested)
     );
     assert!(
@@ -1200,7 +1197,7 @@ async fn subagent_answer_for_another_chats_run_is_refused() {
 fn acknowledgement_drops_only_settled_notices_and_messages_never_dedupe() {
     let wake = WakeRegistry::new();
     let run_id = RunId("run-x".to_string());
-    let wake_run = | wake_run_id: &RunId | WakeRun {
+    let wake_run = |wake_run_id: &RunId| WakeRun {
         run_id: wake_run_id.clone(),
         title: "T".to_string(),
         agent_name: "A".to_string(),

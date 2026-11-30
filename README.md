@@ -2,9 +2,9 @@
 
 # 🖥️ Troupe
 
-**A modern, project-aware terminal manager built with Tauri**
+**Run every coding agent from one desktop app**
 
-Troupe treats workspaces as first-class citizens, allowing you to organize terminals by project with persistent sessions, snapshots, and a clean tabbed interface. Each project also gets ACP agent chats and Git and worktree tools, and the app adds SSH sessions and remote access from your phone.
+Troupe is a free, open-source desktop app for AI coding agents. Plan, review and ship with Claude Code, Codex, Gemini CLI and more, from your desk or phone. Each project gets its own terminals, agent chats, and Git and worktree tools.
 
 [![GitHub Stars](https://img.shields.io/github/stars/gnoviawan/troupe?style=social)](https://github.com/gnoviawan/troupe/stargazers)
 [![GitHub Issues](https://img.shields.io/github/issues/gnoviawan/troupe)](https://github.com/gnoviawan/troupe/issues)

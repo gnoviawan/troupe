@@ -44,3 +44,51 @@ fn the_fixture_triggers_read_back_as_sent() {
         assert_eq!(serde_json::to_value(&parsed).expect("value"), *trigger);
     }
 }
+
+#[test]
+fn secrets_go_out_as_the_web_transport_sends_them_and_never_print() {
+    let set = Call::SetSecret {
+        project_id: "p a".into(),
+        name: "API_KEY".into(),
+        value: SecretValue::new("hunter2"),
+    };
+    let route = set.route();
+    assert_eq!(route.method, Method::Put);
+    assert_eq!(route.path, "/api/automation-secrets");
+    assert_eq!(
+        route.body,
+        Some(json!({ "project_id": "p a", "name": "API_KEY", "value": "hunter2" }))
+    );
+    assert!(!format!("{set:?}").contains("hunter2"), "{set:?}");
+    let delete = Call::DeleteSecret {
+        project_id: "p a".into(),
+        name: "API_KEY".into(),
+    }
+    .route();
+    assert_eq!(delete.method, Method::Delete);
+    assert_eq!(
+        delete.path,
+        "/api/automation-secrets?project_id=p%20a&name=API_KEY"
+    );
+    assert_eq!(delete.body, None);
+}
+
+#[test]
+fn a_secret_route_s_body_never_prints() {
+    let route = Call::SetSecret {
+        project_id: "p".into(),
+        name: "K".into(),
+        value: SecretValue::new("hunter2"),
+    }
+    .route();
+    let text = format!("{route:?}");
+    assert!(
+        !text.contains("hunter2") && text.contains("<redacted>"),
+        "{text}"
+    );
+    let plain = Call::ListSecrets {
+        project_id: "p".into(),
+    }
+    .route();
+    assert!(format!("{plain:?}").contains("body: None"));
+}

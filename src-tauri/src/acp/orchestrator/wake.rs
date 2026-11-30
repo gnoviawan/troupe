@@ -78,6 +78,8 @@ pub(crate) enum WakeNotice {
         result: Option<String>,
         error: Option<String>,
         workspace: Option<SubagentWorkspace>,
+        /// Plain-text task-graph transition line; never part of the structured meta.
+        graph_line: Option<String>,
     },
     /// A message the run sent its orchestrator with `message_parent`.
     Message { run: WakeRun, message: String },
@@ -256,11 +258,9 @@ impl WakeRegistry {
             return;
         };
         mailbox.resolved_questions.insert(question_id.to_string());
-        mailbox.pending.retain(|notice| {
-            notice
-                .question_id()
-                .is_none_or(|id| id != question_id)
-        });
+        mailbox
+            .pending
+            .retain(|notice| notice.question_id().is_none_or(|id| id != question_id));
     }
 
     /// Claim the `Idle -> Starting` transition for `root` if notices are
@@ -854,7 +854,11 @@ struct UpdateRun<'a> {
 }
 
 #[derive(serde::Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 enum UpdateItem<'a> {
     Settled {
         #[serde(flatten)]
@@ -910,14 +914,19 @@ fn wake_update_meta(notices: &[WakeNotice]) -> Meta {
                 result,
                 error,
                 workspace,
+                ..
             } => UpdateItem::Settled {
                 run: update_run(run),
                 state: state_label(*state),
                 excerpt: non_empty(result.as_ref())
                     .map(|result| truncate_utf8_bytes(result, MAX_UPDATE_RESULT_BYTES).0),
                 error: non_empty(error.as_ref()),
-                branch: workspace.as_ref().and_then(|w| non_empty(w.branch.as_ref())),
-                diff_stat: workspace.as_ref().and_then(|w| non_empty(w.diff_stat.as_ref())),
+                branch: workspace
+                    .as_ref()
+                    .and_then(|w| non_empty(w.branch.as_ref())),
+                diff_stat: workspace
+                    .as_ref()
+                    .and_then(|w| non_empty(w.diff_stat.as_ref())),
             },
             WakeNotice::Message { run, message } => UpdateItem::Message {
                 run: update_run(run),
@@ -953,6 +962,7 @@ pub(crate) fn format_wake_prompt(notices: &[WakeNotice]) -> String {
                 result,
                 error,
                 workspace,
+                graph_line,
             } => {
                 let _ = write!(
                     out,
@@ -962,6 +972,9 @@ pub(crate) fn format_wake_prompt(notices: &[WakeNotice]) -> String {
                     run.agent_name,
                     state_label(*state),
                 );
+                if let Some(graph_line) = graph_line {
+                    let _ = write!(out, "\n{graph_line}");
+                }
                 if let Some(ws) = workspace {
                     if let Some(path) = &ws.path {
                         let _ = write!(out, "\nWorkspace path: {path}");
@@ -1021,9 +1034,7 @@ pub(crate) fn format_wake_prompt(notices: &[WakeNotice]) -> String {
                         let _ = write!(out, "\n- {option}");
                     }
                 }
-                out.push_str(
-                    "\nYou may answer it with subagent_answer, or leave it for the user.",
-                );
+                out.push_str("\nYou may answer it with subagent_answer, or leave it for the user.");
             }
         }
     }

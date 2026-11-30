@@ -9,7 +9,7 @@ export default {
   async prerender({ getStaticPaths }) {
     const paths = getStaticPaths()
 
-    for await (const entry of glob('**/*.mdx', { cwd: 'content/docs' })) {
+    for await (const entry of glob(['**/*.mdx', '**/*.md'], { cwd: 'content/docs' })) {
       const slugs = getSlugs(entry)
       paths.push(`/${slugs.join('/')}`, `/llms.mdx/${[...slugs, 'content.md'].join('/')}`)
     }

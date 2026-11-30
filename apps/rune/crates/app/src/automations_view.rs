@@ -387,7 +387,7 @@ fn detail_body(s: &State, t: &'static Tokens, detail: &Detail, phone: bool) -> E
                         .icon(glyph("KeyRound"))
                         .build(t)
                         .key("automation-secrets")
-                        .on_press(|s: &mut State| s.toast_later("Automation secrets")),
+                        .on_press(|s: &mut State| s.automation_open_secrets()),
                 ),
         );
     let runs = ui.runs.of(&a.id);
@@ -612,8 +612,9 @@ fn run_list(t: &Tokens, runs: Option<&Vec<Run>>) -> El {
         }))
 }
 
-/// The delete confirm (`AutomationDetail`'s `ConfirmDialog`).
+/// The delete confirm (`AutomationDetail`'s `ConfirmDialog`) and the Secrets dialog.
 pub fn dialogs(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
+    crate::automation_secrets::dialog(s, t, layer);
     if !s.overlays.is_open(DELETE_CONFIRM) {
         return;
     }

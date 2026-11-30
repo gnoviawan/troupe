@@ -580,6 +580,9 @@ pub(super) fn load_jsonl(
     repair_torn_tail: bool,
 ) -> Result<Vec<PersistedEventRecord>> {
     let bytes = fs::read(path)?;
+    // A long chat's log parses into GBs of transient values; schedule a heap
+    // trim so glibc returns them once the caller drops the records (#2251).
+    crate::heap_trim::note_read(bytes.len());
     let mut records = Vec::new();
     let mut offset = 0usize;
     while offset < bytes.len() {

@@ -2,6 +2,7 @@ import { act, render, waitFor } from '@testing-library/react'
 import type { Editor } from '@tiptap/core'
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { canvasToken } from '@/lib/composer/canvas-tokens'
 import {
   displayOffsetToDocOffset,
   docOffsetToDisplayOffset,
@@ -135,6 +136,23 @@ describe('ChatComposerEditor.handlePaste', () => {
     // The path attr is seeded from getSkillPaths (patch 6: pasted pills get
     // known paths so buildPromptParts doesn't throw "missing a path").
     expect(pill.getAttribute('data-skill-path')).toBe('/abs/SKILL.md')
+  })
+
+  it('pastes a canvas-only clipboard as a canvas pill, not as sentinel text', async () => {
+    const { getByEditor } = mountEditor()
+    await waitFor(() => expect(getByEditor()).toBeTruthy())
+
+    setComposerValue('x ')
+    const editor = getByEditor()
+    const token = canvasToken({ label: 'Hero', ids: ['18446744073709551615'] })
+    act(() => {
+      editor.view.dom.dispatchEvent(pasteEvent(token))
+    })
+
+    await waitFor(() => expect(document.querySelector('[data-canvas-pill="true"]')).toBeTruthy())
+    const pill = document.querySelector('[data-canvas-pill="true"]') as HTMLElement
+    expect(pill.getAttribute('data-canvas-ids')).toBe('18446744073709551615')
+    expect(getComposerValue()).toContain(token)
   })
 
   it('falls through to plain-text paste on a malformed (unclosed) sentinel clipboard without throwing', async () => {

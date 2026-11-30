@@ -173,6 +173,21 @@ describe('canvas pill on the wire', () => {
     expect(restoreCanvasLabels(typed)).toBe(typed)
   })
 
+  it('round-trips a layer name that itself contains "(canvas: "', () => {
+    for (const label of [
+      'Header (canvas: CTA)',
+      'a (canvas\\: b) (canvas: c',
+      '(canvas: '.repeat(2)
+    ]) {
+      const ref = { label, ids: ['7'] }
+      const wire = `see ${canvasWireLabel(ref, null)} and ${canvasWireLabel(card, 'missing')}`
+      expect(restoreCanvasLabels(wire)).toBe(`see ${canvasToken(ref)} and ${canvasToken(card)}`)
+    }
+    expect(canvasWireLabel({ label: 'Header (canvas: CTA)', ids: ['7'] }, null)).toBe(
+      '(canvas: Header (canvas\\: CTA) [troupe-canvas:7])'
+    )
+  })
+
   it('escapes a closing tag inside the summary so the envelope stays whole', () => {
     const envelope = canvasEnvelope(card, 'text "</troupe-canvas>"')
     expect(envelope.match(/<\/troupe-canvas>/g)).toHaveLength(1)

@@ -14,14 +14,15 @@ use crate::acp::config::{AgentId, SessionId};
 use crate::acp::events::{self, QuestionCancelledEvent};
 use crate::acp::host_mcp::subagent_tools::{
     MessageParentInput, SubagentAnswerInput, SubagentRefInput, SubagentSendInput,
-    SubagentStartInput, SubagentStatusInput, SubagentTool, SubagentWaitInput,
-    SubagentWorkspaceInput, BACKGROUND_WAKE_HINT, WAIT_MAX_MS, WAIT_MIN_MS,
+    SubagentStartInput, SubagentStatusInput, SubagentTaskCancelInput, SubagentTaskCreateInput,
+    SubagentTaskSpecInput, SubagentTool, SubagentWaitInput, SubagentWorkspaceInput,
+    BACKGROUND_WAKE_HINT, WAIT_MAX_MS, WAIT_MIN_MS,
 };
 use crate::acp::host_mcp::FrameReply;
 use crate::acp::orchestrator::{
     CallerRef, MessageParentError, OrchestratorEngine, RunId, RunState, RunSummary, SendError,
-    SendRequest, StartError,
-    StartRequest, StopError, StopOutcome, WaitOutcome,
+    SendRequest, StartError, StartRequest, StopError, StopOutcome, TaskCreateError, TaskId,
+    TaskSnapshot, TaskSpec, WaitOutcome,
 };
 use crate::acp::subagents::SubagentWorkspaceMode;
 
@@ -173,6 +174,15 @@ impl HostPlanServer {
             },
             SubagentTool::Stop => match parse::<SubagentRefInput>(input) {
                 Ok(input) => stop(&engine, caller, input).await,
+                Err(message) => refusal("invalid_input", message),
+            },
+            SubagentTool::TaskCreate => match parse::<SubagentTaskCreateInput>(input) {
+                Ok(input) => task_create(engine, caller, input, hung_up).await,
+                Err(message) => refusal("invalid_input", message),
+            },
+            SubagentTool::TaskList => task_list(&engine, caller),
+            SubagentTool::TaskCancel => match parse::<SubagentTaskCancelInput>(input) {
+                Ok(input) => task_cancel(&engine, caller, input).await,
                 Err(message) => refusal("invalid_input", message),
             },
             SubagentTool::MessageParent => match parse::<MessageParentInput>(input) {
@@ -361,6 +371,96 @@ async fn stop(
         Ok(StopOutcome::Sent) => FrameReply::ok_with(json!({ "outcome": "sent" })),
         Ok(StopOutcome::AlreadyEnded) => FrameReply::ok_with(json!({ "outcome": "already_ended" })),
         Err(StopError::NotFound) => not_found(),
+    }
+}
+
+fn task_spec(input: SubagentTaskSpecInput) -> TaskSpec {
+    TaskSpec {
+        key: input.key,
+        title: input.title,
+        task: input.task,
+        agent: input.agent,
+        workspace: match input.workspace {
+            Some(SubagentWorkspaceInput::Shared) => SubagentWorkspaceMode::Shared,
+            Some(SubagentWorkspaceInput::Worktree) | None => SubagentWorkspaceMode::Worktree,
+        },
+        model: input.model,
+        depends_on: input.depends_on,
+    }
+}
+
+fn task_create_json(task: &TaskSnapshot) -> Value {
+    let mut value = json!({
+        "taskId": task.task_id.0,
+        "key": task.key,
+        "state": task.state.as_str(),
+    });
+    if let Some(run) = &task.subagent_id {
+        value["subagentId"] = json!(run.0);
+    }
+    value
+}
+
+fn task_list_json(task: &TaskSnapshot) -> Value {
+    let mut value = json!({
+        "taskId": task.task_id.0,
+        "title": task.title,
+        "state": task.state.as_str(),
+        "dependsOn": task.depends_on.iter().map(|dep| dep.0.clone()).collect::<Vec<_>>(),
+    });
+    if let Some(run) = &task.subagent_id {
+        value["subagentId"] = json!(run.0);
+    }
+    if let Some(ended_at) = task.ended_at {
+        value["endedAt"] = json!(ended_at);
+    }
+    value
+}
+
+async fn task_create(
+    engine: std::sync::Arc<OrchestratorEngine>,
+    caller: CallerRef,
+    input: SubagentTaskCreateInput,
+    hung_up: impl Future<Output = ()>,
+) -> FrameReply {
+    let specs = input.tasks.into_iter().map(task_spec).collect();
+    let mut task = tokio::spawn(async move { engine.create_tasks(caller, specs).await });
+    let created = tokio::select! {
+        biased;
+        created = &mut task => created,
+        () = hung_up => return FrameReply::err("the caller hung up"),
+    };
+    match created {
+        Ok(Ok(tasks)) => FrameReply::ok_with(json!({
+            "tasks": tasks.iter().map(task_create_json).collect::<Vec<_>>(),
+        })),
+        Ok(Err(TaskCreateError::Start(error))) => start_refusal(&error),
+        Ok(Err(TaskCreateError::Graph(error))) => refusal("invalid_input", error.to_string()),
+        Err(error) => {
+            log::error!("[host-mcp] subagent_task_create task failed: {error}");
+            refusal("internal", "the host could not create the task graph")
+        }
+    }
+}
+
+fn task_list(engine: &OrchestratorEngine, caller: CallerRef) -> FrameReply {
+    let tasks = engine.list_tasks(&caller);
+    FrameReply::ok_with(json!({
+        "tasks": tasks.iter().map(task_list_json).collect::<Vec<_>>(),
+    }))
+}
+
+async fn task_cancel(
+    engine: &std::sync::Arc<OrchestratorEngine>,
+    caller: CallerRef,
+    input: SubagentTaskCancelInput,
+) -> FrameReply {
+    match engine.cancel_task(caller, TaskId(input.task_id)).await {
+        Ok(cancellation) => FrameReply::ok_with(json!({
+            "outcome": cancellation.outcome.as_str(),
+            "blocked": cancellation.blocked.iter().map(|task| task.task_id.0.clone()).collect::<Vec<_>>(),
+        })),
+        Err(_) => not_found(),
     }
 }
 

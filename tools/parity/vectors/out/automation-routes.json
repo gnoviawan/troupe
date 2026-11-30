@@ -366,6 +366,49 @@
      "commandId": false
     },
     "state": null
+   },
+   {
+    "event": {
+     "action": "setSecret",
+     "args": [
+      "proj 1",
+      "API KEY/é",
+      "not-a-real-value"
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "result": {
+     "kind": "http",
+     "method": "PUT",
+     "path": "/api/automation-secrets",
+     "body": {
+      "project_id": "proj 1",
+      "name": "API KEY/é",
+      "value": "not-a-real-value"
+     },
+     "commandId": false
+    },
+    "state": null
+   },
+   {
+    "event": {
+     "action": "deleteSecret",
+     "args": [
+      "proj 1",
+      "API KEY/é"
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "result": {
+     "kind": "http",
+     "method": "DELETE",
+     "path": "/api/automation-secrets?project_id=proj%201&name=API%20KEY%2F%C3%A9",
+     "body": null,
+     "commandId": false
+    },
+    "state": null
    }
   ]
  }

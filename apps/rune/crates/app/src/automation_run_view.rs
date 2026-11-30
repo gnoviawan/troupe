@@ -83,18 +83,28 @@ pub(crate) fn run_view(s: &State, t: &'static Tokens, run: &Run, phone: bool) ->
                         .truncate(),
                 ),
         );
+    let gated = !s.writes_admitted();
     if run.status == RunStatus::Running {
-        header = header.child(
+        header = header.child(ui::write_gate(
+            t,
+            gated,
             Button::new("Cancel run")
                 .variant(ButtonVariant::Outline)
                 .size(ButtonSize::Sm)
-                .disabled(ui.cancelling)
+                .disabled(gated || ui.cancelling)
                 .build(t)
                 .key("automation-cancel-run")
                 .on_press(|s: &mut State| s.automation_cancel_run()),
-        );
+        ));
     }
     let mut notes: Vec<El> = Vec::new();
+    if gated && run.status == RunStatus::Running {
+        notes.push(
+            text(ui::READ_ONLY_SERVER_REASON)
+                .font(TEXT_XS)
+                .color(c.muted_foreground),
+        );
+    }
     if let Some(reason) = &run.stop_reason {
         notes.push(text(reason.clone()).font(TEXT_XS).color(c.destructive));
     }
@@ -159,9 +169,35 @@ pub(crate) fn run_view(s: &State, t: &'static Tokens, run: &Run, phone: bool) ->
                 .children(notes),
         );
     }
-    page.child(el().w_full().grow(1.0).min_h(0.0).child(canvas))
-        .child(step_list(t, run, &overlay, steps.is_none(), ui, phone))
+    let inspector = crate::automation_run_inspector::run_inspector(
+        s,
+        t,
+        run,
+        &overlay,
+        steps.map(Vec::as_slice),
+        phone,
+    );
+    let mut stage = el().w_full().grow(1.0).min_h(0.0).child(canvas);
+    match (inspector, phone) {
+        (Some(panel), false) => {
+            stage = stage.child(
+                panel
+                    .pin(None, Some(12.0), Some(12.0), Some(12.0))
+                    .w(INSPECTOR_W),
+            );
+            page.child(stage)
+                .child(step_list(t, run, &overlay, steps.is_none(), ui, phone))
+        }
+        // The phone sheet takes the step list's place.
+        (Some(panel), true) => page.child(stage).child(panel.w_full().max_h(420.0)),
+        (None, _) => page
+            .child(stage)
+            .child(step_list(t, run, &overlay, steps.is_none(), ui, phone)),
+    }
 }
+
+/// `INSPECTOR_INSET`'s panel width.
+const INSPECTOR_W: f32 = 320.0;
 
 fn step_list(
     t: &Tokens,

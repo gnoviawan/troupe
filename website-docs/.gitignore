@@ -8,3 +8,6 @@
 
 # Downloaded from the latest release at deploy time (deploy-landing.yml).
 /public/openapi.yaml
+
+# Generated from ../CHANGELOG.md (scripts/sync-changelog.ts).
+/content/docs/changelog.md

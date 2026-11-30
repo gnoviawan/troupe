@@ -56,7 +56,8 @@ vi.mock('@/stores/updater-store', () => ({
 }))
 
 vi.mock('@/lib/tauri-updater-api', () => ({
-  isAurUpdateMode: vi.fn(() => false)
+  isAurUpdateMode: vi.fn(() => false),
+  AUR_UPDATE_COMMAND: 'yay -S termul-manager'
 }))
 
 const confirmMock = vi.fn(async (_message: string, _options?: unknown) => true)
@@ -254,7 +255,7 @@ describe('UpdateAvailableToast channel-aware labeling', () => {
     expect(renderToStaticMarkup(opts.action.label)).toContain('Open download page')
   })
 
-  it('tells AUR installs to update with yay -S troupe', async () => {
+  it('tells AUR installs to update with yay -S termul-manager', async () => {
     vi.mocked(isAurUpdateMode).mockReturnValueOnce(true)
     showUpdateToast('0.5.0')
     const action = lastToastAction(vi.mocked(toast.success))
@@ -263,7 +264,7 @@ describe('UpdateAvailableToast channel-aware labeling', () => {
 
     expect(downloadUpdate).not.toHaveBeenCalled()
     expect(vi.mocked(toast.info)).toHaveBeenCalledWith('Run in terminal', {
-      description: 'yay -S troupe'
+      description: 'yay -S termul-manager'
     })
   })
 })

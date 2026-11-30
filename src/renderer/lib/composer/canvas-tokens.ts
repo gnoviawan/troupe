@@ -153,9 +153,15 @@ const CANVAS_GAP_NOTES = {
 /** Why a mentioned layer's details are not in the send. */
 export type CanvasGap = keyof typeof CANVAS_GAP_NOTES
 
+// A layer name can itself contain `(canvas: `, which would end the label
+// early on restore. The wire adds one backslash to every `(canvas\*: ` in the
+// name and the restore takes one away, so any name round-trips exactly.
+const escapeLabel = (label: string): string => label.replace(/\(canvas(\\*): /g, '(canvas\\$1: ')
+const unescapeLabel = (label: string): string => label.replace(/\(canvas\\(\\*): /g, '(canvas$1: ')
+
 export function canvasWireLabel(ref: CanvasRef, gap: CanvasGap | null): string {
   const note = gap ? CANVAS_GAP_NOTES[gap] : ''
-  return `(canvas: ${ref.label}${note} [troupe-canvas:${canvasRefKey(ref)}])`
+  return `(canvas: ${escapeLabel(ref.label)}${note} [troupe-canvas:${canvasRefKey(ref)}])`
 }
 
 // The tempered label stops a typed `(canvas: ` earlier on the line from
@@ -166,7 +172,8 @@ const LABEL_RE =
 /** The inverse of {@link canvasWireLabel} for a restored chat: each label becomes its pill. */
 export function restoreCanvasLabels(text: string): string {
   if (!text.includes('[troupe-canvas:')) return text
-  return text.replace(LABEL_RE, (label, name: string, _note, ids: string) => {
+  return text.replace(LABEL_RE, (label, escaped: string, _note, ids: string) => {
+    const name = unescapeLabel(escaped)
     const ref = { label: name, ids: ids.split(',') }
     return decode(`${name}${CANVAS_TOKEN_SEP}${ids}`) ? canvasToken(ref) : label
   })

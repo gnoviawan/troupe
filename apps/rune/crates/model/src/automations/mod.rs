@@ -8,6 +8,7 @@
 pub mod draft;
 pub mod format;
 pub mod gestures;
+pub mod inspect;
 pub mod kinds;
 pub mod layout;
 pub mod ops;

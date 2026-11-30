@@ -65,7 +65,13 @@ export function MobileWorkspaceShell({
   const { closeTerminal, renameTerminal } = useTerminalActions()
 
   return (
-    <div className="flex h-dvh flex-col overflow-hidden bg-background pt-[env(safe-area-inset-top)]">
+    <div className="fixed inset-0 flex flex-col overflow-hidden bg-background pt-[env(safe-area-inset-top)]">
+      {/* `fixed inset-0` (not `h-dvh`): html/body lock to `height: 100%;
+          overflow: hidden`, so on mobile Chrome when the visible viewport is
+          taller than the ICB (dynamic toolbar / `viewport-fit=cover`) an
+          in-flow `h-dvh` root is clipped by `body` and focus scrolls `body`.
+          `fixed inset-0` tracks the dynamic visible viewport directly without
+          clipping or leaving an empty band when the toolbar collapses. */}
       {/* pt-[env(safe-area-inset-top)] (Story 7, QA F2): with
           `viewport-fit=cover` the webview extends under the notch; the shell
           root pads by the top inset so the header's 44px buttons clear

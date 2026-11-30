@@ -3,6 +3,7 @@
   "pages": [
     "index",
     "install",
+    "agent-quickstart",
     "first-project",
     "tour",
     "projects",

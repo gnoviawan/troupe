@@ -28,6 +28,8 @@ mod send;
 mod settings;
 mod sinks;
 mod stored_agents;
+mod task_engine;
+mod tasks;
 mod wake;
 mod worktree;
 
@@ -44,6 +46,10 @@ pub use run::{
 };
 #[allow(unused_imports)]
 pub use settings::{OrchestratorSettings, SettingsInput};
+#[allow(unused_imports)]
+pub use task_engine::TaskCreateError;
+#[allow(unused_imports)]
+pub use tasks::{TaskGraphError, TaskId, TaskSnapshot, TaskSpec, TaskState};
 pub use wake::WakeSink;
 
 use std::path::PathBuf;

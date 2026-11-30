@@ -71,6 +71,18 @@ describe('parseCanvasJson', () => {
     const value = parseCanvasJson(`{"id":${BIG_ID},"n":3,"name":"id 12345678901234567"}`)
     expect(value).toEqual({ id: BIG_ID, n: 3, name: 'id 12345678901234567' })
   })
+
+  it('reads a long fraction or exponent as a number and still keeps the u64 id', () => {
+    const value = parseCanvasJson(
+      `{"id":${BIG_ID},"width":0.12345678901234568,"x":-1.2345678901234567e+30,"y":-12345678901234567}`
+    )
+    expect(value).toEqual({
+      id: BIG_ID,
+      width: 0.12345678901234568,
+      x: -1.2345678901234567e30,
+      y: '-12345678901234567'
+    })
+  })
 })
 
 describe('readCanvasMentionTargets', () => {

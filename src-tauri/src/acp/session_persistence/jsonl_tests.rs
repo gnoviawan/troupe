@@ -145,3 +145,17 @@ fn first_record_probe_agrees_with_load_jsonl() {
         let _ = fs::remove_dir_all(dir);
     }
 }
+
+/// #2251: a full log read of a long chat schedules a heap trim, even when the
+/// log turns out corrupt (its read buffer is freed either way).
+#[test]
+fn large_log_read_schedules_a_heap_trim() {
+    let size = crate::heap_trim::LARGE_READ_BYTES as usize + 1;
+    let mut bytes = vec![b'x'; size - 1];
+    bytes.push(b'\n');
+    let (dir, path) = temp_file("large-read", &bytes);
+    let before = crate::heap_trim::noted_bytes();
+    let _ = load_jsonl(&path, "s", false);
+    assert!(crate::heap_trim::noted_bytes() - before >= size as u64);
+    let _ = fs::remove_dir_all(dir);
+}

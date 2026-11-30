@@ -672,7 +672,7 @@ fn without_a_host_the_browser_tool_is_advertised_fail_closed() {
     }
 }
 
-const HOST_TOOLS: [&str; 27] = [
+const HOST_TOOLS: [&str; 30] = [
     "ask_user",
     "mcp_install",
     "message_parent",
@@ -699,6 +699,9 @@ const HOST_TOOLS: [&str; 27] = [
     "subagent_start",
     "subagent_status",
     "subagent_stop",
+    "subagent_task_cancel",
+    "subagent_task_create",
+    "subagent_task_list",
     "subagent_wait",
 ];
 
@@ -778,7 +781,10 @@ async fn tools_list_carries_figcraft_tools_by_name_with_the_canvas_tag() {
             .filter(|name| !HOST_TOOLS.contains(name))
             .collect();
         canvas.sort_unstable();
-        for name in HOST_TOOLS.iter().filter(|name| name.starts_with("subagent_")) {
+        for name in HOST_TOOLS
+            .iter()
+            .filter(|name| name.starts_with("subagent_"))
+        {
             assert!(
                 tools.iter().any(|tool| tool["name"] == *name),
                 "{name} is advertised"

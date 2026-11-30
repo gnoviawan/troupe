@@ -126,7 +126,7 @@ describe('VersionCard', () => {
 
   it('shows the AUR command and no button for an AUR install', () => {
     renderCard({ updateAvailable: true, version: '0.5.1' }, true)
-    expect(screen.getByText('yay -S troupe')).toBeInTheDocument()
+    expect(screen.getByText('yay -S termul-manager')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Download' })).not.toBeInTheDocument()
   })
 

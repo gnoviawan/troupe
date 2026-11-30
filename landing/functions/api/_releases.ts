@@ -43,8 +43,10 @@ export const REPO = 'gnoviawan/troupe';
 export const RELEASES_URL = `https://github.com/${REPO}/releases`;
 
 /**
- * Assets are picked by file name ending, not by product name. Stable files
- * still carry the old "Termul.Manager_" prefix; nightly files use "Troupe_".
+ * Assets are picked by file name ending, then by product name. Since 0.5.0 a
+ * release ships every installer as "Troupe_<version>_..." and the Mac DMG and
+ * the AppImage a second time as "Termul.Manager_<version>_..." for the old
+ * v0.4.60 install script. Releases before 0.5.0 only have the old names.
  */
 const ASSET_SUFFIX: Record<keyof ReleaseAssets, string> = {
   macArm: '_aarch64.dmg',
@@ -53,10 +55,17 @@ const ASSET_SUFFIX: Record<keyof ReleaseAssets, string> = {
   linuxAppImage: '_amd64.AppImage',
 };
 
+const CURRENT_PREFIX = 'Troupe_';
+const LEGACY_PREFIX = 'Termul.Manager_';
+
 export function pickAssets(assets: GitHubAsset[]): ReleaseAssets {
   const picked: ReleaseAssets = {};
   for (const key of Object.keys(ASSET_SUFFIX) as (keyof ReleaseAssets)[]) {
-    const match = assets.find((asset) => asset.name.endsWith(ASSET_SUFFIX[key]));
+    const suffixed = assets.filter((asset) => asset.name.endsWith(ASSET_SUFFIX[key]));
+    const match =
+      suffixed.find((asset) => asset.name.startsWith(CURRENT_PREFIX)) ??
+      suffixed.find((asset) => asset.name.startsWith(LEGACY_PREFIX)) ??
+      suffixed[0];
     if (match) picked[key] = match.browser_download_url;
   }
   return picked;

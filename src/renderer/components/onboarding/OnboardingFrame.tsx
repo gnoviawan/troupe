@@ -23,7 +23,10 @@ export const TOUCH_TARGET_CLASS = 'pointer-coarse:min-h-11'
 export function OnboardingWindow({ children }: { children: ReactNode }): React.JSX.Element {
   const platform = useTopRowPlatform()
   return (
-    <div className="flex h-dvh flex-col overflow-hidden bg-background" data-testid="onboarding">
+    <div
+      className="fixed inset-0 flex flex-col overflow-hidden bg-background"
+      data-testid="onboarding"
+    >
       <ResizeEdges />
       {platform.dragRegions && (
         <div className="flex h-11 shrink-0 items-center justify-end" data-tauri-drag-region>

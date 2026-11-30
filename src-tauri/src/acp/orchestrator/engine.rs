@@ -12,7 +12,7 @@ use tokio::runtime::Handle;
 use crate::acp::config::{AgentConfig, AgentId, SessionId};
 use crate::acp::install::AcpInstallService;
 use crate::acp::manager::{AcpManager, ChildOrigin, SessionCreationContext};
-use crate::acp::orchestrator::lifecycle::{now_millis, ChildLease};
+use crate::acp::orchestrator::lifecycle::{now_millis, ChildLease, Reservation, StartProgress};
 use crate::acp::orchestrator::profiles::{self, SubagentApprovals, SubagentProfile};
 use crate::acp::orchestrator::run::{
     bounded, CallerRef, ChildRun, RunBody, RunCapture, RunEnd, RunId, RunLedger, RunLookupError,
@@ -21,6 +21,7 @@ use crate::acp::orchestrator::run::{
 };
 use crate::acp::orchestrator::settings::{OrchestratorSettings, SettingsInput, SettingsStore};
 use crate::acp::orchestrator::sinks::{RerouteFilter, RunWatcher};
+use crate::acp::orchestrator::tasks::TaskGraph;
 use crate::acp::orchestrator::wake::WakeRegistry;
 use crate::acp::subagents::{SubagentAgent, SubagentWorkspace, SubagentWorkspaceMode};
 use crate::automation::agents::{self, AgentRegistry};
@@ -40,6 +41,7 @@ pub struct OrchestratorEngine {
     pub(super) installed: Option<Arc<AcpInstallService>>,
     pub(super) settings: SettingsStore,
     pub(super) ledger: Mutex<RunLedger>,
+    pub(super) task_graphs: Mutex<std::collections::HashMap<String, TaskGraph>>,
     pub(super) wake: WakeRegistry,
     pub(super) handle: Handle,
 }
@@ -57,6 +59,7 @@ impl OrchestratorEngine {
             installed,
             settings: SettingsStore::open(&data_dir),
             ledger: Mutex::new(RunLedger::new()),
+            task_graphs: Mutex::new(std::collections::HashMap::new()),
             wake: WakeRegistry::new(),
             relay: None,
             manager,
@@ -213,6 +216,16 @@ impl OrchestratorEngine {
         })
     }
 
+    /// Validate a start without taking capacity. Task-graph creation uses the
+    /// same gates as `subagent_start`; the later launch checks them again.
+    pub(crate) fn check_start(
+        &self,
+        caller: &CallerRef,
+        req: &StartRequest,
+    ) -> Result<(), StartError> {
+        self.checks(caller, req).map(|_| ())
+    }
+
     pub async fn start(
         self: &Arc<Self>,
         caller: CallerRef,
@@ -231,8 +244,21 @@ impl OrchestratorEngine {
         req: StartRequest,
         abandoned: tokio_util::sync::CancellationToken,
     ) -> Result<RunSummary, StartError> {
+        self.start_with_id_until(caller, req, abandoned, None).await
+    }
+
+    /// [`start_until`](Self::start_until), optionally using a pre-minted run id.
+    /// The task graph uses this so a start failure after the announce still
+    /// settles the task that launched it.
+    pub(super) async fn start_with_id_until(
+        self: &Arc<Self>,
+        caller: CallerRef,
+        req: StartRequest,
+        abandoned: tokio_util::sync::CancellationToken,
+        run_id: Option<RunId>,
+    ) -> Result<RunSummary, StartError> {
         let checks = self.checks(&caller, &req)?;
-        let reservation = self.reserve(&checks, &abandoned)?;
+        let reservation = self.reserve(&checks, &abandoned, run_id)?;
         let run = Arc::new(reservation.run.clone());
         let cancel = reservation.cancel.clone();
         let progress: Arc<Mutex<StartProgress>> = Arc::default();
@@ -283,17 +309,30 @@ impl OrchestratorEngine {
         self: &Arc<Self>,
         checks: &StartChecks,
         abandoned: &tokio_util::sync::CancellationToken,
+        requested: Option<RunId>,
     ) -> Result<Reservation, StartError> {
         let mut ledger = self.ledger.lock();
         let max = checks.settings.max_running;
         if ledger.occupied_of_root(&checks.root) >= max as usize {
             return Err(StartError::Capacity { max });
         }
-        let run = loop {
-            let candidate = RunId::mint();
-            if !ledger.runs.contains_key(&candidate) && !ledger.starting.contains_key(&candidate) {
-                break candidate;
+        let run = match requested {
+            Some(run) => {
+                if ledger.runs.contains_key(&run) || ledger.starting.contains_key(&run) {
+                    return Err(StartError::SpawnFailed(
+                        "the pre-minted subagent run id collided".to_string(),
+                    ));
+                }
+                run
             }
+            None => loop {
+                let candidate = RunId::mint();
+                if !ledger.runs.contains_key(&candidate)
+                    && !ledger.starting.contains_key(&candidate)
+                {
+                    break candidate;
+                }
+            },
         };
         let cancel = abandoned.child_token();
         ledger.starting.insert(
@@ -721,33 +760,6 @@ impl OrchestratorEngine {
         edit: impl FnOnce(&mut OrchestratorSettings) -> Result<(), String>,
     ) -> Result<OrchestratorSettings, String> {
         self.settings.try_update(edit)
-    }
-}
-
-/// What a start has made so far, for the cleanup of a start that fails or
-/// is cancelled partway.
-#[derive(Default)]
-pub(super) struct StartProgress {
-    pub(super) child: Option<AgentId>,
-    /// `(repository root, worktree path, branch)`.
-    pub(super) worktree: Option<(String, String, String)>,
-    /// Set by the cleanup: a worktree finished after it is removed by the
-    /// task that made it.
-    pub(super) abandoned: bool,
-    /// The announce card was submitted, so the chat may show the run.
-    pub(super) announced: bool,
-}
-
-/// A held capacity slot; dropping it frees the slot.
-pub(super) struct Reservation {
-    pub(super) engine: Arc<OrchestratorEngine>,
-    pub(super) run: RunId,
-    pub(super) cancel: tokio_util::sync::CancellationToken,
-}
-
-impl Drop for Reservation {
-    fn drop(&mut self) {
-        self.engine.ledger.lock().starting.remove(&self.run);
     }
 }
 

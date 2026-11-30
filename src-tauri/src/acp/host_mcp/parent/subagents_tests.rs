@@ -287,6 +287,136 @@ fn start_and_wait_descriptions_document_background_wake_and_keep_wait_cap() {
     assert_eq!(WAIT_MAX_MS, 240_000);
 }
 
+#[test]
+fn task_create_input_uses_camel_case_and_preserves_dependency_order() {
+    let input: SubagentTaskCreateInput = parse(Some(json!({
+        "tasks": [
+            {
+                "key": "scan",
+                "title": "Scan",
+                "task": "scan the repo",
+                "agent": "codex",
+                "workspace": "shared",
+                "model": "gpt-5.5",
+            },
+            {
+                "key": "patch",
+                "title": "Patch",
+                "task": "patch it",
+                "agent": "codex",
+                "dependsOn": ["scan", "task-existing"],
+            }
+        ]
+    })))
+    .expect("task create parses");
+    assert_eq!(input.tasks.len(), 2);
+    assert_eq!(
+        input.tasks[0].workspace,
+        Some(SubagentWorkspaceInput::Shared)
+    );
+    assert_eq!(input.tasks[0].model.as_deref(), Some("gpt-5.5"));
+    assert_eq!(
+        input.tasks[1].depends_on,
+        vec!["scan".to_string(), "task-existing".to_string()]
+    );
+
+    let cancel: SubagentTaskCancelInput =
+        parse(Some(json!({ "taskId": "task-abc" }))).expect("cancel parses");
+    assert_eq!(cancel.task_id, "task-abc");
+}
+
+#[test]
+fn task_create_and_list_entries_serialize_to_the_contract_shapes() {
+    let task = TaskSnapshot {
+        task_id: TaskId("task-abc123".to_string()),
+        key: "scan".to_string(),
+        title: "Scan".to_string(),
+        state: crate::acp::orchestrator::TaskState::Running,
+        depends_on: vec![TaskId("task-dep".to_string())],
+        subagent_id: Some(RunId("sub-abc123".to_string())),
+        ended_at: None,
+    };
+    assert_eq!(
+        task_create_json(&task),
+        json!({
+            "taskId": "task-abc123",
+            "key": "scan",
+            "state": "running",
+            "subagentId": "sub-abc123",
+        })
+    );
+    assert_eq!(
+        task_list_json(&task),
+        json!({
+            "taskId": "task-abc123",
+            "title": "Scan",
+            "state": "running",
+            "dependsOn": ["task-dep"],
+            "subagentId": "sub-abc123",
+        })
+    );
+
+    let ended = TaskSnapshot {
+        state: crate::acp::orchestrator::TaskState::Blocked,
+        subagent_id: None,
+        ended_at: Some(42),
+        ..task
+    };
+    assert_eq!(
+        task_list_json(&ended),
+        json!({
+            "taskId": "task-abc123",
+            "title": "Scan",
+            "state": "blocked",
+            "dependsOn": ["task-dep"],
+            "endedAt": 42,
+        })
+    );
+}
+
+#[test]
+fn task_tool_descriptions_tell_the_agent_the_host_starts_tasks_and_not_to_poll() {
+    use crate::acp::host_mcp::subagent_tools::{
+        TASK_CANCEL_DESCRIPTION, TASK_CREATE_DESCRIPTION, TASK_LIST_DESCRIPTION,
+    };
+    assert!(TASK_CREATE_DESCRIPTION.contains("The host starts each task"));
+    assert!(TASK_CREATE_DESCRIPTION.contains("Do not poll"));
+    assert!(TASK_CREATE_DESCRIPTION.contains("end your turn"));
+    assert!(TASK_LIST_DESCRIPTION.contains("do not poll"));
+    assert!(TASK_CANCEL_DESCRIPTION.contains("dependents become blocked"));
+}
+
+#[tokio::test]
+async fn task_create_maps_an_unknown_agent_to_the_start_refusal_contract() {
+    let (engine, _data) = crate::acp::orchestrator::engine_with_installed(&[], &["codex"]).await;
+    let caller = CallerRef {
+        agent: AgentId("agent-x".to_string()),
+        session: SessionId("chat-x".to_string()),
+    };
+    let error = engine
+        .create_tasks(
+            caller,
+            vec![TaskSpec {
+                key: "scan".to_string(),
+                title: "Scan".to_string(),
+                task: "scan".to_string(),
+                agent: "missing".to_string(),
+                workspace: SubagentWorkspaceMode::Shared,
+                model: None,
+                depends_on: Vec::new(),
+            }],
+        )
+        .await
+        .expect_err("unknown agent refuses the batch");
+    let TaskCreateError::Start(error) = error else {
+        panic!("the start gate refuses before the graph is mutated: {error:?}");
+    };
+    let reply = start_refusal(&error);
+    assert!(!reply.ok);
+    assert_eq!(reply.code.as_deref(), Some("unknown_agent"));
+    assert_eq!(reply.result.as_ref().unwrap()["code"], "unknown_agent");
+}
+
 #[tokio::test]
 async fn message_parent_wire_refusals_and_input_bounds() {
     let (engine, _data) = crate::acp::orchestrator::engine_with_installed(&[], &[]).await;
@@ -308,7 +438,13 @@ async fn message_parent_wire_refusals_and_input_bounds() {
     assert_eq!(reply.result.as_ref().unwrap()["code"], "not_a_subagent");
 
     // The 1..8000 char bound is enforced before the engine sees the call.
-    let empty = message_parent(&engine, caller.clone(), MessageParentInput { message: String::new() });
+    let empty = message_parent(
+        &engine,
+        caller.clone(),
+        MessageParentInput {
+            message: String::new(),
+        },
+    );
     assert_eq!(empty.code.as_deref(), Some("invalid_input"));
     let long = message_parent(
         &engine,
@@ -345,7 +481,10 @@ fn answer_input_uses_camel_case_and_message_input_parses() {
     .expect("answer parses");
     assert_eq!(answer.subagent_id, "sub-1");
     assert_eq!(answer.question_id, "q-1");
-    assert_eq!(answer.answers, vec!["Yes".to_string(), "because".to_string()]);
+    assert_eq!(
+        answer.answers,
+        vec!["Yes".to_string(), "because".to_string()]
+    );
 
     let message: MessageParentInput =
         parse(Some(json!({ "message": "hi" }))).expect("message parses");

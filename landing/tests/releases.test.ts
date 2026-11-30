@@ -45,12 +45,37 @@ const nightlyRelease: GitHubRelease = {
 };
 
 describe('pickAssets', () => {
-  test('picks files by ending, not by product name', () => {
+  test('picks the Termul.Manager names of a release from before 0.5.0', () => {
     const picked = pickAssets(stableRelease.assets);
     expect(picked.macArm).toEndWith('Termul.Manager_0.4.60_aarch64.dmg');
     expect(picked.macIntel).toEndWith('Termul.Manager_0.4.60_x64.dmg');
     expect(picked.windows).toEndWith('_x64-setup.exe');
     expect(picked.linuxAppImage).toEndWith('_amd64.AppImage');
+  });
+
+  test('prefers the Troupe names over the Termul.Manager copies that 0.5.0 and later ship', () => {
+    const picked = pickAssets([
+      asset('Termul.Manager_0.6.0_aarch64.dmg'),
+      asset('Termul.Manager_0.6.0_x64.dmg'),
+      asset('Termul.Manager_0.6.0_amd64.AppImage'),
+      asset('Troupe_0.6.0_aarch64.dmg'),
+      asset('Troupe_0.6.0_x64.dmg'),
+      asset('Troupe_0.6.0_x64-setup.exe'),
+      asset('Troupe_0.6.0_amd64.AppImage'),
+    ]);
+    expect(picked.macArm).toEndWith('/Troupe_0.6.0_aarch64.dmg');
+    expect(picked.macIntel).toEndWith('/Troupe_0.6.0_x64.dmg');
+    expect(picked.windows).toEndWith('/Troupe_0.6.0_x64-setup.exe');
+    expect(picked.linuxAppImage).toEndWith('/Troupe_0.6.0_amd64.AppImage');
+  });
+
+  test('prefers the Troupe name wherever the legacy copy is listed', () => {
+    const picked = pickAssets([asset('Troupe_0.6.0_aarch64.dmg'), asset('Termul.Manager_0.6.0_aarch64.dmg')]);
+    expect(picked.macArm).toEndWith('/Troupe_0.6.0_aarch64.dmg');
+  });
+
+  test('still picks a file with another name when nothing matches either prefix', () => {
+    expect(pickAssets([asset('a_x64.dmg')]).macIntel).toEndWith('/a_x64.dmg');
   });
 
   test('ignores signature files', () => {

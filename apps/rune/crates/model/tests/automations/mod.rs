@@ -9,7 +9,7 @@ use model::automations::gestures::{AddPlacement, add_gesture, move_patch, remove
 use model::automations::kinds::{chain_port, new_node};
 use model::automations::layout::step_order;
 use model::automations::ops::refuse_connect;
-use model::automations::routes::Call;
+use model::automations::routes::{Call, SecretValue};
 use model::automations::run::{opening_step, overlay};
 use model::automations::{
     Automation, Edge, Graph, Issue, NodeKind, NodePosition, Op, Port, Run, Step, format,
@@ -304,6 +304,15 @@ fn call(event: &Value) -> Result<Call, String> {
         "markSeen" => Call::MarkSeen { id: s(0)? },
         "listAgents" => Call::ListAgents,
         "listSecrets" => Call::ListSecrets { project_id: s(0)? },
+        "setSecret" => Call::SetSecret {
+            project_id: s(0)?,
+            name: s(1)?,
+            value: SecretValue::new(s(2)?),
+        },
+        "deleteSecret" => Call::DeleteSecret {
+            project_id: s(0)?,
+            name: s(1)?,
+        },
         other => return Err(format!("no automation call {other}")),
     })
 }
