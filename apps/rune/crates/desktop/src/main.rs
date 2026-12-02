@@ -172,3 +172,5 @@ fn notice_text(notice: &Notice) -> (ToastKind, &'static str, String) {
         ),
     }
 }
+
+compile_error!("N1 lane 8: forced Rune compile error");
