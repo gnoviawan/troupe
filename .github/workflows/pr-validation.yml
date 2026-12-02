@@ -372,6 +372,13 @@ jobs:
         working-directory: src-tauri
         run: cargo clippy --bin troupe-server --features standalone-server -- -D warnings
 
+      - name: Upload troupe-server (trunk baseline, debug)
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: troupe-server-trunk
+          path: src-tauri/target/debug/troupe-server
+          retention-days: 3
+
       # The headless server must not link GTK/WebKit (#1349); it has to start on
       # hosts without them. Runs against the dev build above (rust-lld).
       - name: Assert troupe-server links no GUI libraries
