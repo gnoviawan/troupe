@@ -10,17 +10,27 @@ name: Nightly
 # under the moving `nightly` tag with a `nightly.json` updater manifest
 # covering the desktop targets and the standalone `troupe-server` binary, plus
 # a `latest-nightly.json` copy for builds released before this scheme.
+#
+# A dispatch with `publish` off is a dry run: it builds the dispatched ref,
+# runs every build and the publish validation, uploads the would-be release
+# as workflow artifacts and publishes nothing.
 
 on:
   schedule:
     - cron: '0 17 * * *'
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish to the nightly release. Off builds the dispatched ref and publishes nothing.
+        type: boolean
+        default: true
 
 permissions:
   contents: write
 
 concurrency:
-  group: nightly
+  # A dry run never cancels, or waits on, a publishing run.
+  group: ${{ (github.event_name == 'workflow_dispatch' && !inputs.publish) && format('nightly-dry-{0}', github.run_id) || 'nightly' }}
   cancel-in-progress: true
 
 jobs:
@@ -39,6 +49,8 @@ jobs:
       # + publish jobs so the version baked into the binary, the actual build
       # commit, and the release target are all the same commit (no drift).
       commit_sha: ${{ steps.version.outputs.commit_sha }}
+      # 'false' on a dry run: build and validate, publish nothing.
+      publish: ${{ steps.version.outputs.publish }}
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@a5ad31d6a139d249332a2605b85202e8c0b78450 # v2
@@ -50,8 +62,9 @@ jobs:
         with:
           # Build dev HEAD. dev -> main only happens during a stable release, so
           # main would be stale between releases. Full history and tags are
-          # needed to count the commits since the last stable tag.
-          ref: dev
+          # needed to count the commits since the last stable tag. A dry run
+          # builds the ref it was dispatched on.
+          ref: ${{ (github.event_name == 'workflow_dispatch' && !inputs.publish) && github.sha || 'dev' }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -61,6 +74,7 @@ jobs:
         env:
           RUN_NUMBER: ${{ github.run_number }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PUBLISH: ${{ (github.event_name == 'workflow_dispatch' && !inputs.publish) && 'false' || 'true' }}
         run: |
           # 00:00 GMT+7 = 17:00 UTC; use the GMT+7 (Asia/Jakarta) date so the
           # legacy version reflects the local calendar day the build ships.
@@ -129,6 +143,12 @@ jobs:
             fi
           fi
 
+          # A dry run publishes nothing, so it always builds.
+          if [ "$PUBLISH" = false ]; then
+            SKIP=false
+            echo "Dry run: building $NIGHTLY_VERSION without publishing."
+          fi
+
           echo "Nightly $NIGHTLY_VERSION: $COMMITS commits after $STABLE_TAG (legacy $LEGACY_VERSION)."
           echo "nightly_version=$NIGHTLY_VERSION" >> "$GITHUB_OUTPUT"
           echo "skip=$SKIP" >> "$GITHUB_OUTPUT"
@@ -136,6 +156,7 @@ jobs:
           echo "short_sha=$SHORT_SHA" >> "$GITHUB_OUTPUT"
           echo "nightly_date=$NIGHTLY_DATE" >> "$GITHUB_OUTPUT"
           echo "commit_sha=$COMMIT_SHA" >> "$GITHUB_OUTPUT"
+          echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
 
   # The MCP catalog snapshot (spine AD-3), fetched in its own job with no
   # secrets exactly as release.yml does. Both build jobs swap it in for the
@@ -694,6 +715,8 @@ jobs:
   # then fails the CodeQL check.
   cargo-test:
     name: Cargo test (${{ matrix.name }})
+    # It tests dev, not the dispatched ref, so a dry run skips it.
+    if: github.event_name != 'workflow_dispatch' || inputs.publish
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     permissions:
@@ -882,12 +905,28 @@ jobs:
             echo "No validated release assets were collected." >&2
             exit 1
           fi
+          {
+            echo "### Release assets ($release_file_count)"
+            find release-assets -maxdepth 1 -type f -printf '%f\n' | sort | sed 's/^/- /'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the would-be release (dry run)
+        if: needs.prepare.outputs.publish != 'true'
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: release-dry-run
+          path: |
+            release-assets/
+            nightly.json
+            latest-nightly.json
+          retention-days: 3
 
       # Versioned assets get a new name every night and are never clobbered, so
       # without this the release hits GitHub's 1000-asset cap (#1508). Runs before
       # the upload so a full release can still recover, and keeps the version the
       # published manifest points at so the updater never sees a 404.
       - name: Prune older nightly versions from the release
+        if: needs.prepare.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.prepare.outputs.nightly_version }}
@@ -932,6 +971,7 @@ jobs:
           done
 
       - name: Publish (or update) the moving nightly release
+        if: needs.prepare.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.prepare.outputs.nightly_version }}
@@ -962,10 +1002,11 @@ jobs:
           gh release upload nightly --repo "$GITHUB_REPOSITORY" "${assets[@]}" --clobber
 
   # The image downloads and verifies the `nightly` release assets, so it runs
-  # after publish.
+  # after publish. A dry run publishes no release, so it has none to read.
   container_image:
     name: Publish nightly container image
-    needs: publish
+    needs: [prepare, publish]
+    if: needs.prepare.outputs.publish == 'true'
     permissions:
       contents: read
       packages: write
