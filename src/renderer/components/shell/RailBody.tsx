@@ -9,6 +9,7 @@ import { logRailEvent } from '@/components/shell/shell-log'
 import { useNewChat } from '@/components/shell/use-new-chat'
 import { useShortcutLabel } from '@/components/shell/use-shortcut-label'
 import { useProjectActions } from '@/stores/project-store'
+import { leaveSshWorkspaceIfOpen } from '@/stores/ssh-store'
 import { useWorkspaceStore } from '@/stores/workspace-store'
 import type { Project } from '@/types/project'
 
@@ -101,7 +102,12 @@ export function RailBody({
           hint={activeProjectId ? undefined : NEED_PROJECT}
           icon={<CalendarClock />}
           disabled={!activeProjectId}
-          onClick={() => useWorkspaceStore.getState().addAutomationsTab(activeProjectId)}
+          onClick={() => {
+            // The SSH workspace owns the main area while open; leave it so the
+            // Automations tab lands in the mounted project tree.
+            leaveSshWorkspaceIfOpen()
+            useWorkspaceStore.getState().addAutomationsTab(activeProjectId)
+          }}
         />
       </RailNav>
 
