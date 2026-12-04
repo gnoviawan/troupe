@@ -80,6 +80,11 @@ mod ssh;
 mod trackers;
 mod updater_api;
 pub mod web;
+// WebKitGTK renderer opt-out for NVIDIA + Wayland (issue #2400); the pure
+// decision logic is tested on every CI platform.
+mod webkit_dmabuf;
+#[cfg(test)]
+mod webkit_dmabuf_tests;
 mod window_chrome;
 // Main-window show safety net + Wayland detection (gh-719).
 mod window_visibility;
@@ -1240,6 +1245,9 @@ pub fn run() {
     }
     // Before any webview exists: the engines read these at creation.
     let engine_scrub = host_perimeter::scrub_engine_debug_env();
+    // Same phase: the WebKitGTK DMABUF opt-out must be in the environment
+    // before the first view is created (issue #2400).
+    let webkit_dmabuf_disabled = webkit_dmabuf::apply();
 
     let builder = tauri::Builder::default();
 
@@ -1368,6 +1376,12 @@ pub fn run() {
             if engine_scrub.engine_debug_kept {
                 log::warn!(
                     "[perimeter] WebView2 debug port left enabled by the dev opt-in; any local process can drive this app. Debug builds only."
+                );
+            }
+            if webkit_dmabuf_disabled {
+                log::info!(
+                    "[webkit] {}=1 set: proprietary NVIDIA module with a Wayland session (issue #2400)",
+                    webkit_dmabuf::DISABLE_VAR
                 );
             }
 
