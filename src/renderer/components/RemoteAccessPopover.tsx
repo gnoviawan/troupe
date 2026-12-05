@@ -5,9 +5,11 @@ import { ToolStrip } from '@/components/shell/tool-strip/ToolStrip'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Switch } from '@/components/ui/switch'
-import { remotePolicyAdminText } from '@/hooks/use-server-remote-policy'
+import { remotePolicyAdminText, useServerRemotePolicy } from '@/hooks/use-server-remote-policy'
+import { useTunnelAddress } from '@/hooks/use-tunnel-address'
 import { remoteServerApi } from '@/lib/api'
 import { cn } from '@/lib/utils'
+import { TunnelAddressSettings } from '@/pages/app-preferences/server-section'
 import { useRemoteStatus, useRemoteStatusStore } from '@/stores/remote-status-store'
 
 /**
@@ -25,6 +27,7 @@ import { useRemoteStatus, useRemoteStatusStore } from '@/stores/remote-status-st
  * below names what the link grants.
  */
 export function RemoteAccessPopover(): React.JSX.Element {
+  const tunnel = useTunnelAddress()
   const remoteStatus = useRemoteStatus()
   const [remoteBusy, setRemoteBusy] = useState(false)
   const [remoteError, setRemoteError] = useState<string | null>(null)
@@ -34,7 +37,8 @@ export function RemoteAccessPopover(): React.JSX.Element {
   const [allowWritesChoice, setAllowWritesChoice] = useState(false)
 
   const isRunning = remoteStatus?.running ?? false
-  const remotePolicy = remoteStatus?.remotePolicy ?? 'unrestricted'
+  const serverPolicy = useServerRemotePolicy()
+  const remotePolicy = remoteStatus?.remotePolicy ?? serverPolicy
   const remotePolicyText = remotePolicyAdminText(remotePolicy)
   const remoteWritesLocked = remotePolicy !== 'unrestricted'
   const allowWrites = remoteWritesLocked
@@ -117,7 +121,7 @@ export function RemoteAccessPopover(): React.JSX.Element {
             </div>
             <Switch
               checked={isRunning}
-              disabled={remoteBusy || remotePolicy === 'off'}
+              disabled={remoteBusy || remotePolicy !== 'unrestricted'}
               onCheckedChange={(checked) => void handleRemoteToggle(checked)}
               aria-label="Toggle remote terminal access"
             />
@@ -144,6 +148,23 @@ export function RemoteAccessPopover(): React.JSX.Element {
             <p className="text-xs text-muted-foreground">{remotePolicyText}</p>
           ) : null}
 
+          <TunnelAddressSettings
+            disabled={remotePolicy !== 'unrestricted'}
+            adminText={remotePolicyText}
+            running={isRunning}
+            {...tunnel}
+            loading={tunnel.loading || remoteBusy}
+            onSave={async (mode) => {
+              setRemoteBusy(true)
+              try {
+                await tunnel.save(mode, allowWritesChoice)
+              } finally {
+                setRemoteBusy(false)
+              }
+            }}
+            onRetry={tunnel.retry}
+          />
+
           {remoteError && (
             <div className="flex items-start gap-2 text-sm text-destructive bg-destructive/10 border border-destructive/30 rounded-md px-3 py-2">
               <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
@@ -165,7 +186,11 @@ export function RemoteAccessPopover(): React.JSX.Element {
                   {allowWrites
                     ? 'This link carries your access token (after the #). Anyone who has it can control this machine: prompt your agents, run commands, and edit files. Share it only with devices you trust.'
                     : 'This link carries your access token (after the #). Anyone who has it can watch your live sessions, so share it only with devices you trust.'}{' '}
-                  The tunnel address is random and changes each time you toggle off and on.
+                  {tunnel.loading || tunnel.error
+                    ? 'Check the tunnel address settings for restart behavior.'
+                    : tunnel.saved.mode === 'quick'
+                      ? 'This address changes every time the tunnel restarts'
+                      : 'This address stays the same across restarts'}
                 </span>
               </div>
               <Button

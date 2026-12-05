@@ -166,12 +166,27 @@ pub async fn remote_server_stop(
     }
 }
 
-/// Get the desktop-hosted web server status.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteStatusWithTunnel {
+    #[serde(flatten)]
+    status: remote::RemoteStatus,
+    tunnel_mode: Option<remote::TunnelMode>,
+    tunnel_config_error: Option<String>,
+}
+
+/// Get the desktop-hosted web server status and saved tunnel selection.
 #[tauri::command]
 pub async fn remote_server_status(
+    shared_live_data: State<'_, remote::SharedLiveData>,
     remote_state: State<'_, Arc<remote::RemoteServerState>>,
-) -> Result<IpcResult<remote::RemoteStatus>, String> {
-    Ok(IpcResult::success(remote_state.status()))
+) -> Result<IpcResult<RemoteStatusWithTunnel>, String> {
+    let mode = remote::TunnelMode::load(&shared_live_data.data_dir);
+    Ok(IpcResult::success(RemoteStatusWithTunnel {
+        status: remote_state.status(),
+        tunnel_config_error: mode.as_ref().err().map(|error| error.to_string()),
+        tunnel_mode: mode.ok(),
+    }))
 }
 
 /// Payload of [`project_registry_import`].

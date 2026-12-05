@@ -16,6 +16,7 @@ const DESKTOP_ONLY_ANCHORS = new Set([
 ])
 const WEB_ONLY_ANCHORS = new Set([
   rowId('server-qr'),
+  rowId('tunnel-address'),
   rowId('server-config'),
   rowId('server-version')
 ])
@@ -398,6 +399,13 @@ const APP_PREF_SEARCH_INDEX: SettingsSearchEntry[] = [
     description: 'Scan a QR code to open this Troupe server on a phone or tablet.',
     keywords: ['qr', 'qrcode', 'barcode', 'phone', 'mobile', 'tablet', 'scan', 'connect', 'link'],
     anchorId: rowId('server-qr')
+  },
+  {
+    categoryId: 'about',
+    label: 'Tunnel address',
+    description: 'Choose a quick tunnel, named Cloudflare tunnel or your own HTTPS URL.',
+    keywords: ['remote', 'stable', 'hostname', 'cloudflare', 'tunnel', 'url'],
+    anchorId: rowId('tunnel-address')
   },
   {
     categoryId: 'about',

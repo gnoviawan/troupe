@@ -290,9 +290,17 @@ async fn an_external_tunnel_reports_the_same_url_across_three_start_cycles() {
         .unwrap()
         .tunnel
         .expect("external tunnel URL");
+    assert_eq!(
+        first, "https://troupe.example.com",
+        "external mode returns the bare stable URL; the client composes the token"
+    );
     assert!(
-        first.starts_with("https://troupe.example.com#token="),
-        "want the stable URL with the remote token, got {first:?}"
+        !listeners.tunnel_listener_running_for_test(),
+        "external mode spawns no auxiliary loopback listener"
+    );
+    assert!(
+        !dir.path().join(WEB_AUTH_TOKEN_FILE).exists(),
+        "external mode does not mint the auxiliary listener token"
     );
     listeners.stop_tunnel().await;
 
