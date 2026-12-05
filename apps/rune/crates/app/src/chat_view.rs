@@ -59,7 +59,7 @@ fn hooks(s: &State, session: Option<&str>) -> Hooks<State> {
             LinkTarget::Url(url) => s.request_link_open(&url),
             LinkTarget::Fragment(_) => {}
         }),
-        on_table_zoom: Rc::new(move |s: &mut State, table: String| {
+        on_table_zoom: Rc::new(move |s: &mut State, table: ui::markdown::ZoomedTable| {
             s.chat.zoomed_table = Some(table);
             s.chat.zoomed_session = zoom_session.clone();
             s.overlays.open(TABLE_ZOOM);
@@ -799,10 +799,8 @@ pub fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     mcp_install_menus(s, t, layer);
     elicitation_menus(s, t, phone, layer);
     let open = s.overlays.is_open(TABLE_ZOOM);
-    let Some(table) = s.chat.zoomed_table.as_deref().filter(|_| open) else {
+    let Some(table) = s.chat.zoomed_table.as_ref().filter(|_| open) else {
         return;
     };
-    ui::markdown::table_zoom(t, table, true, &hooks(s, s.chat.zoomed_session.as_deref()), |s: &mut State| {
-        s.overlays.close(TABLE_ZOOM);
-    }, layer);
+    ui::markdown::table_zoom(t, table, true, &hooks(s, s.chat.zoomed_session.as_deref()), State::close_table_zoom, layer);
 }

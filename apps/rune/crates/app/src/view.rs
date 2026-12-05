@@ -86,6 +86,7 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     // A rail chat drag tests the panes the last frame laid out.
     s.rail.drag.geometry.replace(std::rc::Rc::new(ui::workspace::drop_geometry(&s.workspace, cx)));
     s.rail.drag.still.set(cx.is_reduced_motion());
+    ui::base::shimmer_text::sync_reduced_motion(cx.is_reduced_motion());
     s.chat.motion.observe(cx.is_reduced_motion());
     s.rail.drag.desktop.set(!phone);
     let root = row().key(ROOT).w_full().h_full().fill(t.colors.background);
