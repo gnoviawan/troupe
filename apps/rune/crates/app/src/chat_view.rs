@@ -114,12 +114,11 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
         }
     }
     let c = &t.colors;
+    let phone = place == ui::composer::view::Place::Phone;
     let body = if s.chat.loaded.contains(session_id) {
         ui::chat::transcript(t, s, session_id, lenses(), hooks(s, Some(session_id)))
     } else {
-        col().key(format!("chat-loading-{session_id}")).w_full().grow(1.0).min_h(0.0).center().child(
-            text("Loading chat…").font(sans(13.0, 400.0, 20.0)).color(c.muted_foreground),
-        )
+        crate::chat_restore::unloaded_body(s, t, session_id, phone)
     };
     let closed = s.chat.acp.sessions.get(session_id).is_some_and(|x| x.status == model::acp::types::SessionStatus::Closed);
     let elicitation = s.chat.acp.pending_elicitations.values().find(|e| e.session_id == *session_id);
@@ -130,7 +129,6 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
         (None, None, Some(q)) => question_dock(s, t, q, place),
         (None, None, None) => crate::composer_view::chat_dock(s, t, session_id, place),
     };
-    let phone = place == ui::composer::view::Place::Phone;
     let mut chat = col().w_full().grow(1.0).min_h(0.0);
     if let Some(banner) = pending_restart_banner(s, t, session_id, phone) {
         chat = chat.child(banner);
@@ -268,11 +266,11 @@ fn changes_segment(s: &State, t: &'static Tokens, session_id: &str, phone: bool,
     Some(ui::chat::changes::segment(t, &spec, &actions, layer))
 }
 
-/// Whether the chat shows its composer (`composerHidden` is false): not stopped and no card
-/// standing in its place.
+/// Whether the chat shows its composer (`composerHidden` is false): not stopped (a clean stop
+/// resumes on input) and no card standing in its place.
 pub(crate) fn composer_shown(s: &State, session_id: &str) -> bool {
     let Some(session) = s.chat.acp.sessions.get(session_id) else { return false };
-    session.status != model::acp::types::SessionStatus::Closed
+    (session.status != model::acp::types::SessionStatus::Closed || s.resumable_stop(session_id))
         && !s.chat.acp.pending_elicitations.values().any(|e| e.session_id == session_id)
         && s.pending_mcp_install(session_id).is_none()
         && pending_question(s, session_id).is_none()
@@ -364,12 +362,12 @@ fn active_error(s: &State, session_id: &str) -> Option<String> {
 }
 
 /// `StoppedChatDock`: a stopped chat that is not reopening says why and offers Resume chat
-/// (Sign in for a signed-out Codex chat) and New chat.
+/// (Sign in for a signed-out Codex chat) and New chat; a clean stop keeps its composer instead.
 pub(crate) fn stopped_dock(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> Option<El> {
     let acp = &s.chat.acp;
     let session = acp.sessions.get(session_id)?;
     let busy = acp.history_opening(session_id) || acp.is_reloading(session_id) || acp.is_retrying_crashed(session_id);
-    if session.status != model::acp::types::SessionStatus::Closed || busy || !s.chat.loaded.contains(session_id) {
+    if session.status != model::acp::types::SessionStatus::Closed || busy || !s.chat.loaded.contains(session_id) || s.resumable_stop(session_id) {
         return None;
     }
     let codex = session.last_error.as_ref().and_then(Option::as_deref) == Some(crate::chat_lifecycle::CODEX_SIGNED_OUT);

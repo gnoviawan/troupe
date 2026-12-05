@@ -9,7 +9,7 @@ use client::cursor::Cursor;
 use client::ws::Command;
 use model::acp::{self, Effect, Env, Event, HistoryPayload};
 use model::acp::types::{ChatMessage, Object, Session, SessionStatus};
-use model::workspace::{Event as WorkspaceEvent, Tab};
+use model::workspace::Event as WorkspaceEvent;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsEvent, WsEventType};
 
@@ -91,6 +91,8 @@ pub struct ChatUi {
     pub(crate) link_scan: std::rc::Rc<std::cell::RefCell<crate::link_previews::LinkScan>>,
     /// Whether this poll's commit animates the chat updates the host brought.
     pub motion: crate::host_motion::HostMotion,
+    /// Restored tabs' opens, their failures and the stopped chats' automatic resumes.
+    pub restore: crate::chat_restore::ChatRestore,
 }
 
 /// `ACP_EVENTS` to store action, for the session events the model handles.
@@ -183,27 +185,13 @@ impl State {
             self.add_chat_tab(&session);
         }
         self.open_deferred_terminal();
-        let tabs: Vec<String> = model::workspace::leaves(self.workspace.root())
-            .into_iter()
-            .flat_map(|leaf| leaf.tabs.iter())
-            .filter_map(|tab| match tab {
-                Tab::AgentChat { session_id, .. } => Some(session_id.clone()),
-                _ => None,
-            })
-            // The quick chat view's chat is open as a tab is.
-            .chain(self.quick_chat_tab().and_then(|tab| match tab {
-                Tab::AgentChat { session_id, .. } => Some(session_id),
-                _ => None,
-            }))
-            .collect();
+        let tabs = self.open_chat_tabs();
         // The model remaps a switched chat's tab only when it knows the tab is open.
-        self.chat.acp.book.open_chat_tabs = tabs.iter().cloned().collect();
+        self.chat.acp.book.open_chat_tabs = tabs.iter().map(|(session, _)| session.clone()).collect();
         // A closed chat's cancel-then-switch has no composer left to arm.
-        self.chat.pending_arm.retain(|session, _| tabs.contains(session));
-        for session in tabs {
-            if self.host.is_some() && self.chat.requested.insert(session.clone()) {
-                self.reopen_chat(&session);
-            }
+        self.chat.pending_arm.retain(|session, _| tabs.iter().any(|(open, _)| open == session));
+        if self.host.is_some() {
+            self.restore_shown_chats(&tabs);
         }
     }
 
@@ -411,6 +399,11 @@ impl State {
                 {
                     self.run_import_effect(effect);
                 }
+                effect @ (Effect::ActionResolved { request, .. } | Effect::ActionRejected { request: Some(request), .. })
+                    if crate::chat_restore::is_request(request) =>
+                {
+                    self.run_restore_effect(effect);
+                }
                 Effect::ActionResolved { request, value } if self.is_generation(request) => self.git_generation_resolved(&value),
                 Effect::ActionRejected { message, request: Some(request) } if self.is_generation(request) => {
                     self.git_generation_rejected(&message);
@@ -514,8 +507,10 @@ impl State {
             self.acp_step(Event::OneShotTimerDue(timer));
         }
         self.sweep_oneshot_sessions();
+        let (restore_fired, next_restore) = self.restore_tick(now);
         let next_retry = self.chat.retries.iter().map(|r| r.0);
-        (fired, next_retry.chain(self.chat.oneshot_timers.iter().map(|t| t.0)).reduce(f64::min))
+        let next = next_retry.chain(self.chat.oneshot_timers.iter().map(|t| t.0)).chain(next_restore).reduce(f64::min);
+        (fired || restore_fired, next)
     }
 
     /// A temporary one-shot session about to get its prompt: follow its events, as the web

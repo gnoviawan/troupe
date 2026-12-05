@@ -53,7 +53,12 @@ fn set(rt: &mut Runtime<State>, f: impl Fn(&mut State)) {
 #[test]
 fn a_stopped_chat_docks_resume_and_new_chat_over_a_disabled_composer() {
     let mut rt = chat();
-    set(&mut rt, |s| s.chat.acp.sessions.get_mut("chat-1").expect("the chat").status = SessionStatus::Closed);
+    // A failed resume: a clean stop would keep its composer instead (`isResumableStop`).
+    set(&mut rt, |s| {
+        let session = s.chat.acp.sessions.get_mut("chat-1").expect("the chat");
+        session.status = SessionStatus::Closed;
+        session.last_error = Some(Some(format!("Resume failed: {}", crate::chat_lifecycle::RESUME_FAILED_REASON)));
+    });
     assert!(present(&rt, "chat-stopped-chat-1"), "the stopped dock shows");
     assert!(present(&rt, "chat-stopped-chat-1-new-chat"));
     let before = calls(&rt.state, WsRequestType::GetSessionPayload).len();
