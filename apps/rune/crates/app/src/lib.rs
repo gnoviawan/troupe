@@ -76,6 +76,7 @@ mod chat_lifecycle;
 #[cfg(test)]
 mod chat_lifecycle_tests;
 mod chat_view;
+mod chat_status_rail;
 mod subagent_tick;
 #[cfg(test)]
 mod subagent_tick_tests;

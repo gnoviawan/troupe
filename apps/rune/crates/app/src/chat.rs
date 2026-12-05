@@ -49,6 +49,10 @@ pub struct ChatUi {
     pub(crate) next_file_link: u64,
     /// The chat whose Background status panel is open.
     pub background_open: Option<String>,
+    /// The chat whose Subagents status panel is open.
+    pub subagents_open: Option<String>,
+    /// The phone Stop asking before it stops a subagent (`SubagentRowStop`).
+    pub subagent_stop_ask: Option<ui::chat::subagents_pill::StopAsk>,
     /// What the drawn chats' running subagent timers showed at the last poll
     /// (`subagent_tick`).
     pub(crate) subagent_clock: Vec<u64>,

@@ -22,6 +22,7 @@ pub mod plan;
 mod rows;
 pub mod selection;
 pub mod subagents;
+pub mod subagents_pill;
 mod switch;
 pub mod thought;
 pub use switch::strip_handoff_header;

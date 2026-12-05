@@ -220,6 +220,23 @@ fn retry_resends_a_last_prompt_with_pills_on_its_rebuilt_wire() {
 }
 
 #[test]
+fn retry_resends_the_last_user_prompt_not_a_subagent_wake() {
+    let mut rt = chat();
+    set(&mut rt, |s| {
+        let item = json!({ "kind": "settled", "runId": "r1", "title": "Task", "agentName": "Codex", "state": "completed" });
+        let wake = json!({ "type": "text", "text": "Subagent finished", "_meta": { "troupe.dev/subagentUpdate": { "version": 1, "items": [item] } } });
+        for message in [
+            json!({ "id": "turn:t0", "role": "user", "blocks": [{ "type": "text", "text": "build it" }], "streaming": false, "timestamp": 1.0 }),
+            json!({ "id": "turn:t1", "role": "user", "blocks": [wake], "streaming": false, "timestamp": 2.0 }),
+        ] {
+            s.chat.acp.messages.entry("chat-1".into()).or_default().push(serde_json::from_value(message).expect("a message"));
+        }
+    });
+    let blocks = rt.state.last_user_blocks("chat-1").expect("a prompt to send again");
+    assert_eq!(blocks[0]["text"], "build it", "the wake is not the user's turn");
+}
+
+#[test]
 fn retry_frames_a_skill_pill_with_its_path_or_stops_when_the_skill_is_gone() {
     let mut rt = chat();
     let token = ui::composer::Pill::Skill { name: "tidy".into(), path: String::new() }.token();

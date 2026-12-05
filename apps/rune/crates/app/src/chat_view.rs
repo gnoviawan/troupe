@@ -148,7 +148,7 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
     };
     // The status rail at the chat's top right: the commands its agent left running and the
     // files it changed.
-    let body = match status_rail(s, t, session_id, phone) {
+    let body = match crate::chat_status_rail::status_rail(s, t, session_id, phone) {
         Some(rail) => col()
             .key(format!("chat-status-{session_id}"))
             .w_full()
@@ -184,88 +184,6 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
             .child(panel.w_frac(0.38).min_w(320.0).max_w(480.0).border_sides([0.0, 0.0, 0.0, 1.0], c.border)),
         None => frame.child(chat),
     })
-}
-
-/// The status rail: its Background segment while the chat's agent holds a command list, and
-/// its Changes segment while the chat has changed files (or the panel is open).
-fn status_rail(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> Option<El> {
-    let session = s.chat.acp.sessions.get(session_id)?;
-    let mut layer = Vec::new();
-    let mut segments = Vec::new();
-    let commands = ui::chat::background::commands(session);
-    if !commands.is_empty() {
-        let spec = ui::chat::background::Spec {
-            key: format!("chat-background-{session_id}"),
-            commands: &commands,
-            open: s.chat.background_open.as_deref() == Some(session_id),
-            now_ms: crate::ids::now_ms(),
-            phone,
-        };
-        let id = session_id.to_owned();
-        segments.push(ui::chat::background::segment(
-            t,
-            spec,
-            move |s: &mut State, open: bool| s.chat.background_open = open.then(|| id.clone()),
-            |s: &mut State, tx: &mut rune::Tx, tool: String| {
-                // The row closes the panel and shows its tool call card in the chat.
-                s.chat.background_open = None;
-                tx.scroll_into_view(format!("tool-{tool}"));
-            },
-            &mut layer,
-        ));
-    }
-    if let Some(segment) = changes_segment(s, t, session_id, phone, &mut layer) {
-        segments.push(segment);
-    }
-    if segments.is_empty() {
-        return None;
-    }
-    Some(ui::chat::background::frame(t, &format!("chat-status-rail-{session_id}"), phone, segments, layer))
-}
-
-/// The Changes segment and its panel (`ChangesChip`).
-fn changes_segment(s: &State, t: &'static Tokens, session_id: &str, phone: bool, layer: &mut Vec<El>) -> Option<El> {
-    use std::rc::Rc;
-    use ui::chat::changes::{Actions, Mark, Spec};
-    let view = s.chat_changes(session_id)?;
-    let open = s.chat.changes.open.as_deref() == Some(session_id);
-    if view.changes.files.is_empty() && !open {
-        return None;
-    }
-    let mark = if view.status_error.is_some() {
-        Some(Mark::Failed)
-    } else {
-        s.chat_changes_new(session_id, &view.changes).then_some(Mark::New)
-    };
-    let error = s.chat.changes.errors.get(session_id).cloned().or(view.status_error.clone());
-    let spec = Spec {
-        key: format!("chat-changes-{session_id}"),
-        changes: &view.changes,
-        open,
-        phone,
-        mark,
-        first_read: view.first_read,
-        skeleton: s.changes_skeleton_shown(session_id),
-        error: error.as_deref(),
-        phase: if open { s.chat.changes.phase(session_id) } else { ui::chat::changes::Phase::Idle },
-        turn_active: ui::chat::turn_active(&s.chat.acp, session_id),
-        // `useServerAdmitsRemoteWrites`: a read-only server hides Discard all.
-        writable: s.writes_admitted(),
-    };
-    let id = |s: &str| s.to_owned();
-    let (a, b, c, d, e) = (id(session_id), id(session_id), id(session_id), id(session_id), id(session_id));
-    let actions = Actions {
-        open: Rc::new(move |s: &mut State, open| s.set_changes_open(&a, open)),
-        file: Rc::new(|s: &mut State, path: String| {
-            s.chat.changes.open = None;
-            s.open_file(&path);
-        }),
-        open_git: Some(Rc::new(move |s: &mut State| s.open_git_changes(&e, phone))),
-        phase: Rc::new(move |s: &mut State, phase| s.set_changes_phase(&b, phase)),
-        discard: Rc::new(move |s: &mut State| s.discard_chat_changes(&c)),
-        retry: Rc::new(move |s: &mut State| s.retry_chat_changes(&d)),
-    };
-    Some(ui::chat::changes::segment(t, &spec, &actions, layer))
 }
 
 /// Whether the chat shows its composer (`composerHidden` is false): not stopped and no card
@@ -525,7 +443,7 @@ impl State {
     /// [`ui::composer::retry_wire_blocks`].
     pub(crate) fn last_user_blocks(&self, session_id: &str) -> Option<Vec<serde_json::Value>> {
         let messages = self.chat.acp.messages.get(session_id)?;
-        let last = messages.iter().rev().find(|m| m.role == model::acp::types::Role::User)?;
+        let last = messages.iter().rev().find(|m| model::acp::subagent_update::is_user_turn(m))?;
         let text = |b: &serde_json::Value| b.get("text").and_then(serde_json::Value::as_str).unwrap_or("").to_owned();
         let sendable = last.blocks.iter().any(|b| b.get("type").and_then(serde_json::Value::as_str) != Some("text") || !text(b).trim().is_empty());
         sendable.then(|| last.blocks.clone())

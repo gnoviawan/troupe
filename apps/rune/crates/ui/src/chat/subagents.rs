@@ -152,11 +152,11 @@ pub fn can_stop(tool: &model::acp::types::Object, status: Status) -> bool {
     status == Status::Running && record_str(tool, &["caps", "stop"]) == Some("session-cancel")
 }
 
-fn tool_id(tool: &model::acp::types::Object) -> String {
+pub(crate) fn tool_id(tool: &model::acp::types::Object) -> String {
     tool.get("toolCallId").and_then(Value::as_str).unwrap_or_default().to_owned()
 }
 
-fn waiting(tool: &model::acp::types::Object, status: Status) -> bool {
+pub(crate) fn waiting(tool: &model::acp::types::Object, status: Status) -> bool {
     status == Status::Running && record_str(tool, &["activity"]) == Some("requires_action")
 }
 
@@ -436,8 +436,26 @@ pub fn detail(tool: &model::acp::types::Object, status: Status, children: &[&mod
 /// `SubagentRow`: avatar, title with its chips over one detail line, status, elapsed time, and
 /// the chevron that opens the panel.
 fn subagent_row<S: 'static>(t: &'static Tokens, state: &S, session: &str, tool: &model::acp::types::Object, parent: ParentTurn, lenses: Lenses<S>, now: f64) -> El {
+    row_view(t, state, session, tool, status(tool, parent), lenses, now, None)
+}
+
+/// What a row opening the panel runs first: the status pill closes its popover
+/// (`SubagentRow`'s `onOpen`), and its rows take the popover's stronger hover wash.
+pub(crate) type BeforeOpen<S> = std::rc::Rc<dyn Fn(&mut S)>;
+
+/// `SubagentRow` at status `st`; `before_open` marks the row as the pill's (`surface="popover"`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn row_view<S: 'static>(
+    t: &'static Tokens,
+    state: &S,
+    session: &str,
+    tool: &model::acp::types::Object,
+    st: Status,
+    lenses: Lenses<S>,
+    now: f64,
+    before_open: Option<BeforeOpen<S>>,
+) -> El {
     let c = &t.colors;
-    let st = status(tool, parent);
     let wait = waiting(tool, st);
     let name = title(tool);
     let (session_id, id) = (session.to_owned(), tool_id(tool));
@@ -468,7 +486,7 @@ fn subagent_row<S: 'static>(t: &'static Tokens, state: &S, session: &str, tool: 
         .py(8.0)
         .items_center()
         .radius(8.0)
-        .hover(c.foreground.alpha(0.03))
+        .hover(c.foreground.alpha(if before_open.is_some() { 0.06 } else { 0.03 }))
         .focusable(true)
         .child(avatar(t, state, session, tool, lenses, st, false))
         .child(middle)
@@ -477,7 +495,12 @@ fn subagent_row<S: 'static>(t: &'static Tokens, state: &S, session: &str, tool: 
         out = out.child(time.key(format!("subagent-elapsed-{id}")));
     }
     out.child(icon(&i::CHEVRON_RIGHT, 14.0).color(c.muted_foreground))
-        .on_press(move |s: &mut S| (lenses.reader_mut)(s).open_subagent(&session_id, &id))
+        .on_press(move |s: &mut S| {
+            if let Some(before) = &before_open {
+                before(s);
+            }
+            (lenses.reader_mut)(s).open_subagent(&session_id, &id)
+        })
 }
 
 /// Avatars a group header shows before its "+N".

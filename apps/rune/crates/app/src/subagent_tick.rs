@@ -16,6 +16,7 @@ impl State {
     /// Whether a drawn chat's running subagent timer turned over since the last poll, and when
     /// (in `now`'s clock) the next one does. Nothing while the window is not `visible`.
     pub(crate) fn subagent_clock_tick(&mut self, now: f64, visible: bool) -> (bool, Option<f64>) {
+        self.settle_subagents_panel();
         if !visible {
             return (false, None);
         }
