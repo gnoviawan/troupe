@@ -21,8 +21,13 @@ mod asking_tests;
 mod auth_retry;
 #[cfg(test)]
 mod auth_retry_tests;
+mod chain;
+#[cfg(test)]
+mod chain_tests;
 mod clamp;
 mod close;
+#[cfg(test)]
+mod close_tests;
 pub mod controls;
 mod create;
 pub mod changed_files;

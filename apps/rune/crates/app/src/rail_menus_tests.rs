@@ -162,11 +162,144 @@ fn the_chat_menu_copies_the_reference_and_deletes_after_confirming() {
     tap(&mut rt, "chat-menu-item10");
     assert_eq!(rt.state.overlays.top(), Some(DELETE_CHAT));
     tap(&mut rt, "confirm");
+    let sent = call_ids(&rt, WsRequestType::DeleteSession);
+    assert_eq!(sent.iter().map(|(_, p)| p.clone()).collect::<Vec<_>>(), [json!({ "sessionId": "chat-1" })]);
+    // React drops the row once the host confirms the delete, not before.
+    assert!(present(&rt, "rail-chat-chat-1"));
+    answer(&mut rt, sent[0].0, Ok(json!(true)));
+    assert!(!present(&rt, "rail-chat-chat-1"));
+}
+
+fn call_ids(rt: &Runtime<State>, kind: WsRequestType) -> Vec<(u64, Value)> {
+    rt.state
+        .sync
+        .sent
+        .iter()
+        .filter_map(|c| match c {
+            Command::Call { call, kind: k, payload, .. } if *k == kind => Some((*call, payload.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn answer(rt: &mut Runtime<State>, call: u64, result: Result<Value, &str>) {
+    let result = result.map(Some).map_err(|message| troupe_protocol::ws::WsError {
+        code: "FAILED".into(),
+        message: message.into(),
+        details: None,
+    });
+    rt.update_if(|s, _| {
+        s.apply(Output::Reply { call, result });
+        true
+    });
+    rt.frame(0.016);
+    rt.frame(0.032);
+}
+
+fn index_row(id: &str, from: Option<&str>, created: f64) -> serde_json::Map<String, Value> {
+    let mut row = json!({ "id": id, "projectId": "p-a", "agentId": "agent-9", "createdAt": created });
+    if let Some(from) = from {
+        row["continuedFrom"] = json!(from);
+    }
+    let Value::Object(row) = row else { unreachable!() };
+    row
+}
+
+#[test]
+fn deleting_a_switched_chat_deletes_every_session_of_the_conversation() {
+    let mut rt = desktop();
+    rt.update_if(|s, _| {
+        // chat-1 continues chat-0 after an agent switch; chat-1's agent can delete sessions.
+        s.chat.acp.session_index = vec![index_row("chat-0", None, 1.0), index_row("chat-1", Some("chat-0"), 2.0)];
+        s.chat.acp.agents.insert("agent-9".into(), json!({ "capabilities": { "sessionCapabilities": { "delete": {} } } }));
+        true
+    });
+    rt.frame(0.016);
+    secondary(&mut rt, "rail-chat-chat-1");
+    tap(&mut rt, "chat-menu-item10");
+    tap(&mut rt, "confirm");
+    let forget = call_ids(&rt, WsRequestType::DeleteAgentSession);
+    assert_eq!(
+        forget.iter().map(|(_, p)| p.clone()).collect::<Vec<_>>(),
+        [json!({ "agentId": "agent-9", "sessionId": "chat-0" }), json!({ "agentId": "agent-9", "sessionId": "chat-1" })]
+    );
+    assert!(calls(&rt, WsRequestType::DeleteSession).is_empty(), "the history waits for the agent");
+    // A refused `session/delete` still deletes the history.
+    answer(&mut rt, forget[0].0, Err("unsupported"));
+    answer(&mut rt, forget[1].0, Ok(Value::Null));
     assert_eq!(
         calls(&rt, WsRequestType::DeleteSession),
-        [json!({ "sessionId": "chat-1" })]
+        [json!({ "sessionId": "chat-0" }), json!({ "sessionId": "chat-1" })]
     );
-    assert!(!present(&rt, "rail-chat-chat-1"));
+}
+
+#[test]
+fn a_refused_history_delete_keeps_the_row() {
+    let mut rt = desktop();
+    secondary(&mut rt, "rail-chat-chat-1");
+    tap(&mut rt, "chat-menu-item10");
+    tap(&mut rt, "confirm");
+    let sent = call_ids(&rt, WsRequestType::DeleteSession);
+    answer(&mut rt, sent[0].0, Err("disk full"));
+    assert!(present(&rt, "rail-chat-chat-1"));
+}
+
+fn with_quick_chat() -> Runtime<State> {
+    let mut rt = desktop();
+    rt.update_if(|s, _| {
+        let chat = json!({ "sessionId": "q1", "projectId": "__unassigned__", "kind": "quick", "title": "Scratch", "lastActivityAt": 0.0 });
+        s.chats.list.push(serde_json::from_value(chat).expect("a chat"));
+        true
+    });
+    rt.frame(0.016);
+    rt
+}
+
+/// The chat menu's item labelled `label`.
+fn menu_item(rt: &Runtime<State>, label: &str) -> Option<String> {
+    rt.elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("chat-menu-item")))
+        .find(|e| e.label.as_deref() == Some(label) || e.text.as_deref() == Some(label))
+        .and_then(|e| e.key)
+}
+
+#[test]
+fn a_quick_chat_renames_from_the_rail_menu() {
+    let mut rt = with_quick_chat();
+    secondary(&mut rt, "rail-chat-q1");
+    let rename = menu_item(&rt, "Rename").expect("a quick chat's menu offers Rename");
+    tap(&mut rt, &rename);
+    assert!(present(&rt, RENAME_FIELD_KEY));
+    assert!(!present(&rt, "rail-chat-q1"), "the field takes the row's place");
+    rt.key(KeyEvent { key: Key::Command('a'), mods: Mods::default() });
+    typed(&mut rt, "Plans");
+    enter(&mut rt);
+    assert!(rt.state.rail.rename.is_none());
+    assert_eq!(rt.state.chats.get("q1").map(|c| c.title.as_str()), Some("Plans"), "the new title shows at once");
+    assert_eq!(
+        calls(&rt, WsRequestType::RenameSession),
+        [json!({ "sessionId": "q1", "title": "Plans" })]
+    );
+}
+
+#[test]
+fn escape_renames_nothing_and_a_project_chat_has_no_rename() {
+    let mut rt = with_quick_chat();
+    secondary(&mut rt, "rail-chat-q1");
+    let rename = menu_item(&rt, "Rename").expect("Rename");
+    tap(&mut rt, &rename);
+    typed(&mut rt, "Nope");
+    rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+    rt.frame(0.016);
+    assert!(rt.state.rail.rename.is_none());
+    assert!(calls(&rt, WsRequestType::RenameSession).is_empty());
+    assert!(present(&rt, "rail-chat-q1"));
+    rt.update_if(|s, _| s.close_top());
+    rt.frame(0.016);
+    secondary(&mut rt, "rail-chat-chat-1");
+    assert_eq!(rt.state.overlays.top(), Some(CHAT_MENU));
+    assert!(menu_item(&rt, "Rename").is_none(), "only a quick chat takes a local title");
 }
 
 #[test]

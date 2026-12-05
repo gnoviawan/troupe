@@ -7,9 +7,7 @@
 use model::prefs::ClientFields;
 use model::projects::{Event as ProjectEvent, GroupUpdates, ProjectUpdates};
 use rune::{El, Tx, col, el, row, text};
-use serde_json::json;
 use theme::Tokens;
-use troupe_protocol::ws::WsRequestType;
 use ui::overlay::{ConfirmDialog, ConfirmVariant, Dialog, DialogKind, Menu, MenuItem, at_anchor, at_point};
 use ui::type_::sans;
 use ui::{Button, ButtonVariant};
@@ -345,6 +343,8 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
     let cwd = chat.cwd.clone().filter(|c| !c.is_empty());
     // A quick or older chat has no project pane: no split, no terminal there.
     let project = chat.project().map(str::to_owned);
+    // Only a quick chat takes a local title (`rename_session`); React's quick list passes `onRename`.
+    let rename = chat.is_quick().then(|| chat.session_id.clone());
     let (id_copy, id) = (chat.session_id.clone(), chat.session_id.clone());
     let (split_id, reveal_cwd, terminal_cwd, copy_cwd) = (chat.session_id.clone(), cwd.clone(), cwd.clone(), cwd.clone());
     let mut menu = Menu::new(CHAT_MENU)
@@ -439,7 +439,15 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
                     );
                 }),
         )
-        .separator()
+        .separator();
+    let menu = match rename {
+        Some(rename) => menu.item(MenuItem::new("Rename").icon(glyph("Edit")).on_select_tx(move |s: &mut State, tx: &mut Tx| {
+            s.close(CHAT_MENU);
+            s.start_rename(Paint::Chat(rename.clone()), tx);
+        })),
+        None => menu,
+    };
+    let menu = menu
         .item(
             MenuItem::new("Delete chat")
                 .icon(glyph("Trash2"))
@@ -503,6 +511,7 @@ fn colour_picker(s: &State, t: &Tokens, layer: &mut Vec<El>) {
             .iter()
             .find(|g| g.id == *id)
             .and_then(|g| g.color.clone()),
+        Paint::Chat(_) => None,
     }
     .unwrap_or_else(|| "blue".to_owned());
     let swatches = COLOURS.map(|colour| {
@@ -623,13 +632,7 @@ fn confirms(s: &State, t: &Tokens, layer: &mut Vec<El>) {
             .key("confirm")
             .on_press(move |s: &mut State| {
                 s.close(DELETE_CHAT);
-                s.chats.remove(&id);
-                s.github_unlink_chat(&id);
-                s.host_command(
-                    WsRequestType::DeleteSession,
-                    json!({ "sessionId": id }),
-                    "Failed to delete the chat",
-                );
+                s.delete_conversation(&id);
             });
         Dialog::new(DELETE_CHAT, "Delete chat")
             .kind(DialogKind::Alert)
@@ -684,6 +687,18 @@ pub fn add_menu(s: &State, t: &Tokens, layer: &mut Vec<El>, trigger: El) -> El {
 }
 
 impl State {
+    /// `deleteConversation`: the chat and every session folded into it, read at confirm time.
+    /// Each goes through `deleteHistorySession`: the agent forgets it when it can, then the host
+    /// deletes the history, and only then the row and the tab go (`CloseChatTab`).
+    pub(crate) fn delete_conversation(&mut self, session_id: &str) {
+        let ids = self.chat.acp.conversation_delete_ids(session_id);
+        log::info!("[rail] deleting a chat of {} session(s)", ids.len());
+        for id in ids {
+            self.github_unlink_chat(&id);
+            self.acp_step(model::acp::Event::DeleteHistorySession(id));
+        }
+    }
+
     fn recolour(&mut self, paint: &Paint, colour: &str) {
         match paint {
             Paint::Project(id) => self.projects_step(ProjectEvent::UpdateProject(
@@ -700,6 +715,7 @@ impl State {
                     ..Default::default()
                 },
             )),
+            Paint::Chat(_) => {}
         }
     }
 

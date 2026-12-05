@@ -53,6 +53,27 @@ impl State {
                 self.command(WsRequestType::CloseSession, payload, Pending::SessionCommand(Box::new(effect)));
                 return None;
             }
+            // `acpDeleteAgentSession`, then `deleteSessionPayload` (`delete_session`): each
+            // answer goes back to the model, which runs the next step of the delete.
+            Effect::DeleteAgentSession { agent_id, session_id } => {
+                let payload = json!({ "agentId": agent_id, "sessionId": session_id });
+                self.command(WsRequestType::DeleteAgentSession, payload, Pending::SessionCommand(Box::new(effect)));
+                return None;
+            }
+            Effect::DeleteSessionPayload { session_id } => {
+                let payload = json!({ "sessionId": session_id });
+                self.command(WsRequestType::DeleteSession, payload, Pending::SessionCommand(Box::new(effect)));
+                return None;
+            }
+            // The history is gone: the row and any tab of the chat go (`removeTab`).
+            Effect::CloseChatTab { session_id } => {
+                self.chats.remove(session_id);
+                let tabs = crate::phone_recents::open_chat_tabs(self);
+                if let Some((tab, _)) = tabs.into_iter().find(|(_, id)| id == session_id) {
+                    self.workspace.close(&tab);
+                }
+                return None;
+            }
             // `acpListSessions`: a read, outside the ledger.
             Effect::ListSessions { agent_id, cwd, cursor, project_id, .. } => {
                 let payload = json!({ "agentId": agent_id, "cwd": cwd, "cursor": cursor, "projectId": project_id });
@@ -130,7 +151,7 @@ impl State {
         match result {
             Ok(reply) => self.acp_step(Event::SessionCommandDone(effect, reply.unwrap_or(Value::Null))),
             Err(e) => {
-                log::warn!("[chat] a session close was refused: {}", e.code);
+                log::warn!("[chat] a session close or delete was refused: {}", e.code);
                 self.acp_step(Event::SessionCommandFailed(effect, e.message));
             }
         }

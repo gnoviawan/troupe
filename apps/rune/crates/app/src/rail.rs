@@ -37,14 +37,16 @@ pub const COLOURS: [&str; 9] = [
     "blue", "purple", "pink", "red", "orange", "yellow", "green", "cyan", "gray",
 ];
 
-/// What the colour picker recolours.
+/// What the colour picker recolours, or the rename field renames.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Paint {
     Project(String),
     Group(String),
+    /// A quick chat, by session id: renamed only, never recoloured.
+    Chat(String),
 }
 
-/// The inline rename field on a project or group row.
+/// The inline rename field on a project, group or quick chat row.
 #[derive(Clone, Debug)]
 pub struct Rename {
     pub target: Paint,

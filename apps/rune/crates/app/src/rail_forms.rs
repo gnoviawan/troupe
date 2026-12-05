@@ -120,6 +120,21 @@ pub fn rename_field(t: &Tokens, edit: &TextEdit) -> El {
         })
 }
 
+/// A quick chat row's rename field (`ChatList`'s input): 30 px tall, inset 8 px, Return saves
+/// and Escape cancels.
+pub fn chat_rename_field(t: &Tokens, edit: &TextEdit, title: &str) -> El {
+    let c = &t.colors;
+    rune::el().w_full().px(8.0).child(
+        rename_field(t, edit)
+            .label(format!("Rename {title}"))
+            .w_full()
+            .h(30.0)
+            .px(8.0)
+            .radius(6.0)
+            .fill(c.background),
+    )
+}
+
 impl State {
     fn create_group(&mut self) {
         let name = self.rail.group_name.text.trim().to_owned();
@@ -160,6 +175,7 @@ impl State {
                 .iter()
                 .find(|g| g.id == *id)
                 .map(|g| g.name.clone()),
+            Paint::Chat(id) => self.chats.get(id).map(|c| c.title.clone()),
         };
         let Some(name) = name else { return };
         let mut edit = TextEdit::new(&name);
@@ -173,6 +189,11 @@ impl State {
         let Some(Rename { target, edit }) = self.rail.rename.take() else {
             return;
         };
+        if let Paint::Chat(id) = &target {
+            // `renameQuickChat`: trims, and a blank or unchanged title does nothing.
+            self.rename_quick_chat(id, &edit.text);
+            return;
+        }
         let name = edit.text.trim().to_owned();
         if name.is_empty() {
             return;
@@ -186,6 +207,7 @@ impl State {
                 },
             )),
             Paint::Group(id) => self.group_step(ProjectEvent::RenameGroup(id, name)),
+            Paint::Chat(_) => {}
         }
     }
 }
