@@ -93,7 +93,18 @@ export const SETTINGS: Surface[] = [
   ]),
   pref('browser', 'Browser', "Browser rules aren't available on this host."),
   pref('shortcuts', 'Keyboard shortcuts', 'Reset all'),
-  pref('about', 'About', 'This Troupe server, logs for bug reports, and a full reset.'),
+  // Run this scenario with TROUPE_REMOTE_POLICY=off and =view-only; the
+  // seeded server inherits the policy and both clients must paint its literal notice.
+  pref(
+    'about',
+    'About',
+    'This Troupe server, logs for bug reports, and a full reset.',
+    process.env.TROUPE_REMOTE_POLICY === 'off'
+      ? see('Turned off by your administrator')
+      : process.env.TROUPE_REMOTE_POLICY === 'view-only'
+        ? see('Limited to view-only by your administrator')
+        : []
+  ),
   {
     id: 'settings.app-updates',
     area: 'settings',

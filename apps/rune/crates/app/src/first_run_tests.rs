@@ -226,3 +226,40 @@ fn the_project_steps_choices_open_the_new_project_modal_over_onboarding() {
     assert!(crate::tests::present(&rt, "new-project-dialog"), "the modal draws over the onboarding screen");
     assert!(crate::tests::present(&rt, "onboarding-project"));
 }
+
+#[test]
+fn administrator_remote_policy_states() {
+    let mut s = web();
+    assert!(!s.remote_controls_allowed());
+    assert!(!s.remote_writes_allowed());
+    assert_eq!(s.remote_policy_message(), "");
+    for (policy, controls, writes, message) in [
+        ("off", false, false, "Turned off by your administrator"),
+        ("view-only", true, false, "Limited to view-only by your administrator"),
+        ("unrestricted", true, true, ""),
+    ] {
+        s.first_run_replied(Ask::Health, Ok(json!({"status":"ok", "remotePolicy":policy})));
+        assert_eq!(s.remote_controls_allowed(), controls);
+        assert_eq!(s.remote_writes_allowed(), writes);
+        assert_eq!(s.remote_policy_message(), message);
+    }
+}
+
+#[test]
+fn policy_retry_resolves_after_startup_timeout() {
+    let mut s = web();
+    for _ in 0..5 {
+        s.first_run_replied(Ask::Health, Err(HttpError::Network("down".into())));
+    }
+    assert!(!s.remote_controls_allowed());
+    assert!(!s.remote_writes_allowed());
+    assert_eq!(s.remote_policy_message(), "");
+    let health_requests = asked(&s).iter().filter(|ask| **ask == Ask::Health).count();
+    s.first_run_tick(29.0);
+    assert_eq!(asked(&s).iter().filter(|ask| **ask == Ask::Health).count(), health_requests);
+    s.first_run_tick(30.0);
+    assert_eq!(asked(&s).iter().filter(|ask| **ask == Ask::Health).count(), health_requests + 1);
+    s.first_run_replied(Ask::Health, Ok(json!({"status":"ok"})));
+    assert!(s.remote_controls_allowed());
+    assert!(s.remote_writes_allowed());
+}

@@ -85,6 +85,7 @@ pub struct FirstRun {
     pub submitting: bool,
     pub wizard: Wizard,
     pub writes: Writes,
+    pub remote_policy: Option<String>,
     /// The onboarding decision once it stopped being pending (`useOnboardingGate`'s latch).
     pub latched: Option<Decision>,
     pub step: usize,
@@ -273,6 +274,7 @@ impl State {
     fn health_replied(&mut self, result: Result<Value, HttpError>) {
         match result {
             Ok(body) => {
+                self.first_run.remote_policy = Some(body["remotePolicy"].as_str().unwrap_or("unrestricted").to_owned());
                 let writes = if body["status"] == json!("ok") && body["allowRemoteWrites"] == json!(true) {
                     Writes::Admitted
                 } else {
@@ -293,6 +295,7 @@ impl State {
                 let probes = self.first_run.probes;
                 if probes >= MAX_PROBES {
                     log::warn!("[first-run] /health failed {} times; opening the app ({e})", probes);
+                    self.first_run.retry_at = Some(self.now + 30.0);
                     self.first_run.gate = Gate::Ok;
                     self.set_write_admission(Writes::TimedOut);
                     self.first_run_send(Ask::Projects { submitted: false }, HttpRequest::get("/projects"));
@@ -423,6 +426,7 @@ impl State {
     }
 
     pub(crate) fn wizard_set_host(&mut self, value: &str) {
+        if !self.remote_controls_allowed() { return; }
         if let Some(a) = self.first_run.wizard.answers.as_mut() {
             a.set_host(value);
         }
@@ -438,6 +442,7 @@ impl State {
     }
 
     pub(crate) fn wizard_toggle_remote(&mut self) {
+        if !self.remote_writes_allowed() { return; }
         if let Some(a) = self.first_run.wizard.answers.as_mut() {
             a.allow_remote_writes = !a.allow_remote_writes;
         }

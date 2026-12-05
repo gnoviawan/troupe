@@ -102,6 +102,7 @@ mod file_link;
 mod file_link_tests;
 mod viewer_host;
 mod explorer_host;
+mod remote_policy;
 mod first_run;
 mod first_run_view;
 #[cfg(test)]

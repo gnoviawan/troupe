@@ -1,0 +1,323 @@
+{
+  "comparison": "rune-web against react (/root/termul/.termul/worktrees/sub-14622a22a93d/dist-web), desktop profile",
+  "surfaces": {
+    "settings.app-about": {
+      "id": "settings.app-about",
+      "ranAt": "2026-12-05T11:53:42.863Z",
+      "auto": "needs-review",
+      "reference": {
+        "client": "react",
+        "ok": true,
+        "ms": 10867,
+        "actions": [
+          {
+            "step": "b-preferences",
+            "action": "click [Settings]",
+            "via": "dom",
+            "ok": true
+          },
+          {
+            "step": "c-page",
+            "action": "click nav[aria-label=\"Settings pages\"] >> role=button[name=\"About\"s]",
+            "via": "dom",
+            "ok": true
+          }
+        ],
+        "checks": [
+          {
+            "step": "a-dashboard",
+            "text": "What should we do in alpha?",
+            "expect": "present",
+            "pass": true,
+            "ms": 971
+          },
+          {
+            "step": "a-dashboard",
+            "text": "Chat Scenario Agent",
+            "expect": "present",
+            "pass": true,
+            "ms": 2218
+          },
+          {
+            "step": "b-preferences",
+            "text": "Preferences",
+            "expect": "present",
+            "pass": true,
+            "ms": 1389
+          },
+          {
+            "step": "b-preferences",
+            "text": "Interface zoom",
+            "expect": "present",
+            "pass": true,
+            "ms": 767
+          },
+          {
+            "step": "c-page",
+            "text": "This Troupe server, logs for bug reports, and a full reset.",
+            "expect": "present",
+            "pass": true,
+            "ms": 16
+          },
+          {
+            "step": "c-page",
+            "text": "Limited to view-only by your administrator",
+            "expect": "present",
+            "pass": true,
+            "ms": 21
+          }
+        ],
+        "frames": [
+          "/tmp/rune-2385-final-view/settings-app-about/a-dashboard/reference.png",
+          "/tmp/rune-2385-final-view/settings-app-about/b-preferences/reference.png",
+          "/tmp/rune-2385-final-view/settings-app-about/c-page/reference.png"
+        ]
+      },
+      "candidate": {
+        "client": "rune-web",
+        "ok": true,
+        "ms": 6528,
+        "actions": [
+          {
+            "step": "b-preferences",
+            "action": "click [Settings]",
+            "via": "text",
+            "ok": true
+          },
+          {
+            "step": "c-page",
+            "action": "click nav[aria-label=\"Settings pages\"] >> role=button[name=\"About\"s]",
+            "via": "recorded-point",
+            "ok": true
+          }
+        ],
+        "checks": [
+          {
+            "step": "a-dashboard",
+            "text": "What should we do in alpha?",
+            "expect": "present",
+            "pass": true,
+            "ms": 219
+          },
+          {
+            "step": "a-dashboard",
+            "text": "Chat Scenario Agent",
+            "expect": "present",
+            "pass": true,
+            "ms": 57
+          },
+          {
+            "step": "b-preferences",
+            "text": "Preferences",
+            "expect": "present",
+            "pass": true,
+            "ms": 19
+          },
+          {
+            "step": "b-preferences",
+            "text": "Interface zoom",
+            "expect": "present",
+            "pass": true,
+            "ms": 22
+          },
+          {
+            "step": "c-page",
+            "text": "This Troupe server, logs for bug reports, and a full reset.",
+            "expect": "present",
+            "pass": true,
+            "ms": 89
+          },
+          {
+            "step": "c-page",
+            "text": "Limited to view-only by your administrator",
+            "expect": "present",
+            "pass": true,
+            "ms": 41
+          }
+        ],
+        "frames": [
+          "/tmp/rune-2385-final-view/settings-app-about/a-dashboard/candidate.png",
+          "/tmp/rune-2385-final-view/settings-app-about/b-preferences/candidate.png",
+          "/tmp/rune-2385-final-view/settings-app-about/c-page/candidate.png"
+        ]
+      },
+      "diffs": [
+        {
+          "step": "a-dashboard",
+          "full": {
+            "width": 1280,
+            "height": 800,
+            "total": 1024000,
+            "exact": {
+              "mismatched": 21276,
+              "percent": 2.077734375
+            },
+            "perceptual": {
+              "mismatched": 7338,
+              "percent": 0.7166015625
+            },
+            "parts": {
+              "boxes": {
+                "pixels": 963934,
+                "exact": {
+                  "mismatched": 6952,
+                  "percent": 0.7212112032566544
+                },
+                "perceptual": {
+                  "mismatched": 2252,
+                  "percent": 0.2336259536441292
+                }
+              },
+              "text": {
+                "pixels": 50448,
+                "exact": {
+                  "mismatched": 11066,
+                  "percent": 21.93545829368855
+                },
+                "perceptual": {
+                  "mismatched": 4472,
+                  "percent": 8.864573422137646
+                }
+              },
+              "icons": {
+                "pixels": 9618,
+                "exact": {
+                  "mismatched": 3258,
+                  "percent": 33.873986275732996
+                },
+                "perceptual": {
+                  "mismatched": 614,
+                  "percent": 6.383863589103764
+                }
+              }
+            },
+            "changed": {
+              "x": 22,
+              "y": 17,
+              "width": 1250,
+              "height": 783
+            }
+          },
+          "diffPng": "/tmp/rune-2385-final-view/settings-app-about/a-dashboard/diff.png"
+        },
+        {
+          "step": "b-preferences",
+          "full": {
+            "width": 1280,
+            "height": 800,
+            "total": 1024000,
+            "exact": {
+              "mismatched": 184640,
+              "percent": 18.03125
+            },
+            "perceptual": {
+              "mismatched": 31563,
+              "percent": 3.0823242187499997
+            },
+            "parts": {
+              "boxes": {
+                "pixels": 867683,
+                "exact": {
+                  "mismatched": 126006,
+                  "percent": 14.522123863208108
+                },
+                "perceptual": {
+                  "mismatched": 15708,
+                  "percent": 1.8103385683481177
+                }
+              },
+              "text": {
+                "pixels": 143239,
+                "exact": {
+                  "mismatched": 54138,
+                  "percent": 37.795572434881564
+                },
+                "perceptual": {
+                  "mismatched": 14622,
+                  "percent": 10.208113712047696
+                }
+              },
+              "icons": {
+                "pixels": 13078,
+                "exact": {
+                  "mismatched": 4496,
+                  "percent": 34.37834531273895
+                },
+                "perceptual": {
+                  "mismatched": 1233,
+                  "percent": 9.428047102003365
+                }
+              }
+            },
+            "changed": {
+              "x": 21,
+              "y": 27,
+              "width": 1219,
+              "height": 688
+            }
+          },
+          "diffPng": "/tmp/rune-2385-final-view/settings-app-about/b-preferences/diff.png"
+        },
+        {
+          "step": "c-page",
+          "full": {
+            "width": 1280,
+            "height": 800,
+            "total": 1024000,
+            "exact": {
+              "mismatched": 355310,
+              "percent": 34.6982421875
+            },
+            "perceptual": {
+              "mismatched": 56007,
+              "percent": 5.46943359375
+            },
+            "parts": {
+              "boxes": {
+                "pixels": 851566,
+                "exact": {
+                  "mismatched": 238321,
+                  "percent": 27.98620424018808
+                },
+                "perceptual": {
+                  "mismatched": 20375,
+                  "percent": 2.392650716444762
+                }
+              },
+              "text": {
+                "pixels": 133691,
+                "exact": {
+                  "mismatched": 87355,
+                  "percent": 65.34097284035575
+                },
+                "perceptual": {
+                  "mismatched": 17441,
+                  "percent": 13.045754762848658
+                }
+              },
+              "icons": {
+                "pixels": 38743,
+                "exact": {
+                  "mismatched": 29634,
+                  "percent": 76.48865601528017
+                },
+                "perceptual": {
+                  "mismatched": 18191,
+                  "percent": 46.95299796092197
+                }
+              }
+            },
+            "changed": {
+              "x": 21,
+              "y": 28,
+              "width": 1220,
+              "height": 772
+            }
+          },
+          "diffPng": "/tmp/rune-2385-final-view/settings-app-about/c-page/diff.png"
+        }
+      ],
+      "reruns": []
+    }
+  }
+}

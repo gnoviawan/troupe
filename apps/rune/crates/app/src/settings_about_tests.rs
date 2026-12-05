@@ -17,6 +17,7 @@ fn settle(rt: &mut Runtime<State>) {
 fn about(size: (f32, f32), web: bool) -> Runtime<State> {
     let mut s = loaded();
     if web {
+        s.first_run.remote_policy = Some("unrestricted".into());
         s.first_run.gate = Gate::Ok;
         s.first_run.writes = Writes::Admitted;
     }
@@ -130,6 +131,7 @@ fn web_about_loads_the_server_settings_and_draws_the_connect_qr() {
 
 fn token_web_about(writes: Writes) -> Runtime<State> {
     let mut s = loaded();
+    s.first_run.remote_policy = Some("unrestricted".into());
     s.first_run.gate = Gate::Ok;
     s.first_run.writes = writes;
     s.first_run.config = Some(Config {

@@ -73,7 +73,7 @@ fn number_text(value: Option<f64>) -> String {
 }
 
 fn connect_link_allowed(s: &State) -> bool {
-    s.first_run.writes == Writes::Admitted
+    s.remote_controls_allowed() && s.first_run.writes == Writes::Admitted
 }
 
 /// The page's origin and host name (`window.location`); empty off the web.
@@ -153,7 +153,7 @@ impl State {
         w.answers = Some(answers);
         let (origin, hostname) = page_location();
         let admits = self.first_run.writes == Writes::Admitted;
-        self.about.allow_writes = share::link_allows_writes(&origin, &hostname, admits, config.allow_remote_writes);
+        self.about.allow_writes = self.remote_writes_allowed() && share::link_allows_writes(&origin, &hostname, admits, config.allow_remote_writes);
         self.about.clear_connect_link();
         if connect_link_allowed(self) {
             let token = self.first_run.config.as_ref().and_then(|c| c.token.clone());
@@ -239,6 +239,14 @@ fn glyph(name: &str) -> &'static rune::Icon {
 /// `ServerQrPanel`: the QR, the address, the token warning and Copy link; or why there is none.
 fn qr_panel(s: &State, t: &'static Tokens, phone: bool) -> El {
     let c = &t.colors;
+    if !s.remote_controls_allowed() {
+        return col().w_full().gap(10.0)
+            .child(text(s.remote_policy_message()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground))
+            .child(Button::new("Copy link").variant(ButtonVariant::Secondary)
+                .size(ButtonSize::Xs).icon(glyph("Copy")).disabled(true)
+                .build(t).key("server-copy-link").label("Copy server link")
+                .w_full().h(if phone { 44.0 } else { 32.0 }));
+    }
     let Some(Share::Ready { share_url, display_origin, has_token }) = &s.about.share else {
         let reason = match &s.about.share {
             Some(Share::Unavailable(reason)) => reason,
@@ -279,6 +287,9 @@ fn qr_panel(s: &State, t: &'static Tokens, phone: bool) -> El {
             .w_full()
             .align(rune::Align::Center),
     );
+    if s.first_run.remote_policy.as_deref() == Some("view-only") {
+        panel = panel.child(text(s.remote_policy_message()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
+    }
     if *has_token {
         panel = panel.child(
             row()
@@ -354,7 +365,10 @@ fn form(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Opti
         Some(host_index),
         |s, i| s.wizard_set_host(setup::HOSTS[i].0),
     );
-    let host_help = if a.host == setup::ALL {
+    let host = host.disabled(!s.remote_controls_allowed());
+    let host_help = if !s.remote_policy_message().is_empty() {
+        s.remote_policy_message()
+    } else if a.host == setup::ALL {
         "Phones, tablets and computers that can reach this machine can connect."
     } else {
         "Safest. Nothing else on the network can connect."
@@ -380,6 +394,7 @@ fn form(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Opti
     ];
     if a.host == setup::ALL {
         let toggle = ui::Switch::new(a.allow_remote_writes)
+            .disabled(!s.remote_writes_allowed())
             .label("Let other devices make changes")
             .build(t)
             .key("server-remote-writes")
@@ -388,7 +403,7 @@ fn form(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Opti
             t,
             "server-remote-writes-row",
             "Let other devices make changes",
-            "Off: other devices can watch terminals and browse files, but can't type or edit.",
+            if s.remote_policy_message().is_empty() { "Off: other devices can watch terminals and browse files, but can't type or edit." } else { s.remote_policy_message() },
             err("allowRemoteWrites"),
             toggle,
         ));
@@ -451,7 +466,7 @@ fn form(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Opti
 pub(crate) fn groups(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Vec<El> {
     let c = &t.colors;
     let mut out = Vec::new();
-    if s.about.config.is_some() && connect_link_allowed(s) {
+    if s.about.config.is_some() && (s.first_run.writes == Writes::Admitted || s.first_run.remote_policy.as_deref() == Some("off")) {
         let panel = col().key("server-qr").w_full().px(16.0).py(12.0).child(qr_panel(s, t, phone));
         out.push(described(
             t,
