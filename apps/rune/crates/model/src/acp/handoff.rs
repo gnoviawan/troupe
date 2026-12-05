@@ -16,12 +16,33 @@ use super::js;
 use super::types::{ChatMessage, Object, Role};
 
 const MAX_TURNS: usize = 12;
-const MAX_BODY_CHARS: usize = 4000;
-const MAX_FRAGMENT_CHARS: usize = 200;
 const GENERIC_AGENT_LABEL: &str = "the previous agent";
 const ATTACHMENT_ONLY: &str = "[shared an attachment]";
 const HANDOFF_HEADER: &str = "# Conversation handoff";
 const SUMMARY_TRUNCATED_MARKER: &str = "[… summary truncated …]";
+
+/// `TranscriptBudget`: how much of a transcript a summary keeps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Budget {
+    max_body_chars: usize,
+    max_fragment_chars: usize,
+    /// Keep the last agent reply whole when it fits (a mentioned chat's context).
+    keep_final_agent_message: bool,
+}
+
+/// `HANDOFF_BUDGET`.
+const HANDOFF_BUDGET: Budget = Budget {
+    max_body_chars: 4000,
+    max_fragment_chars: 200,
+    keep_final_agent_message: false,
+};
+
+/// `CONVERSATION_CONTEXT_BUDGET`.
+const CONVERSATION_CONTEXT_BUDGET: Budget = Budget {
+    max_body_chars: 12000,
+    max_fragment_chars: 1500,
+    keep_final_agent_message: true,
+};
 
 /// `HandoffSummaryResult`.
 #[derive(Clone, Debug, PartialEq)]
@@ -288,7 +309,7 @@ fn verb_for_kind(kind: Option<&str>, running: bool) -> &'static str {
 }
 
 /// `toolOneLiner`.
-fn tool_one_liner(call: &Object) -> String {
+fn tool_one_liner(call: &Object, max_fragment_chars: usize) -> String {
     let parts: Vec<String> = describe_tool_call(call)
         .into_iter()
         .flatten()
@@ -296,7 +317,7 @@ fn tool_one_liner(call: &Object) -> String {
         .collect();
     truncate(
         trim(&sanitize_fragment(&parts.join(" "))),
-        MAX_FRAGMENT_CHARS,
+        max_fragment_chars,
     )
 }
 
@@ -367,29 +388,37 @@ struct Turn {
     lines: Vec<String>,
 }
 
-/// `partitionTurns` with the handoff budget: each user message opens a
-/// turn; agent text and tool one-liners join the open one.
-fn partition_turns(items: &[Item<'_>]) -> Vec<Turn> {
+/// `partitionTurns`: each user message opens a turn; agent text and tool
+/// one-liners join the open one.
+fn partition_turns(items: &[Item<'_>], budget: Budget) -> Vec<Turn> {
     let mut turns: Vec<Turn> = Vec::new();
     let mut open = false;
+    // The last agent line (turn, line, its whole text) and the characters of
+    // the lines after it, which share its room.
+    let mut last_agent: Option<(usize, usize, String)> = None;
+    let mut after_last_agent = 0usize;
     for item in items {
         let line = match item {
             Item::Tool(tool) => {
                 if tool.get("kind").and_then(Value::as_str) == Some("think") {
                     continue;
                 }
-                let one_liner = tool_one_liner(tool);
+                let one_liner = tool_one_liner(tool, budget.max_fragment_chars);
                 if one_liner.is_empty() {
                     continue;
                 }
-                format!("- {one_liner}")
+                let line = format!("- {one_liner}");
+                after_last_agent += js::len(&line) + 1;
+                line
             }
             Item::Message(message) => {
                 if message.role == Role::Thought || message.streaming {
                     continue;
                 }
-                let text = truncate(&message_text(message), MAX_FRAGMENT_CHARS);
-                if message.role == Role::User {
+                let full = message_text(message);
+                let text = truncate(&full, budget.max_fragment_chars);
+                let subagent_update = message.rest.get("subagentUpdate").is_some_and(|v| !v.is_null() && *v != Value::Bool(false));
+                if message.role == Role::User && !subagent_update {
                     let non_text = message
                         .blocks
                         .iter()
@@ -401,6 +430,9 @@ fn partition_turns(items: &[Item<'_>]) -> Vec<Turn> {
                     } else {
                         None
                     };
+                    if let Some(text) = &user_text {
+                        after_last_agent += js::len(text) + "User: \n".len();
+                    }
                     turns.push(Turn {
                         user_text,
                         lines: Vec::new(),
@@ -411,6 +443,13 @@ fn partition_turns(items: &[Item<'_>]) -> Vec<Turn> {
                 if text.is_empty() {
                     continue;
                 }
+                if !open {
+                    turns.push(Turn { user_text: None, lines: Vec::new() });
+                    open = true;
+                }
+                let turn = turns.len() - 1;
+                last_agent = Some((turn, turns[turn].lines.len(), format!("Agent: {full}")));
+                after_last_agent = 0;
                 format!("Agent: {text}")
             }
         };
@@ -422,6 +461,15 @@ fn partition_turns(items: &[Item<'_>]) -> Vec<Turn> {
             open = true;
         }
         turns.last_mut().expect("opened above").lines.push(line);
+    }
+    // `fitBodyBudget` pins up to two user lines, the omission note and the
+    // truncation marker ahead of the tail: the whole reply must fit beside them.
+    let pinned_room = 2 * (budget.max_fragment_chars + js::len("User: …")) + 128;
+    let final_room = budget.max_body_chars as i64 - pinned_room as i64 - after_last_agent as i64;
+    if let Some((turn, line, full)) = last_agent.filter(|_| budget.keep_final_agent_message)
+        && (js::len(&full) as i64) <= final_room
+    {
+        turns[turn].lines[line] = full;
     }
     turns.retain(|turn| turn.user_text.is_some() || !turn.lines.is_empty());
     turns
@@ -438,10 +486,10 @@ fn turn_section(turn: &Turn) -> String {
 
 /// `fitBodyBudget`: over the budget, keep the front matter and the first
 /// user line, then as many of the newest lines as fit.
-fn fit_body_budget(front: &[String], sections: &[String]) -> String {
+fn fit_body_budget(front: &[String], sections: &[String], max_body_chars: usize) -> String {
     let all: Vec<&str> = front.iter().chain(sections).map(String::as_str).collect();
     let whole = all.join("\n\n");
-    if js::len(&whole) <= MAX_BODY_CHARS {
+    if js::len(&whole) <= max_body_chars {
         return whole;
     }
     let lines: Vec<&str> = sections.iter().flat_map(|s| s.split('\n')).collect();
@@ -464,7 +512,7 @@ fn fit_body_budget(front: &[String], sections: &[String]) -> String {
             .chain([SUMMARY_TRUNCATED_MARKER, line])
             .chain(kept.iter().copied())
             .collect();
-        if js::len(&candidate.join("\n")) > MAX_BODY_CHARS {
+        if js::len(&candidate.join("\n")) > max_body_chars {
             break;
         }
         kept.insert(0, line);
@@ -479,8 +527,8 @@ fn fit_body_budget(front: &[String], sections: &[String]) -> String {
 
 /// `buildTranscriptBody`: the last turns, the first user line kept as the
 /// intent when it fell out, and a note of how many turns were left out.
-fn transcript_body(messages: &[ChatMessage], tools: &[Object]) -> String {
-    let turns = partition_turns(&merge_by_arrival(messages, tools));
+fn transcript_body(messages: &[ChatMessage], tools: &[Object], budget: Budget) -> String {
+    let turns = partition_turns(&merge_by_arrival(messages, tools), budget);
     let from = turns.len().saturating_sub(MAX_TURNS);
     let capped = &turns[from..];
     let mut front = Vec::new();
@@ -498,7 +546,7 @@ fn transcript_body(messages: &[ChatMessage], tools: &[Object]) -> String {
         }
     }
     let sections: Vec<String> = capped.iter().map(turn_section).collect();
-    fit_body_budget(&front, &sections)
+    fit_body_budget(&front, &sections, budget.max_body_chars)
 }
 
 /// `buildHandoffSummary`.
@@ -508,7 +556,7 @@ pub(crate) fn build_handoff_summary(
     agent_name: Option<&str>,
     pending_text: &str,
 ) -> Handoff {
-    let body = transcript_body(messages, tools);
+    let body = transcript_body(messages, tools, HANDOFF_BUDGET);
     let label = sanitize_fragment(agent_name.unwrap_or_default());
     let label = match trim(&label) {
         "" => GENERIC_AGENT_LABEL,
@@ -543,5 +591,34 @@ pub(crate) fn build_handoff_summary(
             text_block(pending_display)
         },
         summary_text,
+    }
+}
+
+/// `capContextFragment`: one header line of a context block (a chat title, an
+/// agent name), one line and capped.
+pub fn cap_context_fragment(value: &str) -> String {
+    truncate(
+        trim(&sanitize_fragment(value)),
+        CONVERSATION_CONTEXT_BUDGET.max_fragment_chars,
+    )
+}
+
+/// `buildConversationContext`: the transcript of a chat the user mentioned,
+/// as the context block body the send carries.
+pub fn build_conversation_context(
+    title: &str,
+    messages: &[ChatMessage],
+    tools: &[Object],
+    agent_name: Option<&str>,
+) -> String {
+    let body = transcript_body(messages, tools, CONVERSATION_CONTEXT_BUDGET);
+    let agent = cap_context_fragment(agent_name.unwrap_or_default());
+    let agent = if agent.is_empty() { "an agent".to_owned() } else { agent };
+    let title = cap_context_fragment(title);
+    let intro = format!("Transcript of the Troupe chat \"{title}\" with {agent}, attached by the user as context.");
+    if body.is_empty() {
+        format!("{intro}\n\n(This chat has no messages yet.)")
+    } else {
+        format!("{intro}\n\n{body}")
     }
 }

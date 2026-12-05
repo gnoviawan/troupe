@@ -17,6 +17,7 @@ use ui::composer::menu::{self, ChatRef, Item, Listing, NoteRef, Panel, Row, Skil
 use ui::composer::view::{Hooks, MenuView, QueueAct, QueueRow};
 use ui::composer::{Attachment, Pill, Send};
 
+use crate::composer_mention_contexts::MentionContexts;
 use crate::composer_mentions::{MentionRecents, MentionSearch};
 
 use crate::State;
@@ -148,6 +149,11 @@ pub struct ComposerUi {
     pub listings: BTreeMap<String, Listing>,
     /// Mention recents by the raw `(project, cwd)` partition React stores under.
     pub(crate) mention_recents: BTreeMap<String, MentionRecents>,
+    /// Transcript reads a Send of `@conversation` pills waits on, by composer.
+    pub(crate) mention_reads: BTreeMap<Host, crate::composer_mention_contexts::MentionRead>,
+    pub(crate) mention_read_seq: u64,
+    /// The running launch's mentioned-chat contexts, for its image relink.
+    pub(crate) launch_chats: Option<ui::composer::ChatContexts>,
     pub agents: Vec<AgentConfig>,
     /// The `acp/agents` read came back (even empty): the selector shows, with its setup list.
     pub agents_read: bool,
@@ -644,6 +650,10 @@ impl State {
         if !self.notes_ready_for(session, &token_text) {
             return;
         }
+        let chats = match self.mention_contexts(host, &token_text) {
+            MentionContexts::Ready(chats) => chats,
+            MentionContexts::Waiting => return,
+        };
         let Some(draft) = self.draft(host) else { return };
         let mut doc = field::doc_of(&draft.edit);
         let notes = self.notes_of(session).to_vec();
@@ -654,7 +664,7 @@ impl State {
         });
         let note_blocks = ui::composer::send::resolve_note_contexts(&doc.display_text(), &notes);
         let skills = self.skill_paths(host);
-        let send = match ui::composer::compose(&doc, &skills, None, &draft.attachments) {
+        let send = match ui::composer::compose(&doc, &skills, chats.as_ref(), &draft.attachments) {
             Ok(Some(send)) => send,
             Ok(None) => return,
             Err(e) => {

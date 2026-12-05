@@ -98,6 +98,12 @@ pub(crate) enum Pending {
     WriteWorkspace(String),
     /// A chat's thread-note record.
     ReadNotes(String),
+    /// A mentioned chat's transcript tail a composer's Send waits on.
+    MentionTranscript {
+        host: crate::composer::Host,
+        seq: u64,
+        member: String,
+    },
     WriteNotes(String),
     /// A session payload the model's history read asked for (`get_session_payload`).
     Payload(Box<model::acp::Effect>),
@@ -830,6 +836,7 @@ impl State {
             }
             Pending::Payload(effect) => self.history_payload_read(*effect, result),
             Pending::ReadNotes(chat) => self.notes_loaded(chat, result),
+            Pending::MentionTranscript { host, seq, member } => self.mention_transcript_read(host, seq, member, result),
             Pending::WriteNotes(chat) => self.notes_written(chat, result),
             Pending::WriteWorkspace(project_id) => {
                 if let Err(e) = result {

@@ -63,3 +63,48 @@ fn a_send_from_the_launcher_takes_the_warm_session_instead_of_starting_another_a
     let prompt = calls(&s, WsRequestType::SendPrompt).pop().expect("the first prompt goes");
     assert_eq!((prompt.1["sessionId"].clone(), prompt.1["agentId"].clone()), (json!("warm-1"), json!("agent-w")));
 }
+
+/// Puts a `@conversation` pill for a loaded chat in `host`'s draft.
+fn mention_loaded_chat(s: &mut State, host: &Host) {
+    use ui::composer::Pill;
+    use ui::composer::field::{put_pill, trigger};
+    let message = serde_json::from_value(json!({
+        "id": "u", "role": "user", "blocks": [{ "type": "text", "text": "Fix the build" }],
+        "streaming": false, "timestamp": 1.0, "seq": 1,
+    }))
+    .expect("message");
+    s.chat.acp.messages.insert("chat-2".into(), vec![message]);
+    let draft = s.draft_mut(host);
+    draft.edit.insert("see @");
+    let t = trigger(&draft.edit).expect("mention");
+    put_pill(&mut draft.edit, t.range, &Pill::Conversation { title: "Build fix".into(), session_id: "chat-2".into() });
+}
+
+#[test]
+fn a_warm_launch_clears_the_launch_contexts() {
+    let (mut s, host) = warmed();
+    mention_loaded_chat(&mut s, &host);
+    s.composer_send(&host);
+    s.flush_chat();
+    let (_, prompt) = calls(&s, WsRequestType::SendPrompt).pop().expect("the warm session took the send");
+    assert!(prompt.to_string().contains("<termul-conversation id="), "the contexts rode the send: {prompt}");
+    assert!(s.composer.launch_chats.is_none(), "no stale contexts outlive the warm launch");
+}
+
+#[test]
+fn an_empty_panes_launcher_resumes_a_waiting_mention_send() {
+    let mut s = ready();
+    let host = Host::Launcher("p-a".into());
+    assert!(s.workspace.tree().agent_launcher_pane_id.is_none(), "no launcher id: the empty pane shows it");
+    assert!(model::workspace::leaves(s.workspace.root()).iter().any(|l| l.tabs.is_empty()));
+    let draft = s.draft_mut(&host);
+    draft.edit.insert("see @");
+    let t = ui::composer::field::trigger(&draft.edit).expect("mention");
+    let pill = ui::composer::Pill::Conversation { title: "Build fix".into(), session_id: "chat-2".into() };
+    ui::composer::field::put_pill(&mut draft.edit, t.range, &pill);
+    s.composer_send(&host);
+    assert!(s.composer.launching.is_none() && calls(&s, WsRequestType::SpawnAgent).is_empty(), "Send waits on the read");
+    let records = json!({ "messages": [], "toolCalls": [] });
+    reply(&mut s, WsRequestType::GetSessionPayloadTail, records);
+    assert!(!calls(&s, WsRequestType::SpawnAgent).is_empty(), "the shown launcher's Send resumed and started the agent");
+}
