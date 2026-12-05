@@ -187,11 +187,12 @@ impl State {
         }
     }
 
-    /// Each frame: lets a selection of a chat no longer shown go, releases the watches of
+    /// Each frame: closes a full-window table and lets a selection of a chat no longer shown go, releases the watches of
     /// closed chats, reads the visible chat's folder on first sight and again 0.5 s after its
     /// tool calls change or its turn ends (`useGitChangedFiles`); a Git view on that folder
     /// counts as looking at its changes. Returns when it wants to run next.
     pub(crate) fn chat_changes_tick(&mut self) -> Option<f64> {
+        self.table_zoom_tick();
         let visible = crate::view::active_chat_session(self);
         if self.chat.selection.held.as_ref().is_some_and(|h| Some(&h.session) != visible.as_ref()) {
             log::info!("[chat] selection dropped: its chat is no longer shown");

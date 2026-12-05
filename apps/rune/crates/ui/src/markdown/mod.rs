@@ -4,7 +4,8 @@
 //! full-window view, images from the app's cache, bare file paths that open the file, and
 //! `termul-plan` fences hidden.
 //!
-//! A reply renders as segments: runs of prose and runs of table lines, each its own
+//! A reply renders as segments: runs of prose, runs of table lines and top-level code
+//! fences (which never fade in while the reply streams), each its own
 //! `Markdown` keyed by its index. A stream only grows the last segment or adds one after it,
 //! so earlier segments keep their keys, and a byte-at-a-time stream ends on the same element
 //! tree as the whole reply drawn at once (`stream_tests.rs`).
@@ -13,6 +14,7 @@ mod chips;
 mod fences;
 mod highlight;
 mod links;
+mod segments;
 mod style;
 mod table;
 
@@ -21,7 +23,15 @@ mod fences_tests;
 #[cfg(test)]
 mod links_tests;
 #[cfg(test)]
+mod reveal_tests;
+#[cfg(test)]
 mod stream_tests;
+#[cfg(test)]
+mod seam_tests;
+#[cfg(test)]
+mod segments_tests;
+#[cfg(test)]
+mod table_tests;
 
 use std::rc::Rc;
 
@@ -34,16 +44,17 @@ pub use chips::{EXPLICIT_SCHEME, LinkChipView, bare_urls, rewrite_chips};
 pub use fences::{PLAN_LANGUAGE, agent_prose, normalize_plan_fence_boundary, strip_empty_fences, strip_plan_fences};
 pub use highlight::{highlighter, recut};
 pub use links::{FILE_SCHEME, LinkTarget, classify, find_paths, link_file_paths};
+pub use segments::{Segment, segments};
 pub use style::{markdown_style, syntax_colour, syntax_theme};
-pub use table::{TABLE_ZOOM, table_zoom};
+pub use table::{TABLE_ZOOM, ZoomedTable, table_zoom};
 
 use crate::type_::mono;
 use crate::{IconActionButton, IconActionSize, icon_action_group};
 
 /// A press on a link: a file to open, a URL or a fragment.
 pub type OnLink<S> = Rc<dyn Fn(&mut S, LinkTarget, &mut rune::Tx)>;
-/// A request for a table's full-window view, with the table's Markdown.
-pub type OnTableZoom<S> = Rc<dyn Fn(&mut S, String)>;
+/// A request for a table's full-window view, with the table's own Markdown and what it draws.
+pub type OnTableZoom<S> = Rc<dyn Fn(&mut S, ZoomedTable)>;
 /// The app's picture for an image source, if it has one.
 pub type Images = Rc<dyn Fn(&str) -> Option<Image>>;
 /// The chip view for one bare web URL, or None to leave it a plain link.
@@ -87,39 +98,6 @@ impl<S> Default for Hooks<S> {
     }
 }
 
-/// One run of a reply: prose, or the lines of one GFM table.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Segment {
-    Prose(String),
-    Table(String),
-}
-
-/// Splits a reply into prose and table runs. A line inside a fence is prose; a line that
-/// starts with `|` outside one is a table line. Blank runs are dropped.
-pub fn segments(src: &str) -> Vec<Segment> {
-    let mut out: Vec<Segment> = Vec::new();
-    let mut fence: Option<(u8, usize)> = None;
-    for line in src.split_inclusive('\n') {
-        let trimmed = line.trim_start();
-        let marker = fences::fence_marker(trimmed);
-        fence = match (fence, marker) {
-            (None, Some(open)) => Some(open),
-            (Some((ch, n)), Some((mch, m))) if ch == mch && m >= n && trimmed[m..].trim().is_empty() => None,
-            (open, _) => open,
-        };
-        let table = fence.is_none() && marker.is_none() && trimmed.starts_with('|');
-        match (out.last_mut(), table) {
-            (Some(Segment::Table(buf)), true) | (Some(Segment::Prose(buf)), false) => buf.push_str(line),
-            (_, true) => out.push(Segment::Table(line.to_owned())),
-            (_, false) => out.push(Segment::Prose(line.to_owned())),
-        }
-    }
-    out.retain(|s| match s {
-        Segment::Prose(t) | Segment::Table(t) => !t.trim().is_empty(),
-    });
-    out
-}
-
 /// An agent reply's prose: `raw` is the message text as the store holds it (plan fences and
 /// all); `streaming` while the reply is still arriving. `key` names this reply's root.
 pub fn prose<S: 'static>(t: &'static Tokens, key: &str, raw: &str, streaming: bool, hooks: &Hooks<S>) -> El {
@@ -133,12 +111,24 @@ pub fn prose<S: 'static>(t: &'static Tokens, key: &str, raw: &str, streaming: bo
     };
     let parts = segments(&src);
     let last = parts.len().saturating_sub(1);
+    let defs = segments::shared_definitions(&src, &parts);
+    let mut prev: Option<Segment> = None;
     let blocks = parts.into_iter().enumerate().map(|(n, part)| {
-        let live = streaming && n == last;
-        match part {
-            Segment::Prose(src) => prose_run(t, src, live, hooks).key(format!("seg{n}")),
-            Segment::Table(src) => table::framed(t, &src, live, hooks).key(format!("seg{n}")),
-        }
+        // Only the last segment is still being written, but every segment of a streaming reply
+        // keeps its reveal, so words still fading as a new segment opens finish their fade.
+        let live = Live { parse: streaming && n == last, fade: streaming };
+        let top = segments::seam_margin(prev.as_ref(), &part);
+        // The other runs' definitions draw nothing; Copy and the full view keep the run's own text.
+        let linked = |src: &str| format!("{}{src}", defs[n]);
+        let block = match &part {
+            Segment::Prose(src) => prose_run(t, linked(src), live, hooks),
+            Segment::Table(src) => table::framed(t, src, &linked(src), live, hooks),
+            // `pre` text never fades (Streamdown's animate plugin skips it).
+            Segment::Code(src) => prose_run(t, src.clone(), Live { fade: false, ..live }, hooks),
+        };
+        prev = Some(part);
+        let block = block.key(format!("seg{n}"));
+        if top > 0.0 { block.mt(top) } else { block }
     });
     col().key(key.to_owned()).w_full().min_w(0.0).children(blocks)
 }
@@ -162,6 +152,23 @@ pub fn thought_prose<S: 'static>(t: &'static Tokens, key: &str, raw: &str, strea
         .table_font(body);
     let md = markdown(t, link_file_paths(raw), streaming, hooks).render(&style);
     col().key(key.to_owned()).w_full().min_w(0.0).child(md)
+}
+
+/// How one segment of a reply is still arriving.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Live {
+    /// The segment's source is still growing: parse its unfinished tail (`parseIncompleteMarkdown`).
+    pub parse: bool,
+    /// The reply is streaming: its new words fade in (`isAnimating`).
+    pub fade: bool,
+}
+
+/// Streamdown's `fadeIn` (`STREAMDOWN_ANIMATED` in `chat-agent-prose.tsx`): while a reply
+/// streams, each word that arrives fades in over `--stream-fade`, one word after another. A
+/// settled reply carries no reveal, so it never replays. Under reduced motion there is no
+/// reveal at all (`animated={reduced ? false : ...}`): the toolkit would only shorten the fade.
+pub(crate) fn stream_reveal(t: &Tokens, md: Markdown, live: Live) -> Markdown {
+    if live.fade && !crate::base::shimmer_text::reduced_motion() { md.reveal(t.numbers.stream_fade / 1000.0) } else { md }
 }
 
 /// The rune-kit `Markdown` for one prose run, with Troupe's hooks.
@@ -194,13 +201,13 @@ pub(crate) fn markdown<S: 'static>(t: &'static Tokens, src: String, streaming: b
     md
 }
 
-fn prose_run<S: 'static>(t: &'static Tokens, src: String, streaming: bool, hooks: &Hooks<S>) -> El {
+fn prose_run<S: 'static>(t: &'static Tokens, src: String, live: Live, hooks: &Hooks<S>) -> El {
     let mut style = markdown_style(t);
     if hooks.link_chips.is_some() {
         style = style.link_icons(14.0, 4.0);
     }
     // Selectable as one selection with the rest of the transcript (`SelectionContextLayer`).
-    markdown(t, src, streaming, hooks)
+    stream_reveal(t, markdown(t, src, live.parse, hooks), live)
         .selectable(true)
         .code_frame(move |card, frame| {
             if frame.language == Some(PLAN_LANGUAGE) {
