@@ -6,12 +6,13 @@
 //! Motion follows `PlanPanel.tsx`: the card enters and leaves 4 px up on `CHAT_SPRING_SOFT`, the
 //! body opens and shuts on the 250 ms accordion timing, entries rise 6 px in with an 80 ms stagger
 //! (capped at three steps), a status mark pops in from .96 when it changes, and the chevron turns
-//! over in 250 ms. Reduced motion lands all of it at once. The web build keeps an up/down chevron
+//! over in 250 ms. A press that opens or shuts the body or an entry's detail moves the card's
+//! height on the same 250 ms `cubic-bezier(0.22, 1, 0.36, 1)` tween (`Tx::motion_curve`). Reduced motion lands all of it at once. The web build keeps an up/down chevron
 //! and a still loader: its CPU canvas refuses a frame with a turned layer at the pinned Rune.
 
 use model::acp::types::PlanEntry;
 use model::acp::{is_new_plan_list, plan_entry_keys};
-use rune::{Anim, Curve, El, Easing, Spring, SpringPair, Transition, col, el, icon, row, text};
+use rune::{Anim, Beat, Curve, El, Easing, Sequence, Spring, SpringPair, Transition, Tx, col, el, icon, row, text};
 use serde_json::Value;
 use theme::Tokens;
 use theme::icons as i;
@@ -58,13 +59,29 @@ pub fn entry_enter(n: usize, still: bool) -> (Transition, f32) {
     (Transition::asymmetric(enter, Transition::none()), n.min(3) as f32 * 0.08)
 }
 
-/// `iconPop`: a new status mark fades in from .96 over 250 ms; the old one goes at once.
-pub fn status_pop(still: bool) -> Transition {
-    if still {
-        return Transition::none();
+/// `iconPop` (`ICON_ENTER`): a new status mark fades in from 0 and grows from .96 together, over
+/// 250 ms `easeInOut`; it then holds. The old mark goes at once (React's span has no presence).
+pub static ICON_POP: [Beat; 2] = [Beat::new(0.0).opacity(0.0).scale(0.96), Beat::new(0.25).easing(Easing::EASE_IN_OUT)];
+
+/// The status mark's pop: [`ICON_POP`], or none when `still` (`REDUCED_TRANSITION`).
+pub fn status_pop(still: bool) -> Option<Sequence> {
+    (!still).then(|| Sequence::new(&ICON_POP))
+}
+
+/// `CollapseExpandMotion motion="chat"` (`CHAT_COLLAPSE`): 250 ms on `--acc-ease`, the
+/// open or the close duration. The press that toggles a disclosure moves its layout on it.
+pub fn disclosure_curve(t: &Tokens, opening: bool) -> Anim {
+    let ms = if opening { t.numbers.acc_expand } else { t.numbers.acc_collapse };
+    let [x1, y1, x2, y2] = t.easings.acc_ease;
+    Anim::new(Curve::tween((ms / 1000.0).max(0.0), Easing::cubic(x1, y1, x2, y2)))
+}
+
+/// A press that opens (`opening`) or shuts a disclosure: its layout glides on
+/// [`disclosure_curve`]; under reduced motion the change lands as the panel's does.
+fn glide(tx: &mut Tx, t: &Tokens, opening: bool, still: bool) {
+    if !still {
+        tx.motion_curve(disclosure_curve(t, opening));
     }
-    let pop = Spring::new(0.25, 0.0);
-    Transition::asymmetric(Transition::scale(0.96).springs(SpringPair::new(pop, pop)), Transition::none())
 }
 
 /// `ChevronDown` turned over when `open`, on the 250 ms `--acc-ease` tween; on the web an up
@@ -137,13 +154,19 @@ fn status_icon(t: &Tokens, status: Option<&str>, key: &str, still: bool) -> El {
         Some("in_progress") => loader(13.0, c.muted_foreground, still),
         _ => icon(&i::CIRCLE, 13.0).color(c.muted_foreground).a11y_hidden(),
     };
-    row()
+    let wrap = row()
         .key(format!("{key}-status-{}", status.unwrap_or("pending")))
         .size(13.0, 13.0)
         .center()
         .a11y_hidden()
-        .transition(status_pop(still))
-        .child(mark)
+        // The sequence carries the entrance, the glyph's included (its default fade would
+        // stack on it); the old mark leaves at once.
+        .transition(Transition::none())
+        .child(mark.transition(Transition::none()));
+    match status_pop(still) {
+        Some(pop) => wrap.sequence(pop),
+        None => wrap,
+    }
 }
 
 fn priority_badge(t: &Tokens, priority: Option<&str>) -> El {
@@ -211,7 +234,10 @@ pub fn panel<S: 'static>(t: &'static Tokens, session: &str, entries: &[PlanEntry
                 .child(text(total.to_string()).font(bold).color(ink)),
         )
         .child(chevron(t, !collapsed, 14.0, ink).key(format!("plan-chevron-{session}")))
-        .on_press(move |s: &mut S| (lenses.reader_mut)(s).toggle_plan(&toggled, collapsed, finished));
+        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            glide(tx, t, collapsed, still);
+            (lenses.reader_mut)(s).toggle_plan(&toggled, collapsed, finished);
+        });
     let mut card = col()
         .key(format!("plan-{session}"))
         .role("region")
@@ -246,7 +272,10 @@ pub fn panel<S: 'static>(t: &'static Tokens, session: &str, entries: &[PlanEntry
                 .expanded(open)
                 .focusable(true)
                 .child(chevron(t, open, 14.0, c.muted_foreground).key(format!("{key}-chevron")))
-                .on_press(move |s: &mut S| (lenses.reader_mut)(s).toggle_plan_entry(&session, n));
+                .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                    glide(tx, t, !open, still);
+                    (lenses.reader_mut)(s).toggle_plan_entry(&session, n);
+                });
             let mut item = item.child(r);
             if open {
                 item = item.child(

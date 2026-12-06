@@ -41,6 +41,8 @@ mod elicitation_questions_tests;
 #[cfg(test)]
 mod notice_tests;
 #[cfg(test)]
+mod plan_motion_tests;
+#[cfg(test)]
 mod plan_tests;
 #[cfg(test)]
 mod scroll_tests;

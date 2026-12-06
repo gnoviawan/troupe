@@ -81,10 +81,16 @@ fn motion_specs_match_the_react_panel() {
     assert_eq!(enter.removal, Transition::none().removal);
     assert_eq!(entry_enter(5, true), (Transition::none(), 0.0));
 
-    let pop = status_pop(false);
-    assert_eq!(pop.insertion.scale, 0.96);
-    assert_eq!(pop.springs.enter.duration, 0.25);
-    assert_eq!(status_pop(true), Transition::none());
+    assert_eq!(ICON_POP[0].opacity, 0.0, "iconPop fades the new mark in");
+    assert_eq!(ICON_POP[0].scale, 0.96);
+    assert_eq!(ICON_POP[1].at, 0.25, "ICON_ENTER: 250 ms");
+    assert_eq!(ICON_POP[1].easing, rune::Easing::EASE_IN_OUT);
+    assert!(status_pop(false).is_some());
+    assert_eq!(status_pop(true), None);
+    let t = theme::tokens("termul", true);
+    let open = disclosure_curve(t, true);
+    assert_eq!(open.curve, rune::Curve::tween(0.25, rune::Easing::cubic(0.22, 1.0, 0.36, 1.0)), "CHAT_COLLAPSE");
+    assert_eq!(disclosure_curve(t, false), open, "the same 250 ms both ways");
 }
 
 #[test]
