@@ -335,3 +335,22 @@ fn a_draft_sent_while_the_read_was_out_is_not_brought_back() {
     s.composer_drafts_tick();
     assert_eq!(calls(&s, WsRequestType::StoreDelete).len(), 1, "and its stored copy is deleted");
 }
+
+#[test]
+fn a_draft_sent_before_a_dropped_read_is_retried_is_not_brought_back() {
+    let (mut s, host) = chat();
+    show(&s, &host);
+    s.composer_drafts_tick();
+    type_text(&mut s, &host, "sent quickly");
+    s.composer_drafts_tick();
+    s.draft_mut(&host).edit.clear();
+    s.composer_changed(&host);
+    let (call, _, _) = calls(&s, WsRequestType::StoreRead).last().cloned().expect("a read");
+    s.apply(Output::Reply { call, result: Err(closed()) });
+    s.composer_drafts_tick();
+    assert_eq!(calls(&s, WsRequestType::StoreRead).len(), 2, "the read is asked again");
+    answer_read(&mut s, Some("older draft"));
+    assert_eq!(text(&s, &host), "", "the send before the retry still counts");
+    s.composer_drafts_tick();
+    assert_eq!(calls(&s, WsRequestType::StoreDelete).len(), 1, "and the stale copy is deleted");
+}

@@ -138,7 +138,7 @@ impl State {
             // A composer with no draft in memory has nothing to save; never delete for it.
             let Some(text) = self.draft_text(&host) else { continue };
             let Some(saved) = self.composer.saved.by_host.get_mut(&host) else { continue };
-            if saved.reading {
+            if saved.reading || saved.unread {
                 saved.touched |= text != saved.text_at_read;
                 continue;
             }
@@ -175,14 +175,19 @@ impl State {
             let device_key = self.device_key(key);
             self.call(WsRequestType::StoreRead, json!({ "key": device_key }), Pending::ReadDraft(host.clone()));
         }
-        let text_at_read = self.draft_text(&host).unwrap_or_default();
-        // A retried read keeps what the first one learnt (a message Edit's `seeded`).
+        let text_now = self.draft_text(&host).unwrap_or_default();
+        // A retried read keeps what the first one learnt: a message Edit's `seeded`, and the
+        // text the first read went out with, so a clear or send in between still counts.
         let saved = self.composer.saved.by_host.entry(host).or_default();
+        if saved.unread {
+            saved.touched |= text_now != saved.text_at_read;
+        } else {
+            saved.touched = false;
+            saved.text_at_read = text_now;
+        }
         saved.key = key;
         saved.reading = reading;
         saved.unread = false;
-        saved.touched = false;
-        saved.text_at_read = text_at_read;
     }
 
     /// A draft's write or delete came back. A failure leaves the stored copy unknown, so the
