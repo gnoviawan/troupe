@@ -106,12 +106,10 @@ impl State {
             Phase::Up => {
                 let Some(drag) = self.chat.selection.note_drag.take() else { return };
                 // The slot under the release point, from the cards as laid out now: a notes
-                // read can add cards after the last move.
+                // read can add cards after the last move, and with no Notes list on screen
+                // there is nowhere to drop.
                 let zone = self.chat.selection.note_zone.borrow().clone();
-                let index = match zone {
-                    Some(z) => ui::chat::selection::drop_index(point, z.list, &z.cards),
-                    None => drag.index,
-                };
+                let index = zone.and_then(|z| ui::chat::selection::drop_index(point, z.list, &z.cards));
                 let dropped = index.filter(|_| drag.moved && !d.cancelled());
                 let Some(index) = dropped else {
                     // Nowhere to drop: a selection the press cleared goes now, as a plain
