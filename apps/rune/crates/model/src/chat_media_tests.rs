@@ -123,3 +123,23 @@ fn the_viewer_pages_between_the_ends() {
     let single = Lightbox::open(vec![image("a")], 0).expect("open");
     assert_eq!(single.counter(), None, "one image shows no counter");
 }
+
+#[test]
+fn a_cache_key_is_not_decoded_again() {
+    // `![x](/w/100%25.png)` resolves to the key `/w/100%.png`; the key names that file as is.
+    assert_eq!(markdown_image("/w/100%25.png", None), file("/w/100%.png"));
+    assert_eq!(ImageSource::from_key("/w/100%.png"), file("/w/100%.png"));
+    assert_eq!(ImageSource::from_key("C:/w/a.png"), file("C:/w/a.png"));
+    assert_eq!(ImageSource::from_key("https://x.dev/a"), Some(ImageSource::Web("https://x.dev/a".into())));
+    assert_eq!(ImageSource::from_key("relative.png"), None);
+    assert_eq!(ImageSource::from_key("//server/a.png"), None);
+    assert_eq!(ImageSource::from_key("/w/notes.txt"), None);
+}
+
+#[test]
+fn an_extreme_step_stops_at_the_ends() {
+    let image = |n: &str| ChatImage { name: n.into(), source: ImageSource::File(format!("/{n}.png")) };
+    let mut lb = Lightbox::open(vec![image("a"), image("b"), image("c")], 2).expect("open");
+    assert!(!lb.step(isize::MAX));
+    assert!(lb.step(isize::MIN) && lb.index() == 0);
+}

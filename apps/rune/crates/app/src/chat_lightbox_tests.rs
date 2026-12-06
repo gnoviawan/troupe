@@ -70,3 +70,12 @@ fn the_viewer_opens_pages_and_closes_with_its_overlay() {
     s.close_lightbox();
     assert!(s.chat.lightbox.is_none() && !s.overlays.is_open(ui::chat::lightbox::LIGHTBOX));
 }
+
+#[test]
+fn a_file_with_a_literal_percent_is_read_and_shows() {
+    let images = store();
+    let _ = images.get("/w/100%.png");
+    assert_eq!(images.take_wanted().files, vec!["/w/100%.png".to_owned()], "the resolved key is not decoded again");
+    assert!(images.loaded("/w/100%.png", Some(PNG.to_vec())));
+    assert!(images.get("/w/100%.png").is_some());
+}

@@ -1,8 +1,8 @@
 //! The chat's image viewer (`ImageGalleryLightbox`) and the reads behind chat pictures: a
 //! press on a reply image, a message attachment or a tool result tile opens the viewer on
 //! its set; Download saves the image shown (`downloadImage`): the save dialog on desktop, a
-//! browser download on web, and an `https:` image opens in the browser instead, as React's
-//! desktop client does.
+//! browser download on web. An `https:` image the app fetched saves its bytes; one the
+//! browser loaded opens in the browser instead (`openExternally`).
 
 use std::rc::Rc;
 
@@ -43,12 +43,15 @@ impl State {
     pub(crate) fn download_chat_image(&mut self, tx: &mut rune::Tx) {
         let Some(image) = self.chat.lightbox.as_ref().map(|v| v.current().clone()) else { return };
         let name = media_file_name(&image);
-        if let ImageSource::Web(url) = &image.source {
+        let fetched = self.chat.images.as_ref().and_then(|store| store.bytes_for(image.source.key()));
+        if let (ImageSource::Web(url), None) = (&image.source, &fetched) {
+            // No bytes to save (the browser loaded it on web): open it, as React does when
+            // it cannot fetch the image.
             log::info!("[chat] a web image opens in the browser to save");
             self.request_link_open(url);
             return;
         }
-        let Some(bytes) = self.chat.images.as_ref().and_then(|store| store.bytes_for(image.source.key())) else {
+        let Some(bytes) = fetched else {
             log::warn!("[chat] the image to save has no bytes yet");
             self.toast_error("Failed to download image", "");
             return;

@@ -35,6 +35,23 @@ impl ImageSource {
             Self::Data(s) | Self::Web(s) | Self::File(s) => s,
         }
     }
+
+    /// The source a cache key names, without resolving it again: a resolved path is taken
+    /// as written, so a literal `%` in a file name is not decoded a second time. None for a
+    /// key no resolved source has (a relative path, another scheme).
+    #[must_use]
+    pub fn from_key(key: &str) -> Option<Self> {
+        if starts_with_ci(key, "data:") {
+            return Some(Self::Data(key.to_owned()));
+        }
+        if starts_with_ci(key, "https:") {
+            return Some(Self::Web(key.to_owned()));
+        }
+        let b = key.as_bytes();
+        let drive = b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'/';
+        let absolute = (key.starts_with('/') && !key.starts_with("//")) || drive;
+        (absolute && path_kind(key) == Some(MediaKind::Image)).then(|| Self::File(key.to_owned()))
+    }
 }
 
 /// One image a message shows, with the name its tile and the viewer give it.
@@ -389,7 +406,7 @@ impl Lightbox {
     /// Steps by `delta`, stopping at the ends (`clampIndex`); true when it moved.
     pub fn step(&mut self, delta: isize) -> bool {
         let last = self.images.len().saturating_sub(1) as isize;
-        let next = (self.index as isize + delta).clamp(0, last) as usize;
+        let next = (self.index as isize).saturating_add(delta).clamp(0, last) as usize;
         let moved = next != self.index;
         self.index = next;
         moved

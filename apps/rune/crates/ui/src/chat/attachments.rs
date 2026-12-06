@@ -51,7 +51,7 @@ pub fn file_card(t: &Tokens, key: &str, name: &str, mime: Option<&str>) -> El {
 
 /// `ChatImageTile`: the picture filling a 96 point rounded square, a button that opens the
 /// viewer on `set` at `at`. Until the picture decodes, and when it cannot, the file card.
-pub fn image_tile<S: 'static>(t: &Tokens, key: &str, set: &[ChatImage], at: usize, images: Option<&Images>, on_open: Option<&OnImageOpen<S>>) -> El {
+pub fn image_tile<S: 'static>(t: &Tokens, key: &str, set: &Rc<[ChatImage]>, at: usize, images: Option<&Images>, on_open: Option<&OnImageOpen<S>>) -> El {
     let image = &set[at];
     let picture = images.and_then(|images| images(image.source.key())).filter(|p| p.is_ready() && p.error().is_none() && p.size().is_some());
     let Some(picture) = picture else {
@@ -68,8 +68,9 @@ pub fn image_tile<S: 'static>(t: &Tokens, key: &str, set: &[ChatImage], at: usiz
         .help(name.clone())
         .cursor(rune::Cursor::ZoomIn);
     if let Some(open) = on_open {
-        let (open, set) = (open.clone(), set.to_vec());
-        tile = tile.role("button").label(format!("Open image: {name}")).on_press(move |s: &mut S| open(s, set.clone(), at));
+        // One shared set per message; the viewer gets its own copy only when it opens.
+        let (open, set) = (open.clone(), set.clone());
+        tile = tile.role("button").label(format!("Open image: {name}")).on_press(move |s: &mut S| open(s, set.to_vec(), at));
     } else {
         tile = tile.role("image").label(name);
     }
@@ -100,7 +101,7 @@ pub fn media_blocks<S: 'static>(t: &Tokens, key: &str, attachments: &[Attachment
     if attachments.is_empty() {
         return None;
     }
-    let set = model::chat_media::images_of(attachments);
+    let set: Rc<[ChatImage]> = model::chat_media::images_of(attachments).into();
     let mut image_at = 0;
     let mut tiles = Vec::new();
     let mut texts = Vec::new();

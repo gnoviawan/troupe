@@ -712,14 +712,14 @@ impl State {
 
 /// The full-window table, when one is open, and the external link confirm.
 pub fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
+    // Bottom to top: the full-window table, the image viewer (opened from it too), then the
+    // confirms either of them can ask for (Download of a web image asks to open the link).
+    if let Some(table) = s.chat.zoomed_table.as_ref().filter(|_| s.overlays.is_open(TABLE_ZOOM)) {
+        ui::markdown::table_zoom(t, table, true, &hooks(s, s.chat.zoomed_session.as_deref()), State::close_table_zoom, layer);
+    }
+    crate::chat_lightbox::layer(s, t, layer);
     link_confirm(s, t, layer);
     reload_confirm(s, t, layer);
     mcp_install_menus(s, t, layer);
     elicitation_menus(s, t, phone, layer);
-    crate::chat_lightbox::layer(s, t, layer);
-    let open = s.overlays.is_open(TABLE_ZOOM);
-    let Some(table) = s.chat.zoomed_table.as_ref().filter(|_| open) else {
-        return;
-    };
-    ui::markdown::table_zoom(t, table, true, &hooks(s, s.chat.zoomed_session.as_deref()), State::close_table_zoom, layer);
 }

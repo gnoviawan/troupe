@@ -501,6 +501,8 @@ pub fn http_get_image(url: &str) -> Result<Vec<u8>, HttpError> {
         .tls_config(tls)
         .http_status_as_error(false)
         .timeout_global(Some(Duration::from_secs(60)))
+        // Redirects too: an https image never lands from a plain http hop.
+        .https_only(true)
         .build()
         .into();
     let network = |e: ureq::Error| HttpError::Network(e.to_string());

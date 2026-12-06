@@ -42,6 +42,9 @@ fn round(t: &Tokens, key: &str, glyph: &'static rune::Icon, label: String) -> El
         .center()
         .hover(ink.alpha(0.1))
         .cursor(rune::Cursor::Pointer)
+        .focusable(true)
+        // `focus-visible:ring-2 ring-primary-foreground/40`.
+        .focus_ring(2.0, 0.0, ink.alpha(0.4))
         .child(icon(glyph, 20.0).color(ink.alpha(0.9)).a11y_hidden())
 }
 
@@ -93,9 +96,9 @@ pub fn view<S: 'static>(t: &'static Tokens, lightbox: &Lightbox, picture: Option
             .label(alt.clone())
             .max_w(w as f32)
             .max_h(h as f32)
-            .w_full()
-            .h_full()
-            .pixels_fit(picture.pixels(), SurfaceFit::Fit)
+            // The fitted rectangle itself, so a press in the bands beside it reaches the slide.
+            .aspect_fit(w.max(1) as f32 / h.max(1) as f32)
+            .pixels_fit(picture.pixels(), SurfaceFit::Fill)
             .on_press(|_: &mut S| {});
         middle = middle.child(col().absolute(0.0, 0.0).w_full().h_full().px(16.0).items_center().justify_center().child(image.role("image")));
     }

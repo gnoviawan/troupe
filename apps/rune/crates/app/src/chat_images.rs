@@ -13,7 +13,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use model::chat_media::{ImageSource, markdown_image};
+use model::chat_media::ImageSource;
 use rune::{Image, ImageCache, Waker};
 
 /// What the app reads next for the chat's pictures.
@@ -54,7 +54,7 @@ impl ChatImages {
         if let Some(found) = self.seen.borrow().get(src) {
             return found.clone();
         }
-        let image = match markdown_image(src, None) {
+        let image = match ImageSource::from_key(src) {
             Some(ImageSource::Data(url)) => data_url_bytes(&url).map(|bytes| self.cache.load(bytes)),
             Some(ImageSource::File(_)) => return self.want(src),
             #[cfg(target_arch = "wasm32")]
@@ -83,7 +83,7 @@ impl ChatImages {
         let mut reading = self.reading.borrow_mut();
         let mut out = Wanted::default();
         for key in wanted.into_iter().filter(|k| reading.insert(k.clone())) {
-            match markdown_image(&key, None) {
+            match ImageSource::from_key(&key) {
                 Some(ImageSource::Web(_)) => out.web.push(key),
                 _ => out.files.push(key),
             }
@@ -115,7 +115,7 @@ impl ChatImages {
         if let Some(bytes) = self.bytes.borrow().get(key) {
             return Some(bytes.to_vec());
         }
-        match markdown_image(key, None) {
+        match ImageSource::from_key(key) {
             Some(ImageSource::Data(url)) => data_url_bytes(&url),
             _ => None,
         }
