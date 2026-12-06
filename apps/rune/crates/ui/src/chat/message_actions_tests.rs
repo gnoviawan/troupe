@@ -17,6 +17,7 @@ struct S {
     selection: bool,
     saved: usize,
     exits: usize,
+    copied: Option<String>,
 }
 
 fn view(s: &S, _cx: &mut Cx<S>) -> El {
@@ -51,7 +52,16 @@ fn view(s: &S, _cx: &mut Cx<S>) -> El {
             s.reader.exit_select(None);
         },
     };
-    transcript_on(theme::tokens("termul", true), s, "c1", lenses, Hooks::default(), s.phone)
+    let copied = s.copied.clone();
+    let hooks = Hooks::<S> {
+        copied: Some(std::rc::Rc::new(move |key: &str| copied.as_deref() == Some(key))),
+        on_copy: Some(std::rc::Rc::new(|s: &mut S, key: &str, text: String, tx: &mut rune::Tx| {
+            tx.copy(text);
+            s.copied = Some(key.to_owned());
+        })),
+        ..Hooks::default()
+    };
+    transcript_on(theme::tokens("termul", true), s, "c1", lenses, hooks, s.phone)
 }
 
 fn chat(phone: bool) -> Runtime<S> {
@@ -180,4 +190,18 @@ fn a_reply_sheet_copies_the_whole_turn_and_saves_the_tail_as_shown() {
     assert_eq!(sheet.text, "Checking files\n\n**Done**: see `main.rs`.\n\n");
     // `messageExcerpt`: the bubble's text, no Markdown syntax.
     assert_eq!(sheet.excerpt, crate::markdown::Rendered { text: "Done: see main.rs.".into(), is_code: false });
+}
+
+#[test]
+fn a_message_copy_button_shows_the_copied_tick() {
+    let clipboard = rune::clipboard::memory();
+    let mut rt = chat(false);
+    rt.use_clipboard(&clipboard);
+    let key = "copy:message:c1:m0-action";
+    assert!(present(&rt, key), "the user row's Copy button is keyed");
+    tap(&mut rt, key);
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("Message 0"));
+    assert_eq!(rt.state.copied.as_deref(), Some("copy:message:c1:m0"));
+    let label = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).and_then(|e| e.label);
+    assert_eq!(label.as_deref(), Some("Copied"));
 }

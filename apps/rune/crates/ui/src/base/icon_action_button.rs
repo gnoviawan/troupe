@@ -20,6 +20,7 @@ pub struct IconActionButton {
     label: String,
     size: IconActionSize,
     disabled: bool,
+    custom_icon: Option<El>,
 }
 
 impl IconActionButton {
@@ -29,6 +30,7 @@ impl IconActionButton {
             label: label.into(),
             size: IconActionSize::Default,
             disabled: false,
+            custom_icon: None,
         }
     }
     pub fn size(mut self, s: IconActionSize) -> Self {
@@ -39,6 +41,11 @@ impl IconActionButton {
         self.disabled = d;
         self
     }
+    /// A custom glyph element (an `IconSwap`), replacing the static glyph.
+    pub fn icon_element(mut self, icon: El) -> Self {
+        self.custom_icon = Some(icon);
+        self
+    }
 
     pub fn build(self, t: &Tokens) -> El {
         let c = &t.colors;
@@ -47,10 +54,16 @@ impl IconActionButton {
             IconActionSize::Sm => 24.0,
         };
         let ink = if self.disabled { c.disabled_foreground } else { c.muted_foreground };
-        let mut glyph = icon(self.glyph, 14.0).color(ink);
-        if !self.disabled {
-            glyph = glyph.group_color(c.foreground);
-        }
+        let glyph = match self.custom_icon {
+            Some(custom) => custom,
+            None => {
+                let mut glyph = icon(self.glyph, 14.0).color(ink);
+                if !self.disabled {
+                    glyph = glyph.group_color(c.foreground);
+                }
+                glyph
+            }
+        };
         let e = row()
             .role("button")
             .label(self.label.clone())

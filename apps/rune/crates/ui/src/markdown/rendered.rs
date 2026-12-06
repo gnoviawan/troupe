@@ -71,6 +71,7 @@ pub fn rendered_text(raw: &str) -> Rendered {
             }
             Event::SoftBreak if in_image == 0 => out.push(" ", false),
             Event::HardBreak if in_image == 0 => out.push("\n", true),
+            Event::InlineHtml(html) if in_image == 0 && html_break(&html) => out.push("\n", true),
             Event::Rule => out.block(1),
             _ => {}
         }
@@ -129,4 +130,13 @@ impl Out {
             self.text.pop();
         }
     }
+}
+
+/// A raw `<br>` tag in its spellings (`<br>`, `<br/>`, `<br />`): in the shown HTML it is a
+/// line break, as a hard break is.
+fn html_break(html: &str) -> bool {
+    html.trim()
+        .strip_prefix('<')
+        .map(|tag| tag.split(|c: char| c.is_whitespace() || c == '/' || c == '>').next().unwrap_or(""))
+        .is_some_and(|tag| tag.eq_ignore_ascii_case("br"))
 }

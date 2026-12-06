@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use rune::{Cx, El, Env, Runtime, col};
 
-use super::{Hooks, ZoomedTable, prose, table_zoom};
+use super::{Download, Hooks, TableDownload, ZoomedTable, prose, table_zoom};
 
 const TABLE: &str = "| Name | Link |\n| --- | --- |\n| a | [docs][r] |\n";
 const REPLY: &str = "Intro with [docs][r].\n\n| Name | Link |\n| --- | --- |\n| a | [docs][r] |\n\nAfter.\n\n[r]: https://example.com/\n";
@@ -13,11 +13,20 @@ const REPLY: &str = "Intro with [docs][r].\n\n| Name | Link |\n| --- | --- |\n| 
 #[derive(Default)]
 struct S {
     zoomed: Option<ZoomedTable>,
+    downloads: Vec<Download>,
+    menu_hook: bool,
+    menu: Option<TableDownload>,
 }
 
 fn view(s: &S, _cx: &mut Cx<S>) -> El {
     let t = theme::tokens("termul", true);
-    let hooks = Hooks::<S> { on_table_zoom: Rc::new(|s: &mut S, table: ZoomedTable| s.zoomed = Some(table)), ..Hooks::default() };
+    let on_menu: Option<super::OnTableDownloadMenu<S>> = s.menu_hook.then(|| Rc::new(|s: &mut S, menu: TableDownload| s.menu = Some(menu)));
+    let hooks = Hooks::<S> {
+        on_table_zoom: Rc::new(|s: &mut S, table: ZoomedTable| s.zoomed = Some(table)),
+        on_download: Some(Rc::new(|s: &mut S, file: Download, _| s.downloads.push(file))),
+        on_table_download_menu: on_menu,
+        ..Hooks::default()
+    };
     let mut layer = Vec::new();
     if let Some(table) = &s.zoomed {
         table_zoom(t, table, true, &hooks, |s: &mut S| s.zoomed = None, &mut layer);
@@ -52,4 +61,43 @@ fn fullscreen_copy_takes_the_table_source_and_the_view_resolves_references() {
     assert!(!texts.iter().any(|t| t.contains("[docs]")), "the reference resolves in the full view: {texts:?}");
     press(rt, "table-zoom-copy");
     assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(TABLE));
+}
+
+#[test]
+fn table_csv_quotes_cells_and_drops_the_separator() {
+    let src = "| Name | Note | Pipe |\n| --- | --- | --- |\n| a, one<br>two | say \"hi\" | x \\| y |\n";
+    assert_eq!(super::table::table_csv(src), "\u{FEFF}Name,Note,Pipe\n\"a, one\ntwo\",\"say \"\"hi\"\"\",x | y");
+    assert_eq!(super::table::table_markdown(src), "| Name | Note | Pipe |\n| --- | --- | --- |\n| a, one<br>two | say \"hi\" | x \\| y |");
+}
+
+#[test]
+fn inline_and_fullscreen_downloads_save_the_table_csv() {
+    let rt = &mut Runtime::new(S::default(), view, (760.0, 1200.0), Env::new(true, 1.0));
+    for _ in 0..30 {
+        rt.frame(1.0 / 30.0);
+    }
+    press(rt, "reply-table-1-download");
+    assert_eq!(rt.state.downloads.len(), 1, "the inline Download starts a download");
+    let file = rt.state.downloads[0].clone();
+    assert_eq!((file.filename.as_str(), file.mime.as_str()), ("table.csv", "text/csv"));
+    assert_eq!(file.contents, "\u{FEFF}Name,Link\na,docs");
+
+    press(rt, "table-fullscreen");
+    press(rt, "table-zoom-download");
+    assert_eq!(rt.state.downloads.len(), 2, "the fullscreen Download starts one too");
+    assert_eq!(rt.state.downloads[1], file);
+}
+
+#[test]
+fn a_menu_hook_opens_the_format_menu_on_the_button_that_was_pressed() {
+    let rt = &mut Runtime::new(S { menu_hook: true, ..S::default() }, view, (760.0, 1200.0), Env::new(true, 1.0));
+    for _ in 0..30 {
+        rt.frame(1.0 / 30.0);
+    }
+    press(rt, "reply-table-1-download");
+    let menu = rt.state.menu.clone().expect("the Download button opens its format menu");
+    assert_eq!(menu.key, "reply-table-1-download");
+    assert!(menu.drawn.contains(TABLE.trim_end()), "the menu downloads the table as rendered");
+    assert!(menu.drawn.contains("[r]: https://example.com/"), "with the reply's reference definitions");
+    assert!(rt.state.downloads.is_empty(), "no format downloads before a menu pick");
 }

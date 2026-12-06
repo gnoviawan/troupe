@@ -62,6 +62,35 @@ fn switching_to_another_chat_closes_the_table() {
     assert!(!present(&rt, "table-zoom-exit"), "chat-1's table no longer covers chat-2");
 }
 
+
+#[test]
+fn the_zoomed_tables_download_opens_csv_and_markdown_and_a_pick_closes_it() {
+    let mut rt = zoomed();
+    assert!(rt.state.chat.table_download.is_none());
+    tap(&mut rt, "table-zoom-download");
+    settle(&mut rt);
+    let menu = rt.state.chat.table_download.clone().expect("Download opens its format menu");
+    assert_eq!(menu.key, "table-zoom-download");
+    assert!(present(&rt, "chat-table-download-item0"), "CSV shows");
+    assert!(present(&rt, "chat-table-download-item1"), "Markdown shows");
+    tap(&mut rt, "chat-table-download-item1");
+    settle(&mut rt);
+    assert!(rt.state.chat.table_download.is_none(), "a pick closes the menu");
+    assert!(!present(&rt, "chat-table-download-item1"));
+}
+
+#[test]
+fn closing_the_zoomed_table_lets_its_download_menu_go() {
+    let mut rt = zoomed();
+    tap(&mut rt, "table-zoom-download");
+    settle(&mut rt);
+    assert!(rt.state.chat.table_download.is_some());
+    rt.update_if(|s, _| s.close_top());
+    settle(&mut rt);
+    let_go(&rt);
+    assert!(rt.state.chat.table_download.is_none());
+}
+
 #[test]
 fn the_table_stays_while_its_chat_shows() {
     let mut rt = zoomed();
