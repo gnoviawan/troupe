@@ -71,14 +71,18 @@ pub fn anchor(boxes: &[[f32; 4]], transcript: [f32; 4], height: f32) -> Option<(
 
 /// The "Add to context" button, centred on `x` with its top at `y`. `hover` hears the pointer
 /// enter and leave it: a press on it clears the text selection before its release lands.
+/// `on_note_drag` makes Save to Notes draggable onto the Notes panel (desktop).
+#[allow(clippy::too_many_arguments)]
 pub fn button<S: 'static>(
     t: &'static Tokens,
     (x, y): (f32, f32),
     phone: bool,
     mac: bool,
+    notes: bool,
     on_add: impl Fn(&mut S, &mut rune::Tx) + 'static,
     on_notes: impl Fn(&mut S, &mut rune::Tx) + 'static,
     hover: impl Fn(&mut S, bool) + 'static,
+    on_note_drag: Option<impl Fn(&mut S, &rune::Drag, &mut rune::Tx) + 'static>,
 ) -> El {
     let c = &t.colors;
     let shortcut = shortcut_label(mac);
@@ -116,9 +120,16 @@ pub fn button<S: 'static>(
     let add = chip("chat-selection-add", &i::BLOCK_QUOTE, "Add to context", shortcut)
         .on_hover_change(move |s: &mut S, on: bool, _tx: &mut rune::Tx| hover_add(s, on))
         .on_press_tx(move |s: &mut S, tx: &mut rune::Tx| on_add(s, tx));
-    let notes = chip("chat-selection-save-note", &i::NOTE, "Save to Notes", save_shortcut)
+    let mut save = chip("chat-selection-save-note", &i::NOTE, "Save to Notes", save_shortcut)
         .on_hover_change(move |s: &mut S, on: bool, _tx: &mut rune::Tx| hover(s, on))
         .on_press_tx(move |s: &mut S, tx: &mut rune::Tx| on_notes(s, tx));
+    // A text selection cannot be dragged in Rune, so the bar's Save to Notes carries it: drag
+    // it onto the Notes panel to drop the excerpt where it lands (`startExcerptDrag`).
+    if let Some(drag) = on_note_drag {
+        save = save.on_drag(move |s: &mut S, d: &mut rune::Drag, tx: &mut rune::Tx| drag(s, d, tx));
+    }
+    // Only a chat that keeps notes offers Save to Notes (`onSaveNote &&`).
+    let notes_chip = notes.then_some(save);
     let bar = row()
         .key("chat-selection-actions")
         .gap(2.0)
@@ -127,10 +138,75 @@ pub fn button<S: 'static>(
         .border(1.0, c.border)
         .fill(c.popover)
         .child(add)
-        .child(notes);
+        .children(notes_chip);
     let bar = crate::paint::shadows(bar, &t.shadows.shadow_control);
     row().pin(Some(x - EDGE_INSET), Some(y), None, None).w(EDGE_INSET * 2.0).justify_center().child(bar)
 }
+
+/// How far the Save to Notes chip moves before it drags rather than presses.
+pub const NOTE_DRAG_SLOP: f32 = 4.0;
+
+/// `NotesPanel`'s `indexAt`: where a dropped excerpt goes among the cards (`[x, y, w, h]`,
+/// in order), one past every card whose middle is above the pointer. None when the pointer
+/// is outside the list.
+#[must_use]
+pub fn drop_index(point: [f32; 2], list: [f32; 4], cards: &[[f32; 4]]) -> Option<usize> {
+    let [lx, ly, lw, lh] = list;
+    let [x, y] = point;
+    if x < lx || x > lx + lw || y < ly || y > ly + lh {
+        return None;
+    }
+    Some(cards.iter().filter(|c| y > c[1] + c[3] / 2.0).count())
+}
+
+/// `MessageSelectHint` (Paper "10.3"): the line under a message in select-text mode. React
+/// says "Press and drag to select."; Rune has no touch range selection at its pin, so the
+/// mode selects the whole message and says so. Done
+/// (44 px) leaves the mode; when the chat keeps notes, Save to Notes (enabled once text in the
+/// message is selected) saves the selection and leaves it.
+pub fn select_hint<S: 'static>(
+    t: &'static Tokens,
+    message_id: &str,
+    save: Option<(bool, impl Fn(&mut S, &mut rune::Tx) + 'static)>,
+    done: impl Fn(&mut S) + 'static,
+) -> El {
+    let c = &t.colors;
+    let action = |key: String, label: &'static str, enabled: bool| {
+        let e = row()
+            .key(key)
+            .role("button")
+            .label(label)
+            .h(44.0)
+            .px(12.0)
+            .items_center()
+            .radius(8.0)
+            .focusable(enabled)
+            .child(text(label).font(sans(15.0, 500.0, 20.0)).color(if enabled { c.primary } else { c.disabled_foreground }).single_line());
+        if enabled { e.press(c.primary.alpha(0.10)) } else { e.disabled(true) }
+    };
+    let mut buttons = row().mr(-12.0).items_center();
+    if let Some((enabled, on_save)) = save {
+        let mut b = action(format!("message-select-save-{message_id}"), "Save to Notes", enabled);
+        if enabled {
+            b = b.on_press_tx(move |s: &mut S, tx: &mut rune::Tx| on_save(s, tx));
+        }
+        buttons = buttons.child(b);
+    }
+    buttons = buttons.child(action(format!("message-select-done-{message_id}"), "Done", true).on_press(move |s: &mut S| done(s)));
+    row()
+        .key(format!("message-select-hint-{message_id}"))
+        .w_full()
+        .pt(4.0)
+        .gap(12.0)
+        .items_center()
+        .justify_between()
+        .child(text("The whole message is selected. Tap Done to go back.").font(sans(15.0, 400.0, 20.0)).color(c.muted_foreground).wrap().min_w(0.0).grow(1.0))
+        .child(buttons)
+}
+
+#[cfg(test)]
+#[path = "selection_tests.rs"]
+mod drop_tests;
 
 #[cfg(test)]
 mod tests {

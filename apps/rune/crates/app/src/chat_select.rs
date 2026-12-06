@@ -1,0 +1,229 @@
+//! The transcript selection's floating bar (`SelectionContextLayer`) with its drag onto the
+//! Notes panel, and the phone's message actions sheet (`MessageActionsContextMenu`) with its
+//! "Select text" mode (`message-select-mode.ts`).
+
+use rune::{Drag, El, Phase, Tx};
+use theme::Tokens;
+use ui::chat::MessageSheet;
+use ui::mobile;
+
+use crate::State;
+
+/// The phone actions sheet of one message.
+pub const MESSAGE_SHEET: &str = "message-actions";
+/// Select-text mode, on the overlay stack so Escape and system back leave it.
+pub const MESSAGE_SELECT: &str = "message-select";
+
+/// Where the visible chat's Notes list and its cards were laid out (`[x, y, w, h]`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct NoteZone {
+    pub chat: String,
+    pub list: [f32; 4],
+    pub cards: Vec<[f32; 4]>,
+}
+
+/// The Save to Notes chip in flight: whether it left the press slop, and the drop slot under
+/// the pointer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NoteDrag {
+    pub moved: bool,
+    pub index: Option<usize>,
+}
+
+/// The sheet's message as a note's source (`SelectionSource`).
+fn sheet_source(sheet: &MessageSheet) -> ui::chat::SelectionSource {
+    ui::chat::SelectionSource {
+        message_id: sheet.message_id.clone(),
+        sender: if sheet.reply { "agent" } else { "user" }.to_owned(),
+        label: if sheet.reply { "Agent" } else { "You" }.to_owned(),
+        turn_id: None,
+    }
+}
+
+fn glyph(name: &str) -> &'static rune::Icon {
+    theme::icons::named(name).unwrap_or(&theme::icons::X)
+}
+
+impl State {
+    /// Whether the chat saves excerpts: only a chat in a project (`useSaveExcerptNote` has
+    /// no saver without a project id), so a quick chat offers no Save to Notes.
+    pub(crate) fn keeps_notes(&self, session_id: &str) -> bool {
+        // The session's own project id (`sessions[chatId]?.projectId`); the host files quick
+        // chats under the unassigned sentinel.
+        let rest = self.chat.acp.sessions.get(session_id).map(|s| &s.rest);
+        let project = rest.and_then(|r| r.get("projectId")).and_then(serde_json::Value::as_str);
+        project.is_some_and(|p| !p.is_empty() && p != model::chats::UNASSIGNED_PROJECT)
+    }
+
+    /// A long press or `⋯` on a message with actions.
+    pub(crate) fn open_message_sheet(&mut self, sheet: MessageSheet) {
+        log::info!("[chat] message actions sheet opened");
+        self.chat.selection.sheet = Some(sheet);
+        self.overlays.open(MESSAGE_SHEET);
+    }
+
+    /// The sheet's "Select text": select mode on its message, with all its text selected so
+    /// Copy and Save to Notes have something to take (touch cannot drag a selection in Rune).
+    pub(crate) fn start_message_select(&mut self, sheet: &MessageSheet, tx: &mut Tx) {
+        self.close(MESSAGE_SHEET);
+        if self.chat.reader.enter_select(&sheet.message_id) {
+            self.overlays.open(MESSAGE_SELECT);
+        }
+        tx.select_all_text(sheet.text_key());
+        // Hold the whole message as the selection now, so Save to Notes has it before any
+        // selection change arrives; a later drag replaces it.
+        let language = sheet.excerpt.is_code.then_some("");
+        if let Some(context) = ui::composer::create_context(&sheet.excerpt.text, language) {
+            let selected = ui::chat::Selected { context, dragging: false, source: Some(sheet_source(sheet)) };
+            self.transcript_selected(&sheet.session, Some(selected));
+        }
+    }
+
+    /// Select mode ends (Done, Escape, back, or its overlay closing under it).
+    pub(crate) fn message_select_closed(&mut self) {
+        self.chat.reader.exit_select(None);
+    }
+
+    /// The sheet's Save to Notes: the whole message.
+    fn save_sheet_message(&mut self, sheet: &MessageSheet) {
+        self.close(MESSAGE_SHEET);
+        self.save_message_note(&sheet.session, &sheet.excerpt.text, sheet.excerpt.is_code, Some(&sheet_source(sheet)));
+    }
+
+    /// One phase of the Save to Notes chip's drag toward the Notes panel. A release over the
+    /// list saves the selection at the slot under the pointer (`NotesPanel.onDrop`); anywhere
+    /// else, or cancelled, it does nothing and the selection stays.
+    pub(crate) fn selection_note_drag(&mut self, d: &Drag, tx: &mut Tx) {
+        let point = d.window_point();
+        match d.phase {
+            Phase::Down => self.chat.selection.note_drag = Some(NoteDrag::default()),
+            Phase::Move => {
+                let zone = self.chat.selection.note_zone.borrow().clone();
+                let Some(drag) = self.chat.selection.note_drag.as_mut() else { return };
+                drag.moved |= d.dx.hypot(d.dy) > ui::chat::selection::NOTE_DRAG_SLOP;
+                drag.index = zone.filter(|_| drag.moved).and_then(|z| ui::chat::selection::drop_index(point, z.list, &z.cards));
+            }
+            Phase::Up => {
+                let Some(drag) = self.chat.selection.note_drag.take() else { return };
+                // The slot under the release point, from the cards as laid out now: a notes
+                // read can add cards after the last move.
+                let zone = self.chat.selection.note_zone.borrow().clone();
+                let index = match zone {
+                    Some(z) => ui::chat::selection::drop_index(point, z.list, &z.cards),
+                    None => drag.index,
+                };
+                let dropped = index.filter(|_| drag.moved && !d.cancelled());
+                let Some(index) = dropped else {
+                    // Nowhere to drop: a selection the press cleared goes now, as a plain
+                    // pointer exit from the chip lets it go.
+                    if !self.chat.selection.hover && self.chat.selection.held.as_ref().is_some_and(|h| h.cleared) {
+                        self.chat.selection.drop_held();
+                    }
+                    return;
+                };
+                let same_chat = self.chat.selection.note_zone.borrow().as_ref().map(|z| z.chat.clone()) == self.chat.selection.held.as_ref().map(|h| h.session.clone());
+                let saved = self.save_selection_note_at(if same_chat { index } else { 0 }, tx) == crate::notes::Saved::Written;
+                log::info!("[notes] excerpt dropped on the Notes panel ({})", if saved { "saved" } else { "rejected" });
+            }
+        }
+    }
+
+    /// The drop slot the Notes panel of `chat` shows while the chip is over it.
+    pub(crate) fn note_drop_slot(&self, chat: &str) -> Option<usize> {
+        let zone = self.chat.selection.note_zone.borrow();
+        self.chat.selection.note_drag.and_then(|d| d.index).filter(|_| zone.as_ref().is_some_and(|z| z.chat == chat))
+    }
+}
+
+/// The phone actions sheet: Copy, Select text, Save to Notes, then Edit or Retry.
+pub fn message_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut Vec<El>) {
+    let Some(sheet) = s.chat.selection.sheet.clone() else { return };
+    let lenses = crate::chat_view::lenses();
+    let copy = sheet.clone();
+    let mut rows = vec![mobile::sheet_row(t, glyph("Copy"), "Copy", false).key("message-sheet-copy").on_press_tx(move |s: &mut State, tx: &mut Tx| {
+        tx.copy(copy.text.clone());
+        s.close(MESSAGE_SHEET);
+    })];
+    let select = sheet.clone();
+    rows.push(mobile::sheet_row(t, glyph("Type"), "Select text", false).key("message-sheet-select").on_press_tx(move |s: &mut State, tx: &mut Tx| s.start_message_select(&select, tx)));
+    if s.keeps_notes(&sheet.session) && !sheet.excerpt.text.is_empty() {
+        let save = sheet.clone();
+        rows.push(mobile::sheet_row(t, glyph("Note"), "Save to Notes", false).key("message-sheet-save-note").on_press(move |s: &mut State| s.save_sheet_message(&save)));
+    }
+    if let Some(typed) = sheet.edit.clone() {
+        let session = sheet.session.clone();
+        rows.push(mobile::sheet_row(t, glyph("Edit"), "Edit", false).key("message-sheet-edit").on_press_tx(move |s: &mut State, tx: &mut Tx| {
+            s.close(MESSAGE_SHEET);
+            (lenses.edit_message)(s, &session, typed.clone(), tx);
+        }));
+    }
+    if sheet.retry {
+        let session = sheet.session.clone();
+        rows.push(mobile::sheet_row(t, glyph("RotateCcw"), "Retry", false).key("message-sheet-retry").on_press(move |s: &mut State| {
+            s.close(MESSAGE_SHEET);
+            (lenses.retry)(s, &session);
+        }));
+    }
+    crate::phone::sheet(MESSAGE_SHEET, sheet.title().to_owned(), s)
+        .child(rune::col().w_full().items_stretch().children(rows))
+        .build(t, window, layer);
+}
+
+/// Records where the visible chat's Notes list and cards stand, for the chip's drop.
+fn note_zone(s: &State, cx: &rune::Cx<State>, chat: &str) -> Option<NoteZone> {
+    let list = cx.layout(&format!("notes-list-{chat}"))?;
+    let cards = s.notes_of(chat).iter().filter_map(|note| cx.layout(&format!("note-card-{}", note.id))).collect();
+    Some(NoteZone { chat: chat.to_owned(), list, cards })
+}
+
+/// "Add to context" over the chat's text selection, once the press making it lets go.
+pub(crate) fn selection_layer(s: &State, t: &'static Tokens, cx: &rune::Cx<State>, phone: bool, layer: &mut Vec<El>) {
+    // Recorded with or without a selection: the phone sheet's Save to Notes reads it too.
+    s.chat.selection.phone.set(phone);
+    let Some(held) = s.chat.selection.held.as_ref() else {
+        s.chat.selection.note_zone.replace(None);
+        return;
+    };
+    let transcript = cx.layout(&format!("chat-transcript-{}", held.session));
+    s.chat.selection.laid_out.replace(transcript.map(|_| held.session.clone()));
+    // The phone has no Notes panel beside the chat, so nothing to drop on.
+    s.chat.selection.note_zone.replace(if phone { None } else { note_zone(s, cx, &held.session) });
+    // Shown once the press making the selection lets go; after a clear only for the press
+    // on the button that cleared it.
+    if held.dragging || (held.cleared && !s.chat.selection.hover && s.chat.selection.note_drag.is_none()) || !crate::chat_view::composer_shown(s, &held.session) {
+        return;
+    }
+    let Some(transcript) = transcript else { return };
+    let height = if phone { 44.0 } else { ui::chat::selection::BUTTON_HEIGHT };
+    let at = if held.cleared {
+        s.chat.selection.anchor.get()
+    } else {
+        let at = ui::chat::selection::anchor(&cx.selection_rects(), transcript, height);
+        s.chat.selection.anchor.set(at);
+        at
+    };
+    let Some(at) = at else { return };
+    let mac = s.shortcuts.platform.mac;
+    // A quick chat has no saver, so no Save to Notes chip (`onSaveNote` is undefined).
+    let notes = s.keeps_notes(&held.session);
+    let drag = (!phone && notes).then_some(|s: &mut State, d: &Drag, tx: &mut Tx| s.selection_note_drag(d, tx));
+    layer.push(ui::chat::selection::button(
+        t,
+        at,
+        phone,
+        mac,
+        notes,
+        |s: &mut State, tx: &mut Tx| {
+            s.add_selection_context(tx);
+        },
+        |s: &mut State, tx: &mut Tx| {
+            s.save_selection_note(tx);
+        },
+        |s: &mut State, on| s.selection_button_hover(on),
+        drag,
+    ));
+}
+
+#[cfg(test)]
+#[path = "chat_select_tests.rs"]
+mod tests;

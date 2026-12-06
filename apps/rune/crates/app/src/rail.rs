@@ -179,6 +179,8 @@ impl State {
                 }
             }
             CHAT_MENU | DELETE_CHAT => r.chat = None,
+            crate::chat_select::MESSAGE_SHEET => self.chat.selection.sheet = None,
+            crate::chat_select::MESSAGE_SELECT => self.message_select_closed(),
             crate::import_chats::IMPORT_CHATS => self.import_closed(),
             // A closed sheet drops the pick a busy chat held, as the desktop menu does.
             crate::model_sheet::MODEL_SHEET => {
