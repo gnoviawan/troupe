@@ -33,8 +33,17 @@ pub(crate) struct Saved {
     pub(crate) reading: bool,
     /// A message Edit seeded this chat's composer: its draft is not saved.
     pub(crate) seeded: bool,
-    /// What the store holds, as far as this client knows ("" for nothing).
-    pub(crate) stored: String,
+    /// The read was failed by a dropped link: it is asked again (keeping `seeded`).
+    pub(crate) unread: bool,
+    /// The text when the read went out, and whether it changed before the read landed
+    /// (typed, cleared or sent): then the stored copy is never restored.
+    pub(crate) text_at_read: String,
+    pub(crate) touched: bool,
+    /// What the store holds, as far as this client knows ("" for nothing); `None` after a
+    /// failed write or delete, so the next poll saves the draft again.
+    pub(crate) stored: Option<String>,
+    /// A write or delete is out: no other is sent until its reply lands.
+    pub(crate) in_flight: bool,
     /// The text waiting for its write, and when the write is due (`State::now` seconds).
     pub(crate) waiting: Option<(String, f64)>,
 }
@@ -64,16 +73,17 @@ enum Step {
     Delete,
 }
 
-/// The write rule for `text` against what the store holds: an empty draft deletes at once, a
-/// changed one waits `DEBOUNCE` after its last change.
+/// The write rule for `text` against what the store holds: an emptied draft deletes at once, a
+/// changed one waits `DEBOUNCE` after its last change. After a failed write (store state
+/// unknown) the retry also waits `DEBOUNCE`, so a dropped link is not hammered every poll.
 fn step(saved: &mut Saved, text: &str, now: f64) -> Step {
-    if text == saved.stored {
+    if saved.stored.as_deref() == Some(text) {
         saved.waiting = None;
         return Step::Nothing;
     }
-    if text.is_empty() {
+    if text.is_empty() && saved.stored.is_some() {
         saved.waiting = None;
-        saved.stored.clear();
+        saved.stored = Some(String::new());
         return Step::Delete;
     }
     match &saved.waiting {
@@ -82,8 +92,8 @@ fn step(saved: &mut Saved, text: &str, now: f64) -> Step {
                 return Step::Nothing;
             }
             saved.waiting = None;
-            saved.stored = text.to_owned();
-            Step::Write(text.to_owned())
+            saved.stored = Some(text.to_owned());
+            if text.is_empty() { Step::Delete } else { Step::Write(text.to_owned()) }
         }
         _ => {
             saved.waiting = Some((text.to_owned(), now + DEBOUNCE));
@@ -115,7 +125,7 @@ impl State {
     pub(crate) fn composer_drafts_tick(&mut self) -> Option<f64> {
         let shown: Vec<Host> = self.composer.attach.shown.borrow().clone();
         for host in shown {
-            if self.composer.saved.by_host.contains_key(&host) {
+            if self.composer.saved.by_host.get(&host).is_some_and(|s| !s.unread) {
                 continue;
             }
             let Some(key) = self.draft_store_key(&host) else { continue };
@@ -128,7 +138,11 @@ impl State {
             // A composer with no draft in memory has nothing to save; never delete for it.
             let Some(text) = self.draft_text(&host) else { continue };
             let Some(saved) = self.composer.saved.by_host.get_mut(&host) else { continue };
-            if saved.reading || saved.seeded {
+            if saved.reading {
+                saved.touched |= text != saved.text_at_read;
+                continue;
+            }
+            if saved.seeded || saved.in_flight {
                 continue;
             }
             let Some(key) = saved.key.clone() else { continue };
@@ -136,16 +150,19 @@ impl State {
             if let Some((_, due)) = saved.waiting {
                 next = Some(next.map_or(due, |n| n.min(due)));
             }
+            if action != Step::Nothing {
+                saved.in_flight = true;
+            }
             let device_key = self.device_key(&key);
             match action {
                 Step::Nothing => {}
                 Step::Write(text) => {
                     log::debug!("[composer] saving a draft ({} chars)", text.chars().count());
-                    self.call(WsRequestType::StoreWrite, json!({ "key": device_key, "value": model::persistence::stored(Value::from(text)) }), Pending::WriteDraft);
+                    self.call(WsRequestType::StoreWrite, json!({ "key": device_key, "value": model::persistence::stored(Value::from(text)) }), Pending::WriteDraft(host.clone()));
                 }
                 Step::Delete => {
                     log::debug!("[composer] deleting an emptied draft");
-                    self.call(WsRequestType::StoreDelete, json!({ "key": device_key }), Pending::WriteDraft);
+                    self.call(WsRequestType::StoreDelete, json!({ "key": device_key }), Pending::WriteDraft(host.clone()));
                 }
             }
         }
@@ -158,11 +175,30 @@ impl State {
             let device_key = self.device_key(key);
             self.call(WsRequestType::StoreRead, json!({ "key": device_key }), Pending::ReadDraft(host.clone()));
         }
-        self.composer.saved.by_host.insert(host, Saved { key, reading, ..Saved::default() });
+        let text_at_read = self.draft_text(&host).unwrap_or_default();
+        // A retried read keeps what the first one learnt (a message Edit's `seeded`).
+        let saved = self.composer.saved.by_host.entry(host).or_default();
+        saved.key = key;
+        saved.reading = reading;
+        saved.unread = false;
+        saved.touched = false;
+        saved.text_at_read = text_at_read;
     }
 
-    /// The saved draft came back: it fills a composer that is still empty. Text typed while
-    /// the read was out stays, and is written over the stored copy.
+    /// A draft's write or delete came back. A failure leaves the stored copy unknown, so the
+    /// next poll saves the composer's text again (once the link is back, for a dropped one).
+    pub(crate) fn saved_draft_written(&mut self, host: Host, result: Result<Option<Value>, WsError>) {
+        let Some(saved) = self.composer.saved.by_host.get_mut(&host) else { return };
+        saved.in_flight = false;
+        if let Err(e) = result {
+            log::warn!("[composer] saving a draft failed: {}", e.code);
+            saved.stored = None;
+        }
+    }
+
+    /// The saved draft came back: it fills a composer that is still empty and untouched. Text
+    /// typed while the read was out stays and is written over the stored copy; a draft
+    /// cleared or sent meanwhile is not brought back, and the stored copy is deleted.
     pub(crate) fn saved_draft_read(&mut self, host: Host, result: Result<Option<Value>, WsError>) {
         let Some(saved) = self.composer.saved.by_host.get_mut(&host).filter(|s| s.reading) else { return };
         let value = match result {
@@ -171,20 +207,25 @@ impl State {
                 log::warn!("[composer] reading a saved draft failed: {}", e.code);
                 if e.code == crate::sync::CLOSED {
                     // The dropped link failed it: read again once the composer shows.
-                    self.composer.saved.by_host.remove(&host);
+                    saved.reading = false;
+                    saved.unread = true;
                     return;
                 }
                 String::new()
             }
         };
         saved.reading = false;
-        saved.stored = value.clone();
+        saved.stored = Some(value.clone());
         if value.is_empty() || saved.seeded {
             return;
         }
+        let (was_touched, text_at_read) = (saved.touched, std::mem::take(&mut saved.text_at_read));
+        let touched = was_touched || self.draft_text(&host).unwrap_or_default() != text_at_read;
         let empty = self.draft(&host).is_none_or(|d| field::doc_of(&d.edit).is_blank() && d.edit.text.is_empty());
-        if !empty {
-            log::info!("[composer] kept the text typed while the saved draft was read");
+        if touched || !empty {
+            // Typed text stays and is written over the stored copy; a draft cleared or sent
+            // meanwhile deletes it (the next poll sees "" against the stored text).
+            log::info!("[composer] kept the composer changed while the saved draft was read");
             return;
         }
         log::info!("[composer] restored a saved draft ({} chars)", value.chars().count());

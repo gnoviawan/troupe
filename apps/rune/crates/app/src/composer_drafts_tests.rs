@@ -124,6 +124,7 @@ fn a_change_is_written_after_a_pause_and_an_emptied_draft_is_deleted_at_once() {
     assert_eq!(s.composer_drafts_tick(), None);
     let writes: Vec<(String, Value)> = calls(&s, WsRequestType::StoreWrite).into_iter().map(|(_, k, v)| (k, v)).collect();
     assert_eq!(writes, [(key.clone(), json!("hello"))]);
+    answer_write(&mut s, WsRequestType::StoreWrite, Ok(None));
 
     s.draft_mut(&host).edit.clear();
     s.composer_changed(&host);
@@ -245,4 +246,92 @@ fn files_pasted_on_the_web_land_only_in_the_focused_composer() {
     assert_eq!(routed.iter().map(|a| a.host.clone()).collect::<Vec<_>>(), [Some(host)]);
     s.note_composer_focus(None);
     assert_eq!(s.composer.attach.focused, None, "focus leaving the composer clears it");
+}
+
+/// Answers the draft write or delete sent last with `result`.
+fn answer_write(s: &mut State, kind: WsRequestType, result: Result<Option<Value>, WsError>) {
+    let (call, _, _) = calls(s, kind).last().cloned().expect("a draft write");
+    s.apply(Output::Reply { call, result });
+}
+
+fn closed() -> WsError {
+    WsError { code: crate::sync::CLOSED.into(), message: String::new(), details: None }
+}
+
+#[test]
+fn a_write_the_dropped_link_failed_is_sent_again_and_one_write_is_out_at_a_time() {
+    let (mut s, host) = chat();
+    show(&s, &host);
+    s.composer_drafts_tick();
+    answer_read(&mut s, None);
+    type_text(&mut s, &host, "keep me");
+    s.composer_drafts_tick();
+    s.now = 1.0;
+    s.composer_drafts_tick();
+    assert_eq!(calls(&s, WsRequestType::StoreWrite).len(), 1);
+    type_text(&mut s, &host, "!");
+    s.composer_drafts_tick();
+    s.now = 2.0;
+    s.composer_drafts_tick();
+    assert_eq!(calls(&s, WsRequestType::StoreWrite).len(), 1, "no second write while the first is out");
+
+    answer_write(&mut s, WsRequestType::StoreWrite, Err(closed()));
+    s.composer_drafts_tick();
+    s.now = 3.0;
+    s.composer_drafts_tick();
+    let writes: Vec<Value> = calls(&s, WsRequestType::StoreWrite).into_iter().map(|(_, _, v)| v).collect();
+    assert_eq!(writes, [json!("keep me"), json!("keep me!")], "the failed write is retried with the latest text");
+}
+
+#[test]
+fn a_delete_that_failed_is_sent_again() {
+    let (mut s, host) = chat();
+    show(&s, &host);
+    s.composer_drafts_tick();
+    answer_read(&mut s, Some("old"));
+    s.draft_mut(&host).edit.clear();
+    s.composer_changed(&host);
+    s.composer_drafts_tick();
+    assert_eq!(calls(&s, WsRequestType::StoreDelete).len(), 1);
+    answer_write(&mut s, WsRequestType::StoreDelete, Err(closed()));
+    s.composer_drafts_tick();
+    s.now = 1.0;
+    s.composer_drafts_tick();
+    assert_eq!(calls(&s, WsRequestType::StoreDelete).len(), 2, "the key is deleted again after the failure");
+}
+
+#[test]
+fn a_retried_read_keeps_a_message_edits_suppression() {
+    let (mut s, host) = chat();
+    show(&s, &host);
+    s.composer_drafts_tick();
+    s.composer_draft_seeded(&host);
+    let (call, _, _) = calls(&s, WsRequestType::StoreRead).last().cloned().expect("a read");
+    s.apply(Output::Reply { call, result: Err(closed()) });
+    type_text(&mut s, &host, "the edited message");
+    s.composer_drafts_tick();
+    assert_eq!(calls(&s, WsRequestType::StoreRead).len(), 2, "the read is asked again");
+    answer_read(&mut s, Some("stale"));
+    s.now = 2.0;
+    s.composer_drafts_tick();
+    s.now = 3.0;
+    s.composer_drafts_tick();
+    assert_eq!(text(&s, &host), "the edited message");
+    assert!(calls(&s, WsRequestType::StoreWrite).is_empty(), "the edited message is still not saved");
+}
+
+#[test]
+fn a_draft_sent_while_the_read_was_out_is_not_brought_back() {
+    let (mut s, host) = chat();
+    show(&s, &host);
+    s.composer_drafts_tick();
+    type_text(&mut s, &host, "sent quickly");
+    s.composer_drafts_tick();
+    s.draft_mut(&host).edit.clear();
+    s.composer_changed(&host);
+    s.composer_drafts_tick();
+    answer_read(&mut s, Some("older draft"));
+    assert_eq!(text(&s, &host), "", "the stale draft does not come back after a send");
+    s.composer_drafts_tick();
+    assert_eq!(calls(&s, WsRequestType::StoreDelete).len(), 1, "and its stored copy is deleted");
 }
