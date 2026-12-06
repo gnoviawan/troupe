@@ -517,12 +517,14 @@ function removeSharedHostCacheEntry(hostId: string): void {
 function warmSharedHostCache(): void {
   if (sharedHostCacheLoad) return
   const loadVersion = sharedHostCacheVersion
+  let stale = false
   sharedHostCacheLoad = savedHostsStore()
     .listHosts()
     .then((hosts) => {
       // A write that completed while IndexedDB was being read is newer than
       // that read; never replace the write-through cache with stale data.
       if (loadVersion === sharedHostCacheVersion) replaceSharedHostCache(hosts)
+      else stale = true
     })
     .catch(() => {
       // The store itself logs IndexedDB fallback; a failed warm simply means
@@ -530,6 +532,7 @@ function warmSharedHostCache(): void {
     })
     .finally(() => {
       sharedHostCacheLoad = null
+      if (stale) warmSharedHostCache()
     })
 }
 
