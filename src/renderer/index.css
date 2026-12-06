@@ -231,6 +231,10 @@
     --success: 0.723 0.192 149.6;
     --success-fill: 0.551 0.153 149.5;
     --success-foreground: 1 0 0;
+    /* GitHub "done" purple: merged PR, issue closed as completed (text-on-card, AA) */
+    --done: 0.661 0.193 298.1;
+    --done-fill: 0.55 0.193 298;
+    --done-foreground: 1 0 0;
     /* Live connection lamp (info cyan — not the same as success green) */
     --connection: 0.754 0.139 232.7;
     --warning: 0.795 0.162 86;

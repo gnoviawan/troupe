@@ -45,9 +45,14 @@ export function antigravityLaunchConfig(): AgentConfig {
 /**
  * Spawn, authenticate, then stop the sign-in agent. The Google login stays in
  * the Account home. The browser sign-in dialog shows the Google page while
- * `authenticate` waits.
+ * `authenticate` waits. `onStarted` runs once the agent is up: its start alone
+ * can take about 30 s on Windows, before any browser page opens.
  */
-export async function signInAntigravityAccount(accountId: string, methodId: string): Promise<void> {
+export async function signInAntigravityAccount(
+  accountId: string,
+  methodId: string,
+  onStarted?: () => void
+): Promise<void> {
   if (!isAntigravitySignInMethod(methodId)) {
     throw new Error('Antigravity accounts sign in with Google only.')
   }
@@ -65,6 +70,7 @@ export async function signInAntigravityAccount(accountId: string, methodId: stri
     },
     agentStatus: { ...state.agentStatus, [result.agentId]: 'connected' }
   }))
+  onStarted?.()
   try {
     await useAcpStore.getState().authenticateAgent(result.agentId, methodId)
     void logFrontendError({

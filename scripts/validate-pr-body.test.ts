@@ -24,6 +24,10 @@ Closes #123
 - [x] \`bun run test\`
 - [x] Manual verification completed
 
+## Proof
+
+- Measured: opened Settings with no saved layout; the page renders (screenshot attached).
+
 ## Checklist
 
 - [x] My PR title follows the conventional commit format used by this repo
@@ -130,10 +134,34 @@ describe('validatePrBody', () => {
     expect(result.errors.some((e) => /How It Was Tested/i.test(e))).toBe(true)
   })
 
+  it('requires a Proof section', () => {
+    const body = validBody.replace(/## Proof\n\n[^\n]*\n\n/, '')
+    const result = validatePrBody(body)
+    expect(result.ok).toBe(false)
+    expect(result.errors.some((e) => /Missing "## Proof"/.test(e))).toBe(true)
+  })
+
+  it('rejects a Proof section left as the template placeholder', () => {
+    const body = validBody.replace(
+      /## Proof\n\n[^\n]*\n/,
+      '## Proof\n\n<!-- For each behavior claim: the command and its output -->\n\n-\n'
+    )
+    const result = validatePrBody(body)
+    expect(result.ok).toBe(false)
+    expect(result.errors.some((e) => /"## Proof" is empty/.test(e))).toBe(true)
+  })
+
+  it('rejects a Proof section holding only an unticked checkbox', () => {
+    const body = validBody.replace(/## Proof\n\n[^\n]*\n/, '## Proof\n\n- [ ]\n')
+    const result = validatePrBody(body)
+    expect(result.ok).toBe(false)
+    expect(result.errors.some((e) => /"## Proof" is empty/.test(e))).toBe(true)
+  })
+
   it('reports missing sections when the template is gutted', () => {
     const result = validatePrBody('Just some random text with no headings.')
     expect(result.ok).toBe(false)
-    expect(result.errors.length).toBeGreaterThanOrEqual(5)
+    expect(result.errors.length).toBeGreaterThanOrEqual(6)
   })
 
   it('handles CRLF line endings', () => {

@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import type { SessionIndexEntry } from '@/lib/acp-history-persistence'
 import { getAcpTransport } from '@/lib/acp-transport'
 import { logFrontendError } from '@/lib/log-api'
 import {
@@ -7,6 +8,7 @@ import {
 } from '@/lib/terminal-continuity-instrumentation'
 import { type AcpState, useAcpStore } from '@/stores/acp-store'
 import { isLaunchPlaceholderSessionId } from '@/stores/acp-store/live-turn'
+import { useChatActivityStore } from '@/stores/chat-activity-store'
 import { useProjectStore } from '@/stores/project-store'
 
 /**
@@ -23,6 +25,41 @@ export function projectChatLaunchInFlight(
   return Object.keys(state.launchingSessionIds ?? {}).some(
     (id) => isLaunchPlaceholderSessionId(id) && state.sessions[id]?.projectId === projectId
   )
+}
+
+/**
+ * Index entries of `projectId` that the bootstrap resumes: they advertise an
+ * agent (resumeEligible = agentConfigId || agentId), carry the authoritative
+ * agent id needed to resume, and are neither closed nor errored (closed chats
+ * re-open lazily on click via `openHistorySession`; 'error' is a persisted
+ * dead-turn state — an open restored tab self-loads through AgentChatPanel's
+ * mount effect, so resuming it here would only cold-spawn an agent for every
+ * crashed chat in history on each reload, tab or no tab).
+ */
+function resumeEligible(
+  sessionIndex: readonly SessionIndexEntry[],
+  projectId: string
+): SessionIndexEntry[] {
+  return sessionIndex.filter(
+    (entry) =>
+      entry.projectId === projectId &&
+      (entry.agentConfigId || entry.agentId) &&
+      entry.agentId &&
+      entry.status !== 'closed' &&
+      entry.status !== 'error'
+  )
+}
+
+/**
+ * Chats on screen resume first, so the one the user is looking at reattaches
+ * before agents in tabs they cannot see. Otherwise index order is kept.
+ */
+function onScreenFirst(entries: SessionIndexEntry[]): SessionIndexEntry[] {
+  const viewing = useChatActivityStore.getState().viewing
+  if (viewing.length === 0) return entries
+  const onScreen = entries.filter((entry) => viewing.includes(entry.id))
+  if (onScreen.length === 0) return entries
+  return [...onScreen, ...entries.filter((entry) => !viewing.includes(entry.id))]
 }
 
 /**
@@ -48,17 +85,26 @@ export function projectChatLaunchInFlight(
  * and an already-open session is skipped (mirroring `openHistorySession`).
  */
 export function useAcpSessionResume(): void {
-  const sessionIndex = useAcpStore((s) => s.sessionIndex)
   const activeProjectId = useProjectStore((s) => s.activeProjectId)
+  // The ids to resume, as a string: the index is replaced on every persist (a
+  // title, a status, another project's chat), and re-running the loop for
+  // each of those cancelled and restarted it for nothing.
+  const eligibleKey = useAcpStore((s) =>
+    activeProjectId
+      ? resumeEligible(s.sessionIndex, activeProjectId)
+          .map((entry) => entry.id)
+          .join('\n')
+      : ''
+  )
   const launchInFlight = useAcpStore((s) => projectChatLaunchInFlight(s, activeProjectId))
   const attemptedRef = useRef<Set<string>>(new Set())
 
   useEffect(() => {
     if (!activeProjectId) return
-    // The index is populated by `useAcpHistory` on mount; if it is empty here
-    // (cold start with no history), there is nothing to resume yet — the
-    // effect re-runs when `loadSessionIndex` populates it.
-    if (sessionIndex.length === 0) return
+    // The index is populated by `useAcpHistory` on mount; if nothing in it is
+    // eligible here (cold start with no history), there is nothing to resume
+    // yet — the effect re-runs when `loadSessionIndex` populates it.
+    if (eligibleKey === '') return
     // A chat of this project is starting: its new session may already be in
     // the index without its live record. Resuming it would reopen the chat
     // under the starting one (a restore over its panel that drops the unsent
@@ -77,21 +123,8 @@ export function useAcpSessionResume(): void {
       const correlationId = getOrCreateProjectContinuityCorrelation(activeProjectId)
       const transport = getAcpTransport()
       const { openHistorySession } = useAcpStore.getState()
-      // Eligible: belongs to this project, advertises an agent (resumeEligible
-      // = agentConfigId || agentId), has the authoritative agent id needed to
-      // resume, and is neither closed nor errored (closed chats re-open
-      // lazily on click via `openHistorySession`; 'error' is a persisted
-      // dead-turn state — an open restored tab self-loads through
-      // AgentChatPanel's mount effect, so resuming it here would only
-      // cold-spawn an agent for every crashed chat in history on each
-      // reload, tab or no tab).
-      const eligible = sessionIndex.filter(
-        (entry) =>
-          entry.projectId === activeProjectId &&
-          (entry.agentConfigId || entry.agentId) &&
-          entry.agentId &&
-          entry.status !== 'closed' &&
-          entry.status !== 'error'
+      const eligible = onScreenFirst(
+        resumeEligible(useAcpStore.getState().sessionIndex, activeProjectId)
       )
       for (const entry of eligible) {
         if (cancelled) return
@@ -177,5 +210,5 @@ export function useAcpSessionResume(): void {
     return () => {
       cancelled = true
     }
-  }, [sessionIndex, activeProjectId, launchInFlight])
+  }, [eligibleKey, activeProjectId, launchInFlight])
 }

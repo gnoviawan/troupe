@@ -152,7 +152,7 @@ export const TabChrome = forwardRef<HTMLDivElement, TabChromeProps>(function Tab
       }}
       onAuxClick={(e) => handleTabAuxClick(e, onClose, closeDisabled || dragDisabled)}
       className={cn(
-        'group/tab relative flex h-8 min-w-[100px] max-w-[200px] shrink-0 cursor-pointer select-none items-center rounded-lg px-2.5',
+        'group/tab relative flex h-8 min-w-[100px] max-w-[200px] shrink-0 cursor-pointer select-none items-center rounded-lg px-2.5 scroll-mx-8',
         'transition-colors duration-150 ease-out',
         FOCUS_RING_OVERLAY_CLASS,
         // Sidebar V2: the open tab label reads secondary-foreground.

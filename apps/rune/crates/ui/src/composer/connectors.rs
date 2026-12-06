@@ -60,8 +60,68 @@ pub type OnConnectors<S> = Rc<dyn Fn(&mut S, ConnectorsAct)>;
 /// Logos on the button before the rest are summed up (`MAX_FOOT_LOGOS`).
 const MAX_FOOT_LOGOS: usize = 3;
 
-/// A server's first letter on a 14-point muted tile, the tile of a server with no known logo.
+/// A connector with a known logo (`ConnectorBrand`), matched on the server name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Brand {
+    Gmail,
+    Github,
+    Notion,
+}
+
+/// Sample logos on the button while no server is on (`SAMPLE_CONNECTOR_BRANDS`): decoration
+/// only, so the button reads as "connect apps".
+pub const SAMPLE_BRANDS: [Brand; 3] = [Brand::Gmail, Brand::Github, Brand::Notion];
+
+/// `connectorBrand`: the brand a connector name points to, or none for a letter tile.
+pub fn brand_of(name: &str) -> Option<Brand> {
+    let key = name.to_lowercase();
+    if key.contains("gmail") {
+        Some(Brand::Gmail)
+    } else if key.contains("github") {
+        Some(Brand::Github)
+    } else if key.contains("notion") {
+        Some(Brand::Notion)
+    } else {
+        None
+    }
+}
+
+/// `GmailLogo`: its own colours, centred in a square view as the web's `viewBox` meets it.
+static GMAIL: rune::Icon = rune::Icon {
+    name: "ConnectorGmail",
+    view: 56.411,
+    body: r##"<defs><linearGradient id="connector-gmail-a" x1="50.315" y1="5.767" x2="50.315" y2="44.87" gradientUnits="userSpaceOnUse"><stop stop-color="#60D673"/><stop offset="0.39" stop-color="#0EBC5F"/><stop offset="0.62" stop-color="#00A9BB"/><stop offset="1" stop-color="#3186FF"/></linearGradient><linearGradient id="connector-gmail-b" x1="0" y1="6.452" x2="56.411" y2="6.452" gradientUnits="userSpaceOnUse"><stop offset="0.08" stop-color="#FF63A0"/><stop offset="0.3" stop-color="#FC413D"/><stop offset="0.72" stop-color="#FC5C30"/><stop offset="0.86" stop-color="#FEB10C"/><stop offset="0.96" stop-color="#FFDB0F"/></linearGradient></defs><g transform="translate(0 5.7695)"><path d="M44.225 5.767H56.405V41.024C56.405 43.148 54.683 44.87 52.559 44.87H46.149C44.088 44.87 44.225 43.2 44.225 42.947V5.767Z" fill="url(#connector-gmail-a)"/><path d="M12.18 5.767H0V41.024C0 43.148 1.722 44.87 3.846 44.87H10.257C11.316 44.87 12.18 44.006 12.18 42.947V5.767Z" fill="#FC413D"/><path d="M10.008 1.428C7.434 -0.736 3.592 -0.404 1.428 2.171C-0.736 4.745 -0.403 8.587 2.172 10.751L26.556 31.248C27.512 32.051 28.9 32.051 29.855 31.248L54.24 10.751C56.814 8.587 57.147 4.745 54.983 2.171C52.818 -0.404 48.977 -0.736 46.403 1.428L28.205 16.724L10.008 1.428Z" fill="url(#connector-gmail-b)"/></g>"##,
+};
+
+/// `GithubLogo`: Octicons mark-github (MIT), in the text colour.
+static GITHUB: rune::Icon = rune::Icon {
+    name: "ConnectorGithub",
+    view: 16.0,
+    body: r##"<path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>"##,
+};
+
+/// `NotionLogo`: Hugeicons Notion02, in the text colour.
+static NOTION: rune::Icon = rune::Icon {
+    name: "ConnectorNotion",
+    view: 24.0,
+    body: r##"<g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M2.5 3.5L16.5 2.5L21.5 5.5M2.5 3.5L6.5 6.5M2.5 3.5V16.5L6.5 21.5M21.5 5.5L6.5 6.5M21.5 5.5V19.5L6.5 21.5M6.5 6.5V21.5"/><path d="M12.4704 17.704L9.5 18.1M18.5 8.70001L16.2654 8.84899M17.5 8.76668V17L11.7148 9.15236L9.5 9.30001M11 9.20001V17.7"/></g>"##,
+};
+
+/// `ConnectorLogo`: a connector's brand logo; monochrome marks take the text colour.
+pub fn logo(t: &Tokens, brand: Brand, size: f32) -> El {
+    let glyph = match brand {
+        Brand::Gmail => &GMAIL,
+        Brand::Github => &GITHUB,
+        Brand::Notion => &NOTION,
+    };
+    icon(glyph, size).color(t.colors.foreground).a11y_hidden()
+}
+
+/// `ConnectorTile`: a server's logo, else its first letter on a 14-point muted tile.
 fn tile(t: &Tokens, name: &str) -> El {
+    if let Some(brand) = brand_of(name) {
+        return logo(t, brand, 14.0);
+    }
     let c = &t.colors;
     let initial = name.trim().chars().next().map_or_else(|| "?".to_owned(), |ch| ch.to_uppercase().collect());
     row()
@@ -96,6 +156,8 @@ pub(super) fn button<S: 'static>(t: &Tokens, key: &str, model: &Connectors, on: 
             logos = logos.child(text(format!("+{}", lit.len() - MAX_FOOT_LOGOS)).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
         }
         trigger = trigger.child(logos);
+    } else {
+        trigger = trigger.child(row().key(format!("{key}-samples")).gap(6.0).items_center().children(SAMPLE_BRANDS.iter().map(|b| logo(t, *b, 14.0))));
     }
     let trigger = trigger.child(icon(&i::CHEVRON_DOWN, 12.0).color(c.muted_foreground).ml(-4.0)).on_press({
         let (on, next) = (on.clone(), !model.open);

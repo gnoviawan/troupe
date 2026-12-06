@@ -527,6 +527,12 @@ pub(super) struct AgentRuntimeProfile {
     /// real end and can be stopped. Gates only the advertisement; the router in
     /// `native_subagents.rs` handles subagent updates from any agent.
     pub(super) native_subagents: bool,
+    /// How long the agent may take to answer `initialize`
+    /// ([`initialize_timeout`]).
+    pub(super) init_timeout: Duration,
+    /// How long the agent may take to exit after its protocol ends
+    /// ([`agent_exit_grace`]).
+    pub(super) exit_grace: Duration,
 }
 
 /// True for the managed Claude ACP agent and for a process launched from the
@@ -624,6 +630,8 @@ impl AgentRuntimeProfile {
             mask_failure_details: factory_droid,
             summarize_thinking: requests_summarized_thinking(config),
             native_subagents: super::native_subagents::uses_native_subagents(config),
+            init_timeout: super::initialize_timeout(config),
+            exit_grace: super::agent_exit_grace(config),
         }
     }
 }

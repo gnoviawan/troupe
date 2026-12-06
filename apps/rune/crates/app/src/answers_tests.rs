@@ -213,3 +213,135 @@ fn escape_cancels_the_question_only_from_inside_it() {
         [json!({ "agentId": "agent-1", "questionId": "q-1", "values": null })]
     );
 }
+
+fn route(rt: &mut Runtime<State>, key: rune::Key) {
+    rt.key(rune::KeyEvent { key, mods: rune::Mods::default() });
+    rt.frame(0.3);
+    rt.frame(0.35);
+}
+
+fn focused(rt: &mut Runtime<State>) -> Option<String> {
+    let mut out = None;
+    rt.update(|_, tx| out = tx.focused().map(str::to_owned));
+    out
+}
+
+fn texts(rt: &Runtime<State>) -> Vec<String> {
+    rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect()
+}
+
+fn free_question() -> Value {
+    json!({ "_onQuestionRequest": [{
+        "agentId": "agent-1",
+        "sessionId": "chat-1",
+        "questionId": "q-1",
+        "question": "Which branch?",
+        "allowFreeText": true,
+        "options": [{ "value": "main", "label": "main" }, { "value": "feature", "label": "feature/router" }],
+    }, 6] })
+}
+
+#[test]
+fn the_question_card_minimises_to_a_bar_and_resumes() {
+    let mut rt = chat_at((1280.0, 800.0));
+    ask(&mut rt, free_question());
+    tap(&mut rt, "question-minimize-q-1");
+    assert!(present(&rt, "question-minimized"), "the card folds to its bar");
+    assert!(!present(&rt, "question-option-0"), "its rows are gone");
+    assert!(texts(&rt).iter().any(|t| t == "Which branch?"), "the bar keeps the question");
+    assert_eq!(focused(&mut rt).as_deref(), Some("question-resume-q-1"), "focus moves to Resume");
+    press(&mut rt, rune::Key::Text("1".into()));
+    assert!(rt.state.chat.reader.picks.of("q-1").is_empty(), "a minimised card takes no digit");
+    tap(&mut rt, "question-resume-q-1");
+    assert!(present(&rt, "question-option-0"), "Resume brings the rows back");
+    assert_eq!(focused(&mut rt).as_deref(), Some("question-minimize-q-1"), "focus moves back to minimise");
+}
+
+#[test]
+fn arrows_move_between_rows_and_the_digit_after_the_options_focuses_other() {
+    use rune::Key;
+    let mut rt = chat_at((1280.0, 800.0));
+    ask(&mut rt, free_question());
+    tap(&mut rt, "question-option-0");
+    assert_eq!(focused(&mut rt).as_deref(), Some("question-option-0"));
+    route(&mut rt, Key::Down);
+    assert_eq!(focused(&mut rt).as_deref(), Some("question-option-1"), "Down moves to the next row");
+    route(&mut rt, Key::Up);
+    assert_eq!(focused(&mut rt).as_deref(), Some("question-option-0"), "Up moves back");
+    route(&mut rt, Key::Text("3".into()));
+    assert_eq!(focused(&mut rt).as_deref(), Some("question-other-q-1"), "3 focuses Other");
+    assert_eq!(rt.state.chat.reader.picks.of("q-1"), ["main"], "and picks nothing more");
+    route(&mut rt, Key::Up);
+    assert_eq!(focused(&mut rt).as_deref(), Some("question-option-1"), "Up leaves Other for the last row");
+    assert!(texts(&rt).iter().any(|t| t == "1–3"), "the pick hint counts Other");
+}
+
+/// An orchestrated child's dispatch card in chat-1, its agent `child-codex` in a worktree.
+fn child_dispatch() -> Value {
+    json!({ "_onToolCall": [{
+        "agentId": "agent-1",
+        "sessionId": "chat-1",
+        "toolCall": {
+            "toolCallId": "termul-subagent:sub-1",
+            "title": "Fix the router",
+            "status": "in_progress",
+            "_meta": { "termul/subagent": {
+                "id": "sub-1", "rootSessionId": "chat-1", "dispatchToolCallId": "termul-subagent:sub-1",
+                "source": "orchestrated", "title": "Fix the router", "background": true,
+                "caps": { "stop": "session-cancel", "transcript": "live", "liveProgress": true, "usage": false },
+                "activity": "running",
+                "agent": { "name": "Codex", "agentId": "child-codex" },
+                "workspace": { "mode": "worktree" },
+            } },
+        },
+    }, 4] })
+}
+
+#[test]
+fn a_childs_permission_request_names_the_sub_agent_and_its_worktree() {
+    let mut rt = chat_at((1280.0, 800.0));
+    ask(&mut rt, child_dispatch());
+    let mut request = permission();
+    request["_onPermissionRequest"][0]["agentId"] = json!("child-codex");
+    ask(&mut rt, request);
+    let shown = texts(&rt);
+    assert!(shown.iter().any(|t| t == "Codex sub-agent wants to run"), "the card names the child: {shown:?}");
+    assert!(shown.iter().any(|t| t == " in its worktree."));
+    assert!(present(&rt, "permission-asking"), "the head shows the child's glyph and dispatch");
+    assert!(!shown.iter().any(|t| t == "The agent is waiting for permission to run"));
+}
+
+#[test]
+fn a_phone_ignores_a_tap_on_a_permission_in_its_first_400_ms() {
+    let mut rt = chat_at((390.0, 844.0));
+    ask(&mut rt, permission());
+    rt.update_if(|s, tx| {
+        s.approval_guard_tick(tx.window_visible());
+        true
+    });
+    rt.frame(0.4);
+    // Pin the stamp to now, so the tap below lands in the window however slow the runner.
+    let now = ui::chat::subagents::now_ms();
+    rt.state.chat.reader.picks.stamp_shown(&[], now);
+    rt.state.chat.reader.picks.stamp_shown(&["perm-1".to_owned()], now);
+    tap(&mut rt, "permission-option-allow-once");
+    assert!(sent(&rt.state, WsRequestType::RespondPermission).is_empty(), "a tap as the prompt appears is ignored");
+    // 500 ms on screen.
+    let now = ui::chat::subagents::now_ms();
+    rt.state.chat.reader.picks.stamp_shown(&[], now);
+    rt.state.chat.reader.picks.stamp_shown(&["perm-1".to_owned()], now - 500.0);
+    tap(&mut rt, "permission-option-allow-once");
+    assert_eq!(sent(&rt.state, WsRequestType::RespondPermission).len(), 1, "a later tap answers");
+}
+
+#[test]
+fn the_tap_guard_is_phone_only() {
+    let mut rt = chat_at((1280.0, 800.0));
+    ask(&mut rt, permission());
+    rt.update_if(|s, tx| {
+        s.approval_guard_tick(tx.window_visible());
+        true
+    });
+    tap(&mut rt, "permission-option-allow-once");
+    assert_eq!(sent(&rt.state, WsRequestType::RespondPermission).len(), 1, "desktop answers at once");
+}

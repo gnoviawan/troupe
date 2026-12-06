@@ -632,6 +632,17 @@ fn rows_from(server: &Object, key: &str) -> Vec<Row> {
     if rows.is_empty() { vec![Row::default()] } else { rows }
 }
 
+/// The sign-in choice a stored remote server represents: an `Authorization` header is the API
+/// key or token choice; without one the browser sign-in choice is in effect.
+#[must_use]
+pub fn auth_of(server: &Object) -> Auth {
+    let token = server
+        .get("headers")
+        .and_then(Value::as_array)
+        .is_some_and(|h| h.iter().any(|p| p["name"].as_str().is_some_and(|n| n.to_lowercase() == "authorization")));
+    if token { Auth::Token } else { Auth::Browser }
+}
+
 /// `draftFromServer`: the form for Edit.
 #[must_use]
 pub fn draft_from_server(server: &Object) -> Draft {
@@ -644,10 +655,6 @@ pub fn draft_from_server(server: &Object) -> Draft {
     }
     let url = str_of(server, "url").unwrap_or_default().to_owned();
     let transport = if transport_of(server) == "sse" { Transport::Sse } else { Transport::Http };
-    let token = server
-        .get("headers")
-        .and_then(Value::as_array)
-        .is_some_and(|h| h.iter().any(|p| p["name"].as_str().is_some_and(|n| n.to_lowercase() == "authorization")));
     Draft {
         kind: Kind::Remote,
         name,
@@ -655,7 +662,7 @@ pub fn draft_from_server(server: &Object) -> Draft {
             transport_pinned: transport != transport_for_url(&url),
             url,
             transport,
-            auth: if token { Auth::Token } else { Auth::Browser },
+            auth: auth_of(server),
             headers: rows_from(server, "headers"),
         },
         ..draft

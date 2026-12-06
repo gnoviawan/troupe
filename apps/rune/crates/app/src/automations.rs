@@ -583,9 +583,11 @@ impl State {
 
     /// The rail's and the phone drawer's Automations: the active project's tab.
     pub fn open_automations(&mut self) {
+        self.leave_ssh_workspace_if_open();
         let Some(id) = self.active_project().map(|p| p.id.clone()) else {
             return;
         };
+        self.leave_quick_view("open-automations");
         self.workspace
             .step(model::workspace::Event::AddAutomationsTab(id, None));
     }

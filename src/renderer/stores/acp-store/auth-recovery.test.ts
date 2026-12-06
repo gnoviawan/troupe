@@ -1532,6 +1532,24 @@ describe('acp provider authentication & recovery', () => {
     expect(useAcpStore.getState().pendingSignIn['agent-ghost']).toBeUndefined()
   })
 
+  it('_onAgentSpawned keeps the agent-opened flag and name of a buffered request', () => {
+    useAcpStore.getState()._onBrowserOpenRequest({
+      agentId: 'agent-agy',
+      url: 'https://accounts.google.com/a',
+      agentOpened: true,
+      agentName: 'Google Antigravity'
+    })
+    useAcpStore
+      .getState()
+      ._onAgentSpawned({ agentId: 'agent-agy', capabilities: {}, authMethods: [] })
+    expect(useAcpStore.getState().pendingSignIn['agent-agy']).toEqual({
+      kind: 'browser',
+      url: 'https://accounts.google.com/a',
+      agentOpened: true,
+      agentName: 'Google Antigravity'
+    })
+  })
+
   it('completeBrowserAuth marks the agent authenticated, clears the URL, and re-prepares auth-failed chats', async () => {
     // A delivered paste-back redirect means the agent IS authenticated — no
     // `authenticate` round-trip. The auth-failed prepare must retry on its

@@ -8,6 +8,7 @@
 
 mod keys;
 mod markdown;
+mod outline;
 mod view;
 mod view_find;
 
@@ -17,7 +18,7 @@ mod tests;
 mod markdown_tests;
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use model::Level;
 use model::editor::{self as store, Docs, Draft, Effect, Event};
@@ -94,6 +95,30 @@ type Version = (u64, u64);
 /// Markdown blocks keyed by the buffer version they were split at.
 type BlockCache = RefCell<Option<(Version, Vec<model::editor::markdown::Block>)>>;
 
+/// Table-of-contents settings shared by every Markdown editor, as the React
+/// `toc-settings-store` shares them. Persistence is the app's shell settings' job; collapse
+/// keys stay on the file's pane for the session.
+#[derive(Clone, Debug)]
+pub struct TocSettings {
+    pub open: bool,
+    pub width: f32,
+    pub depth: u8,
+}
+
+impl Default for TocSettings {
+    fn default() -> Self {
+        Self { open: true, width: outline::DEFAULT_WIDTH, depth: 3 }
+    }
+}
+
+/// One file's table-of-contents presentation state.
+#[derive(Clone, Debug, Default)]
+pub struct Toc {
+    pub collapsed: BTreeSet<String>,
+    pub resize_start: Option<f32>,
+    pub strip_open: bool,
+}
+
 /// One editor tab's view state.
 pub struct Pane {
     pub highlights: RefCell<Highlights>,
@@ -118,6 +143,10 @@ pub struct Pane {
     pub html_mode: HtmlMode,
     /// The Markdown blocks, and the buffer version they were split at.
     blocks: BlockCache,
+    /// The outline/table of contents.
+    pub toc: Toc,
+    /// The last measured editor width, for the narrow-pane outline.
+    pub width: f32,
 }
 
 impl Pane {
@@ -135,6 +164,8 @@ impl Pane {
             html: model::editor::html_preview::is_html(path),
             html_mode: HtmlMode::default(),
             blocks: RefCell::new(None),
+            toc: Toc::default(),
+            width: 0.0,
         }
     }
 
@@ -170,6 +201,8 @@ pub struct Editors {
     pub lines: BTreeMap<String, usize>,
     /// The app's picture for a Markdown image, by file path and source as written.
     pub images: Option<Images>,
+    /// Shared Markdown outline settings (`toc-settings-store`).
+    pub toc: TocSettings,
 }
 
 /// The app's picture for an image `src` of the Markdown file `path`, if it has one yet.
@@ -223,6 +256,31 @@ impl Editors {
             self.focused = None;
         }
         self.step(Event::Close { path: path.to_owned() });
+    }
+
+    /// Toggles the Markdown outline for every editor, as the shared React setting does.
+    pub fn toggle_toc(&mut self, _path: &str) {
+        self.toc.open = !self.toc.open;
+    }
+
+    /// Cycles the shared outline depth through H1 to H6. The React control is a menu; this
+    /// compact control keeps the same state until Rune's editor has its own overlay layer.
+    pub fn cycle_toc_depth(&mut self, _path: &str) {
+        self.toc.depth = if self.toc.depth >= 6 { 1 } else { self.toc.depth + 1 };
+    }
+
+    pub fn toggle_toc_collapsed(&mut self, path: &str, key: &str) {
+        if let Some(pane) = self.panes.get_mut(path)
+            && !pane.toc.collapsed.remove(key)
+        {
+            pane.toc.collapsed.insert(key.to_owned());
+        }
+    }
+
+    pub fn toggle_toc_strip(&mut self, path: &str) {
+        if let Some(pane) = self.panes.get_mut(path) {
+            pane.toc.strip_open = !pane.toc.strip_open;
+        }
     }
 
     /// The file moved on disk (an explorer rename, or its folder's): the buffer, its unsaved

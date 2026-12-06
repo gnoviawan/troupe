@@ -85,6 +85,7 @@ pub struct FirstRun {
     pub submitting: bool,
     pub wizard: Wizard,
     pub writes: Writes,
+    pub remote_policy: Option<String>,
     /// The onboarding decision once it stopped being pending (`useOnboardingGate`'s latch).
     pub latched: Option<Decision>,
     pub step: usize,
@@ -104,11 +105,17 @@ pub struct FirstRun {
     /// A submitted token waiting for its check.
     pending_token: Option<String>,
     pub(crate) config: Option<Config>,
+    /// The config the startup link was opened with, so a policy retry does not replace it.
+    connected_config: Option<Config>,
+    /// Startup timed out and opened the shell; later health replies are recovery probes.
+    recovering: bool,
     waker: Option<Waker>,
     inbox: Inbox,
     /// Every request sent, for the tests.
     #[cfg(test)]
     pub(crate) sent: Vec<(Ask, HttpRequest)>,
+    #[cfg(test)]
+    pub(crate) connect_attempts: usize,
 }
 
 type Reply = (Ask, Result<Value, HttpError>);
@@ -263,35 +270,65 @@ impl State {
         }
     }
 
+    fn set_write_admission(&mut self, writes: Writes) {
+        self.first_run.writes = writes;
+        self.refresh_connect_link();
+    }
+
+    /// React's resolved-policy coercion: unresolved and unrestricted answers stay as entered;
+    /// any other confirmed policy disables remote writes, and off also binds loopback.
+    pub(crate) fn coerce_remote_policy_answers(&mut self) {
+        let policy = self.first_run.remote_policy.as_deref();
+        if matches!(policy, None | Some("unresolved" | "unrestricted")) {
+            return;
+        }
+        if let Some(answers) = self.first_run.wizard.answers.as_mut() {
+            if policy == Some("off") {
+                answers.set_host(setup::LOOPBACK);
+            }
+            answers.allow_remote_writes = false;
+        }
+    }
+
     fn health_replied(&mut self, result: Result<Value, HttpError>) {
-        let f = &mut self.first_run;
         match result {
             Ok(body) => {
-                f.writes = if body["status"] == json!("ok") && body["allowRemoteWrites"] == json!(true) {
+                self.first_run.remote_policy = Some(body["remotePolicy"].as_str().unwrap_or("unrestricted").to_owned());
+                self.coerce_remote_policy_answers();
+                let writes = if body["status"] == json!("ok") && body["allowRemoteWrites"] == json!(true) {
                     Writes::Admitted
                 } else {
                     Writes::Refused
                 };
-                if body["setupRequired"] == json!(true) {
-                    log::info!("[first-run] /health reports setupRequired; showing the server setup wizard");
-                    f.gate = Gate::Setup;
-                    self.load_wizard();
-                } else {
-                    f.gate = Gate::Ok;
-                    self.first_run_send(Ask::Projects { submitted: false }, HttpRequest::get("/projects"));
+                self.set_write_admission(writes);
+                if !self.first_run.recovering {
+                    if body["setupRequired"] == json!(true) {
+                        log::info!("[first-run] /health reports setupRequired; showing the server setup wizard");
+                        self.first_run.gate = Gate::Setup;
+                        self.load_wizard();
+                    } else {
+                        self.first_run.gate = Gate::Ok;
+                        self.first_run_send(Ask::Projects { submitted: false }, HttpRequest::get("/projects"));
+                    }
                 }
             }
             Err(e) => {
-                f.probes += 1;
-                if f.probes >= MAX_PROBES {
-                    log::warn!("[first-run] /health failed {} times; opening the app ({e})", f.probes);
-                    f.gate = Gate::Ok;
-                    f.writes = Writes::TimedOut;
+                self.first_run.probes += 1;
+                let probes = self.first_run.probes;
+                if probes >= MAX_PROBES {
+                    log::warn!("[first-run] /health failed {} times; opening the app ({e})", probes);
+                    self.first_run.retry_at = Some(self.now + 30.0);
+                    if probes > MAX_PROBES {
+                        return;
+                    }
+                    self.first_run.gate = Gate::Ok;
+                    self.first_run.recovering = true;
+                    self.set_write_admission(Writes::TimedOut);
                     self.first_run_send(Ask::Projects { submitted: false }, HttpRequest::get("/projects"));
                 } else {
-                    let delay = (2.0 * 2f64.powi(f.probes as i32 - 1)).min(16.0);
-                    log::warn!("[first-run] /health failed (attempt {}/{MAX_PROBES}); retrying in {delay} s: {e}", f.probes);
-                    f.retry_at = Some(self.now + delay);
+                    let delay = (2.0 * 2f64.powi(probes as i32 - 1)).min(16.0);
+                    log::warn!("[first-run] /health failed (attempt {}/{MAX_PROBES}); retrying in {delay} s: {e}", probes);
+                    self.first_run.retry_at = Some(self.now + delay);
                 }
             }
         }
@@ -337,11 +374,30 @@ impl State {
         }
     }
 
+    /// Whether the startup link for this exact config is already live or trying to connect.
+    fn first_run_link_active(&self, config: &Config) -> bool {
+        self.first_run.connected_config.as_ref() == Some(config)
+            && self.host.is_some()
+            && matches!(
+                self.status,
+                client::link::Status::Connecting | client::link::Status::Live | client::link::Status::Reconnecting { .. }
+            )
+    }
+
     /// Starts the link with the token the gates settled on.
     fn first_run_connect(&mut self) {
         let (Some(config), Some(wake)) = (self.first_run.config.clone(), self.first_run.waker.clone()) else {
             return;
         };
+        if self.first_run_link_active(&config) {
+            log::info!("[first-run] the startup link is already connecting; keeping it");
+            return;
+        }
+        self.first_run.connected_config = Some(config.clone());
+        #[cfg(test)]
+        {
+            self.first_run.connect_attempts += 1;
+        }
         self.terms.host = Some(crate::term_host::TermHost::connect(config.clone(), wake.clone()));
         self.connect(crate::Host::connect(config, wake));
     }
@@ -374,7 +430,6 @@ impl State {
     }
 
     fn status_replied(&mut self, result: Result<Value, HttpError>) {
-        let w = &mut self.first_run.wizard;
         let parsed = result.ok().and_then(|data| {
             let answers = serde_json::from_value::<Answers>(data["defaults"].clone()).ok()?;
             Some((answers, data["configError"].as_str().map(str::to_owned)))
@@ -382,22 +437,26 @@ impl State {
         match parsed {
             Some((answers, config_error)) => {
                 let answers = answers.normalized();
-                w.port = TextEdit::new(&number_text(answers.port));
-                w.sessions_dir = TextEdit::new(&answers.sessions_dir);
-                w.projects_file = TextEdit::new(&answers.projects_file);
-                w.interval = TextEdit::new(&number_text(answers.update_interval_secs));
-                w.config_error = config_error;
-                w.answers = Some(answers);
+                {
+                    let w = &mut self.first_run.wizard;
+                    w.port = TextEdit::new(&number_text(answers.port));
+                    w.sessions_dir = TextEdit::new(&answers.sessions_dir);
+                    w.projects_file = TextEdit::new(&answers.projects_file);
+                    w.interval = TextEdit::new(&number_text(answers.update_interval_secs));
+                    w.config_error = config_error;
+                    w.answers = Some(answers);
+                }
+                self.coerce_remote_policy_answers();
             }
             None => {
                 log::warn!("[first-run] setup answer load failed");
-                w.load_error = true;
+                self.first_run.wizard.load_error = true;
             }
         }
     }
 
     /// The answers with what the text fields hold.
-    fn wizard_answers(&self) -> Option<Answers> {
+    pub(crate) fn wizard_answers(&self) -> Option<Answers> {
         let w = &self.first_run.wizard;
         let mut a = w.answers.clone()?;
         a.port = w.port.text.trim().parse::<f64>().ok();
@@ -415,6 +474,7 @@ impl State {
     }
 
     pub(crate) fn wizard_set_host(&mut self, value: &str) {
+        if !self.remote_controls_allowed() { return; }
         if let Some(a) = self.first_run.wizard.answers.as_mut() {
             a.set_host(value);
         }
@@ -430,6 +490,7 @@ impl State {
     }
 
     pub(crate) fn wizard_toggle_remote(&mut self) {
+        if !self.remote_writes_allowed() { return; }
         if let Some(a) = self.first_run.wizard.answers.as_mut() {
             a.allow_remote_writes = !a.allow_remote_writes;
         }
@@ -471,7 +532,7 @@ impl State {
         }
     }
 
-    fn apply_replied(&mut self, result: Result<Value, HttpError>) {
+    pub(crate) fn apply_replied(&mut self, result: Result<Value, HttpError>) {
         let now = self.now;
         let w = &mut self.first_run.wizard;
         w.submitting = false;

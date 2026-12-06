@@ -33,6 +33,12 @@ export interface PrepareLaunchWorktreeInput {
    * card's `copying`/`complete` phases are driven from here.
    */
   progressId?: string
+  /**
+   * Name the new branch `chat/<slug>` (and the worktree folder `<slug>`)
+   * instead of a random id, e.g. `issue-15-fix-the-crash` for an issue's
+   * Start working. Must already be a valid slug (`a-z0-9` runs joined by `-`).
+   */
+  branchSlug?: string
 }
 
 export interface PrepareLaunchWorktreeResult {
@@ -70,7 +76,7 @@ function resolveExistingWorktree(
  *
  * CAP-3: the isolated worktree exists before the chat opens so the agent cwd
  * is the worktree path from the first turn. Branch is `chat/{id}`
- * (deterministic, id-scoped). Collision-retry appends `-2` once.
+ * (deterministic, id-scoped), or `chat/{branchSlug}` when the caller names it. Collision-retry appends `-2` once.
  */
 export async function prepareLaunchWorktree(
   input: PrepareLaunchWorktreeInput
@@ -89,7 +95,7 @@ export async function prepareLaunchWorktree(
   const progressId = input.progressId
   const progressStore = progressId ? useWorktreeProgressStore.getState() : null
 
-  const chatId = randomUUID().slice(0, 8)
+  const chatId = input.branchSlug || randomUUID().slice(0, 8)
   const branchName = `chat/${chatId}`
   if (progressId) progressStore?.begin(progressId, branchName)
   const createResult = await worktreeApi.create({
@@ -114,8 +120,11 @@ export async function prepareLaunchWorktree(
       // Collision-retry: append `-2` suffix once (stale state from a
       // prior crashed run). Never deadlock — a second collision surfaces
       // an error.
-      const retryId = `${chatId}-2`
-      const retryBranch = `${branchName}-2`
+      // A named slug is reused by every Start on the same item, so its retry
+      // takes a short random suffix; a random id only collides on stale state.
+      const suffix = input.branchSlug ? randomUUID().slice(0, 4) : '2'
+      const retryId = `${chatId}-${suffix}`
+      const retryBranch = `${branchName}-${suffix}`
       void logFrontendError({
         level: 'warn',
         source: 'agentLauncher.worktreeCreate',

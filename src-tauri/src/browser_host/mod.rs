@@ -184,6 +184,13 @@ pub struct BrowserHost {
     /// Which live connections may currently watch which tab's screencast.
     grants: Mutex<Vec<(String, OutboundSender)>>,
     tabs: Mutex<Weak<Tabs>>,
+    /// Secret the injected annotation overlay must quote in its DOM outbox.
+    /// It never enters page-accessible JavaScript globals or logs.
+    annotation_bridge_nonce: String,
+    /// The isolated-world execution context that mounted each tab's
+    /// annotation overlay. Commands and outbox drains are bound to it, so
+    /// nothing crosses the DOM the page shares.
+    annotation_contexts: Mutex<HashMap<String, i64>>,
     #[cfg(test)]
     test_live_tabs: Mutex<std::collections::HashSet<String>>,
 }
@@ -212,6 +219,8 @@ impl BrowserHost {
             tab_owners: Mutex::new(HashMap::new()),
             grants: Mutex::new(Vec::new()),
             tabs: Mutex::new(Weak::new()),
+            annotation_bridge_nonce: uuid::Uuid::new_v4().simple().to_string(),
+            annotation_contexts: Mutex::new(HashMap::new()),
             #[cfg(test)]
             test_live_tabs: Mutex::new(std::collections::HashSet::new()),
         })
@@ -225,6 +234,33 @@ impl BrowserHost {
 
     pub fn tabs(&self) -> Option<Arc<Tabs>> {
         self.tabs.lock().upgrade()
+    }
+
+    /// The annotation overlay bridge nonce, compared in constant time by the
+    /// pane annotation endpoint before an outbox item is trusted.
+    pub fn annotation_bridge_nonce(&self) -> &str {
+        &self.annotation_bridge_nonce
+    }
+
+    /// The execution context that mounted `label`'s annotation overlay.
+    pub fn annotation_context(&self, label: &str) -> Option<i64> {
+        self.annotation_contexts.lock().get(label).copied()
+    }
+
+    /// Record the execution context that just mounted the overlay.
+    pub fn set_annotation_context(&self, label: &str, context: i64) {
+        self.annotation_contexts
+            .lock()
+            .insert(label.to_string(), context);
+    }
+
+    /// Forget `context` after a call into it failed, unless a newer
+    /// injection already recorded another one.
+    pub fn forget_annotation_context(&self, label: &str, context: i64) {
+        let mut contexts = self.annotation_contexts.lock();
+        if contexts.get(label) == Some(&context) {
+            contexts.remove(label);
+        }
     }
 
     /// Record the stable owner and project of a user tab before it opens.
@@ -403,6 +439,7 @@ impl BrowserSource for BrowserHost {
 
     fn tab_closed(&self, label: &str) {
         self.grants.lock().retain(|(l, _)| l != label);
+        self.annotation_contexts.lock().remove(label);
         self.tab_owners.lock().remove(label);
         self.user_project.lock().remove(label);
         #[cfg(test)]

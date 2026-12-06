@@ -24,6 +24,12 @@ pub enum CdpMethod {
     PageGetFrameTree,
     PageCreateIsolatedWorld,
     RuntimeCallFunctionOn,
+    /// Main-world evaluation for the browser pane's debug console, which
+    /// exists only in debug builds (as the desktop app's DevTools do).
+    #[cfg(debug_assertions)]
+    RuntimeEvaluate,
+    #[cfg(debug_assertions)]
+    RuntimeReleaseObjectGroup,
     InputDispatchMouseEvent,
     InputDispatchKeyEvent,
     InputInsertText,
@@ -39,6 +45,7 @@ pub enum CdpMethod {
     PageSetInterceptFileChooserDialog,
     PageNavigate,
     PageReload,
+    PageStopLoading,
     PageGetNavigationHistory,
     PageNavigateToHistoryEntry,
     PageHandleJavaScriptDialog,
@@ -70,6 +77,10 @@ impl CdpMethod {
             CdpMethod::PageGetFrameTree => "Page.getFrameTree",
             CdpMethod::PageCreateIsolatedWorld => "Page.createIsolatedWorld",
             CdpMethod::RuntimeCallFunctionOn => "Runtime.callFunctionOn",
+            #[cfg(debug_assertions)]
+            CdpMethod::RuntimeEvaluate => "Runtime.evaluate",
+            #[cfg(debug_assertions)]
+            CdpMethod::RuntimeReleaseObjectGroup => "Runtime.releaseObjectGroup",
             CdpMethod::InputDispatchMouseEvent => "Input.dispatchMouseEvent",
             CdpMethod::InputDispatchKeyEvent => "Input.dispatchKeyEvent",
             CdpMethod::InputInsertText => "Input.insertText",
@@ -85,6 +96,7 @@ impl CdpMethod {
             CdpMethod::PageSetInterceptFileChooserDialog => "Page.setInterceptFileChooserDialog",
             CdpMethod::PageNavigate => "Page.navigate",
             CdpMethod::PageReload => "Page.reload",
+            CdpMethod::PageStopLoading => "Page.stopLoading",
             CdpMethod::PageGetNavigationHistory => "Page.getNavigationHistory",
             CdpMethod::PageNavigateToHistoryEntry => "Page.navigateToHistoryEntry",
             CdpMethod::PageHandleJavaScriptDialog => "Page.handleJavaScriptDialog",

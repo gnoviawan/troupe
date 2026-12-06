@@ -44,10 +44,10 @@ describe('apply-color-theme', () => {
 
   it('separates termul function color from keyword', () => {
     const syntax = resolveSyntaxColors(BUNDLED_COLOR_THEMES.termul)
-    expect(syntax.keyword).toBe('#95d0cd')
-    expect(syntax.function).toBe('#e6b387')
-    expect(syntax.string).toBe('#d898d8')
-    expect(syntax.comment).toBe('#a3a3a3')
+    expect(syntax.keyword).toBe('#f75f8f')
+    expect(syntax.function).toBe('#bf7af0')
+    expect(syntax.string).toBe('#62c073')
+    expect(syntax.comment).toBe('#8f8f8f')
   })
 
   it('maps palette to xterm theme', () => {

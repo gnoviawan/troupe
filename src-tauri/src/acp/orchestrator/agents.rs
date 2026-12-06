@@ -153,6 +153,12 @@ impl OrchestratorEngine {
         }
     }
 
+    /// The launch config of `agent` for a chat started outside a parent
+    /// chat (Troupe MCP), or `None` when no launchable agent has that key.
+    pub(crate) fn launch_config(&self, agent: &str) -> Option<AgentConfig> {
+        self.resolve_agent(agent).ok()
+    }
+
     /// Resolve the launch config of `agent`: the known-agents registry
     /// first, then the installed-agents overlay.
     pub(super) fn resolve_agent(&self, agent: &str) -> Result<AgentConfig, StartError> {

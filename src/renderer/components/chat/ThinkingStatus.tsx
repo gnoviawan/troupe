@@ -10,11 +10,22 @@ interface ThinkingStatusProps {
   className?: string
 }
 
+/**
+ * The swap timings are fixed tokens on :root. Read each once: a computed-style
+ * read in a layout effect forces a style pass, and the line changes often
+ * while an agent streams.
+ */
+const cssTimeCache = new Map<string, number>()
+
 function readCssTimeMs(name: string, fallbackMs: number): number {
   if (typeof document === 'undefined') return fallbackMs
+  const cached = cssTimeCache.get(name)
+  if (cached !== undefined) return cached
   const raw = getComputedStyle(document.documentElement).getPropertyValue(name)
-  const value = Number.parseFloat(raw)
-  return Number.isFinite(value) ? value : fallbackMs
+  const parsed = Number.parseFloat(raw)
+  if (!Number.isFinite(parsed)) return fallbackMs
+  cssTimeCache.set(name, parsed)
+  return parsed
 }
 
 /**

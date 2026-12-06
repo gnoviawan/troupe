@@ -63,6 +63,19 @@ pub struct LaunchCreate {
     pub path: Option<String>,
     /// `composer.launch_seq` when it began: a cancelled launch's create starts nothing.
     pub seq: u64,
+    /// A named worktree's collision suffix (a short random one, as every Start on the same
+    /// issue names the same branch); None for a random id's `-2`.
+    pub suffix: Option<String>,
+}
+
+impl LaunchCreate {
+    /// The worktree's name and branch (`chat/<id>`, `-<suffix>` on the retry).
+    pub fn names(&self) -> (String, String) {
+        match (&self.suffix, self.retry) {
+            (Some(suffix), true) => (format!("{}-{suffix}", self.id), format!("chat/{}-{suffix}", self.id)),
+            _ => wt::launch_names(&self.id, self.retry),
+        }
+    }
 }
 
 pub type Picks = BTreeMap<String, LaunchPick>;
@@ -385,11 +398,14 @@ impl State {
         }
     }
 
-    /// Makes the launch's worktree before its agent starts.
-    pub(crate) fn begin_launch_worktree(&mut self, root: &str, base: &str) {
+    /// Makes the launch's worktree before its agent starts: `chat/<slug>` when the caller names
+    /// it (`branchSlug`), else a random id.
+    pub(crate) fn begin_launch_worktree(&mut self, root: &str, base: &str, slug: Option<String>) {
         let Some(project) = self.composer.launching.as_ref().map(|l| l.project_id.clone()) else { return };
         let progress = crate::ids::uuid();
-        let id: String = crate::ids::uuid().chars().filter(char::is_ascii_hexdigit).take(8).collect();
+        let hex = |n: usize| -> String { crate::ids::uuid().chars().filter(char::is_ascii_hexdigit).take(n).collect() };
+        let suffix = slug.is_some().then(|| hex(4));
+        let id = slug.unwrap_or_else(|| hex(8));
         if let Some(launch) = &mut self.composer.launching {
             launch.worktree_progress = Some(progress.clone());
         }
@@ -403,13 +419,14 @@ impl State {
             retry: false,
             path: None,
             seq: self.composer.launch_seq,
+            suffix,
         });
         self.send_launch_create();
     }
 
     fn send_launch_create(&mut self) {
         let Some(c) = self.worktrees.launch.clone() else { return };
-        let (name, branch) = wt::launch_names(&c.id, c.retry);
+        let (name, branch) = c.names();
         // A fresh begin resets the card for the retry; the failed attempt's lines go.
         self.worktrees.ops.insert(c.progress.clone(), Op::begin(Some(branch.clone())));
         let request = wt::CreateRequest {
@@ -506,12 +523,12 @@ impl State {
             return self.remove_launch_worktree(&c.project, &c.root, &path);
         }
         log::info!("[launch] the chat's worktree is ready");
-        let (_, branch) = wt::launch_names(&c.id, c.retry);
+        let (_, branch) = c.names();
         if let Some(launch) = &mut self.composer.launching {
             launch.cwd = path.clone();
             launch.worktree = Some(crate::launch::LaunchWorktree { path, branch });
         }
-        self.launch_spawn();
+        self.launch_checkout_ready();
     }
 
     /// Drops the failed worktree card `project`'s launcher showed.

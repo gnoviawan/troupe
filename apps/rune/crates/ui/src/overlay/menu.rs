@@ -182,6 +182,7 @@ pub struct Menu {
     open: bool,
     placement: Placement,
     width: Option<f32>,
+    min_width: f32,
     at: Option<PointerPress>,
     name: Option<String>,
     close: Option<Close>,
@@ -195,6 +196,7 @@ impl Menu {
             open: false,
             placement: Placement::BottomStart,
             width: None,
+            min_width: 128.0,
             at: None,
             name: None,
             close: None,
@@ -226,9 +228,14 @@ impl Menu {
         self.placement = p;
         self
     }
-    /// A fixed width (`w-56`); otherwise the rows set it, 128 at least.
+    /// A fixed width (`w-56`); otherwise the rows set it, `min_width` at least.
     pub fn width(mut self, w: f32) -> Self {
         self.width = Some(w);
+        self
+    }
+    /// The rows' minimum width (`min-w-56` is 224).
+    pub fn min_width(mut self, w: f32) -> Self {
+        self.min_width = w;
         self
     }
     /// A context menu: opens at the window point a secondary press (or Shift+F10) gave.
@@ -249,7 +256,7 @@ impl Menu {
             .key(format!("{key}-menu"))
             .role("menu")
             .focus_group()
-            .min_w(128.0)
+            .min_w(self.min_width)
             .padding(5.0)
             .items_stretch();
         if let Some(w) = self.width {

@@ -6,9 +6,11 @@ import { ToolStrip } from '@/components/shell/tool-strip/ToolStrip'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { useIsStandaloneServer } from '@/hooks/use-is-standalone-server'
 import { useServerAdmitsRemoteWrites } from '@/hooks/use-server-admits-remote-writes'
+import { useServerRemotePolicy } from '@/hooks/use-server-remote-policy'
+import { useTunnelAddress } from '@/hooks/use-tunnel-address'
 import { logFrontendError } from '@/lib/log-api'
 import { shareLinkAllowsWrites } from '@/lib/server-qr-url'
-import { isTauriContext } from '@/lib/tauri-runtime'
+import { isTauriContext, retryServerRemotePolicy } from '@/lib/tauri-runtime'
 import { webSetupApi } from '@/lib/web-setup-api'
 
 /**
@@ -28,12 +30,14 @@ export function ServerQrPopover(): React.JSX.Element | null {
 
 function ServerQrPopoverInner(): React.JSX.Element {
   const [open, setOpen] = useState(false)
+  const tunnel = useTunnelAddress(open)
   const [config, setConfig] = useState<ServerSetupAnswers | null>(null)
   const [lanHost, setLanHost] = useState<string | undefined>(undefined)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
   const admitsWrites = useServerAdmitsRemoteWrites()
+  const remotePolicy = useServerRemotePolicy()
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt intentionally re-runs the load (Try again button)
   useEffect(() => {
@@ -101,12 +105,18 @@ function ServerQrPopoverInner(): React.JSX.Element {
             </p>
           </div>
           <ServerQrPanel
+            shareUrl={tunnel.shareUrl}
             config={config}
             lanHost={lanHost}
-            loading={loading}
-            error={error}
-            onRetry={() => setAttempt((n) => n + 1)}
+            loading={loading || (tunnel.loading && !tunnel.error)}
+            error={error ?? tunnel.error}
+            onRetry={() => {
+              retryServerRemotePolicy()
+              setAttempt((n) => n + 1)
+              tunnel.retry()
+            }}
             allowWrites={allowWrites}
+            remotePolicy={remotePolicy === 'unresolved' ? 'off' : remotePolicy}
           />
         </div>
       </PopoverContent>

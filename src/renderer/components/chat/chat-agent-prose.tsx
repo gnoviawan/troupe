@@ -1,5 +1,5 @@
 import { mermaid as mermaidPlugin } from '@streamdown/mermaid'
-import { useMemo, useRef } from 'react'
+import { createContext, useContext, useEffect, useMemo, useRef } from 'react'
 import { toast } from 'sonner'
 import {
   type AllowedTags,
@@ -235,6 +235,20 @@ export function TermulFilePathButton({
   )
 }
 
+/**
+ * Whether the reply around a markdown component is still streaming. Read
+ * through context, not closed over by the `components` map: a map that changed
+ * with `streaming` gave every custom component (links, media, galleries) a new
+ * type at turn end, which remounted them all.
+ */
+const ProseStreamingContext = createContext(false)
+
+/** A bare URL shows as favicon + page title once the reply settles; a streaming URL may be incomplete. */
+function ProseLinkChip({ url }: { url: string }): React.JSX.Element {
+  const streaming = useContext(ProseStreamingContext)
+  return <LinkChip url={url} resolve={!streaming} />
+}
+
 /** Agent reply rendered as streaming-safe, hardened markdown via Streamdown. */
 export function AgentProse({
   text: rawText,
@@ -262,6 +276,25 @@ export function AgentProse({
   const colorTheme = useColorTheme()
   const shikiTheme = useMemo(() => syntaxShikiPair(colorTheme), [colorTheme])
   const rootRef = useRef<HTMLDivElement>(null)
+  // Each streamed word fades in with its own CSS animation, and each one's
+  // animationend bubbles. A Radix Presence above the reply (a collapsible)
+  // answers every bubbling animationend with getComputedStyle, a forced style
+  // recalc, before it checks the event's target; React's root listener also
+  // dispatches each one through the tree. Nothing outside the reply listens
+  // for its words, so their animation events stop at the reply.
+  useEffect(() => {
+    const root = rootRef.current
+    if (!root) return
+    const contain = (event: Event): void => {
+      if (event.target !== root) event.stopPropagation()
+    }
+    root.addEventListener('animationend', contain)
+    root.addEventListener('animationcancel', contain)
+    return () => {
+      root.removeEventListener('animationend', contain)
+      root.removeEventListener('animationcancel', contain)
+    }
+  }, [])
   const components = useMemo<Components>(() => {
     const merged: Components = {
       ...STREAMDOWN_COMPONENTS,
@@ -273,12 +306,11 @@ export function AgentProse({
           filePathContext={filePathContext}
         />
       ),
-      // A bare URL (see `remarkBareLinkChips`) shows as favicon + page title
-      // once the reply settles; a streaming URL may still be incomplete.
+      // A bare URL (see `remarkBareLinkChips`), resolved once the reply settles.
       'termul-link': (props: Record<string, unknown>) => {
         const url = stringProp(props, 'data-url') ?? ''
         return /^https?:\/\//i.test(url) ? (
-          <LinkChip url={url} resolve={!streaming} />
+          <ProseLinkChip url={url} />
         ) : (
           <>{props.children as React.ReactNode}</>
         )
@@ -338,7 +370,7 @@ export function AgentProse({
       }
     }
     return merged
-  }, [filePathContext, streaming])
+  }, [filePathContext])
 
   return (
     <div
@@ -346,24 +378,30 @@ export function AgentProse({
       className={cn('chat-streamdown min-w-0 text-sm leading-normal text-foreground', className)}
       data-external-link-scope={linkScope}
     >
-      <Streamdown
-        mode={streaming ? 'streaming' : 'static'}
-        isAnimating={streaming}
-        caret={streaming ? 'block' : undefined}
-        animated={reduced ? false : STREAMDOWN_ANIMATED}
-        parseIncompleteMarkdown={streaming}
-        plugins={STREAMDOWN_PLUGINS}
-        remarkPlugins={filePathContext ? FILE_PATH_REMARK_PLUGINS : MEDIA_REMARK_PLUGINS}
-        allowedTags={STREAMDOWN_ALLOWED_TAGS}
-        parseMarkdownIntoBlocksFn={parseChatMarkdownBlocks}
-        controls={STREAMDOWN_CONTROLS}
-        components={components}
-        lineNumbers={false}
-        linkSafety={LINK_SAFETY_OFF}
-        shikiTheme={shikiTheme}
-      >
-        {text}
-      </Streamdown>
+      <ProseStreamingContext.Provider value={streaming}>
+        {/* Always block mode: Streamdown's static mode renders one different
+          tree, so settling a reply (every narration → tool boundary, every
+          turn end) rebuilt its whole DOM and re-parsed all of it. In block
+          mode a settled reply keeps its memoized blocks. */}
+        <Streamdown
+          mode="streaming"
+          isAnimating={streaming}
+          caret={streaming ? 'block' : undefined}
+          animated={reduced ? false : STREAMDOWN_ANIMATED}
+          parseIncompleteMarkdown={streaming}
+          plugins={STREAMDOWN_PLUGINS}
+          remarkPlugins={filePathContext ? FILE_PATH_REMARK_PLUGINS : MEDIA_REMARK_PLUGINS}
+          allowedTags={STREAMDOWN_ALLOWED_TAGS}
+          parseMarkdownIntoBlocksFn={parseChatMarkdownBlocks}
+          controls={STREAMDOWN_CONTROLS}
+          components={components}
+          lineNumbers={false}
+          linkSafety={LINK_SAFETY_OFF}
+          shikiTheme={shikiTheme}
+        >
+          {text}
+        </Streamdown>
+      </ProseStreamingContext.Provider>
     </div>
   )
 }

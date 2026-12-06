@@ -218,8 +218,9 @@ pub const EVENT_BACKGROUND_COMMANDS: &str = "acp:background_commands";
 /// Event name: the agent tried to open a browser URL on a headless host and
 /// the POSIX browser shim captured it (spec-acp-terminal-auth). Agent-level
 /// (`sid = None`); the payload carries `{agentId, url}` so the renderer can
-/// show the auth URL + paste-back affordance.
-#[cfg(unix)]
+/// show the auth URL + paste-back affordance. On Windows the same event
+/// carries a sign-in URL the agent printed to stderr after opening the browser
+/// itself (`agent_opened`).
 pub const EVENT_BROWSER_OPEN_REQUEST: &str = "acp:browser_open_request";
 
 /// Which side a streamed content chunk belongs to.
@@ -297,7 +298,6 @@ fn serialize_takes_api_key<S: serde::Serializer>(
 /// browser-open URL on a headless host (spec-acp-terminal-auth). Agent-level
 /// (`sid = None`); the renderer shows the URL + a paste-back field for the
 /// failed loopback redirect.
-#[cfg(unix)]
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BrowserOpenRequestEvent {
@@ -305,6 +305,15 @@ pub struct BrowserOpenRequestEvent {
     /// The full auth URL the agent tried to open (carries OAuth state — the
     /// renderer needs it verbatim; it is never logged).
     pub url: String,
+    /// The agent already opened this URL in the system browser itself (the
+    /// URL came from its stderr, not the shim): the renderer must not open it
+    /// again and offers Open/Copy only as a fallback, with no paste-back.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub agent_opened: bool,
+    /// The agent's display name, for an agent the renderer cannot name from
+    /// its own reuse map (the Antigravity sign-in agent).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_name: Option<String>,
 }
 
 /// `acp:agent_spawned`

@@ -1,15 +1,18 @@
+import type { RemotePolicy } from '@shared/types/ipc.types'
 import type { ServerSetupAnswers } from '@shared/types/server-setup.types'
 import { QRCodeSVG } from 'qrcode.react'
 import { useMemo, useState } from 'react'
 import { AlertCircle, Check, Copy, ShieldAlert } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
+import { remotePolicyAdminText } from '@/hooks/use-server-remote-policy'
 import { copyText } from '@/lib/copy-text'
 import { logFrontendError } from '@/lib/log-api'
 import { buildServerShareUrl } from '@/lib/server-qr-url'
 import { getWebAuthToken } from '@/lib/web-auth-token'
 
 export interface ServerQrPanelProps {
+  shareUrl?: string | null
   /** Effective server config from `GET /server/config`. */
   config: ServerSetupAnswers | null
   /** Detected LAN IPv4 address returned by `GET /server/config` on `0.0.0.0` binds. */
@@ -22,6 +25,8 @@ export interface ServerQrPanelProps {
   onRetry?: () => void
   /** Whether remote clients connected to this server have write access. */
   allowWrites: boolean
+  /** Administrator policy pinned on the server. */
+  remotePolicy?: RemotePolicy
 }
 
 /**
@@ -35,11 +40,13 @@ export interface ServerQrPanelProps {
  */
 export function ServerQrPanel({
   config,
+  shareUrl,
   lanHost,
   loading = false,
   error = null,
   onRetry,
-  allowWrites
+  allowWrites,
+  remotePolicy = 'unrestricted'
 }: ServerQrPanelProps): React.JSX.Element {
   const [copiedUrl, setCopiedUrl] = useState(false)
   const [copyError, setCopyError] = useState(false)
@@ -48,6 +55,13 @@ export function ServerQrPanel({
     const origin = typeof window !== 'undefined' && window.location ? window.location.origin : ''
     const hostname =
       typeof window !== 'undefined' && window.location ? window.location.hostname : ''
+    if (shareUrl)
+      return {
+        status: 'ready' as const,
+        shareUrl,
+        displayOrigin: shareUrl.split('#')[0],
+        hasToken: shareUrl.includes('#token=')
+      }
     return buildServerShareUrl({
       origin,
       hostname,
@@ -55,7 +69,7 @@ export function ServerQrPanel({
       lanHost,
       token: getWebAuthToken()
     })
-  }, [config, lanHost])
+  }, [config, lanHost, shareUrl])
 
   if (loading) {
     return (
@@ -77,6 +91,28 @@ export function ServerQrPanel({
             Try again
           </Button>
         )}
+      </div>
+    )
+  }
+
+  if (remotePolicy === 'off') {
+    return (
+      <div className="space-y-2.5">
+        <div className="flex items-start gap-2 text-xs text-muted-foreground bg-muted/50 border border-border rounded-md px-3 py-2.5">
+          <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-muted-foreground" />
+          <span>{remotePolicyAdminText(remotePolicy)}</span>
+        </div>
+        <Button
+          type="button"
+          variant="secondary"
+          size="xs"
+          disabled
+          className="w-full min-h-8 max-sm:min-h-11 [&_svg]:size-3.5"
+          aria-label="Copy server link"
+        >
+          <Copy aria-hidden="true" />
+          Copy link
+        </Button>
       </div>
     )
   }
@@ -126,6 +162,11 @@ export function ServerQrPanel({
       <p className="text-center font-mono text-xs text-muted-foreground break-all">
         {shareResult.displayOrigin}
       </p>
+      {remotePolicy === 'view-only' ? (
+        <p className="text-center text-xs text-muted-foreground">
+          {remotePolicyAdminText(remotePolicy)}
+        </p>
+      ) : null}
       {shareResult.hasToken && (
         <div className="flex items-start gap-2 text-xs text-warning bg-warning/10 border border-warning/30 rounded-md px-3 py-2">
           <ShieldAlert className="w-4 h-4 mt-0.5 shrink-0" />

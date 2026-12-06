@@ -8,15 +8,12 @@ import {
   resolveNoteSource,
   type ThreadNote
 } from '@/lib/thread-notes/note-model'
-import {
-  type ChatMessage,
-  type LoadOlderResult,
-  useAcpMessages,
-  useAcpStore
-} from '@/stores/acp-store'
+import { type ChatMessage, type LoadOlderResult, useAcpStore } from '@/stores/acp-store'
 import { isHistoryHeadLoaded } from '@/stores/acp-store/history-head'
 import { useThreadNotesStore } from '@/stores/thread-notes-store'
 import { findPaneById, useWorkspaceStore } from '@/stores/workspace-store'
+
+const NO_MESSAGES: ChatMessage[] = []
 
 /**
  * Where each note's source is in the chat's loaded messages. A note whose
@@ -30,7 +27,13 @@ export function useNoteSources(
   chatId: string | null,
   notes: readonly ThreadNote[]
 ): ReadonlyMap<string, NoteSourceState> {
-  const messages = useAcpMessages(chatId)
+  // A chat without notes has nothing to resolve: subscribing to its messages
+  // anyway re-rendered the whole message list (and the notes panel) on every
+  // stream flush, including while its tab was hidden.
+  const watchMessages = chatId !== null && notes.length > 0
+  const messages = useAcpStore((s) =>
+    watchMessages ? (s.messages?.[chatId] ?? NO_MESSAGES) : NO_MESSAGES
+  )
   const sources = useMemo(() => {
     const historyComplete = chatId !== null && isHistoryHeadLoaded(chatId, messages)
     const out = new Map<string, NoteSourceState>()

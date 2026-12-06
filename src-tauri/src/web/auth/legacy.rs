@@ -1,0 +1,175 @@
+//! Silent migration of shared-token clients into per-device credentials.
+
+use crate::web::capabilities::WriteFlags;
+use crate::web::host_policy::RemotePolicy;
+
+use super::pairing::{validate_device_field, Error};
+use super::principal::RemoteAuth;
+use super::registry::{Access, Approval, Credential, Device, DeviceOrigin, DeviceRegistry};
+
+pub(crate) struct LegacyEnrollment {
+    pub(crate) device: Device,
+    pub(crate) credential: Option<String>,
+    pub(crate) created: bool,
+}
+
+pub(crate) struct CompatEnrollment {
+    pub(crate) credential: String,
+}
+
+/// The ceiling the bearer token grants: write only when the operator enabled
+/// remote writes on a deployment that permits them, and never past admin policy.
+pub(crate) fn token_access(flags: WriteFlags, policy: RemotePolicy) -> Access {
+    if flags.allow_remote_writes && !flags.shared_live_writes_denied && !policy.forces_view_only() {
+        Access::FullControl
+    } else {
+        Access::ViewOnly
+    }
+}
+
+fn optional_device_field(value: Option<&str>, limit: usize, fallback: &str) -> Result<String, Error> {
+    match value {
+        Some(value) => validate_device_field(Some(value), limit),
+        None => Ok(fallback.to_string()),
+    }
+}
+
+fn persist_replacement(
+    registry: &mut DeviceRegistry,
+    dir: &std::path::Path,
+    next: DeviceRegistry,
+) -> Result<(), Error> {
+    if next.save(dir).is_ok() {
+        *registry = next;
+        return Ok(());
+    }
+    let persisted = DeviceRegistry::load(dir).map_err(|_| Error::Unavailable)?;
+    if persisted.devices == next.devices {
+        *registry = persisted;
+        Ok(())
+    } else {
+        Err(Error::Unavailable)
+    }
+}
+
+impl RemoteAuth {
+    /// Enroll a signed holder of the legacy bearer token, or reuse the device
+    /// already bound to exactly this key. A claimed device id is deliberately
+    /// ignored here: the key proof is the only reuse authority.
+    pub(crate) fn enroll_legacy_device(
+        &self,
+        public_spki: &str,
+        name: Option<&str>,
+        platform: Option<&str>,
+        access: Access,
+        now: u64,
+        policy: RemotePolicy,
+    ) -> Result<LegacyEnrollment, Error> {
+        if policy.is_off() {
+            return Err(Error::PolicyOff);
+        }
+        let access = if policy.forces_view_only() { Access::ViewOnly } else { access };
+        let name = optional_device_field(name, 80, "Legacy device")?;
+        let platform = optional_device_field(platform, 40, "unknown")?;
+        let mut registry = self.registry.write();
+        if let Some(index) = registry
+            .devices
+            .iter()
+            .position(|device| device.public_spki == public_spki && device.origin != DeviceOrigin::Compat)
+        {
+            if registry.devices[index].revoked {
+                return Err(Error::Revoked);
+            }
+            if matches!(registry.devices[index].approval, Approval::Rejected) {
+                return Err(Error::NotApproved);
+            }
+            let mut next = registry.clone();
+            let device = &mut next.devices[index];
+            device.last_seen = now;
+            if access == Access::ViewOnly {
+                device.access = Access::ViewOnly;
+            }
+            device.approval = Approval::Approved;
+            let device = device.clone();
+            persist_replacement(&mut registry, self.dir(), next)?;
+            log::info!("Remote legacy token enrollment reused a proven device key");
+            return Ok(LegacyEnrollment { device, credential: None, created: false });
+        }
+
+        let credential = Credential::generate().map_err(|_| Error::Unavailable)?;
+        let device = Device {
+            id: uuid::Uuid::new_v4().to_string(),
+            name,
+            platform,
+            first_seen: now,
+            last_seen: now,
+            access,
+            approval: Approval::Approved,
+            public_spki: public_spki.to_string(),
+            credential_hash: credential.hash(),
+            revoked: false,
+            origin: DeviceOrigin::LegacyEnrolled,
+        };
+        let mut next = registry.clone();
+        next.devices.push(device.clone());
+        persist_replacement(&mut registry, self.dir(), next)?;
+        log::info!("Remote legacy token enrolled a device");
+        Ok(LegacyEnrollment {
+            device,
+            credential: Some(credential.expose().to_string()),
+            created: true,
+        })
+    }
+
+    /// Enroll or refresh the unverified compatibility record a v1 client claims.
+    /// A collision with a real device is a no-op rather than a takeover; the
+    /// caller still authenticates that socket by the shared token alone.
+    pub(crate) fn enroll_compat_device(
+        &self,
+        device_id: &str,
+        access: Access,
+        now: u64,
+        policy: RemotePolicy,
+    ) -> Result<Option<CompatEnrollment>, Error> {
+        if policy.is_off() {
+            return Err(Error::PolicyOff);
+        }
+        let access = if policy.forces_view_only() { Access::ViewOnly } else { access };
+        let credential = Credential::generate().map_err(|_| Error::Unavailable)?;
+        let mut registry = self.registry.write();
+        if let Some(index) = registry.devices.iter().position(|device| device.id == device_id) {
+            if registry.devices[index].origin != DeviceOrigin::Compat {
+                log::warn!("Legacy token client claimed an existing signed device id; compat enrollment refused");
+                return Ok(None);
+            }
+            if registry.devices[index].revoked {
+                return Err(Error::Revoked);
+            }
+            let mut next = registry.clone();
+            let device = &mut next.devices[index];
+            device.last_seen = now;
+            device.access = access;
+            device.credential_hash = credential.hash();
+            persist_replacement(&mut registry, self.dir(), next)?;
+            return Ok(Some(CompatEnrollment { credential: credential.expose().to_string() }));
+        }
+
+        let device = Device {
+            id: device_id.to_string(),
+            name: "Legacy device".to_string(),
+            platform: "unknown".to_string(),
+            first_seen: now,
+            last_seen: now,
+            access,
+            approval: Approval::Approved,
+            public_spki: String::new(),
+            credential_hash: credential.hash(),
+            revoked: false,
+            origin: DeviceOrigin::Compat,
+        };
+        let mut next = registry.clone();
+        next.devices.push(device);
+        persist_replacement(&mut registry, self.dir(), next)?;
+        Ok(Some(CompatEnrollment { credential: credential.expose().to_string() }))
+    }
+}

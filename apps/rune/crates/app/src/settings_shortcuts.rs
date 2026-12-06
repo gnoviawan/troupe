@@ -1,16 +1,14 @@
-//! The Keyboard shortcuts and About pages of App Preferences.
-
-use std::sync::OnceLock;
+//! The Keyboard shortcuts page of App Preferences.
 
 use model::shortcuts::{Shortcut, format_key_for_display};
-use rune::{El, Tx, col, row, text};
+use rune::{El, row, text};
 use theme::Tokens;
-use ui::settings::{card, described, group, setting};
+use ui::settings::{card, group};
 use ui::type_::sans;
-use ui::{Button, ButtonSize, ButtonVariant};
+use ui::{Button, ButtonVariant};
 
 use crate::State;
-use crate::settings_view::{RESET_ALL, RESET_SHORTCUTS};
+use crate::settings_view::RESET_SHORTCUTS;
 
 /// `SHORTCUT_GROUPS`, in order; ids not listed fall into Other.
 const SHORTCUT_GROUPS: [(&str, &[&str]); 5] = [
@@ -163,118 +161,4 @@ pub fn shortcuts(s: &State, t: &'static Tokens) -> Vec<El> {
         ));
     }
     out
-}
-
-/// The desktop's "Switch back to the classic app": set by `troupe-rune` when the classic app
-/// opened it (`TROUPE_CLASSIC_EXE`). Unset on the web, and About shows no Experimental group.
-static SWITCH_BACK: OnceLock<fn(&mut State, &mut Tx)> = OnceLock::new();
-
-/// Sets the switch back; call before the app runs.
-pub fn set_switch_back(switch_back: fn(&mut State, &mut Tx)) {
-    let _ = SWITCH_BACK.set(switch_back);
-}
-
-/// About's Experimental group (React's `ExperimentalGroup`), on a Rune the classic app opened.
-fn experimental(t: &'static Tokens) -> Option<El> {
-    let switch_back = *SWITCH_BACK.get()?;
-    let button = Button::new("Switch back")
-        .variant(ButtonVariant::Secondary)
-        .size(ButtonSize::Xs)
-        .build(t)
-        .key("switch-back-button")
-        .on_press_tx(move |s: &mut State, tx: &mut Tx| switch_back(s, tx));
-    let row = setting(
-        t,
-        "switch-back",
-        "Switch back to the classic app",
-        "Closes Rune and opens the classic Troupe app on this computer, with the same projects and chats. It opens from now on.",
-        Some(button),
-    );
-    Some(described(
-        t,
-        "experimental",
-        "Experimental",
-        "Early previews. They may change or go away in a later build.",
-        vec![],
-        vec![card(t, "experimental-card", vec![row])],
-    ))
-}
-
-pub fn about(s: &State, t: &'static Tokens) -> Vec<El> {
-    let c = &t.colors;
-    // Built first: the first split section on the page draws no hairline.
-    // One Experimental group: the desktop's way back when the classic app opened this Rune,
-    // otherwise the web client's.
-    let experimental = experimental(t).or_else(|| crate::client_switch::OFFERED.then(|| crate::client_switch::about_group(s, t)));
-    // The server's version once it is known. Until then the web client names the server alone;
-    // a native build has no server read, so it names its own build instead.
-    let server = match s.server_version() {
-        Some(v) => format!("termul-server {v}"),
-        None if cfg!(target_arch = "wasm32") => "termul-server".to_owned(),
-        None => format!("Rune client {}", env!("CARGO_PKG_VERSION")),
-    };
-    let version = setting(
-        t,
-        "server-version",
-        &server,
-        "The web client is served by the termul-server and updates together with it. Reload the page after the server updates.",
-        None,
-    );
-    let version = described(t, "version", "Version", "Current server build.", vec![], vec![card(t, "version-card", vec![version])]);
-    let logs = described(
-        t,
-        "logs",
-        "Logs and bug reports",
-        "Diagnostics for troubleshooting issues.",
-        vec![],
-        vec![card(
-            t,
-            "logs-card",
-            vec![setting(
-                t,
-                "report-bug",
-                "Report a bug",
-                "File an issue with a redacted diagnostics bundle.",
-                Some(
-                    Button::new("Report a bug")
-                        .variant(ButtonVariant::Secondary)
-                        .size(ButtonSize::Xs)
-                        .build(t)
-                        .key("report-bug-button")
-                        .on_press(|s: &mut State| s.toast_later("Report a bug")),
-                ),
-            )],
-        )],
-    );
-    let reset = row()
-        .key("reset-all")
-        .w_full()
-        .px(16.0)
-        .py(14.0)
-        .gap(24.0)
-        .items_center()
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(2.0)
-                .child(text("Reset all settings").font(sans(12.0, 500.0, 16.0)).color(c.foreground))
-                .child(
-                    text("Every setting goes back to its default, including keyboard shortcuts. Terminal profiles stay.")
-                        .font(sans(12.0, 400.0, 16.0))
-                        .color(c.muted_foreground)
-                        .wrap(),
-                ),
-        )
-        .child(
-            Button::new("Reset settings")
-                .variant(ButtonVariant::Secondary)
-                .size(ButtonSize::Xs)
-                .ink(c.destructive)
-                .build(t)
-                .key("reset-settings")
-                .on_press(|s: &mut State| s.overlays.open(RESET_ALL)),
-        );
-    let reset = described(t, "reset", "Reset", "Restore all preferences and shortcuts to defaults.", vec![], vec![card(t, "reset-card", vec![reset])]);
-    experimental.into_iter().chain([version, logs, reset]).collect()
 }

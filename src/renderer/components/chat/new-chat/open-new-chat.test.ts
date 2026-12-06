@@ -158,6 +158,38 @@ describe('openNewChat', () => {
     expect(useWorkspaceStore.getState().agentLauncherPaneId).toBe('pane-2')
   })
 
+  it('keeps a project row New chat through a switch slower than its wait, and opens it on commit', async () => {
+    vi.useFakeTimers()
+    try {
+      useProjectStore.setState({
+        activeProjectId: 'p2',
+        projects: [
+          { id: 'p1', name: 'termul', path: '/work', isGitRepo: true },
+          { id: 'p2', name: 'other', path: '/other', isGitRepo: true }
+        ]
+      } as never)
+      useWorkspaceStore.setState({ activeProjectId: 'p1' } as never)
+      useProjectSwitchStatus.getState().apply({ kind: 'pending', projectId: 'p2' })
+
+      const run = openNewChat({ projectId: 'p2', reason: 'project-row' })
+      await vi.advanceTimersByTimeAsync(8_000)
+      expect(await run).toEqual({ kind: 'deferred' })
+      expect(useWorkspaceStore.getState().agentLauncherPaneId).toBeNull()
+
+      // The switch commits later: the request was kept and opens now.
+      useWorkspaceStore.setState({
+        activeProjectId: 'p2',
+        root: { type: 'leaf', id: 'pane-2', tabs: [], activeTabId: null },
+        activePaneId: 'pane-2'
+      } as never)
+      useProjectSwitchStatus.getState().apply({ kind: 'idle' })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(useWorkspaceStore.getState().agentLauncherPaneId).toBe('pane-2')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("opens no launcher for the selected project in the previous project's pane (slow switch)", async () => {
     // p2 is selected, but p1's tree (with pane-1) is still the one on screen.
     useWorkspaceStore.setState({ activeProjectId: 'p1' } as never)

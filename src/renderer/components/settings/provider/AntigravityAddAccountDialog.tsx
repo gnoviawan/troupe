@@ -48,7 +48,8 @@ export function AntigravityAddAccountDialog({
       return {
         plan: planLabel(read?.planType ?? null),
         usageLabel: primary ? antigravityWindowLabel(primary) : 'Usage',
-        usageValue: primary ? `${Math.round(primary.percent)}% used` : 'not started'
+        // Usage is read only by the row's Check usage button.
+        usageValue: primary ? `${Math.round(primary.percent)}% used` : 'not checked yet'
       }
     },
     renderSignIn: ({ account, onSignedIn, onFailed, onCancel, setLocked }) => (

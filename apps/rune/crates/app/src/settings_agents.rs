@@ -26,8 +26,9 @@ const FIRST_CHECK_DELAY_S: f64 = 5.0;
 
 /// A change this page wrote to `acp/agents`, settled by the write's answer.
 #[derive(Clone, Debug, PartialEq)]
-enum Save {
+pub(crate) enum Save {
     Update(String),
+    Custom { name: String },
     Path { id: String, name: String },
     Clear { id: String, name: String },
     Remove { id: String, name: String },
@@ -67,6 +68,11 @@ pub enum AgentsCall {
     Install(String),
 }
 
+/// `upsertAgentConfig` for the custom-agent dialog's append-or-replace write.
+pub(crate) fn upsert_for_dialog(existing: &[Value], value: Value) -> Vec<Value> {
+    rules::upsert(existing, value)
+}
+
 fn glyph(name: &str) -> &'static rune::Icon {
     theme::icons::named(name).expect("bundled icon")
 }
@@ -77,7 +83,7 @@ impl State {
         resolve_catalog_entries(self.composer.selector.acp_catalog.as_ref(), &self.stored_configs())
     }
 
-    fn raw_agents(&self) -> Vec<Value> {
+    pub(crate) fn raw_agents(&self) -> Vec<Value> {
         self.composer.agents.iter().map(|a| a.raw.clone()).collect()
     }
 
@@ -264,7 +270,7 @@ impl State {
 
     // ----- saved configs -----
 
-    fn agents_save(&mut self, save: Save, next: Vec<Value>) {
+    pub(crate) fn agents_save(&mut self, save: Save, next: Vec<Value>) {
         if !self.shared_read(Shared::AcpAgents) {
             return self.agents_settle(save, Err("The agent list was not read yet.".to_owned()));
         }
@@ -294,7 +300,15 @@ impl State {
     }
 
     fn agents_settle(&mut self, save: Save, result: Result<(), String>) {
+        if let Save::Custom { name } = &save {
+            if result.is_ok() {
+                self.toasts.push(self.now, ToastKind::Success, format!("Agent \"{name}\" saved"), None);
+            }
+            self.custom_agent_saved(result);
+            return;
+        }
         let (ok, failed): (Option<String>, Option<String>) = match (&save, &result) {
+            (Save::Custom { .. }, _) => unreachable!("custom saves settle above"),
             (Save::Update(id), _) => {
                 let step = self.agents_ui.updates.saved(id, result.clone());
                 self.agents_run(step);
@@ -307,7 +321,7 @@ impl State {
         };
         let id = match &save {
             Save::Path { id, .. } | Save::Clear { id, .. } | Save::Remove { id, .. } => id.clone(),
-            Save::Update(_) => unreachable!("settled above"),
+            Save::Update(_) | Save::Custom { .. } => unreachable!("settled above"),
         };
         self.agents_ui.busy.remove(&id);
         if result.is_ok() {
@@ -422,6 +436,13 @@ pub fn available(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
         .build(t)
         .key("check-updates")
         .on_press(|s: &mut State| s.agents_check(CheckReason::Manual));
+    let add = Button::new("Add custom agent")
+        .variant(ButtonVariant::Secondary)
+        .size(ButtonSize::Xs)
+        .icon(glyph("Plus"))
+        .build(t)
+        .key("add-custom-agent")
+        .on_press(|s: &mut State| s.custom_agent_open());
     let meta = ui.registry.last_checked_at.as_deref().map(crate::mcp_catalog::local_time).and_then(|at| ui.registry.meta(&at));
     let entries = s.agent_entries();
     let drift = s.agents_drift(&entries);
@@ -479,7 +500,8 @@ pub fn available(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
         .on_confirm(move |s: &mut State| s.agents_delete(&id, &name, true))
         .build(t, layer);
     }
-    described(t, "settings-available-agents", "Available agents", "Installed coding agents and registry updates.", vec![check], content)
+    crate::settings_agents_custom::build(s, t, layer);
+    described(t, "settings-available-agents", "Available agents", "Installed coding agents and registry updates.", vec![add, check], content)
 }
 
 fn small(words: String, color: rune::Color, key: &str) -> El {

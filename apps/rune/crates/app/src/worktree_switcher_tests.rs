@@ -328,6 +328,14 @@ fn a_chats_relative_file_link_resolves_in_its_worktree() {
 #[test]
 fn open_in_split_moves_the_chat_beside_the_active_pane() {
     let mut rt = desktop();
+    // Alpha's workspace and terminal records (calls 8 and 9, after the layout write): placement
+    // waits for the settled tree.
+    rt.update_if(|s, _| {
+        s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+        s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
+        true
+    });
+    assert!(rt.state.workspace_settled(), "alpha's tree has loaded");
     rt.update_if(|s, _| {
         s.open_chat("chat-1");
         true

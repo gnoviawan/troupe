@@ -12,14 +12,12 @@ use crate::composer::Host;
 /// The composer of `host`.
 pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El {
     let draft = s.draft(host).unwrap_or(&s.composer.empty);
+    if let Host::Chat(id) = host {
+        s.chat.restore.note_draft(id, s.resumable_stop(id) && draft.edit.text.is_empty() && draft.attachments.is_empty());
+    }
     s.composer.attach.shown.borrow_mut().push(host.clone());
     let busy = match host {
-        Host::Chat(id) => s
-            .chat
-            .acp
-            .sessions
-            .get(id)
-            .is_some_and(|session| session.active_turn || session.open_turn_id.is_some()),
+        Host::Chat(id) => s.chat_busy(id),
         Host::Launcher(_) => false,
     };
     // A stopped chat's field waits for Resume chat (`disabledPlaceholder`).
@@ -65,7 +63,8 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
         disabled: s.host.is_none()
             || match host {
                 Host::Launcher(id) => s.composer.launching.is_some() || !s.launcher_ready(id),
-                Host::Chat(id) => !s.chat.loaded.contains(id) || closed,
+                // A clean stop keeps its field: the first keystroke resumes it.
+                Host::Chat(id) => !s.chat.loaded.contains(id) || (closed && !s.resumable_stop(id)),
             },
         placeholder: placeholder.to_owned(),
         agent: s.agent_label(host),
@@ -92,6 +91,9 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
         queue: s.queue_rows(host),
         // `defaultOpen={!isMobileShell}`.
         queue_open: (place != Place::Phone) != draft.queue_toggled,
+        queue_announcement: draft.queue_announcement.clone(),
+        // Prompt recall is off on the phone (`enabled: !isMobileShell`).
+        history: if place == Place::Phone { None } else { s.history_position(host) },
         prompt: match host {
             Host::Chat(id) => {
                 // One notice at a time: a stopped chat, else the usage limit, else a turn error.
@@ -105,7 +107,15 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
                     .pending_permissions
                     .values()
                     .find(|p| &p.session_id == id)
-                    .map(|p| ui::chat::approvals::permission_prompt(t, p, phone, crate::chat_view::lenses()));
+                    .map(|p| {
+                        // `askingOrchestratedSubagent`: an orchestrated child's request names it.
+                        let child = s.chat.acp.asking_subagent(id, &p.agent_id);
+                        let asking = child.as_ref().map(|child| ui::chat::approvals::Asking {
+                            child,
+                            glyph: (crate::chat_view::lenses().agent_glyph)(s, t, &child.agent_id, child.config_id.as_deref(), Some(&child.name), 14.0),
+                        });
+                        ui::chat::approvals::permission_prompt(t, p, asking, phone, crate::chat_view::lenses())
+                    });
                 // The near-limit warning only while no notice shows and the composer is usable.
                 let usable = !closed && s.chat.loaded.contains(id);
                 let warning = if notice.is_none() && !at_limit && usable { limit_dock(s, t, id, phone, false) } else { None };

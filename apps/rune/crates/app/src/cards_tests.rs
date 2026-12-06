@@ -145,12 +145,14 @@ fn an_elicitation_form_checks_its_fields_then_answers() {
     assert!(!present(&rt, "composer-chat-chat-1-tray"));
     tap(&mut rt, "elicitation-accept-el-1");
     assert!(sent(&rt.state, WsRequestType::RespondElicitation).is_empty(), "a missing required field stops Submit");
-    assert_eq!(rt.state.chat.reader.form_of("el-1").and_then(|f| f.error.clone()), Some(("runs".into(), "Runs is required.".into())));
+    assert_eq!(rt.state.toasts.visible().len(), 1, "the desktop says why in a toast");
+    assert_eq!(rt.state.chat.reader.form_of("el-1").and_then(|f| f.error.clone()), None, "and keeps the form as it was");
     rt.update_if(|s, _| {
         s.chat.reader.form("el-1").text("runs").text = "3".into();
         true
     });
-    tap(&mut rt, "elicitation-field-branch-1");
+    tap(&mut rt, "elicitation-field-branch-trigger");
+    tap(&mut rt, "option2");
     tap(&mut rt, "elicitation-accept-el-1");
     assert_eq!(
         sent(&rt.state, WsRequestType::RespondElicitation),

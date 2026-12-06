@@ -46,14 +46,30 @@ export const useProjectSwitchStatus = create<ProjectSwitchStatusState>((set) => 
  * visible pane tree on behalf of a project (terminal restore) awaits this:
  * until the commit lands, the visible tree still belongs to the project being
  * left. Resolves immediately when nothing is pending for the project.
+ *
+ * With `timeoutMs`, it resolves `'timeout'` instead of waiting forever on a
+ * switch that never reports back; the caller re-checks its target then.
  */
-export function whenProjectSwitchSettled(projectId: string): Promise<void> {
-  if (useProjectSwitchStatus.getState().pending?.projectId !== projectId) return Promise.resolve()
+export function whenProjectSwitchSettled(
+  projectId: string,
+  timeoutMs?: number
+): Promise<'settled' | 'timeout'> {
+  if (useProjectSwitchStatus.getState().pending?.projectId !== projectId) {
+    return Promise.resolve('settled')
+  }
   return new Promise((resolve) => {
+    let timer: ReturnType<typeof setTimeout> | undefined
     const unsubscribe = useProjectSwitchStatus.subscribe((state) => {
       if (state.pending?.projectId === projectId) return
+      clearTimeout(timer)
       unsubscribe()
-      resolve()
+      resolve('settled')
     })
+    if (timeoutMs !== undefined) {
+      timer = setTimeout(() => {
+        unsubscribe()
+        resolve('timeout')
+      }, timeoutMs)
+    }
   })
 }

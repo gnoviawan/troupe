@@ -11,6 +11,7 @@ use rune::El;
 use serde_json::Value;
 use theme::Tokens;
 use troupe_protocol::ws::{WsError, WsRequestType};
+use ui::overlay::toast::ToastKind;
 use ui::overlay::{ConfirmDialog, ConfirmVariant};
 
 use crate::State;
@@ -80,6 +81,31 @@ impl State {
             payload: serde_json::json!({ "projectId": project_id, "isArchived": true }),
             what: "Failed to archive the project",
         });
+    }
+
+    /// `projectRegistryApi.restore`: `update_project { isArchived: false }`. Unlike archive
+    /// and delete, a refusal is only reported; React has no busy-cascade path for restore.
+    pub(crate) fn restore_project(&mut self, project_id: &str) {
+        log::info!("[projects] restore sent");
+        self.call(
+            WsRequestType::UpdateProject,
+            serde_json::json!({ "projectId": project_id, "isArchived": false }),
+            Pending::RestoreProject(project_id.to_owned()),
+        );
+    }
+
+    pub(crate) fn project_restored(&mut self, project_id: &str, result: Result<Option<Value>, WsError>) {
+        match result {
+            Ok(_) => {
+                log::info!("[projects] restore done");
+                self.group_import_restored(project_id);
+            }
+            Err(e) => {
+                log::warn!("[projects] restore failed: {}", e.code);
+                self.group_import_restore_failed(project_id);
+                self.toasts.push(self.now, ToastKind::Error, format!("Could not restore the project: {}", e.message), None);
+            }
+        }
     }
 
     /// A project command's reply. `resent` names the request whose cascade resend the

@@ -1,0 +1,491 @@
+use client::ws::{Command, Output};
+use model::acp::types::SessionStatus;
+use rune::Runtime;
+use serde_json::{Value, json};
+use troupe_protocol::ws::{WsError, WsRequestType};
+
+use crate::State;
+use crate::composer::Host;
+use crate::tests::{present, tap};
+
+fn shell() -> Runtime<State> {
+    let mut s = crate::tests::showing_alpha();
+    s.apply(Output::Reply { call: 7, result: Ok(None) });
+    s.apply(Output::Reply { call: 8, result: Ok(None) });
+    let mut rt = Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt
+}
+
+fn set(rt: &mut Runtime<State>, f: impl Fn(&mut State)) {
+    rt.update_if(|s, _| {
+        f(s);
+        true
+    });
+    let now = rt.state.now;
+    rt.frame(now + 0.1);
+    rt.frame(now + 0.15);
+}
+
+/// The payload reads sent, by call id and chat.
+fn payload_reads(s: &State) -> Vec<(u64, String)> {
+    s.sync
+        .sent
+        .iter()
+        .filter_map(|c| match c {
+            Command::Call { call, kind: WsRequestType::GetSessionPayload, payload, .. } => {
+                Some((*call, payload["sessionId"].as_str().unwrap_or_default().to_owned()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn read_of(s: &State, session: &str) -> Option<u64> {
+    payload_reads(s).into_iter().rev().find(|(_, id)| id == session).map(|(call, _)| call)
+}
+
+fn index(s: &mut State, session: &str) {
+    s.chat.acp.session_index.push(json!({ "id": session, "agentId": "agent-1" }).as_object().cloned().expect("a row"));
+}
+
+fn reply(rt: &mut Runtime<State>, call: u64, result: Result<Option<Value>, WsError>) {
+    set(rt, |s| {
+        s.apply(Output::Reply { call, result: result.clone() });
+        s.flush_chat();
+    });
+}
+
+/// `sync_chats` with its restore, which the test runtime (no live host) skips. It reads what
+/// the last frame drew, so the tab changes before it need a frame first (`set` draws two).
+fn restore(rt: &mut Runtime<State>) {
+    set(rt, |s| {
+        s.sync_chats();
+        let tabs = s.open_chat_tabs();
+        s.restore_shown_chats(&tabs);
+    });
+}
+
+fn add_tab(s: &mut State, session: &str) {
+    s.workspace.step(model::workspace::Event::AddAgentChatTab(session.into(), None));
+}
+
+#[test]
+fn only_the_shown_chat_tab_restores_and_a_hidden_one_waits_until_it_shows() {
+    let mut rt = shell();
+    set(&mut rt, |s| {
+        add_tab(s, "hidden");
+        add_tab(s, "shown");
+    });
+    restore(&mut rt);
+    let read: Vec<String> = payload_reads(&rt.state).into_iter().map(|(_, id)| id).collect();
+    assert_eq!(read, ["shown"], "the hidden restored tab starts no agent");
+    set(&mut rt, |s| {
+        let leaf = model::workspace::leaves(s.workspace.root())[0].clone();
+        let tab = leaf.tabs.iter().find(|t| matches!(t, model::workspace::Tab::AgentChat { session_id, .. } if session_id == "hidden")).cloned();
+        s.workspace.select(&leaf.id, tab.expect("the hidden tab").id());
+    });
+    restore(&mut rt);
+    assert!(read_of(&rt.state, "hidden").is_some(), "the tab restores once its pane shows it");
+}
+
+#[test]
+fn a_failed_restore_shows_retry_which_restores_again() {
+    let mut rt = shell();
+    set(&mut rt, |s| {
+        index(s, "c1");
+        add_tab(s, "c1");
+    });
+    restore(&mut rt);
+    assert!(present(&rt, "chat-loading-c1"));
+    let call = read_of(&rt.state, "c1").expect("the restore reads the history");
+    reply(&mut rt, call, Err(WsError { code: "internal".into(), message: "store down".into(), details: None }));
+    assert_eq!(rt.state.chat.restore.error("c1"), Some("Error: store down"), "`String(err)`, as React shows it");
+    assert!(!present(&rt, "chat-loading-c1"), "no endless Loading chat…");
+    assert!(present(&rt, "chat-restore-failed-c1"), "Failed to restore chat. shows");
+    tap(&mut rt, "chat-restore-retry-c1");
+    assert_eq!(payload_reads(&rt.state).len(), 2, "Retry reads the history again");
+    assert!(present(&rt, "chat-loading-c1"));
+    assert_eq!(rt.state.chat.restore.error("c1"), None);
+}
+
+#[test]
+fn a_chat_missing_from_the_history_is_unavailable_and_closes_its_tab() {
+    let mut rt = shell();
+    set(&mut rt, |s| {
+        s.chats.replace(Vec::new());
+        add_tab(s, "gone");
+    });
+    restore(&mut rt);
+    let call = read_of(&rt.state, "gone").expect("the restore reads the history");
+    reply(&mut rt, call, Ok(None));
+    assert!(rt.state.chat.restore.error("gone").is_some());
+    assert!(present(&rt, "chat-restore-close-gone"), "This chat is unavailable. offers Close tab");
+    assert!(!present(&rt, "chat-restore-retry-gone"));
+    tap(&mut rt, "chat-restore-close-gone");
+    let open = model::workspace::leaves(rt.state.workspace.root())
+        .into_iter()
+        .flat_map(|leaf| leaf.tabs.iter())
+        .any(|t| matches!(t, model::workspace::Tab::AgentChat { session_id, .. } if session_id == "gone"));
+    assert!(!open, "Close tab closes the chat's tab");
+}
+
+#[test]
+fn a_restore_still_without_its_chat_after_the_watchdog_shows_retry() {
+    let mut rt = shell();
+    set(&mut rt, |s| {
+        s.now = 100.0;
+        index(s, "slow");
+        add_tab(s, "slow");
+    });
+    restore(&mut rt);
+    let (fired, next) = rt.state.restore_tick(110.0);
+    assert!(!fired);
+    assert_eq!(next, Some(100.0 + crate::chat_restore::RESTORE_WATCHDOG_S));
+    let fired = rt.state.restore_tick(130.0).0;
+    set(&mut rt, |_| {});
+    assert!(fired);
+    assert_eq!(rt.state.chat.restore.error("slow"), Some(crate::chat_restore::TOO_LONG));
+    assert!(present(&rt, "chat-restore-retry-slow"));
+}
+
+/// A loaded chat the idle reaper stopped.
+fn stopped_chat() -> Runtime<State> {
+    let mut rt = shell();
+    set(&mut rt, |s| {
+        s.install_new_chat("chat-1", "agent-1");
+        add_tab(s, "chat-1");
+        s.chat.acp.sessions.get_mut("chat-1").expect("the chat").status = SessionStatus::Closed;
+    });
+    rt
+}
+
+fn type_into(rt: &mut Runtime<State>, text: &str) {
+    let host = Host::Chat("chat-1".into());
+    set(rt, |s| {
+        s.draft_mut(&host).edit = rune::TextEdit::new(text).rich();
+        // The field's user `changed` hook.
+        s.draft_started(&host, false);
+        s.composer_changed(&host);
+    });
+}
+
+#[test]
+fn a_cleanly_stopped_chat_keeps_its_composer_and_resumes_on_the_first_keystroke() {
+    let mut rt = stopped_chat();
+    assert!(rt.state.resumable_stop("chat-1"));
+    assert!(!present(&rt, "chat-stopped-chat-1"), "no stopped dock over a clean stop");
+    assert!(crate::chat_view::composer_shown(&rt.state, "chat-1"));
+    let before = payload_reads(&rt.state).len();
+    type_into(&mut rt, "h");
+    assert_eq!(payload_reads(&rt.state).len(), before + 1, "the keystroke reopens the chat");
+    assert!(rt.state.chat.acp.history_opening("chat-1"));
+    assert!(present(&rt, "chat-resuming-chat-1"), "Resuming chat… shows over the kept composer");
+    type_into(&mut rt, "hi");
+    assert_eq!(payload_reads(&rt.state).len(), before + 1, "one automatic resume per stop");
+}
+
+#[test]
+fn a_send_into_a_stopped_chat_resumes_it_and_queues_the_prompt() {
+    let mut rt = stopped_chat();
+    let host = Host::Chat("chat-1".into());
+    set(&mut rt, |s| {
+        s.draft_mut(&host).edit = rune::TextEdit::new("hello").rich();
+        s.composer_send(&host);
+    });
+    assert!(rt.state.chat.acp.history_opening("chat-1"), "the send reopens the chat");
+    assert_eq!(rt.state.chat.acp.prompt_queues.get("chat-1").map(Vec::len), Some(1), "the prompt waits for the agent");
+    assert!(rt.state.draft(&host).is_none_or(|d| d.edit.text.is_empty()), "the draft went");
+}
+
+#[test]
+fn a_failed_automatic_resume_brings_back_resume_chat_and_says_the_message_is_queued() {
+    let mut rt = stopped_chat();
+    let host = Host::Chat("chat-1".into());
+    set(&mut rt, |s| {
+        s.draft_mut(&host).edit = rune::TextEdit::new("hello").rich();
+        s.composer_send(&host);
+    });
+    let call = read_of(&rt.state, "chat-1").expect("the resume reads the history");
+    reply(&mut rt, call, Err(WsError { code: "internal".into(), message: "store down".into(), details: None }));
+    assert!(!rt.state.resumable_stop("chat-1"), "the failure is recorded on the chat");
+    assert!(present(&rt, "chat-stopped-chat-1"), "the stopped dock and Resume chat come back");
+    let toasts: Vec<String> = rt.state.toasts.visible().iter().map(|t| t.title.clone()).collect();
+    assert!(toasts.iter().any(|m| m == crate::chat_restore::AUTO_RESUME_FAILED_QUEUED), "{toasts:?}");
+    let reads = payload_reads(&rt.state).len();
+    set(&mut rt, |s| s.draft_mut(&host).edit = rune::TextEdit::new("").rich());
+    type_into(&mut rt, "again");
+    assert_eq!(payload_reads(&rt.state).len(), reads, "no second automatic resume after it failed");
+}
+
+#[test]
+fn a_seeded_draft_or_an_edit_to_a_kept_draft_does_not_resume() {
+    let mut rt = stopped_chat();
+    let host = Host::Chat("chat-1".into());
+    let before = payload_reads(&rt.state).len();
+    // A programmatic seed (Edit message, a hand-off draft) runs no user `changed` hook.
+    set(&mut rt, |s| {
+        s.draft_mut(&host).edit = rune::TextEdit::new("seeded").rich();
+        s.composer_changed(&host);
+    });
+    assert_eq!(payload_reads(&rt.state).len(), before, "a seeded draft does not resume");
+    type_into(&mut rt, "seeded more");
+    assert_eq!(payload_reads(&rt.state).len(), before, "typing into a non-empty draft does not resume");
+    set(&mut rt, |s| {
+        s.draft_mut(&host).edit = rune::TextEdit::new("").rich();
+    });
+    set(&mut rt, |s| s.draft_started(&host, true));
+    assert_eq!(payload_reads(&rt.state).len(), before + 1, "a paste into the empty draft resumes");
+}
+
+#[test]
+fn close_tab_on_an_unavailable_quick_chat_leaves_the_quick_chat_view() {
+    let mut rt = shell();
+    set(&mut rt, |s| {
+        s.chats.replace(Vec::new());
+        s.new_chat.quick = Some(crate::new_chat::QuickView::Chat("gone".into()));
+    });
+    restore(&mut rt);
+    let call = read_of(&rt.state, "gone").expect("the quick chat restores");
+    reply(&mut rt, call, Ok(None));
+    set(&mut rt, |s| s.close_unavailable_chat("gone"));
+    assert_eq!(rt.state.new_chat.quick, None, "the quick chat view closes");
+}
+
+#[test]
+fn a_prompt_queued_during_the_automatic_resume_goes_out_once_the_chat_is_back() {
+    use crate::composer_accounts_tests::{answer, calls, claude_chat, reopen, settle};
+    let mut rt = claude_chat();
+    let host = Host::Chat("chat-1".into());
+    // The chat stopped idle: its agent closed it.
+    rt.update_if(|s, _| {
+        s.acp_step(model::acp::Event::CloseSession("chat-1".into()));
+        true
+    });
+    settle(&mut rt);
+    answer(&mut rt, WsRequestType::CloseSession, json!({}));
+    assert!(rt.state.resumable_stop("chat-1"), "a clean stop");
+    let sent = calls(&rt.state, WsRequestType::SendPrompt).len();
+    rt.update_if(|s, _| {
+        s.draft_mut(&host).edit = rune::TextEdit::new("hello").rich();
+        s.composer_send(&host);
+        true
+    });
+    settle(&mut rt);
+    assert_eq!(calls(&rt.state, WsRequestType::SendPrompt).len(), sent, "nothing goes to the stopped agent");
+    reopen(&mut rt, "agent-2");
+    let prompts = calls(&rt.state, WsRequestType::SendPrompt);
+    assert_eq!(prompts.len(), sent + 1, "the queued prompt goes out once the chat is back");
+    assert_eq!(prompts.last().map(|(_, p)| p["agentId"].clone()), Some(json!("agent-2")), "on the resumed agent");
+    // The chat stops again: its next stop resumes automatically too.
+    rt.update_if(|s, _| {
+        let session = s.chat.acp.sessions.get_mut("chat-1").expect("the chat");
+        session.status = SessionStatus::Closed;
+        session.active_turn = false;
+        session.open_turn_id = None;
+        s.draft_mut(&host).edit = rune::TextEdit::new("").rich();
+        true
+    });
+    settle(&mut rt);
+    assert!(rt.state.resumable_stop("chat-1"), "a clean stop again");
+    let reads = payload_reads(&rt.state).len();
+    rt.update_if(|s, _| {
+        s.draft_mut(&host).edit = rune::TextEdit::new("x").rich();
+        s.draft_started(&host, false);
+        true
+    });
+    assert_eq!(payload_reads(&rt.state).len(), reads + 1, "the second stop resumes on its first keystroke");
+}
+
+#[test]
+fn a_failed_restore_offers_retry_until_the_host_chat_list_proves_the_chat_gone() {
+    let mut rt = shell();
+    set(&mut rt, |s| {
+        add_tab(s, "early");
+    });
+    restore(&mut rt);
+    let call = read_of(&rt.state, "early").expect("the restore reads the history");
+    reply(&mut rt, call, Err(WsError { code: "internal".into(), message: "store down".into(), details: None }));
+    assert!(present(&rt, "chat-restore-retry-early"), "no chat list yet: absence proves nothing, Retry");
+    assert!(!present(&rt, "chat-restore-close-early"));
+    // The host's list names the chat: still a failed restore, not a missing chat.
+    let chat = host_row("early", false);
+    set(&mut rt, |s| s.chats.replace(vec![chat.clone()]));
+    assert!(present(&rt, "chat-restore-retry-early"));
+    set(&mut rt, |s| s.chats.replace(Vec::new()));
+    assert!(present(&rt, "chat-restore-close-early"), "a loaded list without the chat: unavailable");
+}
+
+#[test]
+fn picking_from_the_add_menu_into_an_empty_draft_resumes_a_stopped_chat() {
+    let mut rt = stopped_chat();
+    let host = Host::Chat("chat-1".into());
+    let before = payload_reads(&rt.state).len();
+    rt.update_if(|s, tx| {
+        s.composer_add(&host, "@", tx);
+        true
+    });
+    assert_eq!(payload_reads(&rt.state).len(), before + 1, "@ from the add menu starts the resume");
+}
+
+fn host_row(session: &str, discovered: bool) -> model::chats::Chat {
+    serde_json::from_value(json!({ "sessionId": session, "projectId": "p-a", "title": "t", "lastActivityAt": 1.0, "discovered": discovered }))
+        .expect("a chat row")
+}
+
+#[test]
+fn once_the_host_list_loads_it_alone_decides_whether_a_chat_exists() {
+    let mut rt = shell();
+    set(&mut rt, |s| {
+        index(s, "deleted");
+        add_tab(s, "deleted");
+    });
+    restore(&mut rt);
+    let call = read_of(&rt.state, "deleted").expect("the restore reads the history");
+    reply(&mut rt, call, Ok(None));
+    assert!(present(&rt, "chat-restore-retry-deleted"), "before the list loads, the local row counts");
+    set(&mut rt, |s| s.chats.replace(vec![host_row("other", false)]));
+    assert!(present(&rt, "chat-restore-close-deleted"), "a stale local row does not outvote the host's list");
+}
+
+#[test]
+fn a_stopped_discovered_chat_does_not_resume_on_its_own() {
+    let mut rt = stopped_chat();
+    assert!(rt.state.resumable_stop("chat-1"));
+    set(&mut rt, |s| s.chats.replace(vec![host_row("chat-1", true)]));
+    assert!(!rt.state.resumable_stop("chat-1"), "a discovered chat keeps the stopped dock");
+    assert!(present(&rt, "chat-stopped-chat-1"));
+}
+
+fn close_tab(s: &mut State, session: &str) {
+    let tab = model::workspace::leaves(s.workspace.root())
+        .into_iter()
+        .flat_map(|leaf| leaf.tabs.iter())
+        .find(|t| matches!(t, model::workspace::Tab::AgentChat { session_id, .. } if session_id == session))
+        .map(|t| t.id().to_owned())
+        .expect("the chat's tab");
+    s.workspace.close(&tab);
+}
+
+#[test]
+fn a_restored_chat_that_lands_active_reopens_after_a_later_crash() {
+    let mut rt = shell();
+    set(&mut rt, |s| {
+        index(s, "c1");
+        add_tab(s, "c1");
+    });
+    restore(&mut rt);
+    assert!(rt.state.chat.requested.contains("c1"), "the restore runs");
+    set(&mut rt, |s| s.install_new_chat("c1", "agent-1"));
+    restore(&mut rt);
+    // The installed chat ends the first restore's watchdog.
+    let now = rt.state.now;
+    rt.state.restore_tick(now);
+    assert!(!rt.state.chat.restore.restoring("c1"), "a healthy chat starts no restore");
+    set(&mut rt, |s| s.chat.acp.sessions.get_mut("c1").expect("the chat").status = SessionStatus::Error);
+    restore(&mut rt);
+    assert!(rt.state.chat.restore.restoring("c1"), "the crashed chat reopens from history");
+}
+
+#[test]
+fn a_closed_tab_drops_its_restore_so_the_watchdog_stays_quiet() {
+    let mut rt = shell();
+    set(&mut rt, |s| {
+        index(s, "slow");
+        add_tab(s, "slow");
+    });
+    rt.state.now = 100.0;
+    restore(&mut rt);
+    assert!(rt.state.chat.restore.restoring("slow"));
+    set(&mut rt, |s| {
+        close_tab(s, "slow");
+        s.sync_chats();
+    });
+    let (fired, next) = rt.state.restore_tick(140.0);
+    assert!(!fired, "no watchdog for a closed tab");
+    assert_eq!(next, None);
+    assert_eq!(rt.state.chat.restore.error("slow"), None);
+}
+
+#[test]
+fn a_reopened_tab_drops_its_old_failure_and_restores_afresh() {
+    let mut rt = shell();
+    set(&mut rt, |s| {
+        index(s, "c1");
+        add_tab(s, "c1");
+    });
+    restore(&mut rt);
+    let call = read_of(&rt.state, "c1").expect("the restore reads the history");
+    reply(&mut rt, call, Err(WsError { code: "internal".into(), message: "store down".into(), details: None }));
+    assert!(rt.state.chat.restore.error("c1").is_some());
+    set(&mut rt, |s| {
+        close_tab(s, "c1");
+        s.sync_chats();
+    });
+    assert_eq!(rt.state.chat.restore.error("c1"), None, "closing the tab forgets its failure");
+    set(&mut rt, |s| add_tab(s, "c1"));
+    restore(&mut rt);
+    assert_eq!(payload_reads(&rt.state).len(), 2, "the reopened tab restores again");
+    assert!(present(&rt, "chat-loading-c1"), "Loading chat…, not the old failure");
+}
+
+#[test]
+fn a_chat_tab_under_the_quick_chat_view_waits_until_it_shows() {
+    let mut rt = shell();
+    set(&mut rt, |s| {
+        index(s, "c1");
+        add_tab(s, "c1");
+        s.new_chat.quick = Some(crate::new_chat::QuickView::Chat("q".into()));
+    });
+    restore(&mut rt);
+    assert!(read_of(&rt.state, "q").is_some(), "the quick chat restores");
+    assert_eq!(read_of(&rt.state, "c1"), None, "the covered tab starts no agent");
+    set(&mut rt, |s| s.new_chat.quick = None);
+    restore(&mut rt);
+    assert!(read_of(&rt.state, "c1").is_some(), "it restores once uncovered");
+}
+
+#[test]
+fn a_chat_tab_under_the_ssh_workspace_waits_until_it_shows() {
+    let mut rt = shell();
+    set(&mut rt, |s| {
+        index(s, "c1");
+        add_tab(s, "c1");
+        s.first_run.config = Some(client::Config {
+            base_url: "http://localhost".into(),
+            token: None,
+            device_id: "device".into(),
+            client_instance_id: "client".into(),
+            seed: 0,
+            host_local: Some(client::HostLocalCredential::new(|| None)),
+        });
+        s.ssh.model.workspace_open = true;
+    });
+    assert!(present(&rt, "ssh-workspace"), "the SSH workspace owns the main area");
+    restore(&mut rt);
+    assert_eq!(read_of(&rt.state, "c1"), None, "the covered tab starts no agent");
+    set(&mut rt, |s| s.ssh.model.workspace_open = false);
+    restore(&mut rt);
+    assert!(read_of(&rt.state, "c1").is_some(), "it restores once uncovered");
+}
+
+#[test]
+fn a_tab_a_project_switch_parks_keeps_its_restore_failure() {
+    let mut rt = shell();
+    set(&mut rt, |s| {
+        index(s, "c1");
+        add_tab(s, "c1");
+    });
+    restore(&mut rt);
+    let call = read_of(&rt.state, "c1").expect("the restore reads the history");
+    reply(&mut rt, call, Err(WsError { code: "internal".into(), message: "store down".into(), details: None }));
+    set(&mut rt, |s| {
+        // Alpha's tree parks (another project shows); its chat tab stays open there.
+        let parked = s.workspace.store.tree.clone();
+        s.workspace.store.parked_trees.insert("p-a".into(), parked);
+        close_tab(s, "c1");
+        s.workspace.store.active_project_id = "p-b".into();
+        s.sync_chats();
+    });
+    assert_eq!(rt.state.chat.restore.error("c1"), Some("Error: store down"), "a parked tab is hidden, not closed");
+}

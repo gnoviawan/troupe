@@ -367,6 +367,7 @@ impl TerminalClient {
             }
         };
         match frame {
+            WebTerminalFrame::AuthChallenge(_) => {},
             WebTerminalFrame::Reply(reply) => self.reply(reply, now, fx),
             WebTerminalFrame::Replay(replay) => {
                 let Some(t) = self.terminals.get_mut(&replay.terminal_id) else {

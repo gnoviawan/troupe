@@ -101,8 +101,9 @@ fn status_view(t: &Tokens, blocker: &Blocker, retrying: bool, touch: bool) -> El
             .child(
                 row()
                     .gap(8.0)
-                    .child(Button::new("Sign in").size(ButtonSize::Sm).build(t).key("github-sign-in").on_press(|s: &mut State| {
-                        s.toast_later("Sign in from a terminal");
+                    .child(Button::new("Sign in").size(ButtonSize::Sm).build(t).key("github-sign-in").on_press({
+                        let command = login_command.clone();
+                        move |s: &mut State| s.github_sign_in(&command)
                     }))
                     .child(retry),
             ),

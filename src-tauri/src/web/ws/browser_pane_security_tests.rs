@@ -75,6 +75,26 @@ impl crate::browser_automation::BrowserHost for SpyAutomationHost {
         self.stopped.lock().contains(session_id)
     }
 
+    fn tab_console<'a>(
+        &'a self,
+        _label: &'a str,
+        cursor: u64,
+        _limit: usize,
+    ) -> crate::browser_automation::HostFuture<'a, Result<crate::browser_automation::TabConsolePage, String>> {
+        Box::pin(async move {
+            Ok(crate::browser_automation::TabConsolePage {
+                entries: if cursor == 0 {
+                    vec![serde_json::json!({ "seq": 1, "epoch": 1, "level": "log", "text": "ready" })]
+                } else {
+                    Vec::new()
+                },
+                cursor: 1,
+                more: false,
+                dropped: 0,
+            })
+        })
+    }
+
     fn engine_facts(&self) -> crate::browser_automation::engine::EngineFacts {
         crate::browser_automation::engine::EngineFacts::all_trusted()
     }
@@ -432,6 +452,7 @@ async fn read_only_connection_is_refused_every_pane_request_and_screencast_watch
             json!({ "tabId": USER_TAB, "width": 800, "height": 600 }),
         ),
         ("browser_tab_input", input_payload(USER_TAB)),
+        ("browser_list_local_servers", json!({})),
     ] {
         let frame = json!({ "id": "ro", "type": req_type, "payload": payload }).to_string();
         assert!(dispatch_connection_text(&frame, &mut conn, &env, &exec).await);
@@ -675,11 +696,20 @@ async fn project_only_tab_enforces_principal_project_and_controls() {
     // Owner with same principal passes authz on all control requests (reaches absent engine -> not_found).
     for (req_type, payload) in [
         ("browser_tab_history", json!({ "tabId": USER_TAB, "action": "back", "projectId": "proj-1" })),
+        ("browser_tab_history", json!({ "tabId": USER_TAB, "action": "stop", "projectId": "proj-1" })),
+        #[cfg(debug_assertions)]
+        ("browser_tab_debug_eval", json!({ "tabId": USER_TAB, "expression": "1", "projectId": "proj-1" })),
         ("browser_tab_zoom", json!({ "tabId": USER_TAB, "factor": 1.25, "projectId": "proj-1" })),
         ("browser_tab_find", json!({ "tabId": USER_TAB, "query": "hello", "projectId": "proj-1" })),
         ("browser_tab_clipboard", json!({ "tabId": USER_TAB, "action": "copy", "projectId": "proj-1" })),
         ("browser_tab_dialog", json!({ "tabId": USER_TAB, "dialogId": 1, "action": "accept", "projectId": "proj-1" })),
         ("browser_tab_screenshot", json!({ "tabId": USER_TAB, "projectId": "proj-1" })),
+        ("browser_tab_annotation_inject", json!({ "tabId": USER_TAB, "projectId": "proj-1" })),
+        ("browser_tab_annotation_cmd", json!({
+            "tabId": USER_TAB, "projectId": "proj-1",
+            "command": { "type": "set_active", "active": true }
+        })),
+        ("browser_tab_annotation_outbox", json!({ "tabId": USER_TAB, "projectId": "proj-1" })),
     ] {
         let reply = handle_with_host("ok".into(), req_type, &payload, &owner_env, &rig.host).await;
         assert_eq!(err_code(&reply), "not_found", "owner passes authz on {req_type}");
@@ -708,6 +738,55 @@ async fn project_only_tab_enforces_principal_project_and_controls() {
     )
     .await;
     assert_eq!(err_code(&big_find), "unsupported");
+
+    let big_command = handle_with_host(
+        "bc".into(),
+        "browser_tab_annotation_cmd",
+        &json!({
+            "tabId": USER_TAB,
+            "projectId": "proj-1",
+            "command": {
+                "type": "clear",
+                "ids": (0..33).map(|n| format!("id-{n}")).collect::<Vec<_>>()
+            }
+        }),
+        &owner_env,
+        &rig.host,
+    )
+    .await;
+    assert_eq!(err_code(&big_command), "unsupported");
+    let unknown_outbox_field = handle_with_host(
+        "uo".into(),
+        "browser_tab_annotation_outbox",
+        &json!({ "tabId": USER_TAB, "projectId": "proj-1", "script": "alert(1)" }),
+        &owner_env,
+        &rig.host,
+    )
+    .await;
+    assert_eq!(err_code(&unknown_outbox_field), "unsupported");
+
+    #[cfg(debug_assertions)]
+    {
+        let at_cap = "1".repeat(debug::MAX_DEBUG_EXPRESSION);
+        let reply = handle_with_host(
+            "dc".into(),
+            "browser_tab_debug_eval",
+            &json!({ "tabId": USER_TAB, "expression": at_cap, "projectId": "proj-1" }),
+            &owner_env,
+            &rig.host,
+        )
+        .await;
+        assert_eq!(err_code(&reply), "not_found", "a 16 KiB expression passes the size check");
+        let big_eval = handle_with_host(
+            "be".into(),
+            "browser_tab_debug_eval",
+            &json!({ "tabId": USER_TAB, "expression": format!("{at_cap}1"), "projectId": "proj-1" }),
+            &owner_env,
+            &rig.host,
+        )
+        .await;
+        assert_eq!(err_code(&big_eval), "unsupported");
+    }
 
     let escape_upload = handle_with_host(
         "eu".into(),
@@ -793,6 +872,9 @@ async fn project_only_tab_requires_project_claim_and_auth_class() {
             "browser_tab_input",
             "browser_tab_history",
             "browser_tab_screenshot",
+            "browser_tab_annotation_inject",
+            "browser_tab_annotation_cmd",
+            "browser_tab_annotation_outbox",
         ] {
             let mut payload = json!({
                 "tabId": USER_TAB, "url": "https://example.com", "action": "reload",
@@ -801,17 +883,26 @@ async fn project_only_tab_requires_project_claim_and_auth_class() {
             if let Some(project) = claim {
                 payload["projectId"] = json!(project);
             }
+            payload["command"] = json!({ "type": "set_active", "active": true });
             let obj = payload.as_object_mut().unwrap();
             match req_type {
                 "browser_tab_navigate" => {
                     obj.remove("action");
                     obj.remove("event");
+                    obj.remove("command");
                 }
                 "browser_tab_input" => {
                     obj.remove("action");
                     obj.remove("url");
+                    obj.remove("command");
                 }
                 "browser_tab_history" => {
+                    obj.remove("url");
+                    obj.remove("event");
+                    obj.remove("command");
+                }
+                "browser_tab_annotation_cmd" => {
+                    obj.remove("action");
                     obj.remove("url");
                     obj.remove("event");
                 }
@@ -819,6 +910,7 @@ async fn project_only_tab_requires_project_claim_and_auth_class() {
                     obj.remove("action");
                     obj.remove("url");
                     obj.remove("event");
+                    obj.remove("command");
                 }
             }
             let reply = handle_with_host("r".into(), req_type, &payload, &env, &rig.host).await;
@@ -874,6 +966,9 @@ fn agent_tab_refuses_user_driving_until_the_agent_is_stopped() {
             ("browser_tab_history", json!({ "tabId": AGENT_TAB, "action": "back" })),
             ("browser_tab_history", json!({ "tabId": AGENT_TAB, "action": "forward" })),
             ("browser_tab_history", json!({ "tabId": AGENT_TAB, "action": "reload" })),
+            ("browser_tab_history", json!({ "tabId": AGENT_TAB, "action": "stop" })),
+            #[cfg(debug_assertions)]
+            ("browser_tab_debug_eval", json!({ "tabId": AGENT_TAB, "expression": "1" })),
             ("browser_tab_zoom", json!({ "tabId": AGENT_TAB, "factor": 1.25 })),
             ("browser_tab_find", json!({ "tabId": AGENT_TAB, "query": "hello" })),
             ("browser_tab_clipboard", json!({ "tabId": AGENT_TAB, "action": "paste", "text": "x" })),
@@ -896,6 +991,20 @@ fn agent_tab_refuses_user_driving_until_the_agent_is_stopped() {
             assert_eq!(err_code(&reply), "not_found", "read stays allowed: {req_type}");
         }
 
+        // The annotation overlay never runs in an agent tab, even after Stop:
+        // its pins and DOM bridge would become a page-controlled user channel.
+        for (req_type, payload) in [
+            ("browser_tab_annotation_inject", json!({ "tabId": AGENT_TAB })),
+            ("browser_tab_annotation_cmd", json!({
+                "tabId": AGENT_TAB,
+                "command": { "type": "set_active", "active": true }
+            })),
+            ("browser_tab_annotation_outbox", json!({ "tabId": AGENT_TAB })),
+        ] {
+            let reply = handle_with_host("an".into(), req_type, &payload, &env, &rig.host).await;
+            assert_eq!(err_code(&reply), "forbidden", "agent annotation refused: {req_type}");
+        }
+
         // The pane asks the automation host's Stop gate, which Stop latches.
         spy.stopped.lock().insert("chat-a".to_string());
         for (req_type, payload) in &driving {
@@ -908,4 +1017,106 @@ fn agent_tab_refuses_user_driving_until_the_agent_is_stopped() {
         let reply = handle_with_host("c".into(), driving[0].0, &driving[0].1, &env, &rig.host).await;
         assert_eq!(err_code(&reply), "forbidden");
     });
+}
+
+/// `browser_tab_console` is read-only for the tab's owner but follows the same
+/// stable-owner authorization as the pane's other requests.
+#[test]
+fn console_pages_the_owning_chat_and_refuses_other_chats() {
+    let _host_lock = crate::browser_automation::TEST_HOST_LOCK.lock().unwrap();
+    let _clear = ClearHost;
+    let spy = Arc::new(SpyAutomationHost::default());
+    crate::browser_automation::set_browser_host(spy);
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let rig = TestRig::new().await;
+        rig.host.claim_user_tab(
+            USER_TAB,
+            TabOwner::new("chat-a", "proj-1", Some("host-token".into())),
+        );
+        rig.host.mark_test_tab_live(USER_TAB);
+        let (owner_env, _owner_tx, _owner_rx) = rig.client_env(&["chat-a"], Some("device-a"));
+        let reply = handle_with_host(
+            "c1".into(),
+            "browser_tab_console",
+            &json!({ "tabId": USER_TAB, "cursor": 0, "limit": 50 }),
+            &owner_env,
+            &rig.host,
+        )
+        .await;
+        assert!(reply.ok, "owner reads the console: {:?}", reply.err);
+        let payload = reply.payload.expect("console payload");
+        assert_eq!(payload["entries"][0]["text"], "ready");
+        assert_eq!(payload["cursor"], 1);
+
+        let (other_env, _other_tx, _other_rx) = rig.client_env(&["chat-b"], Some("device-a"));
+        let refused = handle_with_host(
+            "c2".into(),
+            "browser_tab_console",
+            &json!({ "tabId": USER_TAB }),
+            &other_env,
+            &rig.host,
+        )
+        .await;
+        assert_eq!(err_code(&refused), "forbidden");
+
+        let malformed = handle_with_host(
+            "c3".into(),
+            "browser_tab_console",
+            &json!({ "tabId": USER_TAB, "unexpected": true }),
+            &owner_env,
+            &rig.host,
+        )
+        .await;
+        assert_eq!(err_code(&malformed), "unsupported");
+    });
+}
+
+/// The start page's server probe answers writers only, as `browser_tab_open`
+/// does, and takes no payload fields.
+#[tokio::test]
+async fn local_server_probe_requires_write_access() {
+    let rig = TestRig::new().await;
+    let (writer, _tx1, _rx1) = rig.client_env(&[], Some("device-a"));
+    let reply = handle_with_host("ls".into(), "browser_list_local_servers", &json!({}), &writer, &rig.host).await;
+    assert!(reply.ok, "a writer gets the probe");
+    assert!(reply.payload.as_ref().and_then(|p| p.get("servers")).is_some_and(Value::is_array));
+
+    let malformed =
+        handle_with_host("lm".into(), "browser_list_local_servers", &json!({ "ports": [22] }), &writer, &rig.host).await;
+    assert_eq!(err_code(&malformed), "unsupported");
+
+    for principal in [None, Some("remote-read-only")] {
+        let (env, _tx, _rx) = rig.client_env(&[], None);
+        if let Some(principal) = principal {
+            let _ = env.browser_principal.set(principal.into());
+        }
+        let refused = handle_with_host("lr".into(), "browser_list_local_servers", &json!({}), &env, &rig.host).await;
+        assert_eq!(err_code(&refused), "forbidden", "principal {principal:?}");
+    }
+}
+
+/// A release server has no debug console: even the tab's owner is refused,
+/// as the desktop app refuses DevTools outside debug builds.
+#[cfg(not(debug_assertions))]
+#[tokio::test]
+async fn release_build_refuses_debug_eval() {
+    let rig = TestRig::new().await;
+    let _dir = register_project(&rig, "proj-1");
+    rig.host.claim_user_tab(USER_TAB, TabOwner::project_only("proj-1", Some("host-token".into())));
+    rig.host.mark_test_tab_live(USER_TAB);
+    let (owner_env, _tx, _rx) = rig.client_env(&[], Some("device-a"));
+    let reply = handle_with_host(
+        "rd".into(),
+        "browser_tab_debug_eval",
+        &json!({ "tabId": USER_TAB, "expression": "1", "projectId": "proj-1" }),
+        &owner_env,
+        &rig.host,
+    )
+    .await;
+    assert_eq!(err_code(&reply), "unsupported");
 }

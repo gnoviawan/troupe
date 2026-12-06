@@ -4,7 +4,7 @@ Tokens are OKLCH `"L C H"` on `:root`. Tailwind maps `oklch(var(--token) / <alph
 
 ## Allowed layers
 
-1. Semantic roles: `background`, `foreground`, `card`, `popover`, `primary`, `primary-fill`, `secondary`, `muted`, `accent`, `destructive`, `destructive-fill`, `success`, `success-fill`, `warning`, `connection`, `border`, `input`, `field-border`, `ring`, `focus-ring`, `overlay`.
+1. Semantic roles: `background`, `foreground`, `card`, `popover`, `primary`, `primary-fill`, `secondary`, `muted`, `accent`, `destructive`, `destructive-fill`, `success`, `success-fill`, `done`, `done-fill`, `warning`, `connection`, `border`, `input`, `field-border`, `ring`, `focus-ring`, `overlay`.
 2. Product identity: `project-{blue,purple,green,yellow,red,cyan,pink,orange,gray}` — chips, graph lanes, pickers only.
 3. Legacy: `status-bar` and `status-bar-{color}`. `applyColorTheme` still writes them, but no UI paints them since the status bar left (Sidebar V2). Never use them.
 4. Diff: `diff-added` (with `diff-added-foreground` and `diff-added-border` for line chrome), `diff-modified` (a changed file, not a warning). Deletions use `destructive`.
@@ -111,7 +111,7 @@ On background / card / popover?
 
 Code color is not a UI token. The editor, chat fences, and diffs share one map: `resolveSyntaxColors`. Troupe's map is `termul-syntax.ts`. Other families keep their own overrides.
 
-Troupe follows the Cursor editor. Teal is a keyword. Peach is a declared function or type name. Blue is a name being read. Lavender is a name being declared, and also a JSX tag. Pink is a string. Comments stay neutral gray. Property names stay on the foreground.
+Troupe follows Vercel's Geist code style. Pink is a keyword. Green is a string. Purple is a function or type name. Indigo is a name being declared. Sky is a number, boolean, or null. Amber is a property or JSX attribute. Teal is a JSX tag. A name being read stays on the foreground, so color only marks meaning. Comments stay neutral gray. Each role keeps the same hue in light and dark: light uses Geist's 900 step, dark lifts it to about L 70.
 
 Roles that sit next to each other stay at least 15° apart in OKLCH hue. Do not use the olive, brown, and khaki set from VS Code Dark+ (`#6a9955`, `#ce9178`, `#dcdcaa`). Do not use the UI blue (`primary`) as a syntax hue. Each syntax color must clear WCAG AA (4.5:1) on the theme background and on the card.
 

@@ -5,6 +5,8 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod share;
+
 /// The two bind hosts the server accepts.
 pub const LOOPBACK: &str = "127.0.0.1";
 pub const ALL: &str = "0.0.0.0";

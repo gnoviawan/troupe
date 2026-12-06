@@ -23,7 +23,7 @@ const REFRESH_DEBOUNCE: f64 = 0.5;
 
 /// Focused keys inside a transcript that a selection shortcut may come from: its rows' toggles
 /// and cards, and the "Add to context" button.
-const TRANSCRIPT_KEYS: [&str; 4] = ["activity-toggle-", "run-", "chat-selection-add", "md-"];
+const TRANSCRIPT_KEYS: [&str; 5] = ["activity-toggle-", "run-", "chat-selection-add", "chat-selection-save-note", "md-"];
 
 /// What made a chat's last git read, and when the next one is due.
 #[derive(Clone, Debug, PartialEq)]
@@ -74,6 +74,7 @@ impl ChatChanges {
 pub struct Held {
     pub session: String,
     pub context: Context,
+    pub source: Option<ui::chat::SelectionSource>,
     pub dragging: bool,
     /// The text selection cleared while the pointer was on "Add to context": a press on the
     /// button clears it before its release lands.
@@ -88,6 +89,14 @@ pub struct ChatSelection {
     pub hover: bool,
     /// The chat whose transcript the last frame laid out under the held selection.
     pub laid_out: RefCell<Option<String>>,
+    /// The last frame laid out the phone shell, which has no Notes panel to open.
+    pub phone: Cell<bool>,
+    /// The message the phone actions sheet is open on.
+    pub sheet: Option<ui::chat::MessageSheet>,
+    /// Where the visible chat's Notes list and cards were last laid out, for a drop.
+    pub note_zone: RefCell<Option<crate::chat_select::NoteZone>>,
+    /// The Save to Notes chip being dragged toward the Notes panel.
+    pub note_drag: Option<crate::chat_select::NoteDrag>,
 }
 
 impl ChatSelection {
@@ -184,11 +193,12 @@ impl State {
         }
     }
 
-    /// Each frame: lets a selection of a chat no longer shown go, releases the watches of
+    /// Each frame: closes a full-window table and lets a selection of a chat no longer shown go, releases the watches of
     /// closed chats, reads the visible chat's folder on first sight and again 0.5 s after its
     /// tool calls change or its turn ends (`useGitChangedFiles`); a Git view on that folder
     /// counts as looking at its changes. Returns when it wants to run next.
     pub(crate) fn chat_changes_tick(&mut self) -> Option<f64> {
+        self.table_zoom_tick();
         let visible = crate::view::active_chat_session(self);
         if self.chat.selection.held.as_ref().is_some_and(|h| Some(&h.session) != visible.as_ref()) {
             log::info!("[chat] selection dropped: its chat is no longer shown");
@@ -376,7 +386,7 @@ impl State {
     pub(crate) fn transcript_selected(&mut self, session: &str, selected: Option<ui::chat::Selected>) {
         let sel = &mut self.chat.selection;
         match selected {
-            Some(s) => sel.held = Some(Held { session: session.to_owned(), context: s.context, dragging: s.dragging, cleared: false }),
+            Some(s) => sel.held = Some(Held { session: session.to_owned(), context: s.context, source: s.source, dragging: s.dragging, cleared: false }),
             None if sel.hover && sel.held.is_some() => {
                 if let Some(held) = &mut sel.held {
                     held.cleared = true;
@@ -389,17 +399,23 @@ impl State {
     /// The pointer entered or left "Add to context".
     pub(crate) fn selection_button_hover(&mut self, on: bool) {
         self.chat.selection.hover = on;
-        if !on && self.chat.selection.held.as_ref().is_some_and(|h| h.cleared) {
+        // A drag of Save to Notes leaves the chip with the selection in hand.
+        if !on && self.chat.selection.note_drag.is_none() && self.chat.selection.held.as_ref().is_some_and(|h| h.cleared) {
             self.chat.selection.drop_held();
         }
     }
 
     /// The held selection's chat is the visible one, its transcript was laid out last frame
     /// and its composer shows.
-    fn selection_shown(&self, held: &Held) -> bool {
+    pub(crate) fn selection_shown(&self, held: &Held) -> bool {
+        self.selection_visible(held) && crate::chat_view::composer_shown(self, &held.session)
+    }
+
+    /// Whether the held selection's chat is the one on screen and laid out. Save to Notes
+    /// needs only this: a question card in the composer's place does not stop it.
+    pub(crate) fn selection_visible(&self, held: &Held) -> bool {
         crate::view::active_chat_session(self).as_deref() == Some(held.session.as_str())
             && self.chat.selection.laid_out.borrow().as_deref() == Some(held.session.as_str())
-            && crate::chat_view::composer_shown(self, &held.session)
     }
 
     /// Whether Cmd/Ctrl+L, arriving with `focused` focused, has a selection to add.

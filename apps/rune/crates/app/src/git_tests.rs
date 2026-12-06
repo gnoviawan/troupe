@@ -26,7 +26,7 @@ fn sent(s: &mut State) -> Vec<String> {
 }
 
 /// Answers every call in flight with `answer(path)`, until none is left.
-fn answer_all(s: &mut State, answer: impl Fn(&str) -> Value) -> Vec<String> {
+pub(crate) fn answer_all(s: &mut State, answer: impl Fn(&str) -> Value) -> Vec<String> {
     let mut paths = Vec::new();
     while !s.git.unsent.is_empty() {
         let calls = std::mem::take(&mut s.git.unsent);
@@ -39,10 +39,10 @@ fn answer_all(s: &mut State, answer: impl Fn(&str) -> Value) -> Vec<String> {
     paths
 }
 
-const TWO_HUNK_DIFF: &str = "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,2 +1,2 @@\n ctx1\n-old one\n+new one\n@@ -10,2 +11,2 @@\n ctx2\n-old two\n+new two\n";
+pub(crate) const TWO_HUNK_DIFF: &str = "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,2 +1,2 @@\n ctx1\n-old one\n+new one\n@@ -10,2 +11,2 @@\n ctx2\n-old two\n+new two\n";
 
 /// A rendered workspace with `src/a.rs`'s diff open and answered.
-fn runtime_with_diff(diff: &str, staged: bool) -> Runtime<State> {
+pub(crate) fn runtime_with_diff(diff: &str, staged: bool) -> Runtime<State> {
     let mut rt = crate::tests::runtime_at((1280.0, 800.0));
     for call in 7..=10 {
         rt.state.apply(read_reply(call, Value::Null));
@@ -74,7 +74,7 @@ fn hunk_keys(rt: &Runtime<State>) -> Vec<String> {
     keys
 }
 
-fn take_hunk_write(rt: &mut Runtime<State>, path: &str) -> (u64, String, Option<String>) {
+pub(crate) fn take_hunk_write(rt: &mut Runtime<State>, path: &str) -> (u64, String, Option<String>) {
     let at = rt.state.git.unsent.iter().position(|(_, route)| route.path == path).unwrap_or_else(|| panic!("a {path} write"));
     let (task, route) = rt.state.git.unsent.remove(at);
     let patch = route.body.clone().expect("a hunk patch body")["hunkPatch"].as_str().expect("a text patch").to_owned();
@@ -85,7 +85,7 @@ fn context(branch: &str, staged: u32) -> Value {
     json!({ "branch": branch, "hasUpstream": true, "ahead": 0, "behind": 0, "stagedCount": staged, "hasHead": true, "lastSubject": "last", "lastBody": "" })
 }
 
-fn host(path: &str) -> Value {
+pub(crate) fn host(path: &str) -> Value {
     match path {
         "/git/status" => json!([{ "path": "src/a.rs", "status": "modified", "staged": false }, { "path": "b.md", "status": "untracked", "staged": false }]),
         "/git/commit-context" => context("feature/login", 1),

@@ -2143,7 +2143,7 @@ function ConnectedTerminalComponent({
           }}
           className="cursor-pointer text-primary focus:text-primary"
         >
-          <RefreshCcw size={14} className="mr-2" /> Restart Terminal
+          <RefreshCcw size={14} /> Restart Terminal
         </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>

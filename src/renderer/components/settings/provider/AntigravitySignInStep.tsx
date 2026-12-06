@@ -21,6 +21,7 @@ import { accountErrorText } from './account-error'
 export function AntigravitySignInStep({
   accountName,
   method,
+  starting = false,
   error,
   onPick,
   onCancel
@@ -28,6 +29,8 @@ export function AntigravitySignInStep({
   accountName: string
   /** The method that is running, or null while the user picks one. */
   method: string | null
+  /** True while the Antigravity agent itself is still starting. */
+  starting?: boolean
   error: string | null
   onPick: (methodId: string) => void
   onCancel: () => void
@@ -35,9 +38,11 @@ export function AntigravitySignInStep({
   const description =
     method === null
       ? 'Antigravity accounts use a Google login. Sign in with a Google account, or with Gemini Enterprise for a work account.'
-      : method === ANTIGRAVITY_GOOGLE_METHOD
-        ? 'The sign-in window opened Google. Sign in with the account you want to add, then come back here.'
-        : 'The sign-in window opened Google. Sign in with your Gemini Enterprise account, then come back here.'
+      : starting
+        ? 'Antigravity is starting. Your browser opens the Google sign-in page as soon as it is ready.'
+        : method === ANTIGRAVITY_GOOGLE_METHOD
+          ? 'The sign-in window opened Google. Sign in with the account you want to add, then come back here.'
+          : 'The sign-in window opened Google. Sign in with your Gemini Enterprise account, then come back here.'
   return (
     <>
       <AccountStepHeader
@@ -62,7 +67,13 @@ export function AntigravitySignInStep({
           ))}
         </div>
       ) : (
-        <AccountSignInWaiting />
+        <AccountSignInWaiting
+          label={
+            starting
+              ? 'Starting Antigravity… this can take up to a minute on Windows.'
+              : 'Waiting for the sign-in in your browser…'
+          }
+        />
       )}
       {error && <p className="text-xs text-destructive">{error}</p>}
       <DialogFooter>
@@ -94,14 +105,16 @@ export function AntigravitySignInRun({
   onCancel: () => void
 }): React.JSX.Element {
   const [method, setMethod] = useState<string | null>(null)
+  const [starting, setStarting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const start = async (methodId: string): Promise<void> => {
     setMethod(methodId)
+    setStarting(true)
     setError(null)
     onRunningChange(true)
     try {
-      await signInAntigravityAccount(account.id, methodId)
+      await signInAntigravityAccount(account.id, methodId, () => setStarting(false))
       onRunningChange(false)
       onSignedIn()
     } catch (err) {
@@ -119,6 +132,7 @@ export function AntigravitySignInRun({
     <AntigravitySignInStep
       accountName={account.name}
       method={method}
+      starting={starting}
       error={error}
       onPick={(methodId) => void start(methodId)}
       onCancel={onCancel}

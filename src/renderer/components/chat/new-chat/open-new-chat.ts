@@ -68,7 +68,10 @@ export interface OpenNewChatRequest {
 
 export type OpenNewChatResult =
   /** The launcher opened (or got focus) in the project's pane or the quick chat view. */
-  { kind: 'launcher' } | { kind: 'skipped' }
+  | { kind: 'launcher' }
+  /** A slow project switch is still running; the launcher opens when it commits. */
+  | { kind: 'deferred' }
+  | { kind: 'skipped' }
 
 function log(level: 'info' | 'warn' | 'error', message: string): void {
   void logFrontendError({ level, source: SOURCE, message })
@@ -187,6 +190,12 @@ export function openNewQuickChat(reason: NewChatReason): OpenNewChatResult {
  * session starts here: the launcher warms one in the background and Send
  * claims it. A chat with no project is a quick chat (`openNewQuickChat`).
  */
+/**
+ * How long New chat waits on a project switch before it stops holding its
+ * caller. The request is not dropped: it opens once the switch commits.
+ */
+const PROJECT_SWITCH_WAIT_MS = 8_000
+
 export async function openNewChat(request: OpenNewChatRequest): Promise<OpenNewChatResult> {
   const { reason } = request
   const projectId =
@@ -200,7 +209,22 @@ export async function openNewChat(request: OpenNewChatRequest): Promise<OpenNewC
   leaveQuickChatView(SOURCE)
   // A project row's New chat switches project first: its pane is in the tree
   // that the switch puts on screen.
-  await whenProjectSwitchSettled(projectId)
+  if ((await whenProjectSwitchSettled(projectId, PROJECT_SWITCH_WAIT_MS)) === 'timeout') {
+    log(
+      'warn',
+      `New chat (reason=${reason}): project switch still pending after ${PROJECT_SWITCH_WAIT_MS} ms; opening when it commits`
+    )
+    // The target pane is not on screen until the switch commits, so opening
+    // now would only be skipped. Wait for it without holding the caller.
+    void whenProjectSwitchSettled(projectId).then(() => openLauncherInPane(request, projectId))
+    return { kind: 'deferred' }
+  }
+  return openLauncherInPane(request, projectId)
+}
+
+/** The launcher in the request's pane (or the active one) of `projectId`. */
+function openLauncherInPane(request: OpenNewChatRequest, projectId: string): OpenNewChatResult {
+  const { reason } = request
   const paneId = request.paneId ?? useWorkspaceStore.getState().activePaneId
   if (!paneId) {
     log('warn', `New chat (reason=${reason}) skipped: no pane`)

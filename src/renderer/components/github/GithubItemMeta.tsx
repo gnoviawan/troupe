@@ -13,7 +13,7 @@ import {
 } from '@/stores/github-store'
 import { reportGithubWriteFailure, useGithubItemActions } from './GithubItemMenu'
 import { GithubPicker } from './GithubPicker'
-import { GithubAvatar, LabelChip, LabelDot } from './github-status'
+import { GithubAuthorLink, GithubAvatar, LabelChip, LabelDot } from './github-status'
 
 export type GithubMetaEditor = 'labels' | 'assignees'
 
@@ -174,7 +174,7 @@ export function GithubItemMeta({
         {item.assignees.map((login) => (
           <li key={login} className="flex min-w-0 items-center gap-2 text-xs text-foreground">
             <GithubAvatar login={login} size="sm" />
-            <span className="min-w-0 truncate">{login}</span>
+            <GithubAuthorLink login={login} />
           </li>
         ))}
       </ul>
@@ -214,14 +214,14 @@ export function GithubItemMeta({
       <div className="flex flex-col divide-y divide-border">
         <section aria-label="Labels" className="flex flex-col gap-2 pb-4">
           <div className="flex items-center justify-between">
-            <h2 className="text-xs font-medium text-foreground">Labels</h2>
+            <h2 className="text-xs font-semibold text-muted-foreground">Labels</h2>
             {labelPicker}
           </div>
           {labelChips}
         </section>
         <section aria-label="Assignees" className="flex flex-col gap-2 py-4">
           <div className="flex items-center justify-between">
-            <h2 className="text-xs font-medium text-foreground">Assignees</h2>
+            <h2 className="text-xs font-semibold text-muted-foreground">Assignees</h2>
             {assigneePicker}
           </div>
           {assignees}

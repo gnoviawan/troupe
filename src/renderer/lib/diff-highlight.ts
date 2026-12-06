@@ -111,14 +111,151 @@ export function resolveDiffLanguage(filePath: string): BundledLanguage | 'plaint
  * literals) keep correct colors on every line. Returns null when over
  * budget or on any failure — the caller renders plain text instead.
  */
-export async function highlightDiffText(
+export function highlightDiffText(
   text: string,
   lang: string,
   themeId: string = getLastAppliedColorThemeId()
 ): Promise<DiffTokenLine[] | null> {
-  if (text.length > DIFF_HIGHLIGHT_MAX_CHARS) return null
-  if (text.split('\n').length > DIFF_HIGHLIGHT_MAX_LINES) return null
-  if (lang === 'plaintext' || !isBundledLanguage(lang)) return null
+  if (!isHighlightable(text, lang)) return Promise.resolve(null)
+  const variant = variantKey(lang, themeId)
+  const entry = touchCacheEntry(text, variant)
+  if (entry) return entry.promise
+  const tokens = whenIdle().then(() => tokenize(text, lang, themeId))
+  const created: HighlightCacheEntry = {
+    promise: tokens.then((value) => (value === FAILED ? null : value)),
+    value: undefined
+  }
+  storeCacheEntry(text, variant, created)
+  void tokens.then((value) => {
+    if (value === FAILED) dropCacheEntry(text, variant, created)
+    else created.value = value
+  })
+  return created.promise
+}
+
+/**
+ * The finished result of an earlier {@link highlightDiffText} call, read
+ * synchronously: tokens or null (plain text: over budget, unknown language),
+ * or undefined while not yet highlighted. A card that remounts (scrolled back
+ * into view, its tab shown again) paints in color on its first frame instead
+ * of flashing plain text and re-running Shiki.
+ */
+export function peekDiffHighlight(
+  text: string,
+  lang: string,
+  themeId: string = getLastAppliedColorThemeId()
+): DiffTokenLine[] | null | undefined {
+  if (!isHighlightable(text, lang)) return null
+  const variant = variantKey(lang, themeId)
+  const value = highlightCache.get(text)?.get(variant)?.value
+  // A used result counts as recent, so a card that keeps remounting keeps its
+  // colors instead of being evicted ahead of texts nobody shows.
+  if (value !== undefined) touchCacheEntry(text, variant)
+  return value
+}
+
+function isHighlightable(text: string, lang: string): boolean {
+  if (lang === 'plaintext' || !isBundledLanguage(lang)) return false
+  if (text.length > DIFF_HIGHLIGHT_MAX_CHARS) return false
+  let lines = 1
+  for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) {
+    if (++lines > DIFF_HIGHLIGHT_MAX_LINES) return false
+  }
+  return true
+}
+
+/*
+ * Results cache. Keyed by the text itself (the store's own string, so the
+ * lookup hash is computed once per string) and then by language and theme.
+ * Least recently used texts go first once either bound is passed. A failed
+ * highlight is dropped, so a later mount tries again.
+ */
+const HIGHLIGHT_CACHE_MAX_TEXTS = 96
+const HIGHLIGHT_CACHE_MAX_CHARS = 1_000_000
+const FAILED = Symbol('highlight-failed')
+
+interface HighlightCacheEntry {
+  promise: Promise<DiffTokenLine[] | null>
+  /** Set once the promise settles successfully. */
+  value: DiffTokenLine[] | undefined
+}
+
+const highlightCache = new Map<string, Map<string, HighlightCacheEntry>>()
+let highlightCacheChars = 0
+
+function variantKey(lang: string, themeId: string): string {
+  return `${themeId}\u0000${lang}`
+}
+
+function touchCacheEntry(text: string, variant: string): HighlightCacheEntry | undefined {
+  const variants = highlightCache.get(text)
+  const entry = variants?.get(variant)
+  if (!variants || !entry) return undefined
+  highlightCache.delete(text)
+  highlightCache.set(text, variants)
+  return entry
+}
+
+function storeCacheEntry(text: string, variant: string, entry: HighlightCacheEntry): void {
+  let variants = highlightCache.get(text)
+  if (variants) {
+    highlightCache.delete(text)
+  } else {
+    variants = new Map()
+    highlightCacheChars += text.length
+  }
+  variants.set(variant, entry)
+  highlightCache.set(text, variants)
+  for (const [oldest] of highlightCache) {
+    if (
+      highlightCache.size <= HIGHLIGHT_CACHE_MAX_TEXTS &&
+      highlightCacheChars <= HIGHLIGHT_CACHE_MAX_CHARS
+    ) {
+      break
+    }
+    if (oldest === text) break
+    highlightCache.delete(oldest)
+    highlightCacheChars -= oldest.length
+  }
+}
+
+function dropCacheEntry(text: string, variant: string, entry: HighlightCacheEntry): void {
+  const variants = highlightCache.get(text)
+  if (variants?.get(variant) !== entry) return
+  variants.delete(variant)
+  if (variants.size === 0) {
+    highlightCache.delete(text)
+    highlightCacheChars -= text.length
+  }
+}
+
+/** Test seam: forget every cached result. */
+export function _resetDiffHighlightCacheForTesting(): void {
+  highlightCache.clear()
+  highlightCacheChars = 0
+}
+
+/**
+ * Resolves when the main thread is idle (or after a short cap), so a chat
+ * that mounts many diff cards at once paints them first and tokenizes them
+ * one idle slice at a time instead of in one long task.
+ */
+function whenIdle(): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+      window.requestIdleCallback(() => resolve(), { timeout: 300 })
+    } else {
+      setTimeout(resolve, 0)
+    }
+  })
+}
+
+async function tokenize(
+  text: string,
+  lang: string,
+  themeId: string
+): Promise<DiffTokenLine[] | typeof FAILED> {
+  if (!isBundledLanguage(lang)) return FAILED
   // Strip CRs so token streams align 1:1 with diffLines() (which trims a
   // trailing CR per line). Line count is unchanged by this.
   const clean = text.replace(/\r/g, '')
@@ -147,6 +284,6 @@ export async function highlightDiffText(
       source: 'diff-highlight.highlightDiffText',
       message: `highlight failed for lang '${lang}': ${error instanceof Error ? error.message : String(error)}`
     })
-    return null
+    return FAILED
   }
 }

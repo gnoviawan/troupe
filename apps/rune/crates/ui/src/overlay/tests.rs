@@ -249,3 +249,17 @@ fn a_toast_a_dismissal_reveals_gets_its_full_time() {
     assert!(toasts.expire(toast::DURATION + 0.1), "the others leave on their own time");
     assert_eq!(toasts.visible().len(), 1);
 }
+
+#[test]
+fn a_toast_can_stay_longer_or_shorter_than_the_default() {
+    let mut toasts = Toasts::default();
+    let undo = toasts.push(0.0, ToastKind::Message, "Note deleted", None);
+    let saved = toasts.push(0.0, ToastKind::Message, "Saved to Notes", None);
+    toasts.lasts(undo, 5.0, 0.0);
+    toasts.lasts(saved, 2.0, 0.0);
+    assert!(toasts.expire(2.1));
+    assert_eq!(toasts.visible().iter().map(|t| t.id).collect::<Vec<_>>(), [undo]);
+    assert!(!toasts.expire(toast::DURATION + 0.1), "the undo toast outlives the default");
+    assert!(toasts.expire(5.1));
+    assert!(toasts.visible().is_empty());
+}

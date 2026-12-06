@@ -130,6 +130,12 @@ impl Terminals {
         self.restoring.insert(call, Restoring { project_id: project_id.to_owned(), terminal_id: terminal_id.to_owned() });
     }
 
+    /// A restored tab whose reply could not be acted on (its project was not settled): it is
+    /// asked about again when it is next shown.
+    pub fn retry_restore(&mut self, terminal_id: &str) {
+        self.asked.remove(terminal_id);
+    }
+
     /// The `list_preserved` reply for `call`: the PTY it found with a fresh claim becomes this
     /// client's session, as React re-attaches a preserved terminal. `found` is None when the
     /// host no longer runs it or would not issue a claim.

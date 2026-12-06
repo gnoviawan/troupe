@@ -77,7 +77,7 @@ pub(crate) fn claude_chat() -> Runtime<State> {
             project_id: "p-a".into(),
             pane: None,
             spawn: serde_json::Value::Null,
-            worktree_progress: None, worktree: None,
+            worktree_progress: None, worktree: None, handoff: None,
             config_id: CLAUDE.into(),
             cwd: "/work".into(),
             send: ui::composer::Send::Text { text: String::new() },

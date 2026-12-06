@@ -94,7 +94,13 @@ export type AgentSignInPrompt =
    * (spec-acp-terminal-auth). The user signs in on their own device and
    * pastes the failed localhost redirect back.
    */
-  | { kind: 'browser'; url: string }
+  | {
+      kind: 'browser'
+      url: string
+      /** The agent opened `url` itself (see `BrowserOpenRequestEvent.agentOpened`). */
+      agentOpened?: boolean
+      agentName?: string
+    }
   /**
    * The agent asked the user to visit `url` and follow `message`, which
    * carries a device code (Codex "ChatGPT (device code)"). The host holds the

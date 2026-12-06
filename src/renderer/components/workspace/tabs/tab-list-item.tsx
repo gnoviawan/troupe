@@ -3,6 +3,8 @@ import { EASE_OUT } from '@/lib/motion'
 import { cn } from '@/lib/utils'
 import type { TabReorderPosition } from '@/types/workspace.types'
 
+export const TAB_ENTER_DURATION_MS = 180
+
 /**
  * Presence-aware tab wrapper: owns the grow-in/shrink-out width tween and
  * FLIP slide for one tab item. While AnimatePresence runs the shrink-out the
@@ -11,9 +13,11 @@ import type { TabReorderPosition } from '@/types/workspace.types'
  * unconditionally), the same trick DropZoneOverlay uses for its exit fade.
  */
 export function TabListItem({
+  tabId,
   reducedMotion,
   children
 }: {
+  tabId: string
   reducedMotion: boolean
   children: React.ReactNode
 }): React.JSX.Element {
@@ -29,7 +33,9 @@ export function TabListItem({
       animate={{
         width: 'auto',
         opacity: 1,
-        transition: reducedMotion ? { duration: 0 } : { duration: 0.18, ease: EASE_OUT }
+        transition: reducedMotion
+          ? { duration: 0 }
+          : { duration: TAB_ENTER_DURATION_MS / 1000, ease: EASE_OUT }
       }}
       exit={
         reducedMotion
@@ -39,6 +45,7 @@ export function TabListItem({
       transition={{
         layout: { duration: 0.18, ease: EASE_OUT }
       }}
+      data-workspace-tab-id={tabId}
       className={cn(
         'list-none flex h-full min-w-0 items-center overflow-hidden shrink-0',
         !isPresent && 'pointer-events-none'

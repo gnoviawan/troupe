@@ -12,7 +12,7 @@ use model::prefs::ClientFields;
 use model::projects::{Event as ProjectEvent, ProjectUpdates};
 use model::workspace::{Tab, normalize_path};
 use rune::TextEdit;
-use rune_kit::diff::{Annotation, DiffState};
+use rune_kit::diff::{Annotation, DiffMode, DiffState};
 use ui::git::hunk::{self, HunkAction};
 use ui::overlay::ToastKind;
 
@@ -69,10 +69,11 @@ pub struct WorkingDiffView {
 }
 
 impl WorkingDiffView {
-    fn new(text: String, path: &str) -> WorkingDiffView {
+    fn new(text: String, path: &str, mode: DiffMode) -> WorkingDiffView {
         let files = rune_kit::diff::parse(&text);
         let hunks = hunk::actions(&text, &files, path);
         let mut view = DiffState::new(files);
+        view.set_mode(mode);
         view.set_annotations(
             hunks
                 .iter()
@@ -84,7 +85,7 @@ impl WorkingDiffView {
     }
 
     pub(crate) fn empty() -> WorkingDiffView {
-        WorkingDiffView::new(String::new(), "")
+        WorkingDiffView::new(String::new(), "", DiffMode::Unified)
     }
 }
 
@@ -140,6 +141,8 @@ pub struct GitUi {
     read: Option<(String, f64)>,
     /// Per diff tab: the diff text its view was built from, the view, and its hunk actions.
     pub diff_views: HashMap<String, WorkingDiffView>,
+    /// The layout every diff view takes, saved for this device.
+    pub diff_mode: crate::git_diff::SavedDiffMode,
     /// The commit boxes of the Git tabs on other working copies than the panel's (a
     /// worktree), by normalized working copy path: each Git tab keeps its own message (`useGitActions` per
     /// `GitPanel`). The panel's box is `summary`, `description` and `amend`.
@@ -644,6 +647,9 @@ impl State {
             })
             .chain(self.sheet_diff())
             .collect();
+        if !tabs.is_empty() {
+            self.read_diff_mode();
+        }
         for (id, cwd, path, staged) in tabs {
             match self.git.cache.diff(&cwd, &path, staged) {
                 // Compared only after the cache changed, or for a view not built yet.
@@ -651,7 +657,7 @@ impl State {
                     let current = self.git.diff_views.get(&id).is_some_and(|diff| diff.text.as_str() == text);
                     if !current {
                         let text = text.to_owned();
-                        self.git.diff_views.insert(id, WorkingDiffView::new(text, &path));
+                        self.git.diff_views.insert(id, WorkingDiffView::new(text, &path, self.git.diff_mode.mode));
                     }
                 }
                 Some(_) => {}

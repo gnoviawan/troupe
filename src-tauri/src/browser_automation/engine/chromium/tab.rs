@@ -12,10 +12,12 @@ use tauri::Url;
 use tokio::sync::{mpsc, oneshot};
 
 use super::browser::Browser;
+use super::console_scope::ConsoleScope;
 use super::perimeter::Policy;
 use super::pipe::CdpEvent;
 use super::BrowserSource;
 use crate::browser_automation::budgets::TAB_CONFIRM;
+use crate::browser_automation::engine::cdp::observe::{NetworkTracker, Observed};
 use crate::browser_automation::engine::cdp::{self, CdpMethod};
 use crate::browser_automation::engine::events::{
     DialogAnswer, DialogKind, DownloadSize, TabEvent, TabEvents,
@@ -37,6 +39,10 @@ pub struct Tab {
     ended: Mutex<Option<oneshot::Receiver<()>>>,
     /// Downloads the core accepted, by guid, to the path it chose.
     downloads: Mutex<HashMap<String, PathBuf>>,
+    /// CDP observation state; console parsing shares the network tracker type.
+    observed: Mutex<NetworkTracker>,
+    /// The main frame's page contexts; child-frame console calls stay out.
+    console_scope: Mutex<ConsoleScope>,
 }
 
 impl Tab {
@@ -234,6 +240,8 @@ impl Tabs {
             dialog: Mutex::new(None),
             ended: Mutex::new(Some(ended_rx)),
             downloads: Mutex::new(HashMap::new()),
+            observed: Mutex::new(NetworkTracker::default()),
+            console_scope: Mutex::new(ConsoleScope::default()),
         });
         self.open.lock().insert(label.to_string(), tab.clone());
         self.source.tab_opened(label);
@@ -346,6 +354,10 @@ impl Tabs {
 /// Domains and hooks every tab gets before its first page.
 async fn setup(tab: &Tab, (width, height): (f64, f64)) -> Result<(), EngineError> {
     tab.call(CdpMethod::PageEnable, json!({})).await?;
+    // `Runtime.enable` also replays console messages logged before it. Log is
+    // left off: Chromium reports console API calls through both domains, and
+    // the pane must not duplicate them.
+    tab.call(CdpMethod::RuntimeEnable, json!({})).await?;
     for (method, params) in cdp::file_chooser_calls() {
         tab.call(method, params).await?;
     }
@@ -421,6 +433,23 @@ fn on_event(tabs: &Arc<Tabs>, tab: &Arc<Tab>, event: CdpEvent) -> bool {
             }
         }
         "Page.loadEventFired" => tab.events.publish(TabEvent::LoadFinished),
+        "Runtime.executionContextCreated"
+        | "Runtime.executionContextDestroyed"
+        | "Runtime.executionContextsCleared" => {
+            tab.console_scope
+                .lock()
+                .track(&tab.target, &event.method, params);
+        }
+        "Runtime.consoleAPICalled" | "Runtime.exceptionThrown" | "Log.entryAdded" => {
+            if !tab.console_scope.lock().admits(&event.method, params) {
+                log::trace!("[chromium] console event outside the main frame dropped");
+                return true;
+            }
+            let observed = cdp::observe::parse(&mut tab.observed.lock(), "", &event.method, params);
+            if let Observed::Console(entry) = observed {
+                tab.events.publish(TabEvent::Console(entry));
+            }
+        }
         "Page.javascriptDialogOpening" => {
             let kind = match str_at("/type") {
                 Some("confirm") => DialogKind::Confirm,

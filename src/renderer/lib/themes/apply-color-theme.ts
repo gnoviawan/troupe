@@ -69,6 +69,13 @@ const DIFF_ADDED_BORDER_DARK = '0.69 0.135 153'
 const GLOW_GREEN_COMPONENTS = '0.72 0.192 149.5'
 const GLOW_BLUE_COMPONENTS = '0.625 0.187 259.7'
 const GLOW_PURPLE_COMPONENTS = '0.557 0.251 301.9'
+/**
+ * GitHub's "done" purple (merged PR, issue closed as completed): Primer
+ * `done.fg` per appearance. Mirrored so the GitHub tabs read like github.com;
+ * AA-shifted like the other text tokens.
+ */
+const GITHUB_DONE_LIGHT = '#8250df'
+const GITHUB_DONE_DARK = '#a371f7'
 
 /**
  * Text-only tokens whose lightness is shifted (hue kept) until they pass AA
@@ -81,7 +88,8 @@ export const TEXT_TOKENS = [
   '--primary',
   '--success',
   '--warning',
-  '--destructive'
+  '--destructive',
+  '--done'
 ] as const
 
 /**
@@ -181,7 +189,8 @@ function applyCssVariables(
     '--primary': palette.primary,
     '--success': palette.success,
     '--warning': palette.warning,
-    '--destructive': palette.error
+    '--destructive': palette.error,
+    '--done': appearance === 'light' ? GITHUB_DONE_LIGHT : GITHUB_DONE_DARK
   }
   const readableTokens = Object.fromEntries(
     TEXT_TOKENS.map((token) => [token, readable(readableSources[token])])
@@ -192,6 +201,7 @@ function applyCssVariables(
   const accentFill = brandFill ?? solidFillComponents(palette.accent)
   const successFill = solidFillComponents(palette.success)
   const destructiveFill = solidFillComponents(palette.error)
+  const doneFill = solidFillComponents(readableSources['--done'])
   const primaryForeground = brandFill
     ? '1 0 0'
     : appearance === 'light'
@@ -231,6 +241,8 @@ function applyCssVariables(
     '--destructive-foreground': '1 0 0',
     '--success-foreground': '1 0 0',
     '--success-fill': successFill,
+    '--done-fill': doneFill,
+    '--done-foreground': '1 0 0',
     '--connection': hexToOklchComponents(palette.info),
     '--warning-foreground': fillInkComponents(warningFillHex),
     ...readableTokens,

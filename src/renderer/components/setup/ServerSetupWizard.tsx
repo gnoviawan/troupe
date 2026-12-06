@@ -53,7 +53,9 @@ import {
 } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
+import { remotePolicyAdminText, useServerRemotePolicy } from '@/hooks/use-server-remote-policy'
 import { logFrontendError } from '@/lib/log-api'
+import { primeServerCapability } from '@/lib/tauri-runtime'
 import { cn } from '@/lib/utils'
 import { webSetupApi } from '@/lib/web-setup-api'
 import { RestartingScreen } from './RestartingScreen'
@@ -127,9 +129,16 @@ export function ServerSetupWizard({
   mode,
   initial
 }: ServerSetupWizardProps): React.JSX.Element | null {
+  const remotePolicy = useServerRemotePolicy()
+  const remotePolicyUnresolved = remotePolicy === 'unresolved'
+  const remoteWritesLocked = !remotePolicyUnresolved && remotePolicy !== 'unrestricted'
+  const remoteAccessOff = remotePolicy === 'off'
+  const remotePolicyText = remotePolicyAdminText(remotePolicy)
   const [answers, setAnswers] = useState<ServerSetupAnswers | null>(
     initial ? normalizeAnswers(initial) : null
   )
+  const answersHost = answers?.host
+  const answersAllowRemoteWrites = answers?.allowRemoteWrites
   const [loading, setLoading] = useState(initial === undefined)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [retry, setRetry] = useState(0)
@@ -141,6 +150,21 @@ export function ServerSetupWizard({
   const [submitting, setSubmitting] = useState(false)
   const [applied, setApplied] = useState<SetupApplyResponse | null>(null)
   const [advancedOpen, setAdvancedOpen] = useState(false)
+
+  // Setup mode does not mount the app's boot effects, so prime the capability
+  // cache here before rendering policy-dependent controls.
+  useEffect(() => {
+    primeServerCapability()
+  }, [])
+
+  useEffect(() => {
+    if (remotePolicyUnresolved || remotePolicy === 'unrestricted' || answersHost === undefined) {
+      return
+    }
+    const host = remoteAccessOff ? '127.0.0.1' : answersHost
+    if (answersHost === host && answersAllowRemoteWrites === false) return
+    setAnswers((prev) => (prev ? { ...prev, host, allowRemoteWrites: false } : prev))
+  }, [remotePolicyUnresolved, remotePolicy, remoteAccessOff, answersHost, answersAllowRemoteWrites])
 
   // `initial` seeds the form without a fetch; otherwise pull the server-side
   // defaults (setup) or current answers (reconfigure).
@@ -242,9 +266,14 @@ export function ServerSetupWizard({
     }
     setSubmitting(true)
     try {
+      const submittedAnswers = {
+        ...answers,
+        ...(remoteAccessOff ? { host: '127.0.0.1' as const } : {}),
+        ...(remoteWritesLocked ? { allowRemoteWrites: false } : {})
+      }
       // The server's dry run reuses the CLI validators — its per-field
       // errors land inline under each control.
-      const check = await webSetupApi.validate(answers)
+      const check = await webSetupApi.validate(submittedAnswers)
       if (!check.success) {
         setFormError('Could not reach the server. Check the connection and try again.')
         return
@@ -255,8 +284,8 @@ export function ServerSetupWizard({
       }
       const result =
         mode === 'setup'
-          ? await webSetupApi.apply(answers)
-          : await webSetupApi.applyServerConfig(answers)
+          ? await webSetupApi.apply(submittedAnswers)
+          : await webSetupApi.applyServerConfig(submittedAnswers)
       if (!result.success) {
         void logFrontendError({
           level: 'warn',
@@ -318,11 +347,16 @@ export function ServerSetupWizard({
       <>
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="server-setup-host">Where can Troupe be reached?</Label>
-          <Select value={answers.host} onValueChange={handleHostChange} disabled={submitting}>
+          <Select
+            value={answers.host}
+            onValueChange={handleHostChange}
+            disabled={submitting || remoteAccessOff || remotePolicyUnresolved}
+          >
             <SelectTrigger
               id="server-setup-host"
               aria-describedby={describedBy(
                 'server-setup-host-hint',
+                remoteAccessOff && remotePolicyText ? 'server-setup-host-policy' : false,
                 fieldErrors.host && fieldErrorId('server-setup-host')
               )}
               aria-invalid={fieldErrors.host ? true : undefined}
@@ -339,6 +373,11 @@ export function ServerSetupWizard({
               ? 'Phones, tablets and computers that can reach this machine will be able to connect.'
               : 'Safest — nothing else on the network can connect.'}
           </p>
+          {remoteAccessOff && remotePolicyText ? (
+            <p id="server-setup-host-policy" className="text-xs text-muted-foreground">
+              {remotePolicyText}
+            </p>
+          ) : null}
           <FieldError id={fieldErrorId('server-setup-host')} message={fieldErrors.host} />
         </div>
 
@@ -375,6 +414,11 @@ export function ServerSetupWizard({
               <p id="server-setup-remote-writes-hint" className="text-xs text-muted-foreground">
                 When off, other devices can watch terminals and browse files but can't type or edit.
               </p>
+              {remotePolicyText ? (
+                <p id="server-setup-remote-writes-policy" className="text-xs text-muted-foreground">
+                  {remotePolicyText}
+                </p>
+              ) : null}
               <FieldError
                 id={fieldErrorId('server-setup-remote-writes')}
                 message={fieldErrors.allowRemoteWrites}
@@ -383,11 +427,12 @@ export function ServerSetupWizard({
             <Switch
               id="server-setup-remote-writes"
               aria-labelledby="server-setup-remote-writes-label"
-              checked={answers.allowRemoteWrites}
+              checked={remoteWritesLocked ? false : answers.allowRemoteWrites}
               onCheckedChange={(checked) => update('allowRemoteWrites', checked)}
-              disabled={submitting}
+              disabled={submitting || remoteWritesLocked || remotePolicyUnresolved}
               aria-describedby={describedBy(
                 'server-setup-remote-writes-hint',
+                remotePolicyText ? 'server-setup-remote-writes-policy' : false,
                 fieldErrors.allowRemoteWrites && fieldErrorId('server-setup-remote-writes')
               )}
               aria-invalid={fieldErrors.allowRemoteWrites ? true : undefined}
@@ -606,6 +651,9 @@ export function ServerSetupWizard({
               {answers.host === '0.0.0.0'
                 ? 'Phones, tablets and computers that can reach this machine can connect.'
                 : 'Safest. Nothing else on the network can connect.'}
+              {remoteAccessOff && remotePolicyText ? (
+                <span className="mt-0.5 block">{remotePolicyText}</span>
+              ) : null}
             </RowHelp>
           }
         >
@@ -614,7 +662,7 @@ export function ServerSetupWizard({
             options={HOST_OPTIONS}
             value={answers.host}
             onValueChange={handleHostChange}
-            disabled={submitting}
+            disabled={submitting || remoteAccessOff || remotePolicyUnresolved}
             aria-describedby={rowDescribedBy('server-setup-host', fieldErrors.host)}
           />
         </SettingsRow>
@@ -647,17 +695,19 @@ export function ServerSetupWizard({
             layout="inline"
             label="Let other devices make changes"
             htmlFor="server-setup-remote-writes"
+            disabled={remoteWritesLocked || remotePolicyUnresolved}
             description={
               <RowHelp id="server-setup-remote-writes" error={fieldErrors.allowRemoteWrites}>
                 Off: other devices can watch terminals and browse files, but can't type or edit.
+                {remotePolicyText ? <span className="mt-0.5 block">{remotePolicyText}</span> : null}
               </RowHelp>
             }
           >
             <Switch
               id="server-setup-remote-writes"
-              checked={answers.allowRemoteWrites}
+              checked={remoteWritesLocked ? false : answers.allowRemoteWrites}
               onCheckedChange={(checked) => update('allowRemoteWrites', checked)}
-              disabled={submitting}
+              disabled={submitting || remoteWritesLocked || remotePolicyUnresolved}
               aria-describedby={rowDescribedBy(
                 'server-setup-remote-writes',
                 fieldErrors.allowRemoteWrites

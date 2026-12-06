@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 
 use model::ssh::sftp::{self, Entry};
-use model::ssh::{Effect, HostKeyPrompt, Opened, Profile, SessionEnd, SessionError, Transfer};
+use model::ssh::{Effect, HOSTS_TAB, HostKeyPrompt, Opened, Profile, SessionEnd, SessionError, Transfer};
 use rune::{FileDialogOptions, TextEdit, Tx};
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType, WsWatchName};
@@ -113,6 +113,13 @@ fn failure(result: &Result<Option<Value>, WsError>) -> Option<(String, String)> 
 }
 
 impl State {
+    /// The native launch's config, kept where the web entry keeps it (`first_run_start`): the
+    /// desktop app's own server is told by its host-local credential (`ssh_available`, the
+    /// system folder dialog, Reveal in file manager), and only this config carries it.
+    pub(crate) fn remember_launch_config(&mut self, config: &client::Config) {
+        self.first_run.config = Some(config.clone());
+    }
+
     /// SSH is served to the desktop app's own server only.
     pub(crate) fn ssh_available(&self) -> bool {
         self.first_run.config.as_ref().is_some_and(|c| c.host_local.is_some())
@@ -412,6 +419,55 @@ impl State {
 
     pub(crate) fn close_ssh_workspace(&mut self) {
         self.ssh.model.select_profile(None);
+    }
+
+    /// Leave the SSH workspace when it owns the main area, so a project-pane action lands in
+    /// the mounted project tree. No-op when no SSH workspace is open.
+    pub(crate) fn leave_ssh_workspace_if_open(&mut self) {
+        if !self.ssh.model.workspace_open {
+            return;
+        }
+        log::info!("[ssh] leaving the workspace for a project action");
+        self.close_ssh_workspace();
+    }
+
+    /// The workspace tab shortcuts while SSH owns the main area
+    /// (`use-workspace-keyboard.ts`): close and cycle act on the SSH tabs, and New tab
+    /// returns to Hosts so the user picks the host to connect to. Like classic, an open
+    /// agent launcher keeps the shortcut for itself.
+    pub(crate) fn ssh_workspace_shortcut(&mut self, id: &str) -> bool {
+        if !self.ssh.model.workspace_open
+            || !self.ssh_available()
+            || self.workspace.tree().agent_launcher_pane_id.is_some()
+        {
+            return false;
+        }
+        let handled = match id {
+            "closeTab" => {
+                let tab = self.ssh.model.active_tab.clone();
+                if tab != HOSTS_TAB {
+                    self.ssh_request_close(&tab);
+                }
+                true
+            }
+            "nextTerminal" => {
+                self.ssh.model.cycle_tab(true);
+                true
+            }
+            "prevTerminal" => {
+                self.ssh.model.cycle_tab(false);
+                true
+            }
+            "newTerminal" => {
+                self.ssh.model.set_active_tab(HOSTS_TAB);
+                true
+            }
+            _ => false,
+        };
+        if handled {
+            log::info!("[ssh] workspace shortcut handled in the SSH tabs");
+        }
+        handled
     }
 
     pub(crate) fn ssh_connect(&mut self, profile_id: &str) {

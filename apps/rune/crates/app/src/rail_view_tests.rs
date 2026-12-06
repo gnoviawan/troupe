@@ -73,3 +73,54 @@ fn the_open_chat_past_the_limit_stays_listed_and_leaves_the_count() {
     assert_eq!(hidden_count(8, Some(2)), 3);
     assert_eq!(hidden_count(4, None), 0);
 }
+
+#[test]
+fn the_fold_opens_over_200_ms_closes_over_150_ms_and_never_moves_with_reduced_motion() {
+    assert_eq!(super::fold_motion(false), Some((0.2, 0.15)));
+    assert_eq!(super::fold_motion(true), None);
+}
+
+#[test]
+fn folding_animates_the_list_out_unless_motion_is_reduced() {
+    let exiting = |rt: &Runtime<State>| {
+        rt.elements().iter().any(|e| e.key.as_deref() == Some("rail-chats-collapse-p-a") && e.exiting)
+    };
+    let mut rt = with_chats(3);
+    assert!(present(&rt, "rail-chats-collapse-p-a"));
+    tap(&mut rt, "project-chats-toggle-p-a");
+    assert!(exiting(&rt), "the list fades out over the close");
+    let mut still = with_chats(3);
+    still.set_system_reduced_motion(true);
+    still.frame(0.05);
+    tap(&mut still, "project-chats-toggle-p-a");
+    assert!(!present(&still, "rail-chats-collapse-p-a"));
+    assert!(!exiting(&still), "nothing moves with reduced motion");
+}
+
+fn menu_key(rt: &mut Runtime<State>, focus: &str, key: rune::KeyEvent) {
+    let focus = focus.to_owned();
+    rt.update_if(move |_s, tx| {
+        tx.focus(focus.clone(), true);
+        true
+    });
+    rt.frame(0.1);
+    rt.key(key);
+    rt.frame(0.2);
+}
+
+#[test]
+fn shift_f10_on_a_chat_row_opens_its_menu() {
+    let mut rt = with_chats(2);
+    let shift = rune::Mods { shift: true, ..rune::Mods::default() };
+    menu_key(&mut rt, "rail-chat-chat-1", rune::KeyEvent { key: rune::Key::Function(10), mods: shift });
+    assert!(rt.state.overlays.is_open(crate::rail::CHAT_MENU));
+    assert_eq!(rt.state.rail.chat.as_deref(), Some("chat-1"));
+}
+
+#[test]
+fn the_context_menu_key_on_a_project_row_opens_its_menu() {
+    let mut rt = with_chats(2);
+    menu_key(&mut rt, "project-item-p-b", rune::KeyEvent { key: rune::Key::ContextMenu, mods: rune::Mods::default() });
+    assert!(rt.state.overlays.is_open(crate::rail::PROJECT_MENU));
+    assert_eq!(rt.state.rail.project.as_deref(), Some("p-b"));
+}

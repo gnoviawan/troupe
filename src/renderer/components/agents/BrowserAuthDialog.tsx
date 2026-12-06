@@ -15,6 +15,9 @@
  * web client, because its name is known before the registry config is saved.
  * Auto-open applies only to the URL captured while the user's own sign-in is
  * in flight (`autoOpenBrowserUrl`); any other capture waits for a click.
+ * A URL the agent opened itself and printed (`agentOpened`, Antigravity on
+ * Windows) is never opened again: Open and Copy are the fallback, and there
+ * is no paste-back because the callback lands on this machine.
  */
 
 import { useEffect, useMemo, useState } from 'react'
@@ -72,12 +75,14 @@ export function BrowserAuthDialog({
   agentName,
   url,
   autoOpen = false,
+  agentOpened = false,
   onDismiss
 }: {
   agentId: AgentId
   agentName: string
   url: string
   autoOpen?: boolean
+  agentOpened?: boolean
   onDismiss: () => void
 }): React.JSX.Element {
   const [pastedUrl, setPastedUrl] = useState('')
@@ -164,7 +169,7 @@ export function BrowserAuthDialog({
         <DialogHeader>
           <DialogTitle className="text-sm">{`Finish signing in to ${agentName}`}</DialogTitle>
           <DialogDescription>
-            {autoOpen
+            {autoOpen || agentOpened
               ? 'Waiting for sign-in in your browser. If the page did not open, use Open or Copy below. Troupe will continue when sign-in finishes.'
               : `${agentName} tried to open a sign-in page, but this machine cannot open a browser. Open the link on your own device and sign in, then paste the failed localhost address your browser lands on back here.`}
           </DialogDescription>
@@ -182,41 +187,45 @@ export function BrowserAuthDialog({
           </Button>
         </div>
 
-        <div className="space-y-1.5">
-          <label
-            htmlFor="acp-auth-redirect-paste"
-            className="text-xs font-medium text-foreground/85"
-          >
-            Paste the redirect address
-          </label>
-          <Input
-            id="acp-auth-redirect-paste"
-            value={pastedUrl}
-            onChange={(e) => setPastedUrl(e.target.value)}
-            placeholder="http://127.0.0.1:PORT/callback?code=…"
-            spellCheck={false}
-            autoComplete="off"
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !delivering) void handleDeliver()
-            }}
-          />
-          <p className="text-xs text-muted-foreground">
-            After signing in, your browser fails to load a localhost address — copy it from the
-            address bar and paste it here. Only localhost/127.0.0.1 addresses are accepted.
-          </p>
-        </div>
+        {!agentOpened && (
+          <div className="space-y-1.5">
+            <label
+              htmlFor="acp-auth-redirect-paste"
+              className="text-xs font-medium text-foreground/85"
+            >
+              Paste the redirect address
+            </label>
+            <Input
+              id="acp-auth-redirect-paste"
+              value={pastedUrl}
+              onChange={(e) => setPastedUrl(e.target.value)}
+              placeholder="http://127.0.0.1:PORT/callback?code=…"
+              spellCheck={false}
+              autoComplete="off"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !delivering) void handleDeliver()
+              }}
+            />
+            <p className="text-xs text-muted-foreground">
+              After signing in, your browser fails to load a localhost address — copy it from the
+              address bar and paste it here. Only localhost/127.0.0.1 addresses are accepted.
+            </p>
+          </div>
+        )}
 
         <DialogFooter>
           <Button type="button" variant="outline" onClick={onDismiss}>
             Dismiss
           </Button>
-          <Button
-            type="button"
-            disabled={delivering || pastedUrl.trim().length === 0}
-            onClick={() => void handleDeliver()}
-          >
-            {delivering ? 'Delivering…' : 'Complete sign-in'}
-          </Button>
+          {!agentOpened && (
+            <Button
+              type="button"
+              disabled={delivering || pastedUrl.trim().length === 0}
+              onClick={() => void handleDeliver()}
+            >
+              {delivering ? 'Delivering…' : 'Complete sign-in'}
+            </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -271,8 +280,11 @@ export function BrowserAuthDialogHost(): React.JSX.Element {
           <BrowserAuthDialog
             key={agentId}
             agentId={agentId}
-            agentName={agentNames[agentId] ?? 'Agent'}
+            agentName={agentNames[agentId] ?? prompt.agentName ?? 'Agent'}
             url={prompt.url}
+            // A remote client's browser cannot reach the host's localhost
+            // callback, so it keeps the paste-back even for an agent-opened URL.
+            agentOpened={prompt.agentOpened === true && desktopCanOpenBrowser}
             autoOpen={
               autoOpenBrowserUrl[agentId] === prompt.url &&
               (desktopCanOpenBrowser || agentNames[agentId] === 'Factory Droid')

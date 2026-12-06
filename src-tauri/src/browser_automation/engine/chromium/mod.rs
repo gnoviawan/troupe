@@ -8,6 +8,7 @@
 //! Every request a tab makes goes through the [`perimeter`] proxy.
 
 mod browser;
+mod console_scope;
 pub mod launch;
 #[cfg(any(test, feature = "conformance"))]
 mod local;

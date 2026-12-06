@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 use client::http::{HttpError, HttpRequest, Method};
 use model::Level;
-use model::editor::{Draft, Effect, Event, Read};
+use model::editor::{Draft, Effect, Event, Load, Read};
 use model::persistence::{Cursor, OpenFile, ViewMode};
 use model::workspace::Tab;
 use serde_json::{Value, json};
@@ -20,10 +20,19 @@ use crate::host::Fetch;
 /// 300 ms change debounce.
 const DRAFT_DEBOUNCE: f64 = 0.3;
 
+/// One bulk close's saves on the wire. The token is the workspace dialog's token: a late
+/// completion from a project the user already left must not resolve the next project's dialog.
+pub(crate) struct BulkSave {
+    pub(crate) token: u64,
+    pub(crate) paths: BTreeSet<String>,
+}
+
 #[derive(Default)]
 pub struct EditorHost {
     /// Files whose tab closes once their save lands (the unsaved-changes dialog's Save).
     pub(crate) closing: BTreeSet<String>,
+    /// Dirty files a bulk close still waits on before any of its tabs close.
+    pub(crate) bulk: Option<BulkSave>,
     /// Each file's buffer revision, when it last changed, and whether its draft was copied
     /// since.
     drafted: std::collections::BTreeMap<String, (u64, f64, bool)>,
@@ -149,9 +158,10 @@ impl State {
                     let name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_owned();
                     self.toasts.push(self.now, ToastKind::Success, format!("{name} saved"), None);
                     if !clean {
-                        // Edits landed while the write was in flight: a tab waiting to close
-                        // saves again, and closes only once the disk holds them.
-                        if self.editor_host.closing.contains(&path) {
+                        // Edits landed while the write was in flight: a close waiting on the
+                        // write saves again, and closes only once the disk holds them.
+                        let waiting = self.editor_host.bulk.as_ref().is_some_and(|bulk| bulk.paths.contains(&path));
+                        if self.editor_host.closing.contains(&path) || waiting {
                             self.editors.save(&path);
                         }
                         continue;
@@ -164,16 +174,37 @@ impl State {
                     if self.editor_host.closing.remove(&path) {
                         self.workspace.saved(&path);
                     }
+                    let waiting = self.editor_host.bulk.as_ref().is_some_and(|bulk| bulk.paths.contains(&path));
+                    if waiting {
+                        let done = self.editor_host.bulk.as_mut().and_then(|bulk| {
+                            bulk.paths.remove(&path);
+                            bulk.paths.is_empty().then_some(bulk.token)
+                        });
+                        if let Some(token) = done {
+                            self.editor_host.bulk = None;
+                            self.workspace.bulk_close_saved(token);
+                        }
+                    }
                 }
                 Effect::SaveFailed { path, message } => {
                     self.toast_error("Save failed", &message);
                     self.editor_host.closing.remove(&path);
+                    if self.editor_host.bulk.as_ref().is_some_and(|bulk| bulk.paths.contains(&path))
+                        && let Some(bulk) = self.editor_host.bulk.take()
+                    {
+                        self.workspace.bulk_close_failed(bulk.token);
+                    }
                 }
                 Effect::ExternalChange { path } => {
                     self.editor_images_forget(&path);
                     let name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_owned();
                     self.toasts.push(self.now, ToastKind::Error, "File changed externally", Some(&name));
                     self.editor_host.closing.remove(&path);
+                    if self.editor_host.bulk.as_ref().is_some_and(|bulk| bulk.paths.contains(&path))
+                        && let Some(bulk) = self.editor_host.bulk.take()
+                    {
+                        self.workspace.bulk_close_failed(bulk.token);
+                    }
                 }
                 Effect::Log { level, message } => match level {
                     Level::Error => log::error!("[editor] {message}"),
@@ -210,6 +241,41 @@ impl State {
                 self.editors.step(Event::ReadBack { path, content, disk });
             }
             _ => {}
+        }
+        self.run_editor_effects();
+    }
+
+    /// The bulk-close dialog's Save & Close: every currently dirty editor among `tabs` must
+    /// save before any tab closes. One refusal or draft conflict aborts the whole close.
+    pub(crate) fn save_and_close_bulk(&mut self, token: u64, tabs: Vec<Tab>) {
+        self.sync_editors();
+        let mut dirty = Vec::new();
+        for tab in &tabs {
+            let Tab::Editor { file_path, .. } = tab else { continue };
+            let Some(doc) = self.editors.docs.docs.get(file_path) else { continue };
+            if doc.draft_conflict.is_some() {
+                log::warn!("[editor] bulk close aborted: an editor has an unresolved draft conflict");
+                self.toast_error("Bulk close aborted", "Resolve the draft conflict first");
+                self.workspace.bulk_close_failed(token);
+                return;
+            }
+            if doc.needs_attention() {
+                if doc.load != Load::Ready {
+                    log::warn!("[editor] bulk close aborted: an editor is not ready to save");
+                    self.toast_error("Bulk close aborted", "A file is not ready to save");
+                    self.workspace.bulk_close_failed(token);
+                    return;
+                }
+                dirty.push(file_path.clone());
+            }
+        }
+        if dirty.is_empty() {
+            self.workspace.bulk_close_saved(token);
+            return;
+        }
+        self.editor_host.bulk = Some(BulkSave { token, paths: dirty.iter().cloned().collect() });
+        for path in dirty {
+            self.editors.save(&path);
         }
         self.run_editor_effects();
     }

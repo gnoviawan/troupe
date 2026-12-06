@@ -22,6 +22,7 @@ pub(super) fn tab_scroll<S: 'static>(key: String, list: El) -> El {
         .h_full()
         .scroll_x()
         .scroll_edge_fade(EDGE_FADE)
+        .scroll_margin(EDGE_FADE)
         .on_scroll_offset(move |at| seen.set(at))
         .on_wheel(move |_: &mut S, e: WheelEvent, tx: &mut Tx| {
             let mut at = pos.get();

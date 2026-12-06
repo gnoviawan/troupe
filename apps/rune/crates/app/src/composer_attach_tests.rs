@@ -326,7 +326,7 @@ fn a_locked_composer_drops_its_drop_target_and_a_gone_attachment_closes_the_view
     s.draft_mut(&launcher).drop_active = true;
     s.composer.launching = Some(crate::launch::Launch {
         project_id: "p-a".into(),
-        pane: None, spawn: serde_json::Value::Null, worktree_progress: None, worktree: None,
+        pane: None, spawn: serde_json::Value::Null, worktree_progress: None, worktree: None, handoff: None,
         cwd: "/w/alpha".into(),
         config_id: "cfg".into(),
         send: ui::composer::Send::Text { text: "hi".into() },
@@ -347,7 +347,7 @@ fn a_disabled_phone_tile_never_opens_the_picker() {
     rt.update_if(|s, _| {
         s.composer.launching = Some(crate::launch::Launch {
             project_id: "p-a".into(),
-            pane: None, spawn: serde_json::Value::Null, worktree_progress: None, worktree: None,
+            pane: None, spawn: serde_json::Value::Null, worktree_progress: None, worktree: None, handoff: None,
             cwd: "/w/alpha".into(),
             config_id: "cfg".into(),
             send: ui::composer::Send::Text { text: "hi".into() },
@@ -374,7 +374,7 @@ fn a_launch_with_an_embedded_file_for_an_agent_that_embeds_nothing_keeps_the_dra
     s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     s.composer.launching = Some(crate::launch::Launch {
         project_id: "p-a".into(),
-        pane: None, spawn: serde_json::Value::Null, worktree_progress: None, worktree: None,
+        pane: None, spawn: serde_json::Value::Null, worktree_progress: None, worktree: None, handoff: None,
         cwd: "/w/alpha".into(),
         config_id: "cfg".into(),
         send: ui::composer::Send::Blocks {
@@ -469,7 +469,7 @@ fn a_desktop_launch_for_an_agent_without_images_links_the_images_by_path() {
     s.attach_files(&host, vec![ReadFile { name: "shot.png".into(), mime: Some("image/png".into()), size: 3, bytes: vec![1, 2, 3] }]);
     let send = ui::composer::compose(&Default::default(), &[], None, &staged(&s, &host)).ok().flatten().expect("a send");
     s.composer.launching =
-        Some(crate::launch::Launch { project_id: "p-a".into(), pane: None, spawn: serde_json::Value::Null, worktree_progress: None, worktree: None, cwd: "/w/alpha".into(), config_id: "cfg".into(), send });
+        Some(crate::launch::Launch { project_id: "p-a".into(), pane: None, spawn: serde_json::Value::Null, worktree_progress: None, worktree: None, handoff: None, cwd: "/w/alpha".into(), config_id: "cfg".into(), send });
     s.launch_spawned(Ok(Some(json!({ "agentId": "agent-9", "capabilities": { "promptCapabilities": { "image": false } }, "authMethods": [], "hostAuthReady": false }))));
     assert!(toasts(&s).is_empty(), "no refusal: {:?}", toasts(&s));
     let launch = s.composer.launching.clone().expect("the launch goes on");

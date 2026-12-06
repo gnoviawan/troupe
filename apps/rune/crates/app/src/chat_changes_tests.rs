@@ -124,7 +124,7 @@ fn the_visible_chat_reads_its_folder_and_again_after_its_tools_change() {
 fn select(rt: &mut Runtime<State>, text: &str) {
     let context = Context { text: text.into(), language: Some("rust".into()) };
     rt.update_if(|s, _| {
-        s.transcript_selected(CHAT, Some(ui::chat::Selected { context: context.clone(), dragging: false }));
+        s.transcript_selected(CHAT, Some(ui::chat::Selected { context: context.clone(), dragging: false, source: None }));
         true
     });
     settle(rt);
@@ -297,4 +297,51 @@ fn the_changes_skeleton_waits_400_ms_into_the_first_read() {
     rt.state.now = 10.4;
     rt.state.chat_changes_tick();
     assert!(rt.state.changes_skeleton_shown(CHAT), "the skeleton shows after 400 ms");
+}
+
+#[test]
+fn save_to_notes_keeps_the_excerpt_and_its_source_and_shows_the_notes_panel() {
+    let mut rt = changed_chat();
+    let source = ui::chat::SelectionSource { message_id: "m1".into(), sender: "agent".into(), label: "Agent".into(), turn_id: None };
+    let context = Context { text: "two files".into(), language: None };
+    rt.update_if(|s, _| {
+        // The layout record has loaded, so the panel switch is kept.
+        s.layout.status = model::shell_layout::Status::Ready;
+        s.transcript_selected(CHAT, Some(ui::chat::Selected { context: context.clone(), dragging: false, source: Some(source.clone()) }));
+        true
+    });
+    settle(&mut rt);
+    assert!(rt.update_if(|s, tx| s.save_selection_note(tx)));
+    let notes = rt.state.notes_of(CHAT).to_vec();
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].excerpt.as_deref(), Some("two files"));
+    assert_eq!(notes[0].source_message_id.as_deref(), Some("m1"));
+    assert_eq!(notes[0].source_author.as_deref(), Some("Agent"));
+    assert!(rt.state.chat.selection.held.is_none());
+    let layout = &rt.state.layout.record;
+    assert_eq!(layout.last_column_tab_by_project.get("p-a"), Some(&model::shell_layout::Tab::Notes));
+    assert!(layout.side_panel_visible, "the desktop shell opens the Notes panel");
+    settle(&mut rt);
+    assert!(present(&rt, &format!("note-rail-dot-{}", notes[0].id)), "a live excerpt gets a minimap dot");
+}
+
+#[test]
+fn a_checklist_item_toggles_in_the_note_body() {
+    let mut rt = changed_chat();
+    rt.update_if(|s, _| {
+        *s.chat.notes.draft_mut(CHAT) = rune::TextEdit::new("todo\n- [ ] ship it");
+        s.submit_note(CHAT);
+        true
+    });
+    let id = rt.state.notes_of(CHAT)[0].id.clone();
+    rt.update_if(|s, _| {
+        s.note_toggle_item(CHAT, &id, 1);
+        true
+    });
+    assert_eq!(rt.state.notes_of(CHAT)[0].comment, "todo\n- [x] ship it");
+    rt.update_if(|s, _| {
+        s.note_toggle_item(CHAT, &id, 0);
+        true
+    });
+    assert_eq!(rt.state.notes_of(CHAT)[0].comment, "todo\n- [x] ship it", "a prose line is left alone");
 }

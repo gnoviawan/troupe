@@ -363,6 +363,40 @@ fn the_launchers_model_pick_is_applied_to_its_new_chat() {
 }
 
 #[test]
+fn the_launcher_shows_the_agents_modes_and_starts_the_chat_in_the_picked_one() {
+    let mut s = crate::tests::showing_alpha();
+    s.apply(crate::tests::read_reply(7, Value::Null));
+    s.apply(crate::tests::read_reply(8, Value::Null));
+    s.agents_loaded(Some(serde_json::from_str(SAVED).unwrap()));
+    s.last_agent_loaded(Some(json!({ "agentId": "agent-1", "mode": "acp" })));
+    let modes = json!({ "currentModeId": "default", "availableModes": [
+        { "id": "default", "name": "Default" }, { "id": "bypassPermissions", "name": "Bypass Permissions" }
+    ]});
+    s.chat.acp.agent_options_cache.insert("agent-1".into(), json!({ "models": null, "modes": modes, "configOptions": [] }));
+    s.chat.saved_picks.insert("agent-1".into(), crate::controls::SavedPicks::Read(json!({})));
+    s.open_new_chat(None, None, "test");
+    let host = Host::Launcher("p-a".into());
+    let shown = s.mode_view(&host).expect("the launcher shows the mode chip");
+    assert_eq!((shown.current.as_str(), shown.modes.len()), ("default", 2));
+
+    s.composer_control(&host, ui::composer::controls::ControlAct::Mode("bypassPermissions".into()));
+    assert_eq!(s.mode_view(&host).map(|m| m.current), Some("bypassPermissions".into()), "the chip shows the pick");
+    let saved = match s.chat.saved_picks.get("agent-1") {
+        Some(crate::controls::SavedPicks::Read(saved)) => saved["modeId"].clone(),
+        other => panic!("the saved picks were read: {other:?}"),
+    };
+    assert_eq!(saved, json!("bypassPermissions"), "the pick is saved as the agent's choice");
+
+    s.draft_mut(&host).edit.insert("go");
+    s.composer_send(&host);
+    s.launch_spawned(Ok(Some(json!({ "agentId": "agent-9" }))));
+    s.launch_created("agent-9".into(), Ok(Some(json!({ "sessionId": "chat-9", "modes": modes }))));
+    s.flush_chat();
+    let set = store_calls_of(&s, WsRequestType::SetMode);
+    assert_eq!(set.last().map(|(_, p)| (p["sessionId"].clone(), p["modeId"].clone())), Some((json!("chat-9"), json!("bypassPermissions"))));
+}
+
+#[test]
 fn a_launch_prompt_held_for_picks_that_never_settle_goes_after_the_timeout() {
     let mut s = crate::tests::showing_alpha();
     s.composer.launch_holds.insert(

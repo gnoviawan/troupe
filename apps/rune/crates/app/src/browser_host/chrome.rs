@@ -4,8 +4,8 @@
 //! drawn over the viewport, and the file chooser.
 
 use model::browser::{
-    BrowserDialogKind, MAX_BROWSER_ZOOM, MIN_BROWSER_ZOOM, ViewportPreset, dialog_title,
-    display_host, find_status,
+    BrowserDialogKind, MAX_BROWSER_ZOOM, MIN_BROWSER_ZOOM, ViewportOrientation, ViewportPreset,
+    dialog_title, display_host, find_status, resolve_viewport_dimensions,
 };
 use rune::{El, Tx, col, icon, row, text, text_input};
 use serde_json::Value;
@@ -141,7 +141,117 @@ impl State {
             .color(c.foreground)
             .w(44.0)
             .on_press(move |s: &mut State| s.browser_reset_zoom(&reset_id));
-        row().gap(4.0).items_center().child(zoom_out).child(percent).child(zoom_in)
+        row()
+            .gap(4.0)
+            .items_center()
+            .child(zoom_out)
+            .child(percent)
+            .child(zoom_in)
+    }
+
+    /// The responsive viewport toolbar shown while Tablet or Mobile is active.
+    pub(super) fn browser_viewport_bar(
+        &self,
+        t: &'static Tokens,
+        tab_id: &str,
+        phone: bool,
+    ) -> Option<El> {
+        let tab = self.browser.session.tabs.get(tab_id)?;
+        if tab.viewport_preset == ViewportPreset::Desktop {
+            return None;
+        }
+        let c = &t.colors;
+        let target_h = if phone { 44.0 } else { 32.0 };
+        let control_h = if phone { 36.0 } else { 24.0 };
+        let preset_row = row()
+            .h(control_h)
+            .padding(2.0)
+            .gap(2.0)
+            .radius(8.0)
+            .fill(c.muted.alpha(0.5))
+            .children(
+                [
+                    ViewportPreset::Desktop,
+                    ViewportPreset::Tablet,
+                    ViewportPreset::Mobile,
+                ]
+                .iter()
+                .map(|preset| {
+                    let preset = *preset;
+                    let active = tab.viewport_preset == preset;
+                    let id = tab_id.to_owned();
+                    let glyph = match preset {
+                        ViewportPreset::Desktop => &i::MONITOR,
+                        ViewportPreset::Tablet => &i::TABLET,
+                        ViewportPreset::Mobile => &i::SMARTPHONE,
+                    };
+                    row()
+                        .key(format!("browser-viewport-{}-{tab_id}", preset.as_str()))
+                        .role("button")
+                        .label(format!("{} viewport", preset.label()))
+                        .w(if phone { 44.0 } else { 28.0 })
+                        .h_full()
+                        .center()
+                        .radius(6.0)
+                        .fill(if active {
+                            c.background
+                        } else {
+                            c.background.alpha(0.0)
+                        })
+                        .child(icon(glyph, 13.0).color(if active {
+                            c.foreground
+                        } else {
+                            c.muted_foreground
+                        }))
+                        .on_press(move |s: &mut State| s.browser_set_viewport_preset(&id, preset))
+                }),
+            );
+        let dims = resolve_viewport_dimensions(
+            tab.viewport_preset,
+            tab.viewport_orientation,
+            tab.custom_viewport_width,
+        );
+        let size = if let (Some(w), Some(h)) = (dims.target_width, dims.target_height) {
+            format!("{w} × {h}")
+        } else {
+            "Auto".to_owned()
+        };
+        let rotate_id = tab_id.to_owned();
+        let orientation = row()
+            .key(format!("browser-viewport-orientation-{tab_id}"))
+            .role("button")
+            .label(format!(
+                "Rotate viewport (currently {})",
+                if tab.viewport_orientation == ViewportOrientation::Portrait {
+                    "portrait"
+                } else {
+                    "landscape"
+                }
+            ))
+            .h(control_h)
+            .px(8.0)
+            .gap(5.0)
+            .items_center()
+            .radius(7.0)
+            .fill(c.secondary.alpha(0.5))
+            .child(icon(&i::ROTATE_CW, 12.0).color(c.muted_foreground))
+            .child(text(size).font(mono(11.0, 500.0, 14.0)).color(c.foreground))
+            .on_press(move |s: &mut State| s.browser_toggle_viewport_orientation(&rotate_id));
+        Some(
+            row()
+                .key(format!("browser-viewport-bar-{tab_id}"))
+                .w_full()
+                .h(target_h)
+                .px(8.0)
+                .gap(8.0)
+                .items_center()
+                .fill(c.background)
+                .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
+                .child(preset_row)
+                .child(orientation)
+                .child(rune::el().grow(1.0))
+                .child(self.browser_zoom_stepper(t, tab_id, phone)),
+        )
     }
 
     /// `BrowserMoreMenu`: zoom, find, copy and open the address, hard reload.
@@ -171,7 +281,7 @@ impl State {
             })
         };
         let can_drive = has_url && !read_only;
-        Menu::new(key.clone())
+        let mut menu = Menu::new(key.clone())
             .name("More browser actions")
             .width(240.0)
             .open(self.overlays.is_open(&key))
@@ -216,18 +326,27 @@ impl State {
                 .icon(&i::EXTERNAL_LINK)
                 .disabled(!has_url),
             )
-            .separator()
-            .item(
-                item("Hard reload", |s, id| s.browser_history(id, "hardReload"))
-                    .icon(&i::REFRESH_CW)
-                    .shortcut(if rune::KeyPlatform::current() == rune::KeyPlatform::Mac {
-                        "⇧⌘R".to_owned()
-                    } else {
-                        "Ctrl+Shift+R".to_owned()
-                    })
+            .separator();
+        // React offers the debug console in dev builds only, and a release
+        // server refuses `browser_tab_debug_eval`.
+        if cfg!(debug_assertions) {
+            menu = menu.item(
+                item("Debug console", |s, id| s.browser_toggle_debug_console(id))
+                    .icon(&i::BUG)
                     .disabled(!can_drive),
-            )
-            .build(t, layer, trigger)
+            );
+        }
+        menu.item(
+            item("Hard reload", |s, id| s.browser_history(id, "hardReload"))
+                .icon(&i::REFRESH_CW)
+                .shortcut(if rune::KeyPlatform::current() == rune::KeyPlatform::Mac {
+                    "⇧⌘R".to_owned()
+                } else {
+                    "Ctrl+Shift+R".to_owned()
+                })
+                .disabled(!can_drive),
+        )
+        .build(t, layer, trigger)
     }
 
     /// The find bar under the toolbar: query, `n/m`, previous, next, close.

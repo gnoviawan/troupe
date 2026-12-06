@@ -24,7 +24,7 @@ use crate::{Host, State};
 const ACTIVE_PROJECT_KEY: &str = "active-project";
 const PREFS_KEY: &str = "project-prefs";
 /// The code the link fails an unledgered call with when its socket drops.
-const CLOSED: &str = "closed";
+pub(crate) const CLOSED: &str = "closed";
 
 /// A key every device shares, written last-writer-wins on the host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -59,6 +59,10 @@ pub(crate) enum Pending {
     ReadShared(Shared),
     /// This device's recent palette commands.
     ReadRecentCommands,
+    /// This device's diff layout (`git/diff-view-mode`).
+    ReadDiffMode,
+    /// Mention recents for one `(project, cwd)` partition; `legacy` reads the unscoped key.
+    ReadMentionRecents { partition: String, legacy: bool },
     WriteShared(Shared),
     ListChats,
     /// An index reload the ACP store asked for (`RefreshSessionIndex`).
@@ -73,9 +77,13 @@ pub(crate) enum Pending {
     WritePrefs(String),
     /// A host command; a refusal shows as a toast with this text.
     Host(&'static str),
+    /// A quick chat's `rename_session`, by its request number, with the title it sent.
+    RenameChat(String, u64, String),
     /// A delete, archive or folder change that can find the project busy; true for the
     /// busy dialog's cascade resend.
     ProjectCommand(Box<crate::project_busy::ProjectCommand>, Option<u64>),
+    /// `update_project { isArchived: false }` for this project.
+    RestoreProject(String),
     /// `set_default_project` for this project.
     SetDefault(String),
     /// `add_project`: select the new project once the host has it.
@@ -88,6 +96,15 @@ pub(crate) enum Pending {
         record: Option<Value>,
     },
     WriteWorkspace(String),
+    /// A chat's thread-note record.
+    ReadNotes(String),
+    /// A mentioned chat's transcript tail a composer's Send waits on.
+    MentionTranscript {
+        host: crate::composer::Host,
+        seq: u64,
+        member: String,
+    },
+    WriteNotes(String),
     /// A session payload the model's history read asked for (`get_session_payload`).
     Payload(Box<model::acp::Effect>),
     /// The agent configs (`acp/agents`).
@@ -108,6 +125,8 @@ pub(crate) enum Pending {
     SavedPicks(String),
     /// A subagent's `stop_subagent`, by the record's id.
     StopSubagent(String),
+    /// A `mark_chat_read` for a chat's turn end, on its `attempt`th resend.
+    ChatRead { session_id: String, point: model::chat_activity::TurnEnd, attempt: usize },
     /// A browser consent answer, with the ticket to restore if the host refuses it.
     BrowserConsent(Box<Value>),
     /// An agent, session or switch command the model sent; its reply goes back to the model.
@@ -146,6 +165,8 @@ pub(crate) enum Pending {
     AccountChip(Box<crate::composer_accounts::ChipCall>),
     /// A limit dock's `set_*_resume`.
     LimitResume(Box<crate::limits::ResumeCall>),
+    /// A project's GitHub chat links read or write.
+    GithubLinks(crate::github_handoff::LinksCall),
 }
 
 /// A device read: not answered yet, or answered (`None` when the key is empty).
@@ -213,6 +234,7 @@ impl State {
             self.new_project_link_replaced();
         }
         self.host = Some(host);
+        self.whats_new_start();
         self.begin();
         self.link_previews_tick();
     }
@@ -227,7 +249,7 @@ impl State {
         // arrive on this watch rather than on a session log. Settings can start
         // an account sign-in before a workspace record exists, so it is part of
         // the connection's first subscriptions.
-        for watch in [WsWatchName::Projects, WsWatchName::ChatHistory, WsWatchName::Agents] {
+        for watch in [WsWatchName::Projects, WsWatchName::ChatHistory, WsWatchName::Agents, WsWatchName::ChatActivity] {
             self.send(Command::Watch {
                 watch,
                 scope: String::new(),
@@ -256,6 +278,9 @@ impl State {
             );
         }
         self.list_chats();
+        // ProjectSidebar reads the detected shells once on mount; the rail's Default shell
+        // submenu and the terminal menus share that list.
+        self.fetch_shells();
         self.ssh_begin();
         // A new chat starts with the registry's servers, so it is read with the connection
         // (`useAcpMcp`), not only once Connectors or Settings opens.
@@ -381,6 +406,13 @@ impl State {
 
     /// The chat list the host answered: the rail shows it.
     pub(crate) fn chats_listed(&mut self, result: Result<Option<Value>, WsError>) {
+        // In step with the rail's list: a list replaces it, an empty answer clears it, and a
+        // failed or unreadable one keeps it, as it keeps the rows.
+        match &result {
+            Ok(Some(Value::Array(rows))) => self.rail.listed = rows.iter().filter_map(model::acp::index_entry_from_summary).collect(),
+            Ok(None) => self.rail.listed.clear(),
+            _ => {}
+        }
         match result.map(|r| r.map(parse_chat_list)) {
             Ok(Some(Ok((list, namespaces)))) => {
                 for (session_id, namespace) in namespaces {
@@ -423,22 +455,27 @@ impl State {
             match tag {
                 crate::host::Fetch::Skills(root) => self.skills_listed(root, result),
                 crate::host::Fetch::AcpCatalog => self.acp_catalog_fetched(result),
+                crate::host::Fetch::ReleaseNotes => self.whats_new_fetched(result),
                 crate::host::Fetch::LinkPreview(url) => self.link_preview_fetched(url, result),
                 crate::host::Fetch::ProjectIcon { project, path } => self.project_icon_fetched(project, path, result),
                 crate::host::Fetch::Listing { dir, root } => self.listing_read(dir, &root, result),
+                crate::host::Fetch::MentionSearch { host, id, root } => self.mention_searched(&host, id, &root, result),
                 tag @ (crate::host::Fetch::ExplorerList(_) | crate::host::Fetch::ExplorerOp(_) | crate::host::Fetch::ExplorerSearch(_)) => self.explorer_fetched(tag, result),
                 crate::host::Fetch::Git(task) => self.git_replied(task, result),
                 crate::host::Fetch::Github(task) => self.github_replied(task, result),
+                crate::host::Fetch::GithubHandoff(tag) => self.github_handoff_fetched(tag, result),
                 crate::host::Fetch::History(tag) => self.history_replied(tag, result),
                 crate::host::Fetch::Settings(tag) => self.idle_replied(tag, result),
                 crate::host::Fetch::Policy(tag) => self.policy_fetched(tag, result),
                 crate::host::Fetch::ComuPermissions(tag) => self.comu_permissions_fetched(tag, result),
+                crate::host::Fetch::TroupeMcp(tag) => self.troupe_mcp_fetched(tag, result),
                 crate::host::Fetch::Shells => self.shells_listed(result),
                 crate::host::Fetch::ProjectEnv { request, project, root } => self.env_read((request, project, root), result),
                 crate::host::Fetch::Gitignore { project, why } => self.gitignore_parsed(&project, why, result),
                 crate::host::Fetch::Mcp(effect) => self.mcp_fetched(*effect, result),
                 crate::host::Fetch::McpPoll(url) => self.mcp_polled(&url, result),
                 crate::host::Fetch::BugReport(step) => self.bug_report_fetched(step, result),
+                crate::host::Fetch::About(tag) => self.about_fetched(tag, result),
                 crate::host::Fetch::Catalog(tag) => self.catalog_fetched(tag, result),
                 crate::host::Fetch::Automation(tag) => self.automation_replied(tag, result),
                 crate::host::Fetch::Canvas(tag) => self.canvas_fetched(tag, result),
@@ -517,6 +554,8 @@ impl State {
                 scope,
                 delta: state,
             } => self.browser_screencast_frame(&scope, &state),
+            Output::WatchState { watch: WsWatchName::ChatActivity, state, .. } => self.chat_activity_watched(Some(state), None),
+            Output::WatchDelta { watch: WsWatchName::ChatActivity, delta, .. } => self.chat_activity_watched(None, Some(delta)),
             Output::WatchState { watch: WsWatchName::Ssh, state, .. } => self.ssh_watched(Some(state), None),
             Output::WatchDelta { watch: WsWatchName::Ssh, delta, .. } => self.ssh_watched(None, Some(delta)),
             Output::WatchRefused { watch, error, .. } => {
@@ -586,6 +625,11 @@ impl State {
                 Ok(reply) => self.recent_commands_loaded(stored_value(reply)),
                 Err(e) => self.recent_commands_unread(&e.code),
             },
+            Pending::ReadDiffMode => match result {
+                Ok(reply) => self.diff_mode_loaded(stored_value(reply)),
+                Err(e) => self.diff_mode_unread(&e.code),
+            },
+            Pending::ReadMentionRecents { partition, legacy } => self.mention_recents_read(partition, legacy, result),
             Pending::ReadShared(shared) => match result {
                 Ok(reply) => {
                     let revision = reply
@@ -678,6 +722,7 @@ impl State {
             Pending::Prompt { session_id, turn_id } => self.prompt_settled(session_id, turn_id, result),
             Pending::Answer(answer) => self.answer_settled(*answer, result),
             Pending::StopSubagent(id) => self.subagent_stop_settled(id, result),
+            Pending::ChatRead { session_id, point, attempt } => self.chat_read_replied(session_id, point, attempt, result),
             Pending::BrowserConsent(ticket) => self.browser_consent_settled(*ticket, result),
             Pending::Control(effect) => self.control_settled(*effect, result),
             Pending::ComposerOptions(effect) => self.composer_options_read(*effect, result),
@@ -705,6 +750,7 @@ impl State {
             Pending::SessionCommand(effect) => self.session_command_settled(*effect, result),
             Pending::AccountChip(call) => self.account_chip_answered(*call, result),
             Pending::LimitResume(call) => self.limit_resume_answered(*call, result),
+            Pending::GithubLinks(call) => self.github_links_replied(call, result),
             Pending::AgentAuthRedirect(agent_id) => self.agent_auth_redirect_settled(agent_id, result),
             Pending::ListChats => self.chats_listed(result),
             Pending::IndexReload(effect) => self.index_reloaded(*effect, result),
@@ -771,7 +817,11 @@ impl State {
                 }
             }
             Pending::ProjectCommand(command, resent) => self.project_command_replied(*command, resent, result),
+            Pending::RestoreProject(project) => self.project_restored(&project, result),
             Pending::SetDefault(project) => self.default_project_set(&project, result),
+            Pending::RenameChat(session_id, seq, title) => {
+                self.chat_renamed(&session_id, seq, &title, result.as_ref().map(|_| ()).map_err(|e| format!("{}: {}", e.code, e.message)));
+            }
             Pending::Host(what) => {
                 if let Err(e) = result {
                     log::warn!("[app] {what} failed: {}: {}", e.code, e.message);
@@ -781,6 +831,7 @@ impl State {
             Pending::AddProject(id) => {
                 // A new project's creation run reports its own failure.
                 let ran = self.new_project_registered(&id, result.as_ref().map(|_| ()).map_err(|e| e.message.clone()));
+                let imported = self.group_import_registered(&id, result.is_ok());
                 match result {
                     Ok(_) => {
                         self.sync.select_when_listed = Some(id.clone());
@@ -790,13 +841,18 @@ impl State {
                     }
                     Err(e) => {
                         log::warn!("[app] add_project failed: {}: {}", e.code, e.message);
-                        if !ran {
+                        if imported {
+                            self.toast_error("Error", &format!("Failed to create project from folder: {}", e.message));
+                        } else if !ran {
                             self.toast_error("Failed to create the project", &e.message);
                         }
                     }
                 }
             }
             Pending::Payload(effect) => self.history_payload_read(*effect, result),
+            Pending::ReadNotes(chat) => self.notes_loaded(chat, result),
+            Pending::MentionTranscript { host, seq, member } => self.mention_transcript_read(host, seq, member, result),
+            Pending::WriteNotes(chat) => self.notes_written(chat, result),
             Pending::WriteWorkspace(project_id) => {
                 if let Err(e) = result {
                     log::warn!(
@@ -836,6 +892,7 @@ impl State {
                 self.sync.select_when_listed = Some(id);
             }
         }
+        self.group_imports_listed();
     }
 
     pub fn projects_step(&mut self, event: ProjectEvent) {
@@ -843,6 +900,16 @@ impl State {
         self.run(out.effects);
         self.show_active_project();
         self.project_settings_check_target();
+    }
+
+    /// Activate a project workspace. A bulk close's writes may still be on the wire when its
+    /// project is left; forget that operation here so its completion cannot resolve a dialog
+    /// opened in the project being entered.
+    pub(crate) fn activate_workspace(&mut self, project_id: &str, hydrated: Option<persistence::Hydrated>) {
+        if self.workspace.project() != Some(project_id) && self.editor_host.bulk.take().is_some() {
+            log::warn!("[editor] abandoned bulk close saves: the project switched while they were in flight");
+        }
+        self.workspace.activate(project_id, hydrated);
     }
 
     /// Bring the selected project's tree on screen: its parked tree at once, else after its
@@ -861,7 +928,7 @@ impl State {
         self.flush_drafts();
         self.persist_workspace();
         if self.workspace.has_tree(&project_id) {
-            self.workspace.activate(&project_id, None);
+            self.activate_workspace(&project_id, None);
             return;
         }
         self.sync.reading = Some(project_id.clone());
@@ -906,7 +973,7 @@ impl State {
         }
         self.flush_drafts();
         self.persist_workspace();
-        self.workspace.activate(project_id, Some(hydrated));
+        self.activate_workspace(project_id, Some(hydrated));
         if self.active_project().map(|p| p.id.as_str()) != Some(project_id) {
             self.show_active_project();
         }
@@ -944,6 +1011,10 @@ impl State {
                 }
                 ui::workspace::Request::DetectShells => self.detect_shells(),
                 ui::workspace::Request::SaveAndClose { path, .. } => self.save_and_close(path),
+                ui::workspace::Request::RenameTerminal { terminal_id, name } => self.rename_terminal(&terminal_id, &name),
+                ui::workspace::Request::KillTerminal { terminal_id } => self.kill_terminal_process(&terminal_id),
+                ui::workspace::Request::ReloadChat { session_id } => self.reload_chat(&session_id),
+                ui::workspace::Request::SaveAndCloseBulk { token, tabs } => self.save_and_close_bulk(token, tabs),
             }
         }
         asked

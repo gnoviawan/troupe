@@ -185,12 +185,12 @@ export function SSHPanel({
           </RailTooltip>
           <DropdownMenuContent align="end" className="w-56">
             <DropdownMenuItem onSelect={() => setActiveTab(SSH_HOSTS_TAB)}>
-              <Server size={14} aria-hidden="true" className="mr-2 text-muted-foreground" />
+              <Server size={14} aria-hidden="true" className="text-muted-foreground" />
               Open SSH hosts
             </DropdownMenuItem>
             {desktop && (
               <DropdownMenuItem onSelect={() => void handleImport()}>
-                <Download size={14} aria-hidden="true" className="mr-2 text-muted-foreground" />
+                <Download size={14} aria-hidden="true" className="text-muted-foreground" />
                 Import from ~/.ssh/config
               </DropdownMenuItem>
             )}
@@ -352,22 +352,22 @@ export function SSHPanel({
                   <ContextMenuContent className="w-48">
                     {desktop && (
                       <ContextMenuItem onSelect={() => onConnect?.(profile.id)}>
-                        <Terminal className="mr-2 h-4 w-4" />
+                        <Terminal className="h-4 w-4" />
                         {hostSessions.length > 0 ? 'Open another session' : 'Connect'}
                       </ContextMenuItem>
                     )}
                     <ContextMenuItem onSelect={() => dialogs.openForm(profile)}>
-                      <Edit className="mr-2 h-4 w-4" /> Edit
+                      <Edit className="h-4 w-4" /> Edit
                     </ContextMenuItem>
                     <ContextMenuItem onSelect={() => void handleDuplicate(profile)}>
-                      <Copy className="mr-2 h-4 w-4" /> Duplicate
+                      <Copy className="h-4 w-4" /> Duplicate
                     </ContextMenuItem>
                     <ContextMenuSeparator />
                     <ContextMenuItem
                       variant="destructive"
                       onSelect={() => dialogs.requestDelete(profile)}
                     >
-                      <Trash2 className="mr-2 h-4 w-4" /> Delete
+                      <Trash2 className="h-4 w-4" /> Delete
                     </ContextMenuItem>
                   </ContextMenuContent>
                 </ContextMenu>

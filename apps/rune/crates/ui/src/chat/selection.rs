@@ -10,8 +10,9 @@ use crate::type_::sans;
 
 pub const BUTTON_HEIGHT: f32 = 32.0;
 const BUTTON_GAP: f32 = 6.0;
-/// About half the button's width plus a margin: keeps the centred button inside the list.
-const EDGE_INSET: f32 = 90.0;
+/// About half the "Add to context | Save to Notes" bar's width plus a margin: keeps the
+/// centred bar inside the list (`clampBarCentre`).
+const EDGE_INSET: f32 = 200.0;
 
 /// The shortcut as the button's hint shows it.
 #[must_use]
@@ -22,13 +23,22 @@ pub fn shortcut_label(mac: bool) -> &'static str {
 /// `isAddShortcut`: L with Cmd on macOS (Ctrl elsewhere), no Shift or Alt.
 #[must_use]
 pub fn is_add_shortcut(key: &KeyEvent, mac: bool) -> bool {
+    selection_shortcut(key, mac, false)
+}
+
+/// `isSaveToNotesShortcut`: Cmd/Ctrl+Shift+L, no Alt.
+pub fn is_save_shortcut(key: &KeyEvent, mac: bool) -> bool {
+    selection_shortcut(key, mac, true)
+}
+
+fn selection_shortcut(key: &KeyEvent, mac: bool, shift: bool) -> bool {
     let letter = match &key.key {
         rune::Key::Text(t) => t.eq_ignore_ascii_case("l"),
         rune::Key::Command(c) => c.eq_ignore_ascii_case(&'l'),
         _ => false,
     };
     let m = key.mods;
-    if !letter || m.shift || m.alt {
+    if !letter || m.shift != shift || m.alt {
         return false;
     }
     if mac { m.cmd && !m.ctrl } else { m.ctrl && !m.logo }
@@ -52,7 +62,8 @@ pub fn anchor(boxes: &[[f32; 4]], transcript: [f32; 4], height: f32) -> Option<(
         return None;
     }
     let centre = (left + right) / 2.0;
-    let x = if lw > EDGE_INSET * 2.0 { centre.clamp(lx + EDGE_INSET, lx + lw - EDGE_INSET) } else { centre };
+    // A list too narrow for the bar centres it (`clampBarCentre`).
+    let x = if lw > EDGE_INSET * 2.0 { centre.clamp(lx + EDGE_INSET, lx + lw - EDGE_INSET) } else { lx + lw / 2.0 };
     let below = top - ly < height + BUTTON_GAP;
     let y = if below { bottom + BUTTON_GAP } else { top - height - BUTTON_GAP };
     Some((x, y))
@@ -60,50 +71,142 @@ pub fn anchor(boxes: &[[f32; 4]], transcript: [f32; 4], height: f32) -> Option<(
 
 /// The "Add to context" button, centred on `x` with its top at `y`. `hover` hears the pointer
 /// enter and leave it: a press on it clears the text selection before its release lands.
+/// `on_note_drag` makes Save to Notes draggable onto the Notes panel (desktop).
+#[allow(clippy::too_many_arguments)]
 pub fn button<S: 'static>(
     t: &'static Tokens,
     (x, y): (f32, f32),
     phone: bool,
     mac: bool,
+    notes: bool,
     on_add: impl Fn(&mut S, &mut rune::Tx) + 'static,
+    on_notes: impl Fn(&mut S, &mut rune::Tx) + 'static,
     hover: impl Fn(&mut S, bool) + 'static,
+    on_note_drag: Option<impl Fn(&mut S, &rune::Drag, &mut rune::Tx) + 'static>,
 ) -> El {
     let c = &t.colors;
     let shortcut = shortcut_label(mac);
+    let save_shortcut = if mac { "\u{2318}\u{21e7}L" } else { "Ctrl+Shift+L" };
     let (size, line) = if phone { (15.0, 20.0) } else { (12.0, 16.0) };
-    let mut chip = row()
-        .key("chat-selection-add")
-        .role("button")
-        .label("Add to context")
-        .help(format!("Add to context ({shortcut})"))
-        .h(if phone { 44.0 } else { BUTTON_HEIGHT })
-        .gap(6.0)
-        .px(10.0)
-        .items_center()
-        .radius(8.0)
+    let chip = |key: &'static str, glyph: &'static rune::Icon, label: &'static str, keys: &'static str| {
+        let mut e = row()
+            .key(key)
+            .role("button")
+            .label(label)
+            .help(format!("{label} ({keys})"))
+            .h(if phone { 44.0 } else { BUTTON_HEIGHT })
+            .gap(6.0)
+            .px(10.0)
+            .items_center()
+            .radius(8.0)
+            .focusable(true)
+            .child(rune::icon(glyph, 14.0).color(c.muted_foreground).a11y_hidden())
+            .child(text(label).font(sans(size, 500.0, line)).color(c.popover_foreground).single_line());
+        if !phone {
+            e = e.child(
+                text(keys)
+                    .font(sans(11.0, 500.0, 14.0))
+                    .color(c.muted_foreground)
+                    .px(4.0)
+                    .radius(4.0)
+                    .border(1.0, c.border)
+                    .a11y_hidden(),
+            );
+        }
+        e
+    };
+    let hover = std::rc::Rc::new(hover);
+    let hover_add = hover.clone();
+    let add = chip("chat-selection-add", &i::BLOCK_QUOTE, "Add to context", shortcut)
+        .on_hover_change(move |s: &mut S, on: bool, _tx: &mut rune::Tx| hover_add(s, on))
+        .on_press_tx(move |s: &mut S, tx: &mut rune::Tx| on_add(s, tx));
+    let mut save = chip("chat-selection-save-note", &i::NOTE, "Save to Notes", save_shortcut)
+        .on_hover_change(move |s: &mut S, on: bool, _tx: &mut rune::Tx| hover(s, on))
+        .on_press_tx(move |s: &mut S, tx: &mut rune::Tx| on_notes(s, tx));
+    // A text selection cannot be dragged in Rune, so the bar's Save to Notes carries it: drag
+    // it onto the Notes panel to drop the excerpt where it lands (`startExcerptDrag`).
+    if let Some(drag) = on_note_drag {
+        save = save.on_drag(move |s: &mut S, d: &mut rune::Drag, tx: &mut rune::Tx| drag(s, d, tx));
+    }
+    // Only a chat that keeps notes offers Save to Notes (`onSaveNote &&`).
+    let notes_chip = notes.then_some(save);
+    let bar = row()
+        .key("chat-selection-actions")
+        .gap(2.0)
+        .padding(2.0)
+        .radius(10.0)
         .border(1.0, c.border)
         .fill(c.popover)
-        .hover(c.popover.mix(c.foreground, 0.06))
-        .focusable(true)
-        .child(rune::icon(&i::BLOCK_QUOTE, 14.0).color(c.muted_foreground).a11y_hidden())
-        .child(text("Add to context").font(sans(size, 500.0, line)).color(c.popover_foreground).single_line());
-    if !phone {
-        chip = chip.child(
-            text(shortcut)
-                .font(sans(11.0, 500.0, 14.0))
-                .color(c.muted_foreground)
-                .px(4.0)
-                .radius(4.0)
-                .border(1.0, c.border)
-                .a11y_hidden(),
-        );
-    }
-    let chip = crate::paint::shadows(
-        chip.on_hover_change(move |s: &mut S, on: bool, _tx: &mut rune::Tx| hover(s, on)).on_press_tx(move |s: &mut S, tx: &mut rune::Tx| on_add(s, tx)),
-        &t.shadows.shadow_control,
-    );
-    row().pin(Some(x - EDGE_INSET), Some(y), None, None).w(EDGE_INSET * 2.0).justify_center().child(chip)
+        .child(add)
+        .children(notes_chip);
+    let bar = crate::paint::shadows(bar, &t.shadows.shadow_control);
+    row().pin(Some(x - EDGE_INSET), Some(y), None, None).w(EDGE_INSET * 2.0).justify_center().child(bar)
 }
+
+/// How far the Save to Notes chip moves before it drags rather than presses.
+pub const NOTE_DRAG_SLOP: f32 = 4.0;
+
+/// `NotesPanel`'s `indexAt`: where a dropped excerpt goes among the cards (`[x, y, w, h]`,
+/// in order), one past every card whose middle is above the pointer. None when the pointer
+/// is outside the list.
+#[must_use]
+pub fn drop_index(point: [f32; 2], list: [f32; 4], cards: &[[f32; 4]]) -> Option<usize> {
+    let [lx, ly, lw, lh] = list;
+    let [x, y] = point;
+    if x < lx || x > lx + lw || y < ly || y > ly + lh {
+        return None;
+    }
+    Some(cards.iter().filter(|c| y > c[1] + c[3] / 2.0).count())
+}
+
+/// `MessageSelectHint` (Paper "10.3"): the line under a message in select-text mode. React
+/// says "Press and drag to select."; Rune has no touch range selection at its pin, so the
+/// mode selects the whole message and says so. Done
+/// (44 px) leaves the mode; when the chat keeps notes, Save to Notes (enabled once text in the
+/// message is selected) saves the selection and leaves it.
+pub fn select_hint<S: 'static>(
+    t: &'static Tokens,
+    message_id: &str,
+    save: Option<(bool, impl Fn(&mut S, &mut rune::Tx) + 'static)>,
+    done: impl Fn(&mut S) + 'static,
+) -> El {
+    let c = &t.colors;
+    let action = |key: String, label: &'static str, enabled: bool| {
+        let e = row()
+            .key(key)
+            .role("button")
+            .label(label)
+            .h(44.0)
+            .px(12.0)
+            .items_center()
+            .radius(8.0)
+            .focusable(enabled)
+            .child(text(label).font(sans(15.0, 500.0, 20.0)).color(if enabled { c.primary } else { c.disabled_foreground }).single_line());
+        if enabled { e.press(c.primary.alpha(0.10)) } else { e.disabled(true) }
+    };
+    let mut buttons = row().mr(-12.0).items_center();
+    if let Some((enabled, on_save)) = save {
+        let mut b = action(format!("message-select-save-{message_id}"), "Save to Notes", enabled);
+        if enabled {
+            b = b.on_press_tx(move |s: &mut S, tx: &mut rune::Tx| on_save(s, tx));
+        }
+        buttons = buttons.child(b);
+    }
+    buttons = buttons.child(action(format!("message-select-done-{message_id}"), "Done", true).on_press(move |s: &mut S| done(s)));
+    row()
+        .key(format!("message-select-hint-{message_id}"))
+        .w_full()
+        .pt(4.0)
+        .gap(12.0)
+        .items_center()
+        .justify_between()
+        .child(text("The whole message is selected. Tap Done to go back.").font(sans(15.0, 400.0, 20.0)).color(c.muted_foreground).wrap().min_w(0.0).grow(1.0))
+        .child(buttons)
+}
+
+#[cfg(test)]
+#[path = "selection_tests.rs"]
+mod drop_tests;
 
 #[cfg(test)]
 mod tests {
@@ -118,7 +221,9 @@ mod tests {
         // Near the top: under the selection instead.
         assert_eq!(anchor(&[[300.0, 60.0, 20.0, 16.0]], list, BUTTON_HEIGHT), Some((310.0, 82.0)));
         // At the left edge: pulled in by the inset.
-        assert_eq!(anchor(&[[100.0, 300.0, 10.0, 16.0]], list, BUTTON_HEIGHT).unwrap().0, 190.0);
+        assert_eq!(anchor(&[[100.0, 300.0, 10.0, 16.0]], list, BUTTON_HEIGHT).unwrap().0, 100.0 + EDGE_INSET);
+        // A list narrower than the bar: centred in it.
+        assert_eq!(anchor(&[[120.0, 300.0, 10.0, 16.0]], [100.0, 50.0, 300.0, 400.0], BUTTON_HEIGHT).unwrap().0, 250.0);
         // Scrolled away, or nothing selected.
         assert_eq!(anchor(&[[300.0, 500.0, 10.0, 16.0]], list, BUTTON_HEIGHT), None);
         assert_eq!(anchor(&[], list, BUTTON_HEIGHT), None);

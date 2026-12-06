@@ -120,3 +120,42 @@ async fn entries_belong_to_their_tab() {
     let other = h.call_as("s2", "console", json!({ "tabId": a })).await;
     assert_eq!(other["code"], "tab_not_found");
 }
+
+#[tokio::test]
+async fn a_pane_console_page_reads_entries_in_order_and_follows_the_cursor() {
+    let h = harness_with(FakeEngine::new(webview2_like()));
+    let tab = tab_of(&h.call_as("s1", "navigate", json!({ "url": "https://example.com/a" })).await);
+    let events = h.pane.events(&tab);
+    events.publish(TabEvent::Console(console("first")));
+    events.publish(TabEvent::Console(console("second")));
+    h.settle_events().await;
+
+    let page = h.host.console_page(&tab, 0, 50).expect("live tab console");
+    assert_eq!(
+        page.entries.iter().map(|e| (e["seq"].as_u64(), e["text"].as_str())).collect::<Vec<_>>(),
+        vec![(Some(1), Some("first")), (Some(2), Some("second"))]
+    );
+    assert_eq!((page.cursor, page.more, page.dropped), (2, false, 0));
+    let rest = h.host.console_page(&tab, page.cursor, 50).expect("next page");
+    assert!(rest.entries.is_empty() && rest.cursor == 2);
+    assert!(h.host.console_page("missing", 0, 50).is_err());
+}
+
+#[tokio::test]
+async fn a_pane_console_shows_only_the_current_documents_entries() {
+    let h = harness_with(FakeEngine::new(webview2_like()));
+    let tab = tab_of(&h.call_as("s1", "navigate", json!({ "url": "https://example.com/a" })).await);
+    let events = h.pane.events(&tab);
+    events.publish(TabEvent::Console(console("first page")));
+    h.settle_events().await;
+    h.call_as("s1", "navigate", json!({ "tabId": tab, "url": "https://example.com/b" })).await;
+    events.publish(TabEvent::Console(console("second page")));
+    h.settle_events().await;
+
+    let page = h.host.console_page(&tab, 0, 50).expect("live tab console");
+    assert_eq!(
+        page.entries.iter().map(|e| e["text"].as_str()).collect::<Vec<_>>(),
+        vec![Some("second page")],
+        "the reload's document shows its own messages, the previous page's stay for the agent verb"
+    );
+}

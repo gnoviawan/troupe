@@ -91,6 +91,10 @@ let installed = false
  * DevTools in either surface. Call once during app bootstrap (both `TauriApp`
  * and `App` entries).
  */
+/** Chromium's and WebKit's wording of the ResizeObserver loop notice. */
+const RESIZE_OBSERVER_LOOP =
+  /^ResizeObserver loop (completed with undelivered notifications|limit exceeded)/
+
 export function installGlobalErrorForwarding(): void {
   if (installed || typeof window === 'undefined') {
     return
@@ -102,6 +106,12 @@ export function installGlobalErrorForwarding(): void {
     // object and often an empty `message`. They are not JS exceptions and add
     // only noise, so skip them — forward only real errors.
     if (!event.error && !event.message) {
+      return
+    }
+    // The browser's ResizeObserver loop notice is not an exception: the
+    // notifications it names arrive next frame. Under a burst of resizes it
+    // fires every frame, and forwarding each one cost a log write per frame.
+    if (!event.error && RESIZE_OBSERVER_LOOP.test(event.message)) {
       return
     }
     const described = describeError(event.error ?? event.message)

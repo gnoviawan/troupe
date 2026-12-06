@@ -32,6 +32,7 @@ import { logFrontendError } from '@/lib/log-api'
 import { markPlanTool, planEventHasList, plansAfterToolCall } from '@/lib/plan-session'
 import { wireBlocksToDisplay } from '@/lib/skills-wire-reverse'
 import { parseSubagentUpdate } from '@/lib/subagent-update'
+import { useChatActivityStore } from '@/stores/chat-activity-store'
 import { dismissSettledChildApprovals } from '../child-approvals'
 import { forgetComposerSession, persistComposerOptions } from '../composer-options'
 import {
@@ -805,16 +806,42 @@ let coalescedBuffer: CoalescedUpdate[] = []
  * buffers chunk updates unboundedly: F-1, the #133 memory-growth class).
  */
 const coalesceClock = createFlushClock({
-  isWatched: (sessionId) => useAcpStore.getState().activeSessionId === sessionId,
+  isWatched: (sessionId) => isWatchedSession(sessionId),
   flush: (tier) => flushCoalescedTier(tier),
   hasPending: (tier) => coalescedBuffer.some((update) => tierMatches(tier, update.sessionId))
 })
 
+/**
+ * The chats on screen: every chat a visible pane (or the quick-chat view)
+ * shows, as `useShellUnreadTracker` publishes it on each tab switch. Before the
+ * shell has published anything (tests, the first frame) the store's
+ * `activeSessionId` stands in. `activeSessionId` alone is not enough: it is set
+ * once when a chat is created and never follows a tab switch, so the chat the
+ * reader is looking at would stream on the 100 ms background clock.
+ */
+export function isWatchedSession(sessionId: SessionId): boolean {
+  const viewing = useChatActivityStore.getState().viewing
+  if (viewing.length > 0) return viewing.includes(sessionId)
+  return useAcpStore.getState().activeSessionId === sessionId
+}
+
 function tierMatches(tier: FlushTier, sessionId: SessionId): boolean {
   if (tier === 'all') return true
-  const watched = useAcpStore.getState().activeSessionId === sessionId
+  const watched = isWatchedSession(sessionId)
   return tier === 'watched' ? watched : !watched
 }
+
+// A chat switched to may hold updates armed on the background timer: re-arm
+// them on the frame clock so the newly shown chat catches up on the next frame.
+useChatActivityStore.subscribe((state, prev) => {
+  if (state.viewing === prev.viewing || coalescedBuffer.length === 0) return
+  const noted = new Set<SessionId>()
+  for (const { sessionId } of coalescedBuffer) {
+    if (noted.has(sessionId) || !state.viewing.includes(sessionId)) continue
+    noted.add(sessionId)
+    coalesceClock.note(sessionId)
+  }
+})
 
 /** Each session's in-flight `loadOlderMessages` (one load at a time; a second call shares it). */
 const loadingOlderSessions = new Map<SessionId, Promise<LoadOlderResult>>()
@@ -851,13 +878,16 @@ function flushCoalescedTier(tier: FlushTier): void {
   coalescedBuffer = remaining
   if (updates.length === 0) return
   useAcpStore.setState((s) => {
-    let working = s
-    let merged: Partial<AcpState> = {}
+    // One shallow copy for the whole batch, patched in place: spreading the
+    // full store state per buffered update made a 50-update flush copy every
+    // store key 100 times. Each `apply` still sees the previous one's result.
+    const working: AcpState = updates.length === 1 ? s : { ...s }
+    const merged: Partial<AcpState> = {}
     const affectedSessions = new Set<SessionId>()
     for (const { sessionId, apply } of updates) {
       const patch = apply(working)
-      working = { ...working, ...patch }
-      merged = { ...merged, ...patch }
+      if (updates.length > 1) Object.assign(working, patch)
+      Object.assign(merged, patch)
       affectedSessions.add(sessionId)
     }
     // Seal the buffered text deltas into their block copies BEFORE building
@@ -908,7 +938,7 @@ export function _flushCoalescedForTesting(): void {
 
 /** Test-only: reset coalescing state (clear buffer + cancel pending schedule). */
 export function _resetCoalesceForTesting(): void {
-  coalesceClock.cancel()
+  coalesceClock.resetForTesting()
   coalescedBuffer = []
   textDeltaParts.clear()
 }

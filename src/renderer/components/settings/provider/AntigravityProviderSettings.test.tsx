@@ -2,7 +2,7 @@ import type {
   AntigravityAccountsSnapshot,
   AntigravityAccountUsage
 } from '@shared/types/antigravity-accounts.types'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ANTIGRAVITY_USAGE_POLL_MS } from '@/hooks/use-antigravity-accounts'
 import { useProjectStore } from '@/stores/project-store'
@@ -201,25 +201,40 @@ describe('AntigravityProviderSettings', () => {
     expect(screen.getByRole('button', { name: 'Log in with Google' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Log in with Gemini Enterprise' }))
     await waitFor(() =>
-      expect(signInAntigravityAccount).toHaveBeenCalledWith('cd34', 'oauth-business')
+      expect(signInAntigravityAccount).toHaveBeenCalledWith(
+        'cd34',
+        'oauth-business',
+        expect.any(Function)
+      )
     )
     expect(await screen.findByText('Side is ready')).toBeInTheDocument()
     expect(screen.getByText('No — Personal stays default')).toBeInTheDocument()
+    // Only the row's Check usage button reads usage.
+    expect(screen.getByText('not checked yet')).toBeInTheDocument()
+    expect(api.checkUsage).not.toHaveBeenCalled()
   })
 
   it('stays open while a sign-in runs: Escape and Cancel do not close it', async () => {
     let finish: () => void = () => undefined
-    signInAntigravityAccount.mockReturnValue(
-      new Promise<void>((resolve) => {
-        finish = resolve
-      })
+    let started: () => void = () => undefined
+    signInAntigravityAccount.mockImplementation(
+      (_id: string, _method: string, onStarted?: () => void) =>
+        new Promise<void>((resolve) => {
+          started = () => onStarted?.()
+          finish = resolve
+        })
     )
     render(<AntigravityProviderSettings />)
     fireEvent.click(await screen.findByRole('button', { name: 'Add account' }))
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Side' } })
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Log in with Google' }))
-    expect(await screen.findByText('Waiting for the sign-in…')).toBeInTheDocument()
+    // The agent's own start comes first: on Windows it alone takes about 30 s.
+    expect(
+      await screen.findByText('Starting Antigravity… this can take up to a minute on Windows.')
+    ).toBeInTheDocument()
+    act(() => started())
+    expect(await screen.findByText('Waiting for the sign-in in your browser…')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
     expect(screen.getByRole('dialog')).toBeInTheDocument()

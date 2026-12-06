@@ -13,7 +13,10 @@ vi.mock('@/lib/tauri-dialog', () => ({ confirm }))
 vi.mock('@/lib/tauri-runtime', () => ({ isTauriContext: () => true }))
 vi.mock('@/lib/tauri-safe-update', () => ({ hasActiveTerminalSessions: () => state.terminals }))
 vi.mock('@/stores/chat-activity-store', () => ({
-  useChatActivityStore: { getState: () => ({ sessions: state.sessions }) }
+  useChatActivityStore: {
+    getState: () => ({ sessions: state.sessions, viewing: [] }),
+    subscribe: () => () => {}
+  }
 }))
 vi.mock('sonner', () => ({ toast: { error: toastError } }))
 

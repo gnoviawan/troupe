@@ -37,6 +37,8 @@ export interface FlushClock {
   cancel: () => void
   /** True while any frame or timer is armed. */
   isArmed: () => boolean
+  /** Test-only: cancel everything and forget the last watched flush time. */
+  resetForTesting: () => void
 }
 
 export function createFlushClock(host: FlushClockHost): FlushClock {
@@ -140,6 +142,10 @@ export function createFlushClock(host: FlushClockHost): FlushClock {
       armBackstop()
     },
     cancel,
+    resetForTesting() {
+      cancel()
+      lastWatchedFlushAt = Number.NEGATIVE_INFINITY
+    },
     isArmed: () =>
       rafId !== null ||
       watchedTimerId !== undefined ||

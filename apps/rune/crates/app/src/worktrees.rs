@@ -45,6 +45,8 @@ pub enum WorktreeFetch {
     Remove { project: String, path: String },
     /// `/worktree/create-symlinks` after the switcher's create (non-blocking).
     SwitcherSymlinks,
+    /// `/worktree/resolve-base-branch` for a GitHub Start working's new worktree.
+    HandoffBase,
 }
 
 /// The error a request with no host link settles with.
@@ -265,6 +267,12 @@ impl State {
         let Some(root) = self.project_by_id(project).and_then(|p| p.path.clone()) else {
             return;
         };
+        self.reconcile_worktrees_at(project, root);
+    }
+
+    /// `reconcileProjectWorktrees` when the caller already holds the root, as a group import does
+    /// before the projects watch has listed the registration.
+    pub(crate) fn reconcile_worktrees_at(&mut self, project: &str, root: String) {
         self.worktrees.list_seq += 1;
         let request = self.worktrees.list_seq;
         self.worktrees.list_reads.insert(project.to_owned(), request);
@@ -379,6 +387,7 @@ impl State {
             WorktreeFetch::Include { progress } => self.launch_include_copied(&progress, result),
             WorktreeFetch::Remove { project, path } => self.launch_worktree_removed(&project, &path, result),
             WorktreeFetch::SwitcherSymlinks => self.switcher_symlinked(result),
+            WorktreeFetch::HandoffBase => self.github_handoff_base(result),
         }
     }
 

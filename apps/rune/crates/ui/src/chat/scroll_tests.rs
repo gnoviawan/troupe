@@ -44,7 +44,7 @@ fn view(s: &S, _cx: &mut Cx<S>) -> El {
         stop_subagent: |_: &mut S, _, _| {},
         open_file: |_: &mut S, _, _| {},
         agent_glyph: |_, t, agent_id, _, name, size| {
-            crate::agent_icon::fallback_view(t, crate::agent_icon::AgentIconInput { agent_id: Some(agent_id), name, ..crate::agent_icon::AgentIconInput::default() }, size)
+            crate::agent_icon::fallback_view_or_bot(t, crate::agent_icon::AgentIconInput { agent_id: Some(agent_id), name, ..crate::agent_icon::AgentIconInput::default() }, size)
         },
         session_glyph: |_, t, session_id, size| {
             crate::agent_icon::fallback_view(t, crate::agent_icon::AgentIconInput { agent_id: Some(session_id), ..crate::agent_icon::AgentIconInput::default() }, size)
@@ -54,6 +54,12 @@ fn view(s: &S, _cx: &mut Cx<S>) -> El {
         retry: |s: &mut S, _| s.retried += 1,
         worktree_card: |s: &S, _, _| s.worktree.then(|| rune::el().key("worktree-card").w_full().h(28.0)),
         select: |s: &mut S, session, selected| s.selected = selected.map(|x| (session.to_owned(), x)),
+        note_flash: |_, _| None,
+        message_sheet: |_, _, _| {},
+        keeps_notes: |_, _| false,
+        has_selection: |_, _| false,
+        save_selection: |_, _| false,
+        exit_select: |_| {},
     };
     transcript(theme::tokens("termul", true), s, "c1", lenses, Hooks::default())
 }

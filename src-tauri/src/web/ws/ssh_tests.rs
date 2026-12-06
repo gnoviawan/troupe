@@ -41,6 +41,7 @@ fn host_local_access() -> ConnectionAccess {
         },
         token_gated: true,
         proxied: false,
+        remote_policy: crate::web::host_policy::RemotePolicy::Unrestricted,
     });
     access.grant(true);
     assert!(access.capabilities().host_local);

@@ -66,7 +66,7 @@ fn a_launch_with_an_image_for_an_agent_without_images_keeps_the_draft() {
         project_id: "p-a".into(),
         pane: None,
         spawn: serde_json::Value::Null,
-        worktree_progress: None, worktree: None,
+        worktree_progress: None, worktree: None, handoff: None,
         cwd: "/w/alpha".into(),
         config_id: "cfg".into(),
         send: ui::composer::Send::Blocks {
@@ -132,7 +132,7 @@ fn the_launcher_draft_takes_no_edits_while_its_chat_starts() {
         project_id: "p-a".into(),
         pane: None,
         spawn: serde_json::Value::Null,
-        worktree_progress: None, worktree: None,
+        worktree_progress: None, worktree: None, handoff: None,
         cwd: "/w/alpha".into(),
         config_id: "cfg".into(),
         send: ui::composer::Send::Text { text: "go".into() },

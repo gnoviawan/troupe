@@ -38,7 +38,7 @@ export function handleTabAuxClick(e: MouseEvent, onClose: () => void, closeDisab
  * positioning, and touch long-press parity.
  *
  * Per spec: tab menus carry NO shortcut labels (shortcuts are a general-menu
- * concern) — icons use the canonical `mr-2 h-4 w-4` left-of-label convention.
+ * concern) — icons use the canonical `h-4 w-4` left-of-label (the row's `gap-2` spaces it) convention.
  * The content width is `w-max` so the longest label ("Close Other Git History
  * Tabs") never wraps.
  */
@@ -134,43 +134,43 @@ export function TabContextMenu({
       <ContextMenuContent className="w-max min-w-56">
         {showRename && (
           <ContextMenuItem onSelect={onRename}>
-            <Edit className="mr-2 h-4 w-4" /> Rename
+            <Edit className="h-4 w-4" /> Rename
           </ContextMenuItem>
         )}
         {reloadChatSessionId && <ReloadChatMenuItem sessionId={reloadChatSessionId} />}
         <ContextMenuItem onSelect={onClose} disabled={closeDisabled}>
-          <X className="mr-2 h-4 w-4" /> Close
+          <X className="h-4 w-4" /> Close
         </ContextMenuItem>
         {onCloseOthers && (
           <ContextMenuItem onSelect={onCloseOthers} disabled={!hasOtherTabsOfKind}>
-            <CopyX className="mr-2 h-4 w-4" /> Close Other {kindPlural}
+            <CopyX className="h-4 w-4" /> Close Other {kindPlural}
           </ContextMenuItem>
         )}
         {onCloseAll && (
           <ContextMenuItem onSelect={onCloseAll}>
-            <XCircle className="mr-2 h-4 w-4" /> Close All {kindPlural}
+            <XCircle className="h-4 w-4" /> Close All {kindPlural}
           </ContextMenuItem>
         )}
         {hasPaneGroup && <ContextMenuSeparator />}
         {onCloseOtherTabs && (
           <ContextMenuItem onSelect={onCloseOtherTabs} disabled={!hasOtherTabsInPane}>
-            <CopyX className="mr-2 h-4 w-4" /> Close Other Tabs
+            <CopyX className="h-4 w-4" /> Close Other Tabs
           </ContextMenuItem>
         )}
         {onCloseAllTabs && (
           <ContextMenuItem onSelect={onCloseAllTabs}>
-            <XCircle className="mr-2 h-4 w-4" /> Close All Tabs
+            <XCircle className="h-4 w-4" /> Close All Tabs
           </ContextMenuItem>
         )}
         {hasExtras && <ContextMenuSeparator />}
         {showCopyPath && (
           <ContextMenuItem onSelect={onCopyPath}>
-            <Copy className="mr-2 h-4 w-4" /> Copy Path
+            <Copy className="h-4 w-4" /> Copy Path
           </ContextMenuItem>
         )}
         {showKill && (
           <ContextMenuItem variant="destructive" onSelect={onKill} disabled={isClosing}>
-            <Skull className="mr-2 h-4 w-4" /> Kill Process
+            <Skull className="h-4 w-4" /> Kill Process
           </ContextMenuItem>
         )}
       </ContextMenuContent>

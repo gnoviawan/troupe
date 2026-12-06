@@ -9,7 +9,8 @@
 //! every tab.
 
 use model::browser::{
-    BrowserDialogKind, MAX_CHOSEN_FILES, SessionEvent, resolve_chosen_files, step_session,
+    BrowserDialogKind, MAX_CHOSEN_FILES, SessionEvent, push_debug_row, resolve_chosen_files,
+    step_session,
 };
 use model::workspace::Tab;
 use rune::TextEdit;
@@ -67,6 +68,176 @@ impl State {
             .panes
             .get(tab_id)
             .and_then(|rt| rt.host_tab_id.clone())
+    }
+
+    /// Refreshes the loopback servers shown on empty-tab start pages.
+    pub fn browser_refresh_local_servers(&mut self) {
+        self.raw_call(
+            "browser_list_local_servers",
+            json!({}),
+            Pending::Browser(BrowserWsPending::LocalServers),
+        );
+    }
+
+    pub(super) fn browser_local_servers_reply(&mut self, result: Result<Option<Value>, WsError>) {
+        match result {
+            Ok(Some(v)) => {
+                self.browser.local_servers =
+                    serde_json::from_value(v.get("servers").cloned().unwrap_or_else(|| json!([])))
+                        .unwrap_or_default();
+            }
+            Ok(None) => {}
+            Err(e) => log::warn!("[browser] browser_list_local_servers failed: {}", e.code),
+        }
+    }
+
+    // ---- Navigation state and responsive viewport ----------------------
+
+    /// Stops the loading page (`browserTabStop` in the React client).
+    pub fn browser_stop_loading(&mut self, tab_id: &str) {
+        if self.browser_read_only(tab_id) {
+            return;
+        }
+        step_session(
+            &mut self.browser.session,
+            SessionEvent::BumpStopGeneration(tab_id.to_owned()),
+            now_u64(),
+        );
+        self.browser_history(tab_id, "stop");
+    }
+
+    /// Copies the tab's current page address from the toolbar.
+    pub fn browser_copy_address(&mut self, tab_id: &str) {
+        let Some(url) = self
+            .browser
+            .session
+            .tabs
+            .get(tab_id)
+            .map(|t| t.url.clone())
+            .filter(|u| !u.trim().is_empty())
+        else {
+            return;
+        };
+        self.browser.pending_copy.push(url);
+        self.toasts
+            .push(self.now, ToastKind::Info, "Page address copied", None);
+    }
+
+    /// Cycles Desktop → Tablet → Mobile → Desktop from the toolbar device control.
+    pub fn browser_cycle_viewport_preset(&mut self, tab_id: &str) {
+        if self.browser_read_only(tab_id) {
+            return;
+        }
+        step_session(
+            &mut self.browser.session,
+            SessionEvent::CycleViewportPreset(tab_id.to_owned()),
+            now_u64(),
+        );
+        self.maybe_resize_browser(tab_id);
+    }
+
+    /// Chooses one responsive viewport preset in the viewport bar.
+    pub fn browser_set_viewport_preset(
+        &mut self,
+        tab_id: &str,
+        preset: model::browser::ViewportPreset,
+    ) {
+        if self.browser_read_only(tab_id) {
+            return;
+        }
+        step_session(
+            &mut self.browser.session,
+            SessionEvent::SetViewportPreset(tab_id.to_owned(), preset),
+            now_u64(),
+        );
+        self.maybe_resize_browser(tab_id);
+    }
+
+    /// Toggles portrait/landscape in the responsive viewport bar.
+    pub fn browser_toggle_viewport_orientation(&mut self, tab_id: &str) {
+        if self.browser_read_only(tab_id) {
+            return;
+        }
+        step_session(
+            &mut self.browser.session,
+            SessionEvent::ToggleViewportOrientation(tab_id.to_owned()),
+            now_u64(),
+        );
+        self.maybe_resize_browser(tab_id);
+    }
+
+    // ---- Debug console ---------------------------------------------------
+
+    /// Opens or closes the page debug console drawer.
+    pub fn browser_toggle_debug_console(&mut self, tab_id: &str) {
+        if self.browser_read_only(tab_id) {
+            return;
+        }
+        if let Some(rt) = self.browser.panes.get_mut(tab_id) {
+            rt.debug_open = !rt.debug_open;
+        }
+    }
+
+    /// Evaluates the debug console input in the page and appends its result.
+    pub fn browser_eval_debug(&mut self, tab_id: &str) {
+        if self.browser_read_only(tab_id) {
+            return;
+        }
+        let Some((host_tab_id, expression)) = self.browser.panes.get(tab_id).and_then(|rt| {
+            rt.host_tab_id
+                .clone()
+                .map(|host| (host, rt.debug_edit.text.trim().to_owned()))
+        }) else {
+            return;
+        };
+        if expression.is_empty() {
+            return;
+        }
+        if let Some(rt) = self.browser.panes.get_mut(tab_id) {
+            push_debug_row(&mut rt.debug_entries, (true, true, expression.clone()));
+            rt.debug_edit = TextEdit::new("");
+        }
+        let payload =
+            self.browser_tab_payload(tab_id, &host_tab_id, json!({ "expression": expression }));
+        self.raw_call(
+            "browser_tab_debug_eval",
+            payload,
+            Pending::Browser(BrowserWsPending::DebugEval {
+                tab_id: tab_id.to_owned(),
+                expression,
+            }),
+        );
+    }
+
+    pub(super) fn browser_debug_eval_reply(
+        &mut self,
+        tab_id: &str,
+        _expression: &str,
+        result: Result<Option<Value>, WsError>,
+    ) {
+        let row = match result {
+            Ok(Some(v)) if v.get("ok").and_then(Value::as_bool).unwrap_or(false) => (
+                false,
+                true,
+                v.get("result")
+                    .and_then(Value::as_str)
+                    .unwrap_or("undefined")
+                    .to_owned(),
+            ),
+            Ok(Some(v)) => (
+                false,
+                false,
+                v.get("error")
+                    .and_then(Value::as_str)
+                    .unwrap_or("evaluation failed")
+                    .to_owned(),
+            ),
+            Ok(None) => (false, false, "evaluation returned no result".to_owned()),
+            Err(e) => (false, false, e.message),
+        };
+        if let Some(rt) = self.browser.panes.get_mut(tab_id) {
+            push_debug_row(&mut rt.debug_entries, row);
+        }
     }
 
     // ---- Zoom ----------------------------------------------------------

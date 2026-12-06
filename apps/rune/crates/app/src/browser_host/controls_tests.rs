@@ -10,7 +10,7 @@ use crate::State;
 use crate::tests::present;
 
 /// A user tab the host opened as `host-tab-1`, with the sent queue cleared.
-fn live_tab() -> (State, String) {
+pub(super) fn live_tab() -> (State, String) {
     let mut s = state_with_project();
     s.open_browser_tab(None, Some("127.0.0.1:8199/test".into()));
     let call = s
@@ -75,7 +75,7 @@ fn focus_agent_pane(s: &mut State) {
 }
 
 /// A `tab_updated` view on the tab's screencast watch, as the host pushes it.
-fn push_view(s: &mut State, view: Value) {
+pub(super) fn push_view(s: &mut State, view: Value) {
     let scope = view["tabId"].as_str().unwrap().to_owned();
     s.apply(Output::WatchDelta {
         watch: troupe_protocol::ws::WsWatchName::BrowserScreencast,

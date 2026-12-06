@@ -175,6 +175,7 @@ impl State {
 
     /// The agent configs (`acp/agents`) as read.
     pub(crate) fn agents_loaded(&mut self, data: Option<Value>) {
+        self.composer.agents_read = true;
         self.composer.agents = data
             .and_then(|v| v.as_array().cloned())
             .unwrap_or_default()

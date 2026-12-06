@@ -129,7 +129,8 @@ pub use timeouts::*;
 pub(crate) use worktree_branch::*;
 
 /// How long to wait for the agent to answer `initialize` before treating the
-/// spawn as failed (and tearing the child down).
+/// spawn as failed (and tearing the child down). Slow-starting agents get
+/// more; see [`initialize_timeout`].
 const INIT_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long to wait for `session/new` before returning an error to the caller.
 ///

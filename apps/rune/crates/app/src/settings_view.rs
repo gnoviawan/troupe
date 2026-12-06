@@ -28,6 +28,8 @@ const PHONE_PAD: f32 = 16.0;
 
 #[derive(Default)]
 pub struct SettingsUi {
+    /// The Add custom agent dialog and icon picker.
+    pub custom_agent: crate::settings_agents_custom::CustomAgentUi,
     /// The App Preferences page; None is the first.
     pub page: Option<&'static str>,
     /// The select whose menu is open.
@@ -144,11 +146,17 @@ impl State {
         if self.settings_page().id == crate::settings_comu::PAGE {
             self.comu_page_opened();
         }
+        if self.settings_page().id == model::settings::troupe_mcp::PAGE {
+            self.troupe_mcp_opened();
+        }
         if self.settings_page().id == crate::settings_subagents::PAGE {
             self.subagents_opened();
         }
         if self.settings_page().id == model::settings::agents::PAGE {
             self.agents_page_opened();
+        }
+        if self.settings_page().id == "about" {
+            self.about_opened();
         }
         if self.settings_page().id == "skills" {
             let root = self.active_project().and_then(|p| p.path.clone()).unwrap_or_default();
@@ -158,6 +166,9 @@ impl State {
 
     pub fn close_settings(&mut self) {
         self.keys.recording = None;
+        self.settings_ui.custom_agent = Default::default();
+        self.close(crate::settings_agents_custom::ICON_PICKER);
+        self.close(crate::settings_agents_custom::ADD_DIALOG);
         self.close(APP);
     }
 

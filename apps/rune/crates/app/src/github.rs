@@ -166,6 +166,8 @@ pub struct GithubUi {
     pub(crate) scratch: TextEdit,
     /// Picker sessions opened so far.
     sessions: u64,
+    /// The chat links, a hand-off on its way, and the sign-in terminal.
+    pub(crate) handoff: crate::github_handoff::HandoffUi,
 }
 
 fn failure(error: HttpError) -> Failure {
@@ -337,10 +339,12 @@ impl State {
     /// Each frame: the panel's context and list reads and polls, the search debounce, and
     /// the visible item tab's reads. Returns the next time it wants to run.
     pub(crate) fn github_tick(&mut self) -> Option<f64> {
+        let typing = self.github_sign_in_tick();
         if self.status != client::link::Status::Live {
-            return None;
+            return typing;
         }
         let mut next = Vec::new();
+        next.extend(typing);
         next.extend(self.github_search_due());
         if self.github_panel_shown()
             && let Some(cwd) = self.github_cwd()
@@ -349,6 +353,11 @@ impl State {
         }
         if let Some(at) = self.github_visible_item() {
             next.extend(self.github_item_tick(&at));
+        }
+        // The shown project's links: Linked chats and hand-offs read them, and so does the
+        // send path, for the read-only guard of a restored Ask chat's first turn.
+        if let Some(project) = self.active_project().map(|p| p.id.clone()) {
+            self.github_hydrate_links(&project);
         }
         next.into_iter().reduce(f64::min)
     }

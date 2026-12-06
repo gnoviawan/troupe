@@ -51,14 +51,14 @@ function sectionBody(body: string, heading: string): string | null {
 }
 
 // A section is "empty" when, after removing comments, list bullets with no
-// text (`-`), and whitespace, nothing meaningful remains.
+// text (`-`, `- [ ]`), and whitespace, nothing meaningful remains.
 function isSectionEmpty(content: string): boolean {
   const cleaned = stripComments(content)
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => line.length > 0)
-    // Drop bare bullets / empty list items left from the template.
-    .filter((line) => line !== '-' && line !== '*' && line !== '- ' && line !== '*')
+    // Drop bare bullets and unticked, unlabeled checkboxes left from the template.
+    .filter((line) => !/^[-*](\s*\[ \])?$/.test(line))
   return cleaned.length === 0
 }
 
@@ -121,6 +121,16 @@ export function validatePrBody(rawBody: string | undefined | null): ValidationRe
   } else if (!/- \[x\]/i.test(stripComments(tested))) {
     errors.push(
       '"## How It Was Tested" has no box checked. Mark how you verified the change (or "Not applicable").'
+    )
+  }
+
+  // 6. Proof: evidence from this branch replaces human approval of the diff.
+  const proof = sectionBody(body, 'Proof')
+  if (proof === null) {
+    errors.push('Missing "## Proof" section — restore it from the PR template.')
+  } else if (isSectionEmpty(proof)) {
+    errors.push(
+      '"## Proof" is empty. Show the command and output, or a screenshot, behind each behavior claim (see "Proof of work" in AGENTS.md).'
     )
   }
 

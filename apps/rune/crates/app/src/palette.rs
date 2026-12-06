@@ -105,6 +105,13 @@ pub(crate) fn rows(s: &State, phone: bool) -> Vec<Row> {
     out.push(browser);
     out.push(command("open-project-settings", Navigation, "Project Settings", "Configure the active project workspace", &["settings", "project", "configure", "config"]));
     out.push(command("open-app-preferences", Navigation, "App Preferences", "Open global application preferences", &["preferences", "prefs", "settings", "app", "global"]));
+    out.push(command(
+        "open-comu-preferences",
+        Navigation,
+        "Computer Use Settings",
+        "Configure Troupe Comu allowed apps, cursor, and system permissions",
+        &["comu", "computer use", "desktop", "permissions", "accessibility"],
+    ));
     for (index, p) in s.projects.store.projects.iter().enumerate() {
         let mut keywords = vec!["project".to_owned(), "switch".to_owned(), p.name.clone()];
         keywords.extend(p.path.clone().filter(|path| !path.is_empty()));
@@ -174,7 +181,7 @@ fn chat_rows(s: &State) -> Vec<(Heading, Row)> {
                 .map(|c| ChatCard {
                     id: c.session_id.clone(),
                     title: if c.title.is_empty() { UNTITLED.to_owned() } else { c.title.clone() },
-                    agent_name: None,
+                    agent_name: s.shown_agent_name(&crate::composer::Host::Chat(c.session_id.clone())),
                     index_model: c.model_name.clone().filter(|m| !m.is_empty()).or_else(|| c.model_id.clone()),
                     branch: match (git, &c.worktree_path) {
                         (false, _) => String::new(),
@@ -189,7 +196,7 @@ fn chat_rows(s: &State) -> Vec<(Heading, Row)> {
         .chats
         .list
         .iter()
-        .filter(|c| c.kind.as_deref() == Some("quick"))
+        .filter(|c| c.is_quick())
         .map(|c| QuickChat {
             id: c.session_id.clone(),
             title: if c.title.is_empty() { UNTITLED.to_owned() } else { c.title.clone() },
@@ -205,7 +212,17 @@ fn chat_rows(s: &State) -> Vec<(Heading, Row)> {
         keywords: Vec::new(),
         shortcut: None,
     };
-    let mut out: Vec<(Heading, Row)> = chats.into_iter().map(|c| (Heading::Chats, row(format!("{CHAT}{}", c.id), &c.title, &c.branch))).collect();
+    let meta = |c: &ChatCard| {
+        let started_by = s
+            .chat_started_by(&c.id)
+            .or_else(|| s.chats.get(&c.id).and_then(|chat| chat.started_by.as_deref()).and_then(|parent| s.started_by_parent(parent)));
+        [c.agent_name.as_deref(), (!c.branch.is_empty()).then_some(c.branch.as_str()), started_by.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ")
+    };
+    let mut out: Vec<(Heading, Row)> = chats.into_iter().map(|c| (Heading::Chats, row(format!("{CHAT}{}", c.id), &c.title, &meta(c)))).collect();
     out.extend(quick.into_iter().map(|q| (Heading::QuickChats, row(format!("{QUICK_CHAT}{}", q.id), &q.title, "Quick chat"))));
     out
 }
@@ -220,6 +237,7 @@ fn glyph(id: &str) -> &'static rune::Icon {
         "new-browser-tab" => "Globe",
         "open-project-settings" => "Settings",
         "open-app-preferences" => "SlidersHorizontal",
+        "open-comu-preferences" => "Monitor",
         "open-command-history" => "History",
         "change-color-theme" => "Palette",
         "open-shortcut-menu" => "Keyboard",
@@ -313,8 +331,13 @@ fn item(s: &State, t: &'static Tokens, heading: Heading, r: &Row, index: usize, 
 fn chat_item(s: &State, t: &'static Tokens, r: &Row, index: usize, lit: bool) -> El {
     let c = &t.colors;
     let session = r.id.strip_prefix(CHAT).or_else(|| r.id.strip_prefix(QUICK_CHAT)).unwrap_or_default();
-    let data = crate::agent_icons::chat_data(s, session);
-    let agent = crate::agent_icons::view(s, t, &data, 14.0);
+    let agent = match s.chats.get(session) {
+        Some(chat) => crate::rail_live_view::chat_icon(s, t, chat, c.popover, 14.0, false),
+        None => {
+            let data = crate::agent_icons::chat_data(s, session);
+            crate::agent_icons::view(s, t, &data, 14.0)
+        }
+    };
     let mut words = col().min_w(0.0).shrink().child(text(r.label.clone()).font(sans(12.0, 500.0, 20.0)).color(c.foreground).truncate());
     if let Some(d) = &r.description {
         words = words.child(text(d.clone()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).truncate());
@@ -523,6 +546,7 @@ impl State {
             "new-quick-chat" => self.open_new_quick_chat("command-palette-quick"),
             "new-project" => self.overlays.open(crate::rail::NEW_PROJECT),
             "open-app-preferences" => self.open_settings(None),
+            "open-comu-preferences" => self.open_settings(Some(crate::settings_comu::PAGE)),
             "open-project-settings" => self.open_project_settings(None, None),
             "open-command-history" => self.open_command_history(),
             "change-color-theme" => self.open_theme_picker(),

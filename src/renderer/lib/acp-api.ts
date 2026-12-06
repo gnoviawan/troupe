@@ -488,6 +488,14 @@ export interface AgentSpawnedEvent {
 export interface BrowserOpenRequestEvent {
   agentId: AgentId
   url: string
+  /**
+   * The agent already opened `url` in the system browser and printed it
+   * (Antigravity on Windows). Open/Copy are a fallback only: no auto-open, no
+   * paste-back.
+   */
+  agentOpened?: boolean
+  /** The agent's display name, when the renderer cannot resolve it itself. */
+  agentName?: string
 }
 
 /**

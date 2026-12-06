@@ -63,6 +63,7 @@ vi.mock('@/lib/terminal-continuity-instrumentation', () => ({
   )
 }))
 
+import { useChatActivityStore } from '@/stores/chat-activity-store'
 import { useAcpSessionResume } from './use-acp-session-resume'
 
 function eligibleSession(overrides: Partial<(typeof state.sessionIndex)[number]> = {}) {
@@ -87,6 +88,49 @@ describe('useAcpSessionResume — refresh reattachment (R1/R2/R6)', () => {
     state.sessionIndex = []
     state.sessions = {}
     state.launchingSessionIds = {}
+    useChatActivityStore.setState({ viewing: [] })
+  })
+
+  it('resumes the chat on screen before chats in hidden tabs', async () => {
+    state.sessionIndex = [
+      eligibleSession({ id: 's1' }),
+      eligibleSession({ id: 's2' }),
+      eligibleSession({ id: 's3' })
+    ]
+    useChatActivityStore.setState({ viewing: ['s3'] })
+    state.openHistorySession.mockImplementation(async (id: string) => {
+      state.sessions = { ...state.sessions, [id]: { status: 'active' } }
+    })
+
+    renderHook(() => useAcpSessionResume())
+
+    await waitFor(() => expect(state.openHistorySession).toHaveBeenCalledTimes(3))
+    expect(state.openHistorySession.mock.calls.map(([id]) => id)).toEqual(['s3', 's1', 's2'])
+  })
+
+  it('does not restart the loop when the index changes but the chats to resume do not', async () => {
+    state.sessionIndex = [eligibleSession({ id: 's1' })]
+    let release: () => void = () => {}
+    state.openHistorySession.mockImplementation(
+      (id: string) =>
+        new Promise<void>((resolve) => {
+          release = () => {
+            state.sessions = { ...state.sessions, [id]: { status: 'active' } }
+            resolve()
+          }
+        })
+    )
+    const view = renderHook(() => useAcpSessionResume())
+    await waitFor(() => expect(state.openHistorySession).toHaveBeenCalledTimes(1))
+    // A persist replaces the index (here: another project's chat changed).
+    state.sessionIndex = [...state.sessionIndex, eligibleSession({ id: 'other', projectId: 'p2' })]
+    view.rerender()
+    release()
+    await waitFor(() =>
+      expect(events.some((e) => e.name === 'acp-resume-succeeded' && e.terminalId === 's1')).toBe(
+        true
+      )
+    )
   })
 
   it('resumes a still-running turn with the server cursor + records succeeded', async () => {

@@ -212,6 +212,10 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("kill_agent", CommandClass::idempotent()),
     ("list_agents", CommandClass::read()),
     ("authenticate", CommandClass::read()),
+    ("get_auth_status", CommandClass::read()),
+    // The reply carries the one-time plaintext pairing code, so not even a
+    // receipt may retain it; the redemption itself remains single-use.
+    ("pairing.create", CommandClass::command(Replay::Never)),
     (
         "authenticate_agent",
         CommandClass::command(Replay::ReceiptOnly),

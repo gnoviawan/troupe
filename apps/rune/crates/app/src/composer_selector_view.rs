@@ -157,7 +157,7 @@ impl State {
                     armed: None,
                     options,
                     models,
-                    modes: None,
+                    modes: self.launcher_modes(host),
                     live: None,
                     is_draft: true,
                     cwd,
@@ -173,6 +173,36 @@ impl State {
         let options = cache.and_then(|c| c.get("configOptions")).and_then(Value::as_array).cloned().unwrap_or_default();
         let models = cache.and_then(|c| c.get("models")).filter(|v| !v.is_null()).cloned();
         (options, models)
+    }
+
+    /// The launcher agent's modes (`modePreviewSession`): the warm session's, else the options
+    /// cache's, else the saved catalog's, with the launcher's own pick as the current mode
+    /// (`overlayPendingLauncherOptions`).
+    pub(crate) fn launcher_modes(&self, host: &Host) -> Option<Value> {
+        let config_id = self.shown_agent_id(host)?;
+        let cwd = self.selector_cwd(host);
+        let acp = &self.chat.acp;
+        let listed = |modes: &&Value| modes.get("availableModes").and_then(Value::as_array).is_some_and(|m| !m.is_empty());
+        let prepared = (!cwd.is_empty())
+            .then(|| acp.prepared_sessions.get(&model::acp::State::prepare_key(&config_id, &cwd)))
+            .flatten()
+            .and_then(|sid| acp.sessions.get(sid))
+            .and_then(|s| s.rest.get("modes"));
+        let cached = acp.agent_options_cache.get(&config_id).and_then(|c| c.get("modes"));
+        let saved = self.composer.selector.catalogs.by_config.get(&config_id).and_then(Option::as_ref).and_then(|c| c.get("modes"));
+        let mut modes = prepared.filter(listed).or(cached.filter(listed)).or(saved.filter(listed))?.clone();
+        let pick = self
+            .composer
+            .selector
+            .launcher_picks
+            .get(host)
+            .filter(|(cfg, _)| *cfg == config_id)
+            .and_then(|(_, picks)| picks.get("modeId"))
+            .filter(|m| m.is_string());
+        if let Some(pick) = pick {
+            modes["currentModeId"] = pick.clone();
+        }
+        Some(modes)
     }
 
     /// Options known for a config without a live chat: warm session, cache, then saved catalog.
@@ -303,9 +333,10 @@ impl State {
         self.selector_gate(host).0
     }
 
-    /// The selector a composer draws; none until the agent configs are read.
+    /// The selector a composer draws; none until the agent configs are read. With none
+    /// configured it still shows, so its Needs setup list can install one (`AgentModelSelector`).
     pub(crate) fn selector_spec<'a>(&'a self, host: &Host, place: Place) -> Option<SelectorSpec<'a>> {
-        if self.composer.agents.is_empty() {
+        if !self.composer.agents_read && self.composer.agents.is_empty() {
             return None;
         }
         let draft = self.draft(host).unwrap_or(&self.composer.empty);

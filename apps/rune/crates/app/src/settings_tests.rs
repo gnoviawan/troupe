@@ -188,8 +188,8 @@ fn a_wide_window_splits_each_group_into_a_heading_column_and_its_cards() {
     assert!(!rt.find("appearance/rule").is_some(), "the first section has no hairline");
     assert!(rt.find("notifications/rule").is_some(), "later sections do");
     tap(&mut rt, "page-about");
-    assert!(rt.find("experimental/rule").is_none(), "About's first section, Experimental, has no hairline");
-    assert!(rt.find("version/rule").is_some());
+    assert!(rt.find("version/rule").is_none(), "About's first section on the desktop, Version, has no hairline");
+    assert!(rt.find("experimental/rule").is_some());
     assert!(rt.find("logs/rule").is_some());
 
     tap(&mut rt, "page-terminal");

@@ -188,8 +188,15 @@ impl State {
                 draft.selector.set_query(query);
                 // Clearing a search can bring back a loading view nothing started yet.
                 self.selector_load_models(host);
+                self.selector_announce(host, tx);
             }
-            SelectorAct::SearchKey(key) => self.selector_key(host, key, tx),
+            SelectorAct::SearchKey(key) => {
+                let moved = matches!(key, NavKey::Down | NavKey::Up);
+                self.selector_key(host, key, tx);
+                if moved {
+                    self.selector_announce(host, tx);
+                }
+            }
             SelectorAct::SelectTab(config_id) => self.selector_open_agent(host, &config_id, tx),
             SelectorAct::ShowMore => self.draft_mut(host).selector.show_more(),
             SelectorAct::OpenSetup(config_id) => {
@@ -337,6 +344,14 @@ impl State {
                     None => {}
                 }
             }
+        }
+    }
+
+    /// `Enter picks <row>` for a screen reader while the search box has focus.
+    fn selector_announce(&self, host: &Host, tx: &mut Tx) {
+        let Some(spec) = self.selector_spec(host, ui::composer::view::Place::Chat) else { return };
+        if let Some(words) = sel::search_announcement(&spec.projection, spec.highlight) {
+            tx.announce(words, rune::LiveRegion::Polite);
         }
     }
 
@@ -549,9 +564,22 @@ impl State {
         self.save_picks(config_id.to_owned(), patch);
     }
 
+    /// The launcher's mode pick (`handleSetMode` with no prepared session): held for the
+    /// launch and saved as the agent's choice.
+    pub(crate) fn launcher_mode_pick(&mut self, host: &Host, mode_id: String) {
+        let Some(config_id) = self.shown_agent_id(host) else { return };
+        let entry = self.composer.selector.launcher_picks.entry(host.clone()).or_insert_with(|| (config_id.clone(), json!({})));
+        if entry.0 != config_id {
+            *entry = (config_id.clone(), json!({}));
+        }
+        entry.1["modeId"] = json!(mode_id);
+        log::info!("[composer] the launcher picked a mode");
+        self.save_picks(config_id, json!({ "modeId": mode_id }));
+    }
+
     /// An option from the footer or the Edit flyout: the chat's agent sets it (an armed switch
     /// holds it for its target); the launcher keeps it for the launch and saves it.
-    fn selector_set_option(&mut self, host: &Host, option_id: &str, value: Value) {
+    pub(crate) fn selector_set_option(&mut self, host: &Host, option_id: &str, value: Value) {
         match host {
             Host::Chat(session) => {
                 if self.armed_config(session).is_some() {

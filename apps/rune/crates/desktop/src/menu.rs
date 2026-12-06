@@ -56,7 +56,7 @@ fn run(action: Action, s: &mut State, tx: &mut Tx) {
         Action::ToggleFullScreen => tx.toggle_full_screen(),
         Action::Maximize => tx.toggle_maximized(),
         Action::CloseTab => s.fire("closeTab", tx),
-        Action::CheckForUpdates => s.toast_later("Check for Updates"),
+        Action::CheckForUpdates => s.updater_check(true),
         Action::RevealLogs => services::reveal_logs(s),
         Action::ExportLog => services::export_log(tx),
         Action::CopyLog => services::copy_log(s, tx),

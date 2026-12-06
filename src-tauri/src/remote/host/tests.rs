@@ -381,7 +381,7 @@ async fn status_clears_tunnel_url_when_cloudflared_child_exits() {
     cmd.kill_on_drop(true);
     let child = cmd.spawn().expect("spawn quick-exit child");
     state
-        .attach_tunnel("https://stale.trycloudflare.com".to_string(), child)
+        .attach_tunnel("https://stale.trycloudflare.com".to_string(), Some(child))
         .expect("attach");
 
     // Poll status until the dead-child path clears the tunnel URL. The
@@ -403,6 +403,141 @@ async fn status_clears_tunnel_url_when_cloudflared_child_exits() {
     let _ = state.stop().await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tunnel_death_cannot_race_a_route_republication() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = Arc::new(RemoteServerState::new());
+    *state.inner.lock().unwrap() = Some(RemoteServer {
+        shutdown_tx: None,
+        serve_handle: None,
+        addr: "127.0.0.1:4444".parse().unwrap(),
+        route_dir: dir.path().to_path_buf(),
+        bind_mode: RemoteBindMode::Localhost,
+        access: RemoteAccess::ViewOnly,
+        tunnel_url: None,
+        web_auth: None,
+        tunnel_dead: None,
+        tunnel_generation: 0,
+        tunnel_watchdog: None,
+    });
+
+    let mut command = long_lived_command();
+    let child = command.spawn().expect("spawn tunnel child");
+    let pid = child.id().expect("the child reports a pid");
+    state
+        .attach_tunnel("https://race.trycloudflare.com".to_string(), Some(child))
+        .expect("attach tunnel");
+    let generation = state
+        .inner
+        .lock()
+        .unwrap()
+        .as_ref()
+        .expect("server running")
+        .tunnel_generation;
+    assert_eq!(
+        serde_json::to_value(crate::web::auth::routes::current(dir.path())).unwrap(),
+        serde_json::json!([
+            {"url":"https://race.trycloudflare.com","kind":"tunnel","source":"advertised"}
+        ])
+    );
+
+    let (entered_tx, mut entered_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    *state.publish_routes_hook.lock().unwrap() = Some(Box::new(move || {
+        let _ = entered_tx.send(());
+        let _ = release_rx.recv();
+    }));
+    let (watchdog_tx, mut watchdog_rx) = tokio::sync::mpsc::unbounded_channel();
+    *state.tunnel_exit_hook.lock().unwrap() = Some(Box::new(move || {
+        let _ = watchdog_tx.send(());
+    }));
+
+    let publisher_state = Arc::clone(&state);
+    let publisher = std::thread::spawn(move || {
+        publisher_state.publish_tunnel_routes(generation);
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(2), entered_rx.recv())
+        .await
+        .expect("publication reaches the pre-publish hook")
+        .expect("the publication hook channel is open");
+
+    kill_child(pid);
+    tokio::time::timeout(std::time::Duration::from_secs(2), watchdog_rx.recv())
+        .await
+        .expect("the tunnel watchdog observes the dead child")
+        .expect("the watchdog hook channel is open");
+    release_tx.send(()).expect("release publication");
+    publisher.join().expect("publication finishes");
+
+    let mut cleared = false;
+    for _ in 0..20 {
+        if crate::web::auth::routes::current(dir.path()).is_empty() {
+            cleared = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(
+        cleared,
+        "the watchdog withdraws the dead tunnel after the serialized publication"
+    );
+    assert_eq!(
+        serde_json::to_value(crate::web::auth::routes::current(dir.path())).unwrap(),
+        serde_json::json!([])
+    );
+    state.publish_tunnel_routes(generation);
+    assert_eq!(
+        serde_json::to_value(crate::web::auth::routes::current(dir.path())).unwrap(),
+        serde_json::json!([]),
+        "a publication for the dead generation is refused"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn current_public_url_is_none_when_cloudflared_child_exits() {
+    let (acp, pty, relay, registry) = lifecycle_fixtures();
+    let (data, _data_dir) = shared_live_fixture();
+    let state = RemoteServerState::new();
+    let _ = state
+        .start(
+            acp.clone(),
+            pty.clone(),
+            relay.clone(),
+            registry.clone(),
+            RemoteBindMode::Localhost,
+            false,
+            false,
+            &data,
+            None,
+            None,
+        )
+        .await
+        .expect("start");
+
+    let mut cmd = quick_exit_command();
+    cmd.kill_on_drop(true);
+    let child = cmd.spawn().expect("spawn quick-exit child");
+    state
+        .attach_tunnel("https://stale.trycloudflare.com".to_string(), Some(child))
+        .expect("attach");
+
+    let mut cleared = false;
+    for _ in 0..20 {
+        if state.current_public_url().is_none() {
+            cleared = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(
+        cleared,
+        "current_public_url() must stop reporting the tunnel once cloudflared exits"
+    );
+    assert_eq!(state.current_public_url(), None);
+
+    let _ = state.stop().await;
+}
+
 /// A cross-platform command that exits 0 almost immediately, for the
 /// dead-child staleness test.
 fn quick_exit_command() -> tokio::process::Command {
@@ -417,6 +552,25 @@ fn quick_exit_command() -> tokio::process::Command {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
     c
+}
+
+#[cfg(target_os = "windows")]
+fn kill_child(pid: u32) {
+    let pid = pid.to_string();
+    let status = std::process::Command::new("taskkill")
+        .args(["/PID", pid.as_str(), "/F"])
+        .status()
+        .expect("taskkill runs");
+    assert!(status.success(), "taskkill terminates the tunnel child");
+}
+
+#[cfg(not(target_os = "windows"))]
+fn kill_child(pid: u32) {
+    let status = std::process::Command::new("kill")
+        .arg(pid.to_string())
+        .status()
+        .expect("kill runs");
+    assert!(status.success(), "kill terminates the tunnel child");
 }
 
 /// A cross-platform command that stays alive for a while (a stand-in for a
@@ -666,7 +820,7 @@ async fn shared_live_with_a_tunnel_requires_the_token_and_shares_it_in_the_url()
     // bare tunnel URL never appears alone, and Debug redacts it.
     let child = long_lived_command().spawn().expect("spawn child");
     state
-        .attach_tunnel("https://abc.trycloudflare.com".to_string(), child)
+        .attach_tunnel("https://abc.trycloudflare.com".to_string(), Some(child))
         .expect("attach");
     let shared = state
         .status()
@@ -1279,5 +1433,93 @@ async fn full_control_requires_the_token_even_on_loopback_without_a_tunnel() {
         http_status(&api, Some(&token)).await,
         reqwest::StatusCode::OK
     );
+    let _ = state.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn current_public_url_is_the_attached_stable_url() {
+    let (acp, pty, relay, registry) = lifecycle_fixtures();
+    let (data, _data_dir) = shared_live_fixture();
+    let state = RemoteServerState::new();
+    let _ = state
+        .start(
+            acp,
+            pty,
+            relay,
+            registry,
+            RemoteBindMode::Localhost,
+            true,
+            false,
+            &data,
+            None,
+            None,
+        )
+        .await
+        .expect("start");
+    state
+        .attach_tunnel("https://troupe.example.com".to_string(), None)
+        .expect("attach");
+    assert_eq!(
+        state.current_public_url(),
+        Some("https://troupe.example.com".to_string())
+    );
+    let _ = state.stop().await;
+    assert_eq!(state.current_public_url(), None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn current_public_url_is_none_after_the_listener_task_ends() {
+    let (acp, pty, relay, registry) = lifecycle_fixtures();
+    let (data, _data_dir) = shared_live_fixture();
+    let state = RemoteServerState::new();
+    let _ = state
+        .start(
+            acp,
+            pty,
+            relay,
+            registry,
+            RemoteBindMode::Localhost,
+            true,
+            false,
+            &data,
+            None,
+            None,
+        )
+        .await
+        .expect("start");
+    let child = long_lived_command().spawn().expect("spawn child");
+    state
+        .attach_tunnel("https://troupe.example.com".to_string(), Some(child))
+        .expect("attach");
+    assert_eq!(
+        state.current_public_url(),
+        Some("https://troupe.example.com".to_string())
+    );
+
+    {
+        let mut slot = state.inner.lock().unwrap();
+        let server = slot.as_mut().expect("server running");
+        let tx = server.shutdown_tx.take().expect("shutdown signal");
+        let _ = tx.send(());
+    }
+
+    let mut listener_finished = false;
+    for _ in 0..100 {
+        let finished = {
+            let slot = state.inner.lock().unwrap();
+            slot.as_ref().is_some_and(|server| !server.listener_live())
+        };
+        if finished {
+            listener_finished = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(
+        listener_finished,
+        "the serve task must finish after its shutdown signal"
+    );
+    assert_eq!(state.current_public_url(), None);
+
     let _ = state.stop().await;
 }

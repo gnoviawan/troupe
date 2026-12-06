@@ -279,6 +279,96 @@ fn a_live_retry_frames_its_skill_pills_from_the_agents_skills() {
     assert_eq!(super::MissingSkillPath("tidy".into()).to_string(), "Skill 'tidy' is missing a path");
 }
 
+#[test]
+fn note_pills_parse_label_and_send_the_react_wire_shape() {
+    let token = super::doc::note_token("Retry backs off", "note-1");
+    assert_eq!(token, "\u{e010}Retry backs off\u{1f}note-1\u{e011}");
+    let doc = super::parse_display(&format!("see {token} "));
+    assert_eq!(
+        doc.parts,
+        vec![
+            Part::Text("see ".into()),
+            Part::Pill(Pill::Note { title: "Retry backs off".into(), note_id: "note-1".into() }),
+            Part::Text(" ".into()),
+        ]
+    );
+    let note = model::notes::ThreadNote {
+        id: "note-1".into(),
+        chat_id: "chat".into(),
+        kind: model::notes::NoteKind::Excerpt,
+        color: model::notes::NoteColor::Amber,
+        excerpt: Some("the excerpt".into()),
+        comment: "mind the backoff".into(),
+        source_author: Some("Agent".into()),
+        ..model::notes::ThreadNote::default()
+    };
+    let display = vec![json!({ "type": "text", "text": doc.display_text() })];
+    let wire = super::retry_wire_blocks_with_notes(&display, &[], &[note]);
+    // `formatPromptWithSkills` trims the wire text.
+    assert_eq!(wire[0]["text"], "see (note: Retry backs off [troupe-note:note-1])");
+    let envelope = wire[1]["text"].as_str().unwrap_or_default();
+    assert!(envelope.starts_with("<troupe-note id=\"note-1\" label=\"Retry backs off\">"), "{envelope}");
+    assert!(envelope.contains("Excerpt (from Agent):\n> the excerpt"), "{envelope}");
+    assert!(envelope.contains("User note:\nmind the backoff"), "{envelope}");
+    assert!(envelope.ends_with("</troupe-note>"), "{envelope}");
+    // A deleted note's pill is dropped from a retry's wire, with no envelope.
+    let wire = super::retry_wire_blocks_with_notes(&display, &[], &[]);
+    assert_eq!(wire.len(), 1, "{wire:?}");
+    assert_eq!(wire[0]["text"].as_str().map(str::trim), Some("see"));
+    // A prompt that was only that pill leaves nothing to send.
+    let only = vec![json!({ "type": "text", "text": token.clone() })];
+    assert!(super::retry_wire_blocks_with_notes(&only, &[], &[]).is_empty());
+}
+
+#[test]
+fn note_contexts_cap_in_utf16_units_like_react() {
+    let note = |id: &str, kind, excerpt: Option<&str>, comment: &str| model::notes::ThreadNote {
+        id: id.into(),
+        chat_id: "chat".into(),
+        kind,
+        color: model::notes::NoteColor::Amber,
+        excerpt: excerpt.map(Into::into),
+        comment: comment.into(),
+        ..model::notes::ThreadNote::default()
+    };
+    let emoji = "\u{1f600}".repeat(5_000);
+    let js_len = |text: &str| text.encode_utf16().count();
+    let pills = |a: &str, b: &str| format!("{} {}", super::doc::note_token(a, a), super::doc::note_token(b, b));
+    // Two 5,000-emoji notes are 20,000 UTF-16 units: React shares the 16,000 budget and
+    // sends 7,998 + 7,998 (`resolveNoteContexts` run on the same input).
+    let freeform = model::notes::NoteKind::Freeform;
+    let notes = [note("A", freeform, None, &emoji), note("B", freeform, None, &emoji)];
+    let blocks = super::send::resolve_note_contexts(&pills("A", "B"), &notes);
+    let lens: Vec<usize> = blocks.iter().map(|b| js_len(b["text"].as_str().unwrap_or_default())).collect();
+    assert_eq!(lens, [7_998, 7_998]);
+    assert_eq!(lens.iter().sum::<usize>(), 15_996);
+    assert!(lens.iter().sum::<usize>() <= super::send::NOTE_CONTEXT_CHARS);
+    let text = blocks[0]["text"].as_str().unwrap_or_default();
+    assert!(text.ends_with("\u{1f600}…\n\n[This note was shortened to fit the message: 2187 characters left out.]\n</troupe-note>"), "{text}");
+    // An excerpt note shares the same way: 7,997 + 7,998 in React.
+    let excerpt = model::notes::NoteKind::Excerpt;
+    let notes = [note("E", excerpt, Some(&emoji), ""), note("B", freeform, None, &emoji)];
+    let blocks = super::send::resolve_note_contexts(&pills("E", "B"), &notes);
+    let lens: Vec<usize> = blocks.iter().map(|b| js_len(b["text"].as_str().unwrap_or_default())).collect();
+    assert_eq!(lens, [7_997, 7_998]);
+    let text = blocks[0]["text"].as_str().unwrap_or_default();
+    assert!(text.contains("2199 characters left out"), "{text}");
+    // An odd budget never splits a surrogate pair: the cut lands on a char boundary.
+    let body = super::send::note_envelope_body(&note("A", freeform, None, &emoji), 101);
+    assert!(js_len(&body) <= 101, "{body}");
+    assert!(body.starts_with("\u{1f600}"), "{body}");
+}
+
+#[test]
+fn note_labels_are_capped_and_control_bytes_never_enter_a_token() {
+    let token = super::doc::note_token("  one\u{e010}\n[two]  ".repeat(8).as_str(), "note_2-x");
+    let inner = &token[3..token.len() - 3];
+    let (label, _) = inner.rsplit_once('\u{1f}').unwrap_or_default();
+    assert!(label.chars().count() <= 40, "{label}");
+    assert!(!inner.contains(['\u{e000}', '\u{e001}', '\u{e010}', '\u{e011}', '[', ']']));
+    assert!(token.ends_with("\u{1f}note_2-x\u{e011}"));
+}
+
 fn image_block() -> Value {
     json!({ "type": "image", "mimeType": "image/png", "data": "AA==" })
 }

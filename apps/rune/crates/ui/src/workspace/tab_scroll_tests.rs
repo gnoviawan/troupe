@@ -42,6 +42,10 @@ fn view(s: &S, cx: &mut Cx<S>) -> El {
             title: &|_| None,
             badge: &|_| 0,
             glyph: &|_| None,
+            chat_tab: &|_| super::ChatTab::default(),
+            editor_busy: &|_| false,
+            terminal_closing: &|_| false,
+            reload_blocked: &|_| None,
             dark: true,
             caption: 0.0,
         },
@@ -156,6 +160,49 @@ fn wheel_target_leaves_horizontal_modified_and_fitting_wheels_alone() {
     let ctrl = Mods { ctrl: true, ..Mods::default() };
     assert_eq!(wheel_target(0.0, 500.0, &WheelEvent::new(0.0, -40.0).mods(ctrl)), None, "Ctrl + wheel zooms");
     assert_eq!(wheel_target(490.0, 500.0, &WheelEvent::new(0.0, -40.0)), Some(500.0));
+}
+
+#[test]
+fn activating_an_offscreen_tab_reveals_it_clear_of_the_edge_fade() {
+    let mut rt = pane(14);
+    let active = format!("edit-{}", path(10));
+    rt.update(|s, tx| {
+        s.ws.select("left", &active);
+        s.ws.reveal_active_tabs(tx);
+    });
+    settle(&mut rt);
+    let shown = rect(&rt, &tab(10));
+    let bar = rect(&rt, "tab-scroll-left");
+    let clear_right = bar[0] + bar[2] - (shown[0] + shown[2]);
+    assert!((clear_right - 32.0).abs() < 1.0, "tab stops clear of the right fade: {shown:?} in {bar:?}");
+
+    let active = format!("edit-{}", path(2));
+    rt.update(|s, tx| {
+        s.ws.select("left", &active);
+        s.ws.reveal_active_tabs(tx);
+    });
+    settle(&mut rt);
+    let shown = rect(&rt, &tab(2));
+    let clear_left = shown[0] - bar[0];
+    assert!((clear_left - 32.0).abs() < 1.0, "tab stops clear of the left fade: {shown:?} in {bar:?}");
+}
+
+#[test]
+fn a_revealed_active_tab_is_not_chased_after_the_user_scrolls_away() {
+    let mut rt = pane(14);
+    let active = format!("edit-{}", path(10));
+    rt.update(|s, tx| {
+        s.ws.select("left", &active);
+        s.ws.reveal_active_tabs(tx);
+    });
+    settle(&mut rt);
+    let revealed = rect(&rt, &tab(10))[0];
+
+    let bar = rect(&rt, "tab-scroll-left");
+    rt.wheel_xy(bar[0] + bar[2] / 2.0, bar[1] + bar[3] / 2.0, 0.0, 120.0);
+    rt.update(|s, tx| s.ws.reveal_active_tabs(tx));
+    settle(&mut rt);
+    assert!(rect(&rt, &tab(10))[0] > revealed + 100.0, "the user's scroll back wins over the one reveal");
 }
 
 #[test]

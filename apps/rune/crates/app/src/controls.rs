@@ -218,20 +218,12 @@ impl State {
         models_of(&self.chat.acp.sessions.get(session_id)?.rest)
     }
 
-    /// A chat's modes for the mode chip.
+    /// A composer's modes for the mode chip: a chat's own, or the launcher agent's.
     pub(crate) fn mode_view(&self, host: &Host) -> Option<ModeView> {
-        let Host::Chat(id) = host else { return None };
-        let own = self.chat.acp.sessions.get(id)?;
-        let not_null = |s: &model::acp::types::Session| s.rest.get("modes").filter(|m| !m.is_null()).cloned();
-        // An armed switch shows its target's modes, current at the pick it holds
-        // (`armedOptions ? armedOptions.modes : session.modes`).
-        let armed = self.chat.acp.switch_target_session(id).and_then(not_null).map(|mut modes| {
-            if let Some(pick) = own.rest.get("switching").and_then(|sw| sw.pointer("/pendingOptions/modeId")).filter(|m| m.is_string()) {
-                modes["currentModeId"] = pick.clone();
-            }
-            modes
-        });
-        let modes = &armed.or_else(|| not_null(own))?;
+        let modes = &match host {
+            Host::Chat(id) => self.chat_modes(id)?,
+            Host::Launcher(_) => self.launcher_modes(host)?,
+        };
         let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
         let rows: Vec<ModeRow> = modes
             .get("availableModes")
@@ -246,6 +238,20 @@ impl State {
             agent_name: self.shown_agent_name(host),
             open: self.draft(host).is_some_and(|d| d.mode_open),
         })
+    }
+
+    fn chat_modes(&self, id: &str) -> Option<Value> {
+        let own = self.chat.acp.sessions.get(id)?;
+        let not_null = |s: &model::acp::types::Session| s.rest.get("modes").filter(|m| !m.is_null()).cloned();
+        // An armed switch shows its target's modes, current at the pick it holds
+        // (`armedOptions ? armedOptions.modes : session.modes`).
+        let armed = self.chat.acp.switch_target_session(id).and_then(not_null).map(|mut modes| {
+            if let Some(pick) = own.rest.get("switching").and_then(|sw| sw.pointer("/pendingOptions/modeId")).filter(|m| m.is_string()) {
+                modes["currentModeId"] = pick.clone();
+            }
+            modes
+        });
+        armed.or_else(|| not_null(own))
     }
 
     /// A chat's context window for the ring (`sessionUsage`), shown once the user wrote.
@@ -318,7 +324,7 @@ impl State {
             }
             ControlAct::Mode(mode_id) => {
                 self.draft_mut(host).mode_open = false;
-                let Host::Chat(session) = host else { return };
+                let Host::Chat(session) = host else { return self.launcher_mode_pick(host, mode_id) };
                 // An armed switch takes the pick for its target (`handleSetMode`).
                 if self.armed_config(session).is_some() {
                     log::info!("[composer] chat {session} picks mode {mode_id} for its switch");

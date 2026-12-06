@@ -28,7 +28,8 @@ pub(super) async fn run_command_loop(
     profile: AgentRuntimeProfile,
     terminals: Arc<Mutex<crate::acp::terminal::TerminalRegistry>>,
 ) -> Result<(), agent_client_protocol::Error> {
-    // Step 1: handshake, bounded by INIT_TIMEOUT so a silent agent can never
+    // Step 1: handshake, bounded by the profile's init budget
+    // (`initialize_timeout`: 30s, longer for slow-starting agents) so a silent agent can never
     // wedge `acp_spawn_agent` forever (H1). On timeout we report the failure
     // and return; returning ends `main_fn`, which tears the connection down and
     // kills the child via the SDK's `ChildGuard`.
@@ -46,7 +47,7 @@ pub(super) async fn run_command_loop(
         }
     };
     let init_outcome =
-        tokio::time::timeout(INIT_TIMEOUT, cx.send_request(init_message).block_task()).await;
+        tokio::time::timeout(profile.init_timeout, cx.send_request(init_message).block_task()).await;
     let (supports_session_close, api_key_shapes) = match init_outcome {
         Ok(Ok(value)) => {
             let response: InitializeResponse = match serde_json::from_value(value) {
@@ -110,7 +111,7 @@ pub(super) async fn run_command_loop(
             return Err(e);
         }
         Err(_) => {
-            let message = format!("initialize timed out after {INIT_TIMEOUT:?}");
+            let message = format!("initialize timed out after {:?}", profile.init_timeout);
             let _ = init_tx.send(Err(message.clone()));
             return Err(agent_client_protocol::Error::internal_error().data(message));
         }

@@ -189,11 +189,45 @@ function agentText(message: ChatMessage): string {
   return text
 }
 
+/** `hasSubstantiveText` per message object (same identity contract as `agentTextCache`). */
+const substantiveTextCache = new WeakMap<ChatMessage, boolean>()
+
 function hasSubstantiveText(message: ChatMessage): boolean {
-  return message.blocks.some((block) => {
+  const cached = substantiveTextCache.get(message)
+  if (cached !== undefined) return cached
+  const substantive = message.blocks.some((block) => {
     if (block.type !== 'text') return false
     return stripTermulPlanFences(block.text ?? '').trim().length > 0
   })
+  substantiveTextCache.set(message, substantive)
+  return substantive
+}
+
+/**
+ * The joined agent text of one turn, cached by the turn's first agent message
+ * and reused while the turn's agent messages are the same objects. Without it
+ * every timeline rebuild (each stream flush) re-joined every turn in the
+ * window into a fresh string.
+ */
+const turnTextCache = new WeakMap<ChatMessage, { messages: ChatMessage[]; text: string }>()
+
+function joinedTurnText(agentMessages: ChatMessage[]): string {
+  const head = agentMessages[0]
+  if (!head) return ''
+  const cached = turnTextCache.get(head)
+  if (
+    cached &&
+    cached.messages.length === agentMessages.length &&
+    cached.messages.every((message, i) => message === agentMessages[i])
+  ) {
+    return cached.text
+  }
+  const text = agentMessages
+    .map(agentText)
+    .filter((part) => part.length > 0)
+    .join('\n\n')
+  turnTextCache.set(head, { messages: agentMessages, text })
+  return text
 }
 
 function hasMediaContent(message: ChatMessage): boolean {
@@ -347,11 +381,11 @@ export function groupTurnActivity(items: TimelineItem[], activeTurn: boolean): T
         !(index === turn.length - 1 && item.message.streaming)
       )
     })
-    const allAgentText = turn
-      .filter((item) => item.kind === 'message' && item.message.role === 'agent')
-      .map((item) => (item.kind === 'message' ? agentText(item.message) : ''))
-      .filter((text) => text.length > 0)
-      .join('\n\n')
+    const allAgentText = joinedTurnText(
+      turn.flatMap((item) =>
+        item.kind === 'message' && item.message.role === 'agent' ? [item.message] : []
+      )
+    )
 
     if (user) out.push(user)
 

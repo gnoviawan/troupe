@@ -53,7 +53,7 @@ pub use teardown::session_dir;
 use super::budgets::Deadline;
 use super::engine::events::{DownloadSize, NavPolicy, NavVerdict, TabEvent, TabEvents, TabRole};
 use super::engine::{self, BrowserEngine, EngineFacts};
-use super::{BrowserCall, BrowserHost, HostFuture, TabCreateError};
+use super::{BrowserCall, BrowserHost, HostFuture, TabConsolePage, TabCreateError};
 use crate::acp::events as acp_events;
 use crate::browser_tab_manager::{BrowserBounds, BrowserTabManager};
 use crate::web::EventSink;
@@ -517,19 +517,43 @@ impl BrowserHost for DesktopBrowserHost {
         Box::pin(async move {
             let value = self
                 .engine
-                .evaluate(
-                    label,
-                    engine::assets::drain_annotation_outbox(
-                        "termul-agentation-host",
-                        "data-troupe-outbox",
-                    ),
-                )
+                .evaluate(label, engine::assets::drain_annotation_outbox())
                 .await
                 .map_err(|err| format!("outbox drain failed: {:?}", err.kind))?;
             Ok(match value {
                 serde_json::Value::Array(items) => items,
                 _ => Vec::new(),
             })
+        })
+    }
+
+    fn mount_annotation_overlay<'a>(
+        &'a self,
+        label: &'a str,
+        nonce: &'a str,
+        endpoint: Option<&'a str>,
+    ) -> HostFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            let script = engine::assets::mount_annotation_overlay(label, nonce, endpoint);
+            match self.engine.evaluate(label, script).await {
+                Ok(serde_json::Value::Bool(true)) => Ok(()),
+                Ok(_) => Err("annotation overlay did not mount".to_string()),
+                Err(err) => Err(format!("annotation overlay mount failed: {:?}", err.kind)),
+            }
+        })
+    }
+
+    fn annotation_command<'a>(
+        &'a self,
+        label: &'a str,
+        command: serde_json::Value,
+    ) -> HostFuture<'a, Result<bool, String>> {
+        Box::pin(async move {
+            let script = engine::assets::annotation_command(command);
+            match self.engine.evaluate(label, script).await {
+                Ok(value) => Ok(value == serde_json::Value::Bool(true)),
+                Err(err) => Err(format!("annotation command failed: {:?}", err.kind)),
+            }
         })
     }
 
@@ -562,6 +586,20 @@ impl BrowserHost for DesktopBrowserHost {
 
     fn tab_view(&self, label: &str) -> Option<TabView> {
         self.registry.lock().view(label)
+    }
+
+    fn tab_console<'a>(
+        &'a self,
+        label: &'a str,
+        cursor: u64,
+        limit: usize,
+    ) -> HostFuture<'a, Result<TabConsolePage, String>> {
+        Box::pin(async move {
+            // Page-shim engines buffer the console in the page: pull it first,
+            // as the agent's console verb does on every read.
+            self.pull_console(label).await;
+            self.console_page(label, cursor, limit)
+        })
     }
 
     fn session_stopped(&self, session_id: &str) -> bool {

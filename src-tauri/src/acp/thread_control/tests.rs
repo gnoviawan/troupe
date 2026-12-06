@@ -1,0 +1,305 @@
+use super::*;
+use crate::acp::session_persistence::PersistedSessionStatus;
+
+fn entry(id: &str, project: Option<&str>, last_activity_at: u64) -> SessionIndexEntry {
+    SessionIndexEntry {
+        storage_key: format!("key-{id}"),
+        session_id: id.to_string(),
+        stable_agent_namespace: None,
+        runtime_agent_id: None,
+        project_id: project.map(str::to_string),
+        cwd: "/w".into(),
+        title: None,
+        title_source: None,
+        created_at: last_activity_at,
+        last_activity_at,
+        status: PersistedSessionStatus::Closed,
+        message_count: 0,
+        tool_count: 0,
+        last_seq: 0,
+        discovered: false,
+        resume_eligible: false,
+        worktree_path: None,
+        worktree_branch: None,
+        model_id: None,
+        model_name: None,
+        log_epoch: None,
+        continued_from: None,
+        kind: SessionKind::Project,
+        quick_chat_id: None,
+        started_by: None,
+    }
+}
+
+fn with_agent(mut entry: SessionIndexEntry, namespace: &str) -> SessionIndexEntry {
+    entry.stable_agent_namespace = Some(namespace.to_string());
+    entry
+}
+
+#[test]
+fn a_chat_with_no_live_agent_is_stopped_whatever_else_is_set() {
+    assert_eq!(derive_status(false, true, true), ThreadStatus::Stopped);
+    assert_eq!(derive_status(false, false, false), ThreadStatus::Stopped);
+}
+
+#[test]
+fn a_pending_request_wins_over_a_running_turn() {
+    assert_eq!(derive_status(true, true, true), ThreadStatus::NeedsYou);
+    assert_eq!(derive_status(true, false, true), ThreadStatus::NeedsYou);
+}
+
+#[test]
+fn a_live_chat_is_working_while_busy_and_idle_otherwise() {
+    assert_eq!(derive_status(true, true, false), ThreadStatus::Working);
+    assert_eq!(derive_status(true, false, false), ThreadStatus::Idle);
+}
+
+#[test]
+fn the_default_agent_is_the_one_of_the_projects_newest_chat() {
+    let entries = vec![
+        with_agent(entry("a", Some("p1"), 10), "config:claude"),
+        with_agent(entry("b", Some("p1"), 30), "config:codex"),
+        with_agent(entry("c", Some("p2"), 50), "config:gemini"),
+    ];
+    assert_eq!(default_agent(&entries, "p1").as_deref(), Some("codex"));
+    assert_eq!(default_agent(&entries, "p2").as_deref(), Some("gemini"));
+}
+
+#[test]
+fn there_is_no_default_agent_without_a_saved_config_or_a_chat() {
+    let entries = vec![with_agent(entry("a", Some("p1"), 10), "discovered:claude")];
+    assert_eq!(default_agent(&entries, "p1"), None);
+    assert_eq!(default_agent(&entries, "p2"), None);
+    assert_eq!(default_agent(&[entry("b", Some("p3"), 1)], "p3"), None);
+}
+
+#[test]
+fn a_newer_chat_without_a_saved_config_does_not_hide_an_older_one_with_it() {
+    let entries = vec![
+        with_agent(entry("a", Some("p1"), 10), "config:claude"),
+        with_agent(entry("b", Some("p1"), 30), "discovered:codex"),
+    ];
+    assert_eq!(default_agent(&entries, "p1").as_deref(), Some("claude"));
+}
+
+#[test]
+fn listing_keeps_project_chats_newest_first_and_drops_quick_and_worker_chats() {
+    let mut quick = entry("quick", Some("p1"), 90);
+    quick.kind = SessionKind::Quick;
+    let mut worker = entry("worker", Some("p1"), 80);
+    worker.started_by = Some("parent".into());
+    let entries = vec![
+        entry("old", Some("p1"), 10),
+        quick,
+        worker,
+        entry("new", Some("p1"), 40),
+        entry("other", Some("p2"), 70),
+    ];
+    let ids = |listed: Vec<SessionIndexEntry>| {
+        listed.into_iter().map(|e| e.session_id).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        ids(listable(entries.clone(), Some("p1"), 10)),
+        ["new", "old"]
+    );
+    assert_eq!(
+        ids(listable(entries.clone(), None, 10)),
+        ["other", "new", "old"]
+    );
+    assert_eq!(ids(listable(entries, None, 2)), ["other", "new"]);
+}
+
+#[test]
+fn a_summary_keeps_short_text_and_cuts_long_text_on_a_character_boundary() {
+    assert_eq!(summarize("  done  ", 10), "done");
+    assert_eq!(summarize("ünïcödé text here", 8), "ünïcödé…");
+    assert_eq!(summarize("one two three", 4), "one…");
+    assert!(
+        summarize(&"x".repeat(700), 600).chars().count() <= 600,
+        "the ellipsis counts"
+    );
+}
+
+#[test]
+fn every_error_has_a_stable_code_and_a_next_step() {
+    let errors = [
+        ThreadControlError::Unavailable,
+        ThreadControlError::UnknownProject("p".into()),
+        ThreadControlError::ProjectBusy("p".into()),
+        ThreadControlError::NoAgent("p".into()),
+        ThreadControlError::UnknownAgent("a".into()),
+        ThreadControlError::EmptyPrompt,
+        ThreadControlError::TooManyRunning,
+        ThreadControlError::UnknownThread("t".into()),
+        ThreadControlError::Busy("t".into()),
+        ThreadControlError::Stopped("t".into()),
+        ThreadControlError::UnknownApproval("r".into()),
+        ThreadControlError::ApprovalOption("o".into()),
+        ThreadControlError::AnswerInTroupe("r".into()),
+        ThreadControlError::Failed("boom".into()),
+    ];
+    let codes: HashSet<_> = errors.iter().map(ThreadControlError::code).collect();
+    assert_eq!(codes.len(), errors.len());
+    for error in &errors {
+        assert!(!error.message().is_empty());
+    }
+    assert!(ThreadControlError::UnknownProject("p".into())
+        .message()
+        .contains("list_projects"));
+    assert!(ThreadControlError::UnknownAgent("a".into())
+        .message()
+        .contains("list_agents"));
+}
+
+#[test]
+fn status_serializes_snake_case_for_the_wire() {
+    assert_eq!(
+        serde_json::to_value(ThreadStatus::NeedsYou).unwrap(),
+        "needs_you"
+    );
+    assert_eq!(
+        serde_json::to_value(ThreadStatus::Working).unwrap(),
+        "working"
+    );
+}
+
+#[test]
+fn projects_come_from_the_registry_without_archived_ones() {
+    use crate::web::project_registry::ProjectSummary;
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let relay = Arc::new(WsRelaySink::new());
+    let acp = Arc::new(AcpManager::new(vec![]));
+    let control = ThreadControl::new(&acp, &relay, runtime.handle());
+    let registry = Arc::new(ProjectRegistry::new());
+    registry.set(
+        vec![
+            ProjectSummary {
+                id: "p1".into(),
+                name: "Troupe".into(),
+                color: "blue".into(),
+                path: Some("/work/troupe".into()),
+                is_archived: false,
+                is_default: true,
+            },
+            ProjectSummary {
+                id: "p2".into(),
+                name: "Old".into(),
+                color: "gray".into(),
+                path: Some("/work/old".into()),
+                is_archived: true,
+                is_default: false,
+            },
+        ],
+        Some("p1".into()),
+    );
+    control.set_registry_for_test(registry);
+    assert_eq!(
+        control.list_projects(),
+        vec![ProjectInfo {
+            project_id: "p1".into(),
+            name: "Troupe".into(),
+            path: Some("/work/troupe".into()),
+            is_default: true,
+        }]
+    );
+}
+
+#[test]
+fn starts_in_flight_count_against_the_running_cap_and_free_their_place_when_done() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let relay = Arc::new(WsRelaySink::new());
+    let acp = Arc::new(AcpManager::new(vec![]));
+    let control = ThreadControl::new(&acp, &relay, runtime.handle());
+    runtime.block_on(async {
+        let mut held = Vec::new();
+        for _ in 0..MAX_RUNNING_THREADS {
+            held.push(
+                control
+                    .reserve_running(&acp)
+                    .await
+                    .expect("a place is free"),
+            );
+        }
+        assert!(matches!(
+            control.reserve_running(&acp).await,
+            Err(ThreadControlError::TooManyRunning)
+        ));
+        held.pop();
+        assert!(
+            control.reserve_running(&acp).await.is_ok(),
+            "a finished start frees its place"
+        );
+    });
+}
+
+#[test]
+fn an_approval_carries_its_title_and_options_from_the_request() {
+    let request = serde_json::json!({
+        "requestId": "perm-1",
+        "sessionId": "s",
+        "toolCall": {"title": "Run bun test", "kind": "execute"},
+        "options": [
+            {"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+            {"optionId": "deny", "name": "Deny", "kind": "reject_once"},
+            {"name": "no id"}
+        ]
+    });
+    assert_eq!(
+        approval_from_request(&request),
+        Some(Approval {
+            request_id: "perm-1".into(),
+            title: Some("Run bun test".into()),
+            options: vec![
+                ApprovalOption {
+                    option_id: "allow".into(),
+                    name: "Allow".into(),
+                    kind: Some("allow_once".into()),
+                },
+                ApprovalOption {
+                    option_id: "deny".into(),
+                    name: "Deny".into(),
+                    kind: Some("reject_once".into()),
+                },
+            ],
+        })
+    );
+    assert_eq!(
+        approval_from_request(&serde_json::json!({"options": []})),
+        None,
+        "no requestId, no approval"
+    );
+    let empty = approval_from_request(&serde_json::json!({"requestId": "r2", "options": []}))
+        .expect("a request with no options is still listed");
+    assert!(empty.options.is_empty());
+}
+
+#[test]
+fn a_started_chat_keeps_the_projects_own_mcp_servers_and_adds_the_hosts() {
+    let server = |name: &str, command: &str| -> agent_client_protocol::schema::v1::McpServer {
+        serde_json::from_value(serde_json::json!({
+            "name": name, "command": command, "args": [], "env": []
+        }))
+        .expect("an stdio MCP server")
+    };
+    let merged = super::merge_servers(
+        vec![server("github", "project-github")],
+        vec![
+            server("github", "host-github"),
+            server("linear", "host-linear"),
+        ],
+    );
+    let names: Vec<String> = merged
+        .iter()
+        .map(|s| {
+            serde_json::to_value(s).unwrap()["name"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    assert_eq!(names, ["github", "linear"]);
+    assert_eq!(
+        serde_json::to_value(&merged[0]).unwrap()["command"],
+        "project-github"
+    );
+}

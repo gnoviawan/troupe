@@ -11,6 +11,7 @@
 mod normalize;
 pub mod account_chip;
 pub mod agents;
+pub mod custom_agents;
 pub mod accounts;
 pub mod limits;
 pub mod browser;
@@ -26,6 +27,7 @@ pub mod project_accounts;
 pub mod project;
 pub mod routes;
 pub mod subagents;
+pub mod troupe_mcp;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};

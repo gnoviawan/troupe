@@ -1,15 +1,17 @@
 import { motion, useReducedMotion } from 'framer-motion'
-import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { type Components, Streamdown } from 'streamdown'
 import { ConfirmedExternalLink } from '@/components/external-link/ExternalLinkConfirm'
 import { ArrowDown, Brain, ChevronRight, Maximize2, Minimize2 } from '@/components/icons'
 import { CollapseExpandMotion } from '@/components/ui/collapse-expand-motion'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Marker, MarkerContent, MarkerIcon } from '@/components/ui/marker'
+import { useThrottledStreamingText } from '@/hooks/use-throttled-streaming-text'
 import type { ContentBlock } from '@/lib/acp-api'
 import { cn } from '@/lib/utils'
 import type { ChatMessage } from '@/stores/acp-store'
 import { CHAT_HIT_MIN_H, CHAT_ROW_MIN_H } from './chat-layout'
+import { parseMarkdownBlocksKeepingReferences } from './chat-markdown-images'
 import { CHEVRON_TRANSITION } from './chat-motion'
 import { ThinkingStatus } from './ThinkingStatus'
 
@@ -192,8 +194,11 @@ function useThinkingAutoScroll(opts: { enabled: boolean; expanded: boolean }): {
 function ThoughtGroupComponent({ messages, isLiveTail }: ThoughtGroupProps): React.JSX.Element {
   const reduced = useReducedMotion() ?? false
   const isStreaming = isLiveTail && messages.some((m) => m.streaming)
-  const text = thoughtTexts(messages)
-  const lines = text.split('\n').filter((l) => l.trim().length > 0).length
+  // Same 10 Hz value throttle as the reply prose: the whole thought re-parsed
+  // on every store flush (~33 Hz) while it streamed.
+  const text = useThrottledStreamingText(thoughtTexts(messages), isStreaming)
+  const lines = useMemo(() => text.split('\n').filter((l) => l.trim().length > 0).length, [text])
+  const markdown = useMemo(() => thoughtMarkdown(text), [text])
 
   const [open, setOpen] = useState(false)
   const [expanded, setExpanded] = useState(false)
@@ -278,16 +283,18 @@ function ThoughtGroupComponent({ messages, isLiveTail }: ThoughtGroupProps): Rea
                   className="thought-markdown min-w-0"
                   data-external-link-scope={messages[0] ? `thought:${messages[0].id}` : ''}
                 >
+                  {/* Always block mode, so settling keeps the rendered blocks. */}
                   <Streamdown
-                    mode={isStreaming ? 'streaming' : 'static'}
+                    mode="streaming"
                     isAnimating={isStreaming}
                     parseIncompleteMarkdown={isStreaming}
                     animated={false}
                     controls={false}
                     components={THOUGHT_COMPONENTS}
                     linkSafety={LINK_SAFETY_OFF}
+                    parseMarkdownIntoBlocksFn={parseMarkdownBlocksKeepingReferences}
                   >
-                    {thoughtMarkdown(text)}
+                    {markdown}
                   </Streamdown>
                 </div>
               </div>

@@ -8,6 +8,10 @@ test('the canvas loads with no console errors', async ({ page }) => {
 })
 
 test('every registry entry renders its preview', async ({ page }) => {
+  // Checks every registry entry in turn, so its run time grows with the
+  // registry: on CI it already took 17-30s against the 30s default and timed
+  // out at 31s. Budget for the walk, not for one page load.
+  test.setTimeout(90_000)
   await openCanvas(page)
   const entries = await readRegistry(page)
   expect(entries.length).toBeGreaterThan(0)

@@ -1241,6 +1241,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7c74b8349d32d297c9134b8c88677813a227df8f779daa29bfc29c183fe3dca6"
 
 [[package]]
+name = "constant_time_eq"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7"
+dependencies = [
+ "rustversion",
+]
+
+[[package]]
 name = "convert_case"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4883,6 +4892,7 @@ dependencies = [
  "cfg-if",
  "cfg_aliases 0.2.2",
  "libc",
+ "memoffset 0.9.1",
 ]
 
 [[package]]
@@ -6833,11 +6843,14 @@ dependencies = [
  "chrono",
  "futures",
  "http",
+ "http-body",
+ "http-body-util",
  "indexmap 2.14.0",
  "oauth2",
  "pastey",
  "pin-project-lite",
  "process-wrap",
+ "rand 0.10.2",
  "reqwest 0.13.4",
  "rmcp-macros",
  "schemars 1.2.2",
@@ -6848,6 +6861,7 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "tokio-util",
+ "tower-service",
  "tracing",
  "url",
  "uuid",
@@ -8887,6 +8901,7 @@ dependencies = [
 name = "termul-manager"
 version = "0.6.0"
 dependencies = [
+ "aes-gcm",
  "agent-client-protocol",
  "anyhow",
  "async-process",
@@ -8906,6 +8921,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.2.17",
  "gtk",
+ "hkdf 0.12.4",
  "hmac 0.13.0",
  "javascriptcore-rs",
  "keyring 3.6.3",
@@ -8914,6 +8930,7 @@ dependencies = [
  "log",
  "memchr",
  "minisign-verify",
+ "nix 0.31.3",
  "notify",
  "notify-rust",
  "oauth2",
@@ -8921,6 +8938,7 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "objc2-web-kit",
+ "p256",
  "parking_lot",
  "percent-encoding",
  "portable-pty",
@@ -8928,6 +8946,7 @@ dependencies = [
  "raw-window-handle",
  "regex",
  "reqwest 0.13.4",
+ "ring",
  "rmcp",
  "rusqlite",
  "russh",
@@ -8968,6 +8987,7 @@ dependencies = [
  "tracing-subscriber",
  "troupe-comu-engine",
  "troupe-protocol",
+ "troupe-update",
  "url",
  "uuid",
  "webkit2gtk",
@@ -9530,6 +9550,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "troupe-update"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "flate2",
+ "minisign-verify",
+ "serde",
+ "sha2 0.10.9",
+ "tar",
+ "url",
+ "zip 9.8.2",
+]
+
+[[package]]
 name = "try-lock"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9594,6 +9629,12 @@ dependencies = [
  "sha1 0.11.0",
  "thiserror 2.0.21",
 ]
+
+[[package]]
+name = "typed-path"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ce898823d8cd0f028662d2f349694b1af0a5cc9be83f1d213a00d3147445e1e"
 
 [[package]]
 name = "typeid"
@@ -11452,7 +11493,7 @@ dependencies = [
  "aes 0.8.4",
  "arbitrary",
  "bzip2",
- "constant_time_eq",
+ "constant_time_eq 0.3.1",
  "crc32fast",
  "crossbeam-utils",
  "deflate64",
@@ -11483,6 +11524,25 @@ dependencies = [
  "crc32fast",
  "indexmap 2.14.0",
  "memchr",
+]
+
+[[package]]
+name = "zip"
+version = "9.8.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2d8dbe089cf6b0448b78f5fc50139ab5aaa40d08ac07cdc1baf2c13add35fcce"
+dependencies = [
+ "constant_time_eq 0.6.2",
+ "crc32fast",
+ "flate2",
+ "getrandom 0.4.3",
+ "indexmap 2.14.0",
+ "libc",
+ "memchr",
+ "nix 0.31.3",
+ "typed-path",
+ "windows-sys 0.61.2",
+ "zeroize",
 ]
 
 [[package]]

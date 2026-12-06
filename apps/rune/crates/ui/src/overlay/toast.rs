@@ -38,6 +38,8 @@ pub struct Toast {
     pub until: Option<f64>,
     /// No timer (`duration: Infinity`): it stays until closed or its action runs.
     pub sticky: bool,
+    /// Seconds it stays once shown (`duration`), [`DURATION`] unless set.
+    pub duration: f64,
 }
 
 /// The toasts raised and not yet gone, oldest first.
@@ -59,6 +61,7 @@ impl Toasts {
             action: None,
             until: None,
             sticky: false,
+            duration: DURATION,
         });
         self.settle(now);
         self.next
@@ -71,7 +74,17 @@ impl Toasts {
             if i < waiting || t.sticky {
                 t.until = None;
             } else if t.until.is_none() {
-                t.until = Some(now + DURATION);
+                t.until = Some(now + t.duration);
+            }
+        }
+    }
+
+    /// Toast `id` stays `seconds` once shown (`duration`), counted from `now` if it shows.
+    pub fn lasts(&mut self, id: u64, seconds: f64, now: f64) {
+        if let Some(t) = self.list.iter_mut().find(|t| t.id == id) {
+            t.duration = seconds;
+            if t.until.is_some() {
+                t.until = Some(now + seconds);
             }
         }
     }

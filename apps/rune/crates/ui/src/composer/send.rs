@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+use model::notes::js_len;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -180,14 +181,14 @@ pub fn compose(
 
 /// Whether a user message's display blocks carry pill tokens (private-use characters).
 pub fn has_pill_tokens(display: &[Value]) -> bool {
-    let token = |c: char| ('\u{E000}'..='\u{E00F}').contains(&c);
+    let token = |c: char| ('\u{E000}'..='\u{E011}').contains(&c);
     display
         .iter()
         .any(|b| b["type"] == "text" && b["text"].as_str().is_some_and(|t| t.contains(token)))
 }
 
 /// The token text of a user message's display blocks: its text blocks joined.
-fn display_token_text(display: &[Value]) -> String {
+pub fn display_token_text(display: &[Value]) -> String {
     display
         .iter()
         .filter(|b| b["type"] == "text")
@@ -237,6 +238,34 @@ pub fn retry_wire_blocks(display: &[Value], skills: &[(String, String)]) -> Vec<
     dedupe(blocks)
 }
 
+/// `retry_wire_blocks` plus the current `<troupe-note>` envelopes of its live note pills.
+/// A pill whose note was deleted is dropped from the wire (`liveNoteIds`).
+pub fn retry_wire_blocks_with_notes(display: &[Value], skills: &[(String, String)], notes: &[model::notes::ThreadNote]) -> Vec<Value> {
+    let pruned: Vec<Value> = display
+        .iter()
+        .map(|block| match block.get("text").and_then(Value::as_str).filter(|_| block["type"] == "text") {
+            Some(text) => {
+                let kept = wire::replace_note_tokens(text, |title, id| {
+                    if notes.iter().any(|note| note.id == id) { super::doc::note_token(title, id) } else { String::new() }
+                });
+                let mut block = block.clone();
+                block["text"] = Value::String(kept);
+                block
+            }
+            None => block.clone(),
+        })
+        .collect();
+    let display = pruned.as_slice();
+    let mut blocks = retry_wire_blocks(display, skills);
+    if has_pill_tokens(display) {
+        let token_text = display_token_text(display);
+        blocks.extend(resolve_note_contexts(&token_text, notes));
+    }
+    // A prompt that was only a deleted note's pill leaves nothing to send: no empty block.
+    blocks.retain(|b| b["type"] != "text" || b["text"].as_str().is_some_and(|t| !js_trim(t).is_empty()));
+    dedupe(blocks)
+}
+
 /// `fileMentionBlocks`: a `resource_link` per mentioned file (not folder), once per path.
 pub fn file_mention_blocks(value: &str) -> Vec<Value> {
     let mut seen = Vec::new();
@@ -263,6 +292,165 @@ pub fn file_mention_blocks(value: &str) -> Vec<Value> {
         seen.push(abs_path);
     }
     blocks
+}
+
+
+/// `NOTE_CONTEXT_CHARS`: total note characters (UTF-16 units, JS `length`) one send carries across all note pills.
+pub const NOTE_CONTEXT_CHARS: usize = 16_000;
+
+/// The longest prefix of `text` within `max` UTF-16 units, ending on a char boundary
+/// (never half a surrogate pair).
+fn js_prefix(text: &str, max: usize) -> &str {
+    let mut units = 0;
+    for (at, c) in text.char_indices() {
+        units += c.len_utf16();
+        if units > max {
+            return &text[..at];
+        }
+    }
+    text
+}
+
+/// `clip`: `text` cut to `max` UTF-16 units, an ellipsis marking the cut.
+fn clip(text: &str, max: usize) -> String {
+    if js_len(text) <= max {
+        return text.to_owned();
+    }
+    if max == 0 {
+        return String::new();
+    }
+    format!("{}…", js_prefix(text, max - 1).trim_end())
+}
+
+/// `fairShares`: split `budget` max-min fairly across items of `sizes`.
+pub fn fair_shares(sizes: &[usize], budget: usize) -> Vec<usize> {
+    let mut shares = vec![0; sizes.len()];
+    let mut left = budget;
+    let mut remaining = sizes.len();
+    let mut order: Vec<usize> = (0..sizes.len()).collect();
+    order.sort_by_key(|i| sizes[*i]);
+    for index in order {
+        if remaining == 0 {
+            break;
+        }
+        let share = sizes[index].min(left / remaining);
+        shares[index] = share;
+        left = left.saturating_sub(share);
+        remaining -= 1;
+    }
+    shares
+}
+
+fn format_note_body(note: &model::notes::ThreadNote, excerpt: &str, comment: &str, cut: usize) -> String {
+    let mut lines = Vec::<String>::new();
+    if note.kind == model::notes::NoteKind::Excerpt && note.excerpt.as_deref().is_some_and(|e| !e.is_empty()) {
+        lines.push(match note.source_author.as_deref().filter(|a| !a.is_empty()) {
+            Some(author) => format!("Excerpt (from {author}):"),
+            None => "Excerpt:".to_owned(),
+        });
+        if note.is_code {
+            let mut longest = 2usize;
+            let mut run = 0usize;
+            for c in excerpt.chars().chain(std::iter::once('x')) {
+                if c == '`' {
+                    run += 1;
+                } else {
+                    longest = longest.max(run);
+                    run = 0;
+                }
+            }
+            let fence = "`".repeat(longest + 1);
+            lines.push(fence.clone());
+            lines.push(excerpt.to_owned());
+            lines.push(fence);
+        } else {
+            lines.extend(excerpt.split('\n').map(|line| format!("> {line}")));
+        }
+    }
+    if !comment.is_empty() {
+        if !lines.is_empty() {
+            lines.push(String::new());
+            lines.push("User note:".to_owned());
+        }
+        lines.push(comment.to_owned());
+    }
+    if cut > 0 {
+        lines.push(String::new());
+        lines.push(format!("[This note was shortened to fit the message: {cut} characters left out.]"));
+    }
+    lines.join("\n")
+}
+
+/// `noteEnvelopeBody`: the excerpt/source/comment body in at most `limit` UTF-16 units, shortened never dropped.
+pub fn note_envelope_body(note: &model::notes::ThreadNote, limit: usize) -> String {
+    let excerpt = if note.kind == model::notes::NoteKind::Excerpt { note.excerpt.as_deref().unwrap_or("") } else { "" };
+    let comment = note.comment.trim();
+    let full = format_note_body(note, excerpt, comment, 0);
+    if js_len(&full) <= limit {
+        return full;
+    }
+    // Fair-share the text room after the fixed labels and line quoting. Iterate because a
+    // shortened body carries its closing count line too.
+    let fixed = js_len(&format_note_body(note, "", "", js_len(excerpt) + js_len(comment)));
+    // React's `excerpt.split('\n').length * 2`, for code and empty excerpts too.
+    let quote_lines = excerpt.split('\n').count() * 2;
+    let mut room = limit.saturating_sub(fixed + quote_lines);
+    let mut body = full;
+    for _ in 0..4 {
+        let shares = fair_shares(&[js_len(excerpt), js_len(comment)], room);
+        let kept_excerpt = clip(excerpt, shares[0]);
+        let kept_comment = clip(comment, shares[1]);
+        let cut = js_len(excerpt) + js_len(comment) - js_len(&kept_excerpt) - js_len(&kept_comment);
+        body = format_note_body(note, &kept_excerpt, &kept_comment, cut.max(1));
+        if js_len(&body) <= limit || room == 0 {
+            break;
+        }
+        room = room.saturating_sub(js_len(&body).saturating_sub(limit));
+    }
+    body
+}
+
+fn escape_attr(value: &str) -> String {
+    value.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+/// `noteEnvelope`: `<troupe-note>` plus intro, body and close tag.
+pub fn note_envelope(label: &str, note_id: &str, body: &str) -> String {
+    let safe = body.replace("</troupe-note>", "<\\/troupe-note>");
+    format!(
+        "<troupe-note id=\"{note_id}\" label=\"{}\">\nA note the user kept from this chat and mentioned in the message.\n{safe}\n</troupe-note>",
+        escape_attr(&crate::composer::doc::note_label_text(label))
+    )
+}
+
+/// `resolveNoteContexts`: one envelope text block per mentioned note still in `notes`, capped together.
+pub fn resolve_note_contexts(value: &str, notes: &[model::notes::ThreadNote]) -> Vec<serde_json::Value> {
+    let live: Vec<((String, String), &model::notes::ThreadNote, String)> = wire::note_refs(value)
+        .into_iter()
+        .filter_map(|r| {
+            notes.iter().find(|n| n.id == r.1).map(|note| {
+                let text = note_envelope(&r.0, &r.1, &note_envelope_body(note, usize::MAX));
+                (r, note, text)
+            })
+        })
+        .collect();
+    if live.is_empty() {
+        return Vec::new();
+    }
+    let sizes: Vec<usize> = live.iter().map(|(_, _, text)| js_len(text)).collect();
+    let shares = fair_shares(&sizes, NOTE_CONTEXT_CHARS);
+    live.iter()
+        .enumerate()
+        .map(|(i, ((label, id), note, text))| {
+            let text = if js_len(text) <= shares[i] {
+                text.clone()
+            } else {
+                let wrapper = js_len(&note_envelope(label, id, ""));
+                note_envelope(label, id, &note_envelope_body(note, shares[i].saturating_sub(wrapper)))
+            };
+            serde_json::json!({ "type": "text", "text": text })
+        })
+        .collect()
 }
 
 /// `dedupeAttachmentBlocks`: one `resource_link` per uri.
