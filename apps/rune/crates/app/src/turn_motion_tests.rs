@@ -1,7 +1,9 @@
 //! `TurnActivity` and `TurnSteps` in the app, fed by the host's `/ws` events as a window gets
 //! them: the chevron turns over 250 ms, the reader can fold a running turn, a running turn shows
 //! the live compaction or retry line, a long turn windows its steps under "Show N earlier steps",
-//! and a step new to the turn rises in (`RowReveal`). Reduced motion lands each at once.
+//! a step that arrived live rises in (`RowReveal`) and one already seen mounts in place, a
+//! folded turn's subagents show once its steps have left, and a tool card's result glides open
+//! and shut. Reduced motion lands each at once.
 
 use client::ws::Output;
 use rune::{App, AppSpec, Env, Runtime};
@@ -24,6 +26,11 @@ fn chat(reduced: bool) -> Runtime<State> {
     let spec = AppSpec { poll: Some(crate::poll), ..AppSpec::new("Troupe", (1280.0, 800.0), State::default, crate::view) };
     let mut rt = App::new(spec).init(move || slot.take().expect("one state")).headless_runtime((1280.0, 800.0), Env::new(true, 1.0));
     rt.set_system_reduced_motion(reduced);
+    // The enter window runs on a fixed clock the tests step (`Reader::enter_clock`).
+    rt.update_if(|s, _| {
+        s.chat.reader.enter_clock = Some(0.0);
+        true
+    });
     host(&mut rt, WsEventType::UserPrompt, json!({ "agentId": "agent-1", "sessionId": CHAT, "turnId": "t1", "content": [{ "type": "text", "text": "run the tests" }] }));
     tool(&mut rt, "run-0");
     settle(&mut rt);
@@ -60,7 +67,7 @@ fn narrate(rt: &mut Runtime<State>, words: &str) {
 fn key_starting(rt: &Runtime<State>, prefix: &str) -> String {
     rt.elements()
         .into_iter()
-        .filter_map(|e| e.key.filter(|k| k.starts_with(prefix) && !e.exiting))
+        .filter_map(|e| e.key.filter(|k| k.starts_with(prefix) && !k.ends_with("-unblur") && !e.exiting))
         .next()
         .unwrap_or_else(|| panic!("an element keyed {prefix}…"))
 }
@@ -199,4 +206,121 @@ fn under_reduced_motion_a_new_thought_shows_whole() {
     rt.frame(0.03);
     let key = key_starting(&rt, "step-activity:");
     assert_eq!(rt.presented(&key).expect("the new step is drawn").1, 1.0);
+}
+
+/// Moves the enter window's clock to `ms`.
+fn clock(rt: &mut Runtime<State>, ms: f64) {
+    rt.update_if(|s, _| {
+        s.chat.reader.enter_clock = Some(ms);
+        true
+    });
+}
+
+fn opacity(rt: &Runtime<State>, key: &str) -> f32 {
+    rt.presented(key).unwrap_or_else(|| panic!("{key} is drawn")).1
+}
+
+#[test]
+fn a_turn_reopened_after_the_enter_window_does_not_replay_its_steps() {
+    let mut rt = chat(false);
+    narrate(&mut rt, "first");
+    settle(&mut rt);
+    thought(&mut rt, "a new thought");
+    settle(&mut rt);
+    let key = key_starting(&rt, "step-activity:");
+    let toggle = header(&rt);
+    tap(&mut rt, &toggle);
+    settle(&mut rt);
+    clock(&mut rt, 1500.0);
+    tap(&mut rt, &toggle);
+    rt.frame(0.0);
+    rt.frame(0.03);
+    assert!(opacity(&rt, &key) > 0.999, "a step seen 1.5 s ago mounts in place: {}", opacity(&rt, &key));
+}
+
+#[test]
+fn a_member_that_joined_a_folded_run_mounts_in_place_when_it_opens() {
+    let mut rt = chat(false);
+    tool(&mut rt, "run-1");
+    settle(&mut rt);
+    clock(&mut rt, 1500.0);
+    tap(&mut rt, "run-run-0-toggle");
+    rt.frame(0.0);
+    rt.frame(0.03);
+    assert!(opacity(&rt, "run-run-0-step-run-1") > 0.999, "it arrived 1.5 s ago, while the run was folded");
+}
+
+#[test]
+fn steps_leaving_the_window_go_at_once() {
+    let mut rt = chat(false);
+    // The run (with the first thought), then 41 more steps: 42, two hidden.
+    for n in 0..21 {
+        thought(&mut rt, &format!("thinking {n}"));
+        narrate(&mut rt, &format!("step {n}"));
+    }
+    settle(&mut rt);
+    thought(&mut rt, "one more");
+    narrate(&mut rt, "and more");
+    rt.frame(0.0);
+    rt.frame(0.016);
+    let fading: Vec<String> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("step-activity:")))
+        .filter_map(|e| e.key)
+        .filter(|k| rt.presented(k).is_some_and(|(_, o)| o > 0.001))
+        .collect();
+    assert!(fading.is_empty(), "`RowReveal` has no exit: {fading:?}");
+}
+
+/// Subagent `a`, launched in the running turn.
+fn launch_subagent(rt: &mut Runtime<State>) {
+    let record = json!({ "id": "sub-a", "title": "Task a", "background": false, "source": "acp-rfd", "activity": "running", "end": null,
+        "caps": { "stop": "session-cancel", "transcript": "none", "liveProgress": false, "usage": false } });
+    host(rt, WsEventType::ToolCall, json!({ "agentId": "agent-1", "sessionId": CHAT, "toolCall": { "toolCallId": "a", "title": "Task", "kind": "think", "status": "in_progress", "subagent": record } }));
+    settle(rt);
+}
+
+#[test]
+fn a_folded_turn_shows_its_subagents_once_its_steps_have_left() {
+    let mut rt = chat(false);
+    launch_subagent(&mut rt);
+    let toggle = header(&rt);
+    tap(&mut rt, &toggle);
+    rt.frame(0.06);
+    let pinned = key_starting(&rt, "turn-subagents-");
+    assert!(body_shown(&rt) || rt.elements().iter().any(|e| e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("activity-body-"))), "the steps are leaving");
+    assert!(opacity(&rt, &pinned) < 0.001, "the pinned copy waits for them: {}", opacity(&rt, &pinned));
+    settle(&mut rt);
+    assert!(opacity(&rt, &pinned) > 0.999, "then shows");
+}
+
+#[test]
+fn under_reduced_motion_a_folded_turn_shows_its_subagents_at_once() {
+    let mut rt = chat(true);
+    launch_subagent(&mut rt);
+    let toggle = header(&rt);
+    tap(&mut rt, &toggle);
+    rt.frame(0.016);
+    let pinned = key_starting(&rt, "turn-subagents-");
+    assert!(opacity(&rt, &pinned) > 0.999);
+}
+
+#[test]
+fn a_tool_result_glides_shut() {
+    let mut rt = chat(false);
+    let output = (0..12).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n");
+    host(&mut rt, WsEventType::ToolCall, json!({ "agentId": "agent-1", "sessionId": CHAT, "toolCall": { "toolCallId": "out-1", "title": "Run tests", "kind": "execute", "status": "completed", "rawOutput": output } }));
+    settle(&mut rt);
+    tap(&mut rt, "run-run-0-toggle");
+    settle(&mut rt);
+    tap(&mut rt, "tool-out-1-toggle");
+    settle(&mut rt);
+    assert!(present(&rt, "tool-out-1-detail"), "the result opens");
+    tap(&mut rt, "tool-out-1-toggle");
+    rt.frame(0.05);
+    let leaving = rt.elements().into_iter().any(|e| e.exiting && e.key.as_deref() == Some("tool-out-1-detail"));
+    assert!(leaving, "the result leaves over the fold, not at once");
+    settle(&mut rt);
+    assert!(!present(&rt, "tool-out-1-detail"), "then it is gone");
 }

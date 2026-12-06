@@ -14,6 +14,7 @@ pub mod background;
 pub mod changes;
 pub mod consent;
 pub mod diff;
+pub mod enter;
 pub mod elicitation;
 pub mod elicitation_questions;
 pub mod lifecycle;
@@ -40,6 +41,8 @@ mod elicitation_tests;
 #[cfg(test)]
 mod elicitation_questions_tests;
 #[cfg(test)]
+mod message_actions_tests;
+#[cfg(test)]
 mod notice_tests;
 #[cfg(test)]
 mod scroll_tests;
@@ -49,6 +52,8 @@ mod timeline_tests;
 mod tool_call_tests;
 #[cfg(test)]
 mod turn_tests;
+#[cfg(test)]
+mod enter_tests;
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -79,13 +84,15 @@ pub fn scroll_key(session_id: &str) -> String {
 /// scrolled up from their end.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Reader {
-    /// Turns the reader folded or opened, and whether the turn ran then (`TurnActivity`'s
-    /// `open` with its `wasActive` effect; `turn.rs`).
-    folds: std::cell::RefCell<BTreeMap<String, (bool, bool)>>,
+    /// Each turn's open state and the `active`, `attention` and `has_final` the view last saw
+    /// it with (`TurnActivity`'s `open` and its effect; `turn.rs`).
+    folds: std::cell::RefCell<BTreeMap<String, (bool, turn::Seen)>>,
     /// Per turn, how many steps show (`useTurnStepWindow`), once the reader asked for earlier ones.
     step_limits: BTreeMap<String, usize>,
-    /// Per turn, how many steps the view has drawn: the ones after them arrived since, and rise in.
-    steps_seen: std::cell::RefCell<BTreeMap<String, usize>>,
+    /// Per session, the timeline ids that arrived live (`useEnterTracker`; `enter.rs`).
+    enter: std::cell::RefCell<BTreeMap<String, enter::Tracker>>,
+    /// A fixed clock (ms) for the enter window in place of the wall clock; tests step it.
+    pub enter_clock: Option<f64>,
     away: BTreeSet<String>,
     /// The options picked in the open questions.
     pub picks: approvals::Picks,
@@ -119,11 +126,38 @@ pub struct Reader {
     /// Subagent groups the reader folded or opened, and whether one ran then. The view drops a
     /// pick once it sees the group start or stop running, as `SubagentGroup`'s effect resets it.
     subagent_folds: std::cell::RefCell<BTreeMap<String, (bool, bool)>>,
+    /// The message in phone "Select text" mode (`message-select-mode.ts`): one at a time.
+    selecting: Option<String>,
     /// Per tool card: whether the view last saw its call settled, and when it saw it settle.
     tool_settles: std::cell::RefCell<BTreeMap<String, (bool, Option<f64>)>>,
 }
 
 impl Reader {
+    /// The message in select-text mode, if any.
+    pub fn selecting(&self) -> Option<&str> {
+        self.selecting.as_deref()
+    }
+
+    /// `enterMessageSelectMode`: starts the mode on `message_id`; any other message leaves it.
+    pub fn enter_select(&mut self, message_id: &str) -> bool {
+        if self.selecting.as_deref() == Some(message_id) {
+            return false;
+        }
+        self.selecting = Some(message_id.to_owned());
+        log::info!("[chat] select text mode entered");
+        true
+    }
+
+    /// `exitMessageSelectMode`: leaves the mode if `message_id` holds it (None: any message).
+    pub fn exit_select(&mut self, message_id: Option<&str>) -> bool {
+        if self.selecting.is_none() || message_id.is_some_and(|id| self.selecting.as_deref() != Some(id)) {
+            return false;
+        }
+        self.selecting = None;
+        log::info!("[chat] select text mode left");
+        true
+    }
+
     /// The session's transcript is scrolled up from its end.
     pub fn is_away(&self, session_id: &str) -> bool {
         self.away.contains(session_id)
@@ -330,6 +364,55 @@ pub struct Lenses<S> {
     pub select: fn(&mut S, &str, Option<Selected>),
     /// The message a note jump is flashing, and its note colour (`NOTE_FLASH_MS`).
     pub note_flash: fn(&S, &str) -> Option<(String, model::notes::NoteColor)>,
+    /// Phone: a long press or the row's More opens the message's actions sheet
+    /// (`MessageActionsContextMenu`).
+    pub message_sheet: fn(&mut S, &str, MessageSheet),
+    /// Whether the chat keeps notes (`NoteSaveContext`): Save to Notes shows only then.
+    pub keeps_notes: fn(&S, &str) -> bool,
+    /// Whether the chat holds a text selection Save to Notes can take.
+    pub has_selection: fn(&S, &str) -> bool,
+    /// Select mode's Save to Notes: saves the held selection; true when it saved.
+    pub save_selection: fn(&mut S, &mut rune::Tx) -> bool,
+    /// Select mode's Done (and Escape, and back): leaves the mode.
+    pub exit_select: fn(&mut S),
+}
+
+/// The message a phone actions sheet acts on (`MessageActionsContextMenu`'s props).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MessageSheet {
+    pub session: String,
+    pub message_id: String,
+    /// An agent reply ("Reply"); else the user's message ("Message").
+    pub reply: bool,
+    /// What Copy copies: a reply's whole turn (`turnText`), the user's typed text.
+    pub text: String,
+    /// What Save to Notes and Select text take: the message as its bubble shows it, no
+    /// Markdown syntax (`messageExcerpt`).
+    pub excerpt: crate::markdown::Rendered,
+    /// The user's Edit text, when the message offers Edit.
+    pub edit: Option<String>,
+    /// The reply offers Retry.
+    pub retry: bool,
+}
+
+impl MessageSheet {
+    /// The sheet's title.
+    #[must_use]
+    pub fn title(&self) -> &'static str {
+        if self.reply { "Reply" } else { "Message" }
+    }
+
+    /// The key of the element holding the message's text, for selecting all of it.
+    #[must_use]
+    pub fn text_key(&self) -> String {
+        message_key(&self.message_id)
+    }
+}
+
+/// The key of a message row's content, whose selectable text select mode selects.
+#[must_use]
+pub fn message_key(message_id: &str) -> String {
+    format!("msg-{message_id}")
 }
 
 /// The message a transcript selection started in (`SelectionSource`).
@@ -414,6 +497,8 @@ pub(crate) struct Ctx<S> {
     pub rows: Vec<Row>,
     pub lenses: Lenses<S>,
     pub hooks: Hooks<S>,
+    /// The phone shell: message actions come from a long press and a sheet.
+    pub phone: bool,
 }
 
 impl<S> Ctx<S> {
@@ -443,6 +528,18 @@ pub fn transcript<S: 'static>(
     lenses: Lenses<S>,
     hooks: Hooks<S>,
 ) -> El {
+    transcript_on(t, state, session_id, lenses, hooks, false)
+}
+
+/// [`transcript`], on the phone shell when `phone`.
+pub fn transcript_on<S: 'static>(
+    t: &'static Tokens,
+    state: &S,
+    session_id: &str,
+    lenses: Lenses<S>,
+    hooks: Hooks<S>,
+    phone: bool,
+) -> El {
     let acp_state = (lenses.acp)(state);
     let messages = acp_state.messages.get(session_id).map_or(&[][..], Vec::as_slice);
     let tools = acp_state.tool_calls.get(session_id).map_or(&[][..], Vec::as_slice);
@@ -459,7 +556,9 @@ pub fn transcript<S: 'static>(
     }
     let count = rows.len();
     let away = (lenses.reader)(state).is_away(session_id);
-    let ctx = Rc::new(Ctx { t, session: session_id.to_owned(), rows, lenses, hooks });
+    let ctx = Rc::new(Ctx { t, session: session_id.to_owned(), rows, lenses, hooks, phone });
+    // `useEnterTracker` over the whole timeline, so only rows that arrived live rise in.
+    (lenses.reader)(state).track_enter(session_id, &rows::enter_ids(&ctx, state));
     let (keys, build, visible) = (ctx.clone(), ctx.clone(), ctx.clone());
     let sources = std::rc::Rc::new(message_sources(messages));
     let selecting = session_id.to_owned();

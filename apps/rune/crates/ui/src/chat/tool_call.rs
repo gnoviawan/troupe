@@ -408,7 +408,11 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
         }
     }
     if has_detail {
-        line = line.key(format!("{key}-toggle")).role("button").label(name).focusable(true).on_press(move |s: &mut S| (actions.toggle)(s));
+        line = line.key(format!("{key}-toggle")).role("button").label(name).focusable(true).on_press_tx(move |s: &mut S, tx: &mut rune::Tx| {
+            (actions.toggle)(s);
+            // `CollapseExpandMotion motion="chat"`: the result opens and shuts on the 250 ms tween.
+            super::turn::glide(tx, crate::base::shimmer_text::reduced_motion());
+        });
     }
     let mut head = row().w_full().min_h(28.0).gap(8.0).px(4.0).items_center().child(line);
     // `BackgroundCommandElapsed` for a background command, else the observed duration.
@@ -454,6 +458,7 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
                 .pt(6.0)
                 .pb(8.0)
                 .border_sides([0.0, 0.0, 0.0, 1.0], c.border.alpha(0.5))
+                .transition(super::turn::fold_body(crate::base::shimmer_text::reduced_motion()))
                 .children(blocks),
         );
     }

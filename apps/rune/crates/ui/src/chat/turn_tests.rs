@@ -55,24 +55,50 @@ fn the_step_window_shows_forty_then_fifty_more_a_press() {
 }
 
 #[test]
-fn steps_new_since_the_last_draw_are_counted_from_it() {
-    let r = Reader::default();
-    assert_eq!(r.note_steps("a", 3), 3, "a turn seen first arrived whole");
-    assert_eq!(r.note_steps("a", 3), 3);
-    assert_eq!(r.note_steps("a", 5), 3, "two arrived since");
-    assert_eq!(r.note_steps("a", 5), 5);
+fn a_step_reveal_staggers_forty_ms_capped_at_three_and_lands_under_reduced_motion() {
+    let delay = |n| turn::reveal_motion(Some(n), false).expect("a live arrival plays").2;
+    assert_eq!(delay(0), 0.0);
+    assert!((delay(2) - 0.08).abs() < 1e-6);
+    assert!((delay(9) - 0.12).abs() < 1e-6, "capped at 120 ms");
+    assert!(turn::reveal_motion(Some(2), true).is_none(), "reduced motion shows it whole");
+    assert!(turn::reveal_motion(None, false).is_none(), "a step already seen mounts in place");
 }
 
 #[test]
-fn a_step_reveal_staggers_forty_ms_capped_at_three_and_lands_under_reduced_motion() {
-    assert_eq!(turn::row_reveal(0, false).1, 0.0);
-    assert!((turn::row_reveal(2, false).1 - 0.08).abs() < 1e-6);
-    assert!((turn::row_reveal(9, false).1 - 0.12).abs() < 1e-6, "capped at 120 ms");
-    let (still, delay) = turn::row_reveal(2, true);
-    assert_eq!(still, rune::Transition::none());
-    assert_eq!(delay, 0.0);
-    let (enter, _) = turn::row_reveal(0, false);
-    assert_eq!(enter.removal, rune::Transition::none().removal, "no exit");
+fn a_step_unblurs_on_an_element_that_does_not_travel() {
+    let (rise, unblur, _) = turn::reveal_motion(Some(0), false).expect("plays");
+    assert!(rise.insertion.travels(), "the outer element rises");
+    assert!(unblur.insertion.blur > 0.0 && !unblur.insertion.travels(), "the inner one unblurs in place");
+    // The toolkit drops blur from an element that travels: one element doing both never blurs.
+    assert_eq!(unblur.insertion.kit_rules(false).blur, turn::REVEAL_BLUR);
+    assert_eq!(rise.insertion.combined(unblur.insertion).kit_rules(false).blur, 0.0);
+}
+
+#[test]
+fn a_step_leaves_at_once() {
+    let (rise, unblur, _) = turn::reveal_motion(Some(0), false).expect("plays");
+    assert_eq!(rise.springs.exit, rune::Spring::NONE, "`RowReveal` has no exit");
+    assert_eq!(unblur.springs.exit, rune::Spring::NONE);
+    assert_eq!(rise.removal, rune::Effect::IDENTITY);
+}
+
+#[test]
+fn a_running_turn_the_reader_folded_opens_when_it_needs_attention() {
+    let mut r = Reader::default();
+    let live = turn(true, false, false);
+    assert!(r.is_open("a", &live));
+    r.toggle("a", &live);
+    assert!(!r.is_open("a", &live), "folded while it runs");
+    assert!(r.is_open("a", &turn(true, false, true)), "`attentionRequired` changed while active: it opens");
+    r.toggle("a", &turn(true, false, true));
+    assert!(r.is_open("a", &turn(true, true, true)), "so does a final reply while active");
+}
+
+#[test]
+fn an_idle_turn_keeps_its_state_when_its_reply_arrives() {
+    let r = Reader::default();
+    assert!(r.is_open("a", &turn(false, false, false)), "idle with no reply: open");
+    assert!(r.is_open("a", &turn(false, true, false)), "it never ran here: the effect leaves it open");
 }
 
 #[test]

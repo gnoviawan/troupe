@@ -1,21 +1,23 @@
 //! A turn's disclosure state and motion (`TurnActivity`, `TurnSteps`, `RowReveal`,
 //! `chat-motion.ts`).
 //!
-//! - The reader can fold a turn while it runs. A turn opens when it starts running, and folds
-//!   when it stops with a final reply or a failure; otherwise the reader's pick holds.
+//! - The reader can fold a turn while it runs. A turn opens when it starts running, and each
+//!   time it needs attention or gets its final reply while running; it folds when it stops
+//!   with a final reply or a failure; otherwise the reader's pick holds.
 //! - A long turn shows its newest 40 steps; "Show N earlier steps" adds 50 at a time, and the
 //!   reader's reach survives the chat closing and opening again.
 //! - Chevrons turn (`rotate: open ? 90 : 0`) over 250 ms on `cubic-bezier(0.22, 1, 0.36, 1)`;
-//!   a press that folds or opens a turn or a work run moves the layout on the same tween
-//!   (`CollapseExpandMotion motion="chat"`).
-//! - A step new to the turn rises 4 px, fades and unblurs in about 220 ms, staggered 40 ms per
-//!   step of a burst and capped at three steps (`rowReveal`). Rune's entrances run on springs,
-//!   so the reveal uses a critically damped spring of that length.
+//!   a press that folds or opens a turn, a work run or a tool card moves the layout on the
+//!   same tween (`CollapseExpandMotion motion="chat"`).
+//! - A step that arrived live (`enter.rs`) rises 4 px, fades and unblurs in about 220 ms,
+//!   staggered 40 ms per step of a burst and capped at three steps (`rowReveal`). Rune's
+//!   entrances run on springs, so the reveal uses a critically damped spring of that length.
+//!   A step already seen mounts in place, and none leaves with motion.
 //!
 //! Reduced motion lands all of it at once. The web build keeps an up/down glyph swap for
 //! chevrons: its CPU canvas stops presenting frames with a turned layer at the pinned Rune.
 
-use rune::{Anim, Curve, El, Easing, Spring, SpringPair, Transition, Tx, icon};
+use rune::{Anim, Curve, Effect, El, Easing, Spring, SpringPair, Transition, Tx, el, icon};
 use theme::icons as i;
 
 use super::{Activity, Reader};
@@ -70,19 +72,55 @@ pub fn chevron(open: bool, size: f32, ink: rune::Color) -> El {
     icon(&i::CHEVRON_RIGHT, size).color(ink).rotate(turn).rotate_motion(fold_curve()).a11y_hidden()
 }
 
-/// `rowReveal(n)`: a new step's entrance and how long it waits. It rises 4 px, fades in and
-/// unblurs; it leaves at once (`RowReveal` has no exit). `still` (reduced motion) shows it whole.
+/// `RowReveal` around a step keyed `key`: `arrival` is its place in the burst it arrived in
+/// (`enter.staggerIndex`), or None for a step already seen or loaded with history, which mounts
+/// in place. A new step rises 4 px and fades in on the outer element and unblurs on the inner
+/// one, since the toolkit keeps a travelling element sharp. It waits 40 ms per earlier step of
+/// its burst, at most three. It leaves at once (`RowReveal` has no exit), and `still` (reduced
+/// motion) shows it whole. Both elements are always there, so the step keeps its subtree when
+/// its window passes.
 #[must_use]
-pub fn row_reveal(n: usize, still: bool) -> (Transition, f32) {
+pub fn row_reveal(key: String, arrival: Option<usize>, still: bool, body: El) -> El {
+    let inner = el().key(format!("{key}-unblur")).w_full().min_w(0.0);
+    let outer = el().key(key).w_full().min_w(0.0);
+    let Some((rise, unblur, delay)) = reveal_motion(arrival, still) else {
+        return outer.transition(Transition::none()).child(inner.transition(Transition::none()).child(body));
+    };
+    outer.transition(rise).enter_delay(delay).child(inner.transition(unblur).enter_delay(delay).child(body))
+}
+
+/// [`row_reveal`]'s motion for a step that plays it: the outer rise and fade, the inner unblur,
+/// and the wait. None when it mounts in place.
+#[must_use]
+pub fn reveal_motion(arrival: Option<usize>, still: bool) -> Option<(Transition, Transition, f32)> {
+    let n = arrival.filter(|_| !still)?;
+    let delay = n.min(REVEAL_MAX_STAGGER_STEPS) as f32 * REVEAL_STAGGER;
+    let springs = SpringPair::new(Spring::new(REVEAL_SECS, 0.0), Spring::NONE);
+    let rise = Transition::asymmetric(Transition::offset(0.0, REVEAL_RISE).combined(Transition::opacity()), Transition::identity()).springs(springs);
+    let unblur = Transition { insertion: Effect::blur(REVEAL_BLUR), removal: Effect::IDENTITY, pop_layout: true, springs };
+    Some((rise, unblur, delay))
+}
+
+/// A folding body's presence (`CollapseExpandMotion motion="chat"`): no fade, its slot closing
+/// as it leaves while the row's height moves on the press's 250 ms tween; none when `still`.
+#[must_use]
+pub fn fold_body(still: bool) -> Transition {
+    if still {
+        return Transition::none();
+    }
+    let spring = Spring::new(FOLD_SECS, 0.0);
+    Transition::identity().hold_layout().springs(SpringPair::new(spring, spring))
+}
+
+/// What shows under a folded turn's header once its steps have left (`stepsFolded`): it waits
+/// out the body's 250 ms exit, then shows at once, so a subagent group never shows twice. It
+/// goes at once when the turn opens. A turn drawn folded (history, a remount) shows it at once.
+#[must_use]
+pub fn after_fold(still: bool) -> (Transition, f32) {
     if still {
         return (Transition::none(), 0.0);
     }
-    let spring = Spring::new(REVEAL_SECS, 0.0);
-    let enter = Transition::offset(0.0, REVEAL_RISE)
-        .combined(Transition::opacity())
-        .combined(Transition::blur(REVEAL_BLUR))
-        .springs(SpringPair::new(spring, spring));
-    (Transition::asymmetric(enter, Transition::none()), n.min(REVEAL_MAX_STAGGER_STEPS) as f32 * REVEAL_STAGGER)
+    (Transition::opacity().springs(SpringPair::NONE), FOLD_SECS)
 }
 
 /// `Show N earlier step(s)`.
@@ -91,29 +129,44 @@ pub fn show_earlier_label(hidden: usize) -> String {
     format!("Show {hidden} earlier {}", if hidden == 1 { "step" } else { "steps" })
 }
 
+/// What a turn's open state follows: `active`, `attentionRequired` and `hasFinalResponse`,
+/// as the view last saw them.
+pub type Seen = (bool, bool, bool);
+
+fn seen(activity: &Activity) -> Seen {
+    (activity.active, activity.attention, activity.has_final)
+}
+
 impl Reader {
     /// `TurnActivity`'s open state: `useState(active || (!attentionRequired &&
-    /// !hasFinalResponse))`, then the reader's pick. When the view sees the turn start running
-    /// it opens; when it sees it stop with a final reply or a failure it folds; else the pick
-    /// holds, so a live turn the reader folded stays folded.
+    /// !hasFinalResponse))`, then its effect each time one of the three changes: running, it
+    /// opens; having just stopped with a final reply or a failure, it folds; else the reader's
+    /// pick holds. So a live turn the reader folded stays folded until it needs attention or
+    /// gets its final reply while still running, as React's effect reopens it then.
     pub fn is_open(&self, key: &str, activity: &Activity) -> bool {
+        let now = seen(activity);
         let mut folds = self.folds.borrow_mut();
-        match folds.get(key).copied() {
+        let next = match folds.get(key).copied() {
             None => activity.active || (!activity.attention && !activity.has_final),
-            Some((open, was_active)) if was_active == activity.active => open,
-            Some((open, _)) => {
-                let next = if activity.active { true } else if activity.attention || activity.has_final { false } else { open };
-                folds.insert(key.to_owned(), (next, activity.active));
-                next
+            Some((open, then)) if then == now => return open,
+            Some((open, (was_active, _, _))) => {
+                if activity.active {
+                    true
+                } else if was_active && (activity.attention || activity.has_final) {
+                    false
+                } else {
+                    open
+                }
             }
-        }
+        };
+        folds.insert(key.to_owned(), (next, now));
+        next
     }
 
     pub fn toggle(&mut self, key: &str, activity: &Activity) {
         let open = self.is_open(key, activity);
-        self.folds.get_mut().insert(key.to_owned(), (!open, activity.active));
+        self.folds.get_mut().insert(key.to_owned(), (!open, seen(activity)));
     }
-
     /// How many of the turn's newest steps show (`stepLimit`).
     pub fn step_limit(&self, key: &str) -> usize {
         self.step_limits.get(key).copied().unwrap_or(STEP_WINDOW)
@@ -126,15 +179,30 @@ impl Reader {
         log::debug!("[chat] a turn shows {next} steps");
     }
 
-    /// The view draws the turn `key` with `count` steps. Returns how many it drew before: the
-    /// steps from there on arrived since, and each rises in at its place in that burst. A turn
-    /// seen for the first time arrived whole (history, or a remount): none of its steps is new.
-    pub fn note_steps(&self, key: &str, count: usize) -> usize {
-        let mut seen = self.steps_seen.borrow_mut();
-        let before = seen.get(key).copied().unwrap_or(count);
-        if seen.get(key) != Some(&count) {
-            seen.insert(key.to_owned(), count);
+    /// The enter window's clock (ms): the wall clock, as `Date.now()`, unless a test fixed it.
+    #[must_use]
+    pub fn enter_now(&self) -> f64 {
+        self.enter_clock.unwrap_or_else(super::subagents::now_ms)
+    }
+
+    /// The transcript of `session` draws `ids` in timeline order (`useEnterTracker`): the first
+    /// draw of a session takes them all as history; later ones note the live arrivals.
+    pub fn track_enter(&self, session: &str, ids: &[String]) {
+        let now = self.enter_now();
+        let mut trackers = self.enter.borrow_mut();
+        match trackers.get_mut(session) {
+            Some(tracker) => tracker.track(ids, now),
+            None => {
+                trackers.insert(session.to_owned(), super::enter::Tracker::baseline(ids));
+            }
         }
-        before.min(count)
+    }
+
+    /// The burst index of `id` while it is a live arrival in `session` (`enter.animate` and
+    /// `enter.staggerIndex`), else None.
+    #[must_use]
+    pub fn arrival(&self, session: &str, id: &str) -> Option<usize> {
+        let now = self.enter_now();
+        self.enter.borrow().get(session).and_then(|tracker| tracker.arrival(id, now))
     }
 }
