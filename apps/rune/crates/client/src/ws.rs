@@ -597,6 +597,7 @@ impl WsClient {
                     let reply = payload
                         .and_then(|p| serde_json::from_value::<AcpAuthenticateReply>(p).ok())
                         .unwrap_or(AcpAuthenticateReply {
+                            credential: None,
                             history_mode: None,
                             runtime_policy: None,
                             protocol_version: None,

@@ -1,14 +1,17 @@
 //! `ToolCallCard`: one tool call in a turn's steps. An edit shows its diffs inline
 //! (`EditDiffBlock`); every other call is a row (its kind's icon, the verb and what it acted on,
 //! `+N −M` or a line range, the failure mark) that opens to the call's result: its text, a
-//! terminal's output, or a diff it carries beside other content. `describeToolCall` and
-//! `readableOutput` are ported from `tool-call-summary.ts`.
+//! terminal's output, a picture, or a diff it carries beside other content. The row shows how
+//! long the call took once it was seen to settle, or "Running in background" and the elapsed
+//! time of a command the agent left running; its label is the row's hover text.
+//! `describeToolCall` and `readableOutput` are ported from `tool-call-summary.ts`.
 
-use rune::{El, col, el, icon, row, text};
+use rune::{El, SurfaceFit, col, el, icon, row, text};
 use serde_json::Value;
 use theme::Tokens;
 use theme::icons as i;
 
+use super::background::Command;
 use super::diff;
 use crate::type_::{MICRO, mono, sans};
 use crate::{IconActionButton, IconActionSize};
@@ -215,12 +218,50 @@ fn result_block(t: &Tokens, words: &str, lang: Option<&str>) -> El {
         .child(col().w_full().px(8.0).py(6.0).child(body))
 }
 
+/// `formatDuration`: a settled call's elapsed time, `840ms`, `2.4s`, `75s`.
+pub fn format_duration(ms: f64) -> String {
+    if ms < 1000.0 {
+        return format!("{}ms", ms.round().max(0.0));
+    }
+    if ms < 60_000.0 {
+        return format!("{:.1}s", ms / 1000.0);
+    }
+    format!("{}s", (ms / 1000.0).round())
+}
+
+/// The `data:` source of an ACP image block (`chatMediaFromBlock`'s inline bytes): its `data`
+/// as given when it is already a `data:` URL, else base64 under its MIME type. None without data.
+pub fn image_source(block: &Value) -> Option<String> {
+    let data = block.get("data").and_then(Value::as_str).map(str::trim).filter(|d| !d.is_empty())?;
+    if data.starts_with("data:") {
+        return Some(data.to_owned());
+    }
+    let mime = block.get("mimeType").and_then(Value::as_str).filter(|m| m.starts_with("image/")).unwrap_or("image/png");
+    Some(format!("data:{mime};base64,{data}"))
+}
+
+/// `ChatImageTile` at its `attachment` size: a 96 point rounded square, the picture filling it.
+/// While it decodes, or when it cannot, the square stays in the muted tone with the image glyph.
+fn image_tile(t: &Tokens, block: &Value, images: Option<&crate::markdown::Images>) -> Option<El> {
+    let src = image_source(block)?;
+    let picture = images.and_then(|images| images(&src));
+    if picture.is_none() {
+        log::debug!("[chat] tool result image not shown yet");
+    }
+    let mut tile = el().size(96.0, 96.0).radius(8.0).fill(t.colors.muted).help("Image").label("Image").role("img");
+    tile = match picture.filter(|p| p.size().is_some()) {
+        Some(picture) => tile.pixels_fit(picture.pixels(), SurfaceFit::Fill),
+        None => tile.center().child(icon(&i::IMAGE_ICON, 20.0).color(t.colors.muted_foreground).a11y_hidden()),
+    };
+    Some(row().py(2.0).child(tile))
+}
+
 fn plain_text(t: &Tokens, words: &str) -> El {
     text(words.to_owned()).font(sans(12.0, 400.0, 16.0)).color(t.colors.foreground.alpha(0.9)).wrap()
 }
 
 /// `renderContentItem`.
-fn item(t: &'static Tokens, it: &Value, lang: Option<&str>, terminal: (&str, Option<i64>)) -> Option<El> {
+fn item(t: &'static Tokens, it: &Value, lang: Option<&str>, terminal: (&str, Option<i64>), images: Option<&crate::markdown::Images>) -> Option<El> {
     match it.get("type").and_then(Value::as_str) {
         Some("diff") => {
             let path = it.get("path").and_then(Value::as_str).unwrap_or("");
@@ -236,7 +277,8 @@ fn item(t: &'static Tokens, it: &Value, lang: Option<&str>, terminal: (&str, Opt
                         None => plain_text(t, words),
                     })
                 }
-                // Images and resources: the media row is a later unit.
+                Some("image") => image_tile(t, block, images),
+                // Resources, audio and file cards come with the message attachments.
                 _ => None,
             }
         }
@@ -271,10 +313,19 @@ pub struct Actions<S> {
     pub open_file: Option<OpenFile<S>>,
 }
 
-/// What the reader set on this card: its result open, and which diffs show in full.
+/// What the reader set on this card (its result open, and which diffs show in full) and what
+/// the chat knows beside the call.
 pub struct Shown<'a> {
     pub open: bool,
     pub expanded: &'a dyn Fn(usize) -> bool,
+    /// Arrival to the settle the view saw (`endedAt - timestamp`); None for a call loaded settled.
+    pub duration_ms: Option<f64>,
+    /// The command the agent left running from this call, running or ended (`useBackgroundCommand`).
+    pub background: Option<&'a Command>,
+    /// The wall clock (epoch ms) a running background command's elapsed time reads.
+    pub now: f64,
+    /// Pictures for image results, from the chat's image cache.
+    pub images: Option<&'a crate::markdown::Images>,
 }
 
 /// The card for `tool` keyed `key`.
@@ -318,9 +369,22 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
     let summary = describe(tool);
     let label = format!("{} {}", summary.verb, summary.primary).trim().to_owned();
     let font = sans(12.0, 400.0, 16.0);
-    let mut line = row().grow(1.0).min_w(0.0).min_h(28.0).gap(8.0).items_center().child(icon(glyph(tool), 13.0).color(if failed { c.destructive } else { c.muted_foreground }));
-    let words = if running {
-        crate::shimmer_text(t, format!("{label}\u{2026}"), font, false).min_w(0.0)
+    let in_background = shown.background.filter(|b| b.running);
+    // `<Spinner size={13} decorative />` while the command runs on: the shared comet ring, which
+    // turns (the runtime holds it still under reduced motion and off screen).
+    let mark = match in_background {
+        Some(_) => crate::Spinner::new().size(13.0).decorative().build(c.muted_foreground, false).key(format!("{key}-spinner")),
+        None => icon(glyph(tool), 13.0).color(if failed { c.destructive } else { c.muted_foreground }),
+    };
+    let mut line = row().grow(1.0).min_w(0.0).min_h(28.0).gap(8.0).items_center().child(mark);
+    let (words, hover, name) = if let Some(bg) = in_background {
+        let what = bg.command.as_deref().unwrap_or(&summary.primary);
+        let shown = format!("Running in background {what}");
+        let spans = vec![rune::Span::new(shown.len() - what.len(), shown.len()).color(c.foreground).weight(500.0)];
+        let words = text(shown.clone()).font(font).color(c.muted_foreground).spans(spans).single_line().truncate().min_w(0.0);
+        (words, bg.command.clone().unwrap_or_else(|| label.clone()), shown)
+    } else if running {
+        (crate::shimmer_text(t, format!("{label}\u{2026}"), font, false).min_w(0.0), label.clone(), label.clone())
     } else {
         let mut spans = Vec::new();
         let mut shown = String::new();
@@ -331,19 +395,31 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
         let start = shown.len();
         shown.push_str(&summary.primary);
         spans.push(rune::Span::new(start, shown.len()).color(if failed { c.destructive } else { c.foreground }).weight(500.0));
-        text(shown).font(font).color(c.muted_foreground).spans(spans).single_line().truncate().min_w(0.0)
+        (text(shown).font(font).color(c.muted_foreground).spans(spans).single_line().truncate().min_w(0.0), label.clone(), label.clone())
     };
-    line = line.child(row().grow(1.0).min_w(0.0).child(words));
+    // `title={label}` on the truncating span: the whole label on hover.
+    line = line.child(row().key(format!("{key}-label")).grow(1.0).min_w(0.0).help(hover).child(words));
     let meta = sans(MICRO, 400.0, 18.0);
-    if let Some((a, r)) = summary.diff_stat {
-        line = line.child(diff::stat(t, a, r, false, meta));
-    } else if let Some(d) = &summary.detail {
-        line = line.child(text(d.clone()).font(meta).color(c.muted_foreground));
+    if in_background.is_none() {
+        if let Some((a, r)) = summary.diff_stat {
+            line = line.child(diff::stat(t, a, r, false, meta));
+        } else if let Some(d) = &summary.detail {
+            line = line.child(text(d.clone()).font(meta).color(c.muted_foreground));
+        }
     }
     if has_detail {
-        line = line.key(format!("{key}-toggle")).role("button").label(label.clone()).focusable(true).on_press(move |s: &mut S| (actions.toggle)(s));
+        line = line.key(format!("{key}-toggle")).role("button").label(name).focusable(true).on_press(move |s: &mut S| (actions.toggle)(s));
     }
     let mut head = row().w_full().min_h(28.0).gap(8.0).px(4.0).items_center().child(line);
+    // `BackgroundCommandElapsed` for a background command, else the observed duration.
+    let elapsed = match shown.background {
+        // A command with no start stamp has no elapsed time to show (the clock skips it too).
+        Some(bg) => (bg.started_ms > 0.0).then(|| super::background::elapsed(bg.ended_ms.unwrap_or(shown.now) - bg.started_ms)),
+        None => shown.duration_ms.map(format_duration),
+    };
+    if let Some(elapsed) = elapsed {
+        head = head.child(text(elapsed).key(format!("{key}-elapsed")).font(meta).color(c.muted_foreground).single_line().min_w(28.0).align(rune::Align::End));
+    }
     if failed {
         head = head.child(icon(&i::ALERT_CIRCLE, 12.0).color(c.destructive));
     }
@@ -359,7 +435,7 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
     let mut body = col().key(key.to_owned()).w_full().child(head);
     if has_detail && shown.open {
         let blocks: Vec<El> = if !detail_items.is_empty() {
-            detail_items.iter().filter_map(|it| item(t, it, lang, (terminal_output, exit))).collect()
+            detail_items.iter().filter_map(|it| item(t, it, lang, (terminal_output, exit), shown.images)).collect()
         } else if !result.is_empty() {
             vec![result_block(t, &result, lang)]
         } else {

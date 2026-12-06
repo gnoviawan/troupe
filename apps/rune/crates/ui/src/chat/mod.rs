@@ -110,6 +110,8 @@ pub struct Reader {
     /// Subagent groups the reader folded or opened, and whether one ran then. The view drops a
     /// pick once it sees the group start or stop running, as `SubagentGroup`'s effect resets it.
     subagent_folds: std::cell::RefCell<BTreeMap<String, (bool, bool)>>,
+    /// Per tool card: whether the view last saw its call settled, and when it saw it settle.
+    tool_settles: std::cell::RefCell<BTreeMap<String, (bool, Option<f64>)>>,
 }
 
 impl Reader {
@@ -179,6 +181,21 @@ impl Reader {
     pub fn toggle_subagent_group(&mut self, key: &str, live: bool) {
         let open = self.is_subagent_group_open(key, live);
         self.subagent_folds.get_mut().insert(key.to_owned(), (!open, live));
+    }
+
+    /// `ToolCallCard`'s `endedAt`: the wall clock `now` when the view saw the card `key` turn
+    /// settled. A card first seen settled (loaded from history) gets none, so it never shows a
+    /// made-up duration; a stamp stays once taken, as React's state does.
+    pub fn tool_settled_at(&self, key: &str, settled: bool, now: f64) -> Option<f64> {
+        let mut seen = self.tool_settles.borrow_mut();
+        let entry = seen.entry(key.to_owned()).or_insert((settled, None));
+        if entry.0 != settled {
+            if settled {
+                entry.1 = Some(now);
+            }
+            entry.0 = settled;
+        }
+        entry.1
     }
 
     pub fn is_tool_open(&self, key: &str) -> bool {
