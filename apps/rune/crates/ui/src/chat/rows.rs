@@ -23,13 +23,13 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
     let body = match &r.kind {
         RowKind::User(i) => messages.get(*i).map(|m| {
             scan_message(ctx, m);
-            user(ctx, &message_text(m), last)
+            user(ctx, &m.id, &message_text(m), &m.blocks, last)
         }),
         RowKind::Reply { index, tail } => messages.get(*index).map(|m| {
             scan_message(ctx, m);
             let streaming = m.streaming && last;
             let retry = (ctx.lenses.can_retry)(s, &ctx.session);
-            reply(ctx, &m.id, &message_text(m), streaming, *tail && !m.streaming, last, retry)
+            reply(ctx, m, streaming, *tail && !m.streaming, last, retry)
         }),
         RowKind::Activity(a) => Some(activity(ctx, s, &r.key, a)),
         RowKind::Switch(i) => ctx.switches(s).get(*i).map(|record| super::switch::separator(ctx, s, &r.key, record)),
@@ -110,8 +110,16 @@ fn actions<S: 'static>(ctx: &Ctx<S>, text: String, second: Second, pinned: bool)
     if pinned { bar } else { bar.group_opacity(0.0, 1.0) }
 }
 
-/// The user's turn: a tinted bubble at the end of the row, `max-w-[85%]`, with its actions.
-fn user<S: 'static>(ctx: &Ctx<S>, words: &str, last: bool) -> El {
+/// A message's attachments (`MediaBlocks`) keyed under its id, or None without any.
+fn media<S: 'static>(ctx: &Ctx<S>, id: &str, blocks: &[serde_json::Value]) -> Option<El> {
+    let items = model::chat_media::attachments(blocks);
+    let open = ctx.hooks.chat_media.as_ref().map(|m| &m.open);
+    super::attachments::media_blocks(ctx.t, &format!("media-{id}"), &items, Some(&ctx.hooks.images), open)
+}
+
+/// The user's turn: its attachments, then a tinted bubble at the end of the row,
+/// `max-w-[85%]`, with its actions.
+fn user<S: 'static>(ctx: &Ctx<S>, id: &str, words: &str, blocks: &[serde_json::Value], last: bool) -> El {
     // Edit keeps the raw token text, so the composer re-seeds with its chips inline.
     let edit = if words.is_empty() { Second::None } else { Second::Edit(words.to_owned()) };
     let (shown, spans, links) = user_inline(ctx.t, words, &ctx.hooks);
@@ -122,12 +130,14 @@ fn user<S: 'static>(ctx: &Ctx<S>, words: &str, last: bool) -> El {
             on_link(s, classify(url), tx);
         }
     });
-    col()
-        .w_full()
-        .py(8.0)
-        .items_end()
-        .hover_group()
-        .child(col().w_frac(0.85).items_end().gap(4.0).child(bubble).child(actions(ctx, crate::composer::wire::copy_text(words), edit, last)))
+    let mut content = col().w_frac(0.85).items_end().gap(4.0);
+    if let Some(media) = media(ctx, id, blocks) {
+        content = content.child(media.items_end());
+    }
+    if !words.is_empty() {
+        content = content.child(bubble);
+    }
+    col().w_full().py(8.0).items_end().hover_group().child(content.child(actions(ctx, crate::composer::wire::copy_text(words), edit, last)))
 }
 
 
@@ -181,9 +191,14 @@ fn user_inline<S>(t: &theme::Tokens, display: &str, hooks: &crate::markdown::Hoo
 
 /// A visible reply: its prose in a ghost bubble, then the turn's actions on its tail, shown
 /// at rest only on the last row.
-fn reply<S: 'static>(ctx: &Ctx<S>, id: &str, words: &str, streaming: bool, tail: bool, pinned: bool, retry: bool) -> El {
+fn reply<S: 'static>(ctx: &Ctx<S>, m: &model::acp::types::ChatMessage, streaming: bool, tail: bool, pinned: bool, retry: bool) -> El {
+    let (id, text) = (&m.id, message_text(m));
+    let words = text.as_str();
     let prose = markdown::prose(ctx.t, &format!("md-{id}"), words, streaming, &ctx.hooks);
     let mut content = col().w_full().min_w(0.0).gap(4.0).child(prose);
+    if let Some(media) = media(ctx, id, &m.blocks) {
+        content = content.child(media);
+    }
     if tail {
         let second = if retry { Second::Retry } else { Second::None };
         content = content.child(actions(ctx, words.to_owned(), second, pinned));
@@ -406,6 +421,7 @@ fn tool_card<S: 'static>(ctx: &Ctx<S>, s: &S, tool: &model::acp::types::Object) 
         open_file: Some(Rc::new(move |s: &mut S, path: String, line: Option<usize>| {
             (lenses.open_file)(s, &session, line.map_or_else(|| path.clone(), |l| format!("{path}:{l}")))
         })),
+        open_image: ctx.hooks.chat_media.as_ref().map(|m| m.open.clone()),
     };
     let now = super::subagents::now_ms();
     let status = tool.get("status").and_then(serde_json::Value::as_str);

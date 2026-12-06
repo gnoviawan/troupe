@@ -317,6 +317,28 @@ mod imp {
             }
         }
 
+        /// Fetches a chat image's `https:` address; the bytes come back through
+        /// [`Host::media_fetched`] under the address.
+        pub fn fetch_web_image(&mut self, url: String) {
+            let (wake, done) = (self.wake.clone(), self.media.0.clone());
+            let asked = url.clone();
+            let spawned = thread::Builder::new().name("troupe-web-image".into()).spawn(move || {
+                let result = client::native::http_get_image(&url);
+                if result.is_err() {
+                    // The error can name the address; it stays out of the log.
+                    log::info!("[chat] a web image did not load");
+                }
+                if done.send((url, result)).is_ok() {
+                    wake();
+                }
+            });
+            if let Err(e) = spawned {
+                log::warn!("[app] could not start a web image fetch: {e}");
+                let _ = self.media.0.send((asked, Err(HttpError::Network(format!("could not start the fetch: {e}")))));
+                (self.wake)();
+            }
+        }
+
         pub fn media_fetched(&mut self) -> Vec<MediaFetched> {
             self.media.1.try_iter().collect()
         }

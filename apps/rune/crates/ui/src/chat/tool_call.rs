@@ -6,7 +6,7 @@
 //! time of a command the agent left running; its label is the row's hover text.
 //! `describeToolCall` and `readableOutput` are ported from `tool-call-summary.ts`.
 
-use rune::{El, SurfaceFit, col, el, icon, row, text};
+use rune::{El, col, el, icon, row, text};
 use serde_json::Value;
 use theme::Tokens;
 use theme::icons as i;
@@ -240,28 +240,19 @@ pub fn image_source(block: &Value) -> Option<String> {
     Some(format!("data:{mime};base64,{data}"))
 }
 
-/// `ChatImageTile` at its `attachment` size: a 96 point rounded square, the picture filling it.
-/// While it decodes, or when it cannot, the square stays in the muted tone with the image glyph.
-fn image_tile(t: &Tokens, block: &Value, images: Option<&crate::markdown::Images>) -> Option<El> {
-    let src = image_source(block)?;
-    let picture = images.and_then(|images| images(&src));
-    if picture.is_none() {
-        log::debug!("[chat] tool result image not shown yet");
-    }
-    let mut tile = el().size(96.0, 96.0).radius(8.0).fill(t.colors.muted).help("Image").label("Image").role("img");
-    tile = match picture.filter(|p| p.size().is_some()) {
-        Some(picture) => tile.pixels_fit(picture.pixels(), SurfaceFit::Fill),
-        None => tile.center().child(icon(&i::IMAGE_ICON, 20.0).color(t.colors.muted_foreground).a11y_hidden()),
-    };
-    Some(row().py(2.0).child(tile))
-}
-
 fn plain_text(t: &Tokens, words: &str) -> El {
     text(words.to_owned()).font(sans(12.0, 400.0, 16.0)).color(t.colors.foreground.alpha(0.9)).wrap()
 }
 
-/// `renderContentItem`.
-fn item(t: &'static Tokens, it: &Value, lang: Option<&str>, terminal: (&str, Option<i64>), images: Option<&crate::markdown::Images>) -> Option<El> {
+/// Where a result's pictures come from and what a press on one does.
+#[derive(Clone, Copy)]
+struct Media<'a, S> {
+    images: Option<&'a crate::markdown::Images>,
+    open: Option<&'a super::attachments::OnImageOpen<S>>,
+}
+
+/// `renderContentItem`; `key` names the item within its card.
+fn item<S: 'static>(t: &'static Tokens, key: &str, it: &Value, lang: Option<&str>, terminal: (&str, Option<i64>), media: Media<'_, S>) -> Option<El> {
     match it.get("type").and_then(Value::as_str) {
         Some("diff") => {
             let path = it.get("path").and_then(Value::as_str).unwrap_or("");
@@ -277,9 +268,12 @@ fn item(t: &'static Tokens, it: &Value, lang: Option<&str>, terminal: (&str, Opt
                         None => plain_text(t, words),
                     })
                 }
-                Some("image") => image_tile(t, block, images),
-                // Resources, audio and file cards come with the message attachments.
-                _ => None,
+                // `MediaBlocks blocks={[block]}`: an image tile with its own viewer, a file
+                // card or embedded text.
+                _ => {
+                    let items = model::chat_media::attachments(std::slice::from_ref(block));
+                    super::attachments::media_blocks(t, key, &items, media.images, media.open)
+                }
             }
         }
         Some("terminal") => {
@@ -311,6 +305,8 @@ pub struct Actions<S> {
     pub toggle: Box<dyn Fn(&mut S)>,
     pub expand_diff: ExpandDiff<S>,
     pub open_file: Option<OpenFile<S>>,
+    /// Opens the image viewer from a result's image tile.
+    pub open_image: Option<super::attachments::OnImageOpen<S>>,
 }
 
 /// What the reader set on this card (its result open, and which diffs show in full) and what
@@ -435,7 +431,8 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
     let mut body = col().key(key.to_owned()).w_full().child(head);
     if has_detail && shown.open {
         let blocks: Vec<El> = if !detail_items.is_empty() {
-            detail_items.iter().filter_map(|it| item(t, it, lang, (terminal_output, exit), shown.images)).collect()
+            let media = Media { images: shown.images, open: actions.open_image.as_ref() };
+            detail_items.iter().enumerate().filter_map(|(n, it)| item(t, &format!("{key}-item{n}"), it, lang, (terminal_output, exit), media)).collect()
         } else if !result.is_empty() {
             vec![result_block(t, &result, lang)]
         } else {
