@@ -628,6 +628,136 @@ async fn ungated_loopback_ws_host_sends_auth_challenge() {
     assert_eq!(challenge["payload"]["hostId"].as_str().unwrap().len(), 36);
 }
 
+#[tokio::test(start_paused = true)]
+async fn route_updates_reach_approved_signed_devices_only() {
+    use crate::web::auth::{challenge::signed_test_payload_for, registry::Approval, routes};
+    let dir = tempfile::tempdir().unwrap();
+    let host = signed_host(dir.path());
+    let mut pending = Peer::open(&host);
+    let challenge = pending.wait_event("authChallenge").await;
+    let (payload, _) = signed_test_payload_for(dir.path(), &challenge["payload"], "route-pending", "pending-secret", Approval::Pending);
+    let receipt = request(&mut pending, "pending", "authenticate", payload).await;
+    assert_eq!(receipt["ok"], true);
+    assert!(receipt["payload"].get("routes").is_none());
+    let baseline = arrivals(&pending);
+    let listeners = crate::web::listeners_api::Listeners::with_auth_dir(crate::web::listeners_api::ListenerParts {
+        acp: host.state.acp.clone(), pty: host.state.pty.clone(), relay: host.state.relay.clone(),
+        registry: host.state.registry.clone(), acp_catalog: None, acp_install: None,
+        store: Arc::new(WebStore::open(dir.path().join("route-store.json"), StorePolicy::default()).unwrap()),
+        state_dir: dir.path().to_path_buf(), allow_remote_writes: false,
+        remote_policy: crate::web::host_policy::RemotePolicy::ViewOnly,
+        rune_client: crate::web::assets::rune::RuneClient::Off,
+    }, dir.path().to_path_buf());
+    let mut approved = Peer::open(&host);
+    let challenge = approved.wait_event("authChallenge").await;
+    let (payload, _) = signed_test_payload_for(dir.path(), &challenge["payload"], "route-approved", "approved-secret", Approval::Approved);
+    let mut registry = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
+    registry.devices.iter_mut().find(|d| d.id == "route-approved").unwrap().access = crate::web::auth::registry::Access::ViewOnly;
+    registry.save(dir.path()).unwrap();
+    assert_eq!(request(&mut approved, "approved", "authenticate", payload).await["ok"], true);
+    let route = routes::normalized("https://troupe.example.com/path?token=secret#secret", troupe_protocol::ws::RouteKind::Tunnel).unwrap();
+    routes::publish_source(dir.path(), 2382001, vec![route]);
+    let frame = approved.wait_event("routes.changed").await;
+    assert_eq!(frame["payload"]["routes"].as_array().unwrap().iter().find(|r| r["url"] == "https://troupe.example.com").unwrap(),
+        &json!({"url":"https://troupe.example.com","kind":"tunnel","source":"advertised"}));
+    listeners.start_tunnel(Some(crate::remote::TunnelMode::External { url: "https://external.example.com".into() })).await.unwrap();
+    while approved.events_of("routes.changed").len() < 2 { approved.next_frame().await.unwrap(); }
+    let external = approved.events_of("routes.changed").last().copied().unwrap().clone();
+    assert!(external["payload"]["routes"].as_array().unwrap().contains(&json!({"url":"https://external.example.com","kind":"custom","source":"advertised"})));
+    request(&mut pending, "status-route", "get_auth_status", json!({})).await;
+    let mut expected = baseline;
+    expected.push("reply:status-route".to_string());
+    assert_eq!(arrivals(&pending), expected);
+    routes::publish_source(dir.path(), 2382001, Vec::new());
+}
+
+#[tokio::test(start_paused = true)]
+async fn production_listener_external_routes_stay_inside_each_socket_state_dir() {
+    let first_dir = tempfile::tempdir().unwrap();
+    let second_dir = tempfile::tempdir().unwrap();
+    let first_host = signed_host(first_dir.path());
+    let second_host = signed_host(second_dir.path());
+    let parts = |host: &Host, dir: &std::path::Path, store_file: &str| {
+        crate::web::listeners_api::ListenerParts {
+            acp: host.state.acp.clone(),
+            pty: host.state.pty.clone(),
+            relay: host.state.relay.clone(),
+            registry: host.state.registry.clone(),
+            acp_catalog: None,
+            acp_install: None,
+            store: Arc::new(
+                WebStore::open(dir.join(store_file), StorePolicy::default()).unwrap(),
+            ),
+            state_dir: dir.to_path_buf(),
+            allow_remote_writes: false,
+            remote_policy: crate::web::host_policy::RemotePolicy::ViewOnly,
+            rune_client: crate::web::assets::rune::RuneClient::Off,
+        }
+    };
+    let first = crate::web::listeners_api::Listeners::new(parts(
+        &first_host,
+        first_dir.path(),
+        "first-route-store.json",
+    ));
+    let second = crate::web::listeners_api::Listeners::new(parts(
+        &second_host,
+        second_dir.path(),
+        "second-route-store.json",
+    ));
+    first
+        .start_tunnel(Some(crate::remote::TunnelMode::External {
+            url: "https://first.example.com".into(),
+        }))
+        .await
+        .unwrap();
+    second
+        .start_tunnel(Some(crate::remote::TunnelMode::External {
+            url: "https://second.example.com".into(),
+        }))
+        .await
+        .unwrap();
+
+    for (host, dir, device_id, url) in [
+        (&first_host, first_dir.path(), "first-device", "https://first.example.com"),
+        (&second_host, second_dir.path(), "second-device", "https://second.example.com"),
+    ] {
+        let mut wire = Peer::open(host);
+        let challenge = wire.wait_event("authChallenge").await;
+        let device = crate::web::auth::challenge::register_signed_test_device(
+            dir,
+            device_id,
+            &format!("{device_id}-credential"),
+            crate::web::auth::registry::Approval::Approved,
+        );
+        let payload = device.payload(&challenge["payload"]);
+        let reply = request(&mut wire, "authenticate-routes", "authenticate", payload).await;
+        assert_eq!(reply["ok"], true, "{reply}");
+        assert_eq!(
+            reply["payload"]["routes"],
+            json!([
+                {"url":url,"kind":"custom","source":"advertised"}
+            ])
+        );
+    }
+
+    first.stop_all().await;
+    second.stop_all().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn legacy_authenticate_reply_has_no_route_fields() {
+    let host = completing_host();
+    let mut wire = Peer::open(&host);
+    let reply = request(&mut wire, "legacy-routes", "authenticate", super::wire::authenticate_payload()).await;
+    let mut reply = reply;
+    assert_eq!(reply["payload"]["runtimePolicy"], serde_json::to_value(crate::web::ws::resolved_runtime_policy()).unwrap());
+    reply["payload"]["runtimePolicy"] = json!({"turnTimeoutMs":0,"promptInactivityTimeoutMs":0,"pingIntervalMs":20000,"pongTimeoutMs":75000});
+    assert_eq!(reply, json!({"id":"legacy-routes","ok":true,"payload":{
+        "historyMode":"live_only","protocolVersion":7,
+        "runtimePolicy":{"turnTimeoutMs":0,"promptInactivityTimeoutMs":0,"pingIntervalMs":20000,"pongTimeoutMs":75000}
+    }}));
+}
+
 // ---- one-time pairing -------------------------------------------------------
 
 fn attach_pairing_route(host: &Host, dir: &std::path::Path) {

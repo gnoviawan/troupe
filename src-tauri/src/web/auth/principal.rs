@@ -67,7 +67,8 @@ pub enum LiveDeviceState {
 /// shared handle. Mutations go through this service so a revoke or approval
 /// is visible to every live socket as soon as it is committed.
 pub struct RemoteAuth {
-    pub(crate) dir: PathBuf,
+    dir: PathBuf,
+    pub(crate) storage_dir: PathBuf,
     host: HostIdentity,
     pub(crate) registry: RwLock<DeviceRegistry>,
     pub(crate) pairing: Mutex<super::pairing::PairingStore>,
@@ -75,12 +76,13 @@ pub struct RemoteAuth {
 }
 
 impl RemoteAuth {
-    fn open(dir: PathBuf) -> Result<Arc<Self>> {
+    fn open(dir: PathBuf, normalized_dir: PathBuf) -> Result<Arc<Self>> {
         crate::web::host_secrets::protect_auth_dir(&dir);
         let host = HostIdentity::load_or_create(&dir, "Troupe")?;
         let registry = DeviceRegistry::load(&dir)?;
         Ok(Arc::new(Self {
-            dir,
+            dir: normalized_dir,
+            storage_dir: dir,
             host,
             registry: RwLock::new(registry),
             pairing: Mutex::new(super::pairing::PairingStore::new()),
@@ -92,24 +94,26 @@ impl RemoteAuth {
     /// weak reference: a host keeps the service in its connection runtime,
     /// while tests and one-shot sockets cannot leak one service per tempdir.
     pub fn shared(dir: PathBuf) -> Result<Arc<Self>> {
-        let key = std::path::absolute(&dir).unwrap_or(dir.clone());
+        let key = normalized_state_dir(&dir);
         let cache = REGISTRIES.get_or_init(|| RwLock::new(HashMap::new()));
         let mut cache = cache.write();
         if let Some(service) = cache.get(&key).and_then(Weak::upgrade) {
             service.activate_host_local_sockets();
             return Ok(service);
         }
-        let service = Self::open(dir)?;
+        let service = Self::open(dir, key.clone())?;
         service.activate_host_local_sockets();
         cache.insert(key, Arc::downgrade(&service));
         Ok(service)
     }
 
+    pub fn dir(&self) -> &std::path::Path { &self.dir }
+
     /// The already-open shared service for `dir`, if remote access has been
     /// activated. Unlike [`Self::shared`], this never creates identity files.
     #[must_use]
     pub fn shared_open(dir: &Path) -> Option<Arc<Self>> {
-        let key = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
+        let key = normalized_state_dir(dir);
         REGISTRIES
             .get()
             .and_then(|cache| cache.read().get(&key).and_then(Weak::upgrade))
@@ -121,7 +125,7 @@ impl RemoteAuth {
 
     pub fn refresh(&self) -> Result<()> {
         let mut current = self.registry.write();
-        let fresh = DeviceRegistry::load(&self.dir)?;
+        let fresh = DeviceRegistry::load(&self.storage_dir)?;
         *current = fresh;
         Ok(())
     }
@@ -135,11 +139,11 @@ impl RemoteAuth {
     }
 
     pub fn approve(&self, id: &str, access: Access) -> Result<()> {
-        self.registry.write().approve(&self.dir, id, access)
+        self.registry.write().approve(&self.storage_dir, id, access)
     }
 
     pub fn revoke(&self, id: &str) -> Result<()> {
-        self.registry.write().revoke(&self.dir, id)
+        self.registry.write().revoke(&self.storage_dir, id)
     }
 
     pub fn live_state(&self, id: &str) -> LiveDeviceState {
@@ -185,6 +189,11 @@ fn wire_approval(approval: &Approval) -> DeviceApproval {
         Approval::Approved => DeviceApproval::Approved,
         Approval::Rejected => DeviceApproval::Rejected,
     }
+}
+
+pub(crate) fn normalized_state_dir(dir: &Path) -> PathBuf {
+    let absolute = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
+    std::fs::canonicalize(&absolute).unwrap_or(absolute)
 }
 
 static REGISTRIES: OnceLock<RwLock<HashMap<PathBuf, Weak<RemoteAuth>>>> = OnceLock::new();

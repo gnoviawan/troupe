@@ -426,6 +426,13 @@ fn a_read_mark_reply_with_a_new_field_still_parses_and_a_request_does_not() {
 }
 
 #[test]
+fn terminal_route_control_frames_round_trip() {
+    for (name, frame) in fixtures("terminal-control-frame.json") {
+        round_trip::<WebTerminalRoutesChanged>(&name, &frame);
+    }
+}
+
+#[test]
 fn pairing_create_reply_debug_redacts_the_one_time_url() {
     let reply = PairingCreateReply {
         url: "https://host.example/#pair=pairing-plaintext-secret&host=h&key=k".to_string(),
@@ -440,6 +447,7 @@ fn pairing_create_reply_debug_redacts_the_one_time_url() {
 #[test]
 fn device_authenticate_reply_debug_redacts_enrollment_secrets() {
     let reply = DeviceAuthenticateReply {
+        routes: None,
         version: 2,
         host: AuthHost {
             id: "host-id".to_string(),

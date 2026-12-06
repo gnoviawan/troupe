@@ -271,6 +271,7 @@ struct RemoteServer {
     /// await its graceful drain and `status()` can detect a dead task.
     serve_handle: Option<tokio::task::JoinHandle<()>>,
     addr: SocketAddr,
+    route_dir: PathBuf,
     bind_mode: RemoteBindMode,
     /// What remote clients may do, fixed at start.
     access: RemoteAccess,
@@ -286,6 +287,9 @@ struct RemoteServer {
     /// clears the QR (it would otherwise offer a link that yields "This site
     /// can't be reached"). `None` when no tunnel is attached.
     tunnel_dead: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// The attachment epoch the watchdog must match before it may withdraw the
+    /// tunnel route. A new attachment invalidates every older watchdog.
+    tunnel_generation: u64,
     /// The watchdog task owning the cloudflared child: it `wait()`s for exit
     /// then flips `tunnel_dead`. Aborted on `stop()`/`Drop` so the owned child
     /// is reaped via `kill_on_drop` — the child is NOT held here directly,
@@ -335,13 +339,22 @@ impl Drop for RemoteServer {
 /// Longest [`RemoteServerState::stop`] waits for the serve task to drain.
 const STOP_DRAIN_BOUND: std::time::Duration = std::time::Duration::from_secs(5);
 
+#[cfg(test)]
+type TestHook = Arc<std::sync::Mutex<Option<Box<dyn Fn() + Send>>>>;
+
 /// Tauri-managed wrapper tracking the in-process web server's start/stop state.
 pub struct RemoteServerState {
-    inner: std::sync::Mutex<Option<RemoteServer>>,
+    route_source: usize,
+    inner: Arc<std::sync::Mutex<Option<RemoteServer>>>,
+    next_tunnel_generation: std::sync::atomic::AtomicU64,
     /// `true` only while a managed cloudflared child is attached. The sockets
     /// inside the server read this through their connection runtime before
     /// trusting Cloudflare's edge forwarding header for rate limiting.
     cloudflared_tunnel_active: Arc<AtomicBool>,
+    #[cfg(test)]
+    publish_routes_hook: TestHook,
+    #[cfg(test)]
+    tunnel_exit_hook: TestHook,
 }
 
 #[async_trait::async_trait]
@@ -354,8 +367,14 @@ impl crate::web::sink::PairingRouteProvider for RemoteServerState {
 impl RemoteServerState {
     pub fn new() -> Self {
         Self {
-            inner: std::sync::Mutex::new(None),
+            route_source: crate::web::auth::routes::source_key(),
+            inner: Arc::new(std::sync::Mutex::new(None)),
+            next_tunnel_generation: std::sync::atomic::AtomicU64::new(0),
             cloudflared_tunnel_active: Arc::new(AtomicBool::new(false)),
+            #[cfg(test)]
+            publish_routes_hook: Arc::new(std::sync::Mutex::new(None)),
+            #[cfg(test)]
+            tunnel_exit_hook: Arc::new(std::sync::Mutex::new(None)),
         }
     }
 
@@ -580,6 +599,7 @@ impl RemoteServerState {
         } else {
             HostAllowList::loopback()
         };
+        let route_dir = data.data_dir.clone();
         let (addr, serve_handle) = serve_router(
             acp,
             Arc::clone(&pty),
@@ -636,10 +656,27 @@ impl RemoteServerState {
             drop(serve_handle);
             return Err("Remote server is already running".to_string());
         }
+        let listener_task = serve_handle.id();
+        let weak = Arc::downgrade(&self.inner);
+        let source = self.route_source;
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                let Some(inner) = weak.upgrade() else { break; };
+                let slot = inner.lock().unwrap();
+                let Some(server) = slot.as_ref() else { break; };
+                if server.serve_handle.as_ref().map(|h| h.id()) != Some(listener_task) { break; }
+                if !server.listener_live() {
+                    crate::web::auth::routes::clear_source(source);
+                    break;
+                }
+            }
+        });
         *slot = Some(RemoteServer {
             shutdown_tx: Some(shutdown_tx),
             serve_handle: Some(serve_handle),
             addr,
+            route_dir,
             bind_mode,
             access,
             // Tunnel URL + watchdog are attached after
@@ -649,8 +686,11 @@ impl RemoteServerState {
             tunnel_url: None,
             web_auth,
             tunnel_dead: None,
+            tunnel_generation: 0,
             tunnel_watchdog: None,
         });
+        drop(slot);
+        self.publish_routes();
         Ok(status)
     }
 
@@ -662,6 +702,7 @@ impl RemoteServerState {
     /// live agents survive a shared-live toggle-off.
     pub async fn stop(&self) -> Result<RemoteStatus, String> {
         let server = { self.inner.lock().unwrap().take() };
+        self.publish_routes();
         match server {
             Some(mut server) => {
                 self.cloudflared_tunnel_active.store(false, Ordering::Relaxed);
@@ -727,6 +768,7 @@ impl RemoteServerState {
         // reporting `running` with a dead listener — surface stopped so the
         // UI doesn't lie about a server the phone can't reach.
         if !server.listener_live() {
+            crate::web::auth::routes::clear_source(self.route_source);
             return RemoteStatus::stopped();
         }
         // Clear the tunnel URL once the cloudflared watchdog reports the child
@@ -759,27 +801,54 @@ impl RemoteServerState {
         let mut slot = self.inner.lock().unwrap();
         match slot.as_mut() {
             Some(server) if server.listener_live() => {
+                let generation = self
+                    .next_tunnel_generation
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                    + 1;
+                server.tunnel_generation = generation;
                 if let Some(child) = child.take() {
                     self.cloudflared_tunnel_active.store(true, Ordering::Relaxed);
                     let dead_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
                     let flag = dead_flag.clone();
                     let tunnel_active = Arc::clone(&self.cloudflared_tunnel_active);
                     // The watchdog owns the child: `wait()` for natural exit, then
-                    // flag death so the next `status()` poll clears the stale URL.
-                    // Aborted on `stop()`/`Drop`; at that point the owned child is
-                    // reaped via its `kill_on_drop`. Owning the child in a task
-                    // (not in `RemoteServer`) keeps `status()` sync — no
-                    // `try_wait`-across-`.await` + no `!Send` MutexGuard hazard.
+                    // flag death and withdraw the route under the same server-state
+                    // lock route publication uses. Aborted on `stop()`/`Drop`; at
+                    // that point the owned child is reaped via its `kill_on_drop`.
+                    // Owning the child in a task (not in `RemoteServer`) keeps
+                    // `status()` sync — no `try_wait`-across-`.await` + no `!Send`
+                    // MutexGuard hazard.
+                    let route_key = self.route_source;
+                    let inner = Arc::downgrade(&self.inner);
+                    #[cfg(test)]
+                    let exit_hook = Arc::clone(&self.tunnel_exit_hook);
                     let watchdog = tokio::spawn(async move {
                         let mut child = child;
                         let _ = child.wait().await;
+                        #[cfg(test)]
+                        if let Some(hook) = exit_hook.lock().unwrap().take() {
+                            hook();
+                        }
+                        let Some(inner) = inner.upgrade() else {
+                            return;
+                        };
+                        let mut slot = inner.lock().unwrap();
+                        let Some(server) = slot.as_mut() else {
+                            return;
+                        };
+                        if server.tunnel_generation != generation {
+                            return;
+                        }
                         flag.store(true, std::sync::atomic::Ordering::Relaxed);
+                        crate::web::auth::routes::clear_source(route_key);
                         tunnel_active.store(false, Ordering::Relaxed);
                     });
                     server.tunnel_dead = Some(dead_flag);
                     server.tunnel_watchdog = Some(watchdog);
                 }
                 server.tunnel_url = Some(url);
+                drop(slot);
+                self.publish_tunnel_routes(generation);
                 Ok(())
             }
             _ => {
@@ -792,23 +861,58 @@ impl RemoteServerState {
         }
     }
 
-    /// The bare public URL currently attached to the running server, without
-    /// the share-token fragment. Used by host-local callers that need the
-    /// stable remote destination rather than the copyable share link.
-    #[allow(dead_code)]
-    pub fn current_public_url(&self) -> Option<String> {
-        self.inner
-            .lock()
-            .unwrap()
-            .as_ref()
-            .and_then(|server| {
-                if !server.listener_live() || server.tunnel_child_dead() {
-                    None
-                } else {
-                    server.tunnel_url.clone()
-                }
-            })
+    fn publish_routes(&self) {
+        self.publish_routes_for_generation(None);
     }
+
+    fn publish_tunnel_routes(&self, generation: u64) {
+        self.publish_routes_for_generation(Some(generation));
+    }
+
+    fn publish_routes_for_generation(&self, expected_generation: Option<u64>) {
+        let slot = self.inner.lock().unwrap();
+        if let Some(generation) = expected_generation {
+            let current = slot.as_ref().is_some_and(|server| {
+                server.tunnel_generation == generation && !server.tunnel_child_dead()
+            });
+            if !current {
+                return;
+            }
+        }
+        let public_url = slot.as_ref().filter(|s| s.listener_live() && !s.tunnel_child_dead()).and_then(|s| s.tunnel_url.clone());
+        let mut routes = Vec::new();
+        if let Some(server) = slot.as_ref().filter(|s| s.listener_live()) {
+            if !server.tunnel_child_dead() {
+                if let Some(url) = &public_url {
+                    let external = server.web_auth.as_ref()
+                        .and_then(|auth| auth.challenge_dir.get())
+                        .and_then(|dir| super::tunnel_config::TunnelMode::load(dir).ok())
+                        .is_some_and(|mode| matches!(mode, super::tunnel_config::TunnelMode::External { .. }));
+                    let kind = if external { troupe_protocol::ws::RouteKind::Custom } else { troupe_protocol::ws::RouteKind::Tunnel };
+                    routes.extend(crate::web::auth::routes::normalized(url, kind));
+                }
+            }
+        }
+        let dir = slot.as_ref().map(|s| &s.route_dir);
+        #[cfg(test)]
+        let hook = self.publish_routes_hook.lock().unwrap().take();
+        #[cfg(test)]
+        if let Some(hook) = hook {
+            hook();
+        }
+        if let Some(dir) = dir {
+            crate::web::auth::routes::publish_source(dir, self.route_source, routes);
+        } else {
+            crate::web::auth::routes::clear_source(self.route_source);
+        }
+    }
+
+    /// The bare public URL currently attached to a live listener and tunnel.
+    pub fn current_public_url(&self) -> Option<String> {
+        let slot = self.inner.lock().unwrap();
+        slot.as_ref().filter(|s| s.listener_live() && !s.tunnel_child_dead()).and_then(|s| s.tunnel_url.clone())
+    }
+
 }
 
 impl Default for RemoteServerState {
@@ -819,3 +923,9 @@ impl Default for RemoteServerState {
 
 #[cfg(test)]
 mod tests;
+
+impl Drop for RemoteServerState {
+    fn drop(&mut self) {
+        crate::web::auth::routes::clear_source(self.route_source);
+    }
+}

@@ -143,7 +143,7 @@ impl SignedTestDevice {
             .iter()
             .find(|device| device.id == self.device_id)
             .unwrap();
-        json!({
+        let mut reply = json!({
             "version":2,
             "host":{
                 "id":host.id.as_str(),
@@ -156,7 +156,11 @@ impl SignedTestDevice {
                 "approval":serde_json::to_value(&device.approval).unwrap(),
                 "access":serde_json::to_value(&device.access).unwrap(),
             },
-        })
+        });
+        if device.approval == Approval::Approved {
+            reply["routes"] = serde_json::to_value(super::super::routes::current(dir)).unwrap();
+        }
+        reply
     }
 }
 

@@ -225,12 +225,23 @@ where
         event_task,
     };
 
+    let route_dir = session.ctx.challenge.as_ref().map(|c| c.remote_auth().dir().to_path_buf()).unwrap_or_default();
+    let mut routes = crate::web::auth::routes::subscribe(&route_dir);
     loop {
         // A host stop ends the loop even while a request is being served; the
         // write half sends the `Close(1001)`.
         let frame = tokio::select! {
             biased;
             () = stop.cancelled() => break,
+            changed = routes.changed() => {
+                if changed.is_err() { break; }
+                let payload = troupe_protocol::ws::RoutesChanged { routes: routes.borrow_and_update().clone() };
+                if crate::web::auth::routes::permitted(session.ctx.principal.as_ref(), session.ctx.remote_auth.as_deref()) {
+                    let event = troupe_protocol::terminal::WebTerminalRoutesChanged { kind: Default::default(), payload };
+                    if tx.send(Message::Text(serde_json::to_string(&event).expect("route event serializes").into())).await.is_err() { break; }
+                }
+                continue;
+            }
             frame = stream.next() => match frame {
                 Some(frame) => frame,
                 None => break,

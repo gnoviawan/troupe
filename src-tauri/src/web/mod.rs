@@ -534,6 +534,8 @@ pub async fn serve_router(
             |dir| ConnectionRuntime::new(cfg.overflow_tolerance).with_remote_auth_dir(dir),
         )
         .with_cloudflared_tunnel_active(cloudflared_tunnel_active);
+    let route_dir = connections.remote_auth_dir().cloned().or_else(|| web_auth.as_ref().and_then(|a| a.challenge_dir.get().cloned())).unwrap_or_default();
+    let advertised_routes = auth::routes::ListenerRoutes::new(&route_dir, addr);
     // A serve start is a new host epoch for the watch hub: a client that sees
     // the epoch change rebuilds its watched state from a fresh full-state frame.
     ws_relay.watches().renew_epoch();
@@ -598,6 +600,7 @@ pub async fn serve_router(
         .await
         .inspect_err(|e| error!("ACP web server error: {}", e));
 
+        drop(advertised_routes);
         // Also reached when the server errored rather than being stopped.
         socket_shutdown.begin();
         let stragglers = socket_shutdown.drain(SOCKET_DRAIN_BOUND).await;

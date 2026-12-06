@@ -319,7 +319,7 @@ wire_enum! {
 }
 
 wire_enum! {
-    /// The `type` of a `/ws` session log event. `gap` and `heartbeat` name the
+    /// The `type` of a `/ws` session log or host control event. `gap` and `heartbeat` name the
     /// top-level delivery frames. The host publishes every session-scoped ACP
     /// event; the suffix after `heartbeat` holds the remaining session-scoped
     /// and relay-level types that the hand-written `WS_EVENT_TYPES` lacks.
@@ -360,6 +360,7 @@ wire_enum! {
         CodexLimitAction = "codex_limit_action",
         AntigravityLimitAction = "antigravity_limit_action",
         AuthChallenge = "authChallenge",
+        RoutesChanged = "routes.changed",
         DevicePaired = "device.paired",
     }
 }

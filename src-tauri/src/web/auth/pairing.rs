@@ -188,7 +188,7 @@ pub(crate) struct TrustSocket {
 }
 
 fn auth_cache_key(dir: &Path) -> PathBuf {
-    std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf())
+    super::principal::normalized_state_dir(dir)
 }
 
 /// Host-local sockets are trust notice recipients before remote access exists.
@@ -464,7 +464,7 @@ impl RemoteAuth {
             // now: only a visible exact device reconciles the redemption. While
             // that remains unknown the burned code fails closed and can never
             // take the fresh-device path again.
-            let persisted = DeviceRegistry::load(&self.dir).map_err(|_| Error::Unavailable)?;
+            let persisted = DeviceRegistry::load(&self.storage_dir).map_err(|_| Error::Unavailable)?;
             let Some(device) = persisted_redemption(&persisted, &uncertain.device) else {
                 return Err(Error::Unavailable);
             };
@@ -553,14 +553,14 @@ impl RemoteAuth {
         };
         let mut next = registry.clone();
         next.devices.push(device.clone());
-        if next.save(&self.dir).is_err() {
+        if next.save(&self.storage_dir).is_err() {
             // The atomic writer can report an error after its rename has
             // already landed (for example while syncing the parent). Treat a
             // visible post-write device as committed. If reloading cannot
             // prove that outcome, burn this code and remember the exact pending
             // redemption: a later retry may reconcile the same credential, but
             // it can never re-enter the fresh-device path and mint a duplicate.
-            match DeviceRegistry::load(&self.dir) {
+            match DeviceRegistry::load(&self.storage_dir) {
                 Ok(persisted) if persisted_redemption(&persisted, &device).is_some() => {
                     *registry = persisted;
                 }
@@ -623,7 +623,7 @@ impl RemoteAuth {
     /// pre-activation entries stay in their own registry for the connection's
     /// life, so a dropped and reopened service can activate them again.
     pub(crate) fn activate_host_local_sockets(&self) {
-        let key = auth_cache_key(&self.dir);
+        let key = auth_cache_key(self.dir());
         let pending = pending_host_local_sockets().read().get(&key).cloned();
         for socket in pending.unwrap_or_default() {
             self.add_trust_socket(
