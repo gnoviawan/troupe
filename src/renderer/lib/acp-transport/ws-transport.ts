@@ -2165,6 +2165,7 @@ export class WsAcpTransport implements AcpTransport {
     const host = this.activeSavedHost
     const current = this.activeRoute
     if (!host || !current) return
+    if (!this.routeProbe && !this.authenticateRoutePayload) return
     if (current.kind !== 'tunnel' && current.kind !== 'custom') return
     const securePage = typeof window !== 'undefined' && window.location.protocol === 'https:'
     const candidate = host.routes.find(
