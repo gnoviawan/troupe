@@ -34,6 +34,41 @@ class ScriptSocket {
 }
 
 describe('route socket probe', () => {
+  it.each([
+    'DEVICE_REVOKED',
+    'DEVICE_PENDING',
+    'protocol_version_mismatch',
+    'unauthorized'
+  ])('preserves authentication refusal %s', async (code) => {
+    ScriptSocket.instances = []
+    const probing = probeWebSocketRoute(
+      route('https://host.example'),
+      new AbortController().signal,
+      {
+        WebSocketImpl: ScriptSocket as unknown as typeof WebSocket,
+        expectedHostId: 'host-1',
+        expectedPublicSpki: 'k',
+        authenticatePayload: () => ({ version: 2, signature: 'signed' })
+      }
+    )
+    const socket = ScriptSocket.instances[0]
+    socket.emit({
+      type: 'authChallenge',
+      payload: {
+        version: 2,
+        hostId: 'host-1',
+        nonce: 'n',
+        carrier: 'ws',
+        expiresAt: 1,
+        publicSpki: 'k'
+      }
+    })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    socket.emit({ id: socket.sent[0].id, ok: false, err: { code, message: 'refused' } })
+    await expect(probing).rejects.toMatchObject({ name: 'AcpTransportError', code })
+    expect(socket.closed).toBe(true)
+  })
+
   it('maps a saved base route to its multiplexed socket URL', () => {
     expect(socketUrlForRoute(route('http://192.168.1.20:8080'))).toBe('ws://192.168.1.20:8080/ws')
     expect(socketUrlForRoute(route('https://host.example.ts.net/path'))).toBe(
