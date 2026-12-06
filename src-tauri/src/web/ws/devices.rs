@@ -18,23 +18,23 @@ fn refusal(id: String, error: ManagementError) -> WsReply {
 fn authorized(
     id: &str,
     env: &HandlerEnv,
-) -> Result<(std::sync::Arc<RemoteAuth>, crate::web::auth::principal::DevicePrincipal), WsReply> {
+) -> Result<(std::sync::Arc<RemoteAuth>, crate::web::auth::principal::DevicePrincipal), Box<WsReply>> {
     let Some(principal) = env.principal.get().cloned() else {
-        return Err(WsReply::err_with_code(
+        return Err(Box::new(WsReply::err_with_code(
             id,
             crate::web::auth::devices::DEVICE_MANAGEMENT_FORBIDDEN_CODE,
             crate::web::auth::devices::DEVICE_MANAGEMENT_FORBIDDEN_MESSAGE,
-        ));
+        )));
     };
     let Some(auth) = env.remote_auth() else {
-        return Err(WsReply::err_with_code(
+        return Err(Box::new(WsReply::err_with_code(
             id,
             crate::web::auth::devices::DEVICE_MANAGEMENT_UNAVAILABLE_CODE,
             crate::web::auth::devices::DEVICE_MANAGEMENT_UNAVAILABLE_MESSAGE,
-        ));
+        )));
     };
     if let Err(error) = ensure_manager(&principal, &auth) {
-        return Err(refusal(id.to_string(), error));
+        return Err(Box::new(refusal(id.to_string(), error)));
     }
     Ok((auth, principal))
 }
@@ -43,13 +43,13 @@ fn parse_payload<T: serde::de::DeserializeOwned>(
     id: &str,
     payload: &Value,
     request: &str,
-) -> Result<T, WsReply> {
+) -> Result<T, Box<WsReply>> {
     serde_json::from_value(payload.clone()).map_err(|_| {
-        WsReply::err(
+        Box::new(WsReply::err(
             id,
             WsErrorCode::Unsupported,
             format!("malformed {request} payload"),
-        )
+        ))
     })
 }
 
@@ -63,11 +63,11 @@ fn wire_access(access: DeviceAccess) -> Access {
 pub(super) async fn handle_devices_list(id: String, payload: &Value, env: &HandlerEnv) -> WsReply {
     let (auth, _) = match authorized(&id, env) {
         Ok(value) => value,
-        Err(reply) => return reply,
+        Err(reply) => return *reply,
     };
     let _: DevicesListPayload = match parse_payload(&id, payload, "devices.list") {
         Ok(payload) => payload,
-        Err(reply) => return reply,
+        Err(reply) => return *reply,
     };
     ok_with_payload(id, &DevicesListReply(list_devices(&auth)))
 }
@@ -75,11 +75,11 @@ pub(super) async fn handle_devices_list(id: String, payload: &Value, env: &Handl
 pub(super) async fn handle_devices_revoke(id: String, payload: &Value, env: &HandlerEnv) -> WsReply {
     let (auth, _) = match authorized(&id, env) {
         Ok(value) => value,
-        Err(reply) => return reply,
+        Err(reply) => return *reply,
     };
     let payload: DevicesRevokePayload = match parse_payload(&id, payload, "devices.revoke") {
         Ok(payload) => payload,
-        Err(reply) => return reply,
+        Err(reply) => return *reply,
     };
     if let Err(error) = revoke_device(&auth, &payload.device_id) {
         return refusal(id, error);
@@ -111,17 +111,17 @@ pub(super) async fn handle_devices_revoke(id: String, payload: &Value, env: &Han
 pub(super) async fn handle_devices_approve(id: String, payload: &Value, env: &HandlerEnv) -> WsReply {
     let (auth, _) = match authorized(&id, env) {
         Ok(value) => value,
-        Err(reply) => return reply,
+        Err(reply) => return *reply,
     };
     let payload: DevicesApprovePayload = match parse_payload(&id, payload, "devices.approve") {
         Ok(payload) => payload,
-        Err(reply) => return reply,
+        Err(reply) => return *reply,
     };
     match approve_device(
         &auth,
         &payload.device_id,
         &payload.approval_code,
-        wire_access(payload.access.clone()),
+        wire_access(payload.access),
     ) {
         Ok(device) => {
             auth.emit_device_management_event(
@@ -141,11 +141,11 @@ pub(super) async fn handle_devices_approve(id: String, payload: &Value, env: &Ha
 pub(super) async fn handle_devices_reject(id: String, payload: &Value, env: &HandlerEnv) -> WsReply {
     let (auth, _) = match authorized(&id, env) {
         Ok(value) => value,
-        Err(reply) => return reply,
+        Err(reply) => return *reply,
     };
     let payload: DevicesRejectPayload = match parse_payload(&id, payload, "devices.reject") {
         Ok(payload) => payload,
-        Err(reply) => return reply,
+        Err(reply) => return *reply,
     };
     if let Err(error) = reject_device(&auth, &payload.device_id) {
         return refusal(id, error);
