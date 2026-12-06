@@ -7,7 +7,7 @@
 //! `describeToolCall` and `readableOutput` are ported from `tool-call-summary.ts`; a call with no
 //! kind of its own reads its tool name as words (`tool_names`), and a JSON result prints indented.
 
-use rune::{El, SurfaceFit, col, el, icon, row, text};
+use rune::{El, col, el, icon, row, text};
 use serde_json::Value;
 use theme::Tokens;
 use theme::icons as i;
@@ -336,28 +336,27 @@ pub fn image_source(block: &Value) -> Option<String> {
     Some(format!("data:{mime};base64,{data}"))
 }
 
-/// `ChatImageTile` at its `attachment` size: a 96 point rounded square, the picture filling it.
-/// While it decodes, or when it cannot, the square stays in the muted tone with the image glyph.
-fn image_tile(t: &Tokens, block: &Value, images: Option<&crate::markdown::Images>) -> Option<El> {
-    let src = image_source(block)?;
-    let picture = images.and_then(|images| images(&src));
-    if picture.is_none() {
-        log::debug!("[chat] tool result image not shown yet");
-    }
-    let mut tile = el().size(96.0, 96.0).radius(8.0).fill(t.colors.muted).help("Image").label("Image").role("img");
-    tile = match picture.filter(|p| p.size().is_some()) {
-        Some(picture) => tile.pixels_fit(picture.pixels(), SurfaceFit::Fill),
-        None => tile.center().child(icon(&i::IMAGE_ICON, 20.0).color(t.colors.muted_foreground).a11y_hidden()),
-    };
-    Some(row().py(2.0).child(tile))
-}
-
 fn plain_text(t: &Tokens, words: &str) -> El {
     text(words.to_owned()).font(sans(12.0, 400.0, 16.0)).color(t.colors.foreground.alpha(0.9)).wrap()
 }
 
-/// `renderContentItem`.
-fn item(t: &'static Tokens, it: &Value, lang: Option<&str>, json: bool, terminal: (&str, Option<i64>), images: Option<&crate::markdown::Images>) -> Option<El> {
+/// Where a result's pictures come from and what a press on one does.
+struct Media<'a, S> {
+    images: Option<&'a crate::markdown::Images>,
+    open: Option<&'a super::attachments::OnImageOpen<S>>,
+}
+
+// By hand: a derive would ask `S: Copy`, but only references are copied.
+impl<S> Clone for Media<'_, S> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<S> Copy for Media<'_, S> {}
+
+/// `renderContentItem`; `key` names the item within its card.
+fn item<S: 'static>(t: &'static Tokens, key: &str, it: &Value, lang: Option<&str>, json: bool, terminal: (&str, Option<i64>), media: Media<'_, S>) -> Option<El> {
     match it.get("type").and_then(Value::as_str) {
         Some("diff") => {
             let path = it.get("path").and_then(Value::as_str).unwrap_or("");
@@ -376,9 +375,12 @@ fn item(t: &'static Tokens, it: &Value, lang: Option<&str>, json: bool, terminal
                         (None, None) => plain_text(t, words),
                     })
                 }
-                Some("image") => image_tile(t, block, images),
-                // Resources, audio and file cards come with the message attachments.
-                _ => None,
+                // `MediaBlocks blocks={[block]}`: an image tile with its own viewer, a file
+                // card or embedded text.
+                _ => {
+                    let items = model::chat_media::attachments(std::slice::from_ref(block));
+                    super::attachments::media_blocks(t, key, &items, media.images, media.open)
+                }
             }
         }
         Some("terminal") => {
@@ -410,6 +412,8 @@ pub struct Actions<S> {
     pub toggle: Box<dyn Fn(&mut S)>,
     pub expand_diff: ExpandDiff<S>,
     pub open_file: Option<OpenFile<S>>,
+    /// Opens the image viewer from a result's image tile.
+    pub open_image: Option<super::attachments::OnImageOpen<S>>,
 }
 
 /// What the reader set on this card (its result open, and which diffs show in full) and what
@@ -508,7 +512,11 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
         }
     }
     if has_detail {
-        line = line.key(format!("{key}-toggle")).role("button").label(name).focusable(true).on_press(move |s: &mut S| (actions.toggle)(s));
+        line = line.key(format!("{key}-toggle")).role("button").label(name).focusable(true).on_press_tx(move |s: &mut S, tx: &mut rune::Tx| {
+            (actions.toggle)(s);
+            // `CollapseExpandMotion motion="chat"`: the result opens and shuts on the 250 ms tween.
+            super::turn::glide(tx, crate::base::shimmer_text::reduced_motion());
+        });
     }
     let mut head = row().w_full().min_h(28.0).gap(8.0).px(4.0).items_center().child(line);
     // `BackgroundCommandElapsed` for a background command, else the observed duration.
@@ -524,8 +532,7 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
         head = head.child(icon(&i::ALERT_CIRCLE, 12.0).color(c.destructive));
     }
     if has_detail {
-        // A down chevron, not a rotated right one: a rotated icon stops the CPU canvas (pin).
-        head = head.child(icon(if shown.open { &i::CHEVRON_DOWN } else { &i::CHEVRON_RIGHT }, 13.0).color(c.muted_foreground).a11y_hidden());
+        head = head.child(super::turn::chevron(shown.open, 13.0, c.muted_foreground));
     }
     let file = FILE_OPEN_KINDS.contains(&kind(tool)).then(|| path(tool)).flatten();
     if let (Some(open), Some(file)) = (actions.open_file.clone(), file) {
@@ -535,7 +542,8 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
     let mut body = col().key(key.to_owned()).w_full().child(head);
     if has_detail && shown.open {
         let blocks: Vec<El> = if !detail_items.is_empty() {
-            detail_items.iter().filter_map(|it| item(t, it, lang, json, (terminal_output, exit), shown.images)).collect()
+            let media = Media { images: shown.images, open: actions.open_image.as_ref() };
+            detail_items.iter().enumerate().filter_map(|(n, it)| item(t, &format!("{key}-item{n}"), it, lang, json, (terminal_output, exit), media)).collect()
         } else if !result.is_empty() {
             let pretty = if json && lang.is_none() { pretty_json(&result) } else { None };
             vec![result_block(t, pretty.as_deref().unwrap_or(&result), lang)]
@@ -556,6 +564,7 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
                 .pt(6.0)
                 .pb(8.0)
                 .border_sides([0.0, 0.0, 0.0, 1.0], c.border.alpha(0.5))
+                .transition(super::turn::fold_body(crate::base::shimmer_text::reduced_motion()))
                 .children(blocks),
         );
     }

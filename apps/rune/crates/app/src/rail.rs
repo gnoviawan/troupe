@@ -197,6 +197,8 @@ impl State {
                 r.chat = None;
                 r.delete_from_recents = false;
             }
+            crate::chat_select::MESSAGE_SHEET => self.chat.selection.sheet = None,
+            crate::chat_select::MESSAGE_SELECT => self.message_select_closed(),
             crate::import_chats::IMPORT_CHATS => self.import_closed(),
             // A closed sheet drops the pick a busy chat held, as the desktop menu does.
             crate::model_sheet::MODEL_SHEET => {
@@ -212,6 +214,7 @@ impl State {
             crate::settings_mcp_dialog::DIALOG => self.mcp_ui.dialog = None,
             crate::mcp_install::INSTALL => self.install_closed(),
             ui::markdown::TABLE_ZOOM => self.table_zoom_closed(),
+            ui::chat::lightbox::LIGHTBOX => self.lightbox_closed(),
             crate::chat_lifecycle::RELOAD_CONFIRM => {
                 if let Some(request) = self.chat.lifecycle.reload_confirm.take() {
                     log::info!("[acp.reloadChat] Reload cancelled: {} background agents and {} background commands running", request.agents, request.commands);

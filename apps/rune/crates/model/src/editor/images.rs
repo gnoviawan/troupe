@@ -63,8 +63,9 @@ fn folder(file: &str) -> &str {
     }
 }
 
-/// The absolute path a local image destination names, or None (`resolveLocalImagePath`).
-fn local_path(url: &str, file: &str) -> Option<String> {
+/// The absolute path a local image destination names, a relative one against the folder
+/// `base` (none without one), or None (`resolveLocalImagePath`).
+pub(crate) fn local_path(url: &str, base: &str) -> Option<String> {
     if url.get(..7).is_some_and(|prefix| prefix.eq_ignore_ascii_case("file://")) {
         let rest = percent_decode(&url[7..])?;
         // An authority (`file://server/share`) is a remote share, not a local read.
@@ -87,7 +88,6 @@ fn local_path(url: &str, file: &str) -> Option<String> {
     if decoded.starts_with(['/', '\\']) {
         return Some(canonical_path(&decoded));
     }
-    let base = folder(file);
     if base.is_empty() {
         return None;
     }
@@ -119,7 +119,7 @@ pub fn resolve(src: &str, file: &str, project: Option<&str>) -> Source {
     if lower.starts_with("http:") || lower.starts_with("https:") {
         return Source::Web;
     }
-    match (local_path(url, file), project) {
+    match (local_path(url, folder(file)), project) {
         (Some(path), Some(root)) if inside(&path, root) => Source::File(path),
         _ => Source::None,
     }
