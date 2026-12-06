@@ -1,5 +1,6 @@
 import { DeviceAuth } from '../device-auth'
 import type { DeviceChallenge } from '../device-credential'
+import { flagDeviceWaiting } from '../web-auth-gate'
 /**
  * Web/server ACP transport (Story 1.6): the multiplexed `/ws` client —
  * request/reply by `id`, events with `seq` dedup + gap-fill, cursor
@@ -3429,12 +3430,39 @@ export class WsAcpTransport implements AcpTransport {
             : buildAuthenticatePayload(this.authenticateToken())
         )
         await this.deviceAuth.enrolled(auth)
-        if (auth.credential)
+        if (this.deviceAuth.hasCredential)
           this.authenticateRoutePayload = ({ challenge }) =>
             this.deviceAuth.payload(challenge as DeviceChallenge, null, true)
+        if (
+          (auth as AcpAuthenticateReply & { device?: { approval: string } }).device?.approval ===
+          'pending'
+        ) {
+          flagDeviceWaiting()
+          const poll = async (): Promise<void> => {
+            if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return
+            const status = await this.sendWhenOpen<{ approval: string }>('get_auth_status', {})
+            if (status.approval === 'pending') {
+              setTimeout(() => {
+                void poll()
+              }, 1000)
+              return
+            }
+            this.socket.close()
+          }
+          setTimeout(() => {
+            void poll()
+          }, 1000)
+          return
+        }
         this.finishAuthenticatedHandshake(auth)
       } catch (err) {
         if (err instanceof AcpTransportError) await this.deviceAuth.refused(err.code)
+        if (err instanceof Error && err.message === 'HostKeyChanged') {
+          this.tokenHalted = true
+          flagWebAuthUnauthorized('HostKeyChanged')
+          this.socket?.close()
+          throw err
+        }
         if (
           err instanceof AcpTransportError &&
           (err.code === WS_ERROR_CODES.PROTOCOL_VERSION_MISMATCH ||

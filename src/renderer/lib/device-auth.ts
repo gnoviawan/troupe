@@ -57,6 +57,10 @@ export class DeviceAuth {
     }
   }
 
+  get hasCredential(): boolean {
+    return !!this.record?.credential
+  }
+
   async refused(code: string): Promise<void> {
     if ((code === 'DEVICE_REVOKED' || code === 'DEVICE_REJECTED') && this.hostId) {
       await clearDeviceCredential(this.hostId)

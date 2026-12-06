@@ -34,7 +34,7 @@ import { logFrontendError } from './log-api'
 import { isTauriContext } from './tauri-runtime'
 import { setWebAuthToken } from './web-auth-token'
 
-export type WebAuthGateStatus = 'checking' | 'ok' | 'unauthorized' | 'network-error'
+export type WebAuthGateStatus = 'checking' | 'ok' | 'unauthorized' | 'network-error' | 'waiting'
 
 interface WebAuthGateState {
   status: WebAuthGateStatus
@@ -234,4 +234,8 @@ export function useWebAuthGate(): WebAuthGateState {
 export function useWebAuthGateOk(): boolean {
   const gate = useWebAuthGate()
   return gate.status === 'ok' || gate.status === 'network-error'
+}
+
+export function flagDeviceWaiting(): void {
+  setState({ status: 'waiting' })
 }
