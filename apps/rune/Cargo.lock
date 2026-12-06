@@ -632,6 +632,7 @@ version = "0.0.1"
 dependencies = [
  "js-sys",
  "log",
+ "model",
  "rune-core",
  "rustls",
  "rustls-platform-verifier",
