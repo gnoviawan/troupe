@@ -31,6 +31,7 @@ pub mod phone_shell;
 pub mod prefs;
 pub mod projects;
 pub mod rail_peek;
+pub mod remote;
 pub mod selector;
 pub mod settings;
 pub mod setup;
