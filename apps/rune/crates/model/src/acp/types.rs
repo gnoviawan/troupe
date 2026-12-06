@@ -62,6 +62,22 @@ pub struct OpencodeNotice {
     pub retry_attempt: Option<f64>,
 }
 
+impl OpencodeNotice {
+    /// `opencodeStatusLine`: the one live line the active turn shows. Retry wins over
+    /// compaction.
+    #[must_use]
+    pub fn status_line(&self) -> Option<String> {
+        if let Some(attempt) = self.retry_attempt {
+            let n = if attempt.fract() == 0.0 && attempt.abs() < 1e15 { format!("{}", attempt as i64) } else { attempt.to_string() };
+            return Some(format!("Retrying, attempt {n}"));
+        }
+        match self.compaction? {
+            Compaction::Started => Some("Compacting context".into()),
+            Compaction::Failed => Some("Compaction failed".into()),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Session {
@@ -205,3 +221,7 @@ impl PlanEntry {
         self.text("content").unwrap_or_default()
     }
 }
+
+#[cfg(test)]
+#[path = "types_tests.rs"]
+mod tests;

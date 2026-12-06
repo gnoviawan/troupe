@@ -197,8 +197,10 @@ fn activity<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, a: &Activity) -> El {
     let t = ctx.t;
     let c = &t.colors;
     let open = (ctx.lenses.reader)(s).is_open(key, a);
+    // The OpenCode retry or compaction line stands in for "Working…" (`opencodeStatusLine`).
+    let notice = (ctx.lenses.acp)(s).sessions.get(&ctx.session).and_then(|x| x.opencode_notice.as_ref()).and_then(|n| n.status_line());
     let label = if a.active {
-        "Working…".to_owned()
+        notice.unwrap_or_else(|| "Working…".to_owned())
     } else {
         a.duration_ms.map_or_else(|| "Worked".to_owned(), |ms| format!("Worked for {}", duration(ms)))
     };
