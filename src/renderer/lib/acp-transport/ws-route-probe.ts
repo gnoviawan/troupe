@@ -13,6 +13,7 @@ import {
 import type { RouteProbeResult } from '@/lib/route-racer'
 import { normalizeRouteUrl, type SavedHostRoute } from '@/lib/saved-hosts'
 import { randomUUID } from '@/lib/uuid'
+import { AcpTransportError } from './types'
 
 export type RouteAuthenticatePayloadFactory = (input: {
   route: SavedHostRoute
@@ -201,7 +202,8 @@ export function probeWebSocketRoute(
         else {
           const err = frame.err as { message?: unknown; code?: unknown } | undefined
           fail(
-            new Error(
+            new AcpTransportError(
+              typeof err?.code === 'string' ? err.code : 'unauthorized',
               typeof err?.message === 'string'
                 ? err.message
                 : typeof err?.code === 'string'

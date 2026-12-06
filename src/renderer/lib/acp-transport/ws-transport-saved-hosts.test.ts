@@ -19,6 +19,7 @@ vi.mock('@/lib/web-protocol-reload', () => ({
 import type { RouteProbe } from '@/lib/route-racer'
 import type { SavedHost, SavedHostRoute } from '@/lib/saved-hosts'
 import { isOutcomeUncertainError, WsAcpTransport } from '../acp-transport'
+import { AcpTransportError } from './types'
 
 interface Frame {
   id: string
@@ -244,6 +245,32 @@ describe('WsAcpTransport saved-host routes', () => {
     expect(host.conns[0].ended).toBe(true)
     expect(winnerSends[0].id).not.toBe(firstRouteSends[0].id)
 
+    transport.dispose()
+  })
+
+  it.each([
+    'DEVICE_REVOKED',
+    'DEVICE_PENDING',
+    'protocol_version_mismatch',
+    'unauthorized'
+  ])('halts saved-host reconnects on %s', async (code) => {
+    const probe = vi
+      .fn<RouteProbe<WebSocket>>()
+      .mockRejectedValue(new AcpTransportError(code, 'refused'))
+    const transport = new WsAcpTransport({
+      url: 'ws://origin.test/ws',
+      savedHost: {
+        id: 'refused',
+        displayName: 'Host',
+        publicSpki: 'key',
+        archived: false,
+        routes: [route('https://refused.example', 'lan')]
+      },
+      routeProbe: probe
+    })
+    await expect(transport.connect()).rejects.toMatchObject({ code })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(probe).toHaveBeenCalledTimes(1)
     transport.dispose()
   })
 

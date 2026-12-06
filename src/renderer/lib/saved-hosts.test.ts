@@ -61,13 +61,13 @@ describe('saved hosts', () => {
     const store = createSavedHostStore(backend)
 
     await store.upsertHost(host, [route('http://192.168.1.20:8080')], 1_000)
-    await store.upsertHost({ ...host, displayName: 'Renamed', publicSpki: 'spki-2' }, [], 2_000)
+    await store.upsertHost({ ...host, displayName: 'Renamed' }, [], 2_000)
 
     expect(backend.hosts.size).toBe(1)
     expect(await store.getHost('host-1', 2_000)).toMatchObject({
       id: 'host-1',
       displayName: 'Renamed',
-      publicSpki: 'spki-2',
+      publicSpki: 'spki-1',
       archived: false
     })
     expect((await store.getHost('host-1', 2_000))?.routes).toHaveLength(1)
@@ -175,7 +175,8 @@ describe('saved hosts', () => {
 
 it('rejects a changed pinned key without changing the saved host', async () => {
   const store = createSavedHostStore(memoryBackend())
-  const original = await store.upsertHost(host)
+  await store.upsertHost(host)
+  const original = await store.getHost(host.id)
   await expect(store.upsertHost({ ...host, publicSpki: 'new-key' })).rejects.toMatchObject({
     name: 'HostKeyChanged'
   })

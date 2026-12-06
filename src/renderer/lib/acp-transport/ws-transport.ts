@@ -103,6 +103,7 @@ import {
   ROUTE_PROBE_TIMEOUT_MS,
   ROUTE_STANDBY_HEALTH_MS,
   type RouteProbe,
+  RouteRaceError,
   type RouteRaceWinner,
   RouteSwitchPolicy,
   raceRoutes
@@ -2435,6 +2436,36 @@ export class WsAcpTransport implements AcpTransport {
       try {
         await this.openRacedSocket(savedHost)
       } catch (error) {
+        const refusal = (error instanceof RouteRaceError ? error.failures : [error]).find(
+          (failure): failure is AcpTransportError =>
+            failure instanceof AcpTransportError &&
+            [
+              'DEVICE_REVOKED',
+              'DEVICE_PENDING',
+              WS_ERROR_CODES.UNAUTHORIZED,
+              WS_ERROR_CODES.PROTOCOL_VERSION_MISMATCH,
+              WS_ERROR_CODES.INVALID_CLIENT_IDENTITY
+            ].includes(failure.code)
+        )
+        if (refusal) {
+          this.reconnecting = false
+          this.reconnectAttempt = 0
+          this.onReconnectStateChange?.(false, false)
+          this.emitConnectionState('disconnected')
+          if (
+            refusal.code === WS_ERROR_CODES.UNAUTHORIZED ||
+            refusal.code === 'DEVICE_REVOKED' ||
+            refusal.code === 'DEVICE_PENDING'
+          ) {
+            this.tokenHalted = true
+            flagWebAuthUnauthorized('WsAcpTransport')
+          } else {
+            this.protocolHalted = refusal
+            if (refusal.code === WS_ERROR_CODES.PROTOCOL_VERSION_MISMATCH)
+              handleProtocolVersionMismatch('WsAcpTransport')
+          }
+          throw refusal
+        }
         if (!this.disposed) this.scheduleReconnect()
         throw error
       }
