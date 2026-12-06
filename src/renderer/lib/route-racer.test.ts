@@ -95,14 +95,10 @@ describe('route racer', () => {
     })
 
     await vi.advanceTimersByTimeAsync(ROUTE_FALLBACK_DELAY_MS)
-    expect(started).toEqual(direct.map((route) => [route.url, 0]))
-
-    await vi.advanceTimersByTimeAsync(50)
-    rejecters.get(direct[0].url)?.(new Error('direct failed'))
-    await vi.advanceTimersByTimeAsync(0)
     expect(started).toEqual([
-      ...direct.map((route) => [route.url, 0] as [string, number]),
-      [tunnel.url, 300]
+      [direct[0].url, 0],
+      [direct[1].url, 0],
+      [tunnel.url, 250]
     ])
 
     resolvers.get(direct[1].url)?.()

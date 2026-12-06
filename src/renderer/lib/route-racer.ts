@@ -252,6 +252,14 @@ export function raceRoutes<TConnection>(options: {
     const pump = (): void => {
       if (settled) return
       while (active < maxConcurrent && nextIndex < plan.candidates.length) {
+        const pendingFallback = plan.candidates.findIndex(
+          (candidate, index) => index >= nextIndex && candidate.delayed
+        )
+        if (pendingFallback >= 0 && active >= maxConcurrent - 1) {
+          if (!fallbackOpen) return
+          const [fallback] = plan.candidates.splice(pendingFallback, 1)
+          plan.candidates.splice(nextIndex, 0, fallback)
+        }
         const planned = plan.candidates[nextIndex]
         if (planned.delayed && !fallbackOpen) return
         nextIndex += 1
