@@ -25,7 +25,7 @@ fn describes_each_kind_as_the_renderer_does() {
     let search = obj(json!({ "toolCallId": "s", "kind": "search", "status": "pending", "rawInput": { "pattern": "/c/" } }));
     assert_eq!(describe(&search), summary("Searching", "/c/", None, None));
     let other = obj(json!({ "toolCallId": "o", "status": "completed", "title": "mcp__x__y" }));
-    assert_eq!(describe(&other), summary("", "mcp__x__y", None, None));
+    assert_eq!(describe(&other), summary("", "Y", Some("x"), None));
     let dispatch = obj(json!({ "toolCallId": "d", "kind": "think", "subagent": { "title": "Explore" } }));
     assert_eq!(describe(&dispatch), summary("", "Explore", None, None));
 }

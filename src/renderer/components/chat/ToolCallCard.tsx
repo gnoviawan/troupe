@@ -11,8 +11,12 @@ import {
   FileText,
   FolderInput,
   Globe,
+  HelpCircle,
+  MessageSquare,
+  Plug,
   Search,
   Shuffle,
+  Sparkles,
   TerminalSquare,
   Trash2,
   Wrench
@@ -35,7 +39,12 @@ import { EditDiffBlock } from './EditDiffBlock'
 import { HighlightedCode } from './highlighted-code'
 import { useSubagentSurface } from './subagent-surface-context'
 import { BackgroundCommandElapsed } from './subagent-time'
-import { type ToolIconName, toolIconName } from './tool-call-format'
+import {
+  prettyJsonResult,
+  prettyPrintsJson,
+  type ToolIconName,
+  toolIconName
+} from './tool-call-format'
 import {
   describeToolCall,
   firstString,
@@ -59,18 +68,26 @@ const ICONS: Record<ToolIconName, ToolIconComponent> = {
   fetch: Globe,
   switch: Shuffle,
   agent: Bot,
+  question: HelpCircle,
+  chat: MessageSquare,
+  mcp: Plug,
+  skill: Sparkles,
   tool: Wrench
 }
 
 function renderContentBlock(
   block: ContentBlock,
   key: number,
-  language?: string
+  language?: string,
+  jsonResults = false
 ): React.JSX.Element {
   if (block.type === 'text' && language) {
     return <ResultBlock key={key} text={block.text ?? ''} language={language} />
   }
   if (block.type === 'text') {
+    // A JSON result (an MCP tool's response) reads as indented code, not prose.
+    const json = jsonResults ? prettyJsonResult(block.text ?? '') : null
+    if (json !== null) return <ResultBlock key={key} text={json} />
     return (
       <div key={key} className="whitespace-pre-wrap break-words text-xs text-foreground/90">
         {block.text ?? ''}
@@ -112,14 +129,15 @@ export function renderContentItem(
   item: ToolCallContent,
   key: number,
   language?: string,
-  stream?: { terminalOutput?: string; terminalExitCode?: number | null }
+  stream?: { terminalOutput?: string; terminalExitCode?: number | null },
+  jsonResults = false
 ): React.JSX.Element | null {
   if (item.type === 'diff') {
     return <DiffPreview key={key} diff={diffContent(item)} />
   }
   if (item.type === 'content') {
     const c = item as { content?: ContentBlock }
-    return c.content ? renderContentBlock(c.content, key, language) : null
+    return c.content ? renderContentBlock(c.content, key, language, jsonResults) : null
   }
   if (item.type === 'terminal') {
     const terminalId = (item as { terminalId?: string }).terminalId
@@ -270,6 +288,7 @@ function ToolCallCardComponent({
 
   const { verb, primary, detail, diffStat } = describeToolCall(toolCall)
   const language = readLanguage(toolCall)
+  const jsonResults = prettyPrintsJson(toolCall)
   const label = `${verb} ${primary}`.trim()
 
   const openFilePath = filePathContext ? toolCallFilePath(toolCall) : undefined
@@ -443,9 +462,14 @@ function ToolCallCardComponent({
             <CollapseExpandMotion open={open} motion="chat">
               <div className="ml-4 flex flex-col gap-1.5 border-l border-border/50 px-2 pb-2 pt-1.5">
                 {detailItems.length > 0 ? (
-                  detailItems.map((item, i) => renderContentItem(item, i, language, stream))
+                  detailItems.map((item, i) =>
+                    renderContentItem(item, i, language, stream, jsonResults)
+                  )
                 ) : resultText ? (
-                  <ResultBlock text={resultText} language={language} />
+                  <ResultBlock
+                    text={(jsonResults ? prettyJsonResult(resultText) : null) ?? resultText}
+                    language={language}
+                  />
                 ) : terminalOutput ? (
                   <ResultBlock
                     text={

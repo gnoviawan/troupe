@@ -9,6 +9,7 @@ import type {
   ToolCallStatus,
   ToolKind
 } from '@/lib/acp-api'
+import { humanToolTitle } from './tool-call-names'
 import { isSubagentCall, isSubagentControlCall } from './tool-call-summary'
 
 export type ToolIconName =
@@ -22,6 +23,10 @@ export type ToolIconName =
   | 'fetch'
   | 'switch'
   | 'agent'
+  | 'question'
+  | 'chat'
+  | 'mcp'
+  | 'skill'
   | 'tool'
 
 /** Map an ACP tool kind to a stable icon name (unknown → generic 'tool'). */
@@ -53,11 +58,81 @@ export function kindIcon(kind: ToolKind | undefined): ToolIconName {
 /**
  * Icon name for a full tool call. Subagent dispatches and calls that steer
  * subagents get the 'agent' (robot) icon regardless of their reported kind;
- * everything else falls back to the kind-based mapping.
+ * a kind with no icon of its own takes its recognized tool name's icon
+ * (`humanToolTitle`); everything else falls back to the kind-based mapping.
  */
 export function toolIconName(toolCall: ToolCall): ToolIconName {
   if (isSubagentCall(toolCall) || isSubagentControlCall(toolCall)) return 'agent'
-  return kindIcon(toolCall.kind)
+  const icon = kindIcon(toolCall.kind)
+  if (icon !== 'tool') return icon
+  return humanToolTitle(toolCall, false)?.icon ?? 'tool'
+}
+
+/**
+ * Whether a JSON text result prints indented: not a file read's contents or a
+ * command's output, which show as the agent produced them.
+ */
+export function prettyPrintsJson(toolCall: ToolCall): boolean {
+  return toolCall.kind !== 'read' && toolCall.kind !== 'execute'
+}
+
+function isJsonSpace(ch: string): boolean {
+  return ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r'
+}
+
+/**
+ * A text result holding a JSON object or array, re-indented two spaces per
+ * level, or null when it is not one. The text's own tokens stay verbatim (no
+ * number or escape rewriting), so apps/rune `pretty_json` prints the same.
+ */
+export function prettyJsonResult(text: string): string | null {
+  const json = text.trim()
+  if (!json.startsWith('{') && !json.startsWith('[')) return null
+  try {
+    JSON.parse(json)
+  } catch {
+    return null
+  }
+  let out = ''
+  let depth = 0
+  let inString = false
+  let escaped = false
+  const newline = (): string => `\n${'  '.repeat(depth)}`
+  for (let i = 0; i < json.length; i++) {
+    const ch = json[i]
+    if (inString) {
+      out += ch
+      if (escaped) escaped = false
+      else if (ch === '\\') escaped = true
+      else if (ch === '"') inString = false
+      continue
+    }
+    if (ch === '"') {
+      inString = true
+      out += ch
+    } else if (ch === '{' || ch === '[') {
+      const close = ch === '{' ? '}' : ']'
+      let next = i + 1
+      while (next < json.length && isJsonSpace(json[next])) next++
+      if (json[next] === close) {
+        out += ch + close
+        i = next
+      } else {
+        depth++
+        out += ch + newline()
+      }
+    } else if (ch === '}' || ch === ']') {
+      depth--
+      out += newline() + ch
+    } else if (ch === ',') {
+      out += `,${newline()}`
+    } else if (ch === ':') {
+      out += ': '
+    } else if (!isJsonSpace(ch)) {
+      out += ch
+    }
+  }
+  return out
 }
 
 export interface StatusStyle {

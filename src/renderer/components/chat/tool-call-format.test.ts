@@ -10,7 +10,10 @@ import {
   kindIcon,
   pickPrimaryAllowOption,
   pickRejectOption,
-  statusStyle
+  prettyJsonResult,
+  prettyPrintsJson,
+  statusStyle,
+  toolIconName
 } from './tool-call-format'
 
 describe('kindIcon', () => {
@@ -255,5 +258,41 @@ describe('permission option helpers', () => {
     expect(pickPrimaryAllowOption(options)?.optionId).toBe('a1')
     expect(pickPrimaryAllowOption(options.slice(1, 2))?.optionId).toBe('a2')
     expect(pickPrimaryAllowOption([])).toBeNull()
+  })
+})
+
+describe('prettyJsonResult', () => {
+  it('indents an object or array two spaces per level, keeping its tokens', () => {
+    expect(prettyJsonResult('{"a":1.50,"b":[],"c":{"d":"x,y:{z}"}}')).toBe(
+      '{\n  "a": 1.50,\n  "b": [],\n  "c": {\n    "d": "x,y:{z}"\n  }\n}'
+    )
+    expect(prettyJsonResult(' [ "q\\"" ] ')).toBe('[\n  "q\\""\n]')
+  })
+
+  it('returns null for anything that is not a JSON object or array', () => {
+    for (const text of ['not json', '{"a":', '42', '"s"', '']) {
+      expect(prettyJsonResult(text)).toBeNull()
+    }
+  })
+})
+
+describe('toolIconName', () => {
+  it("gives an untyped call its tool name's icon, else the wrench", () => {
+    const base = { toolCallId: 't', kind: 'other' as const }
+    expect(toolIconName({ ...base, title: 'mcp__troupe__ask_user' })).toBe('question')
+    expect(toolIconName({ ...base, title: 'mcp__troupe__start_chat' })).toBe('chat')
+    expect(toolIconName({ ...base, title: 'mcp__github__create_issue' })).toBe('mcp')
+    expect(toolIconName({ ...base, title: 'Skill' })).toBe('skill')
+    expect(toolIconName({ ...base, title: 'Do a thing' })).toBe('tool')
+    expect(toolIconName({ ...base, kind: 'read', title: 'mcp__troupe__ask_user' })).toBe('read')
+  })
+})
+
+describe('prettyPrintsJson', () => {
+  it('skips file reads and command output', () => {
+    expect(prettyPrintsJson({ toolCallId: 't', kind: 'other' })).toBe(true)
+    expect(prettyPrintsJson({ toolCallId: 't' })).toBe(true)
+    expect(prettyPrintsJson({ toolCallId: 't', kind: 'read' })).toBe(false)
+    expect(prettyPrintsJson({ toolCallId: 't', kind: 'execute' })).toBe(false)
   })
 })

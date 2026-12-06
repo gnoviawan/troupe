@@ -28,6 +28,7 @@ pub mod thought;
 pub use switch::strip_handoff_header;
 pub mod timeline;
 pub mod tool_call;
+pub mod tool_names;
 pub mod worktree_card;
 
 #[cfg(test)]
@@ -46,6 +47,8 @@ mod scroll_tests;
 mod timeline_tests;
 #[cfg(test)]
 mod tool_call_tests;
+#[cfg(test)]
+mod tool_names_tests;
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
