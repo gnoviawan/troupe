@@ -24,7 +24,7 @@ const BEFORE_SESSION: &str = "acp-store.authenticateBeforeSession";
 
 /// The registry agent whose key the host keeps (`inlineKeyFormMethodId`),
 /// and whose persisted login the session call already tried.
-const FACTORY_DROID: &str = "factory-droid";
+pub(crate) const FACTORY_DROID: &str = "factory-droid";
 const FACTORY_KEY_METHOD: &str = "factory-api-key";
 
 /// `authPickerUnavailableError`: the text surface has no method picker.

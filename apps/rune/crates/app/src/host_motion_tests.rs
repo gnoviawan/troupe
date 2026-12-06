@@ -50,7 +50,7 @@ fn poll_before(s: &mut Feed, _now: f64, _tx: &mut Tx) -> bool {
 /// `poll` as the app has it now: `chat_tick` hands the commit to `HostMotion`.
 fn poll_now(s: &mut Feed, _now: f64, tx: &mut Tx) -> bool {
     let changed = take_inbox(s);
-    s.motion.commit(tx);
+    s.motion.commit(tx, |_| unreachable!("no plan here"));
     changed
 }
 

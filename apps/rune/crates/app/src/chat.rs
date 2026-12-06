@@ -40,6 +40,8 @@ pub struct ChatUi {
     pub(crate) open_when_shown: Option<(String, String)>,
     /// The Markdown of the table the full-window view shows.
     pub zoomed_table: Option<ui::markdown::ZoomedTable>,
+    /// The image viewer, while it is open (`ImageGalleryLightbox`).
+    pub lightbox: Option<model::chat_media::Lightbox>,
     /// The chat the zoomed table came from.
     pub zoomed_session: Option<String>,
     /// The link waiting for the user's "Open" (`ExternalLinkConfirm`); only one at a time.
@@ -272,6 +274,7 @@ impl State {
                 0.0
             }
         };
+        self.note_plan(&session_id);
         self.chat.loaded.insert(session_id.clone());
         let cursor = Cursor { last_seq: watermark as u64, head_seq: watermark as u64, ..Cursor::default() };
         self.send(Command::Subscribe { session_id, cursor });
@@ -367,7 +370,20 @@ impl State {
         match to_event(&event) {
             Some(Ok(e)) => {
                 self.chat.motion.note();
+                // Only these carry a plan (ACP `plan`, plan tools); a streamed chunk can't.
+                let plan = matches!(event.kind, WsEventType::PlanUpdate | WsEventType::ToolCall | WsEventType::ToolCallUpdate);
+                let before = if plan { self.plan_fold(session) } else { None };
                 self.acp_step(e);
+                if plan {
+                    self.note_plan(session);
+                    // The plan finished (it folds) or a new one opened it: the card's height
+                    // moves on the accordion tween (`CollapseExpandMotion`).
+                    if let (Some(was), Some(now)) = (before, self.plan_fold(session))
+                        && was != now
+                    {
+                        self.chat.motion.fold(!now);
+                    }
+                }
             }
             Some(Err(e)) => log::warn!("[chat] unreadable {:?} event for {session}: {e}", event.kind),
             None => {}
@@ -547,6 +563,18 @@ impl State {
         }
     }
 
+    /// Lets the reader see `session`'s plan as it stands, so a new plan opens (`PlanPanel`).
+    fn note_plan(&mut self, session: &str) {
+        let plan = self.chat.acp.plans.get(session).map(Vec::as_slice);
+        self.chat.reader.note_plan(session, plan);
+    }
+
+    /// Whether `session`'s plan card shows folded, as the view draws it; `None` with no plan.
+    fn plan_fold(&self, session: &str) -> Option<bool> {
+        let entries = self.chat.acp.plans.get(session).filter(|e| !e.is_empty())?;
+        Some(self.chat.reader.plan_collapsed(session, ui::chat::plan::is_settled(entries), self.chat.motion.phone()))
+    }
+
     /// Runs the turn ends the events of this pump asked for.
     pub(crate) fn flush_chat(&mut self) -> bool {
         let deferred = std::mem::take(&mut self.chat.deferred);
@@ -561,7 +589,8 @@ impl State {
     /// brought live chat updates (`host_motion`).
     pub(crate) fn chat_tick(&mut self, tx: &mut rune::Tx) -> bool {
         let changed = self.flush_chat();
-        self.chat.motion.commit(tx);
+        let t = self.tokens();
+        self.chat.motion.commit(tx, |opening| ui::chat::plan::disclosure_curve(t, opening));
         changed
     }
 }

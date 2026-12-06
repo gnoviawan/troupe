@@ -63,17 +63,16 @@ pub struct OpencodeNotice {
 }
 
 impl OpencodeNotice {
-    /// `opencodeStatusLine`: the one live line the active turn shows. Retry wins over
-    /// compaction.
+    /// `opencodeStatusLine`: the line a running turn shows in place of "Working…".
     #[must_use]
     pub fn status_line(&self) -> Option<String> {
         if let Some(attempt) = self.retry_attempt {
-            let n = if attempt.fract() == 0.0 && attempt.abs() < 1e15 { format!("{}", attempt as i64) } else { attempt.to_string() };
-            return Some(format!("Retrying, attempt {n}"));
+            return Some(format!("Retrying, attempt {}", crate::js_number(attempt)));
         }
-        match self.compaction? {
-            Compaction::Started => Some("Compacting context".into()),
-            Compaction::Failed => Some("Compaction failed".into()),
+        match self.compaction {
+            Some(Compaction::Started) => Some("Compacting context".to_owned()),
+            Some(Compaction::Failed) => Some("Compaction failed".to_owned()),
+            None => None,
         }
     }
 }
@@ -223,5 +222,5 @@ impl PlanEntry {
 }
 
 #[cfg(test)]
-#[path = "types_tests.rs"]
-mod tests;
+#[path = "opencode_status_tests.rs"]
+mod opencode_status_tests;

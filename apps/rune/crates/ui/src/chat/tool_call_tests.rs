@@ -131,7 +131,7 @@ mod drawn {
         });
         let expanded = |_| false;
         let shown = Shown { open: s.open, expanded: &expanded, duration_ms: s.duration_ms, background: s.background.as_ref(), now: 70_000.0, images: Some(&images) };
-        let actions = Actions { toggle: Box::new(|s: &mut S| s.open = !s.open), expand_diff: Rc::new(|_, _| {}), open_file: None };
+        let actions = Actions { toggle: Box::new(|s: &mut S| s.open = !s.open), expand_diff: Rc::new(|_, _| {}), open_file: None, open_image: None };
         card(theme::tokens("termul", true), "tool-x", &s.tool, shown, actions)
     }
 

@@ -13,6 +13,7 @@ pub mod automations;
 pub mod browser;
 pub mod bug_report;
 pub mod chat_activity;
+pub mod chat_media;
 pub mod chat_route;
 pub mod chats;
 pub mod compact;

@@ -1,7 +1,7 @@
 use model::acp::types::{ChatMessage, Object};
 use serde_json::json;
 
-use super::timeline::{Activity, Item, ParentTurn, Row, RowKind, rows};
+use super::timeline::{Activity, Item, ParentTurn, Row, RowKind, rows, turn_text};
 
 fn message(id: &str, role: &str, text: &str, seq: f64, ts: f64) -> ChatMessage {
     serde_json::from_value(json!({
@@ -43,7 +43,7 @@ fn a_finished_turn_folds_its_work_and_keeps_the_last_reply_outside() {
             parent_turn: ParentTurn::Ended,
         })
     );
-    assert_eq!(out[2].kind, RowKind::Reply { index: 4, tail: true });
+    assert_eq!(out[2].kind, RowKind::Reply { index: 4, tail: true, turn: vec![3, 4] });
 }
 
 #[test]
@@ -67,7 +67,7 @@ fn seqless_history_sorts_before_live_items_and_plan_tools_draw_no_row() {
     plan.insert("planTool".into(), json!(true));
     let out = rows(&messages, &[plan], &[], false);
     assert_eq!(keys(&out), ["u0", "a1"]);
-    assert_eq!(out[1].kind, RowKind::Reply { index: 0, tail: true });
+    assert_eq!(out[1].kind, RowKind::Reply { index: 0, tail: true, turn: vec![0] });
 }
 
 #[test]
@@ -100,4 +100,20 @@ fn the_handoff_card_drops_the_wire_headline_and_preamble() {
     assert_eq!(super::strip_handoff_header(wire), "User: fix it");
     assert_eq!(super::strip_handoff_header("# Conversation handoff\n\nUser: fix it"), "User: fix it");
     assert_eq!(super::strip_handoff_header("plain"), "plain");
+}
+
+#[test]
+fn a_turn_tail_copies_every_agent_message_of_its_turn() {
+    let messages = [
+        message("u1", "user", "Check", 1.0, 1_000.0),
+        message("a1", "agent", "Checking files", 2.0, 2_000.0),
+        message("a2", "agent", "```termul-plan\n{\"entries\":[]}\n```\n", 4.0, 2_500.0),
+        message("a3", "agent", "Done", 5.0, 3_000.0),
+    ];
+    let tools = [tool("read", 3.0, 2_200.0, "completed")];
+    let out = rows(&messages, &tools, &[], false);
+    let RowKind::Reply { tail: true, turn, .. } = &out[2].kind else { panic!("{:?}", out[2]) };
+    // React's turnText: "Checking files\n\nDone", the plan snapshot fence dropped.
+    assert_eq!(turn_text(&messages, turn).as_deref(), Some("Checking files\n\nDone"));
+    assert_eq!(turn_text(&messages, &[]), None);
 }

@@ -11,10 +11,14 @@
 //! motion. This does the same: a poll that applied a live session event asks for an animated
 //! commit, unless the window prefers reduced motion. A poll that loaded a whole transcript (opening
 //! a chat) still lands it at once.
+//!
+//! A live update that folds or opens a plan card (the plan finished, or a new plan arrived) moves
+//! the card's height on `CollapseExpandMotion`'s 250 ms tween, as the bar's press does: React runs
+//! the same motion whatever changed the fold.
 
 use std::cell::Cell;
 
-use rune::Tx;
+use rune::{Anim, Tx};
 
 /// Whether this poll's commit animates the chat updates it carries.
 #[derive(Default)]
@@ -25,6 +29,10 @@ pub struct HostMotion {
     loaded: bool,
     /// The window prefers reduced motion, as the last view read it.
     still: Cell<bool>,
+    /// A live update folded (`false`) or opened (`true`) a plan card since the last poll.
+    fold: Option<bool>,
+    /// The plan card was last drawn on a phone (folded unless the reader opened it).
+    phone: Cell<bool>,
 }
 
 impl HostMotion {
@@ -39,17 +47,33 @@ impl HostMotion {
         self.loaded = true;
     }
 
+    /// A live update opened (`opening`) or folded a plan card: this poll's commit moves it on the
+    /// accordion tween.
+    pub(crate) fn fold(&mut self, opening: bool) {
+        self.fold = Some(opening);
+    }
+
+    /// The place the plan card was last drawn in: on a phone it starts folded.
+    pub fn observe_phone(&self, phone: bool) {
+        self.phone.set(phone);
+    }
+
+    pub(crate) fn phone(&self) -> bool {
+        self.phone.get()
+    }
+
     /// The view's reading of the window's reduced-motion setting.
     pub fn observe(&self, reduced: bool) {
         self.still.set(reduced);
     }
 
     /// Asks for an animated commit when this poll applied a live chat update, unless reduced
-    /// motion is on or a transcript loaded in the same poll. Clears what it read; returns whether
-    /// it asked.
-    pub(crate) fn commit(&mut self, tx: &mut Tx) -> bool {
+    /// motion is on or a transcript loaded in the same poll; a plan card's fold then moves on
+    /// `curve(opening)`. Clears what it read; returns whether it asked.
+    pub(crate) fn commit(&mut self, tx: &mut Tx, curve: impl FnOnce(bool) -> Anim) -> bool {
         let pending = std::mem::take(&mut self.pending);
         let loaded = std::mem::take(&mut self.loaded);
+        let fold = self.fold.take();
         if !pending {
             return false;
         }
@@ -61,6 +85,10 @@ impl HostMotion {
             return false;
         }
         tx.animated();
+        if let Some(opening) = fold {
+            log::debug!("[chat] a live update {} the plan: it moves on the accordion tween", if opening { "opened" } else { "folded" });
+            tx.motion_curve(curve(opening));
+        }
         true
     }
 }
