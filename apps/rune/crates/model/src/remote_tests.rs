@@ -225,6 +225,33 @@ fn fallback_delay_is_not_restarted_when_three_direct_probes_fill_the_slots() {
 }
 
 #[test]
+fn an_unanswered_probe_times_out_after_3000ms_and_the_next_route_starts() {
+    let first = saved("http://192.168.1.20:8080", RouteKind::Lan);
+    let second = saved("http://192.168.1.21:8080", RouteKind::Lan);
+    let (mut racer, fx) = RouteRacer::start_with_limits(
+        "host-1",
+        &[first.clone(), second.clone()],
+        None,
+        None,
+        0,
+        1,
+        ROUTE_FALLBACK_DELAY_MS,
+        ROUTE_PROBE_TIMEOUT_MS,
+    );
+    assert_eq!(
+        fx,
+        vec![RaceEffect::StartProbe { route: first.clone(), deadline: ROUTE_PROBE_TIMEOUT_MS }]
+    );
+    assert_eq!(ROUTE_PROBE_TIMEOUT_MS, 3_000);
+
+    assert_eq!(racer.step(RaceEvent::Tick { now: 2_999 }), vec![]);
+    assert_eq!(
+        racer.step(RaceEvent::Tick { now: 3_000 }),
+        vec![RaceEffect::StartProbe { route: second, deadline: 6_000 }]
+    );
+}
+
+#[test]
 fn a_route_reporting_a_different_host_never_wins() {
     let wrong = saved("http://192.168.1.21:8080", RouteKind::Lan);
     let right = saved("https://tunnel.example.com", RouteKind::Tunnel);

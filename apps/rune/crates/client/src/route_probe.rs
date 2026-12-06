@@ -46,8 +46,10 @@ impl std::fmt::Debug for ProbeConfig {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProbeSuccess {
     pub socket: Attempt,
+    pub host: AuthHost,
     pub host_id: String,
     pub public_spki: Option<String>,
+    pub protocol_version: Option<u32>,
     pub advertised_routes: Option<Vec<Route>>,
     pub history_mode: Option<HistoryMode>,
     pub runtime_policy: Option<AcpRuntimePolicy>,
@@ -180,11 +182,14 @@ impl RouteProbe {
             .get("runtimePolicy")
             .cloned()
             .and_then(|policy| serde_json::from_value::<AcpRuntimePolicy>(policy).ok());
+        let protocol_version = payload.get("protocolVersion").and_then(Value::as_u64).map(|version| version as u32);
         self.state = State::Done;
         Effects::one(Effect::Output(Output::Authenticated(ProbeSuccess {
             socket,
-            host_id: host.id,
-            public_spki: Some(host.public_spki),
+            host_id: host.id.clone(),
+            public_spki: Some(host.public_spki.clone()),
+            host,
+            protocol_version,
             advertised_routes,
             history_mode,
             runtime_policy,

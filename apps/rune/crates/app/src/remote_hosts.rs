@@ -139,6 +139,7 @@ pub(crate) fn save(hosts: &SavedHosts) {
 }
 
 /// The page protocol React's mixed-content rule keys on (`https:`), when there is one.
+#[cfg(target_arch = "wasm32")]
 pub fn page_protocol() -> Option<String> {
     #[cfg(target_arch = "wasm32")]
     {

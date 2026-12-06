@@ -136,10 +136,13 @@ fn direct_routes_start_first_and_the_session_opens_on_the_authenticated_winner()
     assert_eq!(host.opens[1].1, "wss://tunnel.example.com/ws");
 
     host.authenticate_probe();
-    assert_eq!(host.opens.len(), 3);
-    assert_eq!(host.opens[2].0, Attempt(1), "the inner machine's original attempt opens after the race");
-    assert_eq!(host.opens[2].1, "wss://tunnel.example.com/ws");
+    assert_eq!(host.opens.len(), 2, "the already-authenticated winner is adopted rather than reopened");
+    assert!(!host.closes.contains(&host.opens[1].0), "the winning probe socket stays open");
     assert!(host.closes.contains(&host.opens[0].0));
+    let authenticates: Vec<&Value> = host.sent.iter().filter_map(|(_, frame)| (frame["type"] == "authenticate").then_some(frame)).collect();
+    assert_eq!(authenticates.len(), 1, "the adopted socket is not authenticated a second time");
+    assert_eq!(authenticates[0]["id"], "route-probe-authenticate");
+    assert!(authenticates[0]["payload"].get("token").is_none(), "the shared bearer token never leaves on the route");
     let winner = host.client.winner().unwrap();
     assert_eq!(winner.route.url, "https://tunnel.example.com");
     assert_eq!(winner.host_id, "host-1");
@@ -162,14 +165,7 @@ fn after_a_route_reconnect_the_cursor_and_pending_command_resume_once_on_the_win
     host.step(Event::Start);
     host.authenticate_probe();
     let main = host.opens.last().unwrap().0;
-    assert_eq!(main, Attempt(1));
-    host.step(Event::Socket(SocketEvent::Opened(main)));
-
-    let auth = host.sent.iter().find(|(socket, frame)| *socket == main && frame["type"] == "authenticate").unwrap().1.clone();
-    host.step(Event::Socket(SocketEvent::Text(
-        main,
-        json!({"id":auth["id"],"ok":true,"payload":{"historyMode":"server"}}).to_string(),
-    )));
+    assert!(main >= Attempt(1 << 30), "the inner link adopts the probe socket");
     host.step(Event::Command(Command::Subscribe { session_id: "s1".into(), cursor: Cursor::default() }));
     let subscribe = host.sent.iter().find(|(_, frame)| frame["type"] == "subscribe").unwrap().1.clone();
     host.step(Event::Socket(SocketEvent::Text(
@@ -196,12 +192,6 @@ fn after_a_route_reconnect_the_cursor_and_pending_command_resume_once_on_the_win
     host.authenticate_probe();
     let winner = host.opens.last().unwrap().clone();
     assert_eq!(winner.1, "ws://192.168.1.20:8080/ws");
-    host.step(Event::Socket(SocketEvent::Opened(winner.0)));
-    let auth = host.sent.iter().filter(|(socket, frame)| *socket == winner.0 && frame["type"] == "authenticate").last().unwrap().1.clone();
-    host.step(Event::Socket(SocketEvent::Text(
-        winner.0,
-        json!({"id":auth["id"],"ok":true,"payload":{"historyMode":"server"}}).to_string(),
-    )));
 
     let subscribes: Vec<Value> = host.sent.iter()
         .filter(|(socket, frame)| *socket == winner.0 && frame["type"] == "subscribe")
