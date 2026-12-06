@@ -46,6 +46,11 @@ fn lenses() -> Lenses<S> {
         worktree_card: |_, _, _| None,
         select: |_: &mut S, _, _| {},
         note_flash: |_, _| None,
+        message_sheet: |_: &mut S, _, _| {},
+        keeps_notes: |_, _| false,
+        has_selection: |_, _| false,
+        save_selection: |_: &mut S, _| false,
+        exit_select: |_: &mut S| {},
     }
 }
 
