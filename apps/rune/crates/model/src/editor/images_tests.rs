@@ -69,3 +69,9 @@ fn a_short_non_ascii_name_does_not_split_a_character() {
     assert_eq!(resolve("图片示例.png", FILE, ROOT), file("/root/game/docs/图片示例.png"));
     assert_eq!(resolve("été.png", FILE, ROOT), file("/root/game/docs/été.png"));
 }
+
+#[test]
+fn a_tilde_is_a_folder_name_as_in_react() {
+    // `resolveLocalImagePath` does not expand `~`; it is a folder beside the open file.
+    assert_eq!(resolve("~/guide.png", FILE, ROOT), file("/root/game/docs/~/guide.png"));
+}

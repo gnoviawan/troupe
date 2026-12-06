@@ -143,3 +143,11 @@ fn an_extreme_step_stops_at_the_ends() {
     assert!(!lb.step(isize::MAX));
     assert!(lb.step(isize::MIN) && lb.index() == 0);
 }
+
+#[test]
+fn a_tilde_is_a_folder_name_as_in_react() {
+    // React's `resolveLocalImagePath` (chat and editor preview) has no home expansion: `~` is
+    // an ordinary path segment, joined to the chat's folder like any relative path.
+    assert_eq!(markdown_image("~/shots/a.png", Some("/work/project")), file("/work/project/~/shots/a.png"));
+    assert_eq!(markdown_image("~/x.png", None), None);
+}
