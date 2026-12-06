@@ -190,23 +190,14 @@ impl RemoteAuth {
         }
     }
 
-    /// Cancel every signed non-`/ws` socket belonging to `device_id`. The
-    /// caller invokes this only after the registry mutation has committed.
+    /// Cancel every signed socket belonging to `device_id`. The caller
+    /// invokes this only after the registry mutation has committed.
     pub(crate) fn cancel_device_sockets(&self, device_id: &str) {
         for socket in self.device_cancellations.lock().iter() {
             if socket.device_id == device_id {
                 socket.token.cancel();
             }
         }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn device_cancellation_count(&self, device_id: &str) -> usize {
-        self.device_cancellations
-            .lock()
-            .iter()
-            .filter(|socket| socket.device_id == device_id)
-            .count()
     }
 
     pub fn live_state(&self, id: &str) -> LiveDeviceState {
@@ -255,6 +246,21 @@ fn wire_approval(approval: &Approval) -> DeviceApproval {
 }
 
 static REGISTRIES: OnceLock<RwLock<HashMap<PathBuf, Weak<RemoteAuth>>>> = OnceLock::new();
+
+/// Whether a socket authenticated with `authenticated_approval` must be
+/// disconnected for `state`. Pending sockets stay open so they can poll
+/// `get_auth_status`; an approved socket closes when the registry no longer
+/// says Approved, and every signed socket closes on rejection or revocation.
+pub(crate) fn device_socket_must_close(
+    state: LiveDeviceState,
+    authenticated_approval: &Approval,
+) -> bool {
+    match state {
+        LiveDeviceState::Approved => false,
+        LiveDeviceState::Pending => matches!(authenticated_approval, Approval::Approved),
+        LiveDeviceState::Rejected | LiveDeviceState::Revoked => true,
+    }
+}
 
 /// The refusal for a live registry state. `Approved` has no refusal.
 pub fn state_refusal(state: LiveDeviceState) -> Option<(&'static str, &'static str)> {

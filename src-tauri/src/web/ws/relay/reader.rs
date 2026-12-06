@@ -47,8 +47,8 @@ pub(super) async fn run_reader<St>(
             _ = device_state_watch.tick() => {
                 let no_longer_approved = conn.principal.as_ref()
                     .and_then(|principal| principal.signed_device())
-                    .and_then(|(device_id, _, _)| conn.remote_auth.as_ref().map(|auth| (device_id.to_string(), auth.clone())))
-                    .is_some_and(|(device_id, auth)| !matches!(auth.live_state(&device_id), crate::web::auth::principal::LiveDeviceState::Approved));
+                    .and_then(|(device_id, _, authenticated_approval)| conn.remote_auth.as_ref().map(|auth| (device_id.to_string(), authenticated_approval.clone(), auth.clone())))
+                    .is_some_and(|(device_id, authenticated_approval, auth)| crate::web::auth::principal::device_socket_must_close(auth.live_state(&device_id), &authenticated_approval));
                 if no_longer_approved {
                     out_tx.enqueue(Outbound::Close(axum::extract::ws::CloseFrame {
                         code: 4001,
