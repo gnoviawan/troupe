@@ -48,9 +48,14 @@ fn public_projection_contains_no_key_or_hash_literals() {
 #[test]
 fn existing_registry_json_without_approval_hash_still_loads() {
     let dir = tempfile::tempdir().unwrap();
+    let host = crate::web::auth::identity::HostIdentity::load_or_create(dir.path(), "Host").unwrap();
+    let json = format!(
+        r#"{{"hostId":"{}","identityGeneration":{},"devices":[{{"id":"legacy-device","name":"Legacy","platform":"test","firstSeen":1,"lastSeen":2,"access":"full-control","approval":"approved","publicSpki":"key","credentialHash":"hash","revoked":false}}]}}"#,
+        host.id, host.generation
+    );
     std::fs::write(
         dir.path().join("devices.json"),
-        r#"{"hostId":"host","identityGeneration":1,"devices":[{"id":"legacy-device","name":"Legacy","platform":"test","firstSeen":1,"lastSeen":2,"access":"full-control","approval":"approved","publicSpki":"key","credentialHash":"hash","revoked":false}]}"#,
+        json,
     )
     .unwrap();
     let registry = DeviceRegistry::load(dir.path()).unwrap();

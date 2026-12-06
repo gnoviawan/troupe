@@ -2246,11 +2246,11 @@ async fn revocation_cancels_only_target_terminal_and_detaches_without_killing_pt
             let frame = survivor.next_frame().await;
             let Some(Message::Text(text)) = frame else { continue };
             let value: Value = serde_json::from_str(&text).unwrap();
-            if value["type"] == "data"
-                && value["terminalId"] == terminal_id
-                && value["data"].as_str().unwrap_or_default().contains("survivor-stream")
-            {
-                return true;
+            if value["type"] == "data" && value["terminalId"] == terminal_id {
+                let bytes: Vec<u8> = serde_json::from_value(value["data"].clone()).unwrap();
+                if String::from_utf8_lossy(&bytes).contains("survivor-stream") {
+                    return true;
+                }
             }
         }
     }).await.unwrap_or(false);

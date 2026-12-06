@@ -105,5 +105,5 @@ fn drop_device_invalidates_even_a_live_approved_session() {
     let token = session["session"].as_str().unwrap();
     assert_eq!(sessions.resolve(token).unwrap().id, "dropped");
     sessions.drop_device("dropped");
-    assert_eq!(sessions.resolve(token).unwrap_err(), "AUTH_INVALID_SECRET");
+    assert_eq!(sessions.resolve(token).unwrap_err(), "UNAUTHORIZED");
 }
