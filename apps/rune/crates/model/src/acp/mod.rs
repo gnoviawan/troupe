@@ -15,6 +15,9 @@ pub mod answer;
 #[cfg(test)]
 mod answer_tests;
 pub mod approvals;
+pub mod asking;
+#[cfg(test)]
+mod asking_tests;
 mod auth_retry;
 #[cfg(test)]
 mod auth_retry_tests;
@@ -75,6 +78,8 @@ mod reopen_switch;
 mod restart;
 #[cfg(test)]
 mod restart_tests;
+#[cfg(test)]
+mod reopen_prompt_tests;
 mod restore;
 #[cfg(test)]
 mod restore_tests;
@@ -89,6 +94,9 @@ mod setup_error_tests;
 mod spawn_env;
 mod splice;
 pub mod subagent;
+pub mod subagent_update;
+#[cfg(test)]
+mod subagent_update_tests;
 mod switch;
 mod switch_run;
 #[cfg(test)]

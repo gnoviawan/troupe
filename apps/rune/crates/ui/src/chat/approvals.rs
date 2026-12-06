@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 
 use model::acp::Event;
 use model::acp::approvals::{PendingPermission, PendingQuestion};
+use model::acp::asking::AskingChild;
 use rune::{El, col, el, icon, row, text};
 use serde_json::Value;
 use theme::Tokens;
@@ -59,10 +60,21 @@ pub fn permission_tool_title(tool_call: Option<&model::acp::types::Object>) -> S
         .to_owned()
 }
 
+/// `APPROVAL_ACTIVATION_GUARD_MS`: on a phone, taps this soon after a request shows are
+/// ignored, so a tap aimed at the editor cannot land on Allow as the prompt appears.
+pub const APPROVAL_GUARD_MS: f64 = 400.0;
+
+/// The orchestrated child asking (`askingOrchestratedSubagent`) and its glyph.
+pub struct Asking<'a> {
+    pub child: &'a AskingChild,
+    pub glyph: El,
+}
+
 /// `PermissionPrompt` embedded in the composer card: the warning-tinted head ("Approval
-/// needed", what the agent wants to run) and a button per option, allows first, rejects
-/// last; with no reject option, "Cancel request".
-pub fn permission_prompt<S: 'static>(t: &'static Tokens, p: &PendingPermission, phone: bool, lenses: Lenses<S>) -> El {
+/// needed", what the agent wants to run, or which sub-agent asks) and a button per option,
+/// allows first, rejects last; with no reject option, "Cancel request". On a phone a tap in
+/// the request's first 400 ms on screen is ignored.
+pub fn permission_prompt<S: 'static>(t: &'static Tokens, p: &PendingPermission, asking: Option<Asking<'_>>, phone: bool, lenses: Lenses<S>) -> El {
     let c = &t.colors;
     let choices = choices(&p.options);
     let primary = primary_allow(&choices).map(str::to_owned);
@@ -72,6 +84,10 @@ pub fn permission_prompt<S: 'static>(t: &'static Tokens, p: &PendingPermission, 
         move |s: &mut S| {
             // `respond(requestId, optionId)` never runs for an option without an id.
             if option.as_deref() == Some("") {
+                return;
+            }
+            if phone && (lenses.reader)(s).picks.too_early(&request, super::subagents::now_ms()) {
+                log::info!("[chat] ignored an early tap on a permission request");
                 return;
             }
             (lenses.step)(s, Event::RespondPermission(request.clone(), option.clone()));
@@ -120,13 +136,18 @@ pub fn permission_prompt<S: 'static>(t: &'static Tokens, p: &PendingPermission, 
         );
     }
     let title = permission_tool_title(p.tool_call.as_ref());
+    let lead = match &asking {
+        Some(a) => format!("{} sub-agent wants to run", a.child.name),
+        None => "The agent is waiting for permission to run".to_owned(),
+    };
+    let end = if asking.as_ref().is_some_and(|a| a.child.worktree) { " in its worktree." } else { "." };
     let line = row()
         .w_full()
         .min_w(0.0)
         .gap(4.0)
         .items_center()
         .flex_wrap()
-        .child(text("The agent is waiting for permission to run").font(sans(12.0, 400.0, 19.5)).color(c.muted_foreground).wrap().min_w(0.0))
+        .child(text(lead).font(sans(12.0, 400.0, 19.5)).color(c.muted_foreground).wrap().min_w(0.0))
         .child(
             row()
                 .min_w(0.0)
@@ -137,7 +158,20 @@ pub fn permission_prompt<S: 'static>(t: &'static Tokens, p: &PendingPermission, 
                 .fill(c.muted.alpha(0.6))
                 .child(text(title).font(mono(12.0, 400.0, 16.0)).color(c.foreground).single_line().truncate().min_w(0.0)),
         )
-        .child(text(".").font(sans(12.0, 400.0, 19.5)).color(c.muted_foreground));
+        .child(text(end).font(sans(12.0, 400.0, 19.5)).color(c.muted_foreground));
+    let mut heading = row().min_w(0.0).gap(6.0).items_center().child(text("Approval needed").font(sans(12.0, 600.0, 20.0)).color(c.foreground));
+    if let Some(a) = asking {
+        // "Approval needed · <glyph> <dispatch title>" (`AskingChild`).
+        heading = heading.child(text("·").font(sans(12.0, 400.0, 20.0)).color(c.muted_foreground).a11y_hidden()).child(
+            row()
+                .key("permission-asking")
+                .min_w(0.0)
+                .gap(4.0)
+                .items_center()
+                .child(a.glyph)
+                .child(text(a.child.title.clone()).font(sans(12.0, 400.0, 20.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0)),
+        );
+    }
     let head = row()
         .w_full()
         .gap(10.0)
@@ -157,7 +191,7 @@ pub fn permission_prompt<S: 'static>(t: &'static Tokens, p: &PendingPermission, 
                 .grow(1.0)
                 .min_w(0.0)
                 .gap(2.0)
-                .child(text("Approval needed").font(sans(12.0, 600.0, 20.0)).color(c.foreground))
+                .child(heading)
                 .child(line),
         );
     let mut card = col()
@@ -194,12 +228,17 @@ pub fn permission_prompt<S: 'static>(t: &'static Tokens, p: &PendingPermission, 
     card
 }
 
-/// What the reader picked in an open question, keyed by question id.
+/// What the reader did with the open prompts: picks and typed answers by question id, the
+/// questions minimised, and when each permission request came on screen (the tap guard).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Picks {
     picked: std::collections::BTreeMap<String, Vec<String>>,
     /// The typed answer of a question that allows one (`allowFreeText`).
     other: std::collections::BTreeMap<String, rune::TextEdit>,
+    /// Questions folded to their one-line bar (`minimized`).
+    minimized: BTreeSet<String>,
+    /// Permission requests on screen, with the wall-clock ms they came on screen at.
+    shown: std::collections::BTreeMap<String, f64>,
 }
 
 impl Picks {
@@ -222,6 +261,35 @@ impl Picks {
     pub fn forget(&mut self, question_id: &str) {
         self.picked.remove(question_id);
         self.other.remove(question_id);
+        self.minimized.remove(question_id);
+    }
+
+    pub fn is_minimized(&self, question_id: &str) -> bool {
+        self.minimized.contains(question_id)
+    }
+
+    /// Minimise or restore the question.
+    pub fn set_minimized(&mut self, question_id: &str, minimized: bool) {
+        if minimized {
+            self.minimized.insert(question_id.to_owned());
+        } else {
+            self.minimized.remove(question_id);
+        }
+    }
+
+    /// The permission requests on screen now: a newcomer is stamped `now`, one gone from the
+    /// screen forgets its stamp so it is stamped again when it shows (`isVisible`).
+    pub fn stamp_shown(&mut self, visible: &[String], now: f64) {
+        self.shown.retain(|id, _| visible.contains(id));
+        for id in visible {
+            self.shown.entry(id.clone()).or_insert(now);
+        }
+    }
+
+    /// Whether a tap on request `request_id` at `now` falls in its first 400 ms on screen. A
+    /// clock that stepped back never keeps the guard closed.
+    pub fn too_early(&self, request_id: &str, now: f64) -> bool {
+        self.shown.get(request_id).is_some_and(|at| (0.0..APPROVAL_GUARD_MS).contains(&(now - at)))
     }
 
     pub fn other_of(&self, question_id: &str) -> Option<&rune::TextEdit> {
@@ -308,7 +376,8 @@ pub(super) fn row_key(t: &Tokens, n: usize, active: bool) -> El {
 /// `AskUserQuestion`: the composer turned into the question. "Agent question" and `×` (cancel)
 /// on top, the question, a numbered row per option with its radio or check, and the footer
 /// with the key hints and Submit, which waits for a pick.
-pub fn question_card<S: 'static>(t: &'static Tokens, q: &PendingQuestion, picked: &[String], other: Option<&rune::TextEdit>, phone: bool, lenses: Lenses<S>) -> El {
+#[allow(clippy::too_many_arguments)]
+pub fn question_card<S: 'static>(t: &'static Tokens, q: &PendingQuestion, picked: &[String], other: Option<&rune::TextEdit>, minimized: bool, phone: bool, lenses: Lenses<S>) -> El {
     let c = &t.colors;
     let options = question_options(q);
     let multi = question_is_multi(q);
@@ -317,15 +386,88 @@ pub fn question_card<S: 'static>(t: &'static Tokens, q: &PendingQuestion, picked
     let qid = q.question_id.clone();
     let close = {
         let qid = qid.clone();
-        Button::icon_only(&i::X, "Cancel", ButtonSize::IconXs)
-            .variant(ButtonVariant::Ghost)
-            .ink(c.muted_foreground)
-            .build(t)
-            .key(format!("question-cancel-{qid}"))
-            .on_press(move |s: &mut S| {
-                (lenses.reader_mut)(s).picks.forget(&qid);
-                (lenses.step)(s, Event::AnswerQuestion(qid.clone(), Vec::new()));
-            })
+        window_button(t, &i::X, "Cancel", format!("question-cancel-{qid}"), phone).on_press(move |s: &mut S| {
+            (lenses.reader_mut)(s).picks.forget(&qid);
+            (lenses.step)(s, Event::AnswerQuestion(qid.clone(), Vec::new()));
+        })
+    };
+    let escape = qid.clone();
+    let values: Vec<String> = options.iter().map(|o| o.value.clone()).collect();
+    let free_text = q.allow_free_text == Some(true);
+    let mut row_keys: Vec<String> = (0..options.len()).map(option_key).collect();
+    if free_text {
+        row_keys.push(other_key(&qid));
+    }
+    // `QuestionStepper`'s keys while focus is inside it: Escape closes the question; not while
+    // minimised, Up / Down move between the rows (`moveRow`), 1-9 pick and the digit after the
+    // last option focuses Other.
+    let on_escape = move |s: &mut S, key: &rune::KeyEvent, tx: &mut rune::Tx| {
+        if key.mods != rune::Mods::default() {
+            return false;
+        }
+        match key.key {
+            rune::Key::Escape => {
+                (lenses.reader_mut)(s).picks.forget(&escape);
+                (lenses.step)(s, Event::AnswerQuestion(escape.clone(), Vec::new()));
+                true
+            }
+            rune::Key::Up | rune::Key::Down if !minimized && !row_keys.is_empty() => {
+                let down = matches!(key.key, rune::Key::Down);
+                let at = tx.focused().and_then(|f| row_keys.iter().position(|r| r == f));
+                let next = match at {
+                    None if down => 0,
+                    None => row_keys.len() - 1,
+                    Some(at) if down => (at + 1).min(row_keys.len() - 1),
+                    Some(at) => at.saturating_sub(1),
+                };
+                tx.focus(row_keys[next].clone(), true);
+                true
+            }
+            rune::Key::Text(ref digit) if !minimized && tx.focused() != Some(other_key(&escape).as_str()) => {
+                let Some(n) = digit.parse::<usize>().ok().filter(|n| (1..=9).contains(n)) else { return false };
+                if let Some(value) = values.get(n - 1) {
+                    (lenses.reader_mut)(s).picks.toggle(&escape, value, multi);
+                } else if free_text && n == values.len() + 1 {
+                    tx.focus(other_key(&escape), true);
+                } else {
+                    return false;
+                }
+                true
+            }
+            _ => false,
+        }
+    };
+    let frame = |card: El| shadows(card.radius(16.0).border(1.0, c.border.alpha(0.6)).fill(c.card), &t.shadows.prompt_panel_shadow);
+    if minimized {
+        let resume = {
+            let qid = qid.clone();
+            move |s: &mut S, tx: &mut rune::Tx| {
+                log::info!("[chat] question restored");
+                (lenses.reader_mut)(s).picks.set_minimized(&qid, false);
+                tx.focus(minimize_key(&qid), true);
+            }
+        };
+        let title = row()
+            .gap(8.0)
+            .items_center()
+            .child(icon(&i::HELP_CIRCLE, 14.0).color(c.muted_foreground))
+            .child(text("Agent question").font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground));
+        let card = col()
+            .key(format!("question-{qid}"))
+            .role("dialog")
+            .label(heading.clone())
+            .w_full()
+            .on_key(on_escape)
+            .child(minimized_bar(t, title, None, &heading, None, resume_button(t, resume_key(&qid), phone).on_press_tx(resume), phone));
+        return frame(card);
+    }
+    let minimize = {
+        let qid = qid.clone();
+        window_button(t, &i::MINUS, "Minimize questions", minimize_key(&qid), phone).on_press_tx(move |s: &mut S, tx: &mut rune::Tx| {
+            log::info!("[chat] question minimised");
+            (lenses.reader_mut)(s).picks.set_minimized(&qid, true);
+            tx.focus(resume_key(&qid), true);
+        })
     };
     let header = row()
         .w_full()
@@ -343,6 +485,7 @@ pub fn question_card<S: 'static>(t: &'static Tokens, q: &PendingQuestion, picked
         )
         .child(el().grow(1.0))
         .child(el().w(1.0).h(14.0).mx(4.0).fill(c.border))
+        .child(minimize)
         .child(close);
     let mut prompt = col()
         .w_full()
@@ -391,7 +534,7 @@ pub fn question_card<S: 'static>(t: &'static Tokens, q: &PendingQuestion, picked
         };
         let (qid, value) = (qid.clone(), o.value.clone());
         let mut r = row()
-            .key(format!("question-option-{n}"))
+            .key(option_key(n))
             .role("button")
             .label(o.label.clone())
             .w_full()
@@ -415,9 +558,10 @@ pub fn question_card<S: 'static>(t: &'static Tokens, q: &PendingQuestion, picked
     let rows: Vec<El> = rows.collect();
     let rows = if free {
         let (qid, sent) = (qid.clone(), qid.clone());
+        let last_option = options.len().checked_sub(1).map(option_key);
         let empty = rune::TextEdit::new("");
         let field = rune::text_input(other.unwrap_or(&empty), sans(14.0, 400.0, 20.0))
-            .key(format!("question-other-{qid}"))
+            .key(other_key(&qid))
             .label("Your own answer")
             .placeholder("Something else? Type your own answer", c.muted_foreground.alpha(0.7))
             .color(c.foreground)
@@ -432,6 +576,14 @@ pub fn question_card<S: 'static>(t: &'static Tokens, q: &PendingQuestion, picked
                 }
                 (lenses.reader_mut)(s).picks.forget(&sent);
                 (lenses.step)(s, Event::AnswerQuestion(sent.clone(), values));
+            })
+            // A field keeps its arrows: Up back to the last option is the card's (`moveRow`).
+            .on_input_key(move |_s: &mut S, key: &rune::KeyEvent, tx: &mut rune::Tx| {
+                let Some(last) = last_option.clone().filter(|_| matches!(key.key, rune::Key::Up) && key.mods == rune::Mods::default()) else {
+                    return false;
+                };
+                tx.focus(last, true);
+                true
             });
         let other_row = row()
             .w_full()
@@ -457,21 +609,12 @@ pub fn question_card<S: 'static>(t: &'static Tokens, q: &PendingQuestion, picked
         // `QUESTION_PANEL_MAX_H`: the rows scroll, the header and the footer stay.
         col().w_full().max_h(380.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(col().w_full().gap(2.0).px(8.0).py(6.0).children(rows))
     };
-    let escape = qid.clone();
     let mut card = col()
         .key(format!("question-{qid}"))
         .role("dialog")
         .label(heading)
         .w_full()
-        // `QuestionStepper`'s Escape closes the question only while focus is inside it.
-        .on_key(move |s: &mut S, key: &rune::KeyEvent, _tx: &mut rune::Tx| {
-            if !matches!(key.key, rune::Key::Escape) {
-                return false;
-            }
-            (lenses.reader_mut)(s).picks.forget(&escape);
-            (lenses.step)(s, Event::AnswerQuestion(escape.clone(), Vec::new()));
-            true
-        })
+        .on_key(on_escape)
         .child(header)
         .child(prompt)
         .child(body);
@@ -508,9 +651,10 @@ pub fn question_card<S: 'static>(t: &'static Tokens, q: &PendingQuestion, picked
                     (lenses.step)(s, Event::AnswerQuestion(qid.clone(), values));
                 })
         };
-        let count = options.len();
+        // `pickCount`: the digit after the last option focuses Other.
+        let count = options.len() + usize::from(free);
         let picks = if count > 1 { format!("1–{count}") } else { "1".to_owned() };
-        let hints = [(picks, "pick"), ("esc".to_owned(), "close")].map(|(k, w)| {
+        let hints = [("↑↓".to_owned(), "move"), (picks, "pick"), ("esc".to_owned(), "close")].map(|(k, w)| {
             row()
                 .gap(6.0)
                 .items_center()
@@ -534,5 +678,62 @@ pub fn question_card<S: 'static>(t: &'static Tokens, q: &PendingQuestion, picked
         }
         card = card.child(footer.child(el().grow(1.0)).child(right.child(submit)));
     }
-    shadows(card.radius(16.0).border(1.0, c.border.alpha(0.6)).fill(c.card), &t.shadows.prompt_panel_shadow)
+    frame(card)
+}
+
+/// The key of option row `n` of the question card.
+pub fn option_key(n: usize) -> String {
+    format!("question-option-{n}")
+}
+
+/// The key of the question card's Other field.
+pub fn other_key(question_id: &str) -> String {
+    format!("question-other-{question_id}")
+}
+
+pub fn minimize_key(question_id: &str) -> String {
+    format!("question-minimize-{question_id}")
+}
+
+pub fn resume_key(question_id: &str) -> String {
+    format!("question-resume-{question_id}")
+}
+
+/// A header window button (minimise, `×`): ghost, 44 points on a phone (`pointer-coarse:size-11`).
+pub(super) fn window_button(t: &Tokens, glyph: &'static rune::Icon, label: &str, key: String, phone: bool) -> El {
+    let b = Button::icon_only(glyph, label, ButtonSize::IconXs).variant(ButtonVariant::Ghost).ink(t.colors.muted_foreground).build(t).key(key);
+    if phone { b.size(44.0, 44.0) } else { b }
+}
+
+/// `Resume` with its chevron, on the minimised bar.
+pub(super) fn resume_button(t: &Tokens, key: String, phone: bool) -> El {
+    Button::new("Resume")
+        .variant(ButtonVariant::Secondary)
+        .size(ButtonSize::Xs)
+        .build(t)
+        .key(key)
+        .h(if phone { 44.0 } else { 32.0 })
+        .radius(8.0)
+        .pl(12.0)
+        .pr(10.0)
+        .child(icon(&i::CHEVRON_UP, 14.0).color(t.colors.muted_foreground).a11y_hidden())
+}
+
+/// `QuestionMinimizedBar`: the title, the step track, the question on one line, `i / N` and
+/// `resume`.
+pub(super) fn minimized_bar(t: &Tokens, title: El, progress: Option<El>, heading: &str, count: Option<String>, resume: El, phone: bool) -> El {
+    let c = &t.colors;
+    row()
+        .key("question-minimized")
+        .w_full()
+        .h(if phone { 56.0 } else { 48.0 })
+        .gap(10.0)
+        .pl(16.0)
+        .pr(8.0)
+        .items_center()
+        .child(title)
+        .children(progress)
+        .child(text(heading.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.secondary_foreground).single_line().truncate().grow(1.0).min_w(0.0))
+        .children(count.map(|n| text(n).font(mono(MICRO, 400.0, 16.0)).color(c.muted_foreground.alpha(0.7))))
+        .child(resume)
 }

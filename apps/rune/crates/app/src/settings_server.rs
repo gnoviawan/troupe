@@ -11,7 +11,7 @@
 use client::http::{HttpError, HttpRequest, Method};
 use model::bug_report::Context;
 use model::setup::share::{self, Share};
-use model::setup::{self, Answers, Writes};
+use model::setup::{self, Answers};
 use rune::{El, TextEdit, Tx, col, el, icon, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
@@ -34,6 +34,10 @@ pub enum AboutFetch {
     ServerConfig,
     Apply,
     CopyLog,
+    TunnelHealth,
+    TunnelStatus,
+    TunnelShare,
+    TunnelSave,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -47,10 +51,13 @@ pub enum Load {
 
 #[derive(Default)]
 pub struct AboutUi {
+    pub tunnel: crate::settings_tunnel::TunnelUi,
     pub load: Load,
     /// The server's answers as loaded (the QR reads these, not the form's edits).
     pub config: Option<Answers>,
     pub share: Option<Share>,
+    /// The LAN address `/server/config` detected, kept so a policy retry can build the link.
+    pub lan_host: Option<String>,
     pub allow_writes: bool,
     pub qr: Option<rune::Pixels>,
     pub copying_log: bool,
@@ -73,7 +80,7 @@ fn number_text(value: Option<f64>) -> String {
 }
 
 fn connect_link_allowed(s: &State) -> bool {
-    s.first_run.writes == Writes::Admitted
+    s.remote_controls_allowed()
 }
 
 /// The page's origin and host name (`window.location`); empty off the web.
@@ -88,7 +95,7 @@ fn page_location() -> (String, String) {
 }
 
 impl State {
-    fn about_send(&mut self, tag: AboutFetch, request: HttpRequest) {
+    pub(crate) fn about_send(&mut self, tag: AboutFetch, request: HttpRequest) {
         #[cfg(test)]
         self.about.sent.push((tag.clone(), request.clone()));
         if let Some(host) = &mut self.host {
@@ -98,6 +105,7 @@ impl State {
 
     /// About opened: the web client reads the server's answers each time, as the page mounts.
     pub(crate) fn about_opened(&mut self) {
+        self.load_tunnel();
         // A save in flight keeps its form: a reload would reset the guard against a second save.
         let w = &self.first_run.wizard;
         if !crate::settings_about::is_web(self) || w.applied.is_some() || w.submitting || matches!(self.about.load, Load::Loading) {
@@ -114,6 +122,7 @@ impl State {
 
     pub(crate) fn about_fetched(&mut self, tag: AboutFetch, result: Result<Value, HttpError>) {
         match tag {
+            AboutFetch::TunnelHealth | AboutFetch::TunnelStatus | AboutFetch::TunnelShare | AboutFetch::TunnelSave => self.tunnel_fetched(tag, result),
             AboutFetch::ServerConfig => self.server_config_loaded(result),
             AboutFetch::Apply => {
                 self.apply_replied(result);
@@ -151,29 +160,40 @@ impl State {
         w.form_error = None;
         w.submitting = false;
         w.answers = Some(answers);
-        let (origin, hostname) = page_location();
-        let admits = self.first_run.writes == Writes::Admitted;
-        self.about.allow_writes = share::link_allows_writes(&origin, &hostname, admits, config.allow_remote_writes);
-        self.about.clear_connect_link();
-        if connect_link_allowed(self) {
-            let token = self.first_run.config.as_ref().and_then(|c| c.token.clone());
-            let found = share::share_url(&origin, &hostname, Some(&config), lan_host.as_deref(), token.as_deref());
-            self.about.qr = match &found {
-                Share::Ready { share_url, .. } => share::qr_modules(share_url).map(|(side, dark)| {
-                    let pixels = rune::Pixels::new();
-                    let px = (side * QR_SCALE) as u32;
-                    pixels.set(px, px, share::qr_rgba(side, &dark, QR_SCALE));
-                    pixels
-                }),
-                Share::Unavailable(_) => None,
-            };
-            if let Share::Ready { has_token, .. } = &found {
-                log::info!("[ServerQrPanel] connect link ready (hasToken={has_token})");
-            }
-            self.about.share = Some(found);
-        }
+        self.coerce_remote_policy_answers();
+        self.about.lan_host = lan_host;
         self.about.config = Some(config);
+        self.refresh_connect_link();
         self.about.load = Load::Ready;
+    }
+
+    /// Builds the share link when the confirmed policy allows remote access. This client's own
+    /// write admission only decides what the link's warning says, never whether the link exists.
+    pub(crate) fn refresh_connect_link(&mut self) {
+        if self.about.tunnel.stable_share.is_some() && self.remote_controls_allowed() { return; }
+        self.about.clear_connect_link();
+        let Some(config) = self.about.config.clone() else { return };
+        let (origin, hostname) = page_location();
+        let admits = self.first_run.writes == model::setup::Writes::Admitted;
+        self.about.allow_writes = self.remote_writes_allowed() && share::link_allows_writes(&origin, &hostname, admits, config.allow_remote_writes);
+        if !connect_link_allowed(self) {
+            return;
+        }
+        let token = self.first_run.config.as_ref().and_then(|c| c.token.clone());
+        let found = share::share_url(&origin, &hostname, Some(&config), self.about.lan_host.as_deref(), token.as_deref());
+        self.about.qr = match &found {
+            Share::Ready { share_url, .. } => share::qr_modules(share_url).map(|(side, dark)| {
+                let pixels = rune::Pixels::new();
+                let px = (side * QR_SCALE) as u32;
+                pixels.set(px, px, share::qr_rgba(side, &dark, QR_SCALE));
+                pixels
+            }),
+            Share::Unavailable(_) => None,
+        };
+        if let Share::Ready { has_token, .. } = &found {
+            log::info!("[ServerQrPanel] connect link ready (hasToken={has_token})");
+        }
+        self.about.share = Some(found);
     }
 
     /// Save and restart: the port check here; the server checks the rest.
@@ -221,6 +241,7 @@ impl State {
 
     /// Puts a read log on the clipboard.
     pub(crate) fn about_tick(&mut self, tx: &mut Tx) {
+        self.tunnel_tick(|due| tx.wake_at(due));
         if let Some(log) = self.about.copy_text.take() {
             tx.copy(log);
             self.toasts.push(self.now, ToastKind::Success, "Log contents copied", None);
@@ -237,8 +258,30 @@ fn glyph(name: &str) -> &'static rune::Icon {
 }
 
 /// `ServerQrPanel`: the QR, the address, the token warning and Copy link; or why there is none.
-fn qr_panel(s: &State, t: &'static Tokens, phone: bool) -> El {
+pub(crate) fn qr_panel(s: &State, t: &'static Tokens, phone: bool) -> El {
     let c = &t.colors;
+    if !s.remote_controls_allowed() {
+        let message = if s.first_run.remote_policy.is_some() { s.remote_policy_message() } else { "Turned off by your administrator" };
+        return col().w_full().gap(10.0)
+            .child(
+                row()
+                    .key("server-qr-policy")
+                    .w_full()
+                    .gap(8.0)
+                    .px(12.0)
+                    .py(10.0)
+                    .radius(6.0)
+                    .fill(c.muted.alpha(0.5))
+                    .border(1.0, c.border)
+                    .items_start()
+                    .child(icon(glyph("AlertCircle"), 16.0).color(c.muted_foreground).mt(2.0).a11y_hidden())
+                    .child(text(message).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap().grow(1.0).min_w(0.0)),
+            )
+            .child(Button::new("Copy link").variant(ButtonVariant::Secondary)
+                .size(ButtonSize::Xs).icon(glyph("Copy")).disabled(true)
+                .build(t).key("server-copy-link").label("Copy server link")
+                .w_full().h(if phone { 44.0 } else { 32.0 }));
+    }
     let Some(Share::Ready { share_url, display_origin, has_token }) = &s.about.share else {
         let reason = match &s.about.share {
             Some(Share::Unavailable(reason)) => reason,
@@ -279,6 +322,9 @@ fn qr_panel(s: &State, t: &'static Tokens, phone: bool) -> El {
             .w_full()
             .align(rune::Align::Center),
     );
+    if s.first_run.remote_policy.as_deref() == Some("view-only") {
+        panel = panel.child(text(s.remote_policy_message()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
+    }
     if *has_token {
         panel = panel.child(
             row()
@@ -354,7 +400,10 @@ fn form(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Opti
         Some(host_index),
         |s, i| s.wizard_set_host(setup::HOSTS[i].0),
     );
-    let host_help = if a.host == setup::ALL {
+    let host = host.disabled(!s.remote_controls_allowed());
+    let host_help = if !s.remote_policy_message().is_empty() {
+        s.remote_policy_message()
+    } else if a.host == setup::ALL {
         "Phones, tablets and computers that can reach this machine can connect."
     } else {
         "Safest. Nothing else on the network can connect."
@@ -380,6 +429,7 @@ fn form(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Opti
     ];
     if a.host == setup::ALL {
         let toggle = ui::Switch::new(a.allow_remote_writes)
+            .disabled(!s.remote_writes_allowed())
             .label("Let other devices make changes")
             .build(t)
             .key("server-remote-writes")
@@ -388,7 +438,7 @@ fn form(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Opti
             t,
             "server-remote-writes-row",
             "Let other devices make changes",
-            "Off: other devices can watch terminals and browse files, but can't type or edit.",
+            if s.remote_policy_message().is_empty() { "Off: other devices can watch terminals and browse files, but can't type or edit." } else { s.remote_policy_message() },
             err("allowRemoteWrites"),
             toggle,
         ));
@@ -450,8 +500,8 @@ fn form(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Opti
 /// The web client's Connect another device and Server groups.
 pub(crate) fn groups(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Vec<El> {
     let c = &t.colors;
-    let mut out = Vec::new();
-    if s.about.config.is_some() && connect_link_allowed(s) {
+    let mut out = vec![crate::settings_tunnel::view(s, t, phone, layer)];
+    if s.about.config.is_some() {
         let panel = col().key("server-qr").w_full().px(16.0).py(12.0).child(qr_panel(s, t, phone));
         out.push(described(
             t,

@@ -13,7 +13,7 @@ use theme::Tokens;
 use theme::icons as i;
 
 use super::Lenses;
-use super::approvals::{option_label, row_key};
+use super::approvals::{minimized_bar, option_label, resume_button, row_key, window_button};
 use super::elicitation::{Field, Form, Hooks};
 use crate::paint::shadows;
 use crate::type_::{MICRO, mono, sans};
@@ -219,6 +219,9 @@ fn on_key<S: 'static>(s: &mut S, key: &KeyEvent, tx: &mut Tx, cx: &Ctx<S>) -> bo
         (cx.lenses.step)(s, Event::RespondElicitation(cx.id.clone(), "cancel".into(), None));
         return true;
     }
+    if (cx.hooks.form)(s, &cx.id).minimized {
+        return false;
+    }
     let total = cx.shape.questions.len();
     let step = (cx.hooks.form)(s, &cx.id).step.min(total.saturating_sub(1));
     let Some(q) = cx.shape.questions.get(step) else { return false };
@@ -321,6 +324,43 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
     let track = steps(&shape, form);
     let cx = Ctx { id: id.to_owned(), shape, allow_other, lenses, hooks };
 
+    let track_el = |w_now: f32| {
+        row().gap(3.0).items_center().a11y_hidden().children(track.iter().enumerate().map(|(n, state)| {
+            let (w, ink) = match state {
+                _ if n == index => (w_now, c.primary),
+                Step::Answered => (14.0, c.muted_foreground),
+                Step::Skipped => (14.0, c.muted_foreground.alpha(0.2)),
+                Step::Pending => (14.0, c.border),
+            };
+            el().w(w).h(3.0).radius(9999.0).fill(ink)
+        }))
+    };
+    let title_el = || {
+        row()
+            .gap(8.0)
+            .items_center()
+            .child(icon(&i::MESSAGE_QUESTION, 14.0).color(c.muted_foreground))
+            .child(text(if total > 1 { "Agent questions" } else { "Agent question" }).font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground))
+    };
+    if form.minimized {
+        let (h, rid) = (cx.hooks, cx.id.clone());
+        let resume = resume_button(t, "elicitation-q-resume".into(), phone).on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            log::info!("[chat] elicitation questions restored");
+            (h.form)(s, &rid).minimized = false;
+            tx.focus("elicitation-q-minimize".to_owned(), true);
+        });
+        let progress = (total > 1).then(|| track_el(22.0));
+        let count = (total > 1).then(|| format!("{} / {total}", index + 1));
+        let keys = cx.clone();
+        let card = col()
+            .key(format!("elicitation-{id}"))
+            .role("dialog")
+            .label(heading.clone())
+            .w_full()
+            .on_key(move |s: &mut S, key: &KeyEvent, tx: &mut Tx| on_key(s, key, tx, &keys))
+            .child(minimized_bar(t, title_el(), progress, &heading, count, resume, phone));
+        return shadows(card.radius(16.0).border(1.0, c.border.alpha(0.6)).fill(c.card), &t.shadows.prompt_panel_shadow);
+    }
     let mut header = row()
         .w_full()
         .gap(10.0)
@@ -330,29 +370,9 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
         .pb(8.0)
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], c.border.alpha(0.5))
-        .child(
-            row()
-                .gap(8.0)
-                .items_center()
-                .child(icon(&i::MESSAGE_QUESTION, 14.0).color(c.muted_foreground))
-                .child(text(if total > 1 { "Agent questions" } else { "Agent question" }).font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground)),
-        );
+        .child(title_el());
     if total > 1 {
-        header = header.child(
-            row()
-                .gap(3.0)
-                .items_center()
-                .a11y_hidden()
-                .children(track.iter().enumerate().map(|(n, state)| {
-                    let (w, ink) = match state {
-                        _ if n == index => (22.0, c.primary),
-                        Step::Answered => (14.0, c.muted_foreground),
-                        Step::Skipped => (14.0, c.muted_foreground.alpha(0.2)),
-                        Step::Pending => (14.0, c.border),
-                    };
-                    el().w(w).h(3.0).radius(9999.0).fill(ink)
-                })),
-        );
+        header = header.child(track_el(22.0));
     }
     header = header.child(el().grow(1.0));
     if total > 1 {
@@ -382,7 +402,15 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
             (cx.lenses.step)(s, Event::RespondElicitation(cx.id.clone(), "cancel".into(), None));
         })
     };
-    header = header.child(el().w(1.0).h(14.0).mx(4.0).fill(c.border)).child(cancel);
+    let minimize = {
+        let (h, rid) = (cx.hooks, cx.id.clone());
+        window_button(t, &i::MINUS, "Minimize questions", "elicitation-q-minimize".into(), phone).on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            log::info!("[chat] elicitation questions minimised");
+            (h.form)(s, &rid).minimized = true;
+            tx.focus("elicitation-q-resume".to_owned(), true);
+        })
+    };
+    header = header.child(el().w(1.0).h(14.0).mx(4.0).fill(c.border)).child(minimize).child(cancel);
 
     let mut prompt = col().w_full().gap(6.0).px(if phone { 16.0 } else { 20.0 }).pt(if phone { 12.0 } else { 14.0 }).pb(6.0);
     if title != heading {

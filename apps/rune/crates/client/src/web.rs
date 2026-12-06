@@ -183,7 +183,7 @@ pub async fn http_get_bytes(config: &Config, path: &str) -> Result<Vec<u8>, Http
     let init = RequestInit::new();
     init.set_method("GET");
     init.set_headers(&headers);
-    init.set_signal(Some(&AbortSignal::timeout_with_u32(4 * HTTP_BUDGET_MS)));
+    init.set_signal(Some(&AbortSignal::timeout_with_u32(if path == "/health" { 10_000 } else { 4 * HTTP_BUDGET_MS })));
     let req = Request::new_with_str_and_init(&url, &init).map_err(js)?;
     let window = web_sys::window().ok_or_else(|| HttpError::Network("no window".into()))?;
     let response: Response = JsFuture::from(window.fetch_with_request(&req)).await.map_err(js)?.dyn_into().map_err(js)?;

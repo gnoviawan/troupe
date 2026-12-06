@@ -39,7 +39,7 @@ pub struct ChatUi {
     /// A chat to open once its project's workspace is showing.
     pub(crate) open_when_shown: Option<(String, String)>,
     /// The Markdown of the table the full-window view shows.
-    pub zoomed_table: Option<String>,
+    pub zoomed_table: Option<ui::markdown::ZoomedTable>,
     /// The chat the zoomed table came from.
     pub zoomed_session: Option<String>,
     /// The link waiting for the user's "Open" (`ExternalLinkConfirm`); only one at a time.
@@ -49,6 +49,10 @@ pub struct ChatUi {
     pub(crate) next_file_link: u64,
     /// The chat whose Background status panel is open.
     pub background_open: Option<String>,
+    /// The chat whose Subagents status panel is open.
+    pub subagents_open: Option<String>,
+    /// The phone Stop asking before it stops a subagent (`SubagentRowStop`).
+    pub subagent_stop_ask: Option<ui::chat::subagents_pill::StopAsk>,
     /// What the drawn chats' running subagent timers showed at the last poll
     /// (`subagent_tick`).
     pub(crate) subagent_clock: Vec<u64>,
@@ -91,6 +95,8 @@ pub struct ChatUi {
     pub(crate) link_scan: std::rc::Rc<std::cell::RefCell<crate::link_previews::LinkScan>>,
     /// Whether this poll's commit animates the chat updates the host brought.
     pub motion: crate::host_motion::HostMotion,
+    /// Restored tabs' opens, their failures and the stopped chats' automatic resumes.
+    pub restore: crate::chat_restore::ChatRestore,
 }
 
 /// `ACP_EVENTS` to store action, for the session events the model handles.
@@ -183,27 +189,14 @@ impl State {
             self.add_chat_tab(&session);
         }
         self.open_deferred_terminal();
-        let tabs: Vec<String> = model::workspace::leaves(self.workspace.root())
-            .into_iter()
-            .flat_map(|leaf| leaf.tabs.iter())
-            .filter_map(|tab| match tab {
-                Tab::AgentChat { session_id, .. } => Some(session_id.clone()),
-                _ => None,
-            })
-            // The quick chat view's chat is open as a tab is.
-            .chain(self.quick_chat_tab().and_then(|tab| match tab {
-                Tab::AgentChat { session_id, .. } => Some(session_id),
-                _ => None,
-            }))
-            .collect();
+        let tabs = self.open_chat_tabs();
         // The model remaps a switched chat's tab only when it knows the tab is open.
         self.chat.acp.book.open_chat_tabs = tabs.iter().cloned().collect();
+        self.forget_closed_restores();
         // A closed chat's cancel-then-switch has no composer left to arm.
         self.chat.pending_arm.retain(|session, _| tabs.contains(session));
-        for session in tabs {
-            if self.host.is_some() && self.chat.requested.insert(session.clone()) {
-                self.reopen_chat(&session);
-            }
+        if self.host.is_some() {
+            self.restore_shown_chats(&tabs);
         }
     }
 
@@ -411,6 +404,11 @@ impl State {
                 {
                     self.run_import_effect(effect);
                 }
+                effect @ (Effect::ActionResolved { request, .. } | Effect::ActionRejected { request: Some(request), .. })
+                    if crate::chat_restore::is_request(request) =>
+                {
+                    self.run_restore_effect(effect);
+                }
                 Effect::ActionResolved { request, value } if self.is_generation(request) => self.git_generation_resolved(&value),
                 Effect::ActionRejected { message, request: Some(request) } if self.is_generation(request) => {
                     self.git_generation_rejected(&message);
@@ -514,8 +512,10 @@ impl State {
             self.acp_step(Event::OneShotTimerDue(timer));
         }
         self.sweep_oneshot_sessions();
+        let (restore_fired, next_restore) = self.restore_tick(now);
         let next_retry = self.chat.retries.iter().map(|r| r.0);
-        (fired, next_retry.chain(self.chat.oneshot_timers.iter().map(|t| t.0)).reduce(f64::min))
+        let next = next_retry.chain(self.chat.oneshot_timers.iter().map(|t| t.0)).chain(next_restore).reduce(f64::min);
+        (fired || restore_fired, next)
     }
 
     /// A temporary one-shot session about to get its prompt: follow its events, as the web
@@ -565,3 +565,47 @@ impl State {
         changed
     }
 }
+
+impl State {
+    /// Closes the full-window table and lets its Markdown go.
+    pub(crate) fn close_table_zoom(&mut self) {
+        // The state-level close, so anything opened above the table gets its own cleanup.
+        self.close(ui::markdown::TABLE_ZOOM);
+        self.table_zoom_closed();
+    }
+
+    /// The full-window table's overlay is gone (closed, popped by Back or the stack): drop the
+    /// table and the chat it came from.
+    pub(crate) fn table_zoom_closed(&mut self) {
+        self.chat.zoomed_table = None;
+        self.chat.zoomed_session = None;
+    }
+
+    /// Each frame: the full-window table belongs to its chat's message, as React's does, so it
+    /// closes when that chat is no longer the one shown, and a table whose overlay went some
+    /// other way is let go.
+    pub(crate) fn table_zoom_tick(&mut self) {
+        if !self.overlays.is_open(ui::markdown::TABLE_ZOOM) {
+            if self.chat.zoomed_table.is_some() || self.chat.zoomed_session.is_some() {
+                self.table_zoom_closed();
+            }
+            return;
+        }
+        // A quick chat, while one is open, is the main view; otherwise the active pane's chat.
+        let shown = match &self.new_chat.quick {
+            Some(_) => match self.quick_chat_tab() {
+                Some(Tab::AgentChat { session_id, .. }) => Some(session_id),
+                _ => None,
+            },
+            None => crate::view::active_chat_session(self),
+        };
+        if self.chat.zoomed_session.as_ref().is_some_and(|z| Some(z) != shown.as_ref()) {
+            log::info!("[chat] full-window table closed: its chat is no longer shown");
+            self.close_table_zoom();
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "table_zoom_tests.rs"]
+mod table_zoom_tests;

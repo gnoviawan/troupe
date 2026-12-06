@@ -59,7 +59,7 @@ fn hooks(s: &State, session: Option<&str>) -> Hooks<State> {
             LinkTarget::Url(url) => s.request_link_open(&url),
             LinkTarget::Fragment(_) => {}
         }),
-        on_table_zoom: Rc::new(move |s: &mut State, table: String| {
+        on_table_zoom: Rc::new(move |s: &mut State, table: ui::markdown::ZoomedTable| {
             s.chat.zoomed_table = Some(table);
             s.chat.zoomed_session = zoom_session.clone();
             s.overlays.open(TABLE_ZOOM);
@@ -114,12 +114,11 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
         }
     }
     let c = &t.colors;
+    let phone = place == ui::composer::view::Place::Phone;
     let body = if s.chat.loaded.contains(session_id) {
         ui::chat::transcript(t, s, session_id, lenses(), hooks(s, Some(session_id)))
     } else {
-        col().key(format!("chat-loading-{session_id}")).w_full().grow(1.0).min_h(0.0).center().child(
-            text("Loading chat…").font(sans(13.0, 400.0, 20.0)).color(c.muted_foreground),
-        )
+        crate::chat_restore::unloaded_body(s, t, session_id, phone)
     };
     let closed = s.chat.acp.sessions.get(session_id).is_some_and(|x| x.status == model::acp::types::SessionStatus::Closed);
     let elicitation = s.chat.acp.pending_elicitations.values().find(|e| e.session_id == *session_id);
@@ -130,7 +129,6 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
         (None, None, Some(q)) => question_dock(s, t, q, place),
         (None, None, None) => crate::composer_view::chat_dock(s, t, session_id, place),
     };
-    let phone = place == ui::composer::view::Place::Phone;
     let mut chat = col().w_full().grow(1.0).min_h(0.0);
     if let Some(banner) = pending_restart_banner(s, t, session_id, phone) {
         chat = chat.child(banner);
@@ -148,7 +146,7 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
     };
     // The status rail at the chat's top right: the commands its agent left running and the
     // files it changed.
-    let body = match status_rail(s, t, session_id, phone) {
+    let body = match crate::chat_status_rail::status_rail(s, t, session_id, phone) {
         Some(rail) => col()
             .key(format!("chat-status-{session_id}"))
             .w_full()
@@ -186,93 +184,11 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
     })
 }
 
-/// The status rail: its Background segment while the chat's agent holds a command list, and
-/// its Changes segment while the chat has changed files (or the panel is open).
-fn status_rail(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> Option<El> {
-    let session = s.chat.acp.sessions.get(session_id)?;
-    let mut layer = Vec::new();
-    let mut segments = Vec::new();
-    let commands = ui::chat::background::commands(session);
-    if !commands.is_empty() {
-        let spec = ui::chat::background::Spec {
-            key: format!("chat-background-{session_id}"),
-            commands: &commands,
-            open: s.chat.background_open.as_deref() == Some(session_id),
-            now_ms: crate::ids::now_ms(),
-            phone,
-        };
-        let id = session_id.to_owned();
-        segments.push(ui::chat::background::segment(
-            t,
-            spec,
-            move |s: &mut State, open: bool| s.chat.background_open = open.then(|| id.clone()),
-            |s: &mut State, tx: &mut rune::Tx, tool: String| {
-                // The row closes the panel and shows its tool call card in the chat.
-                s.chat.background_open = None;
-                tx.scroll_into_view(format!("tool-{tool}"));
-            },
-            &mut layer,
-        ));
-    }
-    if let Some(segment) = changes_segment(s, t, session_id, phone, &mut layer) {
-        segments.push(segment);
-    }
-    if segments.is_empty() {
-        return None;
-    }
-    Some(ui::chat::background::frame(t, &format!("chat-status-rail-{session_id}"), phone, segments, layer))
-}
-
-/// The Changes segment and its panel (`ChangesChip`).
-fn changes_segment(s: &State, t: &'static Tokens, session_id: &str, phone: bool, layer: &mut Vec<El>) -> Option<El> {
-    use std::rc::Rc;
-    use ui::chat::changes::{Actions, Mark, Spec};
-    let view = s.chat_changes(session_id)?;
-    let open = s.chat.changes.open.as_deref() == Some(session_id);
-    if view.changes.files.is_empty() && !open {
-        return None;
-    }
-    let mark = if view.status_error.is_some() {
-        Some(Mark::Failed)
-    } else {
-        s.chat_changes_new(session_id, &view.changes).then_some(Mark::New)
-    };
-    let error = s.chat.changes.errors.get(session_id).cloned().or(view.status_error.clone());
-    let spec = Spec {
-        key: format!("chat-changes-{session_id}"),
-        changes: &view.changes,
-        open,
-        phone,
-        mark,
-        first_read: view.first_read,
-        skeleton: s.changes_skeleton_shown(session_id),
-        error: error.as_deref(),
-        phase: if open { s.chat.changes.phase(session_id) } else { ui::chat::changes::Phase::Idle },
-        turn_active: ui::chat::turn_active(&s.chat.acp, session_id),
-        // `useServerAdmitsRemoteWrites`: a read-only server hides Discard all.
-        writable: s.writes_admitted(),
-    };
-    let id = |s: &str| s.to_owned();
-    let (a, b, c, d, e) = (id(session_id), id(session_id), id(session_id), id(session_id), id(session_id));
-    let actions = Actions {
-        open: Rc::new(move |s: &mut State, open| s.set_changes_open(&a, open)),
-        file: Rc::new(|s: &mut State, path: String| {
-            s.chat.changes.open = None;
-            s.open_file(&path);
-        }),
-        open_git: Some(Rc::new(move |s: &mut State| s.open_git_changes(&e, phone))),
-        phase: Rc::new(move |s: &mut State, phase| s.set_changes_phase(&b, phase)),
-        discard: Rc::new(move |s: &mut State| s.discard_chat_changes(&c)),
-        retry: Rc::new(move |s: &mut State| s.retry_chat_changes(&d)),
-    };
-    Some(ui::chat::changes::segment(t, &spec, &actions, layer))
-}
-
-/// Whether the chat shows its composer (`composerHidden` is false): not stopped and no card
-/// standing in its place.
+/// Whether the chat shows its composer (`composerHidden` is false): not stopped (a clean stop
+/// resumes on input) and no card standing in its place.
 pub(crate) fn composer_shown(s: &State, session_id: &str) -> bool {
     let Some(session) = s.chat.acp.sessions.get(session_id) else { return false };
-    session.status != model::acp::types::SessionStatus::Closed
+    (session.status != model::acp::types::SessionStatus::Closed || s.resumable_stop(session_id))
         && !s.chat.acp.pending_elicitations.values().any(|e| e.session_id == session_id)
         && s.pending_mcp_install(session_id).is_none()
         && pending_question(s, session_id).is_none()
@@ -364,12 +280,12 @@ fn active_error(s: &State, session_id: &str) -> Option<String> {
 }
 
 /// `StoppedChatDock`: a stopped chat that is not reopening says why and offers Resume chat
-/// (Sign in for a signed-out Codex chat) and New chat.
+/// (Sign in for a signed-out Codex chat) and New chat; a clean stop keeps its composer instead.
 pub(crate) fn stopped_dock(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> Option<El> {
     let acp = &s.chat.acp;
     let session = acp.sessions.get(session_id)?;
     let busy = acp.history_opening(session_id) || acp.is_reloading(session_id) || acp.is_retrying_crashed(session_id);
-    if session.status != model::acp::types::SessionStatus::Closed || busy || !s.chat.loaded.contains(session_id) {
+    if session.status != model::acp::types::SessionStatus::Closed || busy || !s.chat.loaded.contains(session_id) || s.resumable_stop(session_id) {
         return None;
     }
     let codex = session.last_error.as_ref().and_then(Option::as_deref) == Some(crate::chat_lifecycle::CODEX_SIGNED_OUT);
@@ -525,7 +441,7 @@ impl State {
     /// [`ui::composer::retry_wire_blocks`].
     pub(crate) fn last_user_blocks(&self, session_id: &str) -> Option<Vec<serde_json::Value>> {
         let messages = self.chat.acp.messages.get(session_id)?;
-        let last = messages.iter().rev().find(|m| m.role == model::acp::types::Role::User)?;
+        let last = messages.iter().rev().find(|m| model::acp::subagent_update::is_user_turn(m))?;
         let text = |b: &serde_json::Value| b.get("text").and_then(serde_json::Value::as_str).unwrap_or("").to_owned();
         let sendable = last.blocks.iter().any(|b| b.get("type").and_then(serde_json::Value::as_str) != Some("text") || !text(b).trim().is_empty());
         sendable.then(|| last.blocks.clone())
@@ -608,7 +524,7 @@ fn question_dock(s: &State, t: &'static Tokens, q: &model::acp::approvals::Pendi
             col()
                 .w_full()
                 .max_w(ui::chat::COLUMN_MAX_W)
-                .child(ui::chat::approvals::question_card(t, q, picked, s.chat.reader.picks.other_of(&q.question_id), phone, lenses())),
+                .child(ui::chat::approvals::question_card(t, q, picked, s.chat.reader.picks.other_of(&q.question_id), s.chat.reader.picks.is_minimized(&q.question_id), phone, lenses())),
         )
 }
 
@@ -799,10 +715,8 @@ pub fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     mcp_install_menus(s, t, layer);
     elicitation_menus(s, t, phone, layer);
     let open = s.overlays.is_open(TABLE_ZOOM);
-    let Some(table) = s.chat.zoomed_table.as_deref().filter(|_| open) else {
+    let Some(table) = s.chat.zoomed_table.as_ref().filter(|_| open) else {
         return;
     };
-    ui::markdown::table_zoom(t, table, true, &hooks(s, s.chat.zoomed_session.as_deref()), |s: &mut State| {
-        s.overlays.close(TABLE_ZOOM);
-    }, layer);
+    ui::markdown::table_zoom(t, table, true, &hooks(s, s.chat.zoomed_session.as_deref()), State::close_table_zoom, layer);
 }

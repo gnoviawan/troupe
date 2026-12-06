@@ -374,5 +374,23 @@
         }
       ]
     }
+  },
+  "device.paired": {
+    "sid": null,
+    "seq": 0,
+    "type": "device.paired",
+    "payload": {
+      "device": {
+        "id": "device-new",
+        "name": "Alice phone",
+        "platform": "ios",
+        "firstSeen": 1000,
+        "lastSeen": 1000,
+        "access": "view-only",
+        "approval": "pending",
+        "revoked": false
+      },
+      "approvalCode": "123456"
+    }
   }
 }

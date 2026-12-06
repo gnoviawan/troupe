@@ -76,6 +76,8 @@ pub struct Form {
     pub skipped: BTreeSet<String>,
     /// The single-choice field whose list is open.
     pub select_open: Option<String>,
+    /// The question batch folded to its one-line bar (`minimized`).
+    pub minimized: bool,
 }
 
 impl PartialEq for Form {
@@ -88,6 +90,7 @@ impl PartialEq for Form {
             && self.step == other.step
             && self.skipped == other.skipped
             && self.select_open == other.select_open
+            && self.minimized == other.minimized
     }
 }
 

@@ -105,9 +105,11 @@ impl State {
         }
     }
 
-    /// The question card's keys (`QuestionStepper`): a digit picks that option, Enter sends the
-    /// picks. Only while the chat on screen shows a question; the card's own Escape cancels it.
-    pub(crate) fn question_key(&mut self, key: &KeyEvent) -> bool {
+    /// The question card's keys (`QuestionStepper`): a digit picks that option and the one after
+    /// the last focuses Other; Enter sends the picks (the card moves between rows itself). Only while the chat on screen shows a question that is not
+    /// minimised; the card's own Escape cancels it.
+    pub(crate) fn question_key(&mut self, key: &KeyEvent, tx: &mut rune::Tx) -> bool {
+        use ui::chat::approvals::{other_key, question_is_multi};
         if key.mods != rune::Mods::default() {
             return false;
         }
@@ -119,9 +121,14 @@ impl State {
             return false;
         };
         let id = question.question_id.clone();
+        if self.chat.reader.picks.is_minimized(&id) {
+            return false;
+        }
+        let count = question.options.as_array().map_or(0, Vec::len);
+        let free = question.allow_free_text == Some(true);
         match &key.key {
             Key::Enter => {
-                let multi = ui::chat::approvals::question_is_multi(&question);
+                let multi = question_is_multi(&question);
                 let values = self.chat.reader.picks.answer(&id, multi);
                 if values.is_empty() {
                     return true;
@@ -134,14 +141,42 @@ impl State {
                 let Some(n) = digit.parse::<usize>().ok().filter(|n| (1..=9).contains(n)) else {
                     return false;
                 };
+                if free && n == count + 1 {
+                    tx.focus(other_key(&id), true);
+                    return true;
+                }
                 let Some(value) = question.options.get(n - 1).and_then(|o| o.get("value")).and_then(Value::as_str) else {
                     return false;
                 };
-                let multi = ui::chat::approvals::question_is_multi(&question);
+                let multi = question_is_multi(&question);
                 self.chat.reader.picks.toggle(&id, value, multi);
             }
             _ => return false,
         }
         true
+    }
+
+    /// Stamps the permission request on screen for the phone's tap guard
+    /// (`APPROVAL_ACTIVATION_GUARD_MS`): the one card the shown chat (the quick chat, else the
+    /// active pane's) draws, while the window is visible. One that leaves the screen is
+    /// stamped again when it returns.
+    pub(crate) fn approval_guard_tick(&mut self, window_visible: bool) {
+        let shown = if !window_visible {
+            None
+        } else if self.new_chat.quick.is_some() {
+            match self.quick_chat_tab() {
+                Some(model::workspace::Tab::AgentChat { session_id, .. }) => Some(session_id),
+                _ => None,
+            }
+        } else {
+            crate::view::active_chat_session(self)
+        };
+        // `composer_view` draws the first pending request of the chat.
+        let visible: Vec<String> = shown
+            .and_then(|id| self.chat.acp.pending_permissions.values().find(|p| p.session_id == id))
+            .map(|p| p.request_id.clone())
+            .into_iter()
+            .collect();
+        self.chat.reader.picks.stamp_shown(&visible, ui::chat::subagents::now_ms());
     }
 }

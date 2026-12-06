@@ -172,3 +172,27 @@ fn down_snaps_an_off_grid_integer_so_submit_sends_it() {
         "the snapped whole number submits"
     );
 }
+
+#[test]
+fn the_question_batch_minimises_to_a_bar_with_its_step_and_resumes() {
+    let mut rt = chat_at((1280.0, 800.0));
+    ask(&mut rt, batch());
+    tap(&mut rt, "elicitation-q-next");
+    assert_eq!(rt.state.chat.reader.form_of("el-q").map(|f| f.step), Some(1));
+    tap(&mut rt, "elicitation-q-minimize");
+    assert!(present(&rt, "question-minimized"), "the batch folds to its bar");
+    assert!(!present(&rt, "elicitation-option-depth-0"));
+    assert!(texts(&rt).iter().any(|t| t == "2 / 2"), "the bar shows the step");
+    assert_eq!(focused(&mut rt).as_deref(), Some("elicitation-q-resume"));
+    press(&mut rt, Key::Left);
+    assert_eq!(rt.state.chat.reader.form_of("el-q").map(|f| f.step), Some(1), "a minimised batch takes no paging key");
+    tap(&mut rt, "elicitation-q-resume");
+    assert!(present(&rt, "elicitation-option-depth-0"), "Resume brings the same question back");
+    assert_eq!(rt.state.chat.reader.form_of("el-q").map(|f| f.step), Some(1));
+    press(&mut rt, Key::Escape);
+    assert_eq!(sent(&rt.state).len(), 1, "Escape still cancels");
+}
+
+fn texts(rt: &Runtime<State>) -> Vec<String> {
+    rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect()
+}

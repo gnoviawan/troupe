@@ -330,6 +330,7 @@ cairo-rs = { version = "0.18", features = ["png"] }
 # (web::auth::open_token_file). Already in the tree transitively.
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+nix = { version = "0.31.3", features = ["net"] }
 # Directory-relative (openat/renameat) canvas export writes
 # (acp::host_mcp::canvas_policy). Already in the tree transitively.
 rustix = { version = "1", features = ["fs"] }
@@ -342,6 +343,9 @@ winreg = "0.55"
 webview2-com = "0.39"
 windows-core = "0.62"
 windows-sys = { version = "0.59", features = [
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock",
     "Win32_UI_WindowsAndMessaging",
     "Win32_Foundation",
     # Owner-only DACL on the persisted web auth token file (web::auth).

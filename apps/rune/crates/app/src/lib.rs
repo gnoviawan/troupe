@@ -73,9 +73,13 @@ mod chat;
 mod chat_changes;
 mod chat_images;
 mod chat_lifecycle;
+mod chat_restore;
+#[cfg(test)]
+mod chat_restore_tests;
 #[cfg(test)]
 mod chat_lifecycle_tests;
 mod chat_view;
+mod chat_status_rail;
 mod subagent_tick;
 #[cfg(test)]
 mod subagent_tick_tests;
@@ -109,6 +113,7 @@ mod file_link;
 mod file_link_tests;
 mod viewer_host;
 mod explorer_host;
+mod remote_policy;
 mod first_run;
 mod first_run_view;
 #[cfg(test)]
@@ -224,6 +229,7 @@ mod settings_about;
 #[cfg(test)]
 mod settings_about_tests;
 mod settings_server;
+mod settings_tunnel;
 mod settings_shortcuts;
 mod updater;
 mod updater_view;
@@ -663,6 +669,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= mention_search_changed;
     state.custom_agent_icon_tick();
     state.subagents_tick();
+    state.approval_guard_tick(tx.window_visible());
     changed |= state.chat_tick(tx);
     state.note_composer_focus(tx.focused());
     state.notes_tick();
