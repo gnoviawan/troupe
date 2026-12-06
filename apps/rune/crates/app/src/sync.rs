@@ -400,6 +400,13 @@ impl State {
 
     /// The chat list the host answered: the rail shows it.
     pub(crate) fn chats_listed(&mut self, result: Result<Option<Value>, WsError>) {
+        // In step with the rail's list: a list replaces it, an empty answer clears it, and a
+        // failed or unreadable one keeps it, as it keeps the rows.
+        match &result {
+            Ok(Some(Value::Array(rows))) => self.rail.listed = rows.iter().filter_map(model::acp::index_entry_from_summary).collect(),
+            Ok(None) => self.rail.listed.clear(),
+            _ => {}
+        }
         match result.map(|r| r.map(parse_chat_list)) {
             Ok(Some(Ok((list, namespaces)))) => {
                 for (session_id, namespace) in namespaces {

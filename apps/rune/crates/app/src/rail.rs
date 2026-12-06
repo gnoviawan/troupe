@@ -37,14 +37,16 @@ pub const COLOURS: [&str; 9] = [
     "blue", "purple", "pink", "red", "orange", "yellow", "green", "cyan", "gray",
 ];
 
-/// What the colour picker recolours.
+/// What the colour picker recolours, or the rename field renames.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Paint {
     Project(String),
     Group(String),
+    /// A quick chat, by session id: renamed only, never recoloured.
+    Chat(String),
 }
 
-/// The inline rename field on a project or group row.
+/// The inline rename field on a project, group or quick chat row.
 #[derive(Clone, Debug)]
 pub struct Rename {
     pub target: Paint,
@@ -64,6 +66,19 @@ pub struct RailUi {
     pub at: Option<PointerPress>,
     pub paint: Option<Paint>,
     pub rename: Option<Rename>,
+    /// The host's chat list as session index rows (`fromPersistedSessionSummary`), which a
+    /// delete adds to the chat index so it reaches a conversation never opened here.
+    pub listed: Vec<serde_json::Map<String, serde_json::Value>>,
+    /// Confirmed deletes in flight, counted per session (`pendingHistoryDeletes`): only these
+    /// drop their row and GitHub links when the model closes their tab (an index reload
+    /// closes tabs too), and one refused attempt leaves a retry still counted.
+    pub deleting: std::collections::BTreeMap<String, u32>,
+    /// The delete confirm came from the phone Recents sheet (`useChatHistoryEntries`), which
+    /// deletes the whole conversation; the desktop rail's quick and older rows delete only
+    /// their own session.
+    pub delete_from_recents: bool,
+    /// The quick chat rename field has held focus, so focus leaving it saves (`onBlur`).
+    pub rename_focused: bool,
     pub project_path: TextEdit,
     pub project_name: TextEdit,
     pub project_colour: Option<&'static str>,
@@ -178,7 +193,10 @@ impl State {
                     self.worktrees.dialog = None;
                 }
             }
-            CHAT_MENU | DELETE_CHAT => r.chat = None,
+            CHAT_MENU | DELETE_CHAT => {
+                r.chat = None;
+                r.delete_from_recents = false;
+            }
             crate::import_chats::IMPORT_CHATS => self.import_closed(),
             // A closed sheet drops the pick a busy chat held, as the desktop menu does.
             crate::model_sheet::MODEL_SHEET => {
