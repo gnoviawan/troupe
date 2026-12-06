@@ -272,14 +272,17 @@ export function raceRoutes<TConnection>(options: {
   })
 }
 
+const SESSION_CONNECTIVITY_EPOCH_BASE =
+  typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function'
+    ? crypto.getRandomValues(new Uint32Array(1))[0]
+    : Math.floor(Math.random() * 2 ** 32)
+
 /** Session-scoped browser connectivity epoch. */
 export class ConnectivityEpoch {
-  // Random per JS session: a hint persisted by an earlier browser session must
-  // never match this session's epoch merely because both counted from one.
-  private value =
-    typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function'
-      ? crypto.getRandomValues(new Uint32Array(1))[0]
-      : Math.floor(Math.random() * 2 ** 32)
+  // Random per JS session and shared by every transport in it: a hint persisted
+  // by an earlier browser session must never match merely because both counted
+  // from one, while transports in this session can still reuse the hint.
+  private value = SESSION_CONNECTIVITY_EPOCH_BASE
   private readonly bump = (): void => {
     this.value += 1
   }
