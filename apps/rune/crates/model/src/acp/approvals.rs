@@ -273,6 +273,10 @@ impl State {
             self.on_browser_consent_ticket(ticket, fx);
             return;
         }
+        if let Some(ticket) = super::comu_consent::comu_ticket(&event) {
+            self.on_comu_consent_ticket(ticket, fx);
+            return;
+        }
         let asked = Err("Error: The ACP agent requested permission".to_owned());
         if self.settle_collector(&event.session_id, asked) {
             return;
@@ -316,6 +320,7 @@ impl State {
 
     pub(crate) fn on_browser_ticket_closed(&mut self, event: BrowserTicketClosedEvent) {
         if let Some(request_id) = event.request_id.as_str() {
+            self.pending_comu_consents.remove(request_id);
             self.pending_browser_consents.remove(request_id);
         }
     }

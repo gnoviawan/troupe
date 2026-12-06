@@ -8,12 +8,15 @@
 //! stays on the client and which the server already owns.
 
 pub mod acp;
+pub mod automation_suggestion;
 pub mod automations;
 pub mod browser;
 pub mod bug_report;
 pub mod chat_activity;
+pub mod chat_route;
 pub mod chats;
 pub mod compact;
+pub mod comu_control;
 pub mod editor;
 pub mod explorer;
 pub mod file_links;
