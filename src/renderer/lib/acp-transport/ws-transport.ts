@@ -2160,6 +2160,8 @@ export class WsAcpTransport implements AcpTransport {
    * standby route continuously before voluntarily re-racing onto it. The probe
    * only authenticates and waits; no session mutation is sent on it.
    */
+  private standbyCandidateIndex = 0
+
   private startStandbyMonitor(): void {
     this.clearStandbyMonitor()
     const host = this.activeSavedHost
@@ -2168,14 +2170,20 @@ export class WsAcpTransport implements AcpTransport {
     if (!this.routeProbe && !this.authenticateRoutePayload) return
     if (current.kind !== 'tunnel' && current.kind !== 'custom') return
     const securePage = typeof window !== 'undefined' && window.location.protocol === 'https:'
-    const candidate = host.routes.find(
+    const candidates = host.routes.filter(
       (route) =>
         (route.kind === 'lan' || route.kind === 'tailnet') &&
         normalizeRouteUrl(route.url) !== normalizeRouteUrl(current.url) &&
         !(securePage && normalizeRouteUrl(route.url)?.startsWith('http:'))
     )
+    const candidate = candidates[this.standbyCandidateIndex % candidates.length]
     if (!candidate) return
     this.scheduleStandbyProbe(candidate, 0)
+  }
+
+  private retryNextStandbyRoute(): void {
+    this.standbyCandidateIndex += 1
+    this.standbyRetryTimer = setTimeout(() => this.startStandbyMonitor(), 1_000)
   }
 
   private scheduleStandbyProbe(route: SavedHost['routes'][number], delayMs: number): void {
@@ -2220,7 +2228,7 @@ export class WsAcpTransport implements AcpTransport {
           }
           this.routeSwitchPolicy.noteUnhealthy(route.url)
           this.standbyProbe = null
-          this.scheduleStandbyProbe(route, 1_000)
+          this.retryNextStandbyRoute()
           return
         }
         probe.socket = result.connection
@@ -2234,7 +2242,7 @@ export class WsAcpTransport implements AcpTransport {
         if (this.standbyProbe !== probe) return
         this.routeSwitchPolicy.noteUnhealthy(route.url)
         this.standbyProbe = null
-        this.scheduleStandbyProbe(route, 1_000)
+        this.retryNextStandbyRoute()
       })
   }
 
@@ -2246,7 +2254,7 @@ export class WsAcpTransport implements AcpTransport {
     if (probe.timer) clearTimeout(probe.timer)
     this.routeSwitchPolicy.noteUnhealthy(probe.route.url)
     this.standbyProbe = null
-    this.scheduleStandbyProbe(probe.route, 1_000)
+    this.retryNextStandbyRoute()
   }
 
   private evaluateStandbyProbe(probe: {

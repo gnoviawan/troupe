@@ -335,6 +335,72 @@ describe('WsAcpTransport saved-host routes', () => {
     transport.dispose()
   })
 
+  it('rotates past stale LAN to healthy tailnet before replacing a tunnel', async () => {
+    const host = new FakeHost()
+    const lan = route('http://192.168.1.21:8080', 'lan')
+    const tailnet = route('https://tailnet.example', 'tailnet')
+    const tunnel = route('https://standby.example.ts.net', 'tunnel')
+    const savedHost: SavedHost = {
+      id: 'host-standby',
+      displayName: 'Standby Host',
+      publicSpki: 'spki-standby',
+      routes: [lan, tailnet, tunnel],
+      archived: false
+    }
+    let lanProbeAttempts = 0
+    const probe: RouteProbe<WebSocket> = async (candidate) => {
+      if (candidate.url === lan.url) {
+        lanProbeAttempts += 1
+        throw new Error('LAN not up yet')
+      }
+      if (candidate.url === tailnet.url && lanProbeAttempts < 2) throw new Error('not ready')
+      const socket = new ProbeSocket(host, candidate.url)
+      return {
+        hostId: 'host-standby',
+        connection: socket as unknown as WebSocket,
+        historyMode: 'live_only',
+        runtimePolicy: {
+          turnTimeoutMs: 0,
+          promptInactivityTimeoutMs: 0,
+          permissionReconnectGraceMs: 15_000,
+          pingIntervalMs: 20_000,
+          pongTimeoutMs: 75_000
+        }
+      }
+    }
+    const transport = new WsAcpTransport({
+      url: 'ws://origin.test/ws',
+      WebSocketImpl: ProbeSocket as unknown as typeof WebSocket,
+      savedHost,
+      routeProbe: probe
+    })
+
+    const connecting = transport.connect()
+    await vi.advanceTimersByTimeAsync(300)
+    await connecting
+    expect(host.conns[0].routeUrl).toBe(tunnel.url)
+
+    // The standby probe starts after the tunnel connects. Before the full
+    // 10 s health window it must not disturb the working tunnel.
+    await vi.advanceTimersByTimeAsync(10_900)
+    expect(host.conns).toHaveLength(2)
+    expect(host.conns[1].routeUrl).toBe(tailnet.url)
+    expect(host.conns[0].ended).toBe(false)
+
+    // At 10 s the healthy LAN becomes eligible; the voluntary move goes through
+    // the normal reconnect path, so the old tunnel is closed before the racer
+    // uses the direct winner.
+    await vi.advanceTimersByTimeAsync(200)
+    await until(() => host.conns[0].ended)
+    await vi.advanceTimersByTimeAsync(700)
+    await until(() => host.conns.length >= 3)
+    expect(host.conns[2].routeUrl).toBe(tailnet.url)
+    expect(host.conns[0].ended).toBe(true)
+    expect(host.conns[1].ended).toBe(true)
+
+    transport.dispose()
+  })
+
   it('does not race alternate routes until compatible route authentication is injected', async () => {
     const host = new FakeHost()
     const lan = route('http://192.168.1.22:8080', 'lan')
