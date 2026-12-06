@@ -174,8 +174,23 @@ pub(crate) fn reject_device(
         DEVICE_MANAGEMENT_UNAVAILABLE_MESSAGE,
     );
     let mut registry = auth.registry.write();
-    if !registry.devices.iter().any(|device| device.id == device_id) {
-        return Err(error(DEVICE_NOT_FOUND_CODE, DEVICE_NOT_FOUND_MESSAGE));
+    let current = registry
+        .devices
+        .iter()
+        .find(|device| device.id == device_id)
+        .cloned()
+        .ok_or(error(DEVICE_NOT_FOUND_CODE, DEVICE_NOT_FOUND_MESSAGE))?;
+    if current.revoked {
+        return Err(error(
+            super::principal::DEVICE_REVOKED_CODE,
+            super::principal::DEVICE_REVOKED_MESSAGE,
+        ));
+    }
+    if matches!(current.approval, Approval::Rejected) {
+        return Ok(());
+    }
+    if !matches!(current.approval, Approval::Pending) {
+        return Err(error(DEVICE_NOT_PENDING_CODE, DEVICE_NOT_PENDING_MESSAGE));
     }
     let mut next = registry.clone();
     let device = next

@@ -100,7 +100,30 @@ impl DeviceRegistry {
     }
     pub fn save(&self, dir: &Path) -> Result<()> { persistence::write(&persistence::remote(dir)?.join("devices.json"), self, false) }
     fn change(&mut self, dir: &Path, edit: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
-        let mut next = self.clone(); edit(&mut next)?; next.save(dir)?; *self = next; Ok(())
+        let mut next = self.clone();
+        edit(&mut next)?;
+        match next.save(dir) {
+            Ok(()) => {
+                *self = next;
+                Ok(())
+            }
+            Err(error) => {
+                // `save` can fail after its rename already committed the new
+                // registry (the directory sync is fallible). Re-read the
+                // durable file before answering: when it carries exactly this
+                // mutation the operation committed and memory must match it;
+                // otherwise memory still converges to the durable state while
+                // the caller receives the original failure.
+                if let Ok(persisted) = Self::load(dir) {
+                    let committed = serde_json::to_value(&persisted).ok() == serde_json::to_value(&next).ok();
+                    *self = persisted;
+                    if committed {
+                        return Ok(());
+                    }
+                }
+                Err(error)
+            }
+        }
     }
     pub fn upsert(&mut self, dir: &Path, device: Device) -> Result<()> {
         self.change(dir, |s| { s.devices.retain(|d| d.id != device.id); s.devices.push(device); Ok(()) })

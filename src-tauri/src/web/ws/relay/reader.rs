@@ -28,6 +28,11 @@ pub(super) async fn run_reader<St>(
     // (they would execute before the close lands) — the loop just waits for
     // the write loop to finish the handshake.
     let mut protocol_error = false;
+    // A revocation close is owned by the writer once queued. Keep the reader
+    // alive for one watchdog tick so the writer is not aborted before it can
+    // flush everything ahead of that close; the next tick is the bounded
+    // teardown point for a peer that stops draining.
+    let mut device_close_queued = false;
     // Independent of targeted cancellation: recheck cheap in-memory registry
     // state every second so a missed close still disconnects a revoked or
     // otherwise no-longer-approved signed device within two seconds.
@@ -39,24 +44,41 @@ pub(super) async fn run_reader<St>(
     loop {
         let frame = tokio::select! {
             biased;
-            () = conn.device_cancellation.cancelled() => {
-                out_tx.enqueue(Outbound::Close(axum::extract::ws::CloseFrame {
+            () = async {
+                if device_close_queued {
+                    std::future::pending::<()>().await;
+                } else {
+                    conn.device_cancellation.cancelled().await;
+                }
+            } => {
+                let close = Outbound::Close(axum::extract::ws::CloseFrame {
                     code: 4001,
                     reason: crate::web::auth::principal::DEVICE_REVOKED_CODE.into(),
-                })).await;
-                break;
+                });
+                let queued = tokio::time::timeout(std::time::Duration::from_secs(1), out_tx.enqueue(close)).await;
+                if queued != Ok(EnqueueOutcome::Enqueued) {
+                    break;
+                }
+                device_close_queued = true;
+                continue;
             }
             _ = device_state_watch.tick() => {
+                if device_close_queued { break; }
                 let no_longer_approved = conn.principal.as_ref()
                     .and_then(|principal| principal.signed_device())
                     .and_then(|(device_id, _, authenticated_approval)| conn.remote_auth.as_ref().map(|auth| (device_id.to_string(), authenticated_approval.clone(), auth.clone())))
                     .is_some_and(|(device_id, authenticated_approval, auth)| crate::web::auth::principal::device_socket_must_close(auth.live_state(&device_id), &authenticated_approval));
                 if no_longer_approved {
-                    out_tx.enqueue(Outbound::Close(axum::extract::ws::CloseFrame {
+                    let close = Outbound::Close(axum::extract::ws::CloseFrame {
                         code: 4001,
                         reason: crate::web::auth::principal::DEVICE_REVOKED_CODE.into(),
-                    })).await;
-                    break;
+                    });
+                    let queued = tokio::time::timeout(std::time::Duration::from_secs(1), out_tx.enqueue(close)).await;
+                    if queued != Ok(EnqueueOutcome::Enqueued) {
+                        break;
+                    }
+                    device_close_queued = true;
+                    continue;
                 }
                 continue;
             }
@@ -83,6 +105,9 @@ pub(super) async fn run_reader<St>(
         // Any frame from the client (text request, a Pong answering our
         // keepalive Ping, or a client Ping) proves the connection is live.
         liveness.touch();
+        if device_close_queued {
+            continue;
+        }
         match msg {
             Message::Text(text) => {
                 if protocol_error {

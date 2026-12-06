@@ -196,9 +196,12 @@ impl RemoteAuth {
 
     /// Cancel every signed socket belonging to `device_id`. The caller
     /// invokes this only after the registry mutation has committed.
-    pub(crate) fn cancel_device_sockets(&self, device_id: &str) {
+    /// Cancel every signed socket belonging to `device_id` except one
+    /// connection. The excluded self-revoking `/ws` connection still converges
+    /// through its live-state watchdog after its acknowledgement is queued.
+    pub(crate) fn cancel_device_sockets_except(&self, device_id: &str, except: Option<&str>) {
         for socket in self.device_cancellations.lock().iter() {
-            if socket.device_id == device_id {
+            if socket.device_id == device_id && except != Some(socket.connection_id.as_str()) {
                 socket.token.cancel();
             }
         }

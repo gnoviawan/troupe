@@ -703,7 +703,7 @@ impl RemoteAuth {
 
     /// Queue the typed revocation close on this device's `/ws` sockets only.
     /// Other devices' trust sockets are neither matched nor interrupted.
-    pub(crate) async fn close_device_ws_sockets(&self, device_id: &str) {
+    pub(crate) async fn close_device_ws_sockets_except(&self, device_id: &str, except: Option<&str>) {
         let frame = axum::extract::ws::CloseFrame {
             code: 4001,
             reason: super::principal::DEVICE_REVOKED_CODE.into(),
@@ -713,6 +713,7 @@ impl RemoteAuth {
             .lock()
             .iter()
             .filter(|socket| socket.principal.device_id() == device_id)
+            .filter(|socket| except != Some(socket.outbound.connection_label()))
             .map(|socket| socket.outbound.clone())
             .collect();
         // Await the queueing itself before the management acknowledgement is

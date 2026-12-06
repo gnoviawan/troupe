@@ -1330,6 +1330,9 @@ async fn devices_self_revoke_is_permitted_and_closes_the_calling_socket() {
     let mut device = Peer::open(&host);
     authenticate_signed(&mut device, dir.path(), "self-device", "self-credential", crate::web::auth::registry::Access::FullControl).await;
     send_request(&device, "self-revoke", "devices.revoke", json!({"deviceId":"self-device"}));
+    let reply = device.wait_reply("self-revoke").await;
+    assert_eq!(reply, json!({"id":"self-revoke","ok":true,"payload":{"deviceId":"self-device","revoked":true}}));
+    device.read_for(Duration::from_millis(1_100)).await;
     assert_eq!(device.wait_close().await, Some((4001, "DEVICE_REVOKED".to_string())));
     let auth = crate::web::auth::principal::RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
     assert_eq!(auth.live_state("self-device"), crate::web::auth::principal::LiveDeviceState::Revoked);

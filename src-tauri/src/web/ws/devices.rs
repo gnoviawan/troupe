@@ -73,7 +73,7 @@ pub(super) async fn handle_devices_list(id: String, payload: &Value, env: &Handl
 }
 
 pub(super) async fn handle_devices_revoke(id: String, payload: &Value, env: &HandlerEnv) -> WsReply {
-    let (auth, _) = match authorized(&id, env) {
+    let (auth, principal) = match authorized(&id, env) {
         Ok(value) => value,
         Err(reply) => return *reply,
     };
@@ -87,11 +87,13 @@ pub(super) async fn handle_devices_revoke(id: String, payload: &Value, env: &Han
     // The registry write is already committed. Close `/ws` first, then drop
     // HTTP sessions, then cancel `/terminal/ws`; each terminal connection's
     // teardown detaches its attachments without killing their PTYs.
-    auth.close_device_ws_sockets(&payload.device_id).await;
+    let self_revoke = principal.device_id() == payload.device_id;
+    let except = self_revoke.then(|| env.connection_id.to_string());
+    auth.close_device_ws_sockets_except(&payload.device_id, except.as_deref()).await;
     if let Some(web_auth) = env.web_auth.as_ref() {
         web_auth.sessions.drop_device(&payload.device_id);
     }
-    auth.cancel_device_sockets(&payload.device_id);
+    auth.cancel_device_sockets_except(&payload.device_id, except.as_deref());
     auth.emit_device_management_event(
         "device.revoked",
         serde_json::to_value(DeviceRevokedEvent {

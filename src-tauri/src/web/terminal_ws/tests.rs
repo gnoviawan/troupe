@@ -2228,7 +2228,7 @@ async fn revocation_cancels_only_target_terminal_and_detaches_without_killing_pt
 
     let registry = crate::web::auth::principal::RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
     registry.revoke("terminal-revoke-target").unwrap();
-    registry.cancel_device_sockets("terminal-revoke-target");
+    registry.cancel_device_sockets_except("terminal-revoke-target", None);
 
     assert_eq!(target.wait_close().await, Some((4001, "DEVICE_REVOKED".to_string())));
     tokio::time::timeout(Duration::from_secs(5), target_task)

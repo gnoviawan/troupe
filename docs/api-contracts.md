@@ -546,7 +546,7 @@ The class column is the request's command class, defined in `src-tauri/src/web/c
 | `devices.list` | read | Lists public paired-device records as an array. Records contain id, name, platform, first/last seen, access, approval and revoked only — never `publicSpki`, `credentialHash`, or the approval-code hash. |
 | `devices.revoke` | idempotent | Revokes `{deviceId}` and returns `{deviceId, revoked: true}`. The registry write commits before live disconnects begin. |
 | `devices.approve` | command | Approves `{deviceId}` when its six-digit pairing approval code matches (constant time) and sets its access; returns the public device. The code is cleared by the decision and is never ledgered. |
-| `devices.reject` | idempotent | Permanently rejects `{deviceId}`, clears its approval code and returns `{deviceId, rejected: true}`. |
+| `devices.reject` | idempotent | Permanently rejects a pending `{deviceId}`, clears its approval code and returns `{deviceId, rejected: true}`; repeating rejection succeeds, while an approved or revoked device is refused with a typed code. |
 | `ping` | read | Keeps the host's silent-peer watchdog fed and returns an ok reply. |
 | `spawn_agent` | create | Starts an agent subprocess, completes `initialize`, and returns the spawn metadata and the agent's capabilities. Optional `projectId` selects the Project's Claude, Codex and Antigravity Account. Optional `sessionId` names the existing chat the agent opens; a managed Claude agent then runs that chat's own Account when it has one. |
 | `kill_agent` | idempotent | Stops an agent. Every live session of the agent ends with `session_closed`. |

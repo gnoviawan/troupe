@@ -48,16 +48,16 @@ fn public_projection_contains_no_key_or_hash_literals() {
 #[test]
 fn existing_registry_json_without_approval_hash_still_loads() {
     let dir = tempfile::tempdir().unwrap();
-    let host = crate::web::auth::identity::HostIdentity::load_or_create(dir.path(), "Host").unwrap();
-    let json = format!(
-        r#"{{"hostId":"{}","identityGeneration":{},"devices":[{{"id":"legacy-device","name":"Legacy","platform":"test","firstSeen":1,"lastSeen":2,"access":"full-control","approval":"approved","publicSpki":"key","credentialHash":"hash","revoked":false}}]}}"#,
-        host.id, host.generation
-    );
-    std::fs::write(
-        dir.path().join("devices.json"),
-        json,
-    )
-    .unwrap();
+    let mut registry = DeviceRegistry::load(dir.path()).unwrap();
+    registry.devices = vec![device(
+        "legacy-device",
+        Access::FullControl,
+        Approval::Approved,
+        None,
+    )];
+    registry.save(dir.path()).unwrap();
+    let raw = std::fs::read_to_string(dir.path().join("remote/devices.json")).unwrap();
+    assert!(!raw.contains("approvalCodeHash"), "{raw}");
     let registry = DeviceRegistry::load(dir.path()).unwrap();
     assert_eq!(registry.devices.len(), 1);
     assert!(registry.devices[0].approval_code_hash.is_none());
@@ -92,12 +92,23 @@ fn approve_requires_the_literal_pairing_code_and_clears_it() {
 
 #[test]
 fn reject_is_permanent_and_authentication_state_is_rejected() {
+    let (_approved_dir, approved_auth) = auth_with(vec![device(
+        "device-approved",
+        Access::FullControl,
+        Approval::Approved,
+        None,
+    )]);
+    assert_eq!(
+        reject_device(&approved_auth, "device-approved").unwrap_err().code,
+        DEVICE_NOT_PENDING_CODE
+    );
     let (_dir, auth) = auth_with(vec![device(
         "device-reject",
         Access::FullControl,
         Approval::Pending,
         Some("123456"),
     )]);
+    reject_device(&auth, "device-reject").unwrap();
     reject_device(&auth, "device-reject").unwrap();
     assert_eq!(auth.live_state("device-reject"), crate::web::auth::principal::LiveDeviceState::Rejected);
     assert!(auth.device("device-reject").unwrap().approval_code_hash.is_none());

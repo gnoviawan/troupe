@@ -107,29 +107,61 @@ async fn serve_socket<S>(
 /// The write half: forwards queued frames to the socket. A host stop jumps the
 /// queue (`Close(1001)`, bounded by the close drain timeout) and ends the
 /// loop, even while a send to a peer that stopped reading is pending.
-async fn write_loop<K>(mut sink: K, mut rx: mpsc::Receiver<Message>, stop: CancellationToken)
-where
+async fn write_loop<K>(
+    mut sink: K,
+    mut rx: mpsc::Receiver<Message>,
+    stop: CancellationToken,
+    force_close: CancellationToken,
+) where
     K: Sink<Message, Error = axum::Error> + Unpin,
 {
     loop {
         let message = tokio::select! {
             biased;
             () = stop.cancelled() => break,
+            () = force_close.cancelled() => return,
             message = rx.recv() => match message {
                 Some(message) => message,
                 None => return,
             },
         };
+        let closing = matches!(message, Message::Close(_));
         let sent = tokio::select! {
             biased;
             () = stop.cancelled() => break,
+            () = force_close.cancelled() => return,
             sent = sink.send(message) => sent,
         };
-        if sent.is_err() {
+        if sent.is_err() || closing {
             return;
         }
     }
     send_going_away(&mut sink).await;
+}
+
+/// Queue the typed revocation close, give the writer a bounded interval to
+/// flush what was already ahead of it, then force the connection teardown.
+/// A peer that stops reading therefore cannot keep this device's terminal
+/// attachments alive past the revocation window.
+async fn close_revoked_terminal(
+    tx: &mpsc::Sender<Message>,
+    write_task: &mut tokio::task::JoinHandle<()>,
+    force_close: &CancellationToken,
+) {
+    let close = axum::extract::ws::CloseFrame {
+        code: 4001,
+        reason: DEVICE_REVOKED_CODE.into(),
+    };
+    let admitted = tokio::time::timeout(
+        Duration::from_millis(500),
+        tx.send(Message::Close(Some(close))),
+    )
+    .await;
+    if admitted.is_ok() {
+        let _ = tokio::time::timeout(Duration::from_secs(1), &mut *write_task).await;
+    }
+    force_close.cancel();
+    write_task.abort();
 }
 
 async fn run<S>(
@@ -148,8 +180,9 @@ where
 {
     let (sink, mut stream) = socket.split();
     let (tx, rx) = mpsc::channel::<Message>(MAX_RECONNECT_FRAMES);
+    let force_close = CancellationToken::new();
 
-    let write_task = tokio::spawn(write_loop(sink, rx, stop.clone()));
+    let mut write_task = tokio::spawn(write_loop(sink, rx, stop.clone(), force_close.clone()));
 
     // Per-connection authorization: terminal IDs this socket may operate on,
     // with the claim generation captured at spawn/attach.
@@ -251,11 +284,7 @@ where
                     std::future::pending::<()>().await;
                 }
             } => {
-                let close = axum::extract::ws::CloseFrame {
-                    code: 4001,
-                    reason: DEVICE_REVOKED_CODE.into(),
-                };
-                let _ = tx.send(Message::Close(Some(close))).await;
+                close_revoked_terminal(&tx, &mut write_task, &force_close).await;
                 break;
             }
             _ = device_state_watch.tick() => {
@@ -264,11 +293,7 @@ where
                     .and_then(|(device_id, _, authenticated_approval)| session.ctx.remote_auth.as_ref().map(|auth| (device_id.to_string(), authenticated_approval.clone(), auth.clone())))
                     .is_some_and(|(device_id, authenticated_approval, auth)| crate::web::auth::principal::device_socket_must_close(auth.live_state(&device_id), &authenticated_approval));
                 if no_longer_approved {
-                    let close = axum::extract::ws::CloseFrame {
-                        code: 4001,
-                        reason: DEVICE_REVOKED_CODE.into(),
-                    };
-                    let _ = tx.send(Message::Close(Some(close))).await;
+                    close_revoked_terminal(&tx, &mut write_task, &force_close).await;
                     break;
                 }
                 continue;
@@ -298,10 +323,40 @@ where
                 continue;
             }
         };
-        if command_editor::serve_request(request, &state, &tx, &mut session.ctx, &stop)
-            .await
-            .is_none()
-        {
+        let device_watch = session.ctx.principal.as_ref()
+            .and_then(|principal| principal.signed_device())
+            .and_then(|(device_id, _, authenticated_approval)| session.ctx.remote_auth.as_ref().map(|auth| (device_id.to_string(), authenticated_approval.clone(), auth.clone())));
+        let revoked = session
+            .ctx
+            .device_cancellation
+            .as_ref()
+            .map(|(token, _)| token.clone());
+        let serve = command_editor::serve_request(request, &state, &tx, &mut session.ctx, &stop);
+        tokio::pin!(serve);
+        let outcome = loop {
+            tokio::select! {
+                biased;
+                () = async {
+                    if let Some(token) = revoked.clone() {
+                        token.cancelled().await;
+                    } else {
+                        std::future::pending::<()>().await;
+                    }
+                } => break None,
+                _ = device_state_watch.tick() => {
+                    let close = device_watch.as_ref().is_some_and(|(device_id, authenticated_approval, auth)| {
+                        crate::web::auth::principal::device_socket_must_close(auth.live_state(device_id), authenticated_approval)
+                    });
+                    if close { break None; }
+                }
+                result = &mut serve => break Some(result),
+            }
+        };
+        let Some(result) = outcome else {
+            close_revoked_terminal(&tx, &mut write_task, &force_close).await;
+            break;
+        };
+        if result.is_none() {
             break;
         }
     }
