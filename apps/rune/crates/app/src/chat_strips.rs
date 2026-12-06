@@ -16,7 +16,7 @@ use ui::chat::strips::Strip;
 
 use crate::State;
 use crate::composer::Host;
-use crate::sync::Pending;
+use crate::sync::{CLOSED, Pending};
 
 const SUGGESTIONS: &str = "/api/automation-suggestions";
 
@@ -44,12 +44,26 @@ pub struct StripsUi {
     pub(crate) offers: Offers,
     /// This device's "Not now" snoozes.
     pub(crate) snoozes: Snoozes,
+    /// Whether the saved snoozes were read; no match is asked before, so a snoozed
+    /// suggestion never shows after a reload.
+    pub(crate) snoozes_read: SnoozeRead,
     /// A Create automation whose chat is still starting: the card's chat, project and
     /// fingerprint. The accept waits for the launch to finish (`finalizeChatLaunch`).
     pub(crate) launching: Option<(String, String, String)>,
     /// Every HTTP call sent, for the tests.
     #[cfg(test)]
     pub(crate) sent: Vec<(String, Option<Value>)>,
+}
+
+/// The saved snoozes' read on this device.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SnoozeRead {
+    #[default]
+    Unasked,
+    Asked,
+    /// Read, or unreadable (then this screen keeps its own, as React's `load` falls back to
+    /// none).
+    Settled,
 }
 
 fn post(path: &str, body: Value) -> HttpRequest {
@@ -226,6 +240,10 @@ impl State {
         self.suggestion_launch_settled();
         let open: BTreeSet<String> = self.open_chat_tabs().into_iter().collect();
         self.strips.offers.reset_failed(|session| enabled && open.contains(session));
+        if enabled && !open.is_empty() && self.strips.snoozes_read != SnoozeRead::Settled {
+            self.read_snoozes();
+            return None;
+        }
         for session_id in open {
             if closed(self, &session_id) {
                 continue;
@@ -304,6 +322,37 @@ impl State {
         let Some((project, s)) = self.strips.offers.card(session_id).cloned() else { return };
         self.strips.snoozes.snooze(&project, &s.fingerprint, crate::ids::now_ms());
         self.strips.offers.answered(session_id);
+        let key = suggestion::SNOOZES_STORAGE_KEY;
+        self.write(key, self.strips.snoozes.to_value(), Pending::Write(key.to_owned()));
+        log::info!("[automations.suggestions] snoozed a suggestion for a day");
+    }
+
+    /// The saved snoozes, read once before the first match is asked.
+    fn read_snoozes(&mut self) {
+        let down = matches!(self.status, client::link::Status::Reconnecting { .. } | client::link::Status::Halted { .. } | client::link::Status::Stopped);
+        if down || self.strips.snoozes_read != SnoozeRead::Unasked {
+            return;
+        }
+        self.strips.snoozes_read = SnoozeRead::Asked;
+        let key = self.device_key(suggestion::SNOOZES_STORAGE_KEY);
+        self.call(WsRequestType::StoreRead, json!({ "key": key }), Pending::ReadSnoozes);
+    }
+
+    pub(crate) fn snoozes_loaded(&mut self, saved: Option<Value>) {
+        if self.strips.snoozes_read != SnoozeRead::Asked {
+            return;
+        }
+        self.strips.snoozes_read = SnoozeRead::Settled;
+        self.strips.snoozes.restore(saved.as_ref());
+        log::info!("[automations.suggestions] restored {} snoozes", self.strips.snoozes.0.len());
+    }
+
+    /// A lost read is asked again on the next link; any other failure starts with none.
+    pub(crate) fn snoozes_unread(&mut self, code: &str) {
+        log::warn!("[automations.suggestions] reading the snoozes failed: {code}");
+        if self.strips.snoozes_read == SnoozeRead::Asked {
+            self.strips.snoozes_read = if code == CLOSED { SnoozeRead::Unasked } else { SnoozeRead::Settled };
+        }
     }
 
     /// Don't suggest this again: the host forgets the suggestion.

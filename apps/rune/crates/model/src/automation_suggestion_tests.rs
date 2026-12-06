@@ -124,3 +124,23 @@ fn a_failed_match_is_asked_again_after_the_setting_turns_back_on() {
     assert_eq!(o.want_match("s", Some("p"), last(), false), None);
     assert!(o.want_match("s", Some("p"), last(), true).is_some(), "asked again once back on");
 }
+
+#[test]
+fn snoozes_round_trip_through_reacts_stored_shape() {
+    let mut snoozes = Snoozes::default();
+    snoozes.snooze("p", "fp1", 1000.0);
+    let saved = snoozes.to_value();
+    assert_eq!(saved, json!({ "p:fp1": 1000.0 + SNOOZE_MS }));
+    let mut reloaded = Snoozes::default();
+    reloaded.restore(Some(&json!({ "p:fp1": 1000.0 + SNOOZE_MS, "bad": "x", "p:fp2": 5.0 })));
+    assert!(reloaded.is_snoozed("p", "fp1", 2000.0));
+    assert!(!reloaded.is_snoozed("p", "fp1", 1001.0 + SNOOZE_MS));
+    assert!(!reloaded.0.contains_key("bad"), "a non-number is dropped, as `load` does");
+    let mut kept = Snoozes::default();
+    kept.snooze("p", "fp1", 9000.0);
+    kept.restore(Some(&saved));
+    assert!(kept.is_snoozed("p", "fp1", 8000.0 + SNOOZE_MS), "a later local snooze wins");
+    let mut none = Snoozes::default();
+    none.restore(Some(&json!([1, 2])));
+    assert!(none.0.is_empty());
+}

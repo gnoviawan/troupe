@@ -61,6 +61,8 @@ pub(crate) enum Pending {
     ReadRecentCommands,
     /// This device's diff layout (`git/diff-view-mode`).
     ReadDiffMode,
+    /// This device's automation suggestion snoozes.
+    ReadSnoozes,
     /// Mention recents for one `(project, cwd)` partition; `legacy` reads the unscoped key.
     ReadMentionRecents { partition: String, legacy: bool },
     WriteShared(Shared),
@@ -637,6 +639,10 @@ impl State {
             Pending::ReadDiffMode => match result {
                 Ok(reply) => self.diff_mode_loaded(stored_value(reply)),
                 Err(e) => self.diff_mode_unread(&e.code),
+            },
+            Pending::ReadSnoozes => match result {
+                Ok(reply) => self.snoozes_loaded(stored_value(reply)),
+                Err(e) => self.snoozes_unread(&e.code),
             },
             Pending::ReadMentionRecents { partition, legacy } => self.mention_recents_read(partition, legacy, result),
             Pending::ReadShared(shared) => match result {

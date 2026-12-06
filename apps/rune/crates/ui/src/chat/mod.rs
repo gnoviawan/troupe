@@ -17,6 +17,7 @@ pub mod comu_consent;
 pub mod consent;
 pub mod diff;
 pub mod enter;
+pub mod latest;
 pub mod elicitation;
 pub mod elicitation_questions;
 pub mod lifecycle;
@@ -71,12 +72,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use model::acp;
-use rune::{El, GrowthSpec, ScrollSpec, col, el, icon, row, text};
+use rune::{El, GrowthSpec, ScrollSpec, col, el, text};
 use theme::Tokens;
-use theme::icons as i;
 
 use crate::markdown::Hooks;
-use crate::paint::{PILL, shadows};
 use crate::type_::sans;
 pub use timeline::{Activity, Item, Row, RowKind, message_text, rows};
 
@@ -105,6 +104,8 @@ pub struct Reader {
     /// A fixed clock (ms) for the enter window in place of the wall clock; tests step it.
     pub enter_clock: Option<f64>,
     away: BTreeSet<String>,
+    /// Per session, the row count the reader last saw at the end (`seenCount`; `latest.rs`).
+    seen: std::cell::RefCell<BTreeMap<String, usize>>,
     /// The options picked in the open questions.
     pub picks: approvals::Picks,
     /// Per session, the subagent dispatch whose panel is open.
@@ -569,6 +570,7 @@ pub fn transcript_on<S: 'static>(
     }
     let count = rows.len();
     let away = (lenses.reader)(state).is_away(session_id);
+    let new = (lenses.reader)(state).new_rows(session_id, count);
     let ctx = Rc::new(Ctx { t, session: session_id.to_owned(), rows, lenses, hooks, phone });
     // `useEnterTracker` over the whole timeline, so only rows that arrived live rise in.
     (lenses.reader)(state).track_enter(session_id, &rows::enter_ids(&ctx, state));
@@ -660,32 +662,7 @@ pub fn transcript_on<S: 'static>(
         )
         .child(fade(true))
         .child(fade(false));
-    if away { frame.child(scroll_to_latest::<S>(t, session_id)) } else { frame }
-}
-
-/// `MessageScrollerButton`: a round arrow centred over the transcript's bottom that scrolls
-/// to the end.
-fn scroll_to_latest<S: 'static>(t: &'static Tokens, session_id: &str) -> El {
-    let c = &t.colors;
-    let target = scroll_key(session_id);
-    let button = row()
-        .key(format!("chat-latest-{session_id}"))
-        .role("button")
-        .label("Scroll to latest")
-        .size(40.0, 40.0)
-        .center()
-        .radius(PILL)
-        .border(1.0, c.border)
-        .fill(c.background)
-        .hover(c.muted)
-        .focusable(true)
-        .child(icon(&i::ARROW_DOWN, 16.0).color(c.foreground))
-        .on_press_tx(move |_s: &mut S, tx: &mut rune::Tx| tx.scroll_to_bottom(target.clone()));
-    row()
-        .w_full()
-        .justify_center()
-        .pin(Some(0.0), None, Some(0.0), Some(16.0))
-        .child(shadows(button, &t.shadows.shadow_control))
+    if away { frame.child(latest::scroll_to_latest::<S>(t, session_id, new)) } else { frame }
 }
 
 /// `ChatEmptyState`, reduced: a chat with no messages yet.

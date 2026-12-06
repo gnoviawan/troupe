@@ -7,11 +7,18 @@ use serde_json::{Map, Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
 
 use crate::State;
-use crate::chat_strips::StripFetch;
+use crate::chat_strips::{SnoozeRead, StripFetch};
 use crate::composer::Host;
 use crate::tests::{present, tap};
 
 fn chat() -> Runtime<State> {
+    let mut rt = unread_chat();
+    set(&mut rt, |s| s.strips.snoozes_read = SnoozeRead::Settled);
+    rt
+}
+
+/// A chat whose saved snoozes were not read yet, as after a reload.
+fn unread_chat() -> Runtime<State> {
     let mut s = crate::tests::showing_alpha();
     s.apply(Output::Reply { call: 7, result: Ok(None) });
     s.apply(Output::Reply { call: 8, result: Ok(None) });
@@ -337,4 +344,47 @@ fn the_accept_waits_for_the_build_chat_to_start() {
     });
     assert_eq!(rt.state.strips.sent.last().map(|(p, _)| p.as_str()), Some("/api/automation-suggestions/accept"));
     assert!(!present(&rt, "automation-suggestion-card-chat-1"));
+}
+
+const SNOOZES: &str = "termul.automation-suggestion-snoozes";
+
+/// A reload: a fresh chat whose snooze read is answered with `stored`, then the same prompt.
+fn reloaded_with(stored: Value) -> Runtime<State> {
+    let mut rt = unread_chat();
+    set(&mut rt, |s| {
+        sent_prompt(s, "u1", "summarize PRs");
+        s.suggestions_tick(0.0);
+    });
+    assert!(rt.state.strips.sent.is_empty(), "no match is asked before the snoozes are read");
+    let read = sent(&rt.state, WsRequestType::StoreRead).pop().expect("the snoozes are read");
+    assert!(read["key"].as_str().is_some_and(|k| k.starts_with("device/") && k.ends_with(SNOOZES)));
+    let call = rt.state.sync.last_call();
+    set(&mut rt, |s| s.apply(Output::Reply { call, result: Ok(Some(json!({ "revision": 3, "value": stored }))) }));
+    set(&mut rt, |s| {
+        s.suggestions_tick(0.0);
+    });
+    let (path, _) = rt.state.strips.sent.last().cloned().expect("a match is asked once read");
+    assert_eq!(path, "/api/automation-suggestions/match");
+    set(&mut rt, |s| s.strip_fetched(StripFetch::Match { session: "chat-1".into(), project: "p-a".into(), message: "u1".into() }, Ok(hit())));
+    rt
+}
+
+#[test]
+fn not_now_is_saved_and_a_reload_keeps_the_card_hidden_until_the_day_ends() {
+    let mut rt = chat();
+    offered(&mut rt);
+    tap(&mut rt, "automation-suggestion-later-chat-1");
+    let write = sent(&rt.state, WsRequestType::StoreWrite)
+        .into_iter()
+        .find(|w| w["key"].as_str().is_some_and(|k| k.starts_with("device/") && k.ends_with(SNOOZES)))
+        .expect("the snooze is saved on this device");
+    let end = model::persistence::unwrap_stored(write["value"].clone())["p-a:fp1"].as_f64().expect("React's shape");
+    assert!(end > crate::ids::now_ms() + 23.0 * 3_600_000.0);
+
+    let rt = reloaded_with(write["value"].clone());
+    assert!(!present(&rt, "automation-suggestion-card-chat-1"), "still snoozed after the reload");
+
+    let expired = json!({ "p-a:fp1": crate::ids::now_ms() - 1.0 });
+    let rt = reloaded_with(expired);
+    assert!(present(&rt, "automation-suggestion-card-chat-1"), "the card is back once the day is over");
 }

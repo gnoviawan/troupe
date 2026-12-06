@@ -14,6 +14,10 @@ use crate::acp::types::{ChatMessage, Role};
 /// "Not now" hides a suggestion of one project on this device for a day (`SNOOZE_MS`).
 pub const SNOOZE_MS: f64 = 24.0 * 60.0 * 60.0 * 1000.0;
 
+/// Where this device keeps its snoozes, React's `localStorage` key (`STORAGE_KEY`), under the
+/// host store's device scope.
+pub const SNOOZES_STORAGE_KEY: &str = "termul.automation-suggestion-snoozes";
+
 /// An ask the user repeated across chats on several days (`AutomationSuggestion`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Suggestion {
@@ -94,6 +98,24 @@ impl Snoozes {
     pub fn snooze(&mut self, project_id: &str, fingerprint: &str, now: f64) {
         self.0.retain(|_, end| *end > now);
         self.0.insert(snooze_key(project_id, fingerprint), now + SNOOZE_MS);
+    }
+
+    /// `load`: the saved map, numbers only; anything else reads as no snoozes. A snooze made
+    /// on this screen before the read keeps the later end.
+    pub fn restore(&mut self, saved: Option<&Value>) {
+        let Some(Value::Object(map)) = saved else { return };
+        for (key, end) in map {
+            if let Some(end) = end.as_f64() {
+                let kept = self.0.entry(key.clone()).or_insert(end);
+                *kept = kept.max(end);
+            }
+        }
+    }
+
+    /// The map as React stores it: `{ "projectId:fingerprint": endMs }`.
+    #[must_use]
+    pub fn to_value(&self) -> Value {
+        Value::Object(self.0.iter().map(|(k, end)| (k.clone(), Value::from(*end))).collect())
     }
 
     /// `isSnoozed`.
