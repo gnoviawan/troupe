@@ -86,6 +86,9 @@ impl RemoteAuth {
             let mut next = registry.clone();
             let device = &mut next.devices[index];
             device.last_seen = now;
+            if access == Access::ViewOnly {
+                device.access = Access::ViewOnly;
+            }
             device.approval = Approval::Approved;
             let device = device.clone();
             persist_replacement(&mut registry, &self.dir, next)?;

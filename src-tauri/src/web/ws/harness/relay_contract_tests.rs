@@ -928,6 +928,7 @@ async fn legacy_token_signature_enrolls_once_and_then_uses_the_device_credential
     assert_eq!(enrolled_records[0].id, device_id);
     assert_eq!(enrolled_records[0].access, crate::web::auth::registry::Access::FullControl);
 
+    host.state.allow_remote_writes = false;
     let mut same_key = Peer::open(&host);
     let challenge = same_key.wait_event("authChallenge").await;
     let reused = request(
@@ -938,6 +939,9 @@ async fn legacy_token_signature_enrolls_once_and_then_uses_the_device_credential
     ).await;
     assert_eq!(reused["ok"], true, "same-key token reuse refused: {reused}");
     assert_eq!(reused["payload"]["device"]["id"], device_id);
+    assert_eq!(reused["payload"]["device"]["access"], "view-only");
+    let saved = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
+    assert_eq!(saved.devices.iter().find(|d| d.id == device_id).unwrap().access, crate::web::auth::registry::Access::ViewOnly);
     assert!(reused["payload"].get("credential").is_none(), "credential minted twice: {reused}");
     let registry = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
     assert_eq!(
