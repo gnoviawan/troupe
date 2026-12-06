@@ -67,6 +67,14 @@ fn poll(rt: &mut Runtime<State>, now: f64) -> bool {
     rt.update_if(|s, tx| crate::poll(s, now, tx))
 }
 
+/// The first poll after a chat shows asks focus for its composer (`composer_focus`), and the
+/// docked composer opens on focus (`composer_fold`). Let that repaint land, so a later poll that
+/// should be quiet reads only the subagent timer.
+fn settle_composer_focus(rt: &mut Runtime<State>, now: f64) {
+    poll(rt, now);
+    rt.frame(0.25);
+}
+
 /// Milliseconds until chat-1's next timer turnover.
 fn turnover(rt: &Runtime<State>) -> u64 {
     ui::chat::subagents::clock(&rt.state.chat.acp, "chat-1", ui::chat::subagents::now_ms()).1.expect("a ticking timer") as u64
@@ -82,6 +90,7 @@ fn a_quiet_chat_repaints_its_running_subagents_elapsed_time_each_second() {
     std::thread::sleep(std::time::Duration::from_millis(turnover(&rt) + 20));
     poll(&mut rt, 1.0);
     rt.frame(0.2);
+    settle_composer_focus(&mut rt, 1.005);
     let before = elapsed(&rt, "a").expect("the row shows its elapsed time");
     assert!(!poll(&mut rt, 1.01), "nothing turned over: no repaint");
     let wake = rt.state.subagent_clock_tick(1.02, true).1.expect("a wake at the next turnover");
@@ -231,6 +240,7 @@ fn a_hidden_window_stops_the_tick_until_it_shows_again() {
     ask(&mut rt, running("chat-1", "a", 2_000.0));
     poll(&mut rt, 1.0);
     rt.frame(0.2);
+    settle_composer_focus(&mut rt, 1.005);
     rt.set_live_visible(false);
     assert_eq!(rt.state.drawn_chats(), ["chat-1"], "a hidden window keeps the last frame's chat");
     // Past a turnover: a visible window would repaint and wake again.
