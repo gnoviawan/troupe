@@ -1876,7 +1876,9 @@ async fn challenge_socket_sends_no_terminal_data_before_authentication() {
     peer.send_json(&json!({"id":"auth","type":"authenticate","payload":payload}));
     let reply = terminal_reply(&mut peer, "auth").await;
     assert_eq!(reply["success"], true);
-    assert_eq!(reply, json!({"id":"auth","success":true,"data":{}}));
+    let credential = reply["data"]["credential"].as_str().expect("compat enrollment credential");
+    assert_eq!(credential.len(), 43);
+    assert_eq!(reply["data"].as_object().unwrap().len(), 1, "v1 reply changed beyond the additive credential: {reply}");
     task.abort();
 }
 

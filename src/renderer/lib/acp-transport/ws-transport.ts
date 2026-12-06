@@ -1,3 +1,6 @@
+import { DeviceAuth, pollDeviceApproval } from '../device-auth'
+import type { DeviceChallenge } from '../device-credential'
+import { flagDeviceWaiting } from '../web-auth-gate'
 /**
  * Web/server ACP transport (Story 1.6): the multiplexed `/ws` client —
  * request/reply by `id`, events with `seq` dedup + gap-fill, cursor
@@ -449,7 +452,9 @@ export class WsAcpTransport implements AcpTransport {
   private readonly hostProbe = new HostOfflineMonitor(() => this.onHostAnswered())
   private readonly savedHostProvider: SavedHostProvider
   private readonly routeProbe?: RouteProbe<WebSocket>
-  private readonly authenticateRoutePayload?: RouteAuthenticatePayloadFactory
+  private readonly deviceAuth = new DeviceAuth()
+  private deviceChallenge: DeviceChallenge | null = null
+  private authenticateRoutePayload?: RouteAuthenticatePayloadFactory
   private readonly connectivityEpoch: ConnectivityEpoch
   private activeSavedHost: SavedHost | null = null
   private activeRoute: SavedHost['routes'][number] | null = null
@@ -2431,6 +2436,15 @@ export class WsAcpTransport implements AcpTransport {
     // endpoint's self-asserted challenge cannot prove control of the pinned
     // host key. Until the credential unit injects signing, stay on the
     // configured origin socket rather than entering a race that cannot win.
+    if (
+      savedHost &&
+      !this.authenticateRoutePayload &&
+      (await this.deviceAuth.restore(savedHost.id))
+    ) {
+      this.authenticateRoutePayload = ({ challenge }) =>
+        this.deviceAuth.payload(challenge as DeviceChallenge, null, true)
+    }
+    this.deviceChallenge = null
     const canAuthenticateRoutes = !!(this.routeProbe || this.authenticateRoutePayload)
     if (savedHost && canAuthenticateRoutes) {
       try {
@@ -2441,6 +2455,7 @@ export class WsAcpTransport implements AcpTransport {
             failure instanceof AcpTransportError &&
             [
               'DEVICE_REVOKED',
+              'DEVICE_REJECTED',
               'DEVICE_PENDING',
               WS_ERROR_CODES.UNAUTHORIZED,
               WS_ERROR_CODES.PROTOCOL_VERSION_MISMATCH,
@@ -2448,6 +2463,7 @@ export class WsAcpTransport implements AcpTransport {
             ].includes(failure.code)
         )
         if (refusal) {
+          await this.deviceAuth.refused(refusal.code)
           this.reconnecting = false
           this.reconnectAttempt = 0
           this.onReconnectStateChange?.(false, false)
@@ -2455,6 +2471,7 @@ export class WsAcpTransport implements AcpTransport {
           if (
             refusal.code === WS_ERROR_CODES.UNAUTHORIZED ||
             refusal.code === 'DEVICE_REVOKED' ||
+            refusal.code === 'DEVICE_REJECTED' ||
             refusal.code === 'DEVICE_PENDING'
           ) {
             this.tokenHalted = true
@@ -3151,6 +3168,11 @@ export class WsAcpTransport implements AcpTransport {
     if (!parsed || typeof parsed !== 'object') return
     const obj = parsed as Record<string, unknown>
 
+    if (obj.type === 'authChallenge' && !this.authed) {
+      this.deviceChallenge = obj.payload as DeviceChallenge
+      return
+    }
+
     // Reply frame: has `ok` boolean + `id`
     if (typeof obj.id === 'string' && typeof obj.ok === 'boolean') {
       this.handleReply(obj as unknown as WsReply)
@@ -3415,10 +3437,46 @@ export class WsAcpTransport implements AcpTransport {
       try {
         const auth = await this.sendWhenOpen<AcpAuthenticateReply>(
           'authenticate',
-          buildAuthenticatePayload(this.authenticateToken())
+          this.deviceChallenge
+            ? await this.deviceAuth.payload(this.deviceChallenge, this.authenticateToken())
+            : buildAuthenticatePayload(this.authenticateToken())
         )
+        await this.deviceAuth.enrolled(auth)
+        if (this.deviceAuth.hasCredential)
+          this.authenticateRoutePayload = ({ challenge }) =>
+            this.deviceAuth.payload(challenge as DeviceChallenge, null, true)
+        if (
+          (auth as AcpAuthenticateReply & { device?: { approval: string } }).device?.approval ===
+          'pending'
+        ) {
+          void pollDeviceApproval(
+            () => this.sendWhenOpen<{ approval: string }>('get_auth_status', {}),
+            flagDeviceWaiting
+          ).then(
+            () => this.socket?.close(),
+            async () => {
+              await this.deviceAuth.refused('DEVICE_REJECTED')
+              flagWebAuthUnauthorized('DeviceApproval')
+              this.socket?.close()
+            }
+          )
+          return
+        }
         this.finishAuthenticatedHandshake(auth)
       } catch (err) {
+        if (err instanceof AcpTransportError) await this.deviceAuth.refused(err.code)
+        if (err instanceof Error && err.message === 'HostKeyChanged') {
+          this.tokenHalted = true
+          flagWebAuthUnauthorized('HostKeyChanged')
+          this.socket?.close()
+          throw err
+        }
+        if (err instanceof Error && err.message === 'HostKeyChanged') {
+          this.tokenHalted = true
+          flagWebAuthUnauthorized('HostKeyChanged')
+          this.socket?.close()
+          throw err
+        }
         if (
           err instanceof AcpTransportError &&
           (err.code === WS_ERROR_CODES.PROTOCOL_VERSION_MISMATCH ||
@@ -3457,7 +3515,12 @@ export class WsAcpTransport implements AcpTransport {
         // re-establishes the channel normally. The WS transport only exists
         // on web (Tauri uses the IPC transport), and `flagWebAuthUnauthorized`
         // also no-ops on Tauri — desktop semantics stay byte-identical.
-        if (err instanceof AcpTransportError && err.code === WS_ERROR_CODES.UNAUTHORIZED) {
+        if (
+          err instanceof AcpTransportError &&
+          (err.code === WS_ERROR_CODES.UNAUTHORIZED ||
+            err.code === 'DEVICE_REVOKED' ||
+            err.code === 'DEVICE_REJECTED')
+        ) {
           this.tokenHalted = true
           // The reconnect cycle is over — it can never succeed with this
           // token. Close the overlay + report the channel as down so the UI

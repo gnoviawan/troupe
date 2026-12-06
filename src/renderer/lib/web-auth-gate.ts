@@ -1,3 +1,4 @@
+import { initialDevicePairing } from './device-pairing'
 /**
  * Web auth bootstrap gate (issue #854): missing or wrong token hangs the web
  * client on "Loading..." forever.
@@ -34,7 +35,7 @@ import { logFrontendError } from './log-api'
 import { isTauriContext } from './tauri-runtime'
 import { setWebAuthToken } from './web-auth-token'
 
-export type WebAuthGateStatus = 'checking' | 'ok' | 'unauthorized' | 'network-error'
+export type WebAuthGateStatus = 'checking' | 'ok' | 'unauthorized' | 'network-error' | 'waiting'
 
 interface WebAuthGateState {
   status: WebAuthGateStatus
@@ -111,6 +112,10 @@ export function flagWebAuthUnauthorized(source: string): void {
  * fetches. Never throws.
  */
 export function checkWebAuthGate(): void {
+  if (initialDevicePairing) {
+    setState({ status: 'ok' })
+    return
+  }
   if (isTauriContext()) {
     setState({ status: 'ok' })
     return
@@ -234,4 +239,8 @@ export function useWebAuthGate(): WebAuthGateState {
 export function useWebAuthGateOk(): boolean {
   const gate = useWebAuthGate()
   return gate.status === 'ok' || gate.status === 'network-error'
+}
+
+export function flagDeviceWaiting(): void {
+  setState({ status: 'waiting' })
 }

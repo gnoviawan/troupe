@@ -278,7 +278,25 @@ async fn signed_challenge_has_no_pre_auth_data_and_legacy_token_still_works() {
     let mut payload = super::wire::authenticate_payload();
     payload["token"] = json!("legacy-token");
     let reply = request(&mut wire, "auth", "authenticate", payload).await;
-    assert_eq!(reply, json!({"id":"auth","ok":true,"payload":{"historyMode":"live_only","protocolVersion":7,"runtimePolicy":crate::web::ws::resolved_runtime_policy()}}));
+    assert_eq!(reply["id"], "auth");
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(reply["payload"]["historyMode"], "live_only");
+    assert_eq!(reply["payload"]["protocolVersion"], 7);
+    assert_eq!(reply["payload"]["runtimePolicy"], serde_json::to_value(crate::web::ws::resolved_runtime_policy()).unwrap());
+    let credential = reply["payload"]["credential"].as_str().expect("compat enrollment credential");
+    assert_eq!(credential.len(), 43);
+    assert_eq!(reply["payload"].as_object().unwrap().len(), 4, "v1 reply changed beyond the additive credential: {reply}");
+
+    let registry = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
+    let compat = registry.devices.iter().find(|device| device.id == "device-harness").expect("compat device");
+    assert_eq!(compat.origin, crate::web::auth::registry::DeviceOrigin::Compat);
+    assert_eq!(compat.approval, crate::web::auth::registry::Approval::Approved);
+    assert_eq!(compat.access, crate::web::auth::registry::Access::ViewOnly);
+    assert!(compat.public_spki.is_empty());
+    let public = serde_json::to_value(&registry.list_public()[0]).unwrap();
+    assert_eq!(public["origin"], "compat");
+    assert_eq!(public["compat"], true);
+    assert_eq!(public["requiresTokenRotation"], true);
 }
 
 #[tokio::test(start_paused = true)]
@@ -819,33 +837,251 @@ impl PairingClientKey {
         Self { key, public: base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(der) }
     }
 
-    fn payload(&self, challenge: &Value, code: &str) -> Value {
+    fn signed_payload(&self, challenge: &Value, secret_field: &str, secret: &str, device_id: Option<&str>) -> Value {
         use base64::Engine;
         let text = crate::web::auth::challenge::transcript(
             challenge["hostId"].as_str().unwrap(),
             challenge["carrier"].as_str().unwrap(),
             challenge["nonce"].as_str().unwrap(),
-            code,
+            secret,
             &self.public,
         );
         let signature = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
             self.key.sign(&ring::rand::SystemRandom::new(), text.as_bytes()).unwrap().as_ref(),
         );
-        json!({
+        let mut payload = json!({
             "version": 2,
             "protocolVersion": crate::web::ws::WS_PROTOCOL_VERSION,
             "clientInstanceId": "paired-tab",
-            "pairingCode": code,
             "publicSpki": self.public,
             "signature": signature,
             "name": "Alice phone",
             "platform": "ios",
-        })
+        });
+        payload[secret_field] = json!(secret);
+        if let Some(device_id) = device_id {
+            payload["deviceId"] = json!(device_id);
+        }
+        payload
+    }
+
+    fn payload(&self, challenge: &Value, code: &str) -> Value {
+        self.signed_payload(challenge, "pairingCode", code, None)
+    }
+
+    fn token_payload(&self, challenge: &Value, token: &str, device_id: Option<&str>) -> Value {
+        self.signed_payload(challenge, "token", token, device_id)
+    }
+
+    fn credential_payload(&self, challenge: &Value, credential: &str, device_id: &str) -> Value {
+        self.signed_payload(challenge, "credential", credential, Some(device_id))
     }
 }
 
 fn pairing_code(url: &str) -> &str {
     url.split("#pair=").nth(1).unwrap().split('&').next().unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn legacy_token_signature_enrolls_once_and_then_uses_the_device_credential() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = signed_host(dir.path());
+    host.state.allow_remote_writes = true;
+    let mut admin = Peer::open(&host);
+    authenticate_signed(
+        &mut admin,
+        dir.path(),
+        "migration-admin",
+        "migration-admin-credential",
+        crate::web::auth::registry::Access::FullControl,
+    ).await;
+
+    let key = PairingClientKey::new();
+    let mut upgraded = Peer::open(&host);
+    let challenge = upgraded.wait_event("authChallenge").await;
+    let enrolled = request(
+        &mut upgraded,
+        "legacy-enroll",
+        "authenticate",
+        key.token_payload(&challenge["payload"], "legacy-token", Some("claimed-install")),
+    ).await;
+    assert_eq!(enrolled["ok"], true, "legacy token enrollment refused: {enrolled}");
+    assert_eq!(enrolled["payload"]["device"]["approval"], "approved");
+    assert_eq!(enrolled["payload"]["device"]["access"], "full-control");
+    let device_id = enrolled["payload"]["device"]["id"].as_str().unwrap().to_string();
+    assert_ne!(device_id, "claimed-install", "a client-supplied deviceId became trust");
+    let credential = enrolled["payload"]["credential"].as_str().expect("enrollment credential");
+    assert_eq!(credential.len(), 43);
+
+    let notice = admin.wait_event("device.paired").await;
+    assert_eq!(notice["payload"]["legacy"], true);
+    assert_eq!(notice["payload"]["device"]["id"], device_id);
+    assert_eq!(notice["payload"]["device"]["origin"], "legacy-enrolled");
+
+    let registry = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
+    let enrolled_records: Vec<_> = registry
+        .devices
+        .iter()
+        .filter(|device| device.origin == crate::web::auth::registry::DeviceOrigin::LegacyEnrolled)
+        .collect();
+    assert_eq!(enrolled_records.len(), 1);
+    assert_eq!(enrolled_records[0].id, device_id);
+    assert_eq!(enrolled_records[0].access, crate::web::auth::registry::Access::FullControl);
+
+    host.state.allow_remote_writes = false;
+    let mut same_key = Peer::open(&host);
+    let challenge = same_key.wait_event("authChallenge").await;
+    let reused = request(
+        &mut same_key,
+        "same-key-token",
+        "authenticate",
+        key.token_payload(&challenge["payload"], "legacy-token", Some("claimed-install")),
+    ).await;
+    assert_eq!(reused["ok"], true, "same-key token reuse refused: {reused}");
+    assert_eq!(reused["payload"]["device"]["id"], device_id);
+    assert_eq!(reused["payload"]["device"]["access"], "view-only");
+    let saved = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
+    assert_eq!(saved.devices.iter().find(|d| d.id == device_id).unwrap().access, crate::web::auth::registry::Access::ViewOnly);
+    assert!(reused["payload"].get("credential").is_none(), "credential minted twice: {reused}");
+    let registry = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
+    assert_eq!(
+        registry.devices.iter().filter(|device| device.origin == crate::web::auth::registry::DeviceOrigin::LegacyEnrolled).count(),
+        1,
+        "same key duplicated its device"
+    );
+
+    let other_key = PairingClientKey::new();
+    let mut other = Peer::open(&host);
+    let challenge = other.wait_event("authChallenge").await;
+    let separate = request(
+        &mut other,
+        "other-key-token",
+        "authenticate",
+        other_key.token_payload(&challenge["payload"], "legacy-token", Some("claimed-install")),
+    ).await;
+    assert_eq!(separate["ok"], true, "different-key enrollment refused: {separate}");
+    assert_ne!(separate["payload"]["device"]["id"], device_id);
+    let registry = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
+    assert_eq!(
+        registry.devices.iter().filter(|device| device.origin == crate::web::auth::registry::DeviceOrigin::LegacyEnrolled).count(),
+        2,
+        "a different key with the same claimed deviceId did not get its own device"
+    );
+
+    let mut credentialed = Peer::open(&host);
+    let challenge = credentialed.wait_event("authChallenge").await;
+    let reply = request(
+        &mut credentialed,
+        "credential-auth",
+        "authenticate",
+        key.credential_payload(&challenge["payload"], credential, &device_id),
+    ).await;
+    assert_eq!(reply["ok"], true, "enrolled credential authentication refused: {reply}");
+    assert_eq!(reply["payload"]["device"]["id"], device_id);
+}
+
+#[tokio::test(start_paused = true)]
+async fn require_approval_does_not_demote_legacy_enrollment_and_default_ceiling_is_view_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut registry = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
+    registry.require_approval = true;
+    registry.save(dir.path()).unwrap();
+    let host = signed_host(dir.path());
+
+    let key = PairingClientKey::new();
+    let mut upgraded = Peer::open(&host);
+    let challenge = upgraded.wait_event("authChallenge").await;
+    let enrolled = request(
+        &mut upgraded,
+        "legacy-enroll",
+        "authenticate",
+        key.token_payload(&challenge["payload"], "legacy-token", None),
+    ).await;
+    assert_eq!(enrolled["ok"], true, "approval-mode legacy enrollment refused: {enrolled}");
+    assert_eq!(enrolled["payload"]["device"]["approval"], "approved");
+    assert_eq!(enrolled["payload"]["device"]["access"], "view-only");
+    let registry = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
+    let device = registry.devices.iter().find(|device| device.origin == crate::web::auth::registry::DeviceOrigin::LegacyEnrolled).unwrap();
+    assert_eq!(device.approval, crate::web::auth::registry::Approval::Approved);
+    assert_eq!(device.access, crate::web::auth::registry::Access::ViewOnly);
+}
+
+#[tokio::test(start_paused = true)]
+async fn compat_identity_never_authenticates_v2_or_clobbers_a_signed_device() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = signed_host(dir.path());
+
+    let mut old = Peer::open(&host);
+    old.wait_event("authChallenge").await;
+    let mut payload = super::wire::authenticate_payload();
+    payload["deviceId"] = json!("compat-victim");
+    payload["token"] = json!("legacy-token");
+    let reply = request(&mut old, "old-auth", "authenticate", payload).await;
+    assert_eq!(reply["ok"], true, "old client refused: {reply}");
+    let compat_credential = reply["payload"]["credential"].as_str().unwrap().to_string();
+
+    let key = PairingClientKey::new();
+    let mut signed_attempt = Peer::open(&host);
+    let challenge = signed_attempt.wait_event("authChallenge").await;
+    let refused = request(
+        &mut signed_attempt,
+        "compat-credential",
+        "authenticate",
+        key.credential_payload(&challenge["payload"], &compat_credential, "compat-victim"),
+    ).await;
+    assert_eq!(refused["err"]["code"], "AUTH_UNKNOWN_CREDENTIAL", "{refused}");
+
+    crate::web::auth::challenge::register_signed_test_device(
+        dir.path(),
+        "claimed-signed",
+        "claimed-signed-credential",
+        crate::web::auth::registry::Approval::Approved,
+    );
+    let mut colliding = Peer::open(&host);
+    colliding.wait_event("authChallenge").await;
+    let mut payload = super::wire::authenticate_payload();
+    payload["deviceId"] = json!("claimed-signed");
+    payload["token"] = json!("legacy-token");
+    let reply = request(&mut colliding, "collision-auth", "authenticate", payload).await;
+    assert_eq!(reply["ok"], true, "legacy token itself must still authenticate: {reply}");
+    assert!(reply["payload"].get("credential").is_none(), "a signed-device id was taken over: {reply}");
+    let registry = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
+    let claimed: Vec<_> = registry.devices.iter().filter(|device| device.id == "claimed-signed").collect();
+    assert_eq!(claimed.len(), 1);
+    assert_eq!(claimed[0].origin, crate::web::auth::registry::DeviceOrigin::Paired);
+}
+
+#[tokio::test(start_paused = true)]
+async fn revoking_a_compat_record_blocks_only_that_claimed_legacy_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = signed_host(dir.path());
+
+    let mut first = Peer::open(&host);
+    first.wait_event("authChallenge").await;
+    let mut payload = super::wire::authenticate_payload();
+    payload["deviceId"] = json!("compat-blocked");
+    payload["token"] = json!("legacy-token");
+    assert_eq!(request(&mut first, "first-auth", "authenticate", payload).await["ok"], true);
+
+    let auth = crate::web::auth::principal::RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    auth.revoke("compat-blocked").unwrap();
+
+    let mut blocked = Peer::open(&host);
+    blocked.wait_event("authChallenge").await;
+    let mut payload = super::wire::authenticate_payload();
+    payload["deviceId"] = json!("compat-blocked");
+    payload["token"] = json!("legacy-token");
+    let blocked_reply = request(&mut blocked, "blocked-auth", "authenticate", payload).await;
+    assert_eq!(blocked_reply["ok"], false);
+    assert_eq!(blocked_reply["err"]["code"], "unauthorized", "{blocked_reply}");
+
+    let mut unrelated = Peer::open(&host);
+    unrelated.wait_event("authChallenge").await;
+    let mut payload = super::wire::authenticate_payload();
+    payload["deviceId"] = json!("compat-other");
+    payload["token"] = json!("legacy-token");
+    let unrelated_reply = request(&mut unrelated, "other-auth", "authenticate", payload).await;
+    assert_eq!(unrelated_reply["ok"], true, "compat revocation affected another deviceId: {unrelated_reply}");
 }
 
 #[tokio::test(start_paused = true)]

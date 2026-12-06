@@ -17,7 +17,7 @@ use crate::web::ws::{Outbound, OutboundSender, SequencedEvent};
 
 use super::principal::{DevicePrincipal, RemoteAuth};
 use super::registry::{Access, Approval, Device, DeviceRegistry};
-use troupe_protocol::ws::{DeviceAccess, DeviceApproval, DevicePairedEvent, DevicePublic};
+use troupe_protocol::ws::{DeviceAccess, DeviceApproval, DeviceOrigin as WireDeviceOrigin, DevicePairedEvent, DevicePublic};
 
 pub const PAIRING_TTL_MS: u64 = 120_000;
 pub const MAX_PENDING_DEVICES: usize = 32;
@@ -335,7 +335,7 @@ fn hidden_unicode_control(c: char) -> bool {
     )
 }
 
-fn validate_device_field(value: Option<&str>, limit: usize) -> Result<String, Error> {
+pub(crate) fn validate_device_field(value: Option<&str>, limit: usize) -> Result<String, Error> {
     let value = value.ok_or(Error::InvalidDeviceField)?;
     if value.is_empty()
         || value.chars().count() > limit
@@ -363,6 +363,13 @@ fn public_device(device: &Device) -> DevicePublic {
             Approval::Rejected => DeviceApproval::Rejected,
         },
         revoked: device.revoked,
+        origin: match device.origin {
+            super::registry::DeviceOrigin::Paired => WireDeviceOrigin::Paired,
+            super::registry::DeviceOrigin::LegacyEnrolled => WireDeviceOrigin::LegacyEnrolled,
+            super::registry::DeviceOrigin::Compat => WireDeviceOrigin::Compat,
+        },
+        compat: matches!(device.origin, super::registry::DeviceOrigin::Compat),
+        requires_token_rotation: matches!(device.origin, super::registry::DeviceOrigin::Compat),
     }
 }
 
@@ -542,6 +549,7 @@ impl RemoteAuth {
             public_spki: public_spki.to_string(),
             credential_hash: credential.hash(),
             revoked: false,
+            origin: super::registry::DeviceOrigin::Paired,
         };
         let mut next = registry.clone();
         next.devices.push(device.clone());
@@ -648,10 +656,11 @@ impl RemoteAuth {
     /// Send `device.paired` to live approved full-control and host-local
     /// sockets only. The payload never carries the credential, pairing code,
     /// public key, or credential digest.
-    pub fn emit_device_paired(&self, device: &Device, approval_code: Option<String>) {
+    pub fn emit_device_paired(&self, device: &Device, approval_code: Option<String>, legacy: bool) {
         let payload = serde_json::to_value(DevicePairedEvent {
             device: public_device(device),
             approval_code,
+            legacy,
         })
         .expect("device paired event serializes");
         let event = SequencedEvent::new(None, 0, "device.paired", payload);
