@@ -54,6 +54,24 @@ impl ComuControl {
         }
     }
 
+    /// `installSessionState`: the `comuState` a (re)subscribe or snapshot reply carries
+    /// (`{ active, stopped, seq }`). Each flag applies when its seq is not newer than the
+    /// reply's; whether anything changed.
+    pub fn install(&mut self, session_id: &str, state: &serde_json::Value) -> bool {
+        let Some(seq) = state.get("seq").and_then(serde_json::Value::as_u64) else {
+            return false;
+        };
+        let flag = |key: &str| state.get(key) == Some(&serde_json::Value::Bool(true));
+        let mut changed = false;
+        if seq >= self.active_seqs.get(session_id).copied().unwrap_or(0) {
+            changed |= apply(&mut self.active, &mut self.active_seqs, session_id, flag("active"), Some(seq));
+        }
+        if seq >= self.stop_seqs.get(session_id).copied().unwrap_or(0) {
+            changed |= apply(&mut self.stopped, &mut self.stop_seqs, session_id, flag("stopped"), Some(seq));
+        }
+        changed
+    }
+
     /// `useSessionDrivesComu`.
     #[must_use]
     pub fn drives(&self, session_id: &str) -> bool {

@@ -123,14 +123,25 @@ pub struct Offers {
     shown: BTreeMap<String, (String, Suggestion)>,
     /// Chats whose card has an answer in flight (`busy`).
     busy: BTreeSet<String>,
+    /// Per chat, a prompt whose match failed: asked again once the setting turns back on
+    /// (the hook's cleanup clears an unanswered `matched`).
+    failed: BTreeMap<String, String>,
 }
 
 impl Offers {
     /// The match to ask for `session_id` now, if any: the text of a prompt this client sent
     /// that was not asked about yet. Marks it asked.
     pub fn want_match(&mut self, session_id: &str, project_id: Option<&str>, last: Option<(String, bool, String)>, enabled: bool) -> Option<(String, String)> {
+        if !enabled {
+            for (session, message) in std::mem::take(&mut self.failed) {
+                if self.matched.get(&session) == Some(&message) {
+                    self.matched.remove(&session);
+                }
+            }
+            return None;
+        }
         let (id, sent_here, text) = last?;
-        if !enabled || project_id.is_none_or(str::is_empty) || self.matched.get(session_id) == Some(&id) {
+        if project_id.is_none_or(str::is_empty) || self.matched.get(session_id) == Some(&id) {
             return None;
         }
         if self.answered.contains(&id) || self.offered.contains(session_id) {
@@ -141,9 +152,12 @@ impl Offers {
     }
 
     /// The host's match reply for the prompt `message_id` of `session_id`. A hit not snoozed
-    /// becomes the chat's card. A failed match is not asked again for this prompt.
+    /// becomes the chat's card, unless a newer prompt of the chat is being asked about.
     pub fn matched(&mut self, session_id: &str, project_id: &str, message_id: &str, reply: Option<Suggestion>, snoozes: &Snoozes, now: f64) -> bool {
         self.answered.insert(message_id.to_owned());
+        if self.matched.get(session_id).map(String::as_str) != Some(message_id) {
+            return false;
+        }
         let Some(s) = reply else { return false };
         if snoozes.is_snoozed(project_id, &s.fingerprint, now) || self.offered.contains(session_id) {
             return false;
@@ -151,6 +165,13 @@ impl Offers {
         self.offered.insert(session_id.to_owned());
         self.shown.insert(session_id.to_owned(), (project_id.to_owned(), s));
         true
+    }
+
+    /// A match that failed: kept from asking again until the setting turns off and on.
+    pub fn match_failed(&mut self, session_id: &str, message_id: &str) {
+        if self.matched.get(session_id).map(String::as_str) == Some(message_id) {
+            self.failed.insert(session_id.to_owned(), message_id.to_owned());
+        }
     }
 
     /// The card `session_id` shows: none while the setting is off, without a project, or

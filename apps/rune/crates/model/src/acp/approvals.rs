@@ -320,6 +320,10 @@ impl State {
 
     pub(crate) fn on_browser_ticket_closed(&mut self, event: BrowserTicketClosedEvent) {
         if let Some(request_id) = event.request_id.as_str() {
+            self.closed_consents.push_back(request_id.to_owned());
+            if self.closed_consents.len() > 512 {
+                self.closed_consents.pop_front();
+            }
             self.pending_comu_consents.remove(request_id);
             self.pending_browser_consents.remove(request_id);
         }

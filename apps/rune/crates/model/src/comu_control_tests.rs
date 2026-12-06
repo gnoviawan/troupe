@@ -41,3 +41,16 @@ fn a_payload_without_a_session_or_of_another_kind_is_ignored() {
     assert!(!c.on_event("browser_stop_changed", &json!({ "sessionId": "s1", "stopped": true })));
     assert_eq!(c, ComuControl::default());
 }
+
+#[test]
+fn a_resubscribe_installs_the_hosts_state_unless_an_event_is_newer() {
+    let mut c = ComuControl::default();
+    assert!(c.install("s1", &json!({ "active": true, "stopped": false, "seq": 4 })));
+    assert!(c.drives("s1"));
+    c.set_stopped("s1", true, Some(9));
+    assert!(!c.install("s1", &json!({ "active": true, "stopped": false, "seq": 5 })), "the stop at seq 9 is newer");
+    assert!(c.stopped("s1"));
+    assert!(c.install("s1", &json!({ "active": false, "stopped": true, "seq": 10 })));
+    assert!(!c.drives("s1"));
+    assert!(!c.install("s1", &json!({ "active": true })), "no seq, nothing installed");
+}

@@ -167,6 +167,16 @@ impl State {
         true
     }
 
+    /// The `comuState` a (re)subscribe or snapshot reply carries (`installSessionState`): an
+    /// event lost while the link was down is made up for.
+    pub(crate) fn comu_recovered(&mut self, session_id: &str, state: Option<&Value>) {
+        if let Some(state) = state
+            && self.strips.comu.install(session_id, state)
+        {
+            log::info!("[comu] session state recovered");
+        }
+    }
+
     /// `respondConsent`: the card leaves while its answer is in flight.
     pub(crate) fn respond_comu_consent(&mut self, request_id: String, option_id: String) {
         let Some(ticket) = self.chat.acp.pending_comu_consents.remove(&request_id) else { return };
@@ -188,6 +198,10 @@ impl State {
             _ => "Could not send your Computer Use answer. Try again.",
         };
         let request_id = ticket.get("requestId").and_then(Value::as_str).unwrap_or_default().to_owned();
+        // The host closed the ticket while the answer was out: it stays gone.
+        if self.chat.acp.closed_consents.contains(&request_id) {
+            return;
+        }
         self.chat.acp.pending_comu_consents.entry(request_id).or_insert(ticket);
         self.toast_error(message, "");
     }
@@ -198,11 +212,12 @@ impl State {
 
     fn shown_suggestion(&self, session_id: &str) -> Option<&Suggestion> {
         let project = self.chat.acp.session_project_id(session_id);
-        self.strips.offers.shown(session_id, project, self.suggestions_on(), &self.strips.snoozes, self.now)
+        self.strips.offers.shown(session_id, project, self.suggestions_on(), &self.strips.snoozes, crate::ids::now_ms())
     }
 
     /// `useChatAutomationSuggestion`'s effect for every open chat: a prompt this client sent
-    /// asks the host whether it repeats an ask. The next snooze end, for the poll's wake.
+    /// asks the host whether it repeats an ask. The next snooze end on the frame clock, for the
+    /// poll's wake (snoozes keep wall-clock milliseconds, as `suggestion-snooze.ts`).
     pub(crate) fn suggestions_tick(&mut self, now: f64) -> Option<f64> {
         let enabled = self.suggestions_on();
         for session_id in self.open_chat_tabs() {
@@ -216,24 +231,33 @@ impl State {
             let body = json!({ "project_id": project, "text": text, "timezone": user_timezone() });
             self.strip_send(post(&format!("{SUGGESTIONS}/match"), body), StripFetch::Match { session: session_id, project, message });
         }
-        self.strips.snoozes.next_end(now)
+        let wall = crate::ids::now_ms();
+        self.strips.snoozes.next_end(wall).map(|end| now + (end - wall) / 1000.0)
     }
 
     /// Create automation (`useSuggestionActions.create`): a new chat in the project seeded with
-    /// the build prompt. Without a ready launcher the launcher opens with the prompt as its
-    /// draft so the user picks an agent (`launchSuggestionChat`).
+    /// the build prompt (`launchSuggestionChat`). It starts at once only from an empty launcher
+    /// draft, so no file the user left attached rides along unasked. Otherwise, or without a
+    /// ready agent, the launcher opens with the prompt as its draft. A launch that did not
+    /// start keeps the card so it can be tried again; the accept is recorded only after.
     pub(crate) fn suggestion_create(&mut self, session_id: &str) {
         let Some((project, s)) = self.strips.offers.card(session_id).cloned() else { return };
-        self.strips.offers.set_busy(session_id, true);
         let host = Host::Launcher(project.clone());
+        let untouched = self.draft(&host).is_none_or(|d| d.attachments.is_empty() && d.edit.text.trim().is_empty());
         let draft = self.draft_mut(&host);
         draft.edit = ui::composer::field::edit_of(&ui::composer::parse_display(&suggestion::prompt(&s)));
         self.composer_changed(&host);
-        if self.launcher_ready(&project) && self.composer.launching.is_none() {
-            log::info!("[automations.suggestions] launching the build chat");
+        if untouched && self.launcher_ready(&project) && self.composer.launching.is_none() {
             self.launch_from(&host);
+            // Started: a launch runs, or a warm session took the prompt and emptied the draft.
+            let started = self.composer.launching.is_some() || self.draft(&host).is_some_and(|d| d.edit.text.is_empty());
+            if !started {
+                log::warn!("[automations.suggestions] the build chat did not start");
+                return;
+            }
+            log::info!("[automations.suggestions] launched the build chat");
         } else {
-            log::info!("[automations.suggestions] opened the launcher: no ready agent");
+            log::info!("[automations.suggestions] opened the launcher with the build prompt");
             self.open_new_chat(Some(&project), None, "automation-suggestion");
             self.toasts.push(self.now, ui::overlay::ToastKind::Info, "Pick an agent to build the automation", None);
         }
@@ -245,7 +269,7 @@ impl State {
     /// Not now: hidden on this device for a day.
     pub(crate) fn suggestion_later(&mut self, session_id: &str) {
         let Some((project, s)) = self.strips.offers.card(session_id).cloned() else { return };
-        self.strips.snoozes.snooze(&project, &s.fingerprint, self.now);
+        self.strips.snoozes.snooze(&project, &s.fingerprint, crate::ids::now_ms());
         self.strips.offers.answered(session_id);
     }
 
@@ -268,11 +292,14 @@ impl State {
             }
             StripFetch::Match { session, project, message } => match result.map_err(|e| short(&e)).and_then(|v| suggestion::parse_match(&v).map_err(str::to_owned)) {
                 Ok(hit) => {
-                    if self.strips.offers.matched(&session, &project, &message, hit, &self.strips.snoozes, self.now) {
+                    if self.strips.offers.matched(&session, &project, &message, hit, &self.strips.snoozes, crate::ids::now_ms()) {
                         log::info!("[automations.suggestions] a chat offers a suggestion");
                     }
                 }
-                Err(why) => log::warn!("[automations.suggestions] match failed: {why}"),
+                Err(why) => {
+                    log::warn!("[automations.suggestions] match failed: {why}");
+                    self.strips.offers.match_failed(&session, &message);
+                }
             },
             StripFetch::Accept { .. } => {
                 if let Err(e) = result {

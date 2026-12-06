@@ -315,7 +315,7 @@ impl Route {
             "" | "/" => Route::Workspace,
             "/snapshots" => Route::Snapshots,
             // A chat route shows the workspace; `chat_route` opens its chat.
-            _ if model::chat_route::session_of(hash).is_some() => Route::Workspace,
+            path if path.starts_with("/c/") && model::chat_route::session_of(hash).is_some() => Route::Workspace,
             path => Route::NotFound(path.to_owned()),
         }
     }

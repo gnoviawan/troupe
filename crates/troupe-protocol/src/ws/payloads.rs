@@ -140,6 +140,9 @@ pub struct SessionSubscribeReply {
     /// MCP install approvals still waiting. The hand-written type lacks it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_mcp_installs: Option<Vec<Value>>,
+    /// The session's Computer Use activity and Stop latch: `{ active, stopped, seq }`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comu_state: Option<Value>,
 }
 
 /// Atomic stale-recovery payload: the next cursor is `(logEpoch, watermark)`.
@@ -160,6 +163,9 @@ pub struct SessionSnapshotEvent {
     /// MCP install approvals still waiting. The hand-written type lacks it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_mcp_installs: Option<Vec<Value>>,
+    /// The session's Computer Use activity and Stop latch: `{ active, stopped, seq }`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comu_state: Option<Value>,
 }
 
 /// `get_session_cursor` reply. An unknown session has no epoch and no head.

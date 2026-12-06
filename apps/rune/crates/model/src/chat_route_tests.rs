@@ -2,10 +2,10 @@ use super::*;
 
 #[test]
 fn only_the_path_names_the_chat() {
-    assert_eq!(session_of("#/c/abc"), Some("abc"));
-    assert_eq!(session_of("#/c/abc?x=1"), Some("abc"));
-    assert_eq!(session_of("#/c/abc#frag"), Some("abc"));
-    assert_eq!(session_of("/c/abc"), Some("abc"));
+    assert_eq!(session_of("#/c/abc").as_deref(), Some("abc"));
+    assert_eq!(session_of("#/c/abc?x=1").as_deref(), Some("abc"));
+    assert_eq!(session_of("#/c/abc#frag").as_deref(), Some("abc"));
+    assert_eq!(session_of("/c/abc").as_deref(), Some("abc"));
     assert_eq!(session_of("#/c/"), None);
     assert_eq!(session_of("#/"), None);
     assert_eq!(session_of(""), None);
@@ -14,21 +14,27 @@ fn only_the_path_names_the_chat() {
 }
 
 #[test]
-fn a_chat_coming_on_screen_pushes_its_route_once() {
-    assert_eq!(step("#/", None, Some("a")), Nav::Push("#/c/a".into()));
-    assert_eq!(step("#/c/a", Some("b"), Some("a")), Nav::Stay, "the URL already names it");
-    assert_eq!(step("#/c/a", Some("a"), Some("b")), Nav::Push("#/c/b".into()));
-    assert_eq!(step("#/c/b", Some("b"), Some("b")), Nav::Stay, "nothing changed");
+fn an_id_with_reserved_characters_reads_back_whole() {
+    for id in ["run?42", "a#b", "x/y", "50%", "uuid-1234_abc"] {
+        assert_eq!(session_of(&chat_hash(id)).as_deref(), Some(id), "{id}");
+    }
+    assert_eq!(chat_hash("uuid-1234"), "#/c/uuid-1234", "a plain id stays as React writes it");
+    assert_eq!(chat_hash("run?42"), "#/c/run%3F42");
 }
 
 #[test]
-fn a_tab_that_is_not_a_chat_keeps_the_route() {
-    assert_eq!(step("#/c/a", Some("a"), None), Nav::Stay);
+fn navigate_pushes_once_and_replaces_a_switched_chat() {
+    assert_eq!(navigate("#/", "a", None), Some(Write::Push("#/c/a".into())));
+    assert_eq!(navigate("#/c/a", "a", None), None, "the URL already names it");
+    assert_eq!(navigate("#/c/a", "b", Some("a")), Some(Write::Replace("#/c/b".into())));
+    assert_eq!(navigate("#/c/x", "b", Some("a")), Some(Write::Push("#/c/b".into())), "replace only on that chat's route");
 }
 
 #[test]
-fn leaving_a_project_clears_only_a_chat_route() {
-    assert_eq!(project_left("#/c/a"), Nav::Root);
-    assert_eq!(project_left("#/"), Nav::Stay);
-    assert_eq!(project_left("#/snapshots"), Nav::Stay);
+fn clear_leaves_only_a_chat_route() {
+    assert_eq!(clear("#/c/a", None), Some(Write::Push("#/".into())));
+    assert_eq!(clear("#/c/a", Some("b")), None, "a stale caller keeps a newer route");
+    assert_eq!(clear("#/c/a", Some("a")), Some(Write::Push("#/".into())));
+    assert_eq!(clear("#/", None), None);
+    assert_eq!(clear("#/snapshots", None), None);
 }

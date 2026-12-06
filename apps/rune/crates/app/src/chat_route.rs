@@ -1,17 +1,20 @@
 //! The web client's `#/c/<sessionId>` route (`components/ChatRoute.tsx`,
-//! `lib/router-navigate.ts`). The chat on screen puts its route on the URL as a new history
-//! entry, so a reload reopens it and the browser's Back and Forward move between chats; a
-//! project switch leaves the route for `#/`. A route the page loads with, or one Back or
-//! Forward lands on, opens its chat once the host's chat list and the workspace are in.
-//! Native builds have no URL: the route is kept in memory and never written.
+//! `lib/router-navigate.ts`). The URL follows the stores' route effects as React's does:
+//! `NavigateToChat` (a chat tab added or activated, a placeholder or switch remapped in place)
+//! and `ClearChatRoute` (a project switch), plus the quick chat view's open and close. A route
+//! the page loads with, or one Back or Forward lands on, opens its chat once the host's chat
+//! list (and, for a project chat, the workspace) is in. While an overlay holds its history
+//! sentinels, a URL write waits for it to close. Native builds have no URL: the route is kept
+//! in memory and never written.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-use model::chat_route::{self, Nav};
+use model::chat_route::{self, Write};
 use model::workspace::Tab;
 
+use crate::new_chat::QuickView;
 use crate::{Route, State};
 
 #[derive(Default)]
@@ -20,20 +23,24 @@ pub struct ChatRouteUi {
     pub(crate) hash: String,
     /// The chat a route names that waits for the lists to open it.
     pub(crate) pending: Option<String>,
-    /// The chat on screen at the last tick.
-    shown: Option<String>,
-    /// The project on screen at the last tick.
-    project: Option<String>,
+    /// The quick chat view's chat at the last tick.
+    quick: Option<String>,
+    /// A write that waits for the overlay history to settle; a newer one replaces it.
+    queued: Option<Write>,
     /// Hashes the browser moved to (Back, Forward, an edited URL), waiting for the next poll.
     pub(crate) incoming: Rc<RefCell<VecDeque<String>>>,
     /// Whether the browser listeners are on.
     installed: bool,
-    /// A project switch: its chat on screen is adopted without an entry once its workspace
-    /// shows, as React navigates only when a chat tab is activated.
-    adopt: bool,
     /// Every URL write, for the tests.
     #[cfg(test)]
-    pub(crate) writes: Vec<String>,
+    pub(crate) writes: Vec<Write>,
+}
+
+fn quick_chat(s: &State) -> Option<String> {
+    match &s.new_chat.quick {
+        Some(QuickView::Chat(id)) => Some(id.clone()),
+        _ => None,
+    }
 }
 
 impl State {
@@ -42,17 +49,16 @@ impl State {
         if self.route != Route::Workspace {
             return None;
         }
-        let tab = match self.quick_chat_tab() {
-            Some(tab) => Some(tab),
-            None if self.workspace.ready => {
-                let pane = &self.workspace.tree().active_pane_id;
-                let leaf = model::workspace::leaves(self.workspace.root()).into_iter().find(|l| &l.id == pane)?;
-                leaf.tabs.iter().find(|tab| Some(tab.id()) == leaf.active_tab_id.as_deref()).cloned()
-            }
-            None => None,
-        };
-        match tab {
-            Some(Tab::AgentChat { session_id, .. }) => Some(session_id),
+        if let Some(id) = quick_chat(self) {
+            return Some(id);
+        }
+        if !self.workspace.ready {
+            return None;
+        }
+        let pane = &self.workspace.tree().active_pane_id;
+        let leaf = model::workspace::leaves(self.workspace.root()).into_iter().find(|l| &l.id == pane)?;
+        match leaf.tabs.iter().find(|tab| Some(tab.id()) == leaf.active_tab_id.as_deref()) {
+            Some(Tab::AgentChat { session_id, .. }) => Some(session_id.clone()),
             _ => None,
         }
     }
@@ -60,10 +66,39 @@ impl State {
     /// The page's URL hash at launch: a chat route waits to open its chat.
     pub(crate) fn chat_route_start(&mut self, hash: &str) {
         self.chat_route.hash = hash.to_owned();
-        self.chat_route.pending = chat_route::session_of(hash).map(str::to_owned);
+        self.chat_route.pending = chat_route::session_of(hash);
         if self.chat_route.pending.is_some() {
             log::info!("[route] the page opened on a chat route");
         }
+    }
+
+    fn chat_route_write(&mut self, write: Option<Write>) {
+        let Some(write) = write else { return };
+        if ui::overlay::history::on_sentinel_entry() {
+            self.chat_route.queued = Some(write);
+            return;
+        }
+        let (Write::Push(hash) | Write::Replace(hash)) = &write;
+        self.chat_route.hash = hash.clone();
+        web::write(&write);
+        #[cfg(test)]
+        self.chat_route.writes.push(write);
+    }
+
+    /// `navigateToChatSession`, from the workspace store's `NavigateToChat`.
+    pub(crate) fn chat_route_navigate(&mut self, session_id: &str, replace_if_on: Option<&str>) {
+        let write = chat_route::navigate(&self.chat_route.hash, session_id, replace_if_on);
+        self.chat_route_write(write);
+    }
+
+    /// `clearChatRoute`, from the project store's `ClearChatRoute`. A route still waiting for
+    /// its chat is dropped: the user picked a project first.
+    pub(crate) fn chat_route_clear(&mut self) {
+        if self.chat_route.pending.take().is_some() {
+            log::info!("[route] a project switch cancelled the routed chat");
+        }
+        let write = chat_route::clear(&self.chat_route.hash, None);
+        self.chat_route_write(write);
     }
 
     /// The browser moved to `hash` (Back, Forward or an edited URL).
@@ -72,32 +107,32 @@ impl State {
             return;
         }
         self.chat_route.hash = hash.to_owned();
-        match chat_route::session_of(hash) {
+        self.chat_route.queued = None;
+        let target = chat_route::session_of(hash);
+        // A chat a previous route was still opening in its project is superseded.
+        if self.chat.open_when_shown.as_ref().is_some_and(|(_, id)| Some(id) != target.as_ref()) {
+            self.chat.open_when_shown = None;
+        }
+        match target {
             Some(id) => {
                 log::info!("[route] history moved to a chat route");
-                self.chat_route.pending = Some(id.to_owned());
+                self.chat_route.pending = Some(id);
             }
             None => {
                 self.chat_route.pending = None;
-                let route = Route::from_hash(hash);
-                if route != self.route {
-                    self.route = route;
+                // Back to the root closes the quick chat on screen; the quick launcher stays
+                // (`useQuickChatRouteSync`).
+                if quick_chat(self).is_some() {
+                    self.leave_quick_view("route");
                 }
+                self.route = Route::from_hash(hash);
             }
         }
-        // What shows now came from the URL: no entry is written for it.
-        self.chat_route.shown = self.routed_chat();
+        self.chat_route.quick = quick_chat(self);
     }
 
-    fn chat_route_write(&mut self, hash: String) {
-        #[cfg(test)]
-        self.chat_route.writes.push(hash.clone());
-        web::write(&hash);
-        self.chat_route.hash = hash;
-    }
-
-    /// One poll: browser moves in, a waiting route's chat opened, and the chat on screen
-    /// written to the URL. Whether anything changed on screen.
+    /// One poll: browser moves in, a queued write out, a waiting route's chat opened, and the
+    /// quick chat view's open or close on the URL. Whether anything changed on screen.
     pub(crate) fn chat_route_tick(&mut self) -> bool {
         if !self.chat_route.installed {
             self.chat_route.installed = true;
@@ -108,47 +143,39 @@ impl State {
         for hash in moved {
             self.chat_route_arrived(&hash);
         }
+        if self.chat_route.queued.is_some() && !ui::overlay::history::on_sentinel_entry() {
+            let write = self.chat_route.queued.take();
+            self.chat_route_write(write);
+        }
         if let Some(id) = self.chat_route.pending.clone()
             && self.chats.is_loaded
-            && self.workspace.ready
         {
-            self.chat_route.pending = None;
-            if self.routed_chat().as_deref() != Some(id.as_str()) {
-                log::info!("[route] opening the routed chat");
-                self.route = Route::Workspace;
-                self.open_chat(&id);
-                changed = true;
-            }
-            self.chat_route.shown = Some(id);
-        }
-        let project = self.active_project().map(|p| p.id.clone());
-        if project != self.chat_route.project {
-            let was = std::mem::replace(&mut self.chat_route.project, project.clone());
-            // The first project to show is not a switch, and neither is the one a chat being
-            // opened moves to (`open_when_shown`): its route stays.
-            let opening = self.chat.open_when_shown.is_some() || self.chat_route.pending.is_some();
-            if was.is_some() && !opening {
-                if chat_route::project_left(&self.chat_route.hash) == Nav::Root {
-                    log::info!("[route] a project switch leaves the chat route");
-                    self.chat_route_write("#/".into());
+            // A quick chat shows in the quick chat view and needs no project.
+            let quick = self.chats.get(&id).is_some_and(model::chats::Chat::is_quick);
+            if quick || self.workspace.ready {
+                self.chat_route.pending = None;
+                if self.routed_chat().as_deref() != Some(id.as_str()) {
+                    log::info!("[route] opening the routed chat");
+                    self.route = Route::Workspace;
+                    if quick {
+                        self.leave_ssh_workspace_if_open();
+                        self.new_chat.quick = Some(QuickView::Chat(id));
+                    } else {
+                        self.open_chat(&id);
+                    }
+                    changed = true;
                 }
-                self.chat_route.adopt = true;
             }
         }
-        if self.chat_route.adopt {
-            if self.workspace.ready && self.workspace.project() == project.as_deref() {
-                self.chat_route.adopt = false;
-                self.chat_route.shown = self.routed_chat();
-            }
-            return changed;
-        }
-        // While an overlay holds history entries, the URL waits for it to close.
-        if self.chat_route.pending.is_none() && !ui::overlay::history::on_sentinel_entry() {
-            let now = self.routed_chat();
-            if let Nav::Push(hash) = chat_route::step(&self.chat_route.hash, self.chat_route.shown.as_deref(), now.as_deref()) {
-                self.chat_route_write(hash);
-            }
-            self.chat_route.shown = now;
+        let quick = quick_chat(self);
+        if quick != self.chat_route.quick {
+            let left = std::mem::replace(&mut self.chat_route.quick, quick.clone());
+            let write = match (quick, left) {
+                (Some(id), _) => chat_route::navigate(&self.chat_route.hash, &id, None),
+                (None, Some(old)) => chat_route::clear(&self.chat_route.hash, Some(&old)),
+                (None, None) => None,
+            };
+            self.chat_route_write(write);
         }
         changed
     }
@@ -160,6 +187,7 @@ mod web {
     use std::collections::VecDeque;
     use std::rc::Rc;
 
+    use model::chat_route::Write;
     use rune::Waker;
     use wasm_bindgen::JsCast;
     use wasm_bindgen::JsValue;
@@ -186,10 +214,13 @@ mod web {
         on_move.forget();
     }
 
-    /// Puts `hash` on the URL as a new history entry.
-    pub fn write(hash: &str) {
+    pub fn write(write: &Write) {
         let Some(history) = web_sys::window().and_then(|w| w.history().ok()) else { return };
-        if history.push_state_with_url(&JsValue::NULL, "", Some(hash)).is_err() {
+        let done = match write {
+            Write::Push(hash) => history.push_state_with_url(&JsValue::NULL, "", Some(hash)),
+            Write::Replace(hash) => history.replace_state_with_url(&JsValue::NULL, "", Some(hash)),
+        };
+        if done.is_err() {
             log::warn!("[route] the URL could not change");
         }
     }
@@ -203,5 +234,5 @@ mod web {
 
     pub fn install(_incoming: Rc<RefCell<VecDeque<String>>>, _wake: Option<rune::Waker>) {}
 
-    pub fn write(_hash: &str) {}
+    pub fn write(_write: &model::chat_route::Write) {}
 }

@@ -22,6 +22,8 @@ pub struct Answers<S> {
 pub fn card<S: 'static>(t: &'static Tokens, session_id: &str, copy: &str, busy: bool, gated: bool, phone: bool, answers: Answers<S>) -> El {
     let c = &t.colors;
     let size = if phone { ButtonSize::Touch } else { ButtonSize::Sm };
+    // Phone text is 15px at least; desktop keeps React's text-xs.
+    let body = if phone { 15.0 } else { 12.0 };
     let button = |label: &str, variant: ButtonVariant, key: &str, disabled: bool, on: fn(&mut S, String)| {
         let id = session_id.to_owned();
         Button::new(label).variant(variant).size(size).disabled(disabled).build(t).key(format!("automation-suggestion-{key}-{session_id}")).on_press(move |s: &mut S| on(s, id.clone()))
@@ -35,8 +37,8 @@ pub fn card<S: 'static>(t: &'static Tokens, session_id: &str, copy: &str, busy: 
             col()
                 .grow(1.0)
                 .min_w(0.0)
-                .child(text("This looks repeatable").font(sans(12.0, 600.0, 20.0)).color(c.foreground))
-                .child(text(copy.to_owned()).font(sans(12.0, 400.0, 19.5)).color(c.muted_foreground).wrap_anywhere().mt(2.0)),
+                .child(text("This looks repeatable").font(sans(body, 600.0, 20.0)).color(c.foreground))
+                .child(text(copy.to_owned()).font(sans(body, 400.0, 19.5)).color(c.muted_foreground).wrap_anywhere().mt(2.0)),
         );
     let actions = row()
         .w_full()
@@ -60,7 +62,7 @@ pub fn card<S: 'static>(t: &'static Tokens, session_id: &str, copy: &str, busy: 
         .child(head)
         .child(actions);
     if gated {
-        card = card.child(text(READ_ONLY_SERVER_REASON).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).mt(8.0));
+        card = card.child(text(READ_ONLY_SERVER_REASON).font(sans(body, 400.0, 16.0)).color(c.muted_foreground).mt(8.0));
     }
     crate::paint::shadows(card, &t.shadows.elevation_xs)
 }

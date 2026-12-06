@@ -566,8 +566,14 @@ impl State {
             }
             Output::Reply { call, result } => self.reply(call, result),
             Output::Event(event) => self.chat_event(event),
-            Output::Subscribed(reply) => self.replay_mcp_installs(&reply.session_id, reply.pending_mcp_installs),
-            Output::Snapshot(snapshot) => self.replay_mcp_installs(&snapshot.session_id, snapshot.pending_mcp_installs),
+            Output::Subscribed(reply) => {
+                self.comu_recovered(&reply.session_id, reply.comu_state.as_ref());
+                self.replay_mcp_installs(&reply.session_id, reply.pending_mcp_installs);
+            }
+            Output::Snapshot(snapshot) => {
+                self.comu_recovered(&snapshot.session_id, snapshot.comu_state.as_ref());
+                self.replay_mcp_installs(&snapshot.session_id, snapshot.pending_mcp_installs);
+            }
             Output::RawEvent {
                 sid, kind, payload, ..
             } => {
@@ -1179,6 +1185,8 @@ impl State {
                     }
                 }
                 Effect::DeleteProject { project_id } => self.delete_project(&project_id),
+                Effect::NavigateToChat { session_id, replace_if_on } => self.chat_route_navigate(&session_id, replace_if_on.as_deref()),
+                Effect::ClearChatRoute => self.chat_route_clear(),
                 other => log::info!("[app] effect not wired in the shell yet: {other:?}"),
             }
         }

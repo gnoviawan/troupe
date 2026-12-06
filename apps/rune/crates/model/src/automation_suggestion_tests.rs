@@ -79,6 +79,7 @@ fn only_a_prompt_sent_here_is_matched_and_only_once() {
 fn a_hit_shows_one_card_per_chat_until_answered() {
     let mut o = Offers::default();
     let snoozes = Snoozes::default();
+    o.want_match("s", Some("p"), Some(("u1".into(), true, "hi".into())), true);
     assert!(o.matched("s", "p", "u1", Some(suggestion()), &snoozes, 0.0));
     assert_eq!(o.shown("s", Some("p"), true, &snoozes, 0.0).map(|s| s.fingerprint.as_str()), Some("fp1"));
     assert_eq!(o.shown("s", Some("p"), false, &snoozes, 0.0), None, "setting off hides it");
@@ -92,11 +93,34 @@ fn a_hit_shows_one_card_per_chat_until_answered() {
 fn not_now_hides_a_suggestion_for_a_day() {
     let mut o = Offers::default();
     let mut snoozes = Snoozes::default();
+    o.want_match("s", Some("p"), Some(("u1".into(), true, "hi".into())), true);
     o.matched("s", "p", "u1", Some(suggestion()), &snoozes, 0.0);
     snoozes.snooze("p", "fp1", 1000.0);
     assert_eq!(o.shown("s", Some("p"), true, &snoozes, 2000.0), None);
     assert_eq!(snoozes.next_end(2000.0), Some(1000.0 + SNOOZE_MS));
     assert!(o.shown("s", Some("p"), true, &snoozes, 1000.0 + SNOOZE_MS + 1.0).is_some());
     let mut fresh = Offers::default();
+    fresh.want_match("t", Some("p"), Some(("u9".into(), true, "x".into())), true);
     assert!(!fresh.matched("t", "p", "u9", Some(suggestion()), &snoozes, 2000.0), "a snoozed hit shows nothing");
+}
+
+#[test]
+fn a_reply_for_an_older_prompt_installs_nothing() {
+    let mut o = Offers::default();
+    let snoozes = Snoozes::default();
+    o.want_match("s", Some("p"), Some(("a".into(), true, "first".into())), true);
+    o.want_match("s", Some("p"), Some(("b".into(), true, "second".into())), true);
+    assert!(!o.matched("s", "p", "a", Some(suggestion()), &snoozes, 0.0), "prompt a is obsolete");
+    assert!(o.matched("s", "p", "b", Some(suggestion()), &snoozes, 0.0), "the current prompt still offers");
+}
+
+#[test]
+fn a_failed_match_is_asked_again_after_the_setting_turns_back_on() {
+    let mut o = Offers::default();
+    let last = || Some(("u1".to_owned(), true, "hi".to_owned()));
+    assert!(o.want_match("s", Some("p"), last(), true).is_some());
+    o.match_failed("s", "u1");
+    assert_eq!(o.want_match("s", Some("p"), last(), true), None, "no retry loop while on");
+    assert_eq!(o.want_match("s", Some("p"), last(), false), None);
+    assert!(o.want_match("s", Some("p"), last(), true).is_some(), "asked again once back on");
 }

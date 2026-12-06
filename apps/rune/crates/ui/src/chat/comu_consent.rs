@@ -53,16 +53,18 @@ pub fn card<S: 'static>(t: &'static Tokens, ticket: &Value, agent: Option<&str>,
     let action = s(ticket, "action");
     let app_name = s(ticket, "appName");
     let heading = title(action, app_name);
-    let small = sans(MICRO, 400.0, 19.5);
+    // Phone text is 15px at least; desktop keeps React's text-2xs / text-xs / text-sm.
+    let (micro, body, head) = if phone { (15.0, 15.0, 16.0) } else { (MICRO, 12.0, 14.0) };
+    let small = sans(micro, 400.0, 19.5);
     let term = |label: &str| text(label.to_owned()).font(small).color(c.muted_foreground).w(64.0);
     let fact = |label: &str, value: El| row().w_full().gap(8.0).items_start().child(term(label)).child(value.min_w(0.0).grow(1.0));
     let facts = col()
         .w_full()
         .mt(8.0)
         .gap(2.0)
-        .child(fact("Target", text(app_name.to_owned()).font(sans(MICRO, 500.0, 19.5)).color(c.foreground).single_line().truncate()))
-        .child(fact("Identifier", text(s(ticket, "appId").to_owned()).font(mono(MICRO, 400.0, 19.5)).color(c.muted_foreground).wrap_anywhere()))
-        .child(fact("Tool", text(s(ticket, "toolName").to_owned()).font(mono(MICRO, 400.0, 19.5)).color(c.muted_foreground)));
+        .child(fact("Target", text(app_name.to_owned()).font(sans(micro, 500.0, 19.5)).color(c.foreground).single_line().truncate()))
+        .child(fact("Identifier", text(s(ticket, "appId").to_owned()).font(mono(micro, 400.0, 19.5)).color(c.muted_foreground).wrap_anywhere()))
+        .child(fact("Tool", text(s(ticket, "toolName").to_owned()).font(mono(micro, 400.0, 19.5)).color(c.muted_foreground)));
     let badge = row()
         .h(20.0)
         .gap(4.0)
@@ -71,11 +73,11 @@ pub fn card<S: 'static>(t: &'static Tokens, ticket: &Value, agent: Option<&str>,
         .radius(999.0)
         .fill(c.primary.alpha(0.15))
         .child(icon(&i::MONITOR, 11.0).color(c.primary))
-        .child(text("Computer Use").font(sans(MICRO, 500.0, 16.0)).color(c.primary));
+        .child(text("Computer Use").font(sans(micro, 500.0, 16.0)).color(c.primary));
     let head = col()
         .w_full()
-        .child(row().w_full().gap(8.0).items_center().child(text(heading.clone()).font(sans(14.0, 500.0, 20.0)).color(c.foreground).grow(1.0).min_w(0.0)).child(badge))
-        .child(text(summary(agent, action, app_name)).font(sans(12.0, 400.0, 19.5)).color(c.muted_foreground).wrap().mt(2.0))
+        .child(row().w_full().gap(8.0).items_center().child(text(heading.clone()).font(sans(head, 500.0, 20.0)).color(c.foreground).grow(1.0).min_w(0.0)).child(badge))
+        .child(text(summary(agent, action, app_name)).font(sans(body, 400.0, 19.5)).color(c.muted_foreground).wrap().mt(2.0))
         .child(facts);
     let options: Vec<String> = ticket.get("options").and_then(Value::as_array).into_iter().flatten().filter_map(|o| o.as_str().map(str::to_owned)).collect();
     let buttons = options.iter().map(|option| {
