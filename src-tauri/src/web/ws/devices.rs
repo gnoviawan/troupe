@@ -60,6 +60,22 @@ fn wire_access(access: DeviceAccess) -> Access {
     }
 }
 
+const DEVICE_TEARDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
+async fn wait_for_device_teardowns(teardowns: Vec<tokio::sync::watch::Receiver<bool>>) {
+    if teardowns.is_empty() {
+        return;
+    }
+    let wait = async move {
+        for mut teardown in teardowns {
+            let _ = teardown.wait_for(|complete| *complete).await;
+        }
+    };
+    if tokio::time::timeout(DEVICE_TEARDOWN_TIMEOUT, wait).await.is_err() {
+        log::warn!("Remote device revocation teardown did not finish before acknowledgement");
+    }
+}
+
 pub(super) async fn handle_devices_list(id: String, payload: &Value, env: &HandlerEnv) -> WsReply {
     let (auth, _) = match authorized(&id, env) {
         Ok(value) => value,
@@ -93,7 +109,7 @@ pub(super) async fn handle_devices_revoke(id: String, payload: &Value, env: &Han
     if let Some(web_auth) = env.web_auth.as_ref() {
         web_auth.sessions.drop_device(&payload.device_id);
     }
-    auth.cancel_device_sockets_except(&payload.device_id, except.as_deref());
+    let teardowns = auth.cancel_device_sockets_except(&payload.device_id, except.as_deref());
     auth.emit_device_management_event(
         "device.revoked",
         serde_json::to_value(DeviceRevokedEvent {
@@ -101,6 +117,7 @@ pub(super) async fn handle_devices_revoke(id: String, payload: &Value, env: &Han
         })
         .expect("device revoked event serializes"),
     );
+    wait_for_device_teardowns(teardowns).await;
     ok_with_payload(
         id,
         &DevicesRevokeReply {
