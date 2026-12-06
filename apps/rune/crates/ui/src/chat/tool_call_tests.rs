@@ -58,3 +58,137 @@ fn a_run_rolls_up_by_category() {
     assert_eq!(super::tool_call::summarize(&refs, 2), Some(("Thought 2 times, read 1 file, edited 1 file, ran 2 commands, and 2 more".into(), 1, 1)));
     assert_eq!(super::tool_call::summarize(&[], 0), None);
 }
+
+/// `formatDuration`.
+#[test]
+fn a_settled_call_reads_its_duration_as_react_does() {
+    use super::tool_call::format_duration;
+    assert_eq!(format_duration(840.4), "840ms");
+    assert_eq!(format_duration(-3.0), "0ms");
+    assert_eq!(format_duration(2_449.0), "2.4s");
+    assert_eq!(format_duration(75_400.0), "75s");
+}
+
+/// `endedAt` is stamped only on a settle the view saw; a call first seen settled gets none.
+#[test]
+fn the_settle_stamp_is_taken_only_on_an_observed_settle() {
+    let reader = super::Reader::default();
+    assert_eq!(reader.tool_settled_at("tool-h", true, 5.0), None, "loaded settled: no duration");
+    assert_eq!(reader.tool_settled_at("tool-h", true, 9.0), None);
+    assert_eq!(reader.tool_settled_at("tool-l", false, 5.0), None, "running: none yet");
+    assert_eq!(reader.tool_settled_at("tool-l", true, 7_000.0), Some(7_000.0), "seen to settle");
+    assert_eq!(reader.tool_settled_at("tool-l", true, 9_000.0), Some(7_000.0), "the stamp holds");
+}
+
+/// `chatMediaFromBlock` for an image block: inline base64 under its MIME type, or a data URL.
+#[test]
+fn an_image_block_becomes_a_data_source() {
+    use super::tool_call::image_source;
+    assert_eq!(image_source(&json!({ "type": "image", "data": "QUJD", "mimeType": "image/jpeg" })).as_deref(), Some("data:image/jpeg;base64,QUJD"));
+    assert_eq!(image_source(&json!({ "type": "image", "data": "data:image/gif;base64,R0" })).as_deref(), Some("data:image/gif;base64,R0"));
+    assert_eq!(image_source(&json!({ "type": "image", "data": "QUJD" })).as_deref(), Some("data:image/png;base64,QUJD"));
+    assert_eq!(image_source(&json!({ "type": "image", "uri": "https://x/y.png" })), None);
+}
+
+/// `BackgroundCommandElapsed` ticks while the command runs: the chat clock that ticks subagent
+/// timers counts it, and stops once it ended.
+#[test]
+fn a_running_background_command_ticks_the_chat_clock() {
+    let held = |state: &str| json!({ "agentId": "a1", "commands": [{ "toolCallId": "x", "title": "Dev", "state": state, "startedAtMs": 1_000.0, "endedAtMs": 3_000.0 }] });
+    let mut acp = model::acp::State::default();
+    let session = |state: &str| serde_json::from_value(json!({ "id": "c1", "agentId": "a1", "cwd": "/w", "status": "active", "activeTurn": false, "backgroundCommands": held(state) })).unwrap();
+    acp.sessions.insert("c1".into(), session("running"));
+    assert_eq!(super::subagents::clock(&acp, "c1", 43_400.0), (vec![42], Some(600.0)));
+    let unstamped = json!({ "agentId": "a1", "commands": [{ "toolCallId": "x", "title": "Dev", "state": "running" }] });
+    acp.sessions.insert("c1".into(), serde_json::from_value(json!({ "id": "c1", "agentId": "a1", "cwd": "/w", "status": "active", "activeTurn": false, "backgroundCommands": unstamped })).unwrap());
+    assert_eq!(super::subagents::clock(&acp, "c1", 43_400.0), (Vec::new(), None), "no start stamp, no tick");
+    acp.sessions.insert("c1".into(), session("ended"));
+    assert_eq!(super::subagents::clock(&acp, "c1", 43_400.0), (Vec::new(), None));
+}
+
+mod drawn {
+    use std::rc::Rc;
+
+    use rune::{Cx, El, Env, Runtime};
+    use serde_json::{Value, json};
+
+    use super::super::background::Command;
+    use super::super::tool_call::{Actions, Shown, card};
+
+    struct S {
+        tool: model::acp::types::Object,
+        open: bool,
+        duration_ms: Option<f64>,
+        background: Option<Command>,
+        seen: Rc<std::cell::RefCell<Vec<String>>>,
+    }
+
+    fn view(s: &S, _cx: &mut Cx<S>) -> El {
+        let seen = s.seen.clone();
+        let images: crate::markdown::Images = Rc::new(move |src: &str| {
+            seen.borrow_mut().push(src.to_owned());
+            None
+        });
+        let expanded = |_| false;
+        let shown = Shown { open: s.open, expanded: &expanded, duration_ms: s.duration_ms, background: s.background.as_ref(), now: 70_000.0, images: Some(&images) };
+        let actions = Actions { toggle: Box::new(|s: &mut S| s.open = !s.open), expand_diff: Rc::new(|_, _| {}), open_file: None };
+        card(theme::tokens("termul", true), "tool-x", &s.tool, shown, actions)
+    }
+
+    fn draw(tool: Value, duration_ms: Option<f64>, background: Option<Command>, open: bool) -> (Runtime<S>, Rc<std::cell::RefCell<Vec<String>>>) {
+        let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let s = S { tool: serde_json::from_value(tool).unwrap(), open, duration_ms, background, seen: seen.clone() };
+        let mut rt = Runtime::new(s, view, (360.0, 400.0), Env::new(true, 1.0));
+        rt.frame(1.0 / 60.0);
+        (rt, seen)
+    }
+
+    fn texts(rt: &Runtime<S>) -> Vec<String> {
+        rt.elements().into_iter().filter_map(|e| e.text).collect()
+    }
+
+    const LONG: &str = "cargo test -p model -p ui -p troupe-app --target-dir /tmp/somewhere/quite/long/indeed -- --nocapture";
+
+    #[test]
+    fn the_row_carries_its_whole_label_as_hover_text_and_its_duration() {
+        let (rt, _) = draw(json!({ "toolCallId": "x", "kind": "execute", "status": "completed", "rawInput": { "command": LONG } }), Some(2_449.0), None, false);
+        let help: Vec<String> = rt.elements().into_iter().filter_map(|e| e.help).collect();
+        assert!(help.contains(&format!("Ran {LONG}")), "hover text: {help:?}");
+        assert!(texts(&rt).contains(&"2.4s".to_owned()), "duration: {:?}", texts(&rt));
+    }
+
+    #[test]
+    fn a_call_loaded_settled_shows_no_duration() {
+        let (rt, _) = draw(json!({ "toolCallId": "x", "kind": "read", "status": "completed", "rawInput": { "path": "/a/b.rs" } }), None, None, false);
+        assert!(!texts(&rt).iter().any(|t| t.ends_with('s') && t.chars().next().is_some_and(|c| c.is_ascii_digit())), "{:?}", texts(&rt));
+    }
+
+    #[test]
+    fn a_command_left_running_reads_running_in_background_with_its_elapsed_time() {
+        let bg = Command { tool_call_id: "x".into(), title: "Dev server".into(), command: Some("bun dev".into()), running: true, started_ms: 5_000.0, ended_ms: None };
+        let tool = json!({ "toolCallId": "x", "kind": "execute", "status": "completed", "rawInput": { "command": "bun dev &" } });
+        let (rt, _) = draw(tool.clone(), Some(900.0), Some(bg.clone()), false);
+        let shown = texts(&rt);
+        assert!(shown.contains(&"Running in background bun dev".to_owned()), "{shown:?}");
+        assert!(shown.contains(&"1m 05s".to_owned()), "background elapsed, not the call's duration: {shown:?}");
+        let help: Vec<String> = rt.elements().into_iter().filter_map(|e| e.help).collect();
+        assert!(help.contains(&"bun dev".to_owned()), "{help:?}");
+        let spinner = rt.presented_pose("tool-x-spinner").expect("the background row draws the shared spinner");
+        assert!(spinner.moving(), "the spinner turns on a repeating loop, not a still loader glyph");
+        let ended = Command { running: false, ended_ms: Some(17_000.0), ..bg };
+        let (rt, _) = draw(tool, Some(900.0), Some(ended), false);
+        let shown = texts(&rt);
+        assert!(shown.contains(&"Ran bun dev &".to_owned()) && shown.contains(&"12s".to_owned()), "an ended command keeps its total: {shown:?}");
+    }
+
+    #[test]
+    fn an_image_result_draws_a_tile_from_the_chat_image_cache() {
+        let tool = json!({ "toolCallId": "x", "kind": "other", "title": "screenshot", "status": "completed", "content": [
+            { "type": "content", "content": { "type": "image", "data": "QUJD", "mimeType": "image/png" } }
+        ] });
+        let (rt, seen) = draw(tool, None, None, true);
+        assert_eq!(seen.borrow().as_slice(), ["data:image/png;base64,QUJD"]);
+        let tile = rt.elements().into_iter().find(|e| e.label.as_deref() == Some("Image")).expect("an image tile");
+        assert_eq!((tile.rect[2], tile.rect[3]), (96.0, 96.0));
+    }
+}
