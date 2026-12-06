@@ -7,7 +7,9 @@
 //! body opens and shuts on the 250 ms accordion timing, entries rise 6 px in with an 80 ms stagger
 //! (capped at three steps), a status mark pops in from .96 when it changes, and the chevron turns
 //! over in 250 ms. A press that opens or shuts the body or an entry's detail moves the card's
-//! height on the same 250 ms `cubic-bezier(0.22, 1, 0.36, 1)` tween (`Tx::motion_curve`). Reduced motion lands all of it at once. The web build keeps an up/down chevron
+//! height on the same 250 ms `cubic-bezier(0.22, 1, 0.36, 1)` tween (`Tx::motion_curve`), and so
+//! does a host update that folds a finished plan or opens a new one (the app's `host_motion`).
+//! Reduced motion lands all of it at once. The web build keeps an up/down chevron
 //! and a still loader: its CPU canvas refuses a frame with a turned layer at the pinned Rune.
 
 use model::acp::types::PlanEntry;

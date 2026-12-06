@@ -139,3 +139,89 @@ fn the_body_folds_on_the_accordion_glide() {
     let opening = height(&rt);
     assert!(opening > bar + 1.0 && opening < open - 1.0, "and opens over time: {bar} < {opening} < {open}");
 }
+
+fn card_height(rt: &Runtime<State>) -> f32 {
+    rt.presented("plan-chat-1").expect("the card is drawn").0[3]
+}
+
+/// Sends `entries` from the host, then samples the card's height every 1/120 s for 0.4 s.
+/// `[i]` is at `(i + 1) / 120` s.
+fn send_and_sample(rt: &mut Runtime<State>, entries: Value) -> Vec<f32> {
+    send_plan(rt, entries);
+    (0..48)
+        .map(|_| {
+            rt.frame(1.0 / 120.0);
+            card_height(rt)
+        })
+        .collect()
+}
+
+/// How far the sampled heights stray from `CHAT_COLLAPSE` (250 ms, `cubic-bezier(0.22, 1, 0.36,
+/// 1)`) between `from` and `to`, as a share of the travel.
+fn off_tween(hs: &[f32], from: f32, to: f32) -> f32 {
+    let ease = rune::Easing::cubic(0.22, 1.0, 0.36, 1.0);
+    hs.iter()
+        .enumerate()
+        .map(|(i, h)| {
+            let p = ((i + 1) as f32 / 120.0 / 0.25).min(1.0);
+            ((h - from) / (to - from) - ease.eval(p)).abs()
+        })
+        .fold(0.0, f32::max)
+}
+
+fn finished_plan() -> Value {
+    json!([
+        { "content": "Read the router", "status": "completed" },
+        { "content": "Write the tests", "status": "completed" },
+        { "content": "Fix the bug", "status": "completed" },
+        { "content": "Ship it", "status": "completed" },
+    ])
+}
+
+#[test]
+fn a_plan_the_host_finishes_folds_on_the_250ms_accordion_tween() {
+    let mut rt = chat(false);
+    send_plan(&mut rt, first_plan());
+    settle(&mut rt);
+    let (open, bar) = (card_height(&rt), rt.presented("plan-toggle-chat-1").expect("the bar").0[3]);
+    let hs = send_and_sample(&mut rt, finished_plan());
+    let shut = card_height(&rt);
+    assert!(!present(&rt, "plan-body-chat-1"), "a finished plan folds");
+    assert!(open - shut > 40.0 && (shut - bar).abs() < 1.5, "to its bar: {open} -> {shut}");
+    let off = off_tween(&hs, open, shut);
+    assert!(off < 0.04, "the card folds on cubic-bezier(0.22, 1, 0.36, 1) over 250 ms (off by {off}): {hs:?}");
+    assert!((hs[29] - shut).abs() < 0.01, "and lands at 250 ms: {hs:?}");
+}
+
+#[test]
+fn a_new_plan_from_the_host_opens_on_the_250ms_accordion_tween() {
+    let mut rt = chat(false);
+    send_plan(&mut rt, first_plan());
+    settle(&mut rt);
+    tap(&mut rt, "plan-toggle-chat-1");
+    settle(&mut rt);
+    let shut = card_height(&rt);
+    let next = json!([
+        { "content": "Profile the build", "status": "pending" },
+        { "content": "Cache the deps", "status": "pending" },
+        { "content": "Trim the binary", "status": "pending" },
+    ]);
+    let hs = send_and_sample(&mut rt, next);
+    settle(&mut rt);
+    let open = card_height(&rt);
+    assert!(present(&rt, "plan-body-chat-1"), "a new plan opens");
+    assert!(open - shut > 40.0, "the card grows: {shut} -> {open}");
+    let off = off_tween(&hs, shut, open);
+    assert!(off < 0.04, "the card opens on cubic-bezier(0.22, 1, 0.36, 1) over 250 ms (off by {off}): {hs:?}");
+    assert!((hs[29] - open).abs() < 0.01, "and lands at 250 ms: {hs:?}");
+}
+
+#[test]
+fn reduced_motion_folds_a_finished_plan_at_once() {
+    let mut rt = chat(true);
+    send_plan(&mut rt, first_plan());
+    settle(&mut rt);
+    let open = card_height(&rt);
+    let hs = send_and_sample(&mut rt, finished_plan());
+    assert!(open - hs[0] > 40.0 && hs.iter().all(|h| *h == hs[0]), "the card lands folded at once: {open} -> {hs:?}");
+}
