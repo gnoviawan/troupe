@@ -31,6 +31,7 @@ pub mod thought;
 pub use switch::strip_handoff_header;
 pub mod timeline;
 pub mod tool_call;
+pub mod tool_names;
 pub mod turn;
 pub mod worktree_card;
 
@@ -60,6 +61,8 @@ mod timeline_tests;
 mod visible_keys_tests;
 #[cfg(test)]
 mod tool_call_tests;
+#[cfg(test)]
+mod tool_names_tests;
 #[cfg(test)]
 mod turn_tests;
 #[cfg(test)]
