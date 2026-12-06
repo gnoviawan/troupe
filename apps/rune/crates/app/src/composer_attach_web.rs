@@ -9,7 +9,7 @@ use std::rc::Rc;
 use rune::Waker;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
-use web_sys::{DragEvent, Event, File, FileList, HtmlInputElement};
+use web_sys::{ClipboardEvent, DragEvent, Event, File, FileList, HtmlInputElement};
 
 use crate::composer::Host;
 use crate::composer_attach::{Arrival, PickKind, ReadFile};
@@ -25,6 +25,8 @@ const PICK_INPUT_ID: &str = "troupe-attach-input";
 thread_local! {
     /// Page drops, for whichever state the app runs now (a reload builds a new one).
     static DROPS: Inbox = Rc::default();
+    /// Files pasted into a focused Rune field, for the composer that has focus.
+    static PASTES: Inbox = Rc::default();
     static WAKE: RefCell<Option<Waker>> = const { RefCell::new(None) };
     static INSTALLED: Cell<bool> = const { Cell::new(false) };
 }
@@ -32,6 +34,21 @@ thread_local! {
 /// The page drops read since the last poll.
 pub fn take_drops() -> Vec<Arrival> {
     DROPS.with(|d| std::mem::take(&mut *d.borrow_mut()))
+}
+
+/// The pasted files read since the last poll.
+pub fn take_pastes() -> Vec<Arrival> {
+    PASTES.with(|d| std::mem::take(&mut *d.borrow_mut()))
+}
+
+/// The pasted files `handlePaste` attaches (`dataTransferFiles`), minus the one PNG Rune's own
+/// paste already carries as the pasted image (the first `image/png` file item).
+fn pasted_files(files: &FileList) -> Vec<File> {
+    let mut all = list(files);
+    if let Some(at) = all.iter().position(|f| f.type_() == "image/png") {
+        all.remove(at);
+    }
+    all
 }
 
 /// Opens the browser's file picker for `host`; false when no input could be made. One
@@ -119,9 +136,29 @@ pub fn install_drop(wake: Waker) {
     });
     let _ = window.add_event_listener_with_callback("dragover", over.as_ref().unchecked_ref());
     let _ = window.add_event_listener_with_callback("drop", on_drop.as_ref().unchecked_ref());
+    // A paste into Rune's hidden text field: the field takes its text and one PNG, and the
+    // files come here, for whichever composer has focus at the next poll.
+    let on_paste = Closure::<dyn FnMut(ClipboardEvent)>::new(move |event: ClipboardEvent| {
+        let in_field = web_sys::window()
+            .and_then(|w| w.document())
+            .and_then(|d| d.active_element())
+            .is_some_and(|e| e.tag_name().eq_ignore_ascii_case("textarea"));
+        if !in_field {
+            return;
+        }
+        let Some(files) = event.clipboard_data().and_then(|d| d.files()) else { return };
+        let files = pasted_files(&files);
+        if files.is_empty() {
+            return;
+        }
+        let Some(wake) = WAKE.with(|w| w.borrow().clone()) else { return };
+        read_into(None, files, PASTES.with(Rc::clone), wake);
+    });
+    let _ = window.add_event_listener_with_callback("paste", on_paste.as_ref().unchecked_ref());
     // The page lives as long as the app.
     over.forget();
     on_drop.forget();
+    on_paste.forget();
 }
 
 fn list(files: &FileList) -> Vec<File> {

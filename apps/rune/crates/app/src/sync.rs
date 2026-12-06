@@ -63,6 +63,10 @@ pub(crate) enum Pending {
     ReadDiffMode,
     /// Mention recents for one `(project, cwd)` partition; `legacy` reads the unscoped key.
     ReadMentionRecents { partition: String, legacy: bool },
+    /// A composer's saved draft (`chat-draft/…`, `last-launch-draft/…`).
+    ReadDraft(crate::composer::Host),
+    /// A saved draft's write or delete.
+    WriteDraft,
     WriteShared(Shared),
     ListChats,
     /// An index reload the ACP store asked for (`RefreshSessionIndex`).
@@ -624,6 +628,12 @@ impl State {
                 Err(e) => self.diff_mode_unread(&e.code),
             },
             Pending::ReadMentionRecents { partition, legacy } => self.mention_recents_read(partition, legacy, result),
+            Pending::ReadDraft(host) => self.saved_draft_read(host, result),
+            Pending::WriteDraft => {
+                if let Err(e) = result {
+                    log::warn!("[composer] saving a draft failed: {}", e.code);
+                }
+            }
             Pending::ReadShared(shared) => match result {
                 Ok(reply) => {
                     let revision = reply

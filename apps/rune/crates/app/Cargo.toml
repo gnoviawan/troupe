@@ -35,4 +35,4 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 js-sys = "0.3"
 wasm-bindgen-futures = "0.4"
 wasm-bindgen = { workspace = true }
-web-sys = { version = "0.3", features = ["Blob", "CssStyleDeclaration", "DataTransfer", "Document", "DragEvent", "Element", "Event", "EventTarget", "File", "FileList", "History", "HtmlAnchorElement", "HtmlElement", "HtmlInputElement", "HtmlIFrameElement", "Location", "MediaQueryList", "MessageEvent", "Navigator", "Node", "Notification", "NotificationOptions", "NotificationPermission", "Request", "RequestInit", "RequestMode", "Response", "Storage", "Url", "Window"] }
+web-sys = { version = "0.3", features = ["Blob", "ClipboardEvent", "CssStyleDeclaration", "DataTransfer", "Document", "DragEvent", "Element", "Event", "EventTarget", "File", "FileList", "History", "HtmlAnchorElement", "HtmlElement", "HtmlInputElement", "HtmlIFrameElement", "Location", "MediaQueryList", "MessageEvent", "Navigator", "Node", "Notification", "NotificationOptions", "NotificationPermission", "Request", "RequestInit", "RequestMode", "Response", "Storage", "Url", "Window"] }

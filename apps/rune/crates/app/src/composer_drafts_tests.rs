@@ -1,0 +1,248 @@
+//! `use-composer-draft.test.ts`, `AgentLauncher`'s launch draft and `handlePaste`'s files,
+//! against the app: a draft read once on screen, written after a pause, deleted when emptied,
+//! not saved after a message Edit, and copied files attached as a drop.
+
+use std::path::PathBuf;
+
+use client::ws::{Command, Output};
+use rune::ClipboardContent;
+use serde_json::{Value, json};
+use troupe_protocol::ws::{WsError, WsRequestType};
+use ui::composer::Attachment;
+use ui::composer::field;
+
+use crate::State;
+use crate::composer::Host;
+use crate::composer_attach::{Arrival, ReadFile};
+use crate::composer_drafts::{DEBOUNCE, chat_draft_key, launch_draft_key};
+use crate::tests::loaded;
+
+fn chat() -> (State, Host) {
+    let mut s = loaded();
+    s.install_new_chat("chat-1", "agent-1");
+    s.chat.acp.agents.insert(
+        "agent-1".into(),
+        json!({ "capabilities": { "promptCapabilities": { "image": true, "embeddedContext": true } } }),
+    );
+    (s, Host::Chat("chat-1".into()))
+}
+
+/// `host`'s composer drawn on screen this frame.
+fn show(s: &State, host: &Host) {
+    s.composer.attach.shown.borrow_mut().push(host.clone());
+}
+
+/// The draft store calls of `kind` sent so far: (call number, device key, value). Other
+/// store keys (the shell layout) are left out.
+fn calls(s: &State, kind: WsRequestType) -> Vec<(u64, String, Value)> {
+    s.sync
+        .sent
+        .iter()
+        .filter_map(|c| match c {
+            Command::Call { call, kind: got, payload, .. } if *got == kind => Some((
+                *call,
+                payload.get("key").and_then(Value::as_str).unwrap_or_default().to_owned(),
+                payload.get("value").cloned().map(model::persistence::unwrap_stored).unwrap_or(Value::Null),
+            )),
+            _ => None,
+        })
+        .filter(|(_, key, _)| key.contains("chat-draft/") || key.contains("last-launch-draft/"))
+        .collect()
+}
+
+fn text(s: &State, host: &Host) -> String {
+    s.draft(host).map(|d| field::doc_of(&d.edit).display_text()).unwrap_or_default()
+}
+
+fn type_text(s: &mut State, host: &Host, typed: &str) {
+    s.draft_mut(host).edit.insert(typed);
+    s.composer_changed(host);
+}
+
+/// Answers the one draft read with `value` (`None`: nothing stored).
+fn answer_read(s: &mut State, value: Option<&str>) {
+    let reads = calls(s, WsRequestType::StoreRead);
+    let (call, _, _) = reads.last().cloned().expect("a draft read");
+    let result = value.map(|v| json!({ "revision": 3, "value": model::persistence::stored(json!(v)) }));
+    s.apply(Output::Reply { call, result: Ok(result) });
+}
+
+fn chat_key(s: &State, host: &Host) -> String {
+    let project = s.project_of(host).expect("chat-1 has a project");
+    s.device_key(&chat_draft_key(&project, "chat-1"))
+}
+
+#[test]
+fn keys_match_react_persistence_keys() {
+    assert_eq!(chat_draft_key("p1", "s1"), "chat-draft/p1/s1");
+    assert_eq!(launch_draft_key("p1"), "last-launch-draft/p1");
+    assert_eq!(
+        launch_draft_key(crate::new_chat::QUICK),
+        "last-launch-draft/__unassigned__",
+        "the quick launcher's place files under the unassigned project"
+    );
+}
+
+#[test]
+fn a_shown_chat_reads_its_saved_draft_once_and_restores_it_with_its_pills() {
+    let (mut s, host) = chat();
+    s.composer_drafts_tick();
+    assert!(calls(&s, WsRequestType::StoreRead).iter().all(|(_, k, _)| !k.contains("chat-draft/")), "a hidden composer reads nothing");
+    show(&s, &host);
+    s.composer_drafts_tick();
+    s.composer_drafts_tick();
+    let reads: Vec<String> = calls(&s, WsRequestType::StoreRead).into_iter().map(|(_, k, _)| k).filter(|k| k.contains("chat-draft/")).collect();
+    assert_eq!(reads, [chat_key(&s, &host)], "one read, of this device's chat-draft key");
+
+    let saved = "fix @README.md please";
+    answer_read(&mut s, Some(saved));
+    assert_eq!(text(&s, &host), saved, "the saved draft is back after a reload");
+    let end = s.draft(&host).expect("draft").edit.text.len();
+    assert_eq!(s.draft(&host).expect("draft").edit.range(), (end, end), "the caret sits at its end");
+    s.now = 5.0;
+    assert_eq!(s.composer_drafts_tick(), None, "a restored draft is not written back");
+    assert!(calls(&s, WsRequestType::StoreWrite).is_empty());
+}
+
+#[test]
+fn a_change_is_written_after_a_pause_and_an_emptied_draft_is_deleted_at_once() {
+    let (mut s, host) = chat();
+    show(&s, &host);
+    s.composer_drafts_tick();
+    answer_read(&mut s, None);
+    let key = chat_key(&s, &host);
+
+    type_text(&mut s, &host, "hel");
+    assert_eq!(s.composer_drafts_tick(), Some(DEBOUNCE), "the write waits 400 ms");
+    s.now = 0.3;
+    type_text(&mut s, &host, "lo");
+    assert_eq!(s.composer_drafts_tick(), Some(0.3 + DEBOUNCE), "typing again restarts the pause");
+    s.now = 0.6;
+    s.composer_drafts_tick();
+    assert!(calls(&s, WsRequestType::StoreWrite).is_empty(), "nothing while typing continues");
+    s.now = 0.7;
+    assert_eq!(s.composer_drafts_tick(), None);
+    let writes: Vec<(String, Value)> = calls(&s, WsRequestType::StoreWrite).into_iter().map(|(_, k, v)| (k, v)).collect();
+    assert_eq!(writes, [(key.clone(), json!("hello"))]);
+
+    s.draft_mut(&host).edit.clear();
+    s.composer_changed(&host);
+    s.composer_drafts_tick();
+    let deletes: Vec<String> = calls(&s, WsRequestType::StoreDelete).into_iter().map(|(_, k, _)| k).collect();
+    assert_eq!(deletes, [key], "a cleared or sent draft deletes its key without waiting");
+    s.now = 9.0;
+    s.composer_drafts_tick();
+    assert_eq!(calls(&s, WsRequestType::StoreDelete).len(), 1, "and only once");
+}
+
+#[test]
+fn nothing_is_written_before_the_read_lands_and_text_typed_meanwhile_stays() {
+    let (mut s, host) = chat();
+    show(&s, &host);
+    s.composer_drafts_tick();
+    type_text(&mut s, &host, "typed first");
+    s.now = 2.0;
+    s.composer_drafts_tick();
+    assert!(calls(&s, WsRequestType::StoreWrite).is_empty(), "the read gates every write");
+    answer_read(&mut s, Some("older draft"));
+    assert_eq!(text(&s, &host), "typed first", "the stored copy never replaces typed text");
+    s.composer_drafts_tick();
+    s.now = 3.0;
+    s.composer_drafts_tick();
+    let writes: Vec<Value> = calls(&s, WsRequestType::StoreWrite).into_iter().map(|(_, _, v)| v).collect();
+    assert_eq!(writes, [json!("typed first")], "the typed text replaces the stored copy");
+}
+
+#[test]
+fn a_read_the_dropped_link_failed_is_asked_again() {
+    let (mut s, host) = chat();
+    show(&s, &host);
+    s.composer_drafts_tick();
+    let (call, _, _) = calls(&s, WsRequestType::StoreRead).last().cloned().expect("a read");
+    s.apply(Output::Reply { call, result: Err(WsError { code: crate::sync::CLOSED.into(), message: String::new(), details: None }) });
+    s.composer_drafts_tick();
+    let reads = calls(&s, WsRequestType::StoreRead).into_iter().filter(|(_, k, _)| k.contains("chat-draft/")).count();
+    assert_eq!(reads, 2);
+}
+
+#[test]
+fn the_launcher_saves_under_its_projects_last_launch_draft() {
+    let mut s = loaded();
+    let host = Host::Launcher("alpha".into());
+    show(&s, &host);
+    s.composer_drafts_tick();
+    let key = s.device_key("last-launch-draft/alpha");
+    assert!(calls(&s, WsRequestType::StoreRead).iter().any(|(_, k, _)| *k == key));
+    answer_read(&mut s, Some("draft the plan"));
+    assert_eq!(text(&s, &host), "draft the plan", "the launcher's prompt survives a reload");
+    s.draft_mut(&host).edit.insert(" now");
+    s.composer_drafts_tick();
+    s.now = 1.0;
+    s.composer_drafts_tick();
+    let writes: Vec<(String, Value)> = calls(&s, WsRequestType::StoreWrite).into_iter().map(|(_, k, v)| (k, v)).collect();
+    assert_eq!(writes, [(key, json!("draft the plan now"))]);
+}
+
+#[test]
+fn a_message_edit_stops_saving_that_chats_draft() {
+    let (mut s, host) = chat();
+    show(&s, &host);
+    s.composer_drafts_tick();
+    s.composer_draft_seeded(&host);
+    answer_read(&mut s, Some("stale draft"));
+    assert_eq!(text(&s, &host), "", "the seed wins over a stale draft");
+    type_text(&mut s, &host, "the edited message");
+    s.composer_drafts_tick();
+    s.now = 2.0;
+    s.composer_drafts_tick();
+    assert!(calls(&s, WsRequestType::StoreWrite).is_empty(), "the edited message never comes back as a draft");
+}
+
+/// A scratch folder for one test, removed when it ends.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Scratch {
+        let dir = std::env::temp_dir().join(format!("troupe-drafts-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        Scratch(dir)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn pasted_files_attach_as_a_drop_and_win_over_the_clipboard_text() {
+    let dir = Scratch::new("paste");
+    let notes = dir.0.join("notes.md");
+    std::fs::write(&notes, b"# hi").expect("scratch file");
+    let (mut s, host) = chat();
+    let paste = ClipboardContent::new("notes.md").with_files([notes]);
+    assert!(s.composer_paste(&host, &paste), "the paste is taken: its file-name text is not typed");
+    let staged = s.draft(&host).map(|d| d.attachments.clone()).unwrap_or_default();
+    let [Attachment::FileEmbed { name, text: body, .. }] = staged.as_slice() else { panic!("an embed, got {staged:?}") };
+    assert_eq!((name.as_str(), body.as_str()), ("notes.md", "# hi"));
+    assert_eq!(text(&s, &host), "");
+
+    assert!(!s.composer_paste(&host, &ClipboardContent::new("plain")), "text alone pastes as text");
+}
+
+#[test]
+fn files_pasted_on_the_web_land_only_in_the_focused_composer() {
+    let (mut s, host) = chat();
+    let arrival = || Arrival { host: None, files: vec![ReadFile { name: "a.txt".into(), mime: Some("text/plain".into()), size: 2, bytes: b"hi".to_vec() }], failed: 0 };
+    s.composer.attach.focused = None;
+    assert!(s.pasted_arrivals(vec![arrival()]).is_empty(), "a paste into another field attaches nothing");
+    show(&s, &host);
+    s.note_composer_focus(Some("composer-chat-chat-1-field"));
+    assert_eq!(s.composer.attach.focused, Some(host.clone()));
+    let routed = s.pasted_arrivals(vec![arrival()]);
+    assert_eq!(routed.iter().map(|a| a.host.clone()).collect::<Vec<_>>(), [Some(host)]);
+    s.note_composer_focus(None);
+    assert_eq!(s.composer.attach.focused, None, "focus leaving the composer clears it");
+}

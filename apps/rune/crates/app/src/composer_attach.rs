@@ -62,6 +62,8 @@ pub struct AttachUi {
     /// The composer last focused, typed in, pasted into or picked for: a page drop on the web
     /// lands here while it is on screen.
     pub last_host: Option<Host>,
+    /// The composer whose field has focus now: a paste of files on the web lands only here.
+    pub focused: Option<Host>,
     /// The composers the last frame drew, in drawing order: a page drop only lands in one.
     pub shown: RefCell<Vec<Host>>,
     /// The temp files each chat's sent prompts link (`registerSessionTempFiles`): the agent
@@ -335,6 +337,11 @@ impl State {
         let mut arrivals = std::mem::take(&mut *self.composer.attach.inbox.borrow_mut());
         #[cfg(target_arch = "wasm32")]
         arrivals.extend(crate::composer_attach_web::take_drops());
+        #[cfg(target_arch = "wasm32")]
+        {
+            let pasted = crate::composer_attach_web::take_pastes();
+            arrivals.extend(self.pasted_arrivals(pasted));
+        }
         let any = !arrivals.is_empty();
         for arrival in arrivals {
             let Some(host) = arrival.host.or_else(|| self.drop_host()) else {
@@ -349,6 +356,24 @@ impl State {
             self.attach_files(&host, arrival.files);
         }
         any
+    }
+
+    /// Files pasted on the web go to the composer whose field has focus (the paste's own
+    /// target); a paste into any other field attaches nothing.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    pub(crate) fn pasted_arrivals(&mut self, pasted: Vec<Arrival>) -> Vec<Arrival> {
+        let mut out = Vec::new();
+        for mut arrival in pasted {
+            match self.composer.attach.focused.clone() {
+                Some(host) => {
+                    log::info!("[composer] pasted {} file(s)", arrival.files.len());
+                    arrival.host = Some(host);
+                    out.push(arrival);
+                }
+                None => log::info!("[composer] pasted files outside a composer; ignored"),
+            }
+        }
+        out
     }
 
     /// Where a drop on the web page lands, among the composers on screen: the one last used,
@@ -371,8 +396,8 @@ impl State {
 
     /// The composer whose field has focus becomes the one last used (`tx.focused()`).
     pub(crate) fn note_composer_focus(&mut self, focused: Option<&str>) {
-        let Some(focused) = focused else { return };
-        let hit = self.composer.attach.shown.borrow().iter().find(|h| focused == format!("{}-field", h.key())).cloned();
+        let hit = focused.and_then(|focused| self.composer.attach.shown.borrow().iter().find(|h| focused == format!("{}-field", h.key())).cloned());
+        self.composer.attach.focused = hit.clone();
         if let Some(host) = hit {
             self.composer.attach.last_host = Some(host);
         }

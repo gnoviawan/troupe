@@ -1,0 +1,204 @@
+//! Saved composer drafts (`use-composer-draft.ts`, `AgentLauncher`'s launch draft): an unsent
+//! chat draft lives under `chat-draft/<project>/<session>` and a launcher's under
+//! `last-launch-draft/<project>` in this device's store, so it survives a reload.
+//!
+//! The draft in memory stays the source of truth; the stored copy is a recovery fallback. A
+//! composer on screen reads its key once; after the read, a change is written 400 ms after
+//! typing stops, and an emptied draft (cleared or sent) deletes the key at once. A message
+//! Edit (`seedComposer`) turns saving off for that chat, as React's `seedNonce` does, so the
+//! edited message never comes back as the chat's draft.
+
+use std::collections::BTreeMap;
+
+use serde_json::{Value, json};
+use troupe_protocol::ws::{WsError, WsRequestType};
+use ui::composer::field;
+
+use crate::State;
+use crate::composer::Host;
+use crate::sync::Pending;
+
+/// The pause after the last change before the draft is written (`setTimeout(…, 400)`).
+pub(crate) const DEBOUNCE: f64 = 0.4;
+
+/// The project id React files quick chats and the quick launcher under.
+const UNASSIGNED: &str = model::chats::UNASSIGNED_PROJECT;
+
+/// One composer's saved draft.
+#[derive(Debug, Default)]
+pub(crate) struct Saved {
+    /// The store key before `device_key`; `None` when the composer has no key to save under.
+    pub(crate) key: Option<String>,
+    /// The read is out: nothing is written until it lands.
+    pub(crate) reading: bool,
+    /// A message Edit seeded this chat's composer: its draft is not saved.
+    pub(crate) seeded: bool,
+    /// What the store holds, as far as this client knows ("" for nothing).
+    pub(crate) stored: String,
+    /// The text waiting for its write, and when the write is due (`State::now` seconds).
+    pub(crate) waiting: Option<(String, f64)>,
+}
+
+/// Every composer's saved draft, by composer.
+#[derive(Debug, Default)]
+pub(crate) struct SavedDrafts {
+    pub(crate) by_host: BTreeMap<Host, Saved>,
+}
+
+/// `PersistenceKeys.chatDraft`.
+pub(crate) fn chat_draft_key(project_id: &str, session_id: &str) -> String {
+    format!("chat-draft/{project_id}/{session_id}")
+}
+
+/// `PersistenceKeys.lastLaunchDraft`; the quick launcher's place files it under `__unassigned__`.
+pub(crate) fn launch_draft_key(project_id: &str) -> String {
+    let project = if project_id == crate::new_chat::QUICK { UNASSIGNED } else { project_id };
+    format!("last-launch-draft/{project}")
+}
+
+/// What one saved draft does this poll.
+#[derive(Debug, PartialEq)]
+enum Step {
+    Nothing,
+    Write(String),
+    Delete,
+}
+
+/// The write rule for `text` against what the store holds: an empty draft deletes at once, a
+/// changed one waits `DEBOUNCE` after its last change.
+fn step(saved: &mut Saved, text: &str, now: f64) -> Step {
+    if text == saved.stored {
+        saved.waiting = None;
+        return Step::Nothing;
+    }
+    if text.is_empty() {
+        saved.waiting = None;
+        saved.stored.clear();
+        return Step::Delete;
+    }
+    match &saved.waiting {
+        Some((waiting, due)) if waiting == text => {
+            if *due > now {
+                return Step::Nothing;
+            }
+            saved.waiting = None;
+            saved.stored = text.to_owned();
+            Step::Write(text.to_owned())
+        }
+        _ => {
+            saved.waiting = Some((text.to_owned(), now + DEBOUNCE));
+            Step::Nothing
+        }
+    }
+}
+
+impl State {
+    /// The store key of `host`'s draft: `None` while a chat's project is not known yet,
+    /// `Some(None)` when it has no key at all.
+    fn draft_store_key(&self, host: &Host) -> Option<Option<String>> {
+        match host {
+            Host::Launcher(project) => Some(Some(launch_draft_key(project))),
+            Host::Chat(session) => {
+                let project = self.project_of(host).filter(|p| !p.is_empty())?;
+                Some(Some(chat_draft_key(&project, session)))
+            }
+        }
+    }
+
+    /// The draft's text as React's composer value holds it: typed text, each pill as its token.
+    fn draft_text(&self, host: &Host) -> Option<String> {
+        self.draft(host).map(|d| field::doc_of(&d.edit).display_text())
+    }
+
+    /// Reads the saved draft of every composer on screen once, then writes each change.
+    /// Returns when the next write is due.
+    pub(crate) fn composer_drafts_tick(&mut self) -> Option<f64> {
+        let shown: Vec<Host> = self.composer.attach.shown.borrow().clone();
+        for host in shown {
+            if self.composer.saved.by_host.contains_key(&host) {
+                continue;
+            }
+            let Some(key) = self.draft_store_key(&host) else { continue };
+            self.read_saved_draft(host, key);
+        }
+        let now = self.now;
+        let mut next: Option<f64> = None;
+        let hosts: Vec<Host> = self.composer.saved.by_host.keys().cloned().collect();
+        for host in hosts {
+            // A composer with no draft in memory has nothing to save; never delete for it.
+            let Some(text) = self.draft_text(&host) else { continue };
+            let Some(saved) = self.composer.saved.by_host.get_mut(&host) else { continue };
+            if saved.reading || saved.seeded {
+                continue;
+            }
+            let Some(key) = saved.key.clone() else { continue };
+            let action = step(saved, &text, now);
+            if let Some((_, due)) = saved.waiting {
+                next = Some(next.map_or(due, |n| n.min(due)));
+            }
+            let device_key = self.device_key(&key);
+            match action {
+                Step::Nothing => {}
+                Step::Write(text) => {
+                    log::debug!("[composer] saving a draft ({} chars)", text.chars().count());
+                    self.call(WsRequestType::StoreWrite, json!({ "key": device_key, "value": model::persistence::stored(Value::from(text)) }), Pending::WriteDraft);
+                }
+                Step::Delete => {
+                    log::debug!("[composer] deleting an emptied draft");
+                    self.call(WsRequestType::StoreDelete, json!({ "key": device_key }), Pending::WriteDraft);
+                }
+            }
+        }
+        next
+    }
+
+    fn read_saved_draft(&mut self, host: Host, key: Option<String>) {
+        let reading = key.is_some();
+        if let Some(key) = &key {
+            let device_key = self.device_key(key);
+            self.call(WsRequestType::StoreRead, json!({ "key": device_key }), Pending::ReadDraft(host.clone()));
+        }
+        self.composer.saved.by_host.insert(host, Saved { key, reading, ..Saved::default() });
+    }
+
+    /// The saved draft came back: it fills a composer that is still empty. Text typed while
+    /// the read was out stays, and is written over the stored copy.
+    pub(crate) fn saved_draft_read(&mut self, host: Host, result: Result<Option<Value>, WsError>) {
+        let Some(saved) = self.composer.saved.by_host.get_mut(&host).filter(|s| s.reading) else { return };
+        let value = match result {
+            Ok(reply) => crate::sync::stored_value(reply).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default(),
+            Err(e) => {
+                log::warn!("[composer] reading a saved draft failed: {}", e.code);
+                if e.code == crate::sync::CLOSED {
+                    // The dropped link failed it: read again once the composer shows.
+                    self.composer.saved.by_host.remove(&host);
+                    return;
+                }
+                String::new()
+            }
+        };
+        saved.reading = false;
+        saved.stored = value.clone();
+        if value.is_empty() || saved.seeded {
+            return;
+        }
+        let empty = self.draft(&host).is_none_or(|d| field::doc_of(&d.edit).is_blank() && d.edit.text.is_empty());
+        if !empty {
+            log::info!("[composer] kept the text typed while the saved draft was read");
+            return;
+        }
+        log::info!("[composer] restored a saved draft ({} chars)", value.chars().count());
+        let draft = self.draft_mut(&host);
+        draft.edit = field::edit_of(&ui::composer::parse_display(&value));
+        let end = draft.edit.text.len();
+        draft.edit.set_caret(end);
+        self.composer_changed(&host);
+    }
+
+    /// A message Edit seeded `host`: its draft is no longer saved (`seedNonce` set).
+    pub(crate) fn composer_draft_seeded(&mut self, host: &Host) {
+        let saved = self.composer.saved.by_host.entry(host.clone()).or_default();
+        saved.seeded = true;
+        saved.waiting = None;
+    }
+}

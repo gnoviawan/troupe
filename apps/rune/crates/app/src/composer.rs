@@ -200,6 +200,8 @@ pub struct ComposerUi {
     pub(crate) compacts: BTreeMap<String, model::compact::CompactRequest>,
     /// The focus the fold last saw (`composer_fold_tick`).
     pub(crate) fold_focus: Option<String>,
+    /// The drafts saved in this device's store (`composer_drafts`).
+    pub(crate) saved: crate::composer_drafts::SavedDrafts,
 }
 
 pub const NO_DRAFT: &str = "";
