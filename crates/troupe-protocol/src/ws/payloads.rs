@@ -587,12 +587,22 @@ pub struct DevicesRevokeReply {
 
 /// `devices.approve` request payload. `approval_code` is the six-digit
 /// human-comparison code issued at pairing, not an authentication secret.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DevicesApprovePayload {
     pub device_id: String,
     pub approval_code: String,
     pub access: DeviceAccess,
+}
+
+impl std::fmt::Debug for DevicesApprovePayload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DevicesApprovePayload")
+            .field("device_id", &self.device_id)
+            .field("approval_code", &"<redacted>")
+            .field("access", &self.access)
+            .finish()
+    }
 }
 
 /// `devices.reject` request payload.

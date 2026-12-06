@@ -458,6 +458,20 @@ fn pairing_create_reply_debug_redacts_the_one_time_url() {
     assert!(rendered.contains("123456"), "{rendered}");
 }
 
+
+#[test]
+fn devices_approve_payload_debug_redacts_the_approval_code() {
+    let payload = DevicesApprovePayload {
+        device_id: "device-to-approve".to_string(),
+        approval_code: "123456".to_string(),
+        access: DeviceAccess::FullControl,
+    };
+    let rendered = format!("{payload:?}");
+    assert!(!rendered.contains("123456"), "{rendered}");
+    assert!(rendered.contains("<redacted>"), "{rendered}");
+    assert!(rendered.contains("device-to-approve"), "{rendered}");
+}
+
 #[test]
 fn device_authenticate_reply_debug_redacts_enrollment_secrets() {
     let reply = DeviceAuthenticateReply {
