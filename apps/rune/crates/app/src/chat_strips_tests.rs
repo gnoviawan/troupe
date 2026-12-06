@@ -1,0 +1,209 @@
+use client::http::HttpError;
+use client::ws::{Command, Output};
+use model::acp::Event;
+use model::acp::types::{ChatMessage, Role};
+use rune::Runtime;
+use serde_json::{Map, Value, json};
+use troupe_protocol::ws::{WsError, WsRequestType};
+
+use crate::State;
+use crate::chat_strips::StripFetch;
+use crate::composer::Host;
+use crate::tests::{present, tap};
+
+fn chat() -> Runtime<State> {
+    let mut s = crate::tests::showing_alpha();
+    s.apply(Output::Reply { call: 7, result: Ok(None) });
+    s.apply(Output::Reply { call: 8, result: Ok(None) });
+    let mut rt = Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
+    rt.frame(0.0);
+    set(&mut rt, |s| {
+        s.install_chat("chat-1", json!({ "agentId": "agent-1", "turnActive": false, "projectId": "p-a", "cwd": "/w/alpha" }));
+        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+    });
+    rt
+}
+
+fn set(rt: &mut Runtime<State>, f: impl FnOnce(&mut State)) {
+    let mut f = Some(f);
+    rt.update_if(|s, _| {
+        if let Some(f) = f.take() {
+            f(s);
+        }
+        true
+    });
+    let now = rt.state.now;
+    rt.frame(now + 0.1);
+    rt.frame(now + 0.15);
+}
+
+fn sent(s: &State, kind: WsRequestType) -> Vec<Value> {
+    s.sync
+        .sent
+        .iter()
+        .filter_map(|c| match c {
+            Command::Call { kind: k, payload, .. } if *k == kind => Some(payload.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn raw(rt: &mut Runtime<State>, kind: &str, payload: Value) {
+    let kind = kind.to_owned();
+    set(rt, move |s| s.apply(Output::RawEvent { sid: None, seq: 0, kind, payload }));
+}
+
+fn refuse(code: &str) -> WsError {
+    WsError { code: code.into(), message: "no".into(), details: None }
+}
+
+#[test]
+fn the_browser_strip_stops_the_agent_once_and_says_when_it_stopped() {
+    let mut rt = chat();
+    assert!(!present(&rt, "browser-agent-indicator-chat-1"), "no strip while no agent tab");
+    set(&mut rt, |s| {
+        model::browser::step_control(&mut s.browser.control, model::browser::ControlEvent::TrackAgentTab("tab-1".into(), "chat-1".into()));
+    });
+    assert!(present(&rt, "browser-agent-indicator-chat-1"));
+    tap(&mut rt, "browser-agent-indicator-stop-chat-1");
+    assert_eq!(sent(&rt.state, WsRequestType::BrowserStop), [json!({ "sessionId": "chat-1" })]);
+    rt.update_if(|s, _| {
+        s.stop_browser_agent("chat-1".into());
+        true
+    });
+    assert_eq!(sent(&rt.state, WsRequestType::BrowserStop).len(), 1, "no second Stop while one is in flight");
+    let call = rt.state.sync.last_call();
+    set(&mut rt, |s| s.apply(Output::Reply { call, result: Err(refuse("failed")) }));
+    assert_eq!(rt.state.toasts.visible().len(), 1, "a failed Stop says so");
+    raw(&mut rt, "browser_stop_changed", json!({ "sessionId": "chat-1", "stopped": true }));
+    assert!(!present(&rt, "browser-agent-indicator-stop-chat-1"), "a stopped agent has no Stop");
+    assert!(present(&rt, "browser-agent-indicator-chat-1"), "the strip says it stopped");
+}
+
+#[test]
+fn the_comu_strip_follows_the_host_events_and_posts_stop() {
+    let mut rt = chat();
+    raw(&mut rt, "comu_session_active", json!({ "sessionId": "chat-1", "active": true, "seq": 2 }));
+    assert!(present(&rt, "comu-agent-indicator-chat-1"));
+    tap(&mut rt, "comu-agent-indicator-stop-chat-1");
+    assert_eq!(rt.state.strips.sent, [("/host/comu/stop".to_owned(), Some(json!({ "sessionId": "chat-1" })))]);
+    set(&mut rt, |s| s.strip_fetched(StripFetch::ComuStop("chat-1".into()), Err(HttpError::Network("down".into()))));
+    assert_eq!(rt.state.toasts.visible().len(), 1, "a failed Stop says so");
+    raw(&mut rt, "comu_stop_changed", json!({ "sessionId": "chat-1", "stopped": true, "seq": 3 }));
+    assert!(!present(&rt, "comu-agent-indicator-stop-chat-1"));
+    raw(&mut rt, "comu_session_active", json!({ "sessionId": "chat-1", "active": false, "seq": 1 }));
+    assert!(present(&rt, "comu-agent-indicator-chat-1"), "an older event changes nothing");
+    raw(&mut rt, "comu_session_active", json!({ "sessionId": "chat-1", "active": false, "seq": 4 }));
+    assert!(!present(&rt, "comu-agent-indicator-chat-1"));
+}
+
+#[test]
+fn a_comu_consent_card_answers_with_the_option_pressed_and_comes_back_when_refused() {
+    let mut rt = chat();
+    set(&mut rt, |s| {
+        let event = json!({ "_onPermissionRequest": [{
+            "agentId": "agent-1", "sessionId": "chat-1", "requestId": "host:comu-1",
+            "options": [{ "optionId": "allow_session" }, { "optionId": "allow_project" }, { "optionId": "deny" }],
+            "_meta": { "termul": { "origin_kind": "comu", "comu": { "appName": "Notes", "appId": "com.apple.Notes", "toolName": "comu_click" } } },
+        }, 9] });
+        s.acp_step(serde_json::from_value::<Event>(event).expect("an event"));
+    });
+    assert!(present(&rt, "comu-consent-host:comu-1"), "the card shows over the composer");
+    assert!(rt.state.chat.acp.pending_permissions.is_empty(), "not an agent approval");
+    tap(&mut rt, "comu-consent-allow_project");
+    assert_eq!(
+        sent(&rt.state, WsRequestType::RespondPermission),
+        [json!({ "agentId": "agent-1", "requestId": "host:comu-1", "optionId": "allow_project" })]
+    );
+    assert!(!present(&rt, "comu-consent-host:comu-1"), "the answered card leaves");
+    let call = rt.state.sync.last_call();
+    set(&mut rt, |s| s.apply(Output::Reply { call, result: Err(refuse("TICKET_TOO_EARLY")) }));
+    assert!(present(&rt, "comu-consent-host:comu-1"), "a too-early answer brings the card back");
+    assert_eq!(rt.state.toasts.visible().len(), 1);
+}
+
+fn sent_prompt(s: &mut State, id: &str, text: &str) {
+    let mut rest = Map::new();
+    rest.insert("sentHere".into(), json!(true));
+    let message = ChatMessage {
+        id: id.into(),
+        role: Role::User,
+        blocks: vec![json!({ "type": "text", "text": text })],
+        streaming: false,
+        timestamp: 0.0,
+        seq: None,
+        host_seq: None,
+        message_id: None,
+        read_only_guard: None,
+        rest,
+    };
+    s.chat.acp.messages.entry("chat-1".into()).or_default().push(message);
+}
+
+fn hit() -> Value {
+    json!({ "fingerprint": "fp1", "representative": "summarize PRs", "occurrences": 3, "days": 3, "last_at": 1, "cadence": { "schedule": {}, "label": "weekdays at 09:00" } })
+}
+
+fn offered(rt: &mut Runtime<State>) {
+    set(rt, |s| {
+        sent_prompt(s, "u1", "summarize PRs");
+        s.suggestions_tick(0.0);
+    });
+    let (path, body) = rt.state.strips.sent.last().cloned().expect("a match was asked");
+    assert_eq!(path, "/api/automation-suggestions/match");
+    let body = body.expect("a body");
+    assert_eq!((body["project_id"].as_str(), body["text"].as_str()), (Some("p-a"), Some("summarize PRs")));
+    assert!(body["timezone"].as_str().is_some_and(|tz| !tz.is_empty()));
+    set(rt, |s| s.strip_fetched(StripFetch::Match { session: "chat-1".into(), project: "p-a".into(), message: "u1".into() }, Ok(hit())));
+}
+
+#[test]
+fn a_repeated_prompt_offers_one_card_and_not_now_hides_it() {
+    let mut rt = chat();
+    offered(&mut rt);
+    assert!(present(&rt, "automation-suggestion-card-chat-1"));
+    set(&mut rt, |s| {
+        s.suggestions_tick(0.0);
+    });
+    assert_eq!(rt.state.strips.sent.len(), 1, "the same prompt is not asked twice");
+    tap(&mut rt, "automation-suggestion-later-chat-1");
+    assert!(!present(&rt, "automation-suggestion-card-chat-1"));
+    assert!(rt.state.strips.snoozes.is_snoozed("p-a", "fp1", rt.state.now));
+}
+
+#[test]
+fn the_setting_off_asks_nothing() {
+    let mut rt = chat();
+    set(&mut rt, |s| {
+        s.settings.settings.insert("suggestAutomations".into(), json!(false));
+        sent_prompt(s, "u1", "summarize PRs");
+        s.suggestions_tick(0.0);
+    });
+    assert!(rt.state.strips.sent.is_empty());
+}
+
+#[test]
+fn dont_suggest_waits_for_the_host_and_says_when_it_refused() {
+    let mut rt = chat();
+    offered(&mut rt);
+    tap(&mut rt, "automation-suggestion-dismiss-chat-1");
+    assert_eq!(rt.state.strips.sent.last().map(|(p, _)| p.as_str()), Some("/api/automation-suggestions/dismiss"));
+    assert!(present(&rt, "automation-suggestion-card-chat-1"), "the card waits for the host");
+    let refused = HttpError::Refused { status: 500, code: "IO".into(), message: "disk full".into() };
+    set(&mut rt, |s| s.strip_fetched(StripFetch::Dismiss { session: "chat-1".into() }, Err(refused)));
+    assert!(present(&rt, "automation-suggestion-card-chat-1"));
+    assert_eq!(rt.state.toasts.visible().len(), 1);
+    set(&mut rt, |s| s.strip_fetched(StripFetch::Dismiss { session: "chat-1".into() }, Ok(Value::Null)));
+    assert!(!present(&rt, "automation-suggestion-card-chat-1"));
+}
+
+#[test]
+fn create_automation_seeds_the_launcher_and_records_the_accept() {
+    let mut rt = chat();
+    offered(&mut rt);
+    tap(&mut rt, "automation-suggestion-create-chat-1");
+    let draft = rt.state.draft(&Host::Launcher("p-a".into())).map(|d| ui::composer::field::doc_of(&d.edit).display_text()).unwrap_or_default();
+    assert!(draft.starts_with("Turn this repeated request into a scheduled background automation"), "{draft}");
+    assert_eq!(rt.state.strips.sent.last().map(|(p, b)| (p.as_str(), b.clone())), Some(("/api/automation-suggestions/accept", Some(json!({ "project_id": "p-a", "fingerprint": "fp1" })))));
+    assert!(!present(&rt, "automation-suggestion-card-chat-1"));
+}

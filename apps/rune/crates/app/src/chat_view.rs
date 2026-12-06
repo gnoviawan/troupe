@@ -170,9 +170,11 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
     if let Some(notice) = reconcile_notice(s, t, session_id, phone) {
         chat = chat.child(notice);
     }
+    chat = chat.children(crate::chat_strips::strips(s, t, session_id, phone));
     if let Some(consent) = consent_card(s, t, session_id, phone) {
         chat = chat.child(consent);
     }
+    chat = chat.children(crate::chat_strips::cards(s, t, session_id, phone));
     let chat = chat.child(composer);
     let frame = row().key(format!("tab-body-{}", tab.id())).w_full().grow(1.0).min_h(0.0);
     Some(match subagent_panel(s, t, session_id) {

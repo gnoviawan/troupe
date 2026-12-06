@@ -12,6 +12,7 @@
 pub mod approvals;
 pub mod background;
 pub mod changes;
+pub mod comu_consent;
 pub mod consent;
 pub mod diff;
 pub mod elicitation;
@@ -21,6 +22,8 @@ pub mod notice;
 pub mod plan;
 mod rows;
 pub mod selection;
+pub mod strips;
+pub mod suggestion;
 pub mod subagents;
 pub mod subagents_pill;
 mod switch;

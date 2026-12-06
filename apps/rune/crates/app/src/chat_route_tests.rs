@@ -1,0 +1,110 @@
+use client::ws::Output;
+use model::workspace::{Event as WorkspaceEvent, Tab};
+use rune::Runtime;
+use serde_json::json;
+
+use crate::{Route, State};
+
+fn shell() -> Runtime<State> {
+    let mut s = crate::tests::showing_alpha();
+    s.apply(Output::Reply { call: 7, result: Ok(None) });
+    s.apply(Output::Reply { call: 8, result: Ok(None) });
+    let mut rt = Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt
+}
+
+fn set(rt: &mut Runtime<State>, f: impl FnOnce(&mut State)) {
+    let mut f = Some(f);
+    rt.update_if(|s, _| {
+        if let Some(f) = f.take() {
+            f(s);
+        }
+        s.chat_route_tick();
+        true
+    });
+    let now = rt.state.now;
+    rt.frame(now + 0.1);
+}
+
+fn chat_tab(s: &mut State, session: &str) {
+    s.install_chat(session, json!({ "agentId": "agent-1", "turnActive": false, "projectId": "p-a" }));
+    s.workspace.step(WorkspaceEvent::AddAgentChatTab(session.into(), None));
+}
+
+fn select(s: &mut State, wanted: impl Fn(&Tab) -> bool) {
+    let leaf = model::workspace::leaves(s.workspace.root())[0].clone();
+    let tab = leaf.tabs.iter().find(|t| wanted(t)).expect("the tab").id().to_owned();
+    s.workspace.step(WorkspaceEvent::SetActiveTab(leaf.id.clone(), tab));
+}
+
+fn is_chat(session: &'static str) -> impl Fn(&Tab) -> bool {
+    move |t| matches!(t, Tab::AgentChat { session_id, .. } if session_id == session)
+}
+
+fn active_chat(s: &State) -> Option<String> {
+    let leaf = model::workspace::leaves(s.workspace.root())[0].clone();
+    leaf.tabs.iter().find(|t| Some(t.id()) == leaf.active_tab_id.as_deref()).and_then(|t| match t {
+        Tab::AgentChat { session_id, .. } => Some(session_id.clone()),
+        _ => None,
+    })
+}
+
+#[test]
+fn a_chat_route_shows_the_workspace_not_page_not_found() {
+    assert_eq!(Route::from_hash("#/c/chat-1"), Route::Workspace);
+    assert_eq!(Route::from_hash("#/c/chat-1?x=1"), Route::Workspace);
+    assert_eq!(Route::from_hash("#/nope"), Route::NotFound("/nope".into()));
+}
+
+#[test]
+fn the_chat_on_screen_puts_its_route_on_the_url() {
+    let mut rt = shell();
+    set(&mut rt, |s| chat_tab(s, "chat-1"));
+    assert_eq!(rt.state.chat_route.writes, ["#/c/chat-1"]);
+    set(&mut rt, |s| chat_tab(s, "chat-2"));
+    assert_eq!(rt.state.chat_route.writes, ["#/c/chat-1", "#/c/chat-2"]);
+    set(&mut rt, |s| select(s, is_chat("chat-2")));
+    assert_eq!(rt.state.chat_route.writes.len(), 2, "the URL already names it");
+    set(&mut rt, |s| select(s, is_chat("chat-1")));
+    assert_eq!(rt.state.chat_route.writes.last().map(String::as_str), Some("#/c/chat-1"));
+}
+
+#[test]
+fn a_launch_on_a_chat_route_opens_that_chat_once_the_lists_are_in() {
+    let mut rt = shell();
+    set(&mut rt, |s| {
+        s.chats.is_loaded = false;
+        s.chat_route_start("#/c/chat-9");
+    });
+    assert_eq!(active_chat(&rt.state), None, "waits for the chat list");
+    set(&mut rt, |s| s.chats_listed(Ok(None)));
+    assert_eq!(active_chat(&rt.state).as_deref(), Some("chat-9"));
+    set(&mut rt, |_| {});
+    assert!(rt.state.chat_route.writes.is_empty(), "the routed chat writes no new entry");
+}
+
+#[test]
+fn back_and_forward_open_the_chat_the_url_names() {
+    let mut rt = shell();
+    set(&mut rt, |s| {
+        s.chats_listed(Ok(None));
+        chat_tab(s, "chat-1");
+        chat_tab(s, "chat-2");
+    });
+    let writes = rt.state.chat_route.writes.len();
+    set(&mut rt, |s| s.chat_route.incoming.borrow_mut().push_back("#/c/chat-1".into()));
+    assert_eq!(active_chat(&rt.state).as_deref(), Some("chat-1"));
+    set(&mut rt, |_| {});
+    assert_eq!(rt.state.chat_route.writes.len(), writes, "a history move writes no entry");
+    set(&mut rt, |s| s.chat_route.incoming.borrow_mut().push_back("#/snapshots".into()));
+    assert_eq!(rt.state.route, Route::Snapshots);
+}
+
+#[test]
+fn a_project_switch_leaves_the_chat_route_for_the_root() {
+    let mut rt = shell();
+    set(&mut rt, |s| chat_tab(s, "chat-1"));
+    set(&mut rt, |s| s.select_project("p-b"));
+    assert_eq!(rt.state.chat_route.writes.last().map(String::as_str), Some("#/"));
+}

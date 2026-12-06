@@ -53,6 +53,8 @@ pub enum Fetch {
     Policy(crate::settings_policy::PolicyFetch),
     /// The Computer Use OS permissions check or request.
     ComuPermissions(crate::settings_comu::PermissionsFetch),
+    /// A chat strip's call: Computer Use Stop or an automation suggestion route.
+    Strip(crate::chat_strips::StripFetch),
     /// A Settings → Troupe MCP read or change.
     TroupeMcp(crate::settings_troupe_mcp::McpFetch),
     /// `/shells`: the shells the host found.

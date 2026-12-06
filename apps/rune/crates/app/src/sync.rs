@@ -129,6 +129,10 @@ pub(crate) enum Pending {
     ChatRead { session_id: String, point: model::chat_activity::TurnEnd, attempt: usize },
     /// A browser consent answer, with the ticket to restore if the host refuses it.
     BrowserConsent(Box<Value>),
+    /// A Computer Use consent answer, with the ticket a refusal puts back.
+    ComuConsent(Box<Value>),
+    /// The chat strip's Stop of a session's agent browser.
+    BrowserStop(String),
     /// An agent, session or switch command the model sent; its reply goes back to the model.
     Agent(Box<model::acp::Effect>),
     /// The launcher's `spawn_agent`, by the launch's number (`ComposerUi::launch_seq`).
@@ -462,6 +466,7 @@ impl State {
                 crate::host::Fetch::Settings(tag) => self.idle_replied(tag, result),
                 crate::host::Fetch::Policy(tag) => self.policy_fetched(tag, result),
                 crate::host::Fetch::ComuPermissions(tag) => self.comu_permissions_fetched(tag, result),
+                crate::host::Fetch::Strip(tag) => self.strip_fetched(tag, result),
                 crate::host::Fetch::TroupeMcp(tag) => self.troupe_mcp_fetched(tag, result),
                 crate::host::Fetch::Shells => self.shells_listed(result),
                 crate::host::Fetch::ProjectEnv { request, project, root } => self.env_read((request, project, root), result),
@@ -565,7 +570,11 @@ impl State {
             Output::Snapshot(snapshot) => self.replay_mcp_installs(&snapshot.session_id, snapshot.pending_mcp_installs),
             Output::RawEvent {
                 sid, kind, payload, ..
-            } => self.browser_raw_event(sid, &kind, payload),
+            } => {
+                if !self.comu_raw_event(&kind, &payload) {
+                    self.browser_raw_event(sid, &kind, payload);
+                }
+            }
             Output::Unhandled(frame) => self.canvas_ws_frame(*frame),
             _ => {}
         }
@@ -718,6 +727,8 @@ impl State {
             Pending::StopSubagent(id) => self.subagent_stop_settled(id, result),
             Pending::ChatRead { session_id, point, attempt } => self.chat_read_replied(session_id, point, attempt, result),
             Pending::BrowserConsent(ticket) => self.browser_consent_settled(*ticket, result),
+            Pending::ComuConsent(ticket) => self.comu_consent_settled(*ticket, result),
+            Pending::BrowserStop(session_id) => self.browser_stop_settled(session_id, result),
             Pending::Control(effect) => self.control_settled(*effect, result),
             Pending::ComposerOptions(effect) => self.composer_options_read(*effect, result),
             Pending::SavedPicks(config_id) => self.saved_picks_read(config_id, result),

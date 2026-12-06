@@ -28,6 +28,8 @@ image = { version = "0.25.10", default-features = false, features = ["png"] }
 troupe-canvas = { path = "../canvas" }
 # The local time zone for the phone Recents times (`clock`: the system zone, nothing else).
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# The IANA zone name automation suggestion matches send (`Intl.DateTimeFormat().resolvedOptions().timeZone`).
+iana-time-zone = "0.1"
 
 [dev-dependencies]
 
