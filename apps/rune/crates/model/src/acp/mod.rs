@@ -34,6 +34,9 @@ mod effect;
 mod ensure;
 mod event;
 mod handoff;
+pub mod mention_transcript;
+#[cfg(test)]
+mod mention_transcript_tests;
 mod history;
 mod history_install;
 mod host_error;
@@ -117,6 +120,7 @@ pub use create::{CreateOptions, CreateRequest};
 pub use effect::Effect;
 pub use ensure::{EnsureId, Holder};
 pub use event::Event;
+pub use handoff::{build_conversation_context, cap_context_fragment};
 pub use switch::agent_wide_values;
 pub use warm::{PrepareOptions, PrepareRequest, PrepareStatus};
 pub use history::{OpenHistoryOptions, OpenHistoryRequest};
