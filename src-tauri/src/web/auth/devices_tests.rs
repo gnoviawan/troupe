@@ -46,6 +46,19 @@ fn public_projection_contains_no_key_or_hash_literals() {
 }
 
 #[test]
+fn existing_registry_json_without_approval_hash_still_loads() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("devices.json"),
+        r#"{"hostId":"host","identityGeneration":1,"devices":[{"id":"legacy-device","name":"Legacy","platform":"test","firstSeen":1,"lastSeen":2,"access":"full-control","approval":"approved","publicSpki":"key","credentialHash":"hash","revoked":false}]}"#,
+    )
+    .unwrap();
+    let registry = DeviceRegistry::load(dir.path()).unwrap();
+    assert_eq!(registry.devices.len(), 1);
+    assert!(registry.devices[0].approval_code_hash.is_none());
+}
+
+#[test]
 fn approve_requires_the_literal_pairing_code_and_clears_it() {
     let (_dir, auth) = auth_with(vec![device(
         "device-pending",
@@ -108,6 +121,11 @@ fn manager_permission_matrix_uses_live_registry_state() {
     for id in ["device-view", "device-pending"] {
         assert_ne!(ensure_manager(&principal(id), &auth), Ok(()), "{id}");
     }
+    auth.revoke("device-full");
+    assert_eq!(
+        ensure_manager(&principal("device-full"), &auth).unwrap_err().code,
+        crate::web::auth::principal::DEVICE_REVOKED_MANAGEMENT_CODE
+    );
     assert_eq!(
         ensure_manager(&DevicePrincipal::Legacy { device_id: "legacy".into() }, &auth).unwrap_err().code,
         DEVICE_MANAGEMENT_FORBIDDEN_CODE

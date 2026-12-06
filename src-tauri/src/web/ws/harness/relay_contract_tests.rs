@@ -1011,6 +1011,20 @@ async fn pairing_redemption_replays_for_same_key_and_events_only_reach_trusted_s
 
 // ---- d6 device management ---------------------------------------------------
 
+async fn assert_management_requests_refused<W: Wire>(wire: &mut W, prefix: &str, code: &str) {
+    let cases = [
+        ("list", "devices.list", json!({})),
+        ("revoke", "devices.revoke", json!({"deviceId":"missing-device"})),
+        ("approve", "devices.approve", json!({"deviceId":"missing-device","approvalCode":"123456","access":"full-control"})),
+        ("reject", "devices.reject", json!({"deviceId":"missing-device"})),
+    ];
+    for (case, kind, payload) in cases {
+        let id = format!("{prefix}-{case}");
+        let reply = request(wire, &id, kind, payload).await;
+        assert_eq!(reply["err"]["code"], code, "{kind} was not refused for {prefix}: {reply}");
+    }
+}
+
 fn set_pending_approval_code(dir: &std::path::Path, device_id: &str, code: &str) {
     let mut registry = crate::web::auth::registry::DeviceRegistry::load(dir).unwrap();
     let device = registry.devices.iter_mut().find(|device| device.id == device_id).unwrap();
@@ -1059,6 +1073,7 @@ async fn devices_list_permission_matrix_and_public_projection_are_literal() {
         request(&mut view, "view-list", "devices.list", json!({})).await,
         json!({"id":"view-list","ok":false,"err":{"code":"DEVICE_MANAGEMENT_FORBIDDEN","message":"only an approved full-control device or the host-local operator may manage devices"}})
     );
+    assert_management_requests_refused(&mut view, "view-all", "DEVICE_MANAGEMENT_FORBIDDEN").await;
 
     let mut legacy = Peer::open(&host);
     legacy.wait_event("authChallenge").await;
@@ -1067,6 +1082,7 @@ async fn devices_list_permission_matrix_and_public_projection_are_literal() {
         request(&mut legacy, "legacy-list", "devices.list", json!({})).await,
         json!({"id":"legacy-list","ok":false,"err":{"code":"DEVICE_MANAGEMENT_FORBIDDEN","message":"only an approved full-control device or the host-local operator may manage devices"}})
     );
+    assert_management_requests_refused(&mut legacy, "legacy-all", "DEVICE_MANAGEMENT_FORBIDDEN").await;
 
     let pending = crate::web::auth::challenge::register_signed_test_device(
         dir.path(), "pending-device", "pending-credential", crate::web::auth::registry::Approval::Pending,
@@ -1078,6 +1094,7 @@ async fn devices_list_permission_matrix_and_public_projection_are_literal() {
         request(&mut pending_wire, "pending-list", "devices.list", json!({})).await,
         json!({"id":"pending-list","ok":false,"err":{"code":"DEVICE_PENDING","message":"device is waiting for approval"}})
     );
+    assert_management_requests_refused(&mut pending_wire, "pending-all", "DEVICE_PENDING").await;
 }
 
 #[tokio::test(start_paused = true)]
