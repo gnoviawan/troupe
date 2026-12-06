@@ -68,6 +68,8 @@ mod canvas_web;
 #[cfg(test)]
 mod cards_tests;
 #[cfg(test)]
+mod plan_motion_tests;
+#[cfg(test)]
 mod elicitation_tests;
 mod chat;
 mod chat_changes;

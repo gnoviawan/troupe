@@ -272,6 +272,7 @@ impl State {
                 0.0
             }
         };
+        self.note_plan(&session_id);
         self.chat.loaded.insert(session_id.clone());
         let cursor = Cursor { last_seq: watermark as u64, head_seq: watermark as u64, ..Cursor::default() };
         self.send(Command::Subscribe { session_id, cursor });
@@ -368,6 +369,10 @@ impl State {
             Some(Ok(e)) => {
                 self.chat.motion.note();
                 self.acp_step(e);
+                // Only these carry a plan (ACP `plan`, plan tools); a streamed chunk can't.
+                if matches!(event.kind, WsEventType::PlanUpdate | WsEventType::ToolCall | WsEventType::ToolCallUpdate) {
+                    self.note_plan(session);
+                }
             }
             Some(Err(e)) => log::warn!("[chat] unreadable {:?} event for {session}: {e}", event.kind),
             None => {}
@@ -545,6 +550,12 @@ impl State {
         for session_id in gone {
             self.forget_oneshot_session(&session_id);
         }
+    }
+
+    /// Lets the reader see `session`'s plan as it stands, so a new plan opens (`PlanPanel`).
+    fn note_plan(&mut self, session: &str) {
+        let plan = self.chat.acp.plans.get(session).map(Vec::as_slice);
+        self.chat.reader.note_plan(session, plan);
     }
 
     /// Runs the turn ends the events of this pump asked for.
