@@ -1,4 +1,4 @@
-import { DeviceAuth } from '../device-auth'
+import { DeviceAuth, pollDeviceApproval } from '../device-auth'
 import type { DeviceChallenge } from '../device-credential'
 import { flagDeviceWaiting } from '../web-auth-gate'
 /**
@@ -2436,6 +2436,15 @@ export class WsAcpTransport implements AcpTransport {
     // endpoint's self-asserted challenge cannot prove control of the pinned
     // host key. Until the credential unit injects signing, stay on the
     // configured origin socket rather than entering a race that cannot win.
+    if (
+      savedHost &&
+      !this.authenticateRoutePayload &&
+      (await this.deviceAuth.restore(savedHost.id))
+    ) {
+      this.authenticateRoutePayload = ({ challenge }) =>
+        this.deviceAuth.payload(challenge as DeviceChallenge, null, true)
+    }
+    this.deviceChallenge = null
     const canAuthenticateRoutes = !!(this.routeProbe || this.authenticateRoutePayload)
     if (savedHost && canAuthenticateRoutes) {
       try {
@@ -3437,26 +3446,28 @@ export class WsAcpTransport implements AcpTransport {
           (auth as AcpAuthenticateReply & { device?: { approval: string } }).device?.approval ===
           'pending'
         ) {
-          flagDeviceWaiting()
-          const poll = async (): Promise<void> => {
-            if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return
-            const status = await this.sendWhenOpen<{ approval: string }>('get_auth_status', {})
-            if (status.approval === 'pending') {
-              setTimeout(() => {
-                void poll()
-              }, 1000)
-              return
+          void pollDeviceApproval(
+            () => this.sendWhenOpen<{ approval: string }>('get_auth_status', {}),
+            flagDeviceWaiting
+          ).then(
+            () => this.socket?.close(),
+            async () => {
+              await this.deviceAuth.refused('DEVICE_REJECTED')
+              flagWebAuthUnauthorized('DeviceApproval')
+              this.socket?.close()
             }
-            this.socket.close()
-          }
-          setTimeout(() => {
-            void poll()
-          }, 1000)
+          )
           return
         }
         this.finishAuthenticatedHandshake(auth)
       } catch (err) {
         if (err instanceof AcpTransportError) await this.deviceAuth.refused(err.code)
+        if (err instanceof Error && err.message === 'HostKeyChanged') {
+          this.tokenHalted = true
+          flagWebAuthUnauthorized('HostKeyChanged')
+          this.socket?.close()
+          throw err
+        }
         if (err instanceof Error && err.message === 'HostKeyChanged') {
           this.tokenHalted = true
           flagWebAuthUnauthorized('HostKeyChanged')

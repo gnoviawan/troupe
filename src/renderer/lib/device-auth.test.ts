@@ -1,6 +1,8 @@
+vi.mock('./log-api', () => ({ logFrontendError: vi.fn() }))
+
 import { webcrypto } from 'node:crypto'
 import { beforeEach, expect, it, vi } from 'vitest'
-import { DeviceAuth } from './device-auth'
+import { DeviceAuth, pollDeviceApproval } from './device-auth'
 import {
   clearDeviceCredential,
   loadDeviceCredential,
@@ -77,4 +79,15 @@ it('refuses a changed host key without sending a credential', async () => {
   await expect(auth.payload({ ...challenge, publicSpki: 'other-key' }, null, true)).rejects.toThrow(
     'HostKeyChanged'
   )
+})
+
+it('enters waiting and polls until approved', async () => {
+  const waiting = vi.fn()
+  const status = vi
+    .fn()
+    .mockResolvedValueOnce({ approval: 'pending' })
+    .mockResolvedValueOnce({ approval: 'approved' })
+  await pollDeviceApproval(status, waiting, async () => {})
+  expect(waiting).toHaveBeenCalledTimes(1)
+  expect(status).toHaveBeenCalledTimes(2)
 })

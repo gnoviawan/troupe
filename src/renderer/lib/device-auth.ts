@@ -11,6 +11,7 @@ import {
   loadDeviceCredential,
   saveDeviceCredential
 } from './device-credential-store'
+import { logFrontendError } from './log-api'
 import { buildAuthenticatePayload } from './web-client-identity'
 
 export class DeviceAuth {
@@ -57,6 +58,13 @@ export class DeviceAuth {
     }
   }
 
+  async restore(hostId: string): Promise<boolean> {
+    if (deviceSecurityState() !== 'ready') return false
+    this.record = await loadDeviceCredential(hostId)
+    this.hostId = hostId
+    return this.hasCredential
+  }
+
   get hasCredential(): boolean {
     return !!this.record?.credential
   }
@@ -64,6 +72,11 @@ export class DeviceAuth {
   async refused(code: string): Promise<void> {
     if ((code === 'DEVICE_REVOKED' || code === 'DEVICE_REJECTED') && this.hostId) {
       await clearDeviceCredential(this.hostId)
+      void logFrontendError({
+        level: 'warn',
+        source: 'DeviceAuth',
+        message: 'device credential refused and cleared'
+      })
       this.record = undefined
     }
   }
@@ -73,6 +86,11 @@ export class DeviceAuth {
     this.record.credential = reply.credential
     await saveDeviceCredential(this.hostId, this.record)
     this.pairing = null
+    void logFrontendError({
+      level: 'info',
+      source: 'DeviceAuth',
+      message: 'device enrollment persisted'
+    })
   }
 }
 
@@ -85,4 +103,19 @@ async function hostFingerprint(spki: string): Promise<string> {
     .replaceAll('+', '-')
     .replaceAll('/', '_')
     .replaceAll('=', '')
+}
+
+export async function pollDeviceApproval(
+  status: () => Promise<{ approval: string }>,
+  waiting: () => void,
+  pause: () => Promise<void> = () => new Promise((resolve) => setTimeout(resolve, 1000))
+): Promise<void> {
+  waiting()
+  while (true) {
+    await pause()
+    const reply = await status()
+    if (reply.approval === 'pending') continue
+    if (reply.approval !== 'approved') throw new Error('DEVICE_REJECTED')
+    return
+  }
 }
