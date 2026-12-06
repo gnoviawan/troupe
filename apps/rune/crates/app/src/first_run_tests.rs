@@ -1,3 +1,4 @@
+use client::Config;
 use client::http::HttpError;
 use model::setup::{AuthGate, Submit};
 use rune::{Env, Runtime};
@@ -225,4 +226,192 @@ fn the_project_steps_choices_open_the_new_project_modal_over_onboarding() {
     assert!(rt.state.overlays.is_open(crate::rail::NEW_PROJECT));
     assert!(crate::tests::present(&rt, "new-project-dialog"), "the modal draws over the onboarding screen");
     assert!(crate::tests::present(&rt, "onboarding-project"));
+}
+
+
+fn writable_status() -> serde_json::Value {
+    json!({ "defaults": { "host": "0.0.0.0", "port": 8080, "sessionsDir": "/s", "projectsFile": "/p.json", "allowRemoteWrites": true, "updateChannel": "stable", "updateIntervalSecs": 21600 } })
+}
+
+fn loaded_writable_wizard(policy: Option<&str>) -> State {
+    let mut s = web();
+    s.first_run.remote_policy = policy.map(str::to_owned);
+    s.first_run_replied(Ask::Status, Ok(writable_status()));
+    assert!(s.first_run.wizard.answers.is_some());
+    s
+}
+
+fn validate_body(s: &mut State) -> serde_json::Value {
+    s.submit_wizard();
+    s.first_run
+        .sent
+        .iter()
+        .find(|(ask, _)| *ask == Ask::Validate)
+        .and_then(|(_, request)| request.body.clone())
+        .expect("the wizard validation payload")
+}
+
+#[test]
+fn resolved_policy_coerces_the_wizard_display_and_literal_submitted_payload() {
+    let mut off = loaded_writable_wizard(Some("off"));
+    let answers = off.first_run.wizard.answers.as_ref().expect("off answers");
+    assert_eq!(answers.host, "127.0.0.1");
+    assert!(!answers.allow_remote_writes);
+    assert_eq!(
+        validate_body(&mut off),
+        json!({
+            "host": "127.0.0.1",
+            "port": 8080,
+            "sessionsDir": "/s",
+            "projectsFile": "/p.json",
+            "allowRemoteWrites": false,
+            "updateChannel": "stable",
+            "updateIntervalSecs": 21600
+        })
+    );
+
+    let mut view_only = loaded_writable_wizard(Some("view-only"));
+    let answers = view_only.first_run.wizard.answers.as_ref().expect("view-only answers");
+    assert_eq!(answers.host, "0.0.0.0");
+    assert!(!answers.allow_remote_writes);
+    assert_eq!(
+        validate_body(&mut view_only),
+        json!({
+            "host": "0.0.0.0",
+            "port": 8080,
+            "sessionsDir": "/s",
+            "projectsFile": "/p.json",
+            "allowRemoteWrites": false,
+            "updateChannel": "stable",
+            "updateIntervalSecs": 21600
+        })
+    );
+
+    let mut unresolved = loaded_writable_wizard(None);
+    let answers = unresolved.first_run.wizard.answers.as_ref().expect("unresolved answers");
+    assert_eq!(answers.host, "0.0.0.0");
+    assert!(answers.allow_remote_writes);
+    assert_eq!(
+        validate_body(&mut unresolved),
+        json!({
+            "host": "0.0.0.0",
+            "port": 8080,
+            "sessionsDir": "/s",
+            "projectsFile": "/p.json",
+            "allowRemoteWrites": true,
+            "updateChannel": "stable",
+            "updateIntervalSecs": 21600
+        })
+    );
+}
+
+#[test]
+fn a_later_confirmed_policy_coerces_already_loaded_answers() {
+    let mut s = loaded_writable_wizard(None);
+    assert!(s.first_run.wizard.answers.as_ref().is_some_and(|a| a.allow_remote_writes));
+    s.first_run_replied(Ask::Health, Ok(json!({ "status": "ok", "remotePolicy": "view-only", "allowRemoteWrites": false })));
+    let answers = s.first_run.wizard.answers.as_ref().expect("answers");
+    assert_eq!(answers.host, "0.0.0.0");
+    assert!(!answers.allow_remote_writes);
+}
+
+#[test]
+fn administrator_remote_policy_states() {
+    let mut s = web();
+    assert!(!s.remote_controls_allowed());
+    assert!(!s.remote_writes_allowed());
+    assert_eq!(s.remote_policy_message(), "");
+    for (policy, controls, writes, message) in [
+        ("off", false, false, "Turned off by your administrator"),
+        ("view-only", true, false, "Limited to view-only by your administrator"),
+        ("unrestricted", true, true, ""),
+    ] {
+        s.first_run_replied(Ask::Health, Ok(json!({"status":"ok", "remotePolicy":policy})));
+        assert_eq!(s.remote_controls_allowed(), controls);
+        assert_eq!(s.remote_writes_allowed(), writes);
+        assert_eq!(s.remote_policy_message(), message);
+    }
+}
+
+
+#[test]
+fn health_recovery_keeps_the_startup_connection() {
+    let mut s = State::default();
+    s.first_run_start(
+        Config {
+            base_url: "http://127.0.0.1:9".into(),
+            token: Some("boot-token".into()),
+            device_id: "device".into(),
+            client_instance_id: "client".into(),
+            seed: 0,
+            host_local: None,
+        },
+        std::sync::Arc::new(|| {}),
+    );
+    for _ in 0..5 {
+        s.first_run_replied(Ask::Health, Err(HttpError::Network("down".into())));
+    }
+    let projects = |s: &State| asked(s).iter().filter(|ask| **ask == Ask::Projects { submitted: false }).count();
+    assert_eq!(projects(&s), 1, "the startup timeout probes the token once");
+    s.first_run_replied(Ask::Projects { submitted: false }, Err(HttpError::Network("down".into())));
+    assert_eq!(s.first_run.connect_attempts, 1, "the shell opened its one startup link");
+    let projects_before_recovery = projects(&s);
+    s.first_run_tick(30.0);
+    s.first_run_replied(Ask::Health, Ok(json!({ "status": "ok", "remotePolicy": "view-only", "allowRemoteWrites": false })));
+    assert_eq!(projects(&s), projects_before_recovery, "health recovery does not repeat the boot probe");
+    assert_eq!(s.first_run.connect_attempts, 1, "health recovery does not replace the live startup link");
+    assert_eq!(s.first_run.remote_policy.as_deref(), Some("view-only"));
+    assert_eq!(s.first_run.writes, model::setup::Writes::Refused);
+}
+
+#[test]
+fn failed_health_retries_preserve_the_live_startup_connection() {
+    let mut s = State::default();
+    s.first_run_start(
+        Config {
+            base_url: "http://127.0.0.1:9".into(),
+            token: Some("boot-token".into()),
+            device_id: "device".into(),
+            client_instance_id: "client".into(),
+            seed: 0,
+            host_local: None,
+        },
+        std::sync::Arc::new(|| {}),
+    );
+    for _ in 0..5 {
+        s.first_run_replied(Ask::Health, Err(HttpError::Network("down".into())));
+    }
+    let projects = |s: &State| asked(s).iter().filter(|ask| **ask == Ask::Projects { submitted: false }).count();
+    assert_eq!(projects(&s), 1, "the startup timeout probes the token once");
+    s.first_run_replied(Ask::Projects { submitted: false }, Err(HttpError::Network("down".into())));
+    assert_eq!(s.first_run.connect_attempts, 1, "the shell opened its one startup link");
+    s.status = client::link::Status::Live;
+    let auth = s.first_run.auth;
+    for now in [30.0, 60.0, 90.0] {
+        s.first_run_tick(now);
+        s.first_run_replied(Ask::Health, Err(HttpError::Network("down".into())));
+        assert_eq!(projects(&s), 1);
+        assert_eq!(s.first_run.auth, auth);
+        assert_eq!(s.first_run.connect_attempts, 1);
+        assert_eq!(s.status, client::link::Status::Live);
+    }
+}
+
+#[test]
+fn policy_retry_resolves_after_startup_timeout() {
+    let mut s = web();
+    for _ in 0..5 {
+        s.first_run_replied(Ask::Health, Err(HttpError::Network("down".into())));
+    }
+    assert!(!s.remote_controls_allowed());
+    assert!(!s.remote_writes_allowed());
+    assert_eq!(s.remote_policy_message(), "");
+    let health_requests = asked(&s).iter().filter(|ask| **ask == Ask::Health).count();
+    s.first_run_tick(29.0);
+    assert_eq!(asked(&s).iter().filter(|ask| **ask == Ask::Health).count(), health_requests);
+    s.first_run_tick(30.0);
+    assert_eq!(asked(&s).iter().filter(|ask| **ask == Ask::Health).count(), health_requests + 1);
+    s.first_run_replied(Ask::Health, Ok(json!({"status":"ok"})));
+    assert!(s.remote_controls_allowed());
+    assert!(s.remote_writes_allowed());
 }

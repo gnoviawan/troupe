@@ -73,6 +73,8 @@ mod reopen_switch;
 mod restart;
 #[cfg(test)]
 mod restart_tests;
+#[cfg(test)]
+mod reopen_prompt_tests;
 mod restore;
 #[cfg(test)]
 mod restore_tests;

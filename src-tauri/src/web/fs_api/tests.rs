@@ -1860,3 +1860,24 @@ fn listed_paths_drop_the_windows_verbatim_prefix() {
     let entry = entry_dto(Path::new(r"\\?\C:\work"), "src".into(), None);
     assert!(!entry.path.starts_with(r"\\?\"), "a picker row shows the plain path: {}", entry.path);
 }
+
+#[tokio::test]
+async fn real_write_consumes_legacy_and_host_local_proofs_separately() {
+    for host_local in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("proof.txt");
+        let state = test_state_with_host_local_credential();
+        let mut headers = HeaderMap::new();
+        if host_local {
+            headers = host_local_headers();
+        } else {
+            headers.insert("authorization", HeaderValue::from_static("Bearer remote-bearer-token"));
+        }
+        headers.insert(COMMAND_ID_HEADER, HeaderValue::from_static("auth-proof-write"));
+        let response = write(State(state), ConnectInfo("127.0.0.1:8080".parse().unwrap()), headers,
+            Json(WriteRequest { path: path.to_str().unwrap().into(), content: "proof consumed".into(), expected: None })).await.into_response();
+        let bytes = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["success"], true);
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "proof consumed");
+    }
+}

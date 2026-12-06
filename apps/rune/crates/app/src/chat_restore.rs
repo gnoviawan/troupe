@@ -1,0 +1,389 @@
+//! Restored chat tabs (`useChatRehydrate`, `useIdleStopAutoResume`). Only a chat tab the view
+//! draws reopens from history; a hidden one waits until it shows, so no agent starts for it in
+//! the background. A restore that fails or stalls says so with Retry, a tab whose chat has no
+//! history offers Close tab, and a chat the idle reaper stopped keeps its composer and resumes
+//! on the first keystroke or send.
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+
+use model::acp::types::SessionStatus;
+use model::acp::{Effect, Event, OpenHistoryRequest};
+use model::workspace::Tab;
+use rune::{El, col, text};
+use theme::Tokens;
+use ui::type_::sans;
+
+use crate::State;
+
+/// `REHYDRATE_WATCHDOG_MS`: a restore with no session after this long shows Retry.
+pub const RESTORE_WATCHDOG_S: f64 = 30.0;
+/// The open settled without installing the chat.
+pub const NOT_FINISHED: &str = "The chat did not finish opening.";
+/// The watchdog ran out.
+pub const TOO_LONG: &str = "Restoring this chat is taking longer than expected.";
+/// `AUTO_RESUME_FAILED_QUEUED_TOAST`.
+pub const AUTO_RESUME_FAILED_QUEUED: &str = "Could not resume this chat. Your message is still queued — use Resume chat.";
+
+/// Restore and automatic-resume opens: "RS" in the high bytes, then a sequence.
+const REQUEST_BASE: u64 = 0x5253_0000_0000;
+
+pub(crate) fn is_request(request: u64) -> bool {
+    (REQUEST_BASE..REQUEST_BASE + (1 << 32)).contains(&request)
+}
+
+/// Why a request was opened.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Why {
+    /// A restored tab showing.
+    Restore(String),
+    /// A stopped chat's first keystroke or send.
+    AutoResume(String),
+}
+
+#[derive(Default)]
+pub struct ChatRestore {
+    seq: u64,
+    opens: BTreeMap<u64, Why>,
+    /// Per chat, when its restore began on the frame clock, until the chat installs.
+    started: BTreeMap<String, f64>,
+    /// Per chat, why its restore failed (`rehydrateError`), until Retry.
+    errors: BTreeMap<String, String>,
+    /// The chats open in any tree at the last sync, parked projects' included, so a closed
+    /// tab is told apart from one a project switch hid.
+    open: BTreeSet<String>,
+    /// Resumable stopped chats whose draft was empty at the last render (`draftEmptyRef`):
+    /// the first user edit or paste into one starts its resume.
+    empty_drafts: RefCell<BTreeSet<String>>,
+}
+
+impl ChatRestore {
+    /// The composer's render: whether the chat's draft is empty while its stop is resumable.
+    pub(crate) fn note_draft(&self, session_id: &str, empty: bool) {
+        let mut drafts = self.empty_drafts.borrow_mut();
+        if empty {
+            drafts.insert(session_id.to_owned());
+        } else {
+            drafts.remove(session_id);
+        }
+    }
+
+    /// Whether the chat's restore is waiting for its session (the watchdog runs).
+    #[must_use]
+    pub fn restoring(&self, session_id: &str) -> bool {
+        self.started.contains_key(session_id)
+    }
+
+    /// The restore failure the chat's tab shows instead of "Loading chat…".
+    #[must_use]
+    pub fn error(&self, session_id: &str) -> Option<&str> {
+        self.errors.get(session_id).map(String::as_str)
+    }
+}
+
+impl State {
+    fn open_request(&mut self, why: Why) -> u64 {
+        let restore = &mut self.chat.restore;
+        restore.seq += 1;
+        let request = REQUEST_BASE + restore.seq;
+        restore.opens.insert(request, why);
+        request
+    }
+
+    /// The open chat tabs' sessions, the quick chat view's chat among them.
+    pub(crate) fn open_chat_tabs(&self) -> Vec<String> {
+        model::workspace::leaves(self.workspace.root())
+            .into_iter()
+            .flat_map(|leaf| leaf.tabs.iter().cloned())
+            .chain(self.quick_chat_tab())
+            .filter_map(|tab| match tab {
+                Tab::AgentChat { session_id, .. } => Some(session_id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// `useChatRehydrate`'s effect for each open chat tab the last view build drew
+    /// (`ChatUi::drawn`): a tab the workspace marks active but something covers (the quick
+    /// chat view, an SSH workspace) is not drawn, so it starts no agent (`isVisible`). A drawn
+    /// tab whose chat is missing or errored reopens from history, once per attempt; a chat
+    /// that lands `active` resets the attempt, so a later crash reopens it again.
+    pub(crate) fn restore_shown_chats(&mut self, tabs: &[String]) {
+        let drawn = self.drawn_chats();
+        for session in tabs {
+            if !drawn.contains(session) || self.chat.restore.errors.contains_key(session) {
+                continue;
+            }
+            match self.chat.acp.sessions.get(session).map(|x| &x.status) {
+                Some(SessionStatus::Error) | None => {}
+                Some(status) => {
+                    // Only a landed `active` resets: a mid-open `closed` must not re-fire.
+                    if *status == SessionStatus::Active {
+                        self.chat.requested.remove(session);
+                    }
+                    continue;
+                }
+            }
+            if !self.chat.requested.contains(session) {
+                self.restore_chat(session);
+            }
+        }
+    }
+
+    /// Every open chat tab's session: the tree on screen, every parked project's tree (it
+    /// stays mounted, `useMountedProjectIds`) and the quick chat view.
+    fn chats_open_anywhere(&self) -> BTreeSet<String> {
+        std::iter::once(self.workspace.root())
+            .chain(self.workspace.store.parked_trees.values().map(|tree| &tree.root))
+            .flat_map(model::workspace::leaves)
+            .flat_map(|leaf| leaf.tabs.iter().cloned())
+            .chain(self.quick_chat_tab())
+            .filter_map(|tab| match tab {
+                Tab::AgentChat { session_id, .. } => Some(session_id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Closed chat tabs drop their restore (the panel unmounts): no watchdog fires for them,
+    /// a pending open no longer settles into a failure, and a reopened tab starts afresh. A
+    /// tab a project switch parked stays open and keeps its restore. The model's open itself
+    /// runs on, as React's store open does after the panel's `cancelled` flag is set.
+    pub(crate) fn forget_closed_restores(&mut self) {
+        let open = self.chats_open_anywhere();
+        let before = std::mem::replace(&mut self.chat.restore.open, open);
+        let closed: Vec<String> = before.difference(&self.chat.restore.open).cloned().collect();
+        for session in &closed {
+            let restore = &mut self.chat.restore;
+            let pending = restore.opens.len();
+            restore.opens.retain(|_, why| !matches!(why, Why::Restore(id) if id == session));
+            let had = restore.started.remove(session).is_some()
+                | restore.errors.remove(session).is_some()
+                | (restore.opens.len() != pending);
+            if had {
+                log::debug!("[chat] a chat tab closed; dropping its restore");
+            }
+            self.chat.requested.remove(session);
+        }
+    }
+
+    /// Opens a shown chat tab's session from its history through the model.
+    pub(crate) fn restore_chat(&mut self, session_id: &str) {
+        self.chat.requested.insert(session_id.to_owned());
+        self.chat.restore.errors.remove(session_id);
+        self.chat.restore.started.insert(session_id.to_owned(), self.now);
+        let request = self.open_request(Why::Restore(session_id.to_owned()));
+        log::info!("[chat] restore a chat tab");
+        self.acp_step(Event::OpenHistorySession(OpenHistoryRequest(session_id.to_owned(), None, request)));
+    }
+
+    /// The failed restore's Retry (`retryRehydrate`).
+    pub(crate) fn retry_restore(&mut self, session_id: &str) {
+        log::info!("[chat] retry a failed restore");
+        self.restore_chat(session_id);
+    }
+
+    /// The unavailable chat's Close tab.
+    pub(crate) fn close_unavailable_chat(&mut self, session_id: &str) {
+        let tab = model::workspace::leaves(self.workspace.root())
+            .into_iter()
+            .flat_map(|leaf| leaf.tabs.iter())
+            .find(|tab| matches!(tab, Tab::AgentChat { session_id: id, .. } if id == session_id))
+            .map(|tab| tab.id().to_owned());
+        if let Some(tab) = tab {
+            log::info!("[chat] close an unavailable chat's tab");
+            self.workspace.close(&tab);
+        } else if self.quick_chat_tab().is_some_and(|tab| matches!(tab, Tab::AgentChat { session_id: id, .. } if id == session_id)) {
+            self.leave_quick_view("unavailable-chat.close");
+        }
+        self.chat.restore.errors.remove(session_id);
+        self.chat.restore.started.remove(session_id);
+    }
+
+    /// Runs a restore or automatic-resume answer.
+    pub(crate) fn run_restore_effect(&mut self, effect: Effect) {
+        let (request, rejected) = match effect {
+            Effect::ActionResolved { request, .. } => (request, None),
+            Effect::ActionRejected { request: Some(request), message } => (request, Some(message)),
+            _ => return,
+        };
+        match self.chat.restore.opens.remove(&request) {
+            Some(Why::Restore(session_id)) => self.restore_settled(session_id, rejected),
+            Some(Why::AutoResume(session_id)) => self.auto_resume_settled(&session_id, rejected),
+            None => {}
+        }
+    }
+
+    /// `useChatRehydrate`'s settle: an open that leaves no chat behind shows Retry.
+    fn restore_settled(&mut self, session_id: String, rejected: Option<String>) {
+        let installed = self.chat.acp.sessions.contains_key(&session_id);
+        if installed || self.chat.acp.history_opening(&session_id) {
+            return;
+        }
+        self.chat.restore.started.remove(&session_id);
+        let why = match rejected {
+            Some(message) => {
+                log::warn!("[chat] restoring a chat tab failed");
+                message
+            }
+            None => {
+                log::warn!("[chat] a chat tab's restore settled without a session; showing Retry");
+                NOT_FINISHED.to_owned()
+            }
+        };
+        self.chat.restore.errors.insert(session_id, why);
+    }
+
+    /// The restore watchdog: a restore still without its chat after
+    /// [`RESTORE_WATCHDOG_S`] shows Retry. Returns whether it fired and when it is next due.
+    pub(crate) fn restore_tick(&mut self, now: f64) -> (bool, Option<f64>) {
+        let restore = &mut self.chat.restore;
+        let sessions = &self.chat.acp.sessions;
+        restore.started.retain(|id, _| !sessions.contains_key(id));
+        let due: Vec<String> =
+            restore.started.iter().filter(|(_, at)| now - **at >= RESTORE_WATCHDOG_S).map(|(id, _)| id.clone()).collect();
+        for session_id in &due {
+            log::warn!("[chat] a chat tab's restore produced no session in {RESTORE_WATCHDOG_S} s; showing Retry");
+            restore.started.remove(session_id);
+            restore.errors.insert(session_id.clone(), TOO_LONG.to_owned());
+        }
+        let next = restore.started.values().map(|at| at + RESTORE_WATCHDOG_S).reduce(f64::min);
+        (!due.is_empty(), next)
+    }
+
+    /// `isResumableStop`: the chat stopped cleanly (closed, in the history, not signed out,
+    /// no failed resume) and its automatic resume has not failed. Its composer stays and the
+    /// stopped dock hides.
+    pub(crate) fn resumable_stop(&self, session_id: &str) -> bool {
+        let acp = &self.chat.acp;
+        let Some(session) = acp.sessions.get(session_id) else { return false };
+        let error = session.last_error.as_ref().and_then(Option::as_deref);
+        session.status == SessionStatus::Closed
+            && self.chat.loaded.contains(session_id)
+            && self.in_history(session_id) == Some(true)
+            // A discovered chat reopens through its own path (`!hasDiscoveredReopenContext`).
+            && !self.chats.get(session_id).is_some_and(|c| c.discovered)
+            && !acp.launching_session_ids.contains_key(session_id)
+            && error != Some(crate::chat_lifecycle::CODEX_SIGNED_OUT)
+            && !model::acp::queries::is_resume_failure_error(error)
+    }
+
+    /// `hasHistoryEntry`: whether the host's chat list holds the chat. Before that list has
+    /// loaded, a row the app indexed itself counts, and absence proves nothing (`None`).
+    pub(crate) fn in_history(&self, session_id: &str) -> Option<bool> {
+        if self.chats.is_loaded {
+            return Some(self.chats.get(session_id).is_some());
+        }
+        let indexed = self.chat.acp.session_index.iter().any(|e| e.get("id").and_then(serde_json::Value::as_str) == Some(session_id));
+        indexed.then_some(true)
+    }
+
+    /// `useComposerDraftStart`: the first user edit that leaves text in an empty draft, or a
+    /// paste into one, starts the stopped chat's resume. A seeded or restored draft never does.
+    pub(crate) fn draft_started(&mut self, host: &crate::composer::Host, paste: bool) {
+        let crate::composer::Host::Chat(session_id) = host else { return };
+        if !self.chat.restore.empty_drafts.borrow().contains(session_id) {
+            return;
+        }
+        if !paste && self.draft(host).is_none_or(|d| d.edit.text.is_empty()) {
+            return;
+        }
+        self.chat.restore.empty_drafts.borrow_mut().remove(session_id);
+        self.start_auto_resume(session_id);
+    }
+
+    /// `startAutoResume`: the first keystroke or a send into a resumable stopped chat reopens
+    /// it; a send meanwhile queues until the agent is back. One attempt per stop: while it
+    /// runs a second start joins it, and once it fails the recorded resume error ends the
+    /// resumable stop.
+    pub(crate) fn start_auto_resume(&mut self, session_id: &str) {
+        let pending = self.chat.restore.opens.values().any(|why| matches!(why, Why::AutoResume(id) if id == session_id));
+        if pending || !self.resumable_stop(session_id) {
+            return;
+        }
+        // An open already in flight (a rail click) takes this request as one more waiter, so
+        // its end settles the automatic resume too and nothing is read twice.
+        log::info!("[chat] resume a stopped chat on user input");
+        let request = self.open_request(Why::AutoResume(session_id.to_owned()));
+        self.acp_step(Event::OpenHistorySession(OpenHistoryRequest(session_id.to_owned(), None, request)));
+    }
+
+    /// The automatic resume's open ended: a chat still stopped records why, so the stopped
+    /// dock and its Resume chat come back; a message left queued says so.
+    fn auto_resume_settled(&mut self, session_id: &str, rejected: Option<String>) {
+        let Some(session) = self.chat.acp.sessions.get(session_id) else { return };
+        if session.status != SessionStatus::Closed {
+            return;
+        }
+        let recorded = model::acp::queries::is_resume_failure_error(session.last_error.as_ref().and_then(Option::as_deref));
+        let queued = self.chat.acp.prompt_queues.get(session_id).map_or(0, Vec::len);
+        log::warn!(
+            "[chat] automatic resume of a stopped chat did not reconnect ({}; {queued} queued); manual Resume chat offered",
+            if rejected.is_some() || recorded { "resume error" } else { "no live agent" }
+        );
+        if !recorded {
+            let reason = crate::chat_lifecycle::RESUME_FAILED_REASON.to_owned();
+            self.acp_step(Event::MarkResumeFailed(session_id.to_owned(), reason));
+        }
+        if queued > 0 {
+            self.toasts.push(self.now, ui::overlay::ToastKind::Error, AUTO_RESUME_FAILED_QUEUED, None);
+        }
+    }
+}
+
+/// The tab body of a chat not loaded yet: "Loading chat…", or once its restore failed "Failed
+/// to restore chat." with Retry, or "This chat is unavailable." with Close tab when the history
+/// has no such chat.
+pub(crate) fn unloaded_body(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> El {
+    let c = &t.colors;
+    let Some(error) = s.chat.restore.error(session_id) else {
+        return col().key(format!("chat-loading-{session_id}")).w_full().grow(1.0).min_h(0.0).center().child(
+            text("Loading chat…").font(sans(13.0, 400.0, 20.0)).color(c.muted_foreground),
+        );
+    };
+    // Unavailable only once the host's loaded list lacks the chat; before that, Retry.
+    let indexed = s.in_history(session_id) != Some(false);
+    let (title, detail, action, key) = if indexed {
+        ("Failed to restore chat.", error.to_owned(), "Retry", "retry")
+    } else {
+        (
+            "This chat is unavailable.",
+            "The session no longer exists. Close this tab, or open another chat from history.".to_owned(),
+            "Close tab",
+            "close",
+        )
+    };
+    // `text-sm` title, `text-xs` detail; the phone's 15 px floor and 44 px target.
+    let (font, line, small, small_line) = if phone { (15.0, 20.0, 15.0, 20.0) } else { (14.0, 20.0, 12.0, 16.0) };
+    let size = if phone { ui::base::ButtonSize::Touch } else { ui::base::ButtonSize::Sm };
+    let id = session_id.to_owned();
+    let button = ui::base::Button::new(action)
+        .variant(ui::base::ButtonVariant::Outline)
+        .size(size)
+        .build(t)
+        .key(format!("chat-restore-{key}-{session_id}"))
+        .on_press(move |s: &mut State| {
+            if indexed {
+                s.retry_restore(&id);
+            } else {
+                s.close_unavailable_chat(&id);
+            }
+        });
+    col()
+        .key(format!("chat-restore-failed-{session_id}"))
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .center()
+        .gap(12.0)
+        .child(
+            col()
+                .max_w(448.0)
+                .px(24.0)
+                .gap(4.0)
+                .items_center()
+                .child(text(title).font(sans(font, 400.0, line)).color(c.foreground))
+                .child(text(detail).font(sans(small, 400.0, small_line)).color(c.muted_foreground).wrap()),
+        )
+        .child(button)
+}

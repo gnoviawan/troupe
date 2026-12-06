@@ -8,6 +8,7 @@ description = "Troupe's Rune app root: connects to a Troupe server and draws the
 [dependencies]
 client = { path = "../client" }
 log = "0.4"
+url = "2"
 troupe-editor = { path = "../editor" }
 troupe-flow = { path = "../flow" }
 model = { path = "../model" }

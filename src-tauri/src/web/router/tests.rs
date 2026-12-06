@@ -2158,3 +2158,279 @@ async fn server_config_post_allows_remote_origin_with_writes_opted_in() {
     let parsed = body_json(resp).await;
     assert_eq!(parsed["data"]["ok"], true, "{parsed}");
 }
+
+#[tokio::test]
+async fn tunnel_status_refuses_ungated_proxy_origin() {
+    let dir = TempDir::new("tunnel-status-static");
+    let state_dir = TempDir::new("tunnel-status-state");
+    let response = standalone_router(dir.path(), state_dir.path(), None, false)
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/server/tunnel/status")
+                .header("origin", "https://proxy.example")
+                .extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 54321))))
+                .body(Body::empty())
+                .expect("build request"),
+        )
+        .await
+        .expect("router response");
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn tunnel_save_refuses_ungated_proxy_origin_without_persisting() {
+    let dir = TempDir::new("tunnel-save-static");
+    let state_dir = TempDir::new("tunnel-save-state");
+    let response = standalone_router(dir.path(), state_dir.path(), None, false)
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/server/tunnel")
+                .header("origin", "https://proxy.example")
+                .header("content-type", "application/json")
+                .extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 54321))))
+                .body(Body::from(r#"{"mode":"external","url":"https://x.example"}"#))
+                .expect("build request"),
+        )
+        .await
+        .expect("router response");
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert!(!state_dir.path().join("remote/routes.json").exists());
+}
+
+const TUNNEL_HOST_LOCAL_CREDENTIAL: &str = "tunnel-host-local-test-credential";
+const TUNNEL_BEARER: &str = "tunnel-remote-bearer";
+
+fn tunnel_test_auth() -> Arc<WebAuth> {
+    let gate = WebAuth::new(crate::web::auth::WebAuthToken::new(TUNNEL_BEARER).expect("non-empty"));
+    gate.set_host_local_credential(
+        crate::web::auth::WebAuthToken::new(TUNNEL_HOST_LOCAL_CREDENTIAL).expect("non-empty"),
+    );
+    Arc::new(gate)
+}
+
+fn standalone_router_with_tunnel_controls(
+    dir: &Path,
+    state_dir: &Path,
+    web_auth: Option<Arc<WebAuth>>,
+    allow_remote_writes: bool,
+) -> (Router, Arc<crate::web::listeners_api::Listeners>) {
+    let acp = Arc::new(AcpManager::new(vec![]));
+    let pty = crate::web::test_pty_manager();
+    let relay = Arc::new(WsRelaySink::new());
+    let registry = Arc::new(crate::web::project_registry::ProjectRegistry::new());
+    let store = Arc::new(
+        WebStore::open(
+            state_dir.join("store.json"),
+            crate::web::store::StorePolicy::default(),
+        )
+        .expect("open test web store"),
+    );
+    let listeners = Arc::new(crate::web::listeners_api::Listeners::new(
+        crate::web::listeners_api::ListenerParts {
+            acp: Arc::clone(&acp),
+            pty: Arc::clone(&pty),
+            relay: Arc::clone(&relay),
+            registry: Arc::clone(&registry),
+            acp_catalog: None,
+            acp_install: None,
+            store,
+            state_dir: state_dir.to_path_buf(),
+            allow_remote_writes,
+            remote_policy: crate::web::host_policy::current(),
+            rune_client: crate::web::assets::rune::RuneClient::Off,
+        },
+    ));
+    relay.set_listeners(Some(Arc::clone(&listeners)));
+    let app = router_with_static(
+        acp,
+        pty,
+        relay,
+        registry,
+        dir,
+        allow_remote_writes,
+        false,
+        web_auth,
+        OriginPolicy::default(),
+        Some(admin_ctx(state_dir)),
+    );
+    (app, listeners)
+}
+
+fn tunnel_save_request(peer: SocketAddr, host_local: bool, proxied: bool) -> Request<Body> {
+    let builder = Request::builder()
+        .method("POST")
+        .uri("/server/tunnel")
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {TUNNEL_BEARER}"))
+        .extension(ConnectInfo(peer));
+    let builder = if host_local {
+        builder.header(
+            troupe_protocol::HOST_LOCAL_HEADER,
+            TUNNEL_HOST_LOCAL_CREDENTIAL,
+        )
+    } else {
+        builder
+    };
+    let builder = if proxied {
+        builder.header("x-forwarded-for", "203.0.113.8")
+    } else {
+        builder
+    };
+    builder
+        .body(Body::from(r#"{"mode":"external","url":"https://x.example"}"#))
+        .expect("build tunnel save request")
+}
+
+#[tokio::test]
+async fn tunnel_save_refuses_a_proxied_loopback_bearer() {
+    let dir = TempDir::new("tunnel-save-proxied-static");
+    let state_dir = TempDir::new("tunnel-save-proxied-state");
+    let (app, listeners) = standalone_router_with_tunnel_controls(
+        dir.path(),
+        state_dir.path(),
+        Some(tunnel_test_auth()),
+        true,
+    );
+    let bearer_only = app
+        .clone()
+        .oneshot(
+            tunnel_save_request(SocketAddr::from(([127, 0, 0, 1], 54321)), false, true),
+        )
+        .await
+        .expect("router response");
+    let parsed = body_json(bearer_only).await;
+    assert_eq!(parsed["success"], false, "{parsed}");
+    assert_eq!(parsed["code"], "FORBIDDEN");
+
+    let proxied_host_local = app
+        .oneshot(
+            tunnel_save_request(SocketAddr::from(([127, 0, 0, 1], 54321)), true, true),
+        )
+        .await
+        .expect("router response");
+    let parsed = body_json(proxied_host_local).await;
+    assert_eq!(parsed["success"], false, "{parsed}");
+    assert_eq!(parsed["code"], "FORBIDDEN");
+    assert!(!state_dir.path().join("remote/routes.json").exists());
+    listeners.stop_all().await;
+}
+
+#[tokio::test]
+async fn tunnel_save_refuses_host_local_proof_from_a_non_loopback_peer() {
+    let dir = TempDir::new("tunnel-save-remote-static");
+    let state_dir = TempDir::new("tunnel-save-remote-state");
+    let (app, listeners) = standalone_router_with_tunnel_controls(
+        dir.path(),
+        state_dir.path(),
+        Some(tunnel_test_auth()),
+        true,
+    );
+    let response = app
+        .oneshot(tunnel_save_request(
+            SocketAddr::from(([192, 0, 2, 8], 54321)),
+            true,
+            false,
+        ))
+        .await
+        .expect("router response");
+    let parsed = body_json(response).await;
+    assert_eq!(parsed["success"], false, "{parsed}");
+    assert_eq!(parsed["code"], "FORBIDDEN");
+    assert!(!state_dir.path().join("remote/routes.json").exists());
+    listeners.stop_all().await;
+}
+
+#[tokio::test]
+async fn tunnel_save_allows_the_host_local_header_from_direct_loopback() {
+    let dir = TempDir::new("tunnel-save-hostlocal-static");
+    let state_dir = TempDir::new("tunnel-save-hostlocal-state");
+    let (app, listeners) = standalone_router_with_tunnel_controls(
+        dir.path(),
+        state_dir.path(),
+        Some(tunnel_test_auth()),
+        false,
+    );
+    let response = app
+        .oneshot(tunnel_save_request(
+            SocketAddr::from(([127, 0, 0, 1], 54321)),
+            true,
+            false,
+        ))
+        .await
+        .expect("router response");
+    let parsed = body_json(response).await;
+    assert_eq!(parsed["success"], true, "{parsed}");
+    assert_eq!(parsed["data"]["tunnelMode"]["mode"], "external");
+    assert!(state_dir.path().join("remote/routes.json").exists());
+    listeners.stop_all().await;
+}
+
+fn tunnel_status_request(peer: SocketAddr) -> Request<Body> {
+    Request::builder()
+        .method("POST")
+        .uri("/server/tunnel/status")
+        .header("authorization", format!("Bearer {TUNNEL_BEARER}"))
+        .extension(ConnectInfo(peer))
+        .body(Body::empty())
+        .expect("build tunnel status request")
+}
+
+#[tokio::test]
+async fn tunnel_status_reads_for_a_view_only_remote_client_without_secrets() {
+    let dir = TempDir::new("tunnel-status-read-static");
+    let state_dir = TempDir::new("tunnel-status-read-state");
+    let (app, listeners) = standalone_router_with_tunnel_controls(
+        dir.path(),
+        state_dir.path(),
+        Some(tunnel_test_auth()),
+        false,
+    );
+    listeners
+        .start_tunnel(Some(crate::remote::TunnelMode::External {
+            url: "https://troupe.example.com".to_string(),
+        }))
+        .await
+        .expect("start external tunnel advertisement");
+
+    let response = app
+        .oneshot(tunnel_status_request(SocketAddr::from(([192, 0, 2, 8], 54321))))
+        .await
+        .expect("router response");
+    let parsed = body_json(response).await;
+    assert_eq!(parsed["success"], true, "{parsed}");
+    assert_eq!(parsed["data"]["tunnelMode"]["mode"], "external");
+    assert_eq!(parsed["data"]["tunnel"], "https://troupe.example.com");
+    assert_eq!(parsed["data"]["tunnelRunning"], true);
+    assert!(
+        !parsed.to_string().contains("#token="),
+        "read status must not disclose a share token: {parsed}"
+    );
+    listeners.stop_all().await;
+}
+
+#[tokio::test]
+async fn tunnel_share_requires_the_same_direct_host_proof_as_save() {
+    let dir = TempDir::new("tunnel-share-static");
+    let state_dir = TempDir::new("tunnel-share-state");
+    let (app, listeners) = standalone_router_with_tunnel_controls(
+        dir.path(), state_dir.path(), Some(tunnel_test_auth()), true,
+    );
+    for (peer, proof, proxy, allowed) in [
+        (SocketAddr::from(([127, 0, 0, 1], 54321)), false, false, false),
+        (SocketAddr::from(([127, 0, 0, 1], 54321)), true, true, false),
+        (SocketAddr::from(([192, 0, 2, 8], 54321)), true, false, false),
+        (SocketAddr::from(([127, 0, 0, 1], 54321)), true, false, true),
+    ] {
+        let mut request = tunnel_save_request(peer, proof, proxy);
+        *request.uri_mut() = "/server/tunnel/share".parse().unwrap();
+        let response = app.clone().oneshot(request).await.expect("router response");
+        let parsed = body_json(response).await;
+        assert_eq!(parsed["success"], allowed, "{parsed}");
+        if !allowed {
+            assert_eq!(parsed["code"], "FORBIDDEN");
+        }
+    }
+    listeners.stop_all().await;
+}

@@ -1394,5 +1394,163 @@
         "carrier": "terminal/ws"
       }
     }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "get_auth_status",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/auth/principal.rs approval status poll",
+    "frame": {
+      "id": "req-auth-status",
+      "type": "get_auth_status",
+      "payload": {}
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "get_auth_status",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/auth/principal.rs approval status reply",
+    "frame": {
+      "id": "req-auth-status",
+      "ok": true,
+      "payload": {
+        "deviceId": "device-pending",
+        "approval": "pending",
+        "access": "view-only"
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "authenticate.device",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/auth/challenge.rs signed device authenticate reply",
+    "frame": {
+      "id": "req-device-auth",
+      "ok": true,
+      "payload": {
+        "version": 2,
+        "host": {
+          "id": "host-fixture",
+          "displayName": "Fixture host",
+          "publicSpki": "host-key",
+          "generation": 1
+        },
+        "device": {
+          "id": "device-approved",
+          "approval": "approved",
+          "access": "full-control"
+        },
+        "capabilities": {
+          "write": true,
+          "hostLocal": false
+        }
+      }
+    }
+  },
+  {
+    "file": "terminal-request.json",
+    "name": "get_auth_status",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/auth/principal.rs approval status poll",
+    "frame": {
+      "id": "term-auth-status",
+      "type": "get_auth_status",
+      "payload": {}
+    }
+  },
+  {
+    "file": "terminal-reply.json",
+    "name": "get_auth_status",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/auth/principal.rs approval status reply",
+    "frame": {
+      "id": "term-auth-status",
+      "success": true,
+      "data": {
+        "deviceId": "device-pending",
+        "approval": "pending",
+        "access": "view-only"
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "authenticate.routes",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/auth/challenge.rs Challenge::authenticate",
+    "frame": {
+      "id": "routes-auth",
+      "ok": true,
+      "payload": {
+        "version": 2,
+        "host": {
+          "id": "host",
+          "displayName": "Troupe",
+          "publicSpki": "key",
+          "generation": 1
+        },
+        "device": {
+          "id": "device",
+          "approval": "approved",
+          "access": "view-only"
+        },
+        "capabilities": {
+          "write": false,
+          "hostLocal": false
+        },
+        "routes": [
+          {
+            "url": "http://192.168.1.20:7777",
+            "kind": "lan",
+            "source": "advertised"
+          },
+          {
+            "url": "https://troupe.example.com",
+            "kind": "tunnel",
+            "source": "advertised"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "file": "ws-event.json",
+    "name": "routes.changed",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/auth/routes.rs advertised route updates",
+    "frame": {
+      "sid": null,
+      "seq": 0,
+      "type": "routes.changed",
+      "payload": {
+        "routes": [
+          {
+            "url": "https://troupe.example.com",
+            "kind": "tunnel",
+            "source": "advertised"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "file": "terminal-control-frame.json",
+    "name": "routes.changed",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/auth/routes.rs advertised route updates",
+    "frame": {
+      "type": "routes.changed",
+      "payload": {
+        "routes": [
+          {
+            "url": "https://troupe.example.com",
+            "kind": "tunnel",
+            "source": "advertised"
+          }
+        ]
+      }
+    }
   }
 ]

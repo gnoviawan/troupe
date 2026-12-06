@@ -40,7 +40,7 @@ fn ts_command_classes() -> BTreeMap<String, (String, Option<String>)> {
             let (kind, replay) = rest.trim_end_matches([',', ']']).split_once(", ")?;
             let unquote = |text: &str| text.trim_matches('\'').to_string();
             let replay = (replay != "null").then(|| unquote(replay));
-            Some((name.to_string(), (unquote(kind), replay)))
+            Some((unquote(name), (unquote(kind), replay)))
         })
         .collect()
 }

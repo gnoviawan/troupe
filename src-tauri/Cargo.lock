@@ -4892,6 +4892,7 @@ dependencies = [
  "cfg-if",
  "cfg_aliases 0.2.2",
  "libc",
+ "memoffset 0.9.1",
 ]
 
 [[package]]
@@ -8929,6 +8930,7 @@ dependencies = [
  "log",
  "memchr",
  "minisign-verify",
+ "nix 0.31.3",
  "notify",
  "notify-rust",
  "oauth2",
