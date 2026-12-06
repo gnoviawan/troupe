@@ -38,6 +38,7 @@ interface HostConn {
 
 class FakeHost {
   conns: HostConn[] = []
+  authPayloads: Array<Record<string, unknown>> = []
   hold = new Set<string>()
   private held: Array<{ conn: HostConn; id: string; type: string }> = []
 
@@ -63,6 +64,10 @@ class FakeHost {
     return conn
   }
 
+  greet(conn: HostConn): void {
+    conn.emit({ sid: null, seq: 0, type: 'auth_required', payload: {} })
+  }
+
   onFrame(conn: HostConn, text: string): void {
     const frame = JSON.parse(text) as Frame
     conn.received.push(frame)
@@ -71,6 +76,10 @@ class FakeHost {
       return
     }
     switch (frame.type) {
+      case 'authenticate':
+        this.authPayloads.push(frame.payload)
+        conn.emit({ id: frame.id, ok: true, payload: { historyMode: 'live_only' } })
+        return
       case 'subscribe':
         conn.emit({
           id: frame.id,
@@ -107,6 +116,9 @@ class ProbeSocket {
         this.readyState = 3
         this.onclose?.({ code, reason, wasClean: true })
       }
+    })
+    queueMicrotask(() => {
+      if (this.readyState === 1) host.greet(this.conn)
     })
   }
 
@@ -220,6 +232,30 @@ describe('WsAcpTransport saved-host routes', () => {
     expect(host.conns[0].ended).toBe(true)
     expect(winnerSends[0].id).not.toBe(firstRouteSends[0].id)
 
+    transport.dispose()
+  })
+
+  it('uses the unchanged page-origin legacy handshake when no host is saved', async () => {
+    const host = new FakeHost()
+    const routeProbe = vi.fn<RouteProbe<WebSocket>>()
+    const transport = new WsAcpTransport({
+      url: 'ws://origin.test/ws',
+      WebSocketImpl: class OriginSocket extends ProbeSocket {
+        constructor(url: string) {
+          super(host, url)
+        }
+      } as unknown as typeof WebSocket,
+      routeProbe
+    })
+
+    await transport.connect()
+
+    expect(host.conns).toHaveLength(1)
+    expect(host.conns[0].routeUrl).toBe('ws://origin.test/ws')
+    expect(host.authPayloads).toHaveLength(1)
+    expect(host.authPayloads[0]).toMatchObject({ token: 'dev' })
+    expect(host.authPayloads[0]).not.toHaveProperty('version')
+    expect(routeProbe).not.toHaveBeenCalled()
     transport.dispose()
   })
 
