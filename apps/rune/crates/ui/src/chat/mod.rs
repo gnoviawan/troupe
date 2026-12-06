@@ -10,6 +10,7 @@
 //! Back at the end, the window drops its backfill allowance (`clearSessionBackfill`).
 
 pub mod approvals;
+pub mod attachments;
 pub mod background;
 pub mod changes;
 pub mod consent;
@@ -17,6 +18,7 @@ pub mod diff;
 pub mod elicitation;
 pub mod elicitation_questions;
 pub mod lifecycle;
+pub mod lightbox;
 pub mod notice;
 pub mod plan;
 mod rows;
@@ -32,6 +34,8 @@ pub mod worktree_card;
 
 #[cfg(test)]
 mod approvals_tests;
+#[cfg(test)]
+mod attachments_tests;
 #[cfg(test)]
 mod diff_tests;
 #[cfg(test)]

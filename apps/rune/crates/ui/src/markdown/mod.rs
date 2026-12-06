@@ -55,7 +55,8 @@ use crate::{IconActionButton, IconActionSize, icon_action_group};
 pub type OnLink<S> = Rc<dyn Fn(&mut S, LinkTarget, &mut rune::Tx)>;
 /// A request for a table's full-window view, with the table's own Markdown and what it draws.
 pub type OnTableZoom<S> = Rc<dyn Fn(&mut S, ZoomedTable)>;
-/// The app's picture for an image source, if it has one.
+/// The app's picture for an image source, if it has one: in chat, an image source key (a
+/// `data:` URL, an `https:` address or an absolute path, [`model::chat_media::ImageSource::key`]).
 pub type Images = Rc<dyn Fn(&str) -> Option<Image>>;
 /// The chip view for one bare web URL, or None to leave it a plain link.
 pub type LinkChips = Rc<dyn Fn(&str, bool) -> Option<LinkChipView>>;
@@ -72,6 +73,24 @@ pub struct Hooks<S> {
     pub link_chips: Option<LinkChips>,
     /// Rendered-message report for link scanning. Chat transcripts set it.
     pub link_scan: Option<LinkScan>,
+    /// Chat images. Chat transcripts set it: a reply's image sources resolve as
+    /// `chatMediaFromMarkdown` has them before `images` sees their key, and a shown image is
+    /// a button that opens the viewer. Without it `images` gets each source as written.
+    pub chat_media: Option<ChatMedia<S>>,
+}
+
+/// How a chat reply's images resolve and open.
+pub struct ChatMedia<S> {
+    /// Opens the image viewer (`ImageLightbox`).
+    pub open: crate::chat::attachments::OnImageOpen<S>,
+    /// The chat's folder: a relative image path reads from it.
+    pub cwd: Option<String>,
+}
+
+impl<S> Clone for ChatMedia<S> {
+    fn clone(&self) -> Self {
+        ChatMedia { open: self.open.clone(), cwd: self.cwd.clone() }
+    }
 }
 
 impl<S> Clone for Hooks<S> {
@@ -82,6 +101,7 @@ impl<S> Clone for Hooks<S> {
             images: self.images.clone(),
             link_chips: self.link_chips.clone(),
             link_scan: self.link_scan.clone(),
+            chat_media: self.chat_media.clone(),
         }
     }
 }
@@ -94,6 +114,7 @@ impl<S> Default for Hooks<S> {
             images: Rc::new(|_| None),
             link_chips: None,
             link_scan: None,
+            chat_media: None,
         }
     }
 }
@@ -184,6 +205,13 @@ pub(crate) fn markdown<S: 'static>(t: &'static Tokens, src: String, streaming: b
         })
         .images(move |src| images(chips::image_source(src)))
         .highlighter(highlighter());
+    if let Some(media) = hooks.chat_media.clone() {
+        let images = hooks.images.clone();
+        let cwd = media.cwd.clone();
+        md = md
+            .images(move |src| model::chat_media::markdown_image(chips::image_source(src), cwd.as_deref()).and_then(|source| images(source.key())))
+            .image_frame(image_button(media.open, media.cwd));
+    }
     if let Some(chips) = &hooks.link_chips {
         let chips = chips.clone();
         let accent = t.colors.primary;
@@ -199,6 +227,19 @@ pub(crate) fn markdown<S: 'static>(t: &'static Tokens, src: String, streaming: b
             });
     }
     md
+}
+
+/// `ImageLightbox`'s trigger around a shown reply image: a button named "Open image: alt"
+/// that opens the viewer on that one image (`ChatImage`).
+fn image_button<S: 'static>(open: crate::chat::attachments::OnImageOpen<S>, cwd: Option<String>) -> impl Fn(El, &rune_kit::markdown::ImageFrame<'_>) -> El + 'static {
+    move |shown: El, frame: &rune_kit::markdown::ImageFrame<'_>| {
+        // Only an image showing its picture is framed, so its source resolved.
+        let Some(source) = model::chat_media::markdown_image(chips::image_source(frame.src), cwd.as_deref()) else { return shown };
+        let image = model::chat_media::ChatImage { name: frame.alt.to_owned(), source };
+        let open = open.clone();
+        let alt = if frame.alt.is_empty() { "Image preview" } else { frame.alt };
+        shown.role("button").label(format!("Open image: {alt}")).on_press(move |s: &mut S| open(s, vec![image.clone()], 0))
+    }
 }
 
 fn prose_run<S: 'static>(t: &'static Tokens, src: String, live: Live, hooks: &Hooks<S>) -> El {

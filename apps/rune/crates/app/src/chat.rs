@@ -40,6 +40,8 @@ pub struct ChatUi {
     pub(crate) open_when_shown: Option<(String, String)>,
     /// The Markdown of the table the full-window view shows.
     pub zoomed_table: Option<ui::markdown::ZoomedTable>,
+    /// The image viewer, while it is open (`ImageGalleryLightbox`).
+    pub lightbox: Option<model::chat_media::Lightbox>,
     /// The chat the zoomed table came from.
     pub zoomed_session: Option<String>,
     /// The link waiting for the user's "Open" (`ExternalLinkConfirm`); only one at a time.

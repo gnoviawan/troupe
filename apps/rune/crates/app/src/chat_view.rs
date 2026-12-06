@@ -53,7 +53,9 @@ fn hooks(s: &State, session: Option<&str>) -> Hooks<State> {
     let scan = s.chat.link_scan.clone();
     let wake = s.waker.clone();
     let has_host = s.host.is_some();
+    let cwd = s.file_link_roots(session).0;
     Hooks {
+        chat_media: Some(ui::markdown::ChatMedia { open: crate::chat_lightbox::opener(), cwd }),
         on_link: Rc::new(move |s: &mut State, target: LinkTarget, _tx: &mut rune::Tx| match target {
             LinkTarget::File(path) => s.open_file_link(link_session.as_deref(), &path),
             LinkTarget::Url(url) => s.request_link_open(&url),
@@ -714,6 +716,7 @@ pub fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     reload_confirm(s, t, layer);
     mcp_install_menus(s, t, layer);
     elicitation_menus(s, t, phone, layer);
+    crate::chat_lightbox::layer(s, t, layer);
     let open = s.overlays.is_open(TABLE_ZOOM);
     let Some(table) = s.chat.zoomed_table.as_ref().filter(|_| open) else {
         return;
