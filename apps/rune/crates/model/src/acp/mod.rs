@@ -13,6 +13,8 @@ mod agent_commands_tests;
 pub mod agents;
 pub mod answer;
 #[cfg(test)]
+mod browser_open_tests;
+#[cfg(test)]
 mod answer_tests;
 pub mod approvals;
 pub mod asking;
@@ -323,7 +325,7 @@ pub struct Book {
     pub own_account_chats: BTreeSet<String>,
     /// Browser-open URLs caught before their agent registered, oldest first.
     #[serde(skip)]
-    pub early_browser_opens: VecDeque<(String, String)>,
+    pub early_browser_opens: VecDeque<(String, agents::EarlyBrowserOpen)>,
     /// The app shows native panes, such as an agent's browser tab
     /// (`isTauriContext`). The app sets it once.
     #[serde(skip)]

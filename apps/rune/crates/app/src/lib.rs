@@ -15,6 +15,7 @@
 #![forbid(unsafe_code)]
 
 mod agent_auth;
+mod chat_select;
 #[cfg(test)]
 mod agent_auth_tests;
 mod agent_host;
@@ -678,6 +679,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.custom_agent_icon_tick();
     state.subagents_tick();
     state.approval_guard_tick(tx.window_visible());
+    state.agent_auth_tick(tx);
     changed |= state.chat_tick(tx);
     state.note_composer_focus(tx.focused());
     state.notes_tick();
