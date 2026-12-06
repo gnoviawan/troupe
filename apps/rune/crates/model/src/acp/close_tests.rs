@@ -124,3 +124,23 @@ fn a_refused_history_delete_keeps_the_chat() {
     assert!(host_calls(&fx).is_empty());
     assert_eq!(indexed(&state), ["s1", "s2"]);
 }
+
+#[test]
+fn a_delete_stops_an_open_of_a_chat_the_index_never_held() {
+    let mut state = state(false);
+    let open = super::history::OpenHistoryRequest("ghost".into(), None, Default::default());
+    let fx = run(&mut state, Event::OpenHistorySession(open));
+    let id = fx
+        .iter()
+        .find_map(|e| match e {
+            Effect::ReadSessionPayload { read: super::window::PayloadRead::History(id), .. } => Some(*id),
+            _ => None,
+        })
+        .expect("an open in flight");
+    let current = |state: &State| state.open_of(id).is_some_and(|open| state.open_current(open));
+    assert!(current(&state));
+    run(&mut state, Event::DeleteHistorySession("ghost".into()));
+    // Without the invalidation the open is still current (it was never indexed, so the
+    // missing row does not stop it) and its late answer would bring the chat back.
+    assert!(!current(&state), "the delete supersedes the open");
+}

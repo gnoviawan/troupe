@@ -73,6 +73,12 @@ pub struct RailUi {
     /// drop their row and GitHub links when the model closes their tab (an index reload
     /// closes tabs too), and one refused attempt leaves a retry still counted.
     pub deleting: std::collections::BTreeMap<String, u32>,
+    /// The delete confirm came from the phone Recents sheet (`useChatHistoryEntries`), which
+    /// deletes the whole conversation; the desktop rail's quick and older rows delete only
+    /// their own session.
+    pub delete_from_recents: bool,
+    /// The quick chat rename field has held focus, so focus leaving it saves (`onBlur`).
+    pub rename_focused: bool,
     pub project_path: TextEdit,
     pub project_name: TextEdit,
     pub project_colour: Option<&'static str>,
@@ -187,7 +193,10 @@ impl State {
                     self.worktrees.dialog = None;
                 }
             }
-            CHAT_MENU | DELETE_CHAT => r.chat = None,
+            CHAT_MENU | DELETE_CHAT => {
+                r.chat = None;
+                r.delete_from_recents = false;
+            }
             crate::import_chats::IMPORT_CHATS => self.import_closed(),
             // A closed sheet drops the pick a busy chat held, as the desktop menu does.
             crate::model_sheet::MODEL_SHEET => {

@@ -621,6 +621,8 @@ fn confirms(s: &State, t: &Tokens, layer: &mut Vec<El>) {
     let chat = s.rail.chat.as_ref().and_then(|id| s.chats.get(id));
     if let Some(chat) = chat.filter(|_| s.overlays.is_open(DELETE_CHAT)) {
         let id = chat.session_id.clone();
+        let scope = crate::rail_delete::delete_scope(chat, s.rail.delete_from_recents);
+        let (title, message) = crate::rail_delete::delete_copy(chat, scope);
         let cancel = Button::new("Cancel")
             .variant(ButtonVariant::Outline)
             .build(t)
@@ -632,14 +634,11 @@ fn confirms(s: &State, t: &Tokens, layer: &mut Vec<El>) {
             .key("confirm")
             .on_press(move |s: &mut State| {
                 s.close(DELETE_CHAT);
-                s.delete_conversation(&id);
+                s.delete_chat(&id, scope);
             });
-        Dialog::new(DELETE_CHAT, "Delete chat")
+        Dialog::new(DELETE_CHAT, title)
             .kind(DialogKind::Alert)
-            .description(format!(
-                "Delete “{}”? This action cannot be undone.",
-                chat.label()
-            ))
+            .description(message)
             .footer(cancel)
             .footer(delete)
             .open(true)
@@ -687,25 +686,6 @@ pub fn add_menu(s: &State, t: &Tokens, layer: &mut Vec<El>, trigger: El) -> El {
 }
 
 impl State {
-    /// `deleteConversation`: the chat and every session folded into it, read at confirm time.
-    /// Each goes through `deleteHistorySession`: the agent forgets it when it can, then the host
-    /// deletes the history, and only then the row, its GitHub links and the tab go
-    /// (`CloseChatTab`), so a refused delete keeps all three.
-    pub(crate) fn delete_conversation(&mut self, session_id: &str) {
-        // React's index holds every listed chat; Rune's only the ones opened here. The listed
-        // rows stand in only while the members resolve and each delete reads its agent; then
-        // the index goes back, so a chat it never had cannot linger in it (import reads it).
-        let saved = self.chat.acp.session_index.clone();
-        self.chat.acp.adopt_listed_index(&self.rail.listed);
-        let ids = self.chat.acp.conversation_delete_ids(session_id);
-        log::info!("[rail] deleting a chat of {} session(s)", ids.len());
-        for id in ids {
-            *self.rail.deleting.entry(id.clone()).or_default() += 1;
-            self.acp_step(model::acp::Event::DeleteHistorySession(id));
-        }
-        self.chat.acp.session_index = saved;
-    }
-
     fn recolour(&mut self, paint: &Paint, colour: &str) {
         match paint {
             Paint::Project(id) => self.projects_step(ProjectEvent::UpdateProject(
