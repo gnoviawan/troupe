@@ -5,7 +5,7 @@
  * ahead of tunnel/custom fallbacks, probes no more than three at once, and
  * accepts only an authenticated probe that reports the pinned host id.
  */
-import type { Route } from '@shared/types/generated/protocol'
+import type { AcpRuntimePolicy, HistoryMode, Route } from '@shared/types/generated/protocol'
 import { normalizeRouteUrl, type SavedHost, type SavedHostRoute } from './saved-hosts'
 
 export const ROUTE_FALLBACK_DELAY_MS = 250
@@ -36,6 +36,10 @@ export interface RouteProbeResult<TConnection> {
   connection: TConnection
   /** Routes the host advertised in its authenticate reply, when it did. */
   advertisedRoutes?: Route[]
+  /** Session history mode negotiated by the probe's authenticate reply. */
+  historyMode?: HistoryMode
+  /** Runtime policy negotiated by the probe's authenticate reply. */
+  runtimePolicy?: AcpRuntimePolicy
 }
 
 export type RouteProbe<TConnection> = (

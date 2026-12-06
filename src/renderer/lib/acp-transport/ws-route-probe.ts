@@ -1,0 +1,168 @@
+/**
+ * One-shot authenticated socket probe used by the saved-host route racer.
+ * The winning socket is handed to the main transport; losing probes are
+ * closed by their abort path. Probe payloads come from the caller so device
+ * credentials/signing stay owned by the credential layer.
+ */
+import type { AcpRuntimePolicy, HistoryMode, Route } from '@shared/types/generated/protocol'
+import type { RouteProbeResult } from '@/lib/route-racer'
+import { normalizeRouteUrl, type SavedHostRoute } from '@/lib/saved-hosts'
+import { randomUUID } from '@/lib/uuid'
+import { getWebAuthToken } from '@/lib/web-auth-token'
+import { buildAuthenticatePayload } from '@/lib/web-client-identity'
+
+export type RouteAuthenticatePayloadFactory = (input: {
+  route: SavedHostRoute
+  challenge: unknown | null
+}) => Record<string, unknown> | Promise<Record<string, unknown>>
+
+/** Convert a saved base route (`http(s)://host`) into its multiplexed socket URL. */
+export function socketUrlForRoute(route: SavedHostRoute): string | null {
+  const normalized = normalizeRouteUrl(route.url)
+  if (!normalized) return null
+  const url = new URL(normalized)
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+  url.pathname = '/ws'
+  url.search = ''
+  url.hash = ''
+  return url.toString()
+}
+
+function authReplyFields(payload: unknown): {
+  hostId: string | null
+  advertisedRoutes?: Route[]
+  historyMode?: HistoryMode
+  runtimePolicy?: AcpRuntimePolicy
+} {
+  if (!payload || typeof payload !== 'object') return { hostId: null }
+  const reply = payload as Record<string, unknown>
+  const host = reply.host as Record<string, unknown> | undefined
+  return {
+    hostId: typeof host?.id === 'string' ? host.id : null,
+    advertisedRoutes: Array.isArray(reply.routes) ? (reply.routes as Route[]) : undefined,
+    historyMode: reply.historyMode as HistoryMode | undefined,
+    runtimePolicy: reply.runtimePolicy as AcpRuntimePolicy | undefined
+  }
+}
+
+/**
+ * Authenticate one route's socket. A host that does not report its identity
+ * cannot win the race. Device-credential/signing payloads are injected by the
+ * credential layer; without that factory the compatibility payload is useful
+ * only to test doubles because a legacy reply carries no pinned host identity.
+ */
+export function probeWebSocketRoute(
+  route: SavedHostRoute,
+  signal: AbortSignal,
+  options: {
+    WebSocketImpl?: typeof WebSocket
+    authenticatePayload?: RouteAuthenticatePayloadFactory
+  } = {}
+): Promise<RouteProbeResult<WebSocket>> {
+  const socketUrl = socketUrlForRoute(route)
+  if (!socketUrl) return Promise.reject(new Error('invalid route URL'))
+  const Ctor = options.WebSocketImpl ?? WebSocket
+
+  return new Promise((resolve, reject) => {
+    const ws = new Ctor(socketUrl)
+    let settled = false
+    let authRequestId: string | null = null
+    let challenge: unknown | null = null
+    let authenticateSent = false
+
+    const detach = (): void => {
+      ws.onmessage = null
+      ws.onerror = null
+      ws.onclose = null
+      signal.removeEventListener('abort', onAbort)
+    }
+    const close = (): void => {
+      try {
+        ws.close()
+      } catch {
+        // Already closing/closed.
+      }
+    }
+    const fail = (error: Error): void => {
+      if (settled) return
+      settled = true
+      detach()
+      close()
+      reject(error)
+    }
+    const onAbort = (): void => {
+      const reason =
+        signal.reason instanceof Error ? signal.reason : new Error('route probe aborted')
+      fail(reason)
+    }
+    const finish = (payload: unknown): void => {
+      const fields = authReplyFields(payload)
+      if (!fields.hostId) {
+        fail(new Error('authenticated route did not report a host id'))
+        return
+      }
+      settled = true
+      detach()
+      resolve({
+        hostId: fields.hostId,
+        connection: ws,
+        ...(fields.advertisedRoutes ? { advertisedRoutes: fields.advertisedRoutes } : {}),
+        ...(fields.historyMode ? { historyMode: fields.historyMode } : {}),
+        ...(fields.runtimePolicy ? { runtimePolicy: fields.runtimePolicy } : {})
+      })
+    }
+    const sendAuthenticate = (): void => {
+      if (authenticateSent) return
+      authenticateSent = true
+      const makePayload =
+        options.authenticatePayload ??
+        (() => buildAuthenticatePayload(getWebAuthToken()) as Record<string, unknown>)
+      void Promise.resolve(makePayload({ route, challenge })).then(
+        (payload) => {
+          authRequestId = randomUUID()
+          ws.send(JSON.stringify({ id: authRequestId, type: 'authenticate', payload }))
+        },
+        (error: unknown) => fail(error instanceof Error ? error : new Error(String(error)))
+      )
+    }
+
+    signal.addEventListener('abort', onAbort, { once: true })
+    ws.onerror = () => fail(new Error('route socket errored'))
+    ws.onclose = () => fail(new Error('route socket closed before authentication'))
+    ws.onmessage = (event) => {
+      if (settled) return
+      let frame: Record<string, unknown>
+      try {
+        frame = JSON.parse(String(event.data)) as Record<string, unknown>
+      } catch {
+        return
+      }
+      if (frame.type === 'authChallenge') {
+        challenge = frame.payload
+        // The relay emits legacy `auth_required` beside the v2 challenge. Only
+        // the challenge can produce an authenticated reply carrying the pinned
+        // host identity, so it is the probe's trigger (auth_required is not).
+        sendAuthenticate()
+        return
+      }
+      if (frame.type === 'auth_required') {
+        return
+      }
+      if (typeof frame.id === 'string' && frame.id === authRequestId) {
+        if (frame.ok === true) finish(frame.payload)
+        else {
+          const err = frame.err as { message?: unknown; code?: unknown } | undefined
+          fail(
+            new Error(
+              typeof err?.message === 'string'
+                ? err.message
+                : typeof err?.code === 'string'
+                  ? err.code
+                  : 'route authenticate failed'
+            )
+          )
+        }
+      }
+    }
+  })
+}

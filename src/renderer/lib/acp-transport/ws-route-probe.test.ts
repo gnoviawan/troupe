@@ -1,0 +1,110 @@
+import { describe, expect, it } from 'vitest'
+import type { SavedHostRoute } from '@/lib/saved-hosts'
+import { probeWebSocketRoute, socketUrlForRoute } from './ws-route-probe'
+
+function route(url: string, kind: SavedHostRoute['kind'] = 'lan'): SavedHostRoute {
+  return { url, kind, source: 'advertised', firstSeenAt: 1, lastSeenAt: 1 }
+}
+
+class ScriptSocket {
+  static instances: ScriptSocket[] = []
+  readyState = 1
+  onmessage: ((ev: { data: string }) => void) | null = null
+  onerror: ((ev: Event) => void) | null = null
+  onclose: ((ev: { code: number }) => void) | null = null
+  sent: Array<Record<string, unknown>> = []
+  closed = false
+
+  constructor(readonly url: string) {
+    ScriptSocket.instances.push(this)
+  }
+
+  send(text: string): void {
+    this.sent.push(JSON.parse(text) as Record<string, unknown>)
+  }
+
+  emit(frame: unknown): void {
+    this.onmessage?.({ data: JSON.stringify(frame) })
+  }
+
+  close(): void {
+    this.closed = true
+    this.readyState = 3
+  }
+}
+
+describe('route socket probe', () => {
+  it('maps a saved base route to its multiplexed socket URL', () => {
+    expect(socketUrlForRoute(route('http://192.168.1.20:8080'))).toBe('ws://192.168.1.20:8080/ws')
+    expect(socketUrlForRoute(route('https://host.example.ts.net/path'))).toBe(
+      'wss://host.example.ts.net/ws'
+    )
+  })
+
+  it('waits for authChallenge, passes it to the payload factory, and returns the authed socket', async () => {
+    ScriptSocket.instances = []
+    const challenge = {
+      version: 2,
+      hostId: 'host-1',
+      nonce: 'n',
+      carrier: 'ws',
+      expiresAt: 1,
+      publicSpki: 'k'
+    }
+    const probe = probeWebSocketRoute(
+      route('http://192.168.1.20:8080'),
+      new AbortController().signal,
+      {
+        WebSocketImpl: ScriptSocket as unknown as typeof WebSocket,
+        authenticatePayload: ({ challenge: seen }) => {
+          expect(seen).toEqual(challenge)
+          return { version: 2, signature: 'signed' }
+        }
+      }
+    )
+    const socket = ScriptSocket.instances[0]
+
+    socket.emit({ sid: null, seq: 0, type: 'auth_required', payload: {} })
+    expect(socket.sent).toEqual([])
+    socket.emit({ sid: null, seq: 0, type: 'authChallenge', payload: challenge })
+    await Promise.resolve()
+    expect(socket.sent).toHaveLength(1)
+    expect(socket.sent[0].type).toBe('authenticate')
+    expect(socket.sent[0].payload).toEqual({ version: 2, signature: 'signed' })
+
+    socket.emit({
+      id: socket.sent[0].id,
+      ok: true,
+      payload: {
+        host: { id: 'host-1', displayName: 'Host', publicSpki: 'k', generation: 1 },
+        routes: [{ kind: 'lan', source: 'advertised', url: 'http://192.168.1.20:8080' }],
+        historyMode: 'live_only'
+      }
+    })
+    await expect(probe).resolves.toMatchObject({
+      hostId: 'host-1',
+      historyMode: 'live_only',
+      advertisedRoutes: [{ kind: 'lan', source: 'advertised', url: 'http://192.168.1.20:8080' }]
+    })
+    expect(socket.closed).toBe(false)
+  })
+
+  it('rejects a reply that omits the host identity and closes that probe', async () => {
+    ScriptSocket.instances = []
+    const probe = probeWebSocketRoute(
+      route('http://192.168.1.20:8080'),
+      new AbortController().signal,
+      {
+        WebSocketImpl: ScriptSocket as unknown as typeof WebSocket,
+        authenticatePayload: () => ({ version: 2 })
+      }
+    )
+    const socket = ScriptSocket.instances[0]
+    socket.emit({ type: 'authChallenge', payload: {} })
+    await Promise.resolve()
+    socket.emit({ id: socket.sent[0].id, ok: true, payload: { historyMode: 'live_only' } })
+
+    await expect(probe).rejects.toThrow('authenticated route did not report a host id')
+    expect(socket.closed).toBe(true)
+  })
+})

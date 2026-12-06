@@ -264,12 +264,16 @@ async function defaultBackend(): Promise<SavedHostsBackend> {
 }
 
 export class SavedHostsStore {
-  constructor(private readonly backend: Promise<SavedHostsBackend>) {}
+  constructor(
+    private readonly backend: Promise<SavedHostsBackend>,
+    private readonly shared = false
+  ) {}
 
   async listHosts(now = Date.now()): Promise<SavedHost[]> {
     const backend = await this.backend
     const hosts = (await backend.getAll()).filter(isHost).map((host) => this.pruned(host, now))
     await Promise.all(hosts.map((host) => backend.put(host)))
+    if (this.shared) replaceSharedHostCache(hosts)
     return clone(hosts)
   }
 
@@ -366,11 +370,13 @@ export class SavedHostsStore {
   async removeHost(hostId: string): Promise<void> {
     const backend = await this.backend
     await backend.delete(hostId)
+    if (this.shared) removeSharedHostCacheEntry(hostId)
   }
 
   async clear(): Promise<void> {
     const backend = await this.backend
     await backend.clear()
+    if (this.shared) replaceSharedHostCache([])
   }
 
   private pruned(host: SavedHost, now: number): SavedHost {
@@ -384,7 +390,89 @@ export class SavedHostsStore {
   private async saveHost(host: SavedHost): Promise<void> {
     const backend = await this.backend
     await backend.put(host)
+    if (this.shared) upsertSharedHostCacheEntry(host)
   }
+}
+
+const SHARED_HOST_CACHE_STORAGE_KEY = 'troupe.remote.savedHostsCache.v1'
+
+function readInitialSharedHostCache(): SavedHost[] | null {
+  if (typeof indexedDB === 'undefined') {
+    // The memory fallback is empty for a fresh page; tests still get a cache
+    // write-through once they save a host.
+    if (typeof localStorage === 'undefined') return []
+  }
+  if (typeof localStorage === 'undefined') return null
+  try {
+    const raw = localStorage.getItem(SHARED_HOST_CACHE_STORAGE_KEY)
+    if (!raw) return typeof indexedDB === 'undefined' ? [] : null
+    const parsed = JSON.parse(raw) as unknown
+    return Array.isArray(parsed) ? parsed.filter(isHost).map((host) => clone(host)) : []
+  } catch {
+    return typeof indexedDB === 'undefined' ? [] : null
+  }
+}
+
+let sharedHostCache: SavedHost[] | null = readInitialSharedHostCache()
+let sharedHostCacheLoad: Promise<void> | null = null
+let sharedHostCacheVersion = 0
+
+function persistSharedHostCache(): void {
+  sharedHostCacheVersion += 1
+  if (typeof localStorage === 'undefined') return
+  try {
+    localStorage.setItem(SHARED_HOST_CACHE_STORAGE_KEY, JSON.stringify(sharedHostCache ?? []))
+  } catch {
+    // The IndexedDB store remains authoritative when Web Storage is full or blocked.
+  }
+}
+
+function replaceSharedHostCache(hosts: readonly SavedHost[]): void {
+  sharedHostCache = clone([...hosts])
+  persistSharedHostCache()
+}
+
+function upsertSharedHostCacheEntry(host: SavedHost): void {
+  const current = sharedHostCache ?? []
+  const index = current.findIndex((entry) => entry.id === host.id)
+  const next = current.slice()
+  if (index >= 0) next[index] = clone(host)
+  else next.push(clone(host))
+  sharedHostCache = next
+  persistSharedHostCache()
+}
+
+function removeSharedHostCacheEntry(hostId: string): void {
+  sharedHostCache = (sharedHostCache ?? []).filter((host) => host.id !== hostId)
+  persistSharedHostCache()
+}
+
+/**
+ * Synchronous non-secret snapshot used at socket creation time. IndexedDB is
+ * authoritative; Web Storage is only a write-through mirror so a reload can
+ * make its first route choice synchronously. A cold or blocked mirror keeps
+ * the historical page-origin behavior rather than delaying unpaired clients.
+ */
+export function peekSavedHosts(): SavedHost[] {
+  if (sharedHostCache !== null) return clone(sharedHostCache)
+  if (!sharedHostCacheLoad) {
+    const loadVersion = sharedHostCacheVersion
+    sharedHostCacheLoad = savedHostsStore()
+      .listHosts()
+      .then((hosts) => {
+        // A write that completed while IndexedDB was being read is newer than
+        // that read; never replace the write-through cache with stale data.
+        if (loadVersion === sharedHostCacheVersion) replaceSharedHostCache(hosts)
+      })
+      .catch(() => {
+        // The store itself logs IndexedDB fallback; a failed warm simply means
+        // the next connect tries the authoritative store again.
+      })
+      .finally(() => {
+        sharedHostCacheLoad = null
+      })
+  }
+  return []
 }
 
 export function createSavedHostStore(backend?: SavedHostsBackend): SavedHostsStore {
@@ -395,7 +483,7 @@ let sharedStore: SavedHostsStore | null = null
 
 /** Browser-wide saved-host store. Tests get the memory fallback automatically. */
 export function savedHostsStore(): SavedHostsStore {
-  sharedStore ??= new SavedHostsStore(defaultBackend())
+  sharedStore ??= new SavedHostsStore(defaultBackend(), true)
   return sharedStore
 }
 
@@ -403,5 +491,14 @@ export function savedHostsStore(): SavedHostsStore {
 export function __resetSavedHostsForTesting(): void {
   sharedStore = null
   fallbackBackend = null
+  sharedHostCache = typeof indexedDB === 'undefined' ? [] : null
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.removeItem(SHARED_HOST_CACHE_STORAGE_KEY)
+    } catch {
+      // Test cleanup is best-effort when storage itself is blocked.
+    }
+  }
+  sharedHostCacheLoad = null
   warnedIndexedFailure = false
 }
