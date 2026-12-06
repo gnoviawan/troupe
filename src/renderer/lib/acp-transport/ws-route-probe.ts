@@ -4,7 +4,12 @@
  * closed by their abort path. Probe payloads come from the caller so device
  * credentials/signing stay owned by the credential layer.
  */
-import type { AcpRuntimePolicy, HistoryMode, Route } from '@shared/types/generated/protocol'
+import {
+  type AcpRuntimePolicy,
+  type HistoryMode,
+  type Route,
+  WsEventTypeValues
+} from '@shared/types/generated/protocol'
 import type { RouteProbeResult } from '@/lib/route-racer'
 import { normalizeRouteUrl, type SavedHostRoute } from '@/lib/saved-hosts'
 import { randomUUID } from '@/lib/uuid'
@@ -45,6 +50,23 @@ function authReplyFields(payload: unknown): {
     historyMode: reply.historyMode as HistoryMode | undefined,
     runtimePolicy: reply.runtimePolicy as AcpRuntimePolicy | undefined
   }
+}
+
+function isPinnedAuthChallenge(
+  payload: unknown,
+  expectedHostId: string,
+  expectedPublicSpki?: string
+): boolean {
+  if (!payload || typeof payload !== 'object') return false
+  const challenge = payload as Record<string, unknown>
+  return (
+    typeof challenge.version === 'number' &&
+    typeof challenge.nonce === 'string' &&
+    typeof challenge.carrier === 'string' &&
+    typeof challenge.expiresAt === 'number' &&
+    challenge.hostId === expectedHostId &&
+    (!expectedPublicSpki || challenge.publicSpki === expectedPublicSpki)
+  )
 }
 
 /**
@@ -153,20 +175,19 @@ export function probeWebSocketRoute(
       } catch {
         return
       }
-      if (frame.type === 'authChallenge') {
+      const isAuthChallengeEvent =
+        frame.type === 'authChallenge' &&
+        (WsEventTypeValues as readonly string[]).includes(String(frame.type))
+      if (isAuthChallengeEvent && !authenticateSent) {
         const payload = frame.payload as Record<string, unknown> | undefined
-        const hostMatches =
-          !!payload &&
-          payload.hostId === options.expectedHostId &&
-          (!options.expectedPublicSpki || payload.publicSpki === options.expectedPublicSpki)
-        if (!hostMatches) {
+        if (!isPinnedAuthChallenge(payload, options.expectedHostId, options.expectedPublicSpki)) {
           fail(new Error('route auth challenge did not match the pinned host identity'))
           return
         }
         challenge = payload
         // The relay emits legacy `auth_required` beside the v2 challenge. Only
-        // the challenge can produce an authenticated reply carrying the pinned
-        // host identity, so it is the probe's trigger (auth_required is not).
+        // the registry-validated, pinned challenge can produce an authenticated
+        // reply carrying the host identity, so it is the probe's trigger.
         sendAuthenticate()
         return
       }
