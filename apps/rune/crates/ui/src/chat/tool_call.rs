@@ -245,11 +245,19 @@ fn plain_text(t: &Tokens, words: &str) -> El {
 }
 
 /// Where a result's pictures come from and what a press on one does.
-#[derive(Clone, Copy)]
 struct Media<'a, S> {
     images: Option<&'a crate::markdown::Images>,
     open: Option<&'a super::attachments::OnImageOpen<S>>,
 }
+
+// By hand: a derive would ask `S: Copy`, but only references are copied.
+impl<S> Clone for Media<'_, S> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<S> Copy for Media<'_, S> {}
 
 /// `renderContentItem`; `key` names the item within its card.
 fn item<S: 'static>(t: &'static Tokens, key: &str, it: &Value, lang: Option<&str>, terminal: (&str, Option<i64>), media: Media<'_, S>) -> Option<El> {
