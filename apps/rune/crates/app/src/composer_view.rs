@@ -12,6 +12,9 @@ use crate::composer::Host;
 /// The composer of `host`.
 pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El {
     let draft = s.draft(host).unwrap_or(&s.composer.empty);
+    if let Host::Chat(id) = host {
+        s.chat.restore.note_draft(id, s.resumable_stop(id) && draft.edit.text.is_empty() && draft.attachments.is_empty());
+    }
     s.composer.attach.shown.borrow_mut().push(host.clone());
     let busy = match host {
         Host::Chat(id) => s
@@ -65,7 +68,8 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
         disabled: s.host.is_none()
             || match host {
                 Host::Launcher(id) => s.composer.launching.is_some() || !s.launcher_ready(id),
-                Host::Chat(id) => !s.chat.loaded.contains(id) || closed,
+                // A clean stop keeps its field: the first keystroke resumes it.
+                Host::Chat(id) => !s.chat.loaded.contains(id) || (closed && !s.resumable_stop(id)),
             },
         placeholder: placeholder.to_owned(),
         agent: s.agent_label(host),

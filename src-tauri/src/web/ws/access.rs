@@ -53,6 +53,16 @@ impl ConnectionAccess {
         )
     }
 
+    /// The device ceiling a legacy bearer token may enroll on this connection.
+    pub(super) fn legacy_token_access(&self) -> crate::web::auth::registry::Access {
+        crate::web::auth::legacy::token_access(self.policy.flags, self.policy.remote_policy)
+    }
+
+    /// The administrator policy pinned for this connection.
+    pub(super) fn remote_policy(&self) -> host_policy::RemotePolicy {
+        self.policy.remote_policy
+    }
+
     /// The connection's own id: ticket answers (first-wins) are attributed to
     /// it regardless of which sessions the connection subscribed to.
     pub(super) fn connection_id(&self) -> ClientId {

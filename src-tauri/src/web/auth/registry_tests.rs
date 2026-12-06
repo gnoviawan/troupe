@@ -9,7 +9,7 @@ fn credentials_and_revoke() {
     changed[0] = if changed[0] == b'A' { b'B' } else { b'A' };
     assert!(!Credential::verify(std::str::from_utf8(&changed).unwrap(), &credential.hash()));
     let mut registry = DeviceRegistry::load(dir.path()).unwrap();
-    registry.upsert(dir.path(), Device { id: "device-1".into(), name: "Phone".into(), platform: "web".into(), first_seen: 1, last_seen: 2, access: Access::ViewOnly, approval: Approval::Pending, public_spki: "secret-key".into(), credential_hash: credential.hash(), revoked: false }).unwrap();
+    registry.upsert(dir.path(), Device { id: "device-1".into(), name: "Phone".into(), platform: "web".into(), first_seen: 1, last_seen: 2, access: Access::ViewOnly, approval: Approval::Pending, public_spki: "secret-key".into(), credential_hash: credential.hash(), revoked: false, origin: crate::web::auth::registry::DeviceOrigin::Paired }).unwrap();
     registry.revoke(dir.path(), "device-1").unwrap();
     let loaded = DeviceRegistry::load(dir.path()).unwrap();
     assert!(loaded.devices[0].revoked);
@@ -42,6 +42,7 @@ fn stale_registry_generation_loads_empty() {
             public_spki: "public".into(),
             credential_hash: "hash".into(),
             revoked: false,
+            origin: crate::web::auth::registry::DeviceOrigin::Paired,
         }],
     };
     stale.save(dir.path()).unwrap();
@@ -49,4 +50,55 @@ fn stale_registry_generation_loads_empty() {
     assert!(loaded.devices.is_empty());
     assert!(loaded.require_approval);
     assert_eq!(loaded.identity_generation, reset.generation);
+}
+
+#[test]
+fn previous_version_without_origin_loads_as_paired() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut registry = DeviceRegistry::load(dir.path()).unwrap();
+    registry.upsert(dir.path(), Device {
+        id: "device-before-origin".into(),
+        name: "Phone".into(),
+        platform: "web".into(),
+        first_seen: 1,
+        last_seen: 2,
+        access: Access::ViewOnly,
+        approval: Approval::Approved,
+        public_spki: "public".into(),
+        credential_hash: "hash".into(),
+        revoked: false,
+        origin: DeviceOrigin::Paired,
+    }).unwrap();
+    let path = dir.path().join("remote/devices.json");
+    let mut json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    json["devices"][0].as_object_mut().unwrap().remove("origin");
+    std::fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
+
+    let loaded = DeviceRegistry::load(dir.path()).unwrap();
+    assert_eq!(loaded.devices.len(), 1);
+    assert_eq!(loaded.devices[0].origin, DeviceOrigin::Paired);
+}
+
+#[test]
+fn compat_public_projection_requires_token_rotation() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut registry = DeviceRegistry::load(dir.path()).unwrap();
+    registry.upsert(dir.path(), Device {
+        id: "legacy-install".into(),
+        name: "Legacy device".into(),
+        platform: "unknown".into(),
+        first_seen: 1,
+        last_seen: 2,
+        access: Access::ViewOnly,
+        approval: Approval::Approved,
+        public_spki: String::new(),
+        credential_hash: "hash".into(),
+        revoked: false,
+        origin: DeviceOrigin::Compat,
+    }).unwrap();
+
+    let json = serde_json::to_value(&registry.list_public()[0]).unwrap();
+    assert_eq!(json["origin"], "compat");
+    assert_eq!(json["compat"], true);
+    assert_eq!(json["requiresTokenRotation"], true);
 }
