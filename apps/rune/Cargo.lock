@@ -2916,6 +2916,7 @@ dependencies = [
  "sha2",
  "troupe-editor",
  "troupe-flow",
+ "troupe-protocol",
  "unicode-normalization",
  "url",
 ]
