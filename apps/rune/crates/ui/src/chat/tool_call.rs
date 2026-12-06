@@ -424,8 +424,7 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
         head = head.child(icon(&i::ALERT_CIRCLE, 12.0).color(c.destructive));
     }
     if has_detail {
-        // A down chevron, not a rotated right one: a rotated icon stops the CPU canvas (pin).
-        head = head.child(icon(if shown.open { &i::CHEVRON_DOWN } else { &i::CHEVRON_RIGHT }, 13.0).color(c.muted_foreground).a11y_hidden());
+        head = head.child(super::turn::chevron(shown.open, 13.0, c.muted_foreground));
     }
     let file = FILE_OPEN_KINDS.contains(&kind(tool)).then(|| path(tool)).flatten();
     if let (Some(open), Some(file)) = (actions.open_file.clone(), file) {

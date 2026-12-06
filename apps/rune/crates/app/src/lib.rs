@@ -271,6 +271,8 @@ mod worktrees;
 mod worktrees_view;
 #[cfg(test)]
 mod worktrees_tests;
+#[cfg(test)]
+mod turn_motion_tests;
 
 use client::Config;
 use client::link::Status;

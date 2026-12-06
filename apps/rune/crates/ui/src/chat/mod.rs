@@ -28,6 +28,7 @@ pub mod thought;
 pub use switch::strip_handoff_header;
 pub mod timeline;
 pub mod tool_call;
+pub mod turn;
 pub mod worktree_card;
 
 #[cfg(test)]
@@ -46,6 +47,8 @@ mod scroll_tests;
 mod timeline_tests;
 #[cfg(test)]
 mod tool_call_tests;
+#[cfg(test)]
+mod turn_tests;
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -76,7 +79,13 @@ pub fn scroll_key(session_id: &str) -> String {
 /// scrolled up from their end.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Reader {
-    folds: BTreeMap<String, bool>,
+    /// Turns the reader folded or opened, and whether the turn ran then (`TurnActivity`'s
+    /// `open` with its `wasActive` effect; `turn.rs`).
+    folds: std::cell::RefCell<BTreeMap<String, (bool, bool)>>,
+    /// Per turn, how many steps show (`useTurnStepWindow`), once the reader asked for earlier ones.
+    step_limits: BTreeMap<String, usize>,
+    /// Per turn, how many steps the view has drawn: the ones after them arrived since, and rise in.
+    steps_seen: std::cell::RefCell<BTreeMap<String, usize>>,
     away: BTreeSet<String>,
     /// The options picked in the open questions.
     pub picks: approvals::Picks,
@@ -115,22 +124,6 @@ pub struct Reader {
 }
 
 impl Reader {
-    /// `useState(active || (!attentionRequired && !hasFinalResponse))`, then the reader's pick.
-    pub fn is_open(&self, key: &str, activity: &Activity) -> bool {
-        if activity.active {
-            return true;
-        }
-        self.folds
-            .get(key)
-            .copied()
-            .unwrap_or(!activity.attention && !activity.has_final)
-    }
-
-    pub fn toggle(&mut self, key: &str, activity: &Activity) {
-        let open = self.is_open(key, activity);
-        self.folds.insert(key.to_owned(), !open);
-    }
-
     /// The session's transcript is scrolled up from its end.
     pub fn is_away(&self, session_id: &str) -> bool {
         self.away.contains(session_id)
