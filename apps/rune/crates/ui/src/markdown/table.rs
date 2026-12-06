@@ -6,7 +6,7 @@ use theme::Tokens;
 use theme::icons as i;
 
 use super::rendered::{CELL_BREAK, CELL_SPLIT, rendered_table_text};
-use super::{Download, Hooks, TableDownload, copies, markdown};
+use super::{Download, Hooks, TableDownload, markdown};
 use crate::overlay::Close;
 use crate::{IconActionButton, IconActionSize, icon_action_group};
 
@@ -117,11 +117,7 @@ pub(super) fn framed<S: 'static>(t: &'static Tokens, src: &str, drawn: &str, liv
     let zoom = hooks.on_table_zoom.clone();
     let zoomed = ZoomedTable { src: src.to_owned(), drawn: drawn.to_owned() };
     let buttons = vec![
-        IconActionButton::new(&i::COPY, "Copy table")
-            .size(IconActionSize::Sm)
-            .disabled(disabled)
-            .build(t)
-            .on_press_tx(copies::<S>(src.to_owned())),
+        super::copy_button(t, IconActionSize::Sm, &format!("copy:{key}:table"), src.to_owned(), hooks, disabled),
         download_button(t, IconActionSize::Sm, drawn, hooks, key, disabled),
         IconActionButton::new(&i::MAXIMIZE2, "View fullscreen")
             .size(IconActionSize::Sm)
@@ -173,10 +169,7 @@ pub fn table_zoom<S: 'static>(
     let c = &t.colors;
     let shut = Close::new(close);
     let buttons = vec![
-        IconActionButton::new(&i::COPY, "Copy table")
-            .build(t)
-            .key("table-zoom-copy")
-            .on_press_tx(copies::<S>(table.src.clone())),
+        super::copy_button(t, IconActionSize::Default, "copy:table-zoom", table.src.clone(), hooks, false),
         download_button(t, IconActionSize::Default, &table.drawn, hooks, "table-zoom", false),
         shut.press(IconActionButton::new(&i::X, "Exit fullscreen").build(t).key("table-zoom-exit")),
     ];

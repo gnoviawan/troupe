@@ -16,14 +16,21 @@ struct S {
     downloads: Vec<Download>,
     menu_hook: bool,
     menu: Option<TableDownload>,
+    copied: Option<String>,
 }
 
 fn view(s: &S, _cx: &mut Cx<S>) -> El {
     let t = theme::tokens("termul", true);
     let on_menu: Option<super::OnTableDownloadMenu<S>> = if s.menu_hook { Some(Rc::new(|s: &mut S, menu: TableDownload| s.menu = Some(menu))) } else { None };
+    let copied = s.copied.clone();
     let hooks = Hooks::<S> {
         on_table_zoom: Rc::new(|s: &mut S, table: ZoomedTable| s.zoomed = Some(table)),
         on_download: Some(Rc::new(|s: &mut S, file: Download, _| s.downloads.push(file))),
+        copied: Some(Rc::new(move |key: &str| copied.as_deref() == Some(key))),
+        on_copy: Some(Rc::new(|s: &mut S, key: &str, text: String, tx: &mut rune::Tx| {
+            tx.copy(text);
+            s.copied = Some(key.to_owned());
+        })),
         on_table_download_menu: on_menu,
         ..Hooks::default()
     };
@@ -59,7 +66,32 @@ fn fullscreen_copy_takes_the_table_source_and_the_view_resolves_references() {
     let dialog = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("table-zoom-dialog")).expect("dialog drawn").path;
     let texts: Vec<String> = rt.elements().into_iter().filter(|e| e.path.starts_with(&dialog)).filter_map(|e| e.text).collect();
     assert!(!texts.iter().any(|t| t.contains("[docs]")), "the reference resolves in the full view: {texts:?}");
-    press(rt, "table-zoom-copy");
+    press(rt, "copy:table-zoom-action");
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(TABLE));
+    assert_eq!(rt.state.copied.as_deref(), Some("copy:table-zoom"));
+    let label = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("copy:table-zoom-action")).and_then(|e| e.label);
+    assert_eq!(label.as_deref(), Some("Copied"));
+}
+
+#[test]
+fn inline_and_fullscreen_table_copies_have_independent_copied_ticks() {
+    let clipboard = rune::clipboard::memory();
+    let rt = &mut Runtime::new(S::default(), view, (760.0, 1200.0), Env::new(true, 1.0));
+    rt.use_clipboard(&clipboard);
+    for _ in 0..30 {
+        rt.frame(1.0 / 30.0);
+    }
+    let inline = "copy:reply-table-1:table-action";
+    press(rt, inline);
+    assert_eq!(rt.state.copied.as_deref(), Some("copy:reply-table-1:table"));
+    assert_eq!(rt.elements().into_iter().find(|e| e.key.as_deref() == Some(inline)).and_then(|e| e.label).as_deref(), Some("Copied"));
+
+    press(rt, "table-fullscreen");
+    let fullscreen = "copy:table-zoom-action";
+    assert_eq!(rt.elements().into_iter().find(|e| e.key.as_deref() == Some(fullscreen)).and_then(|e| e.label).as_deref(), Some("Copy"));
+    press(rt, fullscreen);
+    assert_eq!(rt.state.copied.as_deref(), Some("copy:table-zoom"));
+    assert_eq!(rt.elements().into_iter().find(|e| e.key.as_deref() == Some(fullscreen)).and_then(|e| e.label).as_deref(), Some("Copied"));
     assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(TABLE));
 }
 
@@ -75,6 +107,13 @@ fn table_download_keeps_empty_edge_cells_in_their_columns() {
     let src = "| | Q1 | Q2 |\n| --- | --- | --- |\n| | 2 | |\n";
     assert_eq!(super::table::table_csv(src), "\u{FEFF},Q1,Q2\n,2,");
     assert_eq!(super::table::table_markdown(src), "|  | Q1 | Q2 |\n| --- | --- | --- |\n|  | 2 |  |");
+}
+
+#[test]
+fn a_tab_inside_a_cells_code_stays_in_its_cell() {
+    let src = "| A | B |\n| --- | --- |\n| `x\ty` | z |\n";
+    assert_eq!(super::table::table_csv(src), "\u{FEFF}A,B\nx\ty,z");
+    assert_eq!(super::table::table_markdown(src), "| A | B |\n| --- | --- |\n| x\ty | z |");
 }
 
 #[test]

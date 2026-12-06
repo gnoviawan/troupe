@@ -123,3 +123,11 @@ fn a_quick_chats_table_stays_while_the_quick_chat_shows() {
     rt.state.chat_changes_tick();
     let_go(&rt);
 }
+
+#[test]
+fn an_inline_table_download_trigger_names_its_transcript_row() {
+    assert_eq!(crate::chat_view::table_menu_row_key("md-message-1-table-3-download"), Some("message-1"));
+    assert_eq!(crate::chat_view::table_menu_row_key("md-id-with-table-text-table-12-download"), Some("id-with-table-text"));
+    assert_eq!(crate::chat_view::table_menu_row_key("table-zoom-download"), None);
+    assert_eq!(crate::chat_view::table_menu_row_key("md-message-1-table-download"), None);
+}

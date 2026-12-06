@@ -605,8 +605,10 @@ pub fn transcript_on<S: 'static>(
             if range.start == 0 && !range.is_empty() && (lenses.reader)(s).is_away(&visible.session) {
                 (lenses.step)(s, acp::Event::LoadOlderMessages(visible.session.clone(), OLDER_PAGE));
             }
+            let keys: Vec<String> = range.clone().filter_map(|n| visible.rows.get(n).map(|row| row.key.clone())).collect();
+            let changed = visible.hooks.visible_rows.clone().is_some_and(|report| report(s, &visible.session, keys));
             let Some(scan) = visible.hooks.link_scan.clone() else {
-                return false;
+                return changed;
             };
             let messages = visible.messages(s);
             for n in range {
@@ -619,7 +621,7 @@ pub fn transcript_on<S: 'static>(
                     scan(&visible.session, message, true);
                 }
             }
-            false
+            changed
         });
     let fade = |top: bool| {
         let e = el()

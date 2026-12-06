@@ -85,7 +85,7 @@ fn actions<S: 'static>(ctx: &Ctx<S>, id: &str, text: String, second: Second, pin
     let t = ctx.t;
     let size = if ctx.phone { IconActionSize::Default } else { IconActionSize::Sm };
     let user = matches!(second, Second::Edit(_));
-    let mut buttons = vec![markdown::copy_button(t, size, &format!("copy:message:{}:{id}", ctx.session), text, &ctx.hooks)];
+    let mut buttons = vec![markdown::copy_button(t, size, &format!("copy:message:{}:{id}", ctx.session), text, &ctx.hooks, false)];
     let (lenses, session) = (ctx.lenses, ctx.session.clone());
     match second {
         Second::Edit(typed) => buttons.push(

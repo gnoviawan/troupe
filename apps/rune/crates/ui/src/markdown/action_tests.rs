@@ -54,7 +54,7 @@ fn a_code_block_download_saves_its_source_as_a_file_in_its_language() {
     press(rt, "code-download-md-m1-seg0-0");
     assert_eq!(rt.state.downloads.len(), 1);
     let file = &rt.state.downloads[0];
-    assert_eq!((file.filename.as_str(), file.mime.as_str()), ("file.rust", "text/plain;charset=utf-8"));
+    assert_eq!((file.filename.as_str(), file.mime.as_str()), ("file.rs", "text/plain;charset=utf-8"));
     assert_eq!(file.contents, "fn main() {}");
 }
 
@@ -70,4 +70,17 @@ fn copy_shows_the_copied_tick_after_copying() {
     assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("fn main() {}"));
     assert_eq!(rt.state.copied.as_deref(), Some("copy:md-m1-seg0:code:0"));
     assert_eq!(label(rt, key).as_deref(), Some("Copied"), "the button reads Copied while its tick is fresh");
+}
+
+#[test]
+fn code_download_extensions_match_their_language_aliases() {
+    use super::language_extensions::extension;
+    assert_eq!(extension("rust"), "rs");
+    assert_eq!(extension("javascript"), "js");
+    assert_eq!(extension("typescript"), "ts");
+    assert_eq!(extension("shellsession"), "sh");
+    assert_eq!(extension("codeowners"), "CODEOWNERS");
+    assert_eq!(extension("text"), "txt");
+    assert_eq!(extension(""), "txt");
+    assert_eq!(extension("not-a-language"), "txt");
 }

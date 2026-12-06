@@ -13,6 +13,7 @@
 mod chips;
 mod fences;
 mod highlight;
+mod language_extensions;
 mod links;
 mod rendered;
 mod segments;
@@ -70,6 +71,9 @@ pub type LinkChips = Rc<dyn Fn(&str, bool) -> Option<LinkChipView>>;
 /// Reports one rendered chat message for link scanning (session, message,
 /// whether the report is part of the visible-row snapshot).
 pub type LinkScan = Rc<dyn Fn(&str, &model::acp::types::ChatMessage, bool)>;
+/// Reports the row keys in the transcript's visible snapshot (session, keys); true when
+/// it changed state the view reads.
+pub type VisibleRows<S> = Rc<dyn Fn(&mut S, &str, Vec<String>) -> bool>;
 /// A text download a Markdown action asks the app to start.
 pub type OnDownload<S> = Rc<dyn Fn(&mut S, Download, &mut rune::Tx)>;
 /// Whether one Copy button is showing its Copied tick in this frame.
@@ -116,6 +120,8 @@ pub struct Hooks<S> {
     pub link_chips: Option<LinkChips>,
     /// Rendered-message report for link scanning. Chat transcripts set it.
     pub link_scan: Option<LinkScan>,
+    /// Visible transcript row keys. Chat transcripts set it.
+    pub visible_rows: Option<VisibleRows<S>>,
     /// Chat images. Chat transcripts set it: a reply's image sources resolve as
     /// `chatMediaFromMarkdown` has them before `images` sees their key, and a shown image is
     /// a button that opens the viewer. Without it `images` gets each source as written.
@@ -148,6 +154,7 @@ impl<S> Clone for Hooks<S> {
             images: self.images.clone(),
             link_chips: self.link_chips.clone(),
             link_scan: self.link_scan.clone(),
+            visible_rows: self.visible_rows.clone(),
             chat_media: self.chat_media.clone(),
         }
     }
@@ -165,6 +172,7 @@ impl<S> Default for Hooks<S> {
             images: Rc::new(|_| None),
             link_chips: None,
             link_scan: None,
+            visible_rows: None,
             chat_media: None,
         }
     }
@@ -328,12 +336,13 @@ pub(crate) fn copies<S: 'static>(text: String) -> impl Fn(&mut S, &mut rune::Tx)
 
 /// A Copy action with the web client's Copied tick: the glyph cross-fades to a success Check
 /// and the label reads Copied while `hooks.copied` says the key is fresh.
-pub(crate) fn copy_button<S: 'static>(t: &'static Tokens, size: IconActionSize, key: &str, text: String, hooks: &Hooks<S>) -> El {
+pub(crate) fn copy_button<S: 'static>(t: &'static Tokens, size: IconActionSize, key: &str, text: String, hooks: &Hooks<S>, disabled: bool) -> El {
     let copied = hooks.copied.as_ref().is_some_and(|copied| copied(key));
     let (glyph, state, ink) = if copied { (&i::CHECK, "copied", t.colors.success) } else { (&i::COPY, "copy", t.colors.muted_foreground) };
     let label = if copied { "Copied" } else { "Copy" };
     let button = IconActionButton::new(glyph, label)
         .size(size)
+        .disabled(disabled)
         .icon_element(icon_swap_hover(glyph, state, 14.0, ink, (!copied).then_some(t.colors.foreground)))
         .build(t)
         .key(format!("{key}-action"));
@@ -359,10 +368,7 @@ fn code_card<S: 'static>(
     hooks: &Hooks<S>,
 ) -> El {
     let c = &t.colors;
-    let ext = match language {
-        "" | "text" => "txt",
-        language => language,
-    };
+    let ext = language_extensions::extension(language);
     let download = IconActionButton::new(&i::DOWNLOAD, "Download")
         .size(IconActionSize::Sm)
         .disabled(open)
@@ -385,7 +391,7 @@ fn code_card<S: 'static>(
         IconActionButton::new(&i::COPY, "Copy").size(IconActionSize::Sm).disabled(true).build(t)
     } else {
         let copy_key = format!("copy:{parent_key}:code:{index}");
-        copy_button(t, IconActionSize::Sm, &copy_key, source, hooks)
+        copy_button(t, IconActionSize::Sm, &copy_key, source, hooks, false)
     };
     let buttons = vec![download, copy];
     col()

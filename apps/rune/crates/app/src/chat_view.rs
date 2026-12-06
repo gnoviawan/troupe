@@ -48,6 +48,16 @@ pub(crate) fn lenses() -> Lenses<State> {
     }
 }
 
+/// The transcript row key an inline table Download trigger belongs to, or None for the
+/// full-window table's trigger. Reply prose keys are `md-{message id}` and table keys append
+/// `-table-{segment}`; the Download trigger then appends `-download`.
+pub(crate) fn table_menu_row_key(key: &str) -> Option<&str> {
+    let key = key.strip_prefix("md-")?;
+    let (id, suffix) = key.rsplit_once("-table-")?;
+    let segment = suffix.strip_suffix("-download")?;
+    (!segment.is_empty() && segment.bytes().all(|b| b.is_ascii_digit())).then_some(id)
+}
+
 /// The transcript's Markdown hooks; `session` is the chat whose folder relative file links
 /// resolve against.
 fn hooks(s: &State, session: Option<&str>) -> Hooks<State> {
@@ -111,6 +121,18 @@ fn hooks(s: &State, session: Option<&str>) -> Hooks<State> {
             if needs_fetch && let Some(wake) = &wake {
                 wake();
             }
+        })),
+        visible_rows: Some(Rc::new(move |s: &mut State, session: &str, keys: Vec<String>| {
+            let row = s.chat.table_download.as_ref().and_then(|menu| {
+                (menu.session.as_deref() == Some(session)).then_some(menu.table.key.as_str()).and_then(table_menu_row_key).map(str::to_owned)
+            });
+            if let Some(row) = row
+                && !keys.iter().any(|key| key == &row)
+            {
+                s.chat.table_download = None;
+                return true;
+            }
+            false
         })),
         link_chips: Some(Rc::new(move |url: &str, resolve: bool| {
             let (label, icon) = {
@@ -712,7 +734,7 @@ fn table_download_menu(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .open(true)
         .placement(ui::overlay::Placement::BottomEnd)
         .min_width(120.0)
-        .item(MenuItem::new("CSV").on_select_tx(move |s: &mut State, tx: &mut rune::Tx| {
+        .item(MenuItem::new("CSV").help("Download table as CSV").on_select_tx(move |s: &mut State, tx: &mut rune::Tx| {
             s.chat.table_download = None;
             let file = ui::markdown::Download {
                 filename: "table.csv".to_owned(),
@@ -723,7 +745,7 @@ fn table_download_menu(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
             };
             s.download_markdown_text(file, tx);
         }))
-        .item(MenuItem::new("Markdown").on_select_tx(move |s: &mut State, tx: &mut rune::Tx| {
+        .item(MenuItem::new("Markdown").help("Download table as Markdown").on_select_tx(move |s: &mut State, tx: &mut rune::Tx| {
             s.chat.table_download = None;
             let file = ui::markdown::Download {
                 filename: "table.md".to_owned(),
