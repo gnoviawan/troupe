@@ -1310,14 +1310,33 @@ async fn devices_revoke_disconnects_only_that_device_and_scopes_revoked_event() 
     authenticate_signed(&mut survivor, dir.path(), "survivor-device", "survivor-credential", crate::web::auth::registry::Access::FullControl).await;
     let mut view = Peer::open(&host);
     authenticate_signed(&mut view, dir.path(), "view-device", "view-credential", crate::web::auth::registry::Access::ViewOnly).await;
+    let mut host_local = ChannelPeer::open(&host);
+    authenticate(&mut host_local).await;
+    let mut legacy = Peer::open(&host);
+    legacy.wait_event("authChallenge").await;
+    assert_eq!(request(&mut legacy, "legacy-auth", "authenticate", super::wire::authenticate_payload()).await["ok"], true);
+    let pending = crate::web::auth::challenge::register_signed_test_device(
+        dir.path(), "pending-revoke-recipient", "pending-credential", crate::web::auth::registry::Approval::Pending,
+    );
+    let mut pending_wire = Peer::open(&host);
+    let challenge = pending_wire.wait_event("authChallenge").await;
+    assert_eq!(
+        request(&mut pending_wire, "pending-auth", "authenticate", pending.payload(&challenge["payload"])).await["ok"],
+        true
+    );
 
     let revoked = request(&mut admin, "revoke", "devices.revoke", json!({"deviceId":"target-device"})).await;
     assert_eq!(revoked, json!({"id":"revoke","ok":true,"payload":{"deviceId":"target-device","revoked":true}}));
     assert_eq!(target.wait_close().await, Some((4001, "DEVICE_REVOKED".to_string())));
     assert_eq!(admin.wait_event("device.revoked").await["payload"], json!({"deviceId":"target-device"}));
     assert_eq!(survivor.wait_event("device.revoked").await["payload"], json!({"deviceId":"target-device"}));
+    assert_eq!(host_local.wait_event("device.revoked").await["payload"], json!({"deviceId":"target-device"}));
     view.read_for(Duration::from_millis(100)).await;
+    legacy.read_for(Duration::from_millis(100)).await;
+    pending_wire.read_for(Duration::from_millis(100)).await;
     assert!(view.events_of("device.revoked").is_empty());
+    assert!(legacy.events_of("device.revoked").is_empty());
+    assert!(pending_wire.events_of("device.revoked").is_empty());
 
     let ping = request(&mut survivor, "survivor-ping", "ping", json!({})).await;
     assert_eq!(ping, json!({"id":"survivor-ping","ok":true,"payload":{}}));
