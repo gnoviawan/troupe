@@ -601,7 +601,6 @@ impl WsClient {
                             history_mode: None,
                             runtime_policy: None,
                             protocol_version: None,
-                            credential: None,
                         });
                     // The link may refuse a reply past the handshake budget;
                     // report it only once the socket went live. `Up`
