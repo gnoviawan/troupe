@@ -14,7 +14,7 @@ use ui::composer::field;
 use crate::State;
 use crate::composer::Host;
 use crate::composer_attach::{Arrival, ReadFile};
-use crate::composer_drafts::{DEBOUNCE, chat_draft_key, launch_draft_key};
+use crate::composer_drafts::{DEBOUNCE, READ_RETRY, chat_draft_key, launch_draft_key};
 use crate::tests::loaded;
 
 fn chat() -> (State, Host) {
@@ -155,15 +155,23 @@ fn nothing_is_written_before_the_read_lands_and_text_typed_meanwhile_stays() {
 }
 
 #[test]
-fn a_read_the_dropped_link_failed_is_asked_again() {
-    let (mut s, host) = chat();
-    show(&s, &host);
-    s.composer_drafts_tick();
-    let (call, _, _) = calls(&s, WsRequestType::StoreRead).last().cloned().expect("a read");
-    s.apply(Output::Reply { call, result: Err(WsError { code: crate::sync::CLOSED.into(), message: String::new(), details: None }) });
-    s.composer_drafts_tick();
-    let reads = calls(&s, WsRequestType::StoreRead).into_iter().filter(|(_, k, _)| k.contains("chat-draft/")).count();
-    assert_eq!(reads, 2);
+fn a_failed_read_is_asked_again_after_a_pause_and_gates_writes_meanwhile() {
+    for code in [crate::sync::CLOSED, "STORE_READ_FAILED"] {
+        let (mut s, host) = chat();
+        show(&s, &host);
+        s.composer_drafts_tick();
+        let (call, _, _) = calls(&s, WsRequestType::StoreRead).last().cloned().expect("a read");
+        s.apply(Output::Reply { call, result: Err(WsError { code: code.into(), message: String::new(), details: None }) });
+        type_text(&mut s, &host, "typed");
+        assert_eq!(s.composer_drafts_tick(), Some(READ_RETRY), "{code}: the retry waits");
+        s.now = 1.0;
+        s.composer_drafts_tick();
+        assert_eq!(calls(&s, WsRequestType::StoreRead).len(), 1, "{code}: not before the pause");
+        assert!(calls(&s, WsRequestType::StoreWrite).is_empty(), "{code}: an unread key is never written over");
+        s.now = READ_RETRY;
+        s.composer_drafts_tick();
+        assert_eq!(calls(&s, WsRequestType::StoreRead).len(), 2, "{code}: the read is asked again");
+    }
 }
 
 #[test]
@@ -309,12 +317,13 @@ fn a_retried_read_keeps_a_message_edits_suppression() {
     let (call, _, _) = calls(&s, WsRequestType::StoreRead).last().cloned().expect("a read");
     s.apply(Output::Reply { call, result: Err(closed()) });
     type_text(&mut s, &host, "the edited message");
+    s.now = READ_RETRY;
     s.composer_drafts_tick();
     assert_eq!(calls(&s, WsRequestType::StoreRead).len(), 2, "the read is asked again");
     answer_read(&mut s, Some("stale"));
-    s.now = 2.0;
-    s.composer_drafts_tick();
     s.now = 3.0;
+    s.composer_drafts_tick();
+    s.now = 4.0;
     s.composer_drafts_tick();
     assert_eq!(text(&s, &host), "the edited message");
     assert!(calls(&s, WsRequestType::StoreWrite).is_empty(), "the edited message is still not saved");
@@ -337,20 +346,44 @@ fn a_draft_sent_while_the_read_was_out_is_not_brought_back() {
 }
 
 #[test]
-fn a_draft_sent_before_a_dropped_read_is_retried_is_not_brought_back() {
+fn a_draft_typed_and_sent_between_polls_before_a_dropped_read_is_retried_is_not_brought_back() {
     let (mut s, host) = chat();
     show(&s, &host);
     s.composer_drafts_tick();
+    // Typed and sent within one frame: no draft poll in between (a send clears the field
+    // without `composer_changed`).
     type_text(&mut s, &host, "sent quickly");
-    s.composer_drafts_tick();
     s.draft_mut(&host).edit.clear();
-    s.composer_changed(&host);
     let (call, _, _) = calls(&s, WsRequestType::StoreRead).last().cloned().expect("a read");
     s.apply(Output::Reply { call, result: Err(closed()) });
+    s.now = READ_RETRY;
     s.composer_drafts_tick();
     assert_eq!(calls(&s, WsRequestType::StoreRead).len(), 2, "the read is asked again");
     answer_read(&mut s, Some("older draft"));
     assert_eq!(text(&s, &host), "", "the send before the retry still counts");
     s.composer_drafts_tick();
     assert_eq!(calls(&s, WsRequestType::StoreDelete).len(), 1, "and the stale copy is deleted");
+}
+
+#[test]
+fn typing_while_a_write_is_out_is_saved_as_soon_as_the_reply_lands_once_its_pause_is_over() {
+    let (mut s, host) = chat();
+    show(&s, &host);
+    s.composer_drafts_tick();
+    answer_read(&mut s, None);
+    type_text(&mut s, &host, "one");
+    s.composer_drafts_tick();
+    s.now = 0.5;
+    s.composer_drafts_tick();
+    assert_eq!(calls(&s, WsRequestType::StoreWrite).len(), 1);
+    s.now = 0.6;
+    type_text(&mut s, &host, " two");
+    assert_eq!(s.composer_drafts_tick(), Some(0.6 + DEBOUNCE), "the pause runs while the write is out");
+    s.now = 2.0;
+    s.composer_drafts_tick();
+    assert_eq!(calls(&s, WsRequestType::StoreWrite).len(), 1, "still one write out at a time");
+    answer_write(&mut s, WsRequestType::StoreWrite, Ok(None));
+    s.composer_drafts_tick();
+    let writes: Vec<Value> = calls(&s, WsRequestType::StoreWrite).into_iter().map(|(_, _, v)| v).collect();
+    assert_eq!(writes, [json!("one"), json!("one two")], "sent on the first poll after the reply, not 400 ms later");
 }

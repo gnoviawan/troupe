@@ -21,6 +21,9 @@ use crate::sync::Pending;
 /// The pause after the last change before the draft is written (`setTimeout(…, 400)`).
 pub(crate) const DEBOUNCE: f64 = 0.4;
 
+/// The pause before a failed draft read is asked again.
+pub(crate) const READ_RETRY: f64 = 2.0;
+
 /// The project id React files quick chats and the quick launcher under.
 const UNASSIGNED: &str = model::chats::UNASSIGNED_PROJECT;
 
@@ -33,11 +36,11 @@ pub(crate) struct Saved {
     pub(crate) reading: bool,
     /// A message Edit seeded this chat's composer: its draft is not saved.
     pub(crate) seeded: bool,
-    /// The read was failed by a dropped link: it is asked again (keeping `seeded`).
+    /// The read failed: it is asked again at `retry_at` (keeping `seeded` and `touched`).
     pub(crate) unread: bool,
-    /// The text when the read went out, and whether it changed before the read landed
-    /// (typed, cleared or sent): then the stored copy is never restored.
-    pub(crate) text_at_read: String,
+    pub(crate) retry_at: f64,
+    /// The user edited the composer before the read landed (typed, cleared or sent):
+    /// the stored copy is never restored over that.
     pub(crate) touched: bool,
     /// What the store holds, as far as this client knows ("" for nothing); `None` after a
     /// failed write or delete, so the next poll saves the draft again.
@@ -63,6 +66,14 @@ pub(crate) fn chat_draft_key(project_id: &str, session_id: &str) -> String {
 pub(crate) fn launch_draft_key(project_id: &str) -> String {
     let project = if project_id == crate::new_chat::QUICK { UNASSIGNED } else { project_id };
     format!("last-launch-draft/{project}")
+}
+
+/// Restarts the debounce for `text` while a write is out, so the reply only has to wait
+/// for what is left of the pause.
+fn track(saved: &mut Saved, text: &str, now: f64) {
+    if saved.waiting.as_ref().is_none_or(|(w, _)| w != text) {
+        saved.waiting = Some((text.to_owned(), now + DEBOUNCE));
+    }
 }
 
 /// What one saved draft does this poll.
@@ -124,25 +135,33 @@ impl State {
     /// Returns when the next write is due.
     pub(crate) fn composer_drafts_tick(&mut self) -> Option<f64> {
         let shown: Vec<Host> = self.composer.attach.shown.borrow().clone();
+        let now = self.now;
+        let mut next: Option<f64> = None;
         for host in shown {
-            if self.composer.saved.by_host.get(&host).is_some_and(|s| !s.unread) {
-                continue;
+            match self.composer.saved.by_host.get(&host) {
+                Some(s) if !s.unread => continue,
+                Some(s) if s.retry_at > now => {
+                    next = Some(next.map_or(s.retry_at, |n| n.min(s.retry_at)));
+                    continue;
+                }
+                _ => {}
             }
             let Some(key) = self.draft_store_key(&host) else { continue };
             self.read_saved_draft(host, key);
         }
-        let now = self.now;
-        let mut next: Option<f64> = None;
         let hosts: Vec<Host> = self.composer.saved.by_host.keys().cloned().collect();
         for host in hosts {
             // A composer with no draft in memory has nothing to save; never delete for it.
             let Some(text) = self.draft_text(&host) else { continue };
             let Some(saved) = self.composer.saved.by_host.get_mut(&host) else { continue };
-            if saved.reading || saved.unread {
-                saved.touched |= text != saved.text_at_read;
+            if saved.reading || saved.unread || saved.seeded {
                 continue;
             }
-            if saved.seeded || saved.in_flight {
+            if saved.in_flight {
+                track(saved, &text, now);
+                if let Some((_, due)) = saved.waiting {
+                    next = Some(next.map_or(due, |n| n.min(due)));
+                }
                 continue;
             }
             let Some(key) = saved.key.clone() else { continue };
@@ -175,16 +194,9 @@ impl State {
             let device_key = self.device_key(key);
             self.call(WsRequestType::StoreRead, json!({ "key": device_key }), Pending::ReadDraft(host.clone()));
         }
-        let text_now = self.draft_text(&host).unwrap_or_default();
-        // A retried read keeps what the first one learnt: a message Edit's `seeded`, and the
-        // text the first read went out with, so a clear or send in between still counts.
+        // A retried read keeps what the first one learnt: a message Edit's `seeded`, and an
+        // edit made before it, so a clear or send in between still counts.
         let saved = self.composer.saved.by_host.entry(host).or_default();
-        if saved.unread {
-            saved.touched |= text_now != saved.text_at_read;
-        } else {
-            saved.touched = false;
-            saved.text_at_read = text_now;
-        }
         saved.key = key;
         saved.reading = reading;
         saved.unread = false;
@@ -209,14 +221,12 @@ impl State {
         let value = match result {
             Ok(reply) => crate::sync::stored_value(reply).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default(),
             Err(e) => {
+                // Unknown store state: never write over it; read again while the composer shows.
                 log::warn!("[composer] reading a saved draft failed: {}", e.code);
-                if e.code == crate::sync::CLOSED {
-                    // The dropped link failed it: read again once the composer shows.
-                    saved.reading = false;
-                    saved.unread = true;
-                    return;
-                }
-                String::new()
+                saved.reading = false;
+                saved.unread = true;
+                saved.retry_at = self.now + READ_RETRY;
+                return;
             }
         };
         saved.reading = false;
@@ -224,8 +234,7 @@ impl State {
         if value.is_empty() || saved.seeded {
             return;
         }
-        let (was_touched, text_at_read) = (saved.touched, std::mem::take(&mut saved.text_at_read));
-        let touched = was_touched || self.draft_text(&host).unwrap_or_default() != text_at_read;
+        let touched = saved.touched;
         let empty = self.draft(&host).is_none_or(|d| field::doc_of(&d.edit).is_blank() && d.edit.text.is_empty());
         if touched || !empty {
             // Typed text stays and is written over the stored copy; a draft cleared or sent
@@ -239,6 +248,14 @@ impl State {
         let end = draft.edit.text.len();
         draft.edit.set_caret(end);
         self.composer_changed(&host);
+    }
+
+    /// The user edited `host`'s composer (`composer_changed`): before its saved draft is
+    /// read, that edit wins over the stored copy.
+    pub(crate) fn composer_draft_edited(&mut self, host: &Host) {
+        if let Some(saved) = self.composer.saved.by_host.get_mut(host).filter(|s| s.reading || s.unread) {
+            saved.touched = true;
+        }
     }
 
     /// A message Edit seeded `host`: its draft is no longer saved (`seedNonce` set).
