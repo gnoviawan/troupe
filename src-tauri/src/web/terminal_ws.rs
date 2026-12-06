@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
+use std::time::Duration;
 use tracing::{info, warn};
 use troupe_protocol::terminal::{
     DataTag, TerminalGapTag, WebTerminalDataFrame, WebTerminalErrReply, WebTerminalGapFrame,
@@ -202,6 +203,7 @@ where
         attaching,
         attachments,
         principal: None,
+        device_cancellation: None,
         remote_auth: None,
         // Every connection starts un-authed, gated or not; only a valid
         // `authenticate` handshake flips it.
@@ -225,12 +227,50 @@ where
         event_task,
     };
 
+    let mut device_state_watch = tokio::time::interval(Duration::from_secs(1));
+    device_state_watch.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    device_state_watch.tick().await;
     loop {
         // A host stop ends the loop even while a request is being served; the
-        // write half sends the `Close(1001)`.
+        // write half sends the `Close(1001)`. A targeted revocation or the
+        // one-second live-state watchdog ends only this device connection.
+        let revoked = session
+            .ctx
+            .device_cancellation
+            .as_ref()
+            .map(|(token, _)| token.clone());
         let frame = tokio::select! {
             biased;
             () = stop.cancelled() => break,
+            () = async {
+                if let Some(token) = revoked {
+                    token.cancelled().await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            } => {
+                let close = axum::extract::ws::CloseFrame {
+                    code: 4001,
+                    reason: DEVICE_REVOKED_CODE.into(),
+                };
+                let _ = tx.send(Message::Close(Some(close))).await;
+                break;
+            }
+            _ = device_state_watch.tick() => {
+                let no_longer_approved = session.ctx.principal.as_ref()
+                    .and_then(|principal| principal.signed_device())
+                    .and_then(|(device_id, _, _)| session.ctx.remote_auth.as_ref().map(|auth| (device_id.to_string(), auth.clone())))
+                    .is_some_and(|(device_id, auth)| !matches!(auth.live_state(&device_id), crate::web::auth::principal::LiveDeviceState::Approved));
+                if no_longer_approved {
+                    let close = axum::extract::ws::CloseFrame {
+                        code: 4001,
+                        reason: DEVICE_REVOKED_CODE.into(),
+                    };
+                    let _ = tx.send(Message::Close(Some(close))).await;
+                    break;
+                }
+                continue;
+            }
             frame = stream.next() => match frame {
                 Some(frame) => frame,
                 None => break,
@@ -338,6 +378,8 @@ impl Drop for PendingAttachCount {
 
 struct ConnectionContext {
     challenge: Option<crate::web::auth::challenge::Challenge>,
+    /// Cancellation registered for this signed device; dropping it unregisters.
+    device_cancellation: Option<(CancellationToken, crate::web::auth::principal::DeviceSocketRegistration)>,
     /// Terminal IDs this connection is authorized to operate on, with the
     /// claim generation captured at spawn or attach.
     authorized: Arc<RwLock<HashMap<String, Option<u64>>>>,
@@ -587,6 +629,15 @@ async fn handle(
             });
             if signed.is_some() {
                 ctx.remote_auth = ctx.challenge.as_ref().map(|challenge| challenge.remote_auth());
+                if let (Some(auth), Some((device, _))) = (ctx.remote_auth.clone(), signed.as_ref()) {
+                    let token = CancellationToken::new();
+                    let registration = auth.register_device_cancellation(
+                        ctx.client_id.clone(),
+                        device.id.clone(),
+                        token.clone(),
+                    );
+                    ctx.device_cancellation = Some((token, registration));
+                }
             }
             if !pending_signed {
                 ctx.presence = Some(

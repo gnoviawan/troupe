@@ -28,7 +28,41 @@ pub(super) async fn run_reader<St>(
     // (they would execute before the close lands) — the loop just waits for
     // the write loop to finish the handshake.
     let mut protocol_error = false;
-    while let Some(frame) = stream.next().await {
+    // Independent of targeted cancellation: recheck cheap in-memory registry
+    // state every second so a missed close still disconnects a revoked or
+    // otherwise no-longer-approved signed device within two seconds.
+    let mut device_state_watch = tokio::time::interval(std::time::Duration::from_secs(1));
+    device_state_watch.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    device_state_watch.tick().await;
+    loop {
+        let frame = tokio::select! {
+            biased;
+            () = conn.device_cancellation.cancelled() => {
+                out_tx.enqueue(Outbound::Close(axum::extract::ws::CloseFrame {
+                    code: 4001,
+                    reason: crate::web::auth::principal::DEVICE_REVOKED_CODE.into(),
+                })).await;
+                break;
+            }
+            _ = device_state_watch.tick() => {
+                let no_longer_approved = conn.principal.as_ref()
+                    .and_then(|principal| principal.signed_device())
+                    .and_then(|(device_id, _, _)| conn.remote_auth.as_ref().map(|auth| (device_id.to_string(), auth.clone())))
+                    .is_some_and(|(device_id, auth)| !matches!(auth.live_state(&device_id), crate::web::auth::principal::LiveDeviceState::Approved));
+                if no_longer_approved {
+                    out_tx.enqueue(Outbound::Close(axum::extract::ws::CloseFrame {
+                        code: 4001,
+                        reason: crate::web::auth::principal::DEVICE_REVOKED_CODE.into(),
+                    })).await;
+                    break;
+                }
+                continue;
+            }
+            frame = stream.next() => match frame {
+                Some(frame) => frame,
+                None => break,
+            },
+        };
         let msg = match frame {
             Ok(msg) => msg,
             Err(error) => {
