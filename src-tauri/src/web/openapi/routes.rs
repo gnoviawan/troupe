@@ -133,6 +133,8 @@ const ANY_CONTENT: &[&str] = &["*/*"];
 
 pub static ROUTES: &[ApiRoute] = &[
     // Host
+    ApiRoute::post("/api/auth/session/challenge", Tag::Host, "Create a stateless HMAC-authenticated HTTP challenge (30 second lifetime; consumed after valid device signature)").bare::<crate::web::auth::session::ChallengeReply>().errors(&[("401", "Authentication unavailable"), ("403", "Remote policy Off"), ("405", "POST required")]),
+    ApiRoute::post("/api/auth/session", Tag::Host, "Exchange signed device proof for a memory-only five-minute session; live approval is required").json::<crate::web::auth::session::SessionRequest>().bare::<crate::web::auth::session::SessionReply>().errors(&[("401", "Invalid, replayed or expired proof; device pending, rejected or revoked"), ("403", "Remote policy Off"), ("405", "POST required")]),
     ApiRoute::get("/health", Tag::Host, "Liveness and host capabilities").bare::<HealthBody>(),
     ApiRoute::get("/openapi.json", Tag::Host, "This OpenAPI description")
         .bare::<serde_json::Map<String, serde_json::Value>>()
@@ -568,6 +570,16 @@ pub static ROUTES: &[ApiRoute] = &[
         .json::<BugReportSubmitRequest>()
         .ipc::<BugReportSubmitResult>(),
     // Server admin
+    ApiRoute::post("/server/tunnel", Tag::ServerAdmin, "Save and start the public tunnel")
+        .json::<crate::remote::TunnelMode>()
+        .ipc::<crate::web::listeners_api::ListenersStatus>()
+        .describe("Standalone only. TunnelMode is tagged by mode: quick, named (tunnelId, credentialsFile, hostname), or external (url). Requires the host-local credential from a direct loopback connection; administrator policy can refuse the change."),
+    ApiRoute::post("/server/tunnel/share", Tag::ServerAdmin, "Read the privileged tunnel share URL")
+        .ipc::<crate::web::listeners_api::ListenersStatus>()
+        .describe("Standalone only. Returns the auxiliary listener share URL including its bearer fragment. Requires direct loopback host-local proof and unrestricted administrator policy, exactly like tunnel administration."),
+    ApiRoute::post("/server/tunnel/status", Tag::ServerAdmin, "Read the public tunnel state")
+        .ipc::<crate::web::router::server_config::TunnelStatusRead>()
+        .describe("Standalone only. Returns the selected mode, the bare public URL without any bearer-token fragment, and whether the tunnel is running. Any read-authorized client may poll it."),
     ApiRoute::get("/server/config", Tag::ServerAdmin, "The running server's configuration")
         .ipc::<ServerConfigResponse>()
         .describe("Standalone `troupe-server` only."),

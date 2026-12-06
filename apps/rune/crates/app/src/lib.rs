@@ -74,6 +74,9 @@ mod chat;
 mod chat_changes;
 mod chat_images;
 mod chat_lifecycle;
+mod chat_restore;
+#[cfg(test)]
+mod chat_restore_tests;
 #[cfg(test)]
 mod chat_lifecycle_tests;
 mod chat_view;
@@ -111,6 +114,7 @@ mod file_link;
 mod file_link_tests;
 mod viewer_host;
 mod explorer_host;
+mod remote_policy;
 mod first_run;
 mod first_run_view;
 #[cfg(test)]
@@ -226,6 +230,7 @@ mod settings_about;
 #[cfg(test)]
 mod settings_about_tests;
 mod settings_server;
+mod settings_tunnel;
 mod settings_shortcuts;
 mod updater;
 mod updater_view;

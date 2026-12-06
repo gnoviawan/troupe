@@ -107,10 +107,14 @@ pub fn server_args(paths: &Paths, port: u16, parent: Option<u32>) -> Vec<String>
 /// The host-local credential the server writes at `<data dir>/host-local.token`, read fresh:
 /// a restarted server writes a new one.
 pub fn read_host_local_token(paths: &Paths) -> Option<String> {
+    static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     match fs::read_to_string(paths.host_local_token_file()) {
-        Ok(text) => Some(text.trim().to_owned()).filter(|t| !t.is_empty()),
+        Ok(text) => {
+            WARNED.store(false, std::sync::atomic::Ordering::Relaxed);
+            Some(text.trim().to_owned()).filter(|t| !t.is_empty())
+        },
         Err(e) => {
-            log::warn!("[launcher] cannot read the host-local credential: {e}");
+            if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) { log::warn!("[launcher] cannot read the host-local credential: {e}"); }
             None
         }
     }

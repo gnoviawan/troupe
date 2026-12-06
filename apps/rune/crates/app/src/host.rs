@@ -250,7 +250,10 @@ mod imp {
             let (config, wake, done) = (self.config.clone(), self.wake.clone(), self.fetched.0.clone());
             let failed = tag.clone();
             let spawned = thread::Builder::new().name("troupe-http".into()).spawn(move || {
-                let result = client::native::http_send(&config, &request);
+                let result = if matches!(tag, Fetch::About(crate::settings_server::AboutFetch::TunnelHealth)) {
+                    client::native::http_get_bytes(&config, "/health")
+                        .and_then(|bytes| serde_json::from_slice(&bytes).map_err(|error| HttpError::Network(error.to_string())))
+                } else { client::native::http_send(&config, &request) };
                 if done.send((tag, result)).is_ok() {
                     wake();
                 }
@@ -394,7 +397,10 @@ mod imp {
         pub fn request(&mut self, request: HttpRequest, tag: Fetch) {
             let (config, wake, done) = (self.config.clone(), self.wake.clone(), self.fetched.clone());
             wasm_bindgen_futures::spawn_local(async move {
-                let result = client::web::http_send(&config, &request).await;
+                let result = if matches!(tag, Fetch::About(crate::settings_server::AboutFetch::TunnelHealth)) {
+                    client::web::http_get_bytes(&config, "/health").await
+                        .and_then(|bytes| serde_json::from_slice(&bytes).map_err(|error| HttpError::Network(error.to_string())))
+                } else { client::web::http_send(&config, &request).await };
                 done.borrow_mut().push((tag, result));
                 wake();
             });

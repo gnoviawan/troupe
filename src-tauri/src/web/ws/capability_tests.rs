@@ -225,6 +225,71 @@ async fn signed_authentication_with_policy(
     (reply, conn.access)
 }
 
+async fn legacy_token_authentication_with_policy(
+    remote_policy: crate::web::host_policy::RemotePolicy,
+) -> (WsReply, ConnectionAccess, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let challenge = crate::web::auth::challenge::Challenge::new(dir.path().to_path_buf(), "ws")
+        .unwrap();
+    let challenge_payload = challenge.payload();
+    let key = crate::web::auth::challenge::TestClientKey::new();
+    let payload = key.payload(&challenge_payload, "token", "legacy-token", None);
+
+    let relay = Arc::new(WsRelaySink::new());
+    let acp = Arc::new(AcpManager::new(vec![]));
+    let registry = Arc::new(ProjectRegistry::new());
+    let (tx, mut rx) = test_outbound();
+    let subscriptions = Arc::new(Subscriptions::default());
+    let mut policy = test_policy([192, 168, 1, 50], true, false);
+    policy.token_gated = true;
+    policy.remote_policy = remote_policy;
+    let mut conn = ConnState::new(ConnectionAccess::new(policy), Arc::clone(&subscriptions));
+    conn.set_challenge(challenge);
+    let gate = Arc::new(crate::web::auth::WebAuth::new(
+        crate::web::auth::WebAuthToken::new("legacy-token").unwrap(),
+    ));
+    let env = HandlerEnv {
+        web_auth: Some(gate),
+        identity: Arc::clone(&conn.identity),
+        ..test_env(&acp, &relay, &registry, &tx, &subscriptions)
+    };
+    let exec = KeyedExecutor::new(CancellationToken::new());
+    let frame = json!({"id":"legacy-token","type":"authenticate","payload":payload}).to_string();
+    assert!(dispatch_connection_text(&frame, &mut conn, &env, &exec).await);
+    let Some(Outbound::Reply(reply)) = rx.recv().await else {
+        panic!("expected a reply frame");
+    };
+    (reply, conn.access, dir)
+}
+
+#[tokio::test]
+async fn legacy_token_enrollment_off_policy_refuses_a_remote_ws_origin() {
+    let (reply, access, dir) =
+        legacy_token_authentication_with_policy(crate::web::host_policy::RemotePolicy::Off).await;
+    assert!(!reply.ok);
+    let err = reply.err.expect("off refusal");
+    assert_eq!(err.code, "REMOTE_POLICY_OFF");
+    assert_eq!(err.message, crate::web::host_policy::ADMIN_OFF_MESSAGE);
+    assert!(!access.capabilities().write);
+    let registry = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
+    assert!(registry.devices.is_empty(), "off policy still enrolled a device");
+}
+
+#[tokio::test]
+async fn legacy_token_enrollment_view_only_policy_caps_the_device_access() {
+    let (reply, access, dir) =
+        legacy_token_authentication_with_policy(crate::web::host_policy::RemotePolicy::ViewOnly).await;
+    assert!(reply.ok, "{reply:?}");
+    let payload = reply.payload.as_ref().expect("legacy enrollment payload");
+    assert_eq!(payload["device"]["access"], json!("view-only"));
+    assert_eq!(payload["capabilities"]["write"], json!(false));
+    assert!(!access.capabilities().write);
+    let registry = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
+    assert_eq!(registry.devices.len(), 1);
+    assert_eq!(registry.devices[0].access, crate::web::auth::registry::Access::ViewOnly);
+    assert_eq!(registry.devices[0].origin, crate::web::auth::registry::DeviceOrigin::LegacyEnrolled);
+}
+
 #[tokio::test]
 async fn signed_v2_off_policy_refuses_remote_ws_authentication() {
     let (off, off_access) =

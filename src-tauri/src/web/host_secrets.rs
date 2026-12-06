@@ -82,3 +82,10 @@ impl HostSecrets {
         self.covers(path) || self.0.iter().any(|secret| secret.starts_with(path))
     }
 }
+
+/// Register exact authentication files before accepting file requests.
+pub fn protect_auth_dir(dir: &Path) {
+    for name in ["remote/identity.json", "remote/devices.json", "remote/vapid.json", "web-auth-token", "host-local.token"] {
+        protect(&dir.join(name));
+    }
+}

@@ -88,7 +88,7 @@ function httpRoutes(root: string): string[] {
 export function collectAcpReference(root: string = REPO_ROOT): AcpReference {
   const protocol = read(root, 'src/shared/types/web-protocol.types.ts')
   const generated = read(root, 'src/shared/types/generated/protocol.ts')
-  const quoted = /'([a-z_]+)'/g
+  const quoted = /'([a-z_]+(?:\.[a-z_]+)?)'/g
   const events = acpEvents(root)
   const eventNames = new Set(events.map((name) => name.replace(/^acp:/, '')))
   const typedWireTypes = capture(tsArray(protocol, 'WS_EVENT_TYPES'), quoted)

@@ -2098,11 +2098,12 @@ pub fn run() {
                 web::AppState::desktop_local(web::router::DesktopLocalParts {
                     acp: acp_manager,
                     pty: pty_manager.clone(),
-                    relay: ws_relay,
+                    relay: Arc::clone(&ws_relay),
                     registry: Arc::clone(&project_registry),
                     acp_catalog: acp_catalog_service.clone(),
                     acp_install: acp_install_service.clone(),
                     store: handle.state::<remote::SharedLiveData>().store.clone(),
+                    remote_auth_dir: Some(handle.state::<remote::SharedLiveData>().data_dir.clone()),
                 }),
             ));
 
@@ -2125,8 +2126,14 @@ pub fn run() {
             let migration_manager = Arc::new(MigrationManager::new(handle.clone()));
             app.manage(migration_manager.clone());
 
-            // Create Remote Server State
+            // Create Remote Server State. The same object is the desktop
+            // shared-live route source for host-local `pairing.create`: while
+            // sharing is stopped (or its tunnel URL has not arrived) it yields
+            // no route; once attached it yields the public share URL whose
+            // bearer fragment `pairing_url` replaces with the one-time code.
             let remote_state = Arc::new(RemoteServerState::new());
+            let pairing_routes: Arc<dyn web::sink::PairingRouteProvider> = remote_state.clone();
+            ws_relay.set_pairing_route_provider(Some(pairing_routes));
             app.manage(remote_state);
 
             // Register default migrations

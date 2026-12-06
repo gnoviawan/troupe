@@ -619,6 +619,8 @@ impl State {
                 field::put_pill(&mut draft.edit, a..b, &Pill::Tool { id: id.to_owned() });
             }
         }
+        // The user's own insert, as a keystroke is: it may start a stopped chat's resume.
+        self.draft_started(host, false);
         self.composer_changed(host);
         tx.focus(format!("{}-field", host.key()), true);
     }
@@ -641,6 +643,11 @@ impl State {
             return;
         }
         let token_text = self.draft(host).map(|draft| field::doc_of(&draft.edit).display_text()).unwrap_or_default();
+        // A send into a stopped chat resumes it first (`handleSend`); the prompt queues behind
+        // the reopen.
+        if self.draft(host).is_some_and(|d| !d.edit.text.trim().is_empty() || !d.attachments.is_empty()) {
+            self.start_auto_resume(session);
+        }
         if !self.notes_ready_for(session, &token_text) {
             return;
         }
@@ -788,9 +795,16 @@ impl State {
                     s.acp_step(Event::CancelPrompt(id.clone()));
                 }
             }),
-            changed: h(|s, host, _| s.composer_changed(host)),
+            // A user edit (never a seeded draft) may start a stopped chat's resume.
+            changed: h(|s, host, _| {
+                s.draft_started(host, false);
+                s.composer_changed(host);
+            }),
             key: Rc::new(move |s: &mut State, k: &KeyEvent, tx: &mut Tx| s.composer_key(&key_host, k, tx)),
-            paste: Rc::new(move |s: &mut State, c: &ClipboardContent, _: &mut Tx| s.composer_paste(&paste_host, c)),
+            paste: Rc::new(move |s: &mut State, c: &ClipboardContent, _: &mut Tx| {
+                s.draft_started(&paste_host, true);
+                s.composer_paste(&paste_host, c)
+            }),
             pick: Rc::new(move |s: &mut State, item: &Item, tx: &mut Tx| s.composer_pick(&pick_host, item, tx)),
             hover: Rc::new(move |s: &mut State, n: usize| s.draft_mut(&hover_host).highlight = n),
             back: h(|s, host, tx| {

@@ -132,6 +132,7 @@ fn file_route_state(dir: &std::path::Path) -> AppState {
         acp_catalog: None,
         acp_install: None,
         store: Arc::new(WebStore::open(dir.join("store.json"), StorePolicy::default()).unwrap()),
+        remote_auth_dir: None,
     })
 }
 
