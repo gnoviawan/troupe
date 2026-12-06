@@ -23,7 +23,7 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
     let body = match &r.kind {
         RowKind::User(i) => messages.get(*i).map(|m| {
             scan_message(ctx, m);
-            user(ctx, s, &m.id, &message_text(m), last)
+            user(ctx, s, &m.id, &message_text(m), &m.blocks, last)
         }),
         RowKind::Reply { index, tail, turn } => messages.get(*index).map(|m| {
             scan_message(ctx, m);
@@ -32,7 +32,7 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
             let words = message_text(m);
             // The tail's Copy takes the whole turn's text (`agentCopyText = turnText ?? text`).
             let copy = turn_text(messages, turn).unwrap_or_else(|| words.clone());
-            reply(ctx, s, &m.id, &words, &copy, streaming, *tail && !m.streaming, last, retry)
+            reply(ctx, s, m, &words, &copy, streaming, *tail && !m.streaming, last, retry)
         }),
         RowKind::Activity(a) => Some(activity(ctx, s, &r.key, a)),
         RowKind::Switch(i) => ctx.switches(s).get(*i).map(|record| super::switch::separator(ctx, s, &r.key, record)),
@@ -162,8 +162,16 @@ fn select_hint<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, has_actions: bool) -> 
     Some(super::selection::select_hint(ctx.t, id, save, move |s: &mut S| (lenses.exit_select)(s)))
 }
 
-/// The user's turn: a tinted bubble at the end of the row, `max-w-[85%]`, with its actions.
-fn user<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, words: &str, last: bool) -> El {
+/// A message's attachments (`MediaBlocks`) keyed under its id, or None without any.
+fn media<S: 'static>(ctx: &Ctx<S>, id: &str, blocks: &[serde_json::Value]) -> Option<El> {
+    let items = model::chat_media::attachments(blocks);
+    let open = ctx.hooks.chat_media.as_ref().map(|m| &m.open);
+    super::attachments::media_blocks(ctx.t, &format!("media-{id}"), &items, Some(&ctx.hooks.images), open)
+}
+
+/// The user's turn: its attachments, then a tinted bubble at the end of the row,
+/// `max-w-[85%]`, with its actions.
+fn user<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, words: &str, blocks: &[serde_json::Value], last: bool) -> El {
     // Edit keeps the raw token text, so the composer re-seeds with its chips inline.
     let edit = if words.is_empty() { Second::None } else { Second::Edit(words.to_owned()) };
     let copy = crate::composer::wire::copy_text(words);
@@ -186,7 +194,14 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, words: &str, last: bool) -> E
             on_link(s, classify(url), tx);
         }
     });
-    let content = col().key(message_key(id)).w_frac(0.85).items_end().gap(4.0).child(bubble).child(actions(ctx, copy, edit, last, sheet.clone()));
+    let mut content = col().key(message_key(id)).w_frac(0.85).items_end().gap(4.0);
+    if let Some(media) = media(ctx, id, blocks) {
+        content = content.child(media.items_end());
+    }
+    if !words.is_empty() {
+        content = content.child(bubble);
+    }
+    let content = content.child(actions(ctx, copy, edit, last, sheet.clone()));
     let mut out = col().w_full().py(8.0).items_end().hover_group().child(long_press(ctx, content, sheet));
     if let Some(hint) = select_hint(ctx, s, id, true) {
         out = out.child(hint);
@@ -246,9 +261,13 @@ fn user_inline<S>(t: &theme::Tokens, display: &str, hooks: &crate::markdown::Hoo
 /// A visible reply: its prose in a ghost bubble, then the turn's actions on its tail, shown
 /// at rest only on the last row.
 #[allow(clippy::too_many_arguments)]
-fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, words: &str, copy: &str, streaming: bool, tail: bool, pinned: bool, retry: bool) -> El {
+fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, m: &model::acp::types::ChatMessage, words: &str, copy: &str, streaming: bool, tail: bool, pinned: bool, retry: bool) -> El {
+    let id = m.id.as_str();
     let prose = markdown::prose(ctx.t, &format!("md-{id}"), words, streaming, &ctx.hooks);
     let mut content = col().key(message_key(id)).w_full().min_w(0.0).gap(4.0).child(prose);
+    if let Some(media) = media(ctx, id, &m.blocks) {
+        content = content.child(media);
+    }
     // Only a settled turn tail has actions, on the phone too (`hasActions`).
     let sheet = tail
         .then(|| MessageSheet {
@@ -600,6 +619,7 @@ fn tool_card<S: 'static>(ctx: &Ctx<S>, s: &S, tool: &model::acp::types::Object) 
         open_file: Some(Rc::new(move |s: &mut S, path: String, line: Option<usize>| {
             (lenses.open_file)(s, &session, line.map_or_else(|| path.clone(), |l| format!("{path}:{l}")))
         })),
+        open_image: ctx.hooks.chat_media.as_ref().map(|m| m.open.clone()),
     };
     let now = super::subagents::now_ms();
     let status = tool.get("status").and_then(serde_json::Value::as_str);

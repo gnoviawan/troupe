@@ -136,7 +136,7 @@ pub use restart::{RetryWire, reload_confirm_text};
 pub use import::{ImportRequest, RequestId};
 pub(crate) use import::date_parse;
 use mcp::{McpBook, RegistryOp};
-pub use plan::is_plan_tool;
+pub use plan::{entry_keys as plan_entry_keys, is_new_plan_list, is_plan_tool};
 use prompt::{BusyRetry, Dispatch, SendNow, SendOptions};
 use restore::Run;
 pub use restore::RunId;

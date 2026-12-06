@@ -214,6 +214,7 @@ impl State {
             crate::settings_mcp_dialog::DIALOG => self.mcp_ui.dialog = None,
             crate::mcp_install::INSTALL => self.install_closed(),
             ui::markdown::TABLE_ZOOM => self.table_zoom_closed(),
+            ui::chat::lightbox::LIGHTBOX => self.lightbox_closed(),
             crate::chat_lifecycle::RELOAD_CONFIRM => {
                 if let Some(request) = self.chat.lifecycle.reload_confirm.take() {
                     log::info!("[acp.reloadChat] Reload cancelled: {} background agents and {} background commands running", request.agents, request.commands);

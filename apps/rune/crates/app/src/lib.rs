@@ -69,10 +69,13 @@ mod canvas_web;
 #[cfg(test)]
 mod cards_tests;
 #[cfg(test)]
+mod plan_motion_tests;
+#[cfg(test)]
 mod elicitation_tests;
 mod chat;
 mod chat_changes;
 mod chat_images;
+mod chat_lightbox;
 mod chat_lifecycle;
 mod chat_restore;
 #[cfg(test)]
@@ -736,6 +739,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= canvas_changed;
     changed |= state.pump_browsers(tx);
     state.pump_editor_images();
+    state.pump_chat_images();
     let next_html_preview = state.pump_html_previews(now);
     let next_terminal_layout = state.terminal_layout_tick();
     let (live_changed, next_live) = state.rail_live_tick(now);

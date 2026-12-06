@@ -10,6 +10,7 @@
 //! Back at the end, the window drops its backfill allowance (`clearSessionBackfill`).
 
 pub mod approvals;
+pub mod attachments;
 pub mod background;
 pub mod changes;
 pub mod consent;
@@ -18,6 +19,7 @@ pub mod enter;
 pub mod elicitation;
 pub mod elicitation_questions;
 pub mod lifecycle;
+pub mod lightbox;
 pub mod notice;
 pub mod plan;
 mod rows;
@@ -35,6 +37,8 @@ pub mod worktree_card;
 #[cfg(test)]
 mod approvals_tests;
 #[cfg(test)]
+mod attachments_tests;
+#[cfg(test)]
 mod diff_tests;
 #[cfg(test)]
 mod elicitation_tests;
@@ -44,6 +48,10 @@ mod elicitation_questions_tests;
 mod message_actions_tests;
 #[cfg(test)]
 mod notice_tests;
+#[cfg(test)]
+mod plan_motion_tests;
+#[cfg(test)]
+mod plan_tests;
 #[cfg(test)]
 mod scroll_tests;
 #[cfg(test)]
@@ -107,6 +115,8 @@ pub struct Reader {
     /// Per session, the plan bar the reader folded or opened, and whether the plan was
     /// finished then.
     plan_folds: BTreeMap<String, (bool, bool)>,
+    /// Per session, the keys of the last plan shown (`previousList`): a list sharing none is new.
+    plan_keys: BTreeMap<String, Vec<String>>,
     /// Plan entries showing their detail.
     plan_entries: BTreeSet<(String, usize)>,
     /// Per session, the error the reader dismissed (`dismissedError`).
