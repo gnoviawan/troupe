@@ -107,12 +107,7 @@ import {
   RouteSwitchPolicy,
   raceRoutes
 } from '@/lib/route-racer'
-import {
-  normalizeRouteUrl,
-  peekSavedHosts,
-  type SavedHost,
-  savedHostsStore
-} from '@/lib/saved-hosts'
+import { normalizeRouteUrl, type SavedHost, savedHostsStore } from '@/lib/saved-hosts'
 import { randomUUID } from '@/lib/uuid'
 import { flagWebAuthUnauthorized, getWebAuthGateState } from '@/lib/web-auth-gate'
 import { getWebAuthToken } from '@/lib/web-auth-token'
@@ -280,12 +275,13 @@ export interface WsAcpTransportOptions {
   connectivityEpoch?: ConnectivityEpoch
 }
 
-function savedHostForPageOrigin(): SavedHost | null {
+async function savedHostForPageOrigin(): Promise<SavedHost | null> {
   if (typeof window === 'undefined') return null
   const origin = normalizeRouteUrl(window.location.origin)
   if (!origin) return null
+  const hosts = await savedHostsStore().listHosts()
   return (
-    peekSavedHosts().find(
+    hosts.find(
       (host) =>
         !host.archived && host.routes.some((route) => normalizeRouteUrl(route.url) === origin)
     ) ?? null
