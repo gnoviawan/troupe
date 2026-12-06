@@ -65,14 +65,10 @@ impl State {
                 self.command(WsRequestType::DeleteSession, payload, Pending::SessionCommand(Box::new(effect)));
                 return None;
             }
-            // The tab goes (`removeTab`: the visible tree first, then a parked project's). After
-            // a delete the user confirmed, the history is gone, so the row and GitHub links go
-            // too; an index reload that closes a tab leaves both.
+            // The tab goes (`removeTab`: the visible tree first, then a parked project's). The
+            // row and GitHub links go only when the host confirms a delete
+            // (`session_command_settled`), never on an index reload's close.
             Effect::CloseChatTab { session_id } => {
-                if self.settle_delete(session_id) {
-                    self.chats.remove(session_id);
-                    self.github_unlink_chat(session_id);
-                }
                 let roots = std::iter::once(self.workspace.root()).chain(self.workspace.store.parked_trees.values().map(|tree| &tree.root));
                 let tab = roots.flat_map(model::workspace::leaves).flat_map(|leaf| leaf.tabs.iter()).find_map(|tab| match tab {
                     model::workspace::Tab::AgentChat { id, session_id: shown, .. } if shown == session_id => Some(id.clone()),
@@ -169,7 +165,17 @@ impl State {
     /// The host's answer to a session close: the model finishes the close either way.
     pub(crate) fn session_command_settled(&mut self, effect: Effect, result: Result<Option<Value>, WsError>) {
         match result {
-            Ok(reply) => self.acp_step(Event::SessionCommandDone(effect, reply.unwrap_or(Value::Null))),
+            Ok(reply) => {
+                // The history is gone: a delete the user confirmed drops its row and GitHub
+                // links, then the model closes the tab.
+                if let Effect::DeleteSessionPayload { session_id } = &effect
+                    && self.settle_delete(session_id)
+                {
+                    self.chats.remove(session_id);
+                    self.github_unlink_chat(session_id);
+                }
+                self.acp_step(Event::SessionCommandDone(effect, reply.unwrap_or(Value::Null)));
+            }
             Err(e) => {
                 log::warn!("[chat] a session close or delete was refused: {}", e.code);
                 // `deleteConversation`'s failure toast: the row stays, so say why.

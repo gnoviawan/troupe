@@ -187,3 +187,36 @@ fn escape_then_blur_saves_nothing() {
     assert!(!blur_tick(&mut rt));
     assert!(calls(&rt, WsRequestType::RenameSession).is_empty());
 }
+
+#[test]
+fn an_index_reload_during_a_delete_the_host_refuses_keeps_the_row() {
+    let mut rt = switched_quick_chat();
+    open_delete(&mut rt, "q1");
+    tap(&mut rt, "confirm");
+    let call = rt
+        .state
+        .sync
+        .sent
+        .iter()
+        .find_map(|c| match c {
+            Command::Call { call, kind: WsRequestType::DeleteSession, .. } => Some(*call),
+            _ => None,
+        })
+        .expect("the history delete");
+    // An index reload closes the chat's tab while the delete is in flight.
+    rt.update_if(|s, _| {
+        s.run_agent_command(model::acp::Effect::CloseChatTab { session_id: "q1".into() });
+        true
+    });
+    rt.frame(0.016);
+    assert!(present(&rt, "rail-chat-q1"), "a tab close is not the host's answer");
+    assert_eq!(rt.state.rail.deleting.get("q1"), Some(&1), "the delete is still pending");
+    rt.update_if(|s, _| {
+        let refused = troupe_protocol::ws::WsError { code: "FAILED".into(), message: "disk full".into(), details: None };
+        s.apply(client::ws::Output::Reply { call, result: Err(refused) });
+        true
+    });
+    rt.frame(0.016);
+    assert!(present(&rt, "rail-chat-q1"), "the refused delete keeps the row to retry from");
+    assert!(rt.state.rail.deleting.is_empty());
+}
