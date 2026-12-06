@@ -126,15 +126,20 @@ impl State {
         if self.composer.focus_on_show.phone.get() {
             return;
         }
+        // Where the chat showed, not its session id (CodeQL reads that as cleartext logging):
+        // the pane it shows in, or the quick chat view.
+        let place = match self.new_chat.quick {
+            Some(QuickView::Chat(_)) => "the quick chat view".to_owned(),
+            _ => format!("pane {}", self.workspace.tree().active_pane_id),
+        };
         let host = Host::Chat(id);
         if let Some(focused) = tx.focused()
             && self.typing_outside(focused, &host)
         {
-            // No session id here: `[chat] open` already names the chat.
-            log::info!("[composer] a chat showed while another field had typing; focus left there");
+            log::info!("[composer] a chat showed in {place} while another field had typing; focus left there");
             return;
         }
-        log::info!("[composer] a chat showed: focus its composer");
+        log::info!("[composer] a chat showed in {place}: focus its composer");
         tx.focus_when_shown(format!("{}-field", host.key()), true);
     }
 }

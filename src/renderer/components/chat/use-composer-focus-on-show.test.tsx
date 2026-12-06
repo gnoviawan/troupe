@@ -193,6 +193,25 @@ describe('useComposerFocusOnShow (#2379)', () => {
     expect(document.activeElement).toBe(other)
   })
 
+  it('starts each show unsettled, even one that began in an inactive pane', async () => {
+    // A first show settles (focus lands), then the chat hides and shows again in an inactive
+    // pane. When that pane turns active and the placeholder becomes its session, the wait
+    // resumes as it would for a chat that never showed before.
+    const editor = mountChat('launch-1')
+    const root = editor.parentElement as HTMLElement
+    const { rerender } = render({ ...SHOWN, sessionId: 'launch-1' })
+    await vi.waitFor(() => expect(document.activeElement).toBe(editor))
+    const other = document.createElement('button')
+    document.body.append(other)
+    other.focus()
+    rerender({ ...SHOWN, sessionId: 'launch-1', visible: false })
+    rerender({ ...SHOWN, sessionId: 'launch-1', activePane: false })
+    rerender({ ...SHOWN, sessionId: 'launch-1' })
+    root.dataset.chatSession = 'sess-1'
+    rerender({ ...SHOWN, sessionId: 'sess-1' })
+    await vi.waitFor(() => expect(document.activeElement).toBe(editor))
+  })
+
   it('asks again when the chat shows again after a cancelled wait', async () => {
     const editor = mountChat('sess-1', false)
     const { rerender } = render(SHOWN)

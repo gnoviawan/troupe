@@ -53,9 +53,10 @@ export function useComposerFocusOnShow({
     const shown = enabled && visible
     const newShow = shown && !shownRef.current
     shownRef.current = shown
-    if (!shown || !activePaneRef.current) return
+    // Every new show starts unsettled, one in an inactive pane too.
     if (newShow) settledRef.current = false
-    else if (settledRef.current) return
+    if (!shown || !activePaneRef.current) return
+    if (!newShow && settledRef.current) return
     const id = sessionId
     const panel = `[data-chat-session="${id}"]`
     const stop = (): void => {
