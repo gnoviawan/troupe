@@ -1,6 +1,6 @@
 //! One transcript row: the user's message, a turn's activity disclosure, or a visible reply.
 
-use rune::{El, col, el, icon, row, text};
+use rune::{El, col, el, row, text};
 use theme::icons as i;
 
 use std::rc::Rc;

@@ -151,7 +151,8 @@ fn a_running_turn_shows_the_compaction_and_retry_line() {
 #[test]
 fn a_long_turn_windows_its_steps() {
     let mut rt = chat(true);
-    // 1 run + 45 thought/narration pairs: 91 steps.
+    // The run (its first thought joins it), then 44 thought/narration pairs and a last
+    // narration: 90 steps.
     for n in 0..45 {
         thought(&mut rt, &format!("thinking {n}"));
         narrate(&mut rt, &format!("step {n}"));
@@ -159,11 +160,7 @@ fn a_long_turn_windows_its_steps() {
     settle(&mut rt);
     let earlier = key_starting(&rt, "activity-earlier-");
     let label = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(earlier.as_str())).and_then(|e| e.label).expect("a label");
-    assert_eq!(label, "Show 51 earlier steps");
-    tap(&mut rt, &earlier);
-    settle(&mut rt);
-    let label = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(earlier.as_str())).and_then(|e| e.label).expect("a label");
-    assert_eq!(label, "Show 1 earlier step");
+    assert_eq!(label, "Show 50 earlier steps", "the newest 40 show");
     tap(&mut rt, &earlier);
     settle(&mut rt);
     assert!(!present(&rt, &earlier), "every step shows");
