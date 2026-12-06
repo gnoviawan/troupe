@@ -53,14 +53,13 @@ impl State {
     /// no longer on screen keeps the recalled text as its ordinary draft, without the hint, and
     /// ArrowDown no longer walks back to the pre-browse draft when the chat shows again. "On
     /// screen" is what the last view build drew (`ChatUi::drawn`), so a quick chat that another
-    /// quick chat replaced ends its browse too.
+    /// quick chat replaced ends its browse too, and so does a workspace chat under an open quick
+    /// view (`WorkspaceMain` renders `QuickChatMain` in place of the panes, unmounting them).
     pub(crate) fn end_unseen_history(&mut self) {
         let drawn = self.drawn_chats();
-        // The quick view opens over the workspace: the workspace chats under it stay mounted.
-        let under = if self.new_chat.quick.is_some() { self.workspace_viewing() } else { Default::default() };
         for (host, draft) in self.composer.drafts.iter_mut() {
             let Host::Chat(session) = host else { continue };
-            if draft.history.nav.index.is_some() && !drawn.contains(session) && !under.contains(session) {
+            if draft.history.nav.index.is_some() && !drawn.contains(session) {
                 log::info!("[composer-prompt-history] browse ended (chat switched)");
                 draft.history = Browse::default();
             }

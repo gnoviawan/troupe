@@ -408,6 +408,46 @@ fn switching_quick_chats_ends_the_hidden_quick_chats_browse() {
     assert_eq!(text(&rt), "second");
 }
 
+#[test]
+fn a_quick_view_over_a_browsing_workspace_chat_ends_its_browse() {
+    let mut rt = desktop();
+    with_history(&mut rt);
+    crate::tests::tap(&mut rt, FIELD);
+    typed(&mut rt, "dr");
+    assert!(recall(&mut rt, Key::Up));
+    assert_eq!(draft(&rt), "second");
+    assert!(crate::tests::present(&rt, HINT), "the History hint shows while browsing");
+    // `WorkspaceMain` renders `QuickChatMain` in place of the panes: the workspace composer
+    // unmounts while the quick view is open.
+    rt.update_if(|s, _| {
+        s.install_new_chat("quick-x", "agent-1");
+        s.new_chat.quick = Some(crate::new_chat::QuickView::Chat("quick-x".into()));
+        true
+    });
+    rt.frame(0.3);
+    rt.update_if(|s, _| {
+        s.end_unseen_history();
+        true
+    });
+    rt.frame(0.31);
+    rt.update_if(|s, _| {
+        s.new_chat.quick = None;
+        true
+    });
+    rt.frame(0.4);
+    rt.update_if(|s, _| {
+        s.end_unseen_history();
+        true
+    });
+    rt.frame(0.41);
+    assert!(rt.state.viewing().contains("chat-1"), "back on the workspace chat");
+    assert_eq!(draft(&rt), "second", "the recalled prompt stays as an ordinary draft");
+    assert_eq!(rt.state.history_position(&host()), None, "the browse ended");
+    assert!(!crate::tests::present(&rt, HINT), "no History hint");
+    assert!(!recall(&mut rt, Key::Down), "ArrowDown no longer walks back to the old draft");
+    assert_eq!(draft(&rt), "second");
+}
+
 fn queue_live(rt: &Runtime<State>) -> Option<String> {
     rt.elements().into_iter().find(|e| e.key.as_deref() == Some("composer-chat-chat-1-queue-live")).and_then(|e| e.label)
 }
