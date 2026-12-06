@@ -165,6 +165,49 @@ fn an_edit_to_a_recalled_prompt_ends_the_browse() {
 }
 
 #[test]
+fn a_send_or_a_queue_edit_ends_the_browse_for_good() {
+    let mut rt = desktop();
+    send(&mut rt, "running");
+    with_history(&mut rt);
+    crate::tests::tap(&mut rt, FIELD);
+    typed(&mut rt, "dr");
+    assert!(recall(&mut rt, Key::Up));
+    assert_eq!(draft(&rt), "second");
+    rt.update_if(|s, _| {
+        s.composer_send(&host());
+        true
+    });
+    let rows = rt.state.queue_rows(&host());
+    assert_eq!(rows.len(), 1, "the recalled prompt queues behind the running turn");
+    let mut tx = rune::Tx::default();
+    rt.state.composer_queue(&host(), QueueAct::Edit(rows[0].id.clone()), &mut tx);
+    assert_eq!(draft(&rt), "second", "Edit takes it back");
+    assert_eq!(rt.state.history_position(&host()), None, "the sent browse does not come back");
+    assert!(!recall(&mut rt, Key::Down), "so ArrowDown does not swap it for the old draft");
+    assert_eq!(draft(&rt), "second");
+}
+
+#[test]
+fn a_menu_pick_on_a_recalled_prompt_ends_the_browse() {
+    let mut rt = desktop();
+    rt.update_if(|s, _| {
+        s.chat.acp.messages.insert("chat-1".into(), vec![message("1", "user", "see @")]);
+        true
+    });
+    assert!(recall(&mut rt, Key::Up));
+    assert_eq!(rt.state.history_position(&host()), Some((1, 1)));
+    let chat = ui::composer::menu::Item {
+        label: "Other".into(),
+        description: None,
+        row: ui::composer::menu::Row::Chat(ui::composer::menu::ChatRef { title: "Other".into(), session_id: "chat-2".into(), agent: None }),
+    };
+    let mut tx = rune::Tx::default();
+    rt.state.composer_pick(&host(), &chat, &mut tx);
+    assert_eq!(rt.state.history_position(&host()), None);
+    assert!(rt.state.draft(&host()).is_some_and(|d| d.history.nav.index.is_none()), "nothing for an undo to revive");
+}
+
+#[test]
 fn arrow_up_off_the_first_line_moves_the_caret_instead() {
     let mut rt = desktop();
     with_history(&mut rt);

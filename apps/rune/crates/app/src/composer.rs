@@ -531,6 +531,8 @@ impl State {
         log::info!("[composer] pill {:?} into {}", pill_kind(&pill), host.key());
         let draft = self.draft_mut(host);
         field::put_pill(&mut draft.edit, trigger.range, &pill);
+        // A pick edits a recalled prompt: the browse ends, so an undo cannot bring it back.
+        draft.history = Default::default();
         draft.reset_panels();
         draft.highlight = 0;
         tx.focus(format!("{}-field", host.key()), true);
@@ -735,8 +737,11 @@ impl State {
             let draft = self.draft_mut(host);
             (draft.edit, draft.attachments) = kept;
         } else {
-            // `foldAfterSend`: back to one line; focus stays in the field.
-            self.draft_mut(host).opened = false;
+            // `foldAfterSend`: back to one line; focus stays in the field. A sent recalled
+            // prompt ends its browse.
+            let draft = self.draft_mut(host);
+            draft.opened = false;
+            draft.history = Default::default();
             // The agent reads them during the turn: they go when the session closes.
             self.register_sent_temps(session, &kept.1);
         }
@@ -910,6 +915,7 @@ impl State {
                     format!("{}\n{text}", current.trim_end_matches(ui::composer::is_js_space))
                 };
                 draft.edit = field::edit_of(&ui::composer::parse_display(&next));
+                draft.history = Default::default();
                 let end = draft.edit.text.len();
                 draft.edit.set_caret(end);
                 self.acp_step(Event::RemoveQueuedPrompt(session, Value::String(id)));

@@ -95,8 +95,8 @@ fn grip<S: 'static>(t: &Tokens, spec: &QueueSpec, n: usize, item: &QueueRow, on:
     let phone = spec.phone;
     let (keyed, dragged) = (on.clone(), on.clone());
     let (key_id, drag_id) = (item.id.clone(), item.id.clone());
-    // A 44-point tall target on the phone (DESIGN.md).
-    let (w, h) = if phone { (32.0, 44.0) } else { (16.0, 16.0) };
+    // A 44-point target on the phone (DESIGN.md).
+    let (w, h) = if phone { (44.0, 44.0) } else { (16.0, 16.0) };
     row()
         .key(format!("{}-queue-grip-{}", spec.key, item.id))
         .w(w)
