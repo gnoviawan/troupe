@@ -22,3 +22,17 @@ fn table_cells_split_by_tabs_and_images_show_nothing() {
     let raw = "| a | b |\n|---|---|\n| 1 | 2 |\n\n![alt](x.png) after";
     assert_eq!(rendered_text(raw).text, "a\tb\n1\t2\n\nafter");
 }
+
+#[test]
+fn a_row_starting_with_an_empty_cell_stays_on_its_own_line() {
+    let raw = "| a | b |\n|---|---|\n|   | c |";
+    assert_eq!(rendered_text(raw).text, "a\tb\n\tc");
+}
+
+#[test]
+fn a_bare_url_saves_as_the_chip_title_the_bubble_shows() {
+    let chips: super::LinkChips = std::rc::Rc::new(|_: &str, _: bool| Some(super::LinkChipView { label: "Example".into(), icon: None }));
+    let hooks = super::Hooks::<()> { link_chips: Some(chips), ..super::Hooks::default() };
+    let shown = super::display_source("See https://example.com today", false, &hooks);
+    assert_eq!(rendered_text(&shown).text, "See Example today");
+}

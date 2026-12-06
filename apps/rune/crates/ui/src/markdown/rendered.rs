@@ -97,9 +97,20 @@ impl Out {
     /// A table cell after the first in its row starts after a tab.
     fn cell(&mut self) {
         if self.cell {
+            self.flush();
             self.text.push('\t');
         }
         self.cell = true;
+    }
+
+    /// Writes the line breaks owed so far.
+    fn flush(&mut self) {
+        if !self.text.is_empty() {
+            for _ in 0..self.breaks {
+                self.text.push('\n');
+            }
+        }
+        self.breaks = 0;
     }
 
     /// Prose collapses the spaces that start a line, as `innerText` does; code keeps them.
@@ -109,12 +120,7 @@ impl Out {
         if s.is_empty() {
             return;
         }
-        if !self.text.is_empty() {
-            for _ in 0..self.breaks {
-                self.text.push('\n');
-            }
-        }
-        self.breaks = 0;
+        self.flush();
         self.text.push_str(s);
     }
 

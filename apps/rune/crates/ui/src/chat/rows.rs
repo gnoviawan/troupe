@@ -256,7 +256,7 @@ fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, words: &str, copy: &str, str
             message_id: id.to_owned(),
             reply: true,
             text: copy.to_owned(),
-            excerpt: markdown::rendered_text(words),
+            excerpt: markdown::rendered_text(&markdown::display_source(words, false, &ctx.hooks)),
             edit: None,
             retry,
         })

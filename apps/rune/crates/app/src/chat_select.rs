@@ -105,7 +105,14 @@ impl State {
             }
             Phase::Up => {
                 let Some(drag) = self.chat.selection.note_drag.take() else { return };
-                let dropped = drag.index.filter(|_| drag.moved && !d.cancelled());
+                // The slot under the release point, from the cards as laid out now: a notes
+                // read can add cards after the last move.
+                let zone = self.chat.selection.note_zone.borrow().clone();
+                let index = match zone {
+                    Some(z) => ui::chat::selection::drop_index(point, z.list, &z.cards),
+                    None => drag.index,
+                };
+                let dropped = index.filter(|_| drag.moved && !d.cancelled());
                 let Some(index) = dropped else {
                     // Nowhere to drop: a selection the press cleared goes now, as a plain
                     // pointer exit from the chip lets it go.
@@ -197,12 +204,15 @@ pub(crate) fn selection_layer(s: &State, t: &'static Tokens, cx: &rune::Cx<State
     };
     let Some(at) = at else { return };
     let mac = s.shortcuts.platform.mac;
-    let drag = (!phone).then_some(|s: &mut State, d: &Drag, tx: &mut Tx| s.selection_note_drag(d, tx));
+    // A quick chat has no saver, so no Save to Notes chip (`onSaveNote` is undefined).
+    let notes = s.keeps_notes(&held.session);
+    let drag = (!phone && notes).then_some(|s: &mut State, d: &Drag, tx: &mut Tx| s.selection_note_drag(d, tx));
     layer.push(ui::chat::selection::button(
         t,
         at,
         phone,
         mac,
+        notes,
         |s: &mut State, tx: &mut Tx| {
             s.add_selection_context(tx);
         },

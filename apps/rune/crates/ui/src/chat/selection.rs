@@ -78,6 +78,7 @@ pub fn button<S: 'static>(
     (x, y): (f32, f32),
     phone: bool,
     mac: bool,
+    notes: bool,
     on_add: impl Fn(&mut S, &mut rune::Tx) + 'static,
     on_notes: impl Fn(&mut S, &mut rune::Tx) + 'static,
     hover: impl Fn(&mut S, bool) + 'static,
@@ -119,14 +120,16 @@ pub fn button<S: 'static>(
     let add = chip("chat-selection-add", &i::BLOCK_QUOTE, "Add to context", shortcut)
         .on_hover_change(move |s: &mut S, on: bool, _tx: &mut rune::Tx| hover_add(s, on))
         .on_press_tx(move |s: &mut S, tx: &mut rune::Tx| on_add(s, tx));
-    let mut notes = chip("chat-selection-save-note", &i::NOTE, "Save to Notes", save_shortcut)
+    let mut save = chip("chat-selection-save-note", &i::NOTE, "Save to Notes", save_shortcut)
         .on_hover_change(move |s: &mut S, on: bool, _tx: &mut rune::Tx| hover(s, on))
         .on_press_tx(move |s: &mut S, tx: &mut rune::Tx| on_notes(s, tx));
     // A text selection cannot be dragged in Rune, so the bar's Save to Notes carries it: drag
     // it onto the Notes panel to drop the excerpt where it lands (`startExcerptDrag`).
     if let Some(drag) = on_note_drag {
-        notes = notes.on_drag(move |s: &mut S, d: &mut rune::Drag, tx: &mut rune::Tx| drag(s, d, tx));
+        save = save.on_drag(move |s: &mut S, d: &mut rune::Drag, tx: &mut rune::Tx| drag(s, d, tx));
     }
+    // Only a chat that keeps notes offers Save to Notes (`onSaveNote &&`).
+    let notes_chip = notes.then_some(save);
     let bar = row()
         .key("chat-selection-actions")
         .gap(2.0)
@@ -135,7 +138,7 @@ pub fn button<S: 'static>(
         .border(1.0, c.border)
         .fill(c.popover)
         .child(add)
-        .child(notes);
+        .children(notes_chip);
     let bar = crate::paint::shadows(bar, &t.shadows.shadow_control);
     row().pin(Some(x - EDGE_INSET), Some(y), None, None).w(EDGE_INSET * 2.0).justify_center().child(bar)
 }

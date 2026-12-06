@@ -41,7 +41,7 @@ pub(crate) fn lenses() -> Lenses<State> {
         note_flash: |s: &State, _| s.chat.notes.flash.clone(),
         message_sheet: |s: &mut State, _, sheet| s.open_message_sheet(sheet),
         keeps_notes: |s: &State, session_id| s.keeps_notes(session_id),
-        has_selection: |s: &State, session_id| s.chat.selection.held.as_ref().is_some_and(|h| h.session == session_id && !h.dragging && !h.cleared && s.selection_shown(h)),
+        has_selection: |s: &State, session_id| s.chat.selection.held.as_ref().is_some_and(|h| h.session == session_id && !h.dragging && !h.cleared && s.selection_visible(h)),
         save_selection: |s: &mut State, tx| s.save_selection_note_written(tx),
         exit_select: |s: &mut State| s.close(crate::chat_select::MESSAGE_SELECT),
     }

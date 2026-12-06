@@ -408,9 +408,14 @@ impl State {
     /// The held selection's chat is the visible one, its transcript was laid out last frame
     /// and its composer shows.
     pub(crate) fn selection_shown(&self, held: &Held) -> bool {
+        self.selection_visible(held) && crate::chat_view::composer_shown(self, &held.session)
+    }
+
+    /// Whether the held selection's chat is the one on screen and laid out. Save to Notes
+    /// needs only this: a question card in the composer's place does not stop it.
+    pub(crate) fn selection_visible(&self, held: &Held) -> bool {
         crate::view::active_chat_session(self).as_deref() == Some(held.session.as_str())
             && self.chat.selection.laid_out.borrow().as_deref() == Some(held.session.as_str())
-            && crate::chat_view::composer_shown(self, &held.session)
     }
 
     /// Whether Cmd/Ctrl+L, arriving with `focused` focused, has a selection to add.

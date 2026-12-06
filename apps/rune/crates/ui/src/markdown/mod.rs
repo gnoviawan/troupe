@@ -102,17 +102,23 @@ impl<S> Default for Hooks<S> {
     }
 }
 
-/// An agent reply's prose: `raw` is the message text as the store holds it (plan fences and
-/// all); `streaming` while the reply is still arriving. `key` names this reply's root.
-pub fn prose<S: 'static>(t: &'static Tokens, key: &str, raw: &str, streaming: bool, hooks: &Hooks<S>) -> El {
+/// The Markdown a reply draws from `raw`: plan fences gone, file paths linked and bare URLs as
+/// their link chips. A whole-message excerpt reads this, so it says what the bubble says.
+pub fn display_source<S>(raw: &str, streaming: bool, hooks: &Hooks<S>) -> String {
     let base = link_file_paths(&agent_prose(raw, streaming));
-    let src = match &hooks.link_chips {
+    match &hooks.link_chips {
         Some(chips) => {
             let chips = chips.clone();
             rewrite_chips(&base, !streaming, &mut move |url, resolve| chips(url, resolve))
         }
         None => base,
-    };
+    }
+}
+
+/// An agent reply's prose: `raw` is the message text as the store holds it (plan fences and
+/// all); `streaming` while the reply is still arriving. `key` names this reply's root.
+pub fn prose<S: 'static>(t: &'static Tokens, key: &str, raw: &str, streaming: bool, hooks: &Hooks<S>) -> El {
+    let src = display_source(raw, streaming, hooks);
     let parts = segments(&src);
     let last = parts.len().saturating_sub(1);
     let defs = segments::shared_definitions(&src, &parts);

@@ -268,7 +268,10 @@ impl State {
     /// Notes panel dropped it (`addExcerptNote(…, index)`).
     pub(crate) fn save_selection_note_at(&mut self, index: usize, tx: &mut rune::Tx) -> Saved {
         let Some(held) = self.chat.selection.held.clone() else { return Saved::Nothing };
-        if !self.selection_shown(&held) {
+        if !self.keeps_notes(&held.session) {
+            return Saved::Nothing;
+        }
+        if !self.selection_visible(&held) {
             self.chat.selection.drop_held();
             return Saved::Nothing;
         }

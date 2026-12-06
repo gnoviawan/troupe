@@ -195,3 +195,19 @@ fn a_quick_chat_offers_no_save_to_notes() {
     });
     assert!(!rt.state.keeps_notes(CHAT), "nor without any project id");
 }
+
+#[test]
+fn the_floating_bar_has_no_save_to_notes_in_a_quick_chat() {
+    let mut rt = noted_chat();
+    assert!(present(&rt, "chat-selection-save-note"), "a project chat's bar offers it");
+    rt.update_if(|s, _| {
+        let session = s.chat.acp.sessions.get_mut(CHAT).expect("the chat");
+        session.rest.insert("projectId".into(), json!(model::chats::UNASSIGNED_PROJECT));
+        true
+    });
+    settle(&mut rt);
+    assert!(present(&rt, "chat-selection-add"), "Add to context stays");
+    assert!(!present(&rt, "chat-selection-save-note"), "no Save to Notes chip");
+    assert!(!rt.update_if(|s, tx| s.save_selection_note(tx)), "the shortcut path saves nothing either");
+    assert_eq!(excerpts(&rt.state), ["newer", "older"]);
+}
