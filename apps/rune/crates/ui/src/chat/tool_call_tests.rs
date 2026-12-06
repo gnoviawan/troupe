@@ -173,6 +173,8 @@ mod drawn {
         assert!(shown.contains(&"1m 05s".to_owned()), "background elapsed, not the call's duration: {shown:?}");
         let help: Vec<String> = rt.elements().into_iter().filter_map(|e| e.help).collect();
         assert!(help.contains(&"bun dev".to_owned()), "{help:?}");
+        let spinner = rt.presented_pose("tool-x-spinner").expect("the background row draws the shared spinner");
+        assert!(spinner.moving(), "the spinner turns on a repeating loop, not a still loader glyph");
         let ended = Command { running: false, ended_ms: Some(17_000.0), ..bg };
         let (rt, _) = draw(tool, Some(900.0), Some(ended), false);
         let shown = texts(&rt);

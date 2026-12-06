@@ -370,11 +370,13 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
     let label = format!("{} {}", summary.verb, summary.primary).trim().to_owned();
     let font = sans(12.0, 400.0, 16.0);
     let in_background = shown.background.filter(|b| b.running);
-    let (glyph, glyph_ink) = match in_background {
-        Some(_) => (&i::LOADER_CIRCLE, c.muted_foreground),
-        None => (glyph(tool), if failed { c.destructive } else { c.muted_foreground }),
+    // `<Spinner size={13} decorative />` while the command runs on: the shared comet ring, which
+    // turns (the runtime holds it still under reduced motion and off screen).
+    let mark = match in_background {
+        Some(_) => crate::Spinner::new().size(13.0).decorative().build(c.muted_foreground, false).key(format!("{key}-spinner")),
+        None => icon(glyph(tool), 13.0).color(if failed { c.destructive } else { c.muted_foreground }),
     };
-    let mut line = row().grow(1.0).min_w(0.0).min_h(28.0).gap(8.0).items_center().child(icon(glyph, 13.0).color(glyph_ink));
+    let mut line = row().grow(1.0).min_w(0.0).min_h(28.0).gap(8.0).items_center().child(mark);
     let (words, hover, name) = if let Some(bg) = in_background {
         let what = bg.command.as_deref().unwrap_or(&summary.primary);
         let shown = format!("Running in background {what}");
