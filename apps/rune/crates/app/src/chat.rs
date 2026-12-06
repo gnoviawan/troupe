@@ -666,5 +666,9 @@ impl State {
 }
 
 #[cfg(test)]
+#[path = "chat_copy_tests.rs"]
+mod chat_copy_tests;
+
+#[cfg(test)]
 #[path = "table_zoom_tests.rs"]
 mod table_zoom_tests;
