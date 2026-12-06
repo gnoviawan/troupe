@@ -133,11 +133,7 @@ impl Offers {
     /// that was not asked about yet. Marks it asked.
     pub fn want_match(&mut self, session_id: &str, project_id: Option<&str>, last: Option<(String, bool, String)>, enabled: bool) -> Option<(String, String)> {
         if !enabled {
-            for (session, message) in std::mem::take(&mut self.failed) {
-                if self.matched.get(&session) == Some(&message) {
-                    self.matched.remove(&session);
-                }
-            }
+            self.reset_failed(|_| false);
             return None;
         }
         let (id, sent_here, text) = last?;
@@ -165,6 +161,20 @@ impl Offers {
         self.offered.insert(session_id.to_owned());
         self.shown.insert(session_id.to_owned(), (project_id.to_owned(), s));
         true
+    }
+
+    /// Failed matches of chats `keep` rejects are asked again on their next run: the setting
+    /// turned off, or the chat closed (the hook's cleanup on unmount clears an unanswered
+    /// `matched`).
+    pub fn reset_failed(&mut self, keep: impl Fn(&str) -> bool) {
+        let failed = std::mem::take(&mut self.failed);
+        for (session, message) in failed {
+            if keep(&session) {
+                self.failed.insert(session, message);
+            } else if self.matched.get(&session) == Some(&message) {
+                self.matched.remove(&session);
+            }
+        }
     }
 
     /// A match that failed: kept from asking again until the setting turns off and on.

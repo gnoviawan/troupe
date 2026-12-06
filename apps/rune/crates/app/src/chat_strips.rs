@@ -44,6 +44,9 @@ pub struct StripsUi {
     pub(crate) offers: Offers,
     /// This device's "Not now" snoozes.
     pub(crate) snoozes: Snoozes,
+    /// A Create automation whose chat is still starting: the card's chat, project and
+    /// fingerprint. The accept waits for the launch to finish (`finalizeChatLaunch`).
+    pub(crate) launching: Option<(String, String, String)>,
     /// Every HTTP call sent, for the tests.
     #[cfg(test)]
     pub(crate) sent: Vec<(String, Option<Value>)>,
@@ -220,7 +223,10 @@ impl State {
     /// poll's wake (snoozes keep wall-clock milliseconds, as `suggestion-snooze.ts`).
     pub(crate) fn suggestions_tick(&mut self, now: f64) -> Option<f64> {
         let enabled = self.suggestions_on();
-        for session_id in self.open_chat_tabs() {
+        self.suggestion_launch_settled();
+        let open: BTreeSet<String> = self.open_chat_tabs().into_iter().collect();
+        self.strips.offers.reset_failed(|session| enabled && open.contains(session));
+        for session_id in open {
             if closed(self, &session_id) {
                 continue;
             }
@@ -249,9 +255,15 @@ impl State {
         self.composer_changed(&host);
         if untouched && self.launcher_ready(&project) && self.composer.launching.is_none() {
             self.launch_from(&host);
-            // Started: a launch runs, or a warm session took the prompt and emptied the draft.
-            let started = self.composer.launching.is_some() || self.draft(&host).is_some_and(|d| d.edit.text.is_empty());
-            if !started {
+            if self.composer.launching.is_some() {
+                // The agent is starting: the card waits, busy, for the launch to finish.
+                log::info!("[automations.suggestions] the build chat is starting");
+                self.strips.offers.set_busy(session_id, true);
+                self.strips.launching = Some((session_id.to_owned(), project, s.fingerprint));
+                return;
+            }
+            // A warm session took the prompt at once and emptied the draft; else nothing started.
+            if !self.draft(&host).is_some_and(|d| d.edit.text.is_empty()) {
                 log::warn!("[automations.suggestions] the build chat did not start");
                 return;
             }
@@ -261,9 +273,30 @@ impl State {
             self.open_new_chat(Some(&project), None, "automation-suggestion");
             self.toasts.push(self.now, ui::overlay::ToastKind::Info, "Pick an agent to build the automation", None);
         }
-        let body = json!({ "project_id": project, "fingerprint": s.fingerprint });
-        self.strip_send(post(&format!("{SUGGESTIONS}/accept"), body), StripFetch::Accept { fingerprint: s.fingerprint });
+        self.suggestion_accept(session_id, &project, s.fingerprint);
+    }
+
+    fn suggestion_accept(&mut self, session_id: &str, project: &str, fingerprint: String) {
+        let body = json!({ "project_id": project, "fingerprint": fingerprint });
+        self.strip_send(post(&format!("{SUGGESTIONS}/accept"), body), StripFetch::Accept { fingerprint });
         self.strips.offers.answered(session_id);
+    }
+
+    /// A Create automation launch finished: a chat that started (its prompt left the
+    /// launcher draft) records the accept and the card goes; a failed one keeps the card.
+    fn suggestion_launch_settled(&mut self) {
+        if self.composer.launching.is_some() {
+            return;
+        }
+        let Some((session_id, project, fingerprint)) = self.strips.launching.take() else { return };
+        let delivered = self.draft(&Host::Launcher(project.clone())).is_none_or(|d| d.edit.text.is_empty());
+        if delivered {
+            log::info!("[automations.suggestions] the build chat started");
+            self.suggestion_accept(&session_id, &project, fingerprint);
+        } else {
+            log::warn!("[automations.suggestions] the build chat failed to start; the card stays");
+            self.strips.offers.set_busy(&session_id, false);
+        }
     }
 
     /// Not now: hidden on this device for a day.

@@ -261,3 +261,80 @@ fn a_ticket_the_host_closed_stays_gone_when_its_answer_fails_late() {
     });
     assert!(!present(&rt, "comu-consent-host:comu-2"), "the closed card does not come back");
 }
+
+fn close_chat_tab(s: &mut State) {
+    let leaf = model::workspace::leaves(s.workspace.root())[0].clone();
+    if let Some(tab) = leaf.tabs.iter().find(|t| matches!(t, model::workspace::Tab::AgentChat { session_id, .. } if session_id == "chat-1")) {
+        s.workspace.step(model::workspace::Event::CloseTab(leaf.id.clone(), tab.id().to_owned()));
+    }
+}
+
+fn failed_match(rt: &mut Runtime<State>) {
+    set(rt, |s| {
+        sent_prompt(s, "u1", "summarize PRs");
+        s.suggestions_tick(0.0);
+    });
+    set(rt, |s| s.strip_fetched(StripFetch::Match { session: "chat-1".into(), project: "p-a".into(), message: "u1".into() }, Err(HttpError::Network("down".into()))));
+    set(rt, |s| {
+        s.suggestions_tick(0.0);
+    });
+    assert_eq!(rt.state.strips.sent.len(), 1, "no retry loop while the chat stays open");
+}
+
+#[test]
+fn a_failed_match_is_asked_again_when_the_chat_reopens() {
+    let mut rt = chat();
+    failed_match(&mut rt);
+    set(&mut rt, |s| {
+        close_chat_tab(s);
+        s.suggestions_tick(0.0);
+    });
+    set(&mut rt, |s| {
+        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+        s.suggestions_tick(0.0);
+    });
+    assert_eq!(rt.state.strips.sent.len(), 2, "the remounted chat asks again");
+}
+
+#[test]
+fn a_failed_match_is_asked_again_after_the_setting_toggles_with_no_chat_open() {
+    let mut rt = chat();
+    failed_match(&mut rt);
+    set(&mut rt, |s| {
+        close_chat_tab(s);
+        s.settings.settings.insert("suggestAutomations".into(), json!(false));
+        s.suggestions_tick(0.0);
+    });
+    set(&mut rt, |s| {
+        s.settings.settings.insert("suggestAutomations".into(), json!(true));
+        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+        s.suggestions_tick(0.0);
+    });
+    assert_eq!(rt.state.strips.sent.len(), 2);
+}
+
+#[test]
+fn the_accept_waits_for_the_build_chat_to_start() {
+    let mut rt = chat();
+    offered(&mut rt);
+    let sent = rt.state.strips.sent.len();
+    let host = Host::Launcher("p-a".into());
+    // A launch in flight that then fails: its prompt is still in the launcher.
+    set(&mut rt, |s| {
+        s.strips.offers.set_busy("chat-1", true);
+        s.strips.launching = Some(("chat-1".into(), "p-a".into(), "fp1".into()));
+        s.draft_mut(&host).edit = ui::composer::field::edit_of(&ui::composer::parse_display("Turn this"));
+        s.suggestions_tick(0.0);
+    });
+    assert!(present(&rt, "automation-suggestion-card-chat-1"), "a failed launch keeps the card");
+    assert!(!rt.state.strips.offers.is_busy("chat-1"));
+    assert_eq!(rt.state.strips.sent.len(), sent, "and records no accept");
+    // A launch that started: the prompt left the launcher.
+    set(&mut rt, |s| {
+        s.strips.launching = Some(("chat-1".into(), "p-a".into(), "fp1".into()));
+        s.draft_mut(&host).edit.clear();
+        s.suggestions_tick(0.0);
+    });
+    assert_eq!(rt.state.strips.sent.last().map(|(p, _)| p.as_str()), Some("/api/automation-suggestions/accept"));
+    assert!(!present(&rt, "automation-suggestion-card-chat-1"));
+}

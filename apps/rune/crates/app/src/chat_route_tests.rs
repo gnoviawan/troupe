@@ -153,3 +153,19 @@ fn a_project_switch_leaves_the_chat_route_and_cancels_a_waiting_one() {
     });
     assert_eq!(rt.state.chat_route.pending, None, "the user picked a project first");
 }
+
+#[test]
+fn a_history_move_to_a_chat_of_another_project_writes_no_entry() {
+    let mut rt = shell();
+    set(&mut rt, |s| {
+        s.chats_listed(Ok(None));
+        chat_tab(s, "chat-1");
+        s.install_chat("chat-b", json!({ "agentId": "agent-1", "turnActive": false, "projectId": "p-b" }));
+    });
+    let writes = rt.state.chat_route.writes.len();
+    set(&mut rt, |s| s.chat_route.incoming.borrow_mut().push_back("#/c/chat-b".into()));
+    assert_eq!(rt.state.projects.store.active_project_id, "p-b", "the chat opens in its own project");
+    assert_eq!(rt.state.chat_route.writes.len(), writes, "the switch writes no #/ entry");
+    set(&mut rt, |s| s.select_project("p-a"));
+    assert_eq!(rt.state.chat_route.writes.last(), Some(&push("#/")), "a later explicit switch still clears");
+}

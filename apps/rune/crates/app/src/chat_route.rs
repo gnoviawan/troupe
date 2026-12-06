@@ -27,6 +27,9 @@ pub struct ChatRouteUi {
     quick: Option<String>,
     /// A write that waits for the overlay history to settle; a newer one replaces it.
     queued: Option<Write>,
+    /// A chat the URL already names, being opened in its own project: the project switch it
+    /// causes writes no `#/` entry, so Back and Forward don't grow the history.
+    quiet: Option<String>,
     /// Hashes the browser moved to (Back, Forward, an edited URL), waiting for the next poll.
     pub(crate) incoming: Rc<RefCell<VecDeque<String>>>,
     /// Whether the browser listeners are on.
@@ -87,6 +90,9 @@ impl State {
 
     /// `navigateToChatSession`, from the workspace store's `NavigateToChat`.
     pub(crate) fn chat_route_navigate(&mut self, session_id: &str, replace_if_on: Option<&str>) {
+        if self.chat_route.quiet.as_deref() == Some(session_id) {
+            self.chat_route.quiet = None;
+        }
         let write = chat_route::navigate(&self.chat_route.hash, session_id, replace_if_on);
         self.chat_route_write(write);
     }
@@ -96,6 +102,9 @@ impl State {
     pub(crate) fn chat_route_clear(&mut self) {
         if self.chat_route.pending.take().is_some() {
             log::info!("[route] a project switch cancelled the routed chat");
+        }
+        if self.chat_route.quiet.is_some() && self.chat.open_when_shown.as_ref().map(|(_, id)| id) == self.chat_route.quiet.as_ref() {
+            return;
         }
         let write = chat_route::clear(&self.chat_route.hash, None);
         self.chat_route_write(write);
@@ -108,6 +117,7 @@ impl State {
         }
         self.chat_route.hash = hash.to_owned();
         self.chat_route.queued = None;
+        self.chat_route.quiet = None;
         let target = chat_route::session_of(hash);
         // A chat a previous route was still opening in its project is superseded.
         if self.chat.open_when_shown.as_ref().is_some_and(|(_, id)| Some(id) != target.as_ref()) {
@@ -161,7 +171,11 @@ impl State {
                         self.leave_ssh_workspace_if_open();
                         self.new_chat.quick = Some(QuickView::Chat(id));
                     } else {
+                        self.chat_route.quiet = Some(id.clone());
                         self.open_chat(&id);
+                        if self.chat.open_when_shown.is_none() {
+                            self.chat_route.quiet = None;
+                        }
                     }
                     changed = true;
                 }
