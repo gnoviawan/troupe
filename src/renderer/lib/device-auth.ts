@@ -2,12 +2,15 @@ import {
   consumePairingFragment,
   type DeviceChallenge,
   type DeviceCredential,
-  deviceDigest,
   deviceSecurityState,
   generateDeviceKey,
   signDeviceChallenge
 } from './device-credential'
-import { loadDeviceCredential, saveDeviceCredential } from './device-credential-store'
+import {
+  clearDeviceCredential,
+  loadDeviceCredential,
+  saveDeviceCredential
+} from './device-credential-store'
 import { buildAuthenticatePayload } from './web-client-identity'
 
 export class DeviceAuth {
@@ -30,7 +33,7 @@ export class DeviceAuth {
     if (
       this.pairing &&
       (this.pairing.hostId !== challenge.hostId ||
-        this.pairing.fingerprint !== (await deviceDigest(challenge.publicSpki)))
+        this.pairing.fingerprint !== (await hostFingerprint(challenge.publicSpki)))
     )
       throw new Error('HostKeyChanged')
     if (!this.record) {
@@ -54,10 +57,28 @@ export class DeviceAuth {
     }
   }
 
+  async refused(code: string): Promise<void> {
+    if ((code === 'DEVICE_REVOKED' || code === 'DEVICE_REJECTED') && this.hostId) {
+      await clearDeviceCredential(this.hostId)
+      this.record = undefined
+    }
+  }
+
   async enrolled(reply: { credential?: string }): Promise<void> {
     if (!reply.credential || !this.record || !this.hostId) return
     this.record.credential = reply.credential
     await saveDeviceCredential(this.hostId, this.record)
     this.pairing = null
   }
+}
+
+async function hostFingerprint(spki: string): Promise<string> {
+  const der = Uint8Array.from(atob(spki.replaceAll('-', '+').replaceAll('_', '/')), (c) =>
+    c.charCodeAt(0)
+  )
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', der)).slice(0, 16)
+  return btoa(String.fromCharCode(...digest))
+    .replaceAll('+', '-')
+    .replaceAll('/', '_')
+    .replaceAll('=', '')
 }

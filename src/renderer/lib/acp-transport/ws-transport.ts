@@ -1,3 +1,5 @@
+import { DeviceAuth } from '../device-auth'
+import type { DeviceChallenge } from '../device-credential'
 /**
  * Web/server ACP transport (Story 1.6): the multiplexed `/ws` client —
  * request/reply by `id`, events with `seq` dedup + gap-fill, cursor
@@ -449,7 +451,9 @@ export class WsAcpTransport implements AcpTransport {
   private readonly hostProbe = new HostOfflineMonitor(() => this.onHostAnswered())
   private readonly savedHostProvider: SavedHostProvider
   private readonly routeProbe?: RouteProbe<WebSocket>
-  private readonly authenticateRoutePayload?: RouteAuthenticatePayloadFactory
+  private readonly deviceAuth = new DeviceAuth()
+  private deviceChallenge: DeviceChallenge | null = null
+  private authenticateRoutePayload?: RouteAuthenticatePayloadFactory
   private readonly connectivityEpoch: ConnectivityEpoch
   private activeSavedHost: SavedHost | null = null
   private activeRoute: SavedHost['routes'][number] | null = null
@@ -3151,6 +3155,11 @@ export class WsAcpTransport implements AcpTransport {
     if (!parsed || typeof parsed !== 'object') return
     const obj = parsed as Record<string, unknown>
 
+    if (obj.type === 'authChallenge' && !this.authed) {
+      this.deviceChallenge = obj.payload as DeviceChallenge
+      return
+    }
+
     // Reply frame: has `ok` boolean + `id`
     if (typeof obj.id === 'string' && typeof obj.ok === 'boolean') {
       this.handleReply(obj as unknown as WsReply)
@@ -3415,10 +3424,17 @@ export class WsAcpTransport implements AcpTransport {
       try {
         const auth = await this.sendWhenOpen<AcpAuthenticateReply>(
           'authenticate',
-          buildAuthenticatePayload(this.authenticateToken())
+          this.deviceChallenge
+            ? await this.deviceAuth.payload(this.deviceChallenge, this.authenticateToken())
+            : buildAuthenticatePayload(this.authenticateToken())
         )
+        await this.deviceAuth.enrolled(auth)
+        if (auth.credential)
+          this.authenticateRoutePayload = ({ challenge }) =>
+            this.deviceAuth.payload(challenge as DeviceChallenge, null, true)
         this.finishAuthenticatedHandshake(auth)
       } catch (err) {
+        if (err instanceof AcpTransportError) await this.deviceAuth.refused(err.code)
         if (
           err instanceof AcpTransportError &&
           (err.code === WS_ERROR_CODES.PROTOCOL_VERSION_MISMATCH ||
@@ -3457,7 +3473,12 @@ export class WsAcpTransport implements AcpTransport {
         // re-establishes the channel normally. The WS transport only exists
         // on web (Tauri uses the IPC transport), and `flagWebAuthUnauthorized`
         // also no-ops on Tauri — desktop semantics stay byte-identical.
-        if (err instanceof AcpTransportError && err.code === WS_ERROR_CODES.UNAUTHORIZED) {
+        if (
+          err instanceof AcpTransportError &&
+          (err.code === WS_ERROR_CODES.UNAUTHORIZED ||
+            err.code === 'DEVICE_REVOKED' ||
+            err.code === 'DEVICE_REJECTED')
+        ) {
           this.tokenHalted = true
           // The reconnect cycle is over — it can never succeed with this
           // token. Close the overlay + report the channel as down so the UI
