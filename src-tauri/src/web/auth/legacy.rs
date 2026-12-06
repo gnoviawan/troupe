@@ -91,7 +91,7 @@ impl RemoteAuth {
             }
             device.approval = Approval::Approved;
             let device = device.clone();
-            persist_replacement(&mut registry, &self.dir, next)?;
+            persist_replacement(&mut registry, self.dir(), next)?;
             log::info!("Remote legacy token enrollment reused a proven device key");
             return Ok(LegacyEnrollment { device, credential: None, created: false });
         }
@@ -112,7 +112,7 @@ impl RemoteAuth {
         };
         let mut next = registry.clone();
         next.devices.push(device.clone());
-        persist_replacement(&mut registry, &self.dir, next)?;
+        persist_replacement(&mut registry, self.dir(), next)?;
         log::info!("Remote legacy token enrolled a device");
         Ok(LegacyEnrollment {
             device,
@@ -150,7 +150,7 @@ impl RemoteAuth {
             device.last_seen = now;
             device.access = access;
             device.credential_hash = credential.hash();
-            persist_replacement(&mut registry, &self.dir, next)?;
+            persist_replacement(&mut registry, self.dir(), next)?;
             return Ok(Some(CompatEnrollment { credential: credential.expose().to_string() }));
         }
 
@@ -169,7 +169,7 @@ impl RemoteAuth {
         };
         let mut next = registry.clone();
         next.devices.push(device);
-        persist_replacement(&mut registry, &self.dir, next)?;
+        persist_replacement(&mut registry, self.dir(), next)?;
         Ok(Some(CompatEnrollment { credential: credential.expose().to_string() }))
     }
 }
