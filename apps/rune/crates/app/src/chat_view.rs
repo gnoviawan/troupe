@@ -39,6 +39,11 @@ pub(crate) fn lenses() -> Lenses<State> {
         worktree_card: |s: &State, t, session_id| s.session_worktree_card(t, session_id),
         select: |s: &mut State, session_id, selected| s.transcript_selected(session_id, selected),
         note_flash: |s: &State, _| s.chat.notes.flash.clone(),
+        message_sheet: |s: &mut State, _, sheet| s.open_message_sheet(sheet),
+        keeps_notes: |s: &State, session_id| s.keeps_notes(session_id),
+        has_selection: |s: &State, session_id| s.chat.selection.held.as_ref().is_some_and(|h| h.session == session_id && !h.dragging && !h.cleared && s.selection_visible(h)),
+        save_selection: |s: &mut State, tx| s.save_selection_note_written(tx),
+        exit_select: |s: &mut State| s.close(crate::chat_select::MESSAGE_SELECT),
     }
 }
 
@@ -118,7 +123,7 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
     let c = &t.colors;
     let phone = place == ui::composer::view::Place::Phone;
     let body = if s.chat.loaded.contains(session_id) {
-        ui::chat::transcript(t, s, session_id, lenses(), hooks(s, Some(session_id)))
+        ui::chat::transcript_on(t, s, session_id, lenses(), hooks(s, Some(session_id)), place == ui::composer::view::Place::Phone)
     } else {
         crate::chat_restore::unloaded_body(s, t, session_id, phone)
     };
@@ -196,43 +201,6 @@ pub(crate) fn composer_shown(s: &State, session_id: &str) -> bool {
         && pending_question(s, session_id).is_none()
 }
 
-/// "Add to context" over the chat's text selection, once the press making it lets go.
-pub(crate) fn selection_layer(s: &State, t: &'static Tokens, cx: &rune::Cx<State>, phone: bool, layer: &mut Vec<El>) {
-    let Some(held) = s.chat.selection.held.as_ref() else { return };
-    let transcript = cx.layout(&format!("chat-transcript-{}", held.session));
-    s.chat.selection.laid_out.replace(transcript.map(|_| held.session.clone()));
-    s.chat.selection.phone.set(phone);
-    // Shown once the press making the selection lets go; after a clear only for the press
-    // on the button that cleared it.
-    if held.dragging || (held.cleared && !s.chat.selection.hover) || !composer_shown(s, &held.session) {
-        return;
-    }
-    let Some(transcript) = transcript else { return };
-    let height = if phone { 44.0 } else { ui::chat::selection::BUTTON_HEIGHT };
-    let at = if held.cleared {
-        s.chat.selection.anchor.get()
-    } else {
-        let at = ui::chat::selection::anchor(&cx.selection_rects(), transcript, height);
-        s.chat.selection.anchor.set(at);
-        at
-    };
-    let Some(at) = at else { return };
-    let mac = s.shortcuts.platform.mac;
-    layer.push(ui::chat::selection::button(
-        t,
-        at,
-        phone,
-        mac,
-        |s: &mut State, tx: &mut rune::Tx| {
-            s.add_selection_context(tx);
-        },
-        |s: &mut State, tx: &mut rune::Tx| {
-            s.save_selection_note(tx);
-        },
-        |s: &mut State, on| s.selection_button_hover(on),
-    ));
-}
-
 /// The open subagent's panel (`SubagentSurface`), docked beside the chat.
 fn subagent_panel(s: &State, t: &'static Tokens, session_id: &str) -> Option<El> {
     let open = s.chat.reader.subagent_panel(session_id)?;
@@ -268,6 +236,7 @@ fn subagent_panel(s: &State, t: &'static Tokens, session_id: &str) -> Option<El>
 fn plan_panel(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> Option<El> {
     let entries = s.chat.acp.plans.get(session_id).filter(|e| !e.is_empty())?;
     let reader = &s.chat.reader;
+    s.chat.motion.observe_phone(phone);
     let collapsed = reader.plan_collapsed(session_id, ui::chat::plan::is_settled(entries), phone);
     let opened = |n: usize| reader.is_plan_entry_open(session_id, n);
     Some(ui::chat::plan::panel(t, session_id, entries, collapsed, &opened, phone, lenses()))

@@ -15,6 +15,7 @@
 #![forbid(unsafe_code)]
 
 mod agent_auth;
+mod chat_select;
 #[cfg(test)]
 mod agent_auth_tests;
 mod agent_host;
@@ -68,6 +69,8 @@ mod canvas_web;
 #[cfg(test)]
 mod cards_tests;
 #[cfg(test)]
+mod plan_motion_tests;
+#[cfg(test)]
 mod elicitation_tests;
 mod chat;
 mod chat_changes;
@@ -91,6 +94,11 @@ mod composer;
 mod composer_agents;
 mod composer_attach;
 mod composer_fold;
+mod composer_mention_contexts;
+#[cfg(test)]
+mod composer_mention_contexts_tests;
+#[cfg(test)]
+mod composer_mention_launcher_tests;
 mod composer_mentions;
 mod host_motion;
 #[cfg(target_arch = "wasm32")]
@@ -185,6 +193,7 @@ mod rail_forms;
 mod rail_live;
 mod rail_read;
 mod rail_live_view;
+mod rail_delete;
 mod rail_menus;
 mod rail_peek;
 mod rail_peek_view;
@@ -671,11 +680,13 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.custom_agent_icon_tick();
     state.subagents_tick();
     state.approval_guard_tick(tx.window_visible());
+    state.agent_auth_tick(tx);
     changed |= state.chat_tick(tx);
     state.note_composer_focus(tx.focused());
     state.notes_tick();
     changed |= state.poll_note_jump(tx);
     let focused = tx.focused().map(str::to_owned);
+    changed |= state.chat_rename_blur_tick(focused.as_deref());
     changed |= state.composer_fold_tick(focused.as_deref(), tx);
     changed |= state.drain_attachments();
     changed |= state.new_project_tick();

@@ -5,8 +5,8 @@ use theme::icons as i;
 
 use std::rc::Rc;
 
-use super::timeline::{Activity, Item, Row, RowKind, message_text, tool_id};
-use super::{Ctx, tool_call};
+use super::timeline::{Activity, Item, Row, RowKind, message_text, tool_id, turn_text};
+use super::{Ctx, MessageSheet, message_key, tool_call};
 use crate::markdown::{self, LinkChipView, classify};
 use crate::type_::sans;
 use crate::{BubbleAlign, BubbleLink, BubbleVariant, IconActionButton, IconActionSize};
@@ -23,13 +23,16 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
     let body = match &r.kind {
         RowKind::User(i) => messages.get(*i).map(|m| {
             scan_message(ctx, m);
-            user(ctx, &m.id, &message_text(m), &m.blocks, last)
+            user(ctx, s, &m.id, &message_text(m), &m.blocks, last)
         }),
-        RowKind::Reply { index, tail } => messages.get(*index).map(|m| {
+        RowKind::Reply { index, tail, turn } => messages.get(*index).map(|m| {
             scan_message(ctx, m);
             let streaming = m.streaming && last;
             let retry = (ctx.lenses.can_retry)(s, &ctx.session);
-            reply(ctx, m, streaming, *tail && !m.streaming, last, retry)
+            let words = message_text(m);
+            // The tail's Copy takes the whole turn's text (`agentCopyText = turnText ?? text`).
+            let copy = turn_text(messages, turn).unwrap_or_else(|| words.clone());
+            reply(ctx, s, m, &words, &copy, streaming, *tail && !m.streaming, last, retry)
         }),
         RowKind::Activity(a) => Some(activity(ctx, s, &r.key, a)),
         RowKind::Switch(i) => ctx.switches(s).get(*i).map(|record| super::switch::separator(ctx, s, &r.key, record)),
@@ -74,14 +77,17 @@ enum Second {
     None,
 }
 
-/// `MessageActions`: Copy, then Edit (the user's) or Retry (a reply) when the chat offers it.
-/// Hover reveals the row unless it is pinned (the last message).
-fn actions<S: 'static>(ctx: &Ctx<S>, text: String, second: Second, pinned: bool) -> El {
+/// `MessageActions`: Copy, then Edit (the user's) or Retry (a reply) when the chat offers it,
+/// and on the phone `⋯`, which opens the actions sheet. Hover reveals the row unless it is
+/// pinned (the last message); the phone, which has no hover, always shows it with 44 px
+/// targets (`touchSlots`).
+fn actions<S: 'static>(ctx: &Ctx<S>, text: String, second: Second, pinned: bool, more: Option<MessageSheet>) -> El {
     let t = ctx.t;
+    let size = if ctx.phone { IconActionSize::Default } else { IconActionSize::Sm };
     let user = matches!(second, Second::Edit(_));
     let mut buttons = vec![
         IconActionButton::new(&i::COPY, "Copy")
-            .size(IconActionSize::Sm)
+            .size(size)
             .build(t)
             .on_press_tx(markdown::copies::<S>(text)),
     ];
@@ -89,25 +95,71 @@ fn actions<S: 'static>(ctx: &Ctx<S>, text: String, second: Second, pinned: bool)
     match second {
         Second::Edit(typed) => buttons.push(
             IconActionButton::new(&i::EDIT, "Edit")
-                .size(IconActionSize::Sm)
+                .size(size)
                 .build(t)
                 .on_press_tx(move |s: &mut S, tx: &mut rune::Tx| (lenses.edit_message)(s, &session, typed.clone(), tx)),
         ),
         Second::Retry => buttons.push(
             IconActionButton::new(&i::ROTATE_CCW, "Retry")
-                .size(IconActionSize::Sm)
+                .size(size)
                 .build(t)
                 .on_press(move |s: &mut S| (lenses.retry)(s, &session)),
         ),
         Second::None => {}
     }
-    let mut bar = row().gap(10.0).items_center().children(buttons);
-    if user {
-        bar = bar.justify_end().mr(-4.0);
-    } else {
-        bar = bar.ml(-4.0);
+    if let Some(sheet) = more {
+        let open = ctx.lenses.message_sheet;
+        let session = ctx.session.clone();
+        buttons.push(
+            IconActionButton::new(&i::MORE_HORIZONTAL, "More actions")
+                .size(size)
+                .build(t)
+                .key(format!("message-more-{}", sheet.message_id))
+                .on_press(move |s: &mut S| open(s, &session, sheet.clone())),
+        );
     }
-    if pinned { bar } else { bar.group_opacity(0.0, 1.0) }
+    // A 44 px slot centres its 14 px glyph 15 px in, so the phone row pulls in by that.
+    let (gap, inset) = if ctx.phone { (0.0, -15.0) } else { (10.0, -4.0) };
+    let mut bar = row().gap(gap).items_center().children(buttons);
+    if user {
+        bar = bar.justify_end().mr(inset);
+    } else {
+        bar = bar.ml(inset);
+    }
+    if pinned || ctx.phone { bar } else { bar.group_opacity(0.0, 1.0) }
+}
+
+/// The phone sheet of a message with actions, unless it is in select mode (the sheet is off
+/// while selecting, as React disables its menu trigger).
+fn phone_sheet<S>(ctx: &Ctx<S>, s: &S, sheet: MessageSheet) -> Option<MessageSheet> {
+    (ctx.phone && (ctx.lenses.reader)(s).selecting() != Some(sheet.message_id.as_str())).then_some(sheet)
+}
+
+/// `message` with the phone's long press (a secondary press on touch) opening its sheet.
+fn long_press<S: 'static>(ctx: &Ctx<S>, message: El, sheet: Option<MessageSheet>) -> El {
+    let Some(sheet) = sheet else { return message };
+    let open = ctx.lenses.message_sheet;
+    let session = ctx.session.clone();
+    message.on_secondary_press(move |s: &mut S, _at: rune::PointerPress, _tx: &mut rune::Tx| open(s, &session, sheet.clone()))
+}
+
+/// `MessageSelectHint` under the message in select mode, while it still has actions
+/// (`selecting = mobileActions && selectingRaw`: a reply that is no longer the settled turn
+/// tail drops it).
+fn select_hint<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, has_actions: bool) -> Option<El> {
+    if !ctx.phone || !has_actions || (ctx.lenses.reader)(s).selecting() != Some(id) {
+        return None;
+    }
+    let lenses = ctx.lenses;
+    let save = (lenses.keeps_notes)(s, &ctx.session).then(|| {
+        let enabled = (lenses.has_selection)(s, &ctx.session);
+        (enabled, move |s: &mut S, tx: &mut rune::Tx| {
+            if (lenses.save_selection)(s, tx) {
+                (lenses.exit_select)(s);
+            }
+        })
+    });
+    Some(super::selection::select_hint(ctx.t, id, save, move |s: &mut S| (lenses.exit_select)(s)))
 }
 
 /// A message's attachments (`MediaBlocks`) keyed under its id, or None without any.
@@ -119,10 +171,22 @@ fn media<S: 'static>(ctx: &Ctx<S>, id: &str, blocks: &[serde_json::Value]) -> Op
 
 /// The user's turn: its attachments, then a tinted bubble at the end of the row,
 /// `max-w-[85%]`, with its actions.
-fn user<S: 'static>(ctx: &Ctx<S>, id: &str, words: &str, blocks: &[serde_json::Value], last: bool) -> El {
+fn user<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, words: &str, blocks: &[serde_json::Value], last: bool) -> El {
     // Edit keeps the raw token text, so the composer re-seeds with its chips inline.
     let edit = if words.is_empty() { Second::None } else { Second::Edit(words.to_owned()) };
+    let copy = crate::composer::wire::copy_text(words);
     let (shown, spans, links) = user_inline(ctx.t, words, &ctx.hooks);
+    // The bubble's own text, its chips as their labels (`messageExcerpt` reads `innerText`).
+    let excerpt = markdown::Rendered { text: shown.trim().to_owned(), is_code: false };
+    let sheet = phone_sheet(ctx, s, MessageSheet {
+        session: ctx.session.clone(),
+        message_id: id.to_owned(),
+        reply: false,
+        text: copy.clone(),
+        excerpt,
+        edit: (!words.is_empty()).then(|| words.to_owned()),
+        retry: false,
+    });
     let bubble = crate::Bubble::new(shown).spans(spans).links(links).variant(BubbleVariant::Tinted).align(BubbleAlign::End).selectable(true);
     let on_link = ctx.hooks.on_link.clone();
     let bubble = bubble.build_with_links(ctx.t, move |s: &mut S, url: &str, tx: &mut rune::Tx| {
@@ -130,14 +194,19 @@ fn user<S: 'static>(ctx: &Ctx<S>, id: &str, words: &str, blocks: &[serde_json::V
             on_link(s, classify(url), tx);
         }
     });
-    let mut content = col().w_frac(0.85).items_end().gap(4.0);
+    let mut content = col().key(message_key(id)).w_frac(0.85).items_end().gap(4.0);
     if let Some(media) = media(ctx, id, blocks) {
         content = content.child(media.items_end());
     }
     if !words.is_empty() {
         content = content.child(bubble);
     }
-    col().w_full().py(8.0).items_end().hover_group().child(content.child(actions(ctx, crate::composer::wire::copy_text(words), edit, last)))
+    let content = content.child(actions(ctx, copy, edit, last, sheet.clone()));
+    let mut out = col().w_full().py(8.0).items_end().hover_group().child(long_press(ctx, content, sheet));
+    if let Some(hint) = select_hint(ctx, s, id, true) {
+        out = out.child(hint);
+    }
+    out
 }
 
 
@@ -191,19 +260,35 @@ fn user_inline<S>(t: &theme::Tokens, display: &str, hooks: &crate::markdown::Hoo
 
 /// A visible reply: its prose in a ghost bubble, then the turn's actions on its tail, shown
 /// at rest only on the last row.
-fn reply<S: 'static>(ctx: &Ctx<S>, m: &model::acp::types::ChatMessage, streaming: bool, tail: bool, pinned: bool, retry: bool) -> El {
-    let (id, text) = (&m.id, message_text(m));
-    let words = text.as_str();
+#[allow(clippy::too_many_arguments)]
+fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, m: &model::acp::types::ChatMessage, words: &str, copy: &str, streaming: bool, tail: bool, pinned: bool, retry: bool) -> El {
+    let id = m.id.as_str();
     let prose = markdown::prose(ctx.t, &format!("md-{id}"), words, streaming, &ctx.hooks);
-    let mut content = col().w_full().min_w(0.0).gap(4.0).child(prose);
+    let mut content = col().key(message_key(id)).w_full().min_w(0.0).gap(4.0).child(prose);
     if let Some(media) = media(ctx, id, &m.blocks) {
         content = content.child(media);
     }
+    // Only a settled turn tail has actions, on the phone too (`hasActions`).
+    let sheet = tail
+        .then(|| MessageSheet {
+            session: ctx.session.clone(),
+            message_id: id.to_owned(),
+            reply: true,
+            text: copy.to_owned(),
+            excerpt: markdown::rendered_text(&markdown::display_source(words, false, &ctx.hooks)),
+            edit: None,
+            retry,
+        })
+        .and_then(|sheet| phone_sheet(ctx, s, sheet));
     if tail {
         let second = if retry { Second::Retry } else { Second::None };
-        content = content.child(actions(ctx, words.to_owned(), second, pinned));
+        content = content.child(actions(ctx, copy.to_owned(), second, pinned, sheet.clone()));
     }
-    col().w_full().py(8.0).hover_group().child(content)
+    let mut out = col().w_full().py(8.0).hover_group().child(long_press(ctx, content, sheet));
+    if let Some(hint) = select_hint(ctx, s, id, tail) {
+        out = out.child(hint);
+    }
+    out
 }
 
 /// `TurnActivity`: the chevron and "Worked for 12s" (or "Working…"), and when open, the

@@ -49,7 +49,7 @@ impl State {
 /// The agent-supplied name or title as the approval shows it: without the bidi controls,
 /// zero-width marks and control characters that could make the asking identity read as
 /// something else.
-fn shown(raw: &str) -> String {
+pub(crate) fn shown(raw: &str) -> String {
     let hidden = |c: char| {
         c.is_control() || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}' | '\u{061C}')
     };

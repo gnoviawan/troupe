@@ -55,6 +55,11 @@ fn view(s: &S, _cx: &mut Cx<S>) -> El {
         worktree_card: |s: &S, _, _| s.worktree.then(|| rune::el().key("worktree-card").w_full().h(28.0)),
         select: |s: &mut S, session, selected| s.selected = selected.map(|x| (session.to_owned(), x)),
         note_flash: |_, _| None,
+        message_sheet: |_, _, _| {},
+        keeps_notes: |_, _| false,
+        has_selection: |_, _| false,
+        save_selection: |_, _| false,
+        exit_select: |_| {},
     };
     transcript(theme::tokens("termul", true), s, "c1", lenses, Hooks::default())
 }

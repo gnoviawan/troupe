@@ -147,6 +147,7 @@ pub(crate) fn actions_sheet(s: &State, t: &'static Tokens, window: (f32, f32), l
             s.close(RECENTS);
             s.rail.chat = Some(delete_id.clone());
             s.overlays.open(rail::DELETE_CHAT);
+            s.rail.delete_from_recents = true;
         }))
         .build(t, window, layer);
 }
@@ -273,8 +274,12 @@ impl State {
         }
     }
 
-    /// The title in the chat list and in the session index.
+    /// The title in the chat list, the session index and the open session record
+    /// (`setChatTitle`), so an open tab's label follows a rename and its rollback.
     fn set_chat_title(&mut self, session_id: &str, title: &str) {
+        if let Some(session) = self.chat.acp.sessions.get_mut(session_id) {
+            session.title = Some(title.to_owned());
+        }
         if let Some(chat) = self.chats.list.iter_mut().find(|c| c.session_id == session_id) {
             chat.title = title.to_owned();
         }
