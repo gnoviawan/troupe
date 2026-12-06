@@ -334,4 +334,33 @@ describe('WsAcpTransport saved-host routes', () => {
 
     transport.dispose()
   })
+
+  it('does not race alternate routes until compatible route authentication is injected', async () => {
+    const host = new FakeHost()
+    const lan = route('http://192.168.1.22:8080', 'lan')
+    const savedHost: SavedHost = {
+      id: 'host-unraced',
+      displayName: 'Unraced Host',
+      publicSpki: 'spki-unraced',
+      routes: [lan],
+      archived: false
+    }
+    const transport = new WsAcpTransport({
+      url: 'ws://origin.test/ws',
+      WebSocketImpl: class OriginSocket extends ProbeSocket {
+        constructor(url: string) {
+          super(host, url)
+        }
+      } as unknown as typeof WebSocket,
+      savedHost
+    })
+
+    await transport.connect()
+
+    expect(host.conns).toHaveLength(1)
+    expect(host.conns[0].routeUrl).toBe('ws://origin.test/ws')
+    expect(host.authPayloads).toHaveLength(1)
+    expect(host.authPayloads[0]).toMatchObject({ token: 'dev' })
+    transport.dispose()
+  })
 })

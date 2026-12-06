@@ -100,6 +100,7 @@ import { logFrontendError } from '@/lib/log-api'
 import {
   ConnectivityEpoch,
   lastSuccessfulRouteUrl,
+  ROUTE_PROBE_TIMEOUT_MS,
   ROUTE_STANDBY_HEALTH_MS,
   type RouteProbe,
   type RouteRaceWinner,
@@ -471,7 +472,9 @@ export class WsAcpTransport implements AcpTransport {
     const savedHostOption = opts?.savedHost
     this.savedHostProvider =
       savedHostOption === undefined
-        ? savedHostForPageOrigin
+        ? opts?.url
+          ? () => null
+          : savedHostForPageOrigin
         : typeof savedHostOption === 'function'
           ? (savedHostOption as SavedHostProvider)
           : () => savedHostOption
@@ -2122,6 +2125,9 @@ export class WsAcpTransport implements AcpTransport {
     hostIdentity: Pick<SavedHost, 'id' | 'publicSpki'>
   ): ReturnType<RouteProbe<WebSocket>> {
     if (this.routeProbe) return this.routeProbe(route, signal, hostIdentity)
+    if (!this.authenticateRoutePayload) {
+      return Promise.reject(new Error('route authentication payload factory unavailable'))
+    }
     return probeWebSocketRoute(route, signal, {
       WebSocketImpl: this.webSocketCtor,
       authenticatePayload: this.authenticateRoutePayload,
@@ -2164,10 +2170,12 @@ export class WsAcpTransport implements AcpTransport {
     const current = this.activeRoute
     if (!host || !current) return
     if (current.kind !== 'tunnel' && current.kind !== 'custom') return
+    const securePage = typeof window !== 'undefined' && window.location.protocol === 'https:'
     const candidate = host.routes.find(
       (route) =>
         (route.kind === 'lan' || route.kind === 'tailnet') &&
-        normalizeRouteUrl(route.url) !== normalizeRouteUrl(current.url)
+        normalizeRouteUrl(route.url) !== normalizeRouteUrl(current.url) &&
+        !(securePage && normalizeRouteUrl(route.url)?.startsWith('http:'))
     )
     if (!candidate) return
     this.scheduleStandbyProbe(candidate, 0)
@@ -2192,9 +2200,13 @@ export class WsAcpTransport implements AcpTransport {
       timer: ReturnType<typeof setTimeout> | null
     } = { route, controller, socket: null, timer: null }
     this.standbyProbe = probe
+    const authenticationDeadline = setTimeout(() => {
+      controller.abort(new Error(`standby route probe timed out after ${ROUTE_PROBE_TIMEOUT_MS}ms`))
+    }, ROUTE_PROBE_TIMEOUT_MS)
     void Promise.resolve()
       .then(() => this.probeRoute(route, controller.signal, host))
       .then((result) => {
+        clearTimeout(authenticationDeadline)
         if (this.standbyProbe !== probe) {
           try {
             result.connection.close()
@@ -2221,6 +2233,7 @@ export class WsAcpTransport implements AcpTransport {
         probe.timer = setTimeout(() => this.evaluateStandbyProbe(probe), ROUTE_STANDBY_HEALTH_MS)
       })
       .catch(() => {
+        clearTimeout(authenticationDeadline)
         if (this.standbyProbe !== probe) return
         this.routeSwitchPolicy.noteUnhealthy(route.url)
         this.standbyProbe = null
@@ -2270,6 +2283,7 @@ export class WsAcpTransport implements AcpTransport {
       return
     }
     this.routeSwitchPolicy.noteVoluntarySwitch(now)
+    const decisionRoute = current
     this.clearStandbyMonitor()
     void savedHostsStore()
       .recordRouteSuccess(host.id, probe.route.url, this.connectivityEpoch.current)
@@ -2283,7 +2297,20 @@ export class WsAcpTransport implements AcpTransport {
         })
       })
       .finally(() => {
-        if (!this.disposed) this.forceReconnect('standby direct route stayed healthy')
+        if (this.disposed) return
+        const decisionStillOwnsSocket =
+          this.activeRoute === decisionRoute &&
+          this.activeSavedHost?.id === host.id &&
+          this.isSocketLive()
+        if (!decisionStillOwnsSocket) return
+        if (this.pending.size > 0 || this.connecting || this.reconnecting) {
+          // A mutation arrived while the route hint was being persisted. Never
+          // disconnect underneath it; reproving the standby is cheaper than
+          // creating an outcome-uncertain mutation.
+          this.startStandbyMonitor()
+          return
+        }
+        this.forceReconnect('standby direct route stayed healthy')
       })
   }
 
@@ -2304,7 +2331,10 @@ export class WsAcpTransport implements AcpTransport {
     void savedHostsStore()
       .mergeRoutes(host.id, winner.advertisedRoutes)
       .then((updated) => {
-        if (updated && this.activeSavedHost?.id === updated.id) this.activeSavedHost = updated
+        if (updated && this.activeSavedHost?.id === updated.id) {
+          this.activeSavedHost = updated
+          if (!this.standbyProbe && !this.standbyRetryTimer) this.startStandbyMonitor()
+        }
       })
       .catch((error: unknown) => {
         void logFrontendError({
@@ -2377,9 +2407,26 @@ export class WsAcpTransport implements AcpTransport {
     // 'reconnecting' and owns the state until the auth handshake completes.
     if (!this.reconnecting) this.emitConnectionState('connecting')
     const savedHostResolution = this.resolveSavedHost()
+    const logLookupFailure = (error: unknown): null => {
+      void logFrontendError({
+        level: 'warn',
+        source: 'WsAcpTransport.savedHosts',
+        message: `saved-host lookup failed; using the page-origin socket path: ${
+          error instanceof Error ? error.message : String(error)
+        }`
+      })
+      return null
+    }
     const savedHost =
-      savedHostResolution instanceof Promise ? await savedHostResolution : savedHostResolution
-    if (savedHost) {
+      savedHostResolution instanceof Promise
+        ? await savedHostResolution.catch(logLookupFailure)
+        : savedHostResolution
+    // Legacy bearer tokens must not be sent to alternate saved addresses: the
+    // endpoint's self-asserted challenge cannot prove control of the pinned
+    // host key. Until the credential unit injects signing, stay on the
+    // configured origin socket rather than entering a race that cannot win.
+    const canAuthenticateRoutes = !!(this.routeProbe || this.authenticateRoutePayload)
+    if (savedHost && canAuthenticateRoutes) {
       try {
         await this.openRacedSocket(savedHost)
       } catch (error) {
@@ -3195,6 +3242,7 @@ export class WsAcpTransport implements AcpTransport {
   /** Persist a v2 reply's public host identity and addresses; credentials never enter this store. */
   private noteAuthenticatedHost(auth: unknown): void {
     if (!auth || typeof auth !== 'object') return
+    const authenticatedSocket = this.socket
     const reply = auth as { host?: unknown; routes?: unknown }
     const host = reply.host as Partial<AuthHost> | undefined
     if (
@@ -3222,7 +3270,14 @@ export class WsAcpTransport implements AcpTransport {
         // the socket is already up. Treat that origin as the active route so a
         // tunnel page can still promote a healthy direct standby in this session;
         // the next reconnect will race the persisted route list from the start.
-        if (this.activeSavedHost?.id === saved.id || !this.isSocketLive()) return
+        if (
+          this.activeSavedHost?.id === saved.id ||
+          !authenticatedSocket ||
+          this.socket !== authenticatedSocket ||
+          !this.isSocketLive()
+        ) {
+          return
+        }
         if (typeof window === 'undefined') return
         const origin = normalizeRouteUrl(window.location.origin)
         const active = saved.routes.find((route) => route.url === origin)
@@ -3288,7 +3343,10 @@ export class WsAcpTransport implements AcpTransport {
         void savedHostsStore()
           .mergeRoutes(host.id, routes as Route[])
           .then((updated) => {
-            if (updated && this.activeSavedHost?.id === updated.id) this.activeSavedHost = updated
+            if (updated && this.activeSavedHost?.id === updated.id) {
+              this.activeSavedHost = updated
+              if (!this.standbyProbe && !this.standbyRetryTimer) this.startStandbyMonitor()
+            }
           })
           .catch((error: unknown) => {
             void logFrontendError({

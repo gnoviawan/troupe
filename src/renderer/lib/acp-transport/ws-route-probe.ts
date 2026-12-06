@@ -13,8 +13,6 @@ import {
 import type { RouteProbeResult } from '@/lib/route-racer'
 import { normalizeRouteUrl, type SavedHostRoute } from '@/lib/saved-hosts'
 import { randomUUID } from '@/lib/uuid'
-import { getWebAuthToken } from '@/lib/web-auth-token'
-import { buildAuthenticatePayload } from '@/lib/web-client-identity'
 
 export type RouteAuthenticatePayloadFactory = (input: {
   route: SavedHostRoute
@@ -72,15 +70,15 @@ function isPinnedAuthChallenge(
 /**
  * Authenticate one route's socket. A host that does not report its identity
  * cannot win the race. Device-credential/signing payloads are injected by the
- * credential layer; without that factory the compatibility payload is useful
- * only to test doubles because a legacy reply carries no pinned host identity.
+ * credential layer; the transport does not race alternate routes until that
+ * factory exists because a legacy bearer token must not leave the origin host.
  */
 export function probeWebSocketRoute(
   route: SavedHostRoute,
   signal: AbortSignal,
   options: {
     WebSocketImpl?: typeof WebSocket
-    authenticatePayload?: RouteAuthenticatePayloadFactory
+    authenticatePayload: RouteAuthenticatePayloadFactory
     expectedHostId: string
     expectedPublicSpki?: string
   }
@@ -152,16 +150,20 @@ export function probeWebSocketRoute(
     const sendAuthenticate = (): void => {
       if (authenticateSent) return
       authenticateSent = true
-      const makePayload =
-        options.authenticatePayload ??
-        (() => buildAuthenticatePayload(getWebAuthToken()) as Record<string, unknown>)
-      void Promise.resolve(makePayload({ route, challenge })).then(
-        (payload) => {
-          authRequestId = randomUUID()
-          ws.send(JSON.stringify({ id: authRequestId, type: 'authenticate', payload }))
-        },
-        (error: unknown) => fail(error instanceof Error ? error : new Error(String(error)))
-      )
+      void Promise.resolve()
+        .then(() => options.authenticatePayload({ route, challenge }))
+        .then(
+          (payload) => {
+            if (settled) return
+            try {
+              authRequestId = randomUUID()
+              ws.send(JSON.stringify({ id: authRequestId, type: 'authenticate', payload }))
+            } catch (error) {
+              fail(error instanceof Error ? error : new Error(String(error)))
+            }
+          },
+          (error: unknown) => fail(error instanceof Error ? error : new Error(String(error)))
+        )
     }
 
     signal.addEventListener('abort', onAbort, { once: true })

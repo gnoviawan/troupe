@@ -293,7 +293,6 @@ export class SavedHostsStore {
   private async readHosts(now: number): Promise<SavedHost[]> {
     const backend = await this.backend
     const hosts = (await backend.getAll()).filter(isHost).map((host) => this.pruned(host, now))
-    await Promise.all(hosts.map((host) => backend.put(host)))
     return clone(hosts)
   }
 
@@ -438,20 +437,28 @@ export class SavedHostsStore {
 
 const SHARED_HOST_CACHE_STORAGE_KEY = 'troupe.remote.savedHostsCache.v1'
 
-function readInitialSharedHostCache(): SavedHost[] | null {
-  if (typeof indexedDB === 'undefined') {
-    // The memory fallback is empty for a fresh page; tests still get a cache
-    // write-through once they save a host.
-    if (typeof localStorage === 'undefined') return []
-  }
-  if (typeof localStorage === 'undefined') return null
+function hasIndexedDb(): boolean {
   try {
+    return typeof indexedDB !== 'undefined'
+  } catch {
+    return false
+  }
+}
+
+function readInitialSharedHostCache(): SavedHost[] | null {
+  try {
+    if (!hasIndexedDb()) {
+      // The memory fallback is empty for a fresh page; tests still get a cache
+      // write-through once they save a host.
+      if (typeof localStorage === 'undefined') return []
+    }
+    if (typeof localStorage === 'undefined') return null
     const raw = localStorage.getItem(SHARED_HOST_CACHE_STORAGE_KEY)
-    if (!raw) return typeof indexedDB === 'undefined' ? [] : null
+    if (!raw) return hasIndexedDb() ? null : []
     const parsed = JSON.parse(raw) as unknown
     return Array.isArray(parsed) ? parsed.filter(isHost).map((host) => clone(host)) : []
   } catch {
-    return typeof indexedDB === 'undefined' ? [] : null
+    return hasIndexedDb() ? null : []
   }
 }
 

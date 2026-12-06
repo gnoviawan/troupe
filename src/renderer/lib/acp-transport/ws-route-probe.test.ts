@@ -69,7 +69,7 @@ describe('route socket probe', () => {
     socket.emit({ sid: null, seq: 0, type: 'auth_required', payload: {} })
     expect(socket.sent).toEqual([])
     socket.emit({ sid: null, seq: 0, type: 'authChallenge', payload: challenge })
-    await Promise.resolve()
+    await new Promise((resolve) => setTimeout(resolve, 0))
     expect(socket.sent).toHaveLength(1)
     expect(socket.sent[0].type).toBe('authenticate')
     expect(socket.sent[0].payload).toEqual({ version: 2, signature: 'signed' })
@@ -114,7 +114,7 @@ describe('route socket probe', () => {
         publicSpki: 'k'
       }
     })
-    await Promise.resolve()
+    await new Promise((resolve) => setTimeout(resolve, 0))
     socket.emit({ id: socket.sent[0].id, ok: true, payload: { historyMode: 'live_only' } })
 
     await expect(probe).rejects.toThrow('authenticated route did not report a host id')
@@ -161,7 +161,8 @@ describe('route socket probe', () => {
     await expect(
       probeWebSocketRoute(route('http://192.168.1.20:8080'), controller.signal, {
         WebSocketImpl: ScriptSocket as unknown as typeof WebSocket,
-        expectedHostId: 'host-1'
+        expectedHostId: 'host-1',
+        authenticatePayload: () => ({ version: 2 })
       })
     ).rejects.toThrow('cancelled before start')
     expect(ScriptSocket.instances).toHaveLength(0)
@@ -189,7 +190,7 @@ describe('route socket probe', () => {
     )
     const socket = ScriptSocket.instances[0]
     socket.emit({ type: 'authChallenge', payload: challenge })
-    await Promise.resolve()
+    await new Promise((resolve) => setTimeout(resolve, 0))
     socket.emit({
       id: socket.sent[0].id,
       ok: true,
