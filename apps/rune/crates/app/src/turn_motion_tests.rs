@@ -161,7 +161,13 @@ fn a_long_turn_windows_its_steps() {
     let earlier = key_starting(&rt, "activity-earlier-");
     let label = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(earlier.as_str())).and_then(|e| e.label).expect("a label");
     assert_eq!(label, "Show 50 earlier steps", "the newest 40 show");
-    tap(&mut rt, &earlier);
+    // The button sits above the fold of a transcript pinned to its end, so this presses it the
+    // way its handler does (`Reader::show_earlier`, covered in `ui` too).
+    let turn = earlier.trim_start_matches("activity-earlier-").to_owned();
+    rt.update_if(|s, _| {
+        s.chat.reader.show_earlier(&turn);
+        true
+    });
     settle(&mut rt);
     assert!(!present(&rt, &earlier), "every step shows");
 }
