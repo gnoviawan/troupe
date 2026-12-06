@@ -308,17 +308,19 @@ fn verb_for_kind(kind: Option<&str>, running: bool) -> &'static str {
     if running { now } else { done }
 }
 
-/// `toolOneLiner`.
-fn tool_one_liner(call: &Object, max_fragment_chars: usize) -> String {
+/// `toolOneLiner` before its cap.
+fn tool_line_text(call: &Object) -> String {
     let parts: Vec<String> = describe_tool_call(call)
         .into_iter()
         .flatten()
         .filter(|part| !trim(part).is_empty())
         .collect();
-    truncate(
-        trim(&sanitize_fragment(&parts.join(" "))),
-        max_fragment_chars,
-    )
+    trim(&sanitize_fragment(&parts.join(" "))).to_owned()
+}
+
+/// `toolOneLiner`.
+fn tool_one_liner(call: &Object, max_fragment_chars: usize) -> String {
+    truncate(&tool_line_text(call), max_fragment_chars)
 }
 
 /// `messageText`.
@@ -540,27 +542,15 @@ pub fn conversation_context_snapshot(messages: &[&ChatMessage], tools: &[&Object
     let tail = (from..items.len()).map(|at| (at, if skipped[at] { Keep::Skipped } else { Keep::Whole }));
     for (at, keep) in earlier.chain(tail) {
         match (&items[at].1, keep) {
-            (Item::Message(m), Keep::Whole) => out_messages.push((*m).clone()),
-            (Item::Tool(t), Keep::Whole) => out_tools.push((*t).clone()),
+            (Item::Message(m), Keep::Whole) => out_messages.push(read_part_of_message(m)),
+            (Item::Tool(t), Keep::Whole) => out_tools.push(read_part_of_tool(t)),
             (Item::Message(m), stub) => {
-                let mut rest = Object::new();
-                if let Some(update) = m.rest.get("subagentUpdate") {
-                    rest.insert("subagentUpdate".into(), update.clone());
-                }
                 out_messages.push(ChatMessage {
-                    id: m.id.clone(),
-                    role: m.role,
                     blocks: match stub {
                         Keep::User { text: false } | Keep::Skipped => Vec::new(),
                         _ => stub_text(),
                     },
-                    streaming: false,
-                    timestamp: m.timestamp,
-                    seq: m.seq,
-                    host_seq: None,
-                    message_id: None,
-                    read_only_guard: None,
-                    rest,
+                    ..read_part_of_message(m)
                 });
             }
             (Item::Tool(t), stub) => {
@@ -581,6 +571,58 @@ pub fn conversation_context_snapshot(messages: &[&ChatMessage], tools: &[&Object
         }
     }
     (out_messages, out_tools)
+}
+
+/// Past the longest cut a summary makes of a text (a whole final reply is at most
+/// `max_body_chars`), with room for a split surrogate pair and a trailing space the re-read
+/// trims, so a kept head reads the same as the whole text.
+const SNAPSHOT_TEXT_ROOM: usize = CONVERSATION_CONTEXT_BUDGET.max_body_chars + 3;
+const SNAPSHOT_LINE_ROOM: usize = CONVERSATION_CONTEXT_BUDGET.max_fragment_chars + 3;
+
+/// What a summary reads of a message: its text (already swept, so reading it again is a
+/// no-op) cut past every limit, whether it holds a non-text block, its role, place and
+/// whether it is a sub-agent update.
+fn read_part_of_message(m: &ChatMessage) -> ChatMessage {
+    let text = message_text(m);
+    let mut blocks = Vec::new();
+    if !text.is_empty() {
+        blocks.push(json!({ "type": "text", "text": js::head(&text, SNAPSHOT_TEXT_ROOM) }));
+    }
+    let other = m.blocks.iter().filter_map(|b| b.get("type")).find(|kind| kind.as_str() != Some("text"));
+    if let Some(kind) = other {
+        blocks.push(json!({ "type": kind }));
+    }
+    let mut rest = Object::new();
+    if m.rest.get("subagentUpdate").is_some_and(|v| !v.is_null() && *v != Value::Bool(false)) {
+        rest.insert("subagentUpdate".into(), Value::Bool(true));
+    }
+    ChatMessage {
+        id: m.id.clone(),
+        role: m.role,
+        blocks,
+        streaming: m.streaming,
+        timestamp: m.timestamp,
+        seq: m.seq,
+        host_seq: None,
+        message_id: None,
+        read_only_guard: None,
+        rest,
+    }
+}
+
+/// What a summary reads of a tool call: its place and its one-liner, cut past the fragment
+/// cap, as a titled call of no kind. The trailing unit separator, which the sweep drops,
+/// keeps a title such as `Fetched …/plan` from reading as a plan tool call.
+fn read_part_of_tool(t: &Object) -> Object {
+    let mut copy = Object::new();
+    for key in ["toolCallId", "seq", "timestamp"] {
+        if let Some(value) = t.get(key) {
+            copy.insert(key.into(), value.clone());
+        }
+    }
+    let line = tool_line_text(t);
+    copy.insert("title".into(), json!(format!("{}\u{1f}", js::head(&line, SNAPSHOT_LINE_ROOM))));
+    copy
 }
 
 fn turn_section(turn: &Turn) -> String {

@@ -200,11 +200,13 @@ fn a_normal_chat_is_snapshotted_whole_and_a_chain_assembles_as_before() {
     let Plan::Loaded(snapshot) = plan(&state, "a") else { panic!("loaded") };
     let full = Transcript { messages: messages.clone(), tools: tools.clone(), partial: false };
     assert_eq!(context(&snapshot), context(&full));
-    // A chat inside the budget is kept as it is, but for its thoughts' text.
-    let said = |m: &&ChatMessage| !m.id.starts_with('t');
-    assert_eq!(snapshot.messages.iter().filter(said).collect::<Vec<_>>(), messages.iter().filter(said).collect::<Vec<_>>());
+    // A chat inside the budget keeps every record in place, each as far as the summary reads it.
+    let ids = |list: &[ChatMessage]| list.iter().map(|m| (m.id.clone(), m.seq)).collect::<Vec<_>>();
+    assert_eq!(ids(&snapshot.messages), ids(&messages));
     assert!(snapshot.messages.iter().filter(|m| m.id.starts_with('t')).all(|m| m.blocks.is_empty() && m.seq.is_some()));
-    assert_eq!(snapshot.tools, tools);
+    let calls = |list: &[Object]| list.iter().map(|t| (t["toolCallId"].clone(), t["seq"].clone())).collect::<Vec<_>>();
+    assert_eq!(calls(&snapshot.tools), calls(&tools));
+    assert!(snapshot.tools.iter().all(|t| t.get("rawOutput").is_none()), "a tool's output is never read");
 
     // A chain whose loaded member is long: the assembled context is the one the full turns give.
     let mut state = State::default();
@@ -251,4 +253,38 @@ fn bare_empty_prompts_count_as_no_turn_and_skipped_records_keep_only_their_place
     assert_eq!(context(&snapshot), context(&full), "the turns the context shows are kept whole");
     let skipped: usize = snapshot.messages.iter().filter(|m| m.id.starts_with("lt") || m.id == "ls").map(|m| m.blocks.len()).sum();
     assert_eq!(skipped, 0, "thoughts and the streaming reply keep only their place");
+}
+
+#[test]
+fn a_recent_turn_with_a_huge_output_and_reply_is_snapshotted_within_a_bound() {
+    let (mut messages, mut tools) = long_chat(3, 0.0);
+    let mut seq = 1_000.0;
+    let mut next = || {
+        seq += 1.0;
+        seq
+    };
+    messages.push(message("hu", "user", &format!("Look at this\n{}", "pasted line ".repeat(300_000)), next()));
+    let mut big = obj(json!({ "toolCallId": "big", "title": "Run build", "kind": "execute", "status": "completed",
+        "rawInput": { "command": format!("make {}", "-j ".repeat(2_000)) }, "rawOutput": "build log line\n".repeat(300_000),
+        "content": [{ "type": "content", "content": { "type": "text", "text": "x".repeat(1_000_000) } }] }));
+    big.insert("seq".into(), json!(next()));
+    tools.push(big);
+    // A plan-looking title, a surrogate pair at the cut and a trailing space at the cut.
+    let mut fetch = obj(json!({ "toolCallId": "f", "kind": "fetch", "rawInput": { "url": "https://example.test/plan" } }));
+    fetch.insert("seq".into(), json!(next()));
+    tools.push(fetch);
+    let mut near = "a".repeat(1_499);
+    near.push_str("😀 tail");
+    messages.push(message("hn", "user", &near, next()));
+    messages.push(message("hs", "agent", &format!("{} {}", "b".repeat(12_002), "c".repeat(10)), next()));
+    messages.push(message("hr", "agent", &"long reply ".repeat(300_000), next()));
+    let full = Transcript { messages: messages.clone(), tools: tools.clone(), partial: false };
+    let mut state = State::default();
+    state.messages.insert("a".into(), messages);
+    state.tool_calls.insert("a".into(), tools);
+    let Plan::Loaded(snapshot) = plan(&state, "a") else { panic!("loaded") };
+    assert!(bytes(&full) > 10_000_000);
+    assert!(bytes(&snapshot) < 120_000, "snapshot {} bytes, full {} bytes", bytes(&snapshot), bytes(&full));
+    assert_eq!(context(&snapshot), context(&full), "the context reads the same");
+    assert!(context(&full).contains("Fetched https://example.test/plan"));
 }
