@@ -5,6 +5,7 @@ use rune::{El, col, row};
 use theme::Tokens;
 use theme::icons as i;
 
+use super::rendered::{CELL_BREAK, rendered_table_text};
 use super::{Download, Hooks, TableDownload, copies, markdown};
 use crate::overlay::Close;
 use crate::{IconActionButton, IconActionSize, icon_action_group};
@@ -23,10 +24,10 @@ pub struct ZoomedTable {
 /// The rendered rows and cells of the table (`Re` over the DOM table): Markdown syntax stripped,
 /// as the table shows it.
 fn rows(src: &str) -> Vec<Vec<String>> {
-    super::rendered_table_text(src)
+    rendered_table_text(src)
         .text
         .lines()
-        .map(|line| line.split('\t').map(|cell| cell.replace(super::CELL_BREAK, "\n").trim().to_owned()).collect())
+        .map(|line| line.split('\t').map(|cell| cell.replace(CELL_BREAK, "\n").trim().to_owned()).collect())
         .collect()
 }
 
