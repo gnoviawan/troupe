@@ -22,6 +22,7 @@ use std::sync::atomic::Ordering;
 use crate::web::auth;
 use crate::web::config::BindMode;
 use crate::web::fs_api::{self, IpcBody};
+use crate::web::host_policy;
 use crate::web::server_config_file::{
     self, ServerSetupAnswers, SetupFieldErrors,
 };
@@ -351,3 +352,147 @@ fn post_restart_public_bind_token(state_dir: &std::path::Path) -> Result<String,
         ),
     }
 }
+
+
+/// Tunnel administration changes the host's public ingress, so the write
+/// predicate is not enough: even `--allow-remote-writes` and a bearer token
+/// stay view-only here. Restricted administrator policies refuse outright;
+/// otherwise only a direct-loopback request carrying the verified host-local
+/// credential may proceed.
+fn tunnel_policy_refusal(
+    remote_policy: host_policy::RemotePolicy,
+) -> Option<IpcBody<serde_json::Value>> {
+    if remote_policy.is_off() {
+        return Some(IpcBody::err(
+            host_policy::RemotePolicyError.to_string(),
+            host_policy::REMOTE_POLICY_OFF_CODE,
+        ));
+    }
+    if remote_policy.forces_view_only() {
+        return Some(IpcBody::err(
+            "administrator policy makes this connection read-only",
+            "FORBIDDEN",
+        ));
+    }
+    None
+}
+
+fn tunnel_admin_refusal(
+    peer: SocketAddr,
+    headers: &HeaderMap,
+    state: &AppState,
+    remote_policy: host_policy::RemotePolicy,
+) -> Option<IpcBody<serde_json::Value>> {
+    if let Some(refusal) = tunnel_policy_refusal(remote_policy) {
+        return Some(refusal);
+    }
+    if fs_api::host_local_http_proof(peer, headers, state) {
+        return None;
+    }
+    tracing::warn!(
+        target: "termul::web::router",
+        route = "/server/tunnel",
+        peer = %peer,
+        "tunnel administration refused without direct host-local proof",
+    );
+    Some(IpcBody::err(
+        "changing the public tunnel requires the host-local desktop client",
+        "FORBIDDEN",
+    ))
+}
+
+
+/// Non-secret tunnel status any read-authorized client may poll. Share URLs
+/// can carry bearer tokens in their fragment, so the public URL is always
+/// reduced to its bare form here.
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TunnelStatusRead {
+    /// The persisted tunnel selection.
+    tunnel_mode: Option<crate::remote::TunnelMode>,
+    /// The bare public tunnel URL, never a share URL with a token fragment.
+    tunnel: Option<String>,
+    /// Whether the selected tunnel is currently advertised as running.
+    tunnel_running: bool,
+}
+
+fn bare_public_url(url: &str) -> String {
+    url.split('#').next().unwrap_or(url).to_string()
+}
+
+fn tunnel_status_read(status: crate::web::listeners_api::ListenersStatus) -> TunnelStatusRead {
+    TunnelStatusRead {
+        tunnel_mode: status.tunnel_mode,
+        tunnel: status.tunnel.as_deref().map(bare_public_url),
+        tunnel_running: status.tunnel_running,
+    }
+}
+
+// POST is the renderer's established control-read transport; this handler
+// intentionally performs no write admission.
+pub(super) async fn server_tunnel_status(State(state): State<AppState>) -> Response {
+    let Some(listeners) = state.relay.listeners() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    Json(IpcBody::ok(tunnel_status_read(listeners.status().await))).into_response()
+}
+
+/// Return the auxiliary listener's share credential only to tunnel administrators.
+pub(super) async fn server_tunnel_share(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    if state.web_auth.is_none()
+        && !state.allow_remote_writes
+        && !origin_is_loopback(&headers)
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if let Some(forbidden) = tunnel_admin_refusal(peer, &headers, &state, host_policy::current()) {
+        return Json(forbidden).into_response();
+    }
+    let Some(listeners) = state.relay.listeners() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    Json(IpcBody::ok(listeners.status().await)).into_response()
+}
+
+pub(super) async fn server_tunnel_post(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(mode): Json<crate::remote::TunnelMode>,
+) -> Response {
+    if state.web_auth.is_none()
+        && !state.allow_remote_writes
+        && !origin_is_loopback(&headers)
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if let Some(forbidden) = tunnel_admin_refusal(peer, &headers, &state, host_policy::current()) {
+        return Json(forbidden).into_response();
+    }
+    let Some(listeners) = state.relay.listeners() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if let Err(error) = mode.public_url() {
+        return Json(IpcBody::<serde_json::Value>::err(error, "REMOTE_TUNNEL_CONFIG_INVALID"))
+            .into_response();
+    }
+    match listeners.start_tunnel(Some(mode)).await {
+        Ok(status) => {
+            tracing::info!(target: "termul::web::router", "tunnel address saved and started");
+            Json(IpcBody::ok(status)).into_response()
+        }
+        Err(error) => {
+            tracing::warn!(target: "termul::web::router", "tunnel address save failed");
+            Json(IpcBody::<serde_json::Value>::err(error.into_message(), "REMOTE_TUNNEL_FAILED"))
+                .into_response()
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "server_config_tests.rs"]
+mod tests;

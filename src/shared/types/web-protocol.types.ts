@@ -268,6 +268,8 @@ export const WS_COMMAND_CLASSES: Readonly<
   kill_agent: ['idempotent', null],
   list_agents: ['read', null],
   authenticate: ['read', null],
+  get_auth_status: ['read', null],
+  'pairing.create': ['command', 'never'],
   authenticate_agent: ['command', 'receipt-only'],
   logout_agent: ['idempotent', null],
   delete_agent_session: ['idempotent', null],

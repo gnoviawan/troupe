@@ -465,7 +465,7 @@ pub fn http_get_bytes(config: &Config, path: &str) -> Result<Vec<u8>, HttpError>
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .tls_config(tls)
         .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(120)))
+        .timeout_global(Some(Duration::from_secs(if path == "/health" { 10 } else { 120 })))
         .build()
         .into();
     let url = format!("{}{}", config.base_url.trim_end_matches('/'), path);

@@ -91,6 +91,7 @@ pub struct BearerVerified;
 pub struct WebAuth {
     token: WebAuthToken,
     pub challenge_dir: OnceLock<PathBuf>,
+    pub sessions: session::Sessions,
     host_local: OnceLock<WebAuthToken>,
 }
 
@@ -100,6 +101,7 @@ impl WebAuth {
         Self {
             token,
             challenge_dir: OnceLock::new(),
+            sessions: session::Sessions::default(),
             host_local: OnceLock::new(),
         }
     }
@@ -201,6 +203,7 @@ pub fn resolve(
     configured: Option<WebAuthToken>,
     state_dir: &Path,
 ) -> Result<WebAuthResolution, String> {
+    crate::web::host_secrets::protect(&state_dir.join(WEB_AUTH_TOKEN_FILE));
     if let Some(token) = configured {
         return Ok(WebAuthResolution::Gated {
             auth: { let auth = WebAuth::new(token); let _ = auth.challenge_dir.set(state_dir.to_path_buf()); Arc::new(auth) },
@@ -772,3 +775,11 @@ pub mod challenge;
 pub mod identity;
 pub mod registry;
 pub mod persistence;
+pub mod pairing;
+pub mod principal;
+
+pub mod session;
+
+pub mod routes;
+#[cfg(test)]
+mod routes_tests;

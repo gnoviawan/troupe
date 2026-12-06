@@ -99,6 +99,15 @@ pub trait EventSink: Send + Sync {
     fn note_turn_claim_released(&self, _session_id: &str) {}
 }
 
+/// The currently advertised remote share route a one-time pairing URL can
+/// replace. Implementations return `None` while sharing is stopped or before
+/// its public tunnel URL exists; the share fragment is deliberately stripped
+/// later so the pairing URL never carries the long-lived bearer token.
+#[async_trait::async_trait]
+pub trait PairingRouteProvider: Send + Sync {
+    async fn pairing_route(&self) -> Option<String>;
+}
+
 /// Live WS relay sink (Story 1.4 — replaces the Story 1.1 in-memory recorder).
 ///
 /// Owns the per-session append-only bounded event logs (the canonical replay
@@ -211,6 +220,11 @@ pub struct WsRelaySink {
     /// The remote access controls behind the host-local `/ws` requests.
     /// Only `troupe-server --desktop` attaches them.
     listeners: Mutex<Option<Arc<crate::web::listeners_api::Listeners>>>,
+    /// The host's live share-route source for `pairing.create`. This is
+    /// separate from the listeners control object because the Tauri desktop's
+    /// shared-live lifecycle is owned by `remote::RemoteServerState`, not by
+    /// the standalone listeners API.
+    pairing_route_provider: Mutex<Option<Arc<dyn PairingRouteProvider>>>,
 }
 
 /// Where a session's log stands at a point under the seq lock: the identity
@@ -288,6 +302,23 @@ impl WsRelaySink {
             chat_activity: crate::web::chat_activity::ChatActivities::default(),
             ssh: Mutex::new(None),
             listeners: Mutex::new(None),
+            pairing_route_provider: Mutex::new(None),
+        }
+    }
+
+    /// Attach (`Some`) or detach (`None`) the live share-route source used by
+    /// `pairing.create`.
+    pub fn set_pairing_route_provider(&self, provider: Option<Arc<dyn PairingRouteProvider>>) {
+        *self.pairing_route_provider.lock() = provider;
+    }
+
+    /// The currently advertised share route, or `None` when this host is not
+    /// reachable by a remote device.
+    pub async fn pairing_route(&self) -> Option<String> {
+        let provider = self.pairing_route_provider.lock().clone();
+        match provider {
+            Some(provider) => provider.pairing_route().await,
+            None => None,
         }
     }
 

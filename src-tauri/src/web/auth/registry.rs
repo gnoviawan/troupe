@@ -4,10 +4,10 @@ use serde::{Serialize, Deserialize};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use super::persistence::{self, Error, Result};
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Access { ViewOnly, FullControl }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Approval { Pending, Approved, Rejected }
 #[derive(Clone, Serialize, Deserialize)]

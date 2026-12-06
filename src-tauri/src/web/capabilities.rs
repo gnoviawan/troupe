@@ -243,6 +243,35 @@ pub fn names_a_proxy(headers: &HeaderMap) -> bool {
     PROXY_HEADERS.iter().any(|name| headers.contains_key(*name))
 }
 
+/// The identity used for pairing-attempt rate limits. A managed cloudflared
+/// tunnel reaches the host from loopback, so the socket address alone shares
+/// one bucket across every tunnel client. Only while that child is attached
+/// may a loopback request's `cf-connecting-ip` be treated as edge-supplied;
+/// without the tunnel the header is client-controlled, and the generic
+/// forwarding headers (`x-forwarded-for`, `x-real-ip`) are never edge proof
+/// here. A non-loopback peer is already the real client and its spoofed
+/// forwarding headers are ignored.
+#[must_use]
+pub fn rate_limit_peer(
+    peer: SocketAddr,
+    headers: &HeaderMap,
+    cloudflared_tunnel_active: bool,
+) -> String {
+    if peer.ip().is_loopback() && cloudflared_tunnel_active {
+        let header_ip = |name: &str| {
+            headers
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.split(',').next())
+                .and_then(|value| value.trim().parse::<std::net::IpAddr>().ok())
+        };
+        if let Some(ip) = header_ip("cf-connecting-ip") {
+            return ip.to_string();
+        }
+    }
+    peer.ip().to_string()
+}
+
 /// Everything needed to resolve [`Capabilities`] at `authenticate`, captured
 /// when the socket upgrades.
 #[derive(Debug, Clone, Copy)]
@@ -377,6 +406,10 @@ pub enum Requirement {
 pub fn ws_requirement(request_type: &str) -> Requirement {
     match request_type {
         "authenticate"
+        | "get_auth_status"
+        // Trust administration is narrower than write and is authorized
+        // explicitly by its handler (approved full-control or host-local).
+        | "pairing.create"
         | "ping"
         | "subscribe"
         // The watches (projects, chat history, agents, file changes, store
@@ -466,6 +499,7 @@ pub fn terminal_request_is_view(request_type: &str) -> bool {
     matches!(
         request_type,
         "authenticate"
+            | "get_auth_status"
             | "attach"
             | "detach"
             | "get_cwd"
