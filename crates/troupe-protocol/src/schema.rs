@@ -117,6 +117,15 @@ pub fn protocol_schema() -> Value {
     add::<ws::PairingCreateReply>(g);
     add::<ws::DevicePublic>(g);
     add::<ws::DevicePairedEvent>(g);
+    add::<ws::DevicesListPayload>(g);
+    add::<ws::DevicesListReply>(g);
+    add::<ws::DevicesRevokePayload>(g);
+    add::<ws::DevicesRevokeReply>(g);
+    add::<ws::DevicesApprovePayload>(g);
+    add::<ws::DevicesRejectPayload>(g);
+    add::<ws::DevicesRejectReply>(g);
+    add::<ws::DeviceApprovedEvent>(g);
+    add::<ws::DeviceRevokedEvent>(g);
     add::<ws::AcpAuthenticatePayload>(g);
     add::<ws::AcpAuthenticateReply>(g);
     add::<ws::DeleteSessionPayload>(g);

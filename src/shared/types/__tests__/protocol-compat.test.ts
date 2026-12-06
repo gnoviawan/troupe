@@ -31,6 +31,8 @@ check<Same<G.TerminalSpawnOptions, Ipc.TerminalSpawnOptions>>()
 type ExtraEventTypes =
   | 'authChallenge'
   | 'device.paired'
+  | 'device.approved'
+  | 'device.revoked'
   | 'question_request'
   | 'question_cancelled'
   | 'elicitation_request'
@@ -195,6 +197,12 @@ describe('troupe-protocol fixtures', () => {
     const events = Object.fromEntries(fixtures('ws-event.json')) as Record<string, G.WsEvent>
     expect(mismatch(replies['pairing.create'].payload, schema.$defs.PairingCreateReply)).toBeNull()
     expect(mismatch(events['device.paired'].payload, schema.$defs.DevicePairedEvent)).toBeNull()
+    expect(mismatch(events['device.approved'].payload, schema.$defs.DeviceApprovedEvent)).toBeNull()
+    expect(mismatch(events['device.revoked'].payload, schema.$defs.DeviceRevokedEvent)).toBeNull()
+    expect(mismatch(replies['devices.list'].payload, schema.$defs.DevicesListReply)).toBeNull()
+    expect(mismatch(replies['devices.revoke'].payload, schema.$defs.DevicesRevokeReply)).toBeNull()
+    expect(mismatch(replies['devices.approve'].payload, schema.$defs.DevicePublic)).toBeNull()
+    expect(mismatch(replies['devices.reject'].payload, schema.$defs.DevicesRejectReply)).toBeNull()
   })
 
   it('a watch frame carries exactly one of state and delta', () => {
@@ -242,7 +250,9 @@ describe('generated constants', () => {
       'codex_limit_action',
       'antigravity_limit_action',
       'authChallenge',
-      'device.paired'
+      'device.paired',
+      'device.approved',
+      'device.revoked'
     ])
   })
 })
