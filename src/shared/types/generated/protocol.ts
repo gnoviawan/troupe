@@ -27,6 +27,13 @@ export type AcpAuthenticatePayload = {
 
 /** `authenticate` reply payload. */
 export type AcpAuthenticateReply = {
+  /**
+   * One freshly minted per-device credential for a legacy token client.
+   * Compat enrollments rotate this value on every reconnect because the
+   * host only stores its SHA-256 digest; a legacy-enrolled signed device
+   * receives one exactly once.
+   */
+  credential?: string
   historyMode?: HistoryMode
   /** The protocol version the host speaks. */
   protocolVersion?: number
@@ -304,23 +311,35 @@ export type DeviceAuthenticateReply = {
 }
 
 /**
+ * How a device entered the host trust registry. `paired` is the default
+ * and is omitted on the wire so older clients can read new projections.
+ */
+export type DeviceOrigin = 'paired' | 'legacy-enrolled' | 'compat'
+
+export const DeviceOriginValues = ['paired', 'legacy-enrolled', 'compat'] as const
+
+/**
  * `device.paired` event payload. The six-digit approval code is for human
  * comparison only; it is not an authentication secret.
  */
 export type DevicePairedEvent = {
   approvalCode?: string
   device: DevicePublic
+  legacy?: boolean
 }
 
 /** The public projection of one paired device: no public key and no credential hash. */
 export type DevicePublic = {
   access: DeviceAccess
   approval: DeviceApproval
+  compat?: boolean
   firstSeen: number
   id: string
   lastSeen: number
   name: string
+  origin?: DeviceOrigin
   platform: string
+  requiresTokenRotation?: boolean
   revoked: boolean
 }
 

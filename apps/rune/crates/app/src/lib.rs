@@ -73,6 +73,9 @@ mod chat;
 mod chat_changes;
 mod chat_images;
 mod chat_lifecycle;
+mod chat_restore;
+#[cfg(test)]
+mod chat_restore_tests;
 #[cfg(test)]
 mod chat_lifecycle_tests;
 mod chat_view;
