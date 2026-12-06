@@ -84,6 +84,12 @@ impl State {
             Some(_) => return BTreeSet::new(),
             None => {}
         }
+        self.workspace_viewing()
+    }
+
+    /// Every pane's active chat in the shown project's workspace, whether or not a quick view
+    /// covers it.
+    pub(crate) fn workspace_viewing(&self) -> BTreeSet<String> {
         if self.workspace.record().is_none() || self.workspace.project() != self.active_project().map(|p| p.id.as_str()) {
             return BTreeSet::new();
         }

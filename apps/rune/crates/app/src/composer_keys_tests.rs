@@ -349,6 +349,65 @@ fn a_chat_switch_ends_the_browse_and_keeps_the_recalled_text() {
     assert_eq!(draft(&rt), "second");
 }
 
+#[test]
+fn switching_quick_chats_ends_the_hidden_quick_chats_browse() {
+    let mut rt = desktop();
+    let a = Host::Chat("quick-a".into());
+    let field = "composer-chat-quick-a-field";
+    let hint = "composer-chat-quick-a-history";
+    let show = |rt: &mut Runtime<State>, id: &str, t: f64| {
+        let id = id.to_string();
+        rt.update_if(move |s, _| {
+            if !s.chat.acp.sessions.contains_key(&id) {
+                s.install_new_chat(&id, "agent-1");
+            }
+            s.new_chat.quick = Some(crate::new_chat::QuickView::Chat(id.clone()));
+            true
+        });
+        rt.frame(t);
+        // The tick's pass, after the view drew the shown quick chat.
+        rt.update_if(|s, _| {
+            s.end_unseen_history();
+            true
+        });
+        rt.frame(t + 0.01);
+    };
+    show(&mut rt, "quick-a", 0.1);
+    rt.update_if(|s, _| {
+        let messages = vec![message("1", "user", "first"), message("2", "agent", "reply"), message("3", "user", "second")];
+        s.chat.acp.messages.insert("quick-a".into(), messages);
+        true
+    });
+    rt.frame(0.15);
+    crate::tests::tap(&mut rt, field);
+    typed(&mut rt, "dr");
+    let mut took = false;
+    let up = KeyEvent { key: Key::Up, mods: Mods::default() };
+    rt.update_if(|s, tx| {
+        took = s.composer_history_key(&a, &up, tx);
+        took
+    });
+    rt.frame(0.2);
+    assert!(took, "ArrowUp recalls in the quick chat");
+    let text = |rt: &Runtime<State>| rt.state.draft(&a).map(|d| d.edit.text.clone()).unwrap_or_default();
+    assert_eq!(text(&rt), "second");
+    assert!(crate::tests::present(&rt, hint), "the History hint shows while browsing");
+
+    show(&mut rt, "quick-b", 0.3);
+    show(&mut rt, "quick-a", 0.4);
+    assert_eq!(text(&rt), "second", "the recalled prompt stays as an ordinary draft");
+    assert_eq!(rt.state.history_position(&a), None, "the browse ended");
+    assert!(!crate::tests::present(&rt, hint), "no History hint");
+    let down = KeyEvent { key: Key::Down, mods: Mods::default() };
+    rt.update_if(|s, tx| {
+        took = s.composer_history_key(&a, &down, tx);
+        took
+    });
+    rt.frame(0.5);
+    assert!(!took, "ArrowDown no longer walks back to the old draft");
+    assert_eq!(text(&rt), "second");
+}
+
 fn queue_live(rt: &Runtime<State>) -> Option<String> {
     rt.elements().into_iter().find(|e| e.key.as_deref() == Some("composer-chat-chat-1-queue-live")).and_then(|e| e.label)
 }
