@@ -313,6 +313,8 @@ export class SavedHostsStore {
   ): Promise<SavedHost> {
     return this.mutate(async () => {
       const existing = await this.readHost(identity.id, now)
+      if (existing && existing.publicSpki !== identity.publicSpki)
+        throw new HostKeyChanged(identity.id)
       const host: SavedHost = {
         id: identity.id,
         displayName: identity.displayName,
@@ -446,4 +448,11 @@ export function __resetSavedHostsForTesting(): void {
   sharedStore = null
   fallbackBackend = null
   warnedIndexedFailure = false
+}
+
+export class HostKeyChanged extends Error {
+  constructor(readonly hostId: string) {
+    super(`Pinned key changed for host ${hostId}; reset and pair again`)
+    this.name = 'HostKeyChanged'
+  }
 }

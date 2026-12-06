@@ -172,3 +172,12 @@ describe('saved hosts', () => {
     ])
   })
 })
+
+it('rejects a changed pinned key without changing the saved host', async () => {
+  const store = createSavedHostStore(memoryBackend())
+  const original = await store.upsertHost(host)
+  await expect(store.upsertHost({ ...host, publicSpki: 'new-key' })).rejects.toMatchObject({
+    name: 'HostKeyChanged'
+  })
+  expect(await store.getHost(host.id)).toEqual(original)
+})
