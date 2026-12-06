@@ -205,6 +205,8 @@ pub struct Spec<'a> {
     /// The chat's queued prompts, sent top to bottom after the running turn.
     pub queue: Vec<QueueRow>,
     pub queue_open: bool,
+    /// The queue's last reorder, said through its polite live region ("Moved to place 2 of 3").
+    pub queue_announcement: String,
     /// The recalled prompt's place and the history's length, while one shows ("History 2/6").
     pub history: Option<(usize, usize)>,
     /// The approval the chat waits on (`PermissionPrompt`), drawn under the queue.
@@ -787,7 +789,7 @@ pub fn composer<S: 'static>(t: &'static Tokens, mut spec: Spec, hooks: &Hooks<S>
     if spec.busy && spec.place == Place::Phone {
         card = card.child(super::beam::beam(t, &spec.key, 20.0, c.popover));
     }
-    let queue = super::queue::QueueSpec { key: &spec.key, rows: &spec.queue, open: spec.queue_open, phone: spec.place == Place::Phone };
+    let queue = super::queue::QueueSpec { key: &spec.key, rows: &spec.queue, open: spec.queue_open, phone: spec.place == Place::Phone, announcement: &spec.queue_announcement };
     if let Some(queue) = super::queue::queue_panel(t, &queue, &hooks.queue) {
         card = card.child(queue);
     }

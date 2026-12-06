@@ -91,6 +91,7 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
         queue: s.queue_rows(host),
         // `defaultOpen={!isMobileShell}`.
         queue_open: (place != Place::Phone) != draft.queue_toggled,
+        queue_announcement: draft.queue_announcement.clone(),
         // Prompt recall is off on the phone (`enabled: !isMobileShell`).
         history: if place == Place::Phone { None } else { s.history_position(host) },
         prompt: match host {

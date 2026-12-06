@@ -295,3 +295,84 @@ fn the_handle_moves_a_prompt_by_arrow_keys_and_by_drag() {
 }
 
 
+
+#[test]
+fn escape_stops_the_agents_own_work_outside_a_turn() {
+    let mut rt = desktop();
+    rt.update_if(|s, _| {
+        let session = s.chat.acp.sessions.get_mut("chat-1").expect("the chat");
+        session.agent_working = Some(true);
+        session.active_turn = false;
+        session.open_turn_id = None;
+        true
+    });
+    rt.frame(0.1);
+    assert!(rt.state.chat_busy("chat-1"), "an agent working on its own is busy (`sessionTurnBusy`)");
+    crate::tests::tap(&mut rt, FIELD);
+    press(&mut rt, Key::Escape);
+    let cancels = calls(&rt.state, WsRequestType::CancelPrompt);
+    assert_eq!(cancels.len(), 1, "Escape stops the agent's own work, as Stop does");
+}
+
+#[test]
+fn a_chat_switch_ends_the_browse_and_keeps_the_recalled_text() {
+    let mut rt = desktop();
+    with_history(&mut rt);
+    crate::tests::tap(&mut rt, FIELD);
+    typed(&mut rt, "dr");
+    assert!(recall(&mut rt, Key::Up));
+    assert_eq!(draft(&rt), "second");
+    let tab = |s: &State| {
+        let leaf = model::workspace::leaves(s.workspace.root()).into_iter().next().expect("a pane");
+        (leaf.id.clone(), leaf.active_tab_id.clone().expect("a tab"))
+    };
+    let (pane, chat_tab) = tab(&rt.state);
+    rt.update_if(|s, _| {
+        s.install_new_chat("chat-2", "agent-1");
+        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-2".into(), None));
+        s.end_unseen_history();
+        true
+    });
+    rt.frame(0.2);
+    assert_ne!(tab(&rt.state).1, chat_tab, "chat-2 shows");
+    rt.update_if(|s, _| {
+        s.workspace.step(model::workspace::Event::SetActiveTab(pane.clone(), chat_tab.clone()));
+        s.end_unseen_history();
+        true
+    });
+    rt.frame(0.3);
+    assert!(rt.state.viewing().contains("chat-1"), "back on chat-1");
+    assert_eq!(draft(&rt), "second", "the recalled prompt stays as an ordinary draft");
+    assert_eq!(rt.state.history_position(&host()), None, "the browse ended");
+    assert!(!crate::tests::present(&rt, HINT), "no History hint");
+    assert!(!recall(&mut rt, Key::Down), "ArrowDown no longer walks back to the old draft");
+    assert_eq!(draft(&rt), "second");
+}
+
+fn queue_live(rt: &Runtime<State>) -> Option<String> {
+    rt.elements().into_iter().find(|e| e.key.as_deref() == Some("composer-chat-chat-1-queue-live")).and_then(|e| e.label)
+}
+
+#[test]
+fn a_reorder_says_its_new_place_in_a_polite_live_region() {
+    let mut rt = queued();
+    rt.frame(0.2);
+    assert_eq!(queue_live(&rt).unwrap_or_default(), "", "nothing said before a move");
+    let rows = rt.state.queue_rows(&host());
+    let grip = |id: &str| format!("composer-chat-chat-1-queue-grip-{id}");
+    crate::tests::tap(&mut rt, &grip(&rows[1].id));
+    press(&mut rt, Key::Up);
+    assert_eq!(queue_live(&rt).as_deref(), Some("Moved to place 1 of 2"), "a keyboard move says React's words");
+    press(&mut rt, Key::Up);
+    assert_eq!(queue_live(&rt).as_deref(), Some("Moved to place 1 of 2"), "a no-op move says nothing new");
+
+    let (x, y) = rt.find(&grip(&rows[1].id)).expect("the moved row's handle");
+    rt.pointer_down(x, y);
+    rt.frame(0.25);
+    rt.pointer_move(x, y + 31.0);
+    rt.frame(0.27);
+    rt.pointer_up(x, y + 31.0);
+    rt.frame(0.3);
+    assert_eq!(queue_ids(&rt.state), ["second", "third"]);
+    assert_eq!(queue_live(&rt).as_deref(), Some("Moved to place 2 of 2"), "a drag says them too");
+}

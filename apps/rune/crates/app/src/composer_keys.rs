@@ -22,13 +22,10 @@ pub(crate) struct Browse {
 }
 
 impl State {
-    /// A chat runs a turn: Send turns into Stop and Escape stops it.
+    /// A chat runs a turn, or its agent works on its own while the chat is live
+    /// (`sessionTurnBusy`): Send turns into Stop and Escape stops it.
     pub(crate) fn chat_busy(&self, session_id: &str) -> bool {
-        self.chat
-            .acp
-            .sessions
-            .get(session_id)
-            .is_some_and(|session| session.active_turn || session.open_turn_id.is_some())
+        self.chat.acp.sessions.get(session_id).is_some_and(|session| session.turn_busy())
     }
 
     /// The browse holds while the composer still shows its recalled prompt.
@@ -49,6 +46,24 @@ impl State {
         if self.draft(host).is_some_and(|d| d.history.nav.index.is_some()) && !self.browsing(host) {
             log::info!("[composer-prompt-history] browse ended (composer changed)");
             self.draft_mut(host).history = Browse::default();
+        }
+    }
+
+    /// A chat switch ends the browse (`useComposerPromptHistory` keys it to the chat): a chat
+    /// no longer on screen keeps the recalled text as its ordinary draft, without the hint, and
+    /// ArrowDown no longer walks back to the pre-browse draft when the chat shows again.
+    pub(crate) fn end_unseen_history(&mut self) {
+        // The quick chat opens over the workspace: the chats under it stay mounted.
+        if self.new_chat.quick.is_some() {
+            return;
+        }
+        let viewing = self.viewing();
+        for (host, draft) in self.composer.drafts.iter_mut() {
+            let Host::Chat(session) = host else { continue };
+            if draft.history.nav.index.is_some() && !viewing.contains(session) {
+                log::info!("[composer-prompt-history] browse ended (chat switched)");
+                draft.history = Browse::default();
+            }
         }
     }
 
@@ -122,10 +137,12 @@ impl State {
     pub(crate) fn move_queued(&mut self, session_id: &str, id: String, to: usize) {
         let Some(queue) = self.chat.acp.prompt_queues.get(session_id) else { return };
         let from = queue.iter().position(|item| item.get("id").and_then(Value::as_str) == Some(id.as_str()));
-        if from.is_none_or(|from| from == to) || to >= queue.len() {
+        let count = queue.len();
+        if from.is_none_or(|from| from == to) || to >= count {
             return;
         }
         self.acp_step(Event::MoveQueuedPrompt(session_id.to_owned(), Value::String(id), to as f64));
+        self.draft_mut(&Host::Chat(session_id.to_owned())).queue_announcement = format!("Moved to place {} of {count}", to + 1);
     }
 }
 

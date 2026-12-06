@@ -42,6 +42,8 @@ pub struct QueueSpec<'a> {
     pub rows: &'a [QueueRow],
     pub open: bool,
     pub phone: bool,
+    /// The last reorder's words for the panel's live region (`aria-live="polite"`).
+    pub announcement: &'a str,
 }
 
 /// The row pitch a drag steps by: the row's height and the list's 2-point gap.
@@ -225,7 +227,15 @@ pub fn queue_panel<S: 'static>(t: &'static Tokens, spec: &QueueSpec, on: &OnQueu
                 .on_press_tx(move |s: &mut S, tx| toggle(s, QueueAct::Toggle, tx)),
         )
         .child(clear);
-    let mut panel = crate::paint::pad(col().key(format!("{key}-queue")).w_full().gap(2.0), [6.0; 4]).child(header);
+    // `PromptQueuePanel`'s polite live region: no paint, only the words a reorder says.
+    let live = el()
+        .key(format!("{key}-queue-live"))
+        .role("status")
+        .label(spec.announcement.to_owned())
+        .live_region(rune::LiveRegion::Polite)
+        .size(0.0, 0.0);
+    let mut panel =
+        crate::paint::pad(col().key(format!("{key}-queue")).w_full().gap(2.0), [6.0; 4]).child(header).child(live);
     if spec.open {
         for (n, item) in spec.rows.iter().enumerate() {
             panel = panel.child(queue_row(t, spec, n, item, on));

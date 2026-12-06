@@ -84,6 +84,8 @@ pub struct Draft {
     pub(crate) mention_search: MentionSearch,
     /// The ArrowUp and ArrowDown prompt recall running in this draft.
     pub(crate) history: crate::composer_keys::Browse,
+    /// The queue panel's last reorder words ("Moved to place 2 of 3").
+    pub(crate) queue_announcement: String,
 }
 
 impl Draft {
@@ -122,6 +124,7 @@ impl Default for Draft {
             quiet_focus: false,
             mention_search: MentionSearch::default(),
             history: crate::composer_keys::Browse::default(),
+            queue_announcement: String::new(),
         }
     }
 }
