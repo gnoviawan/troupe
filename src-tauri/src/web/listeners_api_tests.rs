@@ -280,6 +280,14 @@ async fn rotation_invalidates_the_legacy_token_everywhere_but_not_an_enrolled_cr
     let before = token(dir.path());
     assert!(http_status(port, "/projects", &before).await.contains("200"));
 
+    let mut open_legacy = crate::web::ws::harness::raw_client::RawWsClient::connect(loopback(port), "/ws").await;
+    ws_auth_challenge(&mut open_legacy).await;
+    open_legacy.send_text(&serde_json::json!({
+        "id":"open-legacy", "type":"authenticate",
+        "payload":{"protocolVersion":crate::web::ws::WS_PROTOCOL_VERSION,
+            "deviceId":"open-legacy", "clientInstanceId":"open-tab", "token":before}
+    }).to_string()).await.unwrap();
+    assert_eq!(wait_ws_reply(&mut open_legacy, "open-legacy").await["ok"], true);
     let ws_before = legacy_ws_authenticate(port, "rotation-legacy-ws", &before).await;
     assert_eq!(ws_before["ok"], true, "legacy /ws token did not authenticate before rotation: {ws_before}");
     let terminal_before = legacy_terminal_authenticate(port, "rotation-legacy-terminal", &before).await;
@@ -302,6 +310,8 @@ async fn rotation_invalidates_the_legacy_token_everywhere_but_not_an_enrolled_cr
     listeners.rotate_token().await.unwrap();
     let after = token(dir.path());
     assert_ne!(before, after);
+    assert!(open_legacy.close_code_within(std::time::Duration::from_secs(5)).await.is_ok(),
+        "already authenticated legacy socket survived rotation");
     assert!(http_status(port, "/projects", &before).await.contains("401"), "old HTTP bearer token survived rotation");
     assert!(http_status(port, "/projects", &after).await.contains("200"), "new HTTP bearer token did not authenticate");
 
