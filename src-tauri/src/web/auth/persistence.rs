@@ -81,7 +81,7 @@ pub(crate) fn read<T: DeserializeOwned>(path: &Path) -> Result<T> {
     if value.get("version").and_then(|v| v.as_u64()) != Some(1) { return Err(Error::UnknownVersion); }
     serde_json::from_value(value).map_err(|_| Error::Corrupt)
 }
-fn create(path: &Path) -> io::Result<fs::File> {
+pub(crate) fn create(path: &Path) -> io::Result<fs::File> {
     #[cfg(windows)] { super::create_owner_only_file(path) }
     #[cfg(not(windows))] {
         let mut options = fs::OpenOptions::new();
@@ -111,3 +111,9 @@ pub(crate) fn write<T: Serialize>(path: &Path, value: &T, first: bool) -> Result
 #[cfg(test)]
 #[path = "persistence_tests.rs"]
 mod tests;
+
+pub(crate) fn open_private(path: &Path) -> Result<fs::File> {
+    let file = super::open_token_file(path).map_err(|_| Error::UnsafePath)?;
+    super::validate_token_file(path, &file).map_err(|_| Error::UnsafePath)?;
+    Ok(file)
+}

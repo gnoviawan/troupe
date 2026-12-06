@@ -44,7 +44,7 @@ fn view(s: &S, _cx: &mut Cx<S>) -> El {
         stop_subagent: |_: &mut S, _, _| {},
         open_file: |_: &mut S, _, _| {},
         agent_glyph: |_, t, agent_id, _, name, size| {
-            crate::agent_icon::fallback_view(t, crate::agent_icon::AgentIconInput { agent_id: Some(agent_id), name, ..crate::agent_icon::AgentIconInput::default() }, size)
+            crate::agent_icon::fallback_view_or_bot(t, crate::agent_icon::AgentIconInput { agent_id: Some(agent_id), name, ..crate::agent_icon::AgentIconInput::default() }, size)
         },
         session_glyph: |_, t, session_id, size| {
             crate::agent_icon::fallback_view(t, crate::agent_icon::AgentIconInput { agent_id: Some(session_id), ..crate::agent_icon::AgentIconInput::default() }, size)

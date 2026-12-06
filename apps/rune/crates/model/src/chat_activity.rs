@@ -51,6 +51,37 @@ impl Record {
     }
 }
 
+/// The notice a Codex chat shows when Codex signed out (`CODEX_CLI_SIGNED_OUT_MESSAGE`).
+pub const CODEX_SIGNED_OUT: &str = "Codex signed out. Sign in again to continue this chat.";
+
+/// The parts of this client's own session of an open chat that its Needs you reads
+/// (`LocalChatSession` plus the agent's status).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LocalChat<'a> {
+    /// The session's `projectId`; empty when it has none.
+    pub project_id: &'a str,
+    /// The session is `closed`.
+    pub closed: bool,
+    pub last_error: Option<&'a str>,
+    /// The session's agent status (`agentStatus[session.agentId]`).
+    pub agent_status: Option<&'a str>,
+}
+
+/// `chatNeedsYou`: the host holds a permission, question or elicitation of the chat, or, for
+/// a chat this client has open (`local`), its agent disconnected or it is closed and cannot
+/// resume by itself (a failed resume, or Codex signed out). A cleanly stopped chat and a
+/// finished turn, even one that ended in an error, are not Needs you. Every place that counts
+/// or marks a needs-you chat reads this, so a chat never reads differently in two places.
+#[must_use]
+pub fn chat_needs_you(record: Option<&Record>, local: Option<&LocalChat<'_>>) -> bool {
+    if record.is_some_and(|r| r.needs_you) {
+        return true;
+    }
+    let Some(local) = local.filter(|l| !l.project_id.is_empty()) else { return false };
+    let cannot_resume = crate::acp::queries::is_resume_failure_error(local.last_error) || local.last_error == Some(CODEX_SIGNED_OUT);
+    (local.closed && cannot_resume) || local.agent_status == Some("disconnected")
+}
+
 /// Every chat's record, by session id. Never persisted: the watch sends the whole state on
 /// subscribe.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

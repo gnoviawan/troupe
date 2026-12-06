@@ -1,6 +1,7 @@
 import { BROWSER_ANCHORS } from '@/components/settings/browser-policy-copy'
 import { COMU_ANCHORS } from '@/components/settings/ComuPolicySettings'
 import { rowId } from '@/components/settings/row-id'
+import { TROUPE_MCP_ANCHORS } from '@/components/settings/troupe-mcp/troupe-mcp-copy'
 import { isTranslucentRailSupported } from '@/hooks/use-translucent-rail'
 import type { SettingsSearchEntry } from '@/lib/settings-search'
 import { isTauriContext } from '@/lib/tauri-runtime'
@@ -16,11 +17,51 @@ const DESKTOP_ONLY_ANCHORS = new Set([
 ])
 const WEB_ONLY_ANCHORS = new Set([
   rowId('server-qr'),
+  rowId('tunnel-address'),
   rowId('server-config'),
   rowId('server-version')
 ])
 
 const APP_PREF_SEARCH_INDEX: SettingsSearchEntry[] = [
+  // Troupe MCP
+  {
+    categoryId: 'troupe-mcp',
+    label: 'Let other AI apps use Troupe',
+    description: 'Turn Troupe MCP on so Claude Code, Cursor or ChatGPT can start and watch chats.',
+    keywords: [
+      'troupe mcp',
+      'mcp',
+      'connector',
+      'claude code',
+      'cursor',
+      'chatgpt',
+      'codex',
+      'external ai',
+      'remote control'
+    ],
+    anchorId: rowId(TROUPE_MCP_ANCHORS.enabled)
+  },
+  {
+    categoryId: 'troupe-mcp',
+    label: 'Let connected AI answer permission requests',
+    description: 'A connected AI can approve edits and commands for you.',
+    keywords: ['troupe mcp', 'approval', 'permission', 'approve', 'external ai'],
+    anchorId: rowId(TROUPE_MCP_ANCHORS.approvals)
+  },
+  {
+    categoryId: 'troupe-mcp',
+    label: 'Connected AI',
+    description: 'Which AI apps used Troupe MCP, and what they did.',
+    keywords: ['troupe mcp', 'connected', 'clients', 'activity', 'who is connected'],
+    anchorId: TROUPE_MCP_ANCHORS.clients
+  },
+  {
+    categoryId: 'troupe-mcp',
+    label: 'Connect your AI',
+    description: 'One prompt that connects any AI app to Troupe.',
+    keywords: ['troupe mcp', 'connect', 'prompt', 'setup', 'helper', 'url'],
+    anchorId: TROUPE_MCP_ANCHORS.connect
+  },
   // Preferences
   {
     categoryId: 'preferences',
@@ -398,6 +439,13 @@ const APP_PREF_SEARCH_INDEX: SettingsSearchEntry[] = [
     description: 'Scan a QR code to open this Troupe server on a phone or tablet.',
     keywords: ['qr', 'qrcode', 'barcode', 'phone', 'mobile', 'tablet', 'scan', 'connect', 'link'],
     anchorId: rowId('server-qr')
+  },
+  {
+    categoryId: 'about',
+    label: 'Tunnel address',
+    description: 'Choose a quick tunnel, named Cloudflare tunnel or your own HTTPS URL.',
+    keywords: ['remote', 'stable', 'hostname', 'cloudflare', 'tunnel', 'url'],
+    anchorId: rowId('tunnel-address')
   },
   {
     categoryId: 'about',

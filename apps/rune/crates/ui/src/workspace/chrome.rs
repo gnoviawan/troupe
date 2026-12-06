@@ -4,11 +4,11 @@
 use std::rc::Rc;
 
 use model::workspace::{Leaf, Tab};
-use rune::{Drag, El, Icon, Key, KeyEvent, Phase, Tx, el, icon, row, text, text_input};
+use rune::{Beat, Drag, Easing, El, Icon, Key, KeyEvent, Phase, Sequence, Transition, Tx, el, icon, row, text, text_input};
 use theme::icons as i;
 
 use super::dnd::{DropTarget, Side};
-use super::view::{Ctx, tab_key};
+use super::view::{ChatTabStatus, Ctx, tab_key};
 use super::{Request, TabDrag};
 use crate::overlay::{Menu, MenuItem};
 use crate::paint::shadows;
@@ -16,6 +16,15 @@ use crate::type_::sans;
 
 /// How far a pressed tab moves before it drags.
 use super::past_slop;
+
+/// `animate-alive-in` (`index.css`): the live edge fades in once over 150 ms on
+/// `cubic-bezier(0.23, 1, 0.32, 1)` and holds; `motion-reduce:animate-none` shows it whole.
+/// A finite sequence on the render clock plays whatever caused the commit (a turn starting is
+/// server data, which skips entrance transitions) and asks for no frames once it lands.
+static ALIVE_IN: [Beat; 2] = [
+    Beat::new(0.0).opacity(0.0),
+    Beat::new(0.15).opacity(1.0).easing(Easing::cubic(0.23, 1.0, 0.32, 1.0)),
+];
 
 pub(super) fn file_name(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path)
@@ -110,6 +119,50 @@ fn tab_badge<S>(ctx: &Ctx<'_, S>, tab: &Tab) -> Option<El> {
     })
 }
 
+/// The single trailing status slot of an agent chat tab (`AgentChatTabInline`). A live turn
+/// spins, a pending request is the warning CircleDot, and an unread turn end is the primary
+/// dot; their priority is Needs you, then Working, then New activity.
+fn chat_status<S>(ctx: &Ctx<'_, S>, tab: &Tab) -> Option<El> {
+    if !matches!(tab, Tab::AgentChat { .. }) {
+        return None;
+    }
+    let status = (ctx.chat_tab)(tab).status;
+    let label = status.label()?;
+    let c = &ctx.t.colors;
+    let glyph = match status {
+        ChatTabStatus::NeedsYou => icon(&i::CIRCLE_DOT, 12.0).color(c.warning).a11y_hidden(),
+        ChatTabStatus::Working => crate::Spinner::new().size(12.0).decorative().build(c.muted_foreground, ctx.still).key(format!("tab-spinner-{}", tab.id())),
+        ChatTabStatus::NewActivity => el().size(8.0, 8.0).radius(4.0).fill(c.primary_fill).a11y_hidden(),
+        ChatTabStatus::Idle => return None,
+    };
+    Some(
+        row().key(format!("tab-status-{}", tab.id()))
+            .role("img")
+            .label(label)
+            .help(label)
+            .center()
+            .child(glyph),
+    )
+}
+
+/// A chat tab's persistent live region (`role="status"`), announcing status changes on a
+/// background tab without focus. It sits beside the tab list, not inside the tab: a `tab` is
+/// one leaf control whose name already says the status, so a child there is pruned from the
+/// accessibility tree. It paints nothing, so it needs no opacity (zero opacity also prunes it).
+pub(super) fn chat_status_live<S>(ctx: &Ctx<'_, S>, tab: &Tab) -> Option<El> {
+    if !matches!(tab, Tab::AgentChat { .. }) {
+        return None;
+    }
+    let status = (ctx.chat_tab)(tab).status;
+    Some(
+        el().key(format!("tab-status-live-{}", tab.id()))
+            .role("status")
+            .label(status.label().unwrap_or_default())
+            .size(1.0, 1.0)
+            .pin(None, None, Some(0.0), Some(0.0)),
+    )
+}
+
 pub(super) fn tab_chrome<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, layer: &mut Vec<El>) -> El {
     let t = ctx.t;
     let c = &t.colors;
@@ -117,6 +170,8 @@ pub(super) fn tab_chrome<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, l
     let active = leaf.active_tab_id.as_deref() == Some(tab.id());
     let (glyph, label) = identity(ctx, tab);
     let supplied_glyph = (ctx.glyph)(tab);
+    let chat = (ctx.chat_tab)(tab);
+    let status_label = chat.status.label();
     let dirty = match tab {
         Tab::Editor { file_path, .. } => ws.files.get(file_path).is_some_and(|f| f.needs_attention()),
         _ => false,
@@ -212,17 +267,18 @@ pub(super) fn tab_chrome<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, l
     } else {
         text(label.clone())
             .font(sans(12.0, 500.0, 12.0))
-            .color(ink)
-            .group_color(if active { ink } else { c.foreground })
+            .color(if active && chat.closed { c.foreground } else { ink })
+            .group_color(if active && chat.closed { c.foreground } else if active { ink } else { c.foreground })
             .single_line()
             .truncate()
             .min_w(0.0)
+            .opacity(if matches!(tab, Tab::AgentChat { .. }) && chat.closed { 0.6 } else { 1.0 })
     };
 
     let mut chrome = row()
         .key(tab_key(tab.id()))
         .role("tab")
-        .label(label.clone())
+        .label(status_label.map_or_else(|| label.clone(), |status| format!("{label}, {status}")))
         .checked(active)
         .h(32.0)
         .min_w(100.0)
@@ -241,6 +297,7 @@ pub(super) fn tab_chrome<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, l
                 .gap(8.0)
                 .child(supplied_glyph.unwrap_or_else(|| icon(glyph, 12.0).color(ink).group_color(if active { ink } else { c.foreground }).a11y_hidden()))
                 .child(label_view)
+                .children(chat_status(ctx, tab))
                 .children(tab_badge(ctx, tab)),
         )
         .child(close_slot);
@@ -249,6 +306,17 @@ pub(super) fn tab_chrome<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, l
     } else {
         chrome.hover(c.secondary)
     };
+    if matches!(tab, Tab::AgentChat { .. }) && chat.busy {
+        let edge = el().key(format!("tab-live-{}", tab.id()))
+            .h(2.0)
+            .radius(1.0)
+            .linear_gradient(std::f32::consts::FRAC_PI_2, [(0.0, c.primary), (1.0, c.primary.alpha(0.0))])
+            .pin(Some(4.0), None, Some(4.0), Some(0.0))
+            .a11y_hidden()
+            // React mounts and unmounts the edge with `alive`; its only motion is `alive-in`.
+            .transition(Transition::none());
+        chrome = chrome.child(if ctx.still { edge } else { edge.sequence(Sequence::new(&ALIVE_IN)) });
+    }
     if dragging {
         chrome = chrome.opacity(0.5).scale(0.98);
     }

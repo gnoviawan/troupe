@@ -27,6 +27,7 @@ pub mod canvas_budget;
 pub mod canvas_policy;
 pub mod canvas_skill;
 pub mod canvas_tools;
+pub mod chat_reader;
 pub mod child;
 pub mod comu_tools;
 pub mod mcp_install;

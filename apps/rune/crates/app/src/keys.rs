@@ -123,7 +123,7 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     if matches!(key.key, Key::Escape) && s.close_terminal_assist() {
         return true;
     }
-    if s.question_key(key) {
+    if s.question_key(key, tx) {
         return true;
     }
     if matches!(key.key, Key::Escape) {

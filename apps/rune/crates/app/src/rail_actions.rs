@@ -23,7 +23,7 @@ impl State {
     /// and nothing is placed while the project's workspace record is still loading.
     pub(crate) fn open_chat_placed(&mut self, session_id: &str, pane: &str, position: Position, source: &str) {
         self.leave_ssh_workspace_if_open();
-        let owner = self.chats.get(session_id).and_then(|c| c.project_id.clone());
+        let owner = self.chats.get(session_id).and_then(|c| c.project().map(str::to_owned));
         let Some(owner) = owner else {
             log::info!("[rail] {source}: rejected placement of a chat with no project");
             self.toasts.push(self.now, ToastKind::Info, "A chat with no project cannot open in a pane.", None);

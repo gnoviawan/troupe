@@ -540,7 +540,9 @@ The class column is the request's command class, defined in `src-tauri/src/web/c
 <!-- acp-reference:ws-requests -->
 | Request | Class | Purpose |
 | --- | --- | --- |
-| `authenticate` | read | Connection handshake, not agent sign-in. Checks `protocolVersion` and the `deviceId` and `clientInstanceId` identity, then the web token when the host has a gate. |
+| `authenticate` | read | Connection handshake, not agent sign-in. Checks `protocolVersion` and the `deviceId` and `clientInstanceId` identity. A v2 signed connection then requires exactly one secret: a device credential or signed one-time `pairingCode`; legacy connections use the web token only when the host has a gate, and host-local connections may present `hostLocalToken`. Pairing redemption creates the device and returns its credential once; a same-key retry recovers the same credential for 120 seconds after the first redemption. |
+| `get_auth_status` | read | A signed device's own registry state: `{deviceId, approval, access}`. The only request a pending (not yet approved) device may make; everything else is `DEVICE_PENDING`. Legacy token and host-local connections carry no registry device and are refused `AUTH_NOT_A_DEVICE`. |
+| `pairing.create` | command | Mints a short-lived single-use pairing URL, `{access}` → `{url, expiresAt}`. Only an approved full-control device or the host-local operator may call it; view-only and legacy-token principals are refused `PAIRING_NOT_AUTHORIZED`, while pending devices are refused `DEVICE_PENDING`. Remote policy `Off` is refused `REMOTE_POLICY_OFF`, and `ViewOnly` caps the grant. The plaintext code exists only in this reply URL; the host keeps only `sha256(code)` in memory, accepts it inside the 120-second TTL, and never logs or ledgers it. Redemption attempts are rate-limited per edge-visible client address (so tunnel clients do not share the host's loopback bucket) and globally. |
 | `ping` | read | Keeps the host's silent-peer watchdog fed and returns an ok reply. |
 | `spawn_agent` | create | Starts an agent subprocess, completes `initialize`, and returns the spawn metadata and the agent's capabilities. Optional `projectId` selects the Project's Claude, Codex and Antigravity Account. Optional `sessionId` names the existing chat the agent opens; a managed Claude agent then runs that chat's own Account when it has one. |
 | `kill_agent` | idempotent | Stops an agent. Every live session of the agent ends with `session_closed`. |
@@ -724,7 +726,7 @@ A session log event has one of three delivery tiers (`tier_of` in `src-tauri/src
 | `acp:worktree_branch_renamed` | agent | `chat_history` watch delta. The host renamed a worktree's branch. |
 | `acp:worktree_progress` | none | Plain Tauri event on the desktop only, `{progressId, line}`. The `worktree_create` command emits it while `git worktree add` runs. It never travels the relay. |
 
-The relay also sends three frames that are not `acp:*` events. They appear in `WS_EVENT_TYPES`.
+The relay also sends three delivery frames that are not `acp:*` events. They appear in `WS_EVENT_TYPES`.
 
 <!-- acp-reference:relay-frames -->
 | Frame | Purpose |
@@ -732,6 +734,10 @@ The relay also sends three frames that are not `acp:*` events. They appear in `W
 | `auth_required` | First frame of every connection, with `seq = 0`. Asks the client to send `authenticate`. |
 | `gap` | `{type: "gap", sid}` with no `seq`. Lossy events of `sid` were dropped for this connection. The client answers with `recover_session_snapshot`. |
 | `heartbeat` | `{type: "heartbeat"}` with no `seq`. The host writes one every 10 seconds. |
+
+`authChallenge` is a relay-level event (`seq = 0`) sent after `auth_required` when the host carries signed-device identity state. Its payload is `{version, hostId, publicSpki, nonce, expiresAt, carrier}`. A device signs the v2 transcript over that nonce with either its enrolled credential or the one-time pairing code.
+
+`device.paired` is a relay-level event (`sid: null, seq = 0`) rather than one of the unsequenced frame types above: `{device, approvalCode?}` is sent only to approved full-control and host-local `/ws` connections when a pairing code enrolls a device. `device` is the public projection (no public key or credential hash). The optional six-digit approval code is human-comparison material, not a credential. It belongs to the generated `WsEventType` union but not the hand-written session-event registry.
 
 ### HTTP routes
 
@@ -1004,6 +1010,29 @@ A host that stops on purpose closes every socket (`/ws`, `/terminal/ws` and the 
 - This is an **internal desktop IPC API**, not a third-party/public integration API.
 - The most important compatibility point is keeping Rust command payloads and shared TS types aligned.
 - Browser annotation features add an additional script-driven contract between injected page JS and native commands.
+
+### Signed device HTTP sessions
+
+`POST /api/auth/session/challenge` returns bare `{hostId, nonce, expiresAt}`.
+The base64url nonce contains 16 random bytes, an 8-byte big-endian expiry and
+a 32-byte HMAC-SHA256 tag under a memory-only startup secret. It expires after
+30 seconds and is consumed only after a valid device signature
+on one exchange. `POST /api/auth/session` accepts
+`{deviceId, credential, publicSpki, signature, nonce}`. Sign the UTF-8 transcript
+`troupe-http-auth-v1\n<hostId>\nhttp\n<nonce>\n<b64url sha256(credential)>\n<b64url sha256(publicSpki)>`
+with ECDSA P-256 SHA-256. `publicSpki` is DER SPKI encoded as unpadded
+base64url; `signature` is the 64-byte P1363 value encoded as unpadded base64url. Success returns bare
+`{session, expiresAt}`; send `Authorization: Bearer <session>` on API requests.
+Sessions are memory-only and expire after five minutes. Every request checks
+live approval/revocation. Pending, rejected and revoked devices receive typed
+`DEVICE_PENDING`, `DEVICE_REJECTED`, and `DEVICE_REVOKED` failures. Policy Off
+refuses non-loopback/proxied authentication with `REMOTE_POLICY_OFF`.
+Device access intersects deployment write permissions and administrator policy.
+Legacy bearer and host-local authorization remain available. These sessions
+are not socket credentials. Existing explicit-origin policy is unchanged;
+no wildcard credentialed CORS access is introduced. Challenge issuance stores no outstanding nonce state or per-peer quota;
+only successfully authenticated nonces are retained until expiry to prevent replay. Session exchange request bodies are
+limited to 16 KiB and a five-second read deadline.
 
 ---
 

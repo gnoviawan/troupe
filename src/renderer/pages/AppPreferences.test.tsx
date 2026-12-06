@@ -176,6 +176,9 @@ vi.mock('@/components/settings/provider/AntigravityProviderSettings', () => ({
   AntigravityProviderSettings: () => null
 }))
 
+vi.mock('@/components/settings/troupe-mcp/TroupeMcpSettings', () => ({
+  TroupeMcpSettings: () => <div data-testid="troupe-mcp-settings" />
+}))
 vi.mock('@/components/settings/BrowserPolicySettings', () => ({
   BrowserAppPolicy: () => null
 }))

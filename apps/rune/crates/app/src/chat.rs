@@ -39,7 +39,7 @@ pub struct ChatUi {
     /// A chat to open once its project's workspace is showing.
     pub(crate) open_when_shown: Option<(String, String)>,
     /// The Markdown of the table the full-window view shows.
-    pub zoomed_table: Option<String>,
+    pub zoomed_table: Option<ui::markdown::ZoomedTable>,
     /// The chat the zoomed table came from.
     pub zoomed_session: Option<String>,
     /// The link waiting for the user's "Open" (`ExternalLinkConfirm`); only one at a time.
@@ -49,6 +49,16 @@ pub struct ChatUi {
     pub(crate) next_file_link: u64,
     /// The chat whose Background status panel is open.
     pub background_open: Option<String>,
+    /// The chat whose Subagents status panel is open.
+    pub subagents_open: Option<String>,
+    /// The phone Stop asking before it stops a subagent (`SubagentRowStop`).
+    pub subagent_stop_ask: Option<ui::chat::subagents_pill::StopAsk>,
+    /// What the drawn chats' running subagent timers showed at the last poll
+    /// (`subagent_tick`).
+    pub(crate) subagent_clock: Vec<u64>,
+    /// The chat sessions the last view build drew a body for (`chat_view::tab_body` fills it,
+    /// `view` clears it first), so the subagent tick follows what is on screen.
+    pub(crate) drawn: std::cell::RefCell<Vec<String>>,
     /// The Changes panels: which is open, Discard all, the seen dots.
     pub changes: crate::chat_changes::ChatChanges,
     /// The transcript's selection that "Add to context" would add.
@@ -83,6 +93,8 @@ pub struct ChatUi {
     pub previews: std::rc::Rc<std::cell::RefCell<model::link_previews::LinkPreviews>>,
     /// Bare links reported by rendered rows, scanned once per message version.
     pub(crate) link_scan: std::rc::Rc<std::cell::RefCell<crate::link_previews::LinkScan>>,
+    /// Whether this poll's commit animates the chat updates the host brought.
+    pub motion: crate::host_motion::HostMotion,
 }
 
 /// `ACP_EVENTS` to store action, for the session events the model handles.
@@ -149,7 +161,7 @@ impl State {
         let project = self
             .chats
             .get(session_id)
-            .and_then(|c| c.project_id.clone())
+            .and_then(|c| c.project().map(str::to_owned))
             .or_else(|| self.chat.acp.session_project_id(session_id).map(str::to_owned));
         match project {
             Some(project) if self.workspace.project() != Some(project.as_str()) => {
@@ -233,6 +245,10 @@ impl State {
             self.composer.namespaces.insert(session_id.clone(), ns);
         }
         log::info!("[chat] history of {session_id}: {} messages, {} tool calls", messages.len(), tools.len());
+        // A transcript that arrives whole shows in its final state, not row by row.
+        if !messages.is_empty() || !tools.is_empty() {
+            self.chat.motion.loaded();
+        }
         let session = Session {
             id: session_id.clone(),
             agent_id: text("agentId").unwrap_or_default(),
@@ -360,7 +376,10 @@ impl State {
             return;
         }
         match to_event(&event) {
-            Some(Ok(e)) => self.acp_step(e),
+            Some(Ok(e)) => {
+                self.chat.motion.note();
+                self.acp_step(e);
+            }
             Some(Err(e)) => log::warn!("[chat] unreadable {:?} event for {session}: {e}", event.kind),
             None => {}
         }
@@ -541,4 +560,56 @@ impl State {
         }
         changed
     }
+
+    /// `poll`'s chat step: the deferred turn ends, then this poll's commit animates if the host
+    /// brought live chat updates (`host_motion`).
+    pub(crate) fn chat_tick(&mut self, tx: &mut rune::Tx) -> bool {
+        let changed = self.flush_chat();
+        self.chat.motion.commit(tx);
+        changed
+    }
 }
+
+impl State {
+    /// Closes the full-window table and lets its Markdown go.
+    pub(crate) fn close_table_zoom(&mut self) {
+        // The state-level close, so anything opened above the table gets its own cleanup.
+        self.close(ui::markdown::TABLE_ZOOM);
+        self.table_zoom_closed();
+    }
+
+    /// The full-window table's overlay is gone (closed, popped by Back or the stack): drop the
+    /// table and the chat it came from.
+    pub(crate) fn table_zoom_closed(&mut self) {
+        self.chat.zoomed_table = None;
+        self.chat.zoomed_session = None;
+    }
+
+    /// Each frame: the full-window table belongs to its chat's message, as React's does, so it
+    /// closes when that chat is no longer the one shown, and a table whose overlay went some
+    /// other way is let go.
+    pub(crate) fn table_zoom_tick(&mut self) {
+        if !self.overlays.is_open(ui::markdown::TABLE_ZOOM) {
+            if self.chat.zoomed_table.is_some() || self.chat.zoomed_session.is_some() {
+                self.table_zoom_closed();
+            }
+            return;
+        }
+        // A quick chat, while one is open, is the main view; otherwise the active pane's chat.
+        let shown = match &self.new_chat.quick {
+            Some(_) => match self.quick_chat_tab() {
+                Some(Tab::AgentChat { session_id, .. }) => Some(session_id),
+                _ => None,
+            },
+            None => crate::view::active_chat_session(self),
+        };
+        if self.chat.zoomed_session.as_ref().is_some_and(|z| Some(z) != shown.as_ref()) {
+            log::info!("[chat] full-window table closed: its chat is no longer shown");
+            self.close_table_zoom();
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "table_zoom_tests.rs"]
+mod table_zoom_tests;

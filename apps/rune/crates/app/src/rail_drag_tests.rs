@@ -17,7 +17,7 @@ fn desktop() -> Runtime<State> {
         { "sessionId": "chat-1", "projectId": "p-a", "title": "First", "lastActivityAt": 3.0 },
         { "sessionId": "chat-2", "projectId": "p-a", "title": "Second", "lastActivityAt": 2.0 },
         { "sessionId": "chat-b", "projectId": "p-b", "title": "Beta chat", "lastActivityAt": 1.0 },
-        { "sessionId": "chat-q", "title": "Quick one", "lastActivityAt": 0.0 }
+        { "sessionId": "chat-q", "projectId": "__unassigned__", "kind": "quick", "title": "Quick one", "lastActivityAt": 0.0 }
     ]);
     s.apply(Output::Reply { call: 6, result: Ok(Some(chats)) });
     // Alpha's records (calls 7 and 8): none saved, so a fresh tree shows.

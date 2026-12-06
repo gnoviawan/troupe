@@ -35,6 +35,51 @@ pub struct Activity {
     pub attention: bool,
     /// A reply stays visible after the disclosure.
     pub has_final: bool,
+    /// Where the turn stands (`activityParentTurn`).
+    pub parent_turn: ParentTurn,
+}
+
+/// `ParentTurn`: a turn still running, ended with no user message after it, or followed by a
+/// newer user turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParentTurn {
+    Active,
+    Ended,
+    Superseded,
+}
+
+/// `activityParentTurn` for the activity row at `at`: `Active` while its turn runs, `Ended` for
+/// the latest turn (no user message after it), else `Superseded`.
+pub fn parent_turn(rows: &[Row], at: usize) -> ParentTurn {
+    let Some(RowKind::Activity(group)) = rows.get(at).map(|r| &r.kind) else { return ParentTurn::Superseded };
+    if group.active {
+        return ParentTurn::Active;
+    }
+    for (n, row) in rows.iter().enumerate().rev() {
+        match row.kind {
+            RowKind::Activity(_) => return if n == at { ParentTurn::Ended } else { ParentTurn::Superseded },
+            RowKind::User(_) => return ParentTurn::Superseded,
+            _ => {}
+        }
+    }
+    ParentTurn::Superseded
+}
+
+/// Each subagent dispatch in `rows`: its index in the session's tool calls, its parent turn
+/// and the index of the activity row holding it.
+pub fn dispatch_turns(rows: &[Row], tools: &[Object]) -> Vec<(usize, ParentTurn, usize)> {
+    let mut out = Vec::new();
+    for (n, row) in rows.iter().enumerate() {
+        let RowKind::Activity(a) = &row.kind else { continue };
+        for item in &a.items {
+            if let Item::Tool(i) = item
+                && tools.get(*i).is_some_and(is_subagent)
+            {
+                out.push((*i, a.parent_turn, n));
+            }
+        }
+    }
+    out
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -165,7 +210,14 @@ pub fn rows(messages: &[ChatMessage], tools: &[Object], switches: &[Value], acti
             Entry::Switch(i) => items.push(Item::Switch(i)),
         }
     }
-    Grouper { messages, tools, switches, out: Vec::new() }.group(items, active_turn)
+    let mut out = Grouper { messages, tools, switches, out: Vec::new() }.group(items, active_turn);
+    for n in 0..out.len() {
+        let turn = parent_turn(&out, n);
+        if let RowKind::Activity(a) = &mut out[n].kind {
+            a.parent_turn = turn;
+        }
+    }
+    out
 }
 
 struct Grouper<'a> {
@@ -293,7 +345,14 @@ impl Grouper<'_> {
             let attention = self.needs_attention(&activity);
             self.out.push(Row {
                 key,
-                kind: RowKind::Activity(Activity { items: activity, active, duration_ms, attention, has_final: !visible.is_empty() }),
+                kind: RowKind::Activity(Activity {
+                    items: activity,
+                    active,
+                    duration_ms,
+                    attention,
+                    has_final: !visible.is_empty(),
+                    parent_turn: if active { ParentTurn::Active } else { ParentTurn::Superseded },
+                }),
             });
         }
         let tail = visible

@@ -19,6 +19,40 @@ use crate::type_::sans;
 /// `minSize` of every panel, in percent.
 const MIN_SHARE: f64 = 10.0;
 
+/// What a chat tab's trailing status slot shows (`useAgentChatStatusSignals`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ChatTabStatus {
+    #[default]
+    Idle,
+    NeedsYou,
+    Working,
+    NewActivity,
+}
+
+impl ChatTabStatus {
+    /// The status text the tab's accessible name appends.
+    #[must_use]
+    pub fn label(self) -> Option<&'static str> {
+        match self {
+            ChatTabStatus::Idle => None,
+            ChatTabStatus::NeedsYou => Some("Needs you"),
+            ChatTabStatus::Working => Some("Working"),
+            ChatTabStatus::NewActivity => Some("New activity"),
+        }
+    }
+}
+
+/// The chat-specific chrome state the app supplies for a tab.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ChatTab {
+    pub status: ChatTabStatus,
+    /// A turn is open (`turnBusy`): draws the moving live edge whatever the status slot shows,
+    /// so a busy chat that needs you keeps its edge under the Needs you dot.
+    pub busy: bool,
+    /// A cleanly stopped or otherwise closed chat dims its label (`opacity-60`).
+    pub closed: bool,
+}
+
 /// What the app puts in the workspace.
 pub struct Slots<'a> {
     /// At the start of the top-left pane's tab bar (the rail's expand toggle).
@@ -37,6 +71,8 @@ pub struct Slots<'a> {
     pub badge: &'a dyn Fn(&Tab) -> usize,
     /// A dynamic glyph for a tab (an agent logo), or None for its kind's bundled icon.
     pub glyph: &'a dyn Fn(&Tab) -> Option<El>,
+    /// A chat tab's status slot, closed dimming and spoken status.
+    pub chat_tab: &'a dyn Fn(&Tab) -> ChatTab,
     /// An editor path is saving or reloading: its Close items are disabled and it is left
     /// out of bulk-close targets (`busyEditorPathSet`).
     pub editor_busy: &'a dyn Fn(&str) -> bool,
@@ -62,6 +98,8 @@ pub(super) struct Ctx<'a, S> {
     pub(super) title: &'a dyn Fn(&Tab) -> Option<String>,
     pub(super) badge: &'a dyn Fn(&Tab) -> usize,
     pub(super) glyph: &'a dyn Fn(&Tab) -> Option<El>,
+    pub(super) chat_tab: &'a dyn Fn(&Tab) -> ChatTab,
+    pub(super) still: bool,
     pub(super) editor_busy: &'a dyn Fn(&str) -> bool,
     pub(super) terminal_closing: &'a dyn Fn(&str) -> bool,
     pub(super) reload_blocked: &'a dyn Fn(&str) -> Option<String>,
@@ -133,6 +171,8 @@ pub fn view<S: 'static>(
         title: slots.title,
         badge: slots.badge,
         glyph: slots.glyph,
+        chat_tab: slots.chat_tab,
+        still: cx.is_reduced_motion(),
         editor_busy: slots.editor_busy,
         terminal_closing: slots.terminal_closing,
         reload_blocked: slots.reload_blocked,
@@ -422,6 +462,7 @@ fn tab_bar<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, leading: Vec<El>, layer: &
         .pr(6.0)
         .border_sides([0.0, 0.0, 1.0, 0.0], t.colors.border)
         .children(leading)
+        .children(leaf.tabs.iter().filter_map(|tab| chrome::chat_status_live(ctx, tab)))
         .child(
             row()
                 .grow(1.0)

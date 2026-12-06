@@ -19,6 +19,8 @@ mod view;
 #[cfg(test)]
 mod chat_drag_tests;
 #[cfg(test)]
+mod chrome_tests;
+#[cfg(test)]
 mod dnd_tests;
 #[cfg(test)]
 mod tab_scroll_tests;
@@ -32,7 +34,7 @@ use rune::{PointerPress, TextEdit, Tx};
 
 pub use chat_drag::ChatDrag;
 pub use dnd::{DropTarget, Geometry, Side, zone_at, zone_rect};
-pub use view::{Slots, drop_geometry, resized, view};
+pub use view::{ChatTab, ChatTabStatus, Slots, drop_geometry, resized, view};
 
 /// The key of the agent launcher overlay over `pane` (`role="dialog"`, "Agent launcher").
 #[must_use]

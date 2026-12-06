@@ -1,7 +1,7 @@
 use model::acp::types::{ChatMessage, Object};
 use serde_json::json;
 
-use super::timeline::{Activity, Item, Row, RowKind, rows};
+use super::timeline::{Activity, Item, ParentTurn, Row, RowKind, rows};
 
 fn message(id: &str, role: &str, text: &str, seq: f64, ts: f64) -> ChatMessage {
     serde_json::from_value(json!({
@@ -40,6 +40,7 @@ fn a_finished_turn_folds_its_work_and_keeps_the_last_reply_outside() {
             duration_ms: Some(12_000.0),
             attention: false,
             has_final: true,
+            parent_turn: ParentTurn::Ended,
         })
     );
     assert_eq!(out[2].kind, RowKind::Reply { index: 4, tail: true });

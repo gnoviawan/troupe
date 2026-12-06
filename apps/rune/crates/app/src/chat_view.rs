@@ -25,7 +25,7 @@ pub(crate) fn lenses() -> Lenses<State> {
         open_file: |s: &mut State, session, path| s.open_file_link(Some(session), &path),
         agent_glyph: |s: &State, t: &Tokens, agent_id, config_id, name, size| {
             let data = crate::agent_icons::agent_ref_data(s, config_id.unwrap_or(agent_id), name);
-            crate::agent_icons::view(s, t, &data, size)
+            crate::agent_icons::glyph(s, t, &data, size)
         },
         session_glyph: |s: &State, t: &Tokens, session_id, size| {
             let data = crate::agent_icons::chat_data(s, session_id);
@@ -59,7 +59,7 @@ fn hooks(s: &State, session: Option<&str>) -> Hooks<State> {
             LinkTarget::Url(url) => s.request_link_open(&url),
             LinkTarget::Fragment(_) => {}
         }),
-        on_table_zoom: Rc::new(move |s: &mut State, table: String| {
+        on_table_zoom: Rc::new(move |s: &mut State, table: ui::markdown::ZoomedTable| {
             s.chat.zoomed_table = Some(table);
             s.chat.zoomed_session = zoom_session.clone();
             s.overlays.open(TABLE_ZOOM);
@@ -107,6 +107,12 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
     let Tab::AgentChat { session_id, .. } = tab else {
         return None;
     };
+    {
+        let mut drawn = s.chat.drawn.borrow_mut();
+        if !drawn.contains(session_id) {
+            drawn.push(session_id.clone());
+        }
+    }
     let c = &t.colors;
     let body = if s.chat.loaded.contains(session_id) {
         ui::chat::transcript(t, s, session_id, lenses(), hooks(s, Some(session_id)))
@@ -142,7 +148,7 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
     };
     // The status rail at the chat's top right: the commands its agent left running and the
     // files it changed.
-    let body = match status_rail(s, t, session_id, phone) {
+    let body = match crate::chat_status_rail::status_rail(s, t, session_id, phone) {
         Some(rail) => col()
             .key(format!("chat-status-{session_id}"))
             .w_full()
@@ -178,88 +184,6 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
             .child(panel.w_frac(0.38).min_w(320.0).max_w(480.0).border_sides([0.0, 0.0, 0.0, 1.0], c.border)),
         None => frame.child(chat),
     })
-}
-
-/// The status rail: its Background segment while the chat's agent holds a command list, and
-/// its Changes segment while the chat has changed files (or the panel is open).
-fn status_rail(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> Option<El> {
-    let session = s.chat.acp.sessions.get(session_id)?;
-    let mut layer = Vec::new();
-    let mut segments = Vec::new();
-    let commands = ui::chat::background::commands(session);
-    if !commands.is_empty() {
-        let spec = ui::chat::background::Spec {
-            key: format!("chat-background-{session_id}"),
-            commands: &commands,
-            open: s.chat.background_open.as_deref() == Some(session_id),
-            now_ms: crate::ids::now_ms(),
-            phone,
-        };
-        let id = session_id.to_owned();
-        segments.push(ui::chat::background::segment(
-            t,
-            spec,
-            move |s: &mut State, open: bool| s.chat.background_open = open.then(|| id.clone()),
-            |s: &mut State, tx: &mut rune::Tx, tool: String| {
-                // The row closes the panel and shows its tool call card in the chat.
-                s.chat.background_open = None;
-                tx.scroll_into_view(format!("tool-{tool}"));
-            },
-            &mut layer,
-        ));
-    }
-    if let Some(segment) = changes_segment(s, t, session_id, phone, &mut layer) {
-        segments.push(segment);
-    }
-    if segments.is_empty() {
-        return None;
-    }
-    Some(ui::chat::background::frame(t, &format!("chat-status-rail-{session_id}"), phone, segments, layer))
-}
-
-/// The Changes segment and its panel (`ChangesChip`).
-fn changes_segment(s: &State, t: &'static Tokens, session_id: &str, phone: bool, layer: &mut Vec<El>) -> Option<El> {
-    use std::rc::Rc;
-    use ui::chat::changes::{Actions, Mark, Spec};
-    let view = s.chat_changes(session_id)?;
-    let open = s.chat.changes.open.as_deref() == Some(session_id);
-    if view.changes.files.is_empty() && !open {
-        return None;
-    }
-    let mark = if view.status_error.is_some() {
-        Some(Mark::Failed)
-    } else {
-        s.chat_changes_new(session_id, &view.changes).then_some(Mark::New)
-    };
-    let error = s.chat.changes.errors.get(session_id).cloned().or(view.status_error.clone());
-    let spec = Spec {
-        key: format!("chat-changes-{session_id}"),
-        changes: &view.changes,
-        open,
-        phone,
-        mark,
-        first_read: view.first_read,
-        skeleton: s.changes_skeleton_shown(session_id),
-        error: error.as_deref(),
-        phase: if open { s.chat.changes.phase(session_id) } else { ui::chat::changes::Phase::Idle },
-        turn_active: ui::chat::turn_active(&s.chat.acp, session_id),
-        // `useServerAdmitsRemoteWrites`: a read-only server hides Discard all.
-        writable: s.writes_admitted(),
-    };
-    let id = |s: &str| s.to_owned();
-    let (a, b, c, d, e) = (id(session_id), id(session_id), id(session_id), id(session_id), id(session_id));
-    let actions = Actions {
-        open: Rc::new(move |s: &mut State, open| s.set_changes_open(&a, open)),
-        file: Rc::new(|s: &mut State, path: String| {
-            s.chat.changes.open = None;
-            s.open_file(&path);
-        }),
-        open_git: Some(Rc::new(move |s: &mut State| s.open_git_changes(&e, phone))),
-        phase: Rc::new(move |s: &mut State, phase| s.set_changes_phase(&b, phase)),
-        discard: Rc::new(move |s: &mut State| s.discard_chat_changes(&c)),
-        retry: Rc::new(move |s: &mut State| s.retry_chat_changes(&d)),
-    };
-    Some(ui::chat::changes::segment(t, &spec, &actions, layer))
 }
 
 /// Whether the chat shows its composer (`composerHidden` is false): not stopped and no card
@@ -312,31 +236,27 @@ pub(crate) fn selection_layer(s: &State, t: &'static Tokens, cx: &rune::Cx<State
 /// The open subagent's panel (`SubagentSurface`), docked beside the chat.
 fn subagent_panel(s: &State, t: &'static Tokens, session_id: &str) -> Option<El> {
     let open = s.chat.reader.subagent_panel(session_id)?;
-    let tools = s.chat.acp.tool_calls.get(session_id)?;
-    let dispatches: Vec<_> = tools.iter().filter(|t| t.get("subagent").is_some_and(|v| !v.is_null())).collect();
-    let index = dispatches.iter().position(|t| t.get("toolCallId").and_then(serde_json::Value::as_str) == Some(open))?;
-    let tool = dispatches[index];
-    let turn_active = ui::chat::turn_active(&s.chat.acp, session_id);
-    let status = ui::chat::subagents::status(tool, turn_active);
+    let dispatches = ui::chat::subagents::dispatches(&s.chat.acp, session_id);
+    let index = dispatches.iter().position(|d| d.tool.get("toolCallId").and_then(serde_json::Value::as_str) == Some(open))?;
+    let (tool, parent) = (dispatches[index].tool, dispatches[index].parent);
+    let status = ui::chat::subagents::status(tool, parent);
     let stopping = status == ui::chat::subagents::Status::Running
         && ui::chat::subagents::subagent_id(tool).is_some_and(|id| s.chat.reader.is_stopping(&id));
     let agent = s.shown_agent_name(&crate::composer::Host::Chat(session_id.to_owned()));
-    let rec = tool.get("subagent").cloned().unwrap_or_default();
-    let text = |path: &[&str]| {
-        let mut node = Some(&rec);
-        for key in path {
-            node = node.and_then(|value| value.get(*key));
+    let chat_agent = s.chat.acp.sessions.get(session_id).map_or("", |session| session.agent_id.as_str());
+    let glyph = match ui::chat::subagents::glyph_of(tool, chat_agent) {
+        ui::chat::subagents::Glyph::Agent { agent_id, config_id, name } => {
+            crate::agent_icons::glyph(s, t, &crate::agent_icons::agent_ref_data(s, config_id.unwrap_or(agent_id), name), 16.0)
         }
-        node.and_then(serde_json::Value::as_str)
+        ui::chat::subagents::Glyph::Chat(agent_id) => crate::agent_icons::glyph(s, t, &crate::agent_icons::agent_ref_data(s, agent_id, None), 16.0),
+        ui::chat::subagents::Glyph::Bot => ui::agent_icon::bot(t, 16.0),
     };
-    let glyph_data = crate::agent_icons::agent_ref_data(s, text(&["agent", "configId"]).or(text(&["agent", "agentId"])).unwrap_or_default(), text(&["agent", "name"]));
-    let glyph = crate::agent_icons::view(s, t, &glyph_data, 16.0);
     let spec = ui::chat::subagents::PanelSpec {
         session: session_id,
         tool,
         index,
         total: dispatches.len(),
-        turn_active,
+        parent,
         stopping,
         agent_name: agent.as_deref().unwrap_or("The agent"),
         glyph,
@@ -523,7 +443,7 @@ impl State {
     /// [`ui::composer::retry_wire_blocks`].
     pub(crate) fn last_user_blocks(&self, session_id: &str) -> Option<Vec<serde_json::Value>> {
         let messages = self.chat.acp.messages.get(session_id)?;
-        let last = messages.iter().rev().find(|m| m.role == model::acp::types::Role::User)?;
+        let last = messages.iter().rev().find(|m| model::acp::subagent_update::is_user_turn(m))?;
         let text = |b: &serde_json::Value| b.get("text").and_then(serde_json::Value::as_str).unwrap_or("").to_owned();
         let sendable = last.blocks.iter().any(|b| b.get("type").and_then(serde_json::Value::as_str) != Some("text") || !text(b).trim().is_empty());
         sendable.then(|| last.blocks.clone())
@@ -606,7 +526,7 @@ fn question_dock(s: &State, t: &'static Tokens, q: &model::acp::approvals::Pendi
             col()
                 .w_full()
                 .max_w(ui::chat::COLUMN_MAX_W)
-                .child(ui::chat::approvals::question_card(t, q, picked, s.chat.reader.picks.other_of(&q.question_id), phone, lenses())),
+                .child(ui::chat::approvals::question_card(t, q, picked, s.chat.reader.picks.other_of(&q.question_id), s.chat.reader.picks.is_minimized(&q.question_id), phone, lenses())),
         )
 }
 
@@ -641,13 +561,9 @@ fn consent_card(s: &State, t: &'static Tokens, session_id: &str, phone: bool) ->
 /// The chat's dock while an elicitation waits: the composer turned into the agent's form.
 fn elicitation_dock(s: &State, t: &'static Tokens, e: &model::acp::approvals::PendingElicitation, place: ui::composer::view::Place) -> El {
     let phone = place == ui::composer::view::Place::Phone;
-    let empty = ui::chat::elicitation::Form::default();
-    let form = s.chat.reader.form_of(&e.request_id).unwrap_or(&empty);
-    let hooks = ui::chat::elicitation::Hooks {
-        toast: |s: &mut State, why: &str| s.toast_error(why, ""),
-        request_link: |s: &mut State, url: &str| s.request_link_open(url),
-        form: |s: &mut State, id: &str| s.chat.reader.form(id),
-    };
+    // An open select's list goes in the window layer (`elicitation_menus`).
+    let mut menus = Vec::new();
+    let prompt = elicitation_prompt(s, t, e, phone, &mut menus);
     col()
         .key(format!("elicitation-dock-{}", e.session_id))
         .w_full()
@@ -655,15 +571,54 @@ fn elicitation_dock(s: &State, t: &'static Tokens, e: &model::acp::approvals::Pe
         .px(if phone { 16.0 } else { 20.0 })
         .pt(12.0)
         .pb(24.0)
-        .child(col().w_full().max_w(ui::chat::COLUMN_MAX_W).child(ui::chat::elicitation::prompt(t, e, form, phone, lenses(), hooks)))
+        .child(col().w_full().max_w(ui::chat::COLUMN_MAX_W).child(prompt))
 }
 
-/// A chat tab's label: the chat's title as the rail lists it.
+fn elicitation_prompt(s: &State, t: &'static Tokens, e: &model::acp::approvals::PendingElicitation, phone: bool, layer: &mut Vec<El>) -> El {
+    let empty = ui::chat::elicitation::Form::default();
+    let form = s.chat.reader.form_of(&e.request_id).unwrap_or(&empty);
+    let hooks = ui::chat::elicitation::Hooks {
+        toast: |s: &mut State, why: &str| s.toast_error(why, ""),
+        request_link: |s: &mut State, url: &str| s.request_link_open(url),
+        form: |s: &mut State, id: &str| s.chat.reader.form(id),
+    };
+    ui::chat::elicitation::prompt(t, e, form, phone, lenses(), hooks, layer)
+}
+
+/// The open list of an elicitation form's select, which floats over the window.
+fn elicitation_menus(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
+    for e in s.chat.acp.pending_elicitations.values() {
+        if s.chat.reader.form_of(&e.request_id).is_some_and(|f| f.select_open.is_some()) {
+            let _ = elicitation_prompt(s, t, e, phone, layer);
+        }
+    }
+}
+
+/// A chat tab's label (`AgentChatTabInline`): the live session's title, then the session
+/// index's title, then the agent's name for a chat nobody has named yet.
 pub fn tab_title(s: &State, tab: &Tab) -> Option<String> {
     let Tab::AgentChat { session_id, .. } = tab else {
         return None;
     };
-    s.chats.get(session_id).map(|chat| chat.label().to_owned())
+    let nonempty = |title: Option<&str>| title.filter(|title| !title.trim().is_empty()).map(str::to_owned);
+    if let Some(title) = nonempty(s.chat.acp.sessions.get(session_id).and_then(|session| session.title.as_deref())) {
+        return Some(title);
+    }
+    let index_title = s
+        .chat
+        .acp
+        .session_index
+        .iter()
+        .find(|entry| entry.get("id").and_then(serde_json::Value::as_str) == Some(session_id))
+        .and_then(|entry| entry.get("title"))
+        .and_then(serde_json::Value::as_str);
+    if let Some(title) = nonempty(index_title) {
+        return Some(title);
+    }
+    if let Some(title) = s.chats.get(session_id).and_then(model::chats::Chat::named_title) {
+        return Some(title.to_owned());
+    }
+    Some(s.shown_agent_name(&crate::composer::Host::Chat(session_id.to_owned())).unwrap_or_else(|| "Agent Chat".to_owned()))
 }
 
 /// `ExternalLinkConfirm`: "Open external link?" with the full URL; only Open opens it, and
@@ -756,15 +711,14 @@ impl State {
 }
 
 /// The full-window table, when one is open, and the external link confirm.
-pub fn layer(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
+pub fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     link_confirm(s, t, layer);
     reload_confirm(s, t, layer);
     mcp_install_menus(s, t, layer);
+    elicitation_menus(s, t, phone, layer);
     let open = s.overlays.is_open(TABLE_ZOOM);
-    let Some(table) = s.chat.zoomed_table.as_deref().filter(|_| open) else {
+    let Some(table) = s.chat.zoomed_table.as_ref().filter(|_| open) else {
         return;
     };
-    ui::markdown::table_zoom(t, table, true, &hooks(s, s.chat.zoomed_session.as_deref()), |s: &mut State| {
-        s.overlays.close(TABLE_ZOOM);
-    }, layer);
+    ui::markdown::table_zoom(t, table, true, &hooks(s, s.chat.zoomed_session.as_deref()), State::close_table_zoom, layer);
 }

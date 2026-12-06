@@ -454,7 +454,7 @@ fn the_phone_header_and_more_sheet_read_as_a_quick_chat() {
     rt.invalidate();
     rt.frame(0.6);
     rt.frame(0.9);
-    assert_eq!(label_of(&rt, "phone-project-line").as_deref(), Some("alpha · main, switch project"));
+    assert_eq!(label_of(&rt, "phone-project-line").as_deref(), Some("alpha, switch project"), "a project not known to be git names no branch");
     tap(&mut rt, "phone-more-button");
     rt.frame(1.2);
     for key in ["more-git", "more-files", "more-terminal", "more-project-settings"] {

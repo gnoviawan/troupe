@@ -4,11 +4,12 @@
 //! categories, its Conversations panel the project's other chats, and its Explorer panel one
 //! folder of the project (`/fs/ls`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use model::persistence::terminal_layout::{STORE_VALUE_MAX_BYTES, stored_value_bytes};
 use model::selector as sel;
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// A skill from the host's `/skills` route (`AgentSkillSummary`).
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -106,6 +107,15 @@ pub const LISTING_LOADING: &str = "Loading…";
 pub const LISTING_ERROR: &str = "Couldn't list this folder";
 pub const LISTING_EMPTY: &str = "This folder is empty";
 const MAX_LISTING_ENTRIES: usize = 200;
+/// A project file-name search lists at most this many files (`MAX_RESULTS`).
+const MAX_SEARCH_FILES: usize = 100;
+/// Folders are capped independently so files never crowd them out (`MAX_FOLDER_RESULTS`).
+const MAX_SEARCH_FOLDERS: usize = 20;
+/// Stored recents keep the newest twenty picks (`MENTION_RECENTS_CAP`).
+const MAX_RECENTS: usize = 20;
+
+pub const MENTION_SEARCHING: &str = "Searching files and folders…";
+pub const MENTION_EMPTY: &str = "No files or folders match. Try another name.";
 
 /// `relativeDir`: `dir` under `root` with a trailing `/`, or empty for the root.
 pub fn relative_dir(root: &str, dir: &str) -> String {
@@ -113,6 +123,122 @@ pub fn relative_dir(root: &str, dir: &str) -> String {
         Some(rest) if dir != root => format!("{rest}/"),
         _ => String::new(),
     }
+}
+
+/// `normalizeRoot`: forward slashes, without the one trailing slash React strips.
+pub fn normalize_root(root: &str) -> String {
+    let root = root.replace('\\', "/");
+    root.strip_suffix('/').map_or(root.clone(), str::to_owned)
+}
+
+fn path_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+fn abs_path(root: &str, rel_path: &str, dir: bool) -> String {
+    let path = format!("{root}/{rel_path}");
+    if dir { format!("{path}/") } else { path }
+}
+
+/// `listingPath`: the logical empty root means `/`, and a normalized Windows drive root
+/// (`C:`) means `C:/`.
+pub fn listing_path(dir: &str) -> String {
+    if dir.is_empty() {
+        "/".to_owned()
+    } else if dir.len() == 2 && dir.ends_with(':') && dir.as_bytes()[0].is_ascii_alphabetic() {
+        format!("{dir}/")
+    } else {
+        dir.to_owned()
+    }
+}
+
+/// `toMentionMatch` over a `GET /search/file-names` answer, capped and deduplicated as the
+/// composer's stream accumulator does (`capMatches`): 100 files, then 20 folders.
+pub fn file_name_entries(root: &str, value: &Value) -> Option<Vec<Entry>> {
+    let root = normalize_root(root);
+    let mut seen = BTreeSet::new();
+    let mut files = Vec::new();
+    let mut dirs = Vec::new();
+    for hit in value.get("files")?.as_array()? {
+        let rel_path = hit.get("path")?.as_str()?.to_owned();
+        let dir = hit.get("kind").and_then(Value::as_str) == Some("dir");
+        let entry = Entry {
+            name: path_name(&rel_path).to_owned(),
+            abs_path: abs_path(&root, &rel_path, dir),
+            rel_path,
+            dir,
+            ignored: hit.get("ignored").and_then(Value::as_bool).unwrap_or(false),
+        };
+        if !seen.insert(entry.abs_path.clone()) {
+            continue;
+        }
+        if entry.dir {
+            if dirs.len() < MAX_SEARCH_FOLDERS {
+                dirs.push(entry);
+            }
+        } else if files.len() < MAX_SEARCH_FILES {
+            files.push(entry);
+        }
+    }
+    files.extend(dirs);
+    Some(files)
+}
+
+/// `fromStoredRecent` over a stored recents array. The cwd is only joined back onto the
+/// stored relative path; it is not itself persisted.
+pub fn parse_recent_entries(value: &Value, cwd: &str) -> Option<Vec<Entry>> {
+    let root = normalize_root(cwd);
+    value
+        .as_array()?
+        .iter()
+        .map(|stored| {
+            let rel_path = stored.get("relPath")?.as_str()?.to_owned();
+            let dir = stored.get("kind").and_then(Value::as_str) == Some("dir");
+            Some(Entry {
+                name: stored.get("name")?.as_str()?.to_owned(),
+                abs_path: abs_path(&root, &rel_path, dir),
+                rel_path,
+                dir,
+                ignored: stored.get("ignored").and_then(Value::as_bool).unwrap_or(false),
+            })
+        })
+        .collect()
+}
+
+/// `toStoredRecent` over the recents list: files omit `kind`, folders carry `"dir"`. Past the
+/// host's value cap the oldest recents go (`trimListToCap(..., 'head')`).
+pub fn recents_value(entries: &[Entry]) -> Value {
+    recents_value_capped(entries, STORE_VALUE_MAX_BYTES)
+}
+
+fn recents_value_capped(entries: &[Entry], cap: usize) -> Value {
+    let mut stored: Vec<Value> = entries
+        .iter()
+        .map(|e| {
+            let mut stored = json!({ "relPath": e.rel_path, "name": e.name, "ignored": e.ignored });
+            if e.dir {
+                stored["kind"] = Value::from("dir");
+            }
+            stored
+        })
+        .collect();
+    while !stored.is_empty() && stored_value_bytes(&Value::Array(stored.clone())) > cap {
+        stored.pop();
+    }
+    Value::Array(stored)
+}
+
+#[cfg(test)]
+pub(crate) fn recents_value_with_cap(entries: &[Entry], cap: usize) -> Value {
+    recents_value_capped(entries, cap)
+}
+
+/// `pushRecent`: newest first, deduplicated by relative path and kind, capped at twenty.
+pub fn push_recent(entries: &[Entry], entry: &Entry) -> Vec<Entry> {
+    std::iter::once(entry.clone())
+        .chain(entries.iter().filter(|e| e.rel_path != entry.rel_path || e.dir != entry.dir).cloned())
+        .take(MAX_RECENTS)
+        .collect()
 }
 
 /// `toListingMatch` over an `/fs/ls` answer. Paths come from `dir`, not the entry's `path`,
@@ -320,16 +446,56 @@ fn filter_chats<'a>(chats: &'a [ChatRef], filter: &str) -> impl Iterator<Item = 
     })
 }
 
-/// `buildMentionSections`. The Explorer lists `listing`; Rune has no file search yet, so a
-/// query filters that folder's entries by name instead of searching the project.
-pub fn mention_sections(panel: &Panel, root: &str, chats: &[ChatRef], notes: &[NoteRef], filter: &str, listing: Option<&Listing>) -> Vec<Section> {
+/// File and folder search hits (`searchSections`): files first, then folders, each with its
+/// project-relative path as the description.
+fn search_sections(matches: &[Entry]) -> Vec<Section> {
+    let mut seen = BTreeSet::new();
+    let mut files = Vec::new();
+    let mut folders = Vec::new();
+    for entry in matches {
+        if !seen.insert(entry.abs_path.clone()) {
+            continue;
+        }
+        let item = entry_item(entry, Some(entry.rel_path.clone()));
+        if entry.dir {
+            if folders.len() < MAX_SEARCH_FOLDERS {
+                folders.push(item);
+            }
+        } else {
+            files.push(item);
+        }
+    }
+    let mut sections = Vec::new();
+    if !files.is_empty() {
+        sections.push(Section::of(Some("Files".into()), files));
+    }
+    if !folders.is_empty() {
+        sections.push(Section::of(Some("Folders".into()), folders));
+    }
+    sections
+}
+
+/// `buildMentionSections`. A query on the root or Explorer searches the whole project's file
+/// names; the Conversations and Notes panels keep filtering their own rows. `root` is the
+/// normalized project folder, `None` with no project; a project at `/` is `Some("")`.
+pub fn mention_sections(
+    panel: &Panel,
+    root: Option<&str>,
+    chats: &[ChatRef],
+    notes: &[NoteRef],
+    filter: &str,
+    listing: Option<&Listing>,
+    matches: &[Entry],
+    recents: &[Entry],
+) -> Vec<Section> {
     let searching = !super::js_trim(filter).is_empty();
+    let has_root = root.is_some();
+    let root = root.unwrap_or_default();
     match panel {
         Panel::Conversations => {
             let items: Vec<Item> = filter_chats(chats, filter).map(chat_item).collect();
             if items.is_empty() { vec![] } else { vec![Section::of(None, items)] }
         }
-        Panel::Explorer(dir) => explorer_sections(dir, root, listing, filter),
         Panel::Notes => {
             let q = super::js_trim(filter).to_lowercase();
             let items: Vec<Item> = notes
@@ -366,8 +532,11 @@ pub fn mention_sections(panel: &Panel, root: &str, chats: &[ChatRef], notes: &[N
             if !notes_items.is_empty() {
                 sections.push(Section::of(Some("Notes".into()), notes_items));
             }
+            sections.extend(search_sections(matches));
             sections
         }
+        Panel::Explorer(_) if searching => search_sections(matches),
+        Panel::Explorer(dir) => explorer_sections(dir, root, recents, listing),
         Panel::Root => {
             let mut items = vec![Item {
                 label: "Conversations".into(),
@@ -382,7 +551,7 @@ pub fn mention_sections(panel: &Panel, root: &str, chats: &[ChatRef], notes: &[N
                 });
             }
             // With no folder to read (`!rootPath`) there is nothing to explore.
-            if !root.is_empty() {
+            if has_root {
                 items.push(Item {
                     label: "Explorer".into(),
                     description: Some(format!("Files and folders in {}/", folder_name(root))),
@@ -394,19 +563,18 @@ pub fn mention_sections(panel: &Panel, root: &str, chats: &[ChatRef], notes: &[N
     }
 }
 
-fn entry_item(e: &Entry) -> Item {
+fn entry_item(e: &Entry, description: Option<String>) -> Item {
     Item {
         label: e.name.clone(),
-        description: None,
+        description,
         row: if e.dir { Row::Dir(e.clone()) } else { Row::File(e.clone()) },
     }
 }
 
-/// `explorerSections`, without the root's Recent section (Rune keeps no recents yet).
-fn explorer_sections(dir: &str, root: &str, listing: Option<&Listing>, filter: &str) -> Vec<Section> {
-    let q = super::js_trim(filter).to_lowercase();
+/// `explorerSections`: at the project root the Recent section sits above the root listing.
+fn explorer_sections(dir: &str, root: &str, recents: &[Entry], listing: Option<&Listing>) -> Vec<Section> {
     let all: Vec<&Entry> = match listing {
-        Some(Listing::Ready(entries)) => entries.iter().filter(|e| e.name.to_lowercase().contains(&q)).collect(),
+        Some(Listing::Ready(entries)) => entries.iter().collect(),
         _ => Vec::new(),
     };
     let notice = match listing {
@@ -415,10 +583,16 @@ fn explorer_sections(dir: &str, root: &str, listing: Option<&Listing>, filter: &
         Some(Listing::Ready(_)) if all.is_empty() => Some(LISTING_EMPTY.to_owned()),
         Some(Listing::Ready(_)) => None,
     };
-    let items: Vec<Item> = all.iter().take(MAX_LISTING_ENTRIES).map(|e| entry_item(e)).collect();
+    let items: Vec<Item> = all.iter().take(MAX_LISTING_ENTRIES).map(|e| entry_item(e, None)).collect();
     let hidden = all.len() - items.len();
     let mut sections = Vec::new();
     let heading = if dir == root {
+        if !recents.is_empty() {
+            sections.push(Section::of(
+                Some("Recent".into()),
+                recents.iter().map(|e| entry_item(e, Some(e.rel_path.clone()))).collect(),
+            ));
+        }
         Some(format!("{}/", folder_name(root)))
     } else {
         let rel = relative_dir(root, dir);

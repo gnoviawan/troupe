@@ -105,7 +105,15 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
                     .pending_permissions
                     .values()
                     .find(|p| &p.session_id == id)
-                    .map(|p| ui::chat::approvals::permission_prompt(t, p, phone, crate::chat_view::lenses()));
+                    .map(|p| {
+                        // `askingOrchestratedSubagent`: an orchestrated child's request names it.
+                        let child = s.chat.acp.asking_subagent(id, &p.agent_id);
+                        let asking = child.as_ref().map(|child| ui::chat::approvals::Asking {
+                            child,
+                            glyph: (crate::chat_view::lenses().agent_glyph)(s, t, &child.agent_id, child.config_id.as_deref(), Some(&child.name), 14.0),
+                        });
+                        ui::chat::approvals::permission_prompt(t, p, asking, phone, crate::chat_view::lenses())
+                    });
                 // The near-limit warning only while no notice shows and the composer is usable.
                 let usable = !closed && s.chat.loaded.contains(id);
                 let warning = if notice.is_none() && !at_limit && usable { limit_dock(s, t, id, phone, false) } else { None };

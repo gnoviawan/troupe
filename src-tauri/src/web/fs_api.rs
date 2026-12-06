@@ -33,7 +33,7 @@ pub(crate) use precondition::Expected;
 pub(crate) use precondition::{sha256_hex, write_checked, write_unchecked, CheckedWrite};
 
 use crate::trackers::git_tracker::GitTracker;
-use crate::web::capabilities::{write_decision, WriteDecision, WriteFlags};
+use crate::web::capabilities::{names_a_proxy, WriteDecision, WriteFlags};
 use crate::web::command_ledger::{fingerprint_of, no_entity, run_http, COMMAND_ID_HEADER};
 use crate::web::ws::AppState;
 
@@ -246,12 +246,107 @@ pub(super) fn check_local_only<T>(
     shared_live_writes_denied: bool,
     route: &str,
 ) -> Option<IpcBody<T>> {
-    let decision = write_decision(
+    check_local_only_with_policy(
+        peer,
+        allow_remote_writes,
+        shared_live_writes_denied,
+        crate::web::host_policy::current(),
+        route,
+    )
+}
+
+fn check_local_only_with_policy<T>(
+    peer: SocketAddr,
+    allow_remote_writes: bool,
+    shared_live_writes_denied: bool,
+    remote_policy: crate::web::host_policy::RemotePolicy,
+    route: &str,
+) -> Option<IpcBody<T>> {
+    check_local_only_with_policy_and_proof(
+        peer,
+        allow_remote_writes,
+        shared_live_writes_denied,
+        remote_policy,
+        false,
+        route,
+    )
+}
+
+/// Whether this HTTP request proved the host-local credential by the same rule
+/// the socket carriers use: the host is token-gated, the peer is a direct
+/// loopback connection (no proxy headers), and shared-live writes are not
+/// denied. The comparison itself is constant-time inside
+/// `WebAuth::accepts_host_local`.
+pub(crate) fn host_local_http_proof(
+    peer: SocketAddr,
+    headers: &HeaderMap,
+    state: &AppState,
+) -> bool {
+    peer.ip().is_loopback()
+        && !state.shared_live_writes_denied
+        && !names_a_proxy(headers)
+        && state.web_auth.as_ref().is_some_and(|gate| {
+            headers
+                .get(troupe_protocol::HOST_LOCAL_HEADER)
+                .and_then(|value| value.to_str().ok())
+                .is_some_and(|presented| gate.accepts_host_local(presented))
+        })
+}
+
+fn check_local_only_with_policy_and_headers<T>(
+    peer: SocketAddr,
+    allow_remote_writes: bool,
+    shared_live_writes_denied: bool,
+    remote_policy: crate::web::host_policy::RemotePolicy,
+    state: &AppState,
+    headers: &HeaderMap,
+    route: &str,
+) -> Option<IpcBody<T>> {
+    check_local_only_with_policy_and_proof(
+        peer,
+        allow_remote_writes,
+        shared_live_writes_denied,
+        remote_policy,
+        host_local_http_proof(peer, headers, state),
+        route,
+    )
+}
+
+fn check_local_only_with_headers<T>(
+    peer: SocketAddr,
+    allow_remote_writes: bool,
+    shared_live_writes_denied: bool,
+    state: &AppState,
+    headers: &HeaderMap,
+    route: &str,
+) -> Option<IpcBody<T>> {
+    check_local_only_with_policy_and_headers(
+        peer,
+        allow_remote_writes,
+        shared_live_writes_denied,
+        crate::web::host_policy::current(),
+        state,
+        headers,
+        route,
+    )
+}
+
+pub(super) fn check_local_only_with_policy_and_proof<T>(
+    peer: SocketAddr,
+    allow_remote_writes: bool,
+    shared_live_writes_denied: bool,
+    remote_policy: crate::web::host_policy::RemotePolicy,
+    host_local_proof: bool,
+    route: &str,
+) -> Option<IpcBody<T>> {
+    let decision = crate::web::capabilities::write_decision_with_policy(
         peer,
         WriteFlags {
             allow_remote_writes,
             shared_live_writes_denied,
         },
+        remote_policy,
+        host_local_proof,
     );
     // Durable boundary log (AGENTS.md): refusals, and non-loopback peers
     // ADMITTED by the operator opt-in (the security-relevant event).
@@ -265,7 +360,9 @@ pub(super) fn check_local_only<T>(
             peer = %peer,
             "remote-write guard ADMITTED (--allow-remote-writes)",
         ),
-        WriteDecision::DeniedSharedLive | WriteDecision::DeniedRemotePeer => tracing::warn!(
+        WriteDecision::DeniedSharedLive
+        | WriteDecision::DeniedRemotePeer
+        | WriteDecision::DeniedAdminPolicy => tracing::warn!(
             target: "termul::web::fs_api",
             route = route,
             peer = %peer,
@@ -543,12 +640,15 @@ fn entry_dto(parent: &Path, name: String, metadata: Option<&fs::Metadata>) -> Di
 pub async fn mkdir(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     Json(req): Json<MkdirRequest>,
 ) -> impl IntoResponse {
-    if let Some(forbidden) = check_local_only::<()>(
+    if let Some(forbidden) = check_local_only_with_headers::<()>(
         peer,
         state.allow_remote_writes,
         state.shared_live_writes_denied,
+        &state,
+        &headers,
         "/fs/mkdir",
     ) {
         return (StatusCode::OK, Json(forbidden));
@@ -586,10 +686,12 @@ pub async fn write(
     headers: HeaderMap,
     Json(req): Json<WriteRequest>,
 ) -> impl IntoResponse {
-    if let Some(forbidden) = check_local_only::<()>(
+    if let Some(forbidden) = check_local_only_with_headers::<()>(
         peer,
         state.allow_remote_writes,
         state.shared_live_writes_denied,
+        &state,
+        &headers,
         "/fs/write",
     ) {
         return (StatusCode::OK, Json(forbidden));
@@ -771,12 +873,15 @@ pub async fn read(State(_state): State<AppState>, Query(q): Query<PathQuery>) ->
 pub async fn info(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     Query(q): Query<PathQuery>,
 ) -> impl IntoResponse {
-    if let Some(forbidden) = check_local_only::<FileInfoDto>(
+    if let Some(forbidden) = check_local_only_with_headers::<FileInfoDto>(
         peer,
         state.allow_remote_writes,
         state.shared_live_writes_denied,
+        &state,
+        &headers,
         "/fs/info",
     ) {
         return (StatusCode::OK, Json(forbidden));
@@ -849,12 +954,15 @@ pub async fn info(
 pub async fn delete(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     Json(req): Json<DeleteRequest>,
 ) -> impl IntoResponse {
-    if let Some(forbidden) = check_local_only::<()>(
+    if let Some(forbidden) = check_local_only_with_headers::<()>(
         peer,
         state.allow_remote_writes,
         state.shared_live_writes_denied,
+        &state,
+        &headers,
         "/fs/delete",
     ) {
         return (StatusCode::OK, Json(forbidden));
@@ -899,10 +1007,12 @@ pub async fn rename(
     headers: HeaderMap,
     Json(req): Json<RenameRequest>,
 ) -> impl IntoResponse {
-    if let Some(forbidden) = check_local_only::<()>(
+    if let Some(forbidden) = check_local_only_with_headers::<()>(
         peer,
         state.allow_remote_writes,
         state.shared_live_writes_denied,
+        &state,
+        &headers,
         "/fs/rename",
     ) {
         return (StatusCode::OK, Json(forbidden));
@@ -968,10 +1078,12 @@ pub async fn copy(
     headers: HeaderMap,
     Json(req): Json<CopyRequest>,
 ) -> impl IntoResponse {
-    if let Some(forbidden) = check_local_only::<()>(
+    if let Some(forbidden) = check_local_only_with_headers::<()>(
         peer,
         state.allow_remote_writes,
         state.shared_live_writes_denied,
+        &state,
+        &headers,
         "/fs/copy",
     ) {
         return (StatusCode::OK, Json(forbidden));

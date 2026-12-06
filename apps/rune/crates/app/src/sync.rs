@@ -61,6 +61,8 @@ pub(crate) enum Pending {
     ReadRecentCommands,
     /// This device's diff layout (`git/diff-view-mode`).
     ReadDiffMode,
+    /// Mention recents for one `(project, cwd)` partition; `legacy` reads the unscoped key.
+    ReadMentionRecents { partition: String, legacy: bool },
     WriteShared(Shared),
     ListChats,
     /// An index reload the ACP store asked for (`RefreshSessionIndex`).
@@ -75,6 +77,8 @@ pub(crate) enum Pending {
     WritePrefs(String),
     /// A host command; a refusal shows as a toast with this text.
     Host(&'static str),
+    /// A quick chat's `rename_session`, by its request number, with the title it sent.
+    RenameChat(String, u64, String),
     /// A delete, archive or folder change that can find the project busy; true for the
     /// busy dialog's cascade resend.
     ProjectCommand(Box<crate::project_busy::ProjectCommand>, Option<u64>),
@@ -436,6 +440,7 @@ impl State {
                 crate::host::Fetch::LinkPreview(url) => self.link_preview_fetched(url, result),
                 crate::host::Fetch::ProjectIcon { project, path } => self.project_icon_fetched(project, path, result),
                 crate::host::Fetch::Listing { dir, root } => self.listing_read(dir, &root, result),
+                crate::host::Fetch::MentionSearch { host, id, root } => self.mention_searched(&host, id, &root, result),
                 tag @ (crate::host::Fetch::ExplorerList(_) | crate::host::Fetch::ExplorerOp(_) | crate::host::Fetch::ExplorerSearch(_)) => self.explorer_fetched(tag, result),
                 crate::host::Fetch::Git(task) => self.git_replied(task, result),
                 crate::host::Fetch::Github(task) => self.github_replied(task, result),
@@ -444,6 +449,7 @@ impl State {
                 crate::host::Fetch::Settings(tag) => self.idle_replied(tag, result),
                 crate::host::Fetch::Policy(tag) => self.policy_fetched(tag, result),
                 crate::host::Fetch::ComuPermissions(tag) => self.comu_permissions_fetched(tag, result),
+                crate::host::Fetch::TroupeMcp(tag) => self.troupe_mcp_fetched(tag, result),
                 crate::host::Fetch::Shells => self.shells_listed(result),
                 crate::host::Fetch::ProjectEnv { request, project, root } => self.env_read((request, project, root), result),
                 crate::host::Fetch::Gitignore { project, why } => self.gitignore_parsed(&project, why, result),
@@ -604,6 +610,7 @@ impl State {
                 Ok(reply) => self.diff_mode_loaded(stored_value(reply)),
                 Err(e) => self.diff_mode_unread(&e.code),
             },
+            Pending::ReadMentionRecents { partition, legacy } => self.mention_recents_read(partition, legacy, result),
             Pending::ReadShared(shared) => match result {
                 Ok(reply) => {
                     let revision = reply
@@ -791,6 +798,9 @@ impl State {
             Pending::ProjectCommand(command, resent) => self.project_command_replied(*command, resent, result),
             Pending::RestoreProject(project) => self.project_restored(&project, result),
             Pending::SetDefault(project) => self.default_project_set(&project, result),
+            Pending::RenameChat(session_id, seq, title) => {
+                self.chat_renamed(&session_id, seq, &title, result.as_ref().map(|_| ()).map_err(|e| format!("{}: {}", e.code, e.message)));
+            }
             Pending::Host(what) => {
                 if let Err(e) = result {
                     log::warn!("[app] {what} failed: {}: {}", e.code, e.message);

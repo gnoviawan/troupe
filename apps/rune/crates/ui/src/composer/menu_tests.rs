@@ -67,3 +67,118 @@ fn connector_names_pick_their_brand_logo() {
     assert_eq!(brand_of("NOTION"), Some(Brand::Notion));
     assert_eq!(brand_of("linear"), None);
 }
+
+
+fn entry(name: &str, rel_path: &str, dir: bool) -> super::menu::Entry {
+    super::menu::Entry {
+        name: name.into(),
+        rel_path: rel_path.into(),
+        abs_path: if dir { format!("/w/alpha/{rel_path}/") } else { format!("/w/alpha/{rel_path}") },
+        dir,
+        ignored: false,
+    }
+}
+
+#[test]
+fn file_name_entries_keep_directories_dedupe_and_cap_files_and_folders_independently() {
+    let mut hits = vec![json!({ "path": "src/main.rs", "kind": "file", "ignored": false })];
+    hits.push(json!({ "path": "src/main.rs", "kind": "file", "ignored": false }));
+    for n in 1..110 {
+        hits.push(json!({ "path": format!("src/file-{n}.rs"), "kind": "file", "ignored": false }));
+    }
+    for n in 0..25 {
+        hits.push(json!({ "path": format!("src/dir-{n}"), "kind": "dir", "ignored": false }));
+    }
+    let entries = super::menu::file_name_entries("/w/alpha/", &json!({ "files": hits, "truncated": true })).expect("valid search hits");
+    assert_eq!(entries.len(), 120, "100 files and 20 folders");
+    assert_eq!(entries.iter().filter(|e| e.rel_path == "src/main.rs" && !e.dir).count(), 1, "duplicate paths collapse");
+    assert!(entries[..100].iter().all(|e| !e.dir), "files come first");
+    assert!(entries[100..].iter().all(|e| e.dir), "folders follow files");
+    assert_eq!(entries[100].rel_path, "src/dir-0");
+    assert_eq!(entries[119].rel_path, "src/dir-19");
+    assert_eq!(entries[0].abs_path, "/w/alpha/src/main.rs");
+    assert_eq!(entries[100].abs_path, "/w/alpha/src/dir-0/");
+}
+
+#[test]
+fn mention_search_sections_order_local_hits_then_files_then_folders() {
+    let chats = [super::menu::ChatRef { title: "alpha plan".into(), session_id: "chat-2".into(), agent: None }];
+    let notes = [super::menu::NoteRef { id: "note-1".into(), title: "alpha note".into(), kind: "Note".into() }];
+    let matches = vec![entry("main.rs", "src/main.rs", false), entry("src", "src", true)];
+    let sections = super::menu::mention_sections(
+        &super::menu::Panel::Root,
+        Some("/w/alpha"),
+        &chats,
+        &notes,
+        "alpha",
+        None,
+        &matches,
+        &[],
+    );
+    let headings: Vec<Option<&str>> = sections.iter().map(|section| section.heading.as_deref()).collect();
+    assert_eq!(headings, [Some("Conversations"), Some("Notes"), Some("Files"), Some("Folders")]);
+    assert_eq!(sections[2].items[0].description.as_deref(), Some("src/main.rs"));
+    assert_eq!(sections[3].items[0].description.as_deref(), Some("src"));
+}
+
+#[test]
+fn explorer_root_places_recents_above_the_root_listing() {
+    let recent = entry("main.rs", "src/main.rs", false);
+    let listed = entry("Cargo.toml", "Cargo.toml", false);
+    let sections = super::menu::mention_sections(
+        &super::menu::Panel::Explorer("/w/alpha".into()),
+        Some("/w/alpha"),
+        &[],
+        &[],
+        "",
+        Some(&super::menu::Listing::Ready(vec![listed])),
+        &[],
+        std::slice::from_ref(&recent),
+    );
+    assert_eq!(sections[0].heading.as_deref(), Some("Recent"));
+    assert_eq!(sections[0].items[0].label, "main.rs");
+    assert_eq!(sections[0].items[0].description.as_deref(), Some("src/main.rs"));
+    assert_eq!(sections[1].heading.as_deref(), Some("alpha/"));
+    assert_eq!(sections[1].items[0].label, "Cargo.toml");
+    assert_eq!(sections[1].items[0].description, None);
+}
+
+#[test]
+fn push_recent_dedupes_by_path_and_kind_moves_newest_first_and_caps_at_twenty() {
+    let file = entry("same", "same", false);
+    let dir = entry("same", "same", true);
+    let mut list = vec![file.clone(), dir.clone()];
+    for n in 0..25 {
+        list.push(entry(&format!("f{n}"), &format!("f{n}"), false));
+    }
+    let next = super::menu::push_recent(&list, &file);
+    assert_eq!(next.len(), 20);
+    assert_eq!(next[0], file);
+    assert_eq!(next.iter().filter(|e| e.rel_path == "same" && !e.dir).count(), 1, "the file dedupes itself");
+    assert_eq!(next.iter().filter(|e| e.rel_path == "same" && e.dir).count(), 1, "a folder with the same relative path is distinct");
+}
+
+#[test]
+fn recents_store_shape_round_trips_files_and_dirs() {
+    let entries = vec![entry("main.rs", "src/main.rs", false), entry("src", "src", true)];
+    let stored = super::menu::recents_value(&entries);
+    assert_eq!(
+        stored,
+        json!([
+            { "relPath": "src/main.rs", "name": "main.rs", "ignored": false },
+            { "relPath": "src", "name": "src", "ignored": false, "kind": "dir" }
+        ])
+    );
+    let parsed = super::menu::parse_recent_entries(&stored, "/w/alpha/").expect("stored recents parse");
+    assert_eq!(parsed, entries);
+}
+
+#[test]
+fn recents_past_the_store_cap_drop_the_oldest_first() {
+    let entries = vec![entry("new.rs", "src/new.rs", false), entry("old.rs", "src/old.rs", false)];
+    let one = super::menu::recents_value_with_cap(&entries[..1], usize::MAX);
+    let cap = model::persistence::terminal_layout::stored_value_bytes(&one);
+    let stored = super::menu::recents_value_with_cap(&entries, cap);
+    assert_eq!(stored, json!([{ "relPath": "src/new.rs", "name": "new.rs", "ignored": false }]));
+    assert_eq!(super::menu::recents_value_with_cap(&entries, usize::MAX).as_array().map(Vec::len), Some(2));
+}

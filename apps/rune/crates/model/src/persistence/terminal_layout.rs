@@ -40,6 +40,12 @@ pub fn saved_name(saved: &[Value], id: &str) -> Option<String> {
     entry_of(saved, id).and_then(|t| t["name"].as_str()).filter(|n| !n.is_empty()).map(str::to_owned)
 }
 
+/// The saved shell of terminal `id` in a layout's terminal list.
+#[must_use]
+pub fn saved_shell(saved: &[Value], id: &str) -> Option<String> {
+    entry_of(saved, id).and_then(|t| t["shell"].as_str()).filter(|c| !c.trim().is_empty()).map(str::to_owned)
+}
+
 /// The saved cwd of terminal `id` in a layout's terminal list.
 #[must_use]
 pub fn saved_cwd(saved: &[Value], id: &str) -> Option<String> {

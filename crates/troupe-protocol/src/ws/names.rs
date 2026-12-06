@@ -37,6 +37,11 @@ wire_enum! {
         // WS connection token-gate handshake (pre-auth). Distinct from
         // `authenticate_agent` (the ACP agent method).
         Authenticate = "authenticate",
+        // A signed device polls its own approval state while it is pending.
+        GetAuthStatus = "get_auth_status",
+        // A trusted full-control device or host-local operator mints a
+        // short-lived single-use pairing URL.
+        PairingCreate = "pairing.create",
         // ACP agent-advertised `authenticate` method (e.g. `pi_terminal_login`).
         // Post-auth request routed to `AcpManager::authenticate` on the host.
         AuthenticateAgent = "authenticate_agent",
@@ -314,10 +319,10 @@ wire_enum! {
 }
 
 wire_enum! {
-    /// The `type` of a `/ws` session log event. `gap` and `heartbeat` name the
+    /// The `type` of a `/ws` session log or host control event. `gap` and `heartbeat` name the
     /// top-level delivery frames. The host publishes every session-scoped ACP
-    /// event, so this list also holds the nine types after `heartbeat` that the
-    /// hand-written `WS_EVENT_TYPES` lacks.
+    /// event; the suffix after `heartbeat` holds the remaining session-scoped
+    /// and relay-level types that the hand-written `WS_EVENT_TYPES` lacks.
     pub enum WsEventType {
         AgentSpawned = "agent_spawned",
         SessionCreated = "session_created",
@@ -354,6 +359,9 @@ wire_enum! {
         ClaudeLimitAction = "claude_limit_action",
         CodexLimitAction = "codex_limit_action",
         AntigravityLimitAction = "antigravity_limit_action",
+        AuthChallenge = "authChallenge",
+        RoutesChanged = "routes.changed",
+        DevicePaired = "device.paired",
     }
 }
 

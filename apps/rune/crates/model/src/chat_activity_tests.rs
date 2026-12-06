@@ -87,3 +87,23 @@ fn the_project_count_keeps_only_requests_its_rows_do_not_show() {
     assert_eq!(attention_outside_rows("p", &needs, &rows, |_| true), (1, Some("c9".to_owned())));
     assert_eq!(attention_outside_rows("q", &needs, &rows, |_| true), (0, None));
 }
+
+fn local<'a>(closed: bool, last_error: Option<&'a str>, agent_status: Option<&'a str>) -> LocalChat<'a> {
+    LocalChat { project_id: "p", closed, last_error, agent_status }
+}
+
+#[test]
+fn an_open_chat_that_cannot_resume_needs_you_without_a_host_request() {
+    let host = Record { needs_you: true, ..Record::default() };
+    assert!(chat_needs_you(Some(&host), None), "the host's request");
+    assert!(!chat_needs_you(None, None));
+    let failed = local(true, Some("Resume failed: agent exited"), None);
+    assert!(chat_needs_you(None, Some(&failed)), "a closed chat whose resume failed");
+    assert!(chat_needs_you(None, Some(&local(true, Some(CODEX_SIGNED_OUT), None))), "Codex signed out");
+    assert!(chat_needs_you(None, Some(&local(false, None, Some("disconnected")))), "a disconnected agent");
+    assert!(!chat_needs_you(None, Some(&local(true, None, None))), "a cleanly stopped chat resumes on its own");
+    assert!(!chat_needs_you(None, Some(&local(true, Some("The turn failed"), None))), "a turn that ended in an error");
+    assert!(!chat_needs_you(None, Some(&local(false, Some("Resume failed: agent exited"), None))), "only a closed session");
+    let no_project = LocalChat { project_id: "", ..failed };
+    assert!(!chat_needs_you(None, Some(&no_project)), "a session with no project");
+}

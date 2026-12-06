@@ -15,7 +15,7 @@ fn state() -> State {
         json!({ "sessionId": "chat-w", "projectId": "p-a", "title": "w", "lastActivityAt": 0.0, "cwd": ONE }),
         json!({ "sessionId": "chat-b", "projectId": "p-b", "title": "b", "lastActivityAt": 0.0 }),
         json!({ "sessionId": "chat-a", "projectId": "p-a", "title": "a", "lastActivityAt": 0.0 }),
-        json!({ "sessionId": "chat-q", "title": "q", "lastActivityAt": 0.0, "cwd": "/home/u", "kind": "quick" }),
+        json!({ "sessionId": "chat-q", "projectId": "__unassigned__", "title": "q", "lastActivityAt": 0.0, "cwd": "/home/u", "kind": "quick" }),
     ];
     s.chats.replace(chats.into_iter().map(|c| serde_json::from_value(c).expect("a chat")).collect());
     s

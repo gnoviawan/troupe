@@ -27,6 +27,7 @@ fn stale_registry_generation_loads_empty() {
     let first = HostIdentity::load_or_create(dir.path(), "Host").unwrap();
     let reset = HostIdentity::reset(dir.path()).unwrap();
     let stale = DeviceRegistry {
+        host_id: first.id.clone(),
         version: 1,
         require_approval: true,
         identity_generation: first.generation,

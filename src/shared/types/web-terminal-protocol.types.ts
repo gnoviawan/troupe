@@ -84,6 +84,7 @@ export type WebTerminalReply<T = unknown> =
   | { id: string; success: false; error: string; code: string }
 
 export type WebTerminalFrame<T = unknown> =
+  | import('./generated/protocol').WebTerminalAuthChallenge
   | WebTerminalReply<T>
   | WebTerminalDataFrame
   | WebTerminalReplayFrame

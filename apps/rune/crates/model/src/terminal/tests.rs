@@ -70,3 +70,12 @@ fn a_restored_tab_closed_before_the_reply_attaches_nothing_later() {
     assert!(t.restored(5, Some(spawned("pty-r"))).is_none(), "the late reply adopts nothing");
     assert!(t.get("pty-r").is_none());
 }
+
+#[test]
+fn a_restore_retried_is_asked_about_again() {
+    let mut t = Terminals::default();
+    t.restore(6, "alpha", "pty-r");
+    assert!(t.restored(6, None).is_none());
+    t.retry_restore("pty-r");
+    assert!(t.should_restore("pty-r"), "asked again once its project is settled");
+}

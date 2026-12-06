@@ -27,6 +27,7 @@ pub mod project_accounts;
 pub mod project;
 pub mod routes;
 pub mod subagents;
+pub mod troupe_mcp;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};

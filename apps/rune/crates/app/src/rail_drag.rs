@@ -58,7 +58,7 @@ pub(crate) fn draggable(s: &State, chat: &Chat, peek: bool, row: El) -> El {
         }
     }
     let id = chat.session_id.clone();
-    let peek_project = chat.project_id.clone().filter(|_| peek);
+    let peek_project = chat.project().map(str::to_owned).filter(|_| peek);
     row.on_drag(move |s: &mut State, d: &mut Drag, _tx: &mut Tx| s.rail_chat_drag(&id, peek_project.as_deref(), d))
 }
 

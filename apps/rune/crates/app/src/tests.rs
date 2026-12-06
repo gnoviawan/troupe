@@ -359,3 +359,79 @@ fn a_screen_without_the_shell_keeps_a_drag_band_under_windows_caption_buttons() 
     assert_eq!(rect(&rt, "titlebar-band"), [0.0, 0.0, 1280.0, 44.0]);
     assert_eq!(rect(&rt, "return-to-workspace")[1], before[1] + 22.0, "centred in 44 less height");
 }
+
+
+#[test]
+fn a_chat_tab_reads_host_activity_and_local_unrecoverable_close_as_status() {
+    use model::acp::types::SessionStatus;
+    use ui::workspace::ChatTabStatus;
+
+    let mut s = loaded();
+    s.install_new_chat("chat-1", "agent-1");
+    s.chat.acp.sessions.get_mut("chat-1").expect("the live session").rest.insert("projectId".into(), json!("p-a"));
+    s.rail.live.activity.apply(json!({ "sessionId": "chat-1", "busy": true })).unwrap();
+    assert_eq!(crate::view::workspace_chat_tab(&s, "chat-1").status, ChatTabStatus::Working);
+    s.rail.live.activity.apply(json!({ "sessionId": "chat-1", "busy": true, "unread": true })).unwrap();
+    assert_eq!(crate::view::workspace_chat_tab(&s, "chat-1").status, ChatTabStatus::Working, "Working outranks New activity");
+    s.rail.live.activity.apply(json!({ "sessionId": "chat-1", "unread": true })).unwrap();
+    assert_eq!(crate::view::workspace_chat_tab(&s, "chat-1").status, ChatTabStatus::NewActivity);
+    s.rail.live.activity.apply(json!({ "sessionId": "chat-1", "busy": true, "unread": true, "needsYou": true })).unwrap();
+    assert_eq!(crate::view::workspace_chat_tab(&s, "chat-1").status, ChatTabStatus::NeedsYou);
+    assert!(crate::view::workspace_chat_tab(&s, "chat-1").busy, "a busy chat that needs you keeps its live edge");
+    s.rail.live.activity.apply(json!({ "sessionId": "chat-1", "unread": true })).unwrap();
+    assert!(!crate::view::workspace_chat_tab(&s, "chat-1").busy, "no turn, no live edge");
+
+    s.rail.live.activity.apply(json!({ "sessionId": "chat-1" })).unwrap();
+    s.chat.acp.agent_status.insert("agent-1".into(), json!("disconnected"));
+    assert_eq!(crate::view::workspace_chat_tab(&s, "chat-1").status, ChatTabStatus::NeedsYou);
+    s.chat.acp.agent_status.insert("agent-1".into(), json!("connected"));
+    {
+        let session = s.chat.acp.sessions.get_mut("chat-1").expect("the live session");
+        session.status = SessionStatus::Closed;
+        session.last_error = Some(Some("Resume failed: the stored transcript is missing".into()));
+    }
+    assert_eq!(crate::view::workspace_chat_tab(&s, "chat-1").status, ChatTabStatus::NeedsYou);
+
+    let session = s.chat.acp.sessions.get_mut("chat-1").expect("the live session");
+    session.last_error = Some(None);
+    let tab = crate::view::workspace_chat_tab(&s, "chat-1");
+    assert_eq!(tab.status, ChatTabStatus::Idle, "a cleanly stopped chat only dims");
+    assert!(tab.closed);
+}
+
+#[test]
+fn a_closed_chat_that_cannot_resume_needs_you_on_its_tab_and_in_the_rail_alike() {
+    use model::acp::types::SessionStatus;
+    use ui::workspace::ChatTabStatus;
+
+    let mut s = loaded();
+    s.install_new_chat("chat-1", "agent-1");
+    s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+    let session = s.chat.acp.sessions.get_mut("chat-1").expect("the live session");
+    session.rest.insert("projectId".into(), json!("p-a"));
+    session.status = SessionStatus::Closed;
+    session.last_error = Some(Some(model::chat_activity::CODEX_SIGNED_OUT.into()));
+    assert_eq!(crate::view::workspace_chat_tab(&s, "chat-1").status, ChatTabStatus::NeedsYou, "Codex signed out cannot resume by itself");
+    assert!(s.chat_needs_you("chat-1", true), "the tab reads the shared chatNeedsYou");
+    assert_eq!(
+        s.needs_you_chats().get("chat-1").map(String::as_str),
+        Some("p-a"),
+        "so the rail and the phone pill count the same chat"
+    );
+}
+
+#[test]
+fn an_untitled_chat_tab_falls_back_to_its_agent_name() {
+    let mut s = loaded();
+    s.install_new_chat("chat-1", "agent-1");
+    s.composer.agents = vec![crate::composer::AgentConfig { id: "cfg-a".into(), name: "Claude Code".into(), raw: Value::Null }];
+    s.composer.namespaces.insert("chat-1".into(), "config:cfg-a".into());
+    s.chats.list.iter_mut().find(|chat| chat.session_id == "chat-1").expect("the chat").title.clear();
+    let tab = model::workspace::Tab::AgentChat { id: "chat-chat-1".into(), session_id: "chat-1".into(), mount_key: None };
+    assert_eq!(crate::chat_view::tab_title(&s, &tab).as_deref(), Some("Claude Code"));
+    // A listed chat whose title is null reads as the placeholder; it is not a name either.
+    s.chats.list.iter_mut().find(|chat| chat.session_id == "chat-1").expect("the chat").title = model::chats::UNTITLED_HOST_TITLE.into();
+    assert_eq!(crate::chat_view::tab_title(&s, &tab).as_deref(), Some("Claude Code"), "the untitled placeholder falls back to the agent");
+    s.chat.acp.sessions.get_mut("chat-1").expect("the live session").title = Some("Named chat".into());
+    assert_eq!(crate::chat_view::tab_title(&s, &tab).as_deref(), Some("Named chat"), "a live title still wins");
+}

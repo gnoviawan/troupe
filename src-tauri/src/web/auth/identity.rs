@@ -87,15 +87,6 @@ impl HostIdentity {
         Self::read_validated(path)
     }
 
-    pub(crate) fn generation(dir: &Path) -> Result<u64> {
-        let path = persistence::remote(dir)?.join("identity.json");
-        match Self::read_validated(&path) {
-            Ok(value) => Ok(value.generation),
-            Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
-            Err(e) => Err(e),
-        }
-    }
-
     pub fn load_or_create(dir: &Path, default_name: &str) -> Result<Self> {
         let path = persistence::remote(dir)?.join("identity.json");
         match Self::read_validated(&path) {
@@ -129,6 +120,7 @@ impl HostIdentity {
         persistence::write(&path, &value, false)?;
         let registry = DeviceRegistry {
             require_approval: old_registry.require_approval,
+            host_id: value.id.clone(),
             identity_generation: value.generation,
             ..DeviceRegistry::default()
         };

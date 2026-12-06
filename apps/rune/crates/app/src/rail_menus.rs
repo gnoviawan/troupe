@@ -344,7 +344,7 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
     let reference = chat_reference(s, &chat.session_id);
     let cwd = chat.cwd.clone().filter(|c| !c.is_empty());
     // A quick or older chat has no project pane: no split, no terminal there.
-    let project = chat.project_id.clone();
+    let project = chat.project().map(str::to_owned);
     let (id_copy, id) = (chat.session_id.clone(), chat.session_id.clone());
     let (split_id, reveal_cwd, terminal_cwd, copy_cwd) = (chat.session_id.clone(), cwd.clone(), cwd.clone(), cwd.clone());
     let mut menu = Menu::new(CHAT_MENU)
@@ -468,7 +468,7 @@ pub fn chat_reference(s: &State, session_id: &str) -> String {
         format!("Troupe chat: {title}"),
         format!("Chat ID: {session_id}"),
     ];
-    if let Some(pid) = chat.project_id.as_deref().filter(|p| !p.is_empty()) {
+    if let Some(pid) = chat.project() {
         match s.projects.store.projects.iter().find(|p| p.id == pid) {
             Some(p) => lines.push(format!("Project: {} (ID {pid})", p.name)),
             None => lines.push(format!("Project: ID {pid}")),

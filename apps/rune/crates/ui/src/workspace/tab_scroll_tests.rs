@@ -42,6 +42,7 @@ fn view(s: &S, cx: &mut Cx<S>) -> El {
             title: &|_| None,
             badge: &|_| 0,
             glyph: &|_| None,
+            chat_tab: &|_| super::ChatTab::default(),
             editor_busy: &|_| false,
             terminal_closing: &|_| false,
             reload_blocked: &|_| None,

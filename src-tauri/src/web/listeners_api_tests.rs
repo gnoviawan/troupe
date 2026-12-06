@@ -19,7 +19,28 @@ use crate::web::store::{StorePolicy, WebStore};
 const AGENT: &str = "agent-kept-alive";
 
 fn listeners(dir: &Path, acp: &Arc<AcpManager>) -> Listeners {
-    Listeners::new(ListenerParts {
+    listeners_with_policy(
+        dir,
+        acp,
+        crate::web::host_policy::RemotePolicy::Unrestricted,
+    )
+}
+
+fn listeners_with_policy(
+    dir: &Path,
+    acp: &Arc<AcpManager>,
+    remote_policy: crate::web::host_policy::RemotePolicy,
+) -> Listeners {
+    listeners_with_posture(dir, acp, false, remote_policy)
+}
+
+fn listener_parts(
+    dir: &Path,
+    acp: &Arc<AcpManager>,
+    allow_remote_writes: bool,
+    remote_policy: crate::web::host_policy::RemotePolicy,
+) -> ListenerParts {
+    ListenerParts {
         acp: Arc::clone(acp),
         pty: crate::web::test_pty_manager(),
         relay: Arc::new(WsRelaySink::new()),
@@ -28,9 +49,22 @@ fn listeners(dir: &Path, acp: &Arc<AcpManager>) -> Listeners {
         acp_install: None,
         store: Arc::new(WebStore::open(dir.join("store.json"), StorePolicy::default()).unwrap()),
         state_dir: dir.to_path_buf(),
-        allow_remote_writes: false,
+        allow_remote_writes,
+        remote_policy,
         rune_client: crate::web::assets::rune::RuneClient::Off,
-    })
+    }
+}
+
+fn listeners_with_posture(
+    dir: &Path,
+    acp: &Arc<AcpManager>,
+    allow_remote_writes: bool,
+    remote_policy: crate::web::host_policy::RemotePolicy,
+) -> Listeners {
+    Listeners::with_auth_dir(
+        listener_parts(dir, acp, allow_remote_writes, remote_policy),
+        dir.to_path_buf(),
+    )
 }
 
 fn running_agent() -> Arc<AcpManager> {
@@ -207,6 +241,54 @@ async fn a_stalled_download_cannot_hold_the_lan_listener_open() {
 }
 
 #[tokio::test]
+async fn off_blocks_lan_and_tunnel_start_with_the_typed_admin_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let acp = running_agent();
+    let listeners = listeners_with_policy(
+        dir.path(),
+        &acp,
+        crate::web::host_policy::RemotePolicy::Off,
+    );
+
+    let lan = match listeners.start_lan(0).await {
+        Err(error) => error,
+        Ok(_) => panic!("off policy must refuse the LAN listener"),
+    };
+    assert!(matches!(
+        lan,
+        crate::web::listeners_api::RemoteStartError::Policy(_)
+    ));
+    assert_eq!(lan.code(), "REMOTE_POLICY_OFF");
+    assert_eq!(lan.to_string(), "Turned off by your administrator");
+
+    let tunnel = match listeners.start_tunnel(None).await {
+        Err(error) => error,
+        Ok(_) => panic!("off policy must refuse the tunnel"),
+    };
+    assert!(matches!(
+        tunnel,
+        crate::web::listeners_api::RemoteStartError::Policy(_)
+    ));
+    assert_eq!(tunnel.to_string(), "Turned off by your administrator");
+    assert_eq!(serde_json::to_value(crate::web::auth::routes::current(dir.path())).unwrap(), serde_json::json!([]));
+}
+
+#[tokio::test]
+async fn view_only_forces_read_only_even_with_allow_remote_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let acp = running_agent();
+    let listeners = listeners_with_posture(
+        dir.path(),
+        &acp,
+        true,
+        crate::web::host_policy::RemotePolicy::ViewOnly,
+    );
+
+    let status = listeners.status().await;
+    assert!(!status.remote_writes);
+}
+
+#[tokio::test]
 async fn an_external_tunnel_reports_the_same_url_across_three_start_cycles() {
     let dir = tempfile::tempdir().unwrap();
     let acp = running_agent();
@@ -221,9 +303,17 @@ async fn an_external_tunnel_reports_the_same_url_across_three_start_cycles() {
         .unwrap()
         .tunnel
         .expect("external tunnel URL");
+    assert_eq!(
+        first, "https://troupe.example.com",
+        "external mode returns the bare stable URL; the client composes the token"
+    );
     assert!(
-        first.starts_with("https://troupe.example.com#token="),
-        "want the stable URL with the remote token, got {first:?}"
+        !listeners.tunnel_listener_running_for_test(),
+        "external mode spawns no auxiliary loopback listener"
+    );
+    assert!(
+        !dir.path().join(WEB_AUTH_TOKEN_FILE).exists(),
+        "external mode does not mint the auxiliary listener token"
     );
     listeners.stop_tunnel().await;
 
@@ -237,4 +327,91 @@ async fn an_external_tunnel_reports_the_same_url_across_three_start_cycles() {
         assert_eq!(again, first);
         listeners.stop_tunnel().await;
     }
+}
+
+#[tokio::test]
+async fn production_listeners_scope_external_routes_to_their_own_state_dirs() {
+    let first_dir = tempfile::tempdir().unwrap();
+    let second_dir = tempfile::tempdir().unwrap();
+    let acp = running_agent();
+    let first = Listeners::new(listener_parts(
+        first_dir.path(),
+        &acp,
+        false,
+        crate::web::host_policy::RemotePolicy::Unrestricted,
+    ));
+    let second = Listeners::new(listener_parts(
+        second_dir.path(),
+        &acp,
+        false,
+        crate::web::host_policy::RemotePolicy::Unrestricted,
+    ));
+
+    first
+        .start_tunnel(Some(crate::remote::TunnelMode::External {
+            url: "https://first.example.com".to_string(),
+        }))
+        .await
+        .unwrap();
+    second
+        .start_tunnel(Some(crate::remote::TunnelMode::External {
+            url: "https://second.example.com".to_string(),
+        }))
+        .await
+        .unwrap();
+
+    for (dir, device_id, url) in [
+        (first_dir.path(), "first-device", "https://first.example.com"),
+        (second_dir.path(), "second-device", "https://second.example.com"),
+    ] {
+        let device = crate::web::auth::challenge::register_signed_test_device(
+            dir,
+            device_id,
+            &format!("{device_id}-credential"),
+            crate::web::auth::registry::Approval::Approved,
+        );
+        let mut challenge =
+            crate::web::auth::challenge::Challenge::new(dir.to_path_buf(), "ws").unwrap();
+        let payload = device.payload(&challenge.payload());
+        let (_, reply) = challenge.authenticate(&payload).unwrap();
+        assert_eq!(
+            serde_json::to_value(reply.routes).unwrap(),
+            serde_json::json!([
+                {"url": url, "kind": "custom", "source": "advertised"}
+            ])
+        );
+    }
+
+    first.stop_all().await;
+    second.stop_all().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn spoofed_request_headers_do_not_enter_advertised_routes() {
+    let dir = tempfile::tempdir().unwrap();
+    let acp = running_agent();
+    let listeners = listeners(dir.path(), &acp);
+    let _interfaces = crate::web::auth::routes::override_interfaces_for_test(vec![
+        "192.168.1.20".parse().unwrap(),
+    ]);
+    let status = listeners.start_lan(0).await.unwrap();
+    let port = status.lan.unwrap().port;
+    let expected = serde_json::json!([
+        {"url":format!("http://192.168.1.20:{port}"),"kind":"lan","source":"advertised"}
+    ]);
+    assert_eq!(
+        serde_json::to_value(crate::web::auth::routes::current(dir.path())).unwrap(),
+        expected
+    );
+
+    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    stream.write_all(b"GET /health HTTP/1.1\r\nHost: attacker.example:1234\r\nX-Forwarded-Host: proxy.attacker.example\r\nX-Forwarded-Proto: https\r\nConnection: close\r\n\r\n").await.unwrap();
+    let mut response = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut response)).await.unwrap().unwrap();
+    assert_eq!(
+        serde_json::to_value(crate::web::auth::routes::current(dir.path())).unwrap(),
+        expected
+    );
+    listeners.stop_all().await;
+    assert_eq!(serde_json::to_value(crate::web::auth::routes::current(dir.path())).unwrap(), serde_json::json!([]));
 }

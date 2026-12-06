@@ -4,10 +4,10 @@ use serde::{Serialize, Deserialize};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use super::persistence::{self, Error, Result};
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Access { ViewOnly, FullControl }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Approval { Pending, Approved, Rejected }
 #[derive(Clone, Serialize, Deserialize)]
@@ -48,38 +48,47 @@ pub struct PublicDevice {
 pub struct DeviceRegistry {
     pub version: u32,
     pub require_approval: bool,
+    #[serde(default)]
+    pub host_id: String,
     pub identity_generation: u64,
     pub devices: Vec<Device>,
 }
 impl Default for DeviceRegistry {
     fn default() -> Self {
-        Self { version: 1, require_approval: false, identity_generation: 0, devices: vec![] }
+        Self { host_id: String::new(), version: 1, require_approval: false, identity_generation: 0, devices: vec![] }
     }
 }
 impl DeviceRegistry {
-    fn for_identity_generation(mut self, generation: u64) -> Self {
-        if self.identity_generation != generation {
+    fn for_identity_generation(mut self, generation: u64, host_id: &str) -> Self {
+        if self.identity_generation != generation || self.host_id != host_id {
             self.devices.clear();
+            self.host_id = host_id.to_string();
             self.identity_generation = generation;
         }
         self
     }
 
-    fn read(path: &Path, generation: u64) -> Result<Self> {
-        persistence::read::<Self>(path).map(|registry| registry.for_identity_generation(generation))
+    fn read(path: &Path, generation: u64, host_id: &str) -> Result<Self> {
+        let registry = persistence::read::<Self>(path)?;
+        let changed = registry.identity_generation != generation || registry.host_id != host_id;
+        let registry = registry.for_identity_generation(generation, host_id);
+        if changed { persistence::write(path, &registry, false)?; }
+        Ok(registry)
     }
 
     pub fn load(dir: &Path) -> Result<Self> {
-        let generation = super::identity::HostIdentity::generation(dir)?;
+        let identity = super::identity::HostIdentity::load_or_create(dir, "Host")?;
+        let generation = identity.generation;
+        let host_id = identity.id.as_str();
         let path = persistence::remote(dir)?.join("devices.json");
         match persistence::read::<Self>(&path) {
-            Ok(registry) => Ok(registry.for_identity_generation(generation)),
+            Ok(_) => Self::read(&path, generation, host_id),
             Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
-                let value = Self { identity_generation: generation, ..Self::default() };
+                let value = Self { host_id: host_id.to_string(), identity_generation: generation, ..Self::default() };
                 match persistence::write(&path, &value, true) {
                     Ok(()) => Ok(value),
                     Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                        Self::read(&path, generation)
+                        Self::read(&path, generation, host_id)
                     }
                     Err(e) => Err(e),
                 }

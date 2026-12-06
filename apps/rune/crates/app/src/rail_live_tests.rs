@@ -15,7 +15,7 @@ fn seeded(n: usize, activity: Value) -> State {
     }
     s.apply(projects_frame());
     let chats: Vec<_> = (0..n)
-        .map(|i| json!({ "sessionId": format!("chat-{i}"), "projectId": "p-a", "title": format!("Chat {i}"), "lastActivityAt": 1000.0 - i as f64 }))
+        .map(|i| json!({ "sessionId": format!("chat-{i}"), "projectId": "p-a", "title": format!("Chat {i}"), "createdAt": 1000.0 - i as f64, "lastActivityAt": 1000.0 - i as f64 }))
         .collect();
     s.apply(Output::Reply { call: 6, result: Ok(Some(json!(chats))) });
     s.apply(Output::WatchState { watch: WsWatchName::ChatActivity, scope: String::new(), state: json!({ "sessions": activity }) });

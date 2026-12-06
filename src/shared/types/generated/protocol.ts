@@ -111,6 +111,28 @@ export type AuthCapabilities = {
   [key: string]: unknown
 }
 
+export type AuthChallenge = {
+  carrier: string
+  expiresAt: number
+  hostId: string
+  nonce: string
+  publicSpki: string
+  version: number
+}
+
+export type AuthDevice = {
+  access: DeviceAccess
+  approval: DeviceApproval
+  id: string
+}
+
+export type AuthHost = {
+  displayName: string
+  generation: number
+  id: string
+  publicSpki: string
+}
+
 /** A command the agent left running after its tool call or turn ended. */
 export type BackgroundCommand = {
   command: string | null
@@ -225,6 +247,83 @@ export type DeleteSessionPayload = {
   sessionId: string
 }
 
+/** Access a trusted device holds on the host. */
+export type DeviceAccess = 'view-only' | 'full-control'
+
+export const DeviceAccessValues = ['view-only', 'full-control'] as const
+
+/** Approval state of a device in the host registry. */
+export type DeviceApproval = 'pending' | 'approved' | 'rejected'
+
+export const DeviceApprovalValues = ['pending', 'approved', 'rejected'] as const
+
+/** The write and host-local capabilities resolved for one authenticated socket. */
+export type DeviceAuthCapabilities = {
+  hostLocal: boolean
+  write: boolean
+}
+
+/** A device's own registry state, the only data a pending device may read. */
+export type DeviceAuthStatus = {
+  access: DeviceAccess
+  approval: DeviceApproval
+  deviceId: string
+}
+
+export type DeviceAuthenticatePayload = {
+  clientInstanceId: string
+  credential?: string
+  cursor?: number
+  deviceId?: string
+  name?: string
+  pairingCode?: string
+  platform?: string
+  protocolVersion: number
+  publicSpki?: string
+  signature?: string
+  token?: string
+  version: number
+}
+
+export type DeviceAuthenticateReply = {
+  /** The six-digit human comparison code when enrollment is pending approval. */
+  approvalCode?: string
+  capabilities: DeviceAuthCapabilities
+  /**
+   * The device credential, present only in the enrollment reply after a
+   * pairing-code redemption (including its same-key lost-reply recovery).
+   */
+  credential?: string
+  device: AuthDevice
+  historyMode?: HistoryMode
+  host: AuthHost
+  protocolVersion?: number
+  routes?: Array<Route>
+  runtimePolicy?: AcpRuntimePolicy
+  version: number
+}
+
+/**
+ * `device.paired` event payload. The six-digit approval code is for human
+ * comparison only; it is not an authentication secret.
+ */
+export type DevicePairedEvent = {
+  approvalCode?: string
+  device: DevicePublic
+}
+
+/** The public projection of one paired device: no public key and no credential hash. */
+export type DevicePublic = {
+  access: DeviceAccess
+  approval: DeviceApproval
+  firstSeen: number
+  id: string
+  lastSeen: number
+  name: string
+  platform: string
+  revoked: boolean
+}
+
 /** One debounced batch of changed paths under the project root. */
 export type FsWatchChangeDelta = {
   paths: Array<string>
@@ -266,6 +365,20 @@ export type McpCapabilities = {
   http?: boolean
   sse?: boolean
   [key: string]: unknown
+}
+
+/** `pairing.create` request payload. */
+export type PairingCreatePayload = {
+  access: DeviceAccess
+}
+
+/**
+ * `pairing.create` reply payload. `url` carries the one-time plaintext code
+ * in its fragment and is never logged or replayed by the host.
+ */
+export type PairingCreateReply = {
+  expiresAt: number
+  url: string
 }
 
 /** Lifecycle state of a persisted session. */
@@ -353,6 +466,26 @@ export type RemoveProjectPayload = {
 /** `rotate_claim` reply data: the fresh credential. */
 export type RotatedClaim = {
   claim: string
+}
+
+export type Route = {
+  kind: RouteKind
+  source: RouteSource
+  url: string
+}
+
+/** Address transport advertised by the host. */
+export type RouteKind = 'lan' | 'tailnet' | 'tunnel' | 'custom'
+
+export const RouteKindValues = ['lan', 'tailnet', 'tunnel', 'custom'] as const
+
+/** Origin of a host route. */
+export type RouteSource = 'advertised'
+
+export const RouteSourceValues = ['advertised'] as const
+
+export type RoutesChanged = {
+  routes: Array<Route>
 }
 
 /** Which optional session methods the agent serves. */
@@ -663,6 +796,11 @@ export type WatchResyncDelta = {
   resync: true
 }
 
+export type WebTerminalAuthChallenge = {
+  payload: AuthChallenge
+  type: 'authChallenge'
+}
+
 /** One sequenced output chunk of an attached terminal. */
 export type WebTerminalDataFrame = {
   /** Raw output bytes. */
@@ -755,8 +893,12 @@ export type WebTerminalEventPayload =
       type: 'exit_code_changed'
     }
 
-/** Any frame the host writes on `/terminal/ws`. */
+/**
+ * Terminal session frames. Additive host control messages use dedicated types
+ * so existing clients can adopt them without changing exhaustive matches.
+ */
 export type WebTerminalFrame =
+  | WebTerminalAuthChallenge
   | WebTerminalReply
   | WebTerminalDataFrame
   | WebTerminalReplayFrame
@@ -821,6 +963,7 @@ export type WebTerminalRequest = {
 /** A `/terminal/ws` request `type`. */
 export type WebTerminalRequestType =
   | 'authenticate'
+  | 'get_auth_status'
   | 'spawn'
   | 'write'
   | 'command_editor_submit'
@@ -841,6 +984,7 @@ export type WebTerminalRequestType =
 
 export const WebTerminalRequestTypeValues = [
   'authenticate',
+  'get_auth_status',
   'spawn',
   'write',
   'command_editor_submit',
@@ -859,6 +1003,11 @@ export const WebTerminalRequestTypeValues = [
   'get_exit_code',
   'list_preserved'
 ] as const
+
+export type WebTerminalRoutesChanged = {
+  payload: RoutesChanged
+  type: 'routes.changed'
+}
 
 /** One element of the `list_agents` reply. Older hosts omit the session lists. */
 export type WsAgentSummary = {
@@ -1051,10 +1200,10 @@ export type WsEventBatchFrame = {
 }
 
 /**
- * The `type` of a `/ws` session log event. `gap` and `heartbeat` name the
+ * The `type` of a `/ws` session log or host control event. `gap` and `heartbeat` name the
  * top-level delivery frames. The host publishes every session-scoped ACP
- * event, so this list also holds the nine types after `heartbeat` that the
- * hand-written `WS_EVENT_TYPES` lacks.
+ * event; the suffix after `heartbeat` holds the remaining session-scoped
+ * and relay-level types that the hand-written `WS_EVENT_TYPES` lacks.
  */
 export type WsEventType =
   | 'agent_spawned'
@@ -1092,6 +1241,9 @@ export type WsEventType =
   | 'claude_limit_action'
   | 'codex_limit_action'
   | 'antigravity_limit_action'
+  | 'authChallenge'
+  | 'routes.changed'
+  | 'device.paired'
 
 export const WsEventTypeValues = [
   'agent_spawned',
@@ -1128,7 +1280,10 @@ export const WsEventTypeValues = [
   'browser_ticket_closed',
   'claude_limit_action',
   'codex_limit_action',
-  'antigravity_limit_action'
+  'antigravity_limit_action',
+  'authChallenge',
+  'routes.changed',
+  'device.paired'
 ] as const
 
 /**
@@ -1201,6 +1356,8 @@ export type WsRequestType =
   | 'kill_agent'
   | 'list_agents'
   | 'authenticate'
+  | 'get_auth_status'
+  | 'pairing.create'
   | 'authenticate_agent'
   | 'logout_agent'
   | 'delete_agent_session'
@@ -1332,6 +1489,8 @@ export const WsRequestTypeValues = [
   'kill_agent',
   'list_agents',
   'authenticate',
+  'get_auth_status',
+  'pairing.create',
   'authenticate_agent',
   'logout_agent',
   'delete_agent_session',

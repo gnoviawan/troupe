@@ -15,6 +15,10 @@ pub mod ws;
 
 pub use literal::{False, True};
 
+/// The HTTP header carrying the host-local credential (`<state>/host-local.token`)
+/// on the desktop app's own HTTP calls. Never log its value.
+pub const HOST_LOCAL_HEADER: &str = "x-troupe-host-local";
+
 #[cfg(test)]
 mod fixtures_tests;
 #[cfg(test)]

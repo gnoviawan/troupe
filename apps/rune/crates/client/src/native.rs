@@ -319,6 +319,13 @@ pub fn http_send(config: &Config, request: &HttpRequest) -> Result<Value, HttpEr
             if let Some(id) = &request.command_id {
                 builder = builder.header(COMMAND_ID_HEADER, id);
             }
+            if let Some(host_local) = config
+                .host_local
+                .as_ref()
+                .and_then(|credential| credential.read())
+            {
+                builder = builder.header(troupe_protocol::HOST_LOCAL_HEADER, &host_local);
+            }
             builder
                 .header("Accept", "application/json")
                 .call()
@@ -335,6 +342,13 @@ pub fn http_send(config: &Config, request: &HttpRequest) -> Result<Value, HttpEr
             }
             if let Some(id) = &request.command_id {
                 builder = builder.header(COMMAND_ID_HEADER, id);
+            }
+            if let Some(host_local) = config
+                .host_local
+                .as_ref()
+                .and_then(|credential| credential.read())
+            {
+                builder = builder.header(troupe_protocol::HOST_LOCAL_HEADER, &host_local);
             }
             let body = request
                 .body
@@ -384,6 +398,13 @@ pub fn http_send_ndjson(
     }
     if let Some(id) = &request.command_id {
         builder = builder.header(COMMAND_ID_HEADER, id);
+    }
+    if let Some(host_local) = config
+        .host_local
+        .as_ref()
+        .and_then(|credential| credential.read())
+    {
+        builder = builder.header(troupe_protocol::HOST_LOCAL_HEADER, &host_local);
     }
     let body = request.body.as_ref().map_or_else(String::new, Value::to_string);
     let mut response = builder
@@ -444,7 +465,7 @@ pub fn http_get_bytes(config: &Config, path: &str) -> Result<Vec<u8>, HttpError>
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .tls_config(tls)
         .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(120)))
+        .timeout_global(Some(Duration::from_secs(if path == "/health" { 10 } else { 120 })))
         .build()
         .into();
     let url = format!("{}{}", config.base_url.trim_end_matches('/'), path);

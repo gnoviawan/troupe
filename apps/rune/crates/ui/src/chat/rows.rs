@@ -228,54 +228,103 @@ fn activity<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, a: &Activity) -> El {
     let mut frame = col().w_full().my(4.0).min_w(0.0).child(header);
     if open {
         frame = frame.child(col().w_full().min_w(0.0).pl(16.0).pb(4.0).gap(4.0).children(steps(ctx, s, a)));
+    } else {
+        // Subagents stay in the transcript when the turn folds: its groups, in launch order,
+        // under its header.
+        let tools = ctx.tools(s);
+        let groups: Vec<El> = layout(&a.items, |n| is_dispatch(tools, n))
+            .into_iter()
+            .filter_map(|slot| match slot {
+                Slot::Group(group) => Some(subagent_group(ctx, s, a, &group)),
+                _ => None,
+            })
+            .collect();
+        if !groups.is_empty() {
+            frame = frame.child(col().key(format!("turn-subagents-{key}")).w_full().min_w(0.0).pl(16.0).children(groups));
+        }
     }
     frame
 }
 
-/// The turn's steps (`TurnSteps`): each run of tool calls and thoughts between two narration
-/// messages folds into one `WorkRunGroup`, and each run of subagent dispatches into one
-/// `SubagentGroup`, at the first one's place.
-fn steps<S: 'static>(ctx: &Ctx<S>, s: &S, a: &Activity) -> Vec<El> {
-    let tools = ctx.tools(s);
-    let dispatch = |item: &Item| match item {
-        Item::Tool(i) => tools.get(*i).filter(|t| t.get("subagent").is_some_and(|v| !v.is_null())),
-        _ => None,
-    };
-    let mut out = Vec::new();
-    let mut group = Vec::new();
-    let mut run: Vec<&Item> = Vec::new();
-    let last = a.items.last();
-    let flush_run = |run: &mut Vec<&Item>, out: &mut Vec<El>| {
-        if run.is_empty() {
-            return;
-        }
-        let items = std::mem::take(run);
-        let live = a.active && items.last().copied() == last;
-        out.push(work_run(ctx, s, &items, live));
-    };
-    for item in &a.items {
-        if let Some(tool) = dispatch(item) {
-            flush_run(&mut run, &mut out);
-            group.push(tool);
-            continue;
-        }
-        if !group.is_empty() {
-            out.push(super::subagents::group(ctx.t, s, &ctx.session, &std::mem::take(&mut group), a.active, ctx.lenses));
-        }
+/// One place in a turn's steps (`layoutTurnSteps`).
+#[derive(Debug, PartialEq)]
+pub(super) enum Slot<'a> {
+    /// A run of tool calls and thoughts, as one `WorkRunGroup`.
+    Run(Vec<&'a Item>),
+    /// Subagent dispatches launched between two narration messages, as one `SubagentGroup`.
+    Group(Vec<usize>),
+    /// Narration.
+    Step(&'a Item),
+}
+
+pub(super) fn is_dispatch(tools: &[model::acp::types::Object], n: usize) -> bool {
+    tools.get(n).is_some_and(|t| t.get("subagent").is_some_and(|v| !v.is_null()))
+}
+
+/// `layoutTurnSteps`: each contiguous run of thoughts and tool calls is one slot, so narration
+/// between two runs keeps its seat. Subagents launched between two narration messages sit
+/// outside the runs as one group at the first one's place; a tool call between them does not
+/// split the group. `dispatch(n)` says whether tool `n` carries a subagent record.
+pub(super) fn layout(items: &[Item], dispatch: impl Fn(usize) -> bool) -> Vec<Slot<'_>> {
+    let mut out: Vec<Slot> = Vec::new();
+    let (mut run, mut group): (Option<usize>, Option<usize>) = (None, None);
+    for item in items {
         match item {
-            Item::Tool(_) | Item::Thoughts(_) => run.push(item),
-            Item::Message(_) => {
-                flush_run(&mut run, &mut out);
-                out.push(step(ctx, s, item, a.active, false));
+            Item::Tool(n) if dispatch(*n) => match group {
+                Some(g) => {
+                    if let Slot::Group(calls) = &mut out[g] {
+                        calls.push(*n);
+                    }
+                }
+                None => {
+                    run = None;
+                    group = Some(out.len());
+                    out.push(Slot::Group(vec![*n]));
+                }
+            },
+            Item::Tool(_) | Item::Thoughts(_) => match run {
+                Some(r) => {
+                    if let Slot::Run(members) = &mut out[r] {
+                        members.push(item);
+                    }
+                }
+                None => {
+                    run = Some(out.len());
+                    out.push(Slot::Run(vec![item]));
+                }
+            },
+            Item::Message(_) | Item::Switch(_) => {
+                (run, group) = (None, None);
+                if matches!(item, Item::Message(_)) {
+                    out.push(Slot::Step(item));
+                }
             }
-            Item::Switch(_) => {}
         }
-    }
-    flush_run(&mut run, &mut out);
-    if !group.is_empty() {
-        out.push(super::subagents::group(ctx.t, s, &ctx.session, &group, a.active, ctx.lenses));
     }
     out
+}
+
+fn subagent_group<S: 'static>(ctx: &Ctx<S>, s: &S, a: &Activity, calls: &[usize]) -> El {
+    let tools = ctx.tools(s);
+    let group: Vec<&model::acp::types::Object> = calls.iter().filter_map(|n| tools.get(*n)).collect();
+    super::subagents::group(ctx.t, s, &ctx.session, &group, a.parent_turn, ctx.lenses)
+}
+
+/// The turn's steps (`TurnSteps`), in `layout`'s order.
+fn steps<S: 'static>(ctx: &Ctx<S>, s: &S, a: &Activity) -> Vec<El> {
+    let tools = ctx.tools(s);
+    let last = a.items.last();
+    layout(&a.items, |n| is_dispatch(tools, n))
+        .into_iter()
+        .map(|slot| match slot {
+            Slot::Run(items) => {
+                let live = a.active && items.last().copied() == last;
+                work_run(ctx, s, &items, live)
+            }
+            Slot::Group(calls) => subagent_group(ctx, s, a, &calls),
+            Slot::Step(item) => step(ctx, s, item, a.active, false),
+        })
+        .collect()
 }
 
 /// `WorkRunGroup`: the run's rollup ("Read 1 file, ran 2 commands" and `+N −M`), red when a

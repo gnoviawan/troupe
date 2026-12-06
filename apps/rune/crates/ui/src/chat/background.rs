@@ -54,10 +54,29 @@ pub fn commands(session: &model::acp::types::Session) -> Vec<Command> {
         .collect()
 }
 
+/// The whole seconds `elapsed` reads at `ms`: negative and non-finite read as zero.
+fn elapsed_seconds(ms: f64) -> u64 {
+    if ms.is_finite() && ms > 0.0 { (ms / 1000.0).floor() as u64 } else { 0 }
+}
+
+/// What `elapsed(ms)` shows, as the seconds its label stands for (whole seconds under an hour,
+/// whole minutes after, as `1h 05m` drops the seconds), and the milliseconds until that label
+/// next changes. Two values are equal exactly when their labels are.
+#[must_use]
+pub fn elapsed_step(ms: f64) -> (u64, f64) {
+    let total = elapsed_seconds(ms);
+    let ms = if ms.is_finite() { ms.max(0.0) } else { 0.0 };
+    if total >= 3600 {
+        (total - total % 60, 60_000.0 - ms % 60_000.0)
+    } else {
+        (total, 1000.0 - ms % 1000.0)
+    }
+}
+
 /// `formatSubagentElapsed`: `42s`, `3m 07s`, `1h 05m`.
 #[must_use]
 pub fn elapsed(ms: f64) -> String {
-    let total = if ms.is_finite() && ms > 0.0 { (ms / 1000.0).floor() as u64 } else { 0 };
+    let total = elapsed_seconds(ms);
     let (hours, minutes, seconds) = (total / 3600, (total % 3600) / 60, total % 60);
     if hours > 0 {
         format!("{hours}h {minutes:02}m")

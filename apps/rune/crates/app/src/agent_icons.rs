@@ -79,3 +79,8 @@ pub(crate) fn shown_data(s: &State, host: &crate::composer::Host) -> Option<Agen
 pub(crate) fn view(s: &State, t: &Tokens, data: &AgentIconData, size: f32) -> El {
     s.agent_icons.view(t, data.input(), size, 2.0, t.colors.foreground.alpha(0.8), t.dark)
 }
+
+/// `AgentGlyph`: `view`, ending at `Bot` instead of the letter tile when the agent has no icon.
+pub(crate) fn glyph(s: &State, t: &Tokens, data: &AgentIconData, size: f32) -> El {
+    s.agent_icons.view_or_bot(t, data.input(), size, 2.0, t.colors.foreground.alpha(0.8), t.dark)
+}

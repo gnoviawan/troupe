@@ -26,7 +26,7 @@ impl State {
         }
         let kind = live_str("kind").or_else(|| listed.and_then(|c| c.kind.clone()));
         let project_id = live_str("projectId").or_else(|| listed.and_then(|c| c.project_id.clone())).filter(|p| !p.is_empty());
-        // A chat with no project is a quick chat (`Chat::is_quick`): no folder to open from.
+        // A quick chat, or one with no project: no folder to open from.
         if kind.as_deref() == Some("quick") || project_id.is_none() {
             return (None, None);
         }

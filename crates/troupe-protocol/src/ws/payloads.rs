@@ -422,3 +422,200 @@ pub struct WsCanvasError {
     pub code: String,
     pub message: String,
 }
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthChallenge {
+    pub version: u32,
+    pub host_id: String,
+    pub public_spki: String,
+    pub nonce: String,
+    pub expires_at: u64,
+    pub carrier: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceAuthenticatePayload {
+    pub protocol_version: u32,
+    pub version: u32,
+    pub client_instance_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_spki: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pairing_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthHost {
+    pub id: String,
+    pub display_name: String,
+    pub public_spki: String,
+    pub generation: u64,
+}
+
+wire_enum! {
+    /// Access a trusted device holds on the host.
+    pub enum DeviceAccess {
+        ViewOnly = "view-only",
+        FullControl = "full-control",
+    }
+}
+
+wire_enum! {
+    /// Approval state of a device in the host registry.
+    pub enum DeviceApproval {
+        Pending = "pending",
+        Approved = "approved",
+        Rejected = "rejected",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthDevice {
+    pub id: String,
+    pub approval: DeviceApproval,
+    pub access: DeviceAccess,
+}
+
+/// The write and host-local capabilities resolved for one authenticated socket.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceAuthCapabilities {
+    pub write: bool,
+    pub host_local: bool,
+}
+
+/// A device's own registry state, the only data a pending device may read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceAuthStatus {
+    pub device_id: String,
+    pub approval: DeviceApproval,
+    pub access: DeviceAccess,
+}
+
+/// `pairing.create` request payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PairingCreatePayload {
+    pub access: DeviceAccess,
+}
+
+/// `pairing.create` reply payload. `url` carries the one-time plaintext code
+/// in its fragment and is never logged or replayed by the host.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PairingCreateReply {
+    pub url: String,
+    pub expires_at: u64,
+}
+
+impl std::fmt::Debug for PairingCreateReply {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PairingCreateReply")
+            .field("url", &"<redacted>")
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
+}
+
+/// The public projection of one paired device: no public key and no credential hash.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DevicePublic {
+    pub id: String,
+    pub name: String,
+    pub platform: String,
+    pub first_seen: u64,
+    pub last_seen: u64,
+    pub access: DeviceAccess,
+    pub approval: DeviceApproval,
+    pub revoked: bool,
+}
+
+/// `device.paired` event payload. The six-digit approval code is for human
+/// comparison only; it is not an authentication secret.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DevicePairedEvent {
+    pub device: DevicePublic,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_code: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceAuthenticateReply {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routes: Option<Vec<Route>>,
+    pub version: u32,
+    pub host: AuthHost,
+    pub device: AuthDevice,
+    pub capabilities: DeviceAuthCapabilities,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_mode: Option<HistoryMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_policy: Option<AcpRuntimePolicy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol_version: Option<u32>,
+    /// The device credential, present only in the enrollment reply after a
+    /// pairing-code redemption (including its same-key lost-reply recovery).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential: Option<String>,
+    /// The six-digit human comparison code when enrollment is pending approval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_code: Option<String>,
+}
+
+impl std::fmt::Debug for DeviceAuthenticateReply {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DeviceAuthenticateReply")
+            .field("version", &self.version)
+            .field("host", &self.host)
+            .field("device", &self.device)
+            .field("capabilities", &self.capabilities)
+            .field("history_mode", &self.history_mode)
+            .field("runtime_policy", &self.runtime_policy)
+            .field("protocol_version", &self.protocol_version)
+            .field("credential", &self.credential.as_ref().map(|_| "<redacted>"))
+            .field("approval_code", &self.approval_code.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
+}
+
+wire_enum! {
+    /// Address transport advertised by the host.
+    pub enum RouteKind { Lan = "lan", Tailnet = "tailnet", Tunnel = "tunnel", Custom = "custom", }
+}
+wire_enum! {
+    /// Origin of a host route.
+    pub enum RouteSource { Advertised = "advertised", }
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Route {
+    pub url: String,
+    pub kind: RouteKind,
+    pub source: RouteSource,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct RoutesChanged {
+    pub routes: Vec<Route>,
+}

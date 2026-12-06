@@ -50,12 +50,12 @@ pub fn config_id_from_reuse_key(key: &str) -> &str {
 }
 
 /// `lastOwnUserPromptBlocks`: the blocks of the chat's last user prompt that
-/// is not spliced pre-switch history.
+/// is neither a subagent wake nor spliced pre-switch history.
 pub fn last_own_user_prompt_blocks(messages: &[ChatMessage]) -> Option<&[Value]> {
     messages
         .iter()
         .rev()
-        .find(|message| message.role == Role::User && !message.id.starts_with(SPLICE_PREFIX))
+        .find(|message| super::subagent_update::is_user_turn(message) && !message.id.starts_with(SPLICE_PREFIX))
         .map(|message| message.blocks.as_slice())
 }
 
