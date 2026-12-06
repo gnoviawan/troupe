@@ -95,3 +95,15 @@ fn forged_and_expired_stateless_challenges_are_refused() {
     bytes[24..].copy_from_slice(tag.as_ref());
     assert_eq!(sessions.issue(&serde_json::json!({"nonce":B64.encode(&bytes)})).unwrap_err(), "AUTH_EXPIRED");
 }
+
+
+#[test]
+fn drop_device_invalidates_even_a_live_approved_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let sessions = Sessions::default();
+    let session = issue(&sessions, dir.path(), "dropped", Approval::Approved).unwrap();
+    let token = session["session"].as_str().unwrap();
+    assert_eq!(sessions.resolve(token).unwrap().id, "dropped");
+    sessions.drop_device("dropped");
+    assert_eq!(sessions.resolve(token).unwrap_err(), "AUTH_INVALID_SECRET");
+}
