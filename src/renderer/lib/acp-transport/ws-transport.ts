@@ -284,8 +284,9 @@ function savedHostForPageOrigin(): SavedHost | null {
   const origin = normalizeRouteUrl(window.location.origin)
   if (!origin) return null
   return (
-    peekSavedHosts().find((host) =>
-      host.routes.some((route) => normalizeRouteUrl(route.url) === origin)
+    peekSavedHosts().find(
+      (host) =>
+        !host.archived && host.routes.some((route) => normalizeRouteUrl(route.url) === origin)
     ) ?? null
   )
 }
@@ -2091,6 +2092,14 @@ export class WsAcpTransport implements AcpTransport {
         }
       }
     })
+    if (winner.connection.readyState !== WebSocket.OPEN) {
+      try {
+        winner.connection.close()
+      } catch {
+        // Already closed.
+      }
+      throw new AcpTransportError('closed', 'winning route closed before the transport adopted it')
+    }
     this.adoptAuthenticatedSocket(winner)
     this.activeSavedHost = host
     this.activeRoute = winner.route

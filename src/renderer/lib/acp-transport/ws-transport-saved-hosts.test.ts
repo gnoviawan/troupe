@@ -201,11 +201,18 @@ describe('WsAcpTransport saved-host routes', () => {
     host.conns[0].emit({ sid: 's1', seq: 2, type: 'prompt_complete', payload: { turnId: 't1' } })
     await until(() => transport.getSessionCursor('s1')?.lastSeq === 2)
 
+    let resent: Promise<void> | undefined
+    transport.setReconnectListener((reconnecting, recovered) => {
+      if (!reconnecting && recovered) {
+        resent = transport.closeSession('a1', 's1', { commandId: 'cmd-route-1' })
+      }
+    })
     host.hold.add('close_session')
     const first = transport.closeSession('a1', 's1', { commandId: 'cmd-route-1' }).catch((e) => e)
     await until(() => host.conns[0].received.some((frame) => frame.type === 'close_session'))
     host.conns[0].endByHost(1012, 'lan dropped')
     expect(isOutcomeUncertainError(await first)).toBe(true)
+    host.hold.delete('close_session')
 
     await vi.advanceTimersByTimeAsync(2_000)
     await until(() => host.conns.length === 2)
@@ -221,8 +228,13 @@ describe('WsAcpTransport saved-host routes', () => {
     )
     expect(resumed?.payload).toMatchObject({ sessionId: 's1', lastSeq: 2, logEpoch: 'epoch-A' })
 
-    host.hold.delete('close_session')
-    await transport.closeSession('a1', 's1', { commandId: 'cmd-route-1' })
+    await until(() =>
+      host.conns[1].received.some(
+        (frame) => frame.type === 'close_session' && frame.command_id === 'cmd-route-1'
+      )
+    )
+    expect(resent).toBeDefined()
+    await resent
 
     const firstRouteSends = host.conns[0].received.filter((frame) => frame.type === 'close_session')
     const winnerSends = host.conns[1].received.filter((frame) => frame.type === 'close_session')

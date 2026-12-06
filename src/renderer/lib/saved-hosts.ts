@@ -273,7 +273,6 @@ export class SavedHostsStore {
     const backend = await this.backend
     const hosts = (await backend.getAll()).filter(isHost).map((host) => this.pruned(host, now))
     await Promise.all(hosts.map((host) => backend.put(host)))
-    if (this.shared) replaceSharedHostCache(hosts)
     return clone(hosts)
   }
 
@@ -454,7 +453,16 @@ function removeSharedHostCacheEntry(hostId: string): void {
  * the historical page-origin behavior rather than delaying unpaired clients.
  */
 export function peekSavedHosts(): SavedHost[] {
-  if (sharedHostCache !== null) return clone(sharedHostCache)
+  if (sharedHostCache !== null) {
+    const now = Date.now()
+    return clone(
+      sharedHostCache.map((host) => ({
+        ...host,
+        routes: mergeAdvertisedRoutes(host.routes, [], now),
+        networkHints: pruneHints(host.networkHints, now)
+      }))
+    )
+  }
   if (!sharedHostCacheLoad) {
     const loadVersion = sharedHostCacheVersion
     sharedHostCacheLoad = savedHostsStore()

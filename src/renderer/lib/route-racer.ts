@@ -212,7 +212,14 @@ export function raceRoutes<TConnection>(options: {
         .then(() => options.probe(planned.route, controller.signal))
         .then(
           (result) => {
-            if (attempt.settled || settled) return
+            if (attempt.settled || settled) {
+              try {
+                options.close?.(result.connection)
+              } catch {
+                // Best-effort cleanup of a late loser.
+              }
+              return
+            }
             if (result.hostId !== options.hostId) {
               try {
                 options.close?.(result.connection)
@@ -236,21 +243,21 @@ export function raceRoutes<TConnection>(options: {
       if (settled) return
       while (active < maxConcurrent && nextIndex < plan.candidates.length) {
         const planned = plan.candidates[nextIndex]
-        if (planned.delayed && !fallbackOpen) {
-          if (!fallbackTimer) {
-            fallbackTimer = setTimeout(() => {
-              fallbackTimer = null
-              fallbackOpen = true
-              pump()
-            }, fallbackDelayMs)
-          }
-          return
-        }
+        if (planned.delayed && !fallbackOpen) return
         nextIndex += 1
         start(planned)
       }
     }
 
+    // The fallback delay is measured from the start of the race, not from the
+    // first time a concurrency slot happens to open beneath three direct probes.
+    if (plan.candidates.some((planned) => planned.delayed)) {
+      fallbackTimer = setTimeout(() => {
+        fallbackTimer = null
+        fallbackOpen = true
+        pump()
+      }, fallbackDelayMs)
+    }
     pump()
   })
 }

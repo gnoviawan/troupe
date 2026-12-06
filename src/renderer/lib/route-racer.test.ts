@@ -70,6 +70,40 @@ describe('route racer', () => {
     expect(signals.get(lan.url)?.aborted).toBe(false)
   })
 
+  it('does not restart the 250 ms fallback delay when three direct probes occupy the slots', async () => {
+    const direct = [1, 2, 3].map((index) => savedRoute(`http://192.168.1.${index}:8080`, 'lan'))
+    const tunnel = savedRoute('https://tunnel.example.com', 'tunnel')
+    const started: Array<[string, number]> = []
+    const rejecters = new Map<string, (error: Error) => void>()
+    const resolvers = new Map<string, () => void>()
+
+    const racing = raceRoutes({
+      hostId,
+      routes: [...direct, tunnel],
+      probe: (route) => {
+        started.push([route.url, Date.now()])
+        return new Promise((resolve, reject) => {
+          rejecters.set(route.url, reject)
+          resolvers.set(route.url, () => resolve({ hostId, connection: { route: route.url } }))
+        })
+      }
+    })
+
+    await vi.advanceTimersByTimeAsync(ROUTE_FALLBACK_DELAY_MS)
+    expect(started).toEqual(direct.map((route) => [route.url, 0]))
+
+    await vi.advanceTimersByTimeAsync(50)
+    rejecters.get(direct[0].url)?.(new Error('direct failed'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(started).toEqual([
+      ...direct.map((route) => [route.url, 0] as [string, number]),
+      [tunnel.url, 300]
+    ])
+
+    resolvers.get(direct[1].url)?.()
+    await expect(racing).resolves.toMatchObject({ route: { url: direct[1].url } })
+  })
+
   it('never lets a route that authenticates with a different host id win', async () => {
     const wrong = savedRoute('http://192.168.1.21:8080', 'lan')
     const right = savedRoute('https://tunnel.example.com', 'tunnel')
