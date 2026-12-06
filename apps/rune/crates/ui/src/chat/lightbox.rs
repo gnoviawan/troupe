@@ -53,13 +53,14 @@ fn round(t: &Tokens, key: &str, glyph: &'static rune::Icon, label: String) -> El
 fn nav<S: 'static>(t: &Tokens, next: bool, enabled: bool, actions: &Actions<S>) -> El {
     let (key, glyph, label) = if next { ("image-lightbox-next", &i::CHEVRON_RIGHT, "Next image") } else { ("image-lightbox-prev", &i::CHEVRON_LEFT, "Previous image") };
     let ink = t.colors.primary_foreground;
-    let mut button = round(t, key, glyph, label.to_owned()).fill(ink.alpha(0.1)).hover(ink.alpha(0.2)).backdrop_blur(8.0);
-    if enabled {
+    // At the end of the set React's button is `opacity-0 pointer-events-none`: nothing to
+    // see, press, focus or announce, so nothing is drawn there.
+    let button = if enabled {
         let step = actions.step.clone();
-        button = button.on_press(move |s: &mut S| step(s, if next { 1 } else { -1 }));
+        round(t, key, glyph, label.to_owned()).fill(ink.alpha(0.1)).hover(ink.alpha(0.2)).backdrop_blur(8.0).on_press(move |s: &mut S| step(s, if next { 1 } else { -1 }))
     } else {
-        button = button.opacity(0.0).focusable(false).a11y_hidden();
-    }
+        el().size(44.0, 44.0).a11y_hidden()
+    };
     let side = if next { (None, Some(16.0)) } else { (Some(16.0), None) };
     col().pin(side.0, Some(0.0), side.1, Some(0.0)).justify_center().child(button)
 }

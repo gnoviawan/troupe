@@ -171,14 +171,17 @@ fn the_viewer_pages_with_arrows_and_buttons_and_closes_on_escape() {
 }
 
 #[test]
-fn a_press_beside_the_image_closes_the_viewer_and_close_does_too() {
+fn a_press_beside_the_image_closes_the_viewer() {
     let mut rt = run(S { viewer: Lightbox::open(vec![image("a.png", "/a.png")], 0), known: vec!["/a.png".into()], ..S::default() });
     assert!(!texts(&rt).iter().any(|t| t.contains(" of ")), "a single image has no counter");
     let slide = find(&rt, |e| e.key.as_deref() == Some("image-lightbox-slide")).expect("slide");
     press_at(&mut rt, [slide.rect[0], slide.rect[1], 40.0, 40.0]);
     assert!(rt.state.viewer.is_none(), "a press on the slide beside the image closes it");
-    rt.state.viewer = Lightbox::open(vec![image("a.png", "/a.png")], 0);
-    settle(&mut rt);
+}
+
+#[test]
+fn close_closes_the_viewer() {
+    let mut rt = run(S { viewer: Lightbox::open(vec![image("a.png", "/a.png")], 0), known: vec!["/a.png".into()], ..S::default() });
     press_label(&mut rt, "Close image");
     assert!(rt.state.viewer.is_none());
 }
