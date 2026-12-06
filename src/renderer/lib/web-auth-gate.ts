@@ -1,3 +1,4 @@
+import { initialDevicePairing } from './device-pairing'
 /**
  * Web auth bootstrap gate (issue #854): missing or wrong token hangs the web
  * client on "Loading..." forever.
@@ -111,6 +112,10 @@ export function flagWebAuthUnauthorized(source: string): void {
  * fetches. Never throws.
  */
 export function checkWebAuthGate(): void {
+  if (initialDevicePairing) {
+    setState({ status: 'ok' })
+    return
+  }
   if (isTauriContext()) {
     setState({ status: 'ok' })
     return

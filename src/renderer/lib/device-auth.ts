@@ -11,11 +11,12 @@ import {
   loadDeviceCredential,
   saveDeviceCredential
 } from './device-credential-store'
-import { logFrontendError } from './log-api'
+import { initialDevicePairing } from './device-pairing'
 import { buildAuthenticatePayload } from './web-client-identity'
 
 export class DeviceAuth {
-  private pairing = typeof location === 'undefined' ? null : consumePairingFragment()
+  private pairing =
+    (typeof location === 'undefined' ? null : consumePairingFragment()) ?? initialDevicePairing
   private record?: DeviceCredential
   private hostId?: string
 
@@ -72,11 +73,6 @@ export class DeviceAuth {
   async refused(code: string): Promise<void> {
     if ((code === 'DEVICE_REVOKED' || code === 'DEVICE_REJECTED') && this.hostId) {
       await clearDeviceCredential(this.hostId)
-      void logFrontendError({
-        level: 'warn',
-        source: 'DeviceAuth',
-        message: 'device credential refused and cleared'
-      })
       this.record = undefined
     }
   }
@@ -86,11 +82,6 @@ export class DeviceAuth {
     this.record.credential = reply.credential
     await saveDeviceCredential(this.hostId, this.record)
     this.pairing = null
-    void logFrontendError({
-      level: 'info',
-      source: 'DeviceAuth',
-      message: 'device enrollment persisted'
-    })
   }
 }
 

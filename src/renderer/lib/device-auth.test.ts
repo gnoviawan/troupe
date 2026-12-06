@@ -1,5 +1,3 @@
-vi.mock('./log-api', () => ({ logFrontendError: vi.fn() }))
-
 import { webcrypto } from 'node:crypto'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { DeviceAuth, pollDeviceApproval } from './device-auth'
@@ -83,11 +81,27 @@ it('refuses a changed host key without sending a credential', async () => {
 
 it('enters waiting and polls until approved', async () => {
   const waiting = vi.fn()
-  const status = vi
-    .fn()
-    .mockResolvedValueOnce({ approval: 'pending' })
-    .mockResolvedValueOnce({ approval: 'approved' })
+  let calls = 0
+  const status = vi.fn(async () => ({ approval: ++calls === 1 ? 'pending' : 'approved' }))
   await pollDeviceApproval(status, waiting, async () => {})
   expect(waiting).toHaveBeenCalledTimes(1)
   expect(status).toHaveBeenCalledTimes(2)
+})
+it('pairs with a matching fingerprint and stores its host credential', async () => {
+  vi.stubGlobal('location', {
+    hash: '#pair=pair-code&host=host-a&key=R0CuY0ewFywBJU_1W65a_w',
+    pathname: '/',
+    search: ''
+  })
+  vi.stubGlobal('history', { replaceState: vi.fn() })
+  const auth = new DeviceAuth()
+  const payload = await auth.payload(challenge, 'unused-token')
+  expect(payload.pairingCode).toBe('pair-code')
+  expect(payload.token).toBeUndefined()
+  await auth.enrolled({ credential: 'paired-secret' })
+  expect(saveDeviceCredential).toHaveBeenLastCalledWith(
+    'host-a',
+    expect.objectContaining({ credential: 'paired-secret' })
+  )
+  vi.stubGlobal('location', undefined)
 })

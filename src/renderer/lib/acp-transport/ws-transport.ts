@@ -2455,6 +2455,7 @@ export class WsAcpTransport implements AcpTransport {
             failure instanceof AcpTransportError &&
             [
               'DEVICE_REVOKED',
+              'DEVICE_REJECTED',
               'DEVICE_PENDING',
               WS_ERROR_CODES.UNAUTHORIZED,
               WS_ERROR_CODES.PROTOCOL_VERSION_MISMATCH,
@@ -2462,6 +2463,7 @@ export class WsAcpTransport implements AcpTransport {
             ].includes(failure.code)
         )
         if (refusal) {
+          await this.deviceAuth.refused(refusal.code)
           this.reconnecting = false
           this.reconnectAttempt = 0
           this.onReconnectStateChange?.(false, false)
@@ -2469,6 +2471,7 @@ export class WsAcpTransport implements AcpTransport {
           if (
             refusal.code === WS_ERROR_CODES.UNAUTHORIZED ||
             refusal.code === 'DEVICE_REVOKED' ||
+            refusal.code === 'DEVICE_REJECTED' ||
             refusal.code === 'DEVICE_PENDING'
           ) {
             this.tokenHalted = true
