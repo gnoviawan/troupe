@@ -13,6 +13,10 @@ use crate::{IconActionButton, IconActionSize, icon_action_group};
 /// The overlay key of the full-window table.
 pub const TABLE_ZOOM: &str = "table-zoom";
 
+/// The full-window table's Copy tick key. Every zoomed table shares it, so the app clears it
+/// when a table opens full window.
+pub const TABLE_ZOOM_COPY: &str = "copy:table-zoom";
+
 /// The table a full-window view shows: `src` is the table's own text (what Copy takes, as the
 /// inline Copy does); `drawn` is what renders, with the reply's reference definitions before it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -169,7 +173,7 @@ pub fn table_zoom<S: 'static>(
     let c = &t.colors;
     let shut = Close::new(close);
     let buttons = vec![
-        super::copy_button(t, IconActionSize::Default, "copy:table-zoom", table.src.clone(), hooks, false),
+        super::copy_button(t, IconActionSize::Default, TABLE_ZOOM_COPY, table.src.clone(), hooks, false),
         download_button(t, IconActionSize::Default, &table.drawn, hooks, "table-zoom", false),
         shut.press(IconActionButton::new(&i::X, "Exit fullscreen").build(t).key("table-zoom-exit")),
     ];

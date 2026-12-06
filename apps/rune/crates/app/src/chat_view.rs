@@ -60,7 +60,7 @@ pub(crate) fn table_menu_row_key(key: &str) -> Option<&str> {
 
 /// The transcript's Markdown hooks; `session` is the chat whose folder relative file links
 /// resolve against.
-fn hooks(s: &State, session: Option<&str>) -> Hooks<State> {
+pub(crate) fn hooks(s: &State, session: Option<&str>) -> Hooks<State> {
     let (link_session, zoom_session, download_session) = (session.map(str::to_owned), session.map(str::to_owned), session.map(str::to_owned));
     let images = s.chat.images.clone();
     let chip_images = s.chat.images.clone();
@@ -101,6 +101,9 @@ fn hooks(s: &State, session: Option<&str>) -> Hooks<State> {
         on_table_zoom: Rc::new(move |s: &mut State, table: ui::markdown::ZoomedTable| {
             s.chat.zoomed_table = Some(table);
             s.chat.zoomed_session = zoom_session.clone();
+            // Every full-window table shares one Copy key: a tick from the last one must not
+            // read Copied on this one.
+            s.chat.copy_ticks.remove(ui::markdown::TABLE_ZOOM_COPY);
             s.overlays.open(TABLE_ZOOM);
         }),
         images: Rc::new(move |src: &str| images.as_ref().and_then(|store| store.get(src))),

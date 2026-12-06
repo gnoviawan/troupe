@@ -53,7 +53,7 @@ pub use links::{FILE_SCHEME, LinkTarget, classify, find_paths, link_file_paths};
 pub use rendered::{Rendered, rendered_text};
 pub use segments::{Segment, segments};
 pub use style::{markdown_style, syntax_colour, syntax_theme};
-pub use table::{TABLE_ZOOM, ZoomedTable, table_csv, table_markdown, table_zoom};
+pub use table::{TABLE_ZOOM, TABLE_ZOOM_COPY, ZoomedTable, table_csv, table_markdown, table_zoom};
 
 use crate::type_::mono;
 use crate::{IconActionButton, IconActionSize, icon_action_group};

@@ -131,3 +131,19 @@ fn an_inline_table_download_trigger_names_its_transcript_row() {
     assert_eq!(crate::chat_view::table_menu_row_key("table-zoom-download"), None);
     assert_eq!(crate::chat_view::table_menu_row_key("md-message-1-table-download"), None);
 }
+
+#[test]
+fn opening_a_table_full_window_drops_the_last_full_window_copy_tick() {
+    let mut rt = claude_chat();
+    rt.update_if(|s, _| {
+        s.chat.copy_ticks.insert(ui::markdown::TABLE_ZOOM_COPY.to_owned(), f64::MAX);
+        s.chat.copy_ticks.insert("copy:md-m1-seg0:code:0".to_owned(), f64::MAX);
+        let zoom = crate::chat_view::hooks(s, Some(CHAT)).on_table_zoom;
+        zoom(s, ZoomedTable { src: "| b |\n| - |\n| 2 |\n".into(), drawn: "| b |\n| - |\n| 2 |\n".into() });
+        true
+    });
+    settle(&mut rt);
+    assert!(rt.state.overlays.is_open(TABLE_ZOOM));
+    assert!(!rt.state.chat.copy_ticks.contains_key(ui::markdown::TABLE_ZOOM_COPY), "the new table's Copy reads Copy");
+    assert!(rt.state.chat.copy_ticks.contains_key("copy:md-m1-seg0:code:0"), "other Copy ticks keep theirs");
+}
