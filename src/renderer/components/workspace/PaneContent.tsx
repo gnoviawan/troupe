@@ -614,7 +614,11 @@ export function PaneContent({
                     transition={{ duration: 0.22, ease: 'easeOut' }}
                   >
                     <Suspense fallback={<PaneSkeleton />}>
-                      <AgentChatPanel sessionId={tab.sessionId} isVisible={isVisible} />
+                      <AgentChatPanel
+                        sessionId={tab.sessionId}
+                        isVisible={isVisible}
+                        isActivePane={isActivePane}
+                      />
                     </Suspense>
                   </motion.div>
                 )

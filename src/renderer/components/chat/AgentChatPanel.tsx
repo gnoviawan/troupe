@@ -84,6 +84,7 @@ import { StoppedChatDock } from './StoppedChatDock'
 import { useAdoptedLaunchSession } from './use-adopted-launch-session'
 import { useApprovalDock } from './use-approval-dock'
 import { useChatRehydrate } from './use-chat-rehydrate'
+import { useComposerFocusOnShow } from './use-composer-focus-on-show'
 import { AUTO_RESUME_FAILED_REASON, useIdleStopAutoResume } from './use-idle-stop-auto-resume'
 
 /** Concatenate the text blocks of a message into a single string. */
@@ -131,6 +132,12 @@ interface AgentChatPanelProps {
    * restored tab must not cold-spawn an agent in the background).
    */
   isVisible?: boolean
+  /**
+   * Whether this panel's pane is the active pane. A chat that shows in the
+   * active pane takes focus in its composer (`useComposerFocusOnShow`). The
+   * quick chat view has no pane and counts as active.
+   */
+  isActivePane?: boolean
 }
 
 /**
@@ -139,7 +146,8 @@ interface AgentChatPanelProps {
  */
 export function AgentChatPanel({
   sessionId,
-  isVisible = true
+  isVisible = true,
+  isActivePane = true
 }: AgentChatPanelProps): React.JSX.Element {
   const session = useAcpSession(sessionId)
   // The transcript (messages, tool calls, switch markers) is read by the
@@ -764,6 +772,13 @@ export function AgentChatPanel({
     questionId: approvalsLive ? (pendingQuestion?.questionId ?? null) : null,
     elicitationId: approvalsLive ? (pendingElicitation?.requestId ?? null) : null
   })
+  // A chat that shows (tab switch, project switch, reload) takes typing at once.
+  useComposerFocusOnShow({
+    sessionId,
+    visible: isVisible,
+    activePane: isActivePane,
+    enabled: !isMobileShell
+  })
   const openGitSheet = useGitSheetStore((s) => s.openGitSheet)
   // The mobile dock (prompts, or the composer)
   // reports its top edge so the toast stack clears it. The wrapper is a plain
@@ -931,6 +946,7 @@ export function AgentChatPanel({
     // biome-ignore lint/a11y/noStaticElementInteractions: onFocus / onBlur only observe bubbled focus to track approval prompts; the root is not itself interactive
     <div
       ref={rootRef}
+      data-chat-session={sessionId}
       onFocus={onFocus}
       onBlur={onBlur}
       data-status-rail={statusRailShown && !isMobileShell ? 'shown' : undefined}

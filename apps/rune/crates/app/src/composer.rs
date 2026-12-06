@@ -194,6 +194,8 @@ pub struct ComposerUi {
     pub(crate) compacts: BTreeMap<String, model::compact::CompactRequest>,
     /// The focus the fold last saw (`composer_fold_tick`).
     pub(crate) fold_focus: Option<String>,
+    /// The chats on screen, so the one that turns visible focuses its composer.
+    pub(crate) focus_on_show: crate::composer_focus::FocusOnShowUi,
 }
 
 pub const NO_DRAFT: &str = "";
