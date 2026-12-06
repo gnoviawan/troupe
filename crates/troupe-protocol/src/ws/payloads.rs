@@ -38,7 +38,7 @@ pub struct AcpAuthenticatePayload {
 }
 
 /// `authenticate` reply payload.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AcpAuthenticateReply {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -54,6 +54,17 @@ pub struct AcpAuthenticateReply {
     /// receives one exactly once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credential: Option<String>,
+}
+
+impl std::fmt::Debug for AcpAuthenticateReply {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AcpAuthenticateReply")
+            .field("history_mode", &self.history_mode)
+            .field("runtime_policy", &self.runtime_policy)
+            .field("protocol_version", &self.protocol_version)
+            .field("credential", &self.credential.as_ref().map(|_| "[REDACTED]"))
+            .finish()
+    }
 }
 
 /// Turn and keepalive budgets the host hands out at `authenticate`, in ms.
