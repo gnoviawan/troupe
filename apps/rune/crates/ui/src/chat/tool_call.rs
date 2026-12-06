@@ -153,6 +153,8 @@ pub fn describe(tool: &Object) -> Summary {
         "search" => plain(v, first_string(input, &QUERY_KEYS).or(title).unwrap_or("")),
         "fetch" => plain(v, first_string(input, &URL_KEYS).or(title).unwrap_or("")),
         "think" => plain(v, first_string(input, &["thought", "text", "message"]).or(title).unwrap_or("Thinking")),
+        // A mode switch keeps its kind's verb ("Switched mode"), whatever its tool name.
+        "switch_mode" => plain(v, title.unwrap_or(k)),
         _ => match super::tool_names::human_title(tool, is_running(tool)) {
             Some(human) => Summary { verb: human.verb, primary: human.primary, detail: human.detail, diff_stat: None },
             None => plain(v, title.unwrap_or(if k.is_empty() { "Tool call" } else { k })),

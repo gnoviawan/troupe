@@ -125,7 +125,8 @@ fn parse_name(raw: &str) -> Option<ToolName> {
         return Some(parsed);
     }
     if let Some((server, tool)) = n.split_once(':') {
-        let tool = tool.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+        // JavaScript's `\s`: Unicode spaces and the BOM, but not NEL (U+0085).
+        let tool = tool.trim_start_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}');
         if is_ident(server) && is_ident(tool) {
             return Some(name(Some(server), tool, true));
         }

@@ -390,6 +390,9 @@ export function describeToolCall(toolCall: ToolCall): ToolCallSummary {
       const thought = firstString(input, ['thought', 'text', 'message'])
       return { verb, primary: thought ?? title ?? 'Thinking', detail: null }
     }
+    case 'switch_mode':
+      // A mode switch keeps its kind's verb ("Switched mode"), whatever its tool name.
+      return { verb, primary: title ?? toolCall.kind, detail: null }
     default: {
       // Unknown/generic tool: a recognized tool name reads as words, else
       // lean on whatever title the agent provided.

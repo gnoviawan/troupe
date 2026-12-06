@@ -2,7 +2,7 @@
  "sources": {
   "src/renderer/components/chat/tool-call-format.ts": "b5301bca08001e7c92c636d1a934e0efc5abec1b",
   "src/renderer/components/chat/tool-call-names.ts": "9b8327a4c6a345d4ddc11eb3d2eb963f72ff0fc7",
-  "src/renderer/components/chat/tool-call-summary.ts": "f9517223fb9091b8378856a60033dda4a6bca433"
+  "src/renderer/components/chat/tool-call-summary.ts": "a942d7b89d4b6a7899be90450e4be53547d3b1fa"
  },
  "calls": [
   {
@@ -540,6 +540,70 @@
     "detail": null
    },
    "icon": "tool",
+   "prettyJson": true
+  },
+  {
+   "name": "switch_mode keeps its own description",
+   "call": {
+    "toolCallId": "t1",
+    "kind": "switch_mode",
+    "status": "completed",
+    "title": "mcp__modes__enter_plan"
+   },
+   "summary": {
+    "verb": "Switched mode",
+    "primary": "mcp__modes__enter_plan",
+    "detail": null
+   },
+   "icon": "switch",
+   "prettyJson": true
+  },
+  {
+   "name": "switch_mode running",
+   "call": {
+    "toolCallId": "t1",
+    "kind": "switch_mode",
+    "status": "in_progress",
+    "title": "mcp__modes__enter_plan"
+   },
+   "summary": {
+    "verb": "Switching mode",
+    "primary": "mcp__modes__enter_plan",
+    "detail": null
+   },
+   "icon": "switch",
+   "prettyJson": true
+  },
+  {
+   "name": "colon name with a NEL separator is not a tool name",
+   "call": {
+    "toolCallId": "t1",
+    "kind": "other",
+    "status": "completed",
+    "title": "github:create_issue"
+   },
+   "summary": {
+    "verb": "",
+    "primary": "github:create_issue",
+    "detail": null
+   },
+   "icon": "tool",
+   "prettyJson": true
+  },
+  {
+   "name": "colon name with a BOM separator",
+   "call": {
+    "toolCallId": "t1",
+    "kind": "other",
+    "status": "completed",
+    "title": "github:﻿create_issue"
+   },
+   "summary": {
+    "verb": "",
+    "primary": "Create issue",
+    "detail": "github"
+   },
+   "icon": "mcp",
    "prettyJson": true
   }
  ],

@@ -121,6 +121,22 @@ export const toolCallCases: ToolCallCase[] = [
   {
     name: 'mcp tool with odd characters',
     call: done({ title: 'mcp__srv__do thing' })
+  },
+  {
+    name: 'switch_mode keeps its own description',
+    call: done({ kind: 'switch_mode', title: 'mcp__modes__enter_plan' })
+  },
+  {
+    name: 'switch_mode running',
+    call: done({ kind: 'switch_mode', status: 'in_progress', title: 'mcp__modes__enter_plan' })
+  },
+  {
+    name: 'colon name with a NEL separator is not a tool name',
+    call: done({ title: 'github:\u0085create_issue' })
+  },
+  {
+    name: 'colon name with a BOM separator',
+    call: done({ title: 'github:\ufeffcreate_issue' })
   }
 ]
 
