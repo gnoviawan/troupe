@@ -66,12 +66,11 @@ fn hooks(s: &State, session: Option<&str>) -> Hooks<State> {
         chat_media: Some(ui::markdown::ChatMedia { open: crate::chat_lightbox::opener(), cwd }),
         on_download: Some(Rc::new(State::download_markdown_text)),
         copied: Some(Rc::new(move |key: &str| copy_ticks.get(key).is_some_and(|until| *until > copy_now))),
-        on_table_download_menu: Some(Rc::new(move |s: &mut State, mut menu| {
-            if s.chat.table_download.as_ref().is_some_and(|open| open.key == menu.key) {
+        on_table_download_menu: Some(Rc::new(move |s: &mut State, menu| {
+            if s.chat.table_download.as_ref().is_some_and(|open| open.table.key == menu.key) {
                 s.chat.table_download = None;
             } else {
-                menu.session = download_session.clone();
-                s.chat.table_download = Some(menu);
+                s.chat.table_download = Some(crate::chat::TableDownloadMenu { table: menu, session: download_session.clone() });
             }
         })),
         on_copy: Some(Rc::new(|s: &mut State, key: &str, text: String, tx: &mut rune::Tx| {
@@ -706,8 +705,8 @@ impl State {
 /// opened it. CSV and Markdown both download the table as rendered.
 fn table_download_menu(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     let Some(open) = s.chat.table_download.clone() else { return };
-    let csv_drawn = open.drawn.clone();
-    let md_drawn = open.drawn.clone();
+    let csv_drawn = open.table.drawn.clone();
+    let md_drawn = open.table.drawn.clone();
     Menu::new("chat-table-download")
         .name("Download table")
         .open(true)
@@ -736,7 +735,7 @@ fn table_download_menu(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
             s.download_markdown_text(file, tx);
         }))
         .on_close(|s: &mut State| s.chat.table_download = None)
-        .overlay(t, layer, &open.key);
+        .overlay(t, layer, &open.table.key);
 }
 
 /// The full-window table, when one is open, and the external link confirm.

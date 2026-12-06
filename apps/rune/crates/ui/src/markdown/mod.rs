@@ -56,7 +56,7 @@ pub use table::{TABLE_ZOOM, ZoomedTable, table_csv, table_markdown, table_zoom};
 
 use crate::type_::mono;
 use crate::{IconActionButton, IconActionSize, icon_action_group};
-use crate::base::icon_swap::icon_swap;
+use crate::base::icon_swap::icon_swap_hover;
 
 /// A press on a link: a file to open, a URL or a fragment.
 pub type OnLink<S> = Rc<dyn Fn(&mut S, LinkTarget, &mut rune::Tx)>;
@@ -97,8 +97,6 @@ pub struct Download {
 pub struct TableDownload {
     pub key: String,
     pub drawn: String,
-    /// The chat the button belongs to. The app sets it; Markdown outside chat leaves it None.
-    pub session: Option<String>,
 }
 
 /// What a reply's Markdown hands back to the app.
@@ -336,7 +334,7 @@ pub(crate) fn copy_button<S: 'static>(t: &'static Tokens, size: IconActionSize, 
     let label = if copied { "Copied" } else { "Copy" };
     let button = IconActionButton::new(glyph, label)
         .size(size)
-        .icon_element(icon_swap(glyph, state, 14.0, ink))
+        .icon_element(icon_swap_hover(glyph, state, 14.0, ink, (!copied).then_some(t.colors.foreground)))
         .build(t)
         .key(format!("{key}-action"));
     if let Some(copy) = hooks.on_copy.clone() {

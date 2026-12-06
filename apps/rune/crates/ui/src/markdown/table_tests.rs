@@ -20,7 +20,7 @@ struct S {
 
 fn view(s: &S, _cx: &mut Cx<S>) -> El {
     let t = theme::tokens("termul", true);
-    let on_menu: Option<super::OnTableDownloadMenu<S>> = s.menu_hook.then(|| Rc::new(|s: &mut S, menu: TableDownload| s.menu = Some(menu)));
+    let on_menu: Option<super::OnTableDownloadMenu<S>> = if s.menu_hook { Some(Rc::new(|s: &mut S, menu: TableDownload| s.menu = Some(menu))) } else { None };
     let hooks = Hooks::<S> {
         on_table_zoom: Rc::new(|s: &mut S, table: ZoomedTable| s.zoomed = Some(table)),
         on_download: Some(Rc::new(|s: &mut S, file: Download, _| s.downloads.push(file))),

@@ -70,7 +70,7 @@ fn the_zoomed_tables_download_opens_csv_and_markdown_and_a_pick_closes_it() {
     tap(&mut rt, "table-zoom-download");
     settle(&mut rt);
     let menu = rt.state.chat.table_download.clone().expect("Download opens its format menu");
-    assert_eq!(menu.key, "table-zoom-download");
+    assert_eq!(menu.table.key, "table-zoom-download");
     assert!(present(&rt, "chat-table-download-item0"), "CSV shows");
     assert!(present(&rt, "chat-table-download-item1"), "Markdown shows");
     tap(&mut rt, "chat-table-download-item1");

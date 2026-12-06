@@ -197,11 +197,11 @@ fn a_message_copy_button_shows_the_copied_tick() {
     let clipboard = rune::clipboard::memory();
     let mut rt = chat(false);
     rt.use_clipboard(&clipboard);
-    let key = "copy:message:c1:m0-action";
-    assert!(present(&rt, key), "the user row's Copy button is keyed");
+    let key = "copy:message:c1:m3-action";
+    assert!(present(&rt, key), "the pinned reply row's Copy button is keyed");
     tap(&mut rt, key);
-    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("Message 0"));
-    assert_eq!(rt.state.copied.as_deref(), Some("copy:message:c1:m0"));
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("Message 3"));
+    assert_eq!(rt.state.copied.as_deref(), Some("copy:message:c1:m3"));
     let label = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).and_then(|e| e.label);
     assert_eq!(label.as_deref(), Some("Copied"));
 }

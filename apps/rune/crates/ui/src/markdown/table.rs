@@ -23,7 +23,11 @@ pub struct ZoomedTable {
 /// The rendered rows and cells of the table (`Re` over the DOM table): Markdown syntax stripped,
 /// as the table shows it.
 fn rows(src: &str) -> Vec<Vec<String>> {
-    super::rendered_text(src).text.lines().map(|line| line.split('\t').map(|cell| cell.trim().to_owned()).collect()).collect()
+    super::rendered_table_text(src)
+        .text
+        .lines()
+        .map(|line| line.split('\t').map(|cell| cell.replace(super::CELL_BREAK, "\n").trim().to_owned()).collect())
+        .collect()
 }
 
 /// The table as CSV (`tableDataToCSV`), with the BOM the browser download adds for Excel
@@ -87,7 +91,7 @@ fn download_button<S: 'static>(t: &'static Tokens, size: IconActionSize, drawn: 
     let trigger = format!("{key}-download");
     let button = IconActionButton::new(&i::DOWNLOAD, "Download table").size(size).disabled(disabled).build(t).key(trigger.clone());
     if let Some(open) = hooks.on_table_download_menu.clone() {
-        let menu = TableDownload { key: trigger, drawn: drawn.to_owned(), session: None };
+        let menu = TableDownload { key: trigger, drawn: drawn.to_owned() };
         return button.on_press(move |s: &mut S| open(s, menu.clone()));
     }
     let Some(save) = hooks.on_download.clone() else { return button };

@@ -27,6 +27,14 @@ fn is_turn_in_progress(e: &WsError) -> bool {
     e.code == "rate_limited" || e.message.contains("ACP_TURN_IN_PROGRESS")
 }
 
+/// The table Download menu the app has open: the table payload plus the chat whose button
+/// opened it, so a chat switch lets it go.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TableDownloadMenu {
+    pub table: ui::markdown::TableDownload,
+    pub session: Option<String>,
+}
+
 /// The chat side of the app state.
 #[derive(Default)]
 pub struct ChatUi {
@@ -43,7 +51,7 @@ pub struct ChatUi {
     /// The Markdown of the table the full-window view shows.
     pub zoomed_table: Option<ui::markdown::ZoomedTable>,
     /// The table whose Download format menu is open.
-    pub table_download: Option<ui::markdown::TableDownload>,
+    pub table_download: Option<TableDownloadMenu>,
     /// The image viewer, while it is open (`ImageGalleryLightbox`).
     pub lightbox: Option<model::chat_media::Lightbox>,
     /// The chat the zoomed table came from.
@@ -612,9 +620,17 @@ impl State {
     pub(crate) fn table_zoom_closed(&mut self) {
         self.chat.zoomed_table = None;
         self.chat.zoomed_session = None;
-        if self.chat.table_download.as_ref().is_some_and(|menu| menu.key == "table-zoom-download") {
+        if self.chat.table_download.as_ref().is_some_and(|menu| menu.table.key == "table-zoom-download") {
             self.chat.table_download = None;
         }
+    }
+
+    /// Each frame: drop Copy ticks whose 1.5 seconds are up, so the wake that reaches their
+    /// deadline commits the frame that turns them back to Copy (`useMessageCopy`).
+    pub(crate) fn copy_ticks_tick(&mut self, now: f64) -> bool {
+        let before = self.chat.copy_ticks.len();
+        self.chat.copy_ticks.retain(|_, until| *until > now);
+        self.chat.copy_ticks.len() != before
     }
 
     /// Each frame: the full-window table belongs to its chat's message, as React's does, so it
