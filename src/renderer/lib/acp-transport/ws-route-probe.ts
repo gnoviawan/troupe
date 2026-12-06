@@ -57,7 +57,9 @@ export function probeWebSocketRoute(
   options: {
     WebSocketImpl?: typeof WebSocket
     authenticatePayload?: RouteAuthenticatePayloadFactory
-  } = {}
+    expectedHostId: string
+    expectedPublicSpki?: string
+  }
 ): Promise<RouteProbeResult<WebSocket>> {
   const socketUrl = socketUrlForRoute(route)
   if (!socketUrl) return Promise.reject(new Error('invalid route URL'))
@@ -138,7 +140,16 @@ export function probeWebSocketRoute(
         return
       }
       if (frame.type === 'authChallenge') {
-        challenge = frame.payload
+        const payload = frame.payload as Record<string, unknown> | undefined
+        const hostMatches =
+          !!payload &&
+          payload.hostId === options.expectedHostId &&
+          (!options.expectedPublicSpki || payload.publicSpki === options.expectedPublicSpki)
+        if (!hostMatches) {
+          fail(new Error('route auth challenge did not match the pinned host identity'))
+          return
+        }
+        challenge = payload
         // The relay emits legacy `auth_required` beside the v2 challenge. Only
         // the challenge can produce an authenticated reply carrying the pinned
         // host identity, so it is the probe's trigger (auth_required is not).

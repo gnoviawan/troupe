@@ -2076,10 +2076,14 @@ export class WsAcpTransport implements AcpTransport {
 
   /** Race a saved host's routes and adopt the authenticated winning socket. */
   private async openRacedSocket(host: SavedHost): Promise<void> {
-    const probe = (route: SavedHost['routes'][number], signal: AbortSignal) =>
-      this.probeRoute(route, signal)
+    const probe = (
+      route: SavedHost['routes'][number],
+      signal: AbortSignal,
+      hostIdentity: Pick<SavedHost, 'id' | 'publicSpki'>
+    ) => this.probeRoute(route, signal, hostIdentity)
     const winner = await raceRoutes<WebSocket>({
       hostId: host.id,
+      hostPublicSpki: host.publicSpki,
       routes: host.routes,
       pageProtocol: typeof window === 'undefined' ? undefined : window.location.protocol,
       lastSuccessfulUrl: lastSuccessfulRouteUrl(host, this.connectivityEpoch.current),
@@ -2109,12 +2113,15 @@ export class WsAcpTransport implements AcpTransport {
 
   private probeRoute(
     route: SavedHost['routes'][number],
-    signal: AbortSignal
+    signal: AbortSignal,
+    hostIdentity: Pick<SavedHost, 'id' | 'publicSpki'>
   ): ReturnType<RouteProbe<WebSocket>> {
-    if (this.routeProbe) return this.routeProbe(route, signal)
+    if (this.routeProbe) return this.routeProbe(route, signal, hostIdentity)
     return probeWebSocketRoute(route, signal, {
       WebSocketImpl: this.webSocketCtor,
-      authenticatePayload: this.authenticateRoutePayload
+      authenticatePayload: this.authenticateRoutePayload,
+      expectedHostId: hostIdentity.id,
+      expectedPublicSpki: hostIdentity.publicSpki
     })
   }
 
@@ -2181,7 +2188,7 @@ export class WsAcpTransport implements AcpTransport {
     } = { route, controller, socket: null, timer: null }
     this.standbyProbe = probe
     void Promise.resolve()
-      .then(() => this.probeRoute(route, controller.signal))
+      .then(() => this.probeRoute(route, controller.signal, host))
       .then((result) => {
         if (this.standbyProbe !== probe) {
           try {

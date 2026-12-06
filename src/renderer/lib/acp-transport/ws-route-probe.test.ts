@@ -56,6 +56,8 @@ describe('route socket probe', () => {
       new AbortController().signal,
       {
         WebSocketImpl: ScriptSocket as unknown as typeof WebSocket,
+        expectedHostId: 'host-1',
+        expectedPublicSpki: 'k',
         authenticatePayload: ({ challenge: seen }) => {
           expect(seen).toEqual(challenge)
           return { version: 2, signature: 'signed' }
@@ -96,15 +98,58 @@ describe('route socket probe', () => {
       new AbortController().signal,
       {
         WebSocketImpl: ScriptSocket as unknown as typeof WebSocket,
+        expectedHostId: 'host-1',
         authenticatePayload: () => ({ version: 2 })
       }
     )
     const socket = ScriptSocket.instances[0]
-    socket.emit({ type: 'authChallenge', payload: {} })
+    socket.emit({
+      type: 'authChallenge',
+      payload: {
+        version: 2,
+        hostId: 'host-1',
+        nonce: 'n',
+        carrier: 'ws',
+        expiresAt: 1,
+        publicSpki: 'k'
+      }
+    })
     await Promise.resolve()
     socket.emit({ id: socket.sent[0].id, ok: true, payload: { historyMode: 'live_only' } })
 
     await expect(probe).rejects.toThrow('authenticated route did not report a host id')
+    expect(socket.closed).toBe(true)
+  })
+
+  it('does not send authentication material when the challenge names a different host', async () => {
+    ScriptSocket.instances = []
+    const probe = probeWebSocketRoute(
+      route('http://192.168.1.20:8080'),
+      new AbortController().signal,
+      {
+        WebSocketImpl: ScriptSocket as unknown as typeof WebSocket,
+        expectedHostId: 'host-1',
+        expectedPublicSpki: 'k',
+        authenticatePayload: () => ({ version: 2, signature: 'signed' })
+      }
+    )
+    const socket = ScriptSocket.instances[0]
+    socket.emit({
+      type: 'authChallenge',
+      payload: {
+        version: 2,
+        hostId: 'host-2',
+        nonce: 'n',
+        carrier: 'ws',
+        expiresAt: 1,
+        publicSpki: 'k'
+      }
+    })
+
+    await expect(probe).rejects.toThrow(
+      'route auth challenge did not match the pinned host identity'
+    )
+    expect(socket.sent).toEqual([])
     expect(socket.closed).toBe(true)
   })
 })

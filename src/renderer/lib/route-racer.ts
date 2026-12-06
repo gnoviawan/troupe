@@ -44,7 +44,8 @@ export interface RouteProbeResult<TConnection> {
 
 export type RouteProbe<TConnection> = (
   route: SavedHostRoute,
-  signal: AbortSignal
+  signal: AbortSignal,
+  host: Pick<SavedHost, 'id' | 'publicSpki'>
 ) => Promise<RouteProbeResult<TConnection>>
 
 export interface RouteRaceWinner<TConnection> extends RouteProbeResult<TConnection> {
@@ -121,6 +122,7 @@ export function lastSuccessfulRouteUrl(host: SavedHost, epoch: number): string |
  */
 export function raceRoutes<TConnection>(options: {
   hostId: string
+  hostPublicSpki?: string
   routes: readonly SavedHostRoute[]
   probe: RouteProbe<TConnection>
   pageProtocol?: string
@@ -209,7 +211,12 @@ export function raceRoutes<TConnection>(options: {
       }, probeTimeoutMs)
 
       void Promise.resolve()
-        .then(() => options.probe(planned.route, controller.signal))
+        .then(() =>
+          options.probe(planned.route, controller.signal, {
+            id: options.hostId,
+            publicSpki: options.hostPublicSpki ?? ''
+          })
+        )
         .then(
           (result) => {
             if (attempt.settled || settled) {
