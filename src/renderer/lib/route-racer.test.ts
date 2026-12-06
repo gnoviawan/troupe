@@ -34,9 +34,11 @@ describe('route racer', () => {
     const started: Array<[string, number]> = []
     const signals = new Map<string, AbortSignal>()
 
+    const close = vi.fn()
     const racing = raceRoutes({
       hostId,
       routes: [lan, tunnel],
+      close,
       probe: (route, signal) => {
         started.push([route.url, Date.now()])
         signals.set(route.url, signal)
@@ -68,6 +70,9 @@ describe('route racer', () => {
     expect(winner.route.url).toBe(lan.url)
     expect(signals.get(tunnel.url)?.aborted).toBe(true)
     expect(signals.get(lan.url)?.aborted).toBe(false)
+
+    await vi.advanceTimersByTimeAsync(350)
+    expect(close).toHaveBeenCalledWith({ route: tunnel.url })
   })
 
   it('does not restart the 250 ms fallback delay when three direct probes occupy the slots', async () => {
@@ -229,11 +234,13 @@ describe('route racer', () => {
       removeEventListener: vi.fn()
     }
     const epoch = new ConnectivityEpoch(target as unknown as Window)
-    expect(epoch.current).toBe(1)
+    const initial = epoch.current
     listeners.get('offline')?.()
-    expect(epoch.current).toBe(2)
+    expect(epoch.current).toBe(initial + 1)
     listeners.get('online')?.()
-    expect(epoch.current).toBe(3)
+    expect(epoch.current).toBe(initial + 2)
     epoch.dispose()
+    expect(target.removeEventListener).toHaveBeenCalledWith('offline', expect.any(Function))
+    expect(target.removeEventListener).toHaveBeenCalledWith('online', expect.any(Function))
   })
 })

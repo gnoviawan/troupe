@@ -136,7 +136,10 @@ export function raceRoutes<TConnection>(options: {
     pageProtocol: options.pageProtocol,
     lastSuccessfulUrl: options.lastSuccessfulUrl
   })
-  const maxConcurrent = options.maxConcurrent ?? ROUTE_MAX_CONCURRENT_PROBES
+  const maxConcurrent =
+    typeof options.maxConcurrent === 'number' && Number.isFinite(options.maxConcurrent)
+      ? Math.max(1, Math.min(Math.floor(options.maxConcurrent), ROUTE_MAX_CONCURRENT_PROBES))
+      : ROUTE_MAX_CONCURRENT_PROBES
   const fallbackDelayMs = options.fallbackDelayMs ?? ROUTE_FALLBACK_DELAY_MS
   const probeTimeoutMs = options.probeTimeoutMs ?? ROUTE_PROBE_TIMEOUT_MS
 
@@ -271,7 +274,12 @@ export function raceRoutes<TConnection>(options: {
 
 /** Session-scoped browser connectivity epoch. */
 export class ConnectivityEpoch {
-  private value = 1
+  // Random per JS session: a hint persisted by an earlier browser session must
+  // never match this session's epoch merely because both counted from one.
+  private value =
+    typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function'
+      ? crypto.getRandomValues(new Uint32Array(1))[0]
+      : Math.floor(Math.random() * 2 ** 32)
   private readonly bump = (): void => {
     this.value += 1
   }

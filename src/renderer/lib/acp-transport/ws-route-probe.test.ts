@@ -152,4 +152,51 @@ describe('route socket probe', () => {
     expect(socket.sent).toEqual([])
     expect(socket.closed).toBe(true)
   })
+
+  it('rejects a pre-aborted probe before opening a socket', async () => {
+    ScriptSocket.instances = []
+    const controller = new AbortController()
+    controller.abort(new Error('cancelled before start'))
+
+    await expect(
+      probeWebSocketRoute(route('http://192.168.1.20:8080'), controller.signal, {
+        WebSocketImpl: ScriptSocket as unknown as typeof WebSocket,
+        expectedHostId: 'host-1'
+      })
+    ).rejects.toThrow('cancelled before start')
+    expect(ScriptSocket.instances).toHaveLength(0)
+  })
+
+  it('rejects an authenticated reply whose host public key does not match the pin', async () => {
+    ScriptSocket.instances = []
+    const challenge = {
+      version: 2,
+      hostId: 'host-1',
+      nonce: 'n',
+      carrier: 'ws',
+      expiresAt: 1,
+      publicSpki: 'k'
+    }
+    const probe = probeWebSocketRoute(
+      route('http://192.168.1.20:8080'),
+      new AbortController().signal,
+      {
+        WebSocketImpl: ScriptSocket as unknown as typeof WebSocket,
+        expectedHostId: 'host-1',
+        expectedPublicSpki: 'k',
+        authenticatePayload: () => ({ version: 2 })
+      }
+    )
+    const socket = ScriptSocket.instances[0]
+    socket.emit({ type: 'authChallenge', payload: challenge })
+    await Promise.resolve()
+    socket.emit({
+      id: socket.sent[0].id,
+      ok: true,
+      payload: { host: { id: 'host-1', displayName: 'Host', publicSpki: 'other', generation: 1 } }
+    })
+
+    await expect(probe).rejects.toThrow('authenticated route reported a different host public key')
+    expect(socket.closed).toBe(true)
+  })
 })

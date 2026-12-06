@@ -2096,13 +2096,18 @@ export class WsAcpTransport implements AcpTransport {
         }
       }
     })
-    if (winner.connection.readyState !== WebSocket.OPEN) {
+    if (this.disposed || winner.connection.readyState !== WebSocket.OPEN) {
       try {
         winner.connection.close()
       } catch {
         // Already closed.
       }
-      throw new AcpTransportError('closed', 'winning route closed before the transport adopted it')
+      throw new AcpTransportError(
+        'closed',
+        this.disposed
+          ? 'transport disposed before the winning route was adopted'
+          : 'winning route closed before the transport adopted it'
+      )
     }
     this.adoptAuthenticatedSocket(winner)
     this.activeSavedHost = host
@@ -2375,7 +2380,12 @@ export class WsAcpTransport implements AcpTransport {
     const savedHost =
       savedHostResolution instanceof Promise ? await savedHostResolution : savedHostResolution
     if (savedHost) {
-      await this.openRacedSocket(savedHost)
+      try {
+        await this.openRacedSocket(savedHost)
+      } catch (error) {
+        if (!this.disposed) this.scheduleReconnect()
+        throw error
+      }
       return
     }
     this.activeSavedHost = null

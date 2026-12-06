@@ -95,6 +95,16 @@ function isSavedRoute(value: unknown): value is SavedHostRoute {
   )
 }
 
+function isNetworkHint(value: unknown): value is RouteNetworkHint {
+  if (!value || typeof value !== 'object') return false
+  const hint = value as Record<string, unknown>
+  return (
+    Number.isFinite(hint.epoch) &&
+    typeof hint.routeUrl === 'string' &&
+    isFiniteTime(hint.lastSuccessAt)
+  )
+}
+
 function isHost(value: unknown): value is SavedHost {
   if (!value || typeof value !== 'object') return false
   const host = value as Record<string, unknown>
@@ -105,7 +115,9 @@ function isHost(value: unknown): value is SavedHost {
     typeof host.publicSpki === 'string' &&
     Array.isArray(host.routes) &&
     host.routes.every(isSavedRoute) &&
-    typeof host.archived === 'boolean'
+    typeof host.archived === 'boolean' &&
+    (host.networkHints === undefined ||
+      (Array.isArray(host.networkHints) && host.networkHints.every(isNetworkHint)))
   )
 }
 
@@ -156,11 +168,8 @@ function pruneHints(
   now: number
 ): RouteNetworkHint[] {
   const fresh = (hints ?? []).filter(
-    (hint) =>
-      Number.isFinite(hint.epoch) &&
-      typeof hint.routeUrl === 'string' &&
-      isFiniteTime(hint.lastSuccessAt) &&
-      now - hint.lastSuccessAt <= NETWORK_HINT_TTL_MS
+    (hint): hint is RouteNetworkHint =>
+      isNetworkHint(hint) && now - hint.lastSuccessAt <= NETWORK_HINT_TTL_MS
   )
   fresh.sort((a, b) => b.lastSuccessAt - a.lastSuccessAt)
   return fresh.slice(0, NETWORK_HINT_LIMIT)
@@ -264,20 +273,40 @@ async function defaultBackend(): Promise<SavedHostsBackend> {
 }
 
 export class SavedHostsStore {
+  private mutationQueue: Promise<unknown> = Promise.resolve()
+
   constructor(
     private readonly backend: Promise<SavedHostsBackend>,
     private readonly shared = false
   ) {}
 
-  async listHosts(now = Date.now()): Promise<SavedHost[]> {
+  /** Serialize read-modify-write host mutations for one store instance. */
+  private mutate<T>(operation: () => Promise<T>): Promise<T> {
+    const run = this.mutationQueue.then(operation)
+    this.mutationQueue = run.then(
+      () => undefined,
+      () => undefined
+    )
+    return run
+  }
+
+  private async readHosts(now: number): Promise<SavedHost[]> {
     const backend = await this.backend
     const hosts = (await backend.getAll()).filter(isHost).map((host) => this.pruned(host, now))
     await Promise.all(hosts.map((host) => backend.put(host)))
     return clone(hosts)
   }
 
+  private async readHost(id: string, now: number): Promise<SavedHost | null> {
+    return (await this.readHosts(now)).find((host) => host.id === id) ?? null
+  }
+
+  async listHosts(now = Date.now()): Promise<SavedHost[]> {
+    return this.mutate(() => this.readHosts(now))
+  }
+
   async getHost(id: string, now = Date.now()): Promise<SavedHost | null> {
-    return (await this.listHosts(now)).find((host) => host.id === id) ?? null
+    return this.mutate(() => this.readHost(id, now))
   }
 
   /** Create or refresh a host from an authenticated host identity. */
@@ -286,18 +315,20 @@ export class SavedHostsStore {
     advertised: readonly Route[] = [],
     now = Date.now()
   ): Promise<SavedHost> {
-    const existing = await this.getHost(identity.id, now)
-    const host: SavedHost = {
-      id: identity.id,
-      displayName: identity.displayName,
-      publicSpki: identity.publicSpki,
-      routes: mergeAdvertisedRoutes(existing?.routes ?? [], advertised, now),
-      archived: existing?.archived ?? false,
-      ...(existing?.credentials ? { credentials: existing.credentials } : {}),
-      ...(existing?.networkHints ? { networkHints: existing.networkHints } : {})
-    }
-    await this.saveHost(host)
-    return clone(host)
+    return this.mutate(async () => {
+      const existing = await this.readHost(identity.id, now)
+      const host: SavedHost = {
+        id: identity.id,
+        displayName: identity.displayName,
+        publicSpki: identity.publicSpki,
+        routes: mergeAdvertisedRoutes(existing?.routes ?? [], advertised, now),
+        archived: existing?.archived ?? false,
+        ...(existing?.credentials ? { credentials: existing.credentials } : {}),
+        ...(existing?.networkHints ? { networkHints: existing.networkHints } : {})
+      }
+      await this.saveHost(host)
+      return clone(host)
+    })
   }
 
   /** Merge one `routes.changed` set for a host already pinned by identity. */
@@ -306,11 +337,13 @@ export class SavedHostsStore {
     advertised: readonly Route[],
     now = Date.now()
   ): Promise<SavedHost | null> {
-    const host = await this.getHost(hostId, now)
-    if (!host) return null
-    host.routes = mergeAdvertisedRoutes(host.routes, advertised, now)
-    await this.saveHost(host)
-    return clone(host)
+    return this.mutate(async () => {
+      const host = await this.readHost(hostId, now)
+      if (!host) return null
+      host.routes = mergeAdvertisedRoutes(host.routes, advertised, now)
+      await this.saveHost(host)
+      return clone(host)
+    })
   }
 
   /** Add or refresh a caller-supplied route. Manual routes never expire. */
@@ -322,28 +355,32 @@ export class SavedHostsStore {
   ): Promise<SavedHost | null> {
     const url = normalizeRouteUrl(rawUrl)
     if (!url) return null
-    const host = await this.getHost(hostId, now)
-    if (!host) return null
-    const index = host.routes.findIndex((route) => route.url === url)
-    const manual: SavedHostRoute = {
-      url,
-      kind,
-      source: 'manual',
-      firstSeenAt: index >= 0 ? host.routes[index].firstSeenAt : now,
-      lastSeenAt: now
-    }
-    if (index >= 0) host.routes[index] = manual
-    else host.routes.push(manual)
-    await this.saveHost(host)
-    return clone(host)
+    return this.mutate(async () => {
+      const host = await this.readHost(hostId, now)
+      if (!host) return null
+      const index = host.routes.findIndex((route) => route.url === url)
+      const manual: SavedHostRoute = {
+        url,
+        kind,
+        source: 'manual',
+        firstSeenAt: index >= 0 ? host.routes[index].firstSeenAt : now,
+        lastSeenAt: now
+      }
+      if (index >= 0) host.routes[index] = manual
+      else host.routes.push(manual)
+      await this.saveHost(host)
+      return clone(host)
+    })
   }
 
   async setArchived(hostId: string, archived: boolean): Promise<SavedHost | null> {
-    const host = await this.getHost(hostId)
-    if (!host) return null
-    host.archived = archived
-    await this.saveHost(host)
-    return clone(host)
+    return this.mutate(async () => {
+      const host = await this.readHost(hostId, Date.now())
+      if (!host) return null
+      host.archived = archived
+      await this.saveHost(host)
+      return clone(host)
+    })
   }
 
   /** Remember which route authenticated on this connectivity epoch. */
@@ -355,27 +392,33 @@ export class SavedHostsStore {
   ): Promise<SavedHost | null> {
     const url = normalizeRouteUrl(rawUrl)
     if (!url) return null
-    const host = await this.getHost(hostId, now)
-    if (!host) return null
-    const hints = pruneHints(host.networkHints, now).filter(
-      (hint) => !(hint.epoch === epoch && hint.routeUrl === url)
-    )
-    hints.unshift({ epoch, routeUrl: url, lastSuccessAt: now })
-    host.networkHints = pruneHints(hints, now)
-    await this.saveHost(host)
-    return clone(host)
+    return this.mutate(async () => {
+      const host = await this.readHost(hostId, now)
+      if (!host) return null
+      const hints = pruneHints(host.networkHints, now).filter(
+        (hint) => !(hint.epoch === epoch && hint.routeUrl === url)
+      )
+      hints.unshift({ epoch, routeUrl: url, lastSuccessAt: now })
+      host.networkHints = pruneHints(hints, now)
+      await this.saveHost(host)
+      return clone(host)
+    })
   }
 
   async removeHost(hostId: string): Promise<void> {
-    const backend = await this.backend
-    await backend.delete(hostId)
-    if (this.shared) removeSharedHostCacheEntry(hostId)
+    return this.mutate(async () => {
+      const backend = await this.backend
+      await backend.delete(hostId)
+      if (this.shared) removeSharedHostCacheEntry(hostId)
+    })
   }
 
   async clear(): Promise<void> {
-    const backend = await this.backend
-    await backend.clear()
-    if (this.shared) replaceSharedHostCache([])
+    return this.mutate(async () => {
+      const backend = await this.backend
+      await backend.clear()
+      if (this.shared) replaceSharedHostCache([])
+    })
   }
 
   private pruned(host: SavedHost, now: number): SavedHost {
@@ -422,7 +465,13 @@ function persistSharedHostCache(): void {
   try {
     localStorage.setItem(SHARED_HOST_CACHE_STORAGE_KEY, JSON.stringify(sharedHostCache ?? []))
   } catch {
-    // The IndexedDB store remains authoritative when Web Storage is full or blocked.
+    // Never leave an older mirror on disk looking complete after a failed
+    // write; the next page must warm from authoritative IndexedDB instead.
+    try {
+      localStorage.removeItem(SHARED_HOST_CACHE_STORAGE_KEY)
+    } catch {
+      // Storage removal can be blocked too; IndexedDB remains authoritative.
+    }
   }
 }
 
@@ -432,7 +481,15 @@ function replaceSharedHostCache(hosts: readonly SavedHost[]): void {
 }
 
 function upsertSharedHostCacheEntry(host: SavedHost): void {
-  const current = sharedHostCache ?? []
+  if (sharedHostCache === null) {
+    // A cold cache is incomplete: writing only this host would hide the hosts
+    // already in IndexedDB. Invalidate any snapshot load that began before
+    // this write, then warm the complete snapshot instead.
+    sharedHostCacheVersion += 1
+    warmSharedHostCache()
+    return
+  }
+  const current = sharedHostCache
   const index = current.findIndex((entry) => entry.id === host.id)
   const next = current.slice()
   if (index >= 0) next[index] = clone(host)
@@ -442,7 +499,12 @@ function upsertSharedHostCacheEntry(host: SavedHost): void {
 }
 
 function removeSharedHostCacheEntry(hostId: string): void {
-  sharedHostCache = (sharedHostCache ?? []).filter((host) => host.id !== hostId)
+  if (sharedHostCache === null) {
+    sharedHostCacheVersion += 1
+    warmSharedHostCache()
+    return
+  }
+  sharedHostCache = sharedHostCache.filter((host) => host.id !== hostId)
   persistSharedHostCache()
 }
 
@@ -452,6 +514,25 @@ function removeSharedHostCacheEntry(hostId: string): void {
  * make its first route choice synchronously. A cold or blocked mirror keeps
  * the historical page-origin behavior rather than delaying unpaired clients.
  */
+function warmSharedHostCache(): void {
+  if (sharedHostCacheLoad) return
+  const loadVersion = sharedHostCacheVersion
+  sharedHostCacheLoad = savedHostsStore()
+    .listHosts()
+    .then((hosts) => {
+      // A write that completed while IndexedDB was being read is newer than
+      // that read; never replace the write-through cache with stale data.
+      if (loadVersion === sharedHostCacheVersion) replaceSharedHostCache(hosts)
+    })
+    .catch(() => {
+      // The store itself logs IndexedDB fallback; a failed warm simply means
+      // the next connect tries the authoritative store again.
+    })
+    .finally(() => {
+      sharedHostCacheLoad = null
+    })
+}
+
 export function peekSavedHosts(): SavedHost[] {
   if (sharedHostCache !== null) {
     const now = Date.now()
@@ -463,23 +544,7 @@ export function peekSavedHosts(): SavedHost[] {
       }))
     )
   }
-  if (!sharedHostCacheLoad) {
-    const loadVersion = sharedHostCacheVersion
-    sharedHostCacheLoad = savedHostsStore()
-      .listHosts()
-      .then((hosts) => {
-        // A write that completed while IndexedDB was being read is newer than
-        // that read; never replace the write-through cache with stale data.
-        if (loadVersion === sharedHostCacheVersion) replaceSharedHostCache(hosts)
-      })
-      .catch(() => {
-        // The store itself logs IndexedDB fallback; a failed warm simply means
-        // the next connect tries the authoritative store again.
-      })
-      .finally(() => {
-        sharedHostCacheLoad = null
-      })
-  }
+  warmSharedHostCache()
   return []
 }
 

@@ -30,15 +30,17 @@ export function socketUrlForRoute(route: SavedHostRoute): string | null {
 
 function authReplyFields(payload: unknown): {
   hostId: string | null
+  publicSpki: string | null
   advertisedRoutes?: Route[]
   historyMode?: HistoryMode
   runtimePolicy?: AcpRuntimePolicy
 } {
-  if (!payload || typeof payload !== 'object') return { hostId: null }
+  if (!payload || typeof payload !== 'object') return { hostId: null, publicSpki: null }
   const reply = payload as Record<string, unknown>
   const host = reply.host as Record<string, unknown> | undefined
   return {
     hostId: typeof host?.id === 'string' ? host.id : null,
+    publicSpki: typeof host?.publicSpki === 'string' ? host.publicSpki : null,
     advertisedRoutes: Array.isArray(reply.routes) ? (reply.routes as Route[]) : undefined,
     historyMode: reply.historyMode as HistoryMode | undefined,
     runtimePolicy: reply.runtimePolicy as AcpRuntimePolicy | undefined
@@ -63,6 +65,10 @@ export function probeWebSocketRoute(
 ): Promise<RouteProbeResult<WebSocket>> {
   const socketUrl = socketUrlForRoute(route)
   if (!socketUrl) return Promise.reject(new Error('invalid route URL'))
+  if (signal.aborted) {
+    const reason = signal.reason instanceof Error ? signal.reason : new Error('route probe aborted')
+    return Promise.reject(reason)
+  }
   const Ctor = options.WebSocketImpl ?? WebSocket
 
   return new Promise((resolve, reject) => {
@@ -101,6 +107,14 @@ export function probeWebSocketRoute(
       const fields = authReplyFields(payload)
       if (!fields.hostId) {
         fail(new Error('authenticated route did not report a host id'))
+        return
+      }
+      if (fields.hostId !== options.expectedHostId) {
+        fail(new Error('authenticated route reported a different host id'))
+        return
+      }
+      if (options.expectedPublicSpki && fields.publicSpki !== options.expectedPublicSpki) {
+        fail(new Error('authenticated route reported a different host public key'))
         return
       }
       settled = true

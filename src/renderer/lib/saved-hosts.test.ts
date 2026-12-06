@@ -84,7 +84,7 @@ describe('saved hosts', () => {
 
     const merged = await store.mergeRoutes(
       'host-1',
-      [route('HTTP://192.168.1.20:80ignored', 'lan')].filter(
+      [route('HTTP://192.168.1.20:8080/path', 'lan')].filter(
         (r) => normalizeRouteUrl(r.url) !== null
       ),
       20_000
@@ -95,14 +95,17 @@ describe('saved hosts', () => {
       'https://custom.example.com:8443'
     ])
 
-    const unchanged = await store.mergeRoutes('host-1', [], 10_000 + ADVERTISED_ROUTE_TTL_MS)
+    expect(merged?.routes.find((r) => r.url === 'http://192.168.1.20:8080')?.lastSeenAt).toBe(
+      20_000
+    )
+
+    const unchanged = await store.mergeRoutes('host-1', [], 20_000 + ADVERTISED_ROUTE_TTL_MS)
     expect(unchanged?.routes.map((r) => `${r.source}:${r.url}`)).toEqual([
       'advertised:http://192.168.1.20:8080',
-      'advertised:https://tunnel.example.com',
       'manual:https://custom.example.com:8443'
     ])
 
-    const expired = await store.mergeRoutes('host-1', [], 10_000 + ADVERTISED_ROUTE_TTL_MS + 1)
+    const expired = await store.mergeRoutes('host-1', [], 20_000 + ADVERTISED_ROUTE_TTL_MS + 1)
     expect(expired?.routes.map((r) => `${r.source}:${r.url}`)).toEqual([
       'manual:https://custom.example.com:8443'
     ])
@@ -151,5 +154,21 @@ describe('saved hosts', () => {
     expect(saved?.networkHints?.some((hint) => hint.routeUrl === 'http://192.168.1.0:8080')).toBe(
       false
     )
+  })
+
+  it('serializes concurrent route and network-hint mutations for one host', async () => {
+    const store = createSavedHostStore(memoryBackend())
+    await store.upsertHost(host, [route('http://192.168.1.20:8080')], 1_000)
+
+    await Promise.all([
+      store.recordRouteSuccess('host-1', 'http://192.168.1.20:8080', 7, 2_000),
+      store.mergeRoutes('host-1', [route('https://tunnel.example.com', 'tunnel')], 2_000)
+    ])
+
+    const saved = await store.getHost('host-1', 2_000)
+    expect(saved?.routes.map((r) => r.url)).toContain('https://tunnel.example.com')
+    expect(saved?.networkHints).toEqual([
+      { epoch: 7, routeUrl: 'http://192.168.1.20:8080', lastSuccessAt: 2_000 }
+    ])
   })
 })
