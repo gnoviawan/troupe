@@ -15,6 +15,7 @@ pub mod background;
 pub mod changes;
 pub mod consent;
 pub mod diff;
+pub mod enter;
 pub mod elicitation;
 pub mod elicitation_questions;
 pub mod lifecycle;
@@ -30,6 +31,7 @@ pub mod thought;
 pub use switch::strip_handoff_header;
 pub mod timeline;
 pub mod tool_call;
+pub mod turn;
 pub mod worktree_card;
 
 #[cfg(test)]
@@ -56,6 +58,10 @@ mod scroll_tests;
 mod timeline_tests;
 #[cfg(test)]
 mod tool_call_tests;
+#[cfg(test)]
+mod turn_tests;
+#[cfg(test)]
+mod enter_tests;
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -86,7 +92,15 @@ pub fn scroll_key(session_id: &str) -> String {
 /// scrolled up from their end.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Reader {
-    folds: BTreeMap<String, bool>,
+    /// Each turn's open state and the `active`, `attention` and `has_final` the view last saw
+    /// it with (`TurnActivity`'s `open` and its effect; `turn.rs`).
+    folds: std::cell::RefCell<BTreeMap<String, (bool, turn::Seen)>>,
+    /// Per turn, how many steps show (`useTurnStepWindow`), once the reader asked for earlier ones.
+    step_limits: BTreeMap<String, usize>,
+    /// Per session, the timeline ids that arrived live (`useEnterTracker`; `enter.rs`).
+    enter: std::cell::RefCell<BTreeMap<String, enter::Tracker>>,
+    /// A fixed clock (ms) for the enter window in place of the wall clock; tests step it.
+    pub enter_clock: Option<f64>,
     away: BTreeSet<String>,
     /// The options picked in the open questions.
     pub picks: approvals::Picks,
@@ -152,22 +166,6 @@ impl Reader {
         self.selecting = None;
         log::info!("[chat] select text mode left");
         true
-    }
-
-    /// `useState(active || (!attentionRequired && !hasFinalResponse))`, then the reader's pick.
-    pub fn is_open(&self, key: &str, activity: &Activity) -> bool {
-        if activity.active {
-            return true;
-        }
-        self.folds
-            .get(key)
-            .copied()
-            .unwrap_or(!activity.attention && !activity.has_final)
-    }
-
-    pub fn toggle(&mut self, key: &str, activity: &Activity) {
-        let open = self.is_open(key, activity);
-        self.folds.insert(key.to_owned(), !open);
     }
 
     /// The session's transcript is scrolled up from its end.
@@ -569,6 +567,8 @@ pub fn transcript_on<S: 'static>(
     let count = rows.len();
     let away = (lenses.reader)(state).is_away(session_id);
     let ctx = Rc::new(Ctx { t, session: session_id.to_owned(), rows, lenses, hooks, phone });
+    // `useEnterTracker` over the whole timeline, so only rows that arrived live rise in.
+    (lenses.reader)(state).track_enter(session_id, &rows::enter_ids(&ctx, state));
     let (keys, build, visible) = (ctx.clone(), ctx.clone(), ctx.clone());
     let sources = std::rc::Rc::new(message_sources(messages));
     let selecting = session_id.to_owned();
