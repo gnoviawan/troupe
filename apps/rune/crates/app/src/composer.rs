@@ -818,7 +818,7 @@ impl State {
             key: Rc::new(move |s: &mut State, k: &KeyEvent, tx: &mut Tx| s.composer_key(&key_host, k, tx)),
             history: {
                 let host = host.clone();
-                Rc::new(move |s: &mut State, k: &KeyEvent, _: &mut Tx| s.composer_history_key(&host, k))
+                Rc::new(move |s: &mut State, k: &KeyEvent, tx: &mut Tx| s.composer_history_key(&host, k, tx))
             },
             paste: Rc::new(move |s: &mut State, c: &ClipboardContent, _: &mut Tx| {
                 s.draft_started(&paste_host, true);

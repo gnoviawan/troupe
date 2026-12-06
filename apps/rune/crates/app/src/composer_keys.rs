@@ -4,7 +4,7 @@
 
 use model::acp::Event;
 use model::prompt_history::{self, Direction, Nav};
-use rune::{Key, KeyEvent};
+use rune::{Key, KeyEvent, Tx};
 use serde_json::Value;
 use ui::composer::field;
 
@@ -56,7 +56,7 @@ impl State {
     /// last line walks back and finally restores the unsent draft. An open menu keeps the arrows
     /// unless a browse runs. The line check is by paragraph: a soft-wrapped prompt's inner lines
     /// count as its first and last.
-    pub(crate) fn composer_history_key(&mut self, host: &Host, key: &KeyEvent) -> bool {
+    pub(crate) fn composer_history_key(&mut self, host: &Host, key: &KeyEvent, tx: &mut Tx) -> bool {
         let Host::Chat(session) = host else { return false };
         let plain = !key.mods.shift && !key.mods.cmd && !key.mods.ctrl && !key.mods.alt;
         let direction = match key.key {
@@ -64,6 +64,8 @@ impl State {
             Key::Down if plain => Direction::Newer,
             _ => return false,
         };
+        // A chat no one typed in yet has no draft: its composer is an empty one.
+        self.draft_mut(host);
         let Some(draft) = self.draft(host) else { return false };
         if draft.edit.preedit().is_some() || !caret_on_edge_line(&draft.edit, direction) {
             return false;
@@ -99,6 +101,8 @@ impl State {
         };
         // A recalled `/command` prompt opens the slash menu, as typed text would.
         self.composer_changed(host);
+        // The field holds a new edit now: keep the caret in it, as Edit on a queued prompt does.
+        tx.focus(format!("{}-field", host.key()), true);
         true
     }
 

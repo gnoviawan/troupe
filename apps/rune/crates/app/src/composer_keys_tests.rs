@@ -72,6 +72,18 @@ fn typed(rt: &mut Runtime<State>, text: &str) {
     rt.frame(0.1);
 }
 
+/// ArrowUp or ArrowDown in the chat's field, as its key hook gets it. The view hands the key to
+/// the hook only while the field is enabled, which needs a host link these tests do not open.
+fn recall(rt: &mut Runtime<State>, key: Key) -> bool {
+    let mut took = false;
+    rt.update_if(|s, tx| {
+        took = s.composer_history_key(&host(), &KeyEvent { key: key.clone(), mods: Mods::default() }, tx);
+        took
+    });
+    rt.frame(0.1);
+    took
+}
+
 fn draft(rt: &Runtime<State>) -> String {
     rt.state.draft(&host()).map(|d| d.edit.text.clone()).unwrap_or_default()
 }
@@ -121,18 +133,18 @@ fn arrows_recall_earlier_prompts_and_give_back_the_draft() {
     with_history(&mut rt);
     crate::tests::tap(&mut rt, FIELD);
     typed(&mut rt, "dr");
-    press(&mut rt, Key::Up);
+    assert!(recall(&mut rt, Key::Up));
     assert_eq!(draft(&rt), "second", "the newest prompt first");
     assert_eq!(rt.state.history_position(&host()), Some((1, 2)));
     assert!(crate::tests::present(&rt, HINT), "History 1/2 shows");
-    press(&mut rt, Key::Up);
+    assert!(recall(&mut rt, Key::Up));
     assert_eq!(draft(&rt), "first");
     assert_eq!(rt.state.history_position(&host()), Some((2, 2)));
-    press(&mut rt, Key::Up);
+    assert!(recall(&mut rt, Key::Up));
     assert_eq!(draft(&rt), "first", "the oldest stays");
-    press(&mut rt, Key::Down);
+    assert!(recall(&mut rt, Key::Down));
     assert_eq!(draft(&rt), "second");
-    press(&mut rt, Key::Down);
+    assert!(recall(&mut rt, Key::Down));
     assert_eq!(draft(&rt), "dr", "past the newest the unsent draft comes back");
     assert_eq!(rt.state.history_position(&host()), None);
     assert!(!crate::tests::present(&rt, HINT));
@@ -143,13 +155,13 @@ fn an_edit_to_a_recalled_prompt_ends_the_browse() {
     let mut rt = desktop();
     with_history(&mut rt);
     crate::tests::tap(&mut rt, FIELD);
-    press(&mut rt, Key::Up);
+    assert!(recall(&mut rt, Key::Up));
     assert_eq!(draft(&rt), "second");
     typed(&mut rt, "!");
     assert_eq!(draft(&rt), "second!");
     assert_eq!(rt.state.history_position(&host()), None, "the edited text is the new draft");
-    press(&mut rt, Key::Down);
-    assert_eq!(draft(&rt), "second!", "ArrowDown no longer walks");
+    assert!(!recall(&mut rt, Key::Down), "ArrowDown no longer walks");
+    assert_eq!(draft(&rt), "second!");
 }
 
 #[test]
@@ -160,9 +172,8 @@ fn arrow_up_off_the_first_line_moves_the_caret_instead() {
         s.draft_mut(&host()).edit.insert("one\ntwo");
         true
     });
-    let key = |key: Key| KeyEvent { key, mods: Mods::default() };
-    assert!(!rt.state.composer_history_key(&host(), &key(Key::Up)), "the caret is on the second line");
-    assert!(!rt.state.composer_history_key(&host(), &key(Key::Down)), "no browse runs");
+    assert!(!recall(&mut rt, Key::Up), "the caret is on the second line");
+    assert!(!recall(&mut rt, Key::Down), "no browse runs");
     assert_eq!(draft(&rt), "one\ntwo");
 }
 
@@ -239,3 +250,5 @@ fn the_handle_moves_a_prompt_by_arrow_keys_and_by_drag() {
     rt.frame(0.3);
     assert_eq!(queue_ids(&rt.state), ["second", "third"], "a drag a row down moves it back");
 }
+
+
