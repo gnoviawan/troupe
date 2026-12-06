@@ -28,7 +28,20 @@ pub(super) async fn run_reader<St>(
     // (they would execute before the close lands) — the loop just waits for
     // the write loop to finish the handshake.
     let mut protocol_error = false;
-    while let Some(frame) = stream.next().await {
+    let route_dir = conn.challenge.as_ref().map(|c| c.remote_auth().dir().to_path_buf()).unwrap_or_default();
+    let mut routes = crate::web::auth::routes::subscribe(&route_dir);
+    loop {
+        let frame = tokio::select! {
+            frame = stream.next() => match frame { Some(frame) => frame, None => break },
+            changed = routes.changed() => {
+                if changed.is_err() { break; }
+                let payload = serde_json::to_value(troupe_protocol::ws::RoutesChanged { routes: routes.borrow_and_update().clone() }).expect("route event serializes");
+                if crate::web::auth::routes::permitted(conn.principal.as_ref(), conn.remote_auth.as_deref()) {
+                    out_tx.enqueue(Outbound::Event(SequencedEvent::new(None, 0, "routes.changed", payload))).await;
+                }
+                continue;
+            }
+        };
         let msg = match frame {
             Ok(msg) => msg,
             Err(error) => {

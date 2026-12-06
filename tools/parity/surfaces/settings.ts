@@ -3,8 +3,7 @@ import { ensureProject } from '../world'
 import { click, css, DASHBOARD, label, press, rclick, see, step, type } from './dsl'
 
 const openPreferences = click(label('Settings'))
-const page = (name: string) =>
-  click(css(`nav[aria-label="Settings pages"] >> role=button[name="${name}"s]`))
+const page = (name: string) => click(label(name))
 const PREFERENCES = step('b-preferences', [openPreferences], see('Preferences', 'Interface zoom'))
 
 /** An App Preferences page: its nav label and a text only that page paints. */
@@ -94,7 +93,18 @@ export const SETTINGS: Surface[] = [
   pref('browser', 'Browser', "Browser rules aren't available on this host."),
   pref('troupe-mcp', 'Troupe MCP', 'Let other AI apps use Troupe'),
   pref('shortcuts', 'Keyboard shortcuts', 'Reset all'),
-  pref('about', 'About', 'This Troupe server, logs for bug reports, and a full reset.'),
+  // Run this scenario with TROUPE_REMOTE_POLICY=off and =view-only; the
+  // seeded server inherits the policy and both clients must paint its literal notice.
+  pref(
+    'about',
+    'About',
+    'This Troupe server, logs for bug reports, and a full reset.',
+    process.env.TROUPE_REMOTE_POLICY === 'off'
+      ? see('Turned off by your administrator')
+      : process.env.TROUPE_REMOTE_POLICY === 'view-only'
+        ? see('Limited to view-only by your administrator')
+        : []
+  ),
   {
     id: 'settings.app-updates',
     area: 'settings',

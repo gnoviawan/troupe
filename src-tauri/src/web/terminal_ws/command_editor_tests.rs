@@ -426,6 +426,7 @@ async fn session_socket(
         state.clone(),
         std::net::SocketAddr::from(([127, 0, 0, 1], 0)),
         false,
+        "127.0.0.1".to_string(),
     ));
     peer.send_json(&serde_json::json!({"id":"auth", "type":"authenticate", "payload":{
         "protocolVersion":crate::web::ws::WS_PROTOCOL_VERSION, "deviceId":device, "clientInstanceId":"tab-1"}}));
@@ -670,6 +671,7 @@ async fn attach_lifecycle(
         state.clone(),
         std::net::SocketAddr::from(([127, 0, 0, 1], 0)),
         false,
+        "127.0.0.1".to_string(),
     ));
     peer.send_json(&serde_json::json!({"id":"auth", "type":"authenticate", "payload":{
         "protocolVersion":crate::web::ws::WS_PROTOCOL_VERSION, "deviceId":"late", "clientInstanceId":"tab-1"}}));

@@ -9,12 +9,14 @@
 
 import type { ServerSetupAnswers } from '@shared/types/server-setup.types'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { api, tauriRef, remotePolicyRef, retryServerRemotePolicyMock } = vi.hoisted(() => ({
   api: { getServerConfig: vi.fn(), validate: vi.fn(), applyServerConfig: vi.fn() },
   tauriRef: { current: false },
-  remotePolicyRef: { current: 'unrestricted' as 'unrestricted' | 'view-only' | 'off' },
+  remotePolicyRef: {
+    current: 'unrestricted' as 'unrestricted' | 'view-only' | 'off' | 'unresolved'
+  },
   retryServerRemotePolicyMock: vi.fn()
 }))
 
@@ -52,22 +54,27 @@ const CONFIG: ServerSetupAnswers = {
   updateIntervalSecs: 21600
 }
 
-describe('ServerSection', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-    tauriRef.current = false
-    remotePolicyRef.current = 'unrestricted'
-    api.getServerConfig.mockResolvedValue({
-      success: true,
-      data: { config: CONFIG, lanHost: '192.168.1.42' }
-    })
-    api.validate.mockResolvedValue({ success: true, data: { ok: true, fieldErrors: {} } })
-    api.applyServerConfig.mockResolvedValue({
-      success: true,
-      data: { ok: true, host: '0.0.0.0', port: 8080 }
-    })
+beforeEach(() => {
+  vi.clearAllMocks()
+  tauriRef.current = false
+  remotePolicyRef.current = 'unrestricted'
+  api.getServerConfig.mockResolvedValue({
+    success: true,
+    data: { config: CONFIG, lanHost: '192.168.1.42' }
   })
+  api.validate.mockResolvedValue({ success: true, data: { ok: true, fieldErrors: {} } })
+  api.applyServerConfig.mockResolvedValue({
+    success: true,
+    data: { ok: true, host: '0.0.0.0', port: 8080 }
+  })
+})
 
+afterEach(() => {
+  window.sessionStorage.clear()
+  vi.unstubAllGlobals()
+})
+
+describe('ServerSection', () => {
   it('renders nothing on the desktop runtime', () => {
     tauriRef.current = true
     const { container } = render(<ServerSection />)
@@ -145,4 +152,59 @@ describe('ServerSection', () => {
     )
     expect(api.getServerConfig).toHaveBeenCalledTimes(2)
   })
+})
+
+it.each([
+  ['off', 'Turned off by your administrator'],
+  ['view-only', 'Limited to view-only by your administrator'],
+  ['unresolved', null]
+] as const)('locks tunnel administration for %s', async (policy, copy) => {
+  remotePolicyRef.current = policy
+  api.getServerConfig.mockResolvedValue({ success: true, data: { config: CONFIG } })
+  render(<ServerSection />)
+  expect(await screen.findByRole('button', { name: 'Save and start tunnel' })).toBeDisabled()
+  if (copy) expect(screen.getAllByText(copy).length).toBeGreaterThan(0)
+})
+
+it('shares the auxiliary Named token on a fresh host-local mount', async () => {
+  remotePolicyRef.current = 'unrestricted'
+  api.getServerConfig.mockResolvedValue({ success: true, data: { config: CONFIG } })
+  window.sessionStorage.setItem('troupe.hostLocalToken', 'host-proof')
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => ({
+      ok: true,
+      json: async () => ({
+        success: true,
+        data: url.endsWith('/share')
+          ? {
+              tunnel: 'https://troupe.example.com#token=auxiliary-token'
+            }
+          : {
+              tunnelMode: {
+                mode: 'named',
+                tunnelId: 'abc',
+                credentialsFile: '/host/c.json',
+                hostname: 'troupe.example.com'
+              },
+              tunnel: 'https://troupe.example.com'
+            }
+      })
+    }))
+  )
+  render(<ServerSection />)
+  await waitFor(() =>
+    expect(screen.getByTestId('server-qr')).toHaveAttribute(
+      'data-value',
+      'https://troupe.example.com#token=auxiliary-token'
+    )
+  )
+  fireEvent.click(screen.getByRole('button', { name: /Copy.*link/i }))
+  await waitFor(() =>
+    expect(writeText).toHaveBeenCalledWith('https://troupe.example.com#token=auxiliary-token')
+  )
+  window.sessionStorage.clear()
+  vi.unstubAllGlobals()
 })

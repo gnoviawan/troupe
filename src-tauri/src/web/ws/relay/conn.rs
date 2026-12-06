@@ -8,8 +8,9 @@
 
 use std::sync::OnceLock;
 
-use troupe_protocol::ws::AcpAuthenticateReply;
+use troupe_protocol::ws::{AcpAuthenticateReply, DeviceAuthCapabilities};
 
+use crate::web::auth::principal::{state_refusal, DevicePrincipal, RemoteAuth, AUTH_STATUS_REQUEST, DEVICE_PENDING_CODE, DEVICE_PENDING_MESSAGE, DEVICE_REVOKED_CODE, DEVICE_REVOKED_MESSAGE};
 use crate::web::presence::PresenceGuard;
 
 use super::super::*;
@@ -98,12 +99,23 @@ pub(in crate::web::ws) struct ConnState {
     pub(in crate::web::ws) browser_principal: Arc<OnceLock<String>>,
     /// Capabilities resolved at `authenticate`, plus the connection's id.
     pub(in crate::web::ws) access: ConnectionAccess,
+    /// The device principal recorded by `authenticate`, distinct from the
+    /// tab-scoped client instance id.
+    pub(in crate::web::ws) principal: Option<DevicePrincipal>,
+    /// Shared with post-auth request handlers (first authenticate wins).
+    pub(in crate::web::ws) principal_shared: Arc<OnceLock<DevicePrincipal>>,
+    /// Shared in-memory registry of a signed-device socket.
+    pub(in crate::web::ws) remote_auth: Option<Arc<RemoteAuth>>,
     /// Registered subscriptions, shared with request tasks and the cleanup.
     pub(in crate::web::ws) subscriptions: Arc<Subscriptions>,
     /// Device presence, held for the connection's life: dropped with the read
     /// loop, so presence goes away exactly when the connection does.
     presence: Option<PresenceGuard>,
     pub(super) challenge: Option<crate::web::auth::challenge::Challenge>,
+    /// Removes this signed socket from pairing-notice delivery on teardown.
+    pub(in crate::web::ws) trust_registration: Option<crate::web::auth::pairing::TrustSocketRegistration>,
+    /// Removes this host-local socket from the pre-activation trust registry.
+    pub(in crate::web::ws) host_local_trust_registration: Option<crate::web::auth::pairing::HostLocalTrustRegistration>,
 }
 
 impl ConnState {
@@ -116,9 +128,14 @@ impl ConnState {
             identity: Arc::new(OnceLock::new()),
             browser_principal: Arc::new(OnceLock::new()),
             access,
+            principal: None,
+            principal_shared: Arc::new(OnceLock::new()),
+            remote_auth: None,
             subscriptions,
             presence: None,
             challenge: None,
+            trust_registration: None,
+            host_local_trust_registration: None,
         }
     }
 
@@ -154,6 +171,12 @@ pub(in crate::web::ws) struct HandlerEnv {
     /// The connection's authenticated identity; empty until `authenticate`
     /// succeeds (request tasks only run after it).
     pub(in crate::web::ws) identity: Arc<OnceLock<ClientIdentity>>,
+    /// The device/host principal resolved by authenticate.
+    pub(in crate::web::ws) principal: Arc<OnceLock<DevicePrincipal>>,
+    /// The host runtime that lazily retains the shared remote-device authenticator.
+    pub(in crate::web::ws) connections: crate::web::connection_runtime::ConnectionRuntime,
+    /// Signed-state dir carried by a legacy token gate when the runtime has none.
+    pub(in crate::web::ws) remote_auth_dir: Option<std::path::PathBuf>,
     pub(in crate::web::ws) browser_principal: Arc<OnceLock<String>>,
     /// The carrier the connection arrived on (the desktop's `store_*` requests
     /// claim the pending plugin-store import).
@@ -182,6 +205,12 @@ impl HandlerEnv {
             acp_install: state.acp_install.clone(),
             store: state.store.clone(),
             identity: Arc::clone(&conn.identity),
+            principal: Arc::clone(&conn.principal_shared),
+            connections: state.connections.clone(),
+            remote_auth_dir: state
+                .web_auth
+                .as_ref()
+                .and_then(|auth| auth.challenge_dir.get().cloned()),
             browser_principal: Arc::clone(&conn.browser_principal),
             carrier: conn.access.carrier(),
             web_auth: state.web_auth.clone(),
@@ -190,6 +219,59 @@ impl HandlerEnv {
             connection_id: conn.access.connection_id(),
         }
     }
+
+    /// Open the shared remote-device authenticator when a trust operation
+    /// needs it. The runtime retains that service for the host lifetime.
+    pub(in crate::web::ws) fn remote_auth(&self) -> Option<Arc<RemoteAuth>> {
+        self.connections.remote_auth().or_else(|| {
+            self.remote_auth_dir
+                .clone()
+                .and_then(|dir| RemoteAuth::shared(dir).ok())
+        })
+    }
+
+    /// The state directory a trust registration belongs to, without opening it.
+    pub(in crate::web::ws) fn remote_auth_state_dir(&self) -> Option<std::path::PathBuf> {
+        self.connections
+            .remote_auth_dir()
+            .cloned()
+            .or_else(|| self.remote_auth_dir.clone())
+    }
+}
+
+/// The registry-backed device gate. It runs before capabilities on every
+/// post-auth request: a device that authenticated while pending keeps the
+/// approval-only channel until it authenticates again, and an approved device
+/// is refused on the first request after its registry entry loses approval.
+fn device_gate_reply(request: &WsRequest, conn: &ConnState) -> Option<WsReply> {
+    let (device_id, _, authenticated_approval) = conn.principal.as_ref()?.signed_device()?;
+    let auth = conn.remote_auth.as_ref()?;
+    let state = auth.live_state(device_id);
+    if request.type_ == AUTH_STATUS_REQUEST {
+        if matches!(
+            state,
+            crate::web::auth::principal::LiveDeviceState::Approved
+                | crate::web::auth::principal::LiveDeviceState::Pending
+        ) {
+            return Some(match auth.status_payload(device_id) {
+                Ok(payload) => WsReply::ok(request.id.clone(), Some(payload)),
+                Err(_) => WsReply::err_with_code(request.id.clone(), DEVICE_REVOKED_CODE, DEVICE_REVOKED_MESSAGE),
+            });
+        }
+        let (code, message) = state_refusal(state).unwrap_or((DEVICE_REVOKED_CODE, DEVICE_REVOKED_MESSAGE));
+        return Some(WsReply::err_with_code(request.id.clone(), code, message));
+    }
+    if let Some((code, message)) = state_refusal(state) {
+        return Some(WsReply::err_with_code(request.id.clone(), code, message));
+    }
+    if matches!(authenticated_approval, crate::web::auth::registry::Approval::Pending) {
+        return Some(WsReply::err_with_code(
+            request.id.clone(),
+            DEVICE_PENDING_CODE,
+            DEVICE_PENDING_MESSAGE,
+        ));
+    }
+    None
 }
 
 /// Route one text frame. Pre-auth, only `authenticate` is served (inline: it
@@ -218,6 +300,9 @@ pub(in crate::web::ws) async fn dispatch_connection_text(
     };
     if !conn.authed {
         let reply = pre_auth_reply(&request, conn, env);
+        return env.out_tx.reply(reply).await;
+    }
+    if let Some(reply) = device_gate_reply(&request, conn) {
         return env.out_tx.reply(reply).await;
     }
     // A view-only connection is refused every mutation before any handler
@@ -418,11 +503,60 @@ fn pre_auth_reply(request: &WsRequest, conn: &mut ConnState, env: &HandlerEnv) -
     );
     // Capabilities are resolved ONCE, here (carrier + deployment flags + peer
     // + the host-local credential), and the device joins presence.
-    conn.access.grant(!v2 && host_credential_accepted(request, env));
+    let host_credential = !v2 && host_credential_accepted(request, env);
+    conn.access.grant(host_credential);
+    let pending_signed = signed.as_ref().is_some_and(|(device, _)| {
+        matches!(device.approval, crate::web::auth::registry::Approval::Pending)
+    });
     if let Some((device, _)) = &signed {
-        conn.access.restrict_device(matches!(device.access, crate::web::auth::registry::Access::ViewOnly));
+        conn.access.restrict_device(
+            matches!(device.access, crate::web::auth::registry::Access::ViewOnly) || pending_signed,
+        );
     }
     let caps = conn.access.capabilities();
+    let principal = if let Some((device, _)) = &signed {
+        DevicePrincipal::Device {
+            device_id: device.id.clone(),
+            access: device.access.clone(),
+            approval: device.approval.clone(),
+        }
+    } else if caps.host_local || conn.access.carrier() == Carrier::Ipc {
+        DevicePrincipal::HostLocal { device_id: validated.device_id.clone() }
+    } else {
+        DevicePrincipal::Legacy { device_id: validated.device_id.clone() }
+    };
+    let _ = conn.principal_shared.set(principal.clone());
+    conn.principal = Some(principal);
+    if signed.is_some() {
+        conn.remote_auth = conn.challenge.as_ref().map(|challenge| challenge.remote_auth());
+    }
+    let trust_principal = conn.principal.as_ref().cloned();
+    if let Some(principal) = trust_principal {
+        match principal {
+            DevicePrincipal::HostLocal { .. } => {
+                if let Some(dir) = env.remote_auth_state_dir() {
+                    conn.host_local_trust_registration = Some(
+                        crate::web::auth::pairing::register_host_local_socket(
+                            dir,
+                            conn.access.connection_id().to_string(),
+                            principal,
+                            env.out_tx.clone(),
+                        ),
+                    );
+                }
+            }
+            DevicePrincipal::Device { .. } => {
+                if let Some(auth) = conn.remote_auth.clone() {
+                    conn.trust_registration = auth.register_trust_socket(
+                        conn.access.connection_id().to_string(),
+                        principal,
+                        env.out_tx.clone(),
+                    );
+                }
+            }
+            DevicePrincipal::Legacy { .. } => {}
+        }
+    }
     let principal = if !caps.write {
         "remote-read-only"
     } else if caps.host_local {
@@ -436,20 +570,22 @@ fn pre_auth_reply(request: &WsRequest, conn: &mut ConnState, env: &HandlerEnv) -
     if conn.access.capabilities().host_local {
         claim_desktop_import(env.store.as_ref(), &validated);
     }
-    conn.presence = Some(
-        env.relay
-            .presence()
-            .register(&validated, conn.access.carrier()),
-    );
+    if !pending_signed {
+        conn.presence = Some(
+            env.relay
+                .presence()
+                .register(&validated, conn.access.carrier()),
+        );
+    }
     // First authenticate wins; the connection is authed from here on.
     let _ = conn.identity.set(validated);
     conn.authed = true;
     if let Some((_, mut reply)) = signed {
-        reply["capabilities"] = json!({"write":caps.write,"hostLocal":caps.host_local});
-        reply["historyMode"] = json!(env.history_mode);
-        reply["runtimePolicy"] = json!(resolved_runtime_policy());
-        reply["protocolVersion"] = json!(WS_PROTOCOL_VERSION);
-        return WsReply::ok(id, Some(reply));
+        reply.capabilities = DeviceAuthCapabilities { write: caps.write, host_local: caps.host_local };
+        reply.history_mode = Some(env.history_mode);
+        reply.runtime_policy = Some(resolved_runtime_policy());
+        reply.protocol_version = Some(WS_PROTOCOL_VERSION);
+        return ok_with_payload(id, &reply);
     }
     ok_with_payload(
         id,

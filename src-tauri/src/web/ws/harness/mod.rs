@@ -166,6 +166,7 @@ impl Host {
                     acp_catalog: None,
                     acp_install: None,
                     store,
+                    remote_auth_dir: self.state.connections.remote_auth_dir().cloned(),
                 });
                 (crate::web::ws::channel::WsChannelHost::new(state), scratch)
             })
@@ -201,7 +202,7 @@ impl Host {
             let _finished = Finished(done_tx);
             // The harness peer is a local, write-capable connection.
             let local_peer = SocketAddr::from(([127, 0, 0, 1], 0));
-            serve_socket(lease, carrier, state, local_peer, Carrier::Ws, false).await;
+            serve_socket(lease, carrier, state, local_peer, Carrier::Ws, false, local_peer.ip().to_string()).await;
         });
         Conn { peer, task, done }
     }
