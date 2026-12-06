@@ -85,9 +85,14 @@ impl State {
         if !self.launcher_ready(project_id) {
             return;
         }
+        let token_text = self.draft(host).map(|d| field::doc_of(&d.edit).display_text()).unwrap_or_default();
+        let chats = match self.mention_contexts(host, &token_text) {
+            crate::composer_mention_contexts::MentionContexts::Ready(chats) => chats,
+            crate::composer_mention_contexts::MentionContexts::Waiting => return,
+        };
         let Some(draft) = self.draft(host) else { return };
         let doc = field::doc_of(&draft.edit);
-        let send = match ui::composer::compose(&doc, &[], None, &draft.attachments) {
+        let send = match ui::composer::compose(&doc, &[], chats.as_ref(), &draft.attachments) {
             Ok(Some(send)) => send,
             Ok(None) => return,
             Err(e) => {
@@ -143,6 +148,7 @@ impl State {
             json!({ "config": config, "projectId": project_id })
         };
         let launch = Launch { project_id: project_id.clone(), config_id, cwd, send, pane, spawn, worktree_progress: None, worktree, handoff: None };
+        self.composer.launch_chats = chats;
         // The project folder's warm session becomes the chat, as `AgentLauncher` claims it
         // before `launchChat`: starting another agent would leave the warm one idle.
         if !quick
@@ -151,6 +157,8 @@ impl State {
         {
             log::info!("[launch] chat {session_id} on warm agent {agent_id}");
             self.install_claimed_chat(&session_id, &launch);
+            // The send already carries the contexts; a later relink must not reuse them.
+            self.composer.launch_chats = None;
             return self.open_launched_chat(session_id, launch);
         }
         self.composer.launching = Some(launch);
@@ -175,6 +183,7 @@ impl State {
     /// and its late replies are dropped, the agent they name killed
     /// ([`Self::cancelled_launch_replied`]).
     pub(crate) fn cancel_launch(&mut self, reason: &str) {
+        self.composer.launch_chats = None;
         let Some(launch) = self.composer.launching.take() else {
             return;
         };
@@ -231,6 +240,7 @@ impl State {
     /// launcher, where the draft still is (`rollbackLaunchPlaceholder`).
     pub(crate) fn launch_ended(&mut self) {
         self.composer.launching = None;
+        self.composer.launch_chats = None;
         if self.new_chat.quick == Some(QuickView::Starting) {
             self.new_chat.quick = Some(QuickView::Launcher);
         }
@@ -307,6 +317,7 @@ impl State {
             self.launch_ended();
             return log::warn!("[launch] the session reply names no session");
         };
+        self.composer.launch_chats = None;
         let Some(launch) = self.composer.launching.take() else {
             return;
         };
@@ -465,7 +476,8 @@ impl State {
         }
         let Some(draft) = self.draft(&host) else { return Ok(None) };
         let doc = field::doc_of(&draft.edit);
-        Ok(ui::composer::compose(&doc, &[], None, &draft.attachments).ok().flatten())
+        let chats = self.composer.launch_chats.as_ref();
+        Ok(ui::composer::compose(&doc, &[], chats, &draft.attachments).ok().flatten())
     }
 
     fn dispatch_launch(&mut self, session_id: String, send: Send) {

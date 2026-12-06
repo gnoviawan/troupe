@@ -90,6 +90,11 @@ mod composer;
 mod composer_agents;
 mod composer_attach;
 mod composer_fold;
+mod composer_mention_contexts;
+#[cfg(test)]
+mod composer_mention_contexts_tests;
+#[cfg(test)]
+mod composer_mention_launcher_tests;
 mod composer_mentions;
 mod host_motion;
 #[cfg(target_arch = "wasm32")]

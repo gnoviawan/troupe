@@ -104,7 +104,8 @@ pub fn dispatches<'a>(state: &'a model::acp::State, session_id: &str) -> Vec<Dis
 /// member (`SubagentGroup`, split at narration), what each running row's elapsed label reads
 /// and, for a group of two or more, its span's (`background::elapsed_step`: seconds under an
 /// hour, minutes after); and the milliseconds until the next label changes. Settled rows show a fixed total and a settled group a fixed span, so they
-/// add nothing, even in a turn that still runs. Nothing running, nothing ticks.
+/// add nothing, even in a turn that still runs. A running background command ticks its card
+/// and its Background row. Nothing running, nothing ticks.
 pub fn clock(state: &model::acp::State, session_id: &str, now: f64) -> (Vec<u64>, Option<f64>) {
     let messages = state.messages.get(session_id).map_or(&[][..], Vec::as_slice);
     let tools = state.tool_calls.get(session_id).map_or(&[][..], Vec::as_slice);
@@ -124,6 +125,11 @@ pub fn clock(state: &model::acp::State, session_id: &str, now: f64) -> (Vec<u64>
                 ticking.extend(span_ms(&members, now));
             }
         }
+    }
+    // A running background command's card and Background row tick too (`BackgroundCommandElapsed`);
+    // one with no start stamp has no elapsed time to count.
+    if let Some(session) = state.sessions.get(session_id) {
+        ticking.extend(super::background::commands(session).iter().filter(|c| c.running && c.started_ms > 0.0).map(|c| now - c.started_ms));
     }
     let (mut shown, mut next): (Vec<u64>, Option<f64>) = (Vec::new(), None);
     for ms in ticking {
