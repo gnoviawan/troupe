@@ -369,6 +369,7 @@ fn pending_device_cap_is_literal() {
             public_spki: KEY.into(),
             credential_hash: "hash".into(),
             revoked: false,
+            approval_code_hash: None,
         })
         .collect();
     registry.save(dir.path()).unwrap();

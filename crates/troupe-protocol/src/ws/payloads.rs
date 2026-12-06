@@ -560,6 +560,81 @@ pub struct DevicePairedEvent {
     pub approval_code: Option<String>,
 }
 
+/// `devices.list` request payload: no fields.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DevicesListPayload {}
+
+/// `devices.list` reply payload: public device records only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(transparent)]
+pub struct DevicesListReply(pub Vec<DevicePublic>);
+
+/// `devices.revoke` request payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DevicesRevokePayload {
+    pub device_id: String,
+}
+
+/// `devices.revoke` reply payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DevicesRevokeReply {
+    pub device_id: String,
+    pub revoked: True,
+}
+
+/// `devices.approve` request payload. `approval_code` is the six-digit
+/// human-comparison code issued at pairing, not an authentication secret.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DevicesApprovePayload {
+    pub device_id: String,
+    pub approval_code: String,
+    pub access: DeviceAccess,
+}
+
+impl std::fmt::Debug for DevicesApprovePayload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DevicesApprovePayload")
+            .field("device_id", &self.device_id)
+            .field("approval_code", &"<redacted>")
+            .field("access", &self.access)
+            .finish()
+    }
+}
+
+/// `devices.reject` request payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DevicesRejectPayload {
+    pub device_id: String,
+}
+
+/// `devices.reject` reply payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DevicesRejectReply {
+    pub device_id: String,
+    pub rejected: True,
+}
+
+/// `device.approved` event payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceApprovedEvent {
+    pub device_id: String,
+    pub access: DeviceAccess,
+}
+
+/// `device.revoked` event payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceRevokedEvent {
+    pub device_id: String,
+}
+
 #[derive(Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceAuthenticateReply {

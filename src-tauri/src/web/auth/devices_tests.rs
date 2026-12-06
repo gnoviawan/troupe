@@ -1,0 +1,200 @@
+use super::*;
+use crate::web::auth::principal::DevicePrincipal;
+use crate::web::auth::registry::{Access, Approval, Credential, Device, DeviceRegistry};
+
+fn device(id: &str, access: Access, approval: Approval, code: Option<&str>) -> Device {
+    Device {
+        id: id.into(),
+        name: format!("Device {id}"),
+        platform: "test".into(),
+        first_seen: 1,
+        last_seen: 2,
+        access,
+        approval,
+        public_spki: "device-public-key".into(),
+        credential_hash: Credential::generate().unwrap().hash(),
+        revoked: false,
+        approval_code_hash: code.map(approval_code_hash),
+    }
+}
+
+fn auth_with(devices: Vec<Device>) -> (tempfile::TempDir, std::sync::Arc<RemoteAuth>) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut registry = DeviceRegistry::load(dir.path()).unwrap();
+    registry.devices = devices;
+    registry.save(dir.path()).unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    (dir, auth)
+}
+
+fn persisted_device(dir: &tempfile::TempDir, device_id: &str) -> Device {
+    DeviceRegistry::load(dir.path())
+        .unwrap()
+        .devices
+        .into_iter()
+        .find(|device| device.id == device_id)
+        .unwrap()
+}
+
+fn assert_memory_matches_disk(auth: &RemoteAuth, dir: &tempfile::TempDir, device_id: &str) -> Device {
+    let memory = auth.device(device_id).unwrap();
+    let disk = persisted_device(dir, device_id);
+    assert_eq!(
+        serde_json::to_value(&memory).unwrap(),
+        serde_json::to_value(&disk).unwrap()
+    );
+    memory
+}
+
+#[test]
+fn approve_post_rename_sync_failure_reconciles_memory_and_disk() {
+    let (dir, auth) = auth_with(vec![device(
+        "device-approve-fault",
+        Access::ViewOnly,
+        Approval::Pending,
+        Some("123456"),
+    )]);
+    crate::web::auth::persistence::fail_next_directory_sync();
+    let approved = approve_device(&auth, "device-approve-fault", "123456", Access::FullControl).unwrap();
+    assert_eq!(approved.approval, troupe_protocol::ws::DeviceApproval::Approved);
+    let memory = assert_memory_matches_disk(&auth, &dir, "device-approve-fault");
+    assert_eq!(memory.approval, Approval::Approved);
+    assert_eq!(memory.access, Access::FullControl);
+    assert!(memory.approval_code_hash.is_none());
+}
+
+#[test]
+fn reject_post_rename_sync_failure_reconciles_memory_and_disk() {
+    let (dir, auth) = auth_with(vec![device(
+        "device-reject-fault",
+        Access::FullControl,
+        Approval::Pending,
+        Some("123456"),
+    )]);
+    crate::web::auth::persistence::fail_next_directory_sync();
+    reject_device(&auth, "device-reject-fault").unwrap();
+    let memory = assert_memory_matches_disk(&auth, &dir, "device-reject-fault");
+    assert_eq!(memory.approval, Approval::Rejected);
+    assert!(memory.approval_code_hash.is_none());
+}
+
+#[test]
+fn public_projection_contains_no_key_or_hash_literals() {
+    let (_dir, auth) = auth_with(vec![device(
+        "device-public",
+        Access::FullControl,
+        Approval::Approved,
+        Some("123456"),
+    )]);
+    let json = serde_json::to_string(&list_devices(&auth)).unwrap();
+    assert_eq!(
+        json,
+        r#"[{"id":"device-public","name":"Device device-public","platform":"test","firstSeen":1,"lastSeen":2,"access":"full-control","approval":"approved","revoked":false}]"#
+    );
+    for secret in ["publicSpki", "credentialHash", "approvalCodeHash", "device-public-key"] {
+        assert!(!json.contains(secret), "{json}");
+    }
+}
+
+#[test]
+fn existing_registry_json_without_approval_hash_still_loads() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut registry = DeviceRegistry::load(dir.path()).unwrap();
+    registry.devices = vec![device(
+        "legacy-device",
+        Access::FullControl,
+        Approval::Approved,
+        None,
+    )];
+    registry.save(dir.path()).unwrap();
+    let raw = std::fs::read_to_string(dir.path().join("remote/devices.json")).unwrap();
+    assert!(!raw.contains("approvalCodeHash"), "{raw}");
+    let registry = DeviceRegistry::load(dir.path()).unwrap();
+    assert_eq!(registry.devices.len(), 1);
+    assert!(registry.devices[0].approval_code_hash.is_none());
+}
+
+#[test]
+fn approve_requires_the_literal_pairing_code_and_clears_it() {
+    let (_dir, auth) = auth_with(vec![device(
+        "device-pending",
+        Access::ViewOnly,
+        Approval::Pending,
+        Some("123456"),
+    )]);
+    assert_eq!(
+        approve_device(&auth, "device-pending", "654321", Access::FullControl).unwrap_err(),
+        ManagementError {
+            code: DEVICE_APPROVAL_CODE_INVALID_CODE,
+            message: DEVICE_APPROVAL_CODE_INVALID_MESSAGE,
+        }
+    );
+    let approved = approve_device(&auth, "device-pending", "123456", Access::FullControl).unwrap();
+    assert_eq!(approved.id, "device-pending");
+    assert_eq!(approved.approval, troupe_protocol::ws::DeviceApproval::Approved);
+    assert_eq!(approved.access, troupe_protocol::ws::DeviceAccess::FullControl);
+    let stored = auth.device("device-pending").unwrap();
+    assert!(stored.approval_code_hash.is_none());
+    assert_eq!(
+        approve_device(&auth, "device-pending", "123456", Access::FullControl).unwrap_err().code,
+        DEVICE_NOT_PENDING_CODE
+    );
+}
+
+#[test]
+fn reject_is_permanent_and_authentication_state_is_rejected() {
+    let (_approved_dir, approved_auth) = auth_with(vec![device(
+        "device-approved",
+        Access::FullControl,
+        Approval::Approved,
+        None,
+    )]);
+    assert_eq!(
+        reject_device(&approved_auth, "device-approved").unwrap_err().code,
+        DEVICE_NOT_PENDING_CODE
+    );
+    let (_dir, auth) = auth_with(vec![device(
+        "device-reject",
+        Access::FullControl,
+        Approval::Pending,
+        Some("123456"),
+    )]);
+    reject_device(&auth, "device-reject").unwrap();
+    reject_device(&auth, "device-reject").unwrap();
+    assert_eq!(auth.live_state("device-reject"), crate::web::auth::principal::LiveDeviceState::Rejected);
+    assert!(auth.device("device-reject").unwrap().approval_code_hash.is_none());
+    assert_eq!(
+        approve_device(&auth, "device-reject", "123456", Access::FullControl).unwrap_err().code,
+        DEVICE_NOT_PENDING_CODE
+    );
+}
+
+#[test]
+fn manager_permission_matrix_uses_live_registry_state() {
+    let full = device("device-full", Access::FullControl, Approval::Approved, None);
+    let view = device("device-view", Access::ViewOnly, Approval::Approved, None);
+    let pending = device("device-pending", Access::FullControl, Approval::Pending, Some("123456"));
+    let (_dir, auth) = auth_with(vec![full, view, pending]);
+    let principal = |id: &str| {
+        let device = auth.device(id).unwrap();
+        DevicePrincipal::Device {
+            device_id: device.id,
+            access: device.access,
+            approval: device.approval,
+        }
+    };
+    assert_eq!(ensure_manager(&DevicePrincipal::HostLocal { device_id: "host".into() }, &auth), Ok(()));
+    assert_eq!(ensure_manager(&principal("device-full"), &auth), Ok(()));
+    for id in ["device-view", "device-pending"] {
+        assert_ne!(ensure_manager(&principal(id), &auth), Ok(()), "{id}");
+    }
+    auth.revoke("device-full").unwrap();
+    assert_eq!(
+        ensure_manager(&principal("device-full"), &auth).unwrap_err().code,
+        crate::web::auth::principal::DEVICE_REVOKED_CODE
+    );
+    assert_eq!(
+        ensure_manager(&DevicePrincipal::Legacy { device_id: "legacy".into() }, &auth).unwrap_err().code,
+        DEVICE_MANAGEMENT_FORBIDDEN_CODE
+    );
+}

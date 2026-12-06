@@ -28,6 +28,7 @@ fn string_field_rejects_empty_and_missing() {
 fn context_authorize_and_detach_roundtrip() {
     let mut ctx = ConnectionContext {
         challenge: None,
+        device_cancellation: None,
         authorized: Arc::new(RwLock::new(HashMap::new())),
         attaching: Default::default(),
         attachments: HashMap::new(),
@@ -184,6 +185,7 @@ fn capability_policy(
 pub(super) fn gate_test_ctx(authed: bool) -> ConnectionContext {
     ConnectionContext {
         challenge: None,
+        device_cancellation: None,
         authorized: Arc::new(RwLock::new(HashMap::new())),
         attaching: Default::default(),
         attachments: HashMap::new(),
@@ -497,6 +499,7 @@ async fn connection_detach_aborts_attachment_and_clears_authorization() {
     // PtyManager seam and is covered in CI integration, not here.
     let mut ctx = ConnectionContext {
         challenge: None,
+        device_cancellation: None,
         authorized: Arc::new(RwLock::new(HashMap::new())),
         attaching: Default::default(),
         attachments: HashMap::new(),
@@ -2174,4 +2177,172 @@ async fn ungated_loopback_terminal_host_sends_auth_challenge() {
     let challenge = terminal_auth_challenge(&mut peer).await;
     assert_eq!(challenge["payload"]["hostId"].as_str().unwrap().len(), 36);
     task.abort();
+}
+
+
+#[tokio::test(start_paused = true)]
+async fn revoke_ack_waits_for_slow_terminal_teardown_and_preserves_pty() {
+    use crate::web::ws::harness::wire::{request, send_request};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = crate::web::ws::harness::Host::new(|_, _| {});
+    host.state.connections = crate::web::connection_runtime::ConnectionRuntime::default()
+        .with_remote_auth_dir(dir.path().to_path_buf());
+
+    let admin_device = crate::web::auth::challenge::register_signed_test_device_with_access(
+        dir.path(),
+        "revoke-ack-admin",
+        "admin-credential",
+        crate::web::auth::registry::Approval::Approved,
+        crate::web::auth::registry::Access::FullControl,
+    );
+    let target_device = crate::web::auth::challenge::register_signed_test_device_with_access(
+        dir.path(),
+        "revoke-ack-target",
+        "target-credential",
+        crate::web::auth::registry::Approval::Approved,
+        crate::web::auth::registry::Access::FullControl,
+    );
+
+    let mut admin = host.connect().peer;
+    let challenge = admin.wait_event("authChallenge").await;
+    let authenticated = request(
+        &mut admin,
+        "admin-auth",
+        "authenticate",
+        admin_device.payload(&challenge["payload"]),
+    )
+    .await;
+    assert_eq!(authenticated["ok"], true, "{authenticated}");
+
+    let (mut target, target_task) = serve_carrier(&host.state);
+    let challenge = terminal_auth_challenge(&mut target).await;
+    target.send_json(&json!({
+        "id":"target-auth",
+        "type":"authenticate",
+        "payload":target_device.payload(&challenge["payload"]),
+    }));
+    assert_eq!(terminal_reply(&mut target, "target-auth").await["success"], true);
+
+    target.send_json(&json!({
+        "id":"spawn",
+        "type":"spawn",
+        "commandId":"revoke-ack-spawn",
+        "payload":{"projectId":"revoke-ack-project"},
+    }));
+    let spawned = terminal_reply(&mut target, "spawn").await;
+    assert_eq!(spawned["success"], true, "{spawned}");
+    let terminal_id = spawned["data"]["id"].as_str().unwrap().to_string();
+    let claim = spawned["data"]["claim"].as_str().unwrap().to_string();
+    target.send_json(&json!({
+        "id":"attach",
+        "type":"attach",
+        "payload":{"terminalId":terminal_id,"claim":claim,"lastSeq":0},
+    }));
+    assert_eq!(terminal_reply(&mut target, "attach").await["success"], true);
+    assert_eq!(live_attachments(&host.state, &terminal_id), 1);
+
+    // The terminal writer is stuck behind a peer that stopped draining, so
+    // revocation close/teardown is observably slow instead of instantaneous.
+    target.stall_writes();
+    send_request(&admin, "revoke", "devices.revoke", json!({"deviceId":"revoke-ack-target"}));
+    admin.read_for(Duration::from_millis(50)).await;
+    assert_eq!(live_attachments(&host.state, &terminal_id), 1);
+    assert!(
+        !admin.arrivals.contains(&"reply:revoke".to_string()),
+        "revoke was acknowledged while the terminal attachment still existed: {:?}",
+        admin.arrivals,
+    );
+
+    admin.read_for(Duration::from_millis(150)).await;
+    assert!(
+        admin.arrivals.contains(&"reply:revoke".to_string()),
+        "revoke acknowledgement missing after the bounded terminal close: {:?}",
+        admin.arrivals,
+    );
+    assert_eq!(live_attachments(&host.state, &terminal_id), 0);
+    assert!(host.state.pty.get(&terminal_id).is_some(), "revocation killed the PTY");
+    tokio::time::timeout(Duration::from_secs(5), target_task)
+        .await
+        .expect("terminal connection did not finish")
+        .expect("terminal task panicked");
+}
+
+#[tokio::test]
+async fn revocation_cancels_only_target_terminal_and_detaches_without_killing_pty() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = signed_terminal_state(dir.path());
+
+    let (mut target, target_task) = serve_carrier(&state);
+    let challenge = terminal_auth_challenge(&mut target).await;
+    let target_device = crate::web::auth::challenge::register_signed_test_device(
+        dir.path(),
+        "terminal-revoke-target",
+        "target-credential",
+        crate::web::auth::registry::Approval::Approved,
+    );
+    target.send_json(&json!({"id":"target-auth","type":"authenticate","payload":target_device.payload(&challenge["payload"])}));
+    assert_eq!(terminal_reply(&mut target, "target-auth").await["success"], true);
+
+    let (mut survivor, survivor_task) = serve_carrier(&state);
+    let challenge = terminal_auth_challenge(&mut survivor).await;
+    let survivor_device = crate::web::auth::challenge::register_signed_test_device(
+        dir.path(),
+        "terminal-revoke-survivor",
+        "survivor-credential",
+        crate::web::auth::registry::Approval::Approved,
+    );
+    survivor.send_json(&json!({"id":"survivor-auth","type":"authenticate","payload":survivor_device.payload(&challenge["payload"])}));
+    assert_eq!(terminal_reply(&mut survivor, "survivor-auth").await["success"], true);
+
+    target.send_json(&json!({"id":"spawn","type":"spawn","commandId":"terminal-revoke-spawn","payload":{"projectId":"revocation-project"}}));
+    let spawned = terminal_reply(&mut target, "spawn").await;
+    assert_eq!(spawned["success"], true, "{spawned}");
+    let terminal_id = spawned["data"]["id"].as_str().unwrap().to_string();
+    let claim = spawned["data"]["claim"].as_str().unwrap().to_string();
+    target.send_json(&json!({"id":"attach","type":"attach","payload":{"terminalId":terminal_id,"claim":claim,"lastSeq":0}}));
+    assert_eq!(terminal_reply(&mut target, "attach").await["success"], true);
+    assert_eq!(live_attachments(&state, &terminal_id), 1);
+
+    // The survivor attaches to the same live PTY through the shared claim
+    // offered by `list_preserved`; revocation must detach only the target's
+    // forwarding attachment and leave this one streaming.
+    survivor.send_json(&json!({"id":"survivor-list-before","type":"list_preserved","payload":{"projectId":"revocation-project"}}));
+    let listed = terminal_reply(&mut survivor, "survivor-list-before").await;
+    assert_eq!(listed["success"], true, "{listed}");
+    let survivor_claim = listed["data"]["terminals"][0]["claim"].as_str().unwrap().to_string();
+    survivor.send_json(&json!({"id":"survivor-attach","type":"attach","payload":{"terminalId":terminal_id,"claim":survivor_claim,"lastSeq":0}}));
+    assert_eq!(terminal_reply(&mut survivor, "survivor-attach").await["success"], true);
+    assert_eq!(live_attachments(&state, &terminal_id), 2);
+
+    let registry = crate::web::auth::principal::RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    registry.revoke("terminal-revoke-target").unwrap();
+    registry.cancel_device_sockets_except("terminal-revoke-target", None);
+
+    assert_eq!(target.wait_close().await, Some((4001, "DEVICE_REVOKED".to_string())));
+    tokio::time::timeout(Duration::from_secs(5), target_task)
+        .await
+        .expect("revoked terminal connection did not end")
+        .expect("terminal task panicked");
+    assert_eq!(live_attachments(&state, &terminal_id), 1, "target detached; survivor attachment remains");
+    assert!(state.pty.get(&terminal_id).is_some(), "revocation must preserve the PTY");
+
+    survivor.send_json(&json!({"id":"survivor-write","type":"write","commandId":"terminal-revoke-write","payload":{"terminalId":terminal_id,"data":"echo survivor-stream\r"}}));
+    let write = terminal_reply(&mut survivor, "survivor-write").await;
+    assert_eq!(write["success"], true, "{write}");
+    let saw_output = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let frame = survivor.next_frame().await;
+            let Some(Message::Text(text)) = frame else { continue };
+            let value: Value = serde_json::from_str(&text).unwrap();
+            if value["type"] == "data" && value["terminalId"] == terminal_id {
+                let bytes: Vec<u8> = serde_json::from_value(value["data"].clone()).unwrap();
+                if String::from_utf8_lossy(&bytes).contains("survivor-stream") {
+                    return true;
+                }
+            }
+        }
+    }).await.unwrap_or(false);
+    assert!(saw_output, "survivor stopped receiving terminal output");
+    survivor_task.abort();
 }

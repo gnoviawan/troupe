@@ -6,6 +6,16 @@ pub enum Error { Io(io::Error), Corrupt, UnknownVersion, UnsafePath, Crypto, Mis
 impl From<io::Error> for Error { fn from(e: io::Error) -> Self { Self::Io(e) } }
 pub type Result<T> = std::result::Result<T, Error>;
 
+#[cfg(test)]
+thread_local! {
+    static FAIL_NEXT_DIRECTORY_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+pub(crate) fn fail_next_directory_sync() {
+    FAIL_NEXT_DIRECTORY_SYNC.with(|fail| fail.set(true));
+}
+
 fn validate_dir(path: &Path) -> Result<()> {
     let metadata = fs::symlink_metadata(path)?;
     if !metadata.is_dir() || metadata.file_type().is_symlink() {
@@ -100,7 +110,13 @@ pub(crate) fn write<T: Serialize>(path: &Path, value: &T, first: bool) -> Result
         file.sync_all()?;
         drop(file);
         if first { fs::hard_link(&temp, path)?; } else { fs::rename(&temp, path)?; }
-        #[cfg(unix)] fs::File::open(path.parent().ok_or(Error::UnsafePath)?)?.sync_all()?;
+        #[cfg(unix)] {
+            #[cfg(test)]
+            if FAIL_NEXT_DIRECTORY_SYNC.with(|fail| fail.replace(false)) {
+                Err(Error::Io(io::Error::other("injected directory sync failure")))?;
+            }
+            fs::File::open(path.parent().ok_or(Error::UnsafePath)?)?.sync_all()?;
+        }
         Ok(())
     })();
     let _ = fs::remove_file(temp);

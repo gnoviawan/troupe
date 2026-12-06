@@ -16,6 +16,8 @@ pub struct Device {
     pub id: String, pub name: String, pub platform: String,
     pub first_seen: u64, pub last_seen: u64, pub access: Access, pub approval: Approval,
     pub public_spki: String, pub credential_hash: String, pub revoked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_code_hash: Option<String>,
 }
 impl std::fmt::Debug for Device {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("Device([REDACTED])") }
@@ -98,7 +100,30 @@ impl DeviceRegistry {
     }
     pub fn save(&self, dir: &Path) -> Result<()> { persistence::write(&persistence::remote(dir)?.join("devices.json"), self, false) }
     fn change(&mut self, dir: &Path, edit: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
-        let mut next = self.clone(); edit(&mut next)?; next.save(dir)?; *self = next; Ok(())
+        let mut next = self.clone();
+        edit(&mut next)?;
+        match next.save(dir) {
+            Ok(()) => {
+                *self = next;
+                Ok(())
+            }
+            Err(error) => {
+                // `save` can fail after its rename already committed the new
+                // registry (the directory sync is fallible). Re-read the
+                // durable file before answering: when it carries exactly this
+                // mutation the operation committed and memory must match it;
+                // otherwise memory still converges to the durable state while
+                // the caller receives the original failure.
+                if let Ok(persisted) = Self::load(dir) {
+                    let committed = serde_json::to_value(&persisted).ok() == serde_json::to_value(&next).ok();
+                    *self = persisted;
+                    if committed {
+                        return Ok(());
+                    }
+                }
+                Err(error)
+            }
+        }
     }
     pub fn upsert(&mut self, dir: &Path, device: Device) -> Result<()> {
         self.change(dir, |s| { s.devices.retain(|d| d.id != device.id); s.devices.push(device); Ok(()) })
@@ -107,7 +132,21 @@ impl DeviceRegistry {
         self.change(dir, |s| { s.device(id)?.revoked = true; Ok(()) })
     }
     pub fn approve(&mut self, dir: &Path, id: &str, access: Access) -> Result<()> {
-        self.change(dir, |s| { let d = s.device(id)?; d.approval = Approval::Approved; d.access = access; Ok(()) })
+        self.change(dir, |s| {
+            let d = s.device(id)?;
+            d.approval = Approval::Approved;
+            d.access = access;
+            d.approval_code_hash = None;
+            Ok(())
+        })
+    }
+    pub fn reject(&mut self, dir: &Path, id: &str) -> Result<()> {
+        self.change(dir, |s| {
+            let d = s.device(id)?;
+            d.approval = Approval::Rejected;
+            d.approval_code_hash = None;
+            Ok(())
+        })
     }
     pub fn touch_last_seen(&mut self, dir: &Path, id: &str, time: u64) -> Result<()> {
         self.change(dir, |s| { s.device(id)?.last_seen = time; Ok(()) })

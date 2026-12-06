@@ -104,6 +104,10 @@ fn every_ws_request_round_trips() {
             WsRequestType::PairingCreate => {
                 let _ = round_trip::<PairingCreatePayload>(&label, body);
             }
+            WsRequestType::DevicesList => drop(round_trip::<DevicesListPayload>(&label, body)),
+            WsRequestType::DevicesRevoke => drop(round_trip::<DevicesRevokePayload>(&label, body)),
+            WsRequestType::DevicesApprove => drop(round_trip::<DevicesApprovePayload>(&label, body)),
+            WsRequestType::DevicesReject => drop(round_trip::<DevicesRejectPayload>(&label, body)),
             WsRequestType::SshSessionRespondHostKey => {
                 drop(round_trip::<SshHostKeyAnswer>(&label, body));
             }
@@ -122,6 +126,10 @@ fn check_reply_payload(name: &str, label: &str, body: &Value) {
         "authenticate" => drop(round_trip::<AcpAuthenticateReply>(label, body)),
         "get_auth_status" => drop(round_trip::<DeviceAuthStatus>(label, body)),
         "pairing.create" => drop(round_trip::<PairingCreateReply>(label, body)),
+        "devices.list" => drop(round_trip::<DevicesListReply>(label, body)),
+        "devices.revoke" => drop(round_trip::<DevicesRevokeReply>(label, body)),
+        "devices.approve" => drop(round_trip::<DevicePublic>(label, body)),
+        "devices.reject" => drop(round_trip::<DevicesRejectReply>(label, body)),
         "subscribe" | "open_persisted_session" => {
             drop(round_trip::<SessionSubscribeReply>(label, body));
         }
@@ -214,6 +222,12 @@ fn every_ws_event_round_trips() {
         }
         if event.kind == WsEventType::DevicePaired {
             round_trip::<DevicePairedEvent>(&label, &event.payload);
+        }
+        if event.kind == WsEventType::DeviceApproved {
+            round_trip::<DeviceApprovedEvent>(&label, &event.payload);
+        }
+        if event.kind == WsEventType::DeviceRevoked {
+            round_trip::<DeviceRevokedEvent>(&label, &event.payload);
         }
     }
 }
@@ -442,6 +456,20 @@ fn pairing_create_reply_debug_redacts_the_one_time_url() {
     assert!(!rendered.contains("pairing-plaintext-secret"), "{rendered}");
     assert!(rendered.contains("<redacted>"), "{rendered}");
     assert!(rendered.contains("123456"), "{rendered}");
+}
+
+
+#[test]
+fn devices_approve_payload_debug_redacts_the_approval_code() {
+    let payload = DevicesApprovePayload {
+        device_id: "device-to-approve".to_string(),
+        approval_code: "123456".to_string(),
+        access: DeviceAccess::FullControl,
+    };
+    let rendered = format!("{payload:?}");
+    assert!(!rendered.contains("123456"), "{rendered}");
+    assert!(rendered.contains("<redacted>"), "{rendered}");
+    assert!(rendered.contains("device-to-approve"), "{rendered}");
 }
 
 #[test]

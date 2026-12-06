@@ -511,6 +511,19 @@
       "enum": ["pending", "approved", "rejected"],
       "type": "string"
     },
+    "DeviceApprovedEvent": {
+      "description": "`device.approved` event payload.",
+      "properties": {
+        "access": {
+          "$ref": "#/$defs/DeviceAccess"
+        },
+        "deviceId": {
+          "type": "string"
+        }
+      },
+      "required": ["deviceId", "access"],
+      "type": "object"
+    },
     "DeviceAuthCapabilities": {
       "description": "The write and host-local capabilities resolved for one authenticated socket.",
       "properties": {
@@ -688,6 +701,95 @@
         "approval",
         "revoked"
       ],
+      "type": "object"
+    },
+    "DeviceRevokedEvent": {
+      "description": "`device.revoked` event payload.",
+      "properties": {
+        "deviceId": {
+          "type": "string"
+        }
+      },
+      "required": ["deviceId"],
+      "type": "object"
+    },
+    "DevicesApprovePayload": {
+      "additionalProperties": false,
+      "description": "`devices.approve` request payload. `approval_code` is the six-digit\nhuman-comparison code issued at pairing, not an authentication secret.",
+      "properties": {
+        "access": {
+          "$ref": "#/$defs/DeviceAccess"
+        },
+        "approvalCode": {
+          "type": "string"
+        },
+        "deviceId": {
+          "type": "string"
+        }
+      },
+      "required": ["deviceId", "approvalCode", "access"],
+      "type": "object"
+    },
+    "DevicesListPayload": {
+      "additionalProperties": false,
+      "description": "`devices.list` request payload: no fields.",
+      "type": "object"
+    },
+    "DevicesListReply": {
+      "description": "`devices.list` reply payload: public device records only.",
+      "items": {
+        "$ref": "#/$defs/DevicePublic"
+      },
+      "type": "array"
+    },
+    "DevicesRejectPayload": {
+      "additionalProperties": false,
+      "properties": {
+        "deviceId": {
+          "type": "string"
+        }
+      },
+      "required": ["deviceId"],
+      "type": "object",
+      "description": "`devices.reject` request payload."
+    },
+    "DevicesRejectReply": {
+      "description": "`devices.reject` reply payload.",
+      "properties": {
+        "deviceId": {
+          "type": "string"
+        },
+        "rejected": {
+          "type": "boolean",
+          "const": true
+        }
+      },
+      "required": ["deviceId", "rejected"],
+      "type": "object"
+    },
+    "DevicesRevokePayload": {
+      "additionalProperties": false,
+      "properties": {
+        "deviceId": {
+          "type": "string"
+        }
+      },
+      "required": ["deviceId"],
+      "type": "object",
+      "description": "`devices.revoke` request payload."
+    },
+    "DevicesRevokeReply": {
+      "description": "`devices.revoke` reply payload.",
+      "properties": {
+        "deviceId": {
+          "type": "string"
+        },
+        "revoked": {
+          "type": "boolean",
+          "const": true
+        }
+      },
+      "required": ["deviceId", "revoked"],
       "type": "object"
     },
     "FsWatchChangeDelta": {
@@ -2580,7 +2682,9 @@
         "antigravity_limit_action",
         "authChallenge",
         "routes.changed",
-        "device.paired"
+        "device.paired",
+        "device.approved",
+        "device.revoked"
       ],
       "type": "string"
     },
@@ -2687,6 +2791,10 @@
         "authenticate",
         "get_auth_status",
         "pairing.create",
+        "devices.list",
+        "devices.revoke",
+        "devices.approve",
+        "devices.reject",
         "authenticate_agent",
         "logout_agent",
         "delete_agent_session",
