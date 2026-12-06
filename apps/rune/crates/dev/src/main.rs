@@ -32,9 +32,11 @@ fn config() -> Option<client::Config> {
 }
 
 fn main() {
+    let hash = std::env::var("TROUPE_ROUTE").unwrap_or_default();
     let launch = Launch {
         config: config(),
-        route: Route::from_hash(&std::env::var("TROUPE_ROUTE").unwrap_or_default()),
+        route: Route::from_hash(&hash),
+        hash,
     };
     automation::install_with(troupe_app::app(launch), troupe_canvas::CanvasCompositor::new()).run();
 }
