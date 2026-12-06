@@ -72,6 +72,10 @@ impl Sessions {
         log::info!("Signed HTTP device session issued");
         Ok(serde_json::json!({"session":token,"expiresAt":expires}))
     }
+    pub fn drop_device(&self, device_id: &str) {
+        self.sessions.lock().retain(|session| session.device_id != device_id);
+    }
+
     pub fn resolve(&self, token: &str) -> Result<Device, &'static str> {
         self.resolve_at(token, now())
     }

@@ -4,6 +4,7 @@ use std::sync::{Arc, OnceLock, Weak};
 
 use parking_lot::{Mutex, RwLock};
 use serde_json::Value;
+use tokio_util::sync::CancellationToken;
 
 use super::identity::HostIdentity;
 use super::persistence::{Error, Result};
@@ -66,12 +67,35 @@ pub enum LiveDeviceState {
 /// the crash-safe files; after that every socket operation reads this cheap
 /// shared handle. Mutations go through this service so a revoke or approval
 /// is visible to every live socket as soon as it is committed.
+pub(crate) struct DeviceSocketCancellation {
+    pub(crate) device_id: String,
+    pub(crate) connection_id: String,
+    pub(crate) token: CancellationToken,
+}
+
+/// Removes a signed socket's cancellation entry when its connection drops.
+pub(crate) struct DeviceSocketRegistration {
+    auth: Weak<RemoteAuth>,
+    connection_id: String,
+}
+
+impl Drop for DeviceSocketRegistration {
+    fn drop(&mut self) {
+        if let Some(auth) = self.auth.upgrade() {
+            auth.device_cancellations
+                .lock()
+                .retain(|socket| socket.connection_id != self.connection_id);
+        }
+    }
+}
+
 pub struct RemoteAuth {
     pub(crate) dir: PathBuf,
     host: HostIdentity,
     pub(crate) registry: RwLock<DeviceRegistry>,
     pub(crate) pairing: Mutex<super::pairing::PairingStore>,
     pub(crate) trust_sockets: Mutex<Vec<super::pairing::TrustSocket>>,
+    pub(crate) device_cancellations: Mutex<Vec<DeviceSocketCancellation>>,
 }
 
 impl RemoteAuth {
@@ -85,6 +109,7 @@ impl RemoteAuth {
             registry: RwLock::new(registry),
             pairing: Mutex::new(super::pairing::PairingStore::new()),
             trust_sockets: Mutex::new(Vec::new()),
+            device_cancellations: Mutex::new(Vec::new()),
         }))
     }
 
@@ -140,6 +165,48 @@ impl RemoteAuth {
 
     pub fn revoke(&self, id: &str) -> Result<()> {
         self.registry.write().revoke(&self.dir, id)
+    }
+
+    /// Register one non-`/ws` signed socket for targeted revocation. `/ws`
+    /// additionally uses its trust-socket outbound queue so its close frame is
+    /// typed and ordered; this token is the shared cancellation signal for
+    /// surfaces such as `/terminal/ws` whose connection owns teardown.
+    pub(crate) fn register_device_cancellation(
+        self: &Arc<Self>,
+        connection_id: String,
+        device_id: String,
+        token: CancellationToken,
+    ) -> DeviceSocketRegistration {
+        let mut sockets = self.device_cancellations.lock();
+        sockets.retain(|socket| socket.connection_id != connection_id);
+        sockets.push(DeviceSocketCancellation {
+            device_id,
+            connection_id: connection_id.clone(),
+            token,
+        });
+        DeviceSocketRegistration {
+            auth: Arc::downgrade(self),
+            connection_id,
+        }
+    }
+
+    /// Cancel every signed non-`/ws` socket belonging to `device_id`. The
+    /// caller invokes this only after the registry mutation has committed.
+    pub(crate) fn cancel_device_sockets(&self, device_id: &str) {
+        for socket in self.device_cancellations.lock().iter() {
+            if socket.device_id == device_id {
+                socket.token.cancel();
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn device_cancellation_count(&self, device_id: &str) -> usize {
+        self.device_cancellations
+            .lock()
+            .iter()
+            .filter(|socket| socket.device_id == device_id)
+            .count()
     }
 
     pub fn live_state(&self, id: &str) -> LiveDeviceState {

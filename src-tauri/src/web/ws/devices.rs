@@ -1,0 +1,160 @@
+//! `devices.*`: trust administration for paired remote devices.
+
+use super::*;
+use crate::web::auth::devices::{
+    approve_device, ensure_manager, list_devices, reject_device, revoke_device, ManagementError,
+};
+use crate::web::auth::principal::RemoteAuth;
+use crate::web::auth::registry::Access;
+use troupe_protocol::ws::{
+    DeviceAccess, DeviceApprovedEvent, DeviceRevokedEvent, DevicesApprovePayload, DevicesListPayload,
+    DevicesListReply, DevicesRejectPayload, DevicesRejectReply, DevicesRevokePayload, DevicesRevokeReply,
+};
+
+fn refusal(id: String, error: ManagementError) -> WsReply {
+    WsReply::err_with_code(id, error.code, error.message)
+}
+
+fn authorized(
+    id: &str,
+    env: &HandlerEnv,
+) -> Result<(std::sync::Arc<RemoteAuth>, crate::web::auth::principal::DevicePrincipal), WsReply> {
+    let Some(principal) = env.principal.get().cloned() else {
+        return Err(WsReply::err_with_code(
+            id,
+            crate::web::auth::devices::DEVICE_MANAGEMENT_FORBIDDEN_CODE,
+            crate::web::auth::devices::DEVICE_MANAGEMENT_FORBIDDEN_MESSAGE,
+        ));
+    };
+    let Some(auth) = env.remote_auth() else {
+        return Err(WsReply::err_with_code(
+            id,
+            crate::web::auth::devices::DEVICE_MANAGEMENT_UNAVAILABLE_CODE,
+            crate::web::auth::devices::DEVICE_MANAGEMENT_UNAVAILABLE_MESSAGE,
+        ));
+    };
+    if let Err(error) = ensure_manager(&principal, &auth) {
+        return Err(refusal(id.to_string(), error));
+    }
+    Ok((auth, principal))
+}
+
+fn parse_payload<T: serde::de::DeserializeOwned>(
+    id: &str,
+    payload: &Value,
+    request: &str,
+) -> Result<T, WsReply> {
+    serde_json::from_value(payload.clone()).map_err(|_| {
+        WsReply::err(
+            id,
+            WsErrorCode::Unsupported,
+            format!("malformed {request} payload"),
+        )
+    })
+}
+
+fn wire_access(access: DeviceAccess) -> Access {
+    match access {
+        DeviceAccess::ViewOnly => Access::ViewOnly,
+        DeviceAccess::FullControl => Access::FullControl,
+    }
+}
+
+pub(super) async fn handle_devices_list(id: String, payload: &Value, env: &HandlerEnv) -> WsReply {
+    let (auth, _) = match authorized(&id, env) {
+        Ok(value) => value,
+        Err(reply) => return reply,
+    };
+    let _: DevicesListPayload = match parse_payload(&id, payload, "devices.list") {
+        Ok(payload) => payload,
+        Err(reply) => return reply,
+    };
+    ok_with_payload(id, &DevicesListReply(list_devices(&auth)))
+}
+
+pub(super) async fn handle_devices_revoke(id: String, payload: &Value, env: &HandlerEnv) -> WsReply {
+    let (auth, _) = match authorized(&id, env) {
+        Ok(value) => value,
+        Err(reply) => return reply,
+    };
+    let payload: DevicesRevokePayload = match parse_payload(&id, payload, "devices.revoke") {
+        Ok(payload) => payload,
+        Err(reply) => return reply,
+    };
+    if let Err(error) = revoke_device(&auth, &payload.device_id) {
+        return refusal(id, error);
+    }
+    // The registry write is already committed. Close `/ws` first, then drop
+    // HTTP sessions, then cancel `/terminal/ws`; each terminal connection's
+    // teardown detaches its attachments without killing their PTYs.
+    auth.close_device_ws_sockets(&payload.device_id).await;
+    if let Some(web_auth) = env.web_auth.as_ref() {
+        web_auth.sessions.drop_device(&payload.device_id);
+    }
+    auth.cancel_device_sockets(&payload.device_id);
+    auth.emit_device_management_event(
+        "device.revoked",
+        serde_json::to_value(DeviceRevokedEvent {
+            device_id: payload.device_id.clone(),
+        })
+        .expect("device revoked event serializes"),
+    );
+    ok_with_payload(
+        id,
+        &DevicesRevokeReply {
+            device_id: payload.device_id,
+            revoked: troupe_protocol::True,
+        },
+    )
+}
+
+pub(super) async fn handle_devices_approve(id: String, payload: &Value, env: &HandlerEnv) -> WsReply {
+    let (auth, _) = match authorized(&id, env) {
+        Ok(value) => value,
+        Err(reply) => return reply,
+    };
+    let payload: DevicesApprovePayload = match parse_payload(&id, payload, "devices.approve") {
+        Ok(payload) => payload,
+        Err(reply) => return reply,
+    };
+    match approve_device(
+        &auth,
+        &payload.device_id,
+        &payload.approval_code,
+        wire_access(payload.access.clone()),
+    ) {
+        Ok(device) => {
+            auth.emit_device_management_event(
+                "device.approved",
+                serde_json::to_value(DeviceApprovedEvent {
+                    device_id: device.id.clone(),
+                    access: payload.access,
+                })
+                .expect("device approved event serializes"),
+            );
+            ok_with_payload(id, &device)
+        }
+        Err(error) => refusal(id, error),
+    }
+}
+
+pub(super) async fn handle_devices_reject(id: String, payload: &Value, env: &HandlerEnv) -> WsReply {
+    let (auth, _) = match authorized(&id, env) {
+        Ok(value) => value,
+        Err(reply) => return reply,
+    };
+    let payload: DevicesRejectPayload = match parse_payload(&id, payload, "devices.reject") {
+        Ok(payload) => payload,
+        Err(reply) => return reply,
+    };
+    if let Err(error) = reject_device(&auth, &payload.device_id) {
+        return refusal(id, error);
+    }
+    ok_with_payload(
+        id,
+        &DevicesRejectReply {
+            device_id: payload.device_id,
+            rejected: troupe_protocol::True,
+        },
+    )
+}

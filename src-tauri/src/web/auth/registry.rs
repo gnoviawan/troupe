@@ -16,6 +16,8 @@ pub struct Device {
     pub id: String, pub name: String, pub platform: String,
     pub first_seen: u64, pub last_seen: u64, pub access: Access, pub approval: Approval,
     pub public_spki: String, pub credential_hash: String, pub revoked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_code_hash: Option<String>,
 }
 impl std::fmt::Debug for Device {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("Device([REDACTED])") }
