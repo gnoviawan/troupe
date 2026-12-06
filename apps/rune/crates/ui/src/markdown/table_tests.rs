@@ -71,6 +71,13 @@ fn table_csv_quotes_cells_and_drops_the_separator() {
 }
 
 #[test]
+fn table_download_keeps_empty_edge_cells_in_their_columns() {
+    let src = "| | Q1 | Q2 |\n| --- | --- | --- |\n| | 2 | |\n";
+    assert_eq!(super::table::table_csv(src), "\u{FEFF},Q1,Q2\n,2,");
+    assert_eq!(super::table::table_markdown(src), "|  | Q1 | Q2 |\n| --- | --- | --- |\n|  | 2 |  |");
+}
+
+#[test]
 fn inline_and_fullscreen_downloads_save_the_table_csv() {
     let rt = &mut Runtime::new(S::default(), view, (760.0, 1200.0), Env::new(true, 1.0));
     for _ in 0..30 {

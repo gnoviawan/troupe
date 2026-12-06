@@ -33,9 +33,13 @@ pub(super) fn rendered_table_text(raw: &str) -> Rendered {
 /// split survives, replaced with a newline once the cell is its own string.
 pub(super) const CELL_BREAK: char = '\u{f0000}';
 
+/// The table extraction's cell boundary: a private-use sentinel, not a tab, so an empty edge
+/// cell survives trimming and a tab in the cell's own text stays inside its cell.
+pub(super) const CELL_SPLIT: char = '\u{f0001}';
+
 fn rendered_text_with_cell_breaks(raw: &str, cell_break: Option<char>) -> Rendered {
     let src = agent_prose(raw, false);
-    let mut out = Out::default();
+    let mut out = Out { cell_sep: if cell_break.is_some() { CELL_SPLIT } else { '\t' }, ..Out::default() };
     let mut depth = 0usize;
     let (mut top_blocks, mut code_blocks, mut in_code, mut in_image, mut in_cell) = (0usize, 0usize, 0usize, 0usize, 0usize);
     let mut outside_code = false;
@@ -104,6 +108,7 @@ struct Out {
     text: String,
     breaks: usize,
     cell: bool,
+    cell_sep: char,
 }
 
 impl Out {
@@ -116,7 +121,7 @@ impl Out {
     fn cell(&mut self) {
         if self.cell {
             self.flush();
-            self.text.push('\t');
+            self.text.push(self.cell_sep);
         }
         self.cell = true;
     }

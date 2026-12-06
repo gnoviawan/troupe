@@ -5,7 +5,7 @@ use rune::{El, col, row};
 use theme::Tokens;
 use theme::icons as i;
 
-use super::rendered::{CELL_BREAK, rendered_table_text};
+use super::rendered::{CELL_BREAK, CELL_SPLIT, rendered_table_text};
 use super::{Download, Hooks, TableDownload, copies, markdown};
 use crate::overlay::Close;
 use crate::{IconActionButton, IconActionSize, icon_action_group};
@@ -27,7 +27,7 @@ fn rows(src: &str) -> Vec<Vec<String>> {
     rendered_table_text(src)
         .text
         .lines()
-        .map(|line| line.split('\t').map(|cell| cell.replace(CELL_BREAK, "\n").trim().to_owned()).collect())
+        .map(|line| line.split(CELL_SPLIT).map(|cell| cell.replace(CELL_BREAK, "\n").trim().to_owned()).collect())
         .collect()
 }
 
