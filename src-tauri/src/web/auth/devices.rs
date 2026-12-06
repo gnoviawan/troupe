@@ -148,18 +148,13 @@ pub(crate) fn approve_device(
             DEVICE_APPROVAL_CODE_INVALID_MESSAGE,
         ));
     }
-    let mut next = registry.clone();
-    let device = next
+    registry.approve(auth.dir(), device_id, access).map_err(|_| unavailable)?;
+    let public = registry
         .devices
-        .iter_mut()
+        .iter()
         .find(|device| device.id == device_id)
+        .map(public_device)
         .ok_or(error(DEVICE_NOT_FOUND_CODE, DEVICE_NOT_FOUND_MESSAGE))?;
-    device.approval = Approval::Approved;
-    device.access = access;
-    device.approval_code_hash = None;
-    let public = public_device(device);
-    next.save(auth.dir()).map_err(|_| unavailable)?;
-    *registry = next;
     drop(registry);
     log::info!("Remote device approved");
     Ok(public)
@@ -192,16 +187,7 @@ pub(crate) fn reject_device(
     if !matches!(current.approval, Approval::Pending) {
         return Err(error(DEVICE_NOT_PENDING_CODE, DEVICE_NOT_PENDING_MESSAGE));
     }
-    let mut next = registry.clone();
-    let device = next
-        .devices
-        .iter_mut()
-        .find(|device| device.id == device_id)
-        .ok_or(error(DEVICE_NOT_FOUND_CODE, DEVICE_NOT_FOUND_MESSAGE))?;
-    device.approval = Approval::Rejected;
-    device.approval_code_hash = None;
-    next.save(auth.dir()).map_err(|_| unavailable)?;
-    *registry = next;
+    registry.reject(auth.dir(), device_id).map_err(|_| unavailable)?;
     drop(registry);
     log::info!("Remote device rejected");
     Ok(())

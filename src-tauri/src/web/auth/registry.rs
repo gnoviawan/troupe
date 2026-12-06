@@ -132,7 +132,21 @@ impl DeviceRegistry {
         self.change(dir, |s| { s.device(id)?.revoked = true; Ok(()) })
     }
     pub fn approve(&mut self, dir: &Path, id: &str, access: Access) -> Result<()> {
-        self.change(dir, |s| { let d = s.device(id)?; d.approval = Approval::Approved; d.access = access; Ok(()) })
+        self.change(dir, |s| {
+            let d = s.device(id)?;
+            d.approval = Approval::Approved;
+            d.access = access;
+            d.approval_code_hash = None;
+            Ok(())
+        })
+    }
+    pub fn reject(&mut self, dir: &Path, id: &str) -> Result<()> {
+        self.change(dir, |s| {
+            let d = s.device(id)?;
+            d.approval = Approval::Rejected;
+            d.approval_code_hash = None;
+            Ok(())
+        })
     }
     pub fn touch_last_seen(&mut self, dir: &Path, id: &str, time: u64) -> Result<()> {
         self.change(dir, |s| { s.device(id)?.last_seen = time; Ok(()) })

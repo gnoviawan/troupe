@@ -27,6 +27,57 @@ fn auth_with(devices: Vec<Device>) -> (tempfile::TempDir, std::sync::Arc<RemoteA
     (dir, auth)
 }
 
+fn persisted_device(dir: &tempfile::TempDir, device_id: &str) -> Device {
+    DeviceRegistry::load(dir.path())
+        .unwrap()
+        .devices
+        .into_iter()
+        .find(|device| device.id == device_id)
+        .unwrap()
+}
+
+fn assert_memory_matches_disk(auth: &RemoteAuth, dir: &tempfile::TempDir, device_id: &str) -> Device {
+    let memory = auth.device(device_id).unwrap();
+    let disk = persisted_device(dir, device_id);
+    assert_eq!(
+        serde_json::to_value(&memory).unwrap(),
+        serde_json::to_value(&disk).unwrap()
+    );
+    memory
+}
+
+#[test]
+fn approve_post_rename_sync_failure_reconciles_memory_and_disk() {
+    let (dir, auth) = auth_with(vec![device(
+        "device-approve-fault",
+        Access::ViewOnly,
+        Approval::Pending,
+        Some("123456"),
+    )]);
+    crate::web::auth::persistence::fail_next_directory_sync();
+    let approved = approve_device(&auth, "device-approve-fault", "123456", Access::FullControl).unwrap();
+    assert_eq!(approved.approval, troupe_protocol::ws::DeviceApproval::Approved);
+    let memory = assert_memory_matches_disk(&auth, &dir, "device-approve-fault");
+    assert_eq!(memory.approval, Approval::Approved);
+    assert_eq!(memory.access, Access::FullControl);
+    assert!(memory.approval_code_hash.is_none());
+}
+
+#[test]
+fn reject_post_rename_sync_failure_reconciles_memory_and_disk() {
+    let (dir, auth) = auth_with(vec![device(
+        "device-reject-fault",
+        Access::FullControl,
+        Approval::Pending,
+        Some("123456"),
+    )]);
+    crate::web::auth::persistence::fail_next_directory_sync();
+    reject_device(&auth, "device-reject-fault").unwrap();
+    let memory = assert_memory_matches_disk(&auth, &dir, "device-reject-fault");
+    assert_eq!(memory.approval, Approval::Rejected);
+    assert!(memory.approval_code_hash.is_none());
+}
+
 #[test]
 fn public_projection_contains_no_key_or_hash_literals() {
     let (_dir, auth) = auth_with(vec![device(
