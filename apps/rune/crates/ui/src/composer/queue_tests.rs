@@ -30,7 +30,8 @@ fn a_handle_drag_lands_on_the_row_under_the_pointer() {
     assert_eq!(drag_target(1, pitch * 9.0, 3, false), 2, "clamped to the last place");
     assert_eq!(drag_target(1, -pitch * 9.0, 3, false), 0, "clamped to the first place");
     assert_eq!(drag_target(0, row_pitch(true), 3, true), 1, "phone rows are taller");
-    assert_eq!(drag_target(0, row_pitch(false), 3, true), 0);
+    assert_eq!(drag_target(0, 20.0, 3, false), 1, "20 points pass a desktop row's middle");
+    assert_eq!(drag_target(0, 20.0, 3, true), 0, "but not a phone row's");
 }
 
 #[test]
