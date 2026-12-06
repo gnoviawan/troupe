@@ -489,7 +489,10 @@ fn the_phone_plus_opens_the_add_sheet_and_mention_puts_an_at_sign() {
 #[test]
 fn a_refused_send_puts_the_draft_back() {
     let (mut s, host) = chat();
-    s.chat.acp.sessions.get_mut("chat-1").expect("session").status = model::acp::types::SessionStatus::Closed;
+    // A failed resume: a clean stop would resume on the send and queue it instead.
+    let session = s.chat.acp.sessions.get_mut("chat-1").expect("session");
+    session.status = model::acp::types::SessionStatus::Closed;
+    session.last_error = Some(Some(format!("Resume failed: {}", crate::chat_lifecycle::RESUME_FAILED_REASON)));
     s.draft_mut(&host).edit.insert("keep me");
     s.composer_send(&host);
     assert!(prompts(&s).is_empty());

@@ -10,12 +10,24 @@ pub enum Access { ViewOnly, FullControl }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Approval { Pending, Approved, Rejected }
-#[derive(Clone, Serialize, Deserialize)]
+/// How a device entered the registry. Files written before this field existed
+/// contain only pairing devices, so deserialization defaults to `Paired`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DeviceOrigin {
+    #[default]
+    Paired,
+    LegacyEnrolled,
+    Compat,
+}
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Device {
     pub id: String, pub name: String, pub platform: String,
     pub first_seen: u64, pub last_seen: u64, pub access: Access, pub approval: Approval,
     pub public_spki: String, pub credential_hash: String, pub revoked: bool,
+    #[serde(default)]
+    pub origin: DeviceOrigin,
 }
 impl std::fmt::Debug for Device {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("Device([REDACTED])") }
@@ -42,6 +54,7 @@ impl Credential {
 pub struct PublicDevice {
     pub id: String, pub name: String, pub platform: String, pub first_seen: u64,
     pub last_seen: u64, pub access: Access, pub approval: Approval, pub revoked: bool,
+    pub origin: DeviceOrigin, pub compat: bool, pub requires_token_rotation: bool,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -114,7 +127,10 @@ impl DeviceRegistry {
     }
     fn device(&mut self, id: &str) -> Result<&mut Device> { self.devices.iter_mut().find(|d| d.id == id).ok_or(Error::MissingDevice) }
     pub fn list_public(&self) -> Vec<PublicDevice> {
-        self.devices.iter().map(|d| PublicDevice { id: d.id.clone(), name: d.name.clone(), platform: d.platform.clone(), first_seen: d.first_seen, last_seen: d.last_seen, access: d.access.clone(), approval: d.approval.clone(), revoked: d.revoked }).collect()
+        self.devices.iter().map(|d| {
+            let compat = matches!(d.origin, DeviceOrigin::Compat);
+            PublicDevice { id: d.id.clone(), name: d.name.clone(), platform: d.platform.clone(), first_seen: d.first_seen, last_seen: d.last_seen, access: d.access.clone(), approval: d.approval.clone(), revoked: d.revoked, origin: d.origin, compat, requires_token_rotation: compat }
+        }).collect()
     }
 }
 #[cfg(test)]

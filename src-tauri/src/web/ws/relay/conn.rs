@@ -449,7 +449,10 @@ fn pre_auth_reply(request: &WsRequest, conn: &mut ConnState, env: &HandlerEnv) -
         );
     }
     let signed = if v2 {
-        let result = conn.challenge.as_mut().ok_or(crate::web::auth::challenge::Error::Unavailable).and_then(|c| c.authenticate(&payload));
+        let legacy_token = env.web_auth.as_deref().map(crate::web::auth::WebAuth::token);
+        let legacy_access = conn.access.legacy_token_access();
+        let result = conn.challenge.as_mut().ok_or(crate::web::auth::challenge::Error::Unavailable)
+            .and_then(|c| c.authenticate_with_legacy_token(&payload, legacy_token, legacy_access));
         match result {
             Ok((device, reply)) => { payload["deviceId"] = json!(device.id); Some((device, reply)) },
             Err(e) => { warn!(code = e.code(), "Signed challenge refused"); return WsReply::err_with_code(id, e.code(), e.code()); }
@@ -492,6 +495,43 @@ fn pre_auth_reply(request: &WsRequest, conn: &mut ConnState, env: &HandlerEnv) -
                 WsErrorCode::Unauthorized,
                 "invalid or missing auth token",
             );
+        }
+    }
+    let mut compat_credential = None;
+    if !v2 && env.web_auth.is_some() {
+        let auth = conn
+            .challenge
+            .as_ref()
+            .map(|challenge| challenge.remote_auth())
+            .or_else(|| env.remote_auth());
+        if let Some(auth) = auth {
+            let _ = auth.refresh();
+            match auth.enroll_compat_device(
+                &validated.device_id,
+                conn.access.legacy_token_access(),
+                crate::web::auth::challenge::now(),
+                conn.access.remote_policy(),
+            ) {
+                Ok(Some(enrollment)) => compat_credential = Some(enrollment.credential),
+                Ok(None) => {}
+                Err(crate::web::auth::pairing::Error::Revoked) => {
+                    warn!(
+                        target: "termul::web::ws",
+                        request_id = %request.id,
+                        device_id = %ClientIdentity::log_label(&validated.device_id),
+                        "compat device revocation refused legacy /ws authenticate"
+                    );
+                    return WsReply::err(id, WsErrorCode::Unauthorized, "invalid or missing auth token");
+                }
+                Err(_) => {
+                    warn!(
+                        target: "termul::web::ws",
+                        request_id = %request.id,
+                        device_id = %ClientIdentity::log_label(&validated.device_id),
+                        "compat device enrollment failed; legacy /ws authenticate continues"
+                    );
+                }
+            }
         }
     }
     info!(
@@ -593,6 +633,7 @@ fn pre_auth_reply(request: &WsRequest, conn: &mut ConnState, env: &HandlerEnv) -
             history_mode: Some(env.history_mode),
             runtime_policy: Some(resolved_runtime_policy()),
             protocol_version: Some(WS_PROTOCOL_VERSION),
+            credential: compat_credential,
         },
     )
 }

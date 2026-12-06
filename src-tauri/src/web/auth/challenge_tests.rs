@@ -6,7 +6,7 @@ fn fixture() -> (Challenge, DeviceRegistry, Value) {
     let scratch = tempfile::tempdir().unwrap();
     let auth = crate::web::auth::principal::RemoteAuth::shared(scratch.path().to_path_buf()).unwrap();
     let challenge = Challenge { host: HostIdentity { version: 1, id: "host".into(), private_pkcs8: String::new(), public_spki: key.clone(), display_name: "Host".into(), generation: 1 }, auth, carrier: "ws".into(), peer: "test".into(), nonce: "nonce".into(), expires: 30_000, consumed: false, policy_override: None };
-    let registry = DeviceRegistry { devices: vec![Device { id: "device".into(), name: "Device".into(), platform: "test".into(), first_seen: 0, last_seen: 0, access: Access::FullControl, approval: Approval::Approved, public_spki: key.clone(), credential_hash: B64.encode(Sha256::digest(b"credential")), revoked: false }], ..Default::default() };
+    let registry = DeviceRegistry { devices: vec![Device { id: "device".into(), name: "Device".into(), platform: "test".into(), first_seen: 0, last_seen: 0, access: Access::FullControl, approval: Approval::Approved, public_spki: key.clone(), credential_hash: B64.encode(Sha256::digest(b"credential")), revoked: false, origin: crate::web::auth::registry::DeviceOrigin::Paired }], ..Default::default() };
     (challenge, registry, json!({"version":2,"credential":"credential","publicSpki":key,"signature":SIGNATURE,"clientInstanceId":"tab"}))
 }
 const KEY: &str = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li_hp_m47n60p8D54WK84zV2sxXs7LtkBoN79R9Q";

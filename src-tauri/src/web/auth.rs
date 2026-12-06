@@ -773,6 +773,7 @@ mod tests;
 
 pub mod challenge;
 pub mod identity;
+pub(crate) mod legacy;
 pub mod registry;
 pub mod persistence;
 pub mod pairing;
