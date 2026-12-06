@@ -640,6 +640,9 @@ fn show_more(t: &'static Tokens, key: &str, hidden: usize, all: bool, nested: bo
 /// tooltip and accessible name say the live state.
 fn chat_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, peek: bool) -> El {
     let c = &t.colors;
+    if let Some(r) = renaming(s, &Paint::Chat(chat.session_id.clone())) {
+        return crate::rail_forms::chat_rename_field(t, &r.edit, chat.label());
+    }
     let hovered = s.rail.hovered_chat.as_deref() == Some(chat.session_id.as_str())
         || s.rail.chat.as_deref() == Some(&chat.session_id);
     let (hover_id, menu_id, more_id, open_id) = (

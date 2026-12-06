@@ -161,6 +161,11 @@ fn view(s: &S, _cx: &mut Cx<S>) -> El {
         worktree_card: |_, _, _| None,
         select: |_: &mut S, _, _| {},
         note_flash: |_, _| None,
+        message_sheet: |_, _, _| {},
+        keeps_notes: |_, _| false,
+        has_selection: |_, _| false,
+        save_selection: |_, _| false,
+        exit_select: |_| {},
     };
     transcript(theme::tokens("termul", true), s, "c1", lenses, Hooks::default())
 }
