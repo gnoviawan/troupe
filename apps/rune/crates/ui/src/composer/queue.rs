@@ -1,0 +1,235 @@
+//! `PromptQueuePanel`: the chat's queued prompts, docked at the top of the composer card. A
+//! header with the count (it folds the list) and Clear, then a row per prompt with its drag
+//! handle (drag, or ArrowUp and ArrowDown), Steer, Edit and Remove. The queue sends top to
+//! bottom.
+
+use std::rc::Rc;
+
+use rune::{Drag, El, Key, KeyEvent, Phase, Tx, col, el, icon, row, text};
+use theme::Tokens;
+use theme::icons as i;
+
+use crate::type_::sans;
+
+pub type OnQueue<S> = Rc<dyn Fn(&mut S, QueueAct, &mut Tx)>;
+
+/// A press in the queued-prompts panel, by queue id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum QueueAct {
+    /// Collapse or expand the list.
+    Toggle,
+    Clear,
+    /// Stop the turn and send this one now.
+    Steer(String),
+    /// Take a text-only prompt back into the draft.
+    Edit(String),
+    Remove(String),
+    /// Move a prompt to this place, from its drag handle (`onMove`).
+    Move(String, usize),
+}
+
+/// One queued prompt's row.
+pub struct QueueRow {
+    pub id: String,
+    pub summary: String,
+    pub editable: bool,
+}
+
+/// What the panel draws: the composer's key, the rows, whether the list is open, and whether
+/// it sits on the phone (taller rows, actions always shown and named after their row).
+pub struct QueueSpec<'a> {
+    pub key: &'a str,
+    pub rows: &'a [QueueRow],
+    pub open: bool,
+    pub phone: bool,
+}
+
+/// The row pitch a drag steps by: the row's height and the list's 2-point gap.
+pub fn row_pitch(phone: bool) -> f32 {
+    row_height(phone) + 2.0
+}
+
+fn row_height(phone: bool) -> f32 {
+    if phone { 44.0 } else { 28.0 }
+}
+
+/// The place a handle drag lands on: the place it started from, moved by whole rows of pointer
+/// travel, inside the list.
+pub fn drag_target(from: usize, dy: f32, count: usize, phone: bool) -> usize {
+    let moved = (from as f32 + (dy / row_pitch(phone)).round()).max(0.0);
+    (moved as usize).min(count.saturating_sub(1))
+}
+
+/// ArrowUp and ArrowDown on a focused handle: the place above or below, none past the ends.
+pub fn key_target(key: &KeyEvent, at: usize, count: usize) -> Option<usize> {
+    let plain = !key.mods.shift && !key.mods.cmd && !key.mods.ctrl && !key.mods.alt;
+    match key.key {
+        Key::Up if plain => at.checked_sub(1),
+        Key::Down if plain => Some(at + 1).filter(|&to| to < count),
+        _ => None,
+    }
+}
+
+/// A 22-point icon action of a queue row.
+fn queue_icon<S: 'static>(t: &Tokens, key: String, glyph: &'static rune::Icon, label: String, hint: &str, act: QueueAct, on: &OnQueue<S>) -> El {
+    let c = &t.colors;
+    let on = on.clone();
+    row()
+        .key(key)
+        .w(22.0)
+        .h(22.0)
+        .center()
+        .radius(6.0)
+        .role("button")
+        .label(label)
+        .help(hint.to_owned())
+        .hover(c.foreground.alpha(0.08))
+        .child(icon(glyph, 14.0).color(c.muted_foreground))
+        .on_press_tx(move |s: &mut S, tx| on(s, act.clone(), tx))
+}
+
+/// The row's drag handle (`GripVertical`), shown with two or more prompts.
+fn grip<S: 'static>(t: &Tokens, spec: &QueueSpec, n: usize, item: &QueueRow, on: &OnQueue<S>) -> El {
+    let c = &t.colors;
+    let count = spec.rows.len();
+    let phone = spec.phone;
+    let (keyed, dragged) = (on.clone(), on.clone());
+    let (key_id, drag_id) = (item.id.clone(), item.id.clone());
+    // A 44-point tall target on the phone (DESIGN.md).
+    let (w, h) = if phone { (32.0, 44.0) } else { (16.0, 16.0) };
+    row()
+        .key(format!("{}-queue-grip-{}", spec.key, item.id))
+        .w(w)
+        .h(h)
+        .center()
+        .radius(4.0)
+        .role("button")
+        .label(format!("Reorder: {}", item.summary))
+        .description("Drag, or press the up and down arrow keys")
+        .focusable(true)
+        .child(icon(&i::GRIP_VERTICAL, 14.0).color(c.muted_foreground))
+        .on_key(move |s: &mut S, key: &KeyEvent, tx: &mut Tx| match key_target(key, n, count) {
+            Some(to) => {
+                keyed(s, QueueAct::Move(key_id.clone(), to), tx);
+                true
+            }
+            None => matches!(key.key, Key::Up | Key::Down),
+        })
+        .on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| match d.phase {
+            // The place it started from, kept across the gesture: the row moves under it.
+            Phase::Down => d.data = n as f32,
+            Phase::Move => dragged(s, QueueAct::Move(drag_id.clone(), drag_target(d.data as usize, d.dy, count, phone)), tx),
+            Phase::Up => {}
+        })
+}
+
+fn queue_row<S: 'static>(t: &Tokens, spec: &QueueSpec, n: usize, item: &QueueRow, on: &OnQueue<S>) -> El {
+    let c = &t.colors;
+    let key = spec.key;
+    // On the phone the actions always show, so each names its row.
+    let named = |verb: &str| if spec.phone { format!("{verb}: {}", item.summary) } else { verb.to_owned() };
+    let steer = on.clone();
+    let id = item.id.clone();
+    let mut actions = row().gap(2.0).items_center().child(
+        row()
+            .key(format!("{key}-queue-steer-{n}"))
+            .h(22.0)
+            .px(8.0)
+            .center()
+            .radius(6.0)
+            .fill(c.muted)
+            .border(0.5, c.border)
+            .role("button")
+            .label(named("Steer"))
+            .help("Stop the turn and send this now")
+            .child(text("Steer").font(sans(12.0, 500.0, 16.0)).color(c.foreground))
+            .on_press_tx(move |s: &mut S, tx| steer(s, QueueAct::Steer(id.clone()), tx)),
+    );
+    if item.editable {
+        actions = actions.child(queue_icon(t, format!("{key}-queue-edit-{n}"), &i::EDIT, named("Edit"), "Edit", QueueAct::Edit(item.id.clone()), on));
+    }
+    actions = actions.child(queue_icon(
+        t,
+        format!("{key}-queue-remove-{n}"),
+        &i::TRASH2,
+        named("Remove from queue"),
+        "Remove",
+        QueueAct::Remove(item.id.clone()),
+        on,
+    ));
+    let lead = if spec.rows.len() > 1 {
+        let handle = grip(t, spec, n, item, on);
+        if spec.phone { handle } else { handle.group_opacity(0.0, 1.0) }
+    } else {
+        el().w(16.0).h(16.0)
+    };
+    let actions = if spec.phone { actions } else { actions.group_opacity(0.0, 1.0) };
+    // Keyed by queue id, so a row being dragged keeps its handle as it changes place.
+    row()
+        .key(format!("{key}-queue-row-{}", item.id))
+        .w_full()
+        .min_h(row_height(spec.phone))
+        .pl(8.0)
+        .pr(3.0)
+        .gap(6.0)
+        .items_center()
+        .radius(8.0)
+        .hover(c.foreground.alpha(0.06))
+        .hover_group()
+        .child(lead)
+        .child(
+            text(item.summary.clone())
+                .font(sans(12.0, 400.0, 20.0))
+                .color(c.muted_foreground)
+                .truncate()
+                .shrink()
+                .grow(1.0),
+        )
+        .child(actions)
+}
+
+/// The panel, or nothing with an empty queue. A hairline closes it off from the field.
+pub fn queue_panel<S: 'static>(t: &'static Tokens, spec: &QueueSpec, on: &OnQueue<S>) -> Option<El> {
+    if spec.rows.is_empty() {
+        return None;
+    }
+    let c = &t.colors;
+    let key = spec.key;
+    let count = spec.rows.len();
+    let toggle = on.clone();
+    let clear = queue_icon(t, format!("{key}-queue-clear"), &i::X, "Clear queue".to_owned(), "Clear queue", QueueAct::Clear, on);
+    let header = row()
+        .key(format!("{key}-queue-head"))
+        .w_full()
+        .min_h(28.0)
+        .pr(3.0)
+        .gap(6.0)
+        .items_center()
+        .child(
+            row()
+                .key(format!("{key}-queue-toggle"))
+                .grow(1.0)
+                .min_w(0.0)
+                .h(28.0)
+                .pl(8.0)
+                .gap(6.0)
+                .items_center()
+                .role("button")
+                .label(format!("{count} queued"))
+                .child(
+                    row().w(16.0).h(16.0).center().child(
+                        icon(if spec.open { &i::CHEVRON_DOWN } else { &i::CHEVRON_RIGHT }, 14.0).color(c.muted_foreground),
+                    ),
+                )
+                .child(text(format!("{count} queued")).font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground))
+                .on_press_tx(move |s: &mut S, tx| toggle(s, QueueAct::Toggle, tx)),
+        )
+        .child(clear);
+    let mut panel = crate::paint::pad(col().key(format!("{key}-queue")).w_full().gap(2.0), [6.0; 4]).child(header);
+    if spec.open {
+        for (n, item) in spec.rows.iter().enumerate() {
+            panel = panel.child(queue_row(t, spec, n, item, on));
+        }
+    }
+    Some(col().w_full().child(panel).child(el().w_full().h(0.5).fill(c.border)))
+}

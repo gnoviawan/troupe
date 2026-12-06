@@ -90,6 +90,7 @@ mod composer;
 mod composer_agents;
 mod composer_attach;
 mod composer_fold;
+mod composer_keys;
 mod composer_mention_contexts;
 #[cfg(test)]
 mod composer_mention_contexts_tests;

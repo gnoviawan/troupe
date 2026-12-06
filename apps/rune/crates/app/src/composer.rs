@@ -82,6 +82,8 @@ pub struct Draft {
     pub(crate) quiet_focus: bool,
     /// The debounced project file-name search a mention query runs.
     pub(crate) mention_search: MentionSearch,
+    /// The ArrowUp and ArrowDown prompt recall running in this draft.
+    pub(crate) history: crate::composer_keys::Browse,
 }
 
 impl Draft {
@@ -119,6 +121,7 @@ impl Default for Draft {
             opened: false,
             quiet_focus: false,
             mention_search: MentionSearch::default(),
+            history: crate::composer_keys::Browse::default(),
         }
     }
 }
@@ -373,6 +376,7 @@ impl State {
     /// The field changed: reset the highlight, and leave a drilled panel when the trigger goes.
     pub(crate) fn composer_changed(&mut self, host: &Host) {
         self.composer.attach.last_host = Some(host.clone());
+        self.end_stale_history(host);
         let trigger = self.draft(host).and_then(|d| field::trigger(&d.edit));
         let draft = self.draft_mut(host);
         draft.highlight = 0;
@@ -433,10 +437,11 @@ impl State {
         }
     }
 
-    /// The menu's keys: move, pick, back out and close. False when no menu is open.
+    /// The menu's keys: move, pick, back out and close. With no menu open, Escape stops a
+    /// running turn.
     pub(crate) fn composer_key(&mut self, host: &Host, key: &KeyEvent, tx: &mut Tx) -> bool {
         let Some(view) = self.menu_view(host) else {
-            return false;
+            return self.composer_stop_key(host, key);
         };
         let items: Vec<Item> = menu::flat(&view.sections).into_iter().cloned().collect();
         let plain = !key.mods.shift && !key.mods.cmd && !key.mods.ctrl && !key.mods.alt;
@@ -811,6 +816,10 @@ impl State {
                 s.composer_changed(host);
             }),
             key: Rc::new(move |s: &mut State, k: &KeyEvent, tx: &mut Tx| s.composer_key(&key_host, k, tx)),
+            history: {
+                let host = host.clone();
+                Rc::new(move |s: &mut State, k: &KeyEvent, _: &mut Tx| s.composer_history_key(&host, k))
+            },
             paste: Rc::new(move |s: &mut State, c: &ClipboardContent, _: &mut Tx| {
                 s.draft_started(&paste_host, true);
                 s.composer_paste(&paste_host, c)
@@ -870,7 +879,7 @@ impl State {
 
     /// A press in the queue panel: Steer, Remove and Clear go to the model; Edit takes a
     /// text-only prompt back under the draft (`editQueued`).
-    fn composer_queue(&mut self, host: &Host, act: QueueAct, tx: &mut Tx) {
+    pub(crate) fn composer_queue(&mut self, host: &Host, act: QueueAct, tx: &mut Tx) {
         let Host::Chat(session) = host else { return };
         let session = session.clone();
         match act {
@@ -881,6 +890,7 @@ impl State {
             QueueAct::Clear => self.acp_step(Event::ClearQueuedPrompts(session)),
             QueueAct::Steer(id) => self.acp_step(Event::SendQueuedPromptNow(session, Value::String(id))),
             QueueAct::Remove(id) => self.acp_step(Event::RemoveQueuedPrompt(session, Value::String(id))),
+            QueueAct::Move(id, to) => self.move_queued(&session, id, to),
             QueueAct::Edit(id) => {
                 let Some((text, true)) = self
                     .chat

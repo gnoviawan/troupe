@@ -30,6 +30,7 @@ pub mod persistence;
 pub mod phone_shell;
 pub mod prefs;
 pub mod projects;
+pub mod prompt_history;
 pub mod rail_peek;
 pub mod selector;
 pub mod settings;
