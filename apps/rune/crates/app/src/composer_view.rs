@@ -17,12 +17,7 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
     }
     s.composer.attach.shown.borrow_mut().push(host.clone());
     let busy = match host {
-        Host::Chat(id) => s
-            .chat
-            .acp
-            .sessions
-            .get(id)
-            .is_some_and(|session| session.active_turn || session.open_turn_id.is_some()),
+        Host::Chat(id) => s.chat_busy(id),
         Host::Launcher(_) => false,
     };
     // A stopped chat's field waits for Resume chat (`disabledPlaceholder`).
@@ -96,6 +91,9 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
         queue: s.queue_rows(host),
         // `defaultOpen={!isMobileShell}`.
         queue_open: (place != Place::Phone) != draft.queue_toggled,
+        queue_announcement: draft.queue_announcement.clone(),
+        // Prompt recall is off on the phone (`enabled: !isMobileShell`).
+        history: if place == Place::Phone { None } else { s.history_position(host) },
         prompt: match host {
             Host::Chat(id) => {
                 // One notice at a time: a stopped chat, else the usage limit, else a turn error.

@@ -94,6 +94,7 @@ mod composer;
 mod composer_agents;
 mod composer_attach;
 mod composer_fold;
+mod composer_keys;
 mod composer_mention_contexts;
 #[cfg(test)]
 mod composer_mention_contexts_tests;
@@ -748,6 +749,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let (peek_changed, next_peek) = state.rail_peek_tick(now, focused.as_deref());
     changed |= peek_changed;
     state.rail_read_marker();
+    state.end_unseen_history();
     let next_read = state.rail_read_tick(now);
     changed |= live_changed;
     let waits = [
