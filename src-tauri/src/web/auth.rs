@@ -780,3 +780,7 @@ pub mod pairing;
 pub mod principal;
 
 pub mod session;
+
+pub mod routes;
+#[cfg(test)]
+mod routes_tests;

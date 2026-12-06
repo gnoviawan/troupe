@@ -85,6 +85,9 @@ struct Lan {
 
 /// The remote listeners of one host.
 pub struct Listeners {
+    route_source: usize,
+    route_dir: PathBuf,
+    lan_auth_dir: PathBuf,
     parts: ListenerParts,
     /// The LAN listener; its lock also serializes every operation.
     lan: Mutex<Option<Lan>>,
@@ -183,7 +186,16 @@ impl crate::web::sink::PairingRouteProvider for Listeners {
 impl Listeners {
     #[must_use]
     pub fn new(parts: ListenerParts) -> Self {
+        let lan_auth_dir = lan_config(0, &parts).service_account_state_dir();
+        Self::with_auth_dir(parts, lan_auth_dir)
+    }
+
+    pub(crate) fn with_auth_dir(parts: ListenerParts, lan_auth_dir: PathBuf) -> Self {
+        let route_dir = parts.state_dir.clone();
         Self {
+            route_source: auth::routes::source_key(),
+            route_dir,
+            lan_auth_dir,
             parts,
             lan: Mutex::new(None),
             tunnel: RemoteServerState::new(),
@@ -225,7 +237,7 @@ impl Listeners {
                     .map(|url| lan.auth.share_url(url))
                     .collect(),
             }),
-            tunnel: external.or(tunnel.tunnel_url),
+            tunnel: external.or_else(|| self.tunnel.current_public_url().and(tunnel.tunnel_url)),
             tunnel_running: external_enabled || tunnel.running,
             remote_writes: self.access().allows_writes(),
         }
@@ -236,7 +248,9 @@ impl Listeners {
     }
 
     pub(crate) fn set_external_url(&self, url: Option<String>) {
+        let routes = url.as_deref().and_then(|url| auth::routes::normalized(url, troupe_protocol::ws::RouteKind::Custom)).into_iter().collect();
         *self.external_tunnel.lock().unwrap() = url;
+        auth::routes::publish_source(&self.route_dir, self.route_source, routes);
     }
 
     #[cfg(test)]
@@ -282,7 +296,7 @@ impl Listeners {
             parts.pty.exit_code_tracker(),
             Arc::clone(&parts.relay),
             Arc::clone(&parts.registry),
-            lan_config(port, parts),
+            ServerConfig { state_dir: Some(self.lan_auth_dir.clone()), ..lan_config(port, parts) },
             HostAllowList::any(),
             async move {
                 let _ = stopped.await;
@@ -517,6 +531,7 @@ impl Listeners {
         self.set_external_url(None);
         let _ = self.tunnel.stop().await;
         close_previews();
+        auth::routes::clear_source(self.route_source);
     }
 }
 
@@ -606,5 +621,11 @@ fn lan_config(port: u16, parts: &ListenerParts) -> ServerConfig {
         explicit_config: true,
         host_explicit: true,
         rune_client: parts.rune_client.clone(),
+    }
+}
+
+impl Drop for Listeners {
+    fn drop(&mut self) {
+        auth::routes::clear_source(self.route_source);
     }
 }

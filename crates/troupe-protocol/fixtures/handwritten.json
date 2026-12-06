@@ -1474,5 +1474,83 @@
         "access": "view-only"
       }
     }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "authenticate.routes",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/auth/challenge.rs Challenge::authenticate",
+    "frame": {
+      "id": "routes-auth",
+      "ok": true,
+      "payload": {
+        "version": 2,
+        "host": {
+          "id": "host",
+          "displayName": "Troupe",
+          "publicSpki": "key",
+          "generation": 1
+        },
+        "device": {
+          "id": "device",
+          "approval": "approved",
+          "access": "view-only"
+        },
+        "capabilities": {
+          "write": false,
+          "hostLocal": false
+        },
+        "routes": [
+          {
+            "url": "http://192.168.1.20:7777",
+            "kind": "lan",
+            "source": "advertised"
+          },
+          {
+            "url": "https://troupe.example.com",
+            "kind": "tunnel",
+            "source": "advertised"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "file": "ws-event.json",
+    "name": "routes.changed",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/auth/routes.rs advertised route updates",
+    "frame": {
+      "sid": null,
+      "seq": 0,
+      "type": "routes.changed",
+      "payload": {
+        "routes": [
+          {
+            "url": "https://troupe.example.com",
+            "kind": "tunnel",
+            "source": "advertised"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "file": "terminal-control-frame.json",
+    "name": "routes.changed",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/auth/routes.rs advertised route updates",
+    "frame": {
+      "type": "routes.changed",
+      "payload": {
+        "routes": [
+          {
+            "url": "https://troupe.example.com",
+            "kind": "tunnel",
+            "source": "advertised"
+          }
+        ]
+      }
+    }
   }
 ]

@@ -121,10 +121,10 @@ fn manager_permission_matrix_uses_live_registry_state() {
     for id in ["device-view", "device-pending"] {
         assert_ne!(ensure_manager(&principal(id), &auth), Ok(()), "{id}");
     }
-    auth.revoke("device-full");
+    auth.revoke("device-full").unwrap();
     assert_eq!(
         ensure_manager(&principal("device-full"), &auth).unwrap_err().code,
-        crate::web::auth::principal::DEVICE_REVOKED_MANAGEMENT_CODE
+        crate::web::auth::principal::DEVICE_REVOKED_CODE
     );
     assert_eq!(
         ensure_manager(&DevicePrincipal::Legacy { device_id: "legacy".into() }, &auth).unwrap_err().code,

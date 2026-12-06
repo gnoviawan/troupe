@@ -158,7 +158,7 @@ pub(crate) fn approve_device(
     device.access = access;
     device.approval_code_hash = None;
     let public = public_device(device);
-    next.save(&auth.dir).map_err(|_| unavailable)?;
+    next.save(auth.dir()).map_err(|_| unavailable)?;
     *registry = next;
     drop(registry);
     log::info!("Remote device approved");
@@ -185,7 +185,7 @@ pub(crate) fn reject_device(
         .ok_or(error(DEVICE_NOT_FOUND_CODE, DEVICE_NOT_FOUND_MESSAGE))?;
     device.approval = Approval::Rejected;
     device.approval_code_hash = None;
-    next.save(&auth.dir).map_err(|_| unavailable)?;
+    next.save(auth.dir()).map_err(|_| unavailable)?;
     *registry = next;
     drop(registry);
     log::info!("Remote device rejected");

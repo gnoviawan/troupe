@@ -30,6 +30,7 @@ check<Same<G.TerminalSpawnOptions, Ipc.TerminalSpawnOptions>>()
 // type is wider. Each gap is pinned here so it cannot grow unnoticed.
 type ExtraEventTypes =
   | 'authChallenge'
+  | 'routes.changed'
   | 'device.paired'
   | 'device.approved'
   | 'device.revoked'
@@ -150,7 +151,8 @@ const FILE_TYPES: Array<[string, string]> = [
   ['ws-watch.json', 'WsServerFrame'],
   ['terminal-request.json', 'WebTerminalRequest'],
   ['terminal-reply.json', 'WebTerminalFrame'],
-  ['terminal-frame.json', 'WebTerminalFrame']
+  ['terminal-frame.json', 'WebTerminalFrame'],
+  ['terminal-control-frame.json', 'WebTerminalRoutesChanged']
 ]
 
 describe('troupe-protocol fixtures', () => {
@@ -250,6 +252,7 @@ describe('generated constants', () => {
       'codex_limit_action',
       'antigravity_limit_action',
       'authChallenge',
+      'routes.changed',
       'device.paired',
       'device.approved',
       'device.revoked'

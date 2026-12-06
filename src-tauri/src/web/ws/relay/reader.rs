@@ -34,6 +34,8 @@ pub(super) async fn run_reader<St>(
     let mut device_state_watch = tokio::time::interval(std::time::Duration::from_secs(1));
     device_state_watch.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     device_state_watch.tick().await;
+    let route_dir = conn.challenge.as_ref().map(|c| c.remote_auth().dir().to_path_buf()).unwrap_or_default();
+    let mut routes = crate::web::auth::routes::subscribe(&route_dir);
     loop {
         let frame = tokio::select! {
             biased;
@@ -55,6 +57,14 @@ pub(super) async fn run_reader<St>(
                         reason: crate::web::auth::principal::DEVICE_REVOKED_CODE.into(),
                     })).await;
                     break;
+                }
+                continue;
+            }
+            changed = routes.changed() => {
+                if changed.is_err() { break; }
+                let payload = serde_json::to_value(troupe_protocol::ws::RoutesChanged { routes: routes.borrow_and_update().clone() }).expect("route event serializes");
+                if crate::web::auth::routes::permitted(conn.principal.as_ref(), conn.remote_auth.as_deref()) {
+                    out_tx.enqueue(Outbound::Event(SequencedEvent::new(None, 0, "routes.changed", payload))).await;
                 }
                 continue;
             }

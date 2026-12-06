@@ -205,7 +205,8 @@ pub enum WebTerminalEventPayload {
     },
 }
 
-/// Any frame the host writes on `/terminal/ws`.
+/// Terminal session frames. Additive host control messages use dedicated types
+/// so existing clients can adopt them without changing exhaustive matches.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum WebTerminalFrame {
@@ -322,3 +323,11 @@ pub struct WebTerminalAuthChallenge {
 }
 
 literal!(TerminalAuthChallengeTag = str "authChallenge");
+
+literal!(RoutesChangedTag = str "routes.changed");
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct WebTerminalRoutesChanged {
+    #[serde(rename = "type")]
+    pub kind: RoutesChangedTag,
+    pub payload: crate::ws::RoutesChanged,
+}

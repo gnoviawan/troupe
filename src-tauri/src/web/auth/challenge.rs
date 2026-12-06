@@ -100,6 +100,7 @@ impl Challenge {
             (device, None, None)
         };
         let reply = DeviceAuthenticateReply {
+            routes: if device.approval == Approval::Approved { Some(super::routes::current(self.auth.dir())) } else { None },
             version: 2,
             host: AuthHost {
                 id: self.host.id.clone(),

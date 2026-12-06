@@ -304,6 +304,7 @@ export type DeviceAuthenticateReply = {
   historyMode?: HistoryMode
   host: AuthHost
   protocolVersion?: number
+  routes?: Array<Route>
   runtimePolicy?: AcpRuntimePolicy
   version: number
 }
@@ -514,6 +515,26 @@ export type RemoveProjectPayload = {
 /** `rotate_claim` reply data: the fresh credential. */
 export type RotatedClaim = {
   claim: string
+}
+
+export type Route = {
+  kind: RouteKind
+  source: RouteSource
+  url: string
+}
+
+/** Address transport advertised by the host. */
+export type RouteKind = 'lan' | 'tailnet' | 'tunnel' | 'custom'
+
+export const RouteKindValues = ['lan', 'tailnet', 'tunnel', 'custom'] as const
+
+/** Origin of a host route. */
+export type RouteSource = 'advertised'
+
+export const RouteSourceValues = ['advertised'] as const
+
+export type RoutesChanged = {
+  routes: Array<Route>
 }
 
 /** Which optional session methods the agent serves. */
@@ -921,7 +942,10 @@ export type WebTerminalEventPayload =
       type: 'exit_code_changed'
     }
 
-/** Any frame the host writes on `/terminal/ws`. */
+/**
+ * Terminal session frames. Additive host control messages use dedicated types
+ * so existing clients can adopt them without changing exhaustive matches.
+ */
 export type WebTerminalFrame =
   | WebTerminalAuthChallenge
   | WebTerminalReply
@@ -1028,6 +1052,11 @@ export const WebTerminalRequestTypeValues = [
   'get_exit_code',
   'list_preserved'
 ] as const
+
+export type WebTerminalRoutesChanged = {
+  payload: RoutesChanged
+  type: 'routes.changed'
+}
 
 /** One element of the `list_agents` reply. Older hosts omit the session lists. */
 export type WsAgentSummary = {
@@ -1220,7 +1249,7 @@ export type WsEventBatchFrame = {
 }
 
 /**
- * The `type` of a `/ws` session log event. `gap` and `heartbeat` name the
+ * The `type` of a `/ws` session log or host control event. `gap` and `heartbeat` name the
  * top-level delivery frames. The host publishes every session-scoped ACP
  * event; the suffix after `heartbeat` holds the remaining session-scoped
  * and relay-level types that the hand-written `WS_EVENT_TYPES` lacks.
@@ -1262,6 +1291,7 @@ export type WsEventType =
   | 'codex_limit_action'
   | 'antigravity_limit_action'
   | 'authChallenge'
+  | 'routes.changed'
   | 'device.paired'
   | 'device.approved'
   | 'device.revoked'
@@ -1303,6 +1333,7 @@ export const WsEventTypeValues = [
   'codex_limit_action',
   'antigravity_limit_action',
   'authChallenge',
+  'routes.changed',
   'device.paired',
   'device.approved',
   'device.revoked'
