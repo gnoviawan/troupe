@@ -97,6 +97,7 @@ mod composer_drafts;
 #[cfg(test)]
 mod composer_drafts_tests;
 mod composer_fold;
+mod composer_keys;
 mod composer_mention_contexts;
 #[cfg(test)]
 mod composer_mention_contexts_tests;
@@ -279,6 +280,8 @@ mod worktrees;
 mod worktrees_view;
 #[cfg(test)]
 mod worktrees_tests;
+#[cfg(test)]
+mod turn_motion_tests;
 
 use client::Config;
 use client::link::Status;
@@ -750,6 +753,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let (peek_changed, next_peek) = state.rail_peek_tick(now, focused.as_deref());
     changed |= peek_changed;
     state.rail_read_marker();
+    state.end_unseen_history();
     let next_read = state.rail_read_tick(now);
     changed |= live_changed;
     let waits = [
