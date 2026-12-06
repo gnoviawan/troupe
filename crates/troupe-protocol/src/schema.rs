@@ -109,9 +109,15 @@ pub fn protocol_schema() -> Value {
     add::<ws::SshHostKeyAnswer>(g);
     add::<ws::AuthHost>(g);
     add::<ws::AuthDevice>(g);
+    add::<ws::DeviceAuthStatus>(g);
     add::<ws::DeviceAuthenticateReply>(g);
+    add::<ws::RoutesChanged>(g);
     add::<ws::AuthChallenge>(g);
     add::<ws::DeviceAuthenticatePayload>(g);
+    add::<ws::PairingCreatePayload>(g);
+    add::<ws::PairingCreateReply>(g);
+    add::<ws::DevicePublic>(g);
+    add::<ws::DevicePairedEvent>(g);
     add::<ws::AcpAuthenticatePayload>(g);
     add::<ws::AcpAuthenticateReply>(g);
     add::<ws::DeleteSessionPayload>(g);
@@ -141,6 +147,7 @@ pub fn protocol_schema() -> Value {
     add::<terminal::WebTerminalErrorCode>(g);
     add::<terminal::WebTerminalRequest>(g);
     add::<terminal::WebTerminalFrame>(g);
+    add::<terminal::WebTerminalRoutesChanged>(g);
     add::<terminal::TerminalSpawnOptions>(g);
     add::<terminal::SpawnedTerminal>(g);
     add::<terminal::TerminalAttachResult>(g);

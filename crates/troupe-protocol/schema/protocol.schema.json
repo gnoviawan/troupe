@@ -233,10 +233,10 @@
     "AuthDevice": {
       "properties": {
         "access": {
-          "type": "string"
+          "$ref": "#/$defs/DeviceAccess"
         },
         "approval": {
-          "type": "string"
+          "$ref": "#/$defs/DeviceApproval"
         },
         "id": {
           "type": "string"
@@ -501,6 +501,45 @@
       "required": ["sessionId"],
       "type": "object"
     },
+    "DeviceAccess": {
+      "description": "Access a trusted device holds on the host.",
+      "enum": ["view-only", "full-control"],
+      "type": "string"
+    },
+    "DeviceApproval": {
+      "description": "Approval state of a device in the host registry.",
+      "enum": ["pending", "approved", "rejected"],
+      "type": "string"
+    },
+    "DeviceAuthCapabilities": {
+      "description": "The write and host-local capabilities resolved for one authenticated socket.",
+      "properties": {
+        "hostLocal": {
+          "type": "boolean"
+        },
+        "write": {
+          "type": "boolean"
+        }
+      },
+      "required": ["write", "hostLocal"],
+      "type": "object"
+    },
+    "DeviceAuthStatus": {
+      "description": "A device's own registry state, the only data a pending device may read.",
+      "properties": {
+        "access": {
+          "$ref": "#/$defs/DeviceAccess"
+        },
+        "approval": {
+          "$ref": "#/$defs/DeviceApproval"
+        },
+        "deviceId": {
+          "type": "string"
+        }
+      },
+      "required": ["deviceId", "approval", "access"],
+      "type": "object"
+    },
     "DeviceAuthenticatePayload": {
       "properties": {
         "clientInstanceId": {
@@ -526,6 +565,11 @@
         "platform": {
           "type": "string"
         },
+        "protocolVersion": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "publicSpki": {
           "type": "string"
         },
@@ -539,11 +583,6 @@
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
-        },
-        "protocolVersion": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
         }
       },
       "required": ["protocolVersion", "version", "clientInstanceId"],
@@ -551,11 +590,39 @@
     },
     "DeviceAuthenticateReply": {
       "properties": {
+        "approvalCode": {
+          "description": "The six-digit human comparison code when enrollment is pending approval.",
+          "type": "string"
+        },
+        "capabilities": {
+          "$ref": "#/$defs/DeviceAuthCapabilities"
+        },
+        "credential": {
+          "description": "The device credential, present only in the enrollment reply after a\npairing-code redemption (including its same-key lost-reply recovery).",
+          "type": "string"
+        },
         "device": {
           "$ref": "#/$defs/AuthDevice"
         },
+        "historyMode": {
+          "$ref": "#/$defs/HistoryMode"
+        },
         "host": {
           "$ref": "#/$defs/AuthHost"
+        },
+        "protocolVersion": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "routes": {
+          "items": {
+            "$ref": "#/$defs/Route"
+          },
+          "type": "array"
+        },
+        "runtimePolicy": {
+          "$ref": "#/$defs/AcpRuntimePolicy"
         },
         "version": {
           "format": "uint32",
@@ -563,7 +630,64 @@
           "type": "integer"
         }
       },
-      "required": ["version", "host", "device"],
+      "required": ["version", "host", "device", "capabilities"],
+      "type": "object"
+    },
+    "DevicePairedEvent": {
+      "description": "`device.paired` event payload. The six-digit approval code is for human\ncomparison only; it is not an authentication secret.",
+      "properties": {
+        "approvalCode": {
+          "type": "string"
+        },
+        "device": {
+          "$ref": "#/$defs/DevicePublic"
+        }
+      },
+      "required": ["device"],
+      "type": "object"
+    },
+    "DevicePublic": {
+      "description": "The public projection of one paired device: no public key and no credential hash.",
+      "properties": {
+        "access": {
+          "$ref": "#/$defs/DeviceAccess"
+        },
+        "approval": {
+          "$ref": "#/$defs/DeviceApproval"
+        },
+        "firstSeen": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "lastSeen": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "platform": {
+          "type": "string"
+        },
+        "revoked": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "platform",
+        "firstSeen",
+        "lastSeen",
+        "access",
+        "approval",
+        "revoked"
+      ],
       "type": "object"
     },
     "FsWatchChangeDelta": {
@@ -671,6 +795,32 @@
           "type": "boolean"
         }
       },
+      "type": "object"
+    },
+    "PairingCreatePayload": {
+      "additionalProperties": false,
+      "description": "`pairing.create` request payload.",
+      "properties": {
+        "access": {
+          "$ref": "#/$defs/DeviceAccess"
+        }
+      },
+      "required": ["access"],
+      "type": "object"
+    },
+    "PairingCreateReply": {
+      "description": "`pairing.create` reply payload. `url` carries the one-time plaintext code\nin its fragment and is never logged or replayed by the host.",
+      "properties": {
+        "expiresAt": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": ["url", "expiresAt"],
       "type": "object"
     },
     "PersistedSessionStatus": {
@@ -879,6 +1029,43 @@
         }
       },
       "required": ["claim"],
+      "type": "object"
+    },
+    "Route": {
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/RouteKind"
+        },
+        "source": {
+          "$ref": "#/$defs/RouteSource"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": ["url", "kind", "source"],
+      "type": "object"
+    },
+    "RouteKind": {
+      "description": "Address transport advertised by the host.",
+      "enum": ["lan", "tailnet", "tunnel", "custom"],
+      "type": "string"
+    },
+    "RouteSource": {
+      "description": "Origin of a host route.",
+      "enum": ["advertised"],
+      "type": "string"
+    },
+    "RoutesChanged": {
+      "properties": {
+        "routes": {
+          "items": {
+            "$ref": "#/$defs/Route"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["routes"],
       "type": "object"
     },
     "SessionCapabilities": {
@@ -1599,6 +1786,19 @@
       "required": ["resync"],
       "type": "object"
     },
+    "WebTerminalAuthChallenge": {
+      "properties": {
+        "payload": {
+          "$ref": "#/$defs/AuthChallenge"
+        },
+        "type": {
+          "const": "authChallenge",
+          "type": "string"
+        }
+      },
+      "required": ["type", "payload"],
+      "type": "object"
+    },
     "WebTerminalDataFrame": {
       "description": "One sequenced output chunk of an attached terminal.",
       "properties": {
@@ -1847,7 +2047,7 @@
           "$ref": "#/$defs/WebTerminalEventFrame"
         }
       ],
-      "description": "Any frame the host writes on `/terminal/ws`."
+      "description": "Terminal session frames. Additive host control messages use dedicated types\nso existing clients can adopt them without changing exhaustive matches."
     },
     "WebTerminalGapFrame": {
       "description": "The output stream lagged and lost chunks after `lastSeq`.",
@@ -1987,6 +2187,7 @@
       "description": "A `/terminal/ws` request `type`.",
       "enum": [
         "authenticate",
+        "get_auth_status",
         "spawn",
         "write",
         "command_editor_submit",
@@ -2006,6 +2207,19 @@
         "list_preserved"
       ],
       "type": "string"
+    },
+    "WebTerminalRoutesChanged": {
+      "properties": {
+        "payload": {
+          "$ref": "#/$defs/RoutesChanged"
+        },
+        "type": {
+          "const": "routes.changed",
+          "type": "string"
+        }
+      },
+      "required": ["type", "payload"],
+      "type": "object"
     },
     "WsAgentSummary": {
       "description": "One element of the `list_agents` reply. Older hosts omit the session lists.",
@@ -2327,7 +2541,7 @@
       "type": "object"
     },
     "WsEventType": {
-      "description": "The `type` of a `/ws` session log event. `gap` and `heartbeat` name the\ntop-level delivery frames. The host publishes every session-scoped ACP\nevent, so this list also holds the nine types after `heartbeat` that the\nhand-written `WS_EVENT_TYPES` lacks.",
+      "description": "The `type` of a `/ws` session log or host control event. `gap` and `heartbeat` name the\ntop-level delivery frames. The host publishes every session-scoped ACP\nevent; the suffix after `heartbeat` holds the remaining session-scoped\nand relay-level types that the hand-written `WS_EVENT_TYPES` lacks.",
       "enum": [
         "agent_spawned",
         "session_created",
@@ -2364,7 +2578,9 @@
         "claude_limit_action",
         "codex_limit_action",
         "antigravity_limit_action",
-        "authChallenge"
+        "authChallenge",
+        "routes.changed",
+        "device.paired"
       ],
       "type": "string"
     },
@@ -2469,6 +2685,8 @@
         "kill_agent",
         "list_agents",
         "authenticate",
+        "get_auth_status",
+        "pairing.create",
         "authenticate_agent",
         "logout_agent",
         "delete_agent_session",
@@ -2732,19 +2950,6 @@
       },
       "required": ["type", "watch", "scope", "revision", "reset", "state"],
       "type": "object"
-    },
-    "WebTerminalAuthChallenge": {
-      "type": "object",
-      "properties": {
-        "type": {
-          "type": "string",
-          "const": "authChallenge"
-        },
-        "payload": {
-          "$ref": "#/$defs/AuthChallenge"
-        }
-      },
-      "required": ["type", "payload"]
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",

@@ -21,12 +21,24 @@ use crate::web::host_policy;
 /// non-API static/SPA paths) always pass — see [`web_auth_gate`]. Generic over
 /// the router's (still-missing) state type so both `router` and
 /// `router_with_static` can call it before `with_state`.
-pub(super) fn maybe_gate_api<S>(web_auth: Option<Arc<WebAuth>>, r: Router<S>) -> Router<S>
+pub(super) fn maybe_gate_api<S>(web_auth: Option<Arc<WebAuth>>, remote_dir: Option<std::path::PathBuf>, flags: capabilities::WriteFlags, r: Router<S>) -> Router<S>
 where
     S: Clone + Send + Sync + 'static,
 {
-    match web_auth {
-        Some(auth) => r.layer(middleware::from_fn_with_state(auth, web_auth_gate)),
+    let legacy_gate = web_auth.is_some();
+    let auth = web_auth.or_else(|| remote_dir.as_ref().and_then(|_| {
+        use base64::Engine;
+        let mut bytes = [0; 32];
+        getrandom::getrandom(&mut bytes).ok()?;
+        let secret = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
+        Some(Arc::new(WebAuth::new(crate::web::auth::WebAuthToken::new(secret)?)))
+    }));
+    match auth {
+        Some(auth) => {
+            let dir = remote_dir.or_else(|| auth.challenge_dir.get().cloned());
+            if let Some(dir) = &dir { crate::web::host_secrets::protect_auth_dir(dir); }
+            r.layer(middleware::from_fn_with_state((auth, flags, legacy_gate, dir), web_auth_gate))
+        }
         None => r,
     }
 }
@@ -34,7 +46,7 @@ where
 /// Exact paths that never require the token: the liveness probe, both WS
 /// endpoints (they gate in-protocol, after the upgrade), and the OAuth
 /// redirect target (the authorization server cannot carry the token).
-pub(super) const PUBLIC_PATHS: &[&str] = &["/health", "/ws", "/terminal/ws", "/oauth/callback"];
+pub(super) const PUBLIC_PATHS: &[&str] = &["/health", "/ws", "/terminal/ws", "/oauth/callback", "/api/auth/session/challenge", "/api/auth/session"];
 
 /// API route prefixes that require the token when the gate is active
 /// (every endpoint). Everything else — the static bundle and
@@ -109,13 +121,52 @@ fn presented_token(request: &Request) -> Option<String> {
 /// body mirrors the `IpcBody` failure shape (`{success, error, code}`) the
 /// renderer's REST helpers parse; the token is never logged or echoed.
 async fn web_auth_gate(
-    State(auth): State<Arc<WebAuth>>,
-    mut request: Request,
+    State((auth, flags, legacy_gate, challenge_dir)): State<(Arc<WebAuth>, capabilities::WriteFlags, bool, Option<std::path::PathBuf>)>,
+    request: Request,
     next: Next,
 ) -> Response {
+    web_auth_gate_with_policy(State((auth, flags, legacy_gate, challenge_dir)), request, next, host_policy::current()).await
+}
+
+async fn web_auth_gate_with_policy(
+    State((auth, flags, legacy_gate, challenge_dir)): State<(Arc<WebAuth>, capabilities::WriteFlags, bool, Option<std::path::PathBuf>)>,
+    mut request: Request,
+    next: Next,
+    policy: host_policy::RemotePolicy,
+) -> Response {
+    if matches!(request.uri().path(), "/api/auth/session/challenge" | "/api/auth/session") {
+        let peer = request.extensions().get::<ConnectInfo<SocketAddr>>().map(|p| p.0)
+            .unwrap_or_else(|| SocketAddr::from(([127,0,0,1],0)));
+        let result = if let Err(code) = session_admission(peer, capabilities::names_a_proxy(request.headers()), policy) {
+            Err(code)
+        } else if request.method() != axum::http::Method::POST {
+            Err("METHOD_NOT_ALLOWED")
+        } else if request.uri().path().ends_with("/challenge") {
+            match challenge_dir.as_ref() {
+                Some(dir) => auth.sessions.challenge_for(dir.clone(), peer.ip()),
+                None => Err("AUTH_UNAVAILABLE"),
+            }
+        } else {
+            match tokio::time::timeout(std::time::Duration::from_secs(5), axum::body::to_bytes(request.into_body(), 16_384)).await {
+                Ok(Ok(bytes)) => match serde_json::from_slice(&bytes) {
+                    Ok(payload) => auth.sessions.issue(&payload),
+                    _ => Err("AUTH_INVALID_REQUEST"),
+                },
+                _ => Err("AUTH_INVALID_REQUEST"),
+            }
+        };
+        return match result {
+            Ok(value) => Json(value).into_response(),
+            Err(code) => {
+                log::warn!("Signed HTTP session exchange refused: {code}");
+                (match code { "AUTH_RATE_LIMITED" => StatusCode::TOO_MANY_REQUESTS, "METHOD_NOT_ALLOWED" => StatusCode::METHOD_NOT_ALLOWED, "REMOTE_POLICY_OFF" => StatusCode::FORBIDDEN, _ => StatusCode::UNAUTHORIZED }, Json(serde_json::json!({"success":false,"code":code,"error":code}))).into_response()
+            },
+        };
+    }
     if !requires_token(request.uri().path()) {
         return next.run(request).await;
     }
+    if !legacy_gate && presented_token(&request).is_none() { return next.run(request).await; }
     let peer = request
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
@@ -139,8 +190,32 @@ async fn web_auth_gate(
             .into_response();
     }
     let presented = presented_token(&request);
+    if let Some(token) = presented.as_deref() {
+        if !legacy_gate || !auth.accepts(token) {
+            match auth.sessions.resolve(token) {
+                Ok(device) => {
+                    if is_write_request(request.method(), request.uri().path())
+                        && (device.access == crate::web::auth::registry::Access::ViewOnly || !capabilities::write_decision_with_policy(peer, flags, host_policy::current(), false).is_allowed()) {
+                        log::warn!("Signed HTTP session write refused: peer={peer} route={}", redact_canvas_path(request.uri().path()));
+                        return (StatusCode::FORBIDDEN, Json(serde_json::json!({"success":false,"code":"READ_ONLY","error":"Read only"}))).into_response();
+                    }
+                    request.extensions_mut().insert(BearerVerified);
+                    request.extensions_mut().insert(crate::web::auth::principal::DevicePrincipal::Device {
+                        device_id: device.id, access: device.access, approval: device.approval,
+                    });
+                    return next.run(request).await;
+                }
+                Err("UNAUTHORIZED") => {}
+                Err(code) => {
+                    log::warn!("Signed HTTP session request refused: {code}");
+                    return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"success":false,"code":code,"error":code}))).into_response();
+                },
+            }
+        }
+    }
+    if !legacy_gate { return next.run(request).await; }
     match presented {
-        Some(token) if auth.accepts(&token) => {
+        Some(token) if legacy_gate && auth.accepts(&token) => {
             request.extensions_mut().insert(BearerVerified);
             next.run(request).await
         }
@@ -162,3 +237,32 @@ async fn web_auth_gate(
         }
     }
 }
+
+
+
+fn session_admission(peer: SocketAddr, proxied: bool, policy: host_policy::RemotePolicy) -> Result<(), &'static str> {
+    if host_policy::token_auth_allowed_for_origin(peer, proxied, policy) { Ok(()) }
+    else { Err(host_policy::REMOTE_POLICY_OFF_CODE) }
+}
+
+// These read APIs use POST to carry structured queries. New POST routes fail
+// closed as writes until their read-only behavior is explicitly classified.
+fn is_write_request(method: &axum::http::Method, path: &str) -> bool {
+    if matches!(*method, axum::http::Method::GET | axum::http::Method::HEAD | axum::http::Method::OPTIONS) { return false; }
+    if *method != axum::http::Method::POST { return true; }
+    !matches!(path,
+        "/project/icon" | "/link/preview" | "/git/status" | "/git/diff" |
+        "/git/log" | "/git/commit-detail" | "/git/commit-file-diff" |
+        "/git/commit-context" | "/git/diff-stat" | "/github/context" |
+        "/github/items" | "/github/item" | "/github/checks" | "/github/check-log" |
+        "/github/repo-meta" | "/worktree/list" | "/worktree/resolve-base-branch" |
+        "/worktree/parse-gitignore" | "/search/content" |
+        "/mcp-servers/oauth/status" |
+        "/api/automations/preview-schedule" | "/api/automation-suggestions/match" |
+        "/server/tunnel/status" | "/mcp-catalog/install/form"
+    ) && !(path.starts_with("/api/automations/") && path.ends_with("/ops/preview"))
+}
+
+#[cfg(test)]
+#[path = "session_tests.rs"]
+mod session_tests;

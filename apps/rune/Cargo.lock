@@ -5799,6 +5799,7 @@ dependencies = [
  "troupe-protocol",
  "troupe-term",
  "ui",
+ "url",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

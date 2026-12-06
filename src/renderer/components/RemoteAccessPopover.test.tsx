@@ -12,6 +12,17 @@ vi.mock('qrcode.react', () => ({
 
 // Remote status store: `useRemoteStatus` is configurable per test; `getState`
 // is used only on the toggle-success path.
+const policy = vi.hoisted(() => ({ value: 'unrestricted' as 'unrestricted' | 'unresolved' }))
+vi.mock('@/hooks/use-server-remote-policy', () => ({
+  useServerRemotePolicy: () => policy.value,
+  remotePolicyAdminText: (policy: string) =>
+    policy === 'off'
+      ? 'Turned off by your administrator'
+      : policy === 'view-only'
+        ? 'Limited to view-only by your administrator'
+        : null
+}))
+
 const setStatus = vi.fn()
 vi.mock('@/stores/remote-status-store', () => ({
   useRemoteStatus: vi.fn((): RemoteStatus | null => null),
@@ -69,6 +80,7 @@ async function openPopover(): Promise<HTMLElement> {
 const FULL_CONTROL_LABEL = 'Allow remote devices full control'
 
 beforeEach(() => {
+  policy.value = 'unrestricted'
   vi.clearAllMocks()
   vi.mocked(useRemoteStatus).mockReturnValue(null)
 })
@@ -186,7 +198,7 @@ describe('RemoteAccessPopover', () => {
     renderPopover()
     await openPopover()
 
-    expect(screen.getByText('Turned off by your administrator')).toBeDefined()
+    expect(screen.getAllByText('Turned off by your administrator')[0]).toBeDefined()
     expect(screen.getByRole('switch', { name: 'Toggle remote terminal access' })).toBeDisabled()
     expect(screen.getByRole('switch', { name: FULL_CONTROL_LABEL })).toBeDisabled()
   })
@@ -200,8 +212,8 @@ describe('RemoteAccessPopover', () => {
     renderPopover()
     await openPopover()
 
-    expect(screen.getByText('Limited to view-only by your administrator')).toBeDefined()
-    expect(screen.getByRole('switch', { name: 'Toggle remote terminal access' })).toBeEnabled()
+    expect(screen.getAllByText('Limited to view-only by your administrator')[0]).toBeDefined()
+    expect(screen.getByRole('switch', { name: 'Toggle remote terminal access' })).toBeDisabled()
     const fullControl = screen.getByRole('switch', { name: FULL_CONTROL_LABEL })
     expect(fullControl).toBeDisabled()
     expect(fullControl.getAttribute('aria-checked')).toBe('false')
@@ -215,4 +227,24 @@ describe('RemoteAccessPopover', () => {
     expect(screen.getByText(/Anyone who has it can watch your live sessions/)).toBeDefined()
     expect(screen.queryByText(/can control this machine/)).toBeNull()
   })
+})
+
+it.each([
+  ['off', 'Turned off by your administrator'],
+  ['view-only', 'Limited to view-only by your administrator']
+] as const)('locks tunnel administration for %s', async (policy, copy) => {
+  vi.mocked(useRemoteStatus).mockReturnValue({ ...RUNNING, running: false, remotePolicy: policy })
+  renderPopover()
+  await openPopover()
+  expect(screen.getByRole('button', { name: 'Save and start tunnel' })).toBeDisabled()
+  expect(screen.getAllByText(copy).length).toBeGreaterThan(0)
+})
+
+it('locks unresolved tunnel administration without an administrator message', async () => {
+  policy.value = 'unresolved'
+  renderPopover()
+  await openPopover()
+  expect(screen.getByRole('button', { name: 'Save and start tunnel' })).toBeDisabled()
+  expect(screen.queryByText('Turned off by your administrator')).toBeNull()
+  policy.value = 'unrestricted'
 })

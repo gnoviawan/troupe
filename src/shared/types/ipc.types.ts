@@ -717,6 +717,9 @@ export type RemotePolicy = 'unrestricted' | 'view-only' | 'off'
 
 // Remote terminal server status (mirrors Rust remote::RemoteStatus)
 export interface RemoteStatus {
+  /** Persisted selection and load failure are included in status replies. */
+  tunnelMode?: TunnelMode | null
+  tunnelConfigError?: string | null
   running: boolean
   url: string | null
   port: number | null
@@ -735,9 +738,16 @@ export interface RemoteStatus {
   remotePolicy: RemotePolicy
 }
 
+export type TunnelMode =
+  | { mode: 'quick' }
+  | { mode: 'named'; tunnelId: string; credentialsFile: string; hostname: string }
+  | { mode: 'external'; url: string }
+
 /** Options for starting the desktop-hosted shared-live server. */
 export interface RemoteServerStartOptions {
   bindMode?: RemoteBindMode
+  /** Persist and start the selected public tunnel mode. */
+  tunnelMode?: TunnelMode
   /** Give remote clients full control. Omitted or `false` → view-only. */
   allowWrites?: boolean
 }

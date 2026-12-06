@@ -266,3 +266,35 @@ async fn a_held_slot_frees_at_its_deadline_and_on_drop() {
     drop(finished);
     assert_eq!(permits.available_permits(), 1);
 }
+
+#[tokio::test]
+async fn fresh_auth_directory_protects_only_exact_secrets_before_challenges() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = Arc::new(WebAuth::new(WebAuthToken::new("legacy").unwrap()));
+    auth.challenge_dir.set(dir.path().into()).unwrap();
+    let router = router_with_static(
+        Arc::new(AcpManager::new(vec![])), crate::web::test_pty_manager(),
+        Arc::new(WsRelaySink::new()), Arc::new(ProjectRegistry::new()),
+        dir.path(), false, false, Some(auth), OriginPolicy::default(), None,
+    );
+    std::fs::create_dir_all(dir.path().join("remote")).unwrap();
+    for name in ["remote/identity.json", "remote/devices.json", "remote/vapid.json", "web-auth-token", "host-local.token", "remote/routes.json", "project.svg"] {
+        let path = dir.path().join(name);
+        std::fs::write(&path, "{}").unwrap();
+        for route in ["read", "raw"] {
+            let query: String = url::form_urlencoded::byte_serialize(path.to_str().unwrap().as_bytes()).collect();
+            let response = router.clone().oneshot(Request::builder().uri(format!("/fs/{route}?path={query}"))
+                .header("authorization", "Bearer legacy").body(Body::empty()).unwrap()).await.unwrap();
+            if name == "remote/routes.json" || name == "project.svg" {
+                if route == "raw" && name == "remote/routes.json" {
+                    assert_eq!(json_body(response).await["code"], "UNSUPPORTED_MEDIA");
+                } else {
+                    assert_eq!(response.status(), StatusCode::OK);
+                    if route == "read" { assert_eq!(json_body(response).await["success"], true); }
+                }
+            } else {
+                assert_eq!(json_body(response).await["code"], if route == "raw" { "READ_ERROR" } else { "FORBIDDEN" });
+            }
+        }
+    }
+}

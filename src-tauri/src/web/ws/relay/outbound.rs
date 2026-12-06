@@ -123,6 +123,7 @@ impl Overflow {
 pub(crate) struct OutboundSender {
     tx: mpsc::Sender<Outbound>,
     overflow: Arc<Overflow>,
+    connection_label: Option<String>,
 }
 
 /// A new bounded outbound queue. A `tolerance` of 0 is treated as 1 (the
@@ -135,6 +136,7 @@ pub(crate) fn outbound_channel(
     (
         OutboundSender {
             tx,
+            connection_label: None,
             overflow: Arc::new(Overflow {
                 tolerance: tolerance.max(1),
                 streak: parking_lot::Mutex::new(Streak::default()),
@@ -147,6 +149,18 @@ pub(crate) fn outbound_channel(
 }
 
 impl OutboundSender {
+    /// Attach a stable label used by the trust-socket registry. The label is
+    /// local to the host and never serialized.
+    pub(crate) fn with_connection_label(mut self, label: String) -> Self {
+        self.connection_label = Some(label);
+        self
+    }
+
+    /// The local trust-registry label.
+    pub(crate) fn connection_label(&self) -> &str {
+        self.connection_label.as_deref().unwrap_or("")
+    }
+
     /// Queue `frame` without waiting. [`EnqueueOutcome::Full`] means the frame
     /// was dropped (the caller decides whether that is acceptable: lossy
     /// events and snapshot-repairable pushes, yes; replies, no — use
