@@ -159,8 +159,10 @@ impl State {
             }
             if saved.in_flight {
                 track(saved, &text, now);
-                if let Some((_, due)) = saved.waiting {
-                    next = Some(next.map_or(due, |n| n.min(due)));
+                // A deadline already past waits for the reply (which wakes the poll itself);
+                // waking for it would poll every frame while a slow write is out.
+                if let Some((_, due)) = saved.waiting.as_ref().filter(|(_, due)| *due > now) {
+                    next = Some(next.map_or(*due, |n| n.min(*due)));
                 }
                 continue;
             }

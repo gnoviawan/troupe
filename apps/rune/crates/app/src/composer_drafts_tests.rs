@@ -380,7 +380,9 @@ fn typing_while_a_write_is_out_is_saved_as_soon_as_the_reply_lands_once_its_paus
     type_text(&mut s, &host, " two");
     assert_eq!(s.composer_drafts_tick(), Some(0.6 + DEBOUNCE), "the pause runs while the write is out");
     s.now = 2.0;
-    s.composer_drafts_tick();
+    assert_eq!(s.composer_drafts_tick(), None, "a slow reply: a past deadline wakes no poll");
+    s.now = 3.0;
+    assert_eq!(s.composer_drafts_tick(), None);
     assert_eq!(calls(&s, WsRequestType::StoreWrite).len(), 1, "still one write out at a time");
     answer_write(&mut s, WsRequestType::StoreWrite, Ok(None));
     s.composer_drafts_tick();
