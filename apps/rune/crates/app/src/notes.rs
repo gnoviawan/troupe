@@ -284,13 +284,13 @@ impl State {
     }
 
     /// The actions sheet's Save to Notes: the whole message as an excerpt (`messageExcerpt`).
-    pub(crate) fn save_message_note(&mut self, session: &str, text: &str, source: Option<&ui::chat::SelectionSource>) {
+    pub(crate) fn save_message_note(&mut self, session: &str, text: &str, is_code: bool, source: Option<&ui::chat::SelectionSource>) {
         if text.trim().is_empty() {
             self.toasts.push(self.now, ToastKind::Error, "Could not save this message to Notes.", None);
             return;
         }
         log::info!("[notes] message saved from its actions sheet");
-        if self.insert_excerpt_note(session, text, false, source, 0) {
+        if self.insert_excerpt_note(session, text, is_code, source, 0) {
             self.confirm_note_saved(session);
         }
     }

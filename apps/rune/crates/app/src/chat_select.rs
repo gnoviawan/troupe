@@ -45,9 +45,14 @@ fn glyph(name: &str) -> &'static rune::Icon {
 }
 
 impl State {
-    /// Whether the chat saves excerpts (`useSaveExcerptNote` gives every chat a saver).
+    /// Whether the chat saves excerpts: only a chat in a project (`useSaveExcerptNote` has
+    /// no saver without a project id), so a quick chat offers no Save to Notes.
     pub(crate) fn keeps_notes(&self, session_id: &str) -> bool {
-        self.chat.acp.sessions.contains_key(session_id)
+        // The session's own project id (`sessions[chatId]?.projectId`); the host files quick
+        // chats under the unassigned sentinel.
+        let rest = self.chat.acp.sessions.get(session_id).map(|s| &s.rest);
+        let project = rest.and_then(|r| r.get("projectId")).and_then(serde_json::Value::as_str);
+        project.is_some_and(|p| !p.is_empty() && p != model::chats::UNASSIGNED_PROJECT)
     }
 
     /// A long press or `⋯` on a message with actions.
@@ -67,7 +72,8 @@ impl State {
         tx.select_all_text(sheet.text_key());
         // Hold the whole message as the selection now, so Save to Notes has it before any
         // selection change arrives; a later drag replaces it.
-        if let Some(context) = ui::composer::create_context(&sheet.text, None) {
+        let language = sheet.excerpt.is_code.then_some("");
+        if let Some(context) = ui::composer::create_context(&sheet.excerpt.text, language) {
             let selected = ui::chat::Selected { context, dragging: false, source: Some(sheet_source(sheet)) };
             self.transcript_selected(&sheet.session, Some(selected));
         }
@@ -81,7 +87,7 @@ impl State {
     /// The sheet's Save to Notes: the whole message.
     fn save_sheet_message(&mut self, sheet: &MessageSheet) {
         self.close(MESSAGE_SHEET);
-        self.save_message_note(&sheet.session, &sheet.text, Some(&sheet_source(sheet)));
+        self.save_message_note(&sheet.session, &sheet.excerpt.text, sheet.excerpt.is_code, Some(&sheet_source(sheet)));
     }
 
     /// One phase of the Save to Notes chip's drag toward the Notes panel. A release over the
@@ -133,7 +139,7 @@ pub fn message_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &
     })];
     let select = sheet.clone();
     rows.push(mobile::sheet_row(t, glyph("Type"), "Select text", false).key("message-sheet-select").on_press_tx(move |s: &mut State, tx: &mut Tx| s.start_message_select(&select, tx)));
-    if s.keeps_notes(&sheet.session) && !sheet.text.is_empty() {
+    if s.keeps_notes(&sheet.session) && !sheet.excerpt.text.is_empty() {
         let save = sheet.clone();
         rows.push(mobile::sheet_row(t, glyph("Note"), "Save to Notes", false).key("message-sheet-save-note").on_press(move |s: &mut State| s.save_sheet_message(&save)));
     }

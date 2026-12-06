@@ -14,6 +14,7 @@ mod chips;
 mod fences;
 mod highlight;
 mod links;
+mod rendered;
 mod segments;
 mod style;
 mod table;
@@ -22,6 +23,8 @@ mod table;
 mod fences_tests;
 #[cfg(test)]
 mod links_tests;
+#[cfg(test)]
+mod rendered_tests;
 #[cfg(test)]
 mod reveal_tests;
 #[cfg(test)]
@@ -44,6 +47,7 @@ pub use chips::{EXPLICIT_SCHEME, LinkChipView, bare_urls, rewrite_chips};
 pub use fences::{PLAN_LANGUAGE, agent_prose, normalize_plan_fence_boundary, strip_empty_fences, strip_plan_fences};
 pub use highlight::{highlighter, recut};
 pub use links::{FILE_SCHEME, LinkTarget, classify, find_paths, link_file_paths};
+pub use rendered::{Rendered, rendered_text};
 pub use segments::{Segment, segments};
 pub use style::{markdown_style, syntax_colour, syntax_theme};
 pub use table::{TABLE_ZOOM, ZoomedTable, table_zoom};

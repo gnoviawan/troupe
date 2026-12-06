@@ -5,7 +5,7 @@ use theme::icons as i;
 
 use std::rc::Rc;
 
-use super::timeline::{Activity, Item, Row, RowKind, message_text, tool_id};
+use super::timeline::{Activity, Item, Row, RowKind, message_text, tool_id, turn_text};
 use super::{Ctx, MessageSheet, message_key, tool_call};
 use crate::markdown::{self, LinkChipView, classify};
 use crate::type_::sans;
@@ -25,11 +25,14 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
             scan_message(ctx, m);
             user(ctx, s, &m.id, &message_text(m), last)
         }),
-        RowKind::Reply { index, tail } => messages.get(*index).map(|m| {
+        RowKind::Reply { index, tail, turn } => messages.get(*index).map(|m| {
             scan_message(ctx, m);
             let streaming = m.streaming && last;
             let retry = (ctx.lenses.can_retry)(s, &ctx.session);
-            reply(ctx, s, &m.id, &message_text(m), streaming, *tail && !m.streaming, last, retry)
+            let words = message_text(m);
+            // The tail's Copy takes the whole turn's text (`agentCopyText = turnText ?? text`).
+            let copy = turn_text(messages, turn).unwrap_or_else(|| words.clone());
+            reply(ctx, s, &m.id, &words, &copy, streaming, *tail && !m.streaming, last, retry)
         }),
         RowKind::Activity(a) => Some(activity(ctx, s, &r.key, a)),
         RowKind::Switch(i) => ctx.switches(s).get(*i).map(|record| super::switch::separator(ctx, s, &r.key, record)),
@@ -164,15 +167,18 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, words: &str, last: bool) -> E
     // Edit keeps the raw token text, so the composer re-seeds with its chips inline.
     let edit = if words.is_empty() { Second::None } else { Second::Edit(words.to_owned()) };
     let copy = crate::composer::wire::copy_text(words);
+    let (shown, spans, links) = user_inline(ctx.t, words, &ctx.hooks);
+    // The bubble's own text, its chips as their labels (`messageExcerpt` reads `innerText`).
+    let excerpt = markdown::Rendered { text: shown.trim().to_owned(), is_code: false };
     let sheet = phone_sheet(ctx, s, MessageSheet {
         session: ctx.session.clone(),
         message_id: id.to_owned(),
         reply: false,
         text: copy.clone(),
+        excerpt,
         edit: (!words.is_empty()).then(|| words.to_owned()),
         retry: false,
     });
-    let (shown, spans, links) = user_inline(ctx.t, words, &ctx.hooks);
     let bubble = crate::Bubble::new(shown).spans(spans).links(links).variant(BubbleVariant::Tinted).align(BubbleAlign::End).selectable(true);
     let on_link = ctx.hooks.on_link.clone();
     let bubble = bubble.build_with_links(ctx.t, move |s: &mut S, url: &str, tx: &mut rune::Tx| {
@@ -240,16 +246,24 @@ fn user_inline<S>(t: &theme::Tokens, display: &str, hooks: &crate::markdown::Hoo
 /// A visible reply: its prose in a ghost bubble, then the turn's actions on its tail, shown
 /// at rest only on the last row.
 #[allow(clippy::too_many_arguments)]
-fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, words: &str, streaming: bool, tail: bool, pinned: bool, retry: bool) -> El {
+fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, words: &str, copy: &str, streaming: bool, tail: bool, pinned: bool, retry: bool) -> El {
     let prose = markdown::prose(ctx.t, &format!("md-{id}"), words, streaming, &ctx.hooks);
     let mut content = col().key(message_key(id)).w_full().min_w(0.0).gap(4.0).child(prose);
     // Only a settled turn tail has actions, on the phone too (`hasActions`).
     let sheet = tail
-        .then(|| MessageSheet { session: ctx.session.clone(), message_id: id.to_owned(), reply: true, text: words.to_owned(), edit: None, retry })
+        .then(|| MessageSheet {
+            session: ctx.session.clone(),
+            message_id: id.to_owned(),
+            reply: true,
+            text: copy.to_owned(),
+            excerpt: markdown::rendered_text(words),
+            edit: None,
+            retry,
+        })
         .and_then(|sheet| phone_sheet(ctx, s, sheet));
     if tail {
         let second = if retry { Second::Retry } else { Second::None };
-        content = content.child(actions(ctx, words.to_owned(), second, pinned, sheet.clone()));
+        content = content.child(actions(ctx, copy.to_owned(), second, pinned, sheet.clone()));
     }
     let mut out = col().w_full().py(8.0).hover_group().child(long_press(ctx, content, sheet));
     if let Some(hint) = select_hint(ctx, s, id, tail) {

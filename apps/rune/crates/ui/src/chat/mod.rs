@@ -369,8 +369,11 @@ pub struct MessageSheet {
     pub message_id: String,
     /// An agent reply ("Reply"); else the user's message ("Message").
     pub reply: bool,
-    /// What Copy copies.
+    /// What Copy copies: a reply's whole turn (`turnText`), the user's typed text.
     pub text: String,
+    /// What Save to Notes and Select text take: the message as its bubble shows it, no
+    /// Markdown syntax (`messageExcerpt`).
+    pub excerpt: crate::markdown::Rendered,
     /// The user's Edit text, when the message offers Edit.
     pub edit: Option<String>,
     /// The reply offers Retry.

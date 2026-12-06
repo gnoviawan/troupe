@@ -154,3 +154,29 @@ fn one_message_at_a_time_holds_select_mode() {
     assert!(r.exit_select(Some("m3")));
     assert!(!r.exit_select(None));
 }
+
+#[test]
+fn a_reply_sheet_copies_the_whole_turn_and_saves_the_tail_as_shown() {
+    let mut s = S { phone: true, ..S::default() };
+    let texts = [("user", "Go"), ("agent", "Checking files"), ("agent", "**Done**: see `main.rs`.\n\n```termul-plan\n{\"entries\":[]}\n```\n")];
+    let messages = texts
+        .iter()
+        .enumerate()
+        .map(|(n, (role, text))| {
+            serde_json::from_value(json!({
+                "id": format!("m{n}"), "role": role, "streaming": false, "timestamp": n as f64 * 1000.0, "seq": n as f64,
+                "blocks": [{ "type": "text", "text": text }],
+            }))
+            .unwrap()
+        })
+        .collect();
+    s.acp.messages.insert("c1".into(), messages);
+    let mut rt = Runtime::new(s, view, (390.0, 800.0), Env::new(true, 1.0));
+    settle(&mut rt);
+    tap(&mut rt, "message-more-m2");
+    let sheet = rt.state.sheets.last().cloned().expect("the reply's sheet");
+    // `turnText`: every agent message of the turn, the plan fence dropped.
+    assert_eq!(sheet.text, "Checking files\n\n**Done**: see `main.rs`.");
+    // `messageExcerpt`: the bubble's text, no Markdown syntax.
+    assert_eq!(sheet.excerpt, crate::markdown::Rendered { text: "Done: see main.rs.".into(), is_code: false });
+}
