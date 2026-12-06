@@ -1235,6 +1235,10 @@ async fn devices_approve_uses_literal_code_and_scopes_approved_event() {
         crate::web::auth::registry::Access::FullControl,
     );
     set_pending_approval_code(dir.path(), "approval-target", "123456");
+    let rejected_pending = crate::web::auth::challenge::register_signed_test_device_with_access(
+        dir.path(), "reject-target", "reject-credential", crate::web::auth::registry::Approval::Pending,
+        crate::web::auth::registry::Access::FullControl,
+    );
     let host = pairing_host(dir.path());
 
     let mut admin = Peer::open(&host);
@@ -1284,11 +1288,13 @@ async fn devices_approve_uses_literal_code_and_scopes_approved_event() {
     let challenge = reauthed.wait_event("authChallenge").await;
     assert_eq!(request(&mut reauthed, "reauth", "authenticate", pending.payload(&challenge["payload"])).await["ok"], true);
 
-    let rejected = request(&mut admin, "reject", "devices.reject", json!({"deviceId":"approval-target"})).await;
-    assert_eq!(rejected, json!({"id":"reject","ok":true,"payload":{"deviceId":"approval-target","rejected":true}}));
+    let approved_reject = request(&mut admin, "reject-approved", "devices.reject", json!({"deviceId":"approval-target"})).await;
+    assert_eq!(approved_reject["err"]["code"], "DEVICE_NOT_PENDING");
+    let rejected = request(&mut admin, "reject", "devices.reject", json!({"deviceId":"reject-target"})).await;
+    assert_eq!(rejected, json!({"id":"reject","ok":true,"payload":{"deviceId":"reject-target","rejected":true}}));
     let mut rejected_wire = Peer::open(&host);
     let challenge = rejected_wire.wait_event("authChallenge").await;
-    let refused = request(&mut rejected_wire, "rejected-auth", "authenticate", pending.payload(&challenge["payload"])).await;
+    let refused = request(&mut rejected_wire, "rejected-auth", "authenticate", rejected_pending.payload(&challenge["payload"])).await;
     assert_eq!(refused["ok"], false, "{refused}");
 }
 

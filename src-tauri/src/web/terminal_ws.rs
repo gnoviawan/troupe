@@ -145,7 +145,6 @@ async fn write_loop<K>(
 /// attachments alive past the revocation window.
 async fn close_revoked_terminal(
     tx: &mpsc::Sender<Message>,
-    write_task: &mut tokio::task::JoinHandle<()>,
     force_close: &CancellationToken,
 ) {
     let close = axum::extract::ws::CloseFrame {
@@ -158,10 +157,9 @@ async fn close_revoked_terminal(
     )
     .await;
     if admitted.is_ok() {
-        let _ = tokio::time::timeout(Duration::from_secs(1), &mut *write_task).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
     }
     force_close.cancel();
-    write_task.abort();
 }
 
 async fn run<S>(
@@ -182,7 +180,7 @@ where
     let (tx, rx) = mpsc::channel::<Message>(MAX_RECONNECT_FRAMES);
     let force_close = CancellationToken::new();
 
-    let mut write_task = tokio::spawn(write_loop(sink, rx, stop.clone(), force_close.clone()));
+    let write_task = tokio::spawn(write_loop(sink, rx, stop.clone(), force_close.clone()));
 
     // Per-connection authorization: terminal IDs this socket may operate on,
     // with the claim generation captured at spawn/attach.
@@ -284,7 +282,7 @@ where
                     std::future::pending::<()>().await;
                 }
             } => {
-                close_revoked_terminal(&tx, &mut write_task, &force_close).await;
+                close_revoked_terminal(&tx, &force_close).await;
                 break;
             }
             _ = device_state_watch.tick() => {
@@ -293,7 +291,7 @@ where
                     .and_then(|(device_id, _, authenticated_approval)| session.ctx.remote_auth.as_ref().map(|auth| (device_id.to_string(), authenticated_approval.clone(), auth.clone())))
                     .is_some_and(|(device_id, authenticated_approval, auth)| crate::web::auth::principal::device_socket_must_close(auth.live_state(&device_id), &authenticated_approval));
                 if no_longer_approved {
-                    close_revoked_terminal(&tx, &mut write_task, &force_close).await;
+                    close_revoked_terminal(&tx, &force_close).await;
                     break;
                 }
                 continue;
@@ -353,7 +351,7 @@ where
             }
         };
         let Some(result) = outcome else {
-            close_revoked_terminal(&tx, &mut write_task, &force_close).await;
+            close_revoked_terminal(&tx, &force_close).await;
             break;
         };
         if result.is_none() {
