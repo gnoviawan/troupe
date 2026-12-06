@@ -232,20 +232,37 @@ pub fn pretty_prints_json(tool: &Object) -> bool {
     !matches!(kind(tool), "read" | "execute")
 }
 
+/// `PRETTY_JSON_MAX_DEPTH`: a result nested deeper than this keeps its own layout.
+pub const PRETTY_JSON_MAX_DEPTH: usize = 32;
+
+/// `PRETTY_JSON_MAX_ADDED`: the most whitespace indenting may add before a result keeps its own
+/// layout. Counting only the added (ASCII) whitespace makes both clients agree whatever the text's
+/// encoding, and bounds the output at the input plus this much.
+pub const PRETTY_JSON_MAX_ADDED: usize = 256 * 1024;
+
 /// `prettyJsonResult`: a text result holding a JSON object or array, re-indented two spaces per
-/// level with its own tokens kept verbatim, or None when it is not one.
+/// level with its own tokens kept verbatim, or None when it is not one, or when it nests past
+/// `PRETTY_JSON_MAX_DEPTH` or indenting it would add more than `PRETTY_JSON_MAX_ADDED`.
 pub fn pretty_json(text: &str) -> Option<String> {
     let json = model::js_trim(text).as_bytes();
     if !matches!(json.first(), Some(b'{' | b'[')) {
+        return None;
+    }
+    // Depth first: serde_json refuses past 128 levels where JSON.parse does not, and the cap
+    // keeps both clients on the same answer.
+    if nesting_exceeds(json, PRETTY_JSON_MAX_DEPTH) {
+        log::debug!("tool result JSON nests past {PRETTY_JSON_MAX_DEPTH} levels; shown as sent");
         return None;
     }
     serde_json::from_slice::<serde::de::IgnoredAny>(json).ok()?;
     let space = |b: u8| matches!(b, b' ' | b'\t' | b'\n' | b'\r');
     let mut out: Vec<u8> = Vec::with_capacity(json.len() * 2);
     let (mut depth, mut in_string, mut escaped) = (0usize, false, false);
-    let newline = |out: &mut Vec<u8>, depth: usize| {
+    let mut added = 0usize;
+    let newline = |out: &mut Vec<u8>, depth: usize, added: &mut usize| {
         out.push(b'\n');
         out.extend(std::iter::repeat_n(b' ', depth * 2));
+        *added += 1 + depth * 2;
     };
     let mut at = 0;
     while at < json.len() {
@@ -276,24 +293,60 @@ pub fn pretty_json(text: &str) -> Option<String> {
                 } else {
                     depth += 1;
                     out.push(b);
-                    newline(&mut out, depth);
+                    newline(&mut out, depth, &mut added);
                 }
             }
             b'}' | b']' => {
                 depth = depth.saturating_sub(1);
-                newline(&mut out, depth);
+                newline(&mut out, depth, &mut added);
                 out.push(b);
             }
             b',' => {
                 out.push(b);
-                newline(&mut out, depth);
+                newline(&mut out, depth, &mut added);
             }
-            b':' => out.extend(*b": "),
+            b':' => {
+                out.extend(*b": ");
+                added += 1;
+            }
             _ if space(b) => {}
             _ => out.push(b),
         }
+        if added > PRETTY_JSON_MAX_ADDED {
+            log::debug!("tool result JSON would grow past {PRETTY_JSON_MAX_ADDED} added bytes; shown as sent");
+            return None;
+        }
     }
     String::from_utf8(out).ok()
+}
+
+/// Whether the brackets outside strings nest deeper than `max`.
+fn nesting_exceeds(json: &[u8], max: usize) -> bool {
+    let (mut depth, mut in_string, mut escaped) = (0usize, false, false);
+    for &b in json {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match b {
+            b'"' => in_string = true,
+            b'{' | b'[' => {
+                depth += 1;
+                if depth > max {
+                    return true;
+                }
+            }
+            b'}' | b']' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    false
 }
 
 /// `RESULT_BLOCK_CLASS`: monospace output in a bordered box that scrolls past 288 points.

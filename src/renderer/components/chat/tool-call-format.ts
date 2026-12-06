@@ -80,14 +80,50 @@ function isJsonSpace(ch: string): boolean {
   return ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r'
 }
 
+/** A result nested deeper than this keeps its own layout (apps/rune `PRETTY_JSON_MAX_DEPTH`). */
+export const PRETTY_JSON_MAX_DEPTH = 32
+
+/**
+ * The most whitespace indenting may add before a result keeps its own layout
+ * (apps/rune `PRETTY_JSON_MAX_ADDED`). Counting only the added (ASCII)
+ * whitespace makes both clients agree whatever the text's encoding, and bounds
+ * the output at the input plus this much.
+ */
+export const PRETTY_JSON_MAX_ADDED = 256 * 1024
+
+/** Whether the brackets outside strings nest deeper than `max`. */
+function nestingExceeds(json: string, max: number): boolean {
+  let depth = 0
+  let inString = false
+  let escaped = false
+  for (let i = 0; i < json.length; i++) {
+    const ch = json[i]
+    if (inString) {
+      if (escaped) escaped = false
+      else if (ch === '\\') escaped = true
+      else if (ch === '"') inString = false
+      continue
+    }
+    if (ch === '"') inString = true
+    else if (ch === '{' || ch === '[') {
+      depth++
+      if (depth > max) return true
+    } else if ((ch === '}' || ch === ']') && depth > 0) depth--
+  }
+  return false
+}
+
 /**
  * A text result holding a JSON object or array, re-indented two spaces per
- * level, or null when it is not one. The text's own tokens stay verbatim (no
- * number or escape rewriting), so apps/rune `pretty_json` prints the same.
+ * level, or null when it is not one, or when it nests past
+ * PRETTY_JSON_MAX_DEPTH or indenting it would add more than
+ * PRETTY_JSON_MAX_ADDED. The text's own tokens stay verbatim (no number or
+ * escape rewriting), so apps/rune `pretty_json` prints the same.
  */
 export function prettyJsonResult(text: string): string | null {
   const json = text.trim()
   if (!json.startsWith('{') && !json.startsWith('[')) return null
+  if (nestingExceeds(json, PRETTY_JSON_MAX_DEPTH)) return null
   try {
     JSON.parse(json)
   } catch {
@@ -97,7 +133,11 @@ export function prettyJsonResult(text: string): string | null {
   let depth = 0
   let inString = false
   let escaped = false
-  const newline = (): string => `\n${'  '.repeat(depth)}`
+  let added = 0
+  const newline = (): string => {
+    added += 1 + depth * 2
+    return `\n${'  '.repeat(depth)}`
+  }
   for (let i = 0; i < json.length; i++) {
     const ch = json[i]
     if (inString) {
@@ -122,15 +162,17 @@ export function prettyJsonResult(text: string): string | null {
         out += ch + newline()
       }
     } else if (ch === '}' || ch === ']') {
-      depth--
+      depth = Math.max(0, depth - 1)
       out += newline() + ch
     } else if (ch === ',') {
       out += `,${newline()}`
     } else if (ch === ':') {
       out += ': '
+      added += 1
     } else if (!isJsonSpace(ch)) {
       out += ch
     }
+    if (added > PRETTY_JSON_MAX_ADDED) return null
   }
   return out
 }

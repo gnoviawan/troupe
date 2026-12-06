@@ -8,6 +8,8 @@ import {
   isAllowOption,
   isRejectOption,
   kindIcon,
+  PRETTY_JSON_MAX_ADDED,
+  PRETTY_JSON_MAX_DEPTH,
   pickPrimaryAllowOption,
   pickRejectOption,
   prettyJsonResult,
@@ -273,6 +275,27 @@ describe('prettyJsonResult', () => {
     for (const text of ['not json', '{"a":', '42', '"s"', '']) {
       expect(prettyJsonResult(text)).toBeNull()
     }
+  })
+
+  it('keeps a nesting bomb as sent, bounded and fast', () => {
+    // 32,000 characters, under the 32 KiB rawOutput cap; unbounded it indents to ~512 MB.
+    const bomb = '['.repeat(16000) + ']'.repeat(16000)
+    const started = performance.now()
+    expect(prettyJsonResult(bomb)).toBeNull()
+    // Under the depth cap but wide enough that indenting would add past PRETTY_JSON_MAX_ADDED.
+    expect(prettyJsonResult(`${'['.repeat(30)}${'1,'.repeat(5000)}1${']'.repeat(30)}`)).toBeNull()
+    expect(performance.now() - started).toBeLessThan(1000)
+  })
+
+  it('indents up to PRETTY_JSON_MAX_DEPTH and within PRETTY_JSON_MAX_ADDED', () => {
+    const atCap = `${'['.repeat(PRETTY_JSON_MAX_DEPTH)}1${']'.repeat(PRETTY_JSON_MAX_DEPTH)}`
+    expect(prettyJsonResult(atCap)?.split('\n')).toHaveLength(PRETTY_JSON_MAX_DEPTH * 2 + 1)
+    const past = `${'['.repeat(PRETTY_JSON_MAX_DEPTH + 1)}1${']'.repeat(PRETTY_JSON_MAX_DEPTH + 1)}`
+    expect(prettyJsonResult(past)).toBeNull()
+    const fits = `${'['.repeat(20)}${'1,'.repeat(3000)}1${']'.repeat(20)}`
+    const out = prettyJsonResult(fits)
+    expect(out).not.toBeNull()
+    expect(out?.length ?? 0).toBeLessThanOrEqual(fits.length + PRETTY_JSON_MAX_ADDED)
   })
 })
 

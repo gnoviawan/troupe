@@ -134,7 +134,15 @@ export const jsonCases: string[] = [
   '{"a":',
   '42',
   '"str"',
-  ''
+  '',
+  // Bounds (PRETTY_JSON_MAX_DEPTH = 32, PRETTY_JSON_MAX_ADDED = 256 KiB): past either the
+  // text keeps its own layout.
+  `${'['.repeat(31)}[1]${']'.repeat(31)}`,
+  `${'['.repeat(32)}[1]${']'.repeat(32)}`,
+  `{"s":"${'['.repeat(40)}","a":[{"b":[]}]}`,
+  `${'['.repeat(16000)}${']'.repeat(16000)}`,
+  `${'['.repeat(20)}${'1,'.repeat(3000)}1${']'.repeat(20)}`,
+  `${'['.repeat(20)}${'1,'.repeat(7000)}1${']'.repeat(20)}`
 ]
 
 export function recordToolCall({ name, call }: ToolCallCase): Record<string, unknown> {

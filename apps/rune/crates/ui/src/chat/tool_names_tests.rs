@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 
-use super::tool_call::{Summary, describe, icon_name, pretty_json, pretty_prints_json};
+use super::tool_call::{PRETTY_JSON_MAX_ADDED, PRETTY_JSON_MAX_DEPTH, Summary, describe, icon_name, pretty_json, pretty_prints_json};
 use super::tool_names::{ToolName, human_title, tool_call_name};
 
 fn repo_root() -> PathBuf {
@@ -89,9 +89,27 @@ fn a_kinded_call_keeps_its_kind_title() {
 
 #[test]
 fn deep_and_huge_json_never_panics() {
-    // As deep as `JSON.parse` takes it: 199 levels open, the innermost `[]` stays compact.
+    // Past `PRETTY_JSON_MAX_DEPTH` the text keeps its own layout; at it, it indents.
     let deep = format!("{}{}", "[".repeat(200), "]".repeat(200));
-    assert_eq!(pretty_json(&deep).map(|p| p.lines().count()), Some(399));
+    assert_eq!(pretty_json(&deep), None);
+    let at_cap = format!("{}1{}", "[".repeat(PRETTY_JSON_MAX_DEPTH), "]".repeat(PRETTY_JSON_MAX_DEPTH));
+    assert_eq!(pretty_json(&at_cap).map(|p| p.lines().count()), Some(PRETTY_JSON_MAX_DEPTH * 2 + 1));
     let wide = format!("[{}1]", "1,".repeat(10_000));
     assert_eq!(pretty_json(&wide).map(|p| p.lines().count()), Some(10_003));
+}
+
+#[test]
+fn nesting_bombs_stay_bounded_and_fast() {
+    // 32,000 characters, under the 32 KiB rawOutput cap; unbounded it indents to ~512 MB.
+    let bomb = format!("{}{}", "[".repeat(16_000), "]".repeat(16_000));
+    let started = std::time::Instant::now();
+    assert_eq!(pretty_json(&bomb), None);
+    // Under the depth cap but wide enough that indenting would add past `PRETTY_JSON_MAX_ADDED`.
+    let wide = format!("{}{}1{}", "[".repeat(30), "1,".repeat(5_000), "]".repeat(30));
+    assert_eq!(pretty_json(&wide), None);
+    assert!(started.elapsed() < std::time::Duration::from_secs(1), "{:?}", started.elapsed());
+    // Whatever does print stays within the input plus the cap.
+    let fits = format!("{}{}1{}", "[".repeat(20), "1,".repeat(3_000), "]".repeat(20));
+    let out = pretty_json(&fits).expect("within both caps");
+    assert!(out.len() <= fits.len() + PRETTY_JSON_MAX_ADDED);
 }
