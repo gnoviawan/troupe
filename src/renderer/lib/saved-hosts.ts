@@ -8,6 +8,7 @@
  */
 import type { AuthHost, Route } from '@shared/types/generated/protocol'
 import { logFrontendError } from './log-api'
+import { openRemoteCacheDatabase } from './remote-cache-db'
 
 export const SAVED_HOSTS_DB_NAME = 'troupe-remote-v1'
 export const SAVED_HOSTS_STORE_NAME = 'hosts'
@@ -210,19 +211,8 @@ function transactionDone(transaction: IDBTransaction): Promise<void> {
   })
 }
 
-async function openDatabase(): Promise<IDBDatabase> {
-  const request = indexedDB.open(SAVED_HOSTS_DB_NAME, 1)
-  request.onupgradeneeded = () => {
-    const db = request.result
-    if (!db.objectStoreNames.contains(SAVED_HOSTS_STORE_NAME)) {
-      db.createObjectStore(SAVED_HOSTS_STORE_NAME, { keyPath: 'id' })
-    }
-  }
-  return requestDone(request)
-}
-
 async function indexedBackend(): Promise<SavedHostsBackend> {
-  const db = await openDatabase()
+  const db = await openRemoteCacheDatabase()
   const transaction = (mode: IDBTransactionMode) => db.transaction(SAVED_HOSTS_STORE_NAME, mode)
   return {
     async getAll() {

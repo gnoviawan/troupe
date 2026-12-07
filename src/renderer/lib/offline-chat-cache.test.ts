@@ -1,0 +1,56 @@
+import { describe, expect, it, vi } from 'vitest'
+import {
+  createOfflineChatCache,
+  type OfflineChat,
+  type OfflineChatBackend
+} from './offline-chat-cache'
+
+vi.mock('./log-api', () => ({ logFrontendError: vi.fn() }))
+function backend() {
+  const rows = new Map<string, OfflineChat>()
+  const store: OfflineChatBackend = {
+    all: async () => [...rows.values()],
+    put: async (row) => {
+      rows.set(`${row.hostId}/${row.chatId}`, row)
+    },
+    delete: async (host, chat) => {
+      rows.delete(`${host}/${chat}`)
+    }
+  }
+  return { rows, store }
+}
+describe('offline chat budget', () => {
+  it('uses literal UTF-8 bytes and evicts the least recently accessed chat across hosts', async () => {
+    const { rows, store } = backend()
+    const cache = createOfflineChatCache(async () => store, 12)
+    await cache.put('A', 'c1', 'aaaa') // JSON is 6 bytes
+    await cache.put('B', 'c1', 'bbbb') // JSON is 6 bytes
+    expect(await cache.get('A', 'c1')).toBe('aaaa')
+    await cache.put('B', 'c2', 'cccc')
+    expect([...rows.keys()].sort()).toEqual(['A/c1', 'B/c2'])
+    expect([...rows.values()].map((row) => row.bytes)).toEqual([6, 6])
+    expect(await cache.get('B', 'c1')).toBeNull()
+    const reload = createOfflineChatCache(async () => store, 12)
+    expect(await reload.get('A', 'c1')).toBe('aaaa')
+  })
+  it('evicts only chats and retries a quota failure once', async () => {
+    const { rows, store } = backend()
+    const cache = createOfflineChatCache(async () => store, 100)
+    await cache.put('A', 'c1', 'aaaa')
+    const put = vi
+      .spyOn(store, 'put')
+      .mockRejectedValueOnce(new DOMException('full', 'QuotaExceededError'))
+    await cache.put('B', 'c1', 'bbbb')
+    expect(put).toHaveBeenCalledTimes(2)
+    expect([...rows.keys()]).toEqual(['B/c1'])
+  })
+  it('degrades to memory without throwing after the quota retry fails', async () => {
+    const { store } = backend()
+    vi.spyOn(store, 'put').mockRejectedValue(new DOMException('full', 'QuotaExceededError'))
+    const cache = createOfflineChatCache(async () => store, 100)
+    await expect(cache.put('A', 'c1', 'offline')).resolves.toBe(false)
+    expect(store.put).toHaveBeenCalledTimes(2)
+    expect(await cache.get('A', 'c1')).toBe('offline')
+    expect(store.put).toHaveBeenCalledTimes(2)
+  })
+})

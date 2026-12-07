@@ -1,4 +1,5 @@
-import { getActiveHostId, hostStorageKey, onHostChange } from './host-context'
+import { getActiveHostId, hostKey, hostStorageKey, onHostChange } from './host-context'
+import { offlineChatCache } from './offline-chat-cache'
 /** Desktop ACP history persistence boundary. */
 
 import { UNASSIGNED_PROJECT_ID } from '@shared/types/web-projects.types'
@@ -810,19 +811,19 @@ function touchPayload(id: string, payload: SessionPayload): void {
   payloadCache.delete(id)
   payloadCache.set(id, payload)
   if (getActiveHostId() !== 'local') {
-    try {
-      localStorage.setItem(
-        hostStorageKey(localStorage, sessionPayloadKey(id)),
-        JSON.stringify(payload)
-      )
-    } catch {
-      void logFrontendError({
-        level: 'warn',
-        source: 'acp.historyPersistence',
-        message: 'Offline host chat cache write failed'
-      })
-    }
+    const host = getActiveHostId()
+    void offlineChatCache.put(host, id, payload).then((durable) => {
+      if (!durable) return
+      try {
+        const key = hostKey(sessionPayloadKey(id), host)
+        const legacy = localStorage.getItem(key)
+        if (legacy === JSON.stringify(payload)) localStorage.removeItem(key)
+      } catch {
+        /* Storage can be disabled. */
+      }
+    })
   }
+
   evictInactivePayloads()
 }
 
@@ -873,18 +874,7 @@ export function unpinSessionPayload(id: string): void {
 }
 
 export function getCachedSessionPayload(id: string): SessionPayload | undefined {
-  let payload = payloadCache.get(id)
-  if (!payload && getActiveHostId() !== 'local') {
-    try {
-      const raw = localStorage.getItem(hostStorageKey(localStorage, sessionPayloadKey(id)))
-      if (raw) {
-        const parsed = JSON.parse(raw) as SessionPayload
-        if (parsed.metadata?.id === id && Array.isArray(parsed.messages)) payload = parsed
-      }
-    } catch {
-      /* Corrupt or unavailable offline cache falls back to the host. */
-    }
-  }
+  const payload = payloadCache.get(id)
   if (payload) touchPayload(id, payload)
   return payload
 }
@@ -895,7 +885,24 @@ export function setCachedSessionPayload(id: string, payload: SessionPayload): vo
 
 export async function loadSessionPayload(id: string): Promise<SessionPayload | null> {
   const requestHost = getActiveHostId()
-  const offline = getCachedSessionPayload(id)
+  const offlinePayload = async (): Promise<SessionPayload | null> => {
+    const cached = getCachedSessionPayload(id)
+    if (cached) return cached
+    if (requestHost === 'local') return null
+    let stored = (await offlineChatCache.get(requestHost, id)) as SessionPayload | null
+    if (!stored) {
+      try {
+        const legacy = localStorage.getItem(hostKey(sessionPayloadKey(id), requestHost))
+        if (legacy) stored = JSON.parse(legacy) as SessionPayload
+      } catch {
+        /* Corrupt legacy copies are ignored. */
+      }
+    }
+    if (getActiveHostId() !== requestHost) return null
+    if (stored?.metadata?.id !== id || !Array.isArray(stored.messages)) return null
+    touchPayload(id, stored)
+    return stored
+  }
   const transport = getAcpTransport()
   const mode = transport.historyMode?.()
   if (mode === 'server' && transport.getSessionPayload) {
@@ -906,10 +913,10 @@ export async function loadSessionPayload(id: string): Promise<SessionPayload | n
       if (payload) touchPayload(id, payload)
       return payload
     } catch {
-      return getActiveHostId() === requestHost ? (offline ?? null) : null
+      return getActiveHostId() === requestHost ? offlinePayload() : null
     }
   }
-  const cached = offline
+  const cached = await offlinePayload()
   if (cached) {
     touchPayload(id, cached)
     return cached
@@ -1059,6 +1066,7 @@ export async function saveSessionPayload(id: string, payload: SessionPayload): P
 }
 
 export async function deleteSessionPayload(id: string): Promise<void> {
+  if (getActiveHostId() !== 'local') void offlineChatCache.delete(getActiveHostId(), id)
   if (getActiveHostId() !== 'local') {
     try {
       localStorage.removeItem(hostStorageKey(localStorage, sessionPayloadKey(id)))

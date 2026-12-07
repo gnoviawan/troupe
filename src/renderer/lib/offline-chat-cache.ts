@@ -1,0 +1,225 @@
+import { logFrontendError } from './log-api'
+import { openRemoteCacheDatabase } from './remote-cache-db'
+
+export const OFFLINE_CHAT_BYTE_BUDGET = 50 * 1024 * 1024
+export interface OfflineChat {
+  hostId: string
+  chatId: string
+  json: string
+  bytes: number
+  accessed: number
+}
+export interface OfflineChatBackend {
+  all(): Promise<OfflineChat[]>
+  put(row: OfflineChat): Promise<void>
+  delete(hostId: string, chatId: string): Promise<void>
+  writeBudgeted?(row: OfflineChat, budget: number, evictAll: boolean): Promise<void>
+}
+function request<T>(value: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    value.onsuccess = () => resolve(value.result)
+    value.onerror = () => reject(value.error)
+  })
+}
+async function indexedBackend(): Promise<OfflineChatBackend> {
+  const db = await openRemoteCacheDatabase()
+  const mutate = (operation: (store: IDBObjectStore) => void): Promise<void> =>
+    new Promise((resolve, reject) => {
+      const tx = db.transaction('chats', 'readwrite')
+      tx.oncomplete = () => resolve()
+      tx.onerror = tx.onabort = () => reject(tx.error)
+      operation(tx.objectStore('chats'))
+    })
+  return {
+    writeBudgeted: (row, budget, evictAll) =>
+      new Promise((resolve, reject) => {
+        const tx = db.transaction('chats', 'readwrite')
+        tx.oncomplete = () => resolve()
+        tx.onerror = tx.onabort = () => reject(tx.error)
+        const store = tx.objectStore('chats')
+        const read = store.getAll()
+        read.onsuccess = () => {
+          const rows = (read.result as OfflineChat[])
+            .filter((r) => r.hostId !== row.hostId || r.chatId !== row.chatId)
+            .sort((a, b) => a.accessed - b.accessed)
+          let total = rows.reduce((sum, r) => sum + r.bytes, row.bytes)
+          for (const victim of rows) {
+            if (!evictAll && total <= budget) break
+            store.delete([victim.hostId, victim.chatId])
+            total -= victim.bytes
+          }
+          if (row.bytes <= budget) store.put(row)
+          else store.delete([row.hostId, row.chatId])
+        }
+      }),
+    all: () => request(db.transaction('chats', 'readonly').objectStore('chats').getAll()),
+    put: (row) =>
+      mutate((store) => {
+        store.put(row)
+      }),
+    delete: (hostId, chatId) =>
+      mutate((store) => {
+        store.delete([hostId, chatId])
+      })
+  }
+}
+
+/** Serialized LRU operations keep the total budget consistent across hosts. */
+export function createOfflineChatCache(
+  backend: () => Promise<OfflineChatBackend> = indexedBackend,
+  budget = OFFLINE_CHAT_BYTE_BUDGET
+) {
+  const memory = new Map<string, OfflineChat>()
+  let memoryOnly = false
+  let tail = Promise.resolve()
+  let clock = 0
+  const key = (host: string, chat: string) => JSON.stringify([host, chat])
+  const enqueue = <T>(operation: () => Promise<T>): Promise<T> => {
+    const result = tail.then(operation)
+    tail = result.then(
+      () => {},
+      () => {}
+    )
+    return result
+  }
+  const fallback = () => {
+    if (!memoryOnly)
+      void logFrontendError({
+        level: 'warn',
+        source: 'offline-chat-cache',
+        message: 'Offline chat storage unavailable; using bounded page memory'
+      })
+    memoryOnly = true
+  }
+  function pruneMemory() {
+    let total = [...memory.values()].reduce((sum, row) => sum + row.bytes, 0)
+    for (const row of [...memory.values()].sort((a, b) => a.accessed - b.accessed)) {
+      if (total <= budget) break
+      memory.delete(key(row.hostId, row.chatId))
+      total -= row.bytes
+    }
+  }
+  async function persistUnlocked(row: OfflineChat): Promise<boolean> {
+    if (memoryOnly) return false
+    try {
+      const db = await backend()
+      if (db.writeBudgeted) {
+        try {
+          await db.writeBudgeted(row, budget, false)
+        } catch (error) {
+          if (
+            !(
+              error &&
+              typeof error === 'object' &&
+              'name' in error &&
+              error.name === 'QuotaExceededError'
+            )
+          )
+            throw error
+          await db.writeBudgeted(row, budget, true)
+        }
+        return row.bytes <= budget
+      }
+      const rows = (await db.all())
+        .filter((r) => r.hostId !== row.hostId || r.chatId !== row.chatId)
+        .sort((a, b) => a.accessed - b.accessed)
+      let total = rows.reduce((sum, r) => sum + r.bytes, row.bytes)
+      while (total > budget && rows.length) {
+        const victim = rows.shift()!
+        await db.delete(victim.hostId, victim.chatId)
+        total -= victim.bytes
+      }
+      if (row.bytes > budget) {
+        await db.delete(row.hostId, row.chatId)
+        return false
+      }
+      try {
+        await db.put(row)
+      } catch (error) {
+        if (
+          !(
+            error &&
+            typeof error === 'object' &&
+            'name' in error &&
+            error.name === 'QuotaExceededError'
+          )
+        )
+          throw error
+        // Only this disposable cache is evicted; saved hosts and keys stay intact.
+        for (const victim of rows) await db.delete(victim.hostId, victim.chatId)
+        await db.put(row)
+      }
+      return true
+    } catch {
+      fallback()
+      return false
+    }
+  }
+  async function persist(row: OfflineChat): Promise<boolean> {
+    if (typeof navigator !== 'undefined' && navigator.locks?.request)
+      return navigator.locks.request('troupe-offline-chat-budget', () => persistUnlocked(row))
+    return persistUnlocked(row)
+  }
+  return {
+    delete(hostId: string, chatId: string): Promise<void> {
+      return enqueue(async () => {
+        memory.delete(key(hostId, chatId))
+        if (memoryOnly) return
+        try {
+          await (await backend()).delete(hostId, chatId)
+        } catch {
+          fallback()
+        }
+      })
+    },
+    put(hostId: string, chatId: string, payload: unknown): Promise<boolean> {
+      return enqueue(async () => {
+        try {
+          const json = JSON.stringify(payload)
+          clock = Math.max(Date.now(), clock + 1)
+          const row = {
+            hostId,
+            chatId,
+            json,
+            bytes: new TextEncoder().encode(json).byteLength,
+            accessed: clock
+          }
+          memory.delete(key(hostId, chatId))
+          memory.set(key(hostId, chatId), row)
+          pruneMemory()
+          return await persist(row)
+        } catch {
+          fallback()
+          return false
+        }
+      })
+    },
+    get(hostId: string, chatId: string): Promise<unknown | null> {
+      return enqueue(async () => {
+        let row = memory.get(key(hostId, chatId))
+        if (!row && !memoryOnly) {
+          try {
+            row = (await (await backend()).all()).find(
+              (r) => r.hostId === hostId && r.chatId === chatId
+            )
+          } catch {
+            fallback()
+          }
+        }
+        if (!row) return null
+        try {
+          const value: unknown = JSON.parse(row.json)
+          clock = Math.max(Date.now(), clock + 1)
+          row = { ...row, accessed: clock }
+          memory.set(key(hostId, chatId), row)
+          pruneMemory()
+          await persist(row)
+          return value
+        } catch {
+          return null
+        }
+      })
+    }
+  }
+}
+export const offlineChatCache = createOfflineChatCache()
