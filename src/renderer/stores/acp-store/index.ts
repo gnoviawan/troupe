@@ -115,6 +115,7 @@ import {
   withCommands,
   writeOptionsCacheFromSession
 } from './helpers'
+import { isolateAcpHostState } from './host-state'
 import { setLaunchPlaceholderNotedListener, setLiveLaunchSessionLookup } from './live-turn'
 import { syncPendingPrompts } from './pending-permission-sync'
 import {
@@ -203,6 +204,8 @@ export const useAcpStore = create<AcpState>()((...a) => ({
   ...createMiscSlice(...a),
   ...createImportSlice(...a)
 }))
+
+isolateAcpHostState(useAcpStore)
 
 setLiveLaunchSessionLookup((sessionId) => {
   const state = useAcpStore.getState()
