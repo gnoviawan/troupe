@@ -27,25 +27,6 @@ describe('shared agent configuration from another device', () => {
     rememberedAuthMethods.clear()
   })
 
-  it('preserves unread host B configs when saving a new config after switching', async () => {
-    const { setActiveHostId } = await import('@/lib/host-context')
-    setActiveHostId('config-host-A')
-    sharedFake.seed(PersistenceKeys.acpAgents, [config('existing-A')])
-    await useAcpStore.getState().loadAgentConfigs()
-    setActiveHostId('config-host-B')
-    sharedFake.seed(PersistenceKeys.acpAgents, [config('existing-B')])
-    await useAcpStore.getState().saveAgentConfig({ ...config('new-B'), configId: 'new-B' })
-    expect(useAcpStore.getState().agentConfigs.map((c) => c.id)).toEqual(['existing-B', 'new-B'])
-    expect(sharedFake.api.write).toHaveBeenCalledWith(
-      PersistenceKeys.acpAgents,
-      expect.arrayContaining([
-        expect.objectContaining({ id: 'existing-B' }),
-        expect.objectContaining({ id: 'new-B' })
-      ])
-    )
-    setActiveHostId('local')
-  })
-
   it('replaces the agent configs with the remote list, normalized, without saving', async () => {
     sharedFake.seed(PersistenceKeys.acpAgents, [config('a')])
     await useAcpStore.getState().loadAgentConfigs()

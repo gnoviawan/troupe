@@ -444,7 +444,7 @@ export function historyOpenInFlight(sessionId: SessionId): Promise<void> | undef
   return inFlightHistoryOpens.get(sessionId)?.promise
 }
 
-export function invalidatePendingHistoryOpens(): void {
+export function _resetInFlightHistoryOpensForTesting(): void {
   for (const sessionId of new Set([
     ...inFlightHistoryOpens.keys(),
     ...inFlightDiscoveredOpens.keys(),
@@ -456,8 +456,6 @@ export function invalidatePendingHistoryOpens(): void {
   inFlightDiscoveredOpens.clear()
   restorePreloadTokens.clear()
 }
-
-export const _resetInFlightHistoryOpensForTesting = invalidatePendingHistoryOpens
 
 /** Test-only: reset the index load generation counter between tests. */
 export function _resetSessionIndexLoadGenerationForTesting(): void {

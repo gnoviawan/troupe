@@ -115,7 +115,6 @@ import {
   withCommands,
   writeOptionsCacheFromSession
 } from './helpers'
-import { isolateAcpHostState } from './host-state'
 import { setLaunchPlaceholderNotedListener, setLiveLaunchSessionLookup } from './live-turn'
 import { syncPendingPrompts } from './pending-permission-sync'
 import {
@@ -130,12 +129,11 @@ import { createImportSlice } from './slices/import-sessions'
 import { createLaunchSlice } from './slices/launch'
 import { createMcpSlice } from './slices/mcp'
 import { createMiscSlice } from './slices/misc'
-import { createPromptSlice, scheduleBusyQueueRetry } from './slices/prompt'
+import { createPromptSlice } from './slices/prompt'
 import { reconcilePromptAfterRecovery, resendPendingPrompts } from './slices/prompt-reconcile'
 import {
   createSessionSlice,
   evictClosedSessionTranscript,
-  invalidatePendingHistoryOpens,
   recoverNotedLaunchChats
 } from './slices/session'
 import { createSwitchSlice } from './slices/switch'
@@ -205,14 +203,6 @@ export const useAcpStore = create<AcpState>()((...a) => ({
   ...createMiscSlice(...a),
   ...createImportSlice(...a)
 }))
-
-isolateAcpHostState(useAcpStore, {
-  suspendHistory: () => {
-    invalidatePendingHistoryOpens()
-    useAcpStore.setState({ openingHistoryIds: {}, restoringChatIds: {} })
-  },
-  resumeBusyRetry: (id) => scheduleBusyQueueRetry(useAcpStore.setState, id)
-})
 
 setLiveLaunchSessionLookup((sessionId) => {
   const state = useAcpStore.getState()
