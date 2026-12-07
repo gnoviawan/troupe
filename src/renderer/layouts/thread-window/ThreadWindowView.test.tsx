@@ -1,0 +1,146 @@
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mockAcpSession, mockSessionIndexEntry } from '@/lib/test-utils/acp'
+import { useAcpStore } from '@/stores/acp-store'
+import { useProjectStore } from '@/stores/project-store'
+import type { Project } from '@/types/project'
+
+const mocks = vi.hoisted(() => ({
+  logFrontendError: vi.fn(),
+  gate: { status: 'ok' as 'ok' | 'unauthorized' | 'checking' | 'network-error' }
+}))
+
+vi.mock('@/lib/log-api', () => ({ logFrontendError: mocks.logFrontendError }))
+vi.mock('@/lib/web-auth-gate', () => ({ useWebAuthGate: () => mocks.gate }))
+vi.mock('@/components/WebTokenGateScreen', () => ({
+  WebTokenGateScreen: () => <div data-testid="token-gate" />
+}))
+vi.mock('@/components/chat/AgentChatPanel', () => ({
+  AgentChatPanel: ({ sessionId }: { sessionId: string }) => (
+    <div data-testid="agent-chat-panel">{sessionId}</div>
+  )
+}))
+
+import { THREAD_WINDOW_REVEAL_TIMEOUT_MS, ThreadWindowView } from './ThreadWindowView'
+
+const project = { id: 'p1', name: 'Alpha', color: 'blue', path: '/repo' } as Project
+
+function seed({ listed = true, live = false, projectId = 'p1' } = {}): void {
+  useAcpStore.setState({
+    sessionIndex: listed
+      ? [mockSessionIndexEntry({ id: 's1', title: 'Fix login', projectId })]
+      : [],
+    sessions: live ? { s1: mockAcpSession({ id: 's1', projectId } as never) } : {},
+    openingHistoryIds: {},
+    restoringChatIds: {},
+    launchingSessionIds: {}
+  })
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  mocks.gate.status = 'ok'
+  useProjectStore.setState({ projects: [project], activeProjectId: 'p1', isLoaded: true })
+  document.title = ''
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+describe('ThreadWindowView', () => {
+  it('shows only the breadcrumb and the chat: no actions, no Rail, no toolbars', () => {
+    seed({ live: true })
+    render(<ThreadWindowView sessionId="s1" historyLoaded />)
+    const bar = screen.getByTestId('thread-window-title-bar')
+    const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' })
+    expect(crumbs).toHaveTextContent('Alpha/Fix login')
+    expect(screen.getByText('Fix login')).toHaveAttribute('aria-current', 'page')
+    // Q4: breadcrumb only; closing the window is the way back.
+    expect(bar.querySelectorAll('button')).toHaveLength(0)
+    expect(screen.getByTestId('agent-chat-panel')).toHaveTextContent('s1')
+    expect(screen.queryAllByRole('button')).toHaveLength(0)
+    expect(document.title).toBe('Fix login')
+  })
+
+  it('reads "No project" for a quick chat', () => {
+    seed({ live: true, projectId: '__unassigned__' })
+    render(<ThreadWindowView sessionId="s1" historyLoaded />)
+    expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent(
+      'No project/Fix login'
+    )
+  })
+
+  it('says the chat is gone once the index loaded without it, and closes the window', () => {
+    seed({ listed: false })
+    const close = vi.spyOn(window, 'close').mockImplementation(() => {})
+    render(<ThreadWindowView sessionId="s1" historyLoaded />)
+    expect(screen.getByTestId('thread-window-missing')).toHaveTextContent(
+      'This chat no longer exists.'
+    )
+    expect(screen.queryByTestId('agent-chat-panel')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Close window' }))
+    expect(close).toHaveBeenCalled()
+    expect(document.title).toBe('Chat not found')
+    expect(mocks.logFrontendError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.stringContaining('session s1 is not in the history')
+      })
+    )
+  })
+
+  it('keeps loading, not missing, while the index has not loaded or the chat is opening', () => {
+    seed({ listed: false })
+    const { rerender } = render(<ThreadWindowView sessionId="s1" historyLoaded={false} />)
+    expect(screen.queryByTestId('thread-window-missing')).not.toBeInTheDocument()
+    act(() => useAcpStore.setState({ openingHistoryIds: { s1: true } as never }))
+    rerender(<ThreadWindowView sessionId="s1" historyLoaded />)
+    expect(screen.queryByTestId('thread-window-missing')).not.toBeInTheDocument()
+    expect(screen.getByTestId('agent-chat-panel')).toBeInTheDocument()
+  })
+
+  it('mounts the panel hidden and reveals it two frames after the session is ready', () => {
+    vi.useFakeTimers()
+    seed({ listed: true, live: false })
+    render(<ThreadWindowView sessionId="s1" historyLoaded />)
+    const content = () => screen.getByTestId('thread-window').firstElementChild as HTMLElement
+    // The panel loads and lays out while hidden.
+    expect(screen.getByTestId('agent-chat-panel')).toBeInTheDocument()
+    expect(content()).not.toHaveAttribute('data-revealed')
+    act(() => seed({ listed: true, live: true }))
+    expect(content()).not.toHaveAttribute('data-revealed')
+    act(() => {
+      vi.advanceTimersByTime(40)
+    })
+    expect(content()).toHaveAttribute('data-revealed')
+    expect(mocks.logFrontendError).toHaveBeenCalledWith(
+      expect.objectContaining({ message: expect.stringMatching(/revealed session s1 .*\(ready\)/) })
+    )
+  })
+
+  it('reveals a slow chat after the timeout so the window never stays blank', () => {
+    vi.useFakeTimers()
+    seed({ listed: true, live: false })
+    render(<ThreadWindowView sessionId="s1" historyLoaded={false} />)
+    const content = () => screen.getByTestId('thread-window').firstElementChild as HTMLElement
+    act(() => {
+      vi.advanceTimersByTime(THREAD_WINDOW_REVEAL_TIMEOUT_MS - 1)
+    })
+    expect(content()).not.toHaveAttribute('data-revealed')
+    act(() => {
+      vi.advanceTimersByTime(1)
+    })
+    expect(content()).toHaveAttribute('data-revealed')
+    expect(mocks.logFrontendError).toHaveBeenCalledWith(
+      expect.objectContaining({ level: 'warn', message: expect.stringContaining('(timeout)') })
+    )
+  })
+
+  it('shows the token screen when the server refuses the token', () => {
+    mocks.gate.status = 'unauthorized'
+    seed({ live: true })
+    render(<ThreadWindowView sessionId="s1" historyLoaded />)
+    expect(screen.getByTestId('token-gate')).toBeInTheDocument()
+    expect(screen.queryByTestId('agent-chat-panel')).not.toBeInTheDocument()
+  })
+})

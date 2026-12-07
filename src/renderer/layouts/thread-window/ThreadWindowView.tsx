@@ -1,0 +1,211 @@
+import { UNASSIGNED_PROJECT_ID } from '@shared/types/web-projects.types'
+import { motion, useReducedMotion } from 'framer-motion'
+import { useEffect, useRef, useState } from 'react'
+import { AgentChatPanel } from '@/components/chat/AgentChatPanel'
+import { ProjectIcon } from '@/components/ProjectIcon'
+import { Button } from '@/components/ui/button'
+import { WebTokenGateScreen } from '@/components/WebTokenGateScreen'
+import { logFrontendError } from '@/lib/log-api'
+import { EASE_OUT } from '@/lib/motion'
+import { useWebAuthGate } from '@/lib/web-auth-gate'
+import { useAcpStore } from '@/stores/acp-store'
+import { useProjectStore } from '@/stores/project-store'
+
+/**
+ * Reveal the window by this long after mount even when the chat is not
+ * ready, so it never stays blank: the panel then shows its own loading state.
+ */
+export const THREAD_WINDOW_REVEAL_TIMEOUT_MS = 400
+
+/** The content's entrance: 200ms fade with a 4px rise, on `--ease-out`. */
+const REVEAL_SECONDS = 0.2
+const REVEAL_RISE_PX = 4
+
+const UNTITLED = 'Untitled chat'
+const NO_PROJECT = 'No project'
+
+type ThreadWindowPhase = 'loading' | 'ready' | 'missing'
+
+/**
+ * Where the chat of a thread window stands: `ready` once its session record
+ * is in the store (its transcript is then on the page), `missing` once the
+ * history index has loaded without it and nothing is opening it, else
+ * `loading`.
+ */
+export function useThreadWindowPhase(sessionId: string, historyLoaded: boolean): ThreadWindowPhase {
+  const hasSession = useAcpStore((s) => sessionId in s.sessions)
+  const listed = useAcpStore((s) => s.sessionIndex.some((entry) => entry.id === sessionId))
+  const opening = useAcpStore(
+    (s) =>
+      Boolean(s.openingHistoryIds[sessionId]) ||
+      Boolean(s.restoringChatIds[sessionId]) ||
+      Boolean(s.launchingSessionIds[sessionId])
+  )
+  if (hasSession) return 'ready'
+  if (historyLoaded && !listed && !opening) return 'missing'
+  return 'loading'
+}
+
+/** The chat's title and project, for the breadcrumb and the window title. */
+function useThreadWindowLabels(sessionId: string): {
+  title: string
+  projectId: string | null
+} {
+  const indexTitle = useAcpStore((s) => s.sessionIndex.find((e) => e.id === sessionId)?.title)
+  const projectId = useAcpStore(
+    (s) =>
+      s.sessions[sessionId]?.projectId ||
+      s.sessionIndex.find((e) => e.id === sessionId)?.projectId ||
+      null
+  )
+  return {
+    title: indexTitle?.trim() || UNTITLED,
+    projectId: projectId && projectId !== UNASSIGNED_PROJECT_ID ? projectId : null
+  }
+}
+
+/**
+ * The only chrome of a thread window: `Project / Thread title`. No actions
+ * (#2476 Q4): closing the window is the way back to the main window.
+ */
+export function ThreadWindowTitleBar({
+  title,
+  projectId
+}: {
+  title: string
+  projectId: string | null
+}): React.JSX.Element {
+  const project = useProjectStore((s) =>
+    projectId ? (s.projects.find((p) => p.id === projectId) ?? null) : null
+  )
+  return (
+    <header
+      data-testid="thread-window-title-bar"
+      className="flex h-10 shrink-0 items-center px-4 text-xs"
+    >
+      <nav aria-label="Breadcrumb" className="min-w-0">
+        <ol className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
+          <li className="flex shrink-0 items-center gap-1.5 text-muted-foreground">
+            {project && <ProjectIcon project={project} size={14} />}
+            <span>{project?.name ?? NO_PROJECT}</span>
+          </li>
+          <li aria-hidden="true" className="shrink-0 text-muted-foreground">
+            /
+          </li>
+          <li aria-current="page" className="min-w-0 truncate font-medium text-foreground">
+            {title}
+          </li>
+        </ol>
+      </nav>
+    </header>
+  )
+}
+
+/** The chat is gone (deleted, or a stale link): say so and offer to close. */
+function ThreadWindowMissing(): React.JSX.Element {
+  return (
+    <div
+      data-testid="thread-window-missing"
+      className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center text-sm"
+    >
+      <div className="space-y-1">
+        <div className="text-foreground">This chat no longer exists.</div>
+        <div className="text-xs text-muted-foreground">
+          It was deleted, or the link is out of date.
+        </div>
+      </div>
+      <Button type="button" variant="outline" size="sm" onClick={() => window.close()}>
+        Close window
+      </Button>
+    </div>
+  )
+}
+
+/**
+ * Hold the content back until the chat is ready and painted, then let it in.
+ * Two frames after `ready`: the panel has laid the transcript out and scrolled
+ * it to the end, so the first visible frame is the final one (no jump). The
+ * timeout reveals a slow chat anyway.
+ */
+function useReveal(ready: boolean, sessionId: string): boolean {
+  const [revealed, setRevealed] = useState(false)
+  const mountedAt = useRef(performance.now())
+  useEffect(() => {
+    if (revealed) return
+    let frame = 0
+    const reveal = (reason: 'ready' | 'timeout'): void => {
+      setRevealed(true)
+      void logFrontendError({
+        level: reason === 'ready' ? 'info' : 'warn',
+        source: 'thread-window',
+        message: `[thread-window] revealed session ${sessionId} after ${Math.round(performance.now() - mountedAt.current)}ms (${reason})`
+      })
+    }
+    const timer = setTimeout(() => reveal('timeout'), THREAD_WINDOW_REVEAL_TIMEOUT_MS)
+    if (ready) {
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => {
+          clearTimeout(timer)
+          reveal('ready')
+        })
+      })
+    }
+    return () => {
+      clearTimeout(timer)
+      cancelAnimationFrame(frame)
+    }
+  }, [ready, revealed, sessionId])
+  return revealed
+}
+
+/**
+ * A thread window (#2476): the breadcrumb and the chat panel, nothing else.
+ * The panel mounts at once, hidden, so it loads and lays out while the window
+ * shows only its background; then the content fades in.
+ */
+export function ThreadWindowView({
+  sessionId,
+  historyLoaded
+}: {
+  sessionId: string
+  historyLoaded: boolean
+}): React.JSX.Element {
+  const gate = useWebAuthGate()
+  const phase = useThreadWindowPhase(sessionId, historyLoaded)
+  const { title, projectId } = useThreadWindowLabels(sessionId)
+  const revealed = useReveal(phase !== 'loading', sessionId)
+  const reducedMotion = useReducedMotion() ?? false
+
+  useEffect(() => {
+    document.title = phase === 'missing' ? 'Chat not found' : title
+  }, [phase, title])
+
+  useEffect(() => {
+    if (phase !== 'missing') return
+    void logFrontendError({
+      level: 'warn',
+      source: 'thread-window',
+      message: `[thread-window] session ${sessionId} is not in the history index; showing the missing state`
+    })
+  }, [phase, sessionId])
+
+  if (gate.status === 'unauthorized') return <WebTokenGateScreen />
+
+  return (
+    // The background is painted from the first frame; only the content waits.
+    <div data-testid="thread-window" className="h-dvh bg-background text-foreground">
+      <motion.div
+        data-revealed={revealed || undefined}
+        className="flex h-full min-h-0 flex-col"
+        initial={{ opacity: 0, y: reducedMotion ? 0 : REVEAL_RISE_PX }}
+        animate={revealed ? { opacity: 1, y: 0 } : undefined}
+        transition={{ duration: reducedMotion ? 0 : REVEAL_SECONDS, ease: EASE_OUT }}
+      >
+        <ThreadWindowTitleBar title={title} projectId={projectId} />
+        <main className="relative flex min-h-0 flex-1 flex-col">
+          {phase === 'missing' ? <ThreadWindowMissing /> : <AgentChatPanel sessionId={sessionId} />}
+        </main>
+      </motion.div>
+    </div>
+  )
+}

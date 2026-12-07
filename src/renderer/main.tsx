@@ -14,7 +14,9 @@
  *    - Desktop production entry remains: tauri-index.html -> tauri-main.tsx
  *      (static TauriApp import — unchanged).
  *
- * 2. Browser / web client: Renders App synchronously when not in Tauri.
+ * 2. Browser / web client: Renders App synchronously when not in Tauri, or
+ *    ThreadWindowApp when the page is a thread window (`#/popout/c/<id>`,
+ *    #2476): one chat in a window of its own, without the workspace.
  *    Real `@tauri-apps/*` packages are aliased to stubs in `vite.config.web.ts`
  *    so the App import graph does not ship native IPC code in `dist-web/`.
  *
@@ -32,12 +34,15 @@
 import { createRoot } from 'react-dom/client'
 import { isTauriContext } from '@/lib/tauri-runtime'
 import App from './App'
+import { adoptOpenerTheme } from './layouts/thread-window/adopt-opener-theme'
+import { ThreadWindowApp } from './layouts/thread-window/ThreadWindowApp'
 import { installGlobalErrorForwarding } from './lib/log-api'
 // Import fontsource CSS as Vite CSS modules so its relative .woff2 URLs are
 // resolved and emitted as local build assets.
 import '@fontsource-variable/inter/index.css'
 import '@fontsource-variable/inter/wght-italic.css'
 import { registerServiceWorker } from './lib/pwa-register'
+import { parseThreadWindowSessionId } from './lib/thread-window'
 // Streamdown keyframes (sd-fadeIn for the chat stream) load before index.css.
 import 'streamdown/styles.css'
 import './index.css'
@@ -58,6 +63,8 @@ const root = createRoot(document.getElementById('root')!)
 // `installGlobalErrorForwarding` is idempotent and a no-op outside a browser.
 installGlobalErrorForwarding()
 
+const threadWindowSessionId = parseThreadWindowSessionId(window.location.hash)
+
 if (isTauriContext()) {
   void import('./TauriApp')
     .then(({ default: TauriApp }) => {
@@ -67,6 +74,11 @@ if (isTauriContext()) {
       console.error('Failed to load TauriApp; falling back to App', err)
       root.render(<App />)
     })
+} else if (threadWindowSessionId !== null) {
+  // A thread window (#2476): one chat, no workspace around it. Paint in the
+  // opener's theme from the first frame, then render the chat alone.
+  adoptOpenerTheme()
+  root.render(<ThreadWindowApp sessionId={threadWindowSessionId} />)
 } else {
   root.render(<App />)
   // PWA: gated SW registration (secure-context web client only). Deferred to

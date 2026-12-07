@@ -1,5 +1,5 @@
 import type { PersistedSessionSummary } from '@shared/types/web-protocol.types'
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { fromPersistedSessionSummary, runHistoryWipeMigration } from '@/lib/acp-history-persistence'
 import { getAcpTransport } from '@/lib/acp-transport'
 import { logFrontendError } from '@/lib/log-api'
@@ -10,8 +10,13 @@ import { useAcpStore } from '@/stores/acp-store'
  * Load the persisted chat-history index once at app mount. Payloads load lazily
  * when a chat is opened. The v2 wipe migration runs first (idempotent) so the
  * pre-`projectId` records are cleared before the index is read (ADR 0002).
+ *
+ * `onInitialLoad` runs once the first read settles (it ran, or it failed and
+ * was logged): a thread window waits for it before deciding its chat is gone.
  */
-export function useAcpHistory(): void {
+export function useAcpHistory(options: { onInitialLoad?: () => void } = {}): void {
+  const onInitialLoadRef = useRef(options.onInitialLoad)
+  onInitialLoadRef.current = options.onInitialLoad
   const loadSessionIndex = useAcpStore((s) => s.loadSessionIndex)
   const applySessionIndexSnapshot = useAcpStore((s) => s.applySessionIndexSnapshot)
   useEffect(() => {
@@ -33,6 +38,7 @@ export function useAcpHistory(): void {
           message: `ACP history index refresh failed: ${String(err)}`
         })
       })
+      onInitialLoadRef.current?.()
     })()
 
     const refetch = (source: string): void => {
