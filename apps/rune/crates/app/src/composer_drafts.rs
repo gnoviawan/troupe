@@ -131,16 +131,18 @@ impl State {
         }
     }
 
-    /// The host's list, else the live session's own record, says `session` is a quick chat.
+    /// The host's list, else the session index (a launched chat's own row), says `session`
+    /// is a quick chat.
     fn is_quick_chat(&self, session: &str) -> bool {
         self.chats.get(session).is_some_and(model::chats::Chat::is_quick)
             || self
                 .chat
                 .acp
-                .sessions
-                .get(session)
-                .and_then(|s| s.rest.get("kind"))
-                .and_then(serde_json::Value::as_str)
+                .session_index
+                .iter()
+                .find(|e| e.get("id").and_then(Value::as_str) == Some(session))
+                .and_then(|e| e.get("kind"))
+                .and_then(Value::as_str)
                 == Some("quick")
     }
 
