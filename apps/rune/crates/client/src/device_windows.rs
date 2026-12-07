@@ -21,7 +21,7 @@ pub(crate) fn create(path: &Path) -> io::Result<File> {
         while *sid.add(len) != 0 { len += 1; }
         let sid_text = String::from_utf16_lossy(std::slice::from_raw_parts(sid, len));
         LocalFree(sid.cast());
-        let sddl: Vec<u16> = format!("D:P(A;;FA;;;{sid_text})(A;;FA;;;SY)").encode_utf16().chain(Some(0)).collect();
+        let sddl: Vec<u16> = format!("O:{sid_text}D:P(A;;FA;;;{sid_text})(A;;FA;;;SY)").encode_utf16().chain(Some(0)).collect();
         let mut descriptor = std::ptr::null_mut();
         if ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), 1, &mut descriptor, std::ptr::null_mut()) == 0 { return Err(io::Error::last_os_error()); }
         let attributes = SECURITY_ATTRIBUTES { nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: descriptor, bInheritHandle: 0 };

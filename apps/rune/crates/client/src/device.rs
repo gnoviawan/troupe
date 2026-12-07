@@ -675,6 +675,7 @@ pub mod native_file {
                     .map_err(|e| std::io::Error::other(e.to_string()))?,
             )?;
             out.sync_all()?;
+            drop(out);
             fs::rename(&tmp, file)?;
             #[cfg(unix)]
             fs::File::open(dir)?.sync_all()?;
