@@ -397,13 +397,17 @@ fn comu_ticket(rt: &mut Runtime<State>, session: &str, request: &str) {
         "options": [{ "optionId": "allow_session" }, { "optionId": "deny" }],
         "_meta": { "termul": { "origin_kind": "comu", "comu": { "appName": "Notes", "appId": "com.apple.Notes", "toolName": "comu_click" } } },
     }, 9] });
-    set(rt, |s| s.acp_step(serde_json::from_value::<Event>(event).expect("an event")));
+    set(rt, |s| {
+        s.acp_step(serde_json::from_value::<Event>(event).expect("an event"));
+    });
 }
 
 #[test]
 fn a_comu_ticket_whose_chat_is_not_on_screen_shows_in_the_corner_host() {
     let mut rt = chat();
-    set(&mut rt, |s| s.install_chat("chat-2", json!({ "agentId": "agent-1", "turnActive": false, "projectId": "p-a", "cwd": "/w/alpha" })));
+    set(&mut rt, |s| {
+        s.install_chat("chat-2", json!({ "agentId": "agent-1", "turnActive": false, "projectId": "p-a", "cwd": "/w/alpha" }));
+    });
     comu_ticket(&mut rt, "chat-2", "host:comu-7");
     assert!(present(&rt, "comu-consent-card-host"), "no chat draws chat-2: the corner hosts its card");
     assert!(present(&rt, "comu-consent-corner-host:comu-7"));
@@ -423,7 +427,9 @@ fn the_chat_on_screen_hosts_its_comu_card_until_an_overlay_covers_it() {
     comu_ticket(&mut rt, "chat-1", "host:comu-8");
     assert!(present(&rt, "comu-consent-host:comu-8"), "the open chat hosts the card");
     assert!(!present(&rt, "comu-consent-card-host"), "no corner copy while the chat shows it");
-    set(&mut rt, |s| s.overlays.open(crate::rail::NEW_PROJECT));
+    set(&mut rt, |s| {
+        s.overlays.open(crate::rail::NEW_PROJECT);
+    });
     assert!(present(&rt, "comu-consent-corner-host:comu-8"), "an overlay covers the chat: the corner shows the card above it");
     set(&mut rt, |s| {
         s.close(crate::rail::NEW_PROJECT);

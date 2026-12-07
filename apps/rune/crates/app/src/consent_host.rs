@@ -51,7 +51,7 @@ impl State {
             .acp
             .pending_browser_consents
             .values()
-            .filter(|t| session_of(t).is_some_and(|sid| drawn.iter().any(|d| d == sid) && !crate::chat_strips::closed(self, sid)));
+            .filter(|t| self.chat_hosts(t, &drawn));
         let comu = self.chat.acp.pending_comu_consents.values();
         for id in in_chat.chain(comu).filter_map(request_of) {
             if !shown.iter().any(|s| s == id) {
@@ -81,18 +81,16 @@ impl State {
         self.respond_comu_consent(request_id, option_id);
     }
 
+    /// Whether a chat the last view drew shows `ticket`'s card: its chat is drawn and open, as
+    /// `chat_strips::cards` draws it.
+    fn chat_hosts(&self, ticket: &Value, drawn: &[String]) -> bool {
+        session_of(ticket).is_some_and(|sid| drawn.iter().any(|d| d == sid) && !crate::chat_strips::closed(self, sid))
+    }
+
     /// The pending Computer Use tickets no visible chat hosts: every one while `overlay`.
     fn unhosted_comu_consents(&self, overlay: bool) -> Vec<&Value> {
         let drawn = self.chat.drawn.borrow();
-        self.chat
-            .acp
-            .pending_comu_consents
-            .values()
-            .filter(|t| {
-                overlay
-                    || !session_of(t).is_some_and(|sid| drawn.iter().any(|d| d == sid) && !crate::chat_strips::closed(self, sid))
-            })
-            .collect()
+        self.chat.acp.pending_comu_consents.values().filter(|t| overlay || !self.chat_hosts(t, &drawn)).collect()
     }
 }
 
