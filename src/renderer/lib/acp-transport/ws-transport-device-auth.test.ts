@@ -1,0 +1,229 @@
+import { webcrypto } from 'node:crypto'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const credentialRecords = vi.hoisted(() => new Map<string, unknown>())
+
+vi.mock('../device-credential-store', () => ({
+  loadDeviceCredential: vi.fn(async (hostId: string) => credentialRecords.get(hostId)),
+  saveDeviceCredential: vi.fn(async (hostId: string, record: unknown) => {
+    credentialRecords.set(hostId, record)
+  }),
+  clearDeviceCredential: vi.fn(async (hostId: string) => {
+    credentialRecords.delete(hostId)
+  })
+}))
+vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn() }))
+vi.mock('@/lib/web-auth-gate', () => ({
+  flagDeviceWaiting: vi.fn(),
+  flagWebAuthUnauthorized: vi.fn(),
+  getWebAuthGateState: () => ({ status: 'ok', submitting: false })
+}))
+vi.mock('@/lib/web-protocol-reload', () => ({
+  handleProtocolVersionMismatch: vi.fn(),
+  clearProtocolMismatchLatch: vi.fn()
+}))
+
+import { WS_PROTOCOL_VERSION } from '@shared/types/web-protocol.types'
+import type { SavedHost } from '@/lib/saved-hosts'
+import { WsAcpTransport } from './ws-transport'
+
+const challenge = {
+  version: 2,
+  hostId: 'host-a',
+  publicSpki: 'aG9zdA',
+  carrier: 'ws',
+  nonce: 'server-nonce',
+  expiresAt: 30_000
+}
+const authRequiredFrame = { sid: null, seq: 0, type: 'auth_required', payload: {} }
+const authChallengeFrame = { sid: null, seq: 0, type: 'authChallenge', payload: challenge }
+
+function authenticateReply() {
+  return {
+    version: 2,
+    host: { id: 'host-a', displayName: 'Host', publicSpki: 'aG9zdA', generation: 1 },
+    device: { id: 'server-device-1', approval: 'approved', access: 'full-control' },
+    capabilities: { write: true, hostLocal: false },
+    credential: 'server-credential',
+    historyMode: 'live_only'
+  }
+}
+
+class ScriptSocket {
+  static instances: ScriptSocket[] = []
+  static openScript: unknown[] = []
+
+  readyState = 0
+  onopen: ((ev: Event) => void) | null = null
+  onmessage: ((ev: MessageEvent) => void) | null = null
+  onerror: ((ev: Event) => void) | null = null
+  onclose: ((ev: CloseEvent) => void) | null = null
+  sent: Array<{ id: string; type: string; payload: Record<string, unknown> }> = []
+
+  constructor(readonly url: string) {
+    ScriptSocket.instances.push(this)
+    queueMicrotask(() => {
+      if (this.readyState !== 0) return
+      this.readyState = 1
+      this.onopen?.(new Event('open'))
+      for (const frame of ScriptSocket.openScript) this.emit(frame)
+    })
+  }
+
+  send(text: string): void {
+    const request = JSON.parse(text) as {
+      id: string
+      type: string
+      payload: Record<string, unknown>
+    }
+    this.sent.push(request)
+    if (request.type === 'authenticate') {
+      queueMicrotask(() => {
+        this.emit({ id: request.id, ok: true, payload: authenticateReply() })
+      })
+    }
+  }
+
+  emit(frame: unknown): void {
+    this.onmessage?.({ data: JSON.stringify(frame) } as MessageEvent)
+  }
+
+  close(): void {
+    if (this.readyState === 3) return
+    this.readyState = 3
+    this.onclose?.({ code: 1000, reason: '', wasClean: true } as CloseEvent)
+  }
+}
+
+function socket(index = 0): ScriptSocket {
+  const instance = ScriptSocket.instances[index]
+  if (!instance) throw new Error('socket was not opened')
+  return instance
+}
+
+function authenticatePayload() {
+  const frame = socket().sent.find((frame) => frame.type === 'authenticate')
+  if (!frame) throw new Error('authenticate was not sent')
+  return frame.payload
+}
+
+async function flushMicrotasks(): Promise<void> {
+  await Promise.resolve()
+  await Promise.resolve()
+}
+
+describe('WsAcpTransport device challenge wire order', () => {
+  beforeEach(() => {
+    vi.stubGlobal('crypto', webcrypto)
+    vi.stubGlobal('indexedDB', { open: vi.fn() })
+    credentialRecords.clear()
+    ScriptSocket.instances = []
+    ScriptSocket.openScript = []
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  })
+
+  it('waits for the exact separate authChallenge frame before answering auth_required with v2', async () => {
+    ScriptSocket.openScript = [authRequiredFrame]
+    const transport = new WsAcpTransport({
+      url: 'ws://test/ws',
+      WebSocketImpl: ScriptSocket as unknown as typeof WebSocket,
+      savedHost: null
+    })
+    const connecting = transport.connect()
+    await flushMicrotasks()
+
+    expect(socket().sent).toEqual([])
+    socket().emit(authChallengeFrame)
+    await connecting
+
+    const payload = authenticatePayload()
+    expect(payload).toMatchObject({
+      protocolVersion: WS_PROTOCOL_VERSION,
+      version: 2,
+      token: 'dev',
+      clientInstanceId: expect.any(String),
+      deviceId: expect.any(String),
+      publicSpki: expect.any(String),
+      signature: expect.any(String)
+    })
+    expect(Buffer.from(String(payload.signature), 'base64url')).toHaveLength(64)
+    transport.dispose()
+  })
+
+  it('unwraps the exact batched auth_required/authChallenge server frame before dispatch', async () => {
+    ScriptSocket.openScript = [{ type: 'events', events: [authRequiredFrame, authChallengeFrame] }]
+    const transport = new WsAcpTransport({
+      url: 'ws://test/ws',
+      WebSocketImpl: ScriptSocket as unknown as typeof WebSocket,
+      savedHost: null
+    })
+
+    await transport.connect()
+
+    expect(authenticatePayload()).toMatchObject({ version: 2, token: 'dev' })
+    transport.dispose()
+  })
+
+  it('falls back to the legacy payload only after the bounded old-server wait', async () => {
+    vi.useFakeTimers()
+    ScriptSocket.openScript = [authRequiredFrame]
+    const transport = new WsAcpTransport({
+      url: 'ws://test/ws',
+      WebSocketImpl: ScriptSocket as unknown as typeof WebSocket,
+      savedHost: null
+    })
+    const connecting = transport.connect()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(socket().sent).toEqual([])
+
+    await vi.advanceTimersByTimeAsync(1_999)
+    expect(socket().sent).toEqual([])
+    await vi.advanceTimersByTimeAsync(1)
+    await connecting
+
+    expect(authenticatePayload()).toEqual({
+      protocolVersion: WS_PROTOCOL_VERSION,
+      deviceId: expect.any(String),
+      clientInstanceId: expect.any(String),
+      token: 'dev'
+    })
+    expect(authenticatePayload().version).toBeUndefined()
+    transport.dispose()
+  })
+
+  it('refuses a challenge outside the pinned host key without sending authentication material', async () => {
+    const pinnedHost: SavedHost = {
+      id: 'host-a',
+      displayName: 'Host',
+      publicSpki: 'pinned-key',
+      routes: [],
+      archived: false
+    }
+    ScriptSocket.openScript = [
+      {
+        type: 'events',
+        events: [
+          authRequiredFrame,
+          {
+            ...authChallengeFrame,
+            payload: { ...challenge, publicSpki: 'different-key' }
+          }
+        ]
+      }
+    ]
+    const transport = new WsAcpTransport({
+      url: 'ws://test/ws',
+      WebSocketImpl: ScriptSocket as unknown as typeof WebSocket,
+      savedHost: pinnedHost
+    })
+
+    await expect(transport.connect()).rejects.toThrow()
+    expect((transport as unknown as { tokenHalted: boolean }).tokenHalted).toBe(true)
+    expect(socket().sent).toEqual([])
+    transport.dispose()
+  })
+})

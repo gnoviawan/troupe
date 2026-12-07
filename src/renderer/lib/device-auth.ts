@@ -60,7 +60,7 @@ export class DeviceAuth {
   }
 
   async restore(hostId: string): Promise<boolean> {
-    if (deviceSecurityState() !== 'ready') return false
+    if (deviceSecurityState() !== 'ready' || typeof indexedDB === 'undefined') return false
     this.record = await loadDeviceCredential(hostId)
     this.hostId = hostId
     return this.hasCredential
