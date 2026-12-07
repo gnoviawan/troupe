@@ -72,6 +72,7 @@ mod claude_accounts;
 mod codex_accounts;
 mod commands;
 mod devices;
+mod push;
 mod dispatch;
 mod import_session;
 mod lifecycle;
@@ -725,3 +726,5 @@ mod spawn_rejection_tests;
 mod ssh_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod push_tests;

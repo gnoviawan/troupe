@@ -410,6 +410,9 @@ pub fn ws_requirement(request_type: &str) -> Requirement {
         // Trust administration is narrower than write and is authorized
         // explicitly by its handler (approved full-control or host-local).
         | "pairing.create"
+        | "push.config"
+        | "push.subscribe"
+        | "push.unsubscribe"
         | "devices.list"
         | "devices.revoke"
         | "devices.approve"

@@ -118,6 +118,14 @@ pub fn protocol_schema() -> Value {
     add::<ws::PairingCreateReply>(g);
     add::<ws::DevicePublic>(g);
     add::<ws::DevicePairedEvent>(g);
+    add::<ws::PushConfigPayload>(g);
+    add::<ws::PushConfigReply>(g);
+    add::<ws::PushKeys>(g);
+    add::<ws::PushSubscription>(g);
+    add::<ws::PushSubscribePayload>(g);
+    add::<ws::PushSubscribeReply>(g);
+    add::<ws::PushUnsubscribePayload>(g);
+    add::<ws::PushUnsubscribeReply>(g);
     add::<ws::DevicesListPayload>(g);
     add::<ws::DevicesListReply>(g);
     add::<ws::DevicesRevokePayload>(g);
