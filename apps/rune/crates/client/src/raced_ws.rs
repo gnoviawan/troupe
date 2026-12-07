@@ -66,6 +66,7 @@ struct Probe {
 
 struct Race {
     done: bool,
+    standby: bool,
     racer: RouteRacer,
     probes: BTreeMap<Attempt, Probe>,
     urls: BTreeMap<String, Attempt>,
@@ -85,6 +86,10 @@ pub struct RacingWsClient {
     race: Option<RouteRaceConfig>,
     mode: Mode,
     next_probe: u32,
+    standby: Option<Race>,
+    standby_index: usize,
+    standby_ready: Option<(SavedHostRoute, ProbeSuccess, Attempt)>,
+    switch_policy: model::remote::RouteSwitchPolicy,
     winner: Option<RaceWinner>,
     /// Inner logical socket -> already-authenticated probe socket.
     adopted: BTreeMap<Attempt, Attempt>,
@@ -100,6 +105,10 @@ impl RacingWsClient {
             race,
             mode: Mode::Forward,
             next_probe: 0,
+            standby: None,
+            standby_index: 0,
+            standby_ready: None,
+            switch_policy: Default::default(),
             winner: None,
             adopted: BTreeMap::new(),
             adopted_auth: BTreeMap::new(),
@@ -140,6 +149,7 @@ impl RacingWsClient {
         );
         let mut race = Race {
             done: false,
+            standby: false,
             racer,
             probes: BTreeMap::new(),
             urls: BTreeMap::new(),
@@ -211,6 +221,12 @@ impl RacingWsClient {
                 let socket = race.inner_socket;
                 race.done = true;
                 if let (Some(success), Some(external)) = (success, winner_attempt) {
+                    if race.standby {
+                        self.switch_policy.note_healthy(&route.url, millis(now));
+                        self.standby_ready = Some((route, success, external));
+                        fx.push(Effect::WakeAt(now + 10.0));
+                        return;
+                    }
                     self.winner = Some(RaceWinner {
                         route: route.clone(),
                         host_id: success.host_id.clone(),
@@ -231,7 +247,7 @@ impl RacingWsClient {
                 log::info!("[client] saved-host route race failed: {message}");
                 let socket = race.inner_socket;
                 race.done = true;
-                self.inner_socket_closed(socket, now, fx);
+                if !race.standby { self.inner_socket_closed(socket, now, fx); }
             }
         }
     }
@@ -275,7 +291,8 @@ impl RacingWsClient {
         now: f64,
         fx: &mut Effects<Effect<Output>>,
     ) {
-        if let ProbeOutput::Failed(failure) = &output
+        if !race.standby
+            && let ProbeOutput::Failed(failure) = &output
             && failure.code.as_deref().is_some_and(|code| matches!(code.to_ascii_uppercase().as_str(),
                 "DEVICE_REVOKED" | "DEVICE_PENDING" | "DEVICE_REJECTED" | "PROTOCOL_VERSION_MISMATCH" | "UNAUTHORIZED" | "INVALID_CLIENT_IDENTITY"))
         {
@@ -422,6 +439,62 @@ impl RacingWsClient {
         }
     }
 
+    fn standby_step(&mut self, event: &Event<Command>, now: f64, fx: &mut Effects<Effect<Output>>) {
+        if matches!(event, Event::Stop) {
+            if let Some(race) = self.standby.take() {
+                for attempt in race.probes.keys() { fx.push(Effect::Close { socket: *attempt }); }
+            }
+            if let Some((_, _, socket)) = self.standby_ready.take() { fx.push(Effect::Close { socket }); }
+            return;
+        }
+        if let Event::Socket(SocketEvent::Closed { socket, .. }) = event
+            && self.standby_ready.as_ref().is_some_and(|(_, _, attempt)| attempt == socket)
+            && let Some((route, _, _)) = self.standby_ready.take()
+        {
+            self.switch_policy.note_unhealthy(&route.url);
+            fx.push(Effect::WakeAt(now));
+        }
+        if let Some(mut race) = self.standby.take() {
+            match event {
+                Event::Socket(e) => {
+                    let attempt = match e { SocketEvent::Opened(a) | SocketEvent::Text(a, _) => *a, SocketEvent::Closed { socket, .. } => *socket };
+                    self.probe_event(&mut race, attempt, e.clone(), now, fx);
+                }
+                Event::Tick => {
+                    if let Some(config) = self.race.clone() {
+                        for effect in race.racer.step(RaceEvent::Tick { now: millis(now) }) {
+                            self.race_effect(&mut race, &config, effect, now, fx);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            if !race.done { self.standby = Some(race); }
+        }
+        if !matches!(event, Event::Tick) { return; }
+        if let Some((route, _, _)) = &self.standby_ready {
+            let failed = self.inner.link().live().is_none();
+            if self.winner.as_ref().is_some_and(|winner| self.switch_policy.should_switch(&winner.route, route, failed, millis(now))) {
+                self.switch_policy.note_voluntary_switch(millis(now));
+                if let Some(socket) = self.inner.link().live() {
+                    fx.push(Effect::Close { socket: self.adopted.get(&socket).copied().unwrap_or(socket) });
+                    self.inner_socket_closed(socket, now, fx);
+                }
+            }
+            return;
+        }
+        if self.standby.is_some() || !self.winner.as_ref().is_some_and(|w| matches!(w.route.kind, troupe_protocol::ws::RouteKind::Tunnel | troupe_protocol::ws::RouteKind::Custom)) { return; }
+        let Some(config) = self.race.clone() else { return };
+        let routes: Vec<_> = model::remote::plan_route_race(&config.routes, config.page_protocol.as_deref(), None).candidates.into_iter().filter(|p| !p.delayed).map(|p| p.route).collect();
+        if routes.is_empty() { return; }
+        let route = routes[self.standby_index % routes.len()].clone();
+        self.standby_index += 1;
+        let (racer, effects) = RouteRacer::start(&config.host_id, &[route], config.page_protocol.as_deref(), None, millis(now));
+        let mut race = Race { done: false, standby: true, racer, probes: BTreeMap::new(), urls: BTreeMap::new(), inner_socket: Attempt(0), successes: BTreeMap::new() };
+        for effect in effects { self.race_effect(&mut race, &config, effect, now, fx); }
+        self.standby = Some(race);
+    }
+
     fn inner_effects(
         &mut self,
         effects: Effects<Effect<Output>>,
@@ -432,7 +505,13 @@ impl RacingWsClient {
             match effect {
                 Effect::Open { socket, url } if self.race.is_some() => {
                     log::info!("[client] racing saved-host routes instead of opening {url}");
-                    self.start_race(socket, now, fx);
+                    if let Some((route, success, external)) = self.standby_ready.take() {
+                        self.winner = Some(RaceWinner { route, host_id: success.host_id.clone(), public_spki: success.public_spki.clone(), advertised_routes: success.advertised_routes.clone(), history_mode: success.history_mode, runtime_policy: success.runtime_policy.clone() });
+                        self.adopted.insert(socket, external);
+                        self.adopted_auth.insert(socket, success);
+                        let effects = self.inner.step(Event::Socket(SocketEvent::Opened(socket)), now);
+                        self.inner_effects(effects, now, fx);
+                    } else { self.start_race(socket, now, fx); }
                 }
                 Effect::Send { socket, text } => {
                     if let Some(external) = self.adopted.get(&socket).copied() {
@@ -534,6 +613,7 @@ impl Machine for RacingWsClient {
                 }
             }
         }
+        self.standby_step(&event, now, &mut fx);
         let closed = matches!(event, Event::Socket(SocketEvent::Closed { .. }));
         let (event, adopted) = self.adopted_input(event);
         let inner = self.inner.step(event, now);

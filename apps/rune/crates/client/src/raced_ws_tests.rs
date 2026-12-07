@@ -224,3 +224,31 @@ fn terminal_probe_refusals_halt_and_cancel_every_probe() {
         assert_eq!(h.opens.len(), opens);
     }
 }
+
+#[test]
+fn standby_rotates_past_stale_lan_to_healthy_tailnet() {
+    let mut h = Harness::new(vec![route("http://lan.local", RouteKind::Lan), route("http://tail.local", RouteKind::Tailnet), route("https://tunnel.example.com", RouteKind::Tunnel)]);
+    h.step(Event::Start);
+    h.now = 0.250;
+    h.step(Event::Tick);
+    let tunnel = h.opens.last().unwrap().0;
+    h.step(Event::Socket(SocketEvent::Opened(tunnel)));
+    h.step(Event::Socket(SocketEvent::Text(tunnel, challenge())));
+    h.step(Event::Socket(SocketEvent::Text(tunnel, auth_ok())));
+    h.step(Event::Tick);
+    h.now = 3.250;
+    h.step(Event::Tick);
+    let tail = h.opens.last().unwrap().0;
+    assert!(h.opens.last().unwrap().1.contains("tail.local"));
+    h.step(Event::Socket(SocketEvent::Opened(tail)));
+    h.step(Event::Socket(SocketEvent::Text(tail, challenge())));
+    h.step(Event::Socket(SocketEvent::Text(tail, auth_ok())));
+    h.now = 13.249;
+    h.step(Event::Tick);
+    assert_eq!(h.client.winner().unwrap().route.kind, RouteKind::Tunnel);
+    h.now = 13.250;
+    h.step(Event::Tick);
+    h.now = 20.0;
+    h.step(Event::Tick);
+    assert_eq!(h.client.winner().unwrap().route.kind, RouteKind::Tailnet);
+}
