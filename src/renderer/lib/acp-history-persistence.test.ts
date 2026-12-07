@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, type Mock, vi } from 'vitest'
 import { setActiveHostId } from './host-context'
+import { offlineChatCache } from './offline-chat-cache'
 
 const { mockTransport, mockHistoryApi } = vi.hoisted(() => {
   // `deleteSession` is optional on the transport interface (WS-only) — the
@@ -1606,4 +1607,59 @@ describe('legacy in-memory payload ownership', () => {
       { type: 'text', text: 'unclaimed transcript' }
     ])
   })
+})
+
+describe('host-safe offline read continuations', () => {
+  it('does not install a cached A payload after switching to B at the await boundary', async () => {
+    setActiveHostId('await-host-A')
+    setCachedSessionPayload('c1', payload('c1', [msg('assistant', 'A cached text')]))
+    const reading = loadSessionPayload('c1')
+    setActiveHostId('await-host-B')
+    expect(await reading).toBeNull()
+    expect(getCachedSessionPayload('c1')).toBeUndefined()
+    setActiveHostId('local')
+  })
+  it('does not cache a late local history read in a remote namespace', async () => {
+    setActiveHostId('local')
+    let resolve!: (value: SessionPayload) => void
+    mockHistoryApi.get.mockReturnValueOnce(
+      new Promise<SessionPayload>((done) => {
+        resolve = done
+      })
+    )
+    const reading = loadSessionPayload('c-late-local')
+    await Promise.resolve()
+    setActiveHostId('late-local-foreign-host')
+    resolve(payload('c-late-local', [msg('assistant', 'local history')]))
+    expect(await reading).toBeNull()
+    expect(getCachedSessionPayload('c-late-local')).toBeUndefined()
+    setActiveHostId('local')
+  })
+  it('reads the retained legacy payload only for its recorded owner after a failed copy', async () => {
+    const old = payload('c-legacy-failed', [msg('assistant', 'retained legacy')])
+    localStorage.setItem('troupe-legacy-host', 'failed-copy-owner')
+    localStorage.setItem('acp/sessions/c-legacy-failed', JSON.stringify(old))
+    setActiveHostId('failed-copy-foreign')
+    expect(await loadSessionPayload('c-legacy-failed')).toBeNull()
+    setActiveHostId('failed-copy-owner')
+    expect((await loadSessionPayload('c-legacy-failed'))?.messages[0].blocks).toEqual([
+      { type: 'text', text: 'retained legacy' }
+    ])
+    localStorage.removeItem('troupe-legacy-host')
+    localStorage.removeItem('acp/sessions/c-legacy-failed')
+    setActiveHostId('local')
+  })
+})
+
+it('reading a memory payload updates recency without writing its snapshot again', () => {
+  setActiveHostId('recency-only-host')
+  const write = vi.spyOn(offlineChatCache, 'put')
+  setCachedSessionPayload('c1', payload('c1', [msg('assistant', 'seq 10')]))
+  write.mockClear()
+  expect(getCachedSessionPayload('c1')?.messages[0].blocks).toEqual([
+    { type: 'text', text: 'seq 10' }
+  ])
+  expect(write).not.toHaveBeenCalled()
+  write.mockRestore()
+  setActiveHostId('local')
 })

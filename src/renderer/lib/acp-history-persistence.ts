@@ -807,10 +807,11 @@ export async function saveSessionIndex(_entries: SessionIndexEntry[]): Promise<v
 let payloadCache = new Map<string, SessionPayload>()
 let pinnedPayloads = new Set<string>()
 
-function touchPayload(id: string, payload: SessionPayload): void {
+function touchPayload(id: string, payload: SessionPayload, persist = true): void {
   payloadCache.delete(id)
   payloadCache.set(id, payload)
-  if (getActiveHostId() !== 'local') {
+  if (!persist && getActiveHostId() !== 'local') void offlineChatCache.touch(getActiveHostId(), id)
+  if (persist && getActiveHostId() !== 'local') {
     const host = getActiveHostId()
     void offlineChatCache.put(host, id, payload).then((durable) => {
       if (!durable) return
@@ -875,7 +876,7 @@ export function unpinSessionPayload(id: string): void {
 
 export function getCachedSessionPayload(id: string): SessionPayload | undefined {
   const payload = payloadCache.get(id)
-  if (payload) touchPayload(id, payload)
+  if (payload) touchPayload(id, payload, false)
   return payload
 }
 
@@ -890,17 +891,22 @@ export async function loadSessionPayload(id: string): Promise<SessionPayload | n
     if (cached) return cached
     if (requestHost === 'local') return null
     let stored = (await offlineChatCache.get(requestHost, id)) as SessionPayload | null
+    let legacyCopy = false
+    if (getActiveHostId() !== requestHost) return null
     if (!stored) {
       try {
-        const legacy = localStorage.getItem(hostKey(sessionPayloadKey(id), requestHost))
-        if (legacy) stored = JSON.parse(legacy) as SessionPayload
+        const legacy = localStorage.getItem(hostStorageKey(localStorage, sessionPayloadKey(id)))
+        if (legacy) {
+          stored = JSON.parse(legacy) as SessionPayload
+          legacyCopy = true
+        }
       } catch {
         /* Corrupt legacy copies are ignored. */
       }
     }
     if (getActiveHostId() !== requestHost) return null
     if (stored?.metadata?.id !== id || !Array.isArray(stored.messages)) return null
-    touchPayload(id, stored)
+    touchPayload(id, stored, legacyCopy)
     return stored
   }
   const transport = getAcpTransport()
@@ -917,12 +923,15 @@ export async function loadSessionPayload(id: string): Promise<SessionPayload | n
     }
   }
   const cached = await offlinePayload()
+  if (getActiveHostId() !== requestHost) return null
   if (cached) {
-    touchPayload(id, cached)
+    touchPayload(id, cached, false)
     return cached
   }
   if (mode === 'live_only') return null
-  const payload = withPlanFences(id, await acpHistoryApi.get(id))
+  const fetched = await acpHistoryApi.get(id)
+  if (getActiveHostId() !== requestHost) return null
+  const payload = withPlanFences(id, fetched)
   if (payload) touchPayload(id, payload)
   return payload
 }
@@ -932,12 +941,15 @@ export async function loadSessionPayload(id: string): Promise<SessionPayload | n
  * in place (pin and plan fences kept). `null` in server and `live_only` modes.
  */
 export async function reloadSessionPayloadFromHost(id: string): Promise<SessionPayload | null> {
+  const requestHost = getActiveHostId()
   const transport = getAcpTransport()
   const mode = transport.historyMode?.()
   if ((mode === 'server' && transport.getSessionPayload) || mode === 'live_only') return null
   const stale = payloadCache.get(id)
   if (stale) rememberPlanFences(id, stale)
-  const payload = withPlanFences(id, await acpHistoryApi.get(id))
+  const fetched = await acpHistoryApi.get(id)
+  if (getActiveHostId() !== requestHost) return null
+  const payload = withPlanFences(id, fetched)
   if (payload) touchPayload(id, payload)
   void logFrontendError({
     level: 'info',

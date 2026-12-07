@@ -13,6 +13,7 @@ export interface OfflineChatBackend {
   all(): Promise<OfflineChat[]>
   put(row: OfflineChat): Promise<void>
   delete(hostId: string, chatId: string): Promise<void>
+  touch?(hostId: string, chatId: string, accessed: number): Promise<void>
   writeBudgeted?(row: OfflineChat, budget: number, evictAll: boolean): Promise<void>
 }
 function request<T>(value: IDBRequest<T>): Promise<T> {
@@ -21,8 +22,24 @@ function request<T>(value: IDBRequest<T>): Promise<T> {
     value.onerror = () => reject(value.error)
   })
 }
+let cachedDatabase: Promise<IDBDatabase> | undefined
+async function cacheDatabase(): Promise<IDBDatabase> {
+  cachedDatabase ??= openRemoteCacheDatabase()
+    .then((db) => {
+      db.onversionchange = () => {
+        db.close()
+        cachedDatabase = undefined
+      }
+      return db
+    })
+    .catch((error) => {
+      cachedDatabase = undefined
+      throw error
+    })
+  return cachedDatabase
+}
 async function indexedBackend(): Promise<OfflineChatBackend> {
-  const db = await openRemoteCacheDatabase()
+  const db = await cacheDatabase()
   const mutate = (operation: (store: IDBObjectStore) => void): Promise<void> =>
     new Promise((resolve, reject) => {
       const tx = db.transaction('chats', 'readwrite')
@@ -31,8 +48,19 @@ async function indexedBackend(): Promise<OfflineChatBackend> {
       operation(tx.objectStore('chats'))
     })
   return {
+    touch: (hostId, chatId, accessed) =>
+      mutate((store) => {
+        const read = store.get([hostId, chatId])
+        read.onsuccess = () => {
+          if (read.result) store.put({ ...read.result, accessed })
+        }
+      }),
     writeBudgeted: (row, budget, evictAll) =>
       new Promise((resolve, reject) => {
+        if (row.bytes > budget) {
+          resolve()
+          return
+        }
         const tx = db.transaction('chats', 'readwrite')
         tx.oncomplete = () => resolve()
         tx.onerror = tx.onabort = () => reject(tx.error)
@@ -100,7 +128,7 @@ export function createOfflineChatCache(
     }
   }
   async function persistUnlocked(row: OfflineChat): Promise<boolean> {
-    if (memoryOnly) return false
+    if (memoryOnly || row.bytes > budget) return false
     try {
       const db = await backend()
       if (db.writeBudgeted) {
@@ -161,6 +189,17 @@ export function createOfflineChatCache(
     return persistUnlocked(row)
   }
   return {
+    touch(hostId: string, chatId: string): Promise<void> {
+      return enqueue(async () => {
+        if (memoryOnly) return
+        try {
+          const db = await backend()
+          if (db.touch) await db.touch(hostId, chatId, Date.now())
+        } catch {
+          fallback()
+        }
+      })
+    },
     delete(hostId: string, chatId: string): Promise<void> {
       return enqueue(async () => {
         memory.delete(key(hostId, chatId))
@@ -184,6 +223,7 @@ export function createOfflineChatCache(
             bytes: new TextEncoder().encode(json).byteLength,
             accessed: clock
           }
+          if (row.bytes > budget) return false
           memory.delete(key(hostId, chatId))
           memory.set(key(hostId, chatId), row)
           pruneMemory()
@@ -213,7 +253,26 @@ export function createOfflineChatCache(
           row = { ...row, accessed: clock }
           memory.set(key(hostId, chatId), row)
           pruneMemory()
-          await persist(row)
+          if (!memoryOnly) {
+            try {
+              const db = await backend()
+              if (db.touch) await db.touch(hostId, chatId, clock)
+              else {
+                // Re-read durable contents under the budget lock; never write a page's stale row.
+                const touch = async () => {
+                  const current = (await db.all()).find(
+                    (r) => r.hostId === hostId && r.chatId === chatId
+                  )
+                  if (current) await db.put({ ...current, accessed: clock })
+                }
+                if (typeof navigator !== 'undefined' && navigator.locks?.request)
+                  await navigator.locks.request('troupe-offline-chat-budget', touch)
+                else await touch()
+              }
+            } catch {
+              fallback()
+            }
+          }
           return value
         } catch {
           return null
