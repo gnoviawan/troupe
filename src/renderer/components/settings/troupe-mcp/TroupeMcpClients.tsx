@@ -68,9 +68,11 @@ function ClientRow({ client, activity, canChange, onForget }: ClientRowProps): R
               {calls.map((entry, index) => (
                 <li
                   key={`${entry.atMs}-${entry.tool}-${index}`}
-                  className="grid grid-cols-[3rem_minmax(0,9rem)_minmax(0,1fr)_auto] items-baseline gap-3 text-xs"
+                  className="grid grid-cols-[5rem_minmax(0,9rem)_minmax(0,1fr)_auto] items-baseline gap-3 text-xs"
                 >
-                  <span className="font-mono text-muted-foreground">{clockTime(entry.atMs)}</span>
+                  <span className="whitespace-nowrap font-mono tabular-nums text-muted-foreground">
+                    {clockTime(entry.atMs)}
+                  </span>
                   <span className="truncate text-foreground">{toolLabel(entry.tool)}</span>
                   <span className="truncate font-mono text-muted-foreground">
                     {entry.threadId ?? ''}

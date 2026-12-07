@@ -1,10 +1,12 @@
 import type { SubagentAgent } from '@shared/types/subagent'
+import { WS_ERROR_CODES } from '@shared/types/web-protocol.types'
 import { useCallback, useLayoutEffect, useMemo, useRef } from 'react'
 import { toast } from 'sonner'
 import { ShieldAlert, ShieldCheck } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { useMobileWebShell } from '@/hooks/use-mobile-web-shell'
 import type { PermissionOption } from '@/lib/acp-api'
+import { AcpTransportError } from '@/lib/acp-transport'
 import { logFrontendError } from '@/lib/log-api'
 import { permissionToolTitle } from '@/lib/permission-tool-title'
 import { cn } from '@/lib/utils'
@@ -93,7 +95,11 @@ export function PermissionPrompt({
         })
         return
       }
-      void respond(permission.requestId, optionId).catch(() => {
+      void respond(permission.requestId, optionId).catch((err: unknown) => {
+        if (err instanceof AcpTransportError && err.code === WS_ERROR_CODES.ALREADY_RESOLVED) {
+          toast.info(err.message || 'This permission request was already answered.')
+          return
+        }
         toast.error('Could not send the permission response. Try again.')
       })
     },

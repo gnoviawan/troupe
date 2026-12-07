@@ -699,6 +699,54 @@ describe('acp-store', () => {
     })
   })
 
+  it('permission_resolved drops only that pending permission live (M1)', () => {
+    seedSession('s1', 'agent-1')
+    useAcpStore.getState()._onPermissionRequest({
+      agentId: 'agent-1',
+      sessionId: 's1',
+      requestId: 'req-1',
+      toolCall: { toolCallId: 'tc-1' },
+      options: [{ optionId: 'allow', name: 'Allow' }]
+    })
+    useAcpStore.getState()._onPermissionRequest({
+      agentId: 'agent-1',
+      sessionId: 's1',
+      requestId: 'req-2',
+      toolCall: { toolCallId: 'tc-2' },
+      options: [{ optionId: 'allow', name: 'Allow' }]
+    })
+    useAcpStore.getState()._onPermissionResolved({
+      agentId: 'agent-1',
+      sessionId: 's1',
+      requestId: 'req-1',
+      answeredBy: 'my-agent'
+    })
+    expect(useAcpStore.getState().pendingPermissions['req-1']).toBeUndefined()
+    expect(useAcpStore.getState().pendingPermissions['req-2']).toBeTruthy()
+  })
+
+  it('respondPermission keeps an already-resolved card dropped and rejects so the UI does not report silent success (M1)', async () => {
+    const { AcpTransportError } = await import('@/lib/acp-transport')
+    seedSession('s1', 'agent-1')
+    ;(invoke as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      new AcpTransportError(
+        'already_resolved',
+        'This permission request was already answered by my-agent.'
+      )
+    )
+    useAcpStore.getState()._onPermissionRequest({
+      agentId: 'agent-1',
+      sessionId: 's1',
+      requestId: 'req-1',
+      toolCall: { toolCallId: 'tc-1' },
+      options: [{ optionId: 'allow', name: 'Allow' }]
+    })
+    await expect(useAcpStore.getState().respondPermission('req-1', 'allow')).rejects.toMatchObject({
+      code: 'already_resolved'
+    })
+    expect(useAcpStore.getState().pendingPermissions['req-1']).toBeUndefined()
+  })
+
   it('prompt_complete clears a pending permission for the session (C1)', () => {
     seedSession('s1', 'agent-1')
     useAcpStore.getState()._onPermissionRequest({

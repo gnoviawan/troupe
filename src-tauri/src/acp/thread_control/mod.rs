@@ -580,6 +580,18 @@ impl ThreadControl {
         request_id: String,
         option_id: String,
     ) -> Result<(), ThreadControlError> {
+        self.respond_approval_by(request_id, option_id, None).await
+    }
+
+    /// Answer the permission request `request_id` with `option_id`, recording
+    /// who answered it (e.g. the connected MCP client's name) and notifying
+    /// subscribed surfaces + chat activity watchers live.
+    pub async fn respond_approval_by(
+        self: &Arc<Self>,
+        request_id: String,
+        option_id: String,
+        answered_by: Option<String>,
+    ) -> Result<(), ThreadControlError> {
         use crate::web::permissions::{PermissionRendezvous, RespondError};
         let this = Arc::clone(self);
         self.on_host("answering the request", async move {
@@ -591,10 +603,22 @@ impl ThreadControl {
                 return Err(ThreadControlError::AnswerInTroupe(request_id));
             }
             match rendezvous
-                .try_respond(mcp_client_id(), &request_id, Some(&option_id))
+                .try_respond_as(
+                    mcp_client_id(),
+                    &request_id,
+                    Some(&option_id),
+                    answered_by.clone(),
+                )
                 .await
             {
-                Ok(_) => {
+                Ok((agent_id, session_id)) => {
+                    this.relay.notify_permission_resolved(
+                        &agent_id,
+                        &session_id,
+                        &request_id,
+                        answered_by,
+                    );
+                    this.relay.refresh_pending_chat_activity();
                     log::info!("[thread-control] answered a permission request");
                     Ok(())
                 }

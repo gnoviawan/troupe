@@ -345,3 +345,43 @@ fn the_tap_guard_is_phone_only() {
     tap(&mut rt, "permission-option-allow-once");
     assert_eq!(sent(&rt.state, WsRequestType::RespondPermission).len(), 1, "desktop answers at once");
 }
+
+#[test]
+fn permission_resolved_drops_the_approval_card_live_and_late_click_notifies() {
+    let mut rt = chat_at((1280.0, 800.0));
+    ask(&mut rt, permission());
+    assert!(present(&rt, "permission-option-allow-once"));
+
+    ask(
+        &mut rt,
+        json!({ "_onPermissionResolved": { "requestId": "perm-1", "answeredBy": "my-agent" } }),
+    );
+    assert!(
+        !present(&rt, "permission-option-allow-once"),
+        "permission_resolved clears the card live without reload"
+    );
+
+    ask(&mut rt, permission());
+    tap(&mut rt, "permission-option-allow-once");
+    assert!(rt.state.chat.acp.pending_permissions.is_empty());
+    let answer = model::acp::answer::Answer::Permission {
+        pending: serde_json::from_value(permission()["_onPermissionRequest"][0].clone()).unwrap(),
+        option_id: Some("allow-once".into()),
+    };
+    rt.state.answer_settled(
+        answer,
+        Err(troupe_protocol::ws::WsError {
+            code: "already_resolved".into(),
+            message: "This permission request was already answered by my-agent.".into(),
+            details: None,
+        }),
+    );
+    assert!(
+        rt.state
+            .toasts
+            .visible()
+            .iter()
+            .any(|t| t.title.contains("already answered by my-agent")),
+        "late click tells the user who answered"
+    );
+}
