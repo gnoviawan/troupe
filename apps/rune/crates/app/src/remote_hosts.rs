@@ -77,21 +77,32 @@ mod store {
                 log::warn!("[remote] could not protect {}: {e}", dir.display());
             }
         }
-        let tmp = file.with_extension("json.tmp");
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let tmp = dir.join(format!(".client-{}-{}.tmp", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        let mut created = false;
         let write = (|| -> std::io::Result<()> {
-            let mut out = OpenOptions::new().create(true).truncate(true).write(true).open(&tmp)?;
+            if fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_symlink()) {
+                return Err(std::io::Error::other("saved-host target is a symlink"));
+            }
+            let mut options = OpenOptions::new();
+            options.create_new(true).write(true);
             #[cfg(unix)]
             {
-                use std::os::unix::fs::PermissionsExt;
-                out.set_permissions(fs::Permissions::from_mode(0o600))?;
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
             }
+            let mut out = options.open(&tmp)?;
+            created = true;
             out.write_all(&serde_json::to_vec(hosts).map_err(|e| std::io::Error::other(e.to_string()))?)?;
             out.sync_all()?;
-            fs::rename(&tmp, &file)
+            fs::rename(&tmp, &file)?;
+            #[cfg(unix)]
+            fs::File::open(dir)?.sync_all()?;
+            Ok(())
         })();
         if let Err(e) = write {
             log::warn!("[remote] could not write {}: {e}", file.display());
-            let _ = fs::remove_file(&tmp);
+            if created { let _ = fs::remove_file(&tmp); }
         }
     }
 }

@@ -97,3 +97,26 @@ fn an_authenticated_reply_pins_the_host_and_routes_changed_only_updates_that_hos
     let saved = state.remote_hosts.get("host-1", crate::ids::now_ms() as u64).unwrap();
     assert!(!saved.routes.iter().any(|route| route.url == "https://other.example.com"));
 }
+
+#[cfg(unix)]
+#[test]
+fn persistence_refuses_target_symlink_and_ignores_old_temp_symlink() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let root = std::env::temp_dir().join(format!("troupe-r5-symlink-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let victim = root.join("victim");
+    std::fs::write(&victim, b"untouched").unwrap();
+    let file = root.join("client.json");
+    symlink(&victim, file.with_extension("json.tmp")).unwrap();
+    super::store::override_file(Some(file.clone()));
+    super::store::save(&model::remote::SavedHosts::default());
+    assert_eq!(std::fs::read(&victim).unwrap(), b"untouched");
+    assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    std::fs::remove_file(&file).unwrap();
+    symlink(&victim, &file).unwrap();
+    super::store::save(&model::remote::SavedHosts::default());
+    assert!(std::fs::symlink_metadata(&file).unwrap().file_type().is_symlink());
+    assert_eq!(std::fs::read(&victim).unwrap(), b"untouched");
+    super::store::override_file(None);
+    std::fs::remove_dir_all(root).unwrap();
+}
