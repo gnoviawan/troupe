@@ -353,6 +353,14 @@
       oklch(var(--foreground)) var(--row-hover-strength),
       oklch(var(--background))
     );
+    /* The same wash flattened over the Rail ground (--rail-ground), for a
+       cutout that must match a hovered Rail row. Equals --row-hover-solid
+       wherever the Rail ground is the page. */
+    --rail-row-hover-solid: color-mix(
+      in oklab,
+      oklch(var(--foreground)) var(--row-hover-strength),
+      var(--rail-ground)
+    );
 
     /* Rail keycap fill: the `.keycap` surface inside the Rail
        (`[data-rail-surface]`). Computed from existing tokens, not a theme
@@ -448,6 +456,7 @@
     --control-fill: oklch(var(--muted));
     --control-fill-hover: color-mix(in oklab, oklch(var(--muted)), oklch(var(--foreground)) 5%);
     --shadow-control: 0 0 0 0.5px var(--popover-edge), 0 1px 2px rgb(0 0 0 / 0.5);
+    --rail-ground: oklch(var(--background));
     --rail-fill: oklch(var(--muted));
     --rail-edge: color-mix(in oklab, oklch(var(--muted)), oklch(var(--foreground)) 15%);
     --shadow-rail: 0 0 0 0.5px var(--rail-edge), 0 1px 2px rgb(0 0 0 / 0.5);
@@ -2311,9 +2320,8 @@ html[data-translucent-rail] [data-shell-frame] [data-rail-surface] {
   --note-tint-strength: 0.22;
   --note-pulse-strength: 0.34;
   /* Same hues as the identity colors, lowered in lightness (chroma eased where
-     sRGB runs out) until each clears 3.5:1 on the Troupe Light page (#fcfcfc):
-     amber 3.87, emerald 3.89, blue 3.93, violet 5.25 (kept). On the white card
-     they read 3.97, 4.00, 4.04, 5.38. */
+     sRGB runs out) until each clears 3.5:1 on the Troupe Light page (#ffffff):
+     amber 3.97, emerald 4.00, blue 4.04, violet 5.38 (kept). */
   --note-dot-amber: 0.6 0.12 85.7;
   --note-dot-emerald: 0.58 0.15 149.5;
   --note-dot-blue: 0.6 0.187 259.7;

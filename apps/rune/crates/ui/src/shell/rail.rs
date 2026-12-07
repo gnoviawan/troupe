@@ -141,7 +141,7 @@ pub fn project_row<S: 'static>(
                 .radius(5.5)
                 .center()
                 .fill(c.muted)
-                .border(1.5, c.background)
+                .border(1.5, c.rail_ground)
                 .label(format!("Worktree: {branch}"))
                 .child(icon(&theme::icons::GIT_BRANCH, 7.0).color(c.foreground).a11y_hidden()),
         );

@@ -443,3 +443,96 @@ describe('ToolCallCard read results', () => {
     expect(container.querySelector('pre span')).toBeNull()
   })
 })
+
+describe('ToolCallCard MCP tools', () => {
+  const mcp = (partial: Partial<ToolCall>): ToolCall => ({
+    toolCallId: 'mcp-1',
+    title: 'troupe: subagent_list_agents',
+    kind: 'other',
+    status: 'completed',
+    ...partial
+  })
+
+  it('titles a Troupe tool in words with its own icon', () => {
+    const { container } = render(
+      <Card
+        toolCall={mcp({ title: 'mcp__troupe__ask_user', rawInput: { question: 'Which branch?' } })}
+      />
+    )
+    expect(screen.getByText('Asked')).toBeInTheDocument()
+    expect(screen.getByText('Which branch?')).toBeInTheDocument()
+    expect(screen.queryByText(/mcp__troupe__ask_user/)).not.toBeInTheDocument()
+    expect(container.querySelector('[data-termul-icon="HelpCircle"]')).toBeInTheDocument()
+  })
+
+  it('keeps an answered ask_user question and its answers on the row', () => {
+    render(
+      <Card
+        toolCall={mcp({
+          title: 'mcp__troupe__ask_user',
+          rawInput: { question: 'Which branch?' },
+          rawOutput: [
+            { type: 'text', text: '{"answers":["main"],"free_text":"and dev","cancelled":false}' }
+          ]
+        })}
+      />
+    )
+    expect(screen.getByText('Which branch?')).toBeInTheDocument()
+    const answer = screen.getByTestId('ask-user-answer')
+    expect(answer).toHaveTextContent('Answered main, and dev')
+  })
+
+  it('says a dismissed ask_user was dismissed, and shows nothing while it waits', () => {
+    const result = '{"answers":[],"free_text":null,"cancelled":true}'
+    const { rerender } = render(
+      <Card
+        toolCall={mcp({
+          title: 'mcp__troupe__ask_user',
+          status: 'in_progress',
+          rawInput: { question: 'Go?' }
+        })}
+      />
+    )
+    expect(screen.queryByTestId('ask-user-answer')).not.toBeInTheDocument()
+    rerender(
+      <Card
+        toolCall={mcp({
+          title: 'mcp__troupe__ask_user',
+          rawInput: { question: 'Go?' },
+          rawOutput: result
+        })}
+      />
+    )
+    expect(screen.getByTestId('ask-user-answer')).toHaveTextContent('Dismissed')
+  })
+
+  it('pretty-prints a JSON text result in the monospace result box', () => {
+    const { container } = render(
+      <Card
+        toolCall={mcp({
+          content: [
+            { type: 'content', content: { type: 'text', text: '{"agents":[{"id":"codex"}]}' } }
+          ]
+        })}
+      />
+    )
+    fireEvent.click(screen.getByRole('button'))
+    const block = container.querySelector('pre')
+    expect(block?.textContent).toBe('{\n  "agents": [\n    {\n      "id": "codex"\n    }\n  ]\n}')
+  })
+
+  it('keeps a command output that happens to be JSON as the command printed it', () => {
+    const { container } = render(
+      <Card
+        toolCall={mcp({
+          title: 'Run',
+          kind: 'execute',
+          content: [{ type: 'content', content: { type: 'text', text: '{"a":1}' } }]
+        })}
+      />
+    )
+    fireEvent.click(screen.getByRole('button'))
+    expect(container.querySelector('pre')).not.toBeInTheDocument()
+    expect(screen.getByText('{"a":1}')).toBeInTheDocument()
+  })
+})

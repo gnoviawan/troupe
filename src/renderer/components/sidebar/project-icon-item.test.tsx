@@ -26,7 +26,7 @@ describe('ProjectIconItem (collapsed Rail)', () => {
     renderIcon(true)
     const row = screen.getByRole('button', { name: 'Project: Docksly, terminal crashed' })
     const dot = row.querySelector('[data-rail-project-crashed]')
-    expect(dot).toHaveClass('bg-destructive', 'size-1.5', 'rounded-full', 'ring-background')
+    expect(dot).toHaveClass('bg-destructive', 'size-1.5', 'rounded-full', 'ring-rail-ground')
     expect(dot).toHaveAttribute('aria-hidden', 'true')
   })
 

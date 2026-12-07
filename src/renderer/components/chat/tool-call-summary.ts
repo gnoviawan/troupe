@@ -9,6 +9,7 @@
 import type { Subagent, SubagentControl } from '@shared/types/subagent'
 import type { ToolCall, ToolCallContent, ToolKind } from '@/lib/acp-api'
 import { diffLineCounts } from './tool-call-format'
+import { humanToolTitle } from './tool-call-names'
 
 export interface ToolCallSummary {
   /** Leading action word, e.g. "Read", "Edited", "Ran". May be empty. */
@@ -389,8 +390,14 @@ export function describeToolCall(toolCall: ToolCall): ToolCallSummary {
       const thought = firstString(input, ['thought', 'text', 'message'])
       return { verb, primary: thought ?? title ?? 'Thinking', detail: null }
     }
+    case 'switch_mode':
+      // A mode switch keeps its kind's verb ("Switched mode"), whatever its tool name.
+      return { verb, primary: title ?? toolCall.kind, detail: null }
     default: {
-      // Unknown/generic tool: lean on whatever title the agent provided.
+      // Unknown/generic tool: a recognized tool name reads as words, else
+      // lean on whatever title the agent provided.
+      const human = humanToolTitle(toolCall, isToolCallRunning(toolCall))
+      if (human) return { verb: human.verb, primary: human.primary, detail: human.detail }
       return { verb, primary: title ?? toolCall.kind ?? 'Tool call', detail: null }
     }
   }

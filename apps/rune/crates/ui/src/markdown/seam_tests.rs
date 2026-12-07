@@ -19,7 +19,7 @@ fn view(s: &S, _cx: &mut Cx<S>) -> El {
     let t = theme::tokens("termul", true);
     let hooks = Hooks::<S>::default();
     if s.whole {
-        col().key("reply").w_full().min_w(0.0).child(prose_run(t, REPLY.to_owned(), Live::default(), &hooks).key("seg0"))
+        col().key("reply").w_full().min_w(0.0).child(prose_run(t, "reply-seg0", REPLY.to_owned(), Live::default(), false, &hooks).key("seg0"))
     } else {
         prose(t, "reply", REPLY, false, &hooks)
     }

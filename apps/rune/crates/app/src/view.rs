@@ -250,7 +250,7 @@ fn rail(s: &State, t: &'static Tokens, collapsed: bool, still: bool, width: f32,
         .w(width)
         .h_full()
         .clip_rounded(0.0)
-        .fill(t.colors.background)
+        .fill(t.colors.rail_ground)
         .child(crate::rail_view::body(s, t, collapsed, still, (!collapsed).then(|| rail_toggle(t, true)), layer));
     if !collapsed {
         nav = nav.child(
@@ -564,6 +564,7 @@ fn tool_strip(s: &State, t: &'static Tokens, under_caption: bool) -> El {
         .label("Tools")
         .w(TOOL_STRIP)
         .h_full()
+        .fill(t.colors.rail_ground)
         .items_center()
         .pt(if under_caption { 0.0 } else { 6.0 })
         .pb(8.0)

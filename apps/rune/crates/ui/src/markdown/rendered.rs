@@ -17,13 +17,35 @@ pub struct Rendered {
 /// `raw` (a settled reply as the store holds it) as the bubble shows it. Paragraphs end in a
 /// blank line, other blocks (headings, list items, code, table rows, quotes) on their own
 /// line, table cells split by a tab, soft breaks as a space; link text stays, images and raw
-/// HTML show nothing, as `innerText` reads them.
+/// HTML shows nothing but a `<br>` line break, as `innerText` reads them.
 #[must_use]
 pub fn rendered_text(raw: &str) -> Rendered {
+    rendered_text_with_cell_breaks(raw, None)
+}
+
+/// `rendered_text` with a table cell's line breaks behind `CELL_BREAK`, so the table extraction
+/// can tell them apart from the ends of its rows.
+pub(super) fn rendered_table_text(raw: &str) -> Rendered {
+    rendered_text_with_cell_breaks(raw, Some(CELL_BREAK))
+}
+
+/// One table cell's line break while the table is extracted: a private-use sentinel the row
+/// split survives, replaced with a newline once the cell is its own string.
+pub(super) const CELL_BREAK: char = '\u{f0000}';
+
+/// The table extraction's cell boundary: a private-use sentinel, not a tab, so an empty edge
+/// cell survives trimming and a tab in the cell's own text stays inside its cell.
+pub(super) const CELL_SPLIT: char = '\u{f0001}';
+
+/// The start of a table row while the table is extracted: a private-use sentinel before its
+/// first cell, so a row whose cells are all empty still has a line of its own.
+pub(super) const CELL_ROW: char = '\u{f0002}';
+
+fn rendered_text_with_cell_breaks(raw: &str, cell_break: Option<char>) -> Rendered {
     let src = agent_prose(raw, false);
-    let mut out = Out::default();
+    let mut out = Out { cell_sep: if cell_break.is_some() { CELL_SPLIT } else { '\t' }, row_mark: cell_break.map(|_| CELL_ROW), ..Out::default() };
     let mut depth = 0usize;
-    let (mut top_blocks, mut code_blocks, mut in_code, mut in_image) = (0usize, 0usize, 0usize, 0usize);
+    let (mut top_blocks, mut code_blocks, mut in_code, mut in_image, mut in_cell) = (0usize, 0usize, 0usize, 0usize, 0usize);
     let mut outside_code = false;
     let options = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS;
     for event in Parser::new_ext(&src, options) {
@@ -42,7 +64,10 @@ pub fn rendered_text(raw: &str) -> Rendered {
                             code_blocks += 1;
                         }
                     }
-                    Tag::TableCell => out.cell(),
+                    Tag::TableCell => {
+                        in_cell += 1;
+                        out.cell();
+                    }
                     Tag::Image { .. } => in_image += 1,
                     Tag::Heading { .. } | Tag::BlockQuote(_) | Tag::List(_) | Tag::Item | Tag::Table(_) | Tag::TableHead | Tag::TableRow | Tag::HtmlBlock => out.block(1),
                     _ => {}
@@ -58,7 +83,7 @@ pub fn rendered_text(raw: &str) -> Rendered {
                         out.block(1);
                     }
                     TagEnd::Image => in_image = in_image.saturating_sub(1),
-                    TagEnd::TableCell => {}
+                    TagEnd::TableCell => in_cell = in_cell.saturating_sub(1),
                     TagEnd::Heading(_) | TagEnd::BlockQuote(_) | TagEnd::List(_) | TagEnd::Item | TagEnd::Table | TagEnd::TableHead | TagEnd::TableRow | TagEnd::HtmlBlock => out.block(1),
                     _ => {}
                 }
@@ -70,7 +95,8 @@ pub fn rendered_text(raw: &str) -> Rendered {
                 out.push(&t, in_code > 0);
             }
             Event::SoftBreak if in_image == 0 => out.push(" ", false),
-            Event::HardBreak if in_image == 0 => out.push("\n", true),
+            Event::HardBreak if in_image == 0 => line_break(&mut out, in_cell > 0, cell_break),
+            Event::InlineHtml(html) if in_image == 0 && html_break(&html) => line_break(&mut out, in_cell > 0, cell_break),
             Event::Rule => out.block(1),
             _ => {}
         }
@@ -86,6 +112,9 @@ struct Out {
     text: String,
     breaks: usize,
     cell: bool,
+    cell_sep: char,
+    /// Table extraction's row sentinel, written before a row's first cell.
+    row_mark: Option<char>,
 }
 
 impl Out {
@@ -94,11 +123,15 @@ impl Out {
         self.cell = false;
     }
 
-    /// A table cell after the first in its row starts after a tab.
+    /// A table cell after the first in its row starts after a tab; while a table is
+    /// extracted, the first starts after the row sentinel.
     fn cell(&mut self) {
         if self.cell {
             self.flush();
-            self.text.push('\t');
+            self.text.push(self.cell_sep);
+        } else if let Some(mark) = self.row_mark {
+            self.flush();
+            self.text.push(mark);
         }
         self.cell = true;
     }
@@ -129,4 +162,21 @@ impl Out {
             self.text.pop();
         }
     }
+}
+
+/// A hard line break, or a cell's sentinel while a table is extracted.
+fn line_break(out: &mut Out, in_cell: bool, cell_break: Option<char>) {
+    match (in_cell, cell_break) {
+        (true, Some(break_)) => out.push(&break_.to_string(), true),
+        _ => out.push("\n", true),
+    }
+}
+
+/// A raw `<br>` tag in its spellings (`<br>`, `<br/>`, `<br />`): in the shown HTML it is a
+/// line break, as a hard break is.
+fn html_break(html: &str) -> bool {
+    html.trim()
+        .strip_prefix('<')
+        .map(|tag| tag.split(|c: char| c.is_whitespace() || c == '/' || c == '>').next().unwrap_or(""))
+        .is_some_and(|tag| tag.eq_ignore_ascii_case("br"))
 }
