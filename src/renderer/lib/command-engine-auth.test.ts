@@ -1,4 +1,5 @@
-import { expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
+import { AcpTransportError } from './acp-transport/types'
 import { runCommand } from './command-engine'
 import { listUnresolvedCommands } from './command-journal'
 import {
@@ -14,6 +15,36 @@ vi.mock('./acp-transport', async (original) => ({
   getAcpTransport: () => ({ connect })
 }))
 vi.mock('./log-api', () => ({ logFrontendError: vi.fn() }))
+
+beforeEach(() => {
+  connect.mockReset()
+  connect.mockResolvedValue(undefined)
+  __resetHostAuthenticationForTesting()
+  sessionStorage.clear()
+})
+
+it('retries a transient initial connection before minting the command id', async () => {
+  connect.mockRejectedValueOnce(new AcpTransportError('closed', 'connection dropped'))
+  connect.mockImplementationOnce(async () => {
+    expect(listUnresolvedCommands()).toEqual([])
+    activateAuthenticatedHost('B')
+  })
+  const send = vi.fn(async () => {})
+  await runCommand({ kind: 'close_session', entityKey: 'c1', delaysMs: [0], send })
+  expect(connect).toHaveBeenCalledTimes(2)
+  expect(send).toHaveBeenCalledOnce()
+})
+
+it('does not retry an explicit authentication refusal or mint an id', async () => {
+  connect.mockRejectedValueOnce(new AcpTransportError('unauthorized', 'authentication refused'))
+  const send = vi.fn(async () => {})
+  await expect(
+    runCommand({ kind: 'close_session', entityKey: 'c1', delaysMs: [0], send })
+  ).rejects.toMatchObject({ code: 'unauthorized' })
+  expect(connect).toHaveBeenCalledOnce()
+  expect(send).not.toHaveBeenCalled()
+  expect(listUnresolvedCommands()).toEqual([])
+})
 
 it('never journals a pre-auth command for restored A when auth reports B; a fresh B page journals under B', async () => {
   sessionStorage.clear()
