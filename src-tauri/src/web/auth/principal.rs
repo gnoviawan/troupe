@@ -93,6 +93,7 @@ impl Drop for DeviceSocketRegistration {
 }
 
 pub struct RemoteAuth {
+    pub(crate) push: Mutex<crate::web::push::subscriptions::Subscriptions>,
     dir: PathBuf,
     pub(crate) storage_dir: PathBuf,
     host: HostIdentity,
@@ -108,6 +109,7 @@ impl RemoteAuth {
         let host = HostIdentity::load_or_create(&dir, "Troupe")?;
         let registry = DeviceRegistry::load(&dir)?;
         Ok(Arc::new(Self {
+            push: Mutex::new(crate::web::push::subscriptions::Subscriptions::default()),
             dir: normalized_dir,
             storage_dir: dir,
             host,
@@ -171,7 +173,9 @@ impl RemoteAuth {
     }
 
     pub fn revoke(&self, id: &str) -> Result<()> {
-        self.registry.write().revoke(&self.storage_dir, id)
+        self.registry.write().revoke(&self.storage_dir, id)?;
+        if self.push.lock().revoke(self, id).is_err() { log::warn!("Remote push cleanup failed after revocation"); }
+        Ok(())
     }
 
     /// Register one signed socket for targeted revocation. `/ws` additionally

@@ -11,3 +11,5 @@ mod sender_tests;
 mod crypto_tests;
 #[cfg(test)]
 mod vapid_tests;
+
+pub mod subscriptions;
