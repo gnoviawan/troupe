@@ -1,5 +1,6 @@
 //! Host-side Web Push delivery.
 pub mod events;
+pub mod payload;
 pub mod crypto;
 pub mod sender;
 pub mod vapid;
@@ -8,6 +9,8 @@ pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
 #[cfg(test)]
 mod events_tests;
+#[cfg(test)]
+mod payload_tests;
 #[cfg(test)]
 mod sender_tests;
 #[cfg(test)]
