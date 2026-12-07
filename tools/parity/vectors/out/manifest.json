@@ -283,7 +283,7 @@
     },
     "ssh": {
       "sources": {
-        "src/renderer/stores/ssh-store.ts": "28dbb0923cbaf8f458f596c0d4cf472925291511"
+        "src/renderer/stores/ssh-store.ts": "7972e6ba238a2998da7141287efa3f5b3fd5b45d"
       },
       "vectors": [
         "tabs_focus_the_neighbour_when_one_closes",

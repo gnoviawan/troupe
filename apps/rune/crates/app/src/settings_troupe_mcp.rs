@@ -42,6 +42,8 @@ pub struct TroupeMcpUi {
     /// The last change failure; it stays until the next change, so a
     /// background read does not hide it.
     pub change_error: Option<String>,
+    /// The latest change failed because the host could not be reached.
+    pub change_unreachable: bool,
     /// Changes out.
     pub saving: u32,
     /// A change came back `FORBIDDEN`: this device may only look.
@@ -69,6 +71,12 @@ impl TroupeMcpUi {
     #[must_use]
     pub fn error(&self) -> Option<&String> {
         self.change_error.as_ref().or(self.load_error.as_ref())
+    }
+
+    /// The latest read (or change) could not reach the host: endpoint status is stale.
+    #[must_use]
+    pub fn unreachable(&self) -> bool {
+        self.load_error.is_some() || self.change_unreachable
     }
 
     /// `viewOnly`: refused once, or the host says this caller may not change anything.
@@ -106,7 +114,9 @@ impl State {
 
     /// `reload`: Try again.
     pub(crate) fn troupe_mcp_reload(&mut self) {
-        self.troupe_mcp.load_error = None;
+        if self.troupe_mcp.status.is_none() {
+            self.troupe_mcp.load_error = None;
+        }
         self.troupe_mcp_read();
     }
 
@@ -152,26 +162,30 @@ impl State {
                 self.troupe_mcp.status = Some(status);
                 if change {
                     self.troupe_mcp.change_error = None;
+                    self.troupe_mcp.change_unreachable = false;
                 } else {
                     self.troupe_mcp.load_error = None;
+                    self.troupe_mcp.change_unreachable = false;
                 }
             }
             Err(failure) if change && failure.code == "FORBIDDEN" => {
                 self.troupe_mcp.refused = true;
                 self.troupe_mcp.refused_after = self.troupe_mcp.reads_sent;
                 self.troupe_mcp.change_error = None;
+                self.troupe_mcp.change_unreachable = false;
             }
             Err(failure) if change => {
                 let what = if tag == McpFetch::Forget { "forget client" } else { "change settings" };
                 log::warn!("[troupe-mcp-api] {what} failed: code={}", failure.code);
-                self.troupe_mcp.change_error = Some(failure.error);
+                self.troupe_mcp.change_unreachable = failure.code == "NETWORK_ERROR";
+                self.troupe_mcp.change_error = Some(words::describe_error(&failure.code, &failure.error));
             }
             Err(failure) => {
                 // One log line when reads start failing, not one per refresh.
                 if self.troupe_mcp.load_error.is_none() {
                     log::warn!("[troupe-mcp-api] read status failed: code={}", failure.code);
                 }
-                self.troupe_mcp.load_error = Some(failure.error);
+                self.troupe_mcp.load_error = Some(words::describe_error(&failure.code, &failure.error));
             }
         }
     }
@@ -216,11 +230,12 @@ fn quiet(t: &Tokens, words: impl Into<String>) -> El {
     text(words.into()).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground).wrap()
 }
 
-fn endpoint(s: &State, t: &'static Tokens, status: &Status) -> El {
+fn endpoint(s: &State, t: &'static Tokens, status: &Status, unreachable: bool) -> El {
     let c = &t.colors;
     let url = words::endpoint_url(status, &s.server);
-    let listening = status.enabled && url.is_some();
+    let listening = !unreachable && status.enabled && url.is_some();
     let failed = if status.same_computer { status.local.as_ref().and_then(|l| l.error.clone()) } else { None };
+    let state_words = if unreachable { "Server unreachable" } else { words::listening_words(status) };
     let mut line = col()
         .key("endpoint-words")
         .grow(1.0)
@@ -232,7 +247,7 @@ fn endpoint(s: &State, t: &'static Tokens, status: &Status) -> El {
                 .gap(6.0)
                 .items_center()
                 .child(dot(t, listening))
-                .child(text(words::listening_words(status)).font(sans(14.0, 400.0, 20.0)).color(c.foreground)),
+                .child(text(state_words).font(sans(14.0, 400.0, 20.0)).color(c.foreground)),
         );
     if let Some(url) = &url {
         line = line.child(text(url.clone()).font(mono(12.0, 400.0, 16.0)).color(c.secondary_foreground).single_line().truncate());
@@ -320,7 +335,7 @@ fn client_row(s: &State, t: &'static Tokens, client: &Client, activity: &[Activi
                         .key(format!("call{i}"))
                         .gap(12.0)
                         .items_center()
-                        .child(row().w(48.0).child(text(crate::ids::clock_time(a.at_ms)).font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground)))
+                        .child(row().w(80.0).child(text(crate::ids::clock_time(a.at_ms)).font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line()))
                         .child(row().w(144.0).child(text(words::tool_label(&a.tool).to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.foreground).single_line().truncate()))
                         .child(row().grow(1.0).min_w(0.0).child(text(a.thread_id.clone().unwrap_or_default()).font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate()))
                         .child(text(if a.ok { "Done" } else { "Failed" }).font(sans(12.0, 400.0, 16.0)).color(if a.ok { c.success } else { c.warning })),
@@ -446,8 +461,22 @@ pub fn page(s: &State, t: &'static Tokens) -> Vec<El> {
     if view_only {
         out.push(toned_notice(t, "troupe-mcp-view-only", Tone::Info, words::VIEW_ONLY));
     }
+    let unreachable = ui.unreachable();
     if let Some(error) = ui.error() {
-        out.push(toned_notice(t, "troupe-mcp-change-error", Tone::Danger, error));
+        if unreachable {
+            let retry = small(t, "Try again", "troupe-mcp-retry").on_press(|s: &mut State| s.troupe_mcp_reload());
+            out.push(
+                row()
+                    .key("troupe-mcp-load-error")
+                    .w_full()
+                    .gap(8.0)
+                    .items_center()
+                    .child(toned_notice(t, "troupe-mcp-change-error", Tone::Danger, error).grow(1.0))
+                    .child(retry),
+            );
+        } else {
+            out.push(toned_notice(t, "troupe-mcp-change-error", Tone::Danger, error));
+        }
     }
     // Shown with a change error too, so Save again is there when it is needed.
     if let Some(reason) = &status.not_saved {
@@ -472,7 +501,7 @@ pub fn page(s: &State, t: &'static Tokens) -> Vec<El> {
         locked,
         move |el| el.on_press(move |s: &mut State| s.troupe_mcp_update(json!({ "enabled": !enabled }))),
     )])]));
-    out.push(group_with_meta(t, "troupe-mcp-endpoint", "Endpoint", &words::endpoint_meta(status), vec![], vec![endpoint(s, t, status)]));
+    out.push(group_with_meta(t, "troupe-mcp-endpoint", "Endpoint", &words::endpoint_meta(status), vec![], vec![endpoint(s, t, status, unreachable)]));
     let approvals = status.allow_approvals;
     out.push(described(t, "troupe-mcp-permissions", "Permissions", "What connected AI may decide for you", vec![], vec![card(t, "troupe-mcp-permissions-card", vec![switch_row_with(
         t,

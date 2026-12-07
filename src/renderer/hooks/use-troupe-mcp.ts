@@ -6,6 +6,7 @@
 import type { IpcResult } from '@shared/types/ipc.types'
 import type { TroupeMcpSettingsChange, TroupeMcpStatus } from '@shared/types/troupe-mcp.types'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { describeTroupeMcpError } from '@/components/settings/troupe-mcp/troupe-mcp-copy'
 import { logFrontendError } from '@/lib/log-api'
 import { troupeMcpApi } from '@/lib/troupe-mcp-api'
 
@@ -16,6 +17,8 @@ export interface TroupeMcpState {
   status: TroupeMcpStatus | null
   /** The last failure to load or change, in words that say what to do. */
   error: string | null
+  /** The latest read (or change) could not reach the host: endpoint status is stale. */
+  unreachable: boolean
   /** A change is being saved. */
   saving: boolean
   /** This device may look but not change anything (a remote viewer). */
@@ -35,6 +38,7 @@ export function useTroupeMcp(visible = true): TroupeMcpState {
   // until the next change, so a background refresh does not hide it.
   const [loadError, setLoadError] = useState<string | null>(null)
   const [changeError, setChangeError] = useState<string | null>(null)
+  const [changeUnreachable, setChangeUnreachable] = useState(false)
   // Changes in flight; saving while any is.
   const [pending, setPending] = useState(0)
   const [viewOnly, setViewOnly] = useState(false)
@@ -51,18 +55,26 @@ export function useTroupeMcp(visible = true): TroupeMcpState {
       // The host lets this device change things again (say, an admin lifted
       // view-only): drop the latch a refused change set.
       if (result.data.canChange && (isChange || seq > refusedAfter.current)) setViewOnly(false)
-      if (isChange) setChangeError(null)
-      else setLoadError(null)
+      if (isChange) {
+        setChangeError(null)
+        setChangeUnreachable(false)
+      } else {
+        setLoadError(null)
+        setChangeUnreachable(false)
+      }
       return
     }
     if (isChange && result.code === 'FORBIDDEN') {
       refusedAfter.current = readSeq.current
       setViewOnly(true)
       setChangeError(null)
+      setChangeUnreachable(false)
       return
     }
+    const message = describeTroupeMcpError(result)
     if (isChange) {
-      setChangeError(result.error)
+      setChangeError(message)
+      setChangeUnreachable(result.code === 'NETWORK_ERROR')
       return
     }
     setLoadError((previous) => {
@@ -74,7 +86,7 @@ export function useTroupeMcp(visible = true): TroupeMcpState {
           message: `read status failed: code=${result.code}`
         })
       }
-      return result.error
+      return message
     })
   }, [])
 
@@ -122,6 +134,7 @@ export function useTroupeMcp(visible = true): TroupeMcpState {
   return {
     status,
     error: changeError ?? loadError,
+    unreachable: loadError !== null || changeUnreachable,
     saving: pending > 0,
     viewOnly: viewOnly || status?.canChange === false,
     update,

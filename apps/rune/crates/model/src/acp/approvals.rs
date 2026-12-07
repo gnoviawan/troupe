@@ -118,6 +118,12 @@ pub struct QuestionRequestEvent {
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PermissionResolvedEvent {
+    pub request_id: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct QuestionCancelledEvent {
     pub question_id: String,
 }
@@ -346,6 +352,10 @@ impl State {
                 multi_select: event.multi_select,
             },
         );
+    }
+
+    pub(crate) fn on_permission_resolved(&mut self, event: PermissionResolvedEvent) {
+        self.pending_permissions.remove(&event.request_id);
     }
 
     pub(crate) fn on_question_cancelled(&mut self, event: QuestionCancelledEvent) {

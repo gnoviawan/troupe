@@ -357,6 +357,7 @@ wire_enum! {
         Heartbeat = "heartbeat",
         QuestionRequest = "question_request",
         QuestionCancelled = "question_cancelled",
+        PermissionResolved = "permission_resolved",
         ElicitationRequest = "elicitation_request",
         McpInstallRequest = "mcp_install_request",
         McpInstallResolved = "mcp_install_resolved",

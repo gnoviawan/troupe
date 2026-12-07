@@ -128,6 +128,7 @@ fn action(kind: WsEventType) -> Option<&'static str> {
         WsEventType::ModelsUpdate => "_onModelsUpdate",
         WsEventType::ConfigOptionsUpdate => "_onConfigOptionsUpdate",
         WsEventType::PermissionRequest => "_onPermissionRequest",
+        WsEventType::PermissionResolved => "_onPermissionResolved",
         WsEventType::QuestionRequest => "_onQuestionRequest",
         WsEventType::QuestionCancelled => "_onQuestionCancelled",
         WsEventType::ElicitationRequest => "_onElicitationRequest",
