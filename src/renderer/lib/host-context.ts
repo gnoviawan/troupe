@@ -1,4 +1,7 @@
+import { isTauriContext } from './tauri-runtime'
+
 function restoredHostId(): string {
+  if (isTauriContext()) return 'local'
   try {
     const carried = new URL(window.location.href).searchParams.get('troupeHostId')
     return carried ?? window.sessionStorage.getItem('troupe.activeHostId') ?? 'local'
@@ -88,6 +91,7 @@ export async function migrateHostStorage(
 ): Promise<void> {
   if (hostId === 'local' || typeof navigator === 'undefined' || !navigator.locks) return
   await navigator.locks.request('troupe-legacy-host-migration', () => {
+    if (reloadPending) return
     const target = hostKey(key, hostId)
     const claim = 'troupe-legacy-host'
     const owner = storage.getItem(claim)

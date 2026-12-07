@@ -327,6 +327,48 @@ describe('WsAcpTransport saved-host routes', () => {
     }
   })
 
+  it('keeps desktop authentication in the local namespace', async () => {
+    Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, value: {} })
+    const host = new FakeHost()
+    host.hostId = 'remote-id'
+    const transport = new WsAcpTransport({
+      url: 'ws://origin.test/ws',
+      WebSocketImpl: class extends ProbeSocket {
+        constructor(url: string) {
+          super(host, url)
+        }
+      } as unknown as typeof WebSocket
+    })
+    try {
+      await transport.connect()
+      expect(getActiveHostId()).toBe('local')
+      expect(host.conns[0].closedByClient).toBe(false)
+    } finally {
+      transport.dispose()
+      delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__
+    }
+  })
+
+  it('rejects hostless authentication for a restored remote namespace', async () => {
+    setActiveHostId('A')
+    const host = new FakeHost()
+    const transport = new WsAcpTransport({
+      url: 'ws://origin.test/ws',
+      WebSocketImpl: class extends ProbeSocket {
+        constructor(url: string) {
+          super(host, url)
+        }
+      } as unknown as typeof WebSocket
+    })
+    await expect(transport.connect()).rejects.toMatchObject({
+      code: 'closed'
+    })
+    expect(host.conns[0].closedByClient).toBe(true)
+    expect(host.conns[0].received.map((frame) => frame.type)).toEqual(['authenticate'])
+    expect(getActiveHostId()).toBe('A')
+    transport.dispose()
+  })
+
   it('uses the unchanged page-origin legacy handshake when no host is saved', async () => {
     const host = new FakeHost()
     const routeProbe = vi.fn<RouteProbe<WebSocket>>()
@@ -342,6 +384,7 @@ describe('WsAcpTransport saved-host routes', () => {
 
     await transport.connect()
 
+    expect(getActiveHostId()).toBe('local')
     expect(host.conns).toHaveLength(1)
     expect(host.conns[0].routeUrl).toBe('ws://origin.test/ws')
     expect(host.authPayloads).toHaveLength(1)
@@ -503,6 +546,7 @@ describe('WsAcpTransport saved-host routes', () => {
 
     await transport.connect()
 
+    expect(getActiveHostId()).toBe('local')
     expect(host.conns).toHaveLength(1)
     expect(host.conns[0].routeUrl).toBe('ws://origin.test/ws')
     expect(host.authPayloads).toHaveLength(1)

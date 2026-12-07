@@ -1,4 +1,5 @@
-import { activateAuthenticatedHost, switchHost } from '../host-context'
+import { activateAuthenticatedHost, getActiveHostId, switchHost } from '../host-context'
+import { isTauriContext } from '../tauri-runtime'
 /**
  * Web/server ACP transport (Story 1.6): the multiplexed `/ws` client —
  * request/reply by `id`, events with `seq` dedup + gap-fill, cursor
@@ -2407,10 +2408,13 @@ export class WsAcpTransport implements AcpTransport {
       }
     }
 
-    this.finishAuthenticatedHandshake({
-      historyMode: winner.historyMode,
-      runtimePolicy: winner.runtimePolicy
-    })
+    this.finishAuthenticatedHandshake(
+      {
+        historyMode: winner.historyMode,
+        runtimePolicy: winner.runtimePolicy
+      },
+      true
+    )
   }
 
   private async openSocket(): Promise<void> {
@@ -3283,6 +3287,7 @@ export class WsAcpTransport implements AcpTransport {
   }
 
   private activateHost(id: string): void {
+    if (isTauriContext()) return
     if (activateAuthenticatedHost(id)) return
     this.dispose()
     switchHost(id)
@@ -3349,10 +3354,28 @@ export class WsAcpTransport implements AcpTransport {
   }
 
   /** Post-authentication setup shared by the origin socket and an adopted route winner. */
-  private finishAuthenticatedHandshake(auth: {
-    historyMode?: HistoryMode
-    runtimePolicy?: AcpRuntimePolicy
-  }): void {
+  private finishAuthenticatedHandshake(
+    auth: {
+      historyMode?: HistoryMode
+      runtimePolicy?: AcpRuntimePolicy
+    },
+    adopted = false
+  ): void {
+    if (!adopted && !isTauriContext()) {
+      const host = (auth as { host?: { id?: unknown } }).host
+      if (!host || typeof host.id !== 'string') {
+        if (getActiveHostId() !== 'local') {
+          void logFrontendError({
+            level: 'warn',
+            source: 'WsAcpTransport',
+            message: 'Host identity missing from authentication reply; remote namespace refused'
+          })
+          this.dispose()
+          throw new AcpTransportError('closed', 'Host identity missing from authentication reply')
+        }
+        this.activateHost('local')
+      }
+    }
     this.noteAuthenticatedHost(auth)
     this.negotiatedHistoryMode = auth?.historyMode ?? 'live_only'
     this.runtimePolicy = auth?.runtimePolicy ?? null
