@@ -6,12 +6,12 @@ use super::{parse_devtools_active_port, LaunchSpec};
 #[test]
 fn parse_devtools_active_port_handles_valid_files() {
     assert_eq!(
-        parse_devtools_active_port("9222\n/devtools/browser/1234-abcd\n"),
-        Some("ws://127.0.0.1:9222/devtools/browser/1234-abcd".to_string())
+        parse_devtools_active_port("9222\n/devtools/browser/c0ffee00-1234-4abc-8def-0123456789ab\n"),
+        Some("ws://127.0.0.1:9222/devtools/browser/c0ffee00-1234-4abc-8def-0123456789ab".to_string())
     );
     assert_eq!(
-        parse_devtools_active_port("45678\r\n/devtools/browser/ef56\r\n"),
-        Some("ws://127.0.0.1:45678/devtools/browser/ef56".to_string())
+        parse_devtools_active_port("45678\r\n/devtools/browser/c0ffee00-1234-4abc-8def-0123456789ab\r\n"),
+        Some("ws://127.0.0.1:45678/devtools/browser/c0ffee00-1234-4abc-8def-0123456789ab".to_string())
     );
 }
 
@@ -35,6 +35,14 @@ fn parse_devtools_active_port_rejects_invalid_files() {
     );
     assert_eq!(
         parse_devtools_active_port("9222\ndevtools/browser/1234"),
+        None
+    );
+    assert_eq!(
+        parse_devtools_active_port("9222\n/devtools/browser/c0ffee00-1234-4abc"),
+        None
+    );
+    assert_eq!(
+        parse_devtools_active_port("9222\n/devtools/page/c0ffee00-1234-4abc-8def-0123456789ab"),
         None
     );
 }

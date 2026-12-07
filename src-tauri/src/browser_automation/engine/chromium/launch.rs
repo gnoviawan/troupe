@@ -105,7 +105,8 @@ fn on_path(name: &str) -> Option<PathBuf> {
 }
 
 /// Parse Chromium's `DevToolsActivePort` file (line 1: port, line 2:
-/// `/devtools/browser/<id>`) into a loopback WebSocket URL.
+/// `/devtools/browser/<guid>`) into a loopback WebSocket URL. The whole GUID
+/// is required, so a file read while Chromium is still writing it is retried.
 #[cfg_attr(
     not(windows),
     allow(dead_code, reason = "used by the Windows launcher; compiled everywhere for unit tests")
@@ -117,10 +118,20 @@ pub fn parse_devtools_active_port(contents: &str) -> Option<String> {
         return None;
     }
     let path = lines.next()?.trim();
-    if !path.starts_with('/') || path.chars().any(char::is_whitespace) {
-        return None;
-    }
-    Some(format!("ws://127.0.0.1:{port}{path}"))
+    let guid = path.strip_prefix("/devtools/browser/")?;
+    is_guid(guid).then(|| format!("ws://127.0.0.1:{port}{path}"))
+}
+
+#[cfg_attr(
+    not(windows),
+    allow(dead_code, reason = "used by the Windows launcher; compiled everywhere for unit tests")
+)]
+fn is_guid(s: &str) -> bool {
+    s.len() == 36
+        && s.char_indices().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => c == '-',
+            _ => c.is_ascii_hexdigit(),
+        })
 }
 
 /// One browser process to start.
