@@ -1,6 +1,9 @@
 use std::path::{Path, PathBuf};
 
-use crate::macos_bundle_name::{bundle_root, plan, take_marker, write_marker, Plan};
+use crate::macos_bundle_name::{
+    bundle_root, clear_marker, message, plan, read_marker, renamed_from, write_marker, Outcome,
+    Plan,
+};
 
 const LEGACY_EXE: &str = "/Applications/Termul Manager.app/Contents/MacOS/troupe";
 
@@ -87,15 +90,81 @@ fn translocated_copies_are_left_alone() {
 }
 
 #[test]
-fn marker_is_read_once() {
+fn marker_stays_until_cleared() {
     let dir = tempfile::tempdir().expect("temp dir");
     let data_dir = dir.path().join("com.termul-manager.app");
-    assert_eq!(take_marker(&data_dir), None);
+    assert_eq!(read_marker(&data_dir), None);
 
     write_marker(&data_dir, Path::new("/Applications/Termul Manager.app"));
+    let expected = Some(PathBuf::from("/Applications/Termul Manager.app"));
+    assert_eq!(read_marker(&data_dir), expected);
+    assert_eq!(read_marker(&data_dir), expected, "reading keeps the marker");
+
+    clear_marker(&data_dir);
+    assert_eq!(read_marker(&data_dir), None);
+}
+
+#[test]
+fn marker_counts_only_for_the_bundle_it_renamed() {
+    let renamed_exe = Path::new("/Applications/Troupe.app/Contents/MacOS/troupe");
+    let marker = Path::new("/Applications/Termul Manager.app");
     assert_eq!(
-        take_marker(&data_dir).as_deref(),
-        Some("/Applications/Termul Manager.app")
+        renamed_from(renamed_exe, Some(marker)),
+        Some(marker.to_path_buf())
     );
-    assert_eq!(take_marker(&data_dir), None);
+    assert_eq!(renamed_from(renamed_exe, None), None);
+
+    // Another installation's marker, same identifier, another folder.
+    let other = Path::new("/Users/me/Applications/Termul Manager.app");
+    assert_eq!(renamed_from(renamed_exe, Some(other)), None);
+    // A legacy bundle elsewhere still gets planned, whatever the marker says.
+    let other_legacy_exe =
+        Path::new("/Users/me/Applications/Termul Manager.app/Contents/MacOS/troupe");
+    assert_eq!(renamed_from(other_legacy_exe, Some(marker)), None);
+    assert_eq!(
+        plan(other_legacy_exe, nothing_exists),
+        Plan::Rename {
+            from: PathBuf::from("/Users/me/Applications/Termul Manager.app"),
+            to: PathBuf::from("/Users/me/Applications/Troupe.app"),
+        }
+    );
+}
+
+#[test]
+fn only_a_relaunch_or_a_stranded_bundle_ends_startup() {
+    assert!(Outcome::Relaunched.ends_startup());
+    assert!(Outcome::Stranded("x".into()).ends_startup());
+    assert!(!Outcome::Unchanged.ends_startup());
+    assert!(!Outcome::Failed("x".into()).ends_startup());
+    assert!(!Outcome::Skipped("x".into()).ends_startup());
+    assert!(!Outcome::Renamed { from: "x".into() }.ends_startup());
+}
+
+#[test]
+fn every_recorded_outcome_has_a_line() {
+    assert_eq!(message(&Outcome::Unchanged), None);
+    assert_eq!(message(&Outcome::Relaunched), None);
+    let renamed = message(&Outcome::Renamed {
+        from: "/Applications/Termul Manager.app".into(),
+    });
+    assert_eq!(
+        renamed,
+        Some((
+            false,
+            "[bundle] renamed /Applications/Termul Manager.app to Troupe.app and restarted from it"
+                .to_owned()
+        ))
+    );
+    assert!(matches!(
+        message(&Outcome::Failed("x".into())),
+        Some((true, _))
+    ));
+    assert!(matches!(
+        message(&Outcome::Stranded("x".into())),
+        Some((true, _))
+    ));
+    assert!(matches!(
+        message(&Outcome::Skipped("x".into())),
+        Some((false, _))
+    ));
 }

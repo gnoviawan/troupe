@@ -52,11 +52,23 @@ pub(crate) enum Outcome {
     Renamed { from: String },
     /// The bundle keeps the old name, and why.
     Skipped(String),
-    /// Renaming or starting the renamed app failed; this process goes on
-    /// under the old name.
+    /// Renaming or starting the renamed app failed and the bundle has its
+    /// old name again; this process goes on under the old name.
     Failed(String),
     /// The renamed app was started; this process must end without opening a window.
     Relaunched,
+    /// The bundle was renamed, starting it failed and renaming it back failed
+    /// too. This process runs from a path that no longer exists (resources,
+    /// helper children and the Rune "classic app" path would all point at
+    /// it), so it ends; the app opens again from the new name.
+    Stranded(String),
+}
+
+impl Outcome {
+    /// True when `run()` must return without building the app.
+    pub(crate) fn ends_startup(&self) -> bool {
+        matches!(self, Outcome::Relaunched | Outcome::Stranded(_))
+    }
 }
 
 /// The `.app` bundle holding `exe`, when `exe` is `<bundle>.app/Contents/MacOS/<binary>`.
@@ -101,13 +113,11 @@ pub(crate) fn plan(exe: &Path, exists: impl Fn(&Path) -> bool) -> Plan {
     }
 }
 
-/// The path an earlier process left in `data_dir`, removed so it is read once.
-pub(crate) fn take_marker(data_dir: &Path) -> Option<String> {
-    let marker = data_dir.join(MARKER_FILE);
-    let from = std::fs::read_to_string(&marker).ok()?;
-    let _ = std::fs::remove_file(&marker);
+/// The path an earlier process renamed the bundle from, if it left one.
+pub(crate) fn read_marker(data_dir: &Path) -> Option<PathBuf> {
+    let from = std::fs::read_to_string(data_dir.join(MARKER_FILE)).ok()?;
     let from = from.trim();
-    (!from.is_empty()).then(|| from.to_owned())
+    (!from.is_empty()).then(|| PathBuf::from(from))
 }
 
 pub(crate) fn write_marker(data_dir: &Path, from: &Path) {
@@ -115,21 +125,44 @@ pub(crate) fn write_marker(data_dir: &Path, from: &Path) {
     let _ = std::fs::write(data_dir.join(MARKER_FILE), from.display().to_string());
 }
 
-/// Called at the top of `run()`, before any thread or window exists. On
-/// [`Outcome::Relaunched`] the caller returns without building the app.
+pub(crate) fn clear_marker(data_dir: &Path) {
+    let _ = std::fs::remove_file(data_dir.join(MARKER_FILE));
+}
+
+/// The old bundle path when `marker` records the rename of the bundle that
+/// runs `exe`. A marker another installation left (same identifier, another
+/// folder) does not match, so it neither counts as this rename nor skips
+/// [`plan`].
+pub(crate) fn renamed_from(exe: &Path, marker: Option<&Path>) -> Option<PathBuf> {
+    let marker = marker?;
+    let bundle = bundle_root(exe)?;
+    (marker.file_name() == Some(OsStr::new(LEGACY_BUNDLE))
+        && marker.with_file_name(BUNDLE) == bundle)
+        .then(|| marker.to_path_buf())
+}
+
+/// Called at the top of `run()`, before any thread or window exists. When
+/// [`Outcome::ends_startup`] is true the caller returns without building the
+/// app. The marker stays until [`log_outcome`] or [`record_without_logger`]
+/// has recorded the rename.
 pub(crate) fn apply(identifier: &str) -> Outcome {
     if !cfg!(target_os = "macos") {
         return Outcome::Unchanged;
     }
-    let data_dir = crate::rune_handoff::app_data_dir(identifier);
-    if let Some(from) = data_dir.as_deref().and_then(take_marker) {
-        return Outcome::Renamed { from };
-    }
     let Ok(exe) = std::env::current_exe() else {
         return Outcome::Unchanged;
     };
+    let data_dir = crate::rune_handoff::app_data_dir(identifier);
     match plan(&exe, Path::exists) {
-        Plan::Keep => Outcome::Unchanged,
+        Plan::Keep => {
+            let marker = data_dir.as_deref().and_then(read_marker);
+            match renamed_from(&exe, marker.as_deref()) {
+                Some(from) => Outcome::Renamed {
+                    from: from.display().to_string(),
+                },
+                None => Outcome::Unchanged,
+            }
+        }
         Plan::Translocated => Outcome::Skipped(format!(
             "{LEGACY_BUNDLE} runs translocated by macOS; move it to the Applications folder to rename it"
         )),
@@ -137,11 +170,11 @@ pub(crate) fn apply(identifier: &str) -> Outcome {
             "{} already exists, so {LEGACY_BUNDLE} keeps its name",
             to.display()
         )),
-        Plan::Rename { from, to } => rename_and_relaunch(&from, &to, data_dir.as_deref()),
+        Plan::Rename { from, to } => rename_and_relaunch(&exe, &from, &to, data_dir.as_deref()),
     }
 }
 
-fn rename_and_relaunch(from: &Path, to: &Path, data_dir: Option<&Path>) -> Outcome {
+fn rename_and_relaunch(exe: &Path, from: &Path, to: &Path, data_dir: Option<&Path>) -> Outcome {
     if let Err(error) = std::fs::rename(from, to) {
         return Outcome::Failed(format!(
             "could not rename {} to {}: {error}",
@@ -171,28 +204,109 @@ fn rename_and_relaunch(from: &Path, to: &Path, data_dir: Option<&Path>) -> Outco
         ),
         Err(error) => format!("open {} failed: {error}", to.display()),
     };
-    if let Some(dir) = data_dir {
-        let _ = take_marker(dir);
-    }
     // This process still runs from the old path; give it back.
-    match std::fs::rename(to, from) {
-        Ok(()) => Outcome::Failed(format!("{reason}; renamed the bundle back")),
-        Err(error) => Outcome::Failed(format!(
-            "{reason}; renaming {} back to {} failed too: {error}",
-            to.display(),
-            from.display()
+    let rollback = match std::fs::rename(to, from) {
+        Ok(()) => {
+            if let Some(dir) = data_dir {
+                clear_marker(dir);
+            }
+            return Outcome::Failed(format!("{reason}; renamed the bundle back"));
+        }
+        Err(error) => error,
+    };
+    // The bundle is stuck at the new path. Start its binary directly, as
+    // Tauri's restart does when LaunchServices fails.
+    let new_exe = exe
+        .file_name()
+        .map(|binary| to.join("Contents/MacOS").join(binary));
+    let spawned = match &new_exe {
+        Some(path) => spawn_detached(path),
+        None => Err(std::io::Error::other("the running binary has no file name")),
+    };
+    match spawned {
+        Ok(()) => Outcome::Relaunched,
+        Err(error) => {
+            if let Some(dir) = data_dir {
+                clear_marker(dir);
+            }
+            Outcome::Stranded(format!(
+                "{reason}; renaming {} back to {} failed ({rollback}); starting {} failed ({error}). Open {} again",
+                to.display(),
+                from.display(),
+                new_exe.as_deref().unwrap_or(to).display(),
+                to.display()
+            ))
+        }
+    }
+}
+
+#[cfg(unix)]
+fn spawn_detached(binary: &Path) -> std::io::Result<()> {
+    use std::os::unix::process::CommandExt;
+    Command::new(binary)
+        .args(std::env::args_os().skip(1))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .map(drop)
+}
+
+#[cfg(not(unix))]
+fn spawn_detached(_binary: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::other("app bundles exist only on macOS"))
+}
+
+/// The line to record for `outcome`, and whether it is a warning.
+pub(crate) fn message(outcome: &Outcome) -> Option<(bool, String)> {
+    match outcome {
+        Outcome::Unchanged | Outcome::Relaunched => None,
+        Outcome::Renamed { from } => Some((
+            false,
+            format!("[bundle] renamed {from} to {BUNDLE} and restarted from it"),
+        )),
+        Outcome::Skipped(reason) => {
+            Some((false, format!("[bundle] kept the old app name: {reason}")))
+        }
+        Outcome::Failed(reason) => Some((
+            true,
+            format!("[bundle] could not move to {BUNDLE}: {reason}"),
+        )),
+        Outcome::Stranded(reason) => Some((
+            true,
+            format!("[bundle] moved to {BUNDLE} but could not start it: {reason}"),
         )),
     }
 }
 
-/// Boundary log, once the logger exists.
-pub(crate) fn log_outcome(outcome: &Outcome) {
-    match outcome {
-        Outcome::Unchanged | Outcome::Relaunched => {}
-        Outcome::Renamed { from } => {
-            log::info!("[bundle] renamed {from} to {BUNDLE} and restarted from it")
+/// Boundary log once the logger exists, then drop the rename marker.
+pub(crate) fn log_outcome(outcome: &Outcome, identifier: &str) {
+    match message(outcome) {
+        Some((true, line)) => log::warn!("{line}"),
+        Some((false, line)) => log::info!("{line}"),
+        None => {}
+    }
+    forget_rename(outcome, identifier);
+}
+
+/// For a start that ends before the logger exists (the Rune handoff, or
+/// [`Outcome::Stranded`]): append the line to the handoff log in the app data
+/// folder (`rune/handoff.log`), then drop the rename marker.
+pub(crate) fn record_without_logger(outcome: &Outcome, identifier: &str) {
+    if let (Some((_, line)), Some(dir)) = (
+        message(outcome),
+        crate::rune_handoff::app_data_dir(identifier),
+    ) {
+        crate::rune_handoff::log_line(&dir, &line);
+    }
+    forget_rename(outcome, identifier);
+}
+
+fn forget_rename(outcome: &Outcome, identifier: &str) {
+    if matches!(outcome, Outcome::Renamed { .. }) {
+        if let Some(dir) = crate::rune_handoff::app_data_dir(identifier) {
+            clear_marker(&dir);
         }
-        Outcome::Skipped(reason) => log::info!("[bundle] kept the old app name: {reason}"),
-        Outcome::Failed(reason) => log::warn!("[bundle] could not move to {BUNDLE}: {reason}"),
     }
 }

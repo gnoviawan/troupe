@@ -123,7 +123,7 @@ pub fn app_data_dir(identifier: &str) -> Option<PathBuf> {
     Some(base.join(identifier))
 }
 
-fn log_line(data_dir: &Path, line: &str) {
+pub(crate) fn log_line(data_dir: &Path, line: &str) {
     let dir = rune_root(data_dir);
     let _ = fs::create_dir_all(&dir);
     if let Ok(mut file) = fs::OpenOptions::new()
