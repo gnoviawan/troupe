@@ -1,0 +1,92 @@
+use super::subscriptions::*;
+use crate::web::auth::{principal::DevicePrincipal, registry::{Access, Approval, Device, DeviceOrigin}};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
+fn fixture() -> (tempfile::TempDir, std::sync::Arc<RemoteAuth>, DevicePrincipal) {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().into()).unwrap();
+    for id in ["phone", "other"] {
+        auth.registry.write().upsert(dir.path(), Device { id: id.into(), name: "Phone".into(), platform: "web".into(), first_seen: 1, last_seen: 1, access: Access::ViewOnly, approval: Approval::Approved, public_spki: "public".into(), credential_hash: "hash".into(), revoked: false, approval_code_hash: None, origin: DeviceOrigin::Paired }).unwrap();
+    }
+    let principal = DevicePrincipal::Device { device_id: "phone".into(), access: Access::ViewOnly, approval: Approval::Approved };
+    (dir, auth, principal)
+}
+fn payload(endpoint: &str) -> troupe_protocol::ws::PushSubscribePayload {
+    serde_json::from_value(serde_json::json!({"deviceId":"other", "subscription":{"endpoint":endpoint,"keys":{"p256dh":"BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKW T-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU".replace(' ', ""),"auth":"AAAAAAAAAAAAAAAAAAAAAA"}},"origin":"https://phone.example","hideContent":true})).unwrap()
+}
+fn valid(endpoint: &str) -> troupe_protocol::ws::PushSubscribePayload {
+    let mut p = payload(endpoint);
+    // SEC1 encoding of the standard P-256 generator, a literal interoperable public key.
+    let bytes = [4,107,23,209,242,225,44,66,71,248,188,230,229,99,164,64,242,119,3,125,129,45,235,51,160,244,161,57,69,216,152,194,150,79,227,66,226,254,26,127,155,142,231,235,74,124,15,158,22,43,206,51,87,107,49,94,206,203,182,64,104,55,191,81,245];
+    p.subscription.keys.p256dh = B64.encode(bytes);
+    p
+}
+#[test]
+fn p1b_owner_dedup_limit_restart_revoke() {
+    let (dir, auth, principal) = fixture();
+    let mut service = Subscriptions::default();
+    let id = service.subscribe(&auth, &principal, valid("https://8.8.8.8/one")).unwrap();
+    assert_eq!(service.subscribe(&auth, &principal, valid("https://8.8.8.8/one")).unwrap(), id);
+    let stored = Stored::load(dir.path(), auth.host().generation).unwrap();
+    assert_eq!(stored.subscriptions.len(), 1);
+    assert_eq!(stored.subscriptions[0].device_id, "phone");
+    let other = DevicePrincipal::Device { device_id: "other".into(), access: Access::ViewOnly, approval: Approval::Approved };
+    assert_eq!(service.unsubscribe(&auth, &other, &id), Err("PUSH_NOT_FOUND"));
+    for suffix in ["two", "three", "four"] { service.subscribe(&auth, &principal, valid(&format!("https://8.8.8.8/{suffix}"))).unwrap(); }
+    assert_eq!(service.subscribe(&auth, &principal, valid("https://8.8.8.8/five")), Err("PUSH_LIMIT"));
+    drop(service);
+    assert_eq!(Stored::load(dir.path(), auth.host().generation).unwrap().active(&auth.registry.read()).len(), 4);
+    auth.revoke("phone").unwrap();
+    assert_eq!(Stored::load(dir.path(), auth.host().generation).unwrap().subscriptions.len(), 0);
+}
+#[test]
+fn p1b_validation_literal_codes() {
+    let mut p = valid("https://8.8.8.8/push");
+    assert_eq!(validate(&p), Ok(()));
+    p.subscription.keys.p256dh = "AA".into();
+    assert_eq!(validate(&p), Err("PUSH_INVALID_P256DH"));
+    p = valid("https://8.8.8.8/push"); p.subscription.keys.auth = "AA".into();
+    assert_eq!(validate(&p), Err("PUSH_INVALID_AUTH"));
+    assert_eq!(validate(&valid("http://8.8.8.8/push")), Err("PUSH_INVALID_ENDPOINT"));
+    assert_eq!(validate(&valid("https://10.0.0.5/push")), Err("PUSH_INVALID_ENDPOINT"));
+    p = valid("https://8.8.8.8/push"); p.origin = "https://phone.example/path".into();
+    assert_eq!(validate(&p), Err("PUSH_INVALID_ORIGIN"));
+    p.origin = "http://localhost:3000".into(); assert_eq!(validate(&p), Ok(()));
+    p.subscription.expiration_time = Some(1); assert_eq!(validate(&p), Err("PUSH_INVALID_EXPIRATION"));
+    p.subscription.expiration_time = None; p.subscription.endpoint = format!("https://8.8.8.8/{}", "x".repeat(8192));
+    assert_eq!(validate(&p), Err("PUSH_TOO_LARGE"));
+}
+#[test]
+fn p1b_pending_rate_generation_corrupt() {
+    let (dir, auth, principal) = fixture();
+    auth.registry.write().devices[0].approval = Approval::Pending;
+    assert_eq!(Subscriptions::default().subscribe(&auth, &principal, valid("https://8.8.8.8/push")), Err("DEVICE_PENDING"));
+    auth.registry.write().devices[0].approval = Approval::Approved;
+    let mut service = Subscriptions::default();
+    for _ in 0..10 { service.subscribe(&auth, &principal, valid("https://8.8.8.8/push")).unwrap(); }
+    assert_eq!(service.subscribe(&auth, &principal, valid("https://8.8.8.8/push")), Err("PUSH_RATE_LIMITED"));
+    assert_eq!(Stored::load(dir.path(), auth.host().generation + 1).unwrap().subscriptions.len(), 0);
+    auth.registry.write().devices[0].revoked = true;
+    assert_eq!(Stored::load(dir.path(), auth.host().generation).unwrap().active(&auth.registry.read()).len(), 0);
+    std::fs::write(dir.path().join("remote/push.json"), br#"{"version":2,"generation":1,"subscriptions":[]}"#).unwrap();
+    assert_eq!(Stored::load(dir.path(), auth.host().generation).err(), Some("PUSH_STORAGE"));
+    std::fs::write(dir.path().join("remote/push.json"), b"corrupt").unwrap();
+    assert_eq!(Stored::load(dir.path(), auth.host().generation).err(), Some("PUSH_STORAGE"));
+}
+#[cfg(unix)]
+#[test]
+fn p1b_unsafe_storage_is_rejected() {
+    use std::os::unix::{fs::{symlink, PermissionsExt}};
+    let (dir, auth, principal) = fixture();
+    let mut service = Subscriptions::default();
+    service.subscribe(&auth, &principal, valid("https://8.8.8.8/push")).unwrap();
+    let path = dir.path().join("remote/push.json");
+    assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    let target = dir.path().join("outside.json");
+    std::fs::rename(&path, &target).unwrap();
+    symlink(&target, &path).unwrap();
+    assert_eq!(Stored::load(dir.path(), auth.host().generation).err(), Some("PUSH_STORAGE"));
+    std::fs::remove_file(&path).unwrap();
+    std::fs::rename(&target, &path).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(Stored::load(dir.path(), auth.host().generation).err(), Some("PUSH_STORAGE"));
+}

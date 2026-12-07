@@ -129,6 +129,9 @@ fn check_reply_payload(name: &str, label: &str, body: &Value) {
         "authenticate" => drop(round_trip::<AcpAuthenticateReply>(label, body)),
         "get_auth_status" => drop(round_trip::<DeviceAuthStatus>(label, body)),
         "pairing.create" => drop(round_trip::<PairingCreateReply>(label, body)),
+        "push.config" => drop(round_trip::<PushConfigReply>(label, body)),
+        "push.subscribe" => drop(round_trip::<PushSubscribeReply>(label, body)),
+        "push.unsubscribe" => drop(round_trip::<PushUnsubscribeReply>(label, body)),
         "devices.list" => drop(round_trip::<DevicesListReply>(label, body)),
         "devices.revoke" => drop(round_trip::<DevicesRevokeReply>(label, body)),
         "devices.approve" => drop(round_trip::<DevicePublic>(label, body)),
@@ -519,4 +522,10 @@ fn authenticate_reply_debug_redacts_credential() {
     let debug = format!("{reply:?}");
     assert!(!debug.contains("literal-private-enrollment-credential"));
     assert!(debug.contains("[REDACTED]"));
+}
+
+#[test]
+fn p1b_push_contract_fixtures() {
+    every_ws_request_round_trips();
+    every_ws_reply_round_trips();
 }

@@ -27,6 +27,12 @@ impl Stored {
                 persistence::read(&path).map_err(|_| "PUSH_STORAGE")?
             }
         };
+        let mut ids = std::collections::HashSet::new();
+        for record in &stored.subscriptions {
+            if record.id.is_empty() || record.device_id.is_empty() || !ids.insert(&record.id) { return Err("PUSH_STORAGE"); }
+            let payload = troupe_protocol::ws::PushSubscribePayload { subscription: troupe_protocol::ws::PushSubscription { endpoint: record.endpoint.clone(), keys: troupe_protocol::ws::PushKeys { p256dh: record.p256dh.clone(), auth: record.auth.clone() }, expiration_time: None }, origin: record.origin.clone(), hide_content: record.hide_content };
+            validate(&payload).map_err(|_| "PUSH_STORAGE")?;
+        }
         if stored.generation != generation { stored.subscriptions.clear(); stored.generation = generation; }
         Ok(stored)
     }
@@ -36,7 +42,7 @@ impl Stored {
     }
     pub fn active(&self, registry: &DeviceRegistry) -> Vec<Subscription> {
         if self.generation != registry.identity_generation { return vec![]; }
-        self.subscriptions.iter().filter(|s| registry.devices.iter().any(|d| d.id == s.device_id && !d.revoked && d.approval == Approval::Approved)).cloned().collect()
+        self.subscriptions.iter().filter(|s| s.expires_at.is_none_or(|expires| expires > now().saturating_mul(1000))).filter(|s| registry.devices.iter().any(|d| d.id == s.device_id && !d.revoked && d.approval == Approval::Approved)).cloned().collect()
     }
 }
 pub fn authorize(auth: &RemoteAuth, principal: &DevicePrincipal) -> Result<String> {
@@ -85,6 +91,7 @@ impl Subscriptions {
     pub fn unsubscribe(&mut self, auth: &RemoteAuth, principal: &DevicePrincipal, id: &str) -> Result<()> {
         let device = authorize(auth, principal)?;
         let registry = auth.registry.read();
+        if !registry.devices.iter().any(|d| d.id == device && !d.revoked && d.approval == Approval::Approved) { return Err("DEVICE_REVOKED"); }
         let mut stored = Stored::load(&auth.storage_dir, registry.identity_generation)?;
         stored.subscriptions = stored.active(&registry);
         let index = stored.subscriptions.iter().position(|s| s.device_id == device && s.id == id).ok_or("PUSH_NOT_FOUND")?;
