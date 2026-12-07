@@ -1,6 +1,6 @@
 //! Engine-neutral CDP logic over a [`CdpTransport`]. Two transports use
 //! it: WebView2's `CallDevToolsProtocolMethod` and the Chromium engine's
-//! `--remote-debugging-pipe` connection.
+//! CDP connection.
 //!
 //! Helpers run in an isolated world of the main frame: the page shares
 //! its DOM with that world but none of its globals, prototypes or
@@ -16,10 +16,6 @@ pub mod input;
 
 /// Closed CDP method allow-list: a transport can issue nothing else.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(
-    not(unix),
-    allow(dead_code, reason = "the page, target and fetch methods serve the Chromium engine, which is Unix only")
-)]
 pub enum CdpMethod {
     PageGetFrameTree,
     PageCreateIsolatedWorld,

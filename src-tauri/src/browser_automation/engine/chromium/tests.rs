@@ -107,6 +107,7 @@ async fn harness(internal: InternalAddresses, url: &str) -> Option<Harness> {
         return None;
     };
     let profiles = tempfile::tempdir().unwrap();
+    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(profiles.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
