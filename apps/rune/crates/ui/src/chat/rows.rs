@@ -557,7 +557,7 @@ fn step<S: 'static>(ctx: &Ctx<S>, s: &S, item: &Item, active: bool, live_tail: b
 }
 
 /// `ToolCallCard` for `tool`, with the reader's open result and full diffs.
-fn tool_card<S: 'static>(ctx: &Ctx<S>, s: &S, tool: &model::acp::types::Object) -> El {
+pub(super) fn tool_card<S: 'static>(ctx: &Ctx<S>, s: &S, tool: &model::acp::types::Object) -> El {
     let key = format!("tool-{}", tool_id(tool));
     let lenses = ctx.lenses;
     let reader = (lenses.reader)(s);

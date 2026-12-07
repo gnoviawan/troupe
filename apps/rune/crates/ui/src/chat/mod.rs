@@ -25,6 +25,7 @@ pub mod notice;
 pub mod plan;
 mod rows;
 pub mod selection;
+pub mod subagent_panel;
 pub mod subagent_update;
 pub mod subagents;
 pub mod subagents_pill;
@@ -62,6 +63,8 @@ mod plan_tests;
 mod latest_tests;
 #[cfg(test)]
 mod scroll_tests;
+#[cfg(test)]
+mod subagent_panel_tests;
 #[cfg(test)]
 mod subagent_update_tests;
 #[cfg(test)]
@@ -127,6 +130,12 @@ pub struct Reader {
     pub picks: approvals::Picks,
     /// Per session, the subagent dispatch whose panel is open.
     subagent_panels: BTreeMap<String, String>,
+    /// Per session, the panels a nested subagent's panel opened over (`SubagentSurface`'s stack).
+    subagent_stacks: BTreeMap<String, Vec<String>>,
+    /// The panel the next subagent open stacks over, set by a row inside a panel.
+    subagent_nesting: Option<(String, String)>,
+    /// Subagent prompts (the task and follow-ups) the reader expanded, by turn key.
+    subagent_prompts: BTreeSet<String>,
     /// Subagents a stop was sent for, until their record leaves running.
     stopping: BTreeSet<String>,
     /// Tool call cards whose result the reader opened, by card key.
@@ -194,13 +203,61 @@ impl Reader {
         self.away.contains(session_id)
     }
 
-    /// Opens the panel of the dispatch `tool_call_id` in `session_id`.
+    /// Opens the panel of the dispatch `tool_call_id` in `session_id`. A row in an open panel
+    /// (after [`Reader::nest_subagent`]) stacks the panel it opened from, so Back returns to it;
+    /// any other open starts a fresh stack.
     pub fn open_subagent(&mut self, session_id: &str, tool_call_id: &str) {
+        match self.subagent_nesting.take() {
+            Some((session, parent)) if session == session_id => self.subagent_stacks.entry(session).or_default().push(parent),
+            _ => {
+                self.subagent_stacks.remove(session_id);
+            }
+        }
+        log::info!("Showing subagent {} in chat {session_id}", model::acp::js::head(tool_call_id, 128));
         self.subagent_panels.insert(session_id.to_owned(), tool_call_id.to_owned());
     }
 
+    /// The next [`Reader::open_subagent`] in `session_id` opens from the panel of `parent`.
+    pub fn nest_subagent(&mut self, session_id: &str, parent: &str) {
+        self.subagent_nesting = Some((session_id.to_owned(), parent.to_owned()));
+    }
+
+    /// Previous or Next: shows a sibling in place of the open panel, keeping its stack.
+    pub fn step_subagent(&mut self, session_id: &str, tool_call_id: &str) {
+        self.subagent_panels.insert(session_id.to_owned(), tool_call_id.to_owned());
+    }
+
+    /// Back: the panel this one opened from, or the chat from the first.
+    pub fn back_subagent(&mut self, session_id: &str) {
+        match self.subagent_stacks.get_mut(session_id).and_then(Vec::pop) {
+            Some(parent) => {
+                self.subagent_panels.insert(session_id.to_owned(), parent);
+            }
+            None => self.close_subagent(session_id),
+        }
+    }
+
+    /// The panels under the open one, oldest first.
+    pub fn subagent_stack(&self, session_id: &str) -> &[String] {
+        self.subagent_stacks.get(session_id).map_or(&[], Vec::as_slice)
+    }
+
     pub fn close_subagent(&mut self, session_id: &str) {
-        self.subagent_panels.remove(session_id);
+        if self.subagent_panels.remove(session_id).is_some() {
+            log::info!("Closed the subagent panel in chat {session_id}");
+        }
+        self.subagent_stacks.remove(session_id);
+    }
+
+    /// Whether the panel's prompt turn `key` shows in full (`PromptTurn`'s Show full prompt).
+    pub fn is_subagent_prompt_open(&self, key: &str) -> bool {
+        self.subagent_prompts.contains(key)
+    }
+
+    pub fn toggle_subagent_prompt(&mut self, key: &str) {
+        if !self.subagent_prompts.remove(key) {
+            self.subagent_prompts.insert(key.to_owned());
+        }
     }
 
     /// The dispatch whose panel is open in `session_id`.

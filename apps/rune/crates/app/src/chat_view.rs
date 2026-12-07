@@ -246,7 +246,7 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
     }
     let chat = chat.child(composer);
     let frame = row().key(format!("tab-body-{}", tab.id())).w_full().grow(1.0).min_h(0.0);
-    Some(match subagent_panel(s, t, session_id) {
+    Some(match crate::subagent_panel_view::subagent_panel(s, t, session_id, phone) {
         Some(panel) if phone => frame.child(panel.w_full()),
         Some(panel) => frame
             .child(chat.min_w(0.0))
@@ -263,37 +263,6 @@ pub(crate) fn composer_shown(s: &State, session_id: &str) -> bool {
         && !s.chat.acp.pending_elicitations.values().any(|e| e.session_id == session_id)
         && s.pending_mcp_install(session_id).is_none()
         && pending_question(s, session_id).is_none()
-}
-
-/// The open subagent's panel (`SubagentSurface`), docked beside the chat.
-fn subagent_panel(s: &State, t: &'static Tokens, session_id: &str) -> Option<El> {
-    let open = s.chat.reader.subagent_panel(session_id)?;
-    let dispatches = ui::chat::subagents::dispatches(&s.chat.acp, session_id);
-    let index = dispatches.iter().position(|d| d.tool.get("toolCallId").and_then(serde_json::Value::as_str) == Some(open))?;
-    let (tool, parent) = (dispatches[index].tool, dispatches[index].parent);
-    let status = ui::chat::subagents::status(tool, parent);
-    let stopping = status == ui::chat::subagents::Status::Running
-        && ui::chat::subagents::subagent_id(tool).is_some_and(|id| s.chat.reader.is_stopping(&id));
-    let agent = s.shown_agent_name(&crate::composer::Host::Chat(session_id.to_owned()));
-    let chat_agent = s.chat.acp.sessions.get(session_id).map_or("", |session| session.agent_id.as_str());
-    let glyph = match ui::chat::subagents::glyph_of(tool, chat_agent) {
-        ui::chat::subagents::Glyph::Agent { agent_id, config_id, name } => {
-            crate::agent_icons::glyph(s, t, &crate::agent_icons::agent_ref_data(s, config_id.unwrap_or(agent_id), name), 16.0)
-        }
-        ui::chat::subagents::Glyph::Chat(agent_id) => crate::agent_icons::glyph(s, t, &crate::agent_icons::agent_ref_data(s, agent_id, None), 16.0),
-        ui::chat::subagents::Glyph::Bot => ui::agent_icon::bot(t, 16.0),
-    };
-    let spec = ui::chat::subagents::PanelSpec {
-        session: session_id,
-        tool,
-        index,
-        total: dispatches.len(),
-        parent,
-        stopping,
-        agent_name: agent.as_deref().unwrap_or("The agent"),
-        glyph,
-    };
-    Some(ui::chat::subagents::panel(t, spec, lenses()))
 }
 
 /// `PlanPanel` over the transcript, when the agent shared a plan.

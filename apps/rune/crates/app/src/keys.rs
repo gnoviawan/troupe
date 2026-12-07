@@ -126,6 +126,9 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     if s.question_key(key, tx) {
         return true;
     }
+    if s.subagent_key(key, tx.focused()) {
+        return true;
+    }
     if matches!(key.key, Key::Escape) {
         return false;
     }
