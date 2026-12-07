@@ -48,7 +48,7 @@ use theme::icons as i;
 pub use chips::{EXPLICIT_SCHEME, LinkChipView, bare_urls, rewrite_chips};
 pub use fences::{PLAN_LANGUAGE, agent_prose, normalize_plan_fence_boundary, strip_empty_fences, strip_plan_fences};
 pub use highlight::{highlighter, recut};
-pub use links::{FILE_SCHEME, LinkTarget, classify, find_paths, link_file_paths};
+pub use links::{FILE_SCHEME, LinkTarget, classify, file_link, find_paths, link_file_paths};
 pub use rendered::{Rendered, rendered_text};
 pub use segments::{Segment, segments};
 pub use style::{markdown_style, syntax_colour, syntax_theme};
@@ -67,6 +67,9 @@ pub type OnTableZoom<S> = Rc<dyn Fn(&mut S, ZoomedTable)>;
 pub type Images = Rc<dyn Fn(&str) -> Option<Image>>;
 /// The chip view for one bare web URL, or None to leave it a plain link.
 pub type LinkChips = Rc<dyn Fn(&str, bool) -> Option<LinkChipView>>;
+/// `useSkillFilePath`: a skill chip's `SKILL.md` by its name (`true` for a command chip, which
+/// also resolves through a `skill:` prefix), or None when it is not a known skill.
+pub type SkillPaths = Rc<dyn Fn(&str, bool) -> Option<String>>;
 /// Reports one rendered chat message for link scanning (session, message,
 /// whether the report is part of the visible-row snapshot).
 pub type LinkScan = Rc<dyn Fn(&str, &model::acp::types::ChatMessage, bool)>;
@@ -119,6 +122,9 @@ pub struct Hooks<S> {
     pub link_chips: Option<LinkChips>,
     /// Rendered-message report for link scanning. Chat transcripts set it.
     pub link_scan: Option<LinkScan>,
+    /// The chat's skill index (`SkillFilesProvider`): a sent skill or command chip that names
+    /// a known skill opens its `SKILL.md`. Without it every chip stays static.
+    pub skill_paths: Option<SkillPaths>,
     /// Visible transcript row keys. Chat transcripts set it.
     pub visible_rows: Option<VisibleRows<S>>,
     /// Chat images. Chat transcripts set it: a reply's image sources resolve as
@@ -153,6 +159,7 @@ impl<S> Clone for Hooks<S> {
             images: self.images.clone(),
             link_chips: self.link_chips.clone(),
             link_scan: self.link_scan.clone(),
+            skill_paths: self.skill_paths.clone(),
             visible_rows: self.visible_rows.clone(),
             chat_media: self.chat_media.clone(),
         }
@@ -171,6 +178,7 @@ impl<S> Default for Hooks<S> {
             images: Rc::new(|_| None),
             link_chips: None,
             link_scan: None,
+            skill_paths: None,
             visible_rows: None,
             chat_media: None,
         }

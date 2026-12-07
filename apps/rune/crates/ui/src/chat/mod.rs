@@ -18,12 +18,14 @@ pub mod diff;
 pub mod enter;
 pub mod elicitation;
 pub mod elicitation_questions;
+mod latest;
 pub mod lifecycle;
 pub mod lightbox;
 pub mod notice;
 pub mod plan;
 mod rows;
 pub mod selection;
+pub mod subagent_update;
 pub mod subagents;
 pub mod subagents_pill;
 mod switch;
@@ -34,6 +36,8 @@ pub mod tool_call;
 pub mod tool_names;
 pub mod tool_results;
 pub mod turn;
+mod user_text;
+pub use user_text::command_skill_name;
 pub mod worktree_card;
 
 #[cfg(test)]
@@ -55,7 +59,11 @@ mod plan_motion_tests;
 #[cfg(test)]
 mod plan_tests;
 #[cfg(test)]
+mod latest_tests;
+#[cfg(test)]
 mod scroll_tests;
+#[cfg(test)]
+mod subagent_update_tests;
 #[cfg(test)]
 mod timeline_tests;
 #[cfg(test)]
@@ -74,12 +82,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use model::acp;
-use rune::{El, GrowthSpec, ScrollSpec, col, el, icon, row, text};
+use rune::{El, GrowthSpec, ScrollSpec, col, el, text};
 use theme::Tokens;
-use theme::icons as i;
 
 use crate::markdown::Hooks;
-use crate::paint::{PILL, shadows};
 use crate::type_::sans;
 pub use timeline::{Activity, Item, Row, RowKind, message_text, rows};
 
@@ -108,6 +114,15 @@ pub struct Reader {
     /// A fixed clock (ms) for the enter window in place of the wall clock; tests step it.
     pub enter_clock: Option<f64>,
     away: BTreeSet<String>,
+    /// Per session, the rows seen at the live edge (`seenCount`) and the first row's key then,
+    /// so a page of older rows loaded above does not count as new (`latest.rs`).
+    seen: std::cell::RefCell<BTreeMap<String, (usize, String)>>,
+    /// Sub-agent update events the reader folded or opened by hand, by message id.
+    update_folds: BTreeMap<String, bool>,
+    /// Sub-agent update events that opened by themselves for a waiting question.
+    updates_auto_open: std::cell::RefCell<BTreeSet<String>>,
+    /// Sub-agent update events showing their prompt text.
+    update_prompts: BTreeSet<String>,
     /// The options picked in the open questions.
     pub picks: approvals::Picks,
     /// Per session, the subagent dispatch whose panel is open.
@@ -591,6 +606,7 @@ pub fn transcript_on<S: 'static>(
     }
     let count = rows.len();
     let away = (lenses.reader)(state).is_away(session_id);
+    let unseen = (lenses.reader)(state).unseen_rows(session_id, &rows, away);
     let ctx = Rc::new(Ctx { t, session: session_id.to_owned(), rows, lenses, hooks, phone });
     // `useEnterTracker` over the whole timeline, so only rows that arrived live rise in.
     (lenses.reader)(state).track_enter(session_id, &rows::enter_ids(&ctx, state));
@@ -684,32 +700,7 @@ pub fn transcript_on<S: 'static>(
         )
         .child(fade(true))
         .child(fade(false));
-    if away { frame.child(scroll_to_latest::<S>(t, session_id)) } else { frame }
-}
-
-/// `MessageScrollerButton`: a round arrow centred over the transcript's bottom that scrolls
-/// to the end.
-fn scroll_to_latest<S: 'static>(t: &'static Tokens, session_id: &str) -> El {
-    let c = &t.colors;
-    let target = scroll_key(session_id);
-    let button = row()
-        .key(format!("chat-latest-{session_id}"))
-        .role("button")
-        .label("Scroll to latest")
-        .size(40.0, 40.0)
-        .center()
-        .radius(PILL)
-        .border(1.0, c.border)
-        .fill(c.background)
-        .hover(c.muted)
-        .focusable(true)
-        .child(icon(&i::ARROW_DOWN, 16.0).color(c.foreground))
-        .on_press_tx(move |_s: &mut S, tx: &mut rune::Tx| tx.scroll_to_bottom(target.clone()));
-    row()
-        .w_full()
-        .justify_center()
-        .pin(Some(0.0), None, Some(0.0), Some(16.0))
-        .child(shadows(button, &t.shadows.shadow_control))
+    if away { frame.child(latest::scroll_to_latest::<S>(t, session_id, unseen)) } else { frame }
 }
 
 /// `ChatEmptyState`, reduced: a chat with no messages yet.
