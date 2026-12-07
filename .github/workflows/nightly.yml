@@ -220,8 +220,8 @@ jobs:
 
   # The Rune web client (the troupe-web wasm bundle), built once with the
   # steps of rune.yml's wasm job and embedded by every build below through the
-  # `rune-web` feature, so nightly hosts serve /rune/. Stable release.yml
-  # builds leave the feature off.
+  # `rune-web` feature, so nightly hosts serve /rune/. release.yml builds the
+  # same bundle for stable.
   rune-web-bundle:
     name: Build the Rune web bundle
     needs: prepare

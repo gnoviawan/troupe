@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { rowId } from '@/components/settings/row-id'
-import { SettingsCard, SettingsGroup } from '@/components/settings/SettingsGroup'
 import { SettingsRow } from '@/components/settings/SettingsRow'
 import { Button } from '@/components/ui/button'
 import { invoke } from '@/lib/tauri-core'
@@ -11,7 +10,7 @@ import { hasActiveTerminalSessions } from '@/lib/tauri-safe-update'
 import { useChatActivityStore } from '@/stores/chat-activity-store'
 
 /** `rune_handoff_status` (src-tauri/src/rune_handoff). */
-interface RuneHandoffStatus {
+export interface RuneHandoffStatus {
   available: boolean
   client: 'react' | 'rune'
   installedVersion: string | null
@@ -36,15 +35,11 @@ export function runeSwitchPrompt(terminals: boolean, streams: boolean): string {
 }
 
 /**
- * Settings → About → Experimental, nightly desktop builds only: "Use Rune on
- * this computer" installs the signed Rune desktop app from the nightly release
- * and hands off to it. The choice is this computer's alone; Rune's Settings,
- * About switches back.
+ * The desktop handoff's status, or `null` on the web, before the answer,
+ * and when the command fails.
  */
-export function ExperimentalGroup(): React.JSX.Element | null {
+export function useRuneHandoffStatus(): RuneHandoffStatus | null {
   const [status, setStatus] = useState<RuneHandoffStatus | null>(null)
-  const [busy, setBusy] = useState(false)
-
   useEffect(() => {
     if (!isTauriContext()) return
     let live = true
@@ -59,8 +54,16 @@ export function ExperimentalGroup(): React.JSX.Element | null {
       live = false
     }
   }, [])
+  return status
+}
 
-  if (!status?.available) return null
+/**
+ * "Use Rune on this computer": installs the signed Rune desktop app from the
+ * nightly release and hands off to it. The choice is this computer's alone;
+ * Rune's Settings, About switches back.
+ */
+export function UseRuneRow({ status }: { status: RuneHandoffStatus }): React.JSX.Element {
+  const [busy, setBusy] = useState(false)
 
   const switchToRune = async (): Promise<void> => {
     const confirmed = await confirm(
@@ -86,32 +89,25 @@ export function ExperimentalGroup(): React.JSX.Element | null {
   }
 
   return (
-    <SettingsGroup
-      title="Experimental"
-      description="Early previews. They may change or go away in a later build."
+    <SettingsRow
+      id={rowId('use-rune')}
+      describes="use-rune"
+      label="Use Rune on this computer"
+      description={
+        status.client === 'rune'
+          ? 'This computer is set to open Rune; this window was opened as the classic app. Switch again to open Rune now.'
+          : 'Opens the Rune desktop app, the native client in preview, instead of this app on this computer. Rune updates from nightly builds. Rune’s Settings, About switches back.'
+      }
     >
-      <SettingsCard>
-        <SettingsRow
-          id={rowId('use-rune')}
-          describes="use-rune"
-          label="Use Rune on this computer"
-          description={
-            status.client === 'rune'
-              ? 'This computer is set to open Rune; this window was opened as the classic app. Switch again to open Rune now.'
-              : 'Opens the Rune desktop app, the native client in preview, instead of this app on this computer. Rune’s Settings, About switches back.'
-          }
-        >
-          <Button
-            type="button"
-            size="xs"
-            variant="secondary"
-            disabled={busy}
-            onClick={() => void switchToRune()}
-          >
-            {busy ? 'Installing Rune…' : 'Use Rune'}
-          </Button>
-        </SettingsRow>
-      </SettingsCard>
-    </SettingsGroup>
+      <Button
+        type="button"
+        size="xs"
+        variant="secondary"
+        disabled={busy}
+        onClick={() => void switchToRune()}
+      >
+        {busy ? 'Installing Rune…' : 'Use Rune'}
+      </Button>
+    </SettingsRow>
   )
 }

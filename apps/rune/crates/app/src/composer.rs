@@ -206,6 +206,8 @@ pub struct ComposerUi {
     pub(crate) compacts: BTreeMap<String, model::compact::CompactRequest>,
     /// The focus the fold last saw (`composer_fold_tick`).
     pub(crate) fold_focus: Option<String>,
+    /// The drafts saved in this device's store (`composer_drafts`).
+    pub(crate) saved: crate::composer_drafts::SavedDrafts,
 }
 
 pub const NO_DRAFT: &str = "";
@@ -383,6 +385,7 @@ impl State {
 
     /// The field changed: reset the highlight, and leave a drilled panel when the trigger goes.
     pub(crate) fn composer_changed(&mut self, host: &Host) {
+        self.composer_draft_edited(host);
         self.composer.attach.last_host = Some(host.clone());
         self.end_stale_history(host);
         let trigger = self.draft(host).and_then(|d| field::trigger(&d.edit));
@@ -437,7 +440,11 @@ impl State {
                 log::info!("[composer] {} skills for {root:?}", list.len());
                 self.composer.skills.insert(root, list);
             }
-            Ok(Err(e)) => log::warn!("[composer] unreadable skills list: {e}"),
+            Ok(Err(e)) => {
+                // Forget it, so a later Send or `/` asks again instead of trusting an empty list.
+                log::warn!("[composer] unreadable skills list: {e}");
+                self.composer.skills.remove(&root);
+            }
             Err(e) => {
                 log::warn!("[composer] listing skills failed: {e}");
                 self.composer.skills.remove(&root);
@@ -718,7 +725,7 @@ impl State {
         if self.draft(host).is_some_and(|d| !d.edit.text.trim().is_empty() || !d.attachments.is_empty()) {
             self.start_auto_resume(session);
         }
-        if !self.notes_ready_for(session, &token_text) {
+        if !self.notes_ready_for(session, &token_text) || !self.skills_ready_for(host, &token_text) {
             return;
         }
         let chats = match self.mention_contexts(host, &token_text) {

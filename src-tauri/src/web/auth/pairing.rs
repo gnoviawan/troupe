@@ -17,7 +17,7 @@ use crate::web::ws::{Outbound, OutboundSender, SequencedEvent};
 
 use super::principal::{DevicePrincipal, RemoteAuth};
 use super::registry::{Access, Approval, Device, DeviceRegistry};
-use troupe_protocol::ws::{DeviceAccess, DeviceApproval, DeviceOrigin as WireDeviceOrigin, DevicePairedEvent, DevicePublic};
+use troupe_protocol::ws::DevicePairedEvent;
 
 pub const PAIRING_TTL_MS: u64 = 120_000;
 pub const MAX_PENDING_DEVICES: usize = 32;
@@ -346,33 +346,6 @@ pub(crate) fn validate_device_field(value: Option<&str>, limit: usize) -> Result
     Ok(value.to_string())
 }
 
-fn public_device(device: &Device) -> DevicePublic {
-    DevicePublic {
-        id: device.id.clone(),
-        name: device.name.clone(),
-        platform: device.platform.clone(),
-        first_seen: device.first_seen,
-        last_seen: device.last_seen,
-        access: match &device.access {
-            Access::ViewOnly => DeviceAccess::ViewOnly,
-            Access::FullControl => DeviceAccess::FullControl,
-        },
-        approval: match &device.approval {
-            Approval::Pending => DeviceApproval::Pending,
-            Approval::Approved => DeviceApproval::Approved,
-            Approval::Rejected => DeviceApproval::Rejected,
-        },
-        revoked: device.revoked,
-        origin: match device.origin {
-            super::registry::DeviceOrigin::Paired => WireDeviceOrigin::Paired,
-            super::registry::DeviceOrigin::LegacyEnrolled => WireDeviceOrigin::LegacyEnrolled,
-            super::registry::DeviceOrigin::Compat => WireDeviceOrigin::Compat,
-        },
-        compat: matches!(device.origin, super::registry::DeviceOrigin::Compat),
-        requires_token_rotation: matches!(device.origin, super::registry::DeviceOrigin::Compat),
-    }
-}
-
 fn persisted_redemption(registry: &DeviceRegistry, device: &Device) -> Option<Device> {
     registry
         .devices
@@ -538,6 +511,7 @@ impl RemoteAuth {
         let access = if policy.forces_view_only() { Access::ViewOnly } else { entry.access.clone() };
         let credential = super::registry::Credential::generate().map_err(|_| Error::Unavailable)?;
         let approval_code = if registry.require_approval { Some(six_digits()?) } else { None };
+        let approval_code_hash = approval_code.as_deref().map(super::devices::approval_code_hash);
         let device = Device {
             id: uuid::Uuid::new_v4().to_string(),
             name,
@@ -549,6 +523,7 @@ impl RemoteAuth {
             public_spki: public_spki.to_string(),
             credential_hash: credential.hash(),
             revoked: false,
+            approval_code_hash,
             origin: super::registry::DeviceOrigin::Paired,
         };
         let mut next = registry.clone();
@@ -653,44 +628,81 @@ impl RemoteAuth {
         })
     }
 
+    fn trust_targets(&self) -> Vec<OutboundSender> {
+        self.trust_sockets
+            .lock()
+            .iter()
+            .filter(|socket| match &socket.principal {
+                DevicePrincipal::HostLocal { .. } => true,
+                DevicePrincipal::Device { device_id, access, approval } => {
+                    matches!(access, Access::FullControl)
+                        && matches!(approval, Approval::Approved)
+                        && self.device(device_id).is_some_and(|device| {
+                            matches!(device.access, Access::FullControl)
+                                && matches!(device.approval, Approval::Approved)
+                                && !device.revoked
+                        })
+                }
+                DevicePrincipal::Legacy { .. } => false,
+            })
+            .map(|socket| socket.outbound.clone())
+            .collect()
+    }
+
+    fn enqueue_for_targets(targets: Vec<OutboundSender>, frame: impl Fn() -> Outbound) {
+        for outbound in targets {
+            let frame = frame();
+            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                runtime.spawn(async move {
+                    let _ = outbound.enqueue(frame).await;
+                });
+            } else {
+                let _ = outbound.try_enqueue(frame);
+            }
+        }
+    }
+
     /// Send `device.paired` to live approved full-control and host-local
     /// sockets only. The payload never carries the credential, pairing code,
     /// public key, or credential digest.
     pub fn emit_device_paired(&self, device: &Device, approval_code: Option<String>, legacy: bool) {
         let payload = serde_json::to_value(DevicePairedEvent {
-            device: public_device(device),
+            device: super::devices::public_device(device),
             approval_code,
             legacy,
         })
         .expect("device paired event serializes");
         let event = SequencedEvent::new(None, 0, "device.paired", payload);
+        Self::enqueue_for_targets(self.trust_targets(), move || Outbound::Event(event.clone()));
+    }
+
+    /// Send a secret-free device-management event to the same trust recipient
+    /// set as `device.paired`.
+    pub(crate) fn emit_device_management_event(&self, kind: &'static str, payload: serde_json::Value) {
+        let event = SequencedEvent::new(None, 0, kind, payload);
+        Self::enqueue_for_targets(self.trust_targets(), move || Outbound::Event(event.clone()));
+    }
+
+    /// Queue the typed revocation close on this device's `/ws` sockets only.
+    /// Other devices' trust sockets are neither matched nor interrupted.
+    pub(crate) async fn close_device_ws_sockets_except(&self, device_id: &str, except: Option<&str>) {
+        let frame = axum::extract::ws::CloseFrame {
+            code: 4001,
+            reason: super::principal::DEVICE_REVOKED_CODE.into(),
+        };
         let targets: Vec<OutboundSender> = self
             .trust_sockets
             .lock()
             .iter()
-            .filter(|socket| match &socket.principal {
-                DevicePrincipal::HostLocal { .. } => true,
-                DevicePrincipal::Device { device_id, .. } => self.device(device_id).is_some_and(|device| {
-                    matches!(device.access, Access::FullControl)
-                        && matches!(device.approval, Approval::Approved)
-                        && !device.revoked
-                }),
-                DevicePrincipal::Legacy { .. } => false,
-            })
+            .filter(|socket| socket.principal.device_id() == device_id)
+            .filter(|socket| except != Some(socket.outbound.connection_label()))
             .map(|socket| socket.outbound.clone())
             .collect();
+        // Await the queueing itself before the management acknowledgement is
+        // built. This is only admission to each connection's FIFO; the writer
+        // still owns the wire close handshake.
         for outbound in targets {
-            let event = event.clone();
-            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-                runtime.spawn(async move {
-                    let _ = outbound.enqueue(Outbound::Event(event)).await;
-                });
-            } else {
-                // Synchronous unit authentication has no socket audience in
-                // practice; if one is ever registered there, keep this a
-                // best-effort push rather than panicking outside Tokio.
-                let _ = outbound.try_enqueue(Outbound::Event(event));
-            }
+            let _ = outbound.enqueue(Outbound::Close(frame.clone())).await;
         }
     }
 }

@@ -34,6 +34,7 @@ pub mod projects;
 pub mod prompt_history;
 pub mod reported_cost;
 pub mod rail_peek;
+pub mod remote;
 pub mod selector;
 pub mod settings;
 pub mod setup;
