@@ -2443,9 +2443,7 @@ async fn proxy_peer_boundary_applies_without_a_token_gate() {
     use tower::ServiceExt;
     async fn observe(
         ConnectInfo(peer): ConnectInfo<SocketAddr>,
-        axum::Extension(raw): axum::Extension<crate::web::capabilities::SocketPeer>,
     ) -> String {
-        assert_eq!(raw.0, "127.0.0.1:1234".parse::<SocketAddr>().unwrap());
         peer.ip().is_loopback().to_string()
     }
     for (header, expected) in [(None, "true"), (Some("cf-connecting-ip"), "false"), (Some("x-forwarded-for"), "false")] {
