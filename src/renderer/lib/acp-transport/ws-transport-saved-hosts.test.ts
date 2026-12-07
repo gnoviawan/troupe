@@ -19,6 +19,7 @@ vi.mock('@/lib/web-protocol-reload', () => ({
 import type { RouteProbe } from '@/lib/route-racer'
 import type { SavedHost, SavedHostRoute } from '@/lib/saved-hosts'
 import { isOutcomeUncertainError, WsAcpTransport } from '../acp-transport'
+import { getActiveHostId } from '../host-context'
 import { AcpTransportError } from './types'
 
 interface Frame {
@@ -160,7 +161,7 @@ describe('WsAcpTransport saved-host routes', () => {
     const lan = route('http://192.168.1.20:8080', 'lan')
     const tunnel = route('https://host.example.ts.net', 'tunnel')
     const savedHost: SavedHost = {
-      id: 'host-1',
+      id: 'hostB',
       displayName: 'Host One',
       publicSpki: 'spki-1',
       routes: [lan, tunnel],
@@ -174,7 +175,7 @@ describe('WsAcpTransport saved-host routes', () => {
       }
       const socket = new ProbeSocket(host, candidate.url)
       return {
-        hostId: 'host-1',
+        hostId: 'hostB',
         connection: socket as unknown as WebSocket,
         historyMode: 'live_only',
         runtimePolicy: {
@@ -194,6 +195,7 @@ describe('WsAcpTransport saved-host routes', () => {
     })
 
     await transport.connect()
+    expect(getActiveHostId()).toBe('hostB')
     expect(host.conns).toHaveLength(1)
     expect(host.conns[0].routeUrl).toBe(lan.url)
 

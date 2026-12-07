@@ -75,3 +75,16 @@ it('claims legacy data for exactly one concurrent host', async () => {
   expect(sessionStorage.getItem('troupe-host:A:cache')).toBe('literal transcript')
   expect(sessionStorage.getItem('troupe-host:B:cache')).toBeNull()
 })
+
+it('skips migration without Web Locks', async () => {
+  const locks = navigator.locks
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: undefined })
+  try {
+    sessionStorage.setItem('cache', 'unclaimed')
+    await migrateHostStorage(sessionStorage, 'cache', 'A')
+    expect(sessionStorage.getItem('cache')).toBe('unclaimed')
+    expect(sessionStorage.getItem('troupe-host:A:cache')).toBeNull()
+  } finally {
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: locks })
+  }
+})
