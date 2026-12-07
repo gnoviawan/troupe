@@ -684,3 +684,20 @@ fn the_desktop_launch_config_makes_ssh_available_only_with_its_host_local_creden
     s.remember_launch_config(&config(true));
     assert!(s.ssh_available(), "the app's own server carries the host-local credential");
 }
+
+#[test]
+fn a_host_with_a_session_asks_for_another_one() {
+    fn visible(rt: &Runtime<State>, label: &str) -> bool {
+        rt.elements().iter().any(|e| {
+            !e.exiting && (e.label.as_deref() == Some(label) || e.text.as_deref() == Some(label))
+        })
+    }
+    let mut rt = ssh_workspace();
+    assert!(visible(&rt, "Connect"), "a host without sessions offers the first connect");
+    tap(&mut rt, "ssh-connect-p1");
+    tap(&mut rt, "ssh-tab-hosts");
+    assert!(
+        visible(&rt, "Open another session"),
+        "a host that already has a session advertises the follow-up session"
+    );
+}
