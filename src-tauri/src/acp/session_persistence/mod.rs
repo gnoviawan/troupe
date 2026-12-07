@@ -61,6 +61,7 @@ const TAIL_DEEPEN_MAX_LINES: usize = 16_384;
 const STALE_TEMP_AGE: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
 mod controls;
+mod cwd;
 mod diff_stat;
 mod imported;
 mod jsonl;
@@ -2807,6 +2808,8 @@ fn continuation_in_scope(
 
 #[cfg(test)]
 mod continued_from_tests;
+#[cfg(test)]
+mod cwd_tests;
 #[cfg(test)]
 mod diff_stat_tests;
 #[cfg(test)]

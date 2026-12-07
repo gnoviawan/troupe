@@ -123,20 +123,23 @@ pub fn app_data_dir(identifier: &str) -> Option<PathBuf> {
     Some(base.join(identifier))
 }
 
-fn log_line(data_dir: &Path, line: &str) {
+pub(crate) fn log_line(data_dir: &Path, line: &str) {
+    let _ = try_log_line(data_dir, line);
+}
+
+/// [`log_line`] for a caller that must know whether the line was written.
+pub(crate) fn try_log_line(data_dir: &Path, line: &str) -> std::io::Result<()> {
     let dir = rune_root(data_dir);
-    let _ = fs::create_dir_all(&dir);
-    if let Ok(mut file) = fs::OpenOptions::new()
+    fs::create_dir_all(&dir)?;
+    let mut file = fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(dir.join(LOG_FILE))
-    {
-        let secs = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or_default();
-        let _ = writeln!(file, "{secs} pid {} {line}", std::process::id());
-    }
+        .open(dir.join(LOG_FILE))?;
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or_default();
+    writeln!(file, "{secs} pid {} {line}", std::process::id())
 }
 
 /// Why this app opened instead of Rune, for the toast.
@@ -158,8 +161,8 @@ impl Fallback {
 
     pub fn message(self) -> &'static str {
         match self {
-            Fallback::Failed => "It stopped twice as it opened, so Troupe opened the classic app. Try Rune again in Settings, About.",
-            Fallback::Missing => "Its files are gone from this computer, so Troupe opened the classic app. Install it again in Settings, About.",
+            Fallback::Failed => "It stopped twice as it opened, so Troupe opened the classic app. Try Rune again in Settings, Experimental.",
+            Fallback::Missing => "Its files are gone from this computer, so Troupe opened the classic app. Install it again in Settings, Experimental.",
         }
     }
 }
@@ -457,7 +460,7 @@ fn data_dir() -> Result<PathBuf, String> {
         .ok_or_else(|| "the data folder is unknown".to_owned())
 }
 
-/// Nightly builds (the `rune-web` feature) offer Rune; `TROUPE_RUNE_HANDOFF=1` does too, for
+/// Nightly and stable builds (the `rune-web` feature) offer Rune; `TROUPE_RUNE_HANDOFF=1` does too, for
 /// local builds.
 pub fn available() -> bool {
     install::platform_key().is_some()
@@ -535,7 +538,7 @@ pub fn rune_handoff_take_notice() -> Option<HandoffNotice> {
 #[tauri::command]
 pub async fn rune_handoff_install() -> Result<String, String> {
     if !available() {
-        return Err("Rune is offered on nightly builds only".into());
+        return Err("Rune is not offered on this build".into());
     }
     let root = rune_root(&data_dir()?);
     let (version, installed) = install::fetch_and_install(&root, &install::Source::from_env())

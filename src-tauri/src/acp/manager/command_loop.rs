@@ -48,7 +48,7 @@ pub(super) async fn run_command_loop(
     };
     let init_outcome =
         tokio::time::timeout(profile.init_timeout, cx.send_request(init_message).block_task()).await;
-    let (supports_session_close, api_key_shapes) = match init_outcome {
+    let (supports_session_close, supports_session_list, api_key_shapes) = match init_outcome {
         Ok(Ok(value)) => {
             let response: InitializeResponse = match serde_json::from_value(value) {
                 Ok(response) => response,
@@ -79,13 +79,14 @@ pub(super) async fn run_command_loop(
             let auth_method_ids: Vec<&str> = auth_methods.iter().map(|m| m.id.as_str()).collect();
             let session_caps = &response.agent_capabilities.session_capabilities;
             let supports_session_close = session_caps.close.is_some();
+            let supports_session_list = session_caps.list.is_some();
             log::info!(
                 "[acp] agent {agent_id} initialized: protocol={:?} auth_methods={:?} \
                  loadSession={} sessionCapabilities.list={} resume={} close={}",
                 response.protocol_version,
                 auth_method_ids,
                 response.agent_capabilities.load_session,
-                session_caps.list.is_some(),
+                supports_session_list,
                 session_caps.resume.is_some(),
                 supports_session_close,
             );
@@ -104,7 +105,7 @@ pub(super) async fn run_command_loop(
                 capabilities: response.agent_capabilities,
                 auth_methods,
             }));
-            (supports_session_close, api_key_shapes)
+            (supports_session_close, supports_session_list, api_key_shapes)
         }
         Ok(Err(e)) => {
             let _ = init_tx.send(Err(e.to_string()));
@@ -453,20 +454,27 @@ pub(super) async fn run_command_loop(
                     // Bounded like session/new: a wedged agent must not park the
                     // renderer's reconnect forever (the reply sender would be
                     // held indefinitely).
-                    let mut request = LoadSessionRequest::new(&session_id, cwd.clone())
-                        .additional_directories(additional_directories);
-                    if let Some(mcp_servers) = mcp_servers {
-                        request = request.mcp_servers(mcp_servers);
-                    }
-                    if profile.summarize_thinking {
-                        request = request.meta(summarized_thinking_meta());
-                    }
-                    let mut result = run_session_reopen(
-                        "session/load",
-                        &session_id.0,
-                        &cwd,
+                    let mut result = run_session_reopen_with_recovery(
+                        ReopenRequest {
+                            op: "session/load",
+                            session_id: &session_id.0,
+                            cwd: &cwd,
+                            additional_directories: &additional_directories,
+                            supports_session_list,
+                        },
+                        &req_cx,
                         &req_state,
-                        send_with_legacy_models(&req_cx, request),
+                        |target_cwd, target_dirs| {
+                            let mut request = LoadSessionRequest::new(&session_id, target_cwd)
+                                .additional_directories(target_dirs);
+                            if let Some(mcp_servers) = mcp_servers.clone() {
+                                request = request.mcp_servers(mcp_servers);
+                            }
+                            if profile.summarize_thinking {
+                                request = request.meta(summarized_thinking_meta());
+                            }
+                            send_with_legacy_models(&req_cx, request)
+                        },
                     )
                     .await;
                     if let Ok(outcome) = &result {
@@ -502,6 +510,17 @@ pub(super) async fn run_command_loop(
                     }
                     if child_origin.is_none() {
                         if let (Ok(outcome), Some(persistence)) = (&result, &req_persistence) {
+                            if let Some(recovered_cwd) = outcome.recovered_cwd.as_deref() {
+                                if let Err(error) = persistence
+                                    .update_session_cwd(&session_id.0, recovered_cwd)
+                                    .await
+                                {
+                                    log::warn!(
+                                        "[acp] session {} failed to persist recovered cwd: {error}",
+                                        crate::logging::redact_session_id(&session_id.0)
+                                    );
+                                }
+                            }
                             persistence
                                 .record_session_model(&session_id.0, outcome.models.as_ref())
                                 .await;
@@ -590,23 +609,41 @@ pub(super) async fn run_command_loop(
                         );
                         return;
                     };
-                    let mut request = ResumeSessionRequest::new(&session_id, cwd.clone())
-                        .additional_directories(additional_directories);
-                    if let Some(mcp_servers) = mcp_servers {
-                        request = request.mcp_servers(mcp_servers);
-                    }
-                    if profile.summarize_thinking {
-                        request = request.meta(summarized_thinking_meta());
-                    }
-                    let result = run_session_reopen(
-                        "session/resume",
-                        &session_id.0,
-                        &cwd,
+                    let result = run_session_reopen_with_recovery(
+                        ReopenRequest {
+                            op: "session/resume",
+                            session_id: &session_id.0,
+                            cwd: &cwd,
+                            additional_directories: &additional_directories,
+                            supports_session_list,
+                        },
+                        &req_cx,
                         &req_state,
-                        send_with_legacy_models(&req_cx, request),
+                        |target_cwd, target_dirs| {
+                            let mut request = ResumeSessionRequest::new(&session_id, target_cwd)
+                                .additional_directories(target_dirs);
+                            if let Some(mcp_servers) = mcp_servers.clone() {
+                                request = request.mcp_servers(mcp_servers);
+                            }
+                            if profile.summarize_thinking {
+                                request = request.meta(summarized_thinking_meta());
+                            }
+                            send_with_legacy_models(&req_cx, request)
+                        },
                     )
                     .await;
                     if let (Ok(outcome), Some(persistence)) = (&result, &req_persistence) {
+                        if let Some(recovered_cwd) = outcome.recovered_cwd.as_deref() {
+                            if let Err(error) = persistence
+                                .update_session_cwd(&session_id.0, recovered_cwd)
+                                .await
+                            {
+                                log::warn!(
+                                    "[acp] session {} failed to persist recovered cwd: {error}",
+                                    crate::logging::redact_session_id(&session_id.0)
+                                );
+                            }
+                        }
                         persistence
                             .record_session_model(&session_id.0, outcome.models.as_ref())
                             .await;

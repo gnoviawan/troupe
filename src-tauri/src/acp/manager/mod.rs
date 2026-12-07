@@ -1662,9 +1662,16 @@ impl AcpManager {
         })
         .await;
         self.settle_reopen_plan_token(&session_key, plan_token.as_deref(), reached_agent(&outcome));
-        if outcome.is_ok() {
-            let (cwd, mcp_servers, directories) = recipe;
-            self.record_launch_recipe(agent_id, &session_key, cwd, mcp_servers, directories);
+        if let Ok(reopen) = &outcome {
+            let (orig_cwd, mcp_servers, directories) = recipe;
+            let effective_cwd = reopen.recovered_cwd.clone().unwrap_or(orig_cwd);
+            self.record_launch_recipe(
+                agent_id,
+                &session_key,
+                effective_cwd,
+                mcp_servers,
+                directories,
+            );
         }
         outcome
     }
@@ -1800,9 +1807,16 @@ impl AcpManager {
         })
         .await;
         self.settle_reopen_plan_token(&session_key, plan_token.as_deref(), reached_agent(&outcome));
-        if outcome.is_ok() {
-            let (cwd, mcp_servers, directories) = recipe;
-            self.record_launch_recipe(agent_id, &session_key, cwd, mcp_servers, directories);
+        if let Ok(reopen) = &outcome {
+            let (orig_cwd, mcp_servers, directories) = recipe;
+            let effective_cwd = reopen.recovered_cwd.clone().unwrap_or(orig_cwd);
+            self.record_launch_recipe(
+                agent_id,
+                &session_key,
+                effective_cwd,
+                mcp_servers,
+                directories,
+            );
         }
         outcome
     }
@@ -2948,6 +2962,7 @@ impl AcpManager {
                             models: None,
                             config_options: None,
                             answered_by_host: false,
+                            recovered_cwd: None,
                         }));
                     }
                     _ => {}

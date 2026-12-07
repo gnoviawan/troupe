@@ -14,6 +14,7 @@ import {
   useQuickChatSessionId,
   useQuickChatStore
 } from '@/stores/quick-chat-store'
+import { leaveSshWorkspaceIfOpen } from '@/stores/ssh-store'
 
 /**
  * A chat with no project: `quick` (ADR-0006) or `older` (a legacy
@@ -35,6 +36,7 @@ export function noProjectChatKind(
 
 /** Show a no-project chat in the quick view and put it on the `#/c/<id>` route. */
 export function showNoProjectChat(sessionId: string, kind: NoProjectChat, source: string): void {
+  leaveSshWorkspaceIfOpen()
   const store = useQuickChatStore.getState()
   if (kind === 'older') store.openOlderChat(sessionId)
   else store.openChat(sessionId)
@@ -52,6 +54,7 @@ export function showNoProjectChat(sessionId: string, kind: NoProjectChat, source
  * launcher owns no `#/c/<id>` route, so the route goes to `#/`.
  */
 export function showQuickChatLauncher(source: string): void {
+  leaveSshWorkspaceIfOpen()
   useQuickChatStore.getState().openLauncher()
   navigateToWorkspaceRoot()
   void logFrontendError({

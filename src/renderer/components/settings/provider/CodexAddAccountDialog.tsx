@@ -17,6 +17,8 @@ interface CodexAddAccountDialogProps {
   onChanged: () => Promise<void>
   /** Read the new Account's usage after it signed in. */
   onSignedIn: (account: CodexAccountView) => Promise<void>
+  /** Persist the new default Account and propagate to follower Projects. */
+  onSetDefault?: (accountId: string) => Promise<void>
 }
 
 /**
@@ -26,6 +28,7 @@ interface CodexAddAccountDialogProps {
  */
 export function CodexAddAccountDialog({
   usage,
+  onSetDefault,
   ...props
 }: CodexAddAccountDialogProps): React.JSX.Element {
   const provider: AddAccountProvider<CodexAccountView> = {
@@ -34,7 +37,7 @@ export function CodexAddAccountDialog({
       const created = await codexAccountsApi.add(name)
       return { id: created.id, name: created.name, builtin: false, signedIn: false }
     },
-    setDefault: (id) => codexAccountsApi.setDefault(id),
+    setDefault: (id) => (onSetDefault ? onSetDefault(id) : codexAccountsApi.setDefault(id)),
     summary: (account) => {
       const read = usage[account.id]
       const primary = primaryCodexWindow(read)

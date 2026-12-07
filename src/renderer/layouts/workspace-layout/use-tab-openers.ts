@@ -53,6 +53,12 @@ function resolveWorkingCopyCwd(projectId: string, action: string): string | null
   return wc?.path ?? getDefaultCwdForProject(projectId)
 }
 
+/** Leave overlays (SSH workspace, quick chat view) so the project tree is visible. */
+function revealProjectTree(): void {
+  leaveSshWorkspaceIfOpen()
+  leaveQuickChatView(SOURCE)
+}
+
 /** Handlers that open terminals, agents, browser/git/canvas tabs, plus the git-sheet close effects. */
 export function useTabOpeners({
   activeProject,
@@ -74,10 +80,7 @@ export function useTabOpeners({
   const handleOpenCanvas = useCallback(() => {
     setIsCommandPaletteOpen(false)
     if (!activeProjectId) return
-    // The SSH workspace owns the main area while open; the canvas tab needs
-    // the project tree on screen.
-    leaveSshWorkspaceIfOpen()
-    leaveQuickChatView(SOURCE)
+    revealProjectTree()
     const projectPath = activeProject?.path
     if (!projectPath) {
       toast.error('The active project has no root folder to search for a .figcraft document.')
@@ -109,7 +112,7 @@ export function useTabOpeners({
   const handleLaunchAgent = useCallback(async () => {
     const paneId = useWorkspaceStore.getState().activePaneId
     if (!paneId || !activeProjectId) return
-    leaveQuickChatView(SOURCE)
+    revealProjectTree()
     const cwd = getDefaultCwdForProject(activeProjectId)
     const result = await launchAgentInPane(
       paneId,
@@ -142,7 +145,7 @@ export function useTabOpeners({
         toast.info('The project is still opening. Try again in a moment.')
         return
       }
-      leaveQuickChatView(SOURCE)
+      revealProjectTree()
       if (shell) {
         handleCreateTerminalInPane(targetPaneId, shell.path)
       } else {
@@ -155,9 +158,9 @@ export function useTabOpeners({
   const handleOpenTerminalProfile = useCallback(
     async (profile: TerminalProfile) => {
       if (!activeProjectId) return
-      leaveQuickChatView(SOURCE)
       const cwd = profile.cwd || resolveWorkingCopyCwd(activeProjectId, 'Opening a terminal')
       if (cwd === null) return
+      revealProjectTree()
       const outcome = await openTerminalFromProfile(activeProjectId, profile, {
         cwd,
         shell: activeProject?.defaultShell || appDefaultShell || undefined
@@ -176,7 +179,7 @@ export function useTabOpeners({
   const handleNewBrowserTab = useCallback((paneId?: string) => {
     const resolvedPaneId = paneId ?? useWorkspaceStore.getState().activePaneId
     if (resolvedPaneId) {
-      leaveQuickChatView(SOURCE)
+      revealProjectTree()
       const browserTabId = newUserBrowserTabId()
       useBrowserSessionStore.getState().createTab(browserTabId)
       useWorkspaceStore.getState().addBrowserTab(browserTabId, resolvedPaneId)
@@ -195,7 +198,7 @@ export function useTabOpeners({
       if (resolvedPaneId && activeProject?.path) {
         const cwd = resolveWorkingCopyCwd(activeProjectId, 'Opening Git')
         if (!cwd) return
-        leaveQuickChatView(SOURCE)
+        revealProjectTree()
         // Reuse-by-(type, cwd): activating the existing tab instead of
         // minting `git-${randomUUID()}` per click (QA: 4 clicks → 4 tabs).
         useWorkspaceStore.getState().addGitTab(cwd, resolvedPaneId)
@@ -221,7 +224,7 @@ export function useTabOpeners({
         return
       }
       // Same path as the New terminal action: project/app default shell + env.
-      leaveQuickChatView(SOURCE)
+      revealProjectTree()
       void handleCreateTerminalInPane(paneId, undefined, cwd)
     }
     window.addEventListener(WORKTREE_EVENTS.OPEN_TERMINAL, onOpenTerminal)
@@ -245,7 +248,7 @@ export function useTabOpeners({
       // reflects the full repo, not a transient worktree binding.
       const resolvedCwd = getDefaultCwdForProject(activeProjectId)
       if (!resolvedCwd) return
-      leaveQuickChatView(SOURCE)
+      revealProjectTree()
       // Reuse-by-(type, cwd): repeated opens activate the existing
       // git-history tab for this repo instead of stacking duplicates.
       useWorkspaceStore.getState().addGitHistoryTab(resolvedCwd, resolvedPaneId)

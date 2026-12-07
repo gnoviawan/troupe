@@ -1063,8 +1063,22 @@ async fn revoking_a_compat_record_blocks_only_that_claimed_legacy_id() {
     payload["token"] = json!("legacy-token");
     assert_eq!(request(&mut first, "first-auth", "authenticate", payload).await["ok"], true);
 
-    let auth = crate::web::auth::principal::RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
-    auth.revoke("compat-blocked").unwrap();
+    let mut admin = Peer::open(&host);
+    authenticate_signed(
+        &mut admin,
+        dir.path(),
+        "compat-admin",
+        "compat-admin-credential",
+        crate::web::auth::registry::Access::FullControl,
+    ).await;
+    let revoked = request(&mut admin, "revoke-compat", "devices.revoke", json!({"deviceId":"compat-blocked"})).await;
+    assert_eq!(revoked, json!({"id":"revoke-compat","ok":true,"payload":{"deviceId":"compat-blocked","revoked":true}}));
+    let list = request(&mut admin, "list-compat", "devices.list", json!({})).await;
+    let row = list["payload"].as_array().unwrap().iter().find(|row| row["id"] == "compat-blocked").unwrap();
+    assert_eq!(row["origin"], "compat");
+    assert_eq!(row["compat"], true);
+    assert_eq!(row["requiresTokenRotation"], true);
+    assert_eq!(row["revoked"], true);
 
     let mut blocked = Peer::open(&host);
     blocked.wait_event("authChallenge").await;
@@ -1373,4 +1387,245 @@ async fn pairing_redemption_replays_for_same_key_and_events_only_reach_trusted_s
     assert!(!new_logs.contains(&code), "pairing code logged: {new_logs}");
     assert!(!new_logs.contains(&credential), "credential logged: {new_logs}");
     assert!(!new_logs.contains(&key.public), "device public key logged: {new_logs}");
+}
+
+// ---- d6 device management ---------------------------------------------------
+
+async fn assert_management_requests_refused<W: Wire>(wire: &mut W, prefix: &str, code: &str) {
+    let cases = [
+        ("list", "devices.list", json!({})),
+        ("revoke", "devices.revoke", json!({"deviceId":"missing-device"})),
+        ("approve", "devices.approve", json!({"deviceId":"missing-device","approvalCode":"123456","access":"full-control"})),
+        ("reject", "devices.reject", json!({"deviceId":"missing-device"})),
+    ];
+    for (case, kind, payload) in cases {
+        let id = format!("{prefix}-{case}");
+        let reply = request(wire, &id, kind, payload).await;
+        assert_eq!(reply["err"]["code"], code, "{kind} was not refused for {prefix}: {reply}");
+    }
+}
+
+fn set_pending_approval_code(dir: &std::path::Path, device_id: &str, code: &str) {
+    let mut registry = crate::web::auth::registry::DeviceRegistry::load(dir).unwrap();
+    let device = registry.devices.iter_mut().find(|device| device.id == device_id).unwrap();
+    device.approval_code_hash = Some(crate::web::auth::devices::approval_code_hash(code));
+    registry.save(dir).unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn devices_list_permission_matrix_and_public_projection_are_literal() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::web::auth::challenge::register_signed_test_device_with_access(
+        dir.path(), "admin-device", "admin-credential", crate::web::auth::registry::Approval::Approved,
+        crate::web::auth::registry::Access::FullControl,
+    );
+    crate::web::auth::challenge::register_signed_test_device_with_access(
+        dir.path(), "view-device", "view-credential", crate::web::auth::registry::Approval::Approved,
+        crate::web::auth::registry::Access::ViewOnly,
+    );
+    let host = pairing_host(dir.path());
+    let mut admin = Peer::open(&host);
+    authenticate_signed(&mut admin, dir.path(), "admin-device", "admin-credential", crate::web::auth::registry::Access::FullControl).await;
+    // `authenticate_signed` registers an already-present id a second time in
+    // the pairing helper style only when the caller uses fresh ids; here the
+    // device pre-exists, so authenticate directly instead is unnecessary:
+    // the helper's upsert preserves the same public row.
+
+    let list = request(&mut admin, "list", "devices.list", json!({})).await;
+    assert_eq!(list["ok"], true, "{list}");
+    let rows = list["payload"].as_array().unwrap();
+    let admin_row = rows.iter().find(|row| row["id"] == "admin-device").unwrap();
+    assert_eq!(admin_row["access"], "full-control");
+    assert_eq!(admin_row["approval"], "approved");
+    assert_eq!(admin_row["revoked"], false);
+    let serialized = serde_json::to_string(&list["payload"]).unwrap();
+    for forbidden in ["publicSpki", "credentialHash", "approvalCodeHash", "device-public-key"] {
+        assert!(!serialized.contains(forbidden), "{serialized}");
+    }
+
+    let mut host_local = ChannelPeer::open(&host);
+    authenticate(&mut host_local).await;
+    assert_eq!(request(&mut host_local, "host-list", "devices.list", json!({})).await["ok"], true);
+
+    let mut view = Peer::open(&host);
+    authenticate_signed(&mut view, dir.path(), "view-device", "view-credential", crate::web::auth::registry::Access::ViewOnly).await;
+    assert_eq!(
+        request(&mut view, "view-list", "devices.list", json!({})).await,
+        json!({"id":"view-list","ok":false,"err":{"code":"DEVICE_MANAGEMENT_FORBIDDEN","message":"only an approved full-control device or the host-local operator may manage devices"}})
+    );
+    assert_management_requests_refused(&mut view, "view-all", "DEVICE_MANAGEMENT_FORBIDDEN").await;
+
+    let mut legacy = Peer::open(&host);
+    legacy.wait_event("authChallenge").await;
+    assert_eq!(request(&mut legacy, "legacy-auth", "authenticate", super::wire::authenticate_payload()).await["ok"], true);
+    assert_eq!(
+        request(&mut legacy, "legacy-list", "devices.list", json!({})).await,
+        json!({"id":"legacy-list","ok":false,"err":{"code":"DEVICE_MANAGEMENT_FORBIDDEN","message":"only an approved full-control device or the host-local operator may manage devices"}})
+    );
+    assert_management_requests_refused(&mut legacy, "legacy-all", "DEVICE_MANAGEMENT_FORBIDDEN").await;
+
+    let pending = crate::web::auth::challenge::register_signed_test_device(
+        dir.path(), "pending-device", "pending-credential", crate::web::auth::registry::Approval::Pending,
+    );
+    let mut pending_wire = Peer::open(&host);
+    let challenge = pending_wire.wait_event("authChallenge").await;
+    assert_eq!(request(&mut pending_wire, "pending-auth", "authenticate", pending.payload(&challenge["payload"])).await["ok"], true);
+    assert_eq!(
+        request(&mut pending_wire, "pending-list", "devices.list", json!({})).await,
+        json!({"id":"pending-list","ok":false,"err":{"code":"DEVICE_PENDING","message":"device is waiting for approval"}})
+    );
+    assert_management_requests_refused(&mut pending_wire, "pending-all", "DEVICE_PENDING").await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn devices_approve_uses_literal_code_and_scopes_approved_event() {
+    let dir = tempfile::tempdir().unwrap();
+    let pending = crate::web::auth::challenge::register_signed_test_device_with_access(
+        dir.path(), "approval-target", "target-credential", crate::web::auth::registry::Approval::Pending,
+        crate::web::auth::registry::Access::FullControl,
+    );
+    set_pending_approval_code(dir.path(), "approval-target", "123456");
+    let rejected_pending = crate::web::auth::challenge::register_signed_test_device_with_access(
+        dir.path(), "reject-target", "reject-credential", crate::web::auth::registry::Approval::Pending,
+        crate::web::auth::registry::Access::FullControl,
+    );
+    let host = pairing_host(dir.path());
+
+    let mut admin = Peer::open(&host);
+    authenticate_signed(&mut admin, dir.path(), "admin-device", "admin-credential", crate::web::auth::registry::Access::FullControl).await;
+    let mut host_local = ChannelPeer::open(&host);
+    authenticate(&mut host_local).await;
+    let mut view = Peer::open(&host);
+    authenticate_signed(&mut view, dir.path(), "view-device", "view-credential", crate::web::auth::registry::Access::ViewOnly).await;
+    let mut legacy = Peer::open(&host);
+    legacy.wait_event("authChallenge").await;
+    assert_eq!(request(&mut legacy, "legacy-auth", "authenticate", super::wire::authenticate_payload()).await["ok"], true);
+
+    let mut pending_wire = Peer::open(&host);
+    let challenge = pending_wire.wait_event("authChallenge").await;
+    assert_eq!(request(&mut pending_wire, "pending-auth", "authenticate", pending.payload(&challenge["payload"])).await["ok"], true);
+
+    assert_eq!(
+        request(&mut admin, "bad-approve", "devices.approve", json!({"deviceId":"approval-target","approvalCode":"654321","access":"full-control"})).await,
+        json!({"id":"bad-approve","ok":false,"err":{"code":"DEVICE_APPROVAL_CODE_INVALID","message":"approval code does not match"}})
+    );
+    let approved = request(&mut admin, "approve", "devices.approve", json!({"deviceId":"approval-target","approvalCode":"123456","access":"full-control"})).await;
+    assert_eq!(approved["ok"], true, "{approved}");
+    assert_eq!(approved["payload"]["id"], "approval-target");
+    assert_eq!(approved["payload"]["approval"], "approved");
+    assert_eq!(approved["payload"]["access"], "full-control");
+    assert_eq!(approved["payload"]["revoked"], false);
+    assert!(approved["payload"].get("publicSpki").is_none());
+    assert!(approved["payload"].get("credentialHash").is_none());
+
+    for event in [admin.wait_event("device.approved").await, host_local.wait_event("device.approved").await] {
+        assert_eq!(event["payload"], json!({"deviceId":"approval-target","access":"full-control"}));
+    }
+    view.read_for(Duration::from_millis(100)).await;
+    legacy.read_for(Duration::from_millis(100)).await;
+    pending_wire.read_for(Duration::from_millis(100)).await;
+    assert!(view.events_of("device.approved").is_empty());
+    assert!(legacy.events_of("device.approved").is_empty());
+    assert!(pending_wire.events_of("device.approved").is_empty());
+
+    // Approval deliberately does not upgrade the already-authenticated pending
+    // socket: it must prove possession again on a fresh authentication.
+    assert_eq!(
+        request(&mut pending_wire, "still-pending", "devices.list", json!({})).await["err"]["code"],
+        "DEVICE_PENDING"
+    );
+    let mut reauthed = Peer::open(&host);
+    let challenge = reauthed.wait_event("authChallenge").await;
+    assert_eq!(request(&mut reauthed, "reauth", "authenticate", pending.payload(&challenge["payload"])).await["ok"], true);
+
+    let approved_reject = request(&mut admin, "reject-approved", "devices.reject", json!({"deviceId":"approval-target"})).await;
+    assert_eq!(approved_reject["err"]["code"], "DEVICE_NOT_PENDING");
+    let rejected = request(&mut admin, "reject", "devices.reject", json!({"deviceId":"reject-target"})).await;
+    assert_eq!(rejected, json!({"id":"reject","ok":true,"payload":{"deviceId":"reject-target","rejected":true}}));
+    let mut rejected_wire = Peer::open(&host);
+    let challenge = rejected_wire.wait_event("authChallenge").await;
+    let refused = request(&mut rejected_wire, "rejected-auth", "authenticate", rejected_pending.payload(&challenge["payload"])).await;
+    assert_eq!(refused["ok"], false, "{refused}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn devices_revoke_disconnects_only_that_device_and_scopes_revoked_event() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = pairing_host(dir.path());
+    let mut admin = Peer::open(&host);
+    authenticate_signed(&mut admin, dir.path(), "admin-device", "admin-credential", crate::web::auth::registry::Access::FullControl).await;
+    let mut target = Peer::open(&host);
+    authenticate_signed(&mut target, dir.path(), "target-device", "target-credential", crate::web::auth::registry::Access::FullControl).await;
+    let mut survivor = Peer::open(&host);
+    authenticate_signed(&mut survivor, dir.path(), "survivor-device", "survivor-credential", crate::web::auth::registry::Access::FullControl).await;
+    let mut view = Peer::open(&host);
+    authenticate_signed(&mut view, dir.path(), "view-device", "view-credential", crate::web::auth::registry::Access::ViewOnly).await;
+    let mut host_local = ChannelPeer::open(&host);
+    authenticate(&mut host_local).await;
+    let mut legacy = Peer::open(&host);
+    legacy.wait_event("authChallenge").await;
+    assert_eq!(request(&mut legacy, "legacy-auth", "authenticate", super::wire::authenticate_payload()).await["ok"], true);
+    let pending = crate::web::auth::challenge::register_signed_test_device(
+        dir.path(), "pending-revoke-recipient", "pending-credential", crate::web::auth::registry::Approval::Pending,
+    );
+    let mut pending_wire = Peer::open(&host);
+    let challenge = pending_wire.wait_event("authChallenge").await;
+    assert_eq!(
+        request(&mut pending_wire, "pending-auth", "authenticate", pending.payload(&challenge["payload"])).await["ok"],
+        true
+    );
+
+    let revoked = request(&mut admin, "revoke", "devices.revoke", json!({"deviceId":"target-device"})).await;
+    assert_eq!(revoked, json!({"id":"revoke","ok":true,"payload":{"deviceId":"target-device","revoked":true}}));
+    assert_eq!(target.wait_close().await, Some((4001, "DEVICE_REVOKED".to_string())));
+    assert_eq!(admin.wait_event("device.revoked").await["payload"], json!({"deviceId":"target-device"}));
+    assert_eq!(survivor.wait_event("device.revoked").await["payload"], json!({"deviceId":"target-device"}));
+    assert_eq!(host_local.wait_event("device.revoked").await["payload"], json!({"deviceId":"target-device"}));
+    view.read_for(Duration::from_millis(100)).await;
+    legacy.read_for(Duration::from_millis(100)).await;
+    pending_wire.read_for(Duration::from_millis(100)).await;
+    assert!(view.events_of("device.revoked").is_empty());
+    assert!(legacy.events_of("device.revoked").is_empty());
+    assert!(pending_wire.events_of("device.revoked").is_empty());
+
+    let ping = request(&mut survivor, "survivor-ping", "ping", json!({})).await;
+    assert_eq!(ping, json!({"id":"survivor-ping","ok":true,"payload":{}}));
+    let admin_ping = request(&mut admin, "admin-ping", "ping", json!({})).await;
+    assert_eq!(admin_ping["ok"], true, "{admin_ping}");
+
+    let auth = crate::web::auth::principal::RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    assert_eq!(auth.live_state("target-device"), crate::web::auth::principal::LiveDeviceState::Revoked);
+    assert_eq!(auth.live_state("survivor-device"), crate::web::auth::principal::LiveDeviceState::Approved);
+}
+
+#[tokio::test(start_paused = true)]
+async fn devices_self_revoke_is_permitted_and_closes_the_calling_socket() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = pairing_host(dir.path());
+    let mut device = Peer::open(&host);
+    authenticate_signed(&mut device, dir.path(), "self-device", "self-credential", crate::web::auth::registry::Access::FullControl).await;
+    send_request(&device, "self-revoke", "devices.revoke", json!({"deviceId":"self-device"}));
+    let reply = device.wait_reply("self-revoke").await;
+    assert_eq!(reply, json!({"id":"self-revoke","ok":true,"payload":{"deviceId":"self-device","revoked":true}}));
+    device.read_for(Duration::from_millis(1_100)).await;
+    assert_eq!(device.wait_close().await, Some((4001, "DEVICE_REVOKED".to_string())));
+    let auth = crate::web::auth::principal::RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    assert_eq!(auth.live_state("self-device"), crate::web::auth::principal::LiveDeviceState::Revoked);
+}
+
+#[tokio::test(start_paused = true)]
+async fn ws_live_state_watchdog_closes_a_revoked_device_without_touching_the_survivor() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = pairing_host(dir.path());
+    let mut target = Peer::open(&host);
+    authenticate_signed(&mut target, dir.path(), "watchdog-target", "target-credential", crate::web::auth::registry::Access::FullControl).await;
+    let mut survivor = Peer::open(&host);
+    authenticate_signed(&mut survivor, dir.path(), "watchdog-survivor", "survivor-credential", crate::web::auth::registry::Access::FullControl).await;
+
+    let registry = crate::web::auth::principal::RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    registry.revoke("watchdog-target").unwrap();
+    target.read_for(Duration::from_millis(1_100)).await;
+    assert_eq!(target.wait_close().await, Some((4001, "DEVICE_REVOKED".to_string())));
+    let ping = request(&mut survivor, "survivor-after-watchdog", "ping", json!({})).await;
+    assert_eq!(ping, json!({"id":"survivor-after-watchdog","ok":true,"payload":{}}));
 }

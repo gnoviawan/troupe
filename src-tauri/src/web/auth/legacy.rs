@@ -90,6 +90,7 @@ impl RemoteAuth {
                 device.access = Access::ViewOnly;
             }
             device.approval = Approval::Approved;
+            device.approval_code_hash = None;
             let device = device.clone();
             persist_replacement(&mut registry, self.dir(), next)?;
             log::info!("Remote legacy token enrollment reused a proven device key");
@@ -108,6 +109,7 @@ impl RemoteAuth {
             public_spki: public_spki.to_string(),
             credential_hash: credential.hash(),
             revoked: false,
+            approval_code_hash: None,
             origin: DeviceOrigin::LegacyEnrolled,
         };
         let mut next = registry.clone();
@@ -165,6 +167,7 @@ impl RemoteAuth {
             public_spki: String::new(),
             credential_hash: credential.hash(),
             revoked: false,
+            approval_code_hash: None,
             origin: DeviceOrigin::Compat,
         };
         let mut next = registry.clone();

@@ -71,6 +71,8 @@ mod chat_reads;
 mod claude_accounts;
 mod codex_accounts;
 mod commands;
+mod devices;
+mod push;
 mod dispatch;
 mod import_session;
 mod lifecycle;
@@ -98,6 +100,7 @@ use chat_reads::*;
 use claude_accounts::*;
 use codex_accounts::*;
 use commands::*;
+use devices::*;
 use dispatch::*;
 use import_session::*;
 use lifecycle::*;
@@ -723,3 +726,5 @@ mod spawn_rejection_tests;
 mod ssh_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod push_tests;

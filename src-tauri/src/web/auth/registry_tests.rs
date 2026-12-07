@@ -9,7 +9,7 @@ fn credentials_and_revoke() {
     changed[0] = if changed[0] == b'A' { b'B' } else { b'A' };
     assert!(!Credential::verify(std::str::from_utf8(&changed).unwrap(), &credential.hash()));
     let mut registry = DeviceRegistry::load(dir.path()).unwrap();
-    registry.upsert(dir.path(), Device { id: "device-1".into(), name: "Phone".into(), platform: "web".into(), first_seen: 1, last_seen: 2, access: Access::ViewOnly, approval: Approval::Pending, public_spki: "secret-key".into(), credential_hash: credential.hash(), revoked: false, origin: crate::web::auth::registry::DeviceOrigin::Paired }).unwrap();
+    registry.upsert(dir.path(), Device { id: "device-1".into(), name: "Phone".into(), platform: "web".into(), first_seen: 1, last_seen: 2, access: Access::ViewOnly, approval: Approval::Pending, public_spki: "secret-key".into(), credential_hash: credential.hash(), revoked: false, approval_code_hash: None, origin: crate::web::auth::registry::DeviceOrigin::Paired }).unwrap();
     registry.revoke(dir.path(), "device-1").unwrap();
     let loaded = DeviceRegistry::load(dir.path()).unwrap();
     assert!(loaded.devices[0].revoked);
@@ -42,6 +42,7 @@ fn stale_registry_generation_loads_empty() {
             public_spki: "public".into(),
             credential_hash: "hash".into(),
             revoked: false,
+            approval_code_hash: None,
             origin: crate::web::auth::registry::DeviceOrigin::Paired,
         }],
     };
@@ -67,6 +68,7 @@ fn previous_version_without_origin_loads_as_paired() {
         public_spki: "public".into(),
         credential_hash: "hash".into(),
         revoked: false,
+        approval_code_hash: None,
         origin: DeviceOrigin::Paired,
     }).unwrap();
     let path = dir.path().join("remote/devices.json");
@@ -94,6 +96,7 @@ fn compat_public_projection_requires_token_rotation() {
         public_spki: String::new(),
         credential_hash: "hash".into(),
         revoked: false,
+        approval_code_hash: None,
         origin: DeviceOrigin::Compat,
     }).unwrap();
 

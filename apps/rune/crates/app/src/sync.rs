@@ -65,6 +65,10 @@ pub(crate) enum Pending {
     ReadSnoozes,
     /// Mention recents for one `(project, cwd)` partition; `legacy` reads the unscoped key.
     ReadMentionRecents { partition: String, legacy: bool },
+    /// A composer's saved draft (`chat-draft/…`, `last-launch-draft/…`).
+    ReadDraft(crate::composer::Host),
+    /// A saved draft's write or delete.
+    WriteDraft(crate::composer::Host),
     WriteShared(Shared),
     ListChats,
     /// An index reload the ACP store asked for (`RefreshSessionIndex`).
@@ -649,6 +653,8 @@ impl State {
                 Err(e) => self.snoozes_unread(&e.code),
             },
             Pending::ReadMentionRecents { partition, legacy } => self.mention_recents_read(partition, legacy, result),
+            Pending::ReadDraft(host) => self.saved_draft_read(host, result),
+            Pending::WriteDraft(host) => self.saved_draft_written(host, result),
             Pending::ReadShared(shared) => match result {
                 Ok(reply) => {
                     let revision = reply

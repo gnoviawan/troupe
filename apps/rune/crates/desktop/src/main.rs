@@ -10,6 +10,9 @@
 //! Opened by the classic app (`TROUPE_CLASSIC_EXE`), it offers the way back (`switch_back`).
 
 #![deny(unsafe_code)]
+// A release build on Windows is a GUI app: a console one gets a console window of its own when
+// Explorer or the classic app starts it. Its log goes to the file (`logs`) either way.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod data_lock;
 mod launcher;
@@ -66,6 +69,7 @@ fn main() {
         return;
     }
     rune::set_app_id("troupe-rune");
+    set_app_icon();
     // The instance id canonicalizes the folder, which needs it to exist.
     if let Err(e) = std::fs::create_dir_all(&paths.data_dir) {
         log::warn!("[startup] cannot create {}: {e}", paths.data_dir.display());
@@ -99,6 +103,17 @@ fn main() {
     rune::fast_exit(stop_server);
     app.run();
     stop_server();
+}
+
+/// The window's, taskbar's and Dock's icon. On Windows it is the exe's icon resource, which
+/// `build.rs` embeds as id 1; a bare macOS binary has no bundle icon, so it gets the PNG.
+fn set_app_icon() {
+    #[cfg(target_os = "windows")]
+    rune::set_app_icon_resource(1);
+    #[cfg(target_os = "macos")]
+    if let Err(e) = rune::set_app_icon(include_bytes!("../../../../../src-tauri/icons/icon.png").as_slice()) {
+        log::warn!("[startup] no app icon: {e}");
+    }
 }
 
 static CONTROL: Mutex<Option<Control>> = Mutex::new(None);

@@ -264,6 +264,12 @@ export type DeviceApproval = 'pending' | 'approved' | 'rejected'
 
 export const DeviceApprovalValues = ['pending', 'approved', 'rejected'] as const
 
+/** `device.approved` event payload. */
+export type DeviceApprovedEvent = {
+  access: DeviceAccess
+  deviceId: string
+}
+
 /** The write and host-local capabilities resolved for one authenticated socket. */
 export type DeviceAuthCapabilities = {
   hostLocal: boolean
@@ -341,6 +347,49 @@ export type DevicePublic = {
   platform: string
   requiresTokenRotation?: boolean
   revoked: boolean
+}
+
+/** `device.revoked` event payload. */
+export type DeviceRevokedEvent = {
+  deviceId: string
+}
+
+/**
+ * `devices.approve` request payload. `approval_code` is the six-digit
+ * human-comparison code issued at pairing, not an authentication secret.
+ */
+export type DevicesApprovePayload = {
+  access: DeviceAccess
+  approvalCode: string
+  deviceId: string
+}
+
+/** `devices.list` request payload: no fields. */
+export type DevicesListPayload = Record<string, never>
+
+/** `devices.list` reply payload: public device records only. */
+export type DevicesListReply = Array<DevicePublic>
+
+/** `devices.reject` request payload. */
+export type DevicesRejectPayload = {
+  deviceId: string
+}
+
+/** `devices.reject` reply payload. */
+export type DevicesRejectReply = {
+  deviceId: string
+  rejected: true
+}
+
+/** `devices.revoke` request payload. */
+export type DevicesRevokePayload = {
+  deviceId: string
+}
+
+/** `devices.revoke` reply payload. */
+export type DevicesRevokeReply = {
+  deviceId: string
+  revoked: true
 }
 
 /** One debounced batch of changed paths under the project root. */
@@ -457,6 +506,40 @@ export type PromptCapabilities = {
   image?: boolean
   [key: string]: unknown
 }
+
+export type PushConfigPayload = Record<string, never>
+
+export type PushConfigReply = {
+  publicKey: string
+  supported: true
+}
+
+export type PushKeys = {
+  auth: string
+  p256dh: string
+}
+
+export type PushSubscribePayload = {
+  hideContent: boolean
+  origin: string
+  subscription: PushSubscription
+}
+
+export type PushSubscribeReply = {
+  id: string
+}
+
+export type PushSubscription = {
+  endpoint: string
+  expirationTime?: number
+  keys: PushKeys
+}
+
+export type PushUnsubscribePayload = {
+  id: string
+}
+
+export type PushUnsubscribeReply = Record<string, never>
 
 /**
  * `record_agent_switch` request payload: the host appends one durable
@@ -1268,6 +1351,8 @@ export type WsEventType =
   | 'authChallenge'
   | 'routes.changed'
   | 'device.paired'
+  | 'device.approved'
+  | 'device.revoked'
 
 export const WsEventTypeValues = [
   'agent_spawned',
@@ -1308,7 +1393,9 @@ export const WsEventTypeValues = [
   'antigravity_limit_action',
   'authChallenge',
   'routes.changed',
-  'device.paired'
+  'device.paired',
+  'device.approved',
+  'device.revoked'
 ] as const
 
 /**
@@ -1383,6 +1470,13 @@ export type WsRequestType =
   | 'authenticate'
   | 'get_auth_status'
   | 'pairing.create'
+  | 'push.config'
+  | 'push.subscribe'
+  | 'push.unsubscribe'
+  | 'devices.list'
+  | 'devices.revoke'
+  | 'devices.approve'
+  | 'devices.reject'
   | 'authenticate_agent'
   | 'logout_agent'
   | 'delete_agent_session'
@@ -1516,6 +1610,13 @@ export const WsRequestTypeValues = [
   'authenticate',
   'get_auth_status',
   'pairing.create',
+  'push.config',
+  'push.subscribe',
+  'push.unsubscribe',
+  'devices.list',
+  'devices.revoke',
+  'devices.approve',
+  'devices.reject',
   'authenticate_agent',
   'logout_agent',
   'delete_agent_session',
