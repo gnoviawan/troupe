@@ -168,6 +168,41 @@ describe('WsAcpTransport device challenge wire order', () => {
     transport.dispose()
   })
 
+  it('persists the server device id and sends it on credential re-authentication', async () => {
+    ScriptSocket.openScript = [{ type: 'events', events: [authRequiredFrame, authChallengeFrame] }]
+    const firstTransport = new WsAcpTransport({
+      url: 'ws://test/ws',
+      WebSocketImpl: ScriptSocket as unknown as typeof WebSocket,
+      savedHost: null
+    })
+    await firstTransport.connect()
+    const enrolledPayload = authenticatePayload()
+    expect(enrolledPayload.deviceId).not.toBe('server-device-1')
+    expect(credentialRecords.get('host-a')).toEqual(
+      expect.objectContaining({ credential: 'server-credential', deviceId: 'server-device-1' })
+    )
+    firstTransport.dispose()
+
+    const secondTransport = new WsAcpTransport({
+      url: 'ws://test/ws',
+      WebSocketImpl: ScriptSocket as unknown as typeof WebSocket,
+      savedHost: null
+    })
+    await secondTransport.connect()
+
+    const reauth = socket(1).sent.find((frame) => frame.type === 'authenticate')?.payload
+    expect(reauth).toMatchObject({
+      version: 2,
+      credential: 'server-credential',
+      deviceId: 'server-device-1',
+      publicSpki: enrolledPayload.publicSpki,
+      clientInstanceId: enrolledPayload.clientInstanceId,
+      protocolVersion: WS_PROTOCOL_VERSION
+    })
+    expect(reauth?.token).toBeUndefined()
+    secondTransport.dispose()
+  })
+
   it('falls back to the legacy payload only after the bounded old-server wait', async () => {
     vi.useFakeTimers()
     ScriptSocket.openScript = [authRequiredFrame]

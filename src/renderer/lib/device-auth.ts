@@ -47,7 +47,10 @@ export class DeviceAuth {
     const secret = this.record.credential ?? this.pairing?.code ?? (alternate ? null : token)
     if (!secret) throw new Error('Device credential required')
     return {
-      ...buildAuthenticatePayload(),
+      ...buildAuthenticatePayload(
+        undefined,
+        this.record.credential ? this.record.deviceId : undefined
+      ),
       version: 2,
       publicSpki: this.record.publicSpki,
       signature: await signDeviceChallenge(this.record, challenge, secret),
@@ -77,11 +80,19 @@ export class DeviceAuth {
     }
   }
 
-  async enrolled(reply: { credential?: string }): Promise<void> {
-    if (!reply.credential || !this.record || !this.hostId) return
-    this.record.credential = reply.credential
-    await saveDeviceCredential(this.hostId, this.record)
-    this.pairing = null
+  async enrolled(reply: { credential?: string; device?: { id?: unknown } }): Promise<void> {
+    if (!this.record || !this.hostId) return
+    let changed = false
+    if (typeof reply.device?.id === 'string' && reply.device.id.length > 0) {
+      this.record.deviceId = reply.device.id
+      changed = true
+    }
+    if (reply.credential) {
+      this.record.credential = reply.credential
+      this.pairing = null
+      changed = true
+    }
+    if (changed) await saveDeviceCredential(this.hostId, this.record)
   }
 }
 

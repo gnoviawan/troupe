@@ -12,9 +12,6 @@ vi.mock('./device-credential-store', () => ({
   saveDeviceCredential: vi.fn(),
   clearDeviceCredential: vi.fn()
 }))
-vi.mock('./web-client-identity', () => ({
-  buildAuthenticatePayload: (token?: string) => (token ? { token } : {})
-}))
 const challenge = {
   version: 2,
   hostId: 'host-a',
@@ -33,13 +30,23 @@ it('enrolls once then sends only credential on alternate routes', async () => {
   const first = await auth.payload(challenge, 'legacy-secret')
   expect(first.token).toBe('legacy-secret')
   expect(first.version).toBe(2)
-  await auth.enrolled({ credential: 'device-secret' })
+  await auth.enrolled({
+    credential: 'device-secret',
+    device: { id: 'server-device-1' }
+  })
   const next = await auth.payload(challenge, 'legacy-secret', true)
   expect(next.credential).toBe('device-secret')
   expect(next.token).toBeUndefined()
+  expect(next.deviceId).toBe('server-device-1')
+  expect(next.protocolVersion).toEqual(expect.any(Number))
+  expect(next.clientInstanceId).toEqual(expect.any(String))
   expect(saveDeviceCredential).toHaveBeenLastCalledWith(
     'host-a',
-    expect.objectContaining({ credential: 'device-secret', hostPublicSpki: 'aG9zdA' })
+    expect.objectContaining({
+      credential: 'device-secret',
+      deviceId: 'server-device-1',
+      hostPublicSpki: 'aG9zdA'
+    })
   )
   await auth.refused('DEVICE_REVOKED')
   expect(clearDeviceCredential).toHaveBeenCalledWith('host-a')
@@ -51,10 +58,17 @@ it('never enrolls an alternate route with a token', async () => {
   expect(saveDeviceCredential).not.toHaveBeenCalled()
 })
 it('keeps legacy access without WebCrypto', async () => {
-  vi.stubGlobal('crypto', {})
-  expect(await new DeviceAuth().payload(challenge, 'legacy-secret')).toEqual({
-    token: 'legacy-secret'
+  vi.stubGlobal('crypto', {
+    getRandomValues: webcrypto.getRandomValues.bind(webcrypto)
   })
+  expect(await new DeviceAuth().payload(challenge, 'legacy-secret')).toEqual(
+    expect.objectContaining({
+      token: 'legacy-secret',
+      protocolVersion: expect.any(Number),
+      deviceId: expect.any(String),
+      clientInstanceId: expect.any(String)
+    })
+  )
   await expect(new DeviceAuth().payload(challenge, 'legacy-secret', true)).rejects.toThrow(
     'secureContextRequired'
   )

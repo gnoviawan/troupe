@@ -12,6 +12,8 @@ export interface DeviceCredential {
   publicSpki: string
   hostPublicSpki?: string
   credential?: string
+  /** Server-assigned registry id for this key on this host. */
+  deviceId?: string
 }
 
 export type DeviceSecurityState = 'ready' | 'secureContextRequired'
