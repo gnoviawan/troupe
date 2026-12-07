@@ -250,6 +250,11 @@ impl State {
         let end = draft.edit.text.len();
         draft.edit.set_caret(end);
         self.composer_changed(&host);
+        // A skill pill's path comes from the project's skills list, which is otherwise only
+        // listed when `/` is typed: list it now so the restored draft can be sent.
+        if value.contains(ui::composer::doc::SKILL_START) {
+            self.fetch_skills_for(self.root_of(&host).unwrap_or_default());
+        }
     }
 
     /// The user edited `host`'s composer (`composer_changed`): before its saved draft is
@@ -265,5 +270,33 @@ impl State {
         let saved = self.composer.saved.by_host.entry(host.clone()).or_default();
         saved.seeded = true;
         saved.waiting = None;
+    }
+
+    /// A send with a skill pill whose path is unknown (a restored draft keeps only the name)
+    /// waits for the project's skills list, as a send with note pills waits for the notes:
+    /// the draft stays and a toast says so. A failed or never-asked list is asked again.
+    pub(crate) fn skills_ready_for(&mut self, host: &Host, token_text: &str) -> bool {
+        if !token_text.contains(ui::composer::doc::SKILL_START) {
+            return true;
+        }
+        let root = self.root_of(host).unwrap_or_default();
+        let listed = self.composer.skills.contains_key(&root) && !self.composer.skills_loading.contains(&root);
+        if listed {
+            return true;
+        }
+        let known = self.skill_paths(host);
+        let unresolved = self.draft(host).is_some_and(|d| {
+            field::doc_of(&d.edit).pills().any(|p| match p {
+                ui::composer::Pill::Skill { name, path } => path.is_empty() && !known.iter().any(|(n, p)| n == name && !p.is_empty()),
+                _ => false,
+            })
+        });
+        if !unresolved {
+            return true;
+        }
+        self.fetch_skills_for(root);
+        log::info!("[composer] send waits for the skills list");
+        self.toasts.push(self.now, ui::overlay::ToastKind::Message, "Skills are still loading", Some("Try again in a moment"));
+        false
     }
 }

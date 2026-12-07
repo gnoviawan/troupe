@@ -667,7 +667,7 @@ impl State {
         if self.draft(host).is_some_and(|d| !d.edit.text.trim().is_empty() || !d.attachments.is_empty()) {
             self.start_auto_resume(session);
         }
-        if !self.notes_ready_for(session, &token_text) {
+        if !self.notes_ready_for(session, &token_text) || !self.skills_ready_for(host, &token_text) {
             return;
         }
         let chats = match self.mention_contexts(host, &token_text) {

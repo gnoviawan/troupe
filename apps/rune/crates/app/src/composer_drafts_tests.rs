@@ -389,3 +389,25 @@ fn typing_while_a_write_is_out_is_saved_as_soon_as_the_reply_lands_once_its_paus
     let writes: Vec<Value> = calls(&s, WsRequestType::StoreWrite).into_iter().map(|(_, _, v)| v).collect();
     assert_eq!(writes, [json!("one"), json!("one two")], "sent on the first poll after the reply, not 400 ms later");
 }
+
+#[test]
+fn a_restored_skill_pill_lists_the_skills_and_send_waits_for_them() {
+    let (mut s, host) = chat();
+    show(&s, &host);
+    s.composer_drafts_tick();
+    let token = ui::composer::Pill::Skill { name: "tidy".into(), path: String::new() }.token();
+    answer_read(&mut s, Some(&format!("{token} please")));
+    let root = s.root_of(&host).unwrap_or_default();
+    assert!(s.composer.skills_loading.contains(&root), "the restore lists the project's skills");
+
+    let prompts = |s: &State| s.sync.sent.iter().filter(|c| matches!(c, Command::Call { kind: WsRequestType::SendPrompt, .. })).count();
+    s.composer_send(&host);
+    assert_eq!(prompts(&s), 0, "no send while the skills list is out");
+    assert!(s.toasts.visible().iter().any(|t| t.title == "Skills are still loading"));
+    assert_eq!(text(&s, &host), format!("{token} please"), "the draft stays");
+
+    s.skills_listed(root, Ok(json!([{ "name": "tidy", "description": "", "path": "/skills/tidy/SKILL.md" }])));
+    s.composer_send(&host);
+    assert_eq!(prompts(&s), 1, "the restored draft sends once its skill's path is known");
+    assert!(!s.toasts.visible().iter().any(|t| t.title.contains("missing a path")));
+}
