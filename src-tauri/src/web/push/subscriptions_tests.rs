@@ -1,5 +1,5 @@
 use super::subscriptions::*;
-use crate::web::auth::{principal::DevicePrincipal, registry::{Access, Approval, Device, DeviceOrigin}};
+use crate::web::auth::{principal::{DevicePrincipal, RemoteAuth}, registry::{Access, Approval, Device, DeviceOrigin}};
 fn fixture() -> (tempfile::TempDir, std::sync::Arc<RemoteAuth>, DevicePrincipal) {
     let dir = tempfile::tempdir().unwrap();
     let auth = RemoteAuth::shared(dir.path().into()).unwrap();
