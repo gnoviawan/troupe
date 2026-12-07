@@ -653,30 +653,11 @@ impl State {
         self.composer.skills.get(&root).into_iter().flatten().map(|s| (s.name.clone(), s.path.clone())).collect()
     }
 
-    /// Send a chat's draft through the model (`ChatInputBar.submit`).
-    pub fn composer_send(&mut self, host: &Host) {
-        let Host::Chat(session) = host else {
-            self.launch_from(host);
-            return;
-        };
-        if !self.chat.loaded.contains(session) {
-            log::warn!("[composer] send to {session} before its transcript loaded; kept the draft");
-            return;
-        }
-        let token_text = self.draft(host).map(|draft| field::doc_of(&draft.edit).display_text()).unwrap_or_default();
-        // A send into a stopped chat resumes it first (`handleSend`); the prompt queues behind
-        // the reopen.
-        if self.draft(host).is_some_and(|d| !d.edit.text.trim().is_empty() || !d.attachments.is_empty()) {
-            self.start_auto_resume(session);
-        }
-        if !self.notes_ready_for(session, &token_text) {
-            return;
-        }
-        let chats = match self.mention_contexts(host, &token_text) {
-            MentionContexts::Ready(chats) => chats,
-            MentionContexts::Waiting => return,
-        };
-        let Some(draft) = self.draft(host) else { return };
+    /// A chat draft's send as `ChatInputBar.submit` builds it: pruned note pills, skills,
+    /// mentioned chats' `chats`, the attachments, and each live note's body block.
+    pub(crate) fn compose_chat_send(&self, session: &str, chats: Option<&ui::composer::ChatContexts>) -> Result<Option<Send>, String> {
+        let host = Host::Chat(session.to_owned());
+        let Some(draft) = self.draft(&host) else { return Ok(None) };
         let mut doc = field::doc_of(&draft.edit);
         let notes = self.notes_of(session).to_vec();
         // `pruneNoteTokens`: a pill whose note was deleted never reaches the wire or bubble.
@@ -685,16 +666,11 @@ impl State {
             _ => true,
         });
         let note_blocks = ui::composer::send::resolve_note_contexts(&doc.display_text(), &notes);
-        let skills = self.skill_paths(host);
-        let send = match ui::composer::compose(&doc, &skills, chats.as_ref(), &draft.attachments) {
-            Ok(Some(send)) => send,
-            Ok(None) => return,
-            Err(e) => {
-                self.toast_error(&e.to_string(), "");
-                return;
-            }
+        let skills = self.skill_paths(&host);
+        let Some(send) = ui::composer::compose(&doc, &skills, chats, &draft.attachments).map_err(|e| e.to_string())? else {
+            return Ok(None);
         };
-        let send = if note_blocks.is_empty() {
+        Ok(Some(if note_blocks.is_empty() {
             send
         } else {
             // `resolveNoteContexts`: the inline `(note: … [troupe-note:id])` stays in the wire
@@ -723,9 +699,42 @@ impl State {
                     Send::Blocks { wire, display }
                 }
             }
+        }))
+    }
+
+    /// Send a chat's draft through the model (`ChatInputBar.submit`).
+    pub fn composer_send(&mut self, host: &Host) {
+        let Host::Chat(session) = host else {
+            self.launch_from(host);
+            return;
+        };
+        if !self.chat.loaded.contains(session) {
+            log::warn!("[composer] send to {session} before its transcript loaded; kept the draft");
+            return;
+        }
+        let token_text = self.draft(host).map(|draft| field::doc_of(&draft.edit).display_text()).unwrap_or_default();
+        // A send into a stopped chat resumes it first (`handleSend`); the prompt queues behind
+        // the reopen.
+        if self.draft(host).is_some_and(|d| !d.edit.text.trim().is_empty() || !d.attachments.is_empty()) {
+            self.start_auto_resume(session);
+        }
+        if !self.notes_ready_for(session, &token_text) {
+            return;
+        }
+        let chats = match self.mention_contexts(host, &token_text) {
+            MentionContexts::Ready(chats) => chats,
+            MentionContexts::Waiting => return,
+        };
+        let send = match self.compose_chat_send(session, chats.as_ref()) {
+            Ok(Some(send)) => send,
+            Ok(None) => return,
+            Err(e) => {
+                self.toast_error(&e, "");
+                return;
+            }
         };
         // An empty chat's first send applies its working-copy pick (`sendFromChatStart`).
-        let send = match self.send_from_chat_start(session, send) {
+        let send = match self.send_from_chat_start(session, send, chats) {
             crate::chat_start_pick::StartSend::Normal(send) => send,
             crate::chat_start_pick::StartSend::Restarted | crate::chat_start_pick::StartSend::Blocked => return,
         };

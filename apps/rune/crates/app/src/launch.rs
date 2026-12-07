@@ -484,11 +484,15 @@ impl State {
     /// The launch's send again, after the launcher's images were linked by path: None where
     /// nothing changed (the web), Err when a temp file could not be written.
     fn relink_launch_images(&mut self, launch: &Launch) -> Result<Option<Send>, ()> {
-        // An empty chat starting again relinks its own draft's images, never the launcher's.
-        let host = match &launch.replaces {
-            Some(old) => Host::Chat(old.clone()),
-            None => Host::Launcher(launch.project_id.clone()),
-        };
+        // An empty chat starting again relinks its own draft's images, never the launcher's,
+        // and composes as its Send did: notes, skills and mentioned chats ride along.
+        if let Some(old) = &launch.replaces {
+            if !self.link_launcher_images(&Host::Chat(old.clone()))? {
+                return Ok(None);
+            }
+            return Ok(self.compose_chat_send(old, self.composer.launch_chats.as_ref()).ok().flatten());
+        }
+        let host = Host::Launcher(launch.project_id.clone());
         if !self.link_launcher_images(&host)? {
             return Ok(None);
         }

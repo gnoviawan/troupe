@@ -96,13 +96,44 @@ impl State {
         let Some(crate::controls::SavedPicks::Read(saved)) = self.chat.saved_picks.get(&config) else { return None };
         let worktree = saved.get("isolationMode").and_then(serde_json::Value::as_str) == Some("worktree");
         let base = saved.get("baseBranch").and_then(serde_json::Value::as_str).filter(|b| worktree && !b.is_empty())?;
-        // A saved base the local branches no longer have falls back to the default, as the
-        // launcher's restore does.
+        Some(self.live_base(project, base.to_owned()))
+    }
+
+    /// A base the project's local branches no longer have falls back to the default base, as
+    /// the launcher's restore does. Until the list is read the base is kept.
+    fn live_base(&self, project: &str, base: String) -> String {
         let branches = self.worktrees.picks.get(project).map(|p| p.branches.as_slice()).unwrap_or_default();
-        if !branches.is_empty() && !branches.iter().any(|b| b == base) {
-            return self.default_base(project).or_else(|| Some(base.to_owned()));
+        if !branches.is_empty() && !branches.contains(&base) {
+            return self.default_base(project).unwrap_or(base);
         }
-        Some(base.to_owned())
+        base
+    }
+
+    /// Whether the project's local branches were read, so a New pick's base is checked.
+    fn branches_read(&self, project: &str) -> bool {
+        self.worktrees.picks.get(project).is_some_and(|p| p.branches_read)
+    }
+
+    /// The first sends that waited for `project`'s branch list go on, unless their draft
+    /// changed meanwhile (the user sends again then).
+    pub(crate) fn resume_start_sends(&mut self, project: &str) {
+        let waiting: Vec<(String, String)> = self
+            .worktrees
+            .start_waiting
+            .iter()
+            .filter(|(_, (p, _))| p == project)
+            .map(|(session, (_, text))| (session.clone(), text.clone()))
+            .collect();
+        for (session, text) in waiting {
+            self.worktrees.start_waiting.remove(&session);
+            let host = crate::composer::Host::Chat(session.clone());
+            if self.draft(&host).map(|d| d.edit.text.as_str()) != Some(text.as_str()) {
+                continue;
+            }
+            self.worktrees.start_resuming = Some(session);
+            self.composer_send(&host);
+            self.worktrees.start_resuming = None;
+        }
     }
 
     /// Whether the chat is starting again elsewhere: its replacement has not opened yet.
@@ -121,8 +152,11 @@ impl State {
     fn start_pick(&self, session: &str, project: &str) -> (StartPick, bool) {
         if let Some(pick) = self.worktrees.start_picks.get(session) {
             let mut pick = pick.clone();
-            if pick.mode == Mode::New && pick.base.is_none() {
-                pick.base = self.default_base(project);
+            if pick.mode == Mode::New {
+                pick.base = match pick.base {
+                    Some(base) => Some(self.live_base(project, base)),
+                    None => self.default_base(project),
+                };
             }
             return (pick, true);
         }
@@ -175,6 +209,10 @@ impl State {
         let admitted = self.writes_admitted();
         match act {
             WorkspaceAct::Open(menu) => {
+                if menu.is_some() && pick.mode == Mode::New {
+                    // A restored New pick's base menu needs the branch list too.
+                    self.fetch_base(&project);
+                }
                 pick.open = menu;
                 self.worktrees.start_picks.insert(session.to_owned(), pick);
                 return;
@@ -250,7 +288,7 @@ impl State {
     }
 
     /// `sendFromChatStart`: apply an empty chat's pick on its first send.
-    pub(crate) fn send_from_chat_start(&mut self, session: &str, send: Send) -> StartSend {
+    pub(crate) fn send_from_chat_start(&mut self, session: &str, send: Send, chats: Option<ui::composer::ChatContexts>) -> StartSend {
         if self.restart_pending(session) {
             // The chat is about to be replaced and deleted: nothing may go to it meanwhile.
             self.toasts.push(self.now, ui::overlay::ToastKind::Info, crate::launch::STILL_STARTING, Some("Send again once it opens."));
@@ -275,6 +313,14 @@ impl State {
             Target::NewWorktree { root, base } => (root.clone(), None, Some((root, base))),
         };
         let Some(project) = self.project_of(&crate::composer::Host::Chat(session.to_owned())) else { return StartSend::Normal(send) };
+        if new_base.is_some() && !self.branches_read(&project) && self.worktrees.start_resuming.as_deref() != Some(session) {
+            // A restored base may be gone: read the branch list first, then send again.
+            let text = self.draft(&crate::composer::Host::Chat(session.to_owned())).map(|d| d.edit.text.clone()).unwrap_or_default();
+            log::info!("[chat-start] an empty chat's new worktree waits for the branch list");
+            self.worktrees.start_waiting.insert(session.to_owned(), (project.clone(), text));
+            self.fetch_base(&project);
+            return StartSend::Blocked;
+        }
         let config = self.chat_config_id(session);
         let Some((config_id, stored)) = config.and_then(|id| self.composer.agents.iter().find(|a| a.id == id).map(|a| (a.id.clone(), a.raw.clone()))) else {
             log::warn!("[chat-start] an empty chat has no agent config; sent in place");
@@ -291,6 +337,9 @@ impl State {
             if new_base.is_some() { "new worktree" } else { "moved to the picked folder" }
         );
         self.composer.launching = Some(launch);
+        // The mentioned chats' contexts stay for a relink of the draft's images, as a
+        // launcher's do (`relink_launch_images`).
+        self.composer.launch_chats = chats;
         self.composer.launch_seq += 1;
         match new_base {
             Some((root, base)) => self.begin_launch_worktree(&root, &base, None),

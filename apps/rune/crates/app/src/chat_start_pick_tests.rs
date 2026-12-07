@@ -81,6 +81,22 @@ fn chat_tabs(s: &State) -> Vec<String> {
         .collect()
 }
 
+fn base_info(s: &mut State) {
+    s.worktree_replied(WorktreeFetch::BaseInfo { project: "p-a".into() }, Ok(json!({ "defaultBase": "main", "currentBranch": "main", "isDetached": false })));
+}
+
+fn branches(s: &mut State) {
+    s.worktree_replied(
+        WorktreeFetch::LaunchBranches { project: "p-a".into() },
+        Ok(json!([{ "name": "main", "isRemote": false, "isCurrent": true }, { "name": "feat", "isRemote": false, "isCurrent": false }])),
+    );
+}
+
+/// The agent's saved choice: a New worktree off `base`.
+fn saved_new(s: &mut State, base: &str) {
+    s.chat.saved_picks.insert("cfg".into(), crate::controls::SavedPicks::Read(json!({ "isolationMode": "worktree", "baseBranch": base })));
+}
+
 #[test]
 fn the_strip_starts_where_the_chat_runs() {
     let s = empty_chat("/w/alpha");
@@ -88,7 +104,7 @@ fn the_strip_starts_where_the_chat_runs() {
     let s = empty_chat(FEAT);
     let w = strip(&s);
     assert_eq!((w.mode, w.existing.as_deref()), (Mode::Existing, Some("wt-1")), "a worktree chat: that worktree");
-    let mut s = empty_chat("/w/alpha");
+    let s = empty_chat("/w/alpha");
     s.chat.start_morph.borrow_mut().insert("chat-1".into(), Morph::Done);
     assert!(matches!(s.foot(&host()), Foot::Chat { .. }), "a working chat keeps the read-only label");
 }
@@ -136,8 +152,9 @@ fn a_new_worktree_needs_a_base_then_is_made_first() {
     send(&mut s);
     assert!(calls(&s, WsRequestType::SendPrompt).is_empty() && calls(&s, WsRequestType::SpawnAgent).is_empty(), "no base: nothing sent");
     assert_eq!(s.draft(&host()).map(|d| d.edit.text.as_str()), Some("go"), "the draft stays");
-    s.worktree_replied(WorktreeFetch::BaseInfo { project: "p-a".into() }, Ok(json!({ "defaultBase": "main", "currentBranch": "main", "isDetached": false })));
+    base_info(&mut s);
     assert_eq!(strip(&s).base.as_deref(), Some("main"), "the default base fills the pick once it is read");
+    branches(&mut s);
     send(&mut s);
     let c = s.worktrees.launch.clone().expect("the worktree is made first");
     assert_eq!((c.root.as_str(), c.base.as_str()), ("/w/alpha", "main"));
@@ -158,4 +175,76 @@ fn a_pending_restart_blocks_sends_and_picks_on_the_old_chat() {
     s.composer_send(&host());
     assert!(calls(&s, WsRequestType::SendPrompt).is_empty(), "nothing goes to the chat being replaced");
     assert_eq!(calls(&s, WsRequestType::SpawnAgent).len(), 1, "no second restart");
+}
+
+/// A restored base the project no longer has: the first send reads the branch list, then
+/// makes the worktree off the default base without another press.
+#[test]
+fn a_restored_base_that_is_gone_waits_for_the_branches_and_takes_the_default() {
+    let mut s = empty_chat("/w/alpha");
+    saved_new(&mut s, "gone");
+    assert_eq!((strip(&s).mode, strip(&s).base.as_deref()), (Mode::New, Some("gone")), "the saved choice shows until the list is read");
+    send(&mut s);
+    assert!(s.worktrees.launch.is_none() && s.composer.launching.is_none(), "nothing is made before the branch list");
+    assert_eq!(s.draft(&host()).map(|d| d.edit.text.as_str()), Some("go"), "the draft stays");
+    base_info(&mut s);
+    assert!(s.worktrees.launch.is_none());
+    branches(&mut s);
+    let c = s.worktrees.launch.clone().expect("the send goes on once the branches are read");
+    assert_eq!(c.base, "main", "the default base, not the gone one");
+}
+
+/// The base menu opened on a restored pick before the list loads: once it loads, the stored
+/// pick's gone base gives way to the default too.
+#[test]
+fn a_restored_pick_stored_by_its_base_menu_is_checked_once_the_branches_load() {
+    let mut s = empty_chat("/w/alpha");
+    saved_new(&mut s, "gone");
+    s.launch_workspace_act(&host(), WorkspaceAct::Open(Some(ui::composer::view::StripMenu::Base)));
+    assert!(s.worktrees.start_picks.contains_key("chat-1"), "the menu stores the pick");
+    base_info(&mut s);
+    branches(&mut s);
+    assert_eq!(strip(&s).base.as_deref(), Some("main"));
+    send(&mut s);
+    assert_eq!(s.worktrees.launch.clone().map(|c| c.base).as_deref(), Some("main"));
+}
+
+/// While the chat starts again elsewhere, a drop or a late picker result adds nothing the
+/// replacement would then clear unsent.
+#[test]
+fn a_pending_restart_takes_no_attachments() {
+    let mut s = empty_chat("/w/alpha");
+    s.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::Existing));
+    send(&mut s);
+    assert!(s.composer_locked(&host()));
+    s.attach_files(&host(), vec![crate::composer_attach::ReadFile { name: "a.md".into(), mime: None, size: 2, bytes: b"hi".to_vec() }]);
+    assert!(s.draft(&host()).is_some_and(|d| d.attachments.is_empty()));
+}
+
+/// The replacement agent takes no images: the chat's image is linked by path, and the send
+/// keeps the note's body block the chat's Send added.
+#[test]
+fn a_relinked_restart_keeps_the_notes_the_send_carried() {
+    let mut s = empty_chat("/w/alpha");
+    s.chat.acp.agents.insert("agent-1".into(), json!({ "capabilities": { "promptCapabilities": { "image": true } } }));
+    s.notes_loaded(
+        "chat-1".into(),
+        Ok(Some(json!({ "revision": 1, "value": { "version": 1, "notes": [
+            { "id": "n1", "chatId": "chat-1", "kind": "freeform", "color": "amber", "comment": "keep me", "createdAt": 1, "updatedAt": 1 }
+        ] } }))),
+    );
+    assert_eq!(s.notes_of("chat-1").len(), 1, "the note record is read");
+    s.attach_files(&host(), vec![crate::composer_attach::ReadFile { name: "shot.png".into(), mime: Some("image/png".into()), size: 3, bytes: vec![1, 2, 3] }]);
+    s.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::Existing));
+    s.draft_mut(&host()).edit = TextEdit::new(format!("see {}", ui::composer::doc::note_token("Keep", "n1")));
+    s.composer_send(&host());
+    s.launch_spawned(Ok(Some(json!({ "agentId": "agent-2", "capabilities": { "promptCapabilities": { "image": false } }, "authMethods": [], "hostAuthReady": false }))));
+    let launch = s.composer.launching.clone().expect("the restart goes on");
+    let ui::composer::Send::Blocks { wire, .. } = &launch.send else { panic!("blocks") };
+    assert!(wire.iter().any(|b| b["type"] == "resource_link"), "the image is linked by path: {wire:?}");
+    assert!(!wire.iter().any(|b| b["type"] == "image"), "no inline image for this agent");
+    assert!(wire.iter().any(|b| b["text"].as_str().is_some_and(|t| t.contains("keep me"))), "the note's body rides along: {wire:?}");
+    if let Some(ui::composer::Attachment::FileRef { path, .. }) = s.draft(&host()).and_then(|d| d.attachments.first().cloned()) {
+        let _ = std::fs::remove_file(path);
+    }
 }

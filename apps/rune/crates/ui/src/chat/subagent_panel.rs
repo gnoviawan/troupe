@@ -345,7 +345,7 @@ pub fn panel<S: 'static>(t: &'static Tokens, state: &S, p: PanelSpec, hooks: Hoo
         .px(6.0)
         .pt(4.0)
         .items_center()
-        .child(IconActionButton::new(&i::ARROW_LEFT, "Back").size(IconActionSize::Sm).build(t).key(format!("subagent-back-{id}")).on_press(back))
+        .child(IconActionButton::new(&i::ARROW_LEFT, "Back").size(IconActionSize::Sm).build(t).key(format!("subagent-back-{}", p.session)).on_press(back))
         .child(text(place).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0).grow(1.0));
     if p.phone && p.total > 1 {
         top = top
@@ -369,7 +369,7 @@ pub fn panel<S: 'static>(t: &'static Tokens, state: &S, p: PanelSpec, hooks: Hoo
                 .size(ButtonSize::Xs)
                 .disabled(p.stopping)
                 .build(t)
-                .key(format!("subagent-stop-{id}"))
+                .key(format!("subagent-stop-{session}"))
                 .on_press(move |s: &mut S| (lenses.stop_subagent)(s, session.clone(), sub.clone())),
         );
     }

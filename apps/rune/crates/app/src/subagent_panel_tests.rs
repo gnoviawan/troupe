@@ -190,6 +190,16 @@ fn escape_closes_and_up_down_step_between_subagents() {
     assert_eq!(panel_open(&rt).as_deref(), Some(SECOND), "nothing after the last");
     key(&mut rt, Key::Up);
     assert_eq!(panel_open(&rt).as_deref(), Some(FIRST), "Up steps back");
+    // Back keeps one key across siblings, so focus on it survives a step too.
+    rt.update_if(|_, tx| {
+        tx.focus("subagent-back-chat-1", false);
+        true
+    });
+    rt.frame(0.1);
+    key(&mut rt, Key::Down);
+    assert_eq!(panel_open(&rt).as_deref(), Some(SECOND));
+    let focused = rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key);
+    assert_eq!(focused.as_deref(), Some("subagent-back-chat-1"), "focus stays on Back");
     key(&mut rt, Key::Escape);
     assert_eq!(panel_open(&rt), None, "Escape closes the panel");
 }
@@ -204,9 +214,9 @@ fn a_nested_subagent_opens_over_its_parent_and_back_returns() {
     tap(&mut rt, &format!("subagent-row-{nested}"));
     assert!(present(&rt, &format!("subagent-panel-{nested}")), "its panel opens over the parent's");
     assert_eq!(rt.state.chat.reader.subagent_stack("chat-1"), [FIRST]);
-    tap(&mut rt, &format!("subagent-back-{nested}"));
+    tap(&mut rt, "subagent-back-chat-1");
     assert_eq!(panel_open(&rt).as_deref(), Some(FIRST), "Back returns to the parent");
-    tap(&mut rt, &format!("subagent-back-{FIRST}"));
+    tap(&mut rt, "subagent-back-chat-1");
     assert_eq!(panel_open(&rt), None, "Back from the first closes the panel");
 }
 

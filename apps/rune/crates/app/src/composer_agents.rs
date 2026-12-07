@@ -116,10 +116,13 @@ impl State {
         true
     }
 
-    /// The launcher's composer while its chat starts (`composerLocked`): nothing writes into
-    /// the draft the launch is sending.
+    /// The launcher's composer while its chat starts (`composerLocked`), or an empty chat's
+    /// while it starts again elsewhere: nothing writes into the draft the launch is sending.
     pub(crate) fn composer_locked(&self, host: &Host) -> bool {
-        matches!(host, Host::Launcher(_)) && self.composer.launching.is_some()
+        match host {
+            Host::Launcher(_) => self.composer.launching.is_some(),
+            Host::Chat(session) => self.restart_pending(session),
+        }
     }
 
     /// The launcher's agent menu: `rememberLastSelectedAgent`, then back to the field. A

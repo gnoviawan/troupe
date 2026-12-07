@@ -47,6 +47,8 @@ pub struct LaunchPick {
     /// The local branches, for the base picker.
     pub branches: Vec<String>,
     pub fetched: bool,
+    /// Whether `branches` has been read.
+    pub branches_read: bool,
     /// The agent whose New choice waits for its default base: a late base saves to it only.
     pub base_owner: Option<String>,
 }
@@ -338,7 +340,7 @@ impl State {
                 if let Some(pick) = self.worktrees.picks.get_mut(project) {
                     pick.fetched = false;
                 }
-                return;
+                return self.resume_start_sends(project);
             }
         };
         let root = self.project_by_id(project).and_then(|p| p.path.clone());
@@ -361,6 +363,12 @@ impl State {
     }
 
     pub(crate) fn launch_branches_replied(&mut self, project: &str, result: Result<Value, HttpError>) {
+        self.read_launch_branches(project, result);
+        // An empty chat's first send that waited for the list goes on, read or not.
+        self.resume_start_sends(project);
+    }
+
+    fn read_launch_branches(&mut self, project: &str, result: Result<Value, HttpError>) {
         let Some(pick) = self.worktrees.picks.get_mut(project) else { return };
         let Ok(branches) = result.and_then(|v| client::http::decode::<Vec<wt::Branch>>(v)) else {
             // The next New worktree pick asks again.
@@ -368,6 +376,7 @@ impl State {
             return;
         };
         pick.branches = branches.into_iter().filter(|b| !b.is_remote).map(|b| b.name).collect();
+        pick.branches_read = true;
         // A restored branch may be gone once the list loads: use the default then.
         if let Some(base) = &pick.base
             && !pick.branches.is_empty()

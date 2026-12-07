@@ -140,6 +140,11 @@ pub struct WorktreesUi {
     /// Launchers waiting for their agent's saved picks to restore the worktree choice: project
     /// to config.
     pub restore_waiting: BTreeMap<String, String>,
+    /// Empty chats whose first send makes a worktree and waits for their project's branch
+    /// list, by session: the project and the draft's text at Send.
+    pub start_waiting: BTreeMap<String, (String, String)>,
+    /// The empty chat whose waiting send is running again: it does not wait twice.
+    pub start_resuming: Option<String>,
 }
 
 fn epoch_ms() -> f64 {
