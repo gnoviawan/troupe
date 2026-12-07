@@ -650,7 +650,6 @@ fn main() -> ExitCode {
             Arc::new(ProjectRegistry::new())
         };
         // `--browser-host`: agent browser tabs on a Chromium of this host.
-        #[cfg(unix)]
         if let Some(options) = launch.browser_host {
             if let Err(error) = termul_manager_lib::web::hosted_browser::install(
                 options,
@@ -663,10 +662,6 @@ fn main() -> ExitCode {
             {
                 warn!("troupe-server: browser host not started: {error}");
             }
-        }
-        #[cfg(not(unix))]
-        if launch.browser_host.is_some() {
-            warn!("troupe-server: --browser-host is not available on this OS yet");
         }
         // The MCP server list is one host-wide store value; a host that kept
         // one list per project file merges them into it once.
@@ -1261,7 +1256,7 @@ OPTIONS:
   Experimental:
     --browser-host                Serve the agent browser tool from a Chrome,
                                   Edge or Chromium on this host (headless,
-                                  driven over a pipe). Off by default. Tabs
+                                  driven over CDP). Off by default. Tabs
                                   cannot reach loopback or private addresses.
                                   [env: TROUPE_CHROMIUM_PATH picks the binary]
     --browser-host-allow-internal Let browser-host tabs reach loopback and

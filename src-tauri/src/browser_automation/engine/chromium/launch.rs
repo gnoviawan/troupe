@@ -1,16 +1,28 @@
-//! Finding a Chromium binary and starting it on a CDP pipe.
+//! Finding a Chromium binary and starting it for CDP.
 //!
-//! CDP runs only over `--remote-debugging-pipe`: the child reads requests
-//! on fd 3 and writes replies on fd 4. No debugging port is ever opened, so
-//! no other local process can attach to the browser.
+//! On Unix, CDP runs only over `--remote-debugging-pipe`: the child reads
+//! requests on fd 3 and writes replies on fd 4. No debugging port is opened,
+//! so no other local process can attach to the browser.
+//!
+//! On Windows, CDP runs over a loopback `--remote-debugging-port=0` WebSocket
+//! whose address Chromium writes to `DevToolsActivePort`. Any local process on
+//! the machine could attach to that loopback port; that is a known, accepted
+//! trade-off on Windows.
 
 use std::ffi::OsString;
+#[cfg(unix)]
 use std::fs::File;
 use std::io;
+#[cfg(unix)]
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+#[cfg(windows)]
+use std::time::{Duration, Instant};
 
 /// The operator's override: the browser binary to run.
 pub const PATH_VAR: &str = "TROUPE_CHROMIUM_PATH";
@@ -22,11 +34,12 @@ const INSTALLED: &[&str] = &[
     "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
     "/Applications/Chromium.app/Contents/MacOS/Chromium",
 ];
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 const INSTALLED: &[&str] = &["/opt/google/chrome/chrome", "/opt/microsoft/msedge/msedge"];
 
 /// Names looked up on `PATH`: Chrome and Edge first, then a distribution
 /// Chromium.
+#[cfg(unix)]
 const ON_PATH: &[&str] = &[
     "google-chrome",
     "google-chrome-stable",
@@ -36,6 +49,20 @@ const ON_PATH: &[&str] = &[
     "chromium",
     "chromium-browser",
 ];
+#[cfg(windows)]
+const ON_PATH: &[&str] = &["chrome.exe", "msedge.exe"];
+
+#[cfg(unix)]
+const REMOTE_DEBUGGING_ARG: &str = "--remote-debugging-pipe";
+#[cfg(windows)]
+const REMOTE_DEBUGGING_ARG: &str = "--remote-debugging-port=0";
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+#[cfg(windows)]
+const DEVTOOLS_PORT_TIMEOUT: Duration = Duration::from_secs(30);
+#[cfg(windows)]
+const DEVTOOLS_PORT_POLL: Duration = Duration::from_millis(50);
 
 /// The browser binary to run: the override, an installed Chrome or Edge,
 /// or a Chromium on `PATH`. `None` when this host has none.
@@ -44,17 +71,56 @@ pub fn find() -> Option<PathBuf> {
         let path = PathBuf::from(path);
         return path.is_file().then_some(path);
     }
+    find_installed().or_else(|| ON_PATH.iter().find_map(|name| on_path(name)))
+}
+
+#[cfg(unix)]
+fn find_installed() -> Option<PathBuf> {
     INSTALLED
         .iter()
         .map(PathBuf::from)
         .find(|path| path.is_file())
-        .or_else(|| ON_PATH.iter().find_map(|name| on_path(name)))
+}
+
+#[cfg(windows)]
+fn find_installed() -> Option<PathBuf> {
+    const CANDIDATES: &[(&str, &str)] = &[
+        ("ProgramFiles", r"Google\Chrome\Application\chrome.exe"),
+        ("ProgramFiles(x86)", r"Google\Chrome\Application\chrome.exe"),
+        ("LOCALAPPDATA", r"Google\Chrome\Application\chrome.exe"),
+        ("ProgramFiles(x86)", r"Microsoft\Edge\Application\msedge.exe"),
+        ("ProgramFiles", r"Microsoft\Edge\Application\msedge.exe"),
+    ];
+    CANDIDATES.iter().find_map(|(env_var, rel)| {
+        let base = std::env::var_os(env_var)?;
+        let path = PathBuf::from(base).join(rel);
+        path.is_file().then_some(path)
+    })
 }
 
 fn on_path(name: &str) -> Option<PathBuf> {
     std::env::split_paths(&std::env::var_os("PATH")?)
         .map(|dir| dir.join(name))
         .find(|path| path.is_file())
+}
+
+/// Parse Chromium's `DevToolsActivePort` file (line 1: port, line 2:
+/// `/devtools/browser/<id>`) into a loopback WebSocket URL.
+#[cfg_attr(
+    not(windows),
+    allow(dead_code, reason = "used by the Windows launcher; compiled everywhere for unit tests")
+)]
+pub fn parse_devtools_active_port(contents: &str) -> Option<String> {
+    let mut lines = contents.lines();
+    let port: u16 = lines.next()?.trim().parse().ok()?;
+    if port == 0 {
+        return None;
+    }
+    let path = lines.next()?.trim();
+    if !path.starts_with('/') || path.chars().any(char::is_whitespace) {
+        return None;
+    }
+    Some(format!("ws://127.0.0.1:{port}{path}"))
 }
 
 /// One browser process to start.
@@ -82,7 +148,7 @@ impl LaunchSpec {
         profile.push(&self.profile_dir);
         let mut args: Vec<OsString> = [
             "--headless=new",
-            "--remote-debugging-pipe",
+            REMOTE_DEBUGGING_ARG,
             "--no-first-run",
             "--no-default-browser-check",
             "--disable-background-networking",
@@ -113,13 +179,23 @@ impl LaunchSpec {
     }
 }
 
-/// A started browser and the host's ends of its CDP pipe.
+/// The CDP transport of a started browser.
+pub enum CdpEndpoint {
+    #[cfg(unix)]
+    Pipe {
+        /// What Chromium writes (its fd 4).
+        read: File,
+        /// What Chromium reads (its fd 3).
+        write: File,
+    },
+    #[cfg(windows)]
+    WebSocket { url: String },
+}
+
+/// A started browser and its CDP endpoint.
 pub struct Launched {
     pub child: Child,
-    /// What Chromium writes (its fd 4).
-    pub read: File,
-    /// What Chromium reads (its fd 3).
-    pub write: File,
+    pub endpoint: CdpEndpoint,
 }
 
 /// Why a browser did not start.
@@ -127,6 +203,7 @@ pub struct Launched {
 pub enum LaunchError {
     /// Chromium cannot keep its sandbox as root, and the operator did not
     /// opt out of it.
+    #[cfg(unix)]
     RootNeedsNoSandbox,
     Io(io::Error),
 }
@@ -134,6 +211,7 @@ pub enum LaunchError {
 impl std::fmt::Display for LaunchError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            #[cfg(unix)]
             Self::RootNeedsNoSandbox => f.write_str(
                 "Chromium cannot run its sandbox as root; run the server as another user or pass --browser-host-no-sandbox",
             ),
@@ -143,6 +221,7 @@ impl std::fmt::Display for LaunchError {
 }
 
 /// Start the browser with its CDP pipe on fds 3 and 4.
+#[cfg(unix)]
 pub fn spawn(spec: &LaunchSpec) -> Result<Launched, LaunchError> {
     // SAFETY: geteuid has no preconditions.
     if !spec.no_sandbox && unsafe { libc::geteuid() } == 0 {
@@ -169,9 +248,66 @@ pub fn spawn(spec: &LaunchSpec) -> Result<Launched, LaunchError> {
     drop(child_writes);
     Ok(Launched {
         child,
-        read: File::from(host_reads),
-        write: File::from(host_writes),
+        endpoint: CdpEndpoint::Pipe {
+            read: File::from(host_reads),
+            write: File::from(host_writes),
+        },
     })
+}
+
+/// Start the browser with `--remote-debugging-port=0` and wait for its
+/// `DevToolsActivePort` file.
+#[cfg(windows)]
+pub fn spawn(spec: &LaunchSpec) -> Result<Launched, LaunchError> {
+    prepare_profile(&spec.state_dir, &spec.profile_dir).map_err(LaunchError::Io)?;
+    let port_file = spec.profile_dir.join("DevToolsActivePort");
+    match std::fs::remove_file(&port_file) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(LaunchError::Io(e)),
+    }
+    let mut command = Command::new(&spec.binary);
+    command
+        .args(spec.args())
+        .current_dir(spec.profile_dir.parent().unwrap_or(&spec.state_dir))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW);
+    let mut child = command.spawn().map_err(LaunchError::Io)?;
+    let deadline = Instant::now() + DEVTOOLS_PORT_TIMEOUT;
+    loop {
+        if let Ok(contents) = std::fs::read_to_string(&port_file) {
+            if let Some(url) = parse_devtools_active_port(&contents) {
+                return Ok(Launched {
+                    child,
+                    endpoint: CdpEndpoint::WebSocket { url },
+                });
+            }
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                return Err(LaunchError::Io(io::Error::other(format!(
+                    "browser exited ({status}) before writing DevToolsActivePort"
+                ))));
+            }
+            Ok(None) => {}
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(LaunchError::Io(e));
+            }
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(LaunchError::Io(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "timed out waiting for Chromium DevToolsActivePort",
+            )));
+        }
+        std::thread::sleep(DEVTOOLS_PORT_POLL);
+    }
 }
 
 /// Put `read` on fd 3 and `write` on fd 4 in the child. Both are first
@@ -179,6 +315,7 @@ pub fn spawn(spec: &LaunchSpec) -> Result<Launched, LaunchError> {
 ///
 /// SAFETY (each call below): plain descriptor syscalls on descriptors the
 /// child inherited.
+#[cfg(unix)]
 fn place_pipe_fds(read: RawFd, write: RawFd) -> io::Result<()> {
     let high_read = check(unsafe { libc::fcntl(read, libc::F_DUPFD, 5) })?;
     let high_write = check(unsafe { libc::fcntl(write, libc::F_DUPFD, 5) })?;
@@ -191,6 +328,7 @@ fn place_pipe_fds(read: RawFd, write: RawFd) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
 fn check(rc: libc::c_int) -> io::Result<libc::c_int> {
     if rc < 0 {
         Err(io::Error::last_os_error())
@@ -201,6 +339,7 @@ fn check(rc: libc::c_int) -> io::Result<libc::c_int> {
 
 /// A pipe whose ends close on exec: only the copies placed on fds 3 and 4
 /// reach the browser.
+#[cfg(unix)]
 fn pipe() -> io::Result<(OwnedFd, OwnedFd)> {
     let mut fds: [libc::c_int; 2] = [0; 2];
     // SAFETY: `fds` has room for the two descriptors pipe writes.
@@ -214,14 +353,10 @@ fn pipe() -> io::Result<(OwnedFd, OwnedFd)> {
     Ok((read, write))
 }
 
-/// Private browser state must never be shared with another local user.
-///
-/// Validates `base` (the trusted state directory) and every component below it
-/// down to `path`, never walking above `base`. Refuses symlinks, foreign
-/// ownership, group- or world-writable directories, non-private profile leaves,
-/// and paths outside `base`.
-fn prepare_profile(base: &Path, path: &Path) -> io::Result<()> {
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+fn profile_components<'a>(
+    base: &Path,
+    path: &'a Path,
+) -> io::Result<Vec<std::path::Component<'a>>> {
     if !base.is_absolute() || !path.is_absolute() {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
@@ -245,6 +380,19 @@ fn prepare_profile(base: &Path, path: &Path) -> io::Result<()> {
             "invalid profile path",
         ));
     }
+    Ok(components)
+}
+
+/// Private browser state must never be shared with another local user.
+///
+/// Validates `base` (the trusted state directory) and every component below it
+/// down to `path`, never walking above `base`. Refuses symlinks, foreign
+/// ownership, group- or world-writable directories, non-private profile leaves,
+/// and paths outside `base`.
+#[cfg(unix)]
+fn prepare_profile(base: &Path, path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    let components = profile_components(base, path)?;
     let euid = unsafe { libc::geteuid() };
     let validate = |directory: &Path, forbidden_mode_bits: u32| -> io::Result<()> {
         let metadata = std::fs::symlink_metadata(directory)?;
@@ -275,6 +423,39 @@ fn prepare_profile(base: &Path, path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Validates `base` and each component down to `path`, creating missing dirs
+/// and refusing symlinks or reparse points; Windows has no POSIX uid or mode checks here.
+#[cfg(windows)]
+fn prepare_profile(base: &Path, path: &Path) -> io::Result<()> {
+    let components = profile_components(base, path)?;
+    let validate = |directory: &Path| -> io::Result<()> {
+        let metadata = std::fs::symlink_metadata(directory)?;
+        if metadata.file_type().is_symlink() || !metadata.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "browser profile chain must contain only non-symlink directories",
+            ));
+        }
+        Ok(())
+    };
+    let mut current = base.to_path_buf();
+    validate(&current)?;
+    for component in components {
+        current.push(component);
+        match std::fs::create_dir(&current) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+        validate(&current)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
+#[path = "launch_tests.rs"]
+mod tests;
+
+#[cfg(all(test, unix))]
 #[path = "launch_security_tests.rs"]
 mod security_tests;
