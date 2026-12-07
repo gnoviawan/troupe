@@ -677,8 +677,14 @@ fn chat_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, peek: bool) 
         el().child(ui::shell::rail_chat_trail(t, facts.state, &facts.age).key("rail-chat-trail"))
             .child(more.absolute(0.0, -2.0))
     };
-    // The stack's cutouts take the row's surface: the keycap, the hover wash, or the rail.
-    let surface = if open || hovered { c.row_hover_solid } else { c.background };
+    // The stack's cutouts take the row's surface: the keycap, the hover wash, or the rail. The
+    // peek sits on the popover (`RAIL_HOVER_PANEL_GROUND_CLASS`), so it keeps the page colours.
+    let surface = match (peek, open || hovered) {
+        (false, true) => c.rail_row_hover_solid,
+        (false, false) => c.rail_ground,
+        (true, true) => c.row_hover_solid,
+        (true, false) => c.background,
+    };
     // The open chat sits on the keycap surface (`RailChatRow` `open`); in the peek, the chat
     // whose rail icon the pointer is on takes the hover fill too.
     let e = row()

@@ -81,7 +81,7 @@ fn chat_icon_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, still: 
     let c = &t.colors;
     let facts = crate::rail_live_view::chat_facts(s, chat);
     let hovered = s.rail.hovered_chat.as_deref() == Some(chat.session_id.as_str());
-    let surface = if open || hovered { c.row_hover_solid } else { c.background };
+    let surface = if open || hovered { c.rail_row_hover_solid } else { c.rail_ground };
     let mut boxed = el()
         .size(14.0, 14.0)
         .child(crate::rail_live_view::chat_icon_in(s, t, chat, surface, 12.0, false, true));
