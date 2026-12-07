@@ -86,7 +86,7 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
         tools_open: draft.tools_open,
         matched: match host {
             Host::Launcher(id) => Some(morph_id(id)),
-            Host::Chat(id) => s.composer.morphed.get(id).map(|project| morph_id(project)),
+            Host::Chat(id) => s.composer.morphed.get(id).map(|project| morph_id(project)).or_else(|| crate::chat_start::morph_id(s, id)),
         },
         queue: s.queue_rows(host),
         // `defaultOpen={!isMobileShell}`.

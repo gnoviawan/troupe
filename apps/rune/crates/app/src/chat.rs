@@ -73,6 +73,9 @@ pub struct ChatUi {
     /// The chat sessions the last view build drew a body for (`chat_view::tab_body` fills it,
     /// `view` clears it first), so the subagent tick follows what is on screen.
     pub(crate) drawn: std::cell::RefCell<Vec<String>>,
+    /// Where each chat that showed its start screen stands in the first-send morph
+    /// (`chat-start-morph.tsx`).
+    pub(crate) start_morph: std::cell::RefCell<BTreeMap<String, crate::chat_start::Morph>>,
     /// The Changes panels: which is open, Discard all, the seen dots.
     pub changes: crate::chat_changes::ChatChanges,
     /// The transcript's selection that "Add to context" would add.

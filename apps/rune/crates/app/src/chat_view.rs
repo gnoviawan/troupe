@@ -171,9 +171,10 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
     let phone = place == ui::composer::view::Place::Phone;
     let start = crate::chat_start::shown(s, t, session_id);
     let body = if start {
-        if phone { crate::chat_start::phone_body(s, t, session_id) } else { crate::chat_start::desktop_body(s, t, session_id) }
+        crate::chat_start::start_screen(s, t, session_id, phone)
     } else if s.chat.loaded.contains(session_id) {
-        ui::chat::transcript_on(t, s, session_id, lenses(), hooks(s, Some(session_id)), place == ui::composer::view::Place::Phone)
+        let transcript = ui::chat::transcript_on(t, s, session_id, lenses(), hooks(s, Some(session_id)), place == ui::composer::view::Place::Phone);
+        crate::chat_start::stage(s, session_id, transcript)
     } else {
         crate::chat_restore::unloaded_body(s, t, session_id, phone)
     };
