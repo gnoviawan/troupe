@@ -44,6 +44,11 @@ mod junction;
 // Removes a leftover pre-rename (0.4.x) install on Windows startup (#2156).
 mod legacy_uninstall;
 mod logging;
+// Renames a macOS bundle still installed as "Termul Manager.app" to
+// "Troupe.app" at start; pure decisions tested on every CI platform.
+mod macos_bundle_name;
+#[cfg(test)]
+mod macos_bundle_name_tests;
 pub mod mcp_catalog;
 mod media_bytes;
 mod migrations;
@@ -1239,6 +1244,13 @@ pub fn run() {
     // Before Tauri builds anything: a device that chose Rune starts it and ends here, with no
     // window (rune_handoff).
     let context: tauri::Context<tauri::Wry> = app_context();
+    // Before rune_handoff, which hands the Rune child this binary's path: a
+    // bundle still named "Termul Manager.app" is renamed and started again
+    // from "Troupe.app", and this process ends here.
+    let bundle_rename = macos_bundle_name::apply(&context.config().identifier);
+    if bundle_rename == macos_bundle_name::Outcome::Relaunched {
+        return;
+    }
     let updater_pubkey = context
         .config()
         .plugins
@@ -1388,6 +1400,7 @@ pub fn run() {
                     "[perimeter] WebView2 debug port left enabled by the dev opt-in; any local process can drive this app. Debug builds only."
                 );
             }
+            macos_bundle_name::log_outcome(&bundle_rename);
             if webkit_dmabuf_disabled {
                 log::info!(
                     "[webkit] {}=1 set: proprietary NVIDIA module with a Wayland session (issue #2400)",
