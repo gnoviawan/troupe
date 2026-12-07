@@ -447,3 +447,26 @@ fn only_a_host_local_connection_may_watch_ssh() {
     assert!(ws_request_permitted("watch", &projects, VIEW_ONLY, Some(&id)));
     assert!(ws_request_permitted("unwatch", &ssh, VIEW_ONLY, Some(&id)));
 }
+
+#[test]
+fn forwarded_peer_write_and_enrollment_matrix() {
+    use crate::web::auth::legacy::token_access;
+    use crate::web::auth::registry::Access;
+    let local: SocketAddr = "127.0.0.1:1234".parse().unwrap();
+    for (header, opt_in, denied, allowed, access) in [
+        (None, false, false, true, Access::FullControl),
+        (Some("cf-connecting-ip"), false, false, false, Access::ViewOnly),
+        (Some("x-forwarded-for"), false, false, false, Access::ViewOnly),
+        (Some("cf-connecting-ip"), true, false, true, Access::FullControl),
+        (Some("cf-connecting-ip"), true, true, false, Access::ViewOnly),
+    ] {
+        let mut headers = HeaderMap::new();
+        if let Some(header) = header {
+            headers.insert(header, "127.0.0.1".parse().unwrap());
+        }
+        let peer = effective_peer(local, &headers);
+        let flags = flags(opt_in, denied);
+        assert_eq!(write_decision_with_policy(peer, flags, RemotePolicy::Unrestricted, false).is_allowed(), allowed);
+        assert_eq!(token_access(peer, flags, RemotePolicy::Unrestricted), access);
+    }
+}

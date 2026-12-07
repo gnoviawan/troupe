@@ -2653,3 +2653,27 @@ async fn revocation_cancels_only_target_terminal_and_detaches_without_killing_pt
     assert!(saw_output, "survivor stopped receiving terminal output");
     survivor_task.abort();
 }
+
+#[tokio::test]
+async fn proxied_loopback_enrollment_matches_write_policy() {
+    use crate::web::auth::registry::Access;
+    use crate::web::capabilities::{effective_peer, write_decision_with_policy, WriteFlags};
+    use crate::web::host_policy::RemotePolicy;
+    for (header, opt_in, denied, expected_write, expected_access) in [
+        ("cf-connecting-ip", false, false, false, Access::ViewOnly),
+        ("x-forwarded-for", false, false, false, Access::ViewOnly),
+        ("cf-connecting-ip", true, false, true, Access::FullControl),
+        ("cf-connecting-ip", true, true, false, Access::ViewOnly),
+    ] {
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert(header, "127.0.0.1".parse().unwrap());
+        let peer = effective_peer("127.0.0.1:1234".parse().unwrap(), &headers);
+        assert_eq!(write_decision_with_policy(peer, WriteFlags {
+            allow_remote_writes: opt_in,
+            shared_live_writes_denied: denied,
+        }, RemotePolicy::Unrestricted, false).is_allowed(), expected_write);
+        let std::net::IpAddr::V4(ip) = peer.ip() else { panic!("expected IPv4") };
+        assert_eq!(terminal_legacy_enrolled_access(ip.octets(), opt_in, denied).await, expected_access);
+        assert_eq!(terminal_compat_enrolled_access(ip.octets(), opt_in, denied).await, expected_access);
+    }
+}
