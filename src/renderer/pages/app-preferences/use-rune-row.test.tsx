@@ -20,24 +20,33 @@ vi.mock('@/stores/chat-activity-store', () => ({
 }))
 vi.mock('sonner', () => ({ toast: { error: toastError } }))
 
-import { ExperimentalGroup, runeSwitchPrompt } from './experimental-group'
+import { ExperimentalSection } from './experimental-section'
+import { runeSwitchPrompt } from './use-rune-row'
 
 function status(available: boolean, client: 'react' | 'rune' = 'react') {
   return { available, client, installedVersion: null }
 }
 
-describe('ExperimentalGroup', () => {
+describe('Settings → Experimental on desktop', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     state.terminals = false
     state.sessions = {}
   })
 
-  it('renders nothing where Rune is not offered (stable builds)', async () => {
+  it('shows the empty state where Rune is not offered (builds without rune-web)', async () => {
     invoke.mockResolvedValueOnce(status(false))
-    const { container } = render(<ExperimentalGroup />)
+    render(<ExperimentalSection />)
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('rune_handoff_status'))
-    expect(container).toBeEmptyDOMElement()
+    expect(screen.getByText('Nothing to try yet')).toBeTruthy()
+    expect(screen.queryByText('Use Rune on this computer')).toBeNull()
+  })
+
+  it('lists "Use Rune on this computer" where Rune is offered', async () => {
+    invoke.mockResolvedValueOnce(status(true))
+    render(<ExperimentalSection />)
+    expect(await screen.findByText('Use Rune on this computer')).toBeTruthy()
+    expect(screen.queryByText('Nothing to try yet')).toBeNull()
   })
 
   it('confirms, installs, then switches', async () => {
@@ -48,7 +57,7 @@ describe('ExperimentalGroup', () => {
     })
     confirm.mockResolvedValue(true)
     state.terminals = true
-    render(<ExperimentalGroup />)
+    render(<ExperimentalSection />)
     fireEvent.click(await screen.findByRole('button', { name: 'Use Rune' }))
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('rune_handoff_switch'))
     expect(confirm.mock.calls[0][0]).toContain('terminal sessions close')
@@ -59,7 +68,7 @@ describe('ExperimentalGroup', () => {
   it('does nothing when the confirm is declined', async () => {
     invoke.mockResolvedValueOnce(status(true))
     confirm.mockResolvedValue(false)
-    render(<ExperimentalGroup />)
+    render(<ExperimentalSection />)
     fireEvent.click(await screen.findByRole('button', { name: 'Use Rune' }))
     await waitFor(() => expect(confirm).toHaveBeenCalled())
     expect(invoke).toHaveBeenCalledTimes(1)
@@ -72,7 +81,7 @@ describe('ExperimentalGroup', () => {
       return undefined
     })
     confirm.mockResolvedValue(true)
-    render(<ExperimentalGroup />)
+    render(<ExperimentalSection />)
     fireEvent.click(await screen.findByRole('button', { name: 'Use Rune' }))
     await waitFor(() => expect(toastError).toHaveBeenCalled())
     expect(toastError.mock.calls[0][1].description).toContain('signature')
