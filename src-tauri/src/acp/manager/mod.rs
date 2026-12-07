@@ -1144,6 +1144,7 @@ impl AcpManager {
         sinks: Vec<Arc<dyn EventSink>>,
         command_id: Option<String>,
     ) -> Result<SpawnOutcome, String> {
+        let first_attempt_started = std::time::Instant::now();
         let first_err = match self
             .spawn_attempt(
                 config.clone(),
@@ -1158,32 +1159,56 @@ impl AcpManager {
         };
 
         if !first_err.shutdown_refused && npx_selfheal::is_npx_command(&config.command) {
-            let heal_config = config.clone();
-            let heal_diagnostic = first_err.diagnostic;
-            let healed = match tokio::task::spawn_blocking(move || {
-                npx_selfheal::heal_npx_cache(&heal_config, &heal_diagnostic)
+            let probe_config = config.clone();
+            let probe_diagnostic = first_err.diagnostic.clone();
+            let candidate_path = match tokio::task::spawn_blocking(move || {
+                npx_selfheal::find_valid_candidate_path(&probe_config, &probe_diagnostic)
             })
             .await
             {
-                Ok(outcome) => outcome,
+                Ok(path) => path,
                 Err(error) => {
-                    log::warn!("[acp] npx self-heal task failed: {error}");
+                    log::warn!("[acp] npx self-heal probe task failed: {error}");
                     None
                 }
             };
 
-            if healed.is_some() {
-                return match self
-                    .spawn_attempt(config, host_auth_ready, sinks, command_id)
-                    .await
+            if let Some(canonical_target) = candidate_path {
+                // Serialize the full heal + retry sequence for this cache entry
+                // so a stale concurrent failure cannot delete an entry repaired
+                // by another spawn.
+                let _repair_gate = npx_selfheal::acquire_entry_gate(&canonical_target).await;
+                let heal_config = config.clone();
+                let heal_diagnostic = first_err.diagnostic;
+                let disposition = match tokio::task::spawn_blocking(move || {
+                    npx_selfheal::heal_npx_cache_for_attempt(
+                        &heal_config,
+                        &heal_diagnostic,
+                        first_attempt_started,
+                    )
+                })
+                .await
                 {
-                    Ok(outcome) => Ok(outcome),
-                    Err(retry_err) => Err(npx_selfheal::preserve_first_stderr_tail(
-                        retry_err.message,
-                        &retry_err.stderr_tail,
-                        &first_err.stderr_tail,
-                    )),
+                    Ok(outcome) => outcome,
+                    Err(error) => {
+                        log::warn!("[acp] npx self-heal task failed: {error}");
+                        None
+                    }
                 };
+
+                if disposition.is_some() {
+                    return match self
+                        .spawn_attempt(config, host_auth_ready, sinks, command_id)
+                        .await
+                    {
+                        Ok(outcome) => Ok(outcome),
+                        Err(retry_err) => Err(npx_selfheal::preserve_first_stderr_tail(
+                            retry_err.message,
+                            &retry_err.stderr_tail,
+                            &first_err.stderr_tail,
+                        )),
+                    };
+                }
             }
         }
 

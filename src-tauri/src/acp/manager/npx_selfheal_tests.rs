@@ -347,12 +347,12 @@ fn preserve_first_stderr_tail_appends_only_when_retry_lacks_stderr() {
 }
 
 #[cfg(unix)]
-fn write_fake_npx_script(bin_dir: &Path, body: &str) -> PathBuf {
+fn write_fake_npx_script(bin_dir: &Path, python: &str, body: &str) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
 
     fs::create_dir_all(bin_dir).expect("create fake bin dir");
     let script_path = bin_dir.join("npx");
-    let full = format!("#!/usr/bin/env python3\n{body}");
+    let full = format!("#!/usr/bin/env {python}\n{body}");
     fs::write(&script_path, full).expect("write fake npx");
     let mut perms = fs::metadata(&script_path).expect("metadata").permissions();
     perms.set_mode(0o755);
@@ -363,9 +363,9 @@ fn write_fake_npx_script(bin_dir: &Path, body: &str) -> PathBuf {
 #[cfg(unix)]
 #[tokio::test]
 async fn e2e_spawn_selfheals_missing_package_json_and_succeeds_on_retry() {
-    if super::super::real_loop_tests::find_python().is_none() {
+    let Some(python) = super::super::real_loop_tests::find_python() else {
         return;
-    }
+    };
 
     let tmp = tempfile::tempdir().expect("tempdir");
     let cache_dir = tmp.path().join("npm-cache");
@@ -410,7 +410,7 @@ for line in sys.stdin:
         }) + "\n")
         sys.stdout.flush()
 "#;
-    let fake_npx = write_fake_npx_script(&tmp.path().join("bin"), script);
+    let fake_npx = write_fake_npx_script(&tmp.path().join("bin"), python, script);
 
     let mut config = npx_config_with_cache(fake_npx.to_str().expect("utf8 path"), &cache_dir);
     config.env.insert(
@@ -442,9 +442,9 @@ for line in sys.stdin:
 #[cfg(unix)]
 #[tokio::test]
 async fn e2e_spawn_retries_at_most_once_and_preserves_first_stderr_tail() {
-    if super::super::real_loop_tests::find_python().is_none() {
+    let Some(python) = super::super::real_loop_tests::find_python() else {
         return;
-    }
+    };
 
     let tmp = tempfile::tempdir().expect("tempdir");
     let cache_dir = tmp.path().join("npm-cache");
@@ -470,7 +470,7 @@ if entry.exists() and not (entry / "package.json").exists():
 # Second attempt fails silently with no stderr.
 sys.exit(1)
 "#;
-    let fake_npx = write_fake_npx_script(&tmp.path().join("bin"), script);
+    let fake_npx = write_fake_npx_script(&tmp.path().join("bin"), python, script);
 
     let mut config = npx_config_with_cache(fake_npx.to_str().expect("utf8 path"), &cache_dir);
     config.env.insert(
@@ -499,9 +499,9 @@ sys.exit(1)
 #[cfg(unix)]
 #[tokio::test]
 async fn e2e_spawn_selfheals_broken_node_modules_and_succeeds_on_retry() {
-    if super::super::real_loop_tests::find_python().is_none() {
+    let Some(python) = super::super::real_loop_tests::find_python() else {
         return;
-    }
+    };
 
     let tmp = tempfile::tempdir().expect("tempdir");
     let cache_dir = tmp.path().join("npm-cache");
@@ -545,7 +545,7 @@ for line in sys.stdin:
         }) + "\n")
         sys.stdout.flush()
 "#;
-    let fake_npx = write_fake_npx_script(&tmp.path().join("bin"), script);
+    let fake_npx = write_fake_npx_script(&tmp.path().join("bin"), python, script);
 
     let mut config = npx_config_with_cache(fake_npx.to_str().expect("utf8 path"), &cache_dir);
     config.env.insert(
@@ -564,4 +564,43 @@ for line in sys.stdin:
     assert_eq!(attempts.lines().count(), 2);
 
     manager.kill_all().await;
+}
+
+#[test]
+fn stale_broken_node_modules_failure_does_not_delete_repaired_entry() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let cache_dir = tmp.path().join("npm-cache");
+    let entry_dir = cache_dir.join("_npx").join("c51fd8e4d04c136d");
+    fs::create_dir_all(entry_dir.join("node_modules")).expect("create broken entry");
+    fs::write(entry_dir.join("package.json"), "{}").expect("write package.json");
+
+    let config = npx_config_with_cache("npx", &cache_dir);
+    let diag = format!(
+        "file://{}/node_modules/@openai/codex/bin/codex.js:60\nError: Missing optional dependency @openai/codex-linux-x64",
+        entry_dir.display()
+    );
+
+    // Two spawns both started before any repair occurred.
+    let spawn_a_started = std::time::Instant::now();
+    let spawn_b_started = std::time::Instant::now();
+
+    // Spawn A repairs the corrupt entry and repopulates it cleanly.
+    let first = heal_npx_cache_for_attempt(&config, &diag, spawn_a_started);
+    assert!(matches!(first, Some(NpxHealDisposition::Removed(_))));
+    assert!(!entry_dir.exists());
+
+    fs::create_dir_all(entry_dir.join("node_modules")).expect("repopulate repaired entry");
+    fs::write(entry_dir.join("repaired.marker"), "healthy").expect("write marker");
+
+    // Spawn B arrives with its stale diagnostic from before Spawn A's repair:
+    // it must NOT delete the freshly repaired entry, yet still signal a retry.
+    let second = heal_npx_cache_for_attempt(&config, &diag, spawn_b_started);
+    assert!(matches!(
+        second,
+        Some(NpxHealDisposition::AlreadyRepaired(_))
+    ));
+    assert!(
+        entry_dir.join("repaired.marker").exists(),
+        "stale failure must not delete the repaired cache entry"
+    );
 }

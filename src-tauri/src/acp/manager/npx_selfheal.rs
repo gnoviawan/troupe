@@ -17,15 +17,62 @@
 //! 5. For missing-`package.json` ENOENT errors, verifies `<entry>/package.json`
 //!    is actually absent on disk before deleting.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Instant;
 
 use super::stderr_ring::command_basename;
 use crate::acp::config::AgentConfig;
 
 const MIN_HASH_LEN: usize = 8;
 const MAX_HASH_LEN: usize = 64;
+
+/// Per-entry serialization state so concurrent repairs of the same `_npx/<hash>`
+/// run one at a time and stale failures never delete a freshly repaired entry.
+struct EntryRepairState {
+    gate: Arc<tokio::sync::Mutex<()>>,
+    last_repaired: Mutex<Option<Instant>>,
+}
+
+fn entry_repair_state(canonical_entry: &Path) -> Arc<EntryRepairState> {
+    static REGISTRY: OnceLock<Mutex<HashMap<PathBuf, Arc<EntryRepairState>>>> = OnceLock::new();
+    let mut map = REGISTRY
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    Arc::clone(map.entry(canonical_entry.to_path_buf()).or_insert_with(|| {
+        Arc::new(EntryRepairState {
+            gate: Arc::new(tokio::sync::Mutex::new(())),
+            last_repaired: Mutex::new(None),
+        })
+    }))
+}
+
+/// Acquire the per-entry async mutex covering the full repair + retry sequence.
+pub(super) async fn acquire_entry_gate(canonical_entry: &Path) -> tokio::sync::OwnedMutexGuard<()> {
+    let state = entry_repair_state(canonical_entry);
+    Arc::clone(&state.gate).lock_owned().await
+}
+
+fn repaired_since(canonical_entry: &Path, attempt_started: Instant) -> bool {
+    let state = entry_repair_state(canonical_entry);
+    let guard = state
+        .last_repaired
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    guard.is_some_and(|repaired_at| repaired_at >= attempt_started)
+}
+
+fn record_repaired(canonical_entry: &Path, when: Instant) {
+    let state = entry_repair_state(canonical_entry);
+    let mut guard = state
+        .last_repaired
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *guard = Some(when);
+}
 
 /// Why a damaged `_npx/<hash>` cache entry was flagged for removal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -57,6 +104,13 @@ pub(super) struct NpxHealOutcome {
     pub(super) reason: NpxCorruptionReason,
 }
 
+/// Action taken under the per-entry repair gate before retrying a failed spawn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum NpxHealDisposition {
+    Removed(NpxHealOutcome),
+    AlreadyRepaired(PathBuf),
+}
+
 /// True when `command` refers to `npx` (case-insensitive basename match for
 /// `npx`, `npx.cmd`, or `npx.exe`).
 pub(super) fn is_npx_command(command: &str) -> bool {
@@ -66,11 +120,33 @@ pub(super) fn is_npx_command(command: &str) -> bool {
         || base.eq_ignore_ascii_case("npx.exe")
 }
 
-/// Inspect a failed `npx` spawn diagnostic, validate any referenced corrupt
-/// `_npx/<hash>` cache entry, and delete it so the caller can retry once.
-///
-/// Returns `Some(NpxHealOutcome)` only when a directory was actually removed.
-pub(super) fn heal_npx_cache(config: &AgentConfig, diagnostic: &str) -> Option<NpxHealOutcome> {
+/// Find the first candidate's canonical `<allowed_root>/_npx/<hash>` gate key
+/// without requiring the entry to currently exist on disk.
+pub(super) fn find_valid_candidate_path(config: &AgentConfig, diagnostic: &str) -> Option<PathBuf> {
+    if !is_npx_command(&config.command) {
+        return None;
+    }
+    let candidates = extract_candidates(diagnostic);
+    if candidates.is_empty() {
+        return None;
+    }
+    let allowed_roots = canonical_allowed_npx_roots(config);
+    if allowed_roots.is_empty() {
+        return None;
+    }
+    candidates.iter().find_map(|candidate| {
+        validate_candidate_location(&candidate.entry_dir, &allowed_roots).ok()
+    })
+}
+
+/// Inspect a failed `npx` spawn diagnostic under the per-entry repair gate,
+/// skipping deletion when another spawn already repaired the entry after
+/// `attempt_started`.
+pub(super) fn heal_npx_cache_for_attempt(
+    config: &AgentConfig,
+    diagnostic: &str,
+    attempt_started: Instant,
+) -> Option<NpxHealDisposition> {
     if !is_npx_command(&config.command) {
         return None;
     }
@@ -89,18 +165,28 @@ pub(super) fn heal_npx_cache(config: &AgentConfig, diagnostic: &str) -> Option<N
     }
 
     for candidate in candidates {
+        if let Ok(gate_key) = validate_candidate_location(&candidate.entry_dir, &allowed_roots) {
+            if repaired_since(&gate_key, attempt_started) {
+                log::info!(
+                    "[acp] npx self-heal: cache entry {} was already repaired after this spawn started; retrying without deleting",
+                    gate_key.display()
+                );
+                return Some(NpxHealDisposition::AlreadyRepaired(gate_key));
+            }
+        }
         match validate_candidate(&candidate, &allowed_roots) {
             Ok(canonical_target) => match std::fs::remove_dir_all(&canonical_target) {
                 Ok(()) => {
+                    record_repaired(&canonical_target, Instant::now());
                     log::warn!(
                         "[acp] npx self-heal: removed corrupt cache entry {} (reason={}); retrying agent spawn once",
                         canonical_target.display(),
                         candidate.reason.as_str()
                     );
-                    return Some(NpxHealOutcome {
+                    return Some(NpxHealDisposition::Removed(NpxHealOutcome {
                         removed_dir: canonical_target,
                         reason: candidate.reason,
-                    });
+                    }));
                 }
                 Err(error) => {
                     log::warn!(
@@ -121,6 +207,18 @@ pub(super) fn heal_npx_cache(config: &AgentConfig, diagnostic: &str) -> Option<N
     }
 
     None
+}
+
+/// Inspect a failed `npx` spawn diagnostic, validate any referenced corrupt
+/// `_npx/<hash>` cache entry, and delete it so the caller can retry once.
+///
+/// Returns `Some(NpxHealOutcome)` only when a directory was actually removed.
+#[cfg(test)]
+pub(super) fn heal_npx_cache(config: &AgentConfig, diagnostic: &str) -> Option<NpxHealOutcome> {
+    match heal_npx_cache_for_attempt(config, diagnostic, Instant::now()) {
+        Some(NpxHealDisposition::Removed(outcome)) => Some(outcome),
+        Some(NpxHealDisposition::AlreadyRepaired(_)) | None => None,
+    }
 }
 
 /// If the one-shot retry also fails without capturing useful stderr of its own,
@@ -680,15 +778,13 @@ fn raw_allowed_npx_roots(config: &AgentConfig) -> Vec<PathBuf> {
     roots
 }
 
-/// Validate every safety invariant on `candidate` before any deletion occurs.
-/// Returns the canonical target path on success, or a static reason string if
-/// the path must not be deleted.
-fn validate_candidate(
-    candidate: &NpxCandidate,
+/// Validate structural invariants (no `..`, 8-64 hex name, non-symlink `_npx`
+/// parent under an allowed root) and return the canonical gate key
+/// `<canon_parent>/<entry_name>` without requiring the entry to exist yet.
+fn validate_candidate_location(
+    target: &Path,
     allowed_roots: &[PathBuf],
 ) -> Result<PathBuf, &'static str> {
-    let target = &candidate.entry_dir;
-
     if target
         .components()
         .any(|component| matches!(component, Component::ParentDir))
@@ -722,6 +818,20 @@ fn validate_candidate(
         return Err("entry is outside allowed npm cache roots");
     }
 
+    Ok(canon_parent.join(entry_name))
+}
+
+/// Validate every safety invariant on `candidate` before any deletion occurs.
+/// Returns the canonical target path on success, or a static reason string if
+/// the path must not be deleted.
+fn validate_candidate(
+    candidate: &NpxCandidate,
+    allowed_roots: &[PathBuf],
+) -> Result<PathBuf, &'static str> {
+    let target = &candidate.entry_dir;
+    let expected = validate_candidate_location(target, allowed_roots)?;
+    let canon_parent = expected.parent().ok_or("entry has no parent directory")?;
+
     let target_meta = std::fs::symlink_metadata(target).map_err(|_| "entry does not exist")?;
     if target_meta.file_type().is_symlink() {
         return Err("entry is a symlink");
@@ -732,7 +842,7 @@ fn validate_candidate(
 
     let canon_target =
         std::fs::canonicalize(target).map_err(|_| "failed to canonicalize entry directory")?;
-    if canon_target.parent() != Some(canon_parent.as_path()) {
+    if canon_target.parent() != Some(canon_parent) {
         return Err("canonical entry escaped its _npx parent");
     }
 
