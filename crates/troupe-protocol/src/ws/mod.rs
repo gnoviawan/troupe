@@ -18,3 +18,5 @@ pub use watch::*;
 
 mod push;
 pub use push::*;
+#[cfg(test)]
+mod push_tests;
