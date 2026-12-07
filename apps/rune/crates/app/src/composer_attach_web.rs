@@ -9,10 +9,10 @@ use std::rc::Rc;
 use rune::Waker;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
-use web_sys::{ClipboardEvent, DragEvent, Event, File, FileList, HtmlInputElement};
+use web_sys::{ClipboardEvent, DataTransfer, DragEvent, Event, File, FileList, HtmlInputElement};
 
 use crate::composer::Host;
-use crate::composer_attach::{Arrival, PickKind, ReadFile};
+use crate::composer_attach::{Arrival, PickKind, ReadFile, first_of_each, transfer_file_key};
 use ui::composer::attach::read_limit;
 
 type Inbox = Rc<RefCell<Vec<Arrival>>>;
@@ -43,8 +43,8 @@ pub fn take_pastes() -> Vec<Arrival> {
 
 /// The pasted files `handlePaste` attaches (`dataTransferFiles`), minus the one PNG Rune's own
 /// paste already carries as the pasted image (the first `image/png` file item).
-fn pasted_files(files: &FileList) -> Vec<File> {
-    let mut all = list(files);
+fn pasted_files(data: &DataTransfer) -> Vec<File> {
+    let mut all = transfer_files(data);
     if let Some(at) = all.iter().position(|f| f.type_() == "image/png") {
         all.remove(at);
     }
@@ -126,13 +126,14 @@ pub fn install_drop(wake: Waker) {
         }
     });
     let on_drop = Closure::<dyn FnMut(DragEvent)>::new(move |event: DragEvent| {
-        let Some(files) = event.data_transfer().and_then(|d| d.files()) else { return };
-        if files.length() == 0 {
+        let Some(data) = event.data_transfer() else { return };
+        let files = transfer_files(&data);
+        if files.is_empty() {
             return;
         }
         event.prevent_default();
         let Some(wake) = WAKE.with(|w| w.borrow().clone()) else { return };
-        read_into(None, list(&files), DROPS.with(Rc::clone), wake);
+        read_into(None, files, DROPS.with(Rc::clone), wake);
     });
     let _ = window.add_event_listener_with_callback("dragover", over.as_ref().unchecked_ref());
     let _ = window.add_event_listener_with_callback("drop", on_drop.as_ref().unchecked_ref());
@@ -146,8 +147,8 @@ pub fn install_drop(wake: Waker) {
         if !in_field {
             return;
         }
-        let Some(files) = event.clipboard_data().and_then(|d| d.files()) else { return };
-        let files = pasted_files(&files);
+        let Some(data) = event.clipboard_data() else { return };
+        let files = pasted_files(&data);
         if files.is_empty() {
             return;
         }
@@ -163,6 +164,31 @@ pub fn install_drop(wake: Waker) {
 
 fn list(files: &FileList) -> Vec<File> {
     (0..files.length()).filter_map(|n| files.get(n)).collect()
+}
+
+/// `dataTransferFiles`: the transfer's files, else the files of its file items (some
+/// browsers expose a pasted file only there), each once.
+fn transfer_files(data: &DataTransfer) -> Vec<File> {
+    let files = data.files().map(|f| list(&f)).unwrap_or_default();
+    let candidates: Vec<File> = if files.is_empty() {
+        let items = data.items();
+        (0..items.length())
+            .filter_map(|n| items.get(n))
+            .filter(|item| item.kind() == "file")
+            .filter_map(|item| item.get_as_file().ok().flatten())
+            .collect()
+    } else {
+        files
+    };
+    let keys: Vec<String> = candidates
+        .iter()
+        .map(|f| transfer_file_key(&f.name(), f.size(), &f.type_(), f.last_modified()))
+        .collect();
+    let keep = first_of_each(&keys);
+    if keep.len() < candidates.len() {
+        log::info!("[composer] {} repeated transfer file(s) dropped", candidates.len() - keep.len());
+    }
+    candidates.into_iter().enumerate().filter(|(n, _)| keep.contains(n)).map(|(_, f)| f).collect()
 }
 
 /// Reads each file's bytes up to its kind's limit (none past it, none of a type the rule

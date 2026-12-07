@@ -83,6 +83,43 @@ fn keys_match_react_persistence_keys() {
     );
 }
 
+/// A quick chat right after its launch: no project yet, from the host's list or the launch.
+fn quick_chat() -> (State, Host) {
+    let mut s = loaded();
+    let launch = crate::launch::Launch {
+        project_id: crate::new_chat::QUICK.into(),
+        config_id: "cfg".into(),
+        cwd: String::new(),
+        send: ui::composer::Send::Text { text: String::new() },
+        pane: None,
+        spawn: Value::Null,
+        worktree_progress: None,
+        worktree: None,
+        handoff: None,
+    };
+    assert!(launch.quick());
+    s.install_launched_chat("quick-1", "agent-1", &launch);
+    (s, Host::Chat("quick-1".into()))
+}
+
+#[test]
+fn a_quick_chat_saves_its_draft_under_the_unassigned_project_at_once() {
+    let (mut s, host) = quick_chat();
+    assert_eq!(s.project_of(&host), None, "a quick launch installs no project");
+    show(&s, &host);
+    s.composer_drafts_tick();
+    let key = s.device_key("chat-draft/__unassigned__/quick-1");
+    let reads: Vec<String> = calls(&s, WsRequestType::StoreRead).into_iter().map(|(_, k, _)| k).collect();
+    assert_eq!(reads, [key.clone()], "read under React's `chat-draft/__unassigned__/<session>`");
+    answer_read(&mut s, None);
+    type_text(&mut s, &host, "quick draft");
+    s.composer_drafts_tick();
+    s.now = DEBOUNCE + 1.0;
+    s.composer_drafts_tick();
+    let writes: Vec<(String, Value)> = calls(&s, WsRequestType::StoreWrite).into_iter().map(|(_, k, v)| (k, v)).collect();
+    assert_eq!(writes, [(key, json!("quick draft"))], "the quick chat's draft is saved");
+}
+
 #[test]
 fn a_shown_chat_reads_its_saved_draft_once_and_restores_it_with_its_pills() {
     let (mut s, host) = chat();

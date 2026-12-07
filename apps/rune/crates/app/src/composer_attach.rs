@@ -626,6 +626,20 @@ pub fn layer(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut Vec<
     );
 }
 
+/// The key `dataTransferFiles` tells a transfer's files apart by: name, size, type and
+/// modification time, as JS writes them.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn transfer_file_key(name: &str, size: f64, mime: &str, last_modified: f64) -> String {
+    format!("{name}:{size}:{mime}:{last_modified}")
+}
+
+/// The index of the first file of each key, in order: a file seen twice attaches once.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn first_of_each(keys: &[String]) -> Vec<usize> {
+    let mut seen = std::collections::HashSet::new();
+    keys.iter().enumerate().filter(|(_, key)| seen.insert(key.as_str())).map(|(n, _)| n).collect()
+}
+
 #[cfg(test)]
 #[path = "composer_attach_tests.rs"]
 mod tests;

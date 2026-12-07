@@ -120,10 +120,28 @@ impl State {
         match host {
             Host::Launcher(project) => Some(Some(launch_draft_key(project))),
             Host::Chat(session) => {
-                let project = self.project_of(host).filter(|p| !p.is_empty())?;
+                // A quick chat is filed under `__unassigned__` from its first frame, as
+                // React's launch placeholder is, before the host's chat list names it.
+                let project = self
+                    .project_of(host)
+                    .filter(|p| !p.is_empty())
+                    .or_else(|| self.is_quick_chat(session).then(|| UNASSIGNED.to_owned()))?;
                 Some(Some(chat_draft_key(&project, session)))
             }
         }
+    }
+
+    /// The host's list, else the live session's own record, says `session` is a quick chat.
+    fn is_quick_chat(&self, session: &str) -> bool {
+        self.chats.get(session).is_some_and(model::chats::Chat::is_quick)
+            || self
+                .chat
+                .acp
+                .sessions
+                .get(session)
+                .and_then(|s| s.rest.get("kind"))
+                .and_then(serde_json::Value::as_str)
+                == Some("quick")
     }
 
     /// The draft's text as React's composer value holds it: typed text, each pill as its token.
