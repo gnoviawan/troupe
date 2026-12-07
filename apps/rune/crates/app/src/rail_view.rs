@@ -677,16 +677,16 @@ fn chat_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, peek: bool) 
         el().child(ui::shell::rail_chat_trail(t, facts.state, &facts.age).key("rail-chat-trail"))
             .child(more.absolute(0.0, -2.0))
     };
-    // The stack's cutouts take the row's surface: the keycap, the hover wash, or the rail. The
-    // peek sits on the popover (`RAIL_HOVER_PANEL_GROUND_CLASS`), so it keeps the page colours.
-    // An open chat's cutouts take its keycap (`CUTOUT_CLASS`).
+    // The stack's cutouts take the row's surface: the keycap, the hover wash, or the rail.
+    // An open chat's cutouts take its keycap (`CUTOUT_CLASS`). The peek sits on the popover
+    // (`RAIL_HOVER_PANEL_GROUND_CLASS`), so its ground and flattened wash are popover-based.
     let surface = match (peek, open, hovered) {
         (false, true, _) => c.rail_keycap_fill,
         (true, true, _) => c.keycap_fill,
         (false, false, true) => c.rail_row_hover_solid,
         (false, false, false) => c.rail_ground,
-        (true, false, true) => c.row_hover_solid,
-        (true, false, false) => c.background,
+        (true, false, true) => peek_row_hover_solid(t),
+        (true, false, false) => c.popover,
     };
     // The open chat sits on the keycap (`RailChatRow` `open`): the Rail keycap on the Rail,
     // the plain one in the peek. In the peek, the chat whose rail icon the pointer is on takes
@@ -747,6 +747,14 @@ fn chat_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, peek: bool) 
     let e = if open { ui::paint::shadows(e, keycap_shadow) } else { e };
     let e = crate::rail_drag::draggable(s, chat, peek, e);
     crate::rail_live_view::with_tooltip(e, chat, &facts)
+}
+
+/// The peek's `--rail-row-hover-solid` (`RAIL_HOVER_PANEL_GROUND_CLASS`): the row wash flattened
+/// on the popover, mixed in OKLab like CSS `color-mix(in oklab, …)`.
+fn peek_row_hover_solid(t: &Tokens) -> rune::Color {
+    let (base, ink) = (t.colors.popover.to_oklab(), t.colors.foreground.to_oklab());
+    let k = t.numbers.row_hover_strength;
+    rune::Color::from_oklab(std::array::from_fn(|i| base[i] + (ink[i] - base[i]) * k))
 }
 
 #[cfg(test)]
