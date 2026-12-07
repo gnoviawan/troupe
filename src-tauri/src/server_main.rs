@@ -1271,7 +1271,7 @@ OPTIONS:
     --experimental-rune-client    Serve the Rune web client preview at /rune/
                                   even when TROUPE_EXPERIMENTAL_RUNE_CLIENT is
                                   false. The client is on whenever a bundle
-                                  exists (--rune-web-dir, or the one a nightly
+                                  exists (--rune-web-dir, or the one a release
                                   build embeds); /?ui=rune then switches this
                                   device to it and /?ui=react switches back.
                                   [env: TROUPE_EXPERIMENTAL_RUNE_CLIENT=true|1,
