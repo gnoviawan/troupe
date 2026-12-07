@@ -5,11 +5,13 @@
  * `ClaudeAccountsUnsupportedError` on web without a request.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { __resetHostAuthenticationForTesting, activateAuthenticatedHost } from '../host-context'
 
 const { mockIsTauriContext, mockInvoke, transport } = vi.hoisted(() => ({
   mockIsTauriContext: vi.fn(),
   mockInvoke: vi.fn(),
   transport: {
+    connect: vi.fn(async () => {}),
     listClaudeAccounts: vi.fn(),
     listClaudeUsage: vi.fn(),
     setDefaultClaudeAccount: vi.fn(),
@@ -48,6 +50,8 @@ const SNAPSHOT = {
 }
 
 beforeEach(() => {
+  __resetHostAuthenticationForTesting()
+  activateAuthenticatedHost('local')
   vi.clearAllMocks()
   transport.listClaudeAccounts.mockResolvedValue(SNAPSHOT)
   transport.listClaudeUsage.mockResolvedValue([])

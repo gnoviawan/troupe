@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { __resetHostAuthenticationForTesting, activateAuthenticatedHost } from './host-context'
 
 vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn() }))
 
@@ -33,6 +34,7 @@ const sent = vi.fn<(type: string, args: { commandId?: string }) => Promise<unkno
 const record = (type: string, options?: CommandCallOptions) =>
   sent(type, { commandId: options?.commandId })
 const recordingTransport = {
+  connect: async () => {},
   spawnAgent: (_config: unknown, options?: CommandCallOptions) => record('spawn_agent', options),
   newSession: (_a: unknown, _c: unknown, _m: unknown, options?: CommandCallOptions) =>
     record('create_session', options),
@@ -61,6 +63,8 @@ const commandIds = (type: string): string[] =>
 
 describe('acp-api ledgered commands', () => {
   beforeEach(() => {
+    __resetHostAuthenticationForTesting()
+    activateAuthenticatedHost('local')
     vi.useFakeTimers()
     window.localStorage.clear()
     __resetCommandJournalForTesting()
@@ -107,7 +111,11 @@ describe('acp-api ledgered commands', () => {
 
   it('passes the projectId that selects the Claude account, and keys the spawn by it', async () => {
     const spawnAgent = vi.fn(async () => ({ agentId: 'a1', capabilities: {}, authMethods: [] }))
-    _setAcpTransportForTests({ spawnAgent, dispose: () => {} } as unknown as AcpTransport)
+    _setAcpTransportForTests({
+      connect: async () => {},
+      spawnAgent,
+      dispose: () => {}
+    } as unknown as AcpTransport)
     const config = { name: 'Claude', command: 'node', args: ['x.js'], env: {} }
     await acpSpawnAgent(config, 'office')
     await acpSpawnAgent(config, 'side')
@@ -127,6 +135,7 @@ describe('acp-api ledgered commands', () => {
   it('holds a reopened session back until its stream reached visible_at', async () => {
     let cursor = 3
     const transport = {
+      connect: async () => {},
       loadSession: vi.fn(async (...args: unknown[]) => {
         const options = args[4] as { onVisibleAt?: (v: number) => void }
         options.onVisibleAt?.(6)
