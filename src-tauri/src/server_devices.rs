@@ -17,17 +17,14 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde::Serialize;
 use troupe_protocol::ws::{DeviceAccess, DevicePublic};
 
 use crate::data_lock::DataLocks;
 use crate::web::auth::identity::HostIdentity;
 use crate::web::auth::persistence;
 use crate::web::auth::registry::{Access, Approval, DeviceRegistry};
-use crate::web::auth::WebAuthToken;
 
 /// Owner-only discovery file in the server state directory.
 pub(crate) const CONTROL_DISCOVERY_FILE: &str = "server-control.json";
@@ -35,8 +32,6 @@ pub(crate) const CONTROL_DISCOVERY_FILE: &str = "server-control.json";
 pub(crate) const OFFLINE_LOCK_BUSY_MESSAGE: &str = "cannot mutate devices offline: another process holds the device registry lock; stop the other Troupe host and retry";
 /// The destructive reset confirmation flag. It is long on purpose.
 pub(crate) const CONFIRM_RESET_FLAG: &str = "--confirm-destroy-all-devices";
-
-const CONTROL_TIMEOUT: Duration = Duration::from_millis(1200);
 
 /// Parsed `devices` CLI invocation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -288,312 +283,17 @@ enum CommandOutcome {
     Reset,
 }
 
-/// The owner-only discovery document. The port is not a secret, but the file
-/// is owner-only so a bearer-token holder cannot use the host file API as a
-/// cheap way to enumerate or steer local control clients.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct ControlDiscovery {
-    version: u32,
-    port: u16,
-    pid: u32,
-}
-
-fn control_discovery_path(state_dir: &Path) -> PathBuf {
-    state_dir.join(CONTROL_DISCOVERY_FILE)
-}
-
-/// Write the actual bound loopback control port for same-owner CLI discovery.
-/// The write is staged and renamed so a reader never sees a partial document.
-pub(crate) fn write_control_discovery(state_dir: &Path, port: u16) -> Result<(), String> {
-    let path = control_discovery_path(state_dir);
-    let staging = state_dir.join(format!(
-        "{CONTROL_DISCOVERY_FILE}.{}.tmp",
-        std::process::id()
-    ));
-    crate::web::host_secrets::protect(&path);
-    crate::web::host_secrets::protect(&staging);
-    let discovery = ControlDiscovery {
-        version: 1,
-        port,
-        pid: std::process::id(),
-    };
-    let contents = serde_json::to_string(&discovery)
-        .map_err(|error| format!("could not encode server control discovery: {error}"))?;
-    let _ = std::fs::remove_file(&staging);
-    crate::web::auth::persist_owner_only_file(&staging, &format!("{contents}\n"))
-        .and_then(|()| std::fs::rename(&staging, &path))
-        .map_err(|error| {
-            let _ = std::fs::remove_file(&staging);
-            format!(
-                "cannot write server control discovery to {}: {error}",
-                path.display()
-            )
-        })
-}
-
-pub(crate) fn remove_control_discovery(state_dir: &Path) {
-    let _ = std::fs::remove_file(control_discovery_path(state_dir));
-}
-
-
-#[cfg(unix)]
-fn discovery_process_exists(pid: u32) -> bool {
-    if pid > i32::MAX as u32 {
-        return false;
-    }
-    // Signal zero probes existence/permission without delivering a signal.
-    // EPERM means the pid exists for a different user, which is not this
-    // owner-only server and therefore is not a usable control endpoint.
-    unsafe { libc::kill(pid as i32, 0) == 0 }
-}
-
-#[cfg(windows)]
-fn discovery_process_exists(pid: u32) -> bool {
-    use winapi::um::handleapi::CloseHandle;
-    use winapi::um::processthreadsapi::OpenProcess;
-    use winapi::um::winnt::PROCESS_QUERY_LIMITED_INFORMATION;
-
-    // SAFETY: OpenProcess is a pure query handle creation call. A non-null
-    // handle is owned and immediately closed; CloseHandle is never called on
-    // null here.
-    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-    if handle.is_null() {
-        return false;
-    }
-    unsafe {
-        CloseHandle(handle);
-    }
-    true
-}
-
-#[cfg(not(any(unix, windows)))]
-fn discovery_process_exists(pid: u32) -> bool {
-    pid != 0
-}
-
-fn read_control_discovery(state_dir: &Path) -> Result<Option<ControlDiscovery>, String> {
-    let path = control_discovery_path(state_dir);
-    match std::fs::symlink_metadata(&path) {
-        Ok(_) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => {
-            return Err(format!(
-                "cannot inspect server control discovery at {}: {error}",
-                path.display()
-            ));
-        }
-    }
-    let mut file = persistence::open_private(&path).map_err(|_| {
-        format!(
-            "server control discovery at {} is unsafe or unreadable",
-            path.display()
-        )
-    })?;
-    let mut contents = String::new();
-    use std::io::Read as _;
-    file.read_to_string(&mut contents).map_err(|error| {
-        format!(
-            "cannot read server control discovery at {}: {error}",
-            path.display()
-        )
-    })?;
-    let discovery: ControlDiscovery = serde_json::from_str(&contents).map_err(|_| {
-        format!(
-            "server control discovery at {} is corrupt",
-            path.display()
-        )
-    })?;
-    if discovery.version != 1 {
-        return Err(format!(
-            "server control discovery at {} has an unsupported version",
-            path.display()
-        ));
-    }
-    if discovery.pid == 0 {
-        return Err(format!(
-            "server control discovery at {} is corrupt",
-            path.display()
-        ));
-    }
-    if !discovery_process_exists(discovery.pid) {
-        return Ok(None);
-    }
-    Ok(Some(discovery))
-}
-
-fn control_ports(state_dir: &Path) -> Result<Vec<u16>, String> {
-    // The owner-only discovery document is the only port source. In particular
-    // there is no guessing at the configured/default port: a stale guess could
-    // send the host-local credential to whichever unrelated local process now
-    // owns that port.
-    Ok(read_control_discovery(state_dir)?
-        .map(|discovery| vec![discovery.port])
-        .unwrap_or_default())
-}
+#[path = "server_devices_discovery.rs"]
+mod discovery;
+#[path = "server_devices_client.rs"]
+mod client;
+use client::running_command;
+pub(crate) use discovery::{write_control_discovery, remove_control_discovery};
 
 pub(crate) use crate::server_devices_control::{
     control_devices_approve, control_devices_list, control_devices_reject, control_devices_revoke,
     HOST_LOCAL_REQUIRED_CODE,
 };
-
-#[derive(Debug, Deserialize)]
-struct ControlReply {
-    success: bool,
-    #[serde(default)]
-    data: Option<Value>,
-    #[serde(default)]
-    error: Option<String>,
-    #[serde(default)]
-    code: Option<String>,
-}
-
-enum ControlAttempt {
-    Unavailable,
-    InvalidProof,
-    Reply(ControlReply),
-}
-
-async fn control_call(
-    client: &reqwest::Client,
-    port: u16,
-    credential: &WebAuthToken,
-    method: reqwest::Method,
-    path: &str,
-    body: Option<Value>,
-) -> ControlAttempt {
-    use crate::server_devices_proof as proof;
-    let Ok(client_nonce) = proof::nonce() else { return ControlAttempt::InvalidProof; };
-    let response = match client.get(format!("http://127.0.0.1:{port}/server/devices"))
-        .header(proof::CLIENT_NONCE, &client_nonce).send().await {
-        Ok(response) => response,
-        Err(_) => return ControlAttempt::Unavailable,
-    };
-    let Ok(challenge) = response.json::<Value>().await else { return ControlAttempt::InvalidProof; };
-    let server = challenge.get("serverNonce").and_then(Value::as_str).unwrap_or_default();
-    let server_mac = challenge.get("serverProof").and_then(Value::as_str).unwrap_or_default();
-    if !proof::valid_nonce(server) || !proof::verify(credential.as_str(), "troupe-control-server", &client_nonce, server, server_mac) {
-        return ControlAttempt::InvalidProof;
-    }
-    let client_mac = proof::proof(credential.as_str(), "troupe-control-client", server, &client_nonce);
-    let url = format!("http://127.0.0.1:{port}{path}");
-    let mut request = client.request(method, url)
-        .header(proof::CLIENT_NONCE, &client_nonce)
-        .header(proof::SERVER_NONCE, server)
-        .header(proof::CLIENT_PROOF, client_mac);
-    if let Some(body) = body {
-        request = request.json(&body);
-    }
-    let response = match request.send().await {
-        Ok(response) => response,
-        Err(_) => return ControlAttempt::Unavailable,
-    };
-    let bytes = match response.bytes().await {
-        Ok(bytes) => bytes,
-        Err(_) => return ControlAttempt::Unavailable,
-    };
-    match serde_json::from_slice::<ControlReply>(&bytes) {
-        Ok(reply)
-            if matches!(
-                reply.code.as_deref(),
-                Some(HOST_LOCAL_REQUIRED_CODE) | Some("UNAUTHORIZED")
-            ) =>
-        {
-            // A host-local refusal (or an older server's outer bearer-gate
-            // refusal) is not a device-management answer. Keep probing, then
-            // use the locked offline path rather than mistaking transport
-            // admission for a registry refusal.
-            ControlAttempt::Unavailable
-        }
-        Ok(reply) => ControlAttempt::Reply(reply),
-        Err(_) => ControlAttempt::Unavailable,
-    }
-}
-
-fn control_error(reply: ControlReply) -> String {
-    reply
-        .error
-        .unwrap_or_else(|| "the running server refused the device operation".to_string())
-}
-
-async fn running_command(
-    state_dir: &Path,
-    command: &DevicesCommand,
-) -> Result<Option<CommandOutcome>, String> {
-    let ports = control_ports(state_dir)?;
-    let Ok(credential) = crate::web::host_local::read(state_dir) else {
-        return Ok(None);
-    };
-    let Ok(client) = reqwest::Client::builder()
-        .connect_timeout(CONTROL_TIMEOUT)
-        .timeout(CONTROL_TIMEOUT)
-        // This credential must never leave the host through a configured HTTP
-        // proxy, and a stale/malicious listener must not be able to redirect
-        // the custom host-local header to another address.
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-    else {
-        return Ok(None);
-    };
-    for port in ports {
-        let (method, path, body) = match command {
-            DevicesCommand::List { .. } => (
-                reqwest::Method::GET,
-                "/server/devices",
-                None,
-            ),
-            DevicesCommand::Approve { device_id, access } => (
-                reqwest::Method::POST,
-                "/server/devices/approve",
-                Some(serde_json::json!({
-                    "deviceId": device_id,
-                    "access": access.as_ref().map(|access| match access {
-                        Access::ViewOnly => "view-only",
-                        Access::FullControl => "full-control",
-                    }),
-                })),
-            ),
-            DevicesCommand::Reject { device_id } => (
-                reqwest::Method::POST,
-                "/server/devices/reject",
-                Some(serde_json::json!({ "deviceId": device_id })),
-            ),
-            DevicesCommand::Revoke { device_id } => (
-                reqwest::Method::POST,
-                "/server/devices/revoke",
-                Some(serde_json::json!({ "deviceId": device_id })),
-            ),
-            DevicesCommand::Reset { .. } => return Ok(None),
-        };
-        match control_call(&client, port, &credential, method, path, body).await {
-            ControlAttempt::Unavailable => continue,
-            ControlAttempt::InvalidProof => return Err("running server failed host-local authentication".into()),
-            ControlAttempt::Reply(reply) if !reply.success => {
-                return Err(control_error(reply));
-            }
-            ControlAttempt::Reply(reply) => {
-                let data = reply.data.unwrap_or(Value::Null);
-                return match command {
-                    DevicesCommand::List { .. } => serde_json::from_value::<Vec<DevicePublic>>(data)
-                        .map(|devices| Some(CommandOutcome::Devices(devices)))
-                        .map_err(|_| "the running server returned malformed devices".to_string()),
-                    DevicesCommand::Approve { .. } => serde_json::from_value::<DevicePublic>(data)
-                        .map(|device| Some(CommandOutcome::Approved(device)))
-                        .map_err(|_| "the running server returned a malformed approved device".to_string()),
-                    DevicesCommand::Reject { device_id } => {
-                        Ok(Some(CommandOutcome::Rejected(device_id.clone())))
-                    }
-                    DevicesCommand::Revoke { device_id } => {
-                        Ok(Some(CommandOutcome::Revoked(device_id.clone())))
-                    }
-                    DevicesCommand::Reset { .. } => Ok(None),
-                };
-            }
-        }
-    }
-    Ok(None)
-}
 
 fn registry_error(action: &str, error: persistence::Error) -> String {
     match error {

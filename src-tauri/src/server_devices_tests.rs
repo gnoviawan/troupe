@@ -1,4 +1,7 @@
 use super::*;
+use std::time::Duration;
+use serde_json::Value;
+use crate::web::auth::WebAuthToken;
 
 use std::net::SocketAddr;
 use std::sync::atomic::AtomicBool;
@@ -178,11 +181,6 @@ fn offline_list_is_read_only_for_an_absent_registry() {
     );
 }
 
-#[test]
-fn control_discovery_is_the_only_running_server_port_source() {
-    let dir = tempfile::tempdir().unwrap();
-    assert_eq!(control_ports(dir.path()).unwrap(), Vec::<u16>::new());
-}
 
 #[test]
 fn parse_rejects_unknown_access_before_touching_state() {
