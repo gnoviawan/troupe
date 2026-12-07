@@ -128,7 +128,7 @@ impl State {
         let reads = std::mem::take(&mut read.reads).into_iter().map(|(k, v)| (k, v.flatten())).collect();
         read.ready = Some(self.build_mention_contexts(&read.refs, std::mem::take(&mut read.plans), &reads));
         self.composer.mention_reads.insert(host.clone(), read);
-        self.composer_send(&host);
+        self.resume_send(&host);
     }
 
     fn build_mention_contexts(

@@ -302,3 +302,17 @@ fn retry_reads_the_mentioned_layers_again() {
     assert_eq!(blocks[0], "tweak (canvas: Foundation [troupe-canvas:20])", "an open canvas is not called closed");
     assert!(blocks.iter().any(|b| b.starts_with("<troupe-canvas ids=\"20\"")), "{blocks:?}");
 }
+
+/// An earlier read (a mentioned chat's) that comes back and runs Send again by itself is not
+/// the user's Send: it does not make the canvas read take attachments added since.
+#[test]
+fn an_automatic_resume_keeps_the_attachments_of_the_users_send() {
+    let (mut s, host) = chat(true);
+    with_pill(&mut s, &host, &["20"]);
+    s.composer_send(&host);
+    let call = to_editor(&mut s)[0].1;
+    s.attach_files(&host, vec![crate::composer_attach::ReadFile { name: "a.md".into(), mime: None, size: 2, bytes: b"hi".to_vec() }]);
+    s.resume_send(&host);
+    reply(&mut s, call, r#"{"id":20,"name":"Old","type":"FRAME","width":1,"height":1}"#);
+    assert!(prompts(&s).is_empty(), "the attachment the user never sent with does not go");
+}

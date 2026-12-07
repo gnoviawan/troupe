@@ -26,6 +26,9 @@ pub(crate) struct CanvasMentions {
     listings: BTreeMap<Host, Listing>,
     /// Layer reads, per reader: a composer's Send or a chat's Retry.
     sends: BTreeMap<Reader, SendRead>,
+    /// A Send running again by itself (a read came back), not the user's: it does not stand
+    /// for the attachments the user last sent with.
+    resuming: bool,
 }
 
 /// Who waits for a layer read, and runs again once it is back.
@@ -214,9 +217,13 @@ impl State {
             Reader::Send(host) => self.draft(host).map(|d| d.attachments.clone()).unwrap_or_default(),
             Reader::Retry(_) | Reader::RetryStopped(_) => Vec::new(),
         };
+        let resuming = self.composer.canvas.resuming;
         if let Some(read) = self.composer.canvas.sends.get_mut(reader).filter(|r| r.token_text == token_text) {
-            // This Send takes the draft's attachments as they are now.
-            read.attachments = attachments;
+            // The user's Send takes the draft's attachments as they are now; a Send that runs
+            // again by itself keeps those of the user's last one.
+            if !resuming {
+                read.attachments = attachments;
+            }
             if read.ready.is_none() {
                 log::info!("[mention] Send waits: mentioned canvas layers are still being read");
             }
@@ -388,7 +395,14 @@ impl State {
             self.composer.canvas.sends.remove(&reader);
             return;
         }
+        self.resume_send(host);
+    }
+
+    /// Runs `host`'s Send again by itself, once a read it waited for is back.
+    pub(crate) fn resume_send(&mut self, host: &Host) {
+        let was = std::mem::replace(&mut self.composer.canvas.resuming, true);
         self.composer_send(host);
+        self.composer.canvas.resuming = was;
     }
 
     /// A Retry's layers are read: it runs again, unless the chat's last prompt changed.
