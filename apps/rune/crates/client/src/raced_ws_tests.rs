@@ -7,6 +7,7 @@ use troupe_protocol::ws::{RouteKind, WsRequestType};
 
 use super::*;
 use crate::cursor::Cursor;
+use crate::device::{DeviceAuth, DeviceCredentialStore, MemoryDeviceStore, generate_device_key};
 use crate::machine::{Config, Event, SocketEvent};
 use crate::ws::Command;
 
@@ -71,6 +72,19 @@ fn auth_ok() -> String {
     }).to_string()
 }
 
+
+fn device_config() -> Config {
+    let store = Arc::new(MemoryDeviceStore::new());
+    let mut record = generate_device_key().unwrap();
+    record.host_public_spki = Some("spki-1".into());
+    record.credential = Some("device-credential".into());
+    record.device_id = Some("registry-device".into());
+    store.save("host-1", &record);
+    let device = DeviceAuth::new(store);
+    assert!(device.restore("host-1"));
+    Config { device: Some(device), ..config() }
+}
+
 struct Harness {
     client: RacingWsClient,
     now: f64,
@@ -81,7 +95,11 @@ struct Harness {
 
 impl Harness {
     fn new(routes: Vec<SavedHostRoute>) -> Self {
-        let inner = WsClient::new(config());
+        Self::with_config(routes, config())
+    }
+
+    fn with_config(routes: Vec<SavedHostRoute>, config: Config) -> Self {
+        let inner = WsClient::new(config);
         Self {
             client: RacingWsClient::new(inner, Some(race(routes))),
             now: 0.0,
@@ -148,6 +166,28 @@ fn direct_routes_start_first_and_the_session_opens_on_the_authenticated_winner()
     assert_eq!(winner.route.url, "https://tunnel.example.com");
     assert_eq!(winner.host_id, "host-1");
     assert_eq!(winner.advertised_routes.as_ref().unwrap()[0].url, "https://tunnel.example.com");
+}
+
+
+#[test]
+fn a_signed_device_session_is_ready_immediately_on_the_adopted_route() {
+    let lan = route("http://192.168.1.20:8080", RouteKind::Lan);
+    let mut host = Harness::with_config(vec![lan], device_config());
+    host.step(Event::Start);
+    host.authenticate_probe();
+    let main = host.opens.last().unwrap().0;
+
+    host.step(Event::Command(Command::Subscribe { session_id: "s1".into(), cursor: Cursor::default() }));
+    let subscribe = host
+        .sent
+        .iter()
+        .find(|(socket, frame)| *socket == main && frame["type"] == "subscribe")
+        .map(|(_, frame)| frame)
+        .expect("the locally answered adoption authenticates without the two-second challenge wait");
+    assert_eq!(subscribe["payload"]["sessionId"], json!("s1"));
+    let authenticates: Vec<&Value> = host.sent.iter().filter_map(|(_, frame)| (frame["type"] == "authenticate").then_some(frame)).collect();
+    assert_eq!(authenticates.len(), 1, "only the probe authenticates on the wire");
+    assert!(authenticates[0]["payload"].get("token").is_none());
 }
 
 #[test]

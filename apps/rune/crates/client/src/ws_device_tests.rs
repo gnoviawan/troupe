@@ -169,6 +169,30 @@ fn waits_two_seconds_then_falls_back_to_a_legacy_payload_without_version() {
 }
 
 #[test]
+fn a_challenge_that_cannot_be_signed_never_falls_back_to_legacy() {
+    let store = Arc::new(MemoryDeviceStore::new());
+    let auth = DeviceAuth::new(store.clone());
+    let config = Config {
+        base_url: "http://host.test:8080".into(),
+        token: None,
+        device_id: "install-device".into(),
+        client_instance_id: "tab".into(),
+        seed: 7,
+        host_local: None,
+        device: Some(auth),
+    };
+    let mut host = Host { client: WsClient::new(config), store, now: 0.0, socket: None, sent: vec![] };
+    host.open();
+    host.frame(auth_required());
+    let out = host.frame(challenge());
+    assert!(host.requests("authenticate").is_empty(), "fallback only exists when no challenge arrives");
+    assert!(
+        out.iter().any(|output| matches!(output, Output::Status(Status::Halted { code, .. }) if code == "DEVICE_AUTH_UNAVAILABLE")),
+        "{out:?}"
+    );
+}
+
+#[test]
 fn separate_challenge_frames_authenticate_with_a_signed_v2_payload() {
     let mut host = paired_host();
     signed_connect(&mut host, false);

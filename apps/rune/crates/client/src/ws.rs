@@ -398,7 +398,20 @@ impl WsClient {
                 );
                 return;
             }
-            Err(_) => return self.send_legacy_authenticate(socket, fx),
+            Err(error) => {
+                log::warn!("[client] signed device authentication unavailable: {error:?}");
+                self.link_step(
+                    LinkEvent::AuthRefused {
+                        socket,
+                        code: "DEVICE_AUTH_UNAVAILABLE".into(),
+                        message: "the device credential could not sign this challenge".into(),
+                        fatal: true,
+                    },
+                    now,
+                    fx,
+                );
+                return;
+            }
         };
         payload["protocolVersion"] = json!(WS_PROTOCOL_VERSION);
         payload["clientInstanceId"] = json!(self.config.client_instance_id);

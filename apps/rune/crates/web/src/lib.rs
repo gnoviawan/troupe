@@ -64,7 +64,7 @@ mod page {
         }
         let route = if pairing.is_some() { Route::default() } else { Route::from_hash(&hash) };
         let seed = u64::from_str_radix(&random_hex(2), 16).unwrap_or(1);
-        let secure = window.is_secure_context();
+        let secure = window.is_secure_context() && client::browser_device::available();
         Launch {
             config: Some(client::Config {
                 base_url: origin,
@@ -74,7 +74,7 @@ mod page {
                 seed,
                 host_local: None,
                 device: secure.then(|| {
-                    let store = std::sync::Arc::new(client::device::MemoryDeviceStore::new());
+                    let store = client::browser_device::BrowserDeviceStore::new();
                     match pairing {
                         Some(pairing) => client::DeviceAuth::with_pairing(store, pairing),
                         None => client::DeviceAuth::new(store),

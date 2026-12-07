@@ -24,6 +24,8 @@ pub mod ws;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod native;
 #[cfg(target_arch = "wasm32")]
+pub mod browser_device;
+#[cfg(target_arch = "wasm32")]
 pub mod web;
 
 pub use device::DeviceAuth;

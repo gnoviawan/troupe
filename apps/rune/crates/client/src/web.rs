@@ -8,7 +8,9 @@ use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
 use rune_core::machine::Attempt;
+use base64::Engine;
 use serde_json::Value;
+use troupe_protocol::ws::AuthChallenge;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::{Closure, JsValue};
 use wasm_bindgen_futures::JsFuture;
@@ -16,6 +18,8 @@ use web_sys::{
     AbortSignal, CloseEvent, Headers, MessageEvent, Request, RequestInit, Response, WebSocket,
 };
 
+use crate::browser_device;
+use crate::device::{WEBCRYPTO_SIGNATURE_PENDING, transcript};
 use crate::http::{COMMAND_ID_HEADER, HttpError, HttpRequest, Method, parse_body};
 use crate::machine::{Config, Effect, Event, Machine, SocketEvent};
 
@@ -90,6 +94,7 @@ pub struct WebDriver<M: Machine> {
     notify: Rc<dyn Fn()>,
     sockets: HashMap<Attempt, Socket>,
     wakes: Vec<f64>,
+    challenges: HashMap<Attempt, AuthChallenge>,
 }
 
 impl<M: Machine> WebDriver<M> {
@@ -101,6 +106,7 @@ impl<M: Machine> WebDriver<M> {
             notify,
             sockets: HashMap::new(),
             wakes: Vec::new(),
+            challenges: HashMap::new(),
         }
     }
 
@@ -135,7 +141,88 @@ impl<M: Machine> WebDriver<M> {
         outputs
     }
 
+    fn remember_challenge(&mut self, socket: Attempt, text: &str) {
+        let Ok(frame) = serde_json::from_str::<Value>(text) else { return };
+        let mut events = Vec::new();
+        if frame.get("type").and_then(Value::as_str) == Some("events") {
+            events.extend(frame.get("events").and_then(Value::as_array).cloned().unwrap_or_default());
+        } else {
+            events.push(frame);
+        }
+        for event in events {
+            if event.get("type").and_then(Value::as_str) == Some("authChallenge")
+                && let Some(payload) = event.get("payload").cloned()
+                && let Ok(challenge) = serde_json::from_value::<AuthChallenge>(payload)
+            {
+                self.challenges.insert(socket, challenge);
+            }
+        }
+    }
+
+    /// Send an authenticate signed by the page's non-extractable WebCrypto key.
+    /// The machine's placeholder proves nothing and must never reach the network;
+    /// if asynchronous signing cannot finish the socket closes instead.
+    fn send_text(&mut self, socket: Attempt, text: String) {
+        let Some(websocket) = self.sockets.get(&socket).map(|socket| socket.ws.clone()) else { return };
+        let Ok(mut frame) = serde_json::from_str::<Value>(&text) else {
+            Self::send_raw(&websocket, &text);
+            return;
+        };
+        let payload = frame.get("payload").cloned().unwrap_or_default();
+        let browser_signature = frame.get("type").and_then(Value::as_str) == Some("authenticate")
+            && payload.get("signature").and_then(Value::as_str) == Some(WEBCRYPTO_SIGNATURE_PENDING);
+        if !browser_signature {
+            Self::send_raw(&websocket, &text);
+            return;
+        }
+        let Some(challenge) = self.challenges.get(&socket).cloned() else {
+            log::warn!("[client] dropping a device authenticate with no pinned challenge");
+            let _ = websocket.close();
+            return;
+        };
+        let secret = ["credential", "pairingCode", "token"]
+            .iter()
+            .find_map(|key| payload.get(*key).and_then(Value::as_str).map(str::to_owned));
+        let public_spki = payload.get("publicSpki").and_then(Value::as_str).map(str::to_owned);
+        let Some((secret, public_spki)) = secret.zip(public_spki) else {
+            let _ = websocket.close();
+            return;
+        };
+        let text = transcript(&challenge, &secret, &public_spki);
+        let Some(promise) = browser_device::sign(&public_spki, &text) else {
+            log::warn!("[client] browser device key is unavailable; closing the socket");
+            let _ = websocket.close();
+            return;
+        };
+        wasm_bindgen_futures::spawn_local(async move {
+            let signed = JsFuture::from(promise).await.ok().and_then(|value| value.as_string());
+            let valid = signed
+                .as_ref()
+                .and_then(|signature| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(signature).ok())
+                .is_some_and(|signature| signature.len() == 64);
+            if !valid {
+                log::warn!("[client] browser device signing failed; closing the socket");
+                let _ = websocket.close();
+                return;
+            }
+            frame["payload"]["signature"] = Value::String(signed.unwrap_or_default());
+            Self::send_raw(&websocket, &frame.to_string());
+        });
+    }
+
+    fn send_raw(websocket: &WebSocket, text: &str) {
+        if let Err(e) = websocket.send_with_str(text) {
+            log::info!("[client] WebSocket send failed: {e:?}");
+        }
+    }
+
     fn apply(&mut self, event: Event<M::Command>, now: f64, outputs: &mut Vec<M::Output>) {
+        if let Event::Socket(SocketEvent::Text(socket, text)) = &event {
+            self.remember_challenge(*socket, text);
+        }
+        if let Event::Socket(SocketEvent::Closed { socket, .. }) = &event {
+            self.challenges.remove(socket);
+        }
         for effect in self.machine.step(event, now) {
             match effect {
                 Effect::Open { socket, url } => {
@@ -152,13 +239,7 @@ impl<M: Machine> WebDriver<M> {
                         }
                     }
                 }
-                Effect::Send { socket, text } => {
-                    if let Some(s) = self.sockets.get(&socket)
-                        && let Err(e) = s.ws.send_with_str(&text)
-                    {
-                        log::info!("[client] WebSocket send failed: {e:?}");
-                    }
-                }
+                Effect::Send { socket, text } => self.send_text(socket, text),
                 Effect::Close { socket } => {
                     self.sockets.remove(&socket);
                 }

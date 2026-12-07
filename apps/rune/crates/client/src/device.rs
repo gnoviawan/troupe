@@ -67,12 +67,24 @@ impl std::fmt::Debug for Pairing {
     }
 }
 
+/// The marker stored instead of PKCS#8 when the browser holds a non-extractable
+/// WebCrypto key. It is not key material and can never be exported by ring.
+pub const WEBCRYPTO_PRIVATE_KEY: &str = "webcrypto-non-extractable";
+/// The transport backend replaces this placeholder before an authenticate frame
+/// may leave a browser socket.
+pub const WEBCRYPTO_SIGNATURE_PENDING: &str = "webcrypto-signature-pending";
+
 /// Persistence the platform supplies. Native is synchronous; the browser
 /// implementation keeps a loaded memory copy synchronous and writes through.
 pub trait DeviceCredentialStore: Send + Sync {
     fn load(&self, host_id: &str) -> Option<DeviceKeyRecord>;
     fn save(&self, host_id: &str, record: &DeviceKeyRecord);
     fn clear(&self, host_id: &str);
+
+    /// Whether records carry a non-extractable platform key rather than PKCS#8.
+    fn external_signing(&self) -> bool {
+        false
+    }
 }
 
 /// A memory store, used by tests and as the browser cache's write-through copy.
@@ -207,6 +219,20 @@ impl DeviceAuth {
         self.record(host_id).is_some_and(|record| record.credential.is_some())
     }
 
+    fn generate_key(&self) -> Result<DeviceKeyRecord, DeviceAuthError> {
+        if !self.inner.store.external_signing() {
+            return generate_device_key();
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            return crate::browser_device::generate_device_key();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            Err(DeviceAuthError::CryptoUnavailable)
+        }
+    }
+
     /// The credential payload for one pinned challenge. `alternate` refuses to
     /// fall back to the shared bearer token: that token must never leave for
     /// another route.
@@ -238,7 +264,7 @@ impl DeviceAuth {
                 if alternate {
                     return Err(DeviceAuthError::CredentialRequired);
                 }
-                let mut record = generate_device_key()?;
+                let mut record = self.generate_key()?;
                 record.host_public_spki = Some(challenge.public_spki.clone());
                 self.inner.store.save(&challenge.host_id, &record);
                 self.cache(&challenge.host_id, record.clone());
@@ -445,6 +471,9 @@ pub fn sign_device_challenge(
         .is_some_and(|key| *key != challenge.public_spki)
     {
         return Err(DeviceAuthError::HostKeyChanged);
+    }
+    if record.private_pkcs8 == WEBCRYPTO_PRIVATE_KEY {
+        return Ok(WEBCRYPTO_SIGNATURE_PENDING.to_owned());
     }
     let pkcs8 = B64
         .decode(&record.private_pkcs8)
