@@ -98,6 +98,7 @@ impl SignedTestDevice {
                     public_spki: public.clone(),
                     credential_hash: B64.encode(Sha256::digest(credential.as_bytes())),
                     revoked: false,
+                    approval_code_hash: None,
                     origin: crate::web::auth::registry::DeviceOrigin::Paired,
                 },
             )

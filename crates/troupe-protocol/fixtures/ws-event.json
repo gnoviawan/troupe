@@ -392,5 +392,22 @@
       },
       "approvalCode": "123456"
     }
+  },
+  "device.approved": {
+    "sid": null,
+    "seq": 0,
+    "type": "device.approved",
+    "payload": {
+      "deviceId": "device-pending",
+      "access": "full-control"
+    }
+  },
+  "device.revoked": {
+    "sid": null,
+    "seq": 0,
+    "type": "device.revoked",
+    "payload": {
+      "deviceId": "device-a"
+    }
   }
 }
