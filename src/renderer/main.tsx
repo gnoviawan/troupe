@@ -31,7 +31,7 @@
 
 import { createRoot } from 'react-dom/client'
 import { isTauriContext } from '@/lib/tauri-runtime'
-import { hostStorageReady } from './lib/host-context'
+import { hostClientCanMount, hostStorageReady } from './lib/host-context'
 import { installGlobalErrorForwarding } from './lib/log-api'
 // Import fontsource CSS as Vite CSS modules so its relative .woff2 URLs are
 // resolved and emitted as local build assets.
@@ -68,7 +68,9 @@ async function mount(): Promise<void> {
     }
     await hostStorageReady()
   }
+  if (!isTauriContext() && !hostClientCanMount()) return
   const { default: App } = await import('./App')
+  if (!isTauriContext() && !hostClientCanMount()) return
   if (isTauriContext()) {
     void import('./TauriApp')
       .then(({ default: TauriApp }) => {

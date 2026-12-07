@@ -1,6 +1,7 @@
 function restoredHostId(): string {
   try {
-    return window.sessionStorage.getItem('troupe.activeHostId') ?? 'local'
+    const carried = new URL(window.location.href).searchParams.get('troupeHostId')
+    return carried ?? window.sessionStorage.getItem('troupe.activeHostId') ?? 'local'
   } catch {
     return 'local'
   }
@@ -8,6 +9,7 @@ function restoredHostId(): string {
 let activeHostId = restoredHostId()
 let authenticated = false
 let reloadPending = false
+let consumersMounted = false
 let resolveAuthenticated: () => void
 let ready = new Promise<void>((resolve) => {
   resolveAuthenticated = resolve
@@ -16,7 +18,8 @@ export function authenticatedHostReady(): Promise<void> {
   return ready
 }
 export function activateAuthenticatedHost(id: string): boolean {
-  if (reloadPending || (activeHostId !== 'local' && activeHostId !== id)) return false
+  if (reloadPending || (activeHostId !== id && (activeHostId !== 'local' || consumersMounted)))
+    return false
   if (!authenticated) {
     setActiveHostId(id)
     authenticated = true
@@ -30,13 +33,28 @@ export function switchHost(id: string): void {
   try {
     window.sessionStorage.setItem('troupe.activeHostId', id)
   } catch {
-    /* Reload still isolates live state. */
+    const target = new URL(window.location.href)
+    target.searchParams.set('troupeHostId', id)
+    window.location.assign(target.href)
+    return
+  }
+  const target = new URL(window.location.href)
+  if (target.searchParams.has('troupeHostId')) {
+    target.searchParams.delete('troupeHostId')
+    window.history.replaceState(null, '', target.href)
   }
   window.location.reload()
 }
+export function hostClientCanMount(): boolean {
+  if (reloadPending) return false
+  consumersMounted = true
+  return true
+}
+
 export function __resetHostAuthenticationForTesting(): void {
   authenticated = false
   reloadPending = false
+  consumersMounted = false
   ready = new Promise<void>((resolve) => {
     resolveAuthenticated = resolve
   })
@@ -84,29 +102,56 @@ export async function migrateHostStorage(
   })
 }
 
-export function hostStorageKey(_storage: Storage, key: string): string {
-  return hostKey(key)
+export function hostStorageKey(storage: Storage, key: string): string {
+  const target = hostKey(key)
+  try {
+    if (
+      storage.getItem(target) === null &&
+      storage.getItem('troupe-legacy-host') === activeHostId &&
+      storage.getItem(key) !== null
+    )
+      return key
+  } catch {
+    /* Consumers keep their memory fallback when storage is denied. */
+  }
+  return target
 }
 
 /** Complete the cache inventory before importing modules that initialize stores. */
 export async function hostStorageReady(): Promise<void> {
-  if (activeHostId === 'local' || typeof navigator === 'undefined' || !navigator.locks) return
-  for (const storage of [window.localStorage, window.sessionStorage]) {
-    const keys = Array.from({ length: storage.length }, (_, i) => storage.key(i))
-    for (const key of keys) {
-      if (
-        key &&
-        (key.startsWith('termul-store:') ||
-          key.startsWith('acp/sessions/') ||
-          [
-            'termul.commandJournal',
-            'termul.web.focusedSessionId',
-            'termul.changes-seen',
-            'termul.automation-suggestion-snoozes',
-            'termul.favoriteModels.v1'
-          ].includes(key))
-      )
-        await migrateHostStorage(storage, key)
+  if (
+    reloadPending ||
+    activeHostId === 'local' ||
+    typeof navigator === 'undefined' ||
+    !navigator.locks
+  )
+    return
+  try {
+    for (const storage of [window.localStorage, window.sessionStorage]) {
+      const keys = Array.from({ length: storage.length }, (_, i) => storage.key(i))
+      for (const key of keys) {
+        if (
+          key &&
+          (key.startsWith('termul-store:') ||
+            key.startsWith('acp/sessions/') ||
+            [
+              'termul.commandJournal',
+              'termul.web.focusedSessionId',
+              'termul.changes-seen',
+              'termul.automation-suggestion-snoozes',
+              'termul.favoriteModels.v1'
+            ].includes(key))
+        )
+          await migrateHostStorage(storage, key)
+      }
     }
+  } catch {
+    void import('./log-api').then(({ logFrontendError }) =>
+      logFrontendError({
+        level: 'warn',
+        source: 'host-context',
+        message: 'Host cache migration unavailable; legacy data retained'
+      })
+    )
   }
 }

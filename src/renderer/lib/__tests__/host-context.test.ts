@@ -1,11 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { findUnresolvedCommand, openCommand } from '../command-journal'
 import {
+  __resetHostAuthenticationForTesting,
+  activateAuthenticatedHost,
+  hostClientCanMount,
   hostKey,
   hostStorageKey,
   hostStorageReady,
   migrateHostStorage,
-  setActiveHostId
+  setActiveHostId,
+  switchHost
 } from '../host-context'
 import { getTabFocusedSessionId, setTabFocusedSessionId } from '../web-tab-session'
 
@@ -14,6 +18,7 @@ vi.stubGlobal('navigator', {
   locks: { request: async (_name: string, callback: () => void) => callback() }
 })
 afterEach(() => {
+  __resetHostAuthenticationForTesting()
   setActiveHostId('local')
   sessionStorage.clear()
 })
@@ -138,4 +143,78 @@ it('key lookup never starts a lazy migration', () => {
   )
   expect(sessionStorage.getItem('termul.commandJournal')).toBe('pending-id-1')
   expect(sessionStorage.getItem('troupe-host:A:termul.commandJournal')).toBeNull()
+})
+
+it('retains legacy cache and permits mount when copying exceeds quota', async () => {
+  setActiveHostId('A')
+  sessionStorage.setItem('termul.commandJournal', 'pending')
+  const write = Storage.prototype.setItem
+  const denied = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (key, value) {
+    if (key === 'troupe-host:A:termul.commandJournal')
+      throw new DOMException('quota', 'QuotaExceededError')
+    write.call(this, key, value)
+  })
+  await expect(hostStorageReady()).resolves.toBeUndefined()
+  expect(hostStorageKey(sessionStorage, 'termul.commandJournal')).toBe('termul.commandJournal')
+  expect(sessionStorage.getItem('termul.commandJournal')).toBe('pending')
+  expect(hostClientCanMount()).toBe(true)
+  denied.mockRestore()
+})
+
+it('degrades a rejected migration lock without blocking mount', async () => {
+  setActiveHostId('A')
+  const locks = navigator.locks
+  Object.defineProperty(navigator, 'locks', {
+    configurable: true,
+    value: {
+      request: async () => {
+        throw new Error('denied')
+      }
+    }
+  })
+  sessionStorage.setItem('termul.commandJournal', 'pending')
+  await expect(hostStorageReady()).resolves.toBeUndefined()
+  expect(sessionStorage.getItem('termul.commandJournal')).toBe('pending')
+  expect(hostClientCanMount()).toBe(true)
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: locks })
+})
+
+it('requires a reload when first authentication arrives after local consumers mounted', () => {
+  __resetHostAuthenticationForTesting()
+  expect(hostClientCanMount()).toBe(true)
+  expect(activateAuthenticatedHost('A')).toBe(false)
+  expect(hostKey('cache')).toBe('cache')
+})
+
+it('does not migrate or mount while reloading and carries target through denied storage', async () => {
+  __resetHostAuthenticationForTesting()
+  setActiveHostId('A')
+  sessionStorage.setItem('termul.commandJournal', 'pending')
+  const original = window.location
+  const assign = vi.fn()
+  const reload = vi.fn()
+  Object.defineProperty(window, 'location', {
+    configurable: true,
+    value: {
+      href: 'https://app.test/?view=chat',
+      assign,
+      reload
+    }
+  })
+  const denied = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new Error('denied')
+  })
+  try {
+    switchHost('B')
+    switchHost('B')
+    await hostStorageReady()
+    expect(assign).toHaveBeenCalledExactlyOnceWith('https://app.test/?view=chat&troupeHostId=B')
+    expect(reload).not.toHaveBeenCalled()
+    expect(hostClientCanMount()).toBe(false)
+    expect(sessionStorage.getItem('termul.commandJournal')).toBe('pending')
+    expect(sessionStorage.getItem('troupe-legacy-host')).toBeNull()
+  } finally {
+    denied.mockRestore()
+    Object.defineProperty(window, 'location', { configurable: true, value: original })
+  }
 })
