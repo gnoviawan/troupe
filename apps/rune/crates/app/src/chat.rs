@@ -322,7 +322,7 @@ impl State {
             let ns = meta.get("stableAgentNamespace").and_then(Value::as_str)?;
             ns.strip_prefix("config:").map(|id| json!(id))
         });
-        for (key, value) in [("agentConfigId", config), ("projectId", meta.get("projectId").cloned()), ("cwd", meta.get("cwd").cloned())] {
+        for (key, value) in [("agentConfigId", config), ("projectId", meta.get("projectId").cloned()), ("cwd", meta.get("cwd").cloned()), ("kind", meta.get("kind").cloned())] {
             if let Some(value) = value.filter(|v| !v.is_null()) {
                 entry.entry(key).or_insert(value);
             }
