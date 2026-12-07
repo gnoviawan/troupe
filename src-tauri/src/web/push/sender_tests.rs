@@ -9,8 +9,11 @@ fn endpoints() {
 #[test]
 fn responses() {
     assert_eq!(classify(410, None), Outcome::Gone);
+    assert_eq!(classify(404, None), Outcome::Gone);
     assert_eq!(classify(201, None), Outcome::Delivered);
     assert_eq!(classify(429, Some("120")), Outcome::RetryAfter(std::time::Duration::from_secs(120)));
+    assert_eq!(classify(503, Some("7")), Outcome::RetryAfter(std::time::Duration::from_secs(7)));
+    assert_eq!(classify(503, None), Outcome::Rejected(503));
 }
 #[test]
 fn past_http_date_retries_immediately() {

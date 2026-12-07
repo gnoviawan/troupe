@@ -60,16 +60,25 @@ fn public_address(ip: IpAddr) -> bool {
     }
 }
 
+fn parse_retry_after(retry_after: Option<&str>) -> Option<Duration> {
+    let raw = retry_after?.trim();
+    let secs = raw.parse::<u64>().ok().or_else(|| {
+        chrono::DateTime::parse_from_rfc2822(raw).ok().map(|date| {
+            (date.timestamp() - chrono::Utc::now().timestamp()).max(0) as u64
+        })
+    })?;
+    Some(Duration::from_secs(secs))
+}
+
 pub fn classify(status: u16, retry_after: Option<&str>) -> Outcome {
     match status {
         200..=299 => Outcome::Delivered,
         404 | 410 => Outcome::Gone,
-        429 => Outcome::RetryAfter(Duration::from_secs(
-            retry_after.and_then(|s| s.parse().ok().or_else(|| {
-                chrono::DateTime::parse_from_rfc2822(s).ok().map(|date| {
-                    (date.timestamp() - chrono::Utc::now().timestamp()).max(0) as u64
-                })
-            })).unwrap_or(60))),
+        429 => Outcome::RetryAfter(parse_retry_after(retry_after).unwrap_or(Duration::from_secs(60))),
+        503 => match parse_retry_after(retry_after) {
+            Some(delay) => Outcome::RetryAfter(delay),
+            None => Outcome::Rejected(503),
+        },
         code => Outcome::Rejected(code),
     }
 }
