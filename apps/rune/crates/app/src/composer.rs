@@ -435,7 +435,11 @@ impl State {
                 log::info!("[composer] {} skills for {root:?}", list.len());
                 self.composer.skills.insert(root, list);
             }
-            Ok(Err(e)) => log::warn!("[composer] unreadable skills list: {e}"),
+            Ok(Err(e)) => {
+                // Forget it, so a later Send or `/` asks again instead of trusting an empty list.
+                log::warn!("[composer] unreadable skills list: {e}");
+                self.composer.skills.remove(&root);
+            }
             Err(e) => {
                 log::warn!("[composer] listing skills failed: {e}");
                 self.composer.skills.remove(&root);

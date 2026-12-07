@@ -411,3 +411,39 @@ fn a_restored_skill_pill_lists_the_skills_and_send_waits_for_them() {
     assert_eq!(prompts(&s), 1, "the restored draft sends once its skill's path is known");
     assert!(!s.toasts.visible().iter().any(|t| t.title.contains("missing a path")));
 }
+
+#[test]
+fn a_launcher_send_resolves_a_skill_pill_from_the_skills_list() {
+    let mut s = crate::tests::loaded();
+    s.new_chat.quick = Some(crate::new_chat::QuickView::Launcher);
+    let mut rt = crate::tests::runtime_with(s, (1280.0, 800.0));
+    let s = &mut rt.state;
+    // No agent configs: a Send that gets past composing stops at "No agent to start".
+    s.composer.picked_read = true;
+    let host = Host::Launcher(crate::new_chat::QUICK.into());
+    let token = ui::composer::Pill::Skill { name: "tidy".into(), path: String::new() }.token();
+    s.draft_mut(&host).edit = field::edit_of(&ui::composer::parse_display(&format!("{token} please")));
+    let titles = |s: &State| s.toasts.visible().iter().map(|t| t.title.clone()).collect::<Vec<_>>();
+
+    s.composer_send(&host);
+    assert!(titles(s).iter().any(|t| t == "Skills are still loading"), "the launcher waits for the list");
+    let root = s.root_of(&host).unwrap_or_default();
+    s.skills_listed(root, Ok(json!([{ "name": "tidy", "path": "/skills/tidy/SKILL.md" }])));
+    s.composer_send(&host);
+    let titles = titles(s);
+    assert!(!titles.iter().any(|t| t.contains("missing a path")), "the listed path frames the pill: {titles:?}");
+    assert!(titles.iter().any(|t| t == "No agent to start"), "the send got past composing: {titles:?}");
+}
+
+#[test]
+fn an_unreadable_skills_list_is_asked_again_on_send() {
+    let (mut s, host) = chat();
+    let root = s.root_of(&host).unwrap_or_default();
+    s.fetch_skills_for(root.clone());
+    s.skills_listed(root.clone(), Ok(json!({ "not": "a list" })));
+    assert!(!s.composer.skills.contains_key(&root), "an undecodable list is forgotten");
+    let token = ui::composer::Pill::Skill { name: "tidy".into(), path: String::new() }.token();
+    s.draft_mut(&host).edit = field::edit_of(&ui::composer::parse_display(&format!("{token} go")));
+    s.composer_send(&host);
+    assert!(s.composer.skills_loading.contains(&root), "the send asks for the list again");
+}
