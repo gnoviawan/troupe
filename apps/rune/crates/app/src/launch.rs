@@ -378,6 +378,10 @@ impl State {
             // An empty chat started again in its picked place: the new chat takes its tab.
             self.composer.namespaces.insert(session_id.clone(), format!("config:{}", launch.config_id));
             self.composer.launched.insert(session_id.clone(), crate::composer::Launched { project_id: launch.project_id.clone(), cwd: launch.cwd.clone() });
+            if self.workspace.project() != Some(launch.project_id.as_str()) {
+                // The old chat's tab is in its project's tree: bring that tree on screen first.
+                self.select_project(&launch.project_id);
+            }
             self.chat_start_replaced(&old, &session_id);
             return self.send_launch(session_id, launch.send);
         }
@@ -480,7 +484,11 @@ impl State {
     /// The launch's send again, after the launcher's images were linked by path: None where
     /// nothing changed (the web), Err when a temp file could not be written.
     fn relink_launch_images(&mut self, launch: &Launch) -> Result<Option<Send>, ()> {
-        let host = Host::Launcher(launch.project_id.clone());
+        // An empty chat starting again relinks its own draft's images, never the launcher's.
+        let host = match &launch.replaces {
+            Some(old) => Host::Chat(old.clone()),
+            None => Host::Launcher(launch.project_id.clone()),
+        };
         if !self.link_launcher_images(&host)? {
             return Ok(None);
         }

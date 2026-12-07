@@ -95,14 +95,36 @@ impl State {
         let config = self.chat_config_id(session)?;
         let Some(crate::controls::SavedPicks::Read(saved)) = self.chat.saved_picks.get(&config) else { return None };
         let worktree = saved.get("isolationMode").and_then(serde_json::Value::as_str) == Some("worktree");
-        saved.get("baseBranch").and_then(serde_json::Value::as_str).filter(|b| worktree && !b.is_empty()).map(str::to_owned)
+        let base = saved.get("baseBranch").and_then(serde_json::Value::as_str).filter(|b| worktree && !b.is_empty())?;
+        // A saved base the local branches no longer have falls back to the default, as the
+        // launcher's restore does.
+        let branches = self.worktrees.picks.get(project).map(|p| p.branches.as_slice()).unwrap_or_default();
+        if !branches.is_empty() && !branches.iter().any(|b| b == base) {
+            return self.default_base(project).or_else(|| Some(base.to_owned()));
+        }
+        Some(base.to_owned())
+    }
+
+    /// Whether the chat is starting again elsewhere: its replacement has not opened yet.
+    pub(crate) fn restart_pending(&self, session: &str) -> bool {
+        self.composer.launching.as_ref().is_some_and(|l| l.replaces.as_deref() == Some(session))
+    }
+
+    /// The project's resolved default base, unless its HEAD is detached.
+    fn default_base(&self, project: &str) -> Option<String> {
+        self.worktrees.picks.get(project).and_then(|p| p.info.as_ref()).filter(|i| !i.is_detached).map(|i| i.default_base.clone())
     }
 
     /// The pick that applies: the user's, else the restored New choice, else where the chat runs
-    /// (its worktree, else Current checkout). The flag says whether a send applies it.
+    /// (its worktree, else Current checkout). The flag says whether a send applies it. A New pick
+    /// without a base takes the default once the project's base info is read.
     fn start_pick(&self, session: &str, project: &str) -> (StartPick, bool) {
         if let Some(pick) = self.worktrees.start_picks.get(session) {
-            return (pick.clone(), true);
+            let mut pick = pick.clone();
+            if pick.mode == Mode::New && pick.base.is_none() {
+                pick.base = self.default_base(project);
+            }
+            return (pick, true);
         }
         if let Some(base) = self.restored_new(session, project) {
             return (StartPick { mode: Mode::New, existing: None, base: Some(base), open: None }, true);
@@ -145,6 +167,10 @@ impl State {
     /// preference, as the launcher does); the first send applies it.
     pub(crate) fn start_pick_act(&mut self, session: &str, act: WorkspaceAct) {
         let Some(project) = self.project_of(&crate::composer::Host::Chat(session.to_owned())) else { return };
+        // A restart under way keeps the place it began with; only closing a menu goes through.
+        if self.restart_pending(session) && act != WorkspaceAct::Open(None) {
+            return;
+        }
         let (mut pick, _) = self.start_pick(session, &project);
         let admitted = self.writes_admitted();
         match act {
@@ -225,6 +251,11 @@ impl State {
 
     /// `sendFromChatStart`: apply an empty chat's pick on its first send.
     pub(crate) fn send_from_chat_start(&mut self, session: &str, send: Send) -> StartSend {
+        if self.restart_pending(session) {
+            // The chat is about to be replaced and deleted: nothing may go to it meanwhile.
+            self.toasts.push(self.now, ui::overlay::ToastKind::Info, crate::launch::STILL_STARTING, Some("Send again once it opens."));
+            return StartSend::Blocked;
+        }
         if !ui::chat::timeline_empty(&self.chat.acp, session) {
             // The chat already started: the pick no longer applies.
             self.worktrees.start_picks.remove(session);

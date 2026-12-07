@@ -22,6 +22,17 @@ fn formats_like_intl_en_us() {
     assert_eq!(format(1.0, "KWD"), "KWD\u{a0}1.000");
 }
 
+/// Intl rounds the decimal number, not `amount * 10000`: `0.00015 * 10000` is
+/// `1.4999999999999998` in binary64, which would round down.
+#[test]
+fn a_tie_rounds_away_from_zero_on_the_decimal_value() {
+    assert_eq!(format(0.00015, "USD"), "$0.0002");
+    assert_eq!(format(0.00014999, "USD"), "$0.0001");
+    assert_eq!(format(9.99995, "USD"), "$10.00", "the carry grows the whole part");
+    assert_eq!(format(0.00004, "USD"), "$0.00");
+    assert_eq!(format(-0.00015, "USD"), "-$0.0002");
+}
+
 #[test]
 fn a_code_intl_rejects_falls_back_to_amount_and_code() {
     assert_eq!(format(1.5, "DOLLARS"), "1.5 DOLLARS");

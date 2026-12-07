@@ -82,19 +82,42 @@ fn js_number(n: f64) -> String {
 }
 
 /// `amount` rounded half away from zero to `max` digits, trailing zeros trimmed down to `min`,
-/// with comma thousands.
+/// with comma thousands. Like `Intl.NumberFormat`, it rounds the number's shortest decimal
+/// form (`0.00015` is `0.0002`), never the binary product `amount * 10^max`, which can land
+/// just under a tie.
 fn grouped(amount: f64, min: usize, max: usize) -> String {
-    let scale = 10f64.powi(max as i32);
-    let scaled = (amount * scale).round();
-    let whole = (scaled / scale).trunc();
-    let mut frac = format!("{:0width$}", (scaled - whole * scale) as u64, width = max);
+    // Rust prints an `f64` in its shortest round-trip decimal form, with no exponent.
+    let shortest = format!("{}", amount.abs());
+    let (whole, frac) = shortest.split_once('.').unwrap_or((&shortest, ""));
+    let mut digits: Vec<u8> = whole.bytes().chain(frac.bytes().chain(std::iter::repeat(b'0')).take(max)).map(|b| b - b'0').collect();
+    if frac.as_bytes().get(max).is_some_and(|d| *d >= b'5') {
+        // Carry the round-up through the kept digits, growing a digit on overflow (9.99995).
+        let mut i = digits.len();
+        loop {
+            if i == 0 {
+                digits.insert(0, 1);
+                break;
+            }
+            i -= 1;
+            if digits[i] == 9 {
+                digits[i] = 0;
+            } else {
+                digits[i] += 1;
+                break;
+            }
+        }
+    }
+    let split = digits.len() - max;
+    let whole: String = digits[..split].iter().map(|d| char::from(b'0' + d)).collect();
+    let whole = whole.trim_start_matches('0');
+    let whole = if whole.is_empty() { "0" } else { whole };
+    let mut frac: String = digits[split..].iter().map(|d| char::from(b'0' + d)).collect();
     while frac.len() > min && frac.ends_with('0') {
         frac.pop();
     }
-    let digits = format!("{whole:.0}");
     let mut out = String::new();
-    for (n, ch) in digits.chars().enumerate() {
-        if n > 0 && (digits.len() - n) % 3 == 0 {
+    for (n, ch) in whole.chars().enumerate() {
+        if n > 0 && (whole.len() - n) % 3 == 0 {
             out.push(',');
         }
         out.push(ch);

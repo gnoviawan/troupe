@@ -11,14 +11,25 @@ pub(crate) fn subagent_panel(s: &State, t: &'static Tokens, session_id: &str, ph
     let open = s.chat.reader.subagent_panel(session_id)?;
     let dispatches = ui::chat::subagents::dispatches(&s.chat.acp, session_id);
     let at = |id: &str| dispatches.iter().position(|d| d.tool.get("toolCallId").and_then(serde_json::Value::as_str) == Some(id));
-    // A nested subagent is no row of the transcript: it opened over its parent's panel and
-    // takes the turn of the first panel in the stack.
+    let tools = s.chat.acp.tool_calls.get(session_id).map_or(&[][..], Vec::as_slice);
+    let find = |id: &str| tools.iter().find(|t| t.get("toolCallId").and_then(serde_json::Value::as_str) == Some(id));
+    // A nested subagent is no row of the transcript (it opened over its parent's panel, or from
+    // the status pill): it takes the turn of the transcript dispatch it runs under.
     let (tool, parent) = match at(open) {
         Some(index) => (dispatches[index].tool, dispatches[index].parent),
         None => {
-            let tools = s.chat.acp.tool_calls.get(session_id)?;
-            let tool = tools.iter().find(|t| t.get("toolCallId").and_then(serde_json::Value::as_str) == Some(open))?;
-            let root = s.chat.reader.subagent_stack(session_id).first().and_then(|id| at(id))?;
+            let tool = find(open)?;
+            let mut up = tool.get("parentToolCallId").and_then(serde_json::Value::as_str);
+            let mut root = None;
+            for _ in 0..tools.len() {
+                let Some(id) = up else { break };
+                if let Some(n) = at(id) {
+                    root = Some(n);
+                    break;
+                }
+                up = find(id).and_then(|t| t.get("parentToolCallId")).and_then(serde_json::Value::as_str);
+            }
+            let root = root.or_else(|| s.chat.reader.subagent_stack(session_id).first().and_then(|id| at(id)))?;
             (tool, dispatches[root].parent)
         }
     };
@@ -34,7 +45,9 @@ pub(crate) fn subagent_panel(s: &State, t: &'static Tokens, session_id: &str, ph
         ui::chat::subagents::Glyph::Chat(agent_id) => crate::agent_icons::glyph(s, t, &crate::agent_icons::agent_ref_data(s, agent_id, None), 16.0),
         ui::chat::subagents::Glyph::Bot => ui::agent_icon::bot(t, 16.0),
     };
-    let (index, total, prev, next) = place(s.chat.reader.subagent_siblings(session_id), open);
+    // Previous and Next walk only siblings the chat still holds: trimming can drop an old one.
+    let siblings: Vec<String> = s.chat.reader.subagent_siblings(session_id).iter().filter(|id| find(id).is_some()).cloned().collect();
+    let (index, total, prev, next) = place(&siblings, open);
     let spec = ui::chat::subagent_panel::PanelSpec {
         session: session_id,
         tool,

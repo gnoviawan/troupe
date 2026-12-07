@@ -300,6 +300,13 @@ fn outcome<S: 'static>(ctx: &Ctx<S>, tool: &Object, st: Status, agent_name: &str
     Some(section(t, "Result", body).key(format!("subagent-result-section-{id}")))
 }
 
+/// Whether focus sits in the panel's chrome (its top bar, header and foot) or nowhere, where
+/// Up and Down step between siblings; anywhere else is its body.
+fn in_chrome(focused: Option<&str>) -> bool {
+    const CHROME: [&str; 7] = ["subagent-surface-", "subagent-back-", "subagent-close-", "subagent-prev-", "subagent-next-", "subagent-stop-", "subagent-back-to-chat-"];
+    focused.is_none_or(|key| CHROME.iter().any(|prefix| key.starts_with(prefix)))
+}
+
 /// `SubagentPanel`.
 pub fn panel<S: 'static>(t: &'static Tokens, state: &S, p: PanelSpec, hooks: Hooks<S>, lenses: Lenses<S>) -> El {
     let c = &t.colors;
@@ -342,10 +349,10 @@ pub fn panel<S: 'static>(t: &'static Tokens, state: &S, p: PanelSpec, hooks: Hoo
         .child(text(place).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0).grow(1.0));
     if p.phone && p.total > 1 {
         top = top
-            .child(IconActionButton::new(&i::CHEVRON_LEFT, "Previous subagent").size(IconActionSize::Sm).disabled(p.prev.is_none()).build(t).on_press(step(p.prev.clone())))
-            .child(IconActionButton::new(&i::CHEVRON_RIGHT, "Next subagent").size(IconActionSize::Sm).disabled(p.next.is_none()).build(t).on_press(step(p.next.clone())));
+            .child(IconActionButton::new(&i::CHEVRON_LEFT, "Previous subagent").size(IconActionSize::Sm).disabled(p.prev.is_none()).build(t).key(format!("subagent-prev-{}", p.session)).on_press(step(p.prev.clone())))
+            .child(IconActionButton::new(&i::CHEVRON_RIGHT, "Next subagent").size(IconActionSize::Sm).disabled(p.next.is_none()).build(t).key(format!("subagent-next-{}", p.session)).on_press(step(p.next.clone())));
     }
-    let top = top.child(IconActionButton::new(&i::X, "Close").size(IconActionSize::Sm).build(t).on_press(close()));
+    let top = top.child(IconActionButton::new(&i::X, "Close").size(IconActionSize::Sm).build(t).key(format!("subagent-close-{}", p.session)).on_press(close()));
     let mut actions = row().gap(8.0).flex_wrap().items_center().child(status_label(t, st, wait));
     if let Some(time) = elapsed_text(t, duration_ms(p.tool, st, now_ms())) {
         actions = actions.child(text("·").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).a11y_hidden()).child(time);
@@ -411,7 +418,7 @@ pub fn panel<S: 'static>(t: &'static Tokens, state: &S, p: PanelSpec, hooks: Hoo
         .border_sides([1.0, 0.0, 0.0, 0.0], c.border)
         .child(icon(&i::CLOCK, 14.0).color(c.muted_foreground))
         .child(text("You can't message it.").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).grow(1.0))
-        .child(Button::new("Back to chat").variant(ButtonVariant::Ghost).size(ButtonSize::Xs).build(t).on_press(close()));
+        .child(Button::new("Back to chat").variant(ButtonVariant::Ghost).size(ButtonSize::Xs).build(t).key(format!("subagent-back-to-chat-{}", p.session)).on_press(close()));
     let (session, prev, next, total) = (p.session.to_owned(), p.prev, p.next, p.total);
     let inner = col()
         .key(format!("subagent-panel-{id}"))
@@ -430,7 +437,7 @@ pub fn panel<S: 'static>(t: &'static Tokens, state: &S, p: PanelSpec, hooks: Hoo
         .h_full()
         .min_h(0.0)
         .fill(c.card)
-        .on_key(move |s: &mut S, key: &rune::KeyEvent, _tx: &mut rune::Tx| {
+        .on_key(move |s: &mut S, key: &rune::KeyEvent, tx: &mut rune::Tx| {
             if key.mods != rune::Mods::default() {
                 return false;
             }
@@ -439,8 +446,11 @@ pub fn panel<S: 'static>(t: &'static Tokens, state: &S, p: PanelSpec, hooks: Hoo
                     (lenses.reader_mut)(s).close_subagent(&session);
                     return true;
                 }
-                rune::Key::Up if total > 1 => prev.as_ref(),
-                rune::Key::Down if total > 1 => next.as_ref(),
+                // From the panel's own chrome only: in its body (the work, a prompt's Show full
+                // prompt, a tool card) the arrows stay the control's (`data-subagent-panel-body`).
+                rune::Key::Up | rune::Key::Down if total < 2 || !in_chrome(tx.focused()) => return false,
+                rune::Key::Up => prev.as_ref(),
+                rune::Key::Down => next.as_ref(),
                 _ => return false,
             };
             if let Some(to) = to {

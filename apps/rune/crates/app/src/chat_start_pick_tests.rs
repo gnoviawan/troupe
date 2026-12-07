@@ -137,10 +137,25 @@ fn a_new_worktree_needs_a_base_then_is_made_first() {
     assert!(calls(&s, WsRequestType::SendPrompt).is_empty() && calls(&s, WsRequestType::SpawnAgent).is_empty(), "no base: nothing sent");
     assert_eq!(s.draft(&host()).map(|d| d.edit.text.as_str()), Some("go"), "the draft stays");
     s.worktree_replied(WorktreeFetch::BaseInfo { project: "p-a".into() }, Ok(json!({ "defaultBase": "main", "currentBranch": "main", "isDetached": false })));
-    s.launch_workspace_act(&host(), WorkspaceAct::Base("main".into()));
-    assert_eq!(strip(&s).base.as_deref(), Some("main"));
+    assert_eq!(strip(&s).base.as_deref(), Some("main"), "the default base fills the pick once it is read");
     send(&mut s);
     let c = s.worktrees.launch.clone().expect("the worktree is made first");
     assert_eq!((c.root.as_str(), c.base.as_str()), ("/w/alpha", "main"));
     assert_eq!(s.composer.launching.as_ref().and_then(|l| l.replaces.as_deref()), Some("chat-1"));
+}
+
+/// While the empty chat starts again elsewhere, it takes no other send and its pick holds: the
+/// old chat is about to be closed and deleted.
+#[test]
+fn a_pending_restart_blocks_sends_and_picks_on_the_old_chat() {
+    let mut s = empty_chat("/w/alpha");
+    s.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::Existing));
+    send(&mut s);
+    assert!(s.restart_pending("chat-1"));
+    s.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::Current));
+    assert_eq!(strip(&s).mode, Mode::Existing, "the pick holds while the restart runs");
+    s.draft_mut(&host()).edit = TextEdit::new("again");
+    s.composer_send(&host());
+    assert!(calls(&s, WsRequestType::SendPrompt).is_empty(), "nothing goes to the chat being replaced");
+    assert_eq!(calls(&s, WsRequestType::SpawnAgent).len(), 1, "no second restart");
 }

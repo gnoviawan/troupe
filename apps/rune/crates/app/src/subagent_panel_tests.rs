@@ -175,7 +175,14 @@ fn escape_closes_and_up_down_step_between_subagents() {
     assert!(has_text(&rt, "Subagent of this chat · 1 of 2"), "{:?}", texts(&rt));
     tap(&mut rt, &format!("subagent-prompt-{FIRST}-more"));
     key(&mut rt, Key::Down);
-    assert_eq!(panel_open(&rt).as_deref(), Some(SECOND), "Down opens the next subagent");
+    assert_eq!(panel_open(&rt).as_deref(), Some(FIRST), "in the panel's body the arrows stay the body's");
+    rt.update_if(|_, tx| {
+        tx.focus("subagent-close-chat-1", false);
+        true
+    });
+    rt.frame(0.1);
+    key(&mut rt, Key::Down);
+    assert_eq!(panel_open(&rt).as_deref(), Some(SECOND), "Down from the panel's chrome opens the next subagent");
     assert!(has_text(&rt, "Subagent of this chat · 2 of 2"));
     let focused = rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key).unwrap_or_default();
     assert!(!focused.starts_with("composer-"), "focus stays in the panel after a step, not {focused}");
@@ -217,4 +224,36 @@ fn previous_and_next_walk_only_the_group_the_row_sat_in() {
     assert!(has_text(&rt, "Subagent of this chat") && !has_text(&rt, " of 2"), "a lone row has no place to step: {:?}", texts(&rt));
     key(&mut rt, Key::Up);
     assert_eq!(panel_open(&rt).as_deref(), Some(later), "nothing to step to");
+}
+
+/// The status pill lists nested subagents too: opened from there, with no panel under it, a
+/// nested one still shows, under its root dispatch's turn.
+#[test]
+fn a_nested_subagent_opened_from_the_pill_shows() {
+    let mut rt = working_first();
+    let nested = "termul-subagent:child-nested";
+    step(&mut rt, dispatch(nested, "Read the tests", json!({ "parent": FIRST }), 25));
+    rt.update_if(|s, _| {
+        s.chat.reader.open_subagent("chat-1", nested, &[FIRST.to_owned(), nested.to_owned()]);
+        true
+    });
+    rt.frame(0.1);
+    assert!(present(&rt, &format!("subagent-panel-{nested}")), "the nested subagent's panel shows");
+}
+
+/// Trimming the chat's tool calls can drop an old sibling: Previous and the count skip it.
+#[test]
+fn a_sibling_the_chat_no_longer_holds_is_skipped() {
+    let mut rt = working_first();
+    step(&mut rt, dispatch(SECOND, "Review the router", json!({}), 30));
+    tap(&mut rt, &format!("subagent-row-{SECOND}"));
+    assert!(has_text(&rt, "Subagent of this chat · 2 of 2"));
+    rt.update_if(|s, _| {
+        let calls = s.chat.acp.tool_calls.get_mut("chat-1").expect("calls");
+        calls.retain(|c| c.get("toolCallId").and_then(Value::as_str) != Some(FIRST));
+        true
+    });
+    rt.frame(0.1);
+    assert!(present(&rt, &format!("subagent-panel-{SECOND}")));
+    assert!(!has_text(&rt, " of 2"), "the dropped sibling is not counted: {:?}", texts(&rt));
 }

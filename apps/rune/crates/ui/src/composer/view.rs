@@ -164,6 +164,9 @@ pub struct AgentChoice {
 pub struct Spec<'a> {
     /// Keys the composer's parts (`{key}-tray`, `{key}-field`, `{key}-send`).
     pub key: String,
+    /// A chat's composer (not a launcher's): on the phone Return adds a line, whatever foot it
+    /// shows (an empty chat shows the launcher's strip).
+    pub chat: bool,
     pub edit: &'a TextEdit,
     pub place: Place,
     pub fold: Fold,
@@ -292,7 +295,7 @@ fn field<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>) -> El {
 /// Return adds a new line, as a soft keyboard has no Shift+Return; only Send sends there.
 fn field_keys<S: 'static>(spec: &Spec, hooks: &Hooks<S>) -> OnKey<S> {
     let recall = spec.place != Place::Phone && !spec.disabled;
-    let phone_chat = spec.place == Place::Phone && matches!(spec.foot, Foot::Chat { .. });
+    let phone_chat = spec.place == Place::Phone && spec.chat;
     let (history, key, edit, change) = (hooks.history.clone(), hooks.key.clone(), hooks.edit.clone(), hooks.changed.clone());
     Rc::new(move |s: &mut S, k: &KeyEvent, tx: &mut Tx| {
         if recall && history(s, k, tx) {
