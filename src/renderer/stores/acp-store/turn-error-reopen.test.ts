@@ -1,10 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { __resetHostAuthenticationForTesting, activateAuthenticatedHost } from '@/lib/host-context'
-
-beforeEach(() => {
-  __resetHostAuthenticationForTesting()
-  activateAuthenticatedHost('local')
-})
 
 vi.mock('sonner', () => ({
   toast: { error: vi.fn(), warning: vi.fn() }

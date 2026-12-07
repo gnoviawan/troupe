@@ -3,6 +3,7 @@ import { findUnresolvedCommand, openCommand } from '../command-journal'
 import {
   __resetHostAuthenticationForTesting,
   activateAuthenticatedHost,
+  getActiveHostId,
   hostClientCanMount,
   hostKey,
   hostStorageKey,
@@ -79,12 +80,53 @@ it('preserves newer legacy data when target already exists', async () => {
 })
 it('claims legacy data for exactly one concurrent host', async () => {
   sessionStorage.setItem('cache', 'literal transcript')
-  await Promise.all([
-    migrateHostStorage(sessionStorage, 'cache', 'A'),
-    migrateHostStorage(sessionStorage, 'cache', 'B')
-  ])
-  expect(sessionStorage.getItem('troupe-host:A:cache')).toBe('literal transcript')
-  expect(sessionStorage.getItem('troupe-host:B:cache')).toBeNull()
+  const locks = navigator.locks
+  let releaseFirst!: () => void
+  const firstHold = new Promise<void>((resolve) => {
+    releaseFirst = resolve
+  })
+  let requested = 0
+  let active = 0
+  let maxActive = 0
+  let queue: Promise<void> = Promise.resolve()
+  Object.defineProperty(navigator, 'locks', {
+    configurable: true,
+    value: {
+      request: (_name: string, callback: () => void | Promise<void>) => {
+        const ticket = ++requested
+        const run = queue.then(async () => {
+          active += 1
+          maxActive = Math.max(maxActive, active)
+          try {
+            if (ticket === 1) await firstHold
+            await callback()
+          } finally {
+            active -= 1
+          }
+        })
+        queue = run.catch(() => {})
+        return run
+      }
+    }
+  })
+  try {
+    const first = migrateHostStorage(sessionStorage, 'cache', 'A')
+    const second = migrateHostStorage(sessionStorage, 'cache', 'B')
+    await Promise.resolve()
+    expect(requested).toBe(2)
+    expect(active).toBe(1)
+    expect(sessionStorage.getItem('troupe-host:A:cache')).toBeNull()
+    expect(sessionStorage.getItem('troupe-host:B:cache')).toBeNull()
+    releaseFirst()
+    await Promise.all([first, second])
+    expect(maxActive).toBe(1)
+    expect(sessionStorage.getItem('troupe-host:A:cache')).toBe('literal transcript')
+    expect(sessionStorage.getItem('troupe-host:B:cache')).toBeNull()
+    expect(sessionStorage.getItem('cache')).toBeNull()
+    expect(sessionStorage.getItem('troupe-legacy-host')).toBe('A')
+  } finally {
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: locks })
+  }
 })
 
 it('skips migration without Web Locks', async () => {
@@ -184,6 +226,72 @@ it('requires a reload when first authentication arrives after local consumers mo
   expect(hostClientCanMount()).toBe(true)
   expect(activateAuthenticatedHost('A')).toBe(false)
   expect(hostKey('cache')).toBe('cache')
+})
+
+it('rejects a different host after hostless local activation even before consumers mount', () => {
+  __resetHostAuthenticationForTesting()
+  expect(activateAuthenticatedHost('local')).toBe(true)
+  expect(activateAuthenticatedHost('local')).toBe(true)
+  expect(activateAuthenticatedHost('A')).toBe(false)
+  expect(getActiveHostId()).toBe('local')
+})
+
+it('continues migrating remaining keys after QuotaExceededError on a preceding large key', async () => {
+  const entries = new Map<string, string>([
+    ['acp/sessions/large', 'x'.repeat(64_000)],
+    ['termul.commandJournal', '[{"commandId":"cmd-1"}]'],
+    ['termul.web.focusedSessionId', 'chat-1']
+  ])
+  const fakeStorage: Storage = {
+    get length() {
+      return entries.size
+    },
+    clear() {
+      entries.clear()
+    },
+    getItem(key: string) {
+      return entries.get(key) ?? null
+    },
+    key(index: number) {
+      return [...entries.keys()][index] ?? null
+    },
+    removeItem(key: string) {
+      entries.delete(key)
+    },
+    setItem(key: string, value: string) {
+      if (key === 'troupe-host:A:acp/sessions/large') {
+        throw new DOMException('quota exceeded', 'QuotaExceededError')
+      }
+      entries.set(key, value)
+    }
+  }
+  const originalSession = Object.getOwnPropertyDescriptor(window, 'sessionStorage')
+  Object.defineProperty(window, 'sessionStorage', { configurable: true, value: fakeStorage })
+  localStorage.clear()
+  try {
+    setActiveHostId('A')
+    await expect(hostStorageReady()).resolves.toBeUndefined()
+    expect(fakeStorage.getItem('troupe-host:A:termul.commandJournal')).toBe(
+      '[{"commandId":"cmd-1"}]'
+    )
+    expect(fakeStorage.getItem('termul.commandJournal')).toBeNull()
+    expect(hostStorageKey(fakeStorage, 'termul.commandJournal')).toBe(
+      'troupe-host:A:termul.commandJournal'
+    )
+    expect(fakeStorage.getItem('troupe-host:A:termul.web.focusedSessionId')).toBe('chat-1')
+    expect(fakeStorage.getItem('termul.web.focusedSessionId')).toBeNull()
+    expect(hostStorageKey(fakeStorage, 'termul.web.focusedSessionId')).toBe(
+      'troupe-host:A:termul.web.focusedSessionId'
+    )
+    expect(fakeStorage.getItem('troupe-host:A:acp/sessions/large')).toBeNull()
+    expect(fakeStorage.getItem('acp/sessions/large')).toBe('x'.repeat(64_000))
+    expect(hostStorageKey(fakeStorage, 'acp/sessions/large')).toBe('acp/sessions/large')
+    expect(hostStorageKey(fakeStorage, 'termul.favoriteModels.v1')).toBe(
+      'troupe-host:A:termul.favoriteModels.v1'
+    )
+  } finally {
+    if (originalSession) Object.defineProperty(window, 'sessionStorage', originalSession)
+  }
 })
 
 it('does not migrate or mount while reloading and carries target through denied storage', async () => {

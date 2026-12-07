@@ -20,8 +20,6 @@ import {
   openCommand
 } from './command-journal'
 
-vi.mock('./tauri-runtime', () => ({ isTauriContext: () => true }))
-
 vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn() }))
 
 const drop = (): AcpTransportError => new AcpTransportError('closed', 'WebSocket closed')

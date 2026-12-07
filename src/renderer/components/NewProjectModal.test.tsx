@@ -1,4 +1,3 @@
-import { __resetHostAuthenticationForTesting, activateAuthenticatedHost } from '@/lib/host-context'
 /**
  * End-to-end tests for `NewProjectModal` in web mode (`!isTauriContext()`).
  *
@@ -69,11 +68,6 @@ const {
   mockReconcileProjectWorktrees: vi.fn(() => Promise.resolve('unchanged')),
   // Existing projects for the Story 7 duplicate-name warning. Mutable per-test.
   existingProjectsRef: { current: [] as Array<{ id: string; name: string }> }
-}))
-
-vi.mock('@/lib/acp-transport', async (original) => ({
-  ...(await original<object>()),
-  getAcpTransport: () => ({ connect: async () => {} })
 }))
 
 vi.mock('@/lib/tauri-runtime', () => ({
@@ -168,8 +162,6 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 describe('NewProjectModal (web-mode · auto-name + advanced options)', () => {
   beforeEach(() => {
-    __resetHostAuthenticationForTesting()
-    activateAuthenticatedHost('local')
     vi.clearAllMocks()
     mockIsTauriContext.mockReturnValue(false)
     mockFetch.mockReset()

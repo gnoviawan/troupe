@@ -34,8 +34,7 @@ import {
   AcpTransportError,
   COMMAND_ACCEPTED_CODE,
   type CommandCallOptions,
-  isOutcomeUncertainError,
-  isTransientAcpTransportError
+  isOutcomeUncertainError
 } from './acp-transport/types'
 import {
   findUnresolvedCommand,
@@ -217,17 +216,6 @@ function dropSuperseded(kind: string, entityKey: string, keep: string): void {
  */
 export async function runCommand<T>(options: RunCommandOptions<T>): Promise<CommandRun<T>> {
   if (!isTauriContext()) {
-    const { getAcpTransport } = await import('./acp-transport')
-    const delays = options.delaysMs ?? AWAITED_RESEND_DELAYS_MS
-    for (let attempt = 0; ; attempt++) {
-      try {
-        await getAcpTransport().connect()
-        break
-      } catch (error) {
-        if (!isTransientAcpTransportError(error) || attempt >= delays.length) throw error
-        await sleep(delays[attempt])
-      }
-    }
     await authenticatedHostReady()
   }
   const { commandId, reused } = claimCommandId(

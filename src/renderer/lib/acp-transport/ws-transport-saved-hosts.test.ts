@@ -369,6 +369,47 @@ describe('WsAcpTransport saved-host routes', () => {
     transport.dispose()
   })
 
+  it('reloads when host A authenticates after hostless local activation before mount', async () => {
+    const firstHost = new FakeHost()
+    const secondHost = new FakeHost()
+    secondHost.hostId = 'A'
+    const originalLocation = window.location
+    const reload = vi.fn()
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...originalLocation, reload }
+    })
+    const localTransport = new WsAcpTransport({
+      url: 'ws://origin.test/ws',
+      WebSocketImpl: class extends ProbeSocket {
+        constructor(url: string) {
+          super(firstHost, url)
+        }
+      } as unknown as typeof WebSocket
+    })
+    const remoteTransport = new WsAcpTransport({
+      url: 'ws://origin.test/ws',
+      WebSocketImpl: class extends ProbeSocket {
+        constructor(url: string) {
+          super(secondHost, url)
+        }
+      } as unknown as typeof WebSocket
+    })
+    try {
+      await localTransport.connect()
+      expect(getActiveHostId()).toBe('local')
+      expect(reload).toHaveBeenCalledTimes(0)
+      await expect(remoteTransport.connect()).rejects.toMatchObject({ code: 'closed' })
+      expect(reload).toHaveBeenCalledTimes(1)
+      expect(secondHost.conns[0].closedByClient).toBe(true)
+      expect(sessionStorage.getItem('troupe.activeHostId')).toBe('A')
+    } finally {
+      localTransport.dispose()
+      remoteTransport.dispose()
+      Object.defineProperty(window, 'location', { configurable: true, value: originalLocation })
+    }
+  })
+
   it('uses the unchanged page-origin legacy handshake when no host is saved', async () => {
     const host = new FakeHost()
     const routeProbe = vi.fn<RouteProbe<WebSocket>>()

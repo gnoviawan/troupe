@@ -17,17 +17,20 @@ let resolveAuthenticated: () => void
 let ready = new Promise<void>((resolve) => {
   resolveAuthenticated = resolve
 })
+const never = new Promise<void>(() => {})
 export function authenticatedHostReady(): Promise<void> {
+  if (reloadPending) return never
+  if (isTauriContext()) return Promise.resolve()
+  if (authenticated || activeHostId === 'local') return Promise.resolve()
   return ready
 }
 export function activateAuthenticatedHost(id: string): boolean {
-  if (reloadPending || (activeHostId !== id && (activeHostId !== 'local' || consumersMounted)))
-    return false
-  if (!authenticated) {
-    setActiveHostId(id)
-    authenticated = true
-    resolveAuthenticated()
-  }
+  if (reloadPending) return false
+  if (authenticated) return id === activeHostId
+  if (activeHostId !== id && (activeHostId !== 'local' || consumersMounted)) return false
+  setActiveHostId(id)
+  authenticated = true
+  resolveAuthenticated()
   return true
 }
 export function switchHost(id: string): void {
@@ -121,6 +124,23 @@ export function hostStorageKey(storage: Storage, key: string): string {
   return target
 }
 
+const LEGACY_EXACT_KEYS = new Set([
+  'termul.commandJournal',
+  'termul.web.focusedSessionId',
+  'termul.changes-seen',
+  'termul.automation-suggestion-snoozes',
+  'termul.favoriteModels.v1'
+])
+
+function isLegacyHostKey(key: string | null): key is string {
+  return (
+    key !== null &&
+    (key.startsWith('termul-store:') ||
+      key.startsWith('acp/sessions/') ||
+      LEGACY_EXACT_KEYS.has(key))
+  )
+}
+
 /** Complete the cache inventory before importing modules that initialize stores. */
 export async function hostStorageReady(): Promise<void> {
   if (
@@ -130,26 +150,28 @@ export async function hostStorageReady(): Promise<void> {
     !navigator.locks
   )
     return
-  try {
-    for (const storage of [window.localStorage, window.sessionStorage]) {
-      const keys = Array.from({ length: storage.length }, (_, i) => storage.key(i))
-      for (const key of keys) {
-        if (
-          key &&
-          (key.startsWith('termul-store:') ||
-            key.startsWith('acp/sessions/') ||
-            [
-              'termul.commandJournal',
-              'termul.web.focusedSessionId',
-              'termul.changes-seen',
-              'termul.automation-suggestion-snoozes',
-              'termul.favoriteModels.v1'
-            ].includes(key))
-        )
-          await migrateHostStorage(storage, key)
+  let hadFailure = false
+  for (const getStorage of [() => window.localStorage, () => window.sessionStorage]) {
+    let storage: Storage
+    let keys: Array<string | null>
+    try {
+      storage = getStorage()
+      keys = Array.from({ length: storage.length }, (_, i) => storage.key(i))
+    } catch {
+      hadFailure = true
+      continue
+    }
+    for (const key of keys) {
+      if (reloadPending) return
+      if (!isLegacyHostKey(key)) continue
+      try {
+        await migrateHostStorage(storage, key)
+      } catch {
+        hadFailure = true
       }
     }
-  } catch {
+  }
+  if (hadFailure) {
     void import('./log-api').then(({ logFrontendError }) =>
       logFrontendError({
         level: 'warn',

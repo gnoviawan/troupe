@@ -6,7 +6,12 @@ import {
   mockSpawnedTerminal,
   mockTerminalStateSnapshot
 } from '@/lib/test-utils/terminal'
-import { __resetClientIdentityForTesting } from './web-client-identity'
+import {
+  __resetHostAuthenticationForTesting,
+  activateAuthenticatedHost,
+  setActiveHostId
+} from './host-context'
+import { __resetClientIdentityForTesting, ensureClientIdentity } from './web-client-identity'
 import { resolveTerminalWsUrl, WebTerminalClient } from './web-terminal-api'
 
 const mockLogFrontendError = vi.hoisted(() => vi.fn())
@@ -110,7 +115,19 @@ class FakeWebSocket {
         this.emitReply({ id: req.id, success: false, error: 'Unauthorized', code: 'UNAUTHORIZED' })
         return
       }
-      this.emitReply({ id: req.id, success: true, data: {} })
+      this.emitReply({
+        id: req.id,
+        success: true,
+        data: authenticateHostId
+          ? {
+              host: {
+                id: authenticateHostId,
+                displayName: `Host ${authenticateHostId}`,
+                publicSpki: `spki-${authenticateHostId}`
+              }
+            }
+          : {}
+      })
       return
     }
     if (req.type === 'write') {
@@ -227,6 +244,8 @@ let authenticateMode: 'ok' | 'refuse' | 'mismatch' | 'identity' = 'ok'
 let holdAuthenticateReply = false
 /** The request id of the held `authenticate` frame (reply target). */
 let heldAuthenticateId: string | null = null
+/** Test knob: host identity returned in the `authenticate` reply data. */
+let authenticateHostId: string | null = null
 
 type Tracker = {
   lastSeq: number
@@ -2928,4 +2947,147 @@ it('late attach replay mounts the editor from lifecycle events', async () => {
     sessionStore.reset()
     useTerminalStore.getState().setTerminals([])
   }
+})
+
+describe('WebTerminalClient authenticated-host gate', () => {
+  afterEach(() => {
+    authenticateHostId = null
+    __resetHostAuthenticationForTesting()
+    sessionStorage.clear()
+  })
+
+  it('restored host A, terminal authenticates to B: sends no write frame, mints no id, and invokes reload', async () => {
+    ensureClientIdentity()
+    __resetHostAuthenticationForTesting()
+    setActiveHostId('A')
+    authenticateHostId = 'B'
+
+    const originalLocation = window.location
+    const reload = vi.fn()
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...originalLocation, reload }
+    })
+    const sockets: FakeWebSocket[] = []
+    class TrackingWS extends FakeWebSocket {
+      constructor(url: string) {
+        super(url)
+        sockets.push(this)
+      }
+    }
+    const uuidSpy = vi.spyOn(crypto, 'randomUUID')
+    const client = new WebTerminalClient(
+      'ws://test/terminal/ws',
+      TrackingWS as unknown as typeof WebSocket
+    )
+    try {
+      const result = await client.write('pty-1', 'echo wrong-host\n')
+      expect(result).toMatchObject({ success: false, code: 'NETWORK_ERROR' })
+      expect(sockets).toHaveLength(1)
+      const frameTypes = sockets[0].sent.map((raw) => (JSON.parse(raw) as { type: string }).type)
+      expect(frameTypes).toEqual(['authenticate'])
+      expect(uuidSpy).not.toHaveBeenCalled()
+      expect(reload).toHaveBeenCalledTimes(1)
+      expect(sessionStorage.getItem('troupe.activeHostId')).toBe('B')
+      expect(sockets[0].readyState).toBe(FakeWebSocket.CLOSED)
+    } finally {
+      uuidSpy.mockRestore()
+      client.dispose()
+      Object.defineProperty(window, 'location', { configurable: true, value: originalLocation })
+    }
+  })
+
+  it('buffered replay on reconnect to mismatched host B drops buffer, mints no id, sends no write, and reloads', async () => {
+    ensureClientIdentity()
+    __resetHostAuthenticationForTesting()
+    setActiveHostId('A')
+    authenticateHostId = 'A'
+
+    const originalLocation = window.location
+    const reload = vi.fn()
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...originalLocation, reload }
+    })
+    const sockets: FakeWebSocket[] = []
+    class TrackingWS extends FakeWebSocket {
+      constructor(url: string) {
+        super(url)
+        sockets.push(this)
+      }
+    }
+    const client = new WebTerminalClient(
+      'ws://test/terminal/ws',
+      TrackingWS as unknown as typeof WebSocket
+    )
+    const uuidSpy = vi.spyOn(crypto, 'randomUUID')
+    try {
+      await client.connect()
+      client.adoptClaim('pty-1', 'claim-a')
+      const attach = await client.attach('pty-1', 'claim-a')
+      expect(attach.success).toBe(true)
+
+      // Drop socket and buffer offline input for host A.
+      sockets[0].close()
+      uuidSpy.mockClear()
+      const buffered = await client.write('pty-1', 'rm -rf /tmp/a\n')
+      expect(buffered.success).toBe(true)
+      expect(uuidSpy).not.toHaveBeenCalled()
+
+      // Reconnect authenticates to host B instead of A.
+      authenticateHostId = 'B'
+      await expect(client.connect()).rejects.toThrow('Host changed; reloading client')
+      await Promise.resolve()
+      expect(sockets).toHaveLength(2)
+      const secondTypes = sockets[1].sent.map((raw) => (JSON.parse(raw) as { type: string }).type)
+      expect(secondTypes).toEqual(['authenticate'])
+      expect(uuidSpy).not.toHaveBeenCalled()
+      expect(reload).toHaveBeenCalledTimes(1)
+      expect(sessionStorage.getItem('troupe.activeHostId')).toBe('B')
+    } finally {
+      uuidSpy.mockRestore()
+      client.dispose()
+      Object.defineProperty(window, 'location', { configurable: true, value: originalLocation })
+    }
+  })
+
+  it('rejects terminal auth to host A after hostless local activation before mount and invokes reload', async () => {
+    ensureClientIdentity()
+    __resetHostAuthenticationForTesting()
+    expect(activateAuthenticatedHost('local')).toBe(true)
+    authenticateHostId = 'A'
+
+    const originalLocation = window.location
+    const reload = vi.fn()
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...originalLocation, reload }
+    })
+    const sockets: FakeWebSocket[] = []
+    class TrackingWS extends FakeWebSocket {
+      constructor(url: string) {
+        super(url)
+        sockets.push(this)
+      }
+    }
+    const uuidSpy = vi.spyOn(crypto, 'randomUUID')
+    const client = new WebTerminalClient(
+      'ws://test/terminal/ws',
+      TrackingWS as unknown as typeof WebSocket
+    )
+    try {
+      const result = await client.write('pty-1', 'ls\n')
+      expect(result).toMatchObject({ success: false, code: 'NETWORK_ERROR' })
+      expect(sockets[0].sent.map((raw) => (JSON.parse(raw) as { type: string }).type)).toEqual([
+        'authenticate'
+      ])
+      expect(uuidSpy).not.toHaveBeenCalled()
+      expect(reload).toHaveBeenCalledTimes(1)
+      expect(sessionStorage.getItem('troupe.activeHostId')).toBe('A')
+    } finally {
+      uuidSpy.mockRestore()
+      client.dispose()
+      Object.defineProperty(window, 'location', { configurable: true, value: originalLocation })
+    }
+  })
 })

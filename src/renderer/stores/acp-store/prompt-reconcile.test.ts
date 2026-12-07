@@ -1,8 +1,3 @@
-vi.mock('@/lib/host-context', async (original) => ({
-  ...(await original<object>()),
-  authenticatedHostReady: async () => {}
-}))
-
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { toastError, toastWarning } = vi.hoisted(() => ({
@@ -135,7 +130,6 @@ type SendPromptFn = (
 function installTransport(sendPrompt: SendPromptFn): ReturnType<typeof vi.fn> {
   const spy = vi.fn(sendPrompt)
   _setAcpTransportForTests({
-    connect: vi.fn(async () => {}),
     sendPrompt: spy,
     sendPromptBlocks: spy,
     cancelPrompt: vi.fn(async () => {}),
@@ -402,7 +396,6 @@ describe('prompt pending-reconcile (AD-6)', () => {
       return { receipt: 'in_progress' }
     })
     _setAcpTransportForTests({
-      connect: vi.fn(async () => {}),
       setReconnectListener: (listener: typeof reconnectListener) => {
         reconnectListener = listener
       },
@@ -577,7 +570,6 @@ describe('prompt pending-reconcile (AD-6)', () => {
     )
     // The web client: the host owns the history, events carry host seqs.
     _setAcpTransportForTests({
-      connect: vi.fn(async () => {}),
       historyMode: () => 'server',
       sendPrompt: send,
       sendPromptBlocks: send,
@@ -806,7 +798,6 @@ describe('prompt pending-reconcile (AD-6)', () => {
       })
     })
     _setAcpTransportForTests({
-      connect: vi.fn(async () => {}),
       sendPrompt: send,
       sendPromptBlocks: send,
       cancelPrompt: cancel,
@@ -1205,7 +1196,6 @@ describe('command state surfaced to the chat (AD-6)', () => {
     })
     let attempt = 0
     _setAcpTransportForTests({
-      connect: vi.fn(async () => {}),
       newSession: vi.fn(async () => {
         attempt += 1
         if (attempt === 1) throw drop()
@@ -1238,7 +1228,6 @@ describe('command state surfaced to the chat (AD-6)', () => {
     const optionsSeen: Array<{ commandId?: string } | undefined> = []
     let attempt = 0
     _setAcpTransportForTests({
-      connect: vi.fn(async () => {}),
       newSession: vi.fn(async (...args: unknown[]) => {
         optionsSeen.push(args[3] as { commandId?: string })
         attempt += 1

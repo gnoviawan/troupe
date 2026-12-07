@@ -1,58 +1,57 @@
-import { beforeEach, expect, it, vi } from 'vitest'
-import { AcpTransportError } from './acp-transport/types'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { runCommand } from './command-engine'
 import { listUnresolvedCommands } from './command-journal'
 import {
   __resetHostAuthenticationForTesting,
   activateAuthenticatedHost,
-  setActiveHostId
+  setActiveHostId,
+  switchHost
 } from './host-context'
 
-const connect = vi.fn(async () => {})
 vi.mock('./tauri-runtime', () => ({ isTauriContext: () => false }))
-vi.mock('./acp-transport', async (original) => ({
-  ...(await original<typeof import('./acp-transport')>()),
-  getAcpTransport: () => ({ connect })
-}))
 vi.mock('./log-api', () => ({ logFrontendError: vi.fn() }))
 
 beforeEach(() => {
-  connect.mockReset()
-  connect.mockResolvedValue(undefined)
   __resetHostAuthenticationForTesting()
   sessionStorage.clear()
 })
 
-it('retries a transient initial connection before minting the command id', async () => {
-  connect.mockRejectedValueOnce(new AcpTransportError('closed', 'connection dropped'))
-  connect.mockImplementationOnce(async () => {
-    expect(listUnresolvedCommands()).toEqual([])
-    activateAuthenticatedHost('B')
-  })
-  const send = vi.fn(async () => {})
-  await runCommand({ kind: 'close_session', entityKey: 'c1', delaysMs: [0], send })
-  expect(connect).toHaveBeenCalledTimes(2)
+afterEach(() => {
+  __resetHostAuthenticationForTesting()
+  sessionStorage.clear()
+})
+
+it('resolves the barrier immediately without a saved remote host and does not drive transport connect', async () => {
+  const send = vi.fn(async () => 'ok')
+  const run = await runCommand({ kind: 'close_session', entityKey: 'c1', delaysMs: [0], send })
+  expect(run.result).toBe('ok')
   expect(send).toHaveBeenCalledOnce()
 })
 
-it('does not retry an explicit authentication refusal or mint an id', async () => {
-  connect.mockRejectedValueOnce(new AcpTransportError('unauthorized', 'authentication refused'))
-  const send = vi.fn(async () => {})
-  await expect(
-    runCommand({ kind: 'close_session', entityKey: 'c1', delaysMs: [0], send })
-  ).rejects.toMatchObject({ code: 'unauthorized' })
-  expect(connect).toHaveBeenCalledOnce()
+it('holds a pre-auth command for restored A until A authenticates, then journals under A', async () => {
+  setActiveHostId('A')
+  let commandIdSeen = ''
+  const send = vi.fn(async (call: { commandId?: string }) => {
+    commandIdSeen = call.commandId ?? ''
+    expect(JSON.parse(sessionStorage.getItem('troupe-host:A:termul.commandJournal')!)).toHaveLength(
+      1
+    )
+  })
+  const pending = runCommand({ kind: 'close_session', entityKey: 'c1', delaysMs: [0], send })
+  await Promise.resolve()
   expect(send).not.toHaveBeenCalled()
   expect(listUnresolvedCommands()).toEqual([])
+  expect(activateAuthenticatedHost('A')).toBe(true)
+  await pending
+  expect(send).toHaveBeenCalledOnce()
+  expect(commandIdSeen).not.toBe('')
 })
 
 it('never journals a pre-auth command for restored A when auth reports B; a fresh B page journals under B', async () => {
-  sessionStorage.clear()
-  __resetHostAuthenticationForTesting()
   setActiveHostId('A')
   const staleSend = vi.fn(async () => {})
   void runCommand({ kind: 'close_session', entityKey: 'c1', send: staleSend })
-  await vi.waitFor(() => expect(connect).toHaveBeenCalledOnce())
+  await Promise.resolve()
   expect(activateAuthenticatedHost('B')).toBe(false)
   expect(listUnresolvedCommands()).toEqual([])
   expect(sessionStorage.getItem('troupe-host:A:termul.commandJournal')).toBeNull()
@@ -71,4 +70,25 @@ it('never journals a pre-auth command for restored A when auth reports B; a fres
   await runCommand({ kind: 'close_session', entityKey: 'c1', send })
   expect(send).toHaveBeenCalledOnce()
   expect(staleSend).not.toHaveBeenCalled()
+})
+
+it('never mints a command once a host-switch reload is pending', async () => {
+  const originalLocation = window.location
+  const reload = vi.fn()
+  Object.defineProperty(window, 'location', {
+    configurable: true,
+    value: { ...originalLocation, reload }
+  })
+  try {
+    switchHost('B')
+    const send = vi.fn(async () => {})
+    void runCommand({ kind: 'close_session', entityKey: 'c1', send })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(send).not.toHaveBeenCalled()
+    expect(listUnresolvedCommands()).toEqual([])
+    expect(reload).toHaveBeenCalledOnce()
+  } finally {
+    Object.defineProperty(window, 'location', { configurable: true, value: originalLocation })
+  }
 })
