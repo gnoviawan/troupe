@@ -77,6 +77,14 @@ async fn read_auth_challenge(stream: &mut tokio::net::TcpStream) -> Value {
         if value["type"] == "authChallenge" {
             return value["payload"].clone();
         }
+        if value["type"] == WS_BATCH_TYPE {
+            if let Some(found) = value["events"]
+                .as_array()
+                .and_then(|events| events.iter().find(|event| event["type"] == "authChallenge"))
+            {
+                return found["payload"].clone();
+            }
+        }
     }
 }
 
@@ -93,18 +101,20 @@ async fn read_reply(stream: &mut tokio::net::TcpStream, id: &str) -> Value {
     }
 }
 
-fn mint_full_control_code(dir: &std::path::Path) -> String {
+fn mint_full_control_code(dir: &std::path::Path) -> (Arc<RemoteAuth>, String) {
     let auth = RemoteAuth::shared(dir.to_path_buf()).unwrap();
-    auth.create_pairing(
-        &DevicePrincipal::HostLocal {
-            device_id: "pairing-test-host".to_string(),
-        },
-        Access::FullControl,
-        now(),
-        RemotePolicy::Unrestricted,
-    )
-    .unwrap()
-    .code
+    let code = auth
+        .create_pairing(
+            &DevicePrincipal::HostLocal {
+                device_id: "pairing-test-host".to_string(),
+            },
+            Access::FullControl,
+            now(),
+            RemotePolicy::Unrestricted,
+        )
+        .unwrap()
+        .code;
+    (auth, code)
 }
 
 #[tokio::test]
@@ -117,7 +127,7 @@ async fn ws_proxied_loopback_pairing_redemption_respects_write_policy() {
         (None, false, false, Access::FullControl, "full-control", true),
     ] {
         let dir = tempfile::tempdir().unwrap();
-        let code = mint_full_control_code(dir.path());
+        let (_auth, code) = mint_full_control_code(dir.path());
         let (port, server) =
             serve_pairing_host(dir.path(), allow_remote_writes, shared_live_writes_denied).await;
 
@@ -157,7 +167,7 @@ async fn terminal_ws_proxied_loopback_pairing_redemption_respects_write_policy()
         (None, false, false, Access::FullControl, "full-control", true),
     ] {
         let dir = tempfile::tempdir().unwrap();
-        let code = mint_full_control_code(dir.path());
+        let (_auth, code) = mint_full_control_code(dir.path());
         let (port, server) =
             serve_pairing_host(dir.path(), allow_remote_writes, shared_live_writes_denied).await;
 
@@ -213,7 +223,7 @@ async fn proxied_view_only_paired_device_is_refused_trust_administration() {
         .unwrap();
     auth.refresh().unwrap();
 
-    let code = mint_full_control_code(dir.path());
+    let (_auth_guard, code) = mint_full_control_code(dir.path());
     let (port, server) = serve_pairing_host(dir.path(), false, false).await;
 
     let mut stream = connect_ws(port, "/ws", Some("cf-connecting-ip")).await;
