@@ -79,6 +79,7 @@ mod launch;
 pub use launch::{AgentLaunch, LaunchRecipe};
 mod import_steps;
 mod native_subagents;
+mod npx_selfheal;
 mod project_binding;
 mod reopen;
 mod reopen_gate;
@@ -481,6 +482,34 @@ pub struct SpawnOutcome {
     pub host_auth_ready: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stable_namespace: Option<String>,
+}
+
+/// Internal failure payload from a single [`AcpManager::spawn_attempt`] run.
+struct SpawnAttemptError {
+    message: String,
+    diagnostic: String,
+    stderr_tail: String,
+    shutdown_refused: bool,
+}
+
+impl SpawnAttemptError {
+    fn plain(message: String) -> Self {
+        Self {
+            message,
+            diagnostic: String::new(),
+            stderr_tail: String::new(),
+            shutdown_refused: false,
+        }
+    }
+
+    fn shutdown_refused(message: String) -> Self {
+        Self {
+            message,
+            diagnostic: String::new(),
+            stderr_tail: String::new(),
+            shutdown_refused: true,
+        }
+    }
 }
 
 /// What a spawn opens: the Project selects the Claude and Codex Account, and
@@ -1103,6 +1132,11 @@ impl AcpManager {
     /// Same as [`spawn`](Self::spawn) but lets the caller supply the sink list
     /// the background driver threads into. The public [`spawn`](Self::spawn)
     /// forwards `self.sinks` unchanged.
+    ///
+    /// When an `npx`-launched agent fails on the first attempt because its
+    /// `_npx/<hash>` cache entry is damaged (missing `package.json` or broken
+    /// `node_modules`), [`npx_selfheal::heal_npx_cache`] validates and deletes
+    /// that single entry and retries the spawn once.
     async fn spawn_with_sinks(
         &self,
         config: AgentConfig,
@@ -1110,6 +1144,45 @@ impl AcpManager {
         sinks: Vec<Arc<dyn EventSink>>,
         command_id: Option<String>,
     ) -> Result<SpawnOutcome, String> {
+        let first_err = match self
+            .spawn_attempt(
+                config.clone(),
+                host_auth_ready,
+                sinks.clone(),
+                command_id.clone(),
+            )
+            .await
+        {
+            Ok(outcome) => return Ok(outcome),
+            Err(err) => err,
+        };
+
+        if !first_err.shutdown_refused
+            && npx_selfheal::heal_npx_cache(&config, &first_err.diagnostic).is_some()
+        {
+            return match self
+                .spawn_attempt(config, host_auth_ready, sinks, command_id)
+                .await
+            {
+                Ok(outcome) => Ok(outcome),
+                Err(retry_err) => Err(npx_selfheal::preserve_first_stderr_tail(
+                    retry_err.message,
+                    &retry_err.stderr_tail,
+                    &first_err.stderr_tail,
+                )),
+            };
+        }
+
+        Err(first_err.message)
+    }
+
+    async fn spawn_attempt(
+        &self,
+        config: AgentConfig,
+        host_auth_ready: bool,
+        sinks: Vec<Arc<dyn EventSink>>,
+        command_id: Option<String>,
+    ) -> Result<SpawnOutcome, SpawnAttemptError> {
         // Fail fast once process shutdown began: the agent would register
         // (or worse, miss registration ordering) after `kill_all_checked`
         // already drained the map, leaving a driver nobody stops or joins.
@@ -1118,7 +1191,9 @@ impl AcpManager {
         // insert.
         if self.process_shutdown.load(Ordering::Acquire) {
             log::warn!("[acp] spawn refused at admission: process is shutting down");
-            return Err("agent spawn refused: process is shutting down".to_string());
+            return Err(SpawnAttemptError::shutdown_refused(
+                "agent spawn refused: process is shutting down".to_string(),
+            ));
         }
 
         let spawn_sinks = sinks.clone();
@@ -1174,7 +1249,7 @@ impl AcpManager {
                     thread_persistence,
                 );
             })
-            .map_err(|e| format!("failed to spawn agent thread: {e}"))?;
+            .map_err(|e| SpawnAttemptError::plain(format!("failed to spawn agent thread: {e}")))?;
 
         // Wait for the handshake to complete (or fail) on the driver thread.
         let (capabilities, auth_methods) = match init_rx.await {
@@ -1183,12 +1258,24 @@ impl AcpManager {
                 // Initialize failed; the driver thread is exiting. Join it off
                 // the async runtime so we never block a Tauri worker.
                 join_thread_bounded(join_handle).await;
+                let raw_tail = stderr_ring.tail();
+                let diagnostic = if raw_tail.is_empty() {
+                    e.clone()
+                } else {
+                    format!("{e}\n{raw_tail}")
+                };
                 if crate::acp::factory_key::is_factory_droid(&config) {
                     // The renderer gets the generic message (agents may echo
                     // env values); the host log keeps the specific detail.
                     log::warn!("[acp] Factory Droid initialize failed: {e}");
-                    return Err("Factory Droid initialize failed".to_string());
+                    return Err(SpawnAttemptError {
+                        message: "Factory Droid initialize failed".to_string(),
+                        diagnostic,
+                        stderr_tail: String::new(),
+                        shutdown_refused: false,
+                    });
                 }
+                let stderr_tail = stderr_ring.tail_within(DETAIL_TAIL_BYTES);
                 log_agent_failure(
                     "spawn failed",
                     agent_kind(&config),
@@ -1196,10 +1283,15 @@ impl AcpManager {
                     &format!("agent initialize failed: {e}"),
                     &stderr_ring,
                 );
-                return Err(with_stderr_tail(
-                    format!("agent initialize failed: {e}"),
-                    &stderr_ring,
-                ));
+                return Err(SpawnAttemptError {
+                    message: with_stderr_tail(
+                        format!("agent initialize failed: {e}"),
+                        &stderr_ring,
+                    ),
+                    diagnostic,
+                    stderr_tail,
+                    shutdown_refused: false,
+                });
             }
             Err(_) => {
                 // Driver thread dropped the sender without initializing (e.g.
@@ -1212,6 +1304,13 @@ impl AcpManager {
                 // program) is a definite rejection; any other start failure
                 // may be transient and stays untagged so it can be retried.
                 let definite = reason.as_deref().is_some_and(is_launch_refusal);
+                let raw_tail = stderr_ring.tail();
+                let diagnostic = match (&reason, raw_tail.is_empty()) {
+                    (Some(detail), false) => format!("{detail}\n{raw_tail}"),
+                    (Some(detail), true) => detail.clone(),
+                    (None, false) => raw_tail,
+                    (None, true) => String::new(),
+                };
                 let message = match reason {
                     Some(detail) => format!("agent failed to start: {detail}"),
                     None => "agent failed to start (process did not initialize)".to_string(),
@@ -1221,12 +1320,18 @@ impl AcpManager {
                     // toward the renderer, specific detail in the host log.
                     log::warn!("[acp] Factory Droid start failed: {message}");
                     let generic = "Factory Droid start failed";
-                    return Err(if definite {
-                        agent_unavailable(generic)
-                    } else {
-                        generic.to_string()
+                    return Err(SpawnAttemptError {
+                        message: if definite {
+                            agent_unavailable(generic)
+                        } else {
+                            generic.to_string()
+                        },
+                        diagnostic,
+                        stderr_tail: String::new(),
+                        shutdown_refused: false,
                     });
                 }
+                let stderr_tail = stderr_ring.tail_within(DETAIL_TAIL_BYTES);
                 log_agent_failure(
                     "spawn failed",
                     agent_kind(&config),
@@ -1235,10 +1340,15 @@ impl AcpManager {
                     &stderr_ring,
                 );
                 let message = with_stderr_tail(message, &stderr_ring);
-                return Err(if definite {
-                    agent_unavailable(message)
-                } else {
-                    message
+                return Err(SpawnAttemptError {
+                    message: if definite {
+                        agent_unavailable(message)
+                    } else {
+                        message
+                    },
+                    diagnostic,
+                    stderr_tail,
+                    shutdown_refused: false,
                 });
             }
         };
@@ -1264,12 +1374,16 @@ impl AcpManager {
                     "[acp] spawn refused for agent {agent_id}: process is shutting down; driver shut down without registration"
                 );
                 join_thread_bounded(join_handle).await;
-                return Err("agent spawn refused: process is shutting down".to_string());
+                return Err(SpawnAttemptError::shutdown_refused(
+                    "agent spawn refused: process is shutting down".to_string(),
+                ));
             }
             if reaped.load(Ordering::Acquire) {
                 drop(agents);
                 join_thread_bounded(join_handle).await;
                 let reason = "agent exited before it could be registered";
+                let diagnostic = stderr_ring.tail();
+                let stderr_tail = stderr_ring.tail_within(DETAIL_TAIL_BYTES);
                 log_agent_failure(
                     "spawn failed",
                     agent_kind(&config),
@@ -1277,7 +1391,12 @@ impl AcpManager {
                     reason,
                     &stderr_ring,
                 );
-                return Err(with_stderr_tail(reason.to_string(), &stderr_ring));
+                return Err(SpawnAttemptError {
+                    message: with_stderr_tail(reason.to_string(), &stderr_ring),
+                    diagnostic,
+                    stderr_tail,
+                    shutdown_refused: false,
+                });
             }
             self.host_plan_server.name_agent(&agent_id.0, &config.name);
             agents.insert(
