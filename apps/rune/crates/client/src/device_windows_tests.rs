@@ -27,6 +27,7 @@ fn credential_file_has_only_owner_and_system_access() {
         for index in 0..2 {
             let mut ace = std::ptr::null_mut();
             assert_ne!(GetAce(acl, index, &mut ace), 0);
+            assert!(!ace.is_null());
             let ace = &*(ace.cast::<ACCESS_ALLOWED_ACE>());
             assert_eq!(ace.Header.AceType, 0);
             assert_eq!(ace.Header.AceFlags, 0);
