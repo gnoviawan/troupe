@@ -191,4 +191,18 @@ mod drawn {
         let tile = rt.elements().into_iter().find(|e| e.label.as_deref() == Some("Image")).expect("an image tile");
         assert_eq!((tile.rect[2], tile.rect[3]), (96.0, 96.0));
     }
+
+    #[test]
+    fn an_answered_ask_user_keeps_its_question_and_answers_on_the_row() {
+        let ask = |status: &str, output: Value| json!({ "toolCallId": "x", "kind": "other", "title": "mcp__troupe__ask_user", "status": status, "rawInput": { "question": "Which branch?" }, "rawOutput": output });
+        let answered = json!([{ "type": "text", "text": "{\"answers\":[\"main\"],\"free_text\":\"and dev\",\"cancelled\":false}" }]);
+        let (rt, _) = draw(ask("completed", answered), None, None, false);
+        let shown = texts(&rt);
+        assert!(shown.contains(&"Asked Which branch?".to_owned()), "{shown:?}");
+        assert!(shown.contains(&"Answered main, and dev".to_owned()), "{shown:?}");
+        let (rt, _) = draw(ask("in_progress", Value::Null), None, None, false);
+        assert!(!texts(&rt).iter().any(|t| t.starts_with("Answered") || t == "Dismissed"), "{:?}", texts(&rt));
+        let (rt, _) = draw(ask("completed", json!("{\"answers\":[],\"free_text\":null,\"cancelled\":true}")), None, None, false);
+        assert!(texts(&rt).contains(&"Dismissed".to_owned()), "{:?}", texts(&rt));
+    }
 }

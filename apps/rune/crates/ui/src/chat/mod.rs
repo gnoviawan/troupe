@@ -32,6 +32,7 @@ pub use switch::strip_handoff_header;
 pub mod timeline;
 pub mod tool_call;
 pub mod tool_names;
+pub mod tool_results;
 pub mod turn;
 pub mod worktree_card;
 

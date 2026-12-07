@@ -1,5 +1,6 @@
 //! Replays `tools/parity/vectors/out/tool-call/tool-call.json`, which the renderer's
-//! `describeToolCall`, `toolIconName`, `prettyPrintsJson` and `prettyJsonResult` recorded.
+//! `describeToolCall`, `toolIconName`, `prettyPrintsJson`, `prettyJsonResult`, `askUserAnswer`,
+//! `askUserAnswerLine` and `subagentStartRunId` recorded.
 
 use std::path::{Path, PathBuf};
 
@@ -8,6 +9,7 @@ use sha1::{Digest, Sha1};
 
 use super::tool_call::{PRETTY_JSON_MAX_ADDED, PRETTY_JSON_MAX_DEPTH, Summary, describe, icon_name, pretty_json, pretty_prints_json};
 use super::tool_names::{ToolName, human_title, tool_call_name};
+use super::tool_results::{AskUserAnswer, ask_user_answer, ask_user_answer_line, subagent_start_run_id};
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..")
@@ -42,6 +44,14 @@ fn rows_read_as_the_renderer_recorded() {
         assert_eq!(describe(&tool), expected, "{name}");
         assert_eq!(icon_name(&tool), case["icon"].as_str().unwrap(), "{name}");
         assert_eq!(pretty_prints_json(&tool), case["prettyJson"].as_bool().unwrap(), "{name}");
+        let answer = case["answer"].as_object().map(|a| AskUserAnswer {
+            answers: a["answers"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_owned()).collect(),
+            free_text: a["freeText"].as_str().map(str::to_owned),
+            cancelled: a["cancelled"].as_bool().unwrap(),
+        });
+        assert_eq!(ask_user_answer(&tool), answer, "{name}");
+        assert_eq!(ask_user_answer_line(answer.as_ref()).as_deref(), case["answerLine"].as_str(), "{name}");
+        assert_eq!(subagent_start_run_id(&tool).as_deref(), case["subagentRun"].as_str(), "{name}");
     }
 }
 

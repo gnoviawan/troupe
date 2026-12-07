@@ -45,6 +45,7 @@ import {
   type ToolIconName,
   toolIconName
 } from './tool-call-format'
+import { askUserAnswer, askUserAnswerLine } from './tool-call-results'
 import {
   describeToolCall,
   firstString,
@@ -290,6 +291,9 @@ function ToolCallCardComponent({
   const language = readLanguage(toolCall)
   const jsonResults = prettyPrintsJson(toolCall)
   const label = `${verb} ${primary}`.trim()
+  // An answered `ask_user` keeps what the user chose under its question.
+  const answer = askUserAnswer(toolCall)
+  const answerLine = askUserAnswerLine(answer)
 
   const openFilePath = filePathContext ? toolCallFilePath(toolCall) : undefined
   const openFileAt = useCallback(
@@ -458,6 +462,23 @@ function ToolCallCardComponent({
               </IconActionButton>
             ) : null}
           </div>
+          {answerLine !== null && (
+            <div
+              data-testid="ask-user-answer"
+              className="ml-4 border-l border-border/50 px-2 pb-1.5 text-xs"
+            >
+              {answer?.cancelled ? (
+                <span className="text-muted-foreground">{answerLine}</span>
+              ) : (
+                <>
+                  <span className="text-muted-foreground">Answered </span>
+                  <span className="whitespace-pre-wrap break-words font-medium text-foreground">
+                    {answerLine}
+                  </span>
+                </>
+              )}
+            </div>
+          )}
           {hasDetail && (
             <CollapseExpandMotion open={open} motion="chat">
               <div className="ml-4 flex flex-col gap-1.5 border-l border-border/50 px-2 pb-2 pt-1.5">

@@ -187,6 +187,29 @@ describe('buildTimeline', () => {
     ]
     expect(buildTimeline([], tools).map(timelineItemId)).toEqual(['dispatch', 'orphan', 'main'])
   })
+
+  it("folds the agent's subagent_start call into the host card for its run", () => {
+    const start = (id: string, ts: number, seq: number, run: string): ToolCall => ({
+      ...tool(id, ts, seq),
+      title: 'mcp__troupe__subagent_start',
+      status: 'completed',
+      rawOutput: [{ type: 'text', text: JSON.stringify({ subagentId: run, state: 'running' }) }]
+    })
+    const tools = [
+      start('start-a', 10, 1, 'run-a'),
+      tool('termul-subagent:run-a', 11, 2),
+      // No card for run-b in this chat (trimmed or another chat's): the call stays.
+      start('start-b', 12, 3, 'run-b'),
+      { ...start('start-c', 13, 4, 'run-c'), status: 'failed' as const },
+      tool('termul-subagent:run-c', 14, 5)
+    ]
+    expect(buildTimeline([], tools).map(timelineItemId)).toEqual([
+      'termul-subagent:run-a',
+      'start-b',
+      'start-c',
+      'termul-subagent:run-c'
+    ])
+  })
 })
 
 describe('consolidateThoughtGroups', () => {
