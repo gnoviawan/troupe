@@ -103,8 +103,6 @@ pub struct ChatUi {
     pub(crate) pending_arm: std::collections::BTreeMap<String, (String, f64)>,
     /// Pictures for images in replies; set up with the app's waker.
     pub images: Option<std::rc::Rc<crate::chat_images::ChatImages>>,
-    /// Each reply diagram's pan and zoom (Streamdown's `PanZoom`), by card key.
-    pub diagram_views: ui::markdown::DiagramViews,
     /// Link-chip previews for this renderer session.
     pub previews: std::rc::Rc<std::cell::RefCell<model::link_previews::LinkPreviews>>,
     /// Bare links reported by rendered rows, scanned once per message version.

@@ -72,26 +72,8 @@ pub(crate) fn hooks(s: &State, session: Option<&str>) -> Hooks<State> {
     let cwd = s.file_link_roots(session).0;
     let copy_ticks = s.chat.copy_ticks.clone();
     let copy_now = s.now;
-    // `SkillFilesProvider`'s index: first SKILL.md per trimmed, lowercased name.
-    let mut skill_index: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
-    if let Some(id) = session {
-        for (name, path) in s.skill_paths(&crate::composer::Host::Chat(id.to_owned())) {
-            let key = name.trim().to_lowercase();
-            if !key.is_empty() && !path.is_empty() {
-                skill_index.entry(key).or_insert(path);
-            }
-        }
-    }
     Hooks {
-        skill_paths: (!skill_index.is_empty()).then(|| {
-            let index = Rc::new(skill_index);
-            Rc::new(move |name: &str, command: bool| {
-                let lookup = if command { ui::chat::command_skill_name(name) } else { name };
-                index.get(&lookup.trim().to_lowercase()).cloned()
-            }) as ui::markdown::SkillPaths
-        }),
         chat_media: Some(ui::markdown::ChatMedia { open: crate::chat_lightbox::opener(), cwd }),
-        diagram_views: Some(s.chat.diagram_views.clone()),
         on_download: Some(Rc::new(State::download_markdown_text)),
         copied: Some(Rc::new(move |key: &str| copy_ticks.get(key).is_some_and(|until| *until > copy_now))),
         on_table_download_menu: Some(Rc::new(move |s: &mut State, menu| {

@@ -219,14 +219,6 @@ fn escape_label(path: &str, out: &mut String) {
     }
 }
 
-/// A `termul-file:` link to `path`, as the bare-path rewrite writes it: [`classify`] reads it
-/// back as [`LinkTarget::File`].
-pub fn file_link(path: &str) -> String {
-    let mut out = String::new();
-    push_target(path, &mut out);
-    out
-}
-
 fn push_target(path: &str, out: &mut String) {
     out.push_str(FILE_SCHEME);
     for c in path.chars() {

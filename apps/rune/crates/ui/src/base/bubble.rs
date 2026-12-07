@@ -51,21 +51,10 @@ pub struct BubbleLink {
     pub icon: Option<Pixels>,
 }
 
-/// A composer pill drawn in a sent bubble (`SkillChip`, `CommandChip`, `FileChip`, `ToolChip`,
-/// `ConversationChip`, `NoteChip`, `SelectionContextChip`): its glyph before the label, and the
-/// link it opens when it is pressable (a known skill's `SKILL.md`).
-pub struct BubbleChip {
-    pub range: std::ops::Range<usize>,
-    pub glyph: &'static rune::Icon,
-    pub ink: rune::Color,
-    pub open: Option<String>,
-}
-
 pub struct Bubble {
     body: String,
     spans: Vec<rune::Span>,
     links: Vec<BubbleLink>,
-    chips: Vec<BubbleChip>,
     variant: BubbleVariant,
     align: BubbleAlign,
     max_w: f32,
@@ -79,7 +68,6 @@ impl Bubble {
             body: body.into(),
             spans: Vec::new(),
             links: Vec::new(),
-            chips: Vec::new(),
             variant: BubbleVariant::Default,
             align: BubbleAlign::Start,
             max_w: f32::INFINITY,
@@ -108,11 +96,6 @@ impl Bubble {
     /// Link-chip ranges and icons in the body.
     pub fn links(mut self, links: Vec<BubbleLink>) -> Self {
         self.links = links;
-        self
-    }
-    /// Pill ranges with their glyphs, pressable when they open something.
-    pub fn chips(mut self, chips: Vec<BubbleChip>) -> Self {
-        self.chips = chips;
         self
     }
     /// Lets people select the body's text (`El::selectable`).
@@ -156,12 +139,6 @@ impl Bubble {
             words = words
                 .inline_icon(chip.range.start, icon.size(size).gap(4.0))
                 .link(Link::new(chip.range.clone(), chip.url.clone()).hover(LinkPaint::new().underline(t.colors.primary)).help(chip.url));
-        }
-        for chip in self.chips {
-            words = words.inline_icon(chip.range.start, InlineIcon::glyph(chip.glyph).color(chip.ink).size(12.0).gap(4.0));
-            if let Some(url) = chip.open {
-                words = words.link(Link::new(chip.range.clone(), url).hover(LinkPaint::new().underline(chip.ink)));
-            }
         }
         let words = wire(words);
         let mut content = col().child(words);

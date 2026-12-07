@@ -91,7 +91,7 @@ fn settle(rt: &mut Runtime<S>) {
 fn latest_button(rt: &Runtime<S>) -> Option<(f32, f32)> {
     rt.elements()
         .into_iter()
-        .find(|e| !e.exiting && e.label.as_deref().is_some_and(|l| l.starts_with("Scroll to latest")))
+        .find(|e| !e.exiting && e.label.as_deref() == Some("Scroll to latest"))
         .map(|e| (e.rect[0] + e.rect[2] / 2.0, e.rect[1] + e.rect[3] / 2.0))
 }
 
@@ -114,59 +114,6 @@ fn scrolling_up_shows_scroll_to_latest_and_pressing_it_returns_to_the_end() {
     settle(&mut rt);
     assert_eq!(rt.scroll_at_bottom("chat-scroll-c1"), Some(true), "the press scrolls to the end");
     assert_eq!(latest_button(&rt), None, "and the button goes");
-}
-
-fn latest_label(rt: &Runtime<S>) -> Option<String> {
-    rt.elements().into_iter().find(|e| !e.exiting && e.label.as_deref().is_some_and(|l| l.starts_with("Scroll to latest"))).and_then(|e| e.label)
-}
-
-fn push_messages(rt: &mut Runtime<S>, from: usize, n: usize) {
-    rt.update_if(move |s, _| {
-        let list = s.acp.messages.get_mut("c1").expect("messages");
-        for k in from..from + n {
-            list.push(
-                serde_json::from_value(json!({
-                    "id": format!("m{k}"), "role": if k % 2 == 0 { "user" } else { "agent" }, "streaming": false,
-                    "timestamp": k as f64 * 1000.0, "seq": k as f64,
-                    "blocks": [{ "type": "text", "text": format!("Message {k}, a line of prose long enough to read.") }],
-                }))
-                .unwrap(),
-            );
-        }
-        true
-    });
-    settle(rt);
-}
-
-/// `MessageScrollerButton`'s `newCount`: rows that arrive while scrolled up badge the button
-/// and name it "Scroll to latest (N new)"; back at the end the count clears.
-#[test]
-fn rows_that_arrive_while_scrolled_up_badge_the_button() {
-    let mut rt = chat(30);
-    for _ in 0..5 {
-        rt.wheel(400.0, 300.0, 300.0);
-        rt.frame(1.0 / 60.0);
-    }
-    settle(&mut rt);
-    assert_eq!(latest_label(&rt).as_deref(), Some("Scroll to latest"), "nothing new yet");
-    assert!(!rt.elements().iter().any(|e| e.text.as_deref() == Some("3")), "no badge yet");
-
-    push_messages(&mut rt, 60, 3);
-    assert_eq!(rt.scroll_at_bottom("chat-scroll-c1"), Some(false), "new rows do not pull the reader down");
-    assert_eq!(latest_label(&rt).as_deref(), Some("Scroll to latest (3 new)"));
-    assert!(rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some("3")), "the badge shows the count");
-
-    let (x, y) = latest_button(&rt).expect("button");
-    rt.pointer_down(x, y);
-    rt.pointer_up(x, y);
-    settle(&mut rt);
-    assert_eq!(rt.scroll_at_bottom("chat-scroll-c1"), Some(true));
-    for _ in 0..5 {
-        rt.wheel(400.0, 300.0, 300.0);
-        rt.frame(1.0 / 60.0);
-    }
-    settle(&mut rt);
-    assert_eq!(latest_label(&rt).as_deref(), Some("Scroll to latest"), "rows seen at the end are not new again");
 }
 
 /// The chat's last agent message, grown by `lines` more lines of streamed prose.

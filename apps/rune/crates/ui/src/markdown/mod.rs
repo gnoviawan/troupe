@@ -48,14 +48,10 @@ use theme::icons as i;
 pub use chips::{EXPLICIT_SCHEME, LinkChipView, bare_urls, rewrite_chips};
 pub use fences::{PLAN_LANGUAGE, agent_prose, normalize_plan_fence_boundary, strip_empty_fences, strip_plan_fences};
 pub use highlight::{highlighter, recut};
-pub use links::{FILE_SCHEME, LinkTarget, classify, file_link, find_paths, link_file_paths};
+pub use links::{FILE_SCHEME, LinkTarget, classify, find_paths, link_file_paths};
 pub use rendered::{Rendered, rendered_text};
 pub use segments::{Segment, segments};
 pub use style::{markdown_style, syntax_colour, syntax_theme};
-mod diagram;
-#[cfg(test)]
-mod diagram_tests;
-pub use diagram::{DiagramView, DiagramViews, MAX_ZOOM, MIN_ZOOM, ZOOM_STEP};
 pub use table::{TABLE_ZOOM, TABLE_ZOOM_COPY, ZoomedTable, table_csv, table_markdown, table_zoom};
 
 use crate::type_::mono;
@@ -71,9 +67,6 @@ pub type OnTableZoom<S> = Rc<dyn Fn(&mut S, ZoomedTable)>;
 pub type Images = Rc<dyn Fn(&str) -> Option<Image>>;
 /// The chip view for one bare web URL, or None to leave it a plain link.
 pub type LinkChips = Rc<dyn Fn(&str, bool) -> Option<LinkChipView>>;
-/// `useSkillFilePath`: a skill chip's `SKILL.md` by its name (`true` for a command chip, which
-/// also resolves through a `skill:` prefix), or None when it is not a known skill.
-pub type SkillPaths = Rc<dyn Fn(&str, bool) -> Option<String>>;
 /// Reports one rendered chat message for link scanning (session, message,
 /// whether the report is part of the visible-row snapshot).
 pub type LinkScan = Rc<dyn Fn(&str, &model::acp::types::ChatMessage, bool)>;
@@ -126,18 +119,12 @@ pub struct Hooks<S> {
     pub link_chips: Option<LinkChips>,
     /// Rendered-message report for link scanning. Chat transcripts set it.
     pub link_scan: Option<LinkScan>,
-    /// The chat's skill index (`SkillFilesProvider`): a sent skill or command chip that names
-    /// a known skill opens its `SKILL.md`. Without it every chip stays static.
-    pub skill_paths: Option<SkillPaths>,
     /// Visible transcript row keys. Chat transcripts set it.
     pub visible_rows: Option<VisibleRows<S>>,
     /// Chat images. Chat transcripts set it: a reply's image sources resolve as
     /// `chatMediaFromMarkdown` has them before `images` sees their key, and a shown image is
     /// a button that opens the viewer. Without it `images` gets each source as written.
     pub chat_media: Option<ChatMedia<S>>,
-    /// Each Mermaid diagram's pan and zoom, kept by the host. Without it diagrams draw with no
-    /// pan and zoom controls.
-    pub diagram_views: Option<DiagramViews>,
 }
 
 /// How a chat reply's images resolve and open.
@@ -166,10 +153,8 @@ impl<S> Clone for Hooks<S> {
             images: self.images.clone(),
             link_chips: self.link_chips.clone(),
             link_scan: self.link_scan.clone(),
-            skill_paths: self.skill_paths.clone(),
             visible_rows: self.visible_rows.clone(),
             chat_media: self.chat_media.clone(),
-            diagram_views: self.diagram_views.clone(),
         }
     }
 }
@@ -186,10 +171,8 @@ impl<S> Default for Hooks<S> {
             images: Rc::new(|_| None),
             link_chips: None,
             link_scan: None,
-            skill_paths: None,
             visible_rows: None,
             chat_media: None,
-            diagram_views: None,
         }
     }
 }
@@ -341,7 +324,7 @@ fn prose_run<S: 'static>(t: &'static Tokens, key: &str, src: String, live: Live,
             }
             code_card::<S>(t, card, frame.index, frame.language.unwrap_or(""), frame.source.to_owned(), frame.open || streaming, &code_key, &code_hooks)
         })
-        .diagram_frame(move |card, frame| diagram::card::<S>(t, card, frame.index, frame.source.to_owned(), frame.open || streaming, &diagram_key, &diagram_hooks))
+        .diagram_frame(move |card, frame| code_card::<S>(t, card, frame.index, "mermaid", frame.source.to_owned(), frame.open || streaming, &diagram_key, &diagram_hooks))
         .render(&style)
 }
 

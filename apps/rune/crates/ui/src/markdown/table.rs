@@ -19,12 +19,10 @@ pub const TABLE_ZOOM_COPY: &str = "copy:table-zoom";
 
 /// The table a full-window view shows: `src` is the table's own text (what Copy takes, as the
 /// inline Copy does); `drawn` is what renders, with the reply's reference definitions before it.
-/// A Mermaid diagram opens in the same view (`diagram`): `src` is its source, `drawn` its fence.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ZoomedTable {
     pub src: String,
     pub drawn: String,
-    pub diagram: bool,
 }
 
 /// The rendered rows and cells of the table (`Re` over the DOM table): Markdown syntax stripped,
@@ -125,7 +123,7 @@ pub(super) fn framed<S: 'static>(t: &'static Tokens, src: &str, drawn: &str, liv
     let c = &t.colors;
     let edge = c.border.alpha(0.4);
     let zoom = hooks.on_table_zoom.clone();
-    let zoomed = ZoomedTable { src: src.to_owned(), drawn: drawn.to_owned(), diagram: false };
+    let zoomed = ZoomedTable { src: src.to_owned(), drawn: drawn.to_owned() };
     let fullscreen = IconActionButton::new(&i::MAXIMIZE2, "View fullscreen").size(IconActionSize::Sm).disabled(disabled).build(t).key("table-fullscreen");
     // A streaming table's actions are dimmed and inert (`disabled={isAnimating}`).
     let fullscreen = if disabled { fullscreen } else { fullscreen.on_press(move |s: &mut S| zoom(s, zoomed.clone())) };
@@ -176,10 +174,6 @@ pub fn table_zoom<S: 'static>(
     }
     let c = &t.colors;
     let shut = Close::new(close);
-    if table.diagram {
-        layer.push(shut.modal(super::diagram::zoomed(t, table, hooks, &shut)));
-        return;
-    }
     let buttons = vec![
         super::copy_button(t, IconActionSize::Default, TABLE_ZOOM_COPY, table.src.clone(), hooks, false),
         download_button(t, IconActionSize::Default, &table.drawn, hooks, "table-zoom", false),

@@ -7,9 +7,9 @@ use std::rc::Rc;
 
 use super::timeline::{Activity, Item, Row, RowKind, message_text, tool_id, turn_text};
 use super::{Ctx, MessageSheet, message_key, tool_call, turn};
-use crate::markdown::{self, classify};
+use crate::markdown::{self, LinkChipView, classify};
 use crate::type_::sans;
-use crate::{BubbleAlign, BubbleVariant, IconActionButton, IconActionSize};
+use crate::{BubbleAlign, BubbleLink, BubbleVariant, IconActionButton, IconActionSize};
 
 fn scan_message<S>(ctx: &Ctx<S>, message: &model::acp::types::ChatMessage) {
     if let Some(scan) = &ctx.hooks.link_scan {
@@ -174,7 +174,7 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, words: &str, blocks: &[serde_
     // Edit keeps the raw token text, so the composer re-seeds with its chips inline.
     let edit = if words.is_empty() { Second::None } else { Second::Edit(words.to_owned()) };
     let copy = crate::composer::wire::copy_text(words);
-    let super::user_text::Inline { text: shown, spans, links, chips } = super::user_text::user_inline(ctx.t, words, &ctx.hooks);
+    let (shown, spans, links) = user_inline(ctx.t, words, &ctx.hooks);
     // The bubble's own text, its chips as their labels (`messageExcerpt` reads `innerText`).
     let excerpt = markdown::Rendered { text: shown.trim().to_owned(), is_code: false };
     let sheet = phone_sheet(ctx, s, MessageSheet {
@@ -186,7 +186,7 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, words: &str, blocks: &[serde_
         edit: (!words.is_empty()).then(|| words.to_owned()),
         retry: false,
     });
-    let bubble = crate::Bubble::new(shown).spans(spans).links(links).chips(chips).variant(BubbleVariant::Tinted).align(BubbleAlign::End).selectable(true);
+    let bubble = crate::Bubble::new(shown).spans(spans).links(links).variant(BubbleVariant::Tinted).align(BubbleAlign::End).selectable(true);
     let on_link = ctx.hooks.on_link.clone();
     let bubble = bubble.build_with_links(ctx.t, move |s: &mut S, url: &str, tx: &mut rune::Tx| {
         if tx.button() != rune::PointerButton::Middle {
@@ -208,6 +208,54 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, words: &str, blocks: &[serde_
     out
 }
 
+
+/// React caps the chip label at about 48 columns; keep the same compact bubble.
+fn chip_label(label: &str) -> String {
+    const MAX: usize = 48;
+    if label.chars().count() <= MAX {
+        return label.to_owned();
+    }
+    let mut short: String = label.chars().take(MAX - 1).collect();
+    short.push('…');
+    short
+}
+
+/// A sent message's composer tokens and bare URLs as their chips (`UserMessageText`).
+fn user_inline<S>(t: &theme::Tokens, display: &str, hooks: &crate::markdown::Hooks<S>) -> (String, Vec<rune::Span>, Vec<BubbleLink>) {
+    let mut out = String::new();
+    let mut spans = Vec::new();
+    let mut links = Vec::new();
+    for part in crate::composer::parse_display(display).parts {
+        match part {
+            crate::composer::Part::Pill(pill) => {
+                let start = out.len();
+                out.push_str(&pill.label());
+                let ink = if matches!(pill, crate::composer::Pill::Skill { .. }) { t.colors.primary } else { t.colors.foreground };
+                spans.push(rune::Span::new(start, out.len()).bg(t.colors.muted, 3.0).color(ink).weight(500.0));
+            }
+            crate::composer::Part::Text(text) => {
+                for segment in model::link_previews::split_links(&text) {
+                    match segment {
+                        model::link_previews::LinkSegment::Text(text) => out.push_str(&text),
+                        model::link_previews::LinkSegment::Link(url) => {
+                            let chip = hooks.link_chips.as_ref().and_then(|chips| chips(&url, true));
+                            if let Some(LinkChipView { label, icon }) = chip {
+                                let label = chip_label(&label);
+                                let start = out.len();
+                                out.push_str(&label);
+                                spans.push(rune::Span::new(start, out.len()).color(t.colors.primary).underline(t.colors.primary).weight(500.0));
+                                links.push(BubbleLink { range: start..out.len(), url, icon });
+                            } else {
+                                out.push_str(&url);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    (out, spans, links)
+}
 
 /// A visible reply: its prose in a ghost bubble, then the turn's actions on its tail, shown
 /// at rest only on the last row.
