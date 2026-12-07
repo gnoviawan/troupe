@@ -1,4 +1,11 @@
-let activeHostId = 'local'
+function restoredHostId(): string {
+  try {
+    return window.sessionStorage.getItem('troupe.activeHostId') ?? 'local'
+  } catch {
+    return 'local'
+  }
+}
+let activeHostId = restoredHostId()
 const listeners = new Set<() => void>()
 
 export function getActiveHostId(): string {
@@ -12,6 +19,12 @@ export function hostKey(key: string, hostId = activeHostId): string {
 export function setActiveHostId(id: string): void {
   if (!id || id === activeHostId) return
   activeHostId = id
+  try {
+    if (id === 'local') window.sessionStorage.removeItem('troupe.activeHostId')
+    else window.sessionStorage.setItem('troupe.activeHostId', id)
+  } catch {
+    /* Offline namespace selection still works for this page. */
+  }
   if (id !== 'local' && typeof window !== 'undefined') {
     for (const kind of ['localStorage', 'sessionStorage'] as const) {
       try {
