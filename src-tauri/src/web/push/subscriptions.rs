@@ -42,7 +42,7 @@ impl Stored {
     }
     pub fn active(&self, registry: &DeviceRegistry) -> Vec<Subscription> {
         if self.generation != registry.identity_generation { return vec![]; }
-        self.subscriptions.iter().filter(|s| s.expires_at.is_none_or(|expires| expires > now().saturating_mul(1000))).filter(|s| registry.devices.iter().any(|d| d.id == s.device_id && !d.revoked && d.approval == Approval::Approved)).cloned().collect()
+        self.subscriptions.iter().filter(|s| s.expires_at.is_none_or(|expires| expires > now())).filter(|s| registry.devices.iter().any(|d| d.id == s.device_id && !d.revoked && d.approval == Approval::Approved)).cloned().collect()
     }
 }
 pub fn authorize(auth: &RemoteAuth, principal: &DevicePrincipal) -> Result<String> {
@@ -62,10 +62,10 @@ pub fn validate(payload: &troupe_protocol::ws::PushSubscribePayload) -> Result<(
         || origin.query().is_some() || origin.fragment().is_some() || origin.path() != "/" {
         return Err("PUSH_INVALID_ORIGIN");
     }
-    if subscription.expiration_time.is_some_and(|time| time <= now().saturating_mul(1000)) { return Err("PUSH_INVALID_EXPIRATION"); }
+    if subscription.expiration_time.is_some_and(|time| time <= now()) { return Err("PUSH_INVALID_EXPIRATION"); }
     Ok(())
 }
-fn now() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() }
+fn now() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis().min(u64::MAX as u128) as u64 }
 impl Subscriptions {
     pub fn subscribe(&mut self, auth: &RemoteAuth, principal: &DevicePrincipal, payload: troupe_protocol::ws::PushSubscribePayload) -> Result<String> {
         let device_id = authorize(auth, principal)?;
