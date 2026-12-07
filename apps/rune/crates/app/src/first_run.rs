@@ -217,13 +217,14 @@ impl State {
     }
 
     /// The web client's hash router, both ways (see [`hash_step`]).
-    fn follow_hash(&mut self) {
+    pub(crate) fn follow_hash(&mut self) {
         if self.first_run.gate == Gate::Off {
             return;
         }
         let settled = self.overlays.depth() == 0 && !page::on_overlay_entry();
         let route_hash = route_hash(&self.route);
-        match hash_step(&mut self.first_run.hash, &page::hash(), settled, &route_hash) {
+        let hash = self.url_hash();
+        match hash_step(&mut self.first_run.hash, &hash, settled, &route_hash) {
             HashStep::Stay => {}
             HashStep::Follow(hash) => {
                 let route = crate::Route::from_hash(&hash);
@@ -234,11 +235,11 @@ impl State {
                     self.route = route;
                 }
             }
-            HashStep::Write => page::set_hash(&route_hash),
+            HashStep::Write => self.url_replace(&route_hash),
             HashStep::Token(token) => {
                 log::info!("[first-run] took an access token from the URL");
                 page::save_token(&token);
-                page::set_hash(&route_hash);
+                self.url_replace(&route_hash);
                 if let Some(config) = self.first_run.config.as_mut() {
                     config.token = Some(token.clone());
                 }
@@ -768,10 +769,6 @@ mod page {
         window().and_then(|w| w.location().hostname().ok()).unwrap_or_default()
     }
 
-    pub fn hash() -> String {
-        window().and_then(|w| w.location().hash().ok()).unwrap_or_default()
-    }
-
     /// Whether the current history entry is one the overlay history pushed. The count is the
     /// session's own, not the entry's state: a reload keeps the entries of overlays that are
     /// gone, and reading their state would never settle the hash router again.
@@ -788,16 +785,6 @@ mod page {
             log::warn!("[app] no hashchange listener; the route follows the hash on the next input");
         }
         on_change.forget();
-    }
-
-    /// Replaces the current entry's hash: the overlay history owns the entries.
-    pub fn set_hash(hash: &str) {
-        let Some(w) = window() else { return };
-        let path = w.location().pathname().unwrap_or_else(|_| "/".into());
-        let search = w.location().search().unwrap_or_default();
-        if let Ok(history) = w.history() {
-            let _ = history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(&format!("{path}{search}{hash}")));
-        }
     }
 
     pub fn path() -> String {
@@ -867,17 +854,11 @@ mod page {
         String::new()
     }
 
-    pub fn hash() -> String {
-        String::new()
-    }
-
     pub fn on_overlay_entry() -> bool {
         false
     }
 
     pub fn wake_on_hashchange(_: Waker) {}
-
-    pub fn set_hash(_: &str) {}
 
     pub fn path() -> String {
         "/".into()

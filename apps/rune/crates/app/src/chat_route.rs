@@ -6,6 +6,10 @@
 //! list (and, for a project chat, the workspace) is in. While an overlay holds its history
 //! sentinels, a URL write waits for it to close. Native builds have no URL: the route is kept
 //! in memory and never written.
+//!
+//! This file owns every write of the URL hash, the hash router's (`first_run::follow_hash`)
+//! included, so the hash it last wrote or read never differs from the browser's. A route
+//! write compares against the live hash, as `isChatRouteCurrent` does.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -19,7 +23,7 @@ use crate::{Route, State};
 
 #[derive(Default)]
 pub struct ChatRouteUi {
-    /// The URL hash as the app last wrote or read it.
+    /// The URL hash as the app last wrote or read it. Native builds' only URL.
     pub(crate) hash: String,
     /// The chat a route names that waits for the lists to open it.
     pub(crate) pending: Option<String>,
@@ -75,6 +79,20 @@ impl State {
         }
     }
 
+    /// The URL's hash now: the browser's on the web, the in-memory route on native builds.
+    pub(crate) fn url_hash(&self) -> String {
+        web::hash().unwrap_or_else(|| self.chat_route.hash.clone())
+    }
+
+    /// The hash router's write: the current entry's hash, changed in place.
+    pub(crate) fn url_replace(&mut self, hash: &str) {
+        let write = Write::Replace(hash.to_owned());
+        self.chat_route.hash = hash.to_owned();
+        web::write(&write);
+        #[cfg(test)]
+        self.chat_route.writes.push(write);
+    }
+
     fn chat_route_write(&mut self, write: Option<Write>) {
         let Some(write) = write else { return };
         if ui::overlay::history::on_sentinel_entry() {
@@ -93,7 +111,13 @@ impl State {
         if self.chat_route.quiet.as_deref() == Some(session_id) {
             self.chat_route.quiet = None;
         }
-        let write = chat_route::navigate(&self.chat_route.hash, session_id, replace_if_on);
+        let write = chat_route::navigate(&self.url_hash(), session_id, replace_if_on);
+        // The chat's route replaces a routed page on screen (Snapshots, a 404), as React's
+        // router does.
+        if write.is_some() && self.route != Route::Workspace {
+            log::info!("[route] a chat route left the routed page");
+            self.route = Route::Workspace;
+        }
         self.chat_route_write(write);
     }
 
@@ -106,7 +130,7 @@ impl State {
         if self.chat_route.quiet.is_some() && self.chat.open_when_shown.as_ref().map(|(_, id)| id) == self.chat_route.quiet.as_ref() {
             return;
         }
-        let write = chat_route::clear(&self.chat_route.hash, None);
+        let write = chat_route::clear(&self.url_hash(), None);
         self.chat_route_write(write);
     }
 
@@ -185,8 +209,8 @@ impl State {
         if quick != self.chat_route.quick {
             let left = std::mem::replace(&mut self.chat_route.quick, quick.clone());
             let write = match (quick, left) {
-                (Some(id), _) => chat_route::navigate(&self.chat_route.hash, &id, None),
-                (None, Some(old)) => chat_route::clear(&self.chat_route.hash, Some(&old)),
+                (Some(id), _) => chat_route::navigate(&self.url_hash(), &id, None),
+                (None, Some(old)) => chat_route::clear(&self.url_hash(), Some(&old)),
                 (None, None) => None,
             };
             self.chat_route_write(write);
@@ -207,15 +231,20 @@ mod web {
     use wasm_bindgen::JsValue;
     use wasm_bindgen::closure::Closure;
 
-    fn hash() -> String {
+    fn live_hash() -> String {
         web_sys::window().and_then(|w| w.location().hash().ok()).unwrap_or_default()
+    }
+
+    /// The browser's hash: the URL is the browser's, not the app's copy.
+    pub fn hash() -> Option<String> {
+        Some(live_hash())
     }
 
     /// Listens for Back, Forward (`popstate`) and an edited URL (`hashchange`).
     pub fn install(incoming: Rc<RefCell<VecDeque<String>>>, wake: Option<Waker>) {
         let Some(window) = web_sys::window() else { return };
         let on_move = Closure::<dyn Fn()>::new(move || {
-            incoming.borrow_mut().push_back(hash());
+            incoming.borrow_mut().push_back(live_hash());
             if let Some(wake) = &wake {
                 wake();
             }
@@ -249,4 +278,9 @@ mod web {
     pub fn install(_incoming: Rc<RefCell<VecDeque<String>>>, _wake: Option<rune::Waker>) {}
 
     pub fn write(_write: &model::chat_route::Write) {}
+
+    /// No browser: the in-memory route is the URL.
+    pub fn hash() -> Option<String> {
+        None
+    }
 }

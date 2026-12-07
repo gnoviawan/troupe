@@ -169,3 +169,77 @@ fn a_history_move_to_a_chat_of_another_project_writes_no_entry() {
     set(&mut rt, |s| s.select_project("p-a"));
     assert_eq!(rt.state.chat_route.writes.last(), Some(&push("#/")), "a later explicit switch still clears");
 }
+
+/// `set` with the web hash router on: it reads and writes the URL before and after the step,
+/// as the frames around it do.
+fn routed(rt: &mut Runtime<State>, f: impl FnOnce(&mut State)) {
+    set(rt, |s| {
+        s.first_run.gate = crate::first_run::Gate::Ok;
+        s.follow_hash();
+        f(s);
+        s.follow_hash();
+    });
+    rt.update_if(|s, _| {
+        s.follow_hash();
+        true
+    });
+}
+
+#[test]
+fn opening_a_chat_over_snapshots_leaves_snapshots_and_puts_its_route_on_the_url() {
+    let mut rt = shell();
+    routed(&mut rt, |s| {
+        s.chats_listed(Ok(None));
+        chat_tab(s, "chat-1");
+    });
+    assert_eq!(rt.state.url_hash(), "#/c/chat-1");
+    routed(&mut rt, crate::State::open_snapshots);
+    assert_eq!((rt.state.route.clone(), rt.state.url_hash()), (Route::Snapshots, "#/snapshots".into()));
+    routed(&mut rt, |s| s.open_chat("chat-1"));
+    assert_eq!(rt.state.route, Route::Workspace, "the chat leaves Snapshots");
+    assert_eq!(rt.state.chat_route.writes.last(), Some(&push("#/c/chat-1")), "a new entry, as React's navigate pushes");
+    routed(&mut rt, |_| {});
+    assert_eq!(rt.state.url_hash(), "#/c/chat-1", "the next poll keeps the chat's route");
+}
+
+#[test]
+fn back_and_forward_after_a_snapshots_round_trip_follow_the_url() {
+    let mut rt = shell();
+    routed(&mut rt, |s| {
+        s.chats_listed(Ok(None));
+        chat_tab(s, "chat-1");
+        chat_tab(s, "chat-2");
+    });
+    routed(&mut rt, crate::State::open_snapshots);
+    routed(&mut rt, |s| s.open_chat("chat-1"));
+    let writes = &rt.state.chat_route.writes;
+    assert!(
+        writes.ends_with(&[Write::Replace("#/snapshots".into()), push("#/c/chat-1")]),
+        "Snapshots holds its own entry and the chat pushes a new one for Forward: {writes:?}"
+    );
+    assert_eq!(rt.state.url_hash(), "#/c/chat-1");
+    // Back lands on the Snapshots entry, Forward on the chat's.
+    routed(&mut rt, |s| s.chat_route.incoming.borrow_mut().push_back("#/snapshots".into()));
+    assert_eq!((rt.state.route.clone(), rt.state.url_hash()), (Route::Snapshots, "#/snapshots".into()));
+    routed(&mut rt, |s| select(s, is_chat("chat-2")));
+    routed(&mut rt, |s| s.chat_route.incoming.borrow_mut().push_back("#/c/chat-1".into()));
+    assert_eq!(rt.state.route, Route::Workspace);
+    assert_eq!(active_chat(&rt.state).as_deref(), Some("chat-1"));
+    assert_eq!(rt.state.url_hash(), "#/c/chat-1");
+}
+
+#[test]
+fn after_snapshots_left_for_the_root_a_click_on_the_chat_puts_its_route_back() {
+    let mut rt = shell();
+    routed(&mut rt, |s| {
+        s.chats_listed(Ok(None));
+        chat_tab(s, "chat-1");
+    });
+    routed(&mut rt, crate::State::open_snapshots);
+    routed(&mut rt, |s| s.route = Route::Workspace);
+    assert_eq!(rt.state.url_hash(), "#/", "the hash router took the URL to the root");
+    // The URL no longer names chat-1, so a reload would lose it: a click on it names it again.
+    routed(&mut rt, |s| s.open_chat("chat-1"));
+    assert_eq!(rt.state.chat_route.writes.last(), Some(&push("#/c/chat-1")));
+    assert_eq!(rt.state.url_hash(), "#/c/chat-1");
+}
