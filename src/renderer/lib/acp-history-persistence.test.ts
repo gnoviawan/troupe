@@ -1554,3 +1554,29 @@ describe('host payload namespaces', () => {
     setActiveHostId('local')
   })
 })
+
+describe('server-first host payload reads', () => {
+  it('uses the current host payload instead of a stale offline transcript', async () => {
+    setActiveHostId('server-first')
+    mockTransport.historyMode.mockReturnValue('server')
+    setCachedSessionPayload('c1', payload('c1', [msg('assistant', 'stale offline')]))
+    mockTransport.getSessionPayload.mockResolvedValueOnce(
+      payload('c1', [msg('assistant', 'current host')])
+    )
+    expect((await loadSessionPayload('c1'))?.messages[0].blocks).toEqual([
+      { type: 'text', text: 'current host' }
+    ])
+    expect(mockTransport.getSessionPayload).toHaveBeenCalledWith('c1')
+    setActiveHostId('local')
+  })
+  it('uses the offline transcript when the host read fails', async () => {
+    setActiveHostId('server-failed')
+    mockTransport.historyMode.mockReturnValue('server')
+    setCachedSessionPayload('c1', payload('c1', [msg('assistant', 'offline fallback')]))
+    mockTransport.getSessionPayload.mockRejectedValueOnce(new Error('unreachable'))
+    expect((await loadSessionPayload('c1'))?.messages[0].blocks).toEqual([
+      { type: 'text', text: 'offline fallback' }
+    ])
+    setActiveHostId('local')
+  })
+})

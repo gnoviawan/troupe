@@ -896,17 +896,20 @@ export function setCachedSessionPayload(id: string, payload: SessionPayload): vo
 export async function loadSessionPayload(id: string): Promise<SessionPayload | null> {
   const requestHost = getActiveHostId()
   const offline = getCachedSessionPayload(id)
-  if (getActiveHostId() !== 'local' && offline) return offline
   const transport = getAcpTransport()
   const mode = transport.historyMode?.()
   if (mode === 'server' && transport.getSessionPayload) {
-    const fetched = await transport.getSessionPayload(id)
-    if (getActiveHostId() !== requestHost) return null
-    const payload = withPlanFences(id, fetched)
-    if (payload) touchPayload(id, payload)
-    return payload
+    try {
+      const fetched = await transport.getSessionPayload(id)
+      if (getActiveHostId() !== requestHost) return null
+      const payload = withPlanFences(id, fetched)
+      if (payload) touchPayload(id, payload)
+      return payload
+    } catch {
+      return getActiveHostId() === requestHost ? (offline ?? null) : null
+    }
   }
-  const cached = payloadCache.get(id)
+  const cached = offline
   if (cached) {
     touchPayload(id, cached)
     return cached
