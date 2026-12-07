@@ -8,6 +8,7 @@ import { RailWorktreeSwitcherProvider } from '@/components/shell/rail/worktree-s
 import { logRailEvent } from '@/components/shell/shell-log'
 import { useNewChat } from '@/components/shell/use-new-chat'
 import { useShortcutLabel } from '@/components/shell/use-shortcut-label'
+import { leaveQuickChatView } from '@/lib/no-project-chat'
 import { useProjectActions } from '@/stores/project-store'
 import { leaveSshWorkspaceIfOpen } from '@/stores/ssh-store'
 import { useWorkspaceStore } from '@/stores/workspace-store'
@@ -103,9 +104,10 @@ export function RailBody({
           icon={<CalendarClock />}
           disabled={!activeProjectId}
           onClick={() => {
-            // The SSH workspace owns the main area while open; leave it so the
-            // Automations tab lands in the mounted project tree.
+            // Leave overlays (SSH workspace, quick chat) so the Automations
+            // tab lands in the visible project tree.
             leaveSshWorkspaceIfOpen()
+            leaveQuickChatView('rail.automations')
             useWorkspaceStore.getState().addAutomationsTab(activeProjectId)
           }}
         />
