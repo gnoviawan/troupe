@@ -96,6 +96,9 @@ mod command_history;
 mod composer;
 mod composer_agents;
 mod composer_attach;
+mod composer_drafts;
+#[cfg(test)]
+mod composer_drafts_tests;
 mod composer_fold;
 mod composer_keys;
 mod composer_mention_contexts;
@@ -126,6 +129,7 @@ mod file_link;
 mod file_link_tests;
 mod viewer_host;
 mod explorer_host;
+mod remote_hosts;
 mod remote_policy;
 mod first_run;
 mod first_run_view;
@@ -336,6 +340,9 @@ static LAUNCH: OnceLock<Launch> = OnceLock::new();
 /// The overlay key of the phone shell's rail drawer.
 pub const DRAWER: &str = "rail-drawer";
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use remote_hosts::install_dir as install_remote_hosts_dir;
+
 pub struct State {
     pub(crate) host: Option<Host>,
     pub(crate) device_id: String,
@@ -408,6 +415,9 @@ pub struct State {
     pub troupe_mcp: settings_troupe_mcp::TroupeMcpUi,
     /// The browser-auth paste-back and device-code prompts.
     pub agent_auth: agent_auth::AgentAuthUi,
+    pub(crate) remote_hosts: model::remote::SavedHosts,
+    pub(crate) remote_host: Option<model::remote::SavedHost>,
+    pub(crate) remote_epoch: model::remote::ConnectivityEpoch,
     pub(crate) sync: sync::Sync,
     /// The Report a Bug dialog.
     pub bug: bug_report::BugReportUi,
@@ -457,6 +467,11 @@ impl Default for State {
     fn default() -> Self {
         let launch = LAUNCH.get().cloned().unwrap_or_default();
         State {
+            remote_hosts: remote_hosts::load(),
+            remote_host: None,
+            remote_epoch: model::remote::ConnectivityEpoch::new(
+                launch.config.as_ref().map_or(1, |config| config.seed),
+            ),
             host: None,
             device_id: launch
                 .config
@@ -656,7 +671,8 @@ fn setup(state: &mut State, wake: Waker) {
         }
         state.remember_launch_config(&config);
         state.terms.host = Some(term_host::TermHost::connect(config.clone(), wake.clone()));
-        state.connect(Host::connect(config, wake));
+        let race = state.route_race_config(&config);
+        state.connect(Host::connect_with_race(config, wake, race));
     }
 }
 
@@ -712,6 +728,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= retried | waited | gave_up;
     state.editors.now = editor_host::epoch_ms();
     state.sync_drafts(now);
+    let next_saved_draft = state.composer_drafts_tick();
     state.sync_editors();
     let next_explorer = state.sync_explorer();
     let next_git = state.git_tick();
@@ -758,6 +775,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_read = state.rail_read_tick(now);
     changed |= live_changed;
     let waits = [
+        next_saved_draft,
         next_terminal_layout,
         next_live,
         next_drag_lift,

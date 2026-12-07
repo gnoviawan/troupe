@@ -25,6 +25,7 @@ base64 = "0.22"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+dirs = "6"
 troupe-canvas = { path = "../canvas" }
 # The local time zone for the phone Recents times (`clock`: the system zone, nothing else).
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
@@ -35,4 +36,4 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 js-sys = "0.3"
 wasm-bindgen-futures = "0.4"
 wasm-bindgen = { workspace = true }
-web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "CssStyleDeclaration", "DataTransfer", "Document", "DragEvent", "Element", "Event", "EventTarget", "File", "FileList", "History", "HtmlAnchorElement", "HtmlElement", "HtmlInputElement", "HtmlIFrameElement", "Location", "MediaQueryList", "MessageEvent", "Navigator", "Node", "Notification", "NotificationOptions", "NotificationPermission", "Request", "RequestInit", "RequestMode", "Response", "Storage", "Url", "Window"] }
+web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "ClipboardEvent", "CssStyleDeclaration", "DataTransfer", "DataTransferItem", "DataTransferItemList", "Document", "DragEvent", "Element", "Event", "EventTarget", "File", "FileList", "History", "HtmlAnchorElement", "HtmlElement", "HtmlInputElement", "HtmlIFrameElement", "Location", "MediaQueryList", "MessageEvent", "Navigator", "Node", "Notification", "NotificationOptions", "NotificationPermission", "Request", "RequestInit", "RequestMode", "Response", "Storage", "Url", "Window"] }

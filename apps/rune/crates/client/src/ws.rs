@@ -13,7 +13,7 @@ use rune_core::machine::{Attempt, Effects};
 use serde_json::{Value, json};
 use troupe_protocol::version::WS_PROTOCOL_VERSION;
 use troupe_protocol::ws::{
-    AcpAuthenticatePayload, AcpAuthenticateReply, HistoryMode, SessionSnapshotEvent,
+    AcpAuthenticatePayload, AcpRuntimePolicy, AuthHost, HistoryMode, Route, SessionSnapshotEvent,
     SessionSubscribeReply, WsError, WsErrorCode, WsEvent, WsEventType, WsReply, WsRequest,
     WsRequestType, WsServerFrame, WsWatchName, WsWatchRevision,
 };
@@ -67,10 +67,22 @@ pub enum Command {
 }
 
 /// What the machine hands the app.
+/// The `authenticate` reply as the host answered it. Legacy answers carry only
+/// history and policy; a v2 device answer also carries the public host identity
+/// and its advertised routes. No credential material is part of this type.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AuthenticatedReply {
+    pub history_mode: Option<HistoryMode>,
+    pub runtime_policy: Option<AcpRuntimePolicy>,
+    pub protocol_version: Option<u32>,
+    pub host: Option<AuthHost>,
+    pub routes: Option<Vec<Route>>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Output {
     Status(Status),
-    Authenticated(AcpAuthenticateReply),
+    Authenticated(AuthenticatedReply),
     /// A session event in seq order, each seq once, or an agent-level event
     /// (`sid` null, `seq` 0).
     Event(WsEvent),
@@ -119,6 +131,28 @@ pub enum Output {
 }
 
 type Fx = Effects<Effect<Output>>;
+#[derive(Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AuthenticatedReplyWire {
+    history_mode: Option<HistoryMode>,
+    runtime_policy: Option<AcpRuntimePolicy>,
+    protocol_version: Option<u32>,
+    host: Option<AuthHost>,
+    routes: Option<Vec<Route>>,
+}
+
+impl From<AuthenticatedReplyWire> for AuthenticatedReply {
+    fn from(reply: AuthenticatedReplyWire) -> Self {
+        Self {
+            history_mode: reply.history_mode,
+            runtime_policy: reply.runtime_policy,
+            protocol_version: reply.protocol_version,
+            host: reply.host,
+            routes: reply.routes,
+        }
+    }
+}
+
 type WatchKey = (WsWatchName, String);
 
 /// Where one session's subscription stands on the current socket.
@@ -241,6 +275,14 @@ impl WsClient {
     #[must_use]
     pub fn link(&self) -> &LinkMachine {
         &self.link
+    }
+
+    pub(crate) fn route_refused(&mut self, socket: Attempt, code: String, message: String, now: f64) -> Fx {
+        let mut fx = Effects::none();
+        self.link_step(LinkEvent::Opened(socket), now, &mut fx);
+        let mut fx = Effects::none();
+        self.link_step(LinkEvent::AuthRefused { socket, code, message, fatal: true }, now, &mut fx);
+        fx
     }
 
     fn link_step(&mut self, event: LinkEvent, now: f64, fx: &mut Fx) {
@@ -594,14 +636,10 @@ impl WsClient {
         match purpose {
             Purpose::Authenticate => match result {
                 Ok(payload) => {
-                    let reply = payload
-                        .and_then(|p| serde_json::from_value::<AcpAuthenticateReply>(p).ok())
-                        .unwrap_or(AcpAuthenticateReply {
-                            credential: None,
-                            history_mode: None,
-                            runtime_policy: None,
-                            protocol_version: None,
-                        });
+                    let reply: AuthenticatedReply = payload
+                        .and_then(|p| serde_json::from_value::<AuthenticatedReplyWire>(p).ok())
+                        .unwrap_or_default()
+                        .into();
                     // The link may refuse a reply past the handshake budget;
                     // report it only once the socket went live. `Up`
                     // resubscribes with the negotiated history mode.

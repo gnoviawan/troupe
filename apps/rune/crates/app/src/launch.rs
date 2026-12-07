@@ -86,6 +86,9 @@ impl State {
             return;
         }
         let token_text = self.draft(host).map(|d| field::doc_of(&d.edit).display_text()).unwrap_or_default();
+        if !self.skills_ready_for(host, &token_text) {
+            return;
+        }
         // The canvas first: its reads keep their result, while taking the mentioned chats'
         // contexts uses them up, so they must not be taken for a send that still waits.
         if self.canvas_waiting(host, &token_text) {
@@ -98,7 +101,9 @@ impl State {
         let Some(chats) = self.with_canvas_contexts(host, &token_text, chats) else { return };
         let Some(draft) = self.draft(host) else { return };
         let doc = field::doc_of(&draft.edit);
-        let send = match ui::composer::compose(&doc, &[], chats.as_ref(), &draft.attachments) {
+        // A skill pill keeps only its name in the field: its path comes from the skills list.
+        let skills = self.skill_paths(host);
+        let send = match ui::composer::compose(&doc, &skills, chats.as_ref(), &draft.attachments) {
             Ok(Some(send)) => send,
             Ok(None) => return,
             Err(e) => {
@@ -483,7 +488,8 @@ impl State {
         let Some(draft) = self.draft(&host) else { return Ok(None) };
         let doc = field::doc_of(&draft.edit);
         let chats = self.composer.launch_chats.as_ref();
-        Ok(ui::composer::compose(&doc, &[], chats, &draft.attachments).ok().flatten())
+        let skills = self.skill_paths(&host);
+        Ok(ui::composer::compose(&doc, &skills, chats, &draft.attachments).ok().flatten())
     }
 
     fn dispatch_launch(&mut self, session_id: String, send: Send) {
