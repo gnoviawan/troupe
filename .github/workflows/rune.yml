@@ -22,7 +22,7 @@ name: Rune
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [main, develop, dev, "rune/r4b-fix-*", "rune/r4c-overlays*", "rune/r6a-acp-model-*", "rune/r6a2-acp-model-*", "rune/r7a-terminal-*", "rune/r7b-terminal-*", "rune/r8a-editor-*", "rune/r10a-*", "rune/r9c-*"]
     paths:
       - '.github/workflows/rune.yml'
@@ -223,6 +223,9 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
 concurrency:
   # An archive run never queues behind, or cancels, another run.
   group: ${{ github.workflow }}-${{ github.ref }}${{ inputs.archives && format('-archives-{0}', github.run_id) || '' }}
@@ -235,11 +238,16 @@ jobs:
     if: ${{ !inputs.archives }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      rune_code: ${{ steps.scope.outputs.rune_code }}
+      native_os: ${{ steps.scope.outputs.native_os }}
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
 
       - name: Check the Rune pin
         run: node scripts/rune/check-pin.mjs
@@ -250,15 +258,84 @@ jobs:
       - name: Test the Rune scripts
         run: node --test scripts/rune/*.test.mjs
 
+      - name: Detect Rune scope
+        id: scope
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          IS_DRAFT: ${{ github.event.pull_request.draft }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "pull_request" ] && [ "$IS_DRAFT" = "true" ]; then
+            echo 'native_os=["ubuntu-latest"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'native_os=["ubuntu-latest","macos-latest","windows-latest"]' >> "$GITHUB_OUTPUT"
+          fi
+
+          if [ "$EVENT_NAME" != "pull_request" ] ||
+             ! [[ "$BASE_SHA" =~ ^[0-9a-fA-F]{40}$ ]] ||
+             ! git cat-file -e "${BASE_SHA}^{commit}"; then
+            echo "rune_code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          rune_code=false
+          while IFS= read -r -d '' file; do
+            [ -n "$file" ] || continue
+            case "$file" in
+              apps/rune/*|scripts/rune/*|crates/troupe-protocol/*|.github/workflows/rune.yml)
+                echo "rune code path: $file"
+                rune_code=true
+                ;;
+            esac
+          done < <(git -c core.quotePath=false diff --name-only --no-renames -z "$BASE_SHA" HEAD)
+          echo "Rune code changes: $rune_code"
+          echo "rune_code=$rune_code" >> "$GITHUB_OUTPUT"
+
+  vectors:
+    name: Rune vector replay
+    needs: check-pin
+    if: ${{ !inputs.archives && needs.check-pin.outputs.rune_code == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+
+      - name: Cache Rust
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps/rune
+          shared-key: rune-native
+          save-if: false
+
+      - name: Replay parity vectors and check source hashes
+        working-directory: apps/rune
+        run: cargo test -p model -p ui
+
   native:
     name: hello (${{ matrix.os }})
-    if: ${{ !inputs.archives }}
+    needs: check-pin
+    if: ${{ !inputs.archives && needs.check-pin.outputs.rune_code == 'true' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: ${{ fromJSON(needs.check-pin.outputs.native_os) }}
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -281,6 +358,7 @@ jobs:
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/rune
+          shared-key: rune-native
           cache-on-failure: true
           # PR-scoped caches are invisible to other PRs and crowd the 10 GB cap.
           save-if: ${{ github.ref == 'refs/heads/dev' }}
@@ -405,7 +483,8 @@ jobs:
 
   wasm:
     name: hello (wasm32)
-    if: ${{ !inputs.archives }}
+    needs: check-pin
+    if: ${{ !inputs.archives && needs.check-pin.outputs.rune_code == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -424,33 +503,26 @@ jobs:
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/rune
+          shared-key: rune-wasm
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/dev' }}
 
-      - name: Check client, the terminal and editor models and the flow canvas (wasm32)
+      - name: Check workspace web crates (wasm32)
         working-directory: apps/rune
-        run: cargo check --target wasm32-unknown-unknown -p client -p troupe-term -p troupe-editor -p troupe-flow
+        run: >-
+          cargo check --target wasm32-unknown-unknown
+          -p client -p troupe-term -p troupe-editor -p troupe-flow
+          -p theme -p ui -p gallery -p troupe-app -p troupe-web
 
       # Off Unix the live driver is a no-op; this proves it still builds.
       - name: Check hello with the live driver (wasm32)
         working-directory: apps/rune
         run: cargo check -p hello --features tooling --target wasm32-unknown-unknown
 
-      - name: Check the theme, ui and gallery crates (wasm32)
-        working-directory: apps/rune
-        run: cargo check -p theme -p ui -p gallery --target wasm32-unknown-unknown
-
-      - name: Check the Troupe app root and web entry (wasm32)
-        working-directory: apps/rune
-        run: cargo check -p troupe-app -p troupe-web --target wasm32-unknown-unknown
-
       # web-build.sh requires a wasm-bindgen CLI whose version equals the one in
       # this workspace's Cargo.lock.
       - name: Install wasm-bindgen-cli (Cargo.lock version)
-        working-directory: apps/rune
-        run: |
-          version=$(node -e "const t = require('node:fs').readFileSync('Cargo.lock', 'utf8'); console.log(t.match(/name = \"wasm-bindgen\"\nversion = \"([^\"]+)\"/)[1])")
-          cargo install wasm-bindgen-cli --version "$version" --locked
+        run: bash scripts/rune/install-wasm-bindgen.sh apps/rune/Cargo.lock
 
       # Rune's build script lives in the git checkout Cargo made of the pinned
       # rev; `cargo metadata` reports it, and the script writes a static folder
@@ -518,6 +590,7 @@ jobs:
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
+          shared-key: src-tauri
           cache-on-failure: true
           save-if: false
 
@@ -864,13 +937,11 @@ jobs:
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/rune
+          shared-key: rune-wasm
           save-if: false
 
       - name: Install wasm-bindgen-cli (Cargo.lock version)
-        working-directory: apps/rune
-        run: |
-          version=$(node -e "const t = require('node:fs').readFileSync('Cargo.lock', 'utf8'); console.log(t.match(/name = \"wasm-bindgen\"\nversion = \"([^\"]+)\"/)[1])")
-          cargo install wasm-bindgen-cli --version "$version" --locked
+        run: bash scripts/rune/install-wasm-bindgen.sh apps/rune/Cargo.lock
 
       - name: Build the troupe-web bundle
         run: bash scripts/rune/web-bundle.sh web-bundle
