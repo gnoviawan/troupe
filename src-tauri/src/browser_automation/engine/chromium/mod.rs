@@ -1,5 +1,5 @@
 //! Chromium adapter: a headless Chromium the host starts itself and drives
-//! over CDP on a pipe (`--remote-debugging-pipe`), never a port.
+//! over CDP (a pipe on Unix, a loopback WebSocket on Windows).
 //!
 //! The engine-neutral CDP helpers in [`super::cdp`] run unchanged over the
 //! tab sessions here. A [`BrowserSource`] decides which running Chromium
