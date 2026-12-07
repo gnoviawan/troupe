@@ -555,6 +555,7 @@ pub fn step(state: &mut State, event: Event, env: &mut Env<'_>) -> Vec<Effect> {
         Event::SessionInfoUpdate(event) => state.on_session_info_update(event, &mut fx),
         Event::UsageUpdate(event) => state.on_usage_update(event, env),
         Event::PermissionRequest(event, seq) => state.on_permission_request(event, seq, &mut fx),
+        Event::PermissionResolved(event) => state.on_permission_resolved(event),
         Event::QuestionRequest(event, seq) => state.on_question_request(event, seq),
         Event::QuestionCancelled(event) => state.on_question_cancelled(event),
         Event::ElicitationRequest(event, seq) => state.on_elicitation_request(event, seq),

@@ -566,8 +566,12 @@ impl State {
                     error.message
                 );
             }
+            Output::Authenticated(reply) => self.remote_authenticated(&reply),
             Output::Reply { call, result } => self.reply(call, result),
-            Output::Event(event) => self.chat_event(event),
+            Output::Event(event) => {
+                self.remote_routes_changed(&event);
+                self.chat_event(event);
+            }
             Output::Subscribed(reply) => {
                 self.comu_recovered(&reply.session_id, reply.comu_state.as_ref());
                 self.replay_mcp_installs(&reply.session_id, reply.pending_mcp_installs);

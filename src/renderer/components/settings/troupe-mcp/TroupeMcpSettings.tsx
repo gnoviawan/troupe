@@ -50,16 +50,18 @@ function useCopy(): [string | null, (key: string, text: string) => Promise<void>
 function EndpointCard({
   status,
   here,
+  unreachable,
   copied,
   onCopy
 }: {
   status: TroupeMcpStatus
   here: boolean
+  unreachable: boolean
   copied: string | null
   onCopy: (key: string, text: string) => void
 }): React.JSX.Element {
   const url = endpointUrl(status, here)
-  const listening = status.enabled && url !== null
+  const listening = !unreachable && status.enabled && url !== null
   const failed = here ? status.local?.error : null
   return (
     <SettingsCard id={TROUPE_MCP_ANCHORS.endpoint}>
@@ -74,13 +76,15 @@ function EndpointCard({
                   : 'size-1.5 rounded-full bg-muted-foreground'
               }
             />
-            {!status.enabled
-              ? 'Off'
-              : failed
-                ? 'Not listening'
-                : here
-                  ? 'Listening on this computer'
-                  : 'Listening on this server'}
+            {unreachable
+              ? 'Server unreachable'
+              : !status.enabled
+                ? 'Off'
+                : failed
+                  ? 'Not listening'
+                  : here
+                    ? 'Listening on this computer'
+                    : 'Listening on this server'}
           </span>
           {url && (
             <span className="truncate font-mono text-xs text-secondary-foreground">{url}</span>
@@ -180,7 +184,7 @@ function ConnectCard({
 
 /** Settings → Troupe MCP: let other AI apps start and follow chats in Troupe. */
 export function TroupeMcpSettings(): React.JSX.Element {
-  const { status, error, saving, viewOnly, update, forget, reload } = useTroupeMcp(
+  const { status, error, unreachable, saving, viewOnly, update, forget, reload } = useTroupeMcp(
     useSettingsSectionVisible()
   )
   const [copied, copy] = useCopy()
@@ -217,7 +221,17 @@ export function TroupeMcpSettings(): React.JSX.Element {
         </SettingsNotice>
       )}
       {error && (
-        <SettingsNotice tone="danger" role="alert">
+        <SettingsNotice
+          tone="danger"
+          role="alert"
+          action={
+            unreachable ? (
+              <Button variant="secondary" size="xs" onClick={() => void reload()}>
+                Try again
+              </Button>
+            ) : undefined
+          }
+        >
           {error}
         </SettingsNotice>
       )}
@@ -259,7 +273,13 @@ export function TroupeMcpSettings(): React.JSX.Element {
         title="Endpoint"
         meta={here ? `Local only · port ${status.local?.port ?? status.port}` : 'This server'}
       >
-        <EndpointCard status={status} here={here} copied={copied} onCopy={copy} />
+        <EndpointCard
+          status={status}
+          here={here}
+          unreachable={unreachable}
+          copied={copied}
+          onCopy={copy}
+        />
       </SettingsGroup>
       <SettingsGroup title="Permissions" meta="What connected AI may decide for you">
         <SettingsCard>

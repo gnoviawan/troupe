@@ -121,6 +121,23 @@
   },
   {
     "file": "ws-event.json",
+    "name": "permission_resolved",
+    "_handwritten": true,
+    "source": "src-tauri/src/acp/events.rs PermissionResolvedEvent",
+    "frame": {
+      "sid": "sess-fixture",
+      "seq": 8,
+      "type": "permission_resolved",
+      "payload": {
+        "agentId": "agent-fixture",
+        "sessionId": "sess-fixture",
+        "requestId": "perm-fixture",
+        "answeredBy": "claude-code"
+      }
+    }
+  },
+  {
+    "file": "ws-event.json",
     "name": "models_update",
     "_handwritten": true,
     "source": "src-tauri/src/acp/events.rs ModelsUpdateEvent",

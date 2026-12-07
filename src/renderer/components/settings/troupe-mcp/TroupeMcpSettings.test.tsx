@@ -210,6 +210,46 @@ describe('TroupeMcpSettings', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByText('claude-code')).toBeInTheDocument()
   })
+
+  it('L1: shows a human error with Try again and clears Listening when the server goes down after a good load', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      serve(status({ sameComputer: false }))
+      render(<TroupeMcpSettings />)
+      expect(await screen.findByText('Listening on this server')).toBeInTheDocument()
+
+      api.getStatus.mockResolvedValue({
+        success: false,
+        error: 'Failed to fetch',
+        code: 'NETWORK_ERROR'
+      })
+      await vi.advanceTimersByTimeAsync(5000)
+
+      expect(await screen.findByRole('alert')).not.toHaveTextContent('Failed to fetch')
+      expect(screen.getByRole('alert')).toHaveTextContent(/Could not reach Troupe/i)
+      expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
+      expect(screen.queryByText('Listening on this server')).toBeNull()
+      expect(screen.getByText('Server unreachable')).toBeInTheDocument()
+
+      serve(status({ sameComputer: false }))
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+      expect(await screen.findByText('Listening on this server')).toBeInTheDocument()
+      expect(screen.queryByRole('alert')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('L2: keeps activity timestamps on one line without wrapping', async () => {
+    serve(status())
+    render(<TroupeMcpSettings />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Show claude-code activity' }))
+    const checked = screen.getByText('Checked status')
+    const row = checked.closest('li')
+    expect(row).not.toBeNull()
+    const timeEl = row?.querySelector('span')
+    expect(timeEl).toHaveClass('whitespace-nowrap')
+  })
 })
 
 describe('troupe MCP copy', () => {

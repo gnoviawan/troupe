@@ -32,6 +32,7 @@ import { useOverlayRegistration } from '@/stores/overlay-stack-store'
 import { useActiveProject, useProjectStore } from '@/stores/project-store'
 import { useQuickChatOpen, useQuickChatSessionId } from '@/stores/quick-chat-store'
 import { useShellAnnouncerStore } from '@/stores/shell-announcer-store'
+import { leaveSshWorkspaceIfOpen } from '@/stores/ssh-store'
 import { useTerminalStore } from '@/stores/terminal-store'
 import { getAllLeafPanes, useWorkspaceStore } from '@/stores/workspace-store'
 import { MobileFileExplorer } from './MobileFileExplorer'
@@ -340,6 +341,9 @@ export function MobileChatShell({
   const automationsProjectId = activeProject?.id
   const openAutomations = automationsProjectId
     ? (): void => {
+        // The SSH workspace owns the main area while open; leave it so the
+        // Automations tab lands in the mounted project tree.
+        leaveSshWorkspaceIfOpen()
         useWorkspaceStore.getState().addAutomationsTab(automationsProjectId)
         returnToWorkspace()
       }

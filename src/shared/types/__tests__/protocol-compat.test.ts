@@ -34,6 +34,7 @@ type ExtraEventTypes =
   | 'device.paired'
   | 'question_request'
   | 'question_cancelled'
+  | 'permission_resolved'
   | 'elicitation_request'
   | 'mcp_install_request'
   | 'mcp_install_resolved'
@@ -235,6 +236,7 @@ describe('generated constants', () => {
     expect(WsEventTypeValues.slice(WS_EVENT_TYPES.length)).toEqual([
       'question_request',
       'question_cancelled',
+      'permission_resolved',
       'elicitation_request',
       'mcp_install_request',
       'mcp_install_resolved',

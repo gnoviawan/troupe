@@ -1256,6 +1256,7 @@ export type WsEventType =
   | 'heartbeat'
   | 'question_request'
   | 'question_cancelled'
+  | 'permission_resolved'
   | 'elicitation_request'
   | 'mcp_install_request'
   | 'mcp_install_resolved'
@@ -1296,6 +1297,7 @@ export const WsEventTypeValues = [
   'heartbeat',
   'question_request',
   'question_cancelled',
+  'permission_resolved',
   'elicitation_request',
   'mcp_install_request',
   'mcp_install_resolved',

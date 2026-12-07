@@ -373,7 +373,8 @@ impl State {
             self.first_run.connect_attempts += 1;
         }
         self.terms.host = Some(crate::term_host::TermHost::connect(config.clone(), wake.clone()));
-        self.connect(crate::Host::connect(config, wake));
+        let race = self.route_race_config(&config);
+        self.connect(crate::Host::connect_with_race(config, wake, race));
     }
 
     /// The token form's Continue (`handleSubmit`). The token is kept as the `#token=` link keeps

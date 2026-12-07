@@ -132,6 +132,7 @@ mod file_link;
 mod file_link_tests;
 mod viewer_host;
 mod explorer_host;
+mod remote_hosts;
 mod remote_policy;
 mod first_run;
 mod first_run_view;
@@ -346,6 +347,9 @@ static LAUNCH: OnceLock<Launch> = OnceLock::new();
 /// The overlay key of the phone shell's rail drawer.
 pub const DRAWER: &str = "rail-drawer";
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use remote_hosts::install_dir as install_remote_hosts_dir;
+
 pub struct State {
     pub(crate) host: Option<Host>,
     pub(crate) device_id: String,
@@ -418,6 +422,9 @@ pub struct State {
     pub troupe_mcp: settings_troupe_mcp::TroupeMcpUi,
     /// The browser-auth paste-back and device-code prompts.
     pub agent_auth: agent_auth::AgentAuthUi,
+    pub(crate) remote_hosts: model::remote::SavedHosts,
+    pub(crate) remote_host: Option<model::remote::SavedHost>,
+    pub(crate) remote_epoch: model::remote::ConnectivityEpoch,
     pub(crate) sync: sync::Sync,
     /// The Report a Bug dialog.
     pub bug: bug_report::BugReportUi,
@@ -471,6 +478,11 @@ impl Default for State {
     fn default() -> Self {
         let launch = LAUNCH.get().cloned().unwrap_or_default();
         State {
+            remote_hosts: remote_hosts::load(),
+            remote_host: None,
+            remote_epoch: model::remote::ConnectivityEpoch::new(
+                launch.config.as_ref().map_or(1, |config| config.seed),
+            ),
             host: None,
             device_id: launch
                 .config
@@ -675,7 +687,8 @@ fn setup(state: &mut State, wake: Waker) {
         }
         state.remember_launch_config(&config);
         state.terms.host = Some(term_host::TermHost::connect(config.clone(), wake.clone()));
-        state.connect(Host::connect(config, wake));
+        let race = state.route_race_config(&config);
+        state.connect(Host::connect_with_race(config, wake, race));
     }
 }
 
@@ -707,6 +720,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.approval_guard_tick(tx.window_visible());
     state.agent_auth_tick(tx);
     changed |= state.chat_tick(tx);
+    changed |= state.message_sheet_tick(now);
+    changed |= state.copy_ticks_tick(now);
     state.note_composer_focus(tx.focused());
     state.notes_tick();
     changed |= state.poll_note_jump(tx);
