@@ -448,6 +448,7 @@ impl State {
         for (tag, result) in fetched {
             match tag {
                 crate::host::Fetch::Skills(root) => self.skills_listed(root, result),
+                crate::host::Fetch::SkillIndex(root) => self.skill_index_read(root, result),
                 crate::host::Fetch::AcpCatalog => self.acp_catalog_fetched(result),
                 crate::host::Fetch::ReleaseNotes => self.whats_new_fetched(result),
                 crate::host::Fetch::LinkPreview(url) => self.link_preview_fetched(url, result),

@@ -61,6 +61,8 @@ fn hooks(s: &State, session: Option<&str>) -> Hooks<State> {
     let cwd = s.file_link_roots(session).0;
     Hooks {
         chat_media: Some(ui::markdown::ChatMedia { open: crate::chat_lightbox::opener(), cwd }),
+        chips: Some(crate::chat_chips::hooks(s, session)),
+        diagrams: Some(crate::chat_diagrams::hooks(s, session)),
         on_link: Rc::new(move |s: &mut State, target: LinkTarget, _tx: &mut rune::Tx| match target {
             LinkTarget::File(path) => s.open_file_link(link_session.as_deref(), &path),
             LinkTarget::Url(url) => s.request_link_open(&url),
@@ -686,6 +688,7 @@ pub fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     if let Some(table) = s.chat.zoomed_table.as_ref().filter(|_| s.overlays.is_open(TABLE_ZOOM)) {
         ui::markdown::table_zoom(t, table, true, &hooks(s, s.chat.zoomed_session.as_deref()), State::close_table_zoom, layer);
     }
+    crate::chat_diagrams::layer(s, t, layer);
     crate::chat_lightbox::layer(s, t, layer);
     link_confirm(s, t, layer);
     reload_confirm(s, t, layer);

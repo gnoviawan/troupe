@@ -23,6 +23,7 @@ pub mod lightbox;
 pub mod notice;
 pub mod plan;
 mod rows;
+pub mod user_chips;
 pub mod selection;
 pub mod subagents;
 pub mod subagents_pill;
@@ -64,6 +65,8 @@ mod tool_call_tests;
 mod tool_names_tests;
 #[cfg(test)]
 mod turn_tests;
+#[cfg(test)]
+mod user_chips_tests;
 #[cfg(test)]
 mod enter_tests;
 

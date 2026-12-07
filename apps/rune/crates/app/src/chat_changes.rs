@@ -199,6 +199,8 @@ impl State {
     /// counts as looking at its changes. Returns when it wants to run next.
     pub(crate) fn chat_changes_tick(&mut self) -> Option<f64> {
         self.table_zoom_tick();
+        self.diagram_zoom_tick();
+        self.skill_index_tick();
         let visible = crate::view::active_chat_session(self);
         if self.chat.selection.held.as_ref().is_some_and(|h| Some(&h.session) != visible.as_ref()) {
             log::info!("[chat] selection dropped: its chat is no longer shown");

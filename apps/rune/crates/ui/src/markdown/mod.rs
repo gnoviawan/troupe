@@ -14,6 +14,7 @@ mod chips;
 mod fences;
 mod highlight;
 mod links;
+mod mermaid;
 mod rendered;
 mod segments;
 mod style;
@@ -23,6 +24,8 @@ mod table;
 mod fences_tests;
 #[cfg(test)]
 mod links_tests;
+#[cfg(test)]
+mod mermaid_tests;
 #[cfg(test)]
 mod rendered_tests;
 #[cfg(test)]
@@ -47,6 +50,7 @@ pub use chips::{EXPLICIT_SCHEME, LinkChipView, bare_urls, rewrite_chips};
 pub use fences::{PLAN_LANGUAGE, agent_prose, normalize_plan_fence_boundary, strip_empty_fences, strip_plan_fences};
 pub use highlight::{highlighter, recut};
 pub use links::{FILE_SCHEME, LinkTarget, classify, find_paths, link_file_paths};
+pub use mermaid::{DIAGRAM_ZOOM, DiagramHooks, ZoomedDiagram, diagram_zoom, fullscreen_fit};
 pub use rendered::{Rendered, rendered_text};
 pub use segments::{Segment, segments};
 pub use style::{markdown_style, syntax_colour, syntax_theme};
@@ -81,6 +85,10 @@ pub struct Hooks<S> {
     /// `chatMediaFromMarkdown` has them before `images` sees their key, and a shown image is
     /// a button that opens the viewer. Without it `images` gets each source as written.
     pub chat_media: Option<ChatMedia<S>>,
+    /// The bubble chips' skill index and note colours. Chat transcripts set it.
+    pub chips: Option<crate::chat::user_chips::ChipHooks>,
+    /// Mermaid pan, zoom and full-window views. Chat transcripts set it.
+    pub diagrams: Option<DiagramHooks<S>>,
 }
 
 /// How a chat reply's images resolve and open.
@@ -106,6 +114,8 @@ impl<S> Clone for Hooks<S> {
             link_chips: self.link_chips.clone(),
             link_scan: self.link_scan.clone(),
             chat_media: self.chat_media.clone(),
+            chips: self.chips.clone(),
+            diagrams: self.diagrams.clone(),
         }
     }
 }
@@ -119,6 +129,8 @@ impl<S> Default for Hooks<S> {
             link_chips: None,
             link_scan: None,
             chat_media: None,
+            chips: None,
+            diagrams: None,
         }
     }
 }
@@ -152,10 +164,10 @@ pub fn prose<S: 'static>(t: &'static Tokens, key: &str, raw: &str, streaming: bo
         // The other runs' definitions draw nothing; Copy and the full view keep the run's own text.
         let linked = |src: &str| format!("{}{src}", defs[n]);
         let block = match &part {
-            Segment::Prose(src) => prose_run(t, linked(src), live, hooks),
+            Segment::Prose(src) => prose_run(t, &format!("{key}-seg{n}"), linked(src), live, hooks),
             Segment::Table(src) => table::framed(t, src, &linked(src), live, hooks),
             // `pre` text never fades (Streamdown's animate plugin skips it).
-            Segment::Code(src) => prose_run(t, src.clone(), Live { fade: false, ..live }, hooks),
+            Segment::Code(src) => prose_run(t, &format!("{key}-seg{n}"), src.clone(), Live { fade: false, ..live }, hooks),
         };
         prev = Some(part);
         let block = block.key(format!("seg{n}"));
@@ -252,11 +264,12 @@ fn image_button<S: 'static>(open: crate::chat::attachments::OnImageOpen<S>, cwd:
     }
 }
 
-fn prose_run<S: 'static>(t: &'static Tokens, src: String, live: Live, hooks: &Hooks<S>) -> El {
+fn prose_run<S: 'static>(t: &'static Tokens, key: &str, src: String, live: Live, hooks: &Hooks<S>) -> El {
     let mut style = markdown_style(t);
     if hooks.link_chips.is_some() {
         style = style.link_icons(14.0, 4.0);
     }
+    let (diagram_key, diagram_hooks) = (key.to_owned(), hooks.clone());
     // Selectable as one selection with the rest of the transcript (`SelectionContextLayer`).
     stream_reveal(t, markdown(t, src, live.parse, hooks), live)
         .selectable(true)
@@ -264,9 +277,13 @@ fn prose_run<S: 'static>(t: &'static Tokens, src: String, live: Live, hooks: &Ho
             if frame.language == Some(PLAN_LANGUAGE) {
                 return el().a11y_hidden();
             }
-            code_card::<S>(t, card, frame.index, frame.language.unwrap_or(""), frame.source.to_owned(), frame.open)
+            code_card::<S>(t, card, frame.index, frame.language.unwrap_or(""), frame.source.to_owned(), frame.open, None)
         })
-        .diagram_frame(move |card, frame| code_card::<S>(t, card, frame.index, "mermaid", frame.source.to_owned(), frame.open))
+        .diagram_frame(move |card, frame| {
+            let key = format!("{diagram_key}-{}", frame.index);
+            let (stage, fullscreen) = mermaid::inline(t, card, &key, frame.source, frame.open, &diagram_hooks);
+            code_card::<S>(t, stage, frame.index, "mermaid", frame.source.to_owned(), frame.open, fullscreen)
+        })
         .render(&style)
 }
 
@@ -284,9 +301,10 @@ fn code_card<S: 'static>(
     language: &str,
     source: String,
     open: bool,
+    fullscreen: Option<El>,
 ) -> El {
     let c = &t.colors;
-    let buttons = vec![
+    let mut buttons = vec![
         IconActionButton::new(&i::DOWNLOAD, "Download")
             .size(IconActionSize::Sm)
             .disabled(open)
@@ -297,6 +315,8 @@ fn code_card<S: 'static>(
             .build(t)
             .on_press_tx(copies::<S>(source)),
     ];
+    // A diagram's View fullscreen follows Copy (`mermaid-block-actions`).
+    buttons.extend(fullscreen);
     col()
         .w_full()
         .my(16.0)

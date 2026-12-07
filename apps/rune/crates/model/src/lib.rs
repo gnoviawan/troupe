@@ -14,6 +14,7 @@ pub mod bug_report;
 pub mod chat_activity;
 pub mod chat_media;
 pub mod chats;
+pub mod diagram_view;
 pub mod compact;
 pub mod editor;
 pub mod explorer;

@@ -74,6 +74,8 @@ mod plan_motion_tests;
 mod elicitation_tests;
 mod chat;
 mod chat_changes;
+mod chat_chips;
+mod chat_diagrams;
 mod chat_images;
 mod chat_lightbox;
 mod chat_lifecycle;

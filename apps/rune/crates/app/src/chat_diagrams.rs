@@ -1,0 +1,106 @@
+//! Mermaid diagrams in chat replies: each diagram's pan and zoom (`PanZoom`), and the
+//! full-window view View fullscreen opens (`mermaid-fullscreen`), which closes on Escape, on
+//! Exit fullscreen, and when its chat is no longer the one shown.
+
+use std::rc::Rc;
+
+use model::diagram_view::{Action, PanZoom};
+use rune::El;
+use theme::Tokens;
+use ui::markdown::{DIAGRAM_ZOOM, DiagramHooks, Hooks, ZoomedDiagram};
+
+use crate::State;
+use model::workspace::Tab;
+
+/// The transcript's diagram hooks; `session` is the chat a full-window view belongs to.
+pub(crate) fn hooks(s: &State, session: Option<&str>) -> DiagramHooks<State> {
+    // Only diagrams the reader moved keep a view, so this copy stays small.
+    let views = s.chat.diagram_views.clone();
+    let session = session.map(str::to_owned);
+    DiagramHooks {
+        view: Rc::new(move |key: &str| views.get(key).copied().unwrap_or_default()),
+        act: Rc::new(|s: &mut State, key: &str, action: Action, _tx: &mut rune::Tx| s.diagram_act(key, action)),
+        open: Rc::new(move |s: &mut State, zoomed: ZoomedDiagram| {
+            s.chat.zoomed_diagram = Some(zoomed);
+            s.chat.diagram_session = session.clone();
+            s.overlays.open(DIAGRAM_ZOOM);
+        }),
+        viewport: Rc::new(|s: &mut State, size: [f32; 2]| s.diagram_viewport(size)),
+    }
+}
+
+/// The full-window diagram, when one is open.
+pub fn layer(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
+    let Some(zoomed) = s.chat.zoomed_diagram.as_ref().filter(|_| s.overlays.is_open(DIAGRAM_ZOOM)) else { return };
+    let hooks = Hooks::<State> { diagrams: Some(hooks(s, s.chat.diagram_session.as_deref())), ..Hooks::default() };
+    ui::markdown::diagram_zoom(t, zoomed, &hooks, State::close_diagram_zoom, layer);
+}
+
+impl State {
+    /// One reader action on the diagram keyed `key`, or on the full-window one.
+    pub(crate) fn diagram_act(&mut self, key: &str, action: Action) {
+        if key == DIAGRAM_ZOOM {
+            if let Some(zoomed) = self.chat.zoomed_diagram.as_mut() {
+                zoomed.view.apply(action);
+            }
+            return;
+        }
+        let view = self.chat.diagram_views.entry(key.to_owned()).or_default();
+        view.apply(action);
+        // A view back at rest (Reset, or a press that never moved) holds nothing to keep.
+        if *view == PanZoom::default() {
+            self.chat.diagram_views.remove(key);
+        }
+    }
+
+    /// The full-window stage measured its room: the diagram draws for it and, until the reader
+    /// moves it, fits it.
+    pub(crate) fn diagram_viewport(&mut self, size: [f32; 2]) {
+        let t = self.tokens();
+        let Some(zoomed) = self.chat.zoomed_diagram.as_mut() else { return };
+        if zoomed.viewport.is_some_and(|[w, h]| (w - size[0]).abs() < 0.5 && (h - size[1]).abs() < 0.5) {
+            return;
+        }
+        zoomed.viewport = Some(size);
+        zoomed.view.set_fit(ui::markdown::fullscreen_fit(t, &zoomed.source, size));
+    }
+
+    /// Closes the full-window diagram and lets it go.
+    pub(crate) fn close_diagram_zoom(&mut self) {
+        self.close(DIAGRAM_ZOOM);
+        self.diagram_zoom_closed();
+    }
+
+    /// The full-window diagram's overlay is gone (closed, popped by Back or the stack).
+    pub(crate) fn diagram_zoom_closed(&mut self) {
+        self.chat.zoomed_diagram = None;
+        self.chat.diagram_session = None;
+    }
+
+    /// Each frame: the full-window diagram belongs to its chat's message, as the table does,
+    /// so it closes when that chat is no longer the one shown, and one whose overlay went some
+    /// other way is let go.
+    pub(crate) fn diagram_zoom_tick(&mut self) {
+        if !self.overlays.is_open(DIAGRAM_ZOOM) {
+            if self.chat.zoomed_diagram.is_some() || self.chat.diagram_session.is_some() {
+                self.diagram_zoom_closed();
+            }
+            return;
+        }
+        let shown = match &self.new_chat.quick {
+            Some(_) => match self.quick_chat_tab() {
+                Some(Tab::AgentChat { session_id, .. }) => Some(session_id),
+                _ => None,
+            },
+            None => crate::view::active_chat_session(self),
+        };
+        if self.chat.diagram_session.as_ref().is_some_and(|z| Some(z) != shown.as_ref()) {
+            log::info!("[chat] full-window diagram closed: its chat is no longer shown");
+            self.close_diagram_zoom();
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "chat_diagrams_tests.rs"]
+mod tests;

@@ -44,6 +44,14 @@ pub struct ChatUi {
     pub lightbox: Option<model::chat_media::Lightbox>,
     /// The chat the zoomed table came from.
     pub zoomed_session: Option<String>,
+    /// Mermaid views the reader moved, by diagram key.
+    pub(crate) diagram_views: std::collections::HashMap<String, model::diagram_view::PanZoom>,
+    /// The full-window diagram while it is open, and the chat it came from.
+    pub(crate) zoomed_diagram: Option<ui::markdown::ZoomedDiagram>,
+    pub(crate) diagram_session: Option<String>,
+    /// `SKILL.md` paths by lowercased skill name, per project root; None while the read is out
+    /// or after it failed.
+    pub(crate) skill_index: BTreeMap<String, Option<std::rc::Rc<std::collections::HashMap<String, String>>>>,
     /// The link waiting for the user's "Open" (`ExternalLinkConfirm`); only one at a time.
     pub link_confirm: Option<String>,
     /// File links being checked on the host, by request: the link as written and its probe.
