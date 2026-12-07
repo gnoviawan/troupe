@@ -1,4 +1,4 @@
-import { getActiveHostId, hostKey, hostStorageKey } from '../host-context'
+import { getActiveHostId, hostKey, hostStorageKey, migrateHostStorage } from '../host-context'
 
 /**
  * Browser stub for `@tauri-apps/plugin-store`.
@@ -34,14 +34,14 @@ function storageKey(namespace: string, key: string): string {
   return hostStorageKey(localStorage, `${STORAGE_PREFIX}${escapeNamespace(namespace)}::${key}`)
 }
 
-function migrateNamespace(namespace: string): void {
+async function migrateNamespace(namespace: string): Promise<void> {
   const prefix = `${STORAGE_PREFIX}${escapeNamespace(namespace)}::`
   const legacy: string[] = []
   for (let i = 0; i < localStorage.length; i++) {
     const key = localStorage.key(i)
     if (key?.startsWith(prefix)) legacy.push(key)
   }
-  for (const key of legacy) hostStorageKey(localStorage, key)
+  for (const key of legacy) await migrateHostStorage(localStorage, key).catch(() => {})
 }
 
 function hasLocalStorage(): boolean {
@@ -105,7 +105,14 @@ export class Store {
   async delete(key: string): Promise<void> {
     if (!hasLocalStorage()) return
     try {
-      localStorage.removeItem(storageKey(this.namespace, key))
+      const legacy = `${STORAGE_PREFIX}${escapeNamespace(this.namespace)}::${key}`
+      const host = getActiveHostId()
+      const remove = () => {
+        localStorage.removeItem(hostKey(legacy, host))
+        if (localStorage.getItem('troupe-legacy-host') === host) localStorage.removeItem(legacy)
+      }
+      if (navigator.locks) await navigator.locks.request('troupe-legacy-host-migration', remove)
+      else remove()
     } catch {
       // degrade silently
     }
@@ -114,18 +121,23 @@ export class Store {
   async clear(): Promise<void> {
     if (!hasLocalStorage()) return
     try {
-      const prefix = hostKey(`${STORAGE_PREFIX}${escapeNamespace(this.namespace)}::`)
-      // Collect first, then remove — mutating `localStorage` while iterating by
-      // index would shift indices and skip entries.
-      const toRemove: string[] = []
-      for (let i = 0; i < localStorage.length; i++) {
-        const stored = localStorage.key(i) ?? ''
-        const legacyPrefix = `${STORAGE_PREFIX}${escapeNamespace(this.namespace)}::`
-        const ownsLegacy = localStorage.getItem('troupe-legacy-host') === getActiveHostId()
-        if (stored.startsWith(prefix) || (ownsLegacy && stored.startsWith(legacyPrefix)))
-          toRemove.push(stored)
+      const host = getActiveHostId()
+      const remove = () => {
+        const prefix = hostKey(`${STORAGE_PREFIX}${escapeNamespace(this.namespace)}::`, host)
+        // Collect first, then remove — mutating `localStorage` while iterating by
+        // index would shift indices and skip entries.
+        const toRemove: string[] = []
+        for (let i = 0; i < localStorage.length; i++) {
+          const stored = localStorage.key(i) ?? ''
+          const legacyPrefix = `${STORAGE_PREFIX}${escapeNamespace(this.namespace)}::`
+          const ownsLegacy = localStorage.getItem('troupe-legacy-host') === host
+          if (stored.startsWith(prefix) || (ownsLegacy && stored.startsWith(legacyPrefix)))
+            toRemove.push(stored)
+        }
+        for (const k of toRemove) localStorage.removeItem(k)
       }
-      for (const k of toRemove) localStorage.removeItem(k)
+      if (navigator.locks) await navigator.locks.request('troupe-legacy-host-migration', remove)
+      else remove()
     } catch {
       // degrade silently
     }
@@ -146,14 +158,22 @@ export class Store {
   async keys(): Promise<string[]> {
     if (!hasLocalStorage()) return []
     try {
-      migrateNamespace(this.namespace)
+      const host = getActiveHostId()
+      await migrateNamespace(this.namespace)
+      if (host !== getActiveHostId()) return []
       const prefix = hostKey(`${STORAGE_PREFIX}${escapeNamespace(this.namespace)}::`)
-      const keys: string[] = []
+      const keys = new Set<string>()
       for (let i = 0; i < localStorage.length; i++) {
         const stored = localStorage.key(i) ?? ''
-        if (stored.startsWith(prefix)) keys.push(stored.slice(prefix.length))
+        if (stored.startsWith(prefix)) keys.add(stored.slice(prefix.length))
+        const legacyPrefix = `${STORAGE_PREFIX}${escapeNamespace(this.namespace)}::`
+        if (
+          localStorage.getItem('troupe-legacy-host') === getActiveHostId() &&
+          stored.startsWith(legacyPrefix)
+        )
+          keys.add(stored.slice(legacyPrefix.length))
       }
-      return keys
+      return [...keys]
     } catch {
       return []
     }
