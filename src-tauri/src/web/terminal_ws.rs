@@ -71,6 +71,7 @@ pub async fn terminal_ws_upgrade(
     ws: WebSocketUpgrade,
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    raw_peer: Option<axum::Extension<crate::web::capabilities::SocketPeer>>,
     headers: axum::http::HeaderMap,
 ) -> impl IntoResponse {
     // Joins the host shutdown before the handler returns, so the host's drain
@@ -78,7 +79,7 @@ pub async fn terminal_ws_upgrade(
     let lease = state.connections.shutdown.admit();
     let proxied = crate::web::capabilities::names_a_proxy(&headers);
     let rate_peer = crate::web::capabilities::rate_limit_peer(
-        peer,
+        raw_peer.map(|p| p.0.0).unwrap_or(peer),
         &headers,
         state.connections.cloudflared_tunnel_active(),
     );

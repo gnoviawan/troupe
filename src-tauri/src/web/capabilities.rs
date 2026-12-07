@@ -525,3 +525,7 @@ pub(crate) fn effective_peer(peer: SocketAddr, headers: &HeaderMap) -> SocketAdd
         peer
     }
 }
+
+/// Original transport identity retained for tunnel rate limiting.
+#[derive(Clone, Copy)]
+pub(crate) struct SocketPeer(pub SocketAddr);
