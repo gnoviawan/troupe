@@ -1,6 +1,5 @@
 use super::subscriptions::*;
 use crate::web::auth::{principal::DevicePrincipal, registry::{Access, Approval, Device, DeviceOrigin}};
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
 fn fixture() -> (tempfile::TempDir, std::sync::Arc<RemoteAuth>, DevicePrincipal) {
     let dir = tempfile::tempdir().unwrap();
     let auth = RemoteAuth::shared(dir.path().into()).unwrap();
@@ -10,15 +9,8 @@ fn fixture() -> (tempfile::TempDir, std::sync::Arc<RemoteAuth>, DevicePrincipal)
     let principal = DevicePrincipal::Device { device_id: "phone".into(), access: Access::ViewOnly, approval: Approval::Approved };
     (dir, auth, principal)
 }
-fn payload(endpoint: &str) -> troupe_protocol::ws::PushSubscribePayload {
-    serde_json::from_value(serde_json::json!({"deviceId":"other", "subscription":{"endpoint":endpoint,"keys":{"p256dh":"BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKW T-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU".replace(' ', ""),"auth":"AAAAAAAAAAAAAAAAAAAAAA"}},"origin":"https://phone.example","hideContent":true})).unwrap()
-}
 fn valid(endpoint: &str) -> troupe_protocol::ws::PushSubscribePayload {
-    let mut p = payload(endpoint);
-    // SEC1 encoding of the standard P-256 generator, a literal interoperable public key.
-    let bytes = [4,107,23,209,242,225,44,66,71,248,188,230,229,99,164,64,242,119,3,125,129,45,235,51,160,244,161,57,69,216,152,194,150,79,227,66,226,254,26,127,155,142,231,235,74,124,15,158,22,43,206,51,87,107,49,94,206,203,182,64,104,55,191,81,245];
-    p.subscription.keys.p256dh = B64.encode(bytes);
-    p
+    serde_json::from_value(serde_json::json!({"deviceId":"other", "subscription":{"endpoint":endpoint,"keys":{"p256dh":"BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU","auth":"AAAAAAAAAAAAAAAAAAAAAA"}},"origin":"https://phone.example","hideContent":true})).unwrap()
 }
 #[test]
 fn p1b_owner_dedup_limit_restart_revoke() {
@@ -34,6 +26,8 @@ fn p1b_owner_dedup_limit_restart_revoke() {
     for suffix in ["two", "three", "four"] { service.subscribe(&auth, &principal, valid(&format!("https://8.8.8.8/{suffix}"))).unwrap(); }
     assert_eq!(service.subscribe(&auth, &principal, valid("https://8.8.8.8/five")), Err("PUSH_LIMIT"));
     drop(service);
+    drop(auth);
+    let auth = RemoteAuth::shared(dir.path().into()).unwrap();
     assert_eq!(Stored::load(dir.path(), auth.host().generation).unwrap().active(&auth.registry.read()).len(), 4);
     auth.revoke("phone").unwrap();
     assert_eq!(Stored::load(dir.path(), auth.host().generation).unwrap().subscriptions.len(), 0);

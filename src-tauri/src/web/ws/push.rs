@@ -10,6 +10,14 @@ pub(super) async fn handle_push(id: String, request: &str, payload: &Value, env:
         match request {
             "push.config" => {
                 let _: PushConfigPayload = serde_json::from_value(payload.clone()).map_err(|_| "PUSH_INVALID")?;
+                let registry = auth.registry.read();
+                let device = registry.devices.iter().find(|device| device.id == principal.device_id()).ok_or("DEVICE_REVOKED")?;
+                if device.revoked { return Err("DEVICE_REVOKED"); }
+                match device.approval {
+                    crate::web::auth::registry::Approval::Approved => {},
+                    crate::web::auth::registry::Approval::Pending => return Err("DEVICE_PENDING"),
+                    crate::web::auth::registry::Approval::Rejected => return Err("DEVICE_REJECTED"),
+                }
                 let key = crate::web::push::vapid::VapidKey::load_or_create(&auth.storage_dir, &std::env::var("TROUPE_VAPID_SUBJECT").unwrap_or_else(|_| "https://troupe.dev".into())).map_err(|_| "PUSH_STORAGE")?;
                 serde_json::to_value(PushConfigReply { public_key: key.public_key(), supported: troupe_protocol::True }).map_err(|_| "PUSH_STORAGE")
             }
