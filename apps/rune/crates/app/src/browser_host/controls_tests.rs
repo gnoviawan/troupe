@@ -298,6 +298,7 @@ fn a_strip_on_a_route_not_drawn_is_not_shown_and_never_arms() {
     assert!(!present(&rt, "browser-consent-strip-agent-tab-9"), "another route: no strip on screen");
     rt.update_if(|s, _| {
         s.consent_arm_tick(10.0);
+        s.now = 11.0;
         s.consent_arm_tick(11.0);
         false
     });
