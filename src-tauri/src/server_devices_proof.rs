@@ -53,7 +53,7 @@ fn encode(bytes: impl AsRef<[u8]>) -> String {
     bytes.as_ref().iter().map(|b| format!("{b:02x}")).collect()
 }
 fn decode(value: &str) -> Result<Vec<u8>, ()> {
-    if !value.is_ascii() || value.len() % 2 != 0 { return Err(()); }
+    if !value.is_ascii() || !value.len().is_multiple_of(2) { return Err(()); }
     (0..value.len()).step_by(2).map(|i| u8::from_str_radix(&value[i..i+2], 16).map_err(|_| ())).collect()
 }
 
