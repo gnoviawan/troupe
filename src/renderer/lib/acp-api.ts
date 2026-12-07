@@ -647,6 +647,17 @@ export interface AskUserQuestionEvent {
 }
 
 /**
+ * `acp:permission_resolved` payload — a pending permission request was
+ * answered (by another UI client or Troupe MCP), so open chats drop the card.
+ */
+export interface PermissionResolvedEvent {
+  agentId: AgentId
+  sessionId: SessionId
+  requestId: string
+  answeredBy?: string
+}
+
+/**
  * `acp:question_cancelled` payload (issue #784) — a pending question that can
  * no longer be answered while its turn goes on (the agent hung up its
  * `ask_user` call).
@@ -870,6 +881,7 @@ export const ACP_EVENTS = {
   modelsUpdate: 'acp:models_update',
   configOptionsUpdate: 'acp:config_options_update',
   permissionRequest: 'acp:permission_request',
+  permissionResolved: 'acp:permission_resolved',
   questionRequest: 'acp:question_request',
   questionCancelled: 'acp:question_cancelled',
   mcpInstallRequest: 'acp:mcp_install_request',

@@ -303,3 +303,101 @@ fn a_started_chat_keeps_the_projects_own_mcp_servers_and_adds_the_hosts() {
         "project-github"
     );
 }
+
+#[test]
+fn respond_approval_clears_needs_you_and_notifies_subscribed_clients() {
+    use crate::web::permissions::{PermissionRendezvous, RespondError};
+    use crate::web::sink::{AcpEvent, ClientId, EventSink, StreamItem, WsRelaySink};
+    use tokio_util::sync::CancellationToken;
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let relay = Arc::new(WsRelaySink::new());
+    let acp = Arc::new(AcpManager::new(vec![relay.clone()]));
+    let rendezvous = Arc::new(PermissionRendezvous::new(Arc::clone(&acp)));
+    relay.set_rendezvous(Arc::clone(&rendezvous));
+    let control = ThreadControl::for_test(&acp, &relay, runtime.handle());
+
+    let sid = "sess-m1";
+    relay.seed_session_for_test(sid);
+    relay.emit(&AcpEvent {
+        sid: Some(sid.to_string()),
+        type_: "acp:user_prompt",
+        payload: serde_json::json!({
+            "agentId": "agent-1",
+            "sessionId": sid,
+            "text": "run tests"
+        }),
+    });
+    relay.emit(&AcpEvent {
+        sid: Some(sid.to_string()),
+        type_: "acp:permission_request",
+        payload: serde_json::json!({
+            "agentId": "agent-1",
+            "sessionId": sid,
+            "requestId": "perm-m1",
+            "toolCall": {"toolCallId": "tc-1", "title": "Run the e2e tool"},
+            "options": [
+                {"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+                {"optionId": "reject", "name": "Reject", "kind": "reject_once"}
+            ]
+        }),
+    });
+
+    assert!(relay.chat_activity().get(sid).needs_you);
+    assert_eq!(rendezvous.pending_requests(sid).len(), 1);
+
+    runtime.block_on(async {
+        let cancel = CancellationToken::new();
+        let (_client_id, mut stream, _replay, _head) =
+            relay.subscribe(sid, None, None, &cancel).await;
+
+        control
+            .respond_approval_by(
+                "perm-m1".to_string(),
+                "allow".to_string(),
+                Some("my-agent".to_string()),
+            )
+            .await
+            .expect("MCP respond_approval succeeds");
+
+        assert!(
+            rendezvous.pending_requests(sid).is_empty(),
+            "pending approvals must be empty after MCP answer"
+        );
+        assert!(
+            !relay.chat_activity().get(sid).needs_you,
+            "chat activity must leave needs_you immediately after MCP answer"
+        );
+        assert!(
+            relay.chat_activity().get(sid).busy,
+            "chat activity stays busy while the turn runs"
+        );
+
+        let cleared = match stream.try_recv() {
+            Ok(StreamItem::Event(event)) => Some(event),
+            _ => None,
+        }
+        .expect("subscribed UI client must receive a live permission_resolved event");
+        assert_eq!(cleared.type_, "permission_resolved");
+        assert_eq!(cleared.payload["requestId"], "perm-m1");
+        assert_eq!(cleared.payload["sessionId"], sid);
+        assert_eq!(cleared.payload["answeredBy"], "my-agent");
+
+        let late = rendezvous
+            .try_respond(ClientId::new(), "perm-m1", Some("reject"))
+            .await;
+        assert_eq!(
+            late,
+            Err(RespondError::AlreadyResolved),
+            "late UI click on an already-answered request must not succeed"
+        );
+        assert_eq!(
+            rendezvous.resolved_by("perm-m1").as_deref(),
+            Some("my-agent"),
+            "tombstone remembers who answered for late-click feedback"
+        );
+    });
+}
