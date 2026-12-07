@@ -1228,6 +1228,12 @@ pub fn run() {
     // Install the panic hook before anything can panic so Rust panics are
     // captured to the log file with a backtrace (issue #244).
     logging::install_panic_hook();
+    // Before anything can spawn a thread: `set_var` is unsound while another
+    // thread may read the environment (a DNS lookup through `ToSocketAddrs`
+    // is such a read), and `rune_handoff::at_startup` spawns its updater
+    // without joining it. Also before any webview exists (issue #2400). The
+    // Rune child inherits the variable; Rune has no WebKit and ignores it.
+    let webkit_dmabuf_disabled = webkit_dmabuf::apply();
     // Before Tauri builds anything: a device that chose Rune starts it and ends here, with no
     // window (rune_handoff).
     let context: tauri::Context<tauri::Wry> = app_context();
@@ -1245,9 +1251,6 @@ pub fn run() {
     }
     // Before any webview exists: the engines read these at creation.
     let engine_scrub = host_perimeter::scrub_engine_debug_env();
-    // Same phase: the WebKitGTK DMABUF opt-out must be in the environment
-    // before the first view is created (issue #2400).
-    let webkit_dmabuf_disabled = webkit_dmabuf::apply();
 
     let builder = tauri::Builder::default();
 
