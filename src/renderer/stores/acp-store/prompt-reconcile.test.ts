@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { getActiveHostId, setActiveHostId } from '@/lib/host-context'
 
 const { toastError, toastWarning } = vi.hoisted(() => ({
   toastError: vi.fn(),
@@ -157,6 +158,31 @@ describe('prompt pending-reconcile (AD-6)', () => {
     _resetHistorySeqWatermarksForTesting()
     _resetPromptReconcileForTesting()
     useAcpStore.setState(FRESH)
+  })
+
+  it('parks c1 pending reconciliation on A through B timers and recovery', async () => {
+    vi.useFakeTimers()
+    setActiveHostId('A')
+    seedSession('c1', 'agent-1', false)
+    const frames: string[] = []
+    installTransport(async () => {
+      frames.push(getActiveHostId())
+      if (frames.length === 1) throw drop()
+      return { receipt: 'in_progress' }
+    })
+    await useAcpStore.getState().sendPrompt('c1', 'A prompt')
+    expect(useAcpStore.getState().promptCommandStates.c1?.phase).toBe('pending-reconcile')
+    setActiveHostId('B')
+    seedSession('c1', 'agent-1', false)
+    await vi.advanceTimersByTimeAsync(60000)
+    resendPendingPrompts()
+    expect(frames).toEqual(['A'])
+    setActiveHostId('A')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(frames).toEqual(['A', 'A'])
+    _resetPromptReconcileForTesting()
+    setActiveHostId('local')
+    vi.useRealTimers()
   })
 
   it('a dropped reply is pending-reconcile, not failed: turn stays open, no error, no throw', async () => {
