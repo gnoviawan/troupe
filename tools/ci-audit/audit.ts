@@ -67,12 +67,7 @@ const span = (from: string | null, to: string | null) =>
   from && to ? Math.max(0, Date.parse(to) - Date.parse(from)) : 0
 
 export function timeJob(run: Run, job: Job): JobTiming | null {
-  if (
-    job.conclusion === 'skipped' ||
-    job.conclusion === 'cancelled' ||
-    !job.started_at ||
-    !job.completed_at
-  ) {
+  if (job.conclusion === 'skipped' || !job.started_at || !job.completed_at) {
     return null
   }
   let setupMs = 0
@@ -92,6 +87,10 @@ export function timeJob(run: Run, job: Job): JobTiming | null {
     runningMs,
     multiplier: runnerMultiplier(job.labels)
   }
+}
+
+export function isCompletedJob(job: JobTiming): boolean {
+  return job.conclusion !== 'cancelled'
 }
 
 const PR_VALIDATION_CODE_JOB =
@@ -196,19 +195,21 @@ async function main() {
   const busy = (group: JobTiming[]) =>
     group.reduce((sum, job) => sum + job.setupMs + job.runningMs, 0)
   for (const [name, group] of [...byJob].sort((a, b) => busy(b[1]) - busy(a[1]))) {
+    const completed = group.filter(isCompletedJob)
     console.log(
       [
-        group.length,
-        p(group.map((job) => job.waitMs)),
-        p(group.map((job) => job.setupMs)),
-        p(group.map((job) => job.runningMs)),
+        completed.length,
+        p(completed.map((job) => job.waitMs)),
+        p(completed.map((job) => job.setupMs)),
+        p(completed.map((job) => job.runningMs)),
         (busy(group) / 60_000).toFixed(0),
         name
       ].join('\t')
     )
   }
+  const completedJobs = jobs.filter(isCompletedJob)
   console.log(
-    `all jobs: wait ${p(jobs.map((j) => j.waitMs))} setup ${p(jobs.map((j) => j.setupMs))} running ${p(jobs.map((j) => j.runningMs))}`
+    `all jobs: wait ${p(completedJobs.map((j) => j.waitMs))} setup ${p(completedJobs.map((j) => j.setupMs))} running ${p(completedJobs.map((j) => j.runningMs))}`
   )
   for (const [workflow, group] of Map.groupBy(results, (result) => result.workflow)) {
     if (workflow === 'PR Validation') {

@@ -45,4 +45,4 @@ if [ -n "$expected_sha" ]; then
   echo "Prebuilt wasm-bindgen $version unavailable or checksum mismatch; falling back to cargo install" >&2
 fi
 
-cargo install wasm-bindgen-cli --version "$version" --locked
+cargo install wasm-bindgen-cli --version "$version" --locked --force

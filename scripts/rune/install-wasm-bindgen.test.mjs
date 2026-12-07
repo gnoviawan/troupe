@@ -57,6 +57,11 @@ test('extracts prebuilt Linux x86_64 archive when SHA-256 matches without callin
     const cargoHome = join(dir, 'cargo-home')
     const fakeBinDir = join(dir, 'fake-bin')
     execFileSync('mkdir', ['-p', fakeBinDir])
+    writeFileSync(
+      join(fakeBinDir, 'wasm-bindgen'),
+      '#!/usr/bin/env bash\necho "wasm-bindgen 0.0.0"\n',
+      { mode: 0o755 }
+    )
     writeFileSync(join(fakeBinDir, 'cargo'), '#!/usr/bin/env bash\nexit 99\n', { mode: 0o755 })
     const cleanPath = process.env.PATH.split(':')
       .filter((p) => !p.includes('.cargo'))
@@ -93,6 +98,11 @@ test('rejects archive on SHA-256 mismatch and falls back to cargo install', {
     const fakeBinDir = join(dir, 'fake-bin')
     const marker = join(dir, 'cargo-called.txt')
     execFileSync('mkdir', ['-p', fakeBinDir])
+    writeFileSync(
+      join(fakeBinDir, 'wasm-bindgen'),
+      '#!/usr/bin/env bash\necho "wasm-bindgen 0.0.0"\n',
+      { mode: 0o755 }
+    )
     writeFileSync(join(fakeBinDir, 'cargo'), `#!/usr/bin/env bash\necho "$*" > "${marker}"\n`, {
       mode: 0o755
     })
@@ -109,7 +119,7 @@ test('rejects archive on SHA-256 mismatch and falls back to cargo install', {
       }
     })
     const recorded = execFileSync('cat', [marker], { encoding: 'utf8' }).trim()
-    assert.equal(recorded, 'install wasm-bindgen-cli --version 0.2.129 --locked')
+    assert.equal(recorded, 'install wasm-bindgen-cli --version 0.2.129 --locked --force')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

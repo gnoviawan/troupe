@@ -284,7 +284,7 @@ jobs:
           while IFS= read -r -d '' file; do
             [ -n "$file" ] || continue
             case "$file" in
-              apps/rune/*|scripts/rune/*|crates/troupe-protocol/*|.github/workflows/rune.yml)
+              apps/rune/*|scripts/rune/*|crates/troupe-protocol/*|crates/troupe-update/*|.github/workflows/rune.yml)
                 echo "rune code path: $file"
                 rune_code=true
                 ;;
@@ -941,7 +941,18 @@ jobs:
           save-if: false
 
       - name: Install wasm-bindgen-cli (Cargo.lock version)
-        run: bash scripts/rune/install-wasm-bindgen.sh apps/rune/Cargo.lock
+        run: |
+          if [ -f scripts/rune/install-wasm-bindgen.sh ]; then
+            bash scripts/rune/install-wasm-bindgen.sh apps/rune/Cargo.lock
+          else
+            version="$(node -e '
+              const text = require("node:fs").readFileSync("apps/rune/Cargo.lock", "utf8");
+              const match = text.match(/name = "wasm-bindgen"\r?\nversion = "([^"]+)"/);
+              if (!match) { console.error("wasm-bindgen not found in Cargo.lock"); process.exit(1); }
+              console.log(match[1]);
+            ')"
+            cargo install wasm-bindgen-cli --version "$version" --locked --force
+          fi
 
       - name: Build the troupe-web bundle
         run: bash scripts/rune/web-bundle.sh web-bundle

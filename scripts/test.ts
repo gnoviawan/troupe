@@ -24,20 +24,28 @@ const INTEGRITY: Record<string, string> = {
     'sha512-tekkM05MRHeosfwWD26hKJ1c9HB4qmQqQkjPfBQhFAljPoA1hj5N5YqPSNYtgRWn69tPJv7mnnzyDJLE3gLOyQ=='
 }
 
-function canaryCacheRoot(): string {
-  const globalBunCache =
-    process.env.BUN_INSTALL_CACHE_DIR ?? join(homedir(), '.bun', 'install', 'cache')
-  if (existsSync(globalBunCache)) return join(globalBunCache, 'bun-canary')
-  return join(import.meta.dir, '..', 'node_modules', '.cache', 'bun-canary')
+const REPO_CANARY_CACHE = join(import.meta.dir, '..', 'node_modules', '.cache', 'bun-canary')
+
+function canaryBinaryPath(root: string, slug: string): string {
+  return join(root, slug, 'package', 'bin', process.platform === 'win32' ? 'bun.exe' : 'bun')
 }
 
 export async function canaryBun(): Promise<string> {
   const platform = `${process.platform === 'win32' ? 'windows' : process.platform}-${process.arch === 'arm64' ? 'aarch64' : process.arch}`
   const integrity = INTEGRITY[platform]
   if (!integrity) throw new Error(`no pinned Bun canary for ${platform}`)
-  const dir = join(canaryCacheRoot(), `${VERSION}-${platform}`)
-  const bin = join(dir, 'package', 'bin', process.platform === 'win32' ? 'bun.exe' : 'bun')
-  if (existsSync(bin)) return bin
+  const slug = `${VERSION}-${platform}`
+  const repoBin = canaryBinaryPath(REPO_CANARY_CACHE, slug)
+  if (existsSync(repoBin)) return repoBin
+  const globalBunCache =
+    process.env.BUN_INSTALL_CACHE_DIR ?? join(homedir(), '.bun', 'install', 'cache')
+  const roots = existsSync(globalBunCache)
+    ? [join(globalBunCache, 'bun-canary'), REPO_CANARY_CACHE]
+    : [REPO_CANARY_CACHE]
+  for (const root of roots) {
+    const bin = canaryBinaryPath(root, slug)
+    if (existsSync(bin)) return bin
+  }
 
   const url = `https://registry.npmjs.org/@oven/bun-${platform}/-/bun-${platform}-${VERSION}.tgz`
   console.error(`Downloading Bun ${VERSION} for ${platform}`)
@@ -47,17 +55,33 @@ export async function canaryBun(): Promise<string> {
   const actual = `sha512-${new Bun.CryptoHasher('sha512').update(tarball).digest('base64')}`
   if (actual !== integrity) throw new Error(`Bun canary integrity mismatch: got ${actual}`)
 
-  mkdirSync(join(dir, '..'), { recursive: true })
-  const staging = mkdtempSync(`${dir}.tmp-`)
-  await Bun.write(join(staging, 'bun.tgz'), tarball)
-  await Bun.$`tar -xzf bun.tgz package/bin`.cwd(staging)
-  try {
-    renameSync(staging, dir)
-  } catch (error) {
-    // Another run installed it first.
-    if (!existsSync(bin)) throw error
+  let lastError: unknown
+  for (const root of roots) {
+    const dir = join(root, slug)
+    const bin = canaryBinaryPath(root, slug)
+    try {
+      mkdirSync(root, { recursive: true })
+      const staging = mkdtempSync(`${dir}.tmp-`)
+      await Bun.write(join(staging, 'bun.tgz'), tarball)
+      await Bun.$`tar -xzf bun.tgz package/bin`.cwd(staging)
+      try {
+        renameSync(staging, dir)
+      } catch (error) {
+        if (!existsSync(bin)) throw error
+      }
+      return bin
+    } catch (error) {
+      lastError = error
+      const code = (error as NodeJS.ErrnoException)?.code
+      if (
+        root === REPO_CANARY_CACHE ||
+        (code !== 'EACCES' && code !== 'EPERM' && code !== 'EROFS')
+      ) {
+        throw error
+      }
+    }
   }
-  return bin
+  throw lastError
 }
 
 if (import.meta.main) {

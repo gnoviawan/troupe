@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'bun:test'
-import { isSetupStep, percentile, runnerMultiplier, timeJob, timeRun } from '../audit'
+import {
+  isCompletedJob,
+  isSetupStep,
+  percentile,
+  runnerMultiplier,
+  timeJob,
+  timeRun
+} from '../audit'
 
 const baseRun = {
   id: 101,
@@ -10,18 +17,25 @@ const baseRun = {
 }
 
 describe('ci-audit timing helpers', () => {
-  test('excludes skipped and cancelled jobs so queue cancellations do not skew p50 to zero', () => {
-    expect(
-      timeJob(baseRun, {
-        name: 'Rust Checks',
-        created_at: '2026-12-07T08:00:00Z',
-        started_at: '2026-12-07T08:01:00Z',
-        completed_at: '2026-12-07T08:01:00Z',
-        conclusion: 'cancelled',
-        labels: ['ubuntu-22.04'],
-        steps: []
-      })
-    ).toBeNull()
+  test('retains cancelled jobs for runner-usage accounting while filtering them from completion percentiles', () => {
+    const cancelled = timeJob(baseRun, {
+      name: 'Rust Checks',
+      created_at: '2026-12-07T08:00:00Z',
+      started_at: '2026-12-07T08:01:00Z',
+      completed_at: '2026-12-07T08:03:00Z',
+      conclusion: 'cancelled',
+      labels: ['ubuntu-22.04'],
+      steps: [
+        {
+          name: 'Cargo test',
+          started_at: '2026-12-07T08:01:00Z',
+          completed_at: '2026-12-07T08:03:00Z'
+        }
+      ]
+    })
+    expect(cancelled).not.toBeNull()
+    expect(cancelled?.runningMs).toBe(120_000)
+    expect(isCompletedJob(cancelled as NonNullable<typeof cancelled>)).toBe(false)
 
     expect(
       timeJob(baseRun, {
