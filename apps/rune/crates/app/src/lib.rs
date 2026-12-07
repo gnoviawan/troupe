@@ -687,6 +687,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.approval_guard_tick(tx.window_visible());
     state.agent_auth_tick(tx);
     changed |= state.chat_tick(tx);
+    changed |= state.message_sheet_tick(now);
+    changed |= state.copy_ticks_tick(now);
     state.note_composer_focus(tx.focused());
     state.notes_tick();
     changed |= state.poll_note_jump(tx);

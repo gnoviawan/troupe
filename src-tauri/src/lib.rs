@@ -80,6 +80,11 @@ mod ssh;
 mod trackers;
 mod updater_api;
 pub mod web;
+// WebKitGTK renderer opt-out for NVIDIA + Wayland (issue #2400); the pure
+// decision logic is tested on every CI platform.
+mod webkit_dmabuf;
+#[cfg(test)]
+mod webkit_dmabuf_tests;
 mod window_chrome;
 // Main-window show safety net + Wayland detection (gh-719).
 mod window_visibility;
@@ -1225,6 +1230,12 @@ pub fn run() {
     // Install the panic hook before anything can panic so Rust panics are
     // captured to the log file with a backtrace (issue #244).
     logging::install_panic_hook();
+    // Before anything can spawn a thread: `set_var` is unsound while another
+    // thread may read the environment (a DNS lookup through `ToSocketAddrs`
+    // is such a read), and `rune_handoff::at_startup` spawns its updater
+    // without joining it. Also before any webview exists (issue #2400). The
+    // Rune child inherits the variable; Rune has no WebKit and ignores it.
+    let webkit_dmabuf_disabled = webkit_dmabuf::apply();
     // Before Tauri builds anything: a device that chose Rune starts it and ends here, with no
     // window (rune_handoff).
     let context: tauri::Context<tauri::Wry> = app_context();
@@ -1375,6 +1386,12 @@ pub fn run() {
             if engine_scrub.engine_debug_kept {
                 log::warn!(
                     "[perimeter] WebView2 debug port left enabled by the dev opt-in; any local process can drive this app. Debug builds only."
+                );
+            }
+            if webkit_dmabuf_disabled {
+                log::info!(
+                    "[webkit] {}=1 set: proprietary NVIDIA module with a Wayland session (issue #2400)",
+                    webkit_dmabuf::DISABLE_VAR
                 );
             }
 

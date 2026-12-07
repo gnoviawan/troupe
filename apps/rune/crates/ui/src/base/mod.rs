@@ -37,7 +37,7 @@ pub use collapsible::Collapsible;
 pub use count_badge::CountBadge;
 pub use diff_stat_counts::diff_stat_counts;
 pub use icon_action_button::{IconActionButton, IconActionSize, icon_action_group};
-pub use icon_swap::icon_swap;
+pub use icon_swap::{icon_swap, icon_swap_hover};
 pub use input::Input;
 pub use kbd::kbd;
 pub use label::label;

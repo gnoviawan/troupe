@@ -36,3 +36,11 @@ fn a_bare_url_saves_as_the_chip_title_the_bubble_shows() {
     let shown = super::display_source("See https://example.com today", false, &hooks);
     assert_eq!(rendered_text(&shown).text, "See Example today");
 }
+
+#[test]
+fn a_br_saves_as_the_line_break_the_bubble_shows() {
+    assert_eq!(rendered_text("one<br>two").text, "one
+two");
+    assert_eq!(rendered_text("one<br />two").text, "one
+two");
+}

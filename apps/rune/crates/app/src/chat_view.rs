@@ -8,6 +8,7 @@ use rune::{El, col, row, text};
 use theme::Tokens;
 use ui::chat::{Lenses, Reader};
 use ui::overlay::dialog::{Dialog, DialogKind};
+use ui::overlay::{Menu, MenuItem};
 use ui::{Button, ButtonSize, ButtonVariant};
 use model::link_previews::{self, Peek};
 use ui::markdown::{Hooks, LinkChipView, LinkTarget, TABLE_ZOOM};
@@ -47,10 +48,20 @@ pub(crate) fn lenses() -> Lenses<State> {
     }
 }
 
+/// The transcript row key an inline table Download trigger belongs to, or None for the
+/// full-window table's trigger. Reply prose keys are `md-{message id}` and table keys append
+/// `-table-{segment}`; the Download trigger then appends `-download`.
+pub(crate) fn table_menu_row_key(key: &str) -> Option<&str> {
+    let key = key.strip_prefix("md-")?;
+    let (id, suffix) = key.rsplit_once("-table-")?;
+    let segment = suffix.strip_suffix("-download")?;
+    (!segment.is_empty() && segment.bytes().all(|b| b.is_ascii_digit())).then_some(id)
+}
+
 /// The transcript's Markdown hooks; `session` is the chat whose folder relative file links
 /// resolve against.
-fn hooks(s: &State, session: Option<&str>) -> Hooks<State> {
-    let (link_session, zoom_session) = (session.map(str::to_owned), session.map(str::to_owned));
+pub(crate) fn hooks(s: &State, session: Option<&str>) -> Hooks<State> {
+    let (link_session, zoom_session, download_session) = (session.map(str::to_owned), session.map(str::to_owned), session.map(str::to_owned));
     let images = s.chat.images.clone();
     let chip_images = s.chat.images.clone();
     let previews = s.chat.previews.clone();
@@ -59,10 +70,31 @@ fn hooks(s: &State, session: Option<&str>) -> Hooks<State> {
     let wake = s.waker.clone();
     let has_host = s.host.is_some();
     let cwd = s.file_link_roots(session).0;
+    let copy_ticks = s.chat.copy_ticks.clone();
+    let copy_now = s.now;
     Hooks {
         chat_media: Some(ui::markdown::ChatMedia { open: crate::chat_lightbox::opener(), cwd }),
         chips: Some(crate::chat_chips::hooks(s, session)),
         diagrams: Some(crate::chat_diagrams::hooks(s, session)),
+        on_download: Some(Rc::new(State::download_markdown_text)),
+        copied: Some(Rc::new(move |key: &str| copy_ticks.get(key).is_some_and(|until| *until > copy_now))),
+        on_table_download_menu: Some(Rc::new(move |s: &mut State, menu| {
+            if s.chat.table_download.as_ref().is_some_and(|open| open.table.key == menu.key) {
+                s.chat.table_download = None;
+            } else {
+                s.chat.table_download = Some(crate::chat::TableDownloadMenu { table: menu, session: download_session.clone() });
+            }
+        })),
+        on_copy: Some(Rc::new(|s: &mut State, key: &str, text: String, tx: &mut rune::Tx| {
+            if text.is_empty() {
+                return;
+            }
+            tx.copy(text);
+            let now = s.now;
+            s.chat.copy_ticks.retain(|_, until| *until > now);
+            s.chat.copy_ticks.insert(key.to_owned(), now + 1.5);
+            tx.wake_after(std::time::Duration::from_secs_f64(1.5));
+        })),
         on_link: Rc::new(move |s: &mut State, target: LinkTarget, _tx: &mut rune::Tx| match target {
             LinkTarget::File(path) => s.open_file_link(link_session.as_deref(), &path),
             LinkTarget::Url(url) => s.request_link_open(&url),
@@ -71,6 +103,9 @@ fn hooks(s: &State, session: Option<&str>) -> Hooks<State> {
         on_table_zoom: Rc::new(move |s: &mut State, table: ui::markdown::ZoomedTable| {
             s.chat.zoomed_table = Some(table);
             s.chat.zoomed_session = zoom_session.clone();
+            // Every full-window table shares one Copy key: a tick from the last one must not
+            // read Copied on this one.
+            s.chat.copy_ticks.remove(ui::markdown::TABLE_ZOOM_COPY);
             s.overlays.open(TABLE_ZOOM);
         }),
         images: Rc::new(move |src: &str| images.as_ref().and_then(|store| store.get(src))),
@@ -91,6 +126,18 @@ fn hooks(s: &State, session: Option<&str>) -> Hooks<State> {
             if needs_fetch && let Some(wake) = &wake {
                 wake();
             }
+        })),
+        visible_rows: Some(Rc::new(move |s: &mut State, session: &str, keys: Vec<String>| {
+            let row = s.chat.table_download.as_ref().and_then(|menu| {
+                (menu.session.as_deref() == Some(session)).then_some(menu.table.key.as_str()).and_then(table_menu_row_key).map(str::to_owned)
+            });
+            if let Some(row) = row
+                && !keys.iter().any(|key| key == &row)
+            {
+                s.chat.table_download = None;
+                return true;
+            }
+            false
         })),
         link_chips: Some(Rc::new(move |url: &str, resolve: bool| {
             let (label, icon) = {
@@ -681,6 +728,43 @@ impl State {
     }
 }
 
+/// The table Download format menu (`TableDownloadDropdown`), anchored to the table button that
+/// opened it. CSV and Markdown both download the table as rendered.
+fn table_download_menu(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
+    let Some(open) = s.chat.table_download.clone() else { return };
+    let csv_drawn = open.table.drawn.clone();
+    let md_drawn = open.table.drawn.clone();
+    Menu::new("chat-table-download")
+        .name("Download table")
+        .open(true)
+        .placement(ui::overlay::Placement::BottomEnd)
+        .min_width(120.0)
+        .item(MenuItem::new("CSV").help("Download table as CSV").on_select_tx(move |s: &mut State, tx: &mut rune::Tx| {
+            s.chat.table_download = None;
+            let file = ui::markdown::Download {
+                filename: "table.csv".to_owned(),
+                contents: ui::markdown::table_csv(&csv_drawn),
+                mime: "text/csv".to_owned(),
+                title: "Save table".to_owned(),
+                error: "Failed to download table".to_owned(),
+            };
+            s.download_markdown_text(file, tx);
+        }))
+        .item(MenuItem::new("Markdown").help("Download table as Markdown").on_select_tx(move |s: &mut State, tx: &mut rune::Tx| {
+            s.chat.table_download = None;
+            let file = ui::markdown::Download {
+                filename: "table.md".to_owned(),
+                contents: ui::markdown::table_markdown(&md_drawn),
+                mime: "text/markdown".to_owned(),
+                title: "Save table".to_owned(),
+                error: "Failed to download table".to_owned(),
+            };
+            s.download_markdown_text(file, tx);
+        }))
+        .on_close(|s: &mut State| s.chat.table_download = None)
+        .overlay(t, layer, &open.table.key);
+}
+
 /// The full-window table, when one is open, and the external link confirm.
 pub fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     // Bottom to top: the full-window table, the image viewer (opened from it too), then the
@@ -690,6 +774,7 @@ pub fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     }
     crate::chat_diagrams::layer(s, t, layer);
     crate::chat_lightbox::layer(s, t, layer);
+    table_download_menu(s, t, layer);
     link_confirm(s, t, layer);
     reload_confirm(s, t, layer);
     mcp_install_menus(s, t, layer);

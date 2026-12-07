@@ -74,16 +74,11 @@ enum Second {
 /// and on the phone `⋯`, which opens the actions sheet. Hover reveals the row unless it is
 /// pinned (the last message); the phone, which has no hover, always shows it with 44 px
 /// targets (`touchSlots`).
-fn actions<S: 'static>(ctx: &Ctx<S>, text: String, second: Second, pinned: bool, more: Option<MessageSheet>) -> El {
+fn actions<S: 'static>(ctx: &Ctx<S>, id: &str, text: String, second: Second, pinned: bool, more: Option<MessageSheet>) -> El {
     let t = ctx.t;
     let size = if ctx.phone { IconActionSize::Default } else { IconActionSize::Sm };
     let user = matches!(second, Second::Edit(_));
-    let mut buttons = vec![
-        IconActionButton::new(&i::COPY, "Copy")
-            .size(size)
-            .build(t)
-            .on_press_tx(markdown::copies::<S>(text)),
-    ];
+    let mut buttons = vec![markdown::copy_button(t, size, &format!("copy:message:{}:{id}", ctx.session), text, &ctx.hooks, false)];
     let (lenses, session) = (ctx.lenses, ctx.session.clone());
     match second {
         Second::Edit(typed) => buttons.push(
@@ -194,7 +189,7 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, words: &str, blocks: &[serde_
     if !words.is_empty() {
         content = content.child(bubble);
     }
-    let content = content.child(actions(ctx, copy, edit, last, sheet.clone()));
+    let content = content.child(actions(ctx, id, copy, edit, last, sheet.clone()));
     let mut out = col().w_full().py(8.0).items_end().hover_group().child(long_press(ctx, content, sheet));
     if let Some(hint) = select_hint(ctx, s, id, true) {
         out = out.child(hint);
@@ -227,7 +222,7 @@ fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, m: &model::acp::types::ChatMessage, wo
         .and_then(|sheet| phone_sheet(ctx, s, sheet));
     if tail {
         let second = if retry { Second::Retry } else { Second::None };
-        content = content.child(actions(ctx, copy.to_owned(), second, pinned, sheet.clone()));
+        content = content.child(actions(ctx, id, copy.to_owned(), second, pinned, sheet.clone()));
     }
     let mut out = col().w_full().py(8.0).hover_group().child(long_press(ctx, content, sheet));
     if let Some(hint) = select_hint(ctx, s, id, tail) {

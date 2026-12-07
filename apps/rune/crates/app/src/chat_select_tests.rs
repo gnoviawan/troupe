@@ -46,6 +46,31 @@ fn the_sheet_lists_copy_select_text_and_edit_and_select_text_starts_the_mode() {
     assert!(rt.state.chat.selection.sheet.is_none());
 }
 
+
+#[test]
+fn the_sheet_copy_shows_copied_then_closes_after_its_tick() {
+    let clipboard = rune::clipboard::memory();
+    let mut rt = runtime_with(showing_alpha(), PHONE);
+    rt.use_clipboard(&clipboard);
+    rt.update_if(|s, _| {
+        s.open_message_sheet(sheet(true));
+        true
+    });
+    settle(&mut rt);
+    tap(&mut rt, "message-sheet-copy");
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("hello"));
+    assert!(rt.state.overlays.is_open(MESSAGE_SHEET), "the sheet stays open for the tick");
+    let copy = rt.state.chat.selection.sheet_copy.expect("the tick is timed");
+    assert!(copy.copied);
+    let label = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("message-sheet-copy")).and_then(|e| e.label);
+    assert_eq!(label.as_deref(), Some("Copied"));
+    assert!(!rt.update_if(|s, _| s.message_sheet_tick(copy.close - 0.01)), "not yet due");
+    assert!(rt.state.overlays.is_open(MESSAGE_SHEET));
+    assert!(rt.update_if(|s, _| s.message_sheet_tick(copy.close)), "the tick closes the sheet");
+    assert!(!rt.state.overlays.is_open(MESSAGE_SHEET));
+    assert!(rt.state.chat.selection.sheet.is_none());
+}
+
 #[test]
 fn a_reply_sheet_offers_retry_instead_of_edit() {
     let mut rt = runtime_with(showing_alpha(), PHONE);

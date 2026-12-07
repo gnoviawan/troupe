@@ -60,6 +60,8 @@ mod scroll_tests;
 #[cfg(test)]
 mod timeline_tests;
 #[cfg(test)]
+mod visible_keys_tests;
+#[cfg(test)]
 mod tool_call_tests;
 #[cfg(test)]
 mod tool_names_tests;
@@ -548,6 +550,25 @@ pub fn transcript<S: 'static>(
     transcript_on(t, state, session_id, lenses, hooks, false)
 }
 
+/// The keys a visible-row report names for `range`: each row's own key, plus, inside an
+/// Activity row, its narration messages' ids and thought runs' keys (the parents of the
+/// Markdown drawn in it, as `md-{key}`).
+pub(crate) fn visible_row_keys(rows: &[Row], range: std::ops::Range<usize>, messages: &[acp::types::ChatMessage]) -> Vec<String> {
+    let mut keys = Vec::new();
+    for row in range.filter_map(|n| rows.get(n)) {
+        keys.push(row.key.clone());
+        let RowKind::Activity(activity) = &row.kind else { continue };
+        for item in &activity.items {
+            match item {
+                Item::Message(n) => keys.extend(messages.get(*n).map(|m| m.id.clone())),
+                Item::Thoughts(run) => keys.extend(run.first().and_then(|n| messages.get(*n)).map(|m| thought::key_of(&m.id))),
+                Item::Tool(_) | Item::Switch(_) => {}
+            }
+        }
+    }
+    keys
+}
+
 /// [`transcript`], on the phone shell when `phone`.
 pub fn transcript_on<S: 'static>(
     t: &'static Tokens,
@@ -612,8 +633,10 @@ pub fn transcript_on<S: 'static>(
             if range.start == 0 && !range.is_empty() && (lenses.reader)(s).is_away(&visible.session) {
                 (lenses.step)(s, acp::Event::LoadOlderMessages(visible.session.clone(), OLDER_PAGE));
             }
+            let keys = visible_row_keys(&visible.rows, range.clone(), visible.messages(s));
+            let changed = visible.hooks.visible_rows.clone().is_some_and(|report| report(s, &visible.session, keys));
             let Some(scan) = visible.hooks.link_scan.clone() else {
-                return false;
+                return changed;
             };
             let messages = visible.messages(s);
             for n in range {
@@ -626,7 +649,7 @@ pub fn transcript_on<S: 'static>(
                     scan(&visible.session, message, true);
                 }
             }
-            false
+            changed
         });
     let fade = |top: bool| {
         let e = el()

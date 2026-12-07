@@ -318,6 +318,15 @@ export const useSSHStore = create<SSHState>((set, get) => ({
 }))
 
 // Selectors
+/**
+ * Leave the SSH workspace when it owns the main area, so a project-pane
+ * action (new chat, canvas, automations) lands in a mounted project tree.
+ * No-op when no SSH workspace is open.
+ */
+export function leaveSshWorkspaceIfOpen(): void {
+  if (useSSHStore.getState().workspaceOpen) useSSHStore.getState().selectProfile(null)
+}
+
 export const useSSHProfiles = () => useSSHStore((state) => state.profiles)
 export const useSSHTransfers = () => useSSHStore((state) => state.transfers)
 export const useSSHLoaded = () => useSSHStore((state) => state.isLoaded)

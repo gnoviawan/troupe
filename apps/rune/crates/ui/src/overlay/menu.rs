@@ -304,4 +304,17 @@ impl Menu {
         layer.extend(subs);
         trigger
     }
+
+    /// The open surface anchored to an element another view already drew (a menu whose state
+    /// lives above the trigger's view). Escape and a press outside close it through `on_close`.
+    pub fn overlay(self, t: &Tokens, layer: &mut Vec<El>, anchor_to: &str) {
+        if !self.open {
+            return;
+        }
+        let placement = self.placement;
+        let mut subs = Vec::new();
+        let surface = self.surface(t, &mut subs).focus_return(anchor_to);
+        layer.push(anchor(surface, anchor_to, placement, 4.0));
+        layer.extend(subs);
+    }
 }
