@@ -140,6 +140,53 @@ for line in sys.stdin:
             send({"jsonrpc": "2.0", "id": rid,
                   "error": {"code": -32603, "message": "Internal error",
                             "data": {"status": 400}}})
+        elif text == "oauthlock":
+            # Fail once with Claude Code's transient cross-process OAuth
+            # refresh lock wording, then answer the resend (issue #1471).
+            if not hasattr(sys, "oauth_lock_failed"):
+                sys.oauth_lock_failed = True
+                send({"jsonrpc": "2.0", "id": rid,
+                      "error": {"code": -32603,
+                                "message": "Internal error: Failed to refresh OAuth token: "
+                                           "another Claude Code process is refreshing it or "
+                                           "exited mid-refresh. This is usually transient; "
+                                           "retry in a minute, and if it persists close other "
+                                           "Claude Code processes or sign in again",
+                                "data": {"errorKind": "server_error"}}})
+            else:
+                chunk("recovered")
+                send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        elif text == "oauthlock-always":
+            # Always fail with Claude Code's OAuth refresh lock error and count
+            # attempts so budget exhaustion tests verify retries occurred.
+            marker = os.path.join(os.path.dirname(os.path.abspath(__file__)), "oauthlock_always.count")
+            count = int(open(marker).read()) + 1 if os.path.exists(marker) else 1
+            open(marker, "w").write(str(count))
+            send({"jsonrpc": "2.0", "id": rid,
+                  "error": {"code": -32603,
+                            "message": "Internal error: Failed to refresh OAuth token: "
+                                       "another Claude Code process is refreshing it or "
+                                       "exited mid-refresh. This is usually transient; "
+                                       "retry in a minute, and if it persists close other "
+                                       "Claude Code processes or sign in again",
+                            "data": {"errorKind": "server_error"}}})
+        elif text == "oauthlock-cancel":
+            # Fail once with the OAuth refresh lock error and write a marker so
+            # the test can cancel during retry backoff and verify no resend occurs.
+            marker = os.path.join(os.path.dirname(os.path.abspath(__file__)), "oauthlock_cancel.count")
+            count = int(open(marker).read()) + 1 if os.path.exists(marker) else 1
+            open(marker, "w").write(str(count))
+            if count == 1:
+                send({"jsonrpc": "2.0", "id": rid,
+                      "error": {"code": -32603,
+                                "message": "Internal error: Failed to refresh OAuth token: "
+                                           "another Claude Code process is refreshing it or "
+                                           "exited mid-refresh. This is usually transient; "
+                                           "retry in a minute",
+                                "data": {"errorKind": "server_error"}}})
+            else:
+                chunk("unexpected-resend")
+                send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         elif text.startswith("codexlimit"):
             send({"jsonrpc": "2.0", "id": rid, "error": {
                 "code": -32603, "message": "Codex reached its usage limit",
@@ -260,6 +307,22 @@ impl IdleTimeoutGuard {
 impl Drop for IdleTimeoutGuard {
     fn drop(&mut self) {
         set_turn_idle_timeout_override(None);
+    }
+}
+
+/// Applies a short OAuth-lock retry `(delay, budget)` for the lifetime of the guard.
+struct OauthLockRetryGuard;
+
+impl OauthLockRetryGuard {
+    fn set(delay: Duration, budget: Duration) -> Self {
+        set_oauth_lock_retry_override(Some((delay, budget)));
+        Self
+    }
+}
+
+impl Drop for OauthLockRetryGuard {
+    fn drop(&mut self) {
+        set_oauth_lock_retry_override(None);
     }
 }
 
@@ -698,6 +761,127 @@ async fn provider_failure_carries_a_stable_code_on_the_event_and_the_reply() {
         .find(|(kind, _)| kind == "agent_error")
         .expect("agent_error event");
     assert!(payload.get("providerCode").is_none());
+    h.finish().await;
+}
+
+/// Issue #1471: a prompt the agent rejects with Claude Code's transient
+/// cross-process OAuth refresh lock error ("another Claude Code process is
+/// refreshing it") is resent inside the same accepted turn once the lock
+/// clears, so the message still goes through with no `agent_error` and one
+/// `end_turn` terminator.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn oauth_lock_failure_is_retried_and_the_turn_completes() {
+    let Some(mut h) = Harness::start().await else {
+        return;
+    };
+    let _retry = OauthLockRetryGuard::set(Duration::from_millis(50), Duration::from_secs(5));
+    assert_eq!(h.run("oauthlock", "t1").await.unwrap(), StopReason::EndTurn);
+    let events = h.events_through_terminator().await;
+    assert_eq!(
+        kinds(&events),
+        vec!["user_prompt", "message_chunk", "prompt_complete"]
+    );
+    let done = terminators(&events);
+    assert_eq!(done[0]["stopReason"], "end_turn");
+    assert_eq!(done[0]["turnId"], "t1");
+    h.finish().await;
+}
+
+/// Issue #1471: when the OAuth refresh lock error persists past the retry
+/// budget, the turn retries until the budget expires, fails with the agent's
+/// own wording (one `error` terminator), and releases the turn claim so the
+/// next prompt runs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn persistent_oauth_lock_failure_fails_the_turn_after_the_budget() {
+    let Some(mut h) = Harness::start().await else {
+        return;
+    };
+    let _retry = OauthLockRetryGuard::set(Duration::from_millis(25), Duration::from_millis(75));
+    let error = h.run("oauthlock-always", "t1").await.unwrap_err();
+    assert!(
+        error.contains("Claude Code process is refreshing it"),
+        "{error}"
+    );
+    assert!(error.contains("Failed to refresh OAuth token"), "{error}");
+    let attempts: u32 = std::fs::read_to_string(h.dir.join("oauthlock_always.count"))
+        .expect("attempt counter written")
+        .trim()
+        .parse()
+        .expect("numeric attempt count");
+    assert!(
+        attempts >= 2,
+        "expected at least one retry before exhausting budget, got {attempts}"
+    );
+    let events = h.events_through_terminator().await;
+    assert_eq!(
+        kinds(&events),
+        vec!["user_prompt", "agent_error", "prompt_complete"]
+    );
+    assert_eq!(terminators(&events)[0]["stopReason"], "error");
+    assert_eq!(terminators(&events)[0]["turnId"], "t1");
+
+    // Turn claim was released cleanly so the next prompt runs.
+    assert_eq!(h.run("ok", "t2").await.unwrap(), StopReason::EndTurn);
+    h.finish().await;
+}
+
+/// Issue #1471: cancelling a turn while it is sleeping between OAuth refresh
+/// lock retries must end promptly as `cancelled` without waiting for
+/// `CANCEL_GRACE` (5 s) or resending the prompt to the agent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancel_during_oauth_lock_retry_backoff_ends_promptly_without_resending() {
+    let Some(mut h) = Harness::start().await else {
+        return;
+    };
+    // 600 ms is shorter than `CANCEL_GRACE` (5 s), so a retry sleep that
+    // ignored cancellation would fire during cancel grace and resend.
+    let _retry = OauthLockRetryGuard::set(Duration::from_millis(600), Duration::from_secs(90));
+    let waiter = spawn_turn(&h, "oauthlock-cancel", "t1").await;
+
+    let marker = h.dir.join("oauthlock_cancel.count");
+    let wait_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !marker.exists() {
+        assert!(
+            tokio::time::Instant::now() < wait_deadline,
+            "first oauthlock-cancel attempt never reached mock agent"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    // Let the driver task process the `-32603` error and enter the 600 ms backoff.
+    tokio::time::sleep(Duration::from_millis(60)).await;
+
+    let cancelled_at = std::time::Instant::now();
+    h.acp
+        .cancel_prompt(&h.agent_id, h.session_id.clone())
+        .await
+        .expect("cancel prompt");
+    let outcome = tokio::time::timeout(RUN_TIMEOUT, waiter)
+        .await
+        .expect("cancelled turn resolves")
+        .expect("turn task joined");
+    let cancel_elapsed = cancelled_at.elapsed();
+    assert_eq!(outcome, Ok(StopReason::Cancelled));
+    assert!(
+        cancel_elapsed < Duration::from_millis(400),
+        "cancel during retry backoff should finish promptly, took {cancel_elapsed:?}"
+    );
+
+    let events = h.events_through_terminator().await;
+    assert_eq!(kinds(&events), vec!["user_prompt", "prompt_complete"]);
+    assert_eq!(terminators(&events)[0]["stopReason"], "cancelled");
+    assert_eq!(terminators(&events)[0]["turnId"], "t1");
+
+    // Even after the original 600 ms retry delay elapses, no resend reached the agent.
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    let attempts: u32 = std::fs::read_to_string(&marker)
+        .expect("attempt counter written")
+        .trim()
+        .parse()
+        .expect("numeric attempt count");
+    assert_eq!(attempts, 1, "cancelled retry must never resend the prompt");
+
+    // Turn claim was released cleanly so the next prompt runs.
+    assert_eq!(h.run("ok", "t2").await.unwrap(), StopReason::EndTurn);
     h.finish().await;
 }
 

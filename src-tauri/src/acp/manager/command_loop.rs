@@ -9,7 +9,46 @@ use crate::acp::legacy_models::{
 };
 use agent_client_protocol::schema::v1::PromptResponse;
 
+use crate::acp::provider_errors::is_oauth_refresh_lock_error;
 use crate::acp::session::PendingElicitation;
+
+/// Delay before resending a prompt the agent rejected with the transient
+/// cross-process OAuth refresh lock error (issue #1471). 10 s gives the winning
+/// process time to finish its refresh (observed ~40 s) while the losing turn
+/// keeps its single-flight admission.
+const OAUTH_LOCK_RETRY_DELAY: Duration = Duration::from_secs(10);
+/// Total time a prompt keeps retrying the OAuth refresh lock error. Covers the
+/// winner's refresh (~40 s observed) and Claude's 60 s stale-lock reclaim with
+/// margin; past it the turn fails with the agent's own wording.
+const OAUTH_LOCK_RETRY_BUDGET: Duration = Duration::from_secs(90);
+
+/// Test override for `(retry_delay, retry_budget)`: real-loop tests shrink the
+/// retry cadence and budget so recovery, exhaustion, and cancel tests finish in
+/// milliseconds. `None` (the default everywhere outside tests) keeps the
+/// production timings.
+#[cfg(test)]
+static OAUTH_LOCK_RETRY_OVERRIDE: std::sync::LazyLock<
+    parking_lot::Mutex<Option<(Duration, Duration)>>,
+> = std::sync::LazyLock::new(|| parking_lot::Mutex::new(None));
+
+fn oauth_lock_retry_policy() -> (Duration, Duration) {
+    #[cfg(test)]
+    {
+        OAUTH_LOCK_RETRY_OVERRIDE
+            .lock()
+            .unwrap_or((OAUTH_LOCK_RETRY_DELAY, OAUTH_LOCK_RETRY_BUDGET))
+    }
+    #[cfg(not(test))]
+    {
+        (OAUTH_LOCK_RETRY_DELAY, OAUTH_LOCK_RETRY_BUDGET)
+    }
+}
+
+/// Set the in-process OAuth-lock retry `(delay, budget)` override (test-only).
+#[cfg(test)]
+pub(super) fn set_oauth_lock_retry_override(policy: Option<(Duration, Duration)>) {
+    *OAUTH_LOCK_RETRY_OVERRIDE.lock() = policy;
+}
 
 /// The agent driver's main loop: complete `initialize`, then service commands
 /// until shutdown. Runs concurrently with the connection's dispatch actors.
@@ -779,6 +818,7 @@ pub(super) async fn run_command_loop(
                     continue;
                 };
                 let cancel_rx = handles.cancel_rx;
+                let cancel_token = handles.cancel_token;
                 let mut idle_rx = handles.idle_rx;
                 driver_state
                     .lock()
@@ -846,22 +886,85 @@ pub(super) async fn run_command_loop(
                     let cancel_state = turn_state.clone();
                     let cancel_session = session_id.clone();
                     let cancel_cx = turn_cx.clone();
-                    // A limit message from an earlier turn is not this turn's.
-                    turn_state.lock().quota_hits().clear(&session_id.0);
+                    // Issue #1471: an agent freshly resumed after long idle can
+                    // reject the prompt with Claude Code's transient
+                    // cross-process OAuth refresh lock error ("another Claude
+                    // Code process is refreshing it or exited mid-refresh").
+                    // Retry inside `race_turn` within a bounded budget so
+                    // single-flight admission, idle/hard deadlines, and prompt
+                    // cancellation remain enforced.
+                    let prompt_request = PromptRequest::new(&session_id, content);
                     let outcome: Result<StopReason, events::AcpErrorDetail> = race_turn(
                         async {
-                            match turn_cx
-                                .send_request(PromptRequest::new(&session_id, content))
-                                .block_task()
-                                .await
-                            {
-                                Ok(response) => {
-                                    let quota = turn_state.lock().quota_hits().take(&session_id.0);
-                                    plan_limit_outcome(&response, quota)
+                            let (retry_delay, retry_budget) = oauth_lock_retry_policy();
+                            let deadline = tokio::time::Instant::now() + retry_budget;
+                            let mut attempt: u32 = 0;
+                            loop {
+                                attempt += 1;
+                                // A limit message from an earlier turn or failed
+                                // retry attempt is not this attempt's.
+                                turn_state.lock().quota_hits().clear(&session_id.0);
+                                let result = match turn_cx
+                                    .send_request(prompt_request.clone())
+                                    .block_task()
+                                    .await
+                                {
+                                    Ok(response) => {
+                                        let quota =
+                                            turn_state.lock().quota_hits().take(&session_id.0);
+                                        plan_limit_outcome(&response, quota)
+                                    }
+                                    Err(error) => {
+                                        turn_state.lock().quota_hits().clear(&session_id.0);
+                                        Err(events::AcpErrorDetail::from(error))
+                                    }
+                                };
+                                let Err(detail) = &result else {
+                                    if attempt > 1 {
+                                        log::info!(
+                                            "[acp] session {} prompt recovered after OAuth \
+                                             refresh lock on attempt {attempt}",
+                                            crate::logging::redact_session_id(&log_session.0)
+                                        );
+                                    }
+                                    return result;
+                                };
+                                if !is_oauth_refresh_lock_error(detail) {
+                                    return result;
                                 }
-                                Err(error) => {
-                                    turn_state.lock().quota_hits().clear(&session_id.0);
-                                    Err(events::AcpErrorDetail::from(error))
+                                if cancel_token.is_cancelled() {
+                                    log::info!(
+                                        "[acp] session {} OAuth refresh lock retry cancelled \
+                                         before backoff (attempt {attempt})",
+                                        crate::logging::redact_session_id(&log_session.0)
+                                    );
+                                    return Ok(StopReason::Cancelled);
+                                }
+                                if tokio::time::Instant::now() + retry_delay > deadline {
+                                    log::warn!(
+                                        "[acp] session {} prompt kept failing on the OAuth \
+                                         refresh lock past {retry_budget:?} ({attempt} attempts); \
+                                         failing the turn",
+                                        crate::logging::redact_session_id(&log_session.0)
+                                    );
+                                    return result;
+                                }
+                                log::info!(
+                                    "[acp] session {} prompt hit the transient OAuth refresh \
+                                     lock (attempt {attempt}); retrying in {retry_delay:?}",
+                                    crate::logging::redact_session_id(&log_session.0)
+                                );
+                                tokio::select! {
+                                    biased;
+                                    () = cancel_token.cancelled() => {
+                                        log::info!(
+                                            "[acp] session {} OAuth refresh lock retry cancelled \
+                                             during backoff (attempt {attempt})",
+                                            crate::logging::redact_session_id(&log_session.0)
+                                        );
+                                        return Ok(StopReason::Cancelled);
+                                    }
+                                    () = tokio::time::sleep(retry_delay) => {}
                                 }
                             }
                         },
