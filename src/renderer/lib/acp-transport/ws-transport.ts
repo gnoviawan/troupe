@@ -2456,6 +2456,7 @@ export class WsAcpTransport implements AcpTransport {
     }
     this.deviceChallenge = null
     this.deviceChallengeFailure = null
+    this.deviceChallengeAbsent = false
     this.deviceChallengePin = savedHost
       ? { hostId: savedHost.id, publicSpki: savedHost.publicSpki }
       : null

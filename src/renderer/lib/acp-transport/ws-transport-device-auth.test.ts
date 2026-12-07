@@ -357,6 +357,29 @@ describe('WsAcpTransport device challenge wire order', () => {
     transport.dispose()
   })
 
+  it('retries the challenge wait on a reconnect after an old-server legacy fallback', async () => {
+    ScriptSocket.openScript = [authRequiredFrame]
+    const transport = new WsAcpTransport({
+      url: 'ws://test/ws',
+      WebSocketImpl: ScriptSocket as unknown as typeof WebSocket,
+      savedHost: null
+    })
+    await transport.connect()
+    expect(authenticatePayload().version).toBeUndefined()
+
+    ScriptSocket.openScript = [{ type: 'events', events: [authRequiredFrame, authChallengeFrame] }]
+    socket(0).close()
+    await until(() => ScriptSocket.instances.length === 2)
+    await until(() => socket(1).sent.some((frame) => frame.type === 'authenticate'))
+
+    expect(socket(1).sent.find((frame) => frame.type === 'authenticate')?.payload).toMatchObject({
+      version: 2,
+      publicSpki: expect.any(String),
+      signature: expect.any(String)
+    })
+    transport.dispose()
+  })
+
   it('refuses a challenge outside the pinned host key without sending authentication material', async () => {
     const pinnedHost: SavedHost = {
       id: 'host-a',
