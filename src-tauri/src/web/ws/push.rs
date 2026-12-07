@@ -19,6 +19,7 @@ pub(super) async fn handle_push(id: String, request: &str, payload: &Value, env:
                     crate::web::auth::registry::Approval::Rejected => return Err("DEVICE_REJECTED"),
                 }
                 let key = crate::web::push::vapid::VapidKey::load_or_create(&auth.storage_dir, &std::env::var("TROUPE_VAPID_SUBJECT").unwrap_or_else(|_| "https://troupe.dev".into())).map_err(|_| "PUSH_STORAGE")?;
+                log::info!("Remote push configuration served");
                 serde_json::to_value(PushConfigReply { public_key: key.public_key(), supported: troupe_protocol::True }).map_err(|_| "PUSH_STORAGE")
             }
             "push.subscribe" => {
