@@ -46,6 +46,10 @@ mod store {
 
     pub fn load() -> SavedHosts {
         let Some(file) = file() else { return SavedHosts::default() };
+        if fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_symlink()) {
+            log::warn!("[remote] refusing symlinked saved-host file {}", file.display());
+            return SavedHosts::default();
+        }
         let data = match fs::read(&file) {
             Ok(data) => data,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return SavedHosts::default(),

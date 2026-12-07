@@ -244,6 +244,10 @@ impl RacingWsClient {
                 }
             }
             RaceEffect::Failed { message } => {
+                for (attempt, _) in std::mem::take(&mut race.probes) {
+                    fx.push(Effect::Close { socket: attempt });
+                }
+                race.urls.clear();
                 log::info!("[client] saved-host route race failed: {message}");
                 let socket = race.inner_socket;
                 race.done = true;

@@ -217,7 +217,7 @@ fn terminal_probe_refusals_halt_and_cancel_every_probe() {
         h.step(Event::Socket(SocketEvent::Text(socket, challenge())));
         let outputs = h.step(Event::Socket(SocketEvent::Text(socket, json!({"id":"route-probe-authenticate","ok":false,"err":{"code":code,"message":"refused"}}).to_string())));
         assert!(outputs.iter().any(|o| matches!(o, Output::Status(crate::link::Status::Halted { code: actual, .. }) if actual == code)), "{code}: {outputs:?}");
-        assert_eq!(h.closes.len(), 3);
+        assert!(h.opens.iter().all(|(socket, _)| h.closes.contains(socket)));
         let opens = h.opens.len();
         h.now = 100.0;
         h.step(Event::Tick);
