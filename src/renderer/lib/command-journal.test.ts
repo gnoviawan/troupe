@@ -16,6 +16,23 @@ import { logFrontendError } from './log-api'
 
 vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn() }))
 
+const initialLocks = Object.getOwnPropertyDescriptor(navigator, 'locks')
+
+beforeEach(() => {
+  setActiveHostId('local')
+  sessionStorage.clear()
+  __clearCommandJournalForTesting()
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  if (initialLocks) Object.defineProperty(navigator, 'locks', initialLocks)
+  else Reflect.deleteProperty(navigator, 'locks')
+  setActiveHostId('local')
+  sessionStorage.clear()
+  __clearCommandJournalForTesting()
+})
+
 describe('command-journal', () => {
   beforeEach(() => {
     window.sessionStorage.clear()
