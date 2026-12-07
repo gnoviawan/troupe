@@ -106,10 +106,6 @@ async function installDeviceBridge() {
     if (!globalThis.indexedDB || !globalThis.crypto?.subtle) return;
     const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes)))
         .replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
-    const request = (req) => new Promise((resolve, reject) => {
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
-    });
     const openKeys = () => new Promise((resolve, reject) => {
         const req = indexedDB.open('troupe-remote-v1', 2);
         req.onupgradeneeded = () => {
