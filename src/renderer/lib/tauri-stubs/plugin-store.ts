@@ -1,4 +1,4 @@
-import { hostKey, hostStorageKey } from '../host-context'
+import { getActiveHostId, hostKey, hostStorageKey } from '../host-context'
 
 /**
  * Browser stub for `@tauri-apps/plugin-store`.
@@ -114,14 +114,16 @@ export class Store {
   async clear(): Promise<void> {
     if (!hasLocalStorage()) return
     try {
-      migrateNamespace(this.namespace)
       const prefix = hostKey(`${STORAGE_PREFIX}${escapeNamespace(this.namespace)}::`)
       // Collect first, then remove — mutating `localStorage` while iterating by
       // index would shift indices and skip entries.
       const toRemove: string[] = []
       for (let i = 0; i < localStorage.length; i++) {
         const stored = localStorage.key(i) ?? ''
-        if (stored.startsWith(prefix)) toRemove.push(stored)
+        const legacyPrefix = `${STORAGE_PREFIX}${escapeNamespace(this.namespace)}::`
+        const ownsLegacy = localStorage.getItem('troupe-legacy-host') === getActiveHostId()
+        if (stored.startsWith(prefix) || (ownsLegacy && stored.startsWith(legacyPrefix)))
+          toRemove.push(stored)
       }
       for (const k of toRemove) localStorage.removeItem(k)
     } catch {

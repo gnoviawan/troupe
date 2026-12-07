@@ -69,5 +69,15 @@ export function hostStorageKey(storage: Storage, key: string): string {
       )
     })
   }
+  try {
+    if (
+      storage.getItem(target) === null &&
+      storage.getItem('troupe-legacy-host') === activeHostId &&
+      storage.getItem(key) !== null
+    )
+      return key
+  } catch {
+    // Callers retain their memory fallback when storage cannot be read.
+  }
   return target
 }

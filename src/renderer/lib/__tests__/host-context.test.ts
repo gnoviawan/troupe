@@ -88,3 +88,18 @@ it('skips migration without Web Locks', async () => {
     Object.defineProperty(navigator, 'locks', { configurable: true, value: locks })
   }
 })
+
+it('keeps an owning host legacy journal readable while copying fails', async () => {
+  setActiveHostId('A')
+  sessionStorage.setItem('troupe-legacy-host', 'A')
+  sessionStorage.setItem('journal', 'pending-id-1')
+  const write = sessionStorage.setItem.bind(sessionStorage)
+  const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation((key, value) => {
+    if (key === 'troupe-host:A:journal') throw new Error('quota')
+    write(key, value)
+  })
+  expect(hostStorageKey(sessionStorage, 'journal')).toBe('journal')
+  await migrateHostStorage(sessionStorage, 'journal').catch(() => {})
+  expect(sessionStorage.getItem(hostStorageKey(sessionStorage, 'journal'))).toBe('pending-id-1')
+  spy.mockRestore()
+})
