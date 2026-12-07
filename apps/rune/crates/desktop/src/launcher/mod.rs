@@ -202,9 +202,14 @@ fn config(paths: &Paths, base_url: String, token: Option<String>, own: bool) -> 
         client_instance_id: format!("troupe-rune-{pid}-{nanos:x}"),
         seed: (u64::from(pid) << 32) | u64::from(nanos),
         host_local,
-        device: Some(client::DeviceAuth::new(Arc::new(
-            client::device::native_file::FileDeviceStore::new(&paths.launcher_dir),
-        ))),
+        // The host-local desktop credential is a separate, stronger trust boundary.
+        // Signed remote-device enrollment would not inherit it, so the app's own
+        // server keeps legacy host-local auth; attached/remote hosts use device auth.
+        device: (!own).then(|| {
+            client::DeviceAuth::new(Arc::new(
+                client::device::native_file::FileDeviceStore::new(&paths.launcher_dir),
+            ))
+        }),
     }
 }
 

@@ -156,6 +156,17 @@ fn a_managed_server_runs_in_desktop_mode_and_watches_the_app() {
 }
 
 #[test]
+fn the_apps_own_server_keeps_host_local_auth_while_remote_hosts_use_device_auth() {
+    let paths = paths("device-auth-choice");
+    let own = super::config(&paths, "http://127.0.0.1:8080".into(), Some("token".into()), true);
+    assert!(own.host_local.is_some());
+    assert!(own.device.is_none(), "host-local auth must not be demoted to a view-only remote device");
+    let attached = super::config(&paths, "http://host.example:8080".into(), Some("token".into()), false);
+    assert!(attached.host_local.is_none());
+    assert!(attached.device.is_some());
+}
+
+#[test]
 fn the_host_local_credential_is_read_fresh_and_trimmed() {
     let paths = paths("credential");
     assert_eq!(process::read_host_local_token(&paths), None);
