@@ -25,17 +25,6 @@ export function setActiveHostId(id: string): void {
   } catch {
     /* Offline namespace selection still works for this page. */
   }
-  if (id !== 'local' && typeof window !== 'undefined') {
-    for (const kind of ['localStorage', 'sessionStorage'] as const) {
-      try {
-        const storage = window[kind]
-        if (storage.getItem('troupe-legacy-host') === null)
-          storage.setItem('troupe-legacy-host', id)
-      } catch {
-        /* Storage may be disabled; memory namespaces remain available. */
-      }
-    }
-  }
   for (const listener of listeners) listener()
 }
 
@@ -46,28 +35,39 @@ export function onHostChange(listener: () => void): () => void {
   }
 }
 
-/** Claim legacy data before copying: a failed copy can only be retried by its owner. */
+/** Migration is serialized across tabs; without Web Locks legacy data stays intact. */
+export async function migrateHostStorage(
+  storage: Storage,
+  key: string,
+  hostId = activeHostId
+): Promise<void> {
+  if (hostId === 'local' || typeof navigator === 'undefined' || !navigator.locks) return
+  await navigator.locks.request('troupe-legacy-host-migration', () => {
+    const target = hostKey(key, hostId)
+    const claim = 'troupe-legacy-host'
+    const owner = storage.getItem(claim)
+    if (owner !== null && owner !== hostId) return
+    const legacy = storage.getItem(key)
+    if (legacy === null || storage.getItem(target) !== null) return
+    storage.setItem(claim, hostId)
+    storage.setItem(target, legacy)
+    if (storage.getItem(target) === legacy && storage.getItem(key) === legacy)
+      storage.removeItem(key)
+  })
+}
+
 export function hostStorageKey(storage: Storage, key: string): string {
   const target = hostKey(key)
-  if (target === key) return key
-  const claim = 'troupe-legacy-host'
-  try {
-    const owner = storage.getItem(claim)
-    if (owner !== null && owner !== activeHostId) return target
-    storage.setItem(claim, activeHostId)
-    const legacy = storage.getItem(key)
-    if (legacy !== null) {
-      if (storage.getItem(target) === null) storage.setItem(target, legacy)
-      storage.removeItem(key)
-    }
-  } catch {
-    void import('./log-api').then(({ logFrontendError }) =>
-      logFrontendError({
-        level: 'warn',
-        source: 'host-context',
-        message: 'Host cache migration failed; legacy data retained for retry'
-      })
-    )
+  if (target !== key) {
+    void migrateHostStorage(storage, key).catch(() => {
+      void import('./log-api').then(({ logFrontendError }) =>
+        logFrontendError({
+          level: 'warn',
+          source: 'host-context',
+          message: 'Host cache migration failed; legacy data retained for retry'
+        })
+      )
+    })
   }
   return target
 }

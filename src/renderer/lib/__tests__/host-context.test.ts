@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { findUnresolvedCommand, openCommand } from '../command-journal'
-import { hostKey, hostStorageKey, setActiveHostId } from '../host-context'
+import { hostKey, hostStorageKey, migrateHostStorage, setActiveHostId } from '../host-context'
 import { getTabFocusedSessionId, setTabFocusedSessionId } from '../web-tab-session'
 
 vi.mock('../log-api', () => ({ logFrontendError: vi.fn() }))
+vi.stubGlobal('navigator', {
+  locks: { request: async (_name: string, callback: () => void) => callback() }
+})
 afterEach(() => {
   setActiveHostId('local')
   sessionStorage.clear()
@@ -24,20 +27,20 @@ describe('host context', () => {
     expect(findUnresolvedCommand('send', 'c1')?.commandId).toBe(entry.commandId)
     expect(getTabFocusedSessionId()).toBe('c1')
   })
-  it('moves legacy data once to the first host', () => {
+  it('moves legacy data once to the first host', async () => {
     sessionStorage.setItem('cache', 'messages-c1')
     setActiveHostId('A')
     expect(hostStorageKey(sessionStorage, 'cache')).toBe('troupe-host:A:cache')
-    hostStorageKey(sessionStorage, 'cache')
+    await migrateHostStorage(sessionStorage, 'cache')
     expect(sessionStorage.getItem('troupe-host:A:cache')).toBe('messages-c1')
     expect(sessionStorage.getItem('cache')).toBeNull()
     setActiveHostId('B')
-    hostStorageKey(sessionStorage, 'cache')
+    await migrateHostStorage(sessionStorage, 'cache')
     expect(sessionStorage.getItem('troupe-host:B:cache')).toBeNull()
   })
 })
 
-it('retains the original when a namespace copy fails and retries only for its owner', () => {
+it('retains the original when a namespace copy fails and retries only for its owner', async () => {
   sessionStorage.setItem('cache', 'legacy')
   setActiveHostId('A')
   const write = sessionStorage.setItem.bind(sessionStorage)
@@ -45,13 +48,30 @@ it('retains the original when a namespace copy fails and retries only for its ow
     if (key === 'troupe-host:A:cache') throw new Error('quota')
     write(key, value)
   })
-  hostStorageKey(sessionStorage, 'cache')
+  await migrateHostStorage(sessionStorage, 'cache').catch(() => {})
   expect(sessionStorage.getItem('cache')).toBe('legacy')
   spy.mockRestore()
   setActiveHostId('B')
-  hostStorageKey(sessionStorage, 'cache')
+  await migrateHostStorage(sessionStorage, 'cache').catch(() => {})
   expect(sessionStorage.getItem('troupe-host:B:cache')).toBeNull()
   setActiveHostId('A')
-  hostStorageKey(sessionStorage, 'cache')
+  await migrateHostStorage(sessionStorage, 'cache').catch(() => {})
   expect(sessionStorage.getItem('troupe-host:A:cache')).toBe('legacy')
+})
+
+it('preserves newer legacy data when target already exists', async () => {
+  sessionStorage.setItem('cache', 'newer')
+  sessionStorage.setItem('troupe-host:A:cache', 'older')
+  await migrateHostStorage(sessionStorage, 'cache', 'A')
+  expect(sessionStorage.getItem('cache')).toBe('newer')
+  expect(sessionStorage.getItem('troupe-host:A:cache')).toBe('older')
+})
+it('claims legacy data for exactly one concurrent host', async () => {
+  sessionStorage.setItem('cache', 'literal transcript')
+  await Promise.all([
+    migrateHostStorage(sessionStorage, 'cache', 'A'),
+    migrateHostStorage(sessionStorage, 'cache', 'B')
+  ])
+  expect(sessionStorage.getItem('troupe-host:A:cache')).toBe('literal transcript')
+  expect(sessionStorage.getItem('troupe-host:B:cache')).toBeNull()
 })
