@@ -40,6 +40,7 @@ import {
   listUnresolvedCommands,
   markOutcomeUnknown,
   openCommand,
+  prepareCommandJournal,
   resolveCommand
 } from './command-journal'
 import { getActiveHostId, onHostChange } from './host-context'
@@ -215,6 +216,11 @@ function dropSuperseded(kind: string, entityKey: string, keep: string): void {
  */
 export async function runCommand<T>(options: RunCommandOptions<T>): Promise<CommandRun<T>> {
   const runHost = { id: getActiveHostId() }
+  const preparation = prepareCommandJournal()
+  if (preparation) {
+    await preparation
+    if (getActiveHostId() !== runHost.id) await waitForHost(runHost.id)
+  }
   activeRunOrigins.add(runHost)
   const runSet = activeRuns
   const { commandId, reused } = claimCommandId(

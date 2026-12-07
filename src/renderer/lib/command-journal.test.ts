@@ -8,6 +8,7 @@ import {
   findUnresolvedCommand,
   listUnresolvedCommands,
   openCommand,
+  prepareCommandJournal,
   resolveCommand
 } from './command-journal'
 import { setActiveHostId } from './host-context'
@@ -179,7 +180,41 @@ it('keeps the first-host pending id while the storage migration lock is delayed'
   expect(sessionStorage.getItem('troupe-host:journal-lock-A:termul.commandJournal')).toBeNull()
   expect(findUnresolvedCommand('close_session', 'delayed-c1')?.commandId).toBe(pending.commandId)
   setActiveHostId('journal-lock-B')
-  expect(findUnresolvedCommand('close_session', 'delayed-c1')).toBeNull()
+  expect(() => findUnresolvedCommand('close_session', 'delayed-c1')).toThrow('migration')
+  if (originalLocks) Object.defineProperty(navigator, 'locks', originalLocks)
+  else Reflect.deleteProperty(navigator, 'locks')
+  setActiveHostId('local')
+  __clearCommandJournalForTesting()
+})
+
+it('awaits unclaimed legacy ownership after reload before journal access', async () => {
+  setActiveHostId('local')
+  __clearCommandJournalForTesting()
+  const pending = openCommand('close_session', 'reload-c1')
+  setActiveHostId('journal-reloaded-A')
+  __resetCommandJournalForTesting()
+  const originalLocks = Object.getOwnPropertyDescriptor(navigator, 'locks')
+  const callbacks: Array<() => void> = []
+  Object.defineProperty(navigator, 'locks', {
+    configurable: true,
+    value: {
+      request: (_name: string, callback: () => void) =>
+        new Promise<void>((resolve) => {
+          callbacks.push(() => {
+            callback()
+            resolve()
+          })
+        })
+    }
+  })
+  const prepared = prepareCommandJournal()
+  expect(prepared).toBeInstanceOf(Promise)
+  expect(() => findUnresolvedCommand('close_session', 'reload-c1')).toThrow('migration')
+  expect(() => openCommand('close_session', 'reload-c1')).toThrow('migration')
+  expect(sessionStorage.getItem('troupe-host:journal-reloaded-A:termul.commandJournal')).toBeNull()
+  for (const callback of callbacks) callback()
+  await prepared
+  expect(findUnresolvedCommand('close_session', 'reload-c1')?.commandId).toBe(pending.commandId)
   if (originalLocks) Object.defineProperty(navigator, 'locks', originalLocks)
   else Reflect.deleteProperty(navigator, 'locks')
   setActiveHostId('local')

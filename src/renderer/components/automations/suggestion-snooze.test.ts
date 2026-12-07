@@ -44,3 +44,40 @@ it('restores host memory-only snoozes after a quota failure', () => {
   expect(useSuggestionSnoozes.getState().until).toEqual({ 'c1:memory': 86401000 })
   denied.mockRestore()
 })
+
+it('reloads migrated snoozes before applying a write while ownership is pending', async () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(0)
+  localStorage.clear()
+  localStorage.setItem('termul.automation-suggestion-snoozes', '{"legacy:f":86400000}')
+  const originalLocks = Object.getOwnPropertyDescriptor(navigator, 'locks')
+  const callbacks: Array<() => void> = []
+  Object.defineProperty(navigator, 'locks', {
+    configurable: true,
+    value: {
+      request: (_name: string, callback: () => void) =>
+        new Promise<void>((resolve) => {
+          callbacks.push(() => {
+            callback()
+            resolve()
+          })
+        })
+    }
+  })
+  setActiveHostId('snooze-migration-A')
+  useSuggestionSnoozes.getState().snooze('new', 'f', 1000)
+  expect(
+    localStorage.getItem('troupe-host:snooze-migration-A:termul.automation-suggestion-snoozes')
+  ).toBeNull()
+  for (const callback of callbacks) callback()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(useSuggestionSnoozes.getState().until).toEqual({ 'legacy:f': 86400000, 'new:f': 86401000 })
+  expect(
+    JSON.parse(
+      localStorage.getItem('troupe-host:snooze-migration-A:termul.automation-suggestion-snoozes') ??
+        '{}'
+    )
+  ).toEqual({ 'legacy:f': 86400000, 'new:f': 86401000 })
+  if (originalLocks) Object.defineProperty(navigator, 'locks', originalLocks)
+  else Reflect.deleteProperty(navigator, 'locks')
+})

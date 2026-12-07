@@ -601,3 +601,40 @@ it('adopts a detached command when the first handshake identifies its host', asy
   __resetCommandEngineForTesting()
   vi.useRealTimers()
 })
+
+it('waits for legacy ownership after reload and resends the existing id', async () => {
+  setActiveHostId('local')
+  sessionStorage.clear()
+  __resetCommandJournalForTesting()
+  __resetCommandEngineForTesting()
+  const legacy = openCommand('close_session', 'reload-close')
+  setActiveHostId('engine-reload-A')
+  __resetCommandJournalForTesting()
+  const originalLocks = Object.getOwnPropertyDescriptor(navigator, 'locks')
+  const callbacks: Array<() => void> = []
+  Object.defineProperty(navigator, 'locks', {
+    configurable: true,
+    value: {
+      request: (_name: string, callback: () => void) =>
+        new Promise<void>((resolve) => {
+          callbacks.push(() => {
+            callback()
+            resolve()
+          })
+        })
+    }
+  })
+  const send = vi.fn(async () => 'closed')
+  const pending = runCommand({ kind: 'close_session', entityKey: 'reload-close', send })
+  expect(send).not.toHaveBeenCalled()
+  for (const callback of callbacks) callback()
+  const result = await pending
+  expect(result.commandId).toBe(legacy.commandId)
+  expect(result.resent).toBe(true)
+  expect(send).toHaveBeenCalledTimes(1)
+  if (originalLocks) Object.defineProperty(navigator, 'locks', originalLocks)
+  else Reflect.deleteProperty(navigator, 'locks')
+  setActiveHostId('local')
+  __resetCommandEngineForTesting()
+  sessionStorage.clear()
+})

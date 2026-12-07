@@ -1,4 +1,10 @@
-import { getActiveHostId, hostStorageKey, onHostChange } from './host-context'
+import {
+  getActiveHostId,
+  hostKey,
+  hostStorageKey,
+  migrateHostStorage,
+  onHostChange
+} from './host-context'
 /**
  * Command journal (AD-5/AD-6): the client-side record of mutating commands
  * that were SENT but have not resolved yet.
@@ -104,12 +110,40 @@ function isEntry(value: unknown): value is CommandJournalEntry {
   )
 }
 
+function needsMigration(storage: Storage): boolean {
+  try {
+    return (
+      getActiveHostId() !== 'local' &&
+      !!navigator.locks &&
+      storage.getItem('troupe-legacy-host') === null &&
+      storage.getItem(hostKey(COMMAND_JOURNAL_STORAGE_KEY)) === null &&
+      storage.getItem(COMMAND_JOURNAL_STORAGE_KEY) !== null
+    )
+  } catch {
+    return false
+  }
+}
+
+/** Await ownership before a retry decides whether it needs a fresh command id. */
+export function prepareCommandJournal(): Promise<void> | undefined {
+  const storage = safeStorage()
+  if (!storage || memoryAuthoritative || !needsMigration(storage)) return
+  return migrateHostStorage(storage, COMMAND_JOURNAL_STORAGE_KEY).catch(() => {
+    warnFallback('read')
+    if (needsMigration(storage)) throw new Error('Command journal migration is still pending')
+  })
+}
+
 function load(): CommandJournalEntry[] {
   if (memoryAuthoritative) return memoryEntries
   const storage = safeStorage()
   if (!storage) {
     warnFallback('read')
     return memoryEntries
+  }
+  if (needsMigration(storage)) {
+    void prepareCommandJournal()?.catch(() => {})
+    throw new Error('Command journal migration must complete before access')
   }
   try {
     const raw = storage.getItem(hostStorageKey(storage, COMMAND_JOURNAL_STORAGE_KEY))
