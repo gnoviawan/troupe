@@ -61,9 +61,9 @@ describe('RailAgentStack', () => {
   it('cuts each front glyph out of the row surface at rest, on hover and when open', () => {
     const { container } = render(<RailAgentStack ids={ids(2)} />)
     expect(container.querySelector('span.absolute.rounded-full')).toHaveClass(
-      'bg-background',
-      'group-hover/rail-chat:bg-row-hover-solid',
-      'group-data-[state=open]/rail-chat:bg-row-hover-solid',
+      'bg-rail-ground',
+      'group-hover/rail-chat:bg-[var(--rail-row-hover-solid)]',
+      'group-data-[state=open]/rail-chat:bg-[var(--rail-row-hover-solid)]',
       '[[data-open]_&]:!bg-[var(--keycap-fill)]',
       '[[data-rail-surface]_&]:[[data-open]_&]:!bg-[var(--rail-keycap-fill)]'
     )

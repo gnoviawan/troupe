@@ -2,6 +2,7 @@ import type { ToolCall } from '@/lib/acp-api'
 import type { AgentSwitchRecord } from '@/lib/acp-history-persistence'
 import { isPlanToolCall, stripTermulPlanFences } from '@/lib/plan-session'
 import type { AgentReloadMark, ChatMessage } from '@/stores/acp-store'
+import { subagentDispatchId, subagentStartRunId } from './tool-call-results'
 import { isSubagentCall, type ParentTurn } from './tool-call-summary'
 
 export type TimelineItem =
@@ -92,6 +93,10 @@ export function buildTimeline(
     if (isPlanToolCall(tool)) return
     // A subagent's own tool calls show inside its dispatch card's details.
     if (tool.parentToolCallId && callIds.has(tool.parentToolCallId)) return
+    // The agent's `subagent_start` call and the host's card for the run it
+    // launched are one sub-agent: the card stands for both.
+    const run = subagentStartRunId(tool)
+    if (run !== null && callIds.has(subagentDispatchId(run))) return
     stamped.push({
       item: { kind: 'tool', key: tool.toolCallId, tool },
       seq: typeof tool.seq === 'number' ? tool.seq : undefined,

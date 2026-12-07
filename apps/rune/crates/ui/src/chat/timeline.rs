@@ -186,6 +186,11 @@ fn build(messages: &[ChatMessage], tools: &[Object], switches: &[Value]) -> Vec<
         if str_field(tool, "parentToolCallId").is_some_and(|p| ids.contains(p)) {
             continue;
         }
+        // The agent's `subagent_start` call and the host's card for the run it launched are one
+        // sub-agent: the card stands for both.
+        if super::tool_results::subagent_start_run_id(tool).is_some_and(|run| ids.contains(super::tool_results::subagent_dispatch_id(&run).as_str())) {
+            continue;
+        }
         stamped.push(Stamped {
             entry: Entry::Tool(i),
             seq: num(tool, "seq"),
