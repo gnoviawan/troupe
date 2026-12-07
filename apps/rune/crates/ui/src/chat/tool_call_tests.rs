@@ -196,7 +196,7 @@ mod drawn {
     fn an_answered_ask_user_keeps_its_question_and_answers_on_the_row() {
         let ask = |status: &str, output: Value| json!({ "toolCallId": "x", "kind": "other", "title": "mcp__troupe__ask_user", "status": status, "rawInput": { "question": "Which branch?" }, "rawOutput": output });
         let answered = json!([{ "type": "text", "text": "{\"answers\":[\"main\"],\"free_text\":\"and dev\",\"cancelled\":false}" }]);
-        let (rt, _) = draw(ask("completed", answered.clone()), None, None, false);
+        let (rt, _) = draw(ask("completed", answered), None, None, false);
         let shown = texts(&rt);
         assert!(shown.contains(&"Asked Which branch?".to_owned()), "{shown:?}");
         assert!(shown.contains(&"Answered main, and dev".to_owned()), "{shown:?}");
