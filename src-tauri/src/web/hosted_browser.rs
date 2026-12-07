@@ -169,7 +169,6 @@ pub async fn conformance_host(
         true,
         perimeter,
     ));
-    // Cold first launch on Linux can exceed ACTION_NEW_TAB's 15s budget.
     if let Err(error) = source.browser_for("conformance", &DataStore::Global).await {
         tracing::warn!(
             target: "termul::web::hosted_browser",

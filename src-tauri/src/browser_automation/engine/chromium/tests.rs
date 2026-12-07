@@ -268,6 +268,7 @@ async fn prewarming_global_store_reuses_agent_browser_for_global_and_ephemeral_t
         return;
     };
     let profiles = tempfile::tempdir().unwrap();
+    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(profiles.path(), std::fs::Permissions::from_mode(0o700)).unwrap();

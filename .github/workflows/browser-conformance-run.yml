@@ -84,7 +84,6 @@ jobs:
         run: ./tests/browser_conformance/build-windows-tests.ps1 --features conformance --test browser_conformance
 
       - name: Browser conformance
-        if: ${{ !cancelled() }}
         working-directory: src-tauri
         shell: bash
         env:
