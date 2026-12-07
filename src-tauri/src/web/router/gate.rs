@@ -49,6 +49,7 @@ async fn effective_peer(mut request: Request, next: Next) -> Response {
         return next.run(request).await;
     }
     if let Some(info) = request.extensions().get::<ConnectInfo<SocketAddr>>().copied() {
+        request.extensions_mut().insert(capabilities::TransportPeer(info.0));
         let peer = capabilities::effective_peer(info.0, request.headers());
         request.extensions_mut().insert(ConnectInfo(peer));
     }

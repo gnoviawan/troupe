@@ -525,3 +525,11 @@ pub(crate) fn effective_peer(peer: SocketAddr, headers: &HeaderMap) -> SocketAdd
         peer
     }
 }
+
+/// Socket identity retained only for admission to ungated read surfaces.
+#[derive(Clone, Copy)]
+pub(crate) struct TransportPeer(pub SocketAddr);
+
+pub(crate) fn transport_peer(parts: &axum::http::request::Parts, fallback: SocketAddr) -> SocketAddr {
+    parts.extensions.get::<TransportPeer>().map_or(fallback, |peer| peer.0)
+}

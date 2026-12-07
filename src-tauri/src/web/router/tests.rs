@@ -2460,3 +2460,26 @@ async fn proxy_peer_boundary_applies_without_a_token_gate() {
         assert_eq!(body.as_ref(), expected.as_bytes());
     }
 }
+
+#[tokio::test]
+async fn proxied_ungated_automation_reads_keep_admission_but_writes_are_refused() {
+    for header in ["cf-connecting-ip", "x-forwarded-for"] {
+        let flags = crate::web::capabilities::WriteFlags {
+            allow_remote_writes: false,
+            shared_live_writes_denied: false,
+        };
+        let routes = crate::web::automation_api::automation_router::<()>(
+            crate::web::automation_api::AutomationRouteState {
+                service: None, token_gated: false, write_flags: flags,
+            });
+        let app = super::gate::maybe_gate_api(None, None, flags, routes);
+        for (method, expected) in [("GET", StatusCode::SERVICE_UNAVAILABLE), ("POST", StatusCode::FORBIDDEN)] {
+            let response = app.clone().oneshot(Request::builder()
+                .method(method).uri("/api/automations?projectId=test")
+                .header(header, "127.0.0.1").header("content-type", "application/json")
+                .extension(ConnectInfo("127.0.0.1:1234".parse::<SocketAddr>().unwrap()))
+                .body(Body::from(r#"{"projectId":"test","name":"test"}"#)).unwrap()).await.unwrap();
+            assert_eq!(response.status(), expected);
+        }
+    }
+}
