@@ -124,19 +124,22 @@ pub fn app_data_dir(identifier: &str) -> Option<PathBuf> {
 }
 
 pub(crate) fn log_line(data_dir: &Path, line: &str) {
+    let _ = try_log_line(data_dir, line);
+}
+
+/// [`log_line`] for a caller that must know whether the line was written.
+pub(crate) fn try_log_line(data_dir: &Path, line: &str) -> std::io::Result<()> {
     let dir = rune_root(data_dir);
-    let _ = fs::create_dir_all(&dir);
-    if let Ok(mut file) = fs::OpenOptions::new()
+    fs::create_dir_all(&dir)?;
+    let mut file = fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(dir.join(LOG_FILE))
-    {
-        let secs = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or_default();
-        let _ = writeln!(file, "{secs} pid {} {line}", std::process::id());
-    }
+        .open(dir.join(LOG_FILE))?;
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or_default();
+    writeln!(file, "{secs} pid {} {line}", std::process::id())
 }
 
 /// Why this app opened instead of Rune, for the toast.

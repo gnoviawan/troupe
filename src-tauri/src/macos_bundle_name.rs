@@ -309,13 +309,23 @@ pub(crate) fn log_outcome(outcome: &Outcome, identifier: &str) {
 /// [`Outcome::Stranded`]): append the line to the handoff log in the app data
 /// folder (`rune/handoff.log`), then drop the rename marker.
 pub(crate) fn record_without_logger(outcome: &Outcome, identifier: &str) {
-    if let (Some((_, line)), Some(dir)) = (
-        message(outcome),
-        crate::rune_handoff::app_data_dir(identifier),
-    ) {
-        crate::rune_handoff::log_line(&dir, &line);
+    if let Some(dir) = crate::rune_handoff::app_data_dir(identifier) {
+        record_in(outcome, &dir);
     }
-    forget_rename(outcome, identifier);
+}
+
+/// [`record_without_logger`] for a known app data folder. The rename marker
+/// is dropped only once the line is written, so a start whose write failed
+/// leaves it for the next start to record.
+pub(crate) fn record_in(outcome: &Outcome, data_dir: &Path) {
+    let Some((_, line)) = message(outcome) else {
+        return;
+    };
+    if crate::rune_handoff::try_log_line(data_dir, &line).is_ok()
+        && matches!(outcome, Outcome::Renamed { .. })
+    {
+        clear_marker(data_dir);
+    }
 }
 
 fn forget_rename(outcome: &Outcome, identifier: &str) {

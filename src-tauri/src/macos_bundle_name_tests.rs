@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::macos_bundle_name::{
-    bundle_root, clear_marker, message, plan, read_marker, renamed_from, write_marker, Outcome,
-    Plan,
+    bundle_root, clear_marker, message, plan, read_marker, record_in, renamed_from, write_marker,
+    Outcome, Plan,
 };
 
 const LEGACY_EXE: &str = "/Applications/Termul Manager.app/Contents/MacOS/troupe";
@@ -167,4 +167,35 @@ fn every_recorded_outcome_has_a_line() {
         message(&Outcome::Skipped("x".into())),
         Some((false, _))
     ));
+}
+
+#[test]
+fn recording_a_rename_drops_the_marker_only_after_the_line_is_written() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let data_dir = dir.path().join("com.termul-manager.app");
+    let from = Path::new("/Applications/Termul Manager.app");
+    let renamed = Outcome::Renamed {
+        from: from.display().to_string(),
+    };
+
+    // The handoff log folder cannot be created: a file sits at its path.
+    write_marker(&data_dir, from);
+    let rune_dir = crate::rune_handoff::rune_root(&data_dir);
+    std::fs::write(&rune_dir, "not a folder").expect("block the log folder");
+    record_in(&renamed, &data_dir);
+    assert_eq!(
+        read_marker(&data_dir).as_deref(),
+        Some(from),
+        "a failed write keeps the marker for the next start"
+    );
+
+    // Once the log can be written, the line lands and the marker goes.
+    std::fs::remove_file(&rune_dir).expect("unblock the log folder");
+    record_in(&renamed, &data_dir);
+    assert_eq!(read_marker(&data_dir), None);
+    let log = std::fs::read_to_string(rune_dir.join("handoff.log")).expect("handoff log");
+    assert!(
+        log.contains("[bundle] renamed /Applications/Termul Manager.app to Troupe.app"),
+        "{log}"
+    );
 }
