@@ -119,6 +119,7 @@ fn build(launch: Launch, control: Option<&Control>, paths: &Paths) -> rune::App<
     window::track(&paths.window_file());
     troupe_app::set_notifier(services::notify_notice);
     troupe_app::set_explorer_openers(troupe_app::ExplorerOpeners { open_external: services::open_external, reveal: services::reveal_path });
+    troupe_app::install_remote_hosts_dir(&paths.launcher_dir);
     let mut spec = troupe_app::spec(launch);
     spec.size = window::DEFAULT_SIZE;
     spec.min_size = Some(window::MIN_SIZE);

@@ -25,6 +25,7 @@ base64 = "0.22"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+dirs = "6"
 troupe-canvas = { path = "../canvas" }
 # The local time zone for the phone Recents times (`clock`: the system zone, nothing else).
 chrono = { version = "0.4", default-features = false, features = ["clock"] }

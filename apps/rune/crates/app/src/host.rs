@@ -171,6 +171,14 @@ mod imp {
         }
 
         pub fn connect(config: Config, wake: Waker) -> Host {
+            Self::connect_with_race(config, wake, None)
+        }
+
+        pub fn connect_with_race(
+            config: Config,
+            wake: Waker,
+            race: Option<client::raced_ws::RouteRaceConfig>,
+        ) -> Host {
             let (commands, inbox) = mpsc::channel::<ws::Command>();
             let (outbox, outputs) = mpsc::channel();
             let url = config.base_url.clone();
@@ -178,7 +186,8 @@ mod imp {
             thread::Builder::new()
                 .name("troupe-ws".into())
                 .spawn(move || {
-                    let mut driver = Driver::new(ws::WsClient::new(link_config));
+                    let machine = client::raced_ws::RacingWsClient::new(ws::WsClient::new(link_config), race);
+                    let mut driver = Driver::new(machine);
                     driver.start();
                     loop {
                         loop {
@@ -376,7 +385,7 @@ mod imp {
     use super::*;
 
     pub struct Host {
-        driver: WebDriver<ws::WsClient>,
+        driver: WebDriver<client::raced_ws::RacingWsClient>,
         queued: Vec<ws::Command>,
         started: bool,
         wake: Waker,
@@ -394,10 +403,21 @@ mod imp {
         }
 
         pub fn connect(config: Config, wake: Waker) -> Host {
+            Self::connect_with_race(config, wake, None)
+        }
+
+        pub fn connect_with_race(
+            config: Config,
+            wake: Waker,
+            race: Option<client::raced_ws::RouteRaceConfig>,
+        ) -> Host {
             log::info!("[app] connecting to {}", config.base_url);
             let notify = wake.clone();
             Host {
-                driver: WebDriver::new(ws::WsClient::new(config.clone()), Rc::new(move || notify())),
+                driver: WebDriver::new(
+                    client::raced_ws::RacingWsClient::new(ws::WsClient::new(config.clone()), race),
+                    Rc::new(move || notify()),
+                ),
                 queued: Vec::new(),
                 started: false,
                 wake,

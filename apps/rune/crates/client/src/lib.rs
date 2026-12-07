@@ -15,6 +15,8 @@ pub mod http;
 pub mod ledger;
 pub mod link;
 pub mod machine;
+pub mod raced_ws;
+pub mod route_probe;
 pub mod terminal;
 pub mod ws;
 
