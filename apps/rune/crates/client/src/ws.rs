@@ -277,6 +277,14 @@ impl WsClient {
         &self.link
     }
 
+    pub(crate) fn route_refused(&mut self, socket: Attempt, code: String, message: String, now: f64) -> Fx {
+        let mut fx = Effects::none();
+        self.link_step(LinkEvent::Opened(socket), now, &mut fx);
+        let mut fx = Effects::none();
+        self.link_step(LinkEvent::AuthRefused { socket, code, message, fatal: true }, now, &mut fx);
+        fx
+    }
+
     fn link_step(&mut self, event: LinkEvent, now: f64, fx: &mut Fx) {
         for effect in self.link.step(event, now) {
             match effect {

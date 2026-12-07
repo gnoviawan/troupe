@@ -275,6 +275,19 @@ impl RacingWsClient {
         now: f64,
         fx: &mut Effects<Effect<Output>>,
     ) {
+        if let ProbeOutput::Failed(failure) = &output
+            && failure.code.as_deref().is_some_and(|code| matches!(code.to_ascii_uppercase().as_str(),
+                "DEVICE_REVOKED" | "DEVICE_PENDING" | "DEVICE_REJECTED" | "PROTOCOL_VERSION_MISMATCH" | "UNAUTHORIZED" | "INVALID_CLIENT_IDENTITY"))
+        {
+            race.done = true;
+            for (attempt, _) in std::mem::take(&mut race.probes) {
+                fx.push(Effect::Close { socket: attempt });
+            }
+            race.urls.clear();
+            let effects = self.inner.route_refused(race.inner_socket, failure.code.clone().unwrap(), failure.message.clone(), now);
+            self.inner_effects(effects, now, fx);
+            return;
+        }
         let Some((url, event)) = race.probes.get(&external).map(|probe| {
             let url = probe.route.url.clone();
             let event = match &output {

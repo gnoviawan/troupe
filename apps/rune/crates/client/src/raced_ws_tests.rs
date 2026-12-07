@@ -206,3 +206,21 @@ fn after_a_route_reconnect_the_cursor_and_pending_command_resume_once_on_the_win
     assert_eq!(prompts.len(), 1);
     assert_eq!(prompts[0]["command_id"], "tab-1-w7-1");
 }
+
+#[test]
+fn terminal_probe_refusals_halt_and_cancel_every_probe() {
+    for code in ["DEVICE_REVOKED", "DEVICE_PENDING", "DEVICE_REJECTED", "PROTOCOL_VERSION_MISMATCH", "UNAUTHORIZED"] {
+        let mut h = Harness::new(vec![route("http://lan.local", RouteKind::Lan), route("http://tail.local", RouteKind::Tailnet)]);
+        h.step(Event::Start);
+        let socket = h.opens[0].0;
+        h.step(Event::Socket(SocketEvent::Opened(socket)));
+        h.step(Event::Socket(SocketEvent::Text(socket, challenge())));
+        let outputs = h.step(Event::Socket(SocketEvent::Text(socket, json!({"id":"route-probe-authenticate","ok":false,"err":{"code":code,"message":"refused"}}).to_string())));
+        assert!(outputs.iter().any(|o| matches!(o, Output::Status(crate::link::Status::Halted { code: actual, .. }) if actual == code)), "{code}: {outputs:?}");
+        assert_eq!(h.closes.len(), 3);
+        let opens = h.opens.len();
+        h.now = 100.0;
+        h.step(Event::Tick);
+        assert_eq!(h.opens.len(), opens);
+    }
+}
