@@ -186,7 +186,7 @@ pub(crate) fn parse_devices_args(args: &[String]) -> Result<DevicesCli, DevicesC
                 "unknown devices subcommand '{verb}'"
             )));
         }
-    }
+    };
     Ok(DevicesCli { state_dir, command })
 }
 
