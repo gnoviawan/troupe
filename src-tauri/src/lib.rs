@@ -2168,6 +2168,7 @@ pub fn run() {
             let pairing_routes: Arc<dyn web::sink::PairingRouteProvider> = remote_state.clone();
             ws_relay.set_pairing_route_provider(Some(pairing_routes));
             app.manage(remote_state);
+            ws_relay.set_push_state_dir(app_data_dir.clone());
             app.manage(Arc::new(tokio::sync::Mutex::new(Some(
                 web::push::lifecycle::PushDispatcherLease::start_on(
                     &app_data_dir,

@@ -1,5 +1,6 @@
 //! Privacy-safe host events shared by every agent transport.
 
+use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, Weak};
 
 use parking_lot::Mutex;
@@ -22,6 +23,7 @@ pub enum Kind {
 pub struct Event {
     pub id: String,
     pub host_id: Option<String>,
+    pub state_dir: Option<PathBuf>,
     pub chat: Option<String>,
     pub chat_title: Option<String>,
     pub kind: Kind,
@@ -49,6 +51,16 @@ pub fn has_listeners() -> bool {
     let mut all = listeners().lock();
     all.retain(|entry| entry.strong_count() > 0);
     !all.is_empty()
+}
+
+/// Fast-path filter so streaming events (e.g. `acp:message_chunk`) never touch
+/// persistence locks or allocate metadata.
+#[must_use]
+pub fn is_push_agent_event(name: &str) -> bool {
+    matches!(
+        name,
+        EVENT_PROMPT_COMPLETE | EVENT_PERMISSION_REQUEST | EVENT_QUESTION_REQUEST
+    )
 }
 
 pub fn now() -> u64 {
@@ -90,6 +102,16 @@ pub fn agent_event(
     payload: &serde_json::Value,
     chat_title: Option<String>,
 ) -> Option<Event> {
+    agent_event_lazy(sid, name, payload, None, || chat_title)
+}
+
+fn agent_event_lazy(
+    sid: Option<&str>,
+    name: &str,
+    payload: &serde_json::Value,
+    state_dir: Option<PathBuf>,
+    chat_title: impl FnOnce() -> Option<String>,
+) -> Option<Event> {
     let (kind, key) = match name {
         EVENT_PROMPT_COMPLETE => {
             let stop_reason = payload.get("stopReason").and_then(|value| value.as_str())?;
@@ -115,8 +137,9 @@ pub fn agent_event(
     Some(Event {
         id,
         host_id: None,
+        state_dir,
         chat,
-        chat_title,
+        chat_title: chat_title(),
         kind,
         created: now(),
         excluded_device: None,
@@ -127,12 +150,13 @@ pub fn agent(
     sid: Option<&str>,
     name: &str,
     payload: &serde_json::Value,
-    chat_title: Option<String>,
+    state_dir: Option<PathBuf>,
+    chat_title: impl FnOnce() -> Option<String>,
 ) {
-    if !has_listeners() {
+    if !is_push_agent_event(name) || !has_listeners() {
         return;
     }
-    if let Some(event) = agent_event(sid, name, payload, chat_title) {
+    if let Some(event) = agent_event_lazy(sid, name, payload, state_dir, chat_title) {
         publish(event);
     }
 }

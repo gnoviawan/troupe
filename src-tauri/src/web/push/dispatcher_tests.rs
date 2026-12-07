@@ -139,6 +139,7 @@ fn make_event(id: &str, kind: Kind, chat: Option<&str>, created: u64) -> Event {
     Event {
         id: id.to_string(),
         host_id: None,
+        state_dir: None,
         chat: chat.map(str::to_owned),
         chat_title: Some("Deploy prod".to_string()),
         kind,
@@ -197,6 +198,7 @@ async fn four_event_kinds_send_once_to_each_eligible_device() {
     dispatcher.enqueue(Event {
         id: "e-paired".to_string(),
         host_id: Some(auth.host().id.clone()),
+        state_dir: None,
         chat: None,
         chat_title: None,
         kind: Kind::DevicePaired,
@@ -558,6 +560,7 @@ async fn hide_content_payload_sent_equals_literal_json_without_chat_title() {
     dispatcher.enqueue(Event {
         id: "evt-priv".to_string(),
         host_id: None,
+        state_dir: None,
         chat: Some("chat-1".to_string()),
         chat_title: Some("Secret /etc/shadow prompt".to_string()),
         kind: Kind::PermissionNeeded,
@@ -594,6 +597,7 @@ async fn oversized_visible_payload_stays_within_3072_bytes() {
     dispatcher.enqueue(Event {
         id: "evt-big".to_string(),
         host_id: None,
+        state_dir: None,
         chat: Some("chat-1".to_string()),
         chat_title: Some("Z".repeat(5_000)),
         kind: Kind::TurnFinished,
@@ -723,4 +727,89 @@ async fn worker_loop_cancels_cleanly_on_shutdown() {
     let debug = format!("{:?}", sender.sent()[0]);
     assert!(debug.contains("[REDACTED]"));
     assert!(!debug.contains("https://8.8.8.8/p"));
+}
+
+#[tokio::test]
+async fn unsubscribed_while_queued_produces_zero_sends() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    add_device(&auth, "phone", Access::FullControl, Approval::Approved);
+    let sub_id = subscribe_device(&auth, "phone", Access::FullControl, "https://8.8.8.8/u", true);
+
+    let sender = FakeSender::delivered();
+    let clock = FakeClock::new(10_000);
+    let dispatcher = Dispatcher::with_parts(
+        Arc::clone(&auth),
+        sender.clone(),
+        clock,
+        policy_unrestricted(),
+        DispatcherConfig::default(),
+    );
+
+    dispatcher.enqueue(make_event("evt-unsub", Kind::TurnFinished, Some("c1"), 10_000));
+    assert_eq!(dispatcher.queue_len(), 1);
+
+    let principal = DevicePrincipal::Device {
+        device_id: "phone".to_string(),
+        access: Access::FullControl,
+        approval: Approval::Approved,
+    };
+    auth.push.lock().unsubscribe(&auth, &principal, &sub_id).unwrap();
+
+    assert_eq!(dispatcher.process_due().await, 0);
+    assert_eq!(sender.sent().len(), 0);
+    assert_eq!(dispatcher.stats().dropped_revoked, 1);
+}
+
+#[tokio::test]
+async fn hide_content_opt_out_while_queued_hides_chat_title_on_send() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    add_device(&auth, "phone", Access::FullControl, Approval::Approved);
+    subscribe_device(&auth, "phone", Access::FullControl, "https://8.8.8.8/opt", false);
+
+    let sender = FakeSender::delivered();
+    let clock = FakeClock::new(10_000);
+    let dispatcher = Dispatcher::with_parts(
+        Arc::clone(&auth),
+        sender.clone(),
+        clock,
+        policy_unrestricted(),
+        DispatcherConfig::default(),
+    );
+
+    dispatcher.enqueue(make_event("evt-optout", Kind::PermissionNeeded, Some("c1"), 10_000));
+    // Re-subscribe the same canonical endpoint with hideContent: true before send.
+    subscribe_device(&auth, "phone", Access::FullControl, "https://8.8.8.8/opt", true);
+
+    assert_eq!(dispatcher.process_due().await, 1);
+    let payload: Payload = serde_json::from_slice(&sender.sent()[0].payload).unwrap();
+    assert_eq!(payload.title, "Troupe");
+    assert_eq!(payload.body, "An agent needs you");
+}
+
+#[tokio::test]
+async fn cross_host_state_dir_event_is_ignored() {
+    let dir_a = tempfile::tempdir().unwrap();
+    let dir_b = tempfile::tempdir().unwrap();
+    let auth_a = RemoteAuth::shared(dir_a.path().to_path_buf()).unwrap();
+    add_device(&auth_a, "phone", Access::FullControl, Approval::Approved);
+    subscribe_device(&auth_a, "phone", Access::FullControl, "https://8.8.8.8/a", true);
+
+    let sender = FakeSender::delivered();
+    let clock = FakeClock::new(10_000);
+    let dispatcher = Dispatcher::with_parts(
+        auth_a,
+        sender.clone(),
+        clock,
+        policy_unrestricted(),
+        DispatcherConfig::default(),
+    );
+
+    let mut foreign = make_event("evt-foreign", Kind::TurnFinished, Some("c1"), 10_000);
+    foreign.state_dir = Some(dir_b.path().to_path_buf());
+    dispatcher.enqueue(foreign);
+    assert_eq!(dispatcher.queue_len(), 0);
+    assert_eq!(dispatcher.process_due().await, 0);
+    assert_eq!(sender.sent().len(), 0);
 }

@@ -669,6 +669,7 @@ impl RemoteAuth {
         crate::web::push::events::publish(crate::web::push::events::Event {
             id: format!("device-paired:{}", device.id),
             host_id: Some(self.host().id.clone()),
+            state_dir: Some(super::principal::normalized_state_dir(&self.storage_dir)),
             chat: None,
             chat_title: None,
             kind: crate::web::push::events::Kind::DevicePaired,

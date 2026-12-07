@@ -18,6 +18,7 @@ async fn lease_starts_deduplicates_per_state_dir_and_stops_cleanly() {
     events::publish(Event {
         id: "evt-idle".to_string(),
         host_id: None,
+        state_dir: Some(dir.path().to_path_buf()),
         chat: Some("chat-1".to_string()),
         chat_title: None,
         kind: Kind::TurnFinished,

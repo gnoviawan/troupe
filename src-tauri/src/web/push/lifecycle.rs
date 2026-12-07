@@ -25,7 +25,7 @@ const SHUTDOWN_DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
 
 struct ActiveHost {
     refs: usize,
-    _dispatcher: Arc<dyn Listener>,
+    dispatcher: Option<Arc<dyn Listener>>,
     cancel: CancellationToken,
     task: Option<JoinHandle<()>>,
 }
@@ -71,7 +71,7 @@ impl PushDispatcherLease {
             key.clone(),
             ActiveHost {
                 refs: 1,
-                _dispatcher: listener,
+                dispatcher: Some(listener),
                 cancel,
                 task: Some(task),
             },
@@ -87,8 +87,6 @@ impl PushDispatcherLease {
             return;
         };
         if let Some(mut entry) = release_key(&key) {
-            entry.cancel.cancel();
-            drop(entry._dispatcher);
             if let Some(mut task) = entry.task.take() {
                 if tokio::time::timeout(SHUTDOWN_DRAIN_TIMEOUT, &mut task)
                     .await
@@ -109,7 +107,12 @@ fn release_key(key: &Path) -> Option<ActiveHost> {
         entry.refs -= 1;
         return None;
     }
-    hosts.remove(key)
+    let mut entry = hosts.remove(key)?;
+    // Cancel and detach the listener while holding the lock so a replacement
+    // start() for the same state_dir cannot overlap this dispatcher.
+    entry.cancel.cancel();
+    entry.dispatcher = None;
+    Some(entry)
 }
 
 impl Drop for PushDispatcherLease {
@@ -118,7 +121,6 @@ impl Drop for PushDispatcherLease {
             return;
         };
         if let Some(mut entry) = release_key(&key) {
-            entry.cancel.cancel();
             if let Some(task) = entry.task.take() {
                 task.abort();
             }

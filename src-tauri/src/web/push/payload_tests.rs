@@ -7,6 +7,7 @@ fn sample_event(kind: Kind, chat: Option<&str>, chat_title: Option<&str>) -> Eve
     Event {
         id: "evt-1".to_string(),
         host_id: Some("host-1".to_string()),
+        state_dir: None,
         chat: chat.map(str::to_owned),
         chat_title: chat_title.map(str::to_owned),
         kind,

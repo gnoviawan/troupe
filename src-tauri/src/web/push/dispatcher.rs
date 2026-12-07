@@ -12,7 +12,7 @@ use parking_lot::Mutex;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
-use crate::web::auth::principal::RemoteAuth;
+use crate::web::auth::principal::{normalized_state_dir, RemoteAuth};
 use crate::web::auth::registry::{Access, Approval, DeviceOrigin, DeviceRegistry};
 use crate::web::host_policy::{self, RemotePolicy};
 
@@ -202,6 +202,13 @@ impl AuthSource {
             }
         }
     }
+
+    fn normalized_dir(&self) -> PathBuf {
+        match self {
+            Self::Direct(auth) => normalized_state_dir(&auth.storage_dir),
+            Self::LazyDir { dir, .. } => normalized_state_dir(dir),
+        }
+    }
 }
 
 struct QueuedJob {
@@ -230,7 +237,13 @@ impl DispatcherState {
             self.stats.dropped_full += 1;
             return;
         }
-        while self.queue.len() >= max_queue_len {
+        let pos = self
+            .queue
+            .iter()
+            .position(|existing| existing.enqueued_seq > job.enqueued_seq)
+            .unwrap_or(self.queue.len());
+        self.queue.insert(pos, job);
+        while self.queue.len() > max_queue_len {
             self.queue.pop_front();
             self.stats.dropped_full += 1;
             tracing::warn!(
@@ -238,12 +251,6 @@ impl DispatcherState {
                 "push queue full; dropped oldest queued notification"
             );
         }
-        let pos = self
-            .queue
-            .iter()
-            .position(|existing| existing.enqueued_seq > job.enqueued_seq)
-            .unwrap_or(self.queue.len());
-        self.queue.insert(pos, job);
     }
 
     fn record_seen(&mut self, key: (String, String, String), expires_at: u64, now_ms: u64) {
@@ -349,6 +356,11 @@ impl Dispatcher {
     }
 
     pub fn enqueue(&self, event: Event) {
+        if let Some(dir) = event.state_dir.as_deref() {
+            if normalized_state_dir(dir) != self.auth.normalized_dir() {
+                return;
+            }
+        }
         if (self.policy)().is_off() {
             self.state.lock().stats.dropped_policy_off += 1;
             return;
@@ -494,6 +506,76 @@ impl Dispatcher {
             .max(1)
     }
 
+    fn live_subscription(
+        auth: &RemoteAuth,
+        job: &QueuedJob,
+        now_ms: u64,
+    ) -> Option<Subscription> {
+        let registry = auth.registry.read();
+        if auth.host().id != job.host_id
+            || auth.host().generation != job.identity_generation
+            || !device_is_eligible(
+                &registry,
+                &job.host_id,
+                job.identity_generation,
+                &job.subscription.device_id,
+                job.event.kind,
+                job.event.excluded_device.as_deref(),
+            )
+        {
+            return None;
+        }
+        Stored::load(&auth.storage_dir, job.identity_generation)
+            .ok()
+            .and_then(|stored| {
+                stored
+                    .active_at(&registry, now_ms)
+                    .into_iter()
+                    .find(|sub| {
+                        sub.id == job.subscription.id && sub.device_id == job.subscription.device_id
+                    })
+            })
+    }
+
+    fn requeue_retry(
+        &self,
+        auth: &RemoteAuth,
+        mut job: QueuedJob,
+        next_attempt_at: u64,
+        now_ms: u64,
+    ) {
+        if next_attempt_at >= job.expires_at {
+            self.state.lock().stats.dropped_expired += 1;
+            return;
+        }
+        if (self.policy)().is_off() {
+            self.state.lock().stats.dropped_policy_off += 1;
+            return;
+        }
+        let Some(live_sub) = Self::live_subscription(auth, &job, now_ms) else {
+            self.state.lock().stats.dropped_revoked += 1;
+            return;
+        };
+        job.subscription = live_sub;
+        let mut state = self.state.lock();
+        if job.event.kind == Kind::PermissionNeeded && job.event.chat.is_some() {
+            let superseded = state.queue.iter().any(|existing| {
+                existing.event.kind == Kind::PermissionNeeded
+                    && existing.subscription.id == job.subscription.id
+                    && existing.event.chat == job.event.chat
+                    && existing.enqueued_seq > job.enqueued_seq
+            });
+            if superseded {
+                state.stats.collapsed += 1;
+                return;
+            }
+        }
+        job.attempts = job.attempts.saturating_add(1);
+        job.next_attempt_at = next_attempt_at;
+        state.stats.retried += 1;
+        state.insert_ordered(job, self.config.max_queue_len);
+    }
+
     /// Process every queued notification whose scheduled attempt time is at or
     /// before the current clock. Returns the number of sender attempts made.
     pub async fn process_due(&self) -> usize {
@@ -525,27 +607,11 @@ impl Dispatcher {
                 self.state.lock().stats.dropped_revoked += 1;
                 continue;
             };
-            let live_ok = {
-                let registry = auth.registry.read();
-                auth.host().id == job.host_id
-                    && auth.host().generation == job.identity_generation
-                    && job
-                        .subscription
-                        .expires_at
-                        .is_none_or(|expires| expires > now_ms)
-                    && device_is_eligible(
-                        &registry,
-                        &job.host_id,
-                        job.identity_generation,
-                        &job.subscription.device_id,
-                        job.event.kind,
-                        job.event.excluded_device.as_deref(),
-                    )
-            };
-            if !live_ok {
+            let Some(live_sub) = Self::live_subscription(&auth, &job, now_ms) else {
                 self.state.lock().stats.dropped_revoked += 1;
                 continue;
-            }
+            };
+            job.subscription = live_sub;
 
             let rate_deferred_to = {
                 let mut state = self.state.lock();
@@ -624,14 +690,19 @@ impl Dispatcher {
                     self.state.lock().stats.delivered += 1;
                 }
                 Ok(Outcome::Gone) => {
-                    if auth.push.lock().remove_gone(&auth, &job.subscription.id).is_err() {
-                        tracing::warn!(
-                            target: "termul::web::push",
-                            "failed to remove 404/410 push subscription"
-                        );
-                    }
+                    let removed = auth.push.lock().remove_gone(&auth, &job.subscription.id);
                     let mut state = self.state.lock();
-                    state.stats.gone_deleted += 1;
+                    match removed {
+                        Ok(true) => state.stats.gone_deleted += 1,
+                        Ok(false) => {}
+                        Err(_) => {
+                            tracing::warn!(
+                                target: "termul::web::push",
+                                "failed to remove 404/410 push subscription"
+                            );
+                            state.stats.failed += 1;
+                        }
+                    }
                     state
                         .queue
                         .retain(|pending| pending.subscription.id != job.subscription.id);
@@ -644,27 +715,11 @@ impl Dispatcher {
                         delay_ms
                     };
                     let next_attempt_at = after_ms.saturating_add(step_ms);
-                    let mut state = self.state.lock();
-                    if next_attempt_at >= job.expires_at {
-                        state.stats.dropped_expired += 1;
-                    } else {
-                        job.attempts = job.attempts.saturating_add(1);
-                        job.next_attempt_at = next_attempt_at;
-                        state.stats.retried += 1;
-                        state.insert_ordered(job, self.config.max_queue_len);
-                    }
+                    self.requeue_retry(&auth, job, next_attempt_at, after_ms);
                 }
                 Ok(Outcome::Rejected(500..=599)) => {
                     let next_attempt_at = after_ms.saturating_add(self.backoff_ms(job.attempts));
-                    let mut state = self.state.lock();
-                    if next_attempt_at >= job.expires_at {
-                        state.stats.dropped_expired += 1;
-                    } else {
-                        job.attempts = job.attempts.saturating_add(1);
-                        job.next_attempt_at = next_attempt_at;
-                        state.stats.retried += 1;
-                        state.insert_ordered(job, self.config.max_queue_len);
-                    }
+                    self.requeue_retry(&auth, job, next_attempt_at, after_ms);
                 }
                 Ok(Outcome::Rejected(code)) => {
                     tracing::warn!(
@@ -680,15 +735,7 @@ impl Dispatcher {
                         "push transport error; scheduling retry"
                     );
                     let next_attempt_at = after_ms.saturating_add(self.backoff_ms(job.attempts));
-                    let mut state = self.state.lock();
-                    if next_attempt_at >= job.expires_at {
-                        state.stats.dropped_expired += 1;
-                    } else {
-                        job.attempts = job.attempts.saturating_add(1);
-                        job.next_attempt_at = next_attempt_at;
-                        state.stats.retried += 1;
-                        state.insert_ordered(job, self.config.max_queue_len);
-                    }
+                    self.requeue_retry(&auth, job, next_attempt_at, after_ms);
                 }
             }
         }

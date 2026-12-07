@@ -60,12 +60,24 @@ fn public_address(ip: IpAddr) -> bool {
     }
 }
 
+fn parse_http_date(raw: &str) -> Option<i64> {
+    if let Ok(date) = chrono::DateTime::parse_from_rfc2822(raw) {
+        return Some(date.timestamp());
+    }
+    // RFC 9110 §5.6.7 obsolete HTTP-date formats: RFC 850 and asctime.
+    if let Ok(naive) = chrono::NaiveDateTime::parse_from_str(raw, "%A, %d-%b-%y %H:%M:%S GMT") {
+        return Some(naive.and_utc().timestamp());
+    }
+    if let Ok(naive) = chrono::NaiveDateTime::parse_from_str(raw, "%a %b %e %H:%M:%S %Y") {
+        return Some(naive.and_utc().timestamp());
+    }
+    None
+}
+
 fn parse_retry_after(retry_after: Option<&str>) -> Option<Duration> {
     let raw = retry_after?.trim();
     let secs = raw.parse::<u64>().ok().or_else(|| {
-        chrono::DateTime::parse_from_rfc2822(raw).ok().map(|date| {
-            (date.timestamp() - chrono::Utc::now().timestamp()).max(0) as u64
-        })
+        parse_http_date(raw).map(|ts| (ts - chrono::Utc::now().timestamp()).max(0) as u64)
     })?;
     Some(Duration::from_secs(secs))
 }

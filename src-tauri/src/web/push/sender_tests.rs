@@ -18,6 +18,8 @@ fn responses() {
 #[test]
 fn past_http_date_retries_immediately() {
     assert_eq!(classify(429, Some("Wed, 21 Oct 2015 07:28:00 GMT")), Outcome::RetryAfter(std::time::Duration::ZERO));
+    assert_eq!(classify(503, Some("Sunday, 06-Nov-94 08:49:37 GMT")), Outcome::RetryAfter(std::time::Duration::ZERO));
+    assert_eq!(classify(503, Some("Sun Nov  6 08:49:37 1994")), Outcome::RetryAfter(std::time::Duration::ZERO));
 }
 
 #[test]
