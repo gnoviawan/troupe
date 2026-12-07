@@ -335,6 +335,12 @@ pub struct AcpCatalogService {
     /// catalog probe cache so a catalog list does not spawn `--version` on
     /// every call.
     opencode_probe: Mutex<Option<(Instant, Option<PathBuf>)>>,
+    /// Cached Antigravity CLI PATH/`~/.gemini/bin` probe, carrying the
+    /// resolved path plus the probed CLI version. `None` inside the pair
+    /// means the last probe found no `agy` with an `acp` subcommand. Shares
+    /// [`PROBE_TTL`] with the catalog probe cache so a catalog list does not
+    /// spawn `--version` on every call.
+    antigravity_probe: Mutex<Option<(Instant, Option<(PathBuf, String)>)>>,
     forced_snapshot_fetch: ForcedSnapshotFetch,
     overlay: TroupeOverlayService,
 }
@@ -382,6 +388,7 @@ impl AcpCatalogService {
             snapshot_fetch: snapshot_fetcher(production_snapshot_delegate),
             snapshot_fetch_gate: Mutex::new(None),
             opencode_probe: Mutex::new(None),
+            antigravity_probe: Mutex::new(None),
             forced_snapshot_fetch: ForcedSnapshotFetch::default(),
         }))
     }
@@ -489,6 +496,48 @@ impl AcpCatalogService {
             }
         };
         let mut guard = self.opencode_probe.lock();
+        *guard = Some((Instant::now(), probed.clone()));
+        probed
+    }
+
+    /// When the `antigravity-acp` agent has no Troupe-managed install, attach
+    /// a local Antigravity CLI (1.5.0+, `agy acp`) found on PATH or under
+    /// `~/.gemini/bin`. A managed install already in `installed` wins and this
+    /// probe does not run.
+    pub async fn apply_external_antigravity(&self, catalog: &mut AcpCatalog) {
+        let needs_probe = catalog
+            .agents
+            .iter()
+            .any(|agent| agent.id == "antigravity-acp" && agent.installed.is_none());
+        if !needs_probe {
+            return;
+        }
+        let probe = self.cached_external_antigravity().await;
+        apply_external_antigravity_binary(catalog, probe.as_ref());
+    }
+
+    async fn cached_external_antigravity(&self) -> Option<(PathBuf, String)> {
+        {
+            let guard = self.antigravity_probe.lock();
+            if let Some((probed_at, cached)) = guard.as_ref() {
+                if probed_at.elapsed() < PROBE_TTL {
+                    return cached.clone();
+                }
+            }
+        }
+        let probed = match tokio::task::spawn_blocking(
+            crate::acp::antigravity_cli::probe_external_antigravity_cli,
+        )
+        .await
+        {
+            Ok(probe) => probe,
+            Err(_) => {
+                log::warn!("[acp-catalog] antigravity probe task failed");
+                tracing::warn!("[acp-catalog] antigravity probe task failed");
+                None
+            }
+        };
+        let mut guard = self.antigravity_probe.lock();
         *guard = Some((Instant::now(), probed.clone()));
         probed
     }
@@ -1174,6 +1223,41 @@ pub(crate) fn apply_external_opencode_binary(catalog: &mut AcpCatalog, binary: O
         command: binary.to_string_lossy().into_owned(),
         args: vec!["acp".to_string()],
         version,
+    });
+}
+
+/// Fill the `antigravity-acp` catalog row from a local Antigravity CLI.
+///
+/// A row that already has `installed` (the Troupe install manifest) is left
+/// alone. `probe == None` leaves an install-required row unchanged.
+///
+/// Deliberate deviation from [`apply_external_opencode_binary`]: the reported
+/// `version` is the PROBED CLI version, not the catalog pin. For Antigravity,
+/// `InstalledCatalogInfo.version` means "what the user actually runs" — the
+/// CLI is not a pinned archive install, so the catalog pin would misreport
+/// the binary on disk.
+pub(crate) fn apply_external_antigravity_binary(
+    catalog: &mut AcpCatalog,
+    probe: Option<&(PathBuf, String)>,
+) {
+    let Some((binary, cli_version)) = probe else {
+        return;
+    };
+    let Some(agent) = catalog
+        .agents
+        .iter_mut()
+        .find(|agent| agent.id == "antigravity-acp")
+    else {
+        return;
+    };
+    if agent.installed.is_some() {
+        return;
+    }
+    agent.status = SupportedAcpAgentStatus::Ready;
+    agent.installed = Some(InstalledCatalogInfo {
+        command: binary.to_string_lossy().into_owned(),
+        args: vec!["acp".to_string()],
+        version: cli_version.clone(),
     });
 }
 
