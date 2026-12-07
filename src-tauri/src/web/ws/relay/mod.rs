@@ -119,18 +119,18 @@ pub async fn ws_upgrade(
     ws: WebSocketUpgrade,
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    raw_peer: Option<axum::Extension<crate::web::capabilities::SocketPeer>>,
     headers: axum::http::HeaderMap,
 ) -> impl IntoResponse {
     let lease = state.connections.shutdown.admit();
     let proxied = crate::web::capabilities::names_a_proxy(&headers);
     let rate_peer = crate::web::capabilities::rate_limit_peer(
-        raw_peer.map(|p| p.0.0).unwrap_or(peer),
+        peer,
         &headers,
         state.connections.cloudflared_tunnel_active(),
     );
     // No size override: a connection cannot raise tungstenite's limits once it
     // has authenticated, so a bigger one would apply to every peer.
+    let peer = crate::web::capabilities::effective_peer(peer, &headers);
     ws.on_upgrade(move |socket| serve_socket(lease, socket, state, peer, Carrier::Ws, proxied, rate_peer))
 }
 

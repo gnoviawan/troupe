@@ -114,6 +114,7 @@ async fn a_proxied_peer_with_the_credential_never_becomes_host_local() {
     for name in PROXY_HEADERS {
         let reply = authenticate(host.port, Some(name), "phone", Some(CREDENTIAL)).await;
         assert_eq!(reply["ok"], true, "the bearer still authenticates: {reply}");
+        assert_eq!(reply["payload"]["capabilities"]["write"], false);
         assert!(
             host.legacy.exists(),
             "an upgrade carrying {name} must not be host-local"
