@@ -534,6 +534,28 @@ export class WsAcpTransport implements AcpTransport {
     this.onConnectionStateChange?.(state)
   }
 
+  /**
+   * Terminal token-class refusal: halt the reconnect backoff loop (retrying
+   * the same credential can never succeed), close the overlay, and report the
+   * channel down so the UI matches the deliberately halted state. Reset the
+   * backoff exponent too: recovery goes through the user-driven connect(),
+   * so the first post-recovery blip starts from the base delay.
+   */
+  private haltTokenReconnect(source: string): void {
+    this.tokenHalted = true
+    this.reconnecting = false
+    this.emitResyncing()
+    this.reconnectAttempt = 0
+    this.onReconnectStateChange?.(false, false)
+    this.emitConnectionState('disconnected')
+    flagWebAuthUnauthorized(source)
+    try {
+      this.socket?.close()
+    } catch {
+      /* ignore — already closing */
+    }
+  }
+
   setRecoveryHandler(
     handler: (
       recovery: SessionSnapshotEvent | { sessionId: string; degraded: true },
@@ -3554,10 +3576,9 @@ export class WsAcpTransport implements AcpTransport {
           ).then(
             () => this.socket?.close(),
             async (error) => {
-              const code = error instanceof DeviceApprovalRefusal ? error.code : 'DEVICE_REJECTED'
-              await this.deviceAuth.refused(code)
-              flagWebAuthUnauthorized('DeviceApproval')
-              this.socket?.close()
+              if (!(error instanceof DeviceApprovalRefusal)) return
+              await this.deviceAuth.refused(error.code)
+              this.haltTokenReconnect('DeviceApproval')
             }
           )
           return
@@ -3617,25 +3638,7 @@ export class WsAcpTransport implements AcpTransport {
           (err.code === WS_ERROR_CODES.UNAUTHORIZED ||
             ['revoked', 'rejected', 're-pair'].includes(deviceRefusalKind(err.code) ?? ''))
         ) {
-          this.tokenHalted = true
-          // The reconnect cycle is over — it can never succeed with this
-          // token. Close the overlay + report the channel as down so the UI
-          // matches the (deliberately) halted state instead of spinning.
-          // Reset the backoff exponent too: recovery goes through the
-          // user-driven connect() (not reconnect()), so without this the
-          // first post-recovery blip would inherit the fully elevated
-          // backoff instead of starting from the base delay.
-          this.reconnecting = false
-          this.emitResyncing()
-          this.reconnectAttempt = 0
-          this.onReconnectStateChange?.(false, false)
-          this.emitConnectionState('disconnected')
-          flagWebAuthUnauthorized('WsAcpTransport')
-          try {
-            this.socket?.close()
-          } catch {
-            /* ignore — already closing */
-          }
+          this.haltTokenReconnect('WsAcpTransport')
           // Rethrow (still inside the halted state): `openSocket`'s
           // `onmessage` catch forwards the refusal to whoever awaited
           // `connect()`, and the WS `onclose` that follows is a no-op —

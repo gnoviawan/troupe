@@ -268,6 +268,37 @@ describe('WsAcpTransport device challenge wire order', () => {
     await initialConnect
   })
 
+  it('clears the credential and does not reconnect when approval polling is refused', async () => {
+    vi.useFakeTimers()
+    deviceApproval = 'pending'
+    ScriptSocket.statusApprovals = ['rejected']
+    ScriptSocket.openScript = [{ type: 'events', events: [authRequiredFrame, authChallengeFrame] }]
+    const transport = new WsAcpTransport({
+      url: 'ws://test/ws',
+      WebSocketImpl: ScriptSocket as unknown as typeof WebSocket,
+      savedHost: null
+    })
+    const initialConnect = transport.connect().catch((error: unknown) => error)
+    for (let i = 0; i < 20 && vi.mocked(flagDeviceWaiting).mock.calls.length === 0; i++) {
+      await vi.advanceTimersByTimeAsync(1)
+      await flushMicrotasks()
+    }
+    expect(flagDeviceWaiting).toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(1_000)
+    await vi.advanceTimersByTimeAsync(0)
+    await flushMicrotasks()
+
+    expect(credentialRecords.has('host-a')).toBe(false)
+    expect(transport.getConnectionState()).toBe('disconnected')
+    const socketsWhenRefused = ScriptSocket.instances.length
+    await vi.advanceTimersByTimeAsync(10_001)
+    expect(ScriptSocket.instances).toHaveLength(socketsWhenRefused)
+
+    transport.dispose()
+    await initialConnect
+  })
+
   it('returns the waiting gate to ok only after approved credential re-auth and data flows', async () => {
     deviceApproval = 'pending'
     ScriptSocket.statusApprovals = ['approved']
