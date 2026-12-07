@@ -52,6 +52,10 @@ pub use links::{FILE_SCHEME, LinkTarget, classify, file_link, find_paths, link_f
 pub use rendered::{Rendered, rendered_text};
 pub use segments::{Segment, segments};
 pub use style::{markdown_style, syntax_colour, syntax_theme};
+mod diagram;
+#[cfg(test)]
+mod diagram_tests;
+pub use diagram::{DiagramView, DiagramViews, MAX_ZOOM, MIN_ZOOM, ZOOM_STEP};
 pub use table::{TABLE_ZOOM, TABLE_ZOOM_COPY, ZoomedTable, table_csv, table_markdown, table_zoom};
 
 use crate::type_::mono;
@@ -131,6 +135,9 @@ pub struct Hooks<S> {
     /// `chatMediaFromMarkdown` has them before `images` sees their key, and a shown image is
     /// a button that opens the viewer. Without it `images` gets each source as written.
     pub chat_media: Option<ChatMedia<S>>,
+    /// Each Mermaid diagram's pan and zoom, kept by the host. Without it diagrams draw with no
+    /// pan and zoom controls.
+    pub diagram_views: Option<DiagramViews>,
 }
 
 /// How a chat reply's images resolve and open.
@@ -162,6 +169,7 @@ impl<S> Clone for Hooks<S> {
             skill_paths: self.skill_paths.clone(),
             visible_rows: self.visible_rows.clone(),
             chat_media: self.chat_media.clone(),
+            diagram_views: self.diagram_views.clone(),
         }
     }
 }
@@ -181,6 +189,7 @@ impl<S> Default for Hooks<S> {
             skill_paths: None,
             visible_rows: None,
             chat_media: None,
+            diagram_views: None,
         }
     }
 }
@@ -332,7 +341,7 @@ fn prose_run<S: 'static>(t: &'static Tokens, key: &str, src: String, live: Live,
             }
             code_card::<S>(t, card, frame.index, frame.language.unwrap_or(""), frame.source.to_owned(), frame.open || streaming, &code_key, &code_hooks)
         })
-        .diagram_frame(move |card, frame| code_card::<S>(t, card, frame.index, "mermaid", frame.source.to_owned(), frame.open || streaming, &diagram_key, &diagram_hooks))
+        .diagram_frame(move |card, frame| diagram::card::<S>(t, card, frame.index, frame.source.to_owned(), frame.open || streaming, &diagram_key, &diagram_hooks))
         .render(&style)
 }
 

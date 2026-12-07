@@ -91,6 +91,7 @@ pub(crate) fn hooks(s: &State, session: Option<&str>) -> Hooks<State> {
             }) as ui::markdown::SkillPaths
         }),
         chat_media: Some(ui::markdown::ChatMedia { open: crate::chat_lightbox::opener(), cwd }),
+        diagram_views: Some(s.chat.diagram_views.clone()),
         on_download: Some(Rc::new(State::download_markdown_text)),
         copied: Some(Rc::new(move |key: &str| copy_ticks.get(key).is_some_and(|until| *until > copy_now))),
         on_table_download_menu: Some(Rc::new(move |s: &mut State, menu| {

@@ -14,7 +14,7 @@ const CHAT: &str = "chat-1";
 fn zoomed() -> Runtime<State> {
     let mut rt = claude_chat();
     rt.update_if(|s, _| {
-        s.chat.zoomed_table = Some(ZoomedTable { src: "| a |\n| - |\n| b |\n".into(), drawn: "| a |\n| - |\n| b |\n".into() });
+        s.chat.zoomed_table = Some(ZoomedTable { src: "| a |\n| - |\n| b |\n".into(), drawn: "| a |\n| - |\n| b |\n".into(), diagram: false });
         s.chat.zoomed_session = Some(CHAT.into());
         s.overlays.open(TABLE_ZOOM);
         true
@@ -105,7 +105,7 @@ fn a_quick_chats_table_stays_while_the_quick_chat_shows() {
     let mut rt = claude_chat();
     rt.update_if(|s, _| {
         s.new_chat.quick = Some(crate::new_chat::QuickView::Chat("chat-q".into()));
-        s.chat.zoomed_table = Some(ZoomedTable { src: "| a |\n".into(), drawn: "| a |\n".into() });
+        s.chat.zoomed_table = Some(ZoomedTable { src: "| a |\n".into(), drawn: "| a |\n".into(), diagram: false });
         s.chat.zoomed_session = Some("chat-q".into());
         s.overlays.open(TABLE_ZOOM);
         true
@@ -139,7 +139,7 @@ fn opening_a_table_full_window_drops_the_last_full_window_copy_tick() {
         s.chat.copy_ticks.insert(ui::markdown::TABLE_ZOOM_COPY.to_owned(), f64::MAX);
         s.chat.copy_ticks.insert("copy:md-m1-seg0:code:0".to_owned(), f64::MAX);
         let zoom = crate::chat_view::hooks(s, Some(CHAT)).on_table_zoom;
-        zoom(s, ZoomedTable { src: "| b |\n| - |\n| 2 |\n".into(), drawn: "| b |\n| - |\n| 2 |\n".into() });
+        zoom(s, ZoomedTable { src: "| b |\n| - |\n| 2 |\n".into(), drawn: "| b |\n| - |\n| 2 |\n".into(), diagram: false });
         true
     });
     settle(&mut rt);
