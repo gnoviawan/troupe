@@ -34,6 +34,16 @@ function storageKey(namespace: string, key: string): string {
   return hostStorageKey(localStorage, `${STORAGE_PREFIX}${escapeNamespace(namespace)}::${key}`)
 }
 
+function migrateNamespace(namespace: string): void {
+  const prefix = `${STORAGE_PREFIX}${escapeNamespace(namespace)}::`
+  const legacy: string[] = []
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i)
+    if (key?.startsWith(prefix)) legacy.push(key)
+  }
+  for (const key of legacy) hostStorageKey(localStorage, key)
+}
+
 function hasLocalStorage(): boolean {
   return typeof localStorage !== 'undefined'
 }
@@ -104,6 +114,7 @@ export class Store {
   async clear(): Promise<void> {
     if (!hasLocalStorage()) return
     try {
+      migrateNamespace(this.namespace)
       const prefix = hostKey(`${STORAGE_PREFIX}${escapeNamespace(this.namespace)}::`)
       // Collect first, then remove — mutating `localStorage` while iterating by
       // index would shift indices and skip entries.
@@ -133,6 +144,7 @@ export class Store {
   async keys(): Promise<string[]> {
     if (!hasLocalStorage()) return []
     try {
+      migrateNamespace(this.namespace)
       const prefix = hostKey(`${STORAGE_PREFIX}${escapeNamespace(this.namespace)}::`)
       const keys: string[] = []
       for (let i = 0; i < localStorage.length; i++) {

@@ -1243,6 +1243,7 @@ const hostPayloadCaches = new Map<
   { payloads: typeof payloadCache; pins: typeof pinnedPayloads; fences: typeof planFences }
 >()
 let cacheHost = getActiveHostId()
+let legacyCacheClaimed = false
 onHostChange(() => {
   hostPayloadCaches.set(cacheHost, {
     payloads: payloadCache,
@@ -1256,6 +1257,12 @@ onHostChange(() => {
   pendingHistoryOperations.clear()
   deletedSessionIds.clear()
   const next = getActiveHostId()
+  if (!legacyCacheClaimed && next !== 'local') {
+    legacyCacheClaimed = true
+    const legacy = hostPayloadCaches.get('local')
+    if (legacy && !hostPayloadCaches.has(next)) hostPayloadCaches.set(next, legacy)
+    hostPayloadCaches.delete('local')
+  }
   const existing = hostPayloadCaches.get(next)
   payloadCache = existing?.payloads ?? new Map()
   pinnedPayloads = existing?.pins ?? new Set()

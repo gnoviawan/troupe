@@ -1546,7 +1546,8 @@ describe('host payload namespaces', () => {
       { type: 'text', text: 'B message' }
     ])
     setActiveHostId('A')
-    expect(getCachedSessionPayload('c1')?.metadata.lastSeq).toBe(11)
+    _clearPayloadCacheForTesting()
+    expect((await loadSessionPayload('c1'))?.metadata.lastSeq).toBe(11)
     expect(getCachedSessionPayload('c1')?.messages[0].blocks).toEqual([
       { type: 'text', text: 'A message' }
     ])
