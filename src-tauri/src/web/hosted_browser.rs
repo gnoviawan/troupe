@@ -149,6 +149,7 @@ pub async fn conformance_host(
     use crate::browser_automation::engine::chromium::LocalSource;
 
     let binary = launch::find()?;
+    #[cfg(unix)]
     {
         use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
         std::fs::DirBuilder::new()
@@ -157,6 +158,10 @@ pub async fn conformance_host(
             .create(data)
             .ok()?;
         let _ = std::fs::set_permissions(data, std::fs::Permissions::from_mode(0o700));
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir_all(data).ok()?;
     }
     let perimeter = Perimeter::start(InternalAddresses::Allow).await.ok()?;
     let policy = perimeter.policy();

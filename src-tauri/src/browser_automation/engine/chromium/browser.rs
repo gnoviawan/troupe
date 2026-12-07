@@ -40,17 +40,23 @@ pub struct Browser {
 }
 
 impl Browser {
-    /// Start a browser and check that it answers on its pipe.
+    /// Start a browser and check that it answers over CDP.
     pub async fn launch(spec: &LaunchSpec) -> Result<Arc<Self>, String> {
-        let launched = launch::spawn(spec).map_err(|e| e.to_string())?;
+        let spawn_spec = spec.clone();
+        // `launch::spawn` performs blocking filesystem checks and, on Windows,
+        // polls `DevToolsActivePort`, so keep it off the async executor threads.
+        let launched = tokio::task::spawn_blocking(move || launch::spawn(&spawn_spec))
+            .await
+            .map_err(|e| format!("could not start the browser: {e}"))?
+            .map_err(|e| e.to_string())?;
         let (tx, rx) = mpsc::unbounded_channel();
         let mut child = launched.child;
-        let conn = match Connection::start(launched.read, launched.write, tx) {
+        let conn = match Connection::start(launched.endpoint, tx).await {
             Ok(conn) => conn,
             Err(e) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!("could not start the CDP pipe threads: {e}"));
+                return Err(format!("could not start the CDP connection: {e}"));
             }
         };
         let browser = Arc::new(Self {
@@ -60,7 +66,7 @@ impl Browser {
             staging: spec.profile_dir.join("downloads-staging"),
         });
         tokio::spawn(route_events(rx, Arc::downgrade(&browser)));
-        // Proves the pipe answers, and turns on the target events that
+        // Proves the connection answers, and turns on the target events that
         // carry page titles. A first start on a fresh profile, on a busy
         // host, can take longer than one ordinary command.
         browser
@@ -72,7 +78,12 @@ impl Browser {
                 FIRST_ANSWER,
             )
             .await
-            .map_err(|e| format!("the browser did not answer on its CDP pipe ({:?})", e.kind))?;
+            .map_err(|e| {
+                format!(
+                    "the browser did not answer on its CDP connection ({:?})",
+                    e.kind
+                )
+            })?;
         // Every new target starts paused, so a popup is closed before it
         // runs (`route_events`); the rest are resumed.
         browser
@@ -242,9 +253,9 @@ async fn route_events(mut rx: mpsc::UnboundedReceiver<CdpEvent>, browser: Weak<B
             let _ = tx.send(event);
         }
     }
-    // The pipe closed: every tab's stream ends with it.
+    // The connection closed: every tab's stream ends with it.
     *routes.lock() = Routes::default();
-    log::info!("[chromium] browser pipe closed");
+    log::info!("[chromium] browser connection closed");
 }
 
 /// A target the browser just created, paused before it ran. One a page
