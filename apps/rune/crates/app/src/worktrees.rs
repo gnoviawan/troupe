@@ -129,6 +129,8 @@ pub struct WorktreesUi {
     pub offline: bool,
     /// Each launcher's Workspace pick, by project.
     pub picks: crate::worktree_launch::Picks,
+    /// Empty chats' working-copy picks, by session (`useChatStartPickStore`).
+    pub start_picks: crate::chat_start_pick::StartPicks,
     /// A launch's worktree being made.
     pub launch: Option<crate::worktree_launch::LaunchCreate>,
     /// The progress card a chat launched into a new worktree shows, by session.

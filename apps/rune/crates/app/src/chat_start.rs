@@ -42,6 +42,11 @@ pub(crate) fn shown(s: &State, t: &'static Tokens, session_id: &str) -> bool {
     start
 }
 
+/// Whether the chat's start screen showed on its last draw.
+pub(crate) fn on_start_screen(s: &State, session_id: &str) -> bool {
+    s.chat.start_morph.borrow().get(session_id) == Some(&Morph::Start)
+}
+
 /// The composer's shared-element id while it can morph (`useComposerMorph`): the start block's
 /// composer and the dock's carry the same one, so the first send flies it down.
 pub(crate) fn morph_id(s: &State, session_id: &str) -> Option<String> {

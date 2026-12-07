@@ -154,7 +154,10 @@ impl State {
 
     /// A press in a launcher's strip.
     pub(crate) fn launch_workspace_act(&mut self, host: &Host, act: WorkspaceAct) {
-        let Host::Launcher(project) = host else { return };
+        let project = match host {
+            Host::Launcher(project) => project,
+            Host::Chat(session) => return self.start_pick_act(session, act),
+        };
         // A pending launch keeps the checkout it began with; only closing a menu goes through.
         if self.composer.launching.is_some() && act != WorkspaceAct::Open(None) {
             return;
@@ -308,7 +311,7 @@ impl State {
     }
 
     /// `resolveBaseBranch` then the local branches, once per project.
-    fn fetch_base(&mut self, project: &str) {
+    pub(crate) fn fetch_base(&mut self, project: &str) {
         let Some(root) = self.project_by_id(project).and_then(|p| p.path.clone()) else { return };
         let pick = self.worktrees.picks.entry(project.to_owned()).or_default();
         if pick.fetched {

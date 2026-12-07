@@ -1,0 +1,285 @@
+//! An empty chat's working-copy pick (`ChatStartContextRow`, `useChatStartPick`,
+//! `sendFromChatStart`): the start screen's composer foot holds the launcher's strip (Current
+//! checkout, an existing worktree, or a new worktree from a base). Nothing moves while the user
+//! picks; the first send applies the pick. When the chat runs elsewhere, it starts again in the
+//! picked place through the launcher's path with this message and the same agent, and takes the
+//! old chat's tab once it opens; the old empty chat goes.
+
+use std::collections::BTreeMap;
+
+use model::prefs::Worktree;
+use model::worktrees as wt;
+use serde_json::json;
+use ui::composer::Send;
+use ui::composer::view::{Mode, StripMenu, Workspace, WorkspaceAct, WorktreeChoice};
+
+use crate::State;
+use crate::launch::{Launch, LaunchWorktree};
+
+/// One empty chat's pick, once the user chose.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StartPick {
+    pub mode: Mode,
+    pub existing: Option<String>,
+    pub base: Option<String>,
+    pub open: Option<StripMenu>,
+}
+
+pub type StartPicks = BTreeMap<String, StartPick>;
+
+/// Where an empty chat runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Here {
+    Project,
+    Worktree(String),
+    /// A folder the project does not list (or no folder known yet).
+    Unknown,
+}
+
+/// Where the first send of an empty chat runs (`ChatStartTarget`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Target {
+    Stay,
+    Move { cwd: String, worktree: Option<LaunchWorktree> },
+    NewWorktree { root: String, base: String },
+    Blocked(&'static str),
+}
+
+/// What the first send of an empty chat did (`ChatStartSend`).
+pub(crate) enum StartSend {
+    /// The pick changes nothing: send as usual.
+    Normal(Send),
+    /// The chat starts again in the picked place with this message.
+    Restarted,
+    /// The pick cannot apply: nothing was sent, the draft stays.
+    Blocked,
+}
+
+fn same_dir(a: &str, b: &str) -> bool {
+    !a.is_empty() && a.trim_end_matches('/') == b.trim_end_matches('/')
+}
+
+impl State {
+    /// The folder the chat runs in: its own (`chat_cwd`), else the one it launched in.
+    fn start_cwd(&self, session: &str) -> Option<String> {
+        self.chat_cwd(session).or_else(|| self.composer.launched.get(session).map(|l| l.cwd.clone())).filter(|c| !c.is_empty())
+    }
+
+    fn chat_worktrees(&self, project: &str) -> Vec<Worktree> {
+        self.project_by_id(project).and_then(|p| p.client.worktrees.clone()).unwrap_or_default()
+    }
+
+    /// `workingCopyOf(cwd, project)`: the project folder, a listed worktree, or neither.
+    fn here(&self, session: &str, project: &str) -> Here {
+        let Some(cwd) = self.start_cwd(session) else { return Here::Unknown };
+        let root = self.project_by_id(project).and_then(|p| p.path.clone()).unwrap_or_default();
+        if same_dir(&cwd, &root) {
+            return Here::Project;
+        }
+        match self.chat_worktrees(project).into_iter().find(|w| same_dir(&w.path, &cwd)) {
+            Some(w) => Here::Worktree(w.id),
+            None => Here::Unknown,
+        }
+    }
+
+    fn start_can_use_worktree(&self, project: &str) -> bool {
+        self.writes_admitted() && self.project_by_id(project).is_some_and(|p| p.client.is_git_repo == Some(true))
+    }
+
+    /// The agent's saved New worktree choice, for a chat in the project folder that the user has
+    /// not picked for (`useChatStartPick`'s restore): its base when it applies.
+    fn restored_new(&self, session: &str, project: &str) -> Option<String> {
+        if self.here(session, project) != Here::Project || !self.start_can_use_worktree(project) {
+            return None;
+        }
+        let config = self.chat_config_id(session)?;
+        let Some(crate::controls::SavedPicks::Read(saved)) = self.chat.saved_picks.get(&config) else { return None };
+        let worktree = saved.get("isolationMode").and_then(serde_json::Value::as_str) == Some("worktree");
+        saved.get("baseBranch").and_then(serde_json::Value::as_str).filter(|b| worktree && !b.is_empty()).map(str::to_owned)
+    }
+
+    /// The pick that applies: the user's, else the restored New choice, else where the chat runs
+    /// (its worktree, else Current checkout). The flag says whether a send applies it.
+    fn start_pick(&self, session: &str, project: &str) -> (StartPick, bool) {
+        if let Some(pick) = self.worktrees.start_picks.get(session) {
+            return (pick.clone(), true);
+        }
+        if let Some(base) = self.restored_new(session, project) {
+            return (StartPick { mode: Mode::New, existing: None, base: Some(base), open: None }, true);
+        }
+        let pick = match self.here(session, project) {
+            Here::Worktree(id) => StartPick { mode: Mode::Existing, existing: Some(id), ..StartPick::default() },
+            _ => StartPick::default(),
+        };
+        (pick, false)
+    }
+
+    /// The strip under an empty chat's composer: None for a folder that is not a git repo, or
+    /// while the folder the chat runs in is not known (`interactive` is false).
+    pub(crate) fn start_workspace(&self, session: &str, branch: Option<&str>) -> Option<Workspace> {
+        let project = self.project_of(&crate::composer::Host::Chat(session.to_owned()))?;
+        let p = self.project_by_id(&project)?;
+        if p.client.is_git_repo != Some(true) || self.here(session, &project) == Here::Unknown {
+            return None;
+        }
+        let (pick, _) = self.start_pick(session, &project);
+        let worktrees = self.chat_worktrees(&project);
+        let shared = self.worktrees.picks.get(&project).cloned().unwrap_or_default();
+        Some(Workspace {
+            mode: pick.mode,
+            existing: pick.existing.clone(),
+            existing_reason: wt::existing_reason(&worktrees).map(str::to_owned),
+            new_reason: (!self.writes_admitted()).then(|| ui::base::READ_ONLY_SERVER_REASON.to_owned()),
+            worktrees: worktrees
+                .iter()
+                .map(|w| WorktreeChoice { id: w.id.clone(), label: wt::worktree_label(w).to_owned(), disabled: w.outside_project_root == Some(true) })
+                .collect(),
+            base: pick.base.clone(),
+            bases: wt::base_options(shared.info.as_ref(), branch, &shared.branches),
+            detached: shared.info.as_ref().is_some_and(|i| i.is_detached),
+            open: pick.open,
+        })
+    }
+
+    /// A press in an empty chat's strip. Only recorded (and saved as the agent's worktree
+    /// preference, as the launcher does); the first send applies it.
+    pub(crate) fn start_pick_act(&mut self, session: &str, act: WorkspaceAct) {
+        let Some(project) = self.project_of(&crate::composer::Host::Chat(session.to_owned())) else { return };
+        let (mut pick, _) = self.start_pick(session, &project);
+        let admitted = self.writes_admitted();
+        match act {
+            WorkspaceAct::Open(menu) => {
+                pick.open = menu;
+                self.worktrees.start_picks.insert(session.to_owned(), pick);
+                return;
+            }
+            WorkspaceAct::Mode(Mode::New) if !admitted => return,
+            WorkspaceAct::Mode(next) => {
+                pick.open = None;
+                pick.mode = next;
+                if next == Mode::Existing && pick.existing.is_none() {
+                    let here = match self.here(session, &project) {
+                        Here::Worktree(id) => Some(id),
+                        _ => None,
+                    };
+                    let first = self.chat_worktrees(&project).into_iter().find(|w| w.outside_project_root != Some(true)).map(|w| w.id);
+                    pick.existing = here.or(first);
+                }
+                if next == Mode::New {
+                    let shared = self.worktrees.picks.get(&project);
+                    if pick.base.is_none() {
+                        pick.base = shared.and_then(|p| p.info.as_ref()).filter(|i| !i.is_detached).map(|i| i.default_base.clone());
+                    }
+                    self.fetch_base(&project);
+                }
+            }
+            WorkspaceAct::Worktree(id) => {
+                pick.open = None;
+                pick.existing = Some(id);
+            }
+            WorkspaceAct::Base(base) => {
+                pick.open = None;
+                pick.base = Some(base);
+            }
+        }
+        log::info!("[chat-start] chat {session} picked {:?}", pick.mode);
+        let worktree = pick.mode == Mode::New;
+        let patch = json!({ "isolationMode": if worktree { "worktree" } else { "current" }, "baseBranch": pick.base.clone().filter(|_| worktree) });
+        self.worktrees.start_picks.insert(session.to_owned(), pick);
+        if self.start_can_use_worktree(&project)
+            && let Some(config) = self.chat_config_id(session)
+        {
+            self.save_picks(config, patch);
+        }
+    }
+
+    /// `chatStartTarget`: Current checkout and an existing worktree move the chat only when it
+    /// runs elsewhere; New worktree always makes one, where the server admits writes.
+    pub(crate) fn start_target(&self, session: &str) -> Target {
+        let Some(project) = self.project_of(&crate::composer::Host::Chat(session.to_owned())) else { return Target::Stay };
+        let (pick, applies) = self.start_pick(session, &project);
+        let Some(root) = self.project_by_id(&project).and_then(|p| p.path.clone()) else { return Target::Stay };
+        if !applies {
+            return Target::Stay;
+        }
+        let here = self.here(session, &project);
+        match pick.mode {
+            Mode::New if !self.start_can_use_worktree(&project) => Target::Stay,
+            Mode::New => match pick.base {
+                Some(base) => Target::NewWorktree { root, base },
+                None => Target::Blocked("Pick a base branch for the new worktree."),
+            },
+            Mode::Existing => {
+                let worktree = self.chat_worktrees(&project).into_iter().find(|w| Some(&w.id) == pick.existing.as_ref());
+                match worktree {
+                    Some(w) if w.outside_project_root == Some(true) => Target::Blocked("That worktree is no longer available."),
+                    None => Target::Blocked("That worktree is no longer available."),
+                    Some(w) if here == Here::Worktree(w.id.clone()) => Target::Stay,
+                    Some(w) => Target::Move { cwd: w.path.clone(), worktree: Some(LaunchWorktree { path: w.path, branch: w.branch }) },
+                }
+            }
+            Mode::Current if here == Here::Project => Target::Stay,
+            Mode::Current => Target::Move { cwd: root, worktree: None },
+        }
+    }
+
+    /// `sendFromChatStart`: apply an empty chat's pick on its first send.
+    pub(crate) fn send_from_chat_start(&mut self, session: &str, send: Send) -> StartSend {
+        if !ui::chat::timeline_empty(&self.chat.acp, session) {
+            // The chat already started: the pick no longer applies.
+            self.worktrees.start_picks.remove(session);
+            return StartSend::Normal(send);
+        }
+        let (cwd, worktree, new_base) = match self.start_target(session) {
+            Target::Stay => {
+                self.worktrees.start_picks.remove(session);
+                return StartSend::Normal(send);
+            }
+            Target::Blocked(why) => {
+                log::warn!("[chat-start] empty chat {session}: the pick cannot apply");
+                self.toast_error(why, "");
+                return StartSend::Blocked;
+            }
+            Target::Move { cwd, worktree } => (cwd, worktree, None),
+            Target::NewWorktree { root, base } => (root.clone(), None, Some((root, base))),
+        };
+        let Some(project) = self.project_of(&crate::composer::Host::Chat(session.to_owned())) else { return StartSend::Normal(send) };
+        let config = self.chat_config_id(session);
+        let Some((config_id, stored)) = config.and_then(|id| self.composer.agents.iter().find(|a| a.id == id).map(|a| (a.id.clone(), a.raw.clone()))) else {
+            log::warn!("[chat-start] empty chat {session}: no agent config; sent in place");
+            return StartSend::Normal(send);
+        };
+        if self.composer.launching.is_some() {
+            self.toasts.push(self.now, ui::overlay::ToastKind::Info, crate::launch::STILL_STARTING, Some("Send again once it opens."));
+            return StartSend::Blocked;
+        }
+        let spawn = json!({ "config": crate::launch::spawn_config(&stored), "projectId": project });
+        let launch = Launch { project_id: project, config_id, cwd, send, pane: None, spawn, worktree_progress: None, worktree, handoff: None, replaces: Some(session.to_owned()) };
+        log::info!(
+            "[chat-start] empty chat {session} starts again ({})",
+            if new_base.is_some() { "new worktree" } else { "moved to the picked folder" }
+        );
+        self.composer.launching = Some(launch);
+        self.composer.launch_seq += 1;
+        match new_base {
+            Some((root, base)) => self.begin_launch_worktree(&root, &base, None),
+            None => self.launch_spawn(),
+        }
+        StartSend::Restarted
+    }
+
+    /// The new chat opened: it takes the old empty chat's tab, its draft goes, and the old chat
+    /// is closed and forgotten (`discardEmptyChat`).
+    pub(crate) fn chat_start_replaced(&mut self, old: &str, new: &str) {
+        let host = crate::composer::Host::Chat(old.to_owned());
+        let draft = self.draft_mut(&host);
+        draft.edit.clear();
+        let sent = std::mem::take(&mut draft.attachments);
+        self.register_sent_temps(new, &sent);
+        self.workspace.step(model::workspace::Event::RemapAgentChatSession(old.to_owned(), new.to_owned(), None));
+        self.worktrees.start_picks.remove(old);
+        log::info!("[chat-start] chat {new} took the tab of empty chat {old}");
+        self.acp_step(model::acp::Event::CloseSession(old.to_owned()));
+        self.acp_step(model::acp::Event::DeleteHistorySession(old.to_owned()));
+    }
+}

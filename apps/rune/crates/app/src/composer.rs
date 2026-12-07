@@ -266,6 +266,11 @@ impl State {
                 .filter(|b| !b.is_empty())
         });
         match host {
+            // An empty chat's start screen holds the launcher's strip (`ChatStartContextRow`).
+            Host::Chat(id) if crate::chat_start::on_start_screen(self, id) => match self.start_workspace(id, branch.as_deref()) {
+                Some(workspace) => ui::composer::view::Foot::Launcher { branch, workspace: Some(workspace) },
+                None => ui::composer::view::Foot::Chat { branch },
+            },
             Host::Chat(_) => ui::composer::view::Foot::Chat { branch },
             Host::Launcher(id) if id == crate::new_chat::QUICK => ui::composer::view::Foot::Quick,
             Host::Launcher(id) => {
@@ -718,6 +723,11 @@ impl State {
                     Send::Blocks { wire, display }
                 }
             }
+        };
+        // An empty chat's first send applies its working-copy pick (`sendFromChatStart`).
+        let send = match self.send_from_chat_start(session, send) {
+            crate::chat_start_pick::StartSend::Normal(send) => send,
+            crate::chat_start_pick::StartSend::Restarted | crate::chat_start_pick::StartSend::Blocked => return,
         };
         log::info!("[composer] send to {session}: {}", send_kind(&send));
         let event = match send {

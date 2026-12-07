@@ -83,6 +83,9 @@ mod chat_restore_tests;
 #[cfg(test)]
 mod chat_lifecycle_tests;
 mod chat_start;
+mod chat_start_pick;
+#[cfg(test)]
+mod chat_start_pick_tests;
 #[cfg(test)]
 mod chat_start_tests;
 mod chat_view;
