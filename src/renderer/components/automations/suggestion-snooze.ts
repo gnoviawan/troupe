@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { hostStorageKey, onHostChange } from '@/lib/host-context'
 
 /** "Not now" hides a suggestion of one project on this device for a day. */
 export const SNOOZE_MS = 24 * 60 * 60 * 1000
@@ -12,7 +13,9 @@ function snoozeKey(projectId: string, fingerprint: string): string {
 
 function load(): Snoozes {
   try {
-    const raw = globalThis.localStorage?.getItem(STORAGE_KEY)
+    const raw = globalThis.localStorage?.getItem(
+      hostStorageKey(globalThis.localStorage, STORAGE_KEY)
+    )
     const parsed: unknown = raw ? JSON.parse(raw) : {}
     if (typeof parsed !== 'object' || parsed === null) return {}
     return Object.fromEntries(
@@ -42,7 +45,10 @@ export const useSuggestionSnoozes = create<SnoozeState>((set) => ({
       const until = unexpired(state.until, now)
       until[snoozeKey(projectId, fingerprint)] = now + SNOOZE_MS
       try {
-        globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(until))
+        globalThis.localStorage?.setItem(
+          hostStorageKey(globalThis.localStorage, STORAGE_KEY),
+          JSON.stringify(until)
+        )
       } catch {
         // Storage full or blocked: the snooze still holds for this session.
       }
@@ -82,3 +88,5 @@ function scheduleExpiry(until: Snoozes): void {
 }
 scheduleExpiry(useSuggestionSnoozes.getState().until)
 useSuggestionSnoozes.subscribe((state) => scheduleExpiry(state.until))
+
+onHostChange(() => useSuggestionSnoozes.setState({ until: load() }))
