@@ -32,6 +32,7 @@ pub mod phone_shell;
 pub mod prefs;
 pub mod projects;
 pub mod prompt_history;
+pub mod reported_cost;
 pub mod rail_peek;
 pub mod selector;
 pub mod settings;

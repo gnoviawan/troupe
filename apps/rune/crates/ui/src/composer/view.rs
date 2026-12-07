@@ -715,7 +715,7 @@ pub fn composer<S: 'static>(t: &'static Tokens, mut spec: Spec, hooks: &Hooks<S>
         let open = hooks.open.clone();
         input_row.on_press_tx(move |s: &mut S, tx| open(s, tx))
     };
-    let ring = spec.usage.filter(|u| u.shown()).map(|u| super::controls::context_ring(t, &spec.key, &u, &hooks.control, layer));
+    let ring = spec.usage.as_ref().filter(|u| u.shown()).map(|u| super::controls::context_ring(t, &spec.key, u, &hooks.control, layer));
     // The ring sits on the field's first line; opens on focus (and the phone) put it by Send.
     let (input_row, end_ring) = match ring {
         Some(ring) if spec.place != Place::Phone && spec.fold == Fold::Off => (input_row.child(ring.mr(-8.0).my(-3.0)), None),

@@ -1,0 +1,41 @@
+use super::{format, is_meaningful, reported};
+use crate::acp::types::UsageCost;
+
+fn cost(amount: f64, currency: &str) -> UsageCost {
+    UsageCost { amount, currency: currency.to_owned() }
+}
+
+/// Expected values are `new Intl.NumberFormat('en-US', { style: 'currency', currency,
+/// maximumFractionDigits: 4 }).format(amount)`.
+#[test]
+fn formats_like_intl_en_us() {
+    assert_eq!(format(1.5, "USD"), "$1.50");
+    assert_eq!(format(0.012345, "USD"), "$0.0123");
+    assert_eq!(format(0.00005, "USD"), "$0.0001");
+    assert_eq!(format(1234.5, "USD"), "$1,234.50");
+    assert_eq!(format(1234567.891, "usd"), "$1,234,567.891");
+    assert_eq!(format(2.0, "EUR"), "€2.00");
+    assert_eq!(format(0.42, "GBP"), "£0.42");
+    assert_eq!(format(150.0, "JPY"), "¥150");
+    assert_eq!(format(0.5, "JPY"), "¥0.5");
+    assert_eq!(format(15000.0, "IDR"), "IDR\u{a0}15,000.00");
+    assert_eq!(format(1.0, "KWD"), "KWD\u{a0}1.000");
+}
+
+#[test]
+fn a_code_intl_rejects_falls_back_to_amount_and_code() {
+    assert_eq!(format(1.5, "DOLLARS"), "1.5 DOLLARS");
+    assert_eq!(format(2.0, "U$"), "2 U$");
+}
+
+#[test]
+fn only_a_positive_finite_amount_with_a_currency_is_meaningful() {
+    assert!(is_meaningful(Some(&cost(0.01, "USD"))));
+    assert!(!is_meaningful(Some(&cost(0.0, "USD"))));
+    assert!(!is_meaningful(Some(&cost(-1.0, "USD"))));
+    assert!(!is_meaningful(Some(&cost(f64::NAN, "USD"))));
+    assert!(!is_meaningful(Some(&cost(1.0, ""))));
+    assert!(!is_meaningful(None));
+    assert_eq!(reported(Some(&cost(0.25, "USD"))).as_deref(), Some("$0.25"));
+    assert_eq!(reported(Some(&cost(0.0, "USD"))), None);
+}
