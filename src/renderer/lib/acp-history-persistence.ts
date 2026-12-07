@@ -1249,6 +1249,12 @@ onHostChange(() => {
     pins: pinnedPayloads,
     fences: planFences
   })
+  for (const operation of pendingHistoryOperations.values()) {
+    for (const waiter of operation.waiters)
+      waiter.reject(new Error('Host changed before queued history operation ran'))
+  }
+  pendingHistoryOperations.clear()
+  deletedSessionIds.clear()
   const next = getActiveHostId()
   const existing = hostPayloadCaches.get(next)
   payloadCache = existing?.payloads ?? new Map()

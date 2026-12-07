@@ -36,3 +36,22 @@ describe('host context', () => {
     expect(sessionStorage.getItem('troupe-host:B:cache')).toBeNull()
   })
 })
+
+it('retains the original when a namespace copy fails and retries only for its owner', () => {
+  sessionStorage.setItem('cache', 'legacy')
+  setActiveHostId('A')
+  const write = sessionStorage.setItem.bind(sessionStorage)
+  const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation((key, value) => {
+    if (key === 'troupe-host:A:cache') throw new Error('quota')
+    write(key, value)
+  })
+  hostStorageKey(sessionStorage, 'cache')
+  expect(sessionStorage.getItem('cache')).toBe('legacy')
+  spy.mockRestore()
+  setActiveHostId('B')
+  hostStorageKey(sessionStorage, 'cache')
+  expect(sessionStorage.getItem('troupe-host:B:cache')).toBeNull()
+  setActiveHostId('A')
+  hostStorageKey(sessionStorage, 'cache')
+  expect(sessionStorage.getItem('troupe-host:A:cache')).toBe('legacy')
+})
