@@ -2110,7 +2110,12 @@ export class WsAcpTransport implements AcpTransport {
           : 'winning route closed before the transport adopted it'
       )
     }
-    this.activateHost(host.id)
+    try {
+      this.activateHost(host.id)
+    } catch (error) {
+      winner.connection.close()
+      throw error
+    }
     this.adoptAuthenticatedSocket(winner)
     this.activeSavedHost = host
     this.activeRoute = winner.route

@@ -1,4 +1,4 @@
-import { getActiveHostId, hostKey, hostStorageKey, onHostChange } from './host-context'
+import { getActiveHostId, hostKey, hostStorageKey } from './host-context'
 import { offlineChatCache } from './offline-chat-cache'
 /** Desktop ACP history persistence boundary. */
 
@@ -804,8 +804,8 @@ export async function saveSessionIndex(_entries: SessionIndexEntry[]): Promise<v
   // Index ownership moved to Rust; every payload save atomically updates it.
 }
 
-let payloadCache = new Map<string, SessionPayload>()
-let pinnedPayloads = new Set<string>()
+const payloadCache = new Map<string, SessionPayload>()
+const pinnedPayloads = new Set<string>()
 
 function touchPayload(id: string, payload: SessionPayload, persist = true): void {
   payloadCache.delete(id)
@@ -892,7 +892,6 @@ export async function loadSessionPayload(id: string): Promise<SessionPayload | n
     if (requestHost === 'local') return null
     let stored = (await offlineChatCache.get(requestHost, id)) as SessionPayload | null
     let legacyCopy = false
-    if (getActiveHostId() !== requestHost) return null
     if (!stored) {
       try {
         const legacy = localStorage.getItem(hostStorageKey(localStorage, sessionPayloadKey(id)))
@@ -904,7 +903,6 @@ export async function loadSessionPayload(id: string): Promise<SessionPayload | n
         /* Corrupt legacy copies are ignored. */
       }
     }
-    if (getActiveHostId() !== requestHost) return null
     if (stored?.metadata?.id !== id || !Array.isArray(stored.messages)) return null
     touchPayload(id, stored, legacyCopy)
     return stored
@@ -914,23 +912,20 @@ export async function loadSessionPayload(id: string): Promise<SessionPayload | n
   if (mode === 'server' && transport.getSessionPayload) {
     try {
       const fetched = await transport.getSessionPayload(id)
-      if (getActiveHostId() !== requestHost) return null
       const payload = withPlanFences(id, fetched)
       if (payload) touchPayload(id, payload)
       return payload
     } catch {
-      return getActiveHostId() === requestHost ? offlinePayload() : null
+      return offlinePayload()
     }
   }
   const cached = await offlinePayload()
-  if (getActiveHostId() !== requestHost) return null
   if (cached) {
     touchPayload(id, cached, false)
     return cached
   }
   if (mode === 'live_only') return null
   const fetched = await acpHistoryApi.get(id)
-  if (getActiveHostId() !== requestHost) return null
   const payload = withPlanFences(id, fetched)
   if (payload) touchPayload(id, payload)
   return payload
@@ -941,14 +936,12 @@ export async function loadSessionPayload(id: string): Promise<SessionPayload | n
  * in place (pin and plan fences kept). `null` in server and `live_only` modes.
  */
 export async function reloadSessionPayloadFromHost(id: string): Promise<SessionPayload | null> {
-  const requestHost = getActiveHostId()
   const transport = getAcpTransport()
   const mode = transport.historyMode?.()
   if ((mode === 'server' && transport.getSessionPayload) || mode === 'live_only') return null
   const stale = payloadCache.get(id)
   if (stale) rememberPlanFences(id, stale)
   const fetched = await acpHistoryApi.get(id)
-  if (getActiveHostId() !== requestHost) return null
   const payload = withPlanFences(id, fetched)
   if (payload) touchPayload(id, payload)
   void logFrontendError({
@@ -1032,7 +1025,7 @@ const isPlanFenceBlock = (block: ContentBlock): boolean =>
  * the fence on the cached payload only (the host never stores it), so when a
  * host re-read drops that copy the fences are kept here and merged back.
  */
-let planFences = new Map<string, Map<string, ContentBlock>>()
+const planFences = new Map<string, Map<string, ContentBlock>>()
 
 function rememberPlanFences(id: string, payload: SessionPayload): void {
   for (const message of payload.messages) {
@@ -1260,43 +1253,3 @@ export async function runHistoryWipeMigration(): Promise<void> {
     throw error
   }
 }
-
-const hostPayloadCaches = new Map<
-  string,
-  { payloads: typeof payloadCache; pins: typeof pinnedPayloads; fences: typeof planFences }
->()
-let cacheHost = getActiveHostId()
-onHostChange(() => {
-  hostPayloadCaches.set(cacheHost, {
-    payloads: payloadCache,
-    pins: pinnedPayloads,
-    fences: planFences
-  })
-  for (const operation of pendingHistoryOperations.values()) {
-    for (const waiter of operation.waiters)
-      waiter.reject(new Error('Host changed before queued history operation ran'))
-  }
-  pendingHistoryOperations.clear()
-  deletedSessionIds.clear()
-  const next = getActiveHostId()
-  // Legacy memory has no host identity of its own. Only the durable migration
-  // owner can authorize adopting it; a different first connection cannot claim it.
-  let legacyOwner: string | null = null
-  try {
-    legacyOwner = localStorage.getItem('troupe-legacy-host')
-  } catch {
-    /* Without provenance the local cache remains local. */
-  }
-  if (next !== 'local' && legacyOwner === next) {
-    const legacy = hostPayloadCaches.get('local')
-    if (legacy && !hostPayloadCaches.has(next)) {
-      hostPayloadCaches.set(next, legacy)
-      hostPayloadCaches.delete('local')
-    }
-  }
-  const existing = hostPayloadCaches.get(next)
-  payloadCache = existing?.payloads ?? new Map()
-  pinnedPayloads = existing?.pins ?? new Set()
-  planFences = existing?.fences ?? new Map()
-  cacheHost = next
-})

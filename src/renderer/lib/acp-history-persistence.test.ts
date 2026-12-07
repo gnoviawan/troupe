@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, type Mock, vi } from 'vitest'
-import { setActiveHostId } from './host-context'
+import { migrateHostStorage, setActiveHostId } from './host-context'
 import { offlineChatCache } from './offline-chat-cache'
 
 const { mockTransport, mockHistoryApi } = vi.hoisted(() => {
   // `deleteSession` is optional on the transport interface (WS-only) — the
   // mock mirrors that so tests can exercise its absence.
   const mockTransport: {
+    connect: Mock
     historyMode: Mock
     listPersistedSessions: Mock
     openPersistedSession: Mock
@@ -13,8 +14,8 @@ const { mockTransport, mockHistoryApi } = vi.hoisted(() => {
     getSessionPayloadTail: Mock
     deleteSession?: Mock
   } = {
-    historyMode: vi.fn(() => 'tauri_store' as const),
     connect: vi.fn(),
+    historyMode: vi.fn(() => 'tauri_store' as const),
     listPersistedSessions: vi.fn(),
     openPersistedSession: vi.fn(),
     getSessionPayload: vi.fn(),
@@ -1531,31 +1532,6 @@ describe('serialized save/delete/close barriers', () => {
   })
 })
 
-describe('host payload namespaces', () => {
-  it('keeps c1 messages and cursors readable offline after switching back', async () => {
-    setActiveHostId('A')
-    const a = payload('c1', [msg('assistant', 'A message')])
-    a.metadata.lastSeq = 11
-    setCachedSessionPayload('c1', a)
-    setActiveHostId('B')
-    expect(getCachedSessionPayload('c1')).toBeUndefined()
-    const b = payload('c1', [msg('assistant', 'B message')])
-    b.metadata.lastSeq = 22
-    setCachedSessionPayload('c1', b)
-    expect(getCachedSessionPayload('c1')?.metadata.lastSeq).toBe(22)
-    expect(getCachedSessionPayload('c1')?.messages[0].blocks).toEqual([
-      { type: 'text', text: 'B message' }
-    ])
-    setActiveHostId('A')
-    _clearPayloadCacheForTesting()
-    expect((await loadSessionPayload('c1'))?.metadata.lastSeq).toBe(11)
-    expect(getCachedSessionPayload('c1')?.messages[0].blocks).toEqual([
-      { type: 'text', text: 'A message' }
-    ])
-    setActiveHostId('local')
-  })
-})
-
 describe('server-first host payload reads', () => {
   it('uses the current host payload instead of a stale offline transcript', async () => {
     setActiveHostId('server-first')
@@ -1582,66 +1558,18 @@ describe('server-first host payload reads', () => {
   })
 })
 
-describe('legacy in-memory payload ownership', () => {
-  it('keeps owner A transcripts away from a first connection to B', () => {
-    setActiveHostId('local')
-    localStorage.setItem('troupe-legacy-host', 'legacy-owner-A')
-    setCachedSessionPayload('c1', payload('c1', [msg('assistant', 'A legacy transcript')]))
-    setActiveHostId('legacy-foreign-B')
-    expect(getCachedSessionPayload('c1')).toBeUndefined()
-    setActiveHostId('legacy-owner-A')
-    expect(getCachedSessionPayload('c1')?.messages[0].blocks).toEqual([
-      { type: 'text', text: 'A legacy transcript' }
-    ])
-    localStorage.removeItem('troupe-legacy-host')
-    setActiveHostId('local')
-  })
-  it('leaves unclaimed local transcripts local rather than guessing ownership', () => {
-    setActiveHostId('local')
-    localStorage.removeItem('troupe-legacy-host')
-    setCachedSessionPayload('c1', payload('c1', [msg('assistant', 'unclaimed transcript')]))
-    setActiveHostId('unclaimed-remote')
-    expect(getCachedSessionPayload('c1')).toBeUndefined()
-    setActiveHostId('local')
-    expect(getCachedSessionPayload('c1')?.messages[0].blocks).toEqual([
-      { type: 'text', text: 'unclaimed transcript' }
-    ])
-  })
-})
-
-describe('host-safe offline read continuations', () => {
-  it('does not install a cached A payload after switching to B at the await boundary', async () => {
-    setActiveHostId('await-host-A')
-    setCachedSessionPayload('c1', payload('c1', [msg('assistant', 'A cached text')]))
-    const reading = loadSessionPayload('c1')
-    setActiveHostId('await-host-B')
-    expect(await reading).toBeNull()
-    expect(getCachedSessionPayload('c1')).toBeUndefined()
-    setActiveHostId('local')
-  })
-  it('does not cache a late local history read in a remote namespace', async () => {
-    setActiveHostId('local')
-    let resolve!: (value: SessionPayload) => void
-    mockHistoryApi.get.mockReturnValueOnce(
-      new Promise<SessionPayload>((done) => {
-        resolve = done
-      })
-    )
-    const reading = loadSessionPayload('c-late-local')
-    await Promise.resolve()
-    setActiveHostId('late-local-foreign-host')
-    resolve(payload('c-late-local', [msg('assistant', 'local history')]))
-    expect(await reading).toBeNull()
-    expect(getCachedSessionPayload('c-late-local')).toBeUndefined()
-    setActiveHostId('local')
-  })
-  it('reads the retained legacy payload only for its recorded owner after a failed copy', async () => {
+describe('persisted legacy payload ownership', () => {
+  it('migrates retained legacy payload only for its recorded owner before reading', async () => {
     const old = payload('c-legacy-failed', [msg('assistant', 'retained legacy')])
     localStorage.setItem('troupe-legacy-host', 'failed-copy-owner')
     localStorage.setItem('acp/sessions/c-legacy-failed', JSON.stringify(old))
     setActiveHostId('failed-copy-foreign')
     expect(await loadSessionPayload('c-legacy-failed')).toBeNull()
     setActiveHostId('failed-copy-owner')
+    vi.stubGlobal('navigator', {
+      locks: { request: async (_name: string, callback: () => void) => callback() }
+    })
+    await migrateHostStorage(localStorage, 'acp/sessions/c-legacy-failed')
     expect((await loadSessionPayload('c-legacy-failed'))?.messages[0].blocks).toEqual([
       { type: 'text', text: 'retained legacy' }
     ])
