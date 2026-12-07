@@ -1,4 +1,4 @@
-import { isTauriContext } from './tauri-runtime'
+import { isTauriContext } from './tauri-context'
 
 function restoredHostId(): string {
   if (isTauriContext()) return 'local'
