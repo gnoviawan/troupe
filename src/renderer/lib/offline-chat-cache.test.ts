@@ -81,3 +81,33 @@ describe('offline snapshot read and admission safety', () => {
     expect(await reload.get('A', 'c1')).toEqual({ seq: 20 })
   })
 })
+
+it('deletes durable data after a transient write failure enters memory fallback', async () => {
+  const { rows, store } = backend()
+  const cache = createOfflineChatCache(async () => store, 100)
+  await cache.put('A', 'c1', 'saved')
+  const write = vi.spyOn(store, 'put').mockRejectedValueOnce(new Error('temporary'))
+  await cache.put('A', 'c2', 'fallback')
+  write.mockRestore()
+  await cache.delete('A', 'c1')
+  expect([...rows.keys()]).toEqual([])
+  expect(await createOfflineChatCache(async () => store, 100).get('A', 'c1')).toBeNull()
+})
+
+it('touch uses the same increasing recency clock as writes', async () => {
+  const { store } = backend()
+  const touched: number[] = []
+  store.touch = async (_host, _chat, accessed) => {
+    touched.push(accessed)
+  }
+  const now = vi.spyOn(Date, 'now').mockReturnValue(100)
+  try {
+    const cache = createOfflineChatCache(async () => store, 100)
+    await cache.put('A', 'c1', 'one')
+    await cache.put('A', 'c2', 'two')
+    await cache.touch('A', 'c1')
+    expect(touched).toEqual([102])
+  } finally {
+    now.mockRestore()
+  }
+})

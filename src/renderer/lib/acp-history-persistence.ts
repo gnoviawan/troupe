@@ -756,6 +756,7 @@ export function queueSessionPayloadSave(id: string, payload: SessionPayload): Pr
 
 /** Delete is ordered with writes and supersedes every stale pending save for the session. */
 export function queueSessionPayloadDelete(id: string): Promise<void> {
+  invalidatePayloadReads(id)
   deletedSessionIds.add(id)
   payloadCache.delete(id)
   pinnedPayloads.delete(id)
@@ -884,13 +885,30 @@ export function setCachedSessionPayload(id: string, payload: SessionPayload): vo
   touchPayload(id, payload)
 }
 
+const activePayloadReads = new Set<{ id: string; deleted: boolean }>()
+function invalidatePayloadReads(id: string): void {
+  for (const read of activePayloadReads) if (read.id === id) read.deleted = true
+}
 export async function loadSessionPayload(id: string): Promise<SessionPayload | null> {
+  const read = { id, deleted: false }
+  activePayloadReads.add(read)
+  try {
+    return await readSessionPayload(id, read)
+  } finally {
+    activePayloadReads.delete(read)
+  }
+}
+async function readSessionPayload(
+  id: string,
+  read: { deleted: boolean }
+): Promise<SessionPayload | null> {
   const requestHost = getActiveHostId()
   const offlinePayload = async (): Promise<SessionPayload | null> => {
     const cached = getCachedSessionPayload(id)
     if (cached) return cached
     if (requestHost === 'local') return null
     let stored = (await offlineChatCache.get(requestHost, id)) as SessionPayload | null
+    if (read.deleted) return null
     let legacyCopy = false
     if (!stored) {
       try {
@@ -912,6 +930,7 @@ export async function loadSessionPayload(id: string): Promise<SessionPayload | n
   if (mode === 'server' && transport.getSessionPayload) {
     try {
       const fetched = await transport.getSessionPayload(id)
+      if (read.deleted) return null
       const payload = withPlanFences(id, fetched)
       if (payload) touchPayload(id, payload)
       return payload
@@ -920,12 +939,14 @@ export async function loadSessionPayload(id: string): Promise<SessionPayload | n
     }
   }
   const cached = await offlinePayload()
+  if (read.deleted) return null
   if (cached) {
     touchPayload(id, cached, false)
     return cached
   }
   if (mode === 'live_only') return null
   const fetched = await acpHistoryApi.get(id)
+  if (read.deleted) return null
   const payload = withPlanFences(id, fetched)
   if (payload) touchPayload(id, payload)
   return payload
@@ -936,20 +957,27 @@ export async function loadSessionPayload(id: string): Promise<SessionPayload | n
  * in place (pin and plan fences kept). `null` in server and `live_only` modes.
  */
 export async function reloadSessionPayloadFromHost(id: string): Promise<SessionPayload | null> {
-  const transport = getAcpTransport()
-  const mode = transport.historyMode?.()
-  if ((mode === 'server' && transport.getSessionPayload) || mode === 'live_only') return null
-  const stale = payloadCache.get(id)
-  if (stale) rememberPlanFences(id, stale)
-  const fetched = await acpHistoryApi.get(id)
-  const payload = withPlanFences(id, fetched)
-  if (payload) touchPayload(id, payload)
-  void logFrontendError({
-    level: 'info',
-    source: 'acp.historyPersistence',
-    message: `Re-read session ${id.slice(0, 8)}… from the host: the cached copy ended at seq ${stale?.metadata.lastSeq ?? 'unknown'}, the host is at seq ${payload?.metadata.lastSeq ?? 'unknown'}`
-  })
-  return payload
+  const read = { id, deleted: false }
+  activePayloadReads.add(read)
+  try {
+    const transport = getAcpTransport()
+    const mode = transport.historyMode?.()
+    if ((mode === 'server' && transport.getSessionPayload) || mode === 'live_only') return null
+    const stale = payloadCache.get(id)
+    if (stale) rememberPlanFences(id, stale)
+    const fetched = await acpHistoryApi.get(id)
+    if (read.deleted) return null
+    const payload = withPlanFences(id, fetched)
+    if (payload) touchPayload(id, payload)
+    void logFrontendError({
+      level: 'info',
+      source: 'acp.historyPersistence',
+      message: `Re-read session ${id.slice(0, 8)}… from the host: the cached copy ended at seq ${stale?.metadata.lastSeq ?? 'unknown'}, the host is at seq ${payload?.metadata.lastSeq ?? 'unknown'}`
+    })
+    return payload
+  } finally {
+    activePayloadReads.delete(read)
+  }
 }
 
 /**
@@ -1071,6 +1099,7 @@ export async function saveSessionPayload(id: string, payload: SessionPayload): P
 }
 
 export async function deleteSessionPayload(id: string): Promise<void> {
+  invalidatePayloadReads(id)
   if (getActiveHostId() !== 'local') void offlineChatCache.delete(getActiveHostId(), id)
   if (getActiveHostId() !== 'local') {
     try {

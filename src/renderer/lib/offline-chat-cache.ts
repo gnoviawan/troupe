@@ -194,7 +194,8 @@ export function createOfflineChatCache(
         if (memoryOnly) return
         try {
           const db = await backend()
-          if (db.touch) await db.touch(hostId, chatId, Date.now())
+          clock = Math.max(Date.now(), clock + 1)
+          if (db.touch) await db.touch(hostId, chatId, clock)
         } catch {
           fallback()
         }
@@ -203,7 +204,6 @@ export function createOfflineChatCache(
     delete(hostId: string, chatId: string): Promise<void> {
       return enqueue(async () => {
         memory.delete(key(hostId, chatId))
-        if (memoryOnly) return
         try {
           await (await backend()).delete(hostId, chatId)
         } catch {

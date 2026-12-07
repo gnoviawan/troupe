@@ -1591,3 +1591,21 @@ it('reading a memory payload updates recency without writing its snapshot again'
   write.mockRestore()
   setActiveHostId('local')
 })
+
+it('does not reinstall a full payload whose read preceded deletion', async () => {
+  setActiveHostId('delete-race')
+  mockTransport.historyMode.mockReturnValue('server')
+  let finish!: (value: SessionPayload) => void
+  mockTransport.getSessionPayload.mockReturnValueOnce(
+    new Promise<SessionPayload>((resolve) => {
+      finish = resolve
+    })
+  )
+  mockTransport.deleteSession = vi.fn(async () => true)
+  const reading = loadSessionPayload('deleted-chat')
+  await deleteSessionPayload('deleted-chat')
+  finish(payload('deleted-chat', [msg('assistant', 'must stay deleted')]))
+  expect(await reading).toBeNull()
+  expect(getCachedSessionPayload('deleted-chat')).toBeUndefined()
+  setActiveHostId('local')
+})
