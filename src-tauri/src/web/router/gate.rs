@@ -33,14 +33,23 @@ where
         let secret = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
         Some(Arc::new(WebAuth::new(crate::web::auth::WebAuthToken::new(secret)?)))
     }));
-    match auth {
+    let r = match auth {
         Some(auth) => {
             let dir = remote_dir.or_else(|| auth.challenge_dir.get().cloned());
             if let Some(dir) = &dir { crate::web::host_secrets::protect_auth_dir(dir); }
             r.layer(middleware::from_fn_with_state((auth, flags, legacy_gate, dir), web_auth_gate))
         }
         None => r,
+    };
+    r.layer(middleware::from_fn(effective_peer))
+}
+
+async fn effective_peer(mut request: Request, next: Next) -> Response {
+    if let Some(info) = request.extensions().get::<ConnectInfo<SocketAddr>>().copied() {
+        let peer = capabilities::effective_peer(info.0, request.headers());
+        request.extensions_mut().insert(ConnectInfo(peer));
     }
+    next.run(request).await
 }
 
 /// Exact paths that never require the token: the liveness probe, both WS

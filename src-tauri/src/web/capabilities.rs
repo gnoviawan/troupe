@@ -515,3 +515,13 @@ pub fn terminal_request_is_view(request_type: &str) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+/// Classify forwarded loopback traffic conservatively without trusting a claimed IP.
+#[must_use]
+pub(crate) fn effective_peer(peer: SocketAddr, headers: &HeaderMap) -> SocketAddr {
+    if peer.ip().is_loopback() && names_a_proxy(headers) {
+        SocketAddr::from(([0, 0, 0, 0], peer.port()))
+    } else {
+        peer
+    }
+}
