@@ -63,7 +63,7 @@ fn run_cli(words: &[&str]) -> (ExitCode, String, String) {
 }
 
 fn assert_no_secret_material(output: &str) {
-    for secret in [
+    for (index, secret) in [
         PUBLIC_KEY_SECRET,
         CREDENTIAL_HASH_SECRET,
         APPROVAL_HASH_SECRET,
@@ -72,8 +72,11 @@ fn assert_no_secret_material(output: &str) {
         "credentialHash",
         "approvalCodeHash",
         "123456",
-    ] {
-        assert!(!output.contains(secret), "output leaked {secret}: {output}");
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert!(!output.contains(secret), "output leaked forbidden value #{index}");
     }
 }
 
