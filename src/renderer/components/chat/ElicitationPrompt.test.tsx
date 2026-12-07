@@ -559,6 +559,38 @@ describe('ElicitationPrompt', () => {
       expect(respondElicitation).toHaveBeenCalledWith('el-1', 'accept', { strategy: 'safe' })
     })
 
+    it('constrains the Radix ItemText last-child span on SelectItem so unbroken URLs wrap', () => {
+      const unbrokenUrl =
+        'https://artifacts.internal.example.com/deployments/2026/12/07/workspace-scoped-migration-checkpoint-bundle.tar.gz'
+
+      render(
+        <ElicitationPrompt
+          request={request([
+            field('artifact', 'enum', {
+              options: [{ value: 'bundle', label: unbrokenUrl }]
+            })
+          ])}
+        />
+      )
+
+      fireEvent.keyDown(screen.getByRole('combobox'), { key: 'ArrowDown' })
+      const option = screen.getByRole('option', { name: unbrokenUrl })
+
+      expect(option).toHaveClass(
+        'whitespace-normal',
+        'break-words',
+        '[&>span:last-child]:min-w-0',
+        '[&>span:last-child]:flex-1'
+      )
+
+      const itemTextSpan = option.lastElementChild
+      expect(itemTextSpan?.tagName).toBe('SPAN')
+      expect(itemTextSpan).toHaveTextContent(unbrokenUrl)
+      // Radix SelectItemText strips className, so shrink constraints must live on the Item.
+      expect(itemTextSpan).not.toHaveClass('min-w-0')
+      expect(itemTextSpan).not.toHaveClass('flex-1')
+    })
+
     it('lets the user clear a Radix Select enum back to Select and re-triggers required validation', () => {
       render(
         <ElicitationPrompt

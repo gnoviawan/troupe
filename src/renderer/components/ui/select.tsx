@@ -144,7 +144,11 @@ const SelectItem = React.forwardRef<
 >(({ className, children, ...props }, ref) => (
   <SelectPrimitive.Item
     ref={ref}
-    className={cn(MENU_ITEM_CLASS, 'w-full pl-8', className)}
+    className={cn(
+      MENU_ITEM_CLASS,
+      'w-full pl-8 [&>span:last-child]:min-w-0 [&>span:last-child]:flex-1',
+      className
+    )}
     {...props}
   >
     <span className={MENU_INDICATOR_CLASS}>
@@ -153,7 +157,7 @@ const SelectItem = React.forwardRef<
       </SelectPrimitive.ItemIndicator>
     </span>
 
-    <SelectPrimitive.ItemText className="min-w-0 flex-1">{children}</SelectPrimitive.ItemText>
+    <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
   </SelectPrimitive.Item>
 ))
 SelectItem.displayName = SelectPrimitive.Item.displayName
