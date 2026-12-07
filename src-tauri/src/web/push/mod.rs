@@ -7,6 +7,8 @@ pub mod vapid;
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
 #[cfg(test)]
+mod events_tests;
+#[cfg(test)]
 mod sender_tests;
 #[cfg(test)]
 mod crypto_tests;

@@ -612,7 +612,17 @@ pub fn fan_out<P: Serialize>(
             return;
         }
     };
-    crate::web::push::events::agent(sid, type_, &payload);
+    if crate::web::push::events::has_listeners() {
+        let chat_title = sid.and_then(|session_id| {
+            sinks
+                .iter()
+                .find_map(|sink| sink.as_ws_relay())
+                .and_then(|relay| relay.persistence())
+                .and_then(|persistence| persistence.metadata(session_id).ok())
+                .and_then(|metadata| metadata.title)
+        });
+        crate::web::push::events::agent(sid, type_, &payload, chat_title);
+    }
     let event = AcpEvent {
         sid: sid.map(str::to_string),
         type_,

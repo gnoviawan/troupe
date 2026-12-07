@@ -175,6 +175,7 @@ impl RemoteAuth {
     pub fn revoke(&self, id: &str) -> Result<()> {
         self.registry.write().revoke(&self.storage_dir, id)?;
         if self.push.lock().revoke(self, id).is_err() { log::warn!("Remote push cleanup failed after revocation"); }
+        crate::web::push::events::notify_device_revoked(&self.host.id, id);
         Ok(())
     }
 
