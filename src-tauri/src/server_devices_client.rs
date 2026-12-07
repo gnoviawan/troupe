@@ -8,7 +8,12 @@ use crate::web::auth::WebAuthToken;
 use crate::web::auth::registry::Access;
 use super::{CommandOutcome, DevicesCommand, HOST_LOCAL_REQUIRED_CODE};
 use super::discovery::control_ports;
-const CONTROL_TIMEOUT: Duration = Duration::from_millis(1200);
+const CHALLENGE_TIMEOUT: Duration = Duration::from_millis(1200);
+// Exceeds the server's 2 s revoke teardown acknowledgement window so live
+// revocations do not time out mid-teardown.
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
+const COMMAND_TIMEOUT_MESSAGE: &str =
+    "server did not answer in time; the change may have been applied — run `troupe-server devices list`";
 
 #[derive(Debug, Deserialize)]
 struct ControlReply {
@@ -24,6 +29,7 @@ struct ControlReply {
 enum ControlAttempt {
     Unavailable,
     InvalidProof,
+    TimedOut,
     Reply(ControlReply),
 }
 
@@ -36,34 +42,66 @@ async fn control_call(
     body: Option<Value>,
 ) -> ControlAttempt {
     use crate::server_devices_proof as proof;
-    let Ok(client_nonce) = proof::nonce() else { return ControlAttempt::InvalidProof; };
-    let response = match client.get(format!("http://127.0.0.1:{port}/server/devices"))
-        .header(proof::CLIENT_NONCE, &client_nonce).send().await {
+    let Ok(client_nonce) = proof::nonce() else {
+        return ControlAttempt::InvalidProof;
+    };
+    let response = match client
+        .get(format!("http://127.0.0.1:{port}/server/devices"))
+        .timeout(CHALLENGE_TIMEOUT)
+        .header(proof::CLIENT_NONCE, &client_nonce)
+        .send()
+        .await
+    {
         Ok(response) => response,
         Err(_) => return ControlAttempt::Unavailable,
     };
-    let Ok(challenge) = response.json::<Value>().await else { return ControlAttempt::InvalidProof; };
-    let server = challenge.get("serverNonce").and_then(Value::as_str).unwrap_or_default();
-    let server_mac = challenge.get("serverProof").and_then(Value::as_str).unwrap_or_default();
-    if !proof::valid_nonce(server) || !proof::verify(credential.as_str(), "troupe-control-server", &client_nonce, server, server_mac) {
+    let Ok(challenge) = response.json::<Value>().await else {
+        return ControlAttempt::InvalidProof;
+    };
+    let server = challenge
+        .get("serverNonce")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let server_mac = challenge
+        .get("serverProof")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if !proof::valid_nonce(server)
+        || !proof::verify(
+            credential.as_str(),
+            "troupe-control-server",
+            &client_nonce,
+            server,
+            server_mac,
+        )
+    {
         return ControlAttempt::InvalidProof;
     }
-    let client_mac = proof::proof(credential.as_str(), "troupe-control-client", server, &client_nonce);
+    let client_mac = proof::proof(
+        credential.as_str(),
+        "troupe-control-client",
+        server,
+        &client_nonce,
+    );
     let url = format!("http://127.0.0.1:{port}{path}");
-    let mut request = client.request(method, url)
+    let mut request = client
+        .request(method, url)
+        .timeout(COMMAND_TIMEOUT)
         .header(proof::CLIENT_NONCE, &client_nonce)
         .header(proof::SERVER_NONCE, server)
         .header(proof::CLIENT_PROOF, client_mac);
     if let Some(body) = body {
         request = request.json(&body);
     }
-    let response = match request.send().await {
-        Ok(response) => response,
-        Err(_) => return ControlAttempt::Unavailable,
-    };
-    let bytes = match response.bytes().await {
-        Ok(bytes) => bytes,
-        Err(_) => return ControlAttempt::Unavailable,
+    let bytes = match tokio::time::timeout(COMMAND_TIMEOUT, async {
+        let response = request.send().await?;
+        response.bytes().await
+    })
+    .await
+    {
+        Ok(Ok(bytes)) => bytes,
+        Ok(Err(error)) if !error.is_timeout() => return ControlAttempt::Unavailable,
+        Ok(Err(_)) | Err(_) => return ControlAttempt::TimedOut,
     };
     match serde_json::from_slice::<ControlReply>(&bytes) {
         Ok(reply)
@@ -98,11 +136,11 @@ pub(super) async fn running_command(
         return Ok(None);
     };
     let Ok(client) = reqwest::Client::builder()
-        .connect_timeout(CONTROL_TIMEOUT)
-        .timeout(CONTROL_TIMEOUT)
-        // This credential must never leave the host through a configured HTTP
+        .connect_timeout(CHALLENGE_TIMEOUT)
+        .timeout(COMMAND_TIMEOUT)
+        // Control requests must never leave the host through a configured HTTP
         // proxy, and a stale/malicious listener must not be able to redirect
-        // the custom host-local header to another address.
+        // control proof headers to another address.
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .build()
@@ -141,7 +179,10 @@ pub(super) async fn running_command(
         };
         match control_call(&client, port, &credential, method, path, body).await {
             ControlAttempt::Unavailable => continue,
-            ControlAttempt::InvalidProof => return Err("running server failed host-local authentication".into()),
+            ControlAttempt::InvalidProof => {
+                return Err("running server failed host-local authentication".into());
+            }
+            ControlAttempt::TimedOut => return Err(COMMAND_TIMEOUT_MESSAGE.into()),
             ControlAttempt::Reply(reply) if !reply.success => {
                 return Err(control_error(reply));
             }

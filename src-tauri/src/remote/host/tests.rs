@@ -962,7 +962,10 @@ async fn stop_then_start_reuses_the_one_desktop_store_without_taking_a_second_lo
         state.stop().await.expect("stop");
     }
 
-    // Nothing but the desktop's own files ever appears in app_data_dir.
+    // Nothing but the desktop's own files and locked state dirs (`remote`,
+    // `acp-sessions`, `acp-catalog`, `acp-registry-binaries`) ever appears in
+    // app_data_dir. `remote` holds the desktop-owned remote identity, device
+    // registry, and push state.
     let mut names: Vec<String> = std::fs::read_dir(data_dir.path())
         .expect("read data dir")
         .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
@@ -973,6 +976,7 @@ async fn stop_then_start_reuses_the_one_desktop_store_without_taking_a_second_lo
             n == "store.json"
                 || n == crate::web::auth::WEB_AUTH_TOKEN_FILE
                 || n.contains("lock")
+                || n == "remote"
                 || n == "acp-sessions"
                 || n == "acp-catalog"
                 || n == "acp-registry-binaries"

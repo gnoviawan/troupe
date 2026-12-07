@@ -573,22 +573,22 @@ pub static ROUTES: &[ApiRoute] = &[
     ApiRoute::get("/server/devices", Tag::ServerAdmin, "List paired remote devices")
         .ipc::<Vec<troupe_protocol::ws::DevicePublic>>()
         .host_local()
-        .describe("Standalone only. Requires the owner-only host-local credential from a direct loopback connection; the bearer token alone is refused."),
+        .describe("Standalone only, direct loopback without proxy headers. Sending only `x-troupe-control-client-nonce` (without `x-troupe-control-client-proof`) issues a single-use challenge `{ serverNonce, serverProof }`; sending `x-troupe-control-client-nonce`, `x-troupe-control-server-nonce`, and `x-troupe-control-client-proof` returns the device list. The raw host-local credential is never transmitted and the bearer token alone is refused."),
     ApiRoute::post("/server/devices/approve", Tag::ServerAdmin, "Approve a pending remote device")
         .json::<crate::server_devices_control::ServerDeviceApproveBody>()
         .ipc::<troupe_protocol::ws::DevicePublic>()
         .host_local()
-        .describe("Standalone only, host-local loopback proof required. No pairing approval code is needed on this owner-only control route; omitted access keeps the access requested while pairing."),
+        .describe("Standalone only; requires direct-loopback mutual HMAC challenge-response headers (`x-troupe-control-client-nonce`, `x-troupe-control-server-nonce`, `x-troupe-control-client-proof`). The raw host-local credential is never transmitted. No pairing approval code is needed on this owner-only control route; omitted access keeps the access requested while pairing."),
     ApiRoute::post("/server/devices/reject", Tag::ServerAdmin, "Reject a pending remote device")
         .json::<crate::server_devices_control::ServerDeviceIdBody>()
         .ipc::<crate::server_devices_control::ServerDeviceRejectedReply>()
         .host_local()
-        .describe("Standalone only, host-local loopback proof required."),
+        .describe("Standalone only; requires direct-loopback mutual HMAC challenge-response headers (`x-troupe-control-client-nonce`, `x-troupe-control-server-nonce`, `x-troupe-control-client-proof`). The raw host-local credential is never transmitted."),
     ApiRoute::post("/server/devices/revoke", Tag::ServerAdmin, "Revoke a remote device")
         .json::<crate::server_devices_control::ServerDeviceIdBody>()
         .ipc::<crate::server_devices_control::ServerDeviceRevokedReply>()
         .host_local()
-        .describe("Standalone only, host-local loopback proof required. Live sockets of the device are closed after the registry mutation commits."),
+        .describe("Standalone only; requires direct-loopback mutual HMAC challenge-response headers (`x-troupe-control-client-nonce`, `x-troupe-control-server-nonce`, `x-troupe-control-client-proof`). The raw host-local credential is never transmitted. Live sockets of the device are closed after the registry mutation commits."),
     ApiRoute::post("/server/tunnel", Tag::ServerAdmin, "Save and start the public tunnel")
         .json::<crate::remote::TunnelMode>()
         .ipc::<crate::web::listeners_api::ListenersStatus>()

@@ -499,3 +499,168 @@ async fn control_client_mac_is_single_use() {
     }
     task.abort();
 }
+
+async fn run_cli_async(words: &[&str]) -> (ExitCode, String, String) {
+    let argv = args(words);
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run_with_io(&argv, &mut out, &mut err);
+        let _ = tx.send((
+            code,
+            String::from_utf8(out).unwrap(),
+            String::from_utf8(err).unwrap(),
+        ));
+    });
+    rx.await.unwrap()
+}
+
+fn fake_challenge_reply(headers: &axum::http::HeaderMap) -> axum::Json<Value> {
+    use crate::server_devices_proof as proof;
+    let client = headers
+        .get(proof::CLIENT_NONCE)
+        .and_then(|value| value.to_str().ok())
+        .expect("client nonce header");
+    assert!(proof::valid_nonce(client), "valid client nonce");
+    let server = proof::challenge(client).unwrap();
+    let mac = proof::proof(CONTROL_CREDENTIAL, "troupe-control-server", client, &server);
+    axum::Json(json!({ "serverNonce": server, "serverProof": mac }))
+}
+
+fn assert_valid_client_proof(headers: &axum::http::HeaderMap) {
+    use crate::server_devices_proof as proof;
+    let client = headers
+        .get(proof::CLIENT_NONCE)
+        .and_then(|value| value.to_str().ok())
+        .expect("client nonce header");
+    let server = headers
+        .get(proof::SERVER_NONCE)
+        .and_then(|value| value.to_str().ok())
+        .expect("server nonce header");
+    let mac = headers
+        .get(proof::CLIENT_PROOF)
+        .and_then(|value| value.to_str().ok())
+        .expect("client proof header");
+    assert!(proof::consume(server, client), "challenge consumed once");
+    assert!(
+        proof::verify(
+            CONTROL_CREDENTIAL,
+            "troupe-control-client",
+            server,
+            client,
+            mac
+        ),
+        "valid client proof"
+    );
+}
+
+#[tokio::test]
+async fn running_server_revoke_survives_1500ms_teardown_delay() {
+    use std::sync::atomic::Ordering;
+    use axum::http::HeaderMap;
+    use axum::routing::{get, post};
+    use axum::Router;
+
+    let dir = fixture_dir();
+    install_control_credential(dir.path());
+    let revoke_seen = Arc::new(AtomicBool::new(false));
+    let seen_flag = revoke_seen.clone();
+    let app = Router::new()
+        .route(
+            "/server/devices",
+            get(|headers: HeaderMap| async move { fake_challenge_reply(&headers) }),
+        )
+        .route(
+            "/server/devices/revoke",
+            post(move |headers: HeaderMap| {
+                let seen_flag = seen_flag.clone();
+                async move {
+                    assert_valid_client_proof(&headers);
+                    seen_flag.store(true, Ordering::SeqCst);
+                    tokio::time::sleep(Duration::from_millis(1500)).await;
+                    axum::Json(json!({
+                        "success": true,
+                        "data": { "deviceId": "dev-one", "revoked": true },
+                    }))
+                }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    write_control_discovery(dir.path(), listener.local_addr().unwrap().port()).unwrap();
+    let task = tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    let state = dir.path().to_string_lossy().to_string();
+    let (code, out, err) = run_cli_async(&["revoke", "dev-one", "--state-dir", &state]).await;
+    task.abort();
+
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    assert_eq!(out, "revoked device dev-one\n");
+    assert_eq!(err, "");
+    assert!(
+        revoke_seen.load(Ordering::SeqCst),
+        "fake server handled revoke"
+    );
+    let registry = DeviceRegistry::load_existing(dir.path()).unwrap();
+    assert!(
+        !registry.devices[0].revoked,
+        "CLI must have used the running server instead of mutating offline"
+    );
+}
+
+#[tokio::test]
+async fn running_server_timeout_after_proof_reports_uncertain_outcome_without_offline_mutation() {
+    use std::sync::atomic::Ordering;
+    use axum::http::HeaderMap;
+    use axum::routing::{get, post};
+    use axum::Router;
+
+    let dir = fixture_dir();
+    install_control_credential(dir.path());
+    let revoke_seen = Arc::new(AtomicBool::new(false));
+    let seen_flag = revoke_seen.clone();
+    let app = Router::new()
+        .route(
+            "/server/devices",
+            get(|headers: HeaderMap| async move { fake_challenge_reply(&headers) }),
+        )
+        .route(
+            "/server/devices/revoke",
+            post(move |headers: HeaderMap| {
+                let seen_flag = seen_flag.clone();
+                async move {
+                    assert_valid_client_proof(&headers);
+                    seen_flag.store(true, Ordering::SeqCst);
+                    std::future::pending::<axum::Json<Value>>().await
+                }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    write_control_discovery(dir.path(), listener.local_addr().unwrap().port()).unwrap();
+    let task = tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    let state = dir.path().to_string_lossy().to_string();
+    let (code, out, err) = run_cli_async(&["revoke", "dev-one", "--state-dir", &state]).await;
+    task.abort();
+
+    assert_eq!(code, ExitCode::from(1));
+    assert_eq!(out, "");
+    assert_eq!(
+        err,
+        "server did not answer in time; the change may have been applied — run `troupe-server devices list`\n"
+    );
+    assert_no_secret_material(&err);
+    assert!(
+        revoke_seen.load(Ordering::SeqCst),
+        "fake server received authenticated revoke"
+    );
+    let registry = DeviceRegistry::load_existing(dir.path()).unwrap();
+    assert!(
+        !registry.devices[0].revoked,
+        "timeout after server authentication must not fall through to offline mutation"
+    );
+}

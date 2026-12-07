@@ -89,8 +89,9 @@ pub enum Security {
     /// Bearer-gated when `requires_token` says the route is gated, otherwise
     /// public/self-authenticated exactly as the router classifies it.
     Automatic,
-    /// The owner-only host-local header, independently verified by the
-    /// operation from a direct loopback peer.
+    /// Mutual HMAC-SHA256 host-local challenge-response headers, independently
+    /// verified by the operation from a direct loopback peer; the raw
+    /// host-local credential is never transmitted.
     HostLocal,
 }
 
@@ -189,8 +190,8 @@ impl ApiRoute {
         self
     }
 
-    /// Mark an operation that independently requires the owner-only
-    /// host-local credential instead of the remote bearer.
+    /// Mark an operation that independently requires the mutual HMAC-SHA256
+    /// host-local proof headers instead of the remote bearer.
     pub const fn host_local(mut self) -> Self {
         self.security = Security::HostLocal;
         self
