@@ -66,6 +66,8 @@ pub(crate) enum OpenWaiter {
     Create(super::create::CreateId),
     /// A switched chat's reopen, redirected to the session it continues in.
     Redirect(OpenId),
+    /// A reload or crashed-chat Retry of the session.
+    Restart(u64),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -114,6 +116,19 @@ impl HistoryBook {
     /// `openingHistoryIds`: an open of the session is in flight.
     pub(crate) fn opening(&self, session_id: &str) -> bool {
         self.by_session.contains_key(session_id)
+    }
+}
+
+impl State {
+    /// An open of the session from its history is in flight (`openingHistoryIds`).
+    #[must_use]
+    pub fn history_opening(&self, session_id: &str) -> bool {
+        self.book.history.opening(session_id)
+    }
+
+    /// Every session an open from its history is in flight for (`openingHistoryIds`).
+    pub fn history_opening_ids(&self) -> impl Iterator<Item = &str> {
+        self.book.history.by_session.keys().map(String::as_str)
     }
 }
 
@@ -274,7 +289,7 @@ impl State {
                     request,
                     value: Value::Null,
                 }),
-                (OpenWaiter::Action(_), Some(error)) => fx.push(Effect::rejected_by(error)),
+                (OpenWaiter::Action(request), Some(error)) => fx.push(Effect::ActionRejected { message: super::effect::error_text(error), request: Some(request) }),
                 (OpenWaiter::Create(create), None) => {
                     let opened = (create, open.session_id.clone());
                     self.book.history.created.push(opened);
@@ -283,6 +298,7 @@ impl State {
                     self.on_create_failed(create, error.clone(), fx);
                 }
                 (OpenWaiter::Redirect(open), error) => self.on_redirect_opened(open, error, fx),
+                (OpenWaiter::Restart(restart), error) => self.book.restarts.done.push((restart, error.clone())),
             }
         }
     }
@@ -396,10 +412,17 @@ impl State {
         let cwd = text(&meta, "cwd");
         match (owner_connected, config_id, cwd) {
             (false, Some(config_id), Some(cwd)) => {
+                // `readReuseScope`: a chat with its own Account gets an agent keyed to it.
+                let scope = self
+                    .book
+                    .own_account_chats
+                    .contains(&open.session_id)
+                    .then(|| open.session_id.clone());
                 let options = EnsureOptions {
                     silent: true,
                     surface_definite: true,
                     project_id: text(&meta, "projectId"),
+                    session_id: scope,
                     holder: Some(Holder::Chat),
                     ..EnsureOptions::default()
                 };

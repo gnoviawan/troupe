@@ -153,7 +153,8 @@ fn merge(current: Option<&Vec<PlanEntry>>, incoming: Vec<PlanEntry>) -> Vec<Plan
     next
 }
 
-fn keys(entry: &PlanEntry) -> Vec<String> {
+/// `planEntryKeys`: a shared id or the same text is the same entry.
+pub fn entry_keys(entry: &PlanEntry) -> Vec<String> {
     let mut keys = vec![format!("content:{}", js_trim(entry.content()))];
     if let Some(id) = entry.text("id").map(js_trim).filter(|id| !id.is_empty()) {
         keys.push(format!("id:{id}"));
@@ -169,16 +170,18 @@ fn classify(current: Option<&Vec<PlanEntry>>, incoming: &[PlanEntry]) -> Change 
     let Some(current) = current.filter(|current| !current.is_empty()) else {
         return Change::New;
     };
-    let previous: Vec<String> = current.iter().flat_map(keys).collect();
-    if incoming
-        .iter()
-        .flat_map(keys)
-        .any(|key| previous.contains(&key))
-    {
-        Change::Update
-    } else {
+    let previous: Vec<String> = current.iter().flat_map(entry_keys).collect();
+    let next: Vec<String> = incoming.iter().flat_map(entry_keys).collect();
+    if is_new_plan_list(&previous, &next) {
         Change::New
+    } else {
+        Change::Update
     }
+}
+
+/// `isNewPlanList`: both lists have entries and share none.
+pub fn is_new_plan_list(previous: &[String], next: &[String]) -> bool {
+    !previous.is_empty() && !next.is_empty() && !next.iter().any(|key| previous.contains(key))
 }
 
 fn same(current: Option<&Vec<PlanEntry>>, next: &[PlanEntry]) -> bool {

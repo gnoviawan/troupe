@@ -27,9 +27,13 @@ fn string_field_rejects_empty_and_missing() {
 #[test]
 fn context_authorize_and_detach_roundtrip() {
     let mut ctx = ConnectionContext {
+        challenge: None,
+        device_cancellation: None,
         authorized: Arc::new(RwLock::new(HashMap::new())),
         attaching: Default::default(),
         attachments: HashMap::new(),
+        principal: None,
+        remote_auth: None,
         // Tests exercise post-gate behavior on an already-authed connection.
         authed: true,
         identity: None,
@@ -151,6 +155,7 @@ fn write_capabilities() -> Capabilities {
     Capabilities {
         carrier: Carrier::TerminalWs,
         write: true,
+        host_local: false,
     }
 }
 
@@ -171,14 +176,21 @@ fn capability_policy(
             allow_remote_writes,
             shared_live_writes_denied,
         },
+        token_gated: false,
+        proxied: false,
+        remote_policy: crate::web::host_policy::RemotePolicy::Unrestricted,
     }
 }
 
 pub(super) fn gate_test_ctx(authed: bool) -> ConnectionContext {
     ConnectionContext {
+        challenge: None,
+        device_cancellation: None,
         authorized: Arc::new(RwLock::new(HashMap::new())),
         attaching: Default::default(),
         attachments: HashMap::new(),
+        principal: None,
+        remote_auth: None,
         authed,
         identity: None,
         capabilities: if authed {
@@ -328,6 +340,79 @@ async fn ungated_connection_is_authed_only_after_valid_handshake() {
 }
 
 #[tokio::test]
+async fn legacy_terminal_auth_status_is_not_a_device() {
+    let state = gate_test_state(Some("s3cret"));
+    let (tx, _rx) = mpsc::channel(8);
+    let mut ctx = gate_test_ctx(false);
+    handle(
+        gate_request("auth", "authenticate", auth_payload(Some("s3cret"))),
+        &state,
+        &tx,
+        &mut ctx,
+    )
+    .await
+    .expect("legacy authenticate");
+    assert!(matches!(
+        ctx.principal.as_ref(),
+        Some(DevicePrincipal::Legacy { .. })
+    ));
+
+    let refusal = handle(
+        gate_request("status", "get_auth_status", json!({})),
+        &state,
+        &tx,
+        &mut ctx,
+    )
+    .await;
+    assert_eq!(
+        refusal,
+        Err((
+            "AUTH_NOT_A_DEVICE",
+            "this connection does not carry a signed device".to_string()
+        ))
+    );
+}
+
+#[tokio::test]
+async fn host_local_terminal_auth_status_is_not_a_device() {
+    let state = gate_test_state(Some("s3cret"));
+    state.web_auth.as_ref().unwrap().set_host_local_credential(
+        crate::web::auth::WebAuthToken::new("host-credential").unwrap(),
+    );
+    let (tx, _rx) = mpsc::channel(8);
+    let mut ctx = gate_test_ctx(false);
+    let mut payload = auth_payload(Some("s3cret"));
+    payload["hostLocalToken"] = json!("host-credential");
+    handle(
+        gate_request("auth", "authenticate", payload),
+        &state,
+        &tx,
+        &mut ctx,
+    )
+    .await
+    .expect("host-local authenticate");
+    assert!(matches!(
+        ctx.principal.as_ref(),
+        Some(DevicePrincipal::HostLocal { .. })
+    ));
+
+    let refusal = handle(
+        gate_request("status", "get_auth_status", json!({})),
+        &state,
+        &tx,
+        &mut ctx,
+    )
+    .await;
+    assert_eq!(
+        refusal,
+        Err((
+            "AUTH_NOT_A_DEVICE",
+            "this connection does not carry a signed device".to_string()
+        ))
+    );
+}
+
+#[tokio::test]
 async fn authenticate_refuses_bad_version_and_identity_with_screaming_codes() {
     let oversized = "x".repeat(crate::web::ws::MAX_CLIENT_ID_LEN + 1);
     for token in [None, Some("s3cret")] {
@@ -413,9 +498,13 @@ async fn connection_detach_aborts_attachment_and_clears_authorization() {
     // generation teardown inside attachment tasks) requires a live
     // PtyManager seam and is covered in CI integration, not here.
     let mut ctx = ConnectionContext {
+        challenge: None,
+        device_cancellation: None,
         authorized: Arc::new(RwLock::new(HashMap::new())),
         attaching: Default::default(),
         attachments: HashMap::new(),
+        principal: None,
+        remote_auth: None,
         // Tests exercise post-gate behavior on an already-authed connection.
         authed: true,
         identity: None,
@@ -1474,6 +1563,42 @@ async fn view_only_terminal_connection_is_refused_every_mutation() {
 }
 
 #[tokio::test]
+async fn view_only_policy_denies_remote_token_terminal_input_but_not_host_local_input() {
+    let state = gate_test_state(None);
+    let (tx, _rx) = mpsc::channel(8);
+    let mut policy = capability_policy([127, 0, 0, 1], true, false);
+    policy.token_gated = true;
+    let mut ctx = gate_test_ctx(true);
+    ctx.authorize("t1");
+    let input = || {
+        gate_request(
+            "w",
+            "write",
+            json!({ "terminalId": "t1", "data": "echo hello\n" }),
+        )
+    };
+
+    ctx.capabilities = policy.resolve_with_policy(
+        false,
+        crate::web::host_policy::RemotePolicy::ViewOnly,
+    );
+    let refused = handle(input(), &state, &tx, &mut ctx)
+        .await
+        .expect_err("remote-token terminal input");
+    assert_eq!(refused.0, "FORBIDDEN");
+
+    ctx.capabilities = policy.resolve_with_policy(
+        true,
+        crate::web::host_policy::RemotePolicy::ViewOnly,
+    );
+    let outcome = handle(input(), &state, &tx, &mut ctx).await;
+    assert!(
+        !matches!(&outcome, Err((code, _)) if *code == "FORBIDDEN"),
+        "the verified host-local desktop channel may still type: {outcome:?}"
+    );
+}
+
+#[tokio::test]
 async fn write_capable_terminal_connection_passes_the_capability_gate() {
     let state = gate_test_state(None);
     let (tx, _rx) = mpsc::channel(8);
@@ -1540,6 +1665,8 @@ fn serve_carrier(state: &crate::web::ws::AppState) -> (Peer, tokio::task::JoinHa
         carrier,
         state.clone(),
         SocketAddr::from(([127, 0, 0, 1], 0)),
+        false,
+        "127.0.0.1".to_string(),
     ));
     (peer, task)
 }
@@ -1729,4 +1856,495 @@ async fn attach_with_a_foreign_log_epoch_replays_everything_with_reset() {
     assert_eq!(frame["reset"], false);
     assert!(chunk_seqs(&frame).iter().all(|seq| *seq > last));
     assert_eq!(reply["reset"], false);
+}
+
+#[tokio::test]
+async fn challenge_socket_sends_no_terminal_data_before_authentication() {
+    let state = gate_test_state(Some("s3cret"));
+    let dir = tempfile::tempdir().unwrap();
+    state.web_auth.as_ref().unwrap().challenge_dir.set(dir.path().to_path_buf()).unwrap();
+    let (mut peer, task) = serve_carrier(&state);
+    let frame = tokio::time::timeout(Duration::from_secs(10), peer.next_frame()).await.unwrap().unwrap();
+    let Message::Text(text) = frame else { panic!("expected challenge"); };
+    let challenge: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(challenge["type"], "authChallenge");
+    assert_eq!(challenge["payload"]["carrier"], "terminal/ws");
+    assert!(tokio::time::timeout(Duration::from_millis(100), peer.next_frame()).await.is_err());
+    peer.send_json(&json!({"id":"early","type":"attach","payload":{"terminalId":"secret"}}));
+    let denied = terminal_reply(&mut peer, "early").await;
+    assert_eq!(denied["success"], false);
+    assert!(tokio::time::timeout(Duration::from_millis(100), peer.next_frame()).await.is_err());
+    let mut payload = auth_payload(Some("s3cret"));
+    payload["token"] = json!("s3cret");
+    peer.send_json(&json!({"id":"auth","type":"authenticate","payload":payload}));
+    let reply = terminal_reply(&mut peer, "auth").await;
+    assert_eq!(reply["success"], true);
+    let credential = reply["data"]["credential"].as_str().expect("compat enrollment credential");
+    assert_eq!(credential.len(), 43);
+    assert_eq!(reply["data"].as_object().unwrap().len(), 1, "v1 reply changed beyond the additive credential: {reply}");
+    task.abort();
+}
+
+#[tokio::test]
+async fn legacy_token_survives_unavailable_challenge_identity() {
+    let state = gate_test_state(Some("s3cret"));
+    let dir = tempfile::tempdir().unwrap();
+    crate::web::auth::identity::HostIdentity::load_or_create(dir.path(), "Host").unwrap();
+    std::fs::write(dir.path().join("remote/identity.json"), "corrupt").unwrap();
+    state.web_auth.as_ref().unwrap().challenge_dir.set(dir.path().to_path_buf()).unwrap();
+    let (mut peer, task) = serve_carrier(&state);
+    let mut payload = auth_payload(Some("s3cret"));
+    payload["token"] = json!("s3cret");
+    peer.send_json(&json!({"id":"auth","type":"authenticate","payload":payload}));
+    let reply = terminal_reply(&mut peer, "auth").await;
+    assert_eq!(reply, json!({"id":"auth","success":true,"data":{}}));
+    assert_eq!(std::fs::read_to_string(dir.path().join("remote/identity.json")).unwrap(), "corrupt");
+    task.abort();
+}
+
+async fn signed_terminal_authentication_with_policy(
+    remote_policy: crate::web::host_policy::RemotePolicy,
+) -> (Result<Value, (&'static str, String)>, ConnectionContext) {
+    let state = gate_test_state(Some("s3cret"));
+    let dir = tempfile::tempdir().unwrap();
+    let challenge = crate::web::auth::challenge::Challenge::new(
+        dir.path().to_path_buf(),
+        "terminal/ws",
+    )
+    .unwrap();
+    let challenge_payload = challenge.payload();
+    let (payload, expected) =
+        crate::web::auth::challenge::signed_test_payload(dir.path(), &challenge_payload);
+    assert_eq!(expected["device"]["access"], json!("full-control"));
+
+    let (tx, _rx) = mpsc::channel(8);
+    let mut ctx = gate_test_ctx(false);
+    ctx.challenge = Some(challenge);
+    ctx.capability_policy = capability_policy([192, 168, 1, 50], true, false);
+    ctx.capability_policy.token_gated = true;
+    ctx.capability_policy.remote_policy = remote_policy;
+    let outcome = handle(
+        gate_request("signed", "authenticate", payload),
+        &state,
+        &tx,
+        &mut ctx,
+    )
+    .await;
+    (outcome, ctx)
+}
+
+#[tokio::test]
+async fn signed_v2_off_policy_refuses_remote_terminal_authentication() {
+    let (off, off_ctx) = signed_terminal_authentication_with_policy(
+        crate::web::host_policy::RemotePolicy::Off,
+    )
+    .await;
+    let (code, message) = off.expect_err("off must refuse a signed remote authenticate");
+    assert_eq!(code, "REMOTE_POLICY_OFF");
+    assert_eq!(message, crate::web::host_policy::ADMIN_OFF_MESSAGE);
+    assert!(!off_ctx.authed);
+
+}
+
+#[tokio::test]
+async fn signed_v2_view_only_terminal_authenticates_but_denies_writes() {
+    let (view, mut view_ctx) = signed_terminal_authentication_with_policy(
+        crate::web::host_policy::RemotePolicy::ViewOnly,
+    )
+    .await;
+    let reply = view.expect("view-only administrator policy still authenticates");
+    assert_eq!(reply["device"]["access"], json!("full-control"));
+    assert_eq!(reply["capabilities"]["write"], json!(false));
+    assert!(
+        !view_ctx.capabilities.write,
+        "administrator view-only caps a full-control signed device"
+    );
+    let state = gate_test_state(Some("s3cret"));
+    let (tx, _rx) = mpsc::channel(8);
+    let denied = handle(
+        gate_request("write", "write", json!({"terminalId":"t1", "data":"hello"})),
+        &state,
+        &tx,
+        &mut view_ctx,
+    )
+    .await
+    .expect_err("signed view-only device cannot write");
+    assert_eq!(denied.0, "FORBIDDEN");
+}
+
+#[tokio::test]
+async fn registry_signed_authentication_succeeds() {
+    let state = gate_test_state(Some("s3cret"));
+    let dir = tempfile::tempdir().unwrap();
+    state.web_auth.as_ref().unwrap().challenge_dir.set(dir.path().to_path_buf()).unwrap();
+    let (mut peer, task) = serve_carrier(&state);
+    let Message::Text(text) = tokio::time::timeout(Duration::from_secs(10), peer.next_frame()).await.unwrap().unwrap() else { panic!("expected challenge"); };
+    let frame: troupe_protocol::terminal::WebTerminalFrame = serde_json::from_str(&text).unwrap();
+    let troupe_protocol::terminal::WebTerminalFrame::AuthChallenge(challenge) = frame else { panic!("expected typed challenge"); };
+    let (payload, mut expected) = crate::web::auth::challenge::signed_test_payload(dir.path(), &serde_json::to_value(challenge.payload).unwrap());
+    expected["capabilities"] = json!({"write":true,"hostLocal":false});
+    let mut stale = payload.clone();
+    stale["protocolVersion"] = json!(0);
+    peer.send_json(&json!({"id":"stale","type":"authenticate","payload":stale}));
+    assert_eq!(terminal_reply(&mut peer, "stale").await["code"], "PROTOCOL_VERSION_MISMATCH");
+    peer.send_json(&json!({"id":"signed","type":"authenticate","payload":payload}));
+    assert_eq!(terminal_reply(&mut peer, "signed").await, json!({"id":"signed","success":true,"data":expected}));
+    task.abort();
+}
+
+fn signed_terminal_state(dir: &std::path::Path) -> crate::web::ws::AppState {
+    let state = gate_test_state(Some("legacy-token"));
+    state.web_auth.as_ref().unwrap().challenge_dir.set(dir.to_path_buf()).unwrap();
+    state
+}
+
+async fn terminal_auth_challenge(peer: &mut Peer) -> Value {
+    let frame = tokio::time::timeout(Duration::from_secs(10), peer.next_frame())
+        .await
+        .expect("no authChallenge in time")
+        .expect("socket closed before authChallenge");
+    let Message::Text(text) = frame else { panic!("expected text authChallenge"); };
+    let challenge: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(challenge["type"], json!("authChallenge"));
+    assert_eq!(challenge["payload"]["carrier"], json!("terminal/ws"));
+    challenge
+}
+
+#[tokio::test]
+async fn pending_terminal_device_gets_only_receipt_and_attach_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = signed_terminal_state(dir.path());
+    let (mut peer, task) = serve_carrier(&state);
+    let challenge = terminal_auth_challenge(&mut peer).await;
+    let (payload, mut expected) = crate::web::auth::challenge::signed_test_payload_for(
+        dir.path(),
+        &challenge["payload"],
+        "pending-terminal-device",
+        "pending-terminal-credential",
+        crate::web::auth::registry::Approval::Pending,
+    );
+    expected["capabilities"] = json!({"write":false,"hostLocal":false});
+    peer.send_json(&json!({"id":"auth","type":"authenticate","payload":payload}));
+    let receipt = terminal_reply(&mut peer, "auth").await;
+    assert_eq!(receipt, json!({"id":"auth","success":true,"data":expected}));
+
+    peer.send_json(&json!({"id":"attach","type":"attach","payload":{"terminalId":"secret","claim":"claim","lastSeq":0}}));
+    let denied = terminal_reply(&mut peer, "attach").await;
+    assert_eq!(
+        denied,
+        json!({"id":"attach","success":false,"error":"device is waiting for approval","code":"DEVICE_PENDING"})
+    );
+    assert!(tokio::time::timeout(Duration::from_millis(100), peer.next_frame()).await.is_err());
+    task.abort();
+}
+
+#[tokio::test]
+async fn pending_terminal_device_re_authenticate_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = signed_terminal_state(dir.path());
+    let (mut peer, task) = serve_carrier(&state);
+    let challenge = terminal_auth_challenge(&mut peer).await;
+    let (payload, _) = crate::web::auth::challenge::signed_test_payload_for(
+        dir.path(),
+        &challenge["payload"],
+        "pending-reauth-terminal-device",
+        "pending-reauth-terminal-credential",
+        crate::web::auth::registry::Approval::Pending,
+    );
+    peer.send_json(&json!({"id":"auth","type":"authenticate","payload":payload.clone()}));
+    assert_eq!(terminal_reply(&mut peer, "auth").await["success"], true);
+
+    peer.send_json(&json!({"id":"reauth","type":"authenticate","payload":payload}));
+    let denied = terminal_reply(&mut peer, "reauth").await;
+    assert_eq!(
+        denied,
+        json!({"id":"reauth","success":false,"error":"device is waiting for approval","code":"DEVICE_PENDING"})
+    );
+    task.abort();
+}
+
+#[tokio::test]
+async fn revoked_terminal_device_re_authenticate_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = signed_terminal_state(dir.path());
+    let (mut peer, task) = serve_carrier(&state);
+    let challenge = terminal_auth_challenge(&mut peer).await;
+    let (payload, _) = crate::web::auth::challenge::signed_test_payload_for(
+        dir.path(),
+        &challenge["payload"],
+        "revoked-reauth-terminal-device",
+        "revoked-reauth-terminal-credential",
+        crate::web::auth::registry::Approval::Approved,
+    );
+    peer.send_json(&json!({"id":"auth","type":"authenticate","payload":payload.clone()}));
+    assert_eq!(terminal_reply(&mut peer, "auth").await["success"], true);
+
+    let registry = crate::web::auth::principal::RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    registry.revoke("revoked-reauth-terminal-device").unwrap();
+    peer.send_json(&json!({"id":"reauth","type":"authenticate","payload":payload}));
+    let denied = terminal_reply(&mut peer, "reauth").await;
+    assert_eq!(
+        denied,
+        json!({"id":"reauth","success":false,"error":"device authorization was revoked","code":"DEVICE_REVOKED"})
+    );
+    task.abort();
+}
+
+#[tokio::test]
+async fn approved_terminal_device_must_authenticate_again_then_can_spawn() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = signed_terminal_state(dir.path());
+    let (mut pending, pending_task) = serve_carrier(&state);
+    let challenge = terminal_auth_challenge(&mut pending).await;
+    let device = crate::web::auth::challenge::register_signed_test_device(
+        dir.path(),
+        "terminal-approval-device",
+        "terminal-approval-credential",
+        crate::web::auth::registry::Approval::Pending,
+    );
+    let payload = device.payload(&challenge["payload"]);
+    pending.send_json(&json!({"id":"auth","type":"authenticate","payload":payload}));
+    assert_eq!(terminal_reply(&mut pending, "auth").await["success"], true);
+
+    let registry = crate::web::auth::principal::RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    registry
+        .approve("terminal-approval-device", crate::web::auth::registry::Access::FullControl)
+        .unwrap();
+    pending.send_json(&json!({"id":"spawn","type":"spawn","commandId":"pending-spawn-command","payload":{"projectId":"pending-project"}}));
+    let denied = terminal_reply(&mut pending, "spawn").await;
+    assert_eq!(denied["code"], json!("DEVICE_PENDING"));
+    pending_task.abort();
+
+    let (mut approved, approved_task) = serve_carrier(&state);
+    let challenge = terminal_auth_challenge(&mut approved).await;
+    let payload = device.payload(&challenge["payload"]);
+    approved.send_json(&json!({"id":"auth","type":"authenticate","payload":payload}));
+    assert_eq!(terminal_reply(&mut approved, "auth").await["success"], true);
+    approved.send_json(&json!({"id":"spawn","type":"spawn","commandId":"approved-spawn-command","payload":{"projectId":"approved-project"}}));
+    let spawned = terminal_reply(&mut approved, "spawn").await;
+    assert_eq!(spawned["success"], true, "{spawned}");
+    approved_task.abort();
+}
+
+#[tokio::test]
+async fn revoked_terminal_device_fails_next_request_while_second_device_continues() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = signed_terminal_state(dir.path());
+    let (mut first, first_task) = serve_carrier(&state);
+    let challenge = terminal_auth_challenge(&mut first).await;
+    let (payload, _) = crate::web::auth::challenge::signed_test_payload_for(
+        dir.path(),
+        &challenge["payload"],
+        "revoked-terminal-device",
+        "first-terminal-credential",
+        crate::web::auth::registry::Approval::Approved,
+    );
+    first.send_json(&json!({"id":"auth-one","type":"authenticate","payload":payload}));
+    assert_eq!(terminal_reply(&mut first, "auth-one").await["success"], true);
+
+    let (mut second, second_task) = serve_carrier(&state);
+    let challenge = terminal_auth_challenge(&mut second).await;
+    let (payload, _) = crate::web::auth::challenge::signed_test_payload_for(
+        dir.path(),
+        &challenge["payload"],
+        "surviving-terminal-device",
+        "second-terminal-credential",
+        crate::web::auth::registry::Approval::Approved,
+    );
+    second.send_json(&json!({"id":"auth-two","type":"authenticate","payload":payload}));
+    assert_eq!(terminal_reply(&mut second, "auth-two").await["success"], true);
+
+    let registry = crate::web::auth::principal::RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    registry.revoke("revoked-terminal-device").unwrap();
+    first.send_json(&json!({"id":"spawn-one","type":"spawn","commandId":"revoked-spawn-command","payload":{"projectId":"revoked-project"}}));
+    let denied = terminal_reply(&mut first, "spawn-one").await;
+    assert_eq!(
+        denied,
+        json!({"id":"spawn-one","success":false,"error":"device authorization was revoked","code":"DEVICE_REVOKED"})
+    );
+    second.send_json(&json!({"id":"spawn-two","type":"spawn","commandId":"surviving-spawn-command","payload":{"projectId":"surviving-project"}}));
+    let surviving = terminal_reply(&mut second, "spawn-two").await;
+    assert_eq!(surviving["success"], true, "{surviving}");
+    first_task.abort();
+    second_task.abort();
+}
+
+#[tokio::test]
+async fn ungated_loopback_terminal_host_sends_auth_challenge() {
+    let mut state = gate_test_state(None);
+    let dir = tempfile::tempdir().unwrap();
+    state.connections = crate::web::connection_runtime::ConnectionRuntime::default()
+        .with_remote_auth_dir(dir.path().to_path_buf());
+    let (mut peer, task) = serve_carrier(&state);
+    let challenge = terminal_auth_challenge(&mut peer).await;
+    assert_eq!(challenge["payload"]["hostId"].as_str().unwrap().len(), 36);
+    task.abort();
+}
+
+
+#[tokio::test(start_paused = true)]
+async fn revoke_ack_waits_for_slow_terminal_teardown_and_preserves_pty() {
+    use crate::web::ws::harness::wire::{request, send_request};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = crate::web::ws::harness::Host::new(|_, _| {});
+    host.state.connections = crate::web::connection_runtime::ConnectionRuntime::default()
+        .with_remote_auth_dir(dir.path().to_path_buf());
+
+    let admin_device = crate::web::auth::challenge::register_signed_test_device_with_access(
+        dir.path(),
+        "revoke-ack-admin",
+        "admin-credential",
+        crate::web::auth::registry::Approval::Approved,
+        crate::web::auth::registry::Access::FullControl,
+    );
+    let target_device = crate::web::auth::challenge::register_signed_test_device_with_access(
+        dir.path(),
+        "revoke-ack-target",
+        "target-credential",
+        crate::web::auth::registry::Approval::Approved,
+        crate::web::auth::registry::Access::FullControl,
+    );
+
+    let mut admin = host.connect().peer;
+    let challenge = admin.wait_event("authChallenge").await;
+    let authenticated = request(
+        &mut admin,
+        "admin-auth",
+        "authenticate",
+        admin_device.payload(&challenge["payload"]),
+    )
+    .await;
+    assert_eq!(authenticated["ok"], true, "{authenticated}");
+
+    let (mut target, target_task) = serve_carrier(&host.state);
+    let challenge = terminal_auth_challenge(&mut target).await;
+    target.send_json(&json!({
+        "id":"target-auth",
+        "type":"authenticate",
+        "payload":target_device.payload(&challenge["payload"]),
+    }));
+    assert_eq!(terminal_reply(&mut target, "target-auth").await["success"], true);
+
+    target.send_json(&json!({
+        "id":"spawn",
+        "type":"spawn",
+        "commandId":"revoke-ack-spawn",
+        "payload":{"projectId":"revoke-ack-project"},
+    }));
+    let spawned = terminal_reply(&mut target, "spawn").await;
+    assert_eq!(spawned["success"], true, "{spawned}");
+    let terminal_id = spawned["data"]["id"].as_str().unwrap().to_string();
+    let claim = spawned["data"]["claim"].as_str().unwrap().to_string();
+    target.send_json(&json!({
+        "id":"attach",
+        "type":"attach",
+        "payload":{"terminalId":terminal_id,"claim":claim,"lastSeq":0},
+    }));
+    assert_eq!(terminal_reply(&mut target, "attach").await["success"], true);
+    assert_eq!(live_attachments(&host.state, &terminal_id), 1);
+
+    // The terminal writer is stuck behind a peer that stopped draining, so
+    // revocation close/teardown is observably slow instead of instantaneous.
+    target.stall_writes();
+    send_request(&admin, "revoke", "devices.revoke", json!({"deviceId":"revoke-ack-target"}));
+    admin.read_for(Duration::from_millis(50)).await;
+    assert_eq!(live_attachments(&host.state, &terminal_id), 1);
+    assert!(
+        !admin.arrivals.contains(&"reply:revoke".to_string()),
+        "revoke was acknowledged while the terminal attachment still existed: {:?}",
+        admin.arrivals,
+    );
+
+    admin.read_for(Duration::from_millis(150)).await;
+    assert!(
+        admin.arrivals.contains(&"reply:revoke".to_string()),
+        "revoke acknowledgement missing after the bounded terminal close: {:?}",
+        admin.arrivals,
+    );
+    assert_eq!(live_attachments(&host.state, &terminal_id), 0);
+    assert!(host.state.pty.get(&terminal_id).is_some(), "revocation killed the PTY");
+    tokio::time::timeout(Duration::from_secs(5), target_task)
+        .await
+        .expect("terminal connection did not finish")
+        .expect("terminal task panicked");
+}
+
+#[tokio::test]
+async fn revocation_cancels_only_target_terminal_and_detaches_without_killing_pty() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = signed_terminal_state(dir.path());
+
+    let (mut target, target_task) = serve_carrier(&state);
+    let challenge = terminal_auth_challenge(&mut target).await;
+    let target_device = crate::web::auth::challenge::register_signed_test_device(
+        dir.path(),
+        "terminal-revoke-target",
+        "target-credential",
+        crate::web::auth::registry::Approval::Approved,
+    );
+    target.send_json(&json!({"id":"target-auth","type":"authenticate","payload":target_device.payload(&challenge["payload"])}));
+    assert_eq!(terminal_reply(&mut target, "target-auth").await["success"], true);
+
+    let (mut survivor, survivor_task) = serve_carrier(&state);
+    let challenge = terminal_auth_challenge(&mut survivor).await;
+    let survivor_device = crate::web::auth::challenge::register_signed_test_device(
+        dir.path(),
+        "terminal-revoke-survivor",
+        "survivor-credential",
+        crate::web::auth::registry::Approval::Approved,
+    );
+    survivor.send_json(&json!({"id":"survivor-auth","type":"authenticate","payload":survivor_device.payload(&challenge["payload"])}));
+    assert_eq!(terminal_reply(&mut survivor, "survivor-auth").await["success"], true);
+
+    target.send_json(&json!({"id":"spawn","type":"spawn","commandId":"terminal-revoke-spawn","payload":{"projectId":"revocation-project"}}));
+    let spawned = terminal_reply(&mut target, "spawn").await;
+    assert_eq!(spawned["success"], true, "{spawned}");
+    let terminal_id = spawned["data"]["id"].as_str().unwrap().to_string();
+    let claim = spawned["data"]["claim"].as_str().unwrap().to_string();
+    target.send_json(&json!({"id":"attach","type":"attach","payload":{"terminalId":terminal_id,"claim":claim,"lastSeq":0}}));
+    assert_eq!(terminal_reply(&mut target, "attach").await["success"], true);
+    assert_eq!(live_attachments(&state, &terminal_id), 1);
+
+    // The survivor attaches to the same live PTY through the shared claim
+    // offered by `list_preserved`; revocation must detach only the target's
+    // forwarding attachment and leave this one streaming.
+    survivor.send_json(&json!({"id":"survivor-list-before","type":"list_preserved","payload":{"projectId":"revocation-project"}}));
+    let listed = terminal_reply(&mut survivor, "survivor-list-before").await;
+    assert_eq!(listed["success"], true, "{listed}");
+    let survivor_claim = listed["data"]["terminals"][0]["claim"].as_str().unwrap().to_string();
+    survivor.send_json(&json!({"id":"survivor-attach","type":"attach","payload":{"terminalId":terminal_id,"claim":survivor_claim,"lastSeq":0}}));
+    assert_eq!(terminal_reply(&mut survivor, "survivor-attach").await["success"], true);
+    assert_eq!(live_attachments(&state, &terminal_id), 2);
+
+    let registry = crate::web::auth::principal::RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    registry.revoke("terminal-revoke-target").unwrap();
+    registry.cancel_device_sockets_except("terminal-revoke-target", None);
+
+    assert_eq!(target.wait_close().await, Some((4001, "DEVICE_REVOKED".to_string())));
+    tokio::time::timeout(Duration::from_secs(5), target_task)
+        .await
+        .expect("revoked terminal connection did not end")
+        .expect("terminal task panicked");
+    assert_eq!(live_attachments(&state, &terminal_id), 1, "target detached; survivor attachment remains");
+    assert!(state.pty.get(&terminal_id).is_some(), "revocation must preserve the PTY");
+
+    survivor.send_json(&json!({"id":"survivor-write","type":"write","commandId":"terminal-revoke-write","payload":{"terminalId":terminal_id,"data":"echo survivor-stream\r"}}));
+    let write = terminal_reply(&mut survivor, "survivor-write").await;
+    assert_eq!(write["success"], true, "{write}");
+    let saw_output = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let frame = survivor.next_frame().await;
+            let Some(Message::Text(text)) = frame else { continue };
+            let value: Value = serde_json::from_str(&text).unwrap();
+            if value["type"] == "data" && value["terminalId"] == terminal_id {
+                let bytes: Vec<u8> = serde_json::from_value(value["data"].clone()).unwrap();
+                if String::from_utf8_lossy(&bytes).contains("survivor-stream") {
+                    return true;
+                }
+            }
+        }
+    }).await.unwrap_or(false);
+    assert!(saw_output, "survivor stopped receiving terminal output");
+    survivor_task.abort();
 }

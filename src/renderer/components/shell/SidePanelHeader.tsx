@@ -5,6 +5,7 @@ import { useTopRow, useTopRowPlatform } from '@/components/shell/top-row-context
 import { useShortcutLabel, withShortcut } from '@/components/shell/use-shortcut-label'
 import { useSidePanelToggle } from '@/components/shell/use-side-panel-toggle'
 import { PANEL_ICON_BUTTON_CLASS } from '@/components/ui/panel-styles'
+import { cn } from '@/lib/utils'
 
 /**
  * Right panel header (Paper "Panel header"): 44px, a 0.5px bottom hairline,
@@ -15,9 +16,12 @@ import { PANEL_ICON_BUTTON_CLASS } from '@/components/ui/panel-styles'
  */
 export function SidePanelHeader({
   title,
+  badge,
   children
 }: {
   title: string
+  /** A count beside the title (Notes). */
+  badge?: React.ReactNode
   /** The view's actions (28px icon buttons), before Close. */
   children?: React.ReactNode
 }): React.JSX.Element {
@@ -30,11 +34,19 @@ export function SidePanelHeader({
       data-testid="side-panel-header"
     >
       <h2
-        className="min-w-0 flex-1 truncate text-2xs font-medium text-foreground"
+        className={cn(
+          'min-w-0 truncate text-2xs font-medium text-foreground',
+          badge === undefined && 'flex-1'
+        )}
         data-tauri-drag-region={drag}
       >
         {title}
       </h2>
+      {badge !== undefined && (
+        <div className="flex min-w-0 flex-1 items-center" data-tauri-drag-region={drag}>
+          {badge}
+        </div>
+      )}
       {children}
       <SidePanelCloseButton />
       <WindowControlsInset windowControls={controls} />

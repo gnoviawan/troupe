@@ -54,6 +54,7 @@ fn engine_events_become_the_tab_state_the_renderer_mirrors() {
             loading: false,
             agent_controlled: true,
             epoch: 1,
+            dialog: None,
         }
     );
 }

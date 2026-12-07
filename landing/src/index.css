@@ -295,3 +295,25 @@
     transition: opacity 200ms ease-out;
   }
 }
+
+/*
+ * Download CTA and "Also for …" subline: the head script sets html[data-os]
+ * before first paint (mac, windows, linux, other). Render every OS variant
+ * and show only the matching one. Without JS, or when the OS is "other",
+ * show the macOS default. Hidden variants use display: none so they are
+ * out of the layout, the tab order, and the accessible name.
+ */
+[data-os-item='windows'],
+[data-os-item='linux'] {
+  display: none;
+}
+
+html[data-os='windows'] [data-os-item='mac'],
+html[data-os='linux'] [data-os-item='mac'] {
+  display: none;
+}
+
+html[data-os='windows'] [data-os-item='windows'],
+html[data-os='linux'] [data-os-item='linux'] {
+  display: revert;
+}

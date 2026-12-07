@@ -1,0 +1,135 @@
+use std::path::Path;
+
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
+use ring::{
+    rand::SystemRandom,
+    signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING},
+};
+use serde::{Deserialize, Serialize};
+
+use super::{
+    persistence::{self, Error, Result},
+    registry::DeviceRegistry,
+};
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostIdentity {
+    pub version: u32,
+    pub id: String,
+    pub private_pkcs8: String,
+    pub public_spki: String,
+    pub display_name: String,
+    pub generation: u64,
+}
+
+impl std::fmt::Debug for HostIdentity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("HostIdentity([REDACTED])")
+    }
+}
+
+impl HostIdentity {
+    fn generate(name: &str, generation: u64, id: String) -> Result<Self> {
+        let rng = SystemRandom::new();
+        let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng)
+            .map_err(|_| Error::Crypto)?;
+        let key = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &rng)
+            .map_err(|_| Error::Crypto)?;
+        Ok(Self {
+            version: 1,
+            id,
+            private_pkcs8: B64.encode(pkcs8.as_ref()),
+            public_spki: B64.encode(Self::spki_der(key.public_key().as_ref())),
+            display_name: name.into(),
+            generation,
+        })
+    }
+
+    fn spki_der(public_key: &[u8]) -> Vec<u8> {
+        // DER SubjectPublicKeyInfo prefix for id-ecPublicKey / prime256v1.
+        let mut spki = vec![
+            0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01,
+            0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00,
+        ];
+        spki.extend_from_slice(public_key);
+        spki
+    }
+
+    fn validate_key_material(&self) -> Result<()> {
+        if self.private_pkcs8.is_empty() || self.public_spki.is_empty() {
+            return Err(Error::Corrupt);
+        }
+        let pkcs8 = B64.decode(self.private_pkcs8.as_bytes()).map_err(|_| Error::Corrupt)?;
+        let stored_spki = B64.decode(self.public_spki.as_bytes()).map_err(|_| Error::Corrupt)?;
+        if pkcs8.is_empty() || stored_spki.is_empty() {
+            return Err(Error::Corrupt);
+        }
+        let key = EcdsaKeyPair::from_pkcs8(
+            &ECDSA_P256_SHA256_FIXED_SIGNING,
+            &pkcs8,
+            &SystemRandom::new(),
+        )
+        .map_err(|_| Error::Corrupt)?;
+        if Self::spki_der(key.public_key().as_ref()) != stored_spki {
+            return Err(Error::Corrupt);
+        }
+        Ok(())
+    }
+
+    fn read_validated(path: &Path) -> Result<Self> {
+        let value = persistence::read::<Self>(path)?;
+        value.validate_key_material()?;
+        Ok(value)
+    }
+
+    fn read_first_boot_winner(path: &Path) -> Result<Self> {
+        Self::read_validated(path)
+    }
+
+    pub fn load_or_create(dir: &Path, default_name: &str) -> Result<Self> {
+        let path = persistence::remote(dir)?.join("identity.json");
+        match Self::read_validated(&path) {
+            Ok(value) => Ok(value),
+            Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+                let value = Self::generate(default_name, 1, uuid::Uuid::new_v4().to_string())?;
+                match persistence::write(&path, &value, true) {
+                    Ok(()) => {
+                        log::info!("Remote host identity created");
+                        Ok(value)
+                    }
+                    Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                        Self::read_first_boot_winner(&path)
+                    }
+                    Err(e) => Err(e),
+                }
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn reset(dir: &Path) -> Result<Self> {
+        let path = persistence::remote(dir)?.join("identity.json");
+        let old = Self::read_validated(&path)?;
+        let value = Self::generate(
+            &old.display_name,
+            old.generation.checked_add(1).ok_or(Error::Corrupt)?,
+            old.id.clone(),
+        )?;
+        let old_registry = DeviceRegistry::load(dir)?;
+        persistence::write(&path, &value, false)?;
+        let registry = DeviceRegistry {
+            require_approval: old_registry.require_approval,
+            host_id: value.id.clone(),
+            identity_generation: value.generation,
+            ..DeviceRegistry::default()
+        };
+        registry.save(dir)?;
+        log::info!("Remote host identity reset");
+        Ok(value)
+    }
+}
+
+#[cfg(test)]
+#[path = "identity_tests.rs"]
+mod tests;

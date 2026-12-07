@@ -129,6 +129,12 @@ impl Viewers {
     }
 
     /// The read answered: the bytes, or the host's code and message.
+    /// Whether the media tab of `path` waits for its bytes.
+    #[must_use]
+    pub fn is_loading(&self, path: &str) -> bool {
+        self.files.get(path).is_some_and(|viewer| matches!(viewer.load, Load::Loading))
+    }
+
     pub fn loaded(&mut self, path: &str, result: Result<Vec<u8>, (String, String)>) {
         let Some(viewer) = self.files.get_mut(path) else { return };
         let log = |level, message| Effect::Log { level, message };

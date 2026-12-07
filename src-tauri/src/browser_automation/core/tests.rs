@@ -43,7 +43,7 @@ pub(super) struct FakePane {
     /// `close <label> dir=<a session directory existed>` per close and
     /// `wipe open=<tabs still open>` per global profile wipe, in order.
     pub(super) closes: Mutex<Vec<String>>,
-    published: Mutex<Vec<TabProjection>>,
+    pub(super) published: Mutex<Vec<TabProjection>>,
     /// The data store each tab was built on, by label.
     pub(super) stores: Mutex<HashMap<String, DataStore>>,
     persistent_profile: Support,
@@ -526,7 +526,7 @@ impl EventSink for AutoMountSink {
     }
 }
 
-fn bounds() -> BrowserBounds {
+pub(super) fn bounds() -> BrowserBounds {
     BrowserBounds {
         x: 0.0,
         y: 0.0,
@@ -1200,6 +1200,7 @@ async fn registry_changes_reach_the_renderer_and_the_agent_tab_session_stream() 
             loading: false,
             agent_controlled: true,
             epoch: 1,
+            dialog: None,
         }))
     );
     let streamed = h

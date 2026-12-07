@@ -75,20 +75,20 @@ export function SSHHostRow({
     <>
       {canConnect && (
         <Item onSelect={() => actions.connect(profile)}>
-          <Terminal className="mr-2 h-4 w-4" />
+          <Terminal className="h-4 w-4" />
           {sessionCount > 0 ? 'Open another session' : 'Connect'}
         </Item>
       )}
       <Item onSelect={() => actions.edit(profile)}>
-        <Edit className="mr-2 h-4 w-4" />
+        <Edit className="h-4 w-4" />
         Edit
       </Item>
       <Item onSelect={() => actions.duplicate(profile)}>
-        <Copy className="mr-2 h-4 w-4" />
+        <Copy className="h-4 w-4" />
         Duplicate
       </Item>
       <Item onSelect={() => actions.toggleFavorite(profile)}>
-        <Pin className="mr-2 h-4 w-4" />
+        <Pin className="h-4 w-4" />
         {profile.favorite ? 'Remove from favorites' : 'Add to favorites'}
       </Item>
       <Separator />
@@ -96,7 +96,7 @@ export function SSHHostRow({
         onSelect={() => actions.remove(profile)}
         className="text-destructive focus:bg-destructive/10 focus:text-destructive"
       >
-        <Trash2 className="mr-2 h-4 w-4" />
+        <Trash2 className="h-4 w-4" />
         Delete
       </Item>
     </>

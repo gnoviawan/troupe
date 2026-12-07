@@ -118,7 +118,8 @@ interface ScrollRepair {
   reset: string[]
 }
 
-function describeElement(el: Element): string {
+/** A short, log-safe label for an element: its `data-slot`, else its tag and first classes. */
+export function describeElement(el: Element): string {
   const slot = el.getAttribute('data-slot')
   if (slot) return `${el.tagName.toLowerCase()}[${slot}]`
   const classes = typeof el.className === 'string' ? el.className.trim().split(/\s+/) : []

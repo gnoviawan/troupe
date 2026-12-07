@@ -1,0 +1,48 @@
+<!doctype html>
+<!-- Hand-minimized normalization fixture, not a capture. Real captures: *-alpha-chat.dom. -->
+<html lang="en">
+  <body>
+    <nav aria-label="Projects">
+      <button type="button" aria-label="Expand or collapse projects" aria-pressed="true"></button>
+      <button type="button" aria-label="New chat">New chat</button>
+      <button type="button" aria-label="Search">Search</button>
+      <button type="button" aria-label="Open canvas">Canvas</button>
+      <button type="button" aria-label="Add project or folder group" aria-expanded="false"></button>
+      <button type="button" aria-label="Project: alpha (active)" aria-current="page"></button>
+      <button type="button" aria-label="New chat in alpha"></button>
+      <button type="button" aria-label="Project: beta"></button>
+      <button type="button" aria-label="Project: gamma"></button>
+      <button type="button" aria-label="Project: delta"></button>
+      <button type="button" aria-label="New quick chat"></button>
+      <button type="button" aria-label="Settings"></button>
+      <button type="button" aria-label="Report a bug"></button>
+      <button type="button" aria-label="Color themes"></button>
+      <button type="button" aria-label="Open keyboard shortcuts menu" aria-expanded="false"></button>
+    </nav>
+    <main>
+      <div role="tablist">
+        <div role="tab" aria-label="How does the web client decide which routes rend…" aria-selected="true">How does the web client decide which routes rend…</div>
+        <button type="button" aria-label="Close tab" title="Close tab"></button>
+        <button type="button" aria-label="New tab" title="New tab" aria-expanded="false"></button>
+      </div>
+      <section>
+        <button type="button" aria-label="Copy"></button>
+        <button type="button" aria-label="Edit"></button>
+        <button type="button" aria-expanded="false">Worked for 1s</button>
+        <button type="button" title="Copy table"></button>
+        <button type="button" title="Download table"></button>
+        <button type="button" aria-label="View fullscreen"></button>
+        <button type="button" aria-label="Retry"></button>
+        <button type="button" aria-label="Add to chat" aria-expanded="false"></button>
+        <button type="button" aria-label="Send message" title="Send" disabled></button>
+        <button type="button" aria-label="Connectors, 0 on" aria-expanded="false">Connectors</button>
+      </section>
+      <aside>
+        <button type="button" aria-label="Explorer"></button>
+        <button type="button" aria-label="Changes">3</button>
+        <button type="button" aria-label="GitHub"></button>
+        <button type="button" aria-label="New terminal"></button>
+      </aside>
+    </main>
+  </body>
+</html>

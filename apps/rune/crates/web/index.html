@@ -9,8 +9,101 @@
 <script type="module">
 import init from './app.js';
 
+// Whether WebGPU here is the browser's software fallback adapter (SwiftShader when no GPU is
+// usable). Chromium does not show what such an adapter draws on a canvas: Rune would hand the
+// page over from its CPU canvas to a blank white one, so the page stays on the CPU instead.
+// No WebGPU, no adapter, an error or no answer in `waitMs` keeps Rune's own choice.
+// BEGIN softwareWebGpu
+async function softwareWebGpu(gpu, waitMs) {
+    if (!gpu || typeof gpu.requestAdapter !== 'function') return false;
+    let timer;
+    const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve(null), waitMs); });
+    try {
+        const adapter = await Promise.race([gpu.requestAdapter(), timeout]);
+        if (!adapter) return false;
+        return Boolean(adapter.info?.isFallbackAdapter ?? adapter.isFallbackAdapter);
+    } catch {
+        return false;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+// END softwareWebGpu
+
+// Rune reads `RUNE_CPU_FIRST` once, as its canvas starts, which is before a slow adapter has
+// answered. So the page starts Rune at once and gates only the GPU hand-over: Rune's own adapter
+// request (made after its first CPU frames) waits for the probe and gets no adapter when it is a
+// software one, which keeps Rune on its CPU canvas. A probe that answers before the canvas starts
+// also pins `RUNE_CPU_FIRST` to `only`, so Rune never asks. Every browser request is capped at
+// `waitMs` and gives no adapter after it, so Rune never waits forever. A `navigator.gpu` that
+// cannot take the gate (frozen, or a read-only `requestAdapter`) keeps the browser's own request.
+// Returns the probe's answer.
+// BEGIN gateWebGpu
+function gateWebGpu(gpu, waitMs, onSoftware) {
+    if (!gpu || typeof gpu.requestAdapter !== 'function') return Promise.resolve(false);
+    const native = gpu.requestAdapter;
+    const capped = (self, options) => {
+        let timer;
+        const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve(null), waitMs); });
+        let asked;
+        try {
+            asked = Promise.resolve(native.call(self, options));
+        } catch (error) {
+            asked = Promise.reject(error);
+        }
+        return Promise.race([asked, timeout]).finally(() => clearTimeout(timer));
+    };
+    const software = softwareWebGpu({ requestAdapter: () => capped(gpu) }, waitMs).then((found) => {
+        if (found) onSoftware();
+        return found;
+    });
+    const gated = function requestAdapter(options) {
+        const self = this === undefined || this === null ? gpu : this;
+        return software.then((found) => (found ? null : capped(self, options)));
+    };
+    let installed = false;
+    try {
+        const own = Object.getOwnPropertyDescriptor(gpu, 'requestAdapter');
+        if (!own || own.configurable) {
+            Object.defineProperty(gpu, 'requestAdapter', {
+                value: gated,
+                writable: true,
+                configurable: true,
+                enumerable: own ? own.enumerable : false,
+            });
+        } else {
+            gpu.requestAdapter = gated;
+        }
+        installed = gpu.requestAdapter === gated;
+    } catch {
+        installed = false;
+    }
+    if (!installed) console.warn('troupe: could not gate the WebGPU adapter request; keeping the browser one');
+    return software;
+}
+// END gateWebGpu
+
+// The wasm downloads, compiles and starts right away, in parallel with the probe: the first CPU
+// frame waits for nothing. A page that set `RUNE_CPU_FIRST` itself keeps its choice.
+// BEGIN startPage
+async function startPage({ init, wasm, gpu, global }) {
+    if (global.RUNE_CPU_FIRST === undefined) {
+        gateWebGpu(gpu, 1500, () => {
+            if (global.RUNE_CPU_FIRST === undefined) global.RUNE_CPU_FIRST = 'only';
+            console.warn('troupe: WebGPU is a software fallback adapter; the page draws on the CPU');
+        });
+    }
+    await init({ module_or_path: wasm() });
+}
+// END startPage
+
 try {
-    await init();
+    await startPage({
+        init,
+        wasm: () => fetch(new URL('./app_bg.wasm', import.meta.url)),
+        gpu: globalThis.navigator?.gpu,
+        global: globalThis,
+    });
     document.querySelector('#status').remove();
 } catch (error) {
     document.querySelector('#status').textContent = String(error);

@@ -90,6 +90,23 @@ fn the_pinned_list_shows_on_top_and_a_pin_writes_it_over_the_read_revision() {
 }
 
 #[test]
+fn computer_use_settings_is_a_navigation_command_and_opens_its_page() {
+    let mut rt = desktop();
+    let rows = rows(&rt.state, false);
+    let at = rows.iter().position(|r| r.id == "open-comu-preferences").expect("the command row");
+    assert_eq!(rows[at].label, "Computer Use Settings");
+    assert_eq!(rows[at].description.as_deref(), Some("Configure Troupe Comu allowed apps, cursor, and system permissions"));
+    assert_eq!(rows[at - 1].id, "open-app-preferences", "it follows App Preferences as in React");
+    rt.update_if(|s, _| {
+        s.run_command("open-comu-preferences");
+        true
+    });
+    rt.frame(0.016);
+    assert!(rt.state.overlays.is_open(crate::settings_view::APP));
+    assert_eq!(rt.state.settings_page().id, crate::settings_comu::PAGE);
+}
+
+#[test]
 fn the_phone_palette_offers_new_project_and_hides_the_canvas_and_shortcut_menu() {
     let rt = desktop();
     let ids = |phone: bool| rows(&rt.state, phone).into_iter().map(|r| r.id).collect::<Vec<_>>();
@@ -201,4 +218,111 @@ fn runs_and_pins_before_the_reads_land_on_top_of_what_was_saved() {
 /// A store read's reply: `value` stored at `revision` (0: the key is empty).
 fn read_value(value: Value, revision: u64) -> Value {
     json!({ "value": { "_version": 1, "data": value }, "revision": revision, "clientInstanceId": null })
+}
+
+fn with_chats(rt: &mut Runtime<State>) {
+    let chat = |id: &str, project: Option<&str>, title: &str, at: f64, extra: Value| {
+        let mut c = json!({ "sessionId": id, "projectId": project, "title": title, "lastActivityAt": at, "createdAt": at });
+        c.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        c
+    };
+    let list = vec![
+        chat("c-old", Some("p-a"), "Fix the login form", 1.0, json!({})),
+        chat("c-new", Some("p-a"), "Login redirect loops", 5.0, json!({ "modelName": "Opus 4.5" })),
+        chat("c-beta", Some("p-b"), "Login on beta", 9.0, json!({})),
+        chat("c-found", Some("p-a"), "Login found on disk", 8.0, json!({ "discovered": true })),
+        chat("q-1", None, "Login notes", 3.0, json!({ "kind": "quick" })),
+        chat("q-2", None, "Groceries", 4.0, json!({ "kind": "quick" })),
+    ];
+    let list: Vec<model::chats::Chat> = list.into_iter().map(|c| serde_json::from_value(c).unwrap()).collect();
+    rt.update_if(move |s, _| {
+        s.select_project("p-a");
+        s.chats.replace(list.clone());
+        true
+    });
+    rt.frame(0.016);
+}
+
+fn ids_shown(rt: &Runtime<State>) -> Vec<String> {
+    super::shown(&rt.state).into_iter().map(|(h, r)| format!("{}/{}", h.label(), r.id)).collect()
+}
+
+#[test]
+fn a_query_finds_the_active_projects_chats_and_quick_chats_above_the_commands() {
+    let mut rt = desktop();
+    with_chats(&mut rt);
+    tap(&mut rt, "rail-search");
+    assert!(!ids_shown(&rt).iter().any(|id| id.contains("chat:")), "no chats without a query");
+    typed(&mut rt, "login");
+    let shown = ids_shown(&rt);
+    assert_eq!(
+        shown[..3],
+        ["Chats/chat:c-old", "Chats/chat:c-new", "Quick chats/quick-chat:q-1"],
+        "only this project's own chats, best cmdk score first, then quick chats: {shown:?}"
+    );
+    assert!(!shown.iter().any(|id| id.contains("c-beta") || id.contains("c-found") || id.contains("q-2")));
+    rt.update_if(|s, _| {
+        s.palette.query = rune::TextEdit::new("opus");
+        true
+    });
+    rt.frame(0.016);
+    assert_eq!(ids_shown(&rt).first().map(String::as_str), Some("Chats/chat:c-new"), "the model line is searched too");
+}
+
+
+#[test]
+fn a_chat_row_names_its_agent_branch_and_parent_chat() {
+    let mut rt = desktop();
+    with_chats(&mut rt);
+    rt.update_if(|s, _| {
+        s.composer.agents = vec![crate::composer::AgentConfig { id: "cfg-a".into(), name: "Claude".into(), raw: Value::Null }];
+        s.composer.namespaces.insert("c-new".into(), "config:cfg-a".into());
+        if let Some(chat) = s.chats.list.iter_mut().find(|chat| chat.session_id == "c-new") {
+            chat.worktree_path = Some("/w/alpha-wt".into());
+            chat.worktree_branch = Some("feature/login".into());
+            chat.started_by = Some("c-old".into());
+        }
+        s.palette.query = rune::TextEdit::new("redirect");
+        true
+    });
+    let rows = super::shown(&rt.state);
+    let row = rows.iter().find(|(_, row)| row.id == "chat:c-new").map(|(_, row)| row).expect("the chat row");
+    assert_eq!(row.description.as_deref(), Some("Claude · feature/login · Started by Fix the login form"));
+}
+
+#[test]
+fn picking_a_chat_opens_it_and_saves_no_recent_command() {
+    let mut rt = desktop();
+    with_chats(&mut rt);
+    let (_, recent) = open_palette(&mut rt);
+    answer(&mut rt, recent, read_value(json!([]), 0));
+    typed(&mut rt, "redirect");
+    press(&mut rt, Key::Enter);
+    assert!(!rt.state.overlays.is_open(KEY));
+    let tabs: Vec<String> = model::workspace::leaves(rt.state.workspace.root())
+        .into_iter()
+        .flat_map(|leaf| leaf.tabs.iter())
+        .filter_map(|tab| match tab {
+            model::workspace::Tab::AgentChat { session_id, .. } => Some(session_id.clone()),
+            _ => None,
+        })
+        .collect();
+    let deferred = rt.state.chat.open_when_shown.as_ref().map(|(_, session)| session.clone());
+    assert!(tabs.contains(&"c-new".to_owned()) || deferred.as_deref() == Some("c-new"), "{tabs:?} {deferred:?}");
+    assert!(writes(&rt, "settings/recent-commands").is_empty());
+}
+
+#[test]
+fn the_phone_palette_searches_quick_chats_but_not_project_chats() {
+    let mut rt = runtime_at((390.0, 844.0));
+    with_chats(&mut rt);
+    rt.update_if(|s, _| {
+        s.open_palette(true);
+        s.palette.query = rune::TextEdit::new("login");
+        true
+    });
+    rt.frame(0.016);
+    let shown = ids_shown(&rt);
+    assert_eq!(shown.first().map(String::as_str), Some("Quick chats/quick-chat:q-1"), "{shown:?}");
+    assert!(!shown.iter().any(|id| id.starts_with("Chats/")));
 }

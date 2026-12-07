@@ -1,0 +1,89 @@
+---
+title: Keep notes on a chat
+description: Save parts of a chat to the Notes panel, write your own notes and checklists, jump back to the source, and mention notes in a prompt.
+---
+
+A long chat buries the parts you want to keep, such as a command that worked, a decision, or a list of things to check later. Save them as notes. Each chat has its own notes, in the **Notes** panel on the right. A note can hold a piece of the chat (an excerpt), your own text, or both. You can jump from a note back to its place in the chat, and give a note to the agent with `@`.
+
+Notes are for chats in a project. A [quick chat](/docs/agents/start-a-chat) has no right panel, so it has no notes.
+
+## Open the Notes panel
+
+Click **Notes** in the tool strip at the right edge of the window, under **GitHub**. The panel opens in the right panel. Click **Notes** again to close it.
+
+- The panel shows the notes of the chat you are working in: the chat in the focused pane, or else the first chat on screen. When no chat of the project is open, it says "Open a chat to keep notes on it."
+- The number on the **Notes** button, and next to the panel's title, is how many notes that chat has, up to **99+**. It is hidden when the chat has no notes.
+- New notes go on top.
+
+A chat keeps up to 200 notes. When you add more, the oldest notes are removed.
+
+## Save part of a chat
+
+Select text in a message, yours or the agent's, then use one of these:
+
+- Click **Save to Notes** in the bar that appears above the selection.
+- Press `Ctrl+Shift+L` (`Cmd+Shift+L` on macOS).
+- Drag the selection onto the **Notes** panel. A blue line shows where the note will go. When the panel is empty, it reads "Drop a selection here".
+
+When you save with the button or the key, the right panel opens on **Notes**, even if it was closed or showed another view. The cursor stays in the chat, so you can keep reading or typing.
+
+If you gave `Ctrl+Shift+L` to one of the shortcuts in **Settings** > **Keyboard shortcuts**, that shortcut runs instead, and the key doesn't save. Use the button, or pick another key in Settings.
+
+The bar above the selection also has **Add to context**, which puts the selected text in the message box. Its key is `Ctrl+L` (`Cmd+L` on macOS). In a narrow chat, the bar drops its key hints, and then its labels.
+
+An excerpt can be up to 4,000 characters. A longer selection is cut, and ends with "…". A selection inside one code block is saved as a code excerpt, shown in a monospace font.
+
+Each excerpt note gets a color, in turn: amber, violet, blue, then emerald. The saved text is highlighted in the chat in that color.
+
+## Write a note
+
+At the bottom of the panel, type in **Add a note…** and press `Enter`. Press `Shift+Enter` to start a new line. To start a checklist item, click **Add a checklist item** next to the field.
+
+A note you write yourself has a gray dot. Notes show simple Markdown:
+
+- Lists, quotes, code blocks, inline code, **bold**, _italic_, and links.
+- Checklists: `- [ ] item` or `[] item` for an open item, `- [x] item` for a done one. Click the box in the panel to check or uncheck an item.
+
+A note can be up to 20,000 characters.
+
+## Edit or delete a note
+
+Point at a note to show its buttons. On a touch screen they are always visible.
+
+- **Mention in the composer** (`@`) adds the note to the message box. See [Mention a note in a prompt](#mention-a-note-in-a-prompt).
+- **Edit note** opens the note's text for editing. For an excerpt note, this is where you add your own text to it. The excerpt itself can't be edited. Click **Save**, or press `Ctrl+Enter` (`Cmd+Enter` on macOS), to keep your changes. Click **Cancel** or press `Esc` to discard them. A note you wrote yourself can't be saved empty. Delete it instead.
+- **Delete note** removes the note. The message "Note deleted" shows for about 5 seconds, with **Undo** to bring it back.
+
+The bottom row of a note shows who wrote the saved message (**You**, or the agent's name) and when you saved it. In a narrow panel, these are hidden.
+
+## Jump back to the chat
+
+Click an excerpt note, or its excerpt, to scroll the chat to the saved text. A ring flashes around it.
+
+- If the text is in an older part of the chat that isn't loaded, Troupe loads older messages to find it. If it's very far back, Troupe says "That excerpt is far back in the chat. Click again to keep looking."
+- If the message is no longer in the chat, because it was deleted or the chat was compacted, Troupe says "The message this note came from is no longer in the chat." The note then shows **Source gone**. The note and its text stay, but you can't jump from it.
+
+### The note rail
+
+While a chat has excerpt notes in the loaded part of the chat, a thin rail runs down the left edge of the chat. Each excerpt note is a dot in its color, at its place in the chat. Point at a dot to see the note's first line. Click a dot to jump to the saved text.
+
+## Mention a note in a prompt
+
+Give a note to the agent as part of your message:
+
+- Type `@` in the message box. When the chat has notes, the mention menu has a **Notes** entry with the number of notes in this chat. Pick it to see the notes, and type to filter them by their text or author.
+- Or type part of a note's text after `@`. Up to five matching notes show under **Notes**, with your other matches.
+- Or click **Mention in the composer** (`@`) on the note in the panel.
+
+The note becomes a pill in the message box, with the note's first line and its color. To remove it, press `Backspace` right after it, or click the **X** on the pill.
+
+When you send, the agent gets the full text of the note, with its excerpt and your own text, as it is at that moment. If you edit the note before you send, the agent gets the new text. If you delete the note before you send, its pill is struck through and nothing of it is sent. When several long notes together pass 16,000 characters, Troupe shortens the longest ones and tells the agent that they were shortened.
+
+## On a phone
+
+On a phone, the tool strip and the right panel are hidden, so there is no **Notes** panel. You can still save to a chat's notes, and they show in the **Notes** panel on the desktop.
+
+- Press and hold a message, then tap **Save to Notes** to save the whole message, up to 4,000 characters.
+- Or tap **Select text**, select part of the message, and tap **Save to Notes** under it.
+
+Troupe shows "Saved to Notes" for a moment. The highlights, the note rail, and **Notes** in the `@` menu work on a phone too. See [Copy, retry or select a reply](/docs/remote/phone#copy-retry-or-select-a-reply).

@@ -1,11 +1,13 @@
 //! The terminal pane's context menu (`ConnectedTerminal`'s `ContextMenuContent`): Copy, Paste,
 //! Select All, Explain with AI, Fix Command with AI and Restart Terminal. The two AI rows open
 //! the inline assist card (`TerminalAssistPanel`) at the pane's bottom right; its suggested
-//! commands are inserted at the prompt for review, never run.
+//! commands are inserted at the prompt for review, never run. The card's answer comes from a
+//! one-shot run of the selected agent (`assistTerminal`, `model::acp::oneshot`).
 
 use std::sync::LazyLock;
 
 use model::workspace::{Event as WorkspaceEvent, Tab};
+use serde_json::Value;
 use rune::{El, PointerPress, Tx, col, icon, row, text};
 use theme::Tokens;
 use ui::overlay::{Menu, MenuItem};
@@ -34,22 +36,29 @@ pub struct Assist {
     pub terminal: String,
     pub kind: AssistKind,
     pub status: AssistStatus,
+    /// The run whose answer the card waits for; `None` when it asked nothing.
+    pub request: Option<u64>,
 }
 
-/// What the Rune client says while it cannot run the one-shot agent session React's
-/// `assistTerminal` opens (`model::acp::oneshot` has the run; the app does not drive it yet).
-pub const ASSIST_UNAVAILABLE: &str = "Terminal assist is not available in the Rune client yet";
+/// Assist request ids start here, apart from the launch holds and the resumes.
+const ASSIST_BASE: u64 = 1 << 42;
+
+/// Whether a model action answer is a terminal assist's.
+pub(crate) fn is_assist_request(request: u64) -> bool {
+    (ASSIST_BASE..ASSIST_BASE << 1).contains(&request)
+}
 
 static FENCED: LazyLock<regex_lite::Regex> =
     LazyLock::new(|| regex_lite::Regex::new(r"```(?:sh|shell|bash)?\s*\n((?s:.)*?)```").expect("valid pattern"));
 
 /// `extractSuggestedCommands`: the bodies of the reply's `sh`, `shell`, `bash` or bare fenced
-/// blocks that are one line with no control character, so inserting one cannot run it.
+/// blocks that are one line and pass [`insertable`], the check Insert runs, so every offered
+/// command inserts (and inserting one cannot run it).
 pub fn suggested_commands(markdown: &str) -> Vec<String> {
     FENCED
         .captures_iter(markdown)
         .filter_map(|c| c.get(1).map(|m| m.as_str().trim().to_owned()))
-        .filter(|body| !body.is_empty() && !body.chars().any(|ch| (ch as u32) < 0x20 || ch == '\u{7f}'))
+        .filter(|body| !body.is_empty() && insertable(body))
         .collect()
 }
 
@@ -129,7 +138,9 @@ pub fn assist_card(s: &State, t: &'static Tokens, id: &str) -> Option<El> {
                 .radius(4.0)
                 .hover(c.accent)
                 .child(icon(glyph("X"), 14.0).color(c.muted_foreground))
-                .on_press(|s: &mut State| s.terms.assist = None),
+                .on_press(|s: &mut State| {
+                    s.close_terminal_assist();
+                }),
         );
     let body = match &assist.status {
         AssistStatus::Loading => text("Asking the configured agent…")
@@ -202,20 +213,57 @@ impl State {
         self.overlays.open(MENU);
     }
 
-    /// "Explain with AI" or "Fix Command with AI" (`runTerminalAssist`).
+    /// "Explain with AI" or "Fix Command with AI" (`runTerminalAssist`): the selected output
+    /// goes to the selected agent in a hidden one-shot session, with the terminal's folder and
+    /// its last exit code; the card says so until the answer comes back.
     pub(crate) fn terminal_assist(&mut self, id: &str, kind: AssistKind) {
+        // A run still out for the card it replaces is called off.
+        self.abandon_terminal_assist();
         let selection = self.terminal_selection_text(id).map(|t| t.trim().to_owned()).unwrap_or_default();
-        let status = if selection.is_empty() {
-            AssistStatus::Error("Select some terminal output first".into())
-        } else {
-            log::warn!("[term] terminal assist ({kind:?}) asked for {id}: {ASSIST_UNAVAILABLE}");
-            AssistStatus::Error(ASSIST_UNAVAILABLE.into())
+        let session = self.terms.sessions.get(id);
+        // An unknown folder goes as "": the model answers that it is not known yet.
+        let cwd = session.map(|s| s.cwd.clone()).unwrap_or_default();
+        let exit_code = session.and_then(|s| s.last_exit_code).map_or(Value::Null, Value::from);
+        if selection.is_empty() {
+            let status = AssistStatus::Error("Select some terminal output first".into());
+            self.terms.assist = Some(Assist { terminal: id.to_owned(), kind, status, request: None });
+            return;
+        }
+        self.terms.assist_seq += 1;
+        let request = ASSIST_BASE + self.terms.assist_seq;
+        let status = AssistStatus::Loading;
+        self.terms.assist = Some(Assist { terminal: id.to_owned(), kind, status, request: Some(request) });
+        let name = if kind == AssistKind::Fix { "fix" } else { "explain" };
+        log::info!("[term] terminal assist ({name}) asked for {id}");
+        self.acp_step(model::acp::Event::AssistTerminal(name.to_owned(), cwd, selection, exit_code, request));
+    }
+
+    /// The card's run is no longer wanted: its temporary session is cancelled and disposed.
+    fn abandon_terminal_assist(&mut self) {
+        if let Some(request) = self.terms.assist.as_mut().and_then(|a| a.request.take()) {
+            log::info!("[term] a terminal assist was called off");
+            self.acp_step(model::acp::Event::AbandonOneShot(request));
+        }
+    }
+
+    /// An assist run answered: its card shows the reply or why it failed. A card closed or
+    /// asked again meanwhile stays as it is (React's functional update).
+    pub(crate) fn terminal_assist_settled(&mut self, request: u64, outcome: Result<Value, String>) {
+        let Some(assist) = self.terms.assist.as_mut().filter(|a| a.request == Some(request)) else {
+            log::info!("[term] a terminal assist answered after its card closed or moved on");
+            return;
         };
-        self.terms.assist = Some(Assist { terminal: id.to_owned(), kind, status });
+        assist.status = match outcome {
+            Ok(Value::String(reply)) => AssistStatus::Done(reply),
+            Ok(other) => AssistStatus::Done(other.to_string()),
+            Err(message) => AssistStatus::Error(message),
+        };
+        assist.request = None;
     }
 
     /// Closes the assist card (Escape, ✕). False when none was open.
     pub(crate) fn close_terminal_assist(&mut self) -> bool {
+        self.abandon_terminal_assist();
         self.terms.assist.take().is_some()
     }
 

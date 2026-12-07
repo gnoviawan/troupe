@@ -51,7 +51,12 @@ export interface ChatLaunchRequest {
    * Make a new chat worktree first (only where worktrees are allowed). The
    * chat tab opens before it and streams git's progress.
    */
-  newWorktree?: { projectRoot: string; baseBranch: string | null }
+  newWorktree?: {
+    projectRoot: string
+    baseBranch: string | null
+    /** A readable branch slug (`chat/<slug>`); a random id when absent. */
+    branchSlug?: string
+  }
   /** Paint the placeholder (option snapshot, optimistic first turn). */
   placeholder?: Omit<PlaceholderArgs, 'configId' | 'cwd' | 'projectId' | 'worktreeProgressId'>
   /**
@@ -198,7 +203,8 @@ export function launchChat(request: ChatLaunchRequest): ChatLaunch {
           baseBranch: newWorktree.baseBranch,
           projectRoot: newWorktree.projectRoot,
           projectId,
-          progressId
+          progressId,
+          branchSlug: newWorktree.branchSlug
         })
       } catch (err) {
         request.onRollback?.(placeholderId)

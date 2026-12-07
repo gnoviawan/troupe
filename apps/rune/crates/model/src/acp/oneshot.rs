@@ -179,7 +179,7 @@ impl State {
             None
         };
         if let Some(message) = refused {
-            return fx.push(Effect::rejected(message));
+            return fx.push(Effect::rejected(message).for_request(request));
         }
         let prompt = [
             "Return exactly one JSON object and no other text:",
@@ -193,7 +193,8 @@ impl State {
         self.start_oneshot(Kind::Commit, request, cwd, prompt, fx);
     }
 
-    /// `assistTerminal`.
+    /// `assistTerminal`. Its answer, or its refusal, names `request`, so
+    /// the caller can tell it from a chat's.
     pub(crate) fn assist_terminal(
         &mut self,
         kind: &str,
@@ -217,7 +218,7 @@ impl State {
             None
         };
         if let Some(message) = refused {
-            return fx.push(Effect::rejected(message));
+            return fx.push(Effect::rejected(message).for_request(request));
         }
         let (kind, task) = if kind == "fix" {
             (Kind::Fix, [
@@ -701,6 +702,30 @@ impl State {
         self.answer_oneshot(id, fx);
     }
 
+    /// The caller gave up on the run it started as `request`: a session that is open is
+    /// cancelled and disposed (one still opening is disposed once it opens), and the run
+    /// answers as cancelled, which its caller ignores.
+    pub(crate) fn abandon_oneshot(&mut self, request: RequestId, fx: &mut Vec<Effect>) {
+        let Some((&id, run)) = self
+            .book
+            .oneshots
+            .runs
+            .iter()
+            .find(|(_, run)| run.request == request && run.phase != Phase::Disposing)
+        else {
+            return;
+        };
+        let message = match run.kind {
+            Kind::Commit => "Commit message generation cancelled".to_owned(),
+            Kind::Fix | Kind::Explain => {
+                format!("Terminal assist ({}) cancelled", run.kind.assist_name())
+            }
+            Kind::BugReport => "Bug report draft cancelled".to_owned(),
+        };
+        fx.push(Effect::info(run.kind.source(), message));
+        self.dispose_oneshot(id, Err("Error: Cancelled".into()), fx);
+    }
+
     /// A timer an [`Effect::StartOneShotTimer`] started ran out.
     pub(crate) fn on_oneshot_timer(&mut self, timer: &Effect, fx: &mut Vec<Effect>) {
         let Effect::StartOneShotTimer {
@@ -733,7 +758,7 @@ impl State {
                 request,
                 value: Value::Null,
             },
-            (Some(Err(message)), _) => Effect::ActionRejected { message },
+            (Some(Err(message)), _) => Effect::ActionRejected { message, request: Some(request) },
             (None, _) => return,
         });
     }
@@ -772,7 +797,7 @@ impl State {
             .collect()
     }
 
-    pub(crate) fn is_oneshot_session(&self, session_id: &str) -> bool {
+    pub fn is_oneshot_session(&self, session_id: &str) -> bool {
         self.book.oneshots.by_session(session_id).is_some()
     }
 }

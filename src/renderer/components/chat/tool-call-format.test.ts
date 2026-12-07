@@ -8,9 +8,14 @@ import {
   isAllowOption,
   isRejectOption,
   kindIcon,
+  PRETTY_JSON_MAX_ADDED,
+  PRETTY_JSON_MAX_DEPTH,
   pickPrimaryAllowOption,
   pickRejectOption,
-  statusStyle
+  prettyJsonResult,
+  prettyPrintsJson,
+  statusStyle,
+  toolIconName
 } from './tool-call-format'
 
 describe('kindIcon', () => {
@@ -255,5 +260,62 @@ describe('permission option helpers', () => {
     expect(pickPrimaryAllowOption(options)?.optionId).toBe('a1')
     expect(pickPrimaryAllowOption(options.slice(1, 2))?.optionId).toBe('a2')
     expect(pickPrimaryAllowOption([])).toBeNull()
+  })
+})
+
+describe('prettyJsonResult', () => {
+  it('indents an object or array two spaces per level, keeping its tokens', () => {
+    expect(prettyJsonResult('{"a":1.50,"b":[],"c":{"d":"x,y:{z}"}}')).toBe(
+      '{\n  "a": 1.50,\n  "b": [],\n  "c": {\n    "d": "x,y:{z}"\n  }\n}'
+    )
+    expect(prettyJsonResult(' [ "q\\"" ] ')).toBe('[\n  "q\\""\n]')
+  })
+
+  it('returns null for anything that is not a JSON object or array', () => {
+    for (const text of ['not json', '{"a":', '42', '"s"', '']) {
+      expect(prettyJsonResult(text)).toBeNull()
+    }
+  })
+
+  it('keeps a nesting bomb as sent, bounded and fast', () => {
+    // 32,000 characters, under the 32 KiB rawOutput cap; unbounded it indents to ~512 MB.
+    const bomb = '['.repeat(16000) + ']'.repeat(16000)
+    const started = performance.now()
+    expect(prettyJsonResult(bomb)).toBeNull()
+    // Under the depth cap but wide enough that indenting would add past PRETTY_JSON_MAX_ADDED.
+    expect(prettyJsonResult(`${'['.repeat(30)}${'1,'.repeat(5000)}1${']'.repeat(30)}`)).toBeNull()
+    expect(performance.now() - started).toBeLessThan(1000)
+  })
+
+  it('indents up to PRETTY_JSON_MAX_DEPTH and within PRETTY_JSON_MAX_ADDED', () => {
+    const atCap = `${'['.repeat(PRETTY_JSON_MAX_DEPTH)}1${']'.repeat(PRETTY_JSON_MAX_DEPTH)}`
+    expect(prettyJsonResult(atCap)?.split('\n')).toHaveLength(PRETTY_JSON_MAX_DEPTH * 2 + 1)
+    const past = `${'['.repeat(PRETTY_JSON_MAX_DEPTH + 1)}1${']'.repeat(PRETTY_JSON_MAX_DEPTH + 1)}`
+    expect(prettyJsonResult(past)).toBeNull()
+    const fits = `${'['.repeat(20)}${'1,'.repeat(3000)}1${']'.repeat(20)}`
+    const out = prettyJsonResult(fits)
+    expect(out).not.toBeNull()
+    expect(out?.length ?? 0).toBeLessThanOrEqual(fits.length + PRETTY_JSON_MAX_ADDED)
+  })
+})
+
+describe('toolIconName', () => {
+  it("gives an untyped call its tool name's icon, else the wrench", () => {
+    const base = { toolCallId: 't', kind: 'other' as const }
+    expect(toolIconName({ ...base, title: 'mcp__troupe__ask_user' })).toBe('question')
+    expect(toolIconName({ ...base, title: 'mcp__troupe__start_chat' })).toBe('chat')
+    expect(toolIconName({ ...base, title: 'mcp__github__create_issue' })).toBe('mcp')
+    expect(toolIconName({ ...base, title: 'Skill' })).toBe('skill')
+    expect(toolIconName({ ...base, title: 'Do a thing' })).toBe('tool')
+    expect(toolIconName({ ...base, kind: 'read', title: 'mcp__troupe__ask_user' })).toBe('read')
+  })
+})
+
+describe('prettyPrintsJson', () => {
+  it('skips file reads and command output', () => {
+    expect(prettyPrintsJson({ toolCallId: 't', kind: 'other' })).toBe(true)
+    expect(prettyPrintsJson({ toolCallId: 't' })).toBe(true)
+    expect(prettyPrintsJson({ toolCallId: 't', kind: 'read' })).toBe(false)
+    expect(prettyPrintsJson({ toolCallId: 't', kind: 'execute' })).toBe(false)
   })
 })

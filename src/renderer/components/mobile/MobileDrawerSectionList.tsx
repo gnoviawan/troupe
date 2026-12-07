@@ -329,6 +329,7 @@ export function MobileDrawerSectionList({
                       value={renameValue}
                       aria-label={`Rename ${name}`}
                       data-section-rename-input=""
+                      enterKeyHint="done"
                       onChange={(e) => setRenameValue(e.target.value)}
                       onBlur={() => endRename('commit', 'leave')}
                       onKeyDown={(e) => {

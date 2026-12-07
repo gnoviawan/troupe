@@ -367,11 +367,15 @@ export function MobileFileExplorer({
   function renderRow(entry: DirectoryEntry): React.ReactNode {
     const isRenaming = renaming?.path === entry.path
     return (
-      <li key={entry.path}>
+      <li key={entry.path} className="[content-visibility:auto] [contain-intrinsic-size:auto_44px]">
         {isRenaming ? (
           <Input
             autoFocus
             defaultValue={renaming.value}
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+            enterKeyHint="done"
             onChange={(event) => setRenaming({ path: entry.path, value: event.target.value })}
             onBlur={() => void handleRename(entry, renaming.value)}
             onKeyDown={(event) => {
@@ -385,7 +389,7 @@ export function MobileFileExplorer({
           // The row answers a press (a touch has no hover): the fill shows while
           // the open button is held, and the 16px inset puts the icon in the
           // phone gutter.
-          <div className="mx-1 flex h-11 items-center gap-2 rounded-md px-3 transition-colors duration-150 ease-out has-[[data-row-open]:active]:bg-row-hover">
+          <div className="mx-1 flex h-11 items-center gap-2 rounded-md px-3 transition-colors duration-150 ease-out pointer-fine:hover:bg-row-hover has-[[data-row-open]:active]:bg-foreground/[0.08]">
             <button
               type="button"
               data-row-open=""
@@ -620,11 +624,14 @@ export function MobileFileExplorer({
                 }
                 data-reduced-motion={reducedMotion ? 'true' : 'false'}
                 className="absolute inset-0 overflow-y-auto overscroll-contain pt-1 pb-[max(0.25rem,env(safe-area-inset-bottom))]"
-                initial={{ opacity: reducedMotion ? 1 : 0, x: navigationDirection * slideDistance }}
-                animate={{ opacity: 1, x: 0 }}
+                initial={{
+                  opacity: reducedMotion ? 1 : 0,
+                  transform: `translateX(${navigationDirection * slideDistance}px)`
+                }}
+                animate={{ opacity: 1, transform: 'translateX(0px)' }}
                 exit={{
                   opacity: reducedMotion ? 1 : 0,
-                  x: navigationDirection * -slideDistance
+                  transform: `translateX(${navigationDirection * -slideDistance}px)`
                 }}
                 transition={{ duration: reducedMotion ? 0 : 0.18, ease: 'easeOut' }}
               >
@@ -633,6 +640,10 @@ export function MobileFileExplorer({
                     <Input
                       autoFocus
                       disabled={createSubmitting}
+                      autoCapitalize="off"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      enterKeyHint="done"
                       placeholder={creating.type === 'file' ? 'new-file.txt' : 'new-folder'}
                       onChange={(event) => setCreating({ ...creating, value: event.target.value })}
                       onKeyDown={(event) => {

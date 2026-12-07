@@ -1,0 +1,89 @@
+use serde_json::json;
+
+use super::*;
+
+fn note(id: &str, created: f64) -> ThreadNote {
+    ThreadNote {
+        id: id.into(),
+        chat_id: "chat".into(),
+        kind: NoteKind::Freeform,
+        color: NoteColor::Neutral,
+        comment: String::new(),
+        created_at: created,
+        updated_at: created,
+        ..ThreadNote::default()
+    }
+}
+
+#[test]
+fn sanitize_reads_only_the_chat_record_shape() {
+    let raw = json!({"version":1,"notes":[
+        {"id":"a","chatId":"chat","kind":"freeform","color":"neutral","comment":"hello","createdAt":1,"updatedAt":1},
+        {"id":"b","chatId":"other","kind":"freeform","color":"neutral","comment":"wrong chat","createdAt":2,"updatedAt":2},
+        {"id":"c","chatId":"chat","kind":"excerpt","color":"amber","comment":"","excerpt":" some text ","isCode":true,"sourceMessageId":"m1","sourceRole":"agent","createdAt":3,"updatedAt":3}
+    ]});
+    let notes = sanitize_notes(&raw, "chat");
+    assert_eq!(notes.len(), 2);
+    assert_eq!(notes[1].kind, NoteKind::Excerpt);
+    assert!(notes[1].is_code);
+    assert_eq!(notes[1].source_role.as_deref(), Some("agent"));
+}
+
+#[test]
+fn titles_strip_list_and_checkbox_markers() {
+    let mut n = note("n", 1.0);
+    n.comment = "\n- [ ] ship the thing\nsecond".into();
+    assert_eq!(note_title(&n), "ship the thing");
+    n.kind = NoteKind::Excerpt;
+    n.excerpt = Some("```rust\nfn main() {}\n```".into());
+    assert_eq!(note_title(&n), "```rust");
+    assert_eq!(note_kind_label(&n), "Excerpt");
+    n.is_code = true;
+    assert_eq!(note_kind_label(&n), "Code excerpt");
+}
+
+#[test]
+fn retention_keeps_panel_order_and_drops_oldest() {
+    let notes = vec![note("new", 3.0), note("mid", 2.0), note("old", 1.0)];
+    let kept = retain_newest(&notes, 2);
+    assert_eq!(kept.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(), ["new", "mid"]);
+}
+
+#[test]
+fn colors_rotate_only_through_excerpts() {
+    assert_eq!(next_excerpt_color(&[]), NoteColor::Amber);
+    let mut n = note("n", 1.0);
+    n.kind = NoteKind::Excerpt;
+    n.color = NoteColor::Amber;
+    n.excerpt = Some("long enough excerpt".into());
+    assert_eq!(next_excerpt_color(&[n]), NoteColor::Violet);
+}
+
+#[test]
+fn comments_validate_against_the_react_cap() {
+    assert!(valid_comment("hello"));
+    assert!(!valid_comment("  "));
+    assert!(!valid_comment(&"x".repeat(MAX_COMMENT_CHARS + 1)));
+}
+
+#[test]
+fn limits_count_utf16_units_like_react() {
+    let emoji = "\u{1f600}".repeat(MAX_COMMENT_CHARS / 2 + 1);
+    assert!(!valid_comment(&emoji), "each emoji is two UTF-16 units");
+    assert!(valid_comment(&"\u{1f600}".repeat(MAX_COMMENT_CHARS / 2)));
+    let cut = clamp_text(&"\u{1f600}".repeat(4), 4);
+    assert_eq!(cut, "\u{1f600}…", "a pair is never split");
+    assert_eq!(js_len(&cut), 3);
+}
+
+#[test]
+fn rail_dots_place_live_excerpts_and_stack_collisions() {
+    let excerpt = |id: &str| ThreadNote { kind: NoteKind::Excerpt, excerpt: Some("x".into()), ..note(id, 1.0) };
+    let (a, b, c, free) = (excerpt("a"), excerpt("b"), excerpt("c"), note("free", 1.0));
+    let ids = ["m0", "m1", "m2", "m3"];
+    let live = vec![(&c, "m3".to_owned()), (&a, "m1".to_owned()), (&b, "m1".to_owned()), (&free, "m0".to_owned()), (&a, "gone".to_owned())];
+    let dots = rail_dots(&ids, &live);
+    let got: Vec<(&str, f32, usize)> = dots.iter().map(|d| (d.note_id.as_str(), d.fraction, d.stack)).collect();
+    assert_eq!(got, vec![("a", 0.375, 0), ("b", 0.375, 1), ("c", 0.875, 0)]);
+    assert!(rail_dots(&[], &live).is_empty());
+}

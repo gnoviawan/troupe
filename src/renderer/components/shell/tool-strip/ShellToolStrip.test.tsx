@@ -105,14 +105,14 @@ describe('ShellToolStrip', () => {
     expect(strip()).not.toHaveClass('pt-[50px]')
   })
 
-  it('shows Explorer, Changes, GitHub on top and Terminal, Browser, Remote access pinned', () => {
+  it('shows Explorer, Changes, GitHub, Notes on top and Terminal, Browser, Remote access pinned', () => {
     renderStrip()
     const [top, bottom] = within(strip()).getAllByRole('group')
     expect(
       within(top)
         .getAllByRole('button')
         .map((b) => b.getAttribute('aria-label'))
-    ).toEqual(['Explorer', 'Changes', 'GitHub'])
+    ).toEqual(['Explorer', 'Changes', 'GitHub', 'Notes'])
     expect(
       within(bottom)
         .getAllByRole('button')

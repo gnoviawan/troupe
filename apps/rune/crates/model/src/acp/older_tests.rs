@@ -139,3 +139,66 @@ fn a_dropped_session_lets_its_next_load_read_again() {
     apply(&mut state, Event::DropSessionTranscript("s1".into()));
     assert_eq!(reads(&apply(&mut state, load())), 1);
 }
+
+#[test]
+fn at_the_oldest_message_new_rows_do_not_read_again_until_the_window_trims() {
+    let row = |id: &str| json!({ "id": id, "role": "agent", "blocks": [{ "type": "text", "text": id }], "streaming": false, "timestamp": 1, "hostSeq": 1 });
+    let mut state: State = serde_json::from_value(json!({
+        "sessions": {}, "messages": { "s1": [row("a")] }, "toolCalls": {}, "plans": {}, "commands": {},
+        "commandsSeq": {}, "sessionUsage": {}, "sessionIndex": [], "pendingPermissions": {},
+        "pendingQuestions": {}, "pendingElicitations": {}, "pendingBrowserConsents": {},
+        "agentStatus": {}, "turnEndNotices": {}, "promptQueues": {}, "suppressQueueFlush": {},
+        "agentOptionsCache": {}, "configToLiveAgent": {}, "activeSessionId": null,
+        "preparedSessions": {}, "agentSwitches": {}, "agents": {}, "pendingSignIn": {},
+        "autoOpenBrowserUrl": {}, "launchingSessionIds": {}, "discoveredSessions": {},
+        "book": { "seq": 0, "historyWatermarks": {} }
+    }))
+    .expect("a state");
+    let read = |effects: &[Effect]| effects.iter().find(|effect| matches!(effect, Effect::ReadSessionPayload { .. })).cloned();
+    let load = || Event::LoadOlderMessages("s1".into(), 2);
+    let first = read(&apply(&mut state, load())).expect("the first scroll-up reads");
+    // The payload holds nothing before the head: the chat is at its oldest message.
+    let payload = json!({ "messages": [row("a")], "toolCalls": [], "metadata": {} });
+    apply(&mut state, Event::SessionPayloadRead(first, Ok(Some(payload))));
+    assert!(read(&apply(&mut state, load())).is_none(), "no second read at the same head");
+    // A streamed row with the top still on screen fires the load again: still nothing.
+    let streamed: ChatMessage = serde_json::from_value(row("b")).expect("a row");
+    state.messages.get_mut("s1").expect("the chat").push(streamed);
+    assert!(read(&apply(&mut state, load())).is_none());
+    // The window trims: its new head may have older history again.
+    state.book.durable_history.insert("s1".into());
+    let filler: Vec<ChatMessage> = (0..super::window::MAX_LIVE_WINDOW_MESSAGES)
+        .map(|n| serde_json::from_value(row(&format!("r{n}"))).expect("a row"))
+        .collect();
+    state.messages.get_mut("s1").expect("the chat").extend(filler);
+    state.trim_live_window("s1", &mut Vec::new());
+    assert!(read(&apply(&mut state, load())).is_some(), "a trimmed window reads again");
+}
+
+#[test]
+fn a_head_the_payload_cannot_anchor_is_not_the_oldest() {
+    let row = |id: &str| json!({ "id": id, "role": "agent", "blocks": [{ "type": "text", "text": id }], "streaming": false, "timestamp": 1, "hostSeq": 1 });
+    let local = json!({ "id": "msg-local", "role": "agent", "blocks": [{ "type": "text", "text": "live" }], "streaming": false, "timestamp": 1 });
+    let mut state: State = serde_json::from_value(json!({
+        "sessions": {}, "messages": { "s1": [local] }, "toolCalls": {}, "plans": {}, "commands": {},
+        "commandsSeq": {}, "sessionUsage": {}, "sessionIndex": [], "pendingPermissions": {},
+        "pendingQuestions": {}, "pendingElicitations": {}, "pendingBrowserConsents": {},
+        "agentStatus": {}, "turnEndNotices": {}, "promptQueues": {}, "suppressQueueFlush": {},
+        "agentOptionsCache": {}, "configToLiveAgent": {}, "activeSessionId": null,
+        "preparedSessions": {}, "agentSwitches": {}, "agents": {}, "pendingSignIn": {},
+        "autoOpenBrowserUrl": {}, "launchingSessionIds": {}, "discoveredSessions": {},
+        "book": { "seq": 0, "historyWatermarks": {} }
+    }))
+    .expect("a state");
+    let read = |effects: &[Effect]| effects.iter().find(|effect| matches!(effect, Effect::ReadSessionPayload { .. })).cloned();
+    let load = || Event::LoadOlderMessages("s1".into(), 2);
+    let first = read(&apply(&mut state, load())).expect("the first scroll-up reads");
+    // The live head is in neither the payload's ids nor its seqs: nothing anchors it.
+    let payload = json!({ "messages": [row("x"), row("y")], "toolCalls": [], "metadata": {} });
+    let fx = apply(&mut state, Event::SessionPayloadRead(first, Ok(Some(payload))));
+    // A payload that does not reach the head is read again from the host; it has nothing newer.
+    let reload = fx.iter().find(|effect| matches!(effect, Effect::ReloadSessionPayload { .. })).cloned().expect("a re-read");
+    apply(&mut state, Event::SessionPayloadRead(reload, Ok(None)));
+    assert!(!state.book.at_oldest.contains_key("s1"), "an unanchored head is not the oldest");
+    assert!(read(&apply(&mut state, load())).is_some(), "the next scroll-up reads again");
+}

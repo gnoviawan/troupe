@@ -44,7 +44,7 @@ const fn page(
 /// The web client's About description: it updates with its server.
 pub const WEB_ABOUT: &str = "This Troupe server, logs for bug reports, and a full reset.";
 
-pub const APP_PAGES: [Page; 11] = [
+pub const APP_PAGES: [Page; 14] = [
     page(
         "preferences",
         "Preferences",
@@ -67,7 +67,7 @@ pub const APP_PAGES: [Page; 11] = [
         Some("Terminal"),
         "Bookmark",
         "Saved terminals with their own shell, arguments, folder and variables. Open one from the command palette.",
-        Owner::Later("R9b follow-up"),
+        Owner::Here,
     ),
     page(
         "provider",
@@ -75,7 +75,7 @@ pub const APP_PAGES: [Page; 11] = [
         Some("Agents"),
         "KeyRound",
         "The accounts that agent chats use, and how much of each limit is used.",
-        Owner::Later("R9b follow-up"),
+        Owner::Here,
     ),
     page(
         "ai-agents",
@@ -91,7 +91,7 @@ pub const APP_PAGES: [Page; 11] = [
         Some("Agents"),
         "GitBranch",
         "Agents your chats can hand work to, and what each one runs with.",
-        Owner::Later("R9b follow-up"),
+        Owner::Here,
     ),
     page(
         "skills",
@@ -99,7 +99,7 @@ pub const APP_PAGES: [Page; 11] = [
         Some("Agents"),
         "Sparkles",
         "Skills in your home folder and in the open project. The slash menu uses this list.",
-        Owner::Later("R9b follow-up"),
+        Owner::Here,
     ),
     page(
         "mcp-servers",
@@ -107,7 +107,7 @@ pub const APP_PAGES: [Page; 11] = [
         Some("Agents"),
         "Network",
         "Servers that new agent chats can use. Each enabled server is offered when a chat starts.",
-        Owner::Later("R9b follow-up"),
+        Owner::Here,
     ),
     page(
         "browser",
@@ -115,7 +115,23 @@ pub const APP_PAGES: [Page; 11] = [
         Some("Agents"),
         "Globe",
         "Which sites agents may browse without asking, and whether they keep logins between chats.",
-        Owner::Later("R11"),
+        Owner::Here,
+    ),
+    page(
+        "comu",
+        "Computer Use",
+        Some("Agents"),
+        "Monitor",
+        "Which desktop apps agents may operate on this machine, virtual cursor settings, and OS permissions.",
+        Owner::Here,
+    ),
+    page(
+        "troupe-mcp",
+        "Troupe MCP",
+        Some("App"),
+        "Plug",
+        "Let other AI apps, such as Claude Code, Cursor or ChatGPT, start and watch chats in Troupe. See which AI is connected and what it did.",
+        Owner::Here,
     ),
     page(
         "shortcuts",
@@ -125,17 +141,18 @@ pub const APP_PAGES: [Page; 11] = [
         "Select a shortcut, then press the new keys. Esc cancels.",
         Owner::Here,
     ),
+    page("experimental", "Experimental", Some("App"), "Zap", "Early clients and features to try on this device.", Owner::Here),
     page("about", "About", Some("App"), "Info", WEB_ABOUT, Owner::Here),
 ];
 
-pub const PROJECT_PAGES: [Page; 6] = [
+pub const PROJECT_PAGES: [Page; 7] = [
     page(
         "general",
         "General",
         Some("Project"),
         "Settings",
         "Basic project identification and location.",
-        Owner::Later("R9b follow-up"),
+        Owner::Here,
     ),
     page(
         "shell",
@@ -143,7 +160,7 @@ pub const PROJECT_PAGES: [Page; 6] = [
         Some("Project"),
         "Terminal",
         "The shell new terminals in this project open with.",
-        Owner::Later("R9b follow-up"),
+        Owner::Here,
     ),
     page(
         "env-vars",
@@ -151,7 +168,7 @@ pub const PROJECT_PAGES: [Page; 6] = [
         Some("Project"),
         "Braces",
         "Secrets and config injected into your shell session. Secret values are cleared on app restart until secure storage is added.",
-        Owner::Later("R9b follow-up"),
+        Owner::Here,
     ),
     page(
         "symlinks",
@@ -159,7 +176,7 @@ pub const PROJECT_PAGES: [Page; 6] = [
         Some("Project"),
         "Link2",
         "Directories to symlink from the project root into worktrees, so shared dependencies such as node_modules work without reinstalling.",
-        Owner::Later("R9b follow-up"),
+        Owner::Here,
     ),
     page(
         "provider",
@@ -167,7 +184,7 @@ pub const PROJECT_PAGES: [Page; 6] = [
         Some("Agents"),
         "KeyRound",
         "Choose the account that this project's agent chats use.",
-        Owner::Later("R9b follow-up"),
+        Owner::Here,
     ),
     page(
         "browser",
@@ -175,7 +192,15 @@ pub const PROJECT_PAGES: [Page; 6] = [
         Some("Agents"),
         "Globe",
         "Which sites agents may browse in this project without asking.",
-        Owner::Later("R11"),
+        Owner::Here,
+    ),
+    page(
+        "comu",
+        "Computer Use",
+        Some("Agents"),
+        "Monitor",
+        "Which desktop apps agents may operate in this project without asking.",
+        Owner::Here,
     ),
 ];
 

@@ -53,21 +53,27 @@ export interface ComposerPillProps
    * async selection is in flight (model / reasoning / Fast / mode switches).
    */
   pending?: boolean
+  /** Extra classes on the trailing chevron/spinner slot (e.g. a reveal fade). */
+  trailingClassName?: string
 }
 
 function TrailingAffordance({
   chevron,
-  pending
+  pending,
+  className
 }: {
   chevron?: boolean
   pending?: boolean
+  className?: string
 }): React.JSX.Element | null {
   const reduced = useReducedMotion() ?? false
   if (!chevron) return null
 
   const pop = iconPop(reduced)
   return (
-    <span className="relative inline-flex size-3 shrink-0 items-center justify-center">
+    <span
+      className={cn('relative inline-flex size-3 shrink-0 items-center justify-center', className)}
+    >
       <AnimatePresence initial={false} mode="popLayout">
         {pending ? (
           <motion.span
@@ -112,13 +118,16 @@ export const ComposerPill = React.forwardRef<HTMLButtonElement, ComposerPillProp
       disabled,
       chevron,
       pending,
+      trailingClassName,
       children,
       ...props
     },
     ref
   ) => {
     const classes = cn(composerPillVariants({ interactive }), className)
-    const trailing = <TrailingAffordance chevron={chevron} pending={pending} />
+    const trailing = (
+      <TrailingAffordance chevron={chevron} pending={pending} className={trailingClassName} />
+    )
 
     if (asChild) {
       return (

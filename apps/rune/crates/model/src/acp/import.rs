@@ -105,6 +105,7 @@ impl State {
         cwd: &str,
         project_id: Option<String>,
         request: RequestId,
+        known: Vec<String>,
         fx: &mut Vec<Effect>,
     ) {
         let cwd = crate::js_trim(cwd).to_owned();
@@ -122,7 +123,8 @@ impl State {
                 agent_id: String::new(),
                 cwd: cwd.clone(),
                 project_id: project_id.clone(),
-                known: BTreeSet::new(),
+                // Kept apart from the chat index, which this never writes.
+                known: known.into_iter().collect(),
                 seen: BTreeSet::new(),
                 sessions: Vec::new(),
                 cursors: BTreeSet::new(),
@@ -187,7 +189,7 @@ impl State {
                 value: json!({ "status": "unsupported" }),
             });
         }
-        let known = self
+        let indexed: Vec<String> = self
             .session_index
             .iter()
             .map(|entry| super::js::string_of(entry.get("id")))
@@ -196,7 +198,7 @@ impl State {
             return;
         };
         listing.agent_id = agent_id;
-        listing.known = known;
+        listing.known.extend(indexed);
         fx.push(list_page(id, listing, None));
     }
 
@@ -285,8 +287,9 @@ impl State {
         error: &HostError,
         fx: &mut Vec<Effect>,
     ) {
-        if self.book.imports.listings.remove(&id).is_some() {
-            fx.push(Effect::rejected_by(error));
+        // Named for its listing, so the dialog that asked shows the error.
+        if let Some(listing) = self.book.imports.listings.remove(&id) {
+            fx.push(Effect::rejected_by(error).for_request(listing.request));
         }
     }
 

@@ -516,6 +516,7 @@ async fn session_resume_reopen_preserves_omitted_fields() {
             models: None,
             config_options: None,
             answered_by_host: false,
+            recovered_cwd: None,
         }
     );
     assert_eq!(
@@ -1126,6 +1127,79 @@ fn session_new_timeout_override_takes_effect_when_no_env_var() {
     assert_eq!(session_new_timeout(), SESSION_NEW_TIMEOUT);
     set_session_new_timeout_override(None);
     assert_eq!(session_new_timeout(), SESSION_NEW_TIMEOUT);
+}
+
+/// Antigravity's `agy_acp_server.exe` needs ~27-29s to answer `initialize` on
+/// a real Windows machine (process start of its bundled runtime), and more
+/// while Troupe spawns it for a chat, the model list and a sign-in at once.
+/// The 30s default killed every attempt, so chats, sign-in and adding an
+/// account all failed with "initialize timed out after 30s".
+#[test]
+fn antigravity_gets_a_longer_initialize_budget_than_other_agents() {
+    let _serial = super::real_loop_tests::TIMEOUT_TEST_LOCK.blocking_lock();
+    if crate::brand_env::value("ACP_INIT_TIMEOUT_SECS").is_some() {
+        return;
+    }
+    let antigravity = sample_config(
+        crate::acp::antigravity_agent::ANTIGRAVITY_ACP_CONFIG_ID,
+        "C:\\data\\acp-registry-binaries\\antigravity-acp\\agy_acp_server.exe",
+        &[],
+    );
+    let budget = AgentRuntimeProfile::resolve(&antigravity).init_timeout;
+    assert!(budget >= Duration::from_secs(90), "antigravity budget {budget:?}");
+
+    let codex = sample_config("acp-registry:codex-acp", "codex", &[]);
+    assert_eq!(AgentRuntimeProfile::resolve(&codex).init_timeout, INIT_TIMEOUT);
+}
+
+/// Antigravity's launcher removes its `%TEMP%\_MEI*` unpack folder 2.6-3.6s
+/// after stdin EOF; the 1s default grace terminated it first and leaked the
+/// folder on every spawn.
+#[test]
+fn antigravity_gets_a_longer_exit_grace_than_other_agents() {
+    let antigravity = sample_config(
+        crate::acp::antigravity_agent::ANTIGRAVITY_ACP_CONFIG_ID,
+        "agy_acp_server.exe",
+        &[],
+    );
+    let grace = AgentRuntimeProfile::resolve(&antigravity).exit_grace;
+    assert!(grace >= Duration::from_secs(5), "antigravity grace {grace:?}");
+
+    let codex = sample_config("acp-registry:codex-acp", "codex", &[]);
+    assert_eq!(
+        AgentRuntimeProfile::resolve(&codex).exit_grace,
+        crate::acp::agent_process::SHUTDOWN_GRACE_PERIOD
+    );
+}
+
+/// `TROUPE_ACP_INIT_TIMEOUT_SECS` overrides every agent's initialize budget;
+/// zero and junk are ignored.
+#[test]
+fn initialize_timeout_env_var_overrides_every_agent() {
+    let _serial = super::real_loop_tests::TIMEOUT_TEST_LOCK.blocking_lock();
+    if std::env::var("TROUPE_ACP_INIT_TIMEOUT_SECS").is_ok() {
+        return;
+    }
+    let preexisting = std::env::var("TERMUL_ACP_INIT_TIMEOUT_SECS").ok();
+    let codex = sample_config("acp-registry:codex-acp", "codex", &[]);
+    let antigravity = sample_config(
+        crate::acp::antigravity_agent::ANTIGRAVITY_ACP_CONFIG_ID,
+        "agy_acp_server",
+        &[],
+    );
+
+    std::env::set_var("TERMUL_ACP_INIT_TIMEOUT_SECS", "45");
+    assert_eq!(initialize_timeout(&codex), Duration::from_secs(45));
+    assert_eq!(initialize_timeout(&antigravity), Duration::from_secs(45));
+    std::env::set_var("TERMUL_ACP_INIT_TIMEOUT_SECS", "0");
+    assert_eq!(initialize_timeout(&codex), INIT_TIMEOUT);
+    std::env::set_var("TERMUL_ACP_INIT_TIMEOUT_SECS", "soon");
+    assert_eq!(initialize_timeout(&codex), INIT_TIMEOUT);
+
+    match preexisting {
+        Some(v) => std::env::set_var("TERMUL_ACP_INIT_TIMEOUT_SECS", v),
+        None => std::env::remove_var("TERMUL_ACP_INIT_TIMEOUT_SECS"),
+    }
 }
 
 /// `session_reopen_timeout` precedence: env var > UI override > default.
@@ -3200,6 +3274,7 @@ async fn a_reopen_the_host_answered_keeps_the_live_token_and_plan_cache() {
                         models: None,
                         config_options: None,
                         answered_by_host: true,
+                        recovered_cwd: None,
                     }));
                 }
                 _ => {}
@@ -3502,11 +3577,14 @@ async fn the_sweeper_reports_the_end_of_work_once_the_session_goes_quiet() {
     let sink = Arc::new(CapturingSink::default());
     let sinks: Vec<Arc<dyn EventSink>> = vec![sink.clone()];
     let agent = AgentId::new();
+    let server = crate::acp::host_mcp::parent::HostPlanServer::start(vec![], None);
     let sweeper = tokio::spawn(sweep_unprompted_work(
         state.clone(),
         sinks.clone(),
+        server.clone(),
         agent.clone(),
     ));
+    server.begin_unprompted_work(&agent.0, "sess-1");
 
     handle_session_notification(
         &state,
@@ -3535,6 +3613,8 @@ async fn the_sweeper_reports_the_end_of_work_once_the_session_goes_quiet() {
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(working_events(&sink), vec![true, false]);
     assert_eq!(state.lock().activity(0).unprompted_sessions, 0);
+    // Quiet work no longer routes host tool calls (Computer Use, browser).
+    assert!(!server.routes_for_test(&agent.0, "sess-1"));
     sweeper.abort();
 }
 

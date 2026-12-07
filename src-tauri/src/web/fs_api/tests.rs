@@ -3,8 +3,9 @@ use crate::acp::AcpManager;
 use crate::web::project_registry::ProjectSummary;
 use crate::web::sink::WsRelaySink;
 use crate::web::test_pty_manager;
+use crate::web::auth::{WebAuth, WebAuthToken};
 use axum::body::Body;
-use axum::http::{Request, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, Request, StatusCode};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -271,6 +272,123 @@ async fn mkdir_returns_failure_body_on_invalid_path() {
     assert!(!body.success, "mkdir under a file should fail");
     assert_eq!(body.code.as_deref(), Some("MKDIR_ERROR"));
     assert!(body.error.is_some(), "error message must be present");
+}
+
+#[test]
+fn view_only_policy_denies_the_file_write_guard_to_a_remote_token_loopback_peer() {
+    let peer = SocketAddr::from(([127, 0, 0, 1], 54321));
+    let refused = check_local_only_with_policy::<()>(
+        peer,
+        true,
+        false,
+        crate::web::host_policy::RemotePolicy::ViewOnly,
+        "/fs/write",
+    )
+    .expect("remote-token file write must be refused");
+    assert!(!refused.success);
+    assert_eq!(refused.code.as_deref(), Some("FORBIDDEN"));
+}
+
+const HOST_LOCAL_CREDENTIAL: &str = "host-local-test-credential";
+
+fn test_state_with_host_local_credential() -> AppState {
+    let mut state = test_state();
+    let gate = WebAuth::new(WebAuthToken::new("remote-bearer-token").expect("non-empty"));
+    gate.set_host_local_credential(WebAuthToken::new(HOST_LOCAL_CREDENTIAL).expect("non-empty"));
+    state.web_auth = Some(Arc::new(gate));
+    state
+}
+
+fn host_local_headers() -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        troupe_protocol::HOST_LOCAL_HEADER,
+        HeaderValue::from_static(HOST_LOCAL_CREDENTIAL),
+    );
+    headers
+}
+
+#[test]
+fn view_only_policy_allows_the_host_local_header_from_direct_loopback() {
+    let state = test_state_with_host_local_credential();
+    let peer = SocketAddr::from(([127, 0, 0, 1], 54321));
+    let headers = host_local_headers();
+    let refused = check_local_only_with_policy_and_headers::<()>(
+        peer,
+        true,
+        false,
+        crate::web::host_policy::RemotePolicy::ViewOnly,
+        &state,
+        &headers,
+        "/fs/write",
+    );
+    assert!(
+        refused.is_none(),
+        "the desktop app's direct loopback host-local proof must admit its own write"
+    );
+}
+
+#[test]
+fn view_only_policy_refuses_a_proxied_remote_bearer_from_loopback() {
+    let state = test_state_with_host_local_credential();
+    let peer = SocketAddr::from(([127, 0, 0, 1], 54321));
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        "authorization",
+        HeaderValue::from_static("Bearer remote-bearer-token"),
+    );
+    headers.insert("x-forwarded-for", HeaderValue::from_static("203.0.113.8"));
+    let refused = check_local_only_with_policy_and_headers::<()>(
+        peer,
+        true,
+        false,
+        crate::web::host_policy::RemotePolicy::ViewOnly,
+        &state,
+        &headers,
+        "/fs/write",
+    )
+    .expect("remote bearer proof must not become host-local proof");
+    assert!(!refused.success);
+    assert_eq!(refused.code.as_deref(), Some("FORBIDDEN"));
+}
+
+#[test]
+fn view_only_policy_refuses_the_host_local_header_from_a_non_loopback_peer() {
+    let state = test_state_with_host_local_credential();
+    let peer = SocketAddr::from(([192, 0, 2, 8], 54321));
+    let headers = host_local_headers();
+    let refused = check_local_only_with_policy_and_headers::<()>(
+        peer,
+        true,
+        false,
+        crate::web::host_policy::RemotePolicy::ViewOnly,
+        &state,
+        &headers,
+        "/fs/write",
+    )
+    .expect("host-local proof is loopback-only");
+    assert!(!refused.success);
+    assert_eq!(refused.code.as_deref(), Some("FORBIDDEN"));
+}
+
+#[test]
+fn view_only_policy_refuses_the_host_local_header_when_a_proxy_is_named() {
+    let state = test_state_with_host_local_credential();
+    let peer = SocketAddr::from(([127, 0, 0, 1], 54321));
+    let mut headers = host_local_headers();
+    headers.insert("x-forwarded-for", HeaderValue::from_static("203.0.113.8"));
+    let refused = check_local_only_with_policy_and_headers::<()>(
+        peer,
+        true,
+        false,
+        crate::web::host_policy::RemotePolicy::ViewOnly,
+        &state,
+        &headers,
+        "/fs/write",
+    )
+    .expect("proxied requests are not direct loopback requests");
+    assert!(!refused.success);
+    assert_eq!(refused.code.as_deref(), Some("FORBIDDEN"));
 }
 
 #[tokio::test]
@@ -1729,4 +1847,37 @@ async fn mkdir_remote_refused_when_no_project_is_registered() {
     let body: IpcBody<()> = body_as_json(resp.into_body()).await;
     assert_eq!(body.code.as_deref(), Some("OUTSIDE_PROJECT_ROOT"));
     assert!(!target.exists());
+}
+
+#[test]
+fn listed_paths_drop_the_windows_verbatim_prefix() {
+    assert_eq!(without_verbatim_prefix(r"\\?\C:\Users\me"), r"C:\Users\me");
+    assert_eq!(without_verbatim_prefix(r"\\?\UNC\server\share\dir"), r"\\server\share\dir");
+    // Not a drive or UNC path: left as it is.
+    assert_eq!(without_verbatim_prefix(r"\\?\Volume{abc}\dir"), r"\\?\Volume{abc}\dir");
+    assert_eq!(without_verbatim_prefix(r"C:\Users"), r"C:\Users");
+    assert_eq!(without_verbatim_prefix("/home/me"), "/home/me");
+    let entry = entry_dto(Path::new(r"\\?\C:\work"), "src".into(), None);
+    assert!(!entry.path.starts_with(r"\\?\"), "a picker row shows the plain path: {}", entry.path);
+}
+
+#[tokio::test]
+async fn real_write_consumes_legacy_and_host_local_proofs_separately() {
+    for host_local in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("proof.txt");
+        let state = test_state_with_host_local_credential();
+        let mut headers = HeaderMap::new();
+        if host_local {
+            headers = host_local_headers();
+        } else {
+            headers.insert("authorization", HeaderValue::from_static("Bearer remote-bearer-token"));
+        }
+        headers.insert(COMMAND_ID_HEADER, HeaderValue::from_static("auth-proof-write"));
+        let response = write(State(state), ConnectInfo("127.0.0.1:8080".parse().unwrap()), headers,
+            Json(WriteRequest { path: path.to_str().unwrap().into(), content: "proof consumed".into(), expected: None })).await.into_response();
+        let bytes = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["success"], true);
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "proof consumed");
+    }
 }

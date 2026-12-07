@@ -24,7 +24,7 @@
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use subtle::ConstantTimeEq;
 
@@ -86,15 +86,38 @@ impl Eq for WebAuthToken {}
 #[derive(Debug, Clone, Copy)]
 pub struct BearerVerified;
 
-/// The active gate: one bearer token, compared in constant time.
+/// The active gate: one bearer token, compared in constant time, and the
+/// host-local credential (`web::host_local`) when the server issued one.
 pub struct WebAuth {
     token: WebAuthToken,
+    pub challenge_dir: OnceLock<PathBuf>,
+    pub sessions: session::Sessions,
+    host_local: OnceLock<WebAuthToken>,
 }
 
 impl WebAuth {
     #[must_use]
     pub fn new(token: WebAuthToken) -> Self {
-        Self { token }
+        Self {
+            token,
+            challenge_dir: OnceLock::new(),
+            sessions: session::Sessions::default(),
+            host_local: OnceLock::new(),
+        }
+    }
+
+    /// Install the host-local credential. The first one wins.
+    pub fn set_host_local_credential(&self, credential: WebAuthToken) {
+        let _ = self.host_local.set(credential);
+    }
+
+    /// Constant-time check of a presented host-local credential. `false`
+    /// when the server issued none or `presented` is empty.
+    #[must_use]
+    pub fn accepts_host_local(&self, presented: &str) -> bool {
+        self.host_local
+            .get()
+            .is_some_and(|credential| credential.0.as_bytes().ct_eq(presented.as_bytes()).into())
     }
 
     /// Constant-time acceptance check. A missing/empty presented token never
@@ -102,6 +125,13 @@ impl WebAuth {
     #[must_use]
     pub fn accepts(&self, presented: &str) -> bool {
         self.token.0.as_bytes().ct_eq(presented.as_bytes()).into()
+    }
+
+    /// The token itself, for the local Troupe MCP discovery file (owner-only).
+    /// Never log it or send it to a client.
+    #[must_use]
+    pub(crate) fn token(&self) -> &WebAuthToken {
+        &self.token
     }
 
     /// `base` with this gate's token in the URL fragment (`#token=<token>`,
@@ -173,9 +203,10 @@ pub fn resolve(
     configured: Option<WebAuthToken>,
     state_dir: &Path,
 ) -> Result<WebAuthResolution, String> {
+    crate::web::host_secrets::protect(&state_dir.join(WEB_AUTH_TOKEN_FILE));
     if let Some(token) = configured {
         return Ok(WebAuthResolution::Gated {
-            auth: Arc::new(WebAuth::new(token)),
+            auth: { let auth = WebAuth::new(token); let _ = auth.challenge_dir.set(state_dir.to_path_buf()); Arc::new(auth) },
             origin: WebAuthOrigin::Configured,
         });
     }
@@ -195,7 +226,7 @@ pub fn resolve(
                 )
             })?;
             Ok(WebAuthResolution::Gated {
-                auth: Arc::new(WebAuth::new(token)),
+                auth: { let auth = WebAuth::new(token); let _ = auth.challenge_dir.set(state_dir.to_path_buf()); Arc::new(auth) },
                 origin: WebAuthOrigin::Loaded(path),
             })
         }
@@ -212,7 +243,7 @@ pub fn resolve(
             let token = generate_token()?;
             match persist_token(&path, &token) {
                 Ok(()) => Ok(WebAuthResolution::Gated {
-                    auth: Arc::new(WebAuth::new(token)),
+                    auth: { let auth = WebAuth::new(token); let _ = auth.challenge_dir.set(state_dir.to_path_buf()); Arc::new(auth) },
                     origin: WebAuthOrigin::Generated(path),
                 }),
                 // Lost a first-boot race with another termul-server instance:
@@ -233,7 +264,7 @@ pub fn resolve(
                         )
                     })?;
                     Ok(WebAuthResolution::Gated {
-                        auth: Arc::new(WebAuth::new(token)),
+                        auth: { let auth = WebAuth::new(token); let _ = auth.challenge_dir.set(state_dir.to_path_buf()); Arc::new(auth) },
                         origin: WebAuthOrigin::Loaded(path),
                     })
                 }
@@ -314,7 +345,7 @@ fn encode_fragment_value(raw: &str) -> String {
 }
 
 /// chars, URL-safe so the `#token=` bootstrap fragment needs no encoding).
-fn generate_token() -> Result<WebAuthToken, String> {
+pub(crate) fn generate_token() -> Result<WebAuthToken, String> {
     let mut raw = [0u8; 32];
     getrandom::getrandom(&mut raw)
         .map_err(|e| format!("failed to generate a web auth token (CSPRNG error): {e}"))?;
@@ -339,7 +370,7 @@ fn generate_token() -> Result<WebAuthToken, String> {
 /// startup rather than running a public-bind server with an unpersisted or
 /// world-readable token. `AlreadyExists` is returned verbatim so the caller
 /// can adopt the winner of a first-boot race.
-fn persist_token(path: &Path, token: &WebAuthToken) -> std::io::Result<()> {
+pub(crate) fn persist_token(path: &Path, token: &WebAuthToken) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         // A failure here is a state-dir problem (permissions / not a
         // directory) — never a first-boot race. Force a non-`AlreadyExists`
@@ -485,7 +516,7 @@ fn open_token_file(path: &Path) -> std::io::Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt as _;
     std::fs::OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)
         .map_err(|e| {
             if e.raw_os_error() == Some(libc::ELOOP) {
@@ -739,3 +770,18 @@ fn well_known_sid(
 
 #[cfg(test)]
 mod tests;
+
+pub mod challenge;
+pub mod identity;
+pub(crate) mod legacy;
+pub mod registry;
+pub mod devices;
+pub mod persistence;
+pub mod pairing;
+pub mod principal;
+
+pub mod session;
+
+pub mod routes;
+#[cfg(test)]
+mod routes_tests;

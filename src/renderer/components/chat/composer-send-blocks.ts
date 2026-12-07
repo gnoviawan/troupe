@@ -29,6 +29,7 @@ export function buildComposerSend(
     hasSelectionContexts,
     hasConversations,
     hasCanvas,
+    hasNotes,
     hasTools,
     wireWithCommand,
     displayWithCommand,
@@ -54,6 +55,7 @@ export function buildComposerSend(
         hasSelectionContexts ||
         hasConversations ||
         hasCanvas ||
+        hasNotes ||
         hasTools
       )
     ) {
@@ -62,7 +64,7 @@ export function buildComposerSend(
     const display = textWithAttachmentBlocks(displayWithCommand, attachments)
     return { kind: 'blocks', wire, display: dedupeAttachmentBlocks(display) }
   }
-  if (hasSkills || hasFileRefs || hasConversations || hasCanvas) {
+  if (hasSkills || hasFileRefs || hasConversations || hasCanvas || hasNotes) {
     const wireBlocks: ContentBlock[] = wireTrimmed ? [{ type: 'text', text: wireWithCommand }] : []
     wireBlocks.push(...fileBlocks, ...contextBlocks)
     return {

@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import { toast } from 'sonner'
 import { confirmInstallAndRestart } from '@/lib/confirm-install-update'
 import { isTauriContext } from '@/lib/tauri-runtime'
-import { isAurUpdateMode } from '@/lib/tauri-updater-api'
+import { AUR_UPDATE_COMMAND, isAurUpdateMode } from '@/lib/tauri-updater-api'
 import {
   updaterStore,
   useDownloadProgress,
@@ -24,7 +24,7 @@ const UPDATE_REMINDER_KEY = 'update-reminder-timestamp'
  * `margin-left: auto`, so the first one aligns the row right.
  */
 const UPDATE_TOAST_CLASS_NAMES = {
-  toast: 'flex-wrap',
+  toast: 'flex-wrap content-start',
   content: 'min-w-0 grow basis-[calc(100%-28px)]',
   description: '[overflow-wrap:anywhere]'
 }
@@ -110,7 +110,7 @@ export function showUpdateToast(version: string, releaseNotes?: string): void {
       onClick: async () => {
         if (isAur) {
           toast.info('Run in terminal', {
-            description: 'yay -S troupe'
+            description: AUR_UPDATE_COMMAND
           })
           return
         }

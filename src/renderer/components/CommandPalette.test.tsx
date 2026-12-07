@@ -465,14 +465,15 @@ describe('CommandPalette', () => {
       mobileRef.current = false
     })
 
-    it('anchors the palette in the lower third (thumb zone), not top-anchored', () => {
+    it('anchors the palette in the lower third (thumb zone), lifting above the OSK and safe area', () => {
       const { container } = renderPalette()
 
       const backdrop = container.querySelector('.fixed.inset-0')
       expect(backdrop).not.toBeNull()
-      // Bottom-anchored with safe-area padding replaces the desktop pt-[7vh].
+      // Bottom-anchored with safe-area + OSK keyboard padding replaces the desktop pt-[7vh].
       expect(backdrop?.className).toContain('justify-end')
-      expect(backdrop?.className).toContain('pb-[max(2rem,env(safe-area-inset-bottom))]')
+      expect(backdrop?.className).toContain('env(safe-area-inset-bottom')
+      expect(backdrop?.className).toContain('--termul-keyboard-height')
       expect(backdrop?.className).not.toContain('pt-[7vh]')
     })
 

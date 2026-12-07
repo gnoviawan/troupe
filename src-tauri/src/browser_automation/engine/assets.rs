@@ -64,7 +64,7 @@ pub const CHECKED_STATE: Helper = helper!("checked_state");
 pub const SELECT_OPTION: Helper = helper!("select_option");
 pub const FRAME_ORIGIN: Helper = helper!("frame_origin");
 pub const FOCUSED_FRAME: Helper = helper!("focused_frame");
-#[cfg(any(test, target_os = "windows"))]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code, reason = "only WebView2 resolves frame owners natively"))]
 pub const OWNER_PATH: Helper = helper!("owner_path");
 #[cfg_attr(target_os = "windows", allow(dead_code, reason = "WebView2 reads the console through CDP"))]
 pub const CONSOLE_PULL: Helper = helper!("console_pull");
@@ -72,12 +72,23 @@ pub const SENSITIVITY: Helper = helper!("sensitivity");
 pub const CARD_FIELDS: Helper = helper!("card_fields");
 pub const OVERLAY_VISIBILITY: Helper = helper!("overlay_visibility");
 pub const DRAIN_ANNOTATION_OUTBOX: Helper = helper!("drain_annotation_outbox");
+pub const ANNOTATION_COMMAND: Helper = helper!("annotation_command");
+/// The annotation overlay bundle, mounted in the isolated world so its
+/// outbox and globals never cross the DOM the page shares.
+pub const MOUNT_ANNOTATION_OVERLAY: Helper = Helper {
+    name: "mount_annotation_overlay",
+    body: concat!(
+        include_str!("assets/mount_annotation_overlay_head.js"),
+        include_str!("../../../resources/agentation-toolbar.js"),
+        include_str!("assets/mount_annotation_overlay_tail.js")
+    ),
+};
 pub const FRAME_SOURCES: Helper = helper!("frame_sources");
 /// The conformance suite's probe of the agent overlay.
 #[cfg(any(test, feature = "conformance"))]
 pub const OVERLAY_STATE: Helper = helper!("overlay_state");
-/// Only CDP engines set a file input through the element itself.
-#[cfg(any(test, target_os = "windows"))]
+/// Only CDP engines (WebView2, Chromium) set a file input through the
+/// element itself.
 pub const FILE_INPUT: Helper = helper!("file_input");
 /// WebKit engines set a file input by answering the chooser it opens.
 #[cfg(any(test, target_os = "macos", target_os = "linux"))]
@@ -136,13 +147,25 @@ pub fn overlay_visibility(visible: bool) -> Script {
     )
 }
 
-/// Atomically read and clear the DOM outbox attribute used by the injected
-/// annotation overlay to send annotations/actions without page `fetch()`.
-pub fn drain_annotation_outbox(host_id: &str, attr: &str) -> Script {
+/// Take every envelope the annotation overlay queued for the host. The
+/// queue lives in the isolated world's JavaScript state, not in the DOM.
+pub fn drain_annotation_outbox() -> Script {
+    Script::new(DRAIN_ANNOTATION_OUTBOX, json!({}))
+}
+
+/// Mount the annotation overlay in the isolated world, with the bridge
+/// nonce passed as a parameter the bundle closes over. True once mounted.
+pub fn mount_annotation_overlay(tab_id: &str, nonce: &str, endpoint: Option<&str>) -> Script {
     Script::new(
-        DRAIN_ANNOTATION_OUTBOX,
-        json!({ "hostId": host_id, "attr": attr }),
+        MOUNT_ANNOTATION_OVERLAY,
+        json!({ "tabId": tab_id, "nonce": nonce, "endpoint": endpoint }),
     )
+}
+
+/// Dispatch one typed command to the overlay mounted in the isolated
+/// world. False when no overlay is mounted there.
+pub fn annotation_command(command: serde_json::Value) -> Script {
+    Script::new(ANNOTATION_COMMAND, json!({ "command": command }))
 }
 
 /// How many agent overlays hang off `<html>`, and whether the first shows.
@@ -187,7 +210,7 @@ pub fn frame_origin(path: &str) -> Script {
 
 /// The path of the element the call is bound to (`this`), for engines
 /// that resolve a frame's owner element natively.
-#[cfg(any(test, target_os = "windows"))]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code, reason = "only WebView2 resolves frame owners natively"))]
 pub fn owner_path() -> Script {
     Script::new(OWNER_PATH, json!({}))
 }
@@ -262,7 +285,6 @@ pub fn card_fields() -> Script {
 
 /// The file input at `path` itself, for engines that set its files by
 /// element handle; null when `path` names anything else.
-#[cfg(any(test, target_os = "windows"))]
 pub fn file_input(path: &str) -> Script {
     Script::new(FILE_INPUT, json!({ "path": path }))
 }

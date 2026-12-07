@@ -67,7 +67,7 @@ fn redirect_target(switches: &[Value]) -> Option<String> {
 }
 
 /// `restoredSwitches`.
-fn restored_switches(payload: &Value) -> Vec<Value> {
+pub(super) fn restored_switches(payload: &Value) -> Vec<Value> {
     payload
         .get("switches")
         .and_then(Value::as_array)

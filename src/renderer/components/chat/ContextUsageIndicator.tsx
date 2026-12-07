@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AnimatedMenuContent } from '@/components/ui/animated-menu-content'
+import { MobileSheetContent } from '@/components/ui/mobile-sheet'
 import { Popover, PopoverTrigger } from '@/components/ui/popover'
-import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
+import { Sheet, SheetTrigger } from '@/components/ui/sheet'
 import { useMobileWebShell } from '@/hooks/use-mobile-web-shell'
 import type { SessionUsage } from '@/lib/acp-api'
 import { cn } from '@/lib/utils'
@@ -316,16 +317,13 @@ export function ContextUsageIndicator({
     return (
       <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
         <SheetTrigger asChild>{ring}</SheetTrigger>
-        <SheetContent
-          side="bottom"
+        <MobileSheetContent
+          title="Context window"
           aria-describedby={undefined}
-          className="flex max-h-[85dvh] flex-col gap-0 overflow-y-auto overscroll-contain p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
+          bodyClassName="gap-2.5 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-1 text-sm"
         >
-          <SheetHeader className="space-y-0 px-2 py-2 pr-10 text-left">
-            <SheetTitle className="text-base">Context window</SheetTitle>
-          </SheetHeader>
-          <div className="space-y-2.5 px-2 pb-2 text-sm">{details(false)}</div>
-        </SheetContent>
+          {details(false)}
+        </MobileSheetContent>
       </Sheet>
     )
   }

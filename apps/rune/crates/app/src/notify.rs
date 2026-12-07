@@ -1,0 +1,342 @@
+//! System notifications, wired: each poll reads the chats into `model::notify::chat`'s
+//! snapshot, terminal output and exits feed `model::notify::terminal`, and each notice goes to
+//! the shell's notifier (the desktop's notify service, set with [`set_notifier`]) or, in the
+//! browser, to the Notification API. A click brings the window forward and opens the chat or
+//! terminal it names. Port of `useAgentChatNotification`, `useTerminalIdleNotification`,
+//! `useTerminalExitNotification` and `sendDesktopNotification`'s web half.
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::rc::Rc;
+use std::sync::OnceLock;
+
+use model::notify::chat::{self, ChatNotifier};
+use model::notify::terminal::{self as term_notify, IdleTracker};
+use model::notify::{Notice, Target};
+use model::workspace::Tab;
+use serde_json::Value;
+
+use crate::State;
+
+/// Posts one notice for the shell. A click comes back through [`State::notification_clicked`]
+/// with the notice's [`Target::encode`].
+pub type Notifier = fn(&Notice);
+
+static NOTIFIER: OnceLock<Notifier> = OnceLock::new();
+
+/// Sets the shell's notifier; call before the app runs. Without one the browser build uses
+/// the Notification API and a native build only logs.
+pub fn set_notifier(notifier: Notifier) {
+    let _ = NOTIFIER.set(notifier);
+}
+
+pub struct NotifyUi {
+    chat: ChatNotifier,
+    idle: IdleTracker,
+    /// Whether the window has focus (`document.hasFocus()`), from Rune's focus hook. True until
+    /// it says otherwise, so a missed first event cannot ping for the chat on screen.
+    pub(crate) focused: bool,
+    /// Whether the window is on screen, as the last poll saw it.
+    pub(crate) visible: bool,
+    /// A terminal a click asked for, shown once its project's workspace is: (project, terminal).
+    pub(crate) pending_terminal: Option<(String, String)>,
+    /// Clicks the browser's notifications reported, waiting for the next poll.
+    pub(crate) clicks: Rc<RefCell<VecDeque<String>>>,
+    /// Every notice posted, for the tests.
+    #[cfg(test)]
+    pub(crate) sent: Vec<Notice>,
+}
+
+impl Default for NotifyUi {
+    fn default() -> Self {
+        NotifyUi {
+            chat: ChatNotifier::default(),
+            idle: IdleTracker::default(),
+            focused: true,
+            visible: true,
+            pending_terminal: None,
+            clicks: Rc::default(),
+            #[cfg(test)]
+            sent: Vec::new(),
+        }
+    }
+}
+
+/// Rune's focus hook.
+pub(crate) fn on_focus(s: &mut State, focused: bool, _: &mut rune::Tx) {
+    s.notify.focused = focused;
+}
+
+impl State {
+    /// A `notifyOn*` switch; on until the user turns it off, as the settings default it.
+    fn notify_setting(&self, key: &str) -> bool {
+        self.settings.get(key) != &Value::Bool(false)
+    }
+
+    fn window_watched(&self) -> bool {
+        self.notify.focused && self.notify.visible
+    }
+
+    /// The visible project's active pane's active tab, or the quick chat view's chat over it
+    /// (`useWorkspaceStore.getActiveTab`).
+    fn notify_active_tab(&self) -> Option<Tab> {
+        // The snapshots page covers the workspace: no tab is on screen.
+        if self.route == crate::Route::Snapshots {
+            return None;
+        }
+        if let Some(tab) = self.quick_chat_tab() {
+            return Some(tab);
+        }
+        if !self.workspace.ready {
+            return None;
+        }
+        let pane = &self.workspace.tree().active_pane_id;
+        let leaf = model::workspace::leaves(self.workspace.root()).into_iter().find(|l| &l.id == pane)?;
+        leaf.tabs.iter().find(|tab| Some(tab.id()) == leaf.active_tab_id.as_deref()).cloned()
+    }
+
+    fn project_name(&self, project_id: &str) -> Option<String> {
+        self.projects.store.projects.iter().find(|p| p.id == project_id).map(|p| p.name.clone())
+    }
+
+    /// One poll's notifications: settle timers, the chat snapshot, quiet terminals and the
+    /// clicks the browser reported. Whether a click changed what shows, and the next timer for
+    /// the poll's wake.
+    pub(crate) fn notify_tick(&mut self, now: f64, visible: bool) -> (bool, Option<f64>) {
+        self.notify.visible = visible;
+        let clicks: Vec<String> = self.notify.clicks.borrow_mut().drain(..).collect();
+        let mut changed = !clicks.is_empty();
+        for target in clicks {
+            self.notification_clicked(&target);
+        }
+        changed |= self.show_pending_terminal();
+
+        let viewing = match self.notify_active_tab() {
+            Some(Tab::AgentChat { session_id, .. }) if self.window_watched() => Some(session_id),
+            _ => None,
+        };
+        let snapshot = chat::snapshot(
+            &self.chat.acp,
+            viewing,
+            self.notify_setting("notifyOnAgentChatTurnFinished"),
+            self.notify_setting("notifyOnAgentChatNeedsYou"),
+        );
+        let step = self.notify.chat.step(snapshot, now);
+        if !step.deferred.is_empty() {
+            log::info!("[notify] {} chat finished ping(s) deferred: a background command runs", step.deferred.len());
+        }
+        for event in step.send {
+            let session_id = event.session_id();
+            let session = self.chat.acp.sessions.get(session_id);
+            let project = session
+                .and_then(|s| s.rest.get("projectId"))
+                .and_then(Value::as_str)
+                .and_then(|id| self.project_name(id));
+            let indexed = self.chats.get(session_id).map(|c| c.title.as_str());
+            let title = session.and_then(|s| s.title.as_deref()).filter(|t| !t.is_empty()).or(indexed);
+            let notice = chat::notice(&event, project.as_deref(), title);
+            self.post_notice(notice);
+        }
+
+        for terminal_id in self.notify.idle.take_quiet(now) {
+            self.terminal_went_quiet(&terminal_id);
+        }
+        let next = [self.notify.chat.next_due(), self.notify.idle.next_due()].into_iter().flatten().reduce(f64::min);
+        (changed, next)
+    }
+
+    /// Output from terminal `id` (`terminalApi.onData`).
+    pub(crate) fn notify_terminal_output(&mut self, id: &str, now: f64) {
+        let enabled = self.notify_setting("notifyOnTerminalIdle");
+        self.notify.idle.output(id, now, enabled);
+    }
+
+    /// `fireQuiet`: a long burst ended. Pings unless the setting is off or the user watches
+    /// that terminal.
+    fn terminal_went_quiet(&mut self, id: &str) {
+        if !self.notify_setting("notifyOnTerminalIdle") {
+            return;
+        }
+        let Some(session) = self.terms.sessions.get(id) else { return };
+        let active = match self.notify_active_tab() {
+            Some(Tab::Terminal { terminal_id, .. }) => Some(terminal_id),
+            _ => None,
+        };
+        if term_notify::is_viewing(active.as_deref(), id, self.notify.focused, !self.notify.visible) {
+            return;
+        }
+        let project = self.project_name(&session.project_id);
+        let name = self.terms.names.get(id).cloned().unwrap_or_else(|| "Terminal".to_owned());
+        self.post_notice(term_notify::idle_notice(id, project.as_deref(), &name));
+    }
+
+    /// Terminal `id`'s process exited (`useTerminalExitNotification`). A terminal this client
+    /// closed is gone from the sessions by then, and SSH shells are never in them, so neither
+    /// pings.
+    pub(crate) fn notify_terminal_exit(&mut self, id: &str, exit_code: Option<i32>) {
+        self.notify.idle.clear(id);
+        let Some(session) = self.terms.sessions.get(id) else { return };
+        let project = self.project_name(&session.project_id);
+        let name = self.terms.names.get(id).cloned().unwrap_or_else(|| "Terminal".to_owned());
+        self.post_notice(term_notify::exit_notice(id, project.as_deref(), &name, exit_code));
+    }
+
+    fn post_notice(&mut self, notice: Notice) {
+        let kind = match &notice.target {
+            Some(Target::Chat(_)) => "chat",
+            Some(Target::Terminal(_)) => "terminal",
+            None => "app",
+        };
+        log::info!("[notify] posting a {kind} notification");
+        #[cfg(test)]
+        self.notify.sent.push(notice.clone());
+        match NOTIFIER.get() {
+            Some(notifier) => notifier(&notice),
+            #[cfg(target_arch = "wasm32")]
+            None => web::post(&notice, self.notify.clicks.clone(), self.waker.clone()),
+            #[cfg(not(target_arch = "wasm32"))]
+            None => {}
+        }
+    }
+
+    /// A click on a notice: open the chat in its own project, or show the terminal's project
+    /// and select its tab. The shell has already brought the window forward.
+    pub fn notification_clicked(&mut self, target: &str) {
+        match Target::decode(target) {
+            Some(Target::Chat(session_id)) => {
+                log::info!("[notify] a click opens its chat");
+                self.route = crate::Route::Workspace;
+                self.open_chat(&session_id);
+            }
+            Some(Target::Terminal(terminal_id)) => {
+                let Some(project) = self.terms.sessions.get(&terminal_id).map(|s| s.project_id.clone()) else {
+                    return;
+                };
+                log::info!("[notify] a click shows its terminal");
+                self.route = crate::Route::Workspace;
+                if self.workspace.project() != Some(project.as_str()) {
+                    self.select_project(&project);
+                } else {
+                    self.leave_ssh_workspace_if_open();
+                    self.leave_quick_view("notification");
+                }
+                self.notify.pending_terminal = Some((project, terminal_id));
+                self.show_pending_terminal();
+            }
+            None => {}
+        }
+    }
+
+    /// Selects the clicked terminal's tab once its project's workspace shows; true when it
+    /// did.
+    fn show_pending_terminal(&mut self) -> bool {
+        let Some((project, terminal_id)) = &self.notify.pending_terminal else { return false };
+        // The user went to another project before this one showed: the click is spent.
+        if self.active_project().map(|p| p.id.as_str()) != Some(project.as_str()) {
+            self.notify.pending_terminal = None;
+            return false;
+        }
+        if self.workspace.project() != Some(project.as_str()) || !self.workspace.ready {
+            return false;
+        }
+        let found = model::workspace::leaves(self.workspace.root()).into_iter().find_map(|leaf| {
+            leaf.tabs.iter().find_map(|tab| match tab {
+                Tab::Terminal { id, terminal_id: t } if t == terminal_id => Some((leaf.id.clone(), id.clone(), t.clone())),
+                _ => None,
+            })
+        });
+        self.notify.pending_terminal = None;
+        let Some((pane, tab, terminal_id)) = found else { return false };
+        self.workspace.select(&pane, &tab);
+        self.terms.focused = Some(terminal_id);
+        true
+    }
+}
+
+/// The request in `slot`, else a new one from `ask` kept there: every notice posted while the
+/// browser's permission prompt is open waits on that one prompt instead of asking again.
+pub(crate) fn shared_request<T: Clone>(slot: &RefCell<Option<T>>, ask: impl FnOnce() -> Option<T>) -> Option<T> {
+    let mut slot = slot.borrow_mut();
+    if let Some(asking) = slot.as_ref() {
+        return Some(asking.clone());
+    }
+    let asking = ask()?;
+    *slot = Some(asking.clone());
+    Some(asking)
+}
+
+/// The browser's half of `sendDesktopNotification`: permission is asked on the first notice
+/// (never at startup), a grant is required to post, and a click focuses the window, then
+/// queues the target for the next poll.
+#[cfg(target_arch = "wasm32")]
+mod web {
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+    use std::rc::Rc;
+
+    use model::notify::Notice;
+    use rune::Waker;
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen::prelude::Closure;
+    use web_sys::{Notification, NotificationOptions, NotificationPermission};
+
+    type Clicks = Rc<RefCell<VecDeque<String>>>;
+
+    thread_local! {
+        /// The permission prompt in flight, shared by every notice posted while it is open.
+        static ASKING: RefCell<Option<js_sys::Promise>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn post(notice: &Notice, clicks: Clicks, wake: Option<Waker>) {
+        let Some(window) = web_sys::window() else { return };
+        // `typeof Notification === 'undefined'`: an insecure context or an old browser.
+        if !js_sys::Reflect::has(&window, &"Notification".into()).unwrap_or(false) {
+            return;
+        }
+        let notice = notice.clone();
+        match Notification::permission() {
+            NotificationPermission::Granted => show(&notice, clicks, wake),
+            NotificationPermission::Denied => {}
+            _ => {
+                let asked = ASKING.with(|slot| super::shared_request(slot, || Notification::request_permission().ok()));
+                let Some(asked) = asked else { return };
+                wasm_bindgen_futures::spawn_local(async move {
+                    let answer = wasm_bindgen_futures::JsFuture::from(asked).await;
+                    // Answered: a later notice asks again only if the answer was not final.
+                    ASKING.with(|slot| slot.borrow_mut().take());
+                    let granted = answer
+                        .ok()
+                        .and_then(|answer| answer.as_string())
+                        .is_some_and(|answer| answer == "granted");
+                    if granted {
+                        show(&notice, clicks, wake);
+                    }
+                });
+            }
+        }
+    }
+
+    fn show(notice: &Notice, clicks: Clicks, wake: Option<Waker>) {
+        let options = NotificationOptions::new();
+        options.set_body(&notice.body);
+        let Ok(shown) = Notification::new_with_options(&notice.title, &options) else {
+            log::warn!("[notify] the browser refused the notification");
+            return;
+        };
+        let target = notice.target.as_ref().map(model::notify::Target::encode);
+        let on_click = Closure::<dyn FnMut()>::new(move || {
+            if let Some(window) = web_sys::window() {
+                let _ = window.focus();
+            }
+            if let Some(target) = target.clone() {
+                clicks.borrow_mut().push_back(target);
+                if let Some(wake) = &wake {
+                    wake();
+                }
+            }
+        });
+        shown.set_onclick(Some(on_click.as_ref().unchecked_ref()));
+        // The notification holds the handler for as long as it shows.
+        on_click.forget();
+    }
+}

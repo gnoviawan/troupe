@@ -274,7 +274,8 @@ fn entry_row<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens, entry:
     if matches!(&x.tree.inline, Some(Inline::Rename { entry: e }) if e.path == entry.path) {
         return col().w_full().padding(4.0).child(name_field(x, lens, t, &format!("Rename {}", entry.name), ""));
     }
-    let glyph_icon = if entry.dir { glyph("Folder") } else { rune_kit::file_icon(&entry.name) };
+    // `MaterialFileIcon` at depth 0, closed: the badge paints its own colours.
+    let glyph_icon = if entry.dir { theme::icons::folder(&entry.name, false, true, t.dark) } else { theme::icons::file(&entry.name, t.dark) };
     let mut open = row()
         .key(format!("phone-files-open-{}", entry.path))
         .role("button")
@@ -284,7 +285,7 @@ fn entry_row<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens, entry:
         .h(TOUCH)
         .items_center()
         .gap(8.0)
-        .child(icon(glyph_icon, 18.0).color(c.muted_foreground).a11y_hidden())
+        .child(icon(glyph_icon, 18.0).a11y_hidden())
         .child(
             text(entry.name.clone())
                 .font(sans(14.0, 400.0, 20.0))
@@ -302,7 +303,7 @@ fn entry_row<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens, entry:
         if dir {
             lens(s).browse(tapped.clone());
         } else {
-            lens(s).tree.selected = Some(tapped.clone());
+            lens(s).step(Event::Select(tapped.clone()));
             (hooks.open_file)(s, &tapped);
         }
     });
@@ -315,7 +316,7 @@ fn entry_row<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens, entry:
 
 /// The Files sheet's delete confirm (`MobileFileExplorer`'s `AlertDialog`).
 pub fn phone_confirm<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Tokens, layer: &mut Vec<El>) {
-    let Some(entry) = &get(s).tree.deleting else { return };
+    let Some(entry) = get(s).tree.deleting.first() else { return };
     let message = if entry.dir {
         "This will delete the folder and all its contents. This cannot be undone."
     } else {

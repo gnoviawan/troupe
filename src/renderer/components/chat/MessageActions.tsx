@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { Check, Copy, Edit, MoreHorizontal, RotateCcw, Type } from '@/components/icons'
+import { Check, Copy, Edit, MoreHorizontal, Note, RotateCcw, Type } from '@/components/icons'
 import { ContextMenu, ContextMenuTrigger } from '@/components/ui/context-menu'
 import { IconActionButton } from '@/components/ui/icon-action-button'
 import { IconSwap } from '@/components/ui/icon-swap'
@@ -231,6 +231,12 @@ interface MessageActionsContextMenuProps {
   onRetry?: () => void
   /** "Select text" row (Paper "10.2"): start select mode on this message. */
   onSelectText?: () => void
+  /**
+   * "Save to Notes" row: keep the whole message as a note (a touch screen has
+   * no floating selection bar). Select text, then its Save to Notes, keeps a
+   * part of it.
+   */
+  onSaveToNotes?: () => void
   /** Sheet title: "Reply" for an agent message, "Message" for a user message. */
   title?: string
   /** Controlled open state, so the row's ⋯ can open the same sheet. */
@@ -294,6 +300,7 @@ export function MessageActionsContextMenu({
   onEdit,
   onRetry,
   onSelectText,
+  onSaveToNotes,
   title = 'Message',
   open: openProp,
   onOpenChange,
@@ -439,6 +446,20 @@ export function MessageActionsContextMenu({
                 onSelect={() => {
                   close()
                   onSelectText()
+                }}
+              />
+            )}
+            {onSaveToNotes && (
+              <SheetRow
+                title="Save to Notes"
+                icon={
+                  <SheetIconWell>
+                    <Note />
+                  </SheetIconWell>
+                }
+                onSelect={() => {
+                  close()
+                  onSaveToNotes()
                 }}
               />
             )}

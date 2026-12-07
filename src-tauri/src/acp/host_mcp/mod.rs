@@ -27,7 +27,9 @@ pub mod canvas_budget;
 pub mod canvas_policy;
 pub mod canvas_skill;
 pub mod canvas_tools;
+pub mod chat_reader;
 pub mod child;
+pub mod comu_tools;
 pub mod mcp_install;
 pub mod parent;
 pub mod presence;
@@ -37,6 +39,8 @@ pub mod worker_chats;
 
 #[cfg(test)]
 mod automation_tools_tests;
+#[cfg(test)]
+mod comu_tools_tests;
 #[cfg(test)]
 mod gateway_harness;
 #[cfg(test)]
@@ -99,11 +103,11 @@ JSON, read it with your own tools and call `mcp_install`. The user approves on a
 /// agent, goes through the orchestrator, where the user sees and stops it; a
 /// short lookup stays on the client's lighter built-in subagent, which is also
 /// the fallback when the orchestrator refuses.
-pub const DELEGATION_INSTRUCTIONS: &str = "Delegate long work through Troupe: for a long or \
-parallel task, or to use a cheaper agent, call `subagent_list_agents`, `subagent_start` \
-an allowed agent with a self-contained `task`, then `subagent_wait`. Use your client's built-in \
-subagent tool for short lookups, or when Troupe sub-agents are off, none is allowed, or \
-`subagent_start` refuses.";
+pub const DELEGATION_INSTRUCTIONS: &str = "Delegate long work through Troupe: for long or \
+parallel work, or a cheaper agent, call `subagent_list_agents`, `subagent_start` \
+an allowed agent with a self-contained `task`, then `subagent_wait`; follow up with \
+`subagent_send`. Use your client's built-in subagent tool for short lookups or when sub-agents \
+are off, disallowed, or refused.";
 
 /// The context budget Claude Code gives a server's `instructions`: it keeps
 /// this many UTF-16 code units (`CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH`,
@@ -112,7 +116,8 @@ subagent tool for short lookups, or when Troupe sub-agents are off, none is allo
 pub const CLAUDE_INSTRUCTIONS_BUDGET: usize = 4096;
 
 /// Markdown affordances of the chat renderer.
-pub const TERMUL_CHAT_INSTRUCTIONS: &str = "Troupe renders your markdown replies in a rich chat UI. \
+pub const TERMUL_CHAT_INSTRUCTIONS: &str =
+    "Troupe renders your markdown replies in a rich chat UI. \
 Embed images and videos (charts, screenshots, recordings) inline with \
 `![alt](path)`: relative, absolute, `file://` and https paths render on desktop and web, and a \
 markdown link to an image or video also shows it inline. Reference files as `[label](path)` \
@@ -130,16 +135,23 @@ background automation?\" with the options \"Yes, schedule it\" and \"Not now\". 
 `automation_guide` and build it with the automation tools. After either answer, do not ask \
 again in this chat. Skip the question when the user is already asking for an automation.";
 
+/// Local desktop Computer Use (`comu_*` tools). Kept concise so every
+/// Troupe-owned section fits inside [`CLAUDE_INSTRUCTIONS_BUDGET`].
+pub const COMU_INSTRUCTIONS: &str = "Computer Use (Troupe Comu): to inspect or drive native \
+desktop apps on this machine, call `comu_guide` first, then use the `comu_*` tools \
+(`comu_list_windows`, `comu_get_window_state`, `comu_click`, `comu_type_text`, `comu_run_steps`). \
+Prefer background window targets over foreground desktop actions; never target Troupe itself.";
+
 /// The full `instructions` of the child's `initialize` result: the host
-/// tools, delegation, the chat guidance, the repeatable-work offer, then the design
-/// canvas guide. Agents surface it in model context, so it is the
-/// advertisement for the host tools and the chat renderer's markdown
-/// affordances. Most-needed first: Claude Code keeps only the first
-/// [`CLAUDE_INSTRUCTIONS_BUDGET`] code units.
+/// tools, delegation, the chat guidance, the repeatable-work offer, local
+/// computer use, then the design canvas guide. Agents surface it in model
+/// context, so it is the advertisement for the host tools and the chat
+/// renderer's markdown affordances. Most-needed first: Claude Code keeps only
+/// the first [`CLAUDE_INSTRUCTIONS_BUDGET`] code units.
 #[must_use]
 pub fn session_instructions() -> String {
     format!(
-        "{TERMUL_TOOL_INSTRUCTIONS}\n\n{DELEGATION_INSTRUCTIONS}\n\n{TERMUL_CHAT_INSTRUCTIONS}\n\n{AUTOMATION_SUGGESTION_INSTRUCTIONS}\n\n{}",
+        "{TERMUL_TOOL_INSTRUCTIONS}\n\n{DELEGATION_INSTRUCTIONS}\n\n{TERMUL_CHAT_INSTRUCTIONS}\n\n{AUTOMATION_SUGGESTION_INSTRUCTIONS}\n\n{COMU_INSTRUCTIONS}\n\n{}",
         canvas_tools::instructions()
     )
 }
@@ -221,6 +233,10 @@ pub enum FrameKind {
     /// A `subagent_*` tool call, answered by the host orchestrator engine
     /// for the calling chat.
     Subagent,
+    /// Fetch the `comu_*` tool schemas served by the desktop Comu host.
+    DescribeComu,
+    /// A `comu_*` local Computer Use tool call forwarded to `crate::comu::dispatch`.
+    Comu,
 }
 
 /// One option the agent offers in an `ask_user` question.
@@ -296,14 +312,14 @@ fn reject(text: String) -> Result<TermulBrowserInput, String> {
     Err(text)
 }
 
-fn string_field(
-    value: Option<serde_json::Value>,
-    key: &str,
-) -> Result<Option<String>, String> {
+fn string_field(value: Option<serde_json::Value>, key: &str) -> Result<Option<String>, String> {
     match value {
         None | Some(serde_json::Value::Null) => Ok(None),
         Some(serde_json::Value::String(s)) => Ok(Some(s)),
-        Some(other) => Err(format!("'{key}' must be a string, not {}", json_type_name(&other))),
+        Some(other) => Err(format!(
+            "'{key}' must be a string, not {}",
+            json_type_name(&other)
+        )),
     }
 }
 
@@ -440,6 +456,12 @@ pub struct FrameRequest {
     /// A `Subagent` frame's tool arguments, parsed by the parent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subagent_input: Option<serde_json::Value>,
+    /// The `comu_*` tool name of a `Comu` frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comu_tool: Option<String>,
+    /// Raw JSON object arguments of a `Comu` frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comu_input: Option<serde_json::Value>,
 }
 
 /// Parent reply frame (one per connection). `result` carries the browser

@@ -5,7 +5,8 @@
 
 use model::chats::Chat;
 use model::projects::{Event as ProjectEvent, Group, GroupUpdates, Project};
-use rune::{El, PointerPress, Tx, col, el, icon, row, text};
+use model::rail_peek::Target;
+use rune::{El, PointerPress, Spring, SpringPair, Transition, Tx, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 use ui::shell;
@@ -13,20 +14,29 @@ use ui::type_::sans;
 
 use crate::rail::{Paint, Rename};
 use crate::rail_forms::rename_field;
-use crate::{State, ids, keys, rail_menus, theme_picker};
+use crate::{State, keys, rail_menus, theme_picker};
 
-/// How many chats a project row lists under it (`RAIL_PROJECT_CHAT_LIMIT`).
-const CHATS_PER_PROJECT: usize = 5;
+/// How many chats a list shows before its "Show N more" row (`RAIL_CHAT_LIMIT`).
+const CHAT_LIMIT: usize = 5;
+/// The `shown_all` key of the Quick chats list (project lists use the project id).
+const QUICK_LIST: &str = "quick-chats";
+/// `RailChatCollapse`: a chat list unfolds over 200 ms and folds over 150 ms, its rows lifting
+/// 4 px as they fade.
+pub(crate) const FOLD_OPEN: f32 = 0.2;
+pub(crate) const FOLD_CLOSE: f32 = 0.15;
+const FOLD_LIFT: f32 = 4.0;
 
 fn glyph(name: &str) -> &'static rune::Icon {
     theme::icons::named(name).unwrap_or(&i::X)
 }
 
-/// The rail's body. `toggle` is false in the phone drawer, which has its own close button.
+/// The rail's body. `toggle` is false in the phone drawer, which has its own close button;
+/// `still` is Reduce Motion.
 pub fn body(
     s: &State,
     t: &'static Tokens,
     collapsed: bool,
+    still: bool,
     toggle: Option<El>,
     layer: &mut Vec<El>,
 ) -> El {
@@ -39,15 +49,26 @@ pub fn body(
         .px(if collapsed { 0.0 } else { 8.0 })
         .gap(1.0)
         .child(
-            shell::nav_row(t, &i::CHAT_EDIT, "New chat", collapsed, !has_project)
-                .key("rail-new-chat"),
+            // With no project, New chat opens a quick chat (`newChatKind`).
+            shell::nav_row(t, &i::CHAT_EDIT, "New chat", collapsed, false)
+                .key("rail-new-chat")
+                .on_press(|s: &mut State| s.open_new_chat(None, None, "rail")),
         )
         .child(
             shell::nav_row(t, &i::SEARCH_LIST, "Search", collapsed, false)
                 .key("rail-search")
                 .on_press(|s: &mut State| s.open_palette(false)),
         )
-        .child(shell::nav_row(t, &i::CANVAS, "Canvas", collapsed, !can_canvas).key("rail-canvas"))
+        .child(
+            shell::nav_row(t, &i::CANVAS, "Canvas", collapsed, !can_canvas)
+                .key("rail-canvas")
+                .label("Open canvas")
+                .on_press(|s: &mut State| {
+                    s.drawer_end_rename(true);
+                    s.close_drawer_raw();
+                    s.open_project_canvas();
+                }),
+        )
         .child(
             shell::nav_row(
                 t,
@@ -56,7 +77,8 @@ pub fn body(
                 collapsed,
                 !has_project,
             )
-            .key("rail-automations"),
+            .key("rail-automations")
+            .on_press(|s: &mut State| s.open_automations()),
         );
 
     let mut projects = col()
@@ -66,13 +88,20 @@ pub fn body(
         .role("list")
         .label("Projects");
     let (groups, ungrouped) = layout(&s.projects.store.projects, &s.projects.store.groups);
+    let drag_preview = crate::rail_project_drag::preview_ids(s);
     let mut grouped = col().w_full().px(8.0).gap(4.0).role("list").label("Groups");
     let has_groups = !groups.is_empty();
     for (group, members) in groups {
         let folded = group.is_collapsed == Some(true);
         if collapsed {
             for project in members {
-                projects = projects.children(project_rows(s, t, project, true));
+                projects = projects.child(crate::rail_project_drag::project_frame(
+                    s,
+                    t,
+                    &project.id,
+                    project_rows(s, t, project, true, still),
+                    &drag_preview,
+                ));
             }
             continue;
         }
@@ -88,13 +117,28 @@ pub fn body(
         if !folded {
             block = block.pb(4.0).fill(t.colors.row_hover);
             for project in members {
-                block = block.children(project_rows(s, t, project, false));
+                block = block.child(crate::rail_project_drag::project_frame(
+                        s,
+                        t,
+                        &project.id,
+                        project_rows(s, t, project, false, still),
+                        &drag_preview,
+                    ));
             }
         }
-        grouped = grouped.child(block);
+        grouped = grouped.child(crate::rail_project_drag::group_frame(s, &group.id, block, &drag_preview));
     }
     for project in ungrouped {
-        projects = projects.children(project_rows(s, t, project, collapsed));
+        projects = projects.child(crate::rail_project_drag::project_frame(
+                s,
+                t,
+                &project.id,
+                project_rows(s, t, project, collapsed, still),
+                &drag_preview,
+            ));
+    }
+    if !collapsed {
+        projects = projects.child(crate::rail_archive::projects_tail(s, t));
     }
 
     let mut body = col()
@@ -103,6 +147,8 @@ pub fn body(
         .min_h(0.0)
         .child(nav)
         .child(el().h(22.0));
+    crate::worktree_switcher::layer(s, t, collapsed, layer);
+    crate::rail_peek_view::layer(s, t, layer);
     if collapsed {
         body = body.child(projects);
     } else {
@@ -116,15 +162,13 @@ pub fn body(
         )
         .key("rail-add-project");
         let add = rail_menus::add_menu(s, t, layer, add);
-        let mut quick = col()
+        let quick = col()
             .w_full()
             .px(8.0)
             .gap(1.0)
             .role("list")
-            .label("Quick chats");
-        for chat in s.chats.quick().take(CHATS_PER_PROJECT) {
-            quick = quick.child(chat_row(s, t, chat));
-        }
+            .label("Quick chats")
+            .children(chat_list(s, t, QUICK_LIST, s.chats.quick().collect(), false, false));
         if has_groups {
             let new_group = shell::rail_button(
                 t,
@@ -153,10 +197,11 @@ pub fn body(
                 Some(
                     shell::rail_button(t, &i::PLUS, "New quick chat", 20.0, 12.0, false)
                         .key("rail-new-quick-chat")
-                        .on_press(|s: &mut State| s.toast_later("New quick chat")),
+                        .on_press(|s: &mut State| s.open_new_quick_chat("quick-chats-header")),
                 ),
             ))
-            .child(quick);
+            .child(quick)
+            .children(crate::ssh_view::rail_section(s, t));
     }
     let footer_items = [
         shell::rail_button(t, &i::SLIDERS, "Settings", 28.0, 14.0, false)
@@ -164,7 +209,7 @@ pub fn body(
             .on_press(|s: &mut State| s.open_settings(None)),
         shell::rail_button(t, &i::BUG, "Report a bug", 28.0, 14.0, false)
             .key("rail-report-bug")
-            .on_press(|s: &mut State| s.toast_later("Report a bug")),
+            .on_press(|s: &mut State| s.open_bug_report()),
         shell::rail_button(
             t,
             &i::PALETTE,
@@ -207,7 +252,7 @@ pub fn body(
         .child(shell::rail_header(t, collapsed, toggle))
         .child(body.scroll(rune::ScrollSpec {
             stick_bottom: false,
-        }))
+        }).on_layout_tx(crate::rail_project_drag::watch_rail))
         .child(footer)
 }
 
@@ -254,6 +299,7 @@ fn group_row(s: &State, t: &'static Tokens, group: &Group, folded: bool) -> El {
         icon(glyph("ChevronDown"), 12.0).color(c.muted_foreground)
     };
     let id = group.id.clone();
+    let drag_id = group.id.clone();
     let e = row()
         .key(format!("rail-group-{}", group.id))
         .role("button")
@@ -266,6 +312,9 @@ fn group_row(s: &State, t: &'static Tokens, group: &Group, folded: bool) -> El {
         .items_center()
         .radius(8.0)
         .hover(c.row_hover)
+        // Focusable, so Shift+F10 and the Menu key open its menu.
+        .focusable(true)
+        .focus_ring(2.0, 0.0, c.focus_ring)
         .child(row().w(16.0).h(16.0).center().a11y_hidden().child(lead));
     if let Some(r) = renaming(s, &Paint::Group(group.id.clone())) {
         return e.child(rename_field(t, &r.edit));
@@ -292,14 +341,19 @@ fn group_row(s: &State, t: &'static Tokens, group: &Group, folded: bool) -> El {
     .on_secondary_press(move |s: &mut State, at: PointerPress, _tx: &mut Tx| {
         s.open_group_menu(&menu_id, at)
     })
+    .on_drag(crate::rail_project_drag::group_drag(drag_id))
 }
 
-/// A project row and, expanded, its newest chats under it.
-fn project_rows(s: &State, t: &'static Tokens, project: &Project, collapsed: bool) -> Vec<El> {
+/// A project row and, expanded, its chats under it unless the user folded them.
+fn project_rows(s: &State, t: &'static Tokens, project: &Project, collapsed: bool, still: bool) -> Vec<El> {
     let is_active = s.active_project().is_some_and(|a| a.id == project.id);
+    // `useProjectChats`: scoped by the project's worktree pick.
+    let chats: Vec<&Chat> = s.rail_project_chats(project);
+    let hidden = s.layout.record.chats_hidden_by_project.get(&project.id) == Some(&true);
     let id = project.id.clone();
     let menu_id = project.id.clone();
     let key = format!("project-item-{}", project.id);
+    let icon = crate::project_icons::view(s, t, project, 16.0);
     let row_el = match renaming(s, &Paint::Project(project.id.clone())).filter(|_| !collapsed) {
         Some(r) => row()
             .key(key)
@@ -308,56 +362,287 @@ fn project_rows(s: &State, t: &'static Tokens, project: &Project, collapsed: boo
             .px(12.0)
             .gap(8.0)
             .items_center()
-            .child(shell::project_badge(t, &project.name, &project.color))
+            .child(icon)
             .child(rename_field(t, &r.edit)),
         None => {
-            let trailing = is_active.then(|| {
-                shell::rail_button(
-                    t,
-                    &i::PLUS,
-                    &format!("New chat in {}", project.name),
-                    20.0,
-                    12.0,
-                    false,
-                )
-            });
-            shell::project_row(
+            let hovered = s.rail.hovered_project.as_deref() == Some(project.id.as_str())
+                || menu_open_on(s, &project.id);
+            let lead = if collapsed || chats.is_empty() {
+                icon
+            } else {
+                chats_toggle(t, project, icon, !hidden, hovered)
+            };
+            let status = crate::rail_live_view::row_status(s, project, &chats, hidden);
+            let marks = crate::rail_live_view::status_marks(t, project, &status);
+            let row_label = crate::rail_live_view::project_label(project, is_active, status.crashed);
+            let trailing = (!collapsed).then(|| row_actions(s, t, project, is_active, hovered, marks));
+            let pick = s.layout.record.worktree_pick_by_project.get(&project.id).map(String::as_str);
+            let worktree = model::worktrees::active_worktree(project, pick).map(model::worktrees::worktree_label);
+            let switch = project.id.clone();
+            let hover_id = project.id.clone();
+            let card_id = project.id.clone();
+            let drag_id = project.id.clone();
+            // A press on the open project's row also folds or unfolds its chats.
+            let toggles = is_active && !chats.is_empty() && !collapsed;
+            let mut project_row = shell::project_row(
                 t,
                 &project.name,
-                &project.color,
+                lead,
                 is_active,
                 collapsed,
                 trailing,
+                worktree,
+                move |s: &mut State| s.open_worktree_switcher(&switch),
             )
             .key(key)
-            .on_press(move |s: &mut State| s.select_project(&id))
-            .on_secondary_press(
-                move |s: &mut State, at: PointerPress, _tx: &mut Tx| {
-                    s.open_project_menu(&menu_id, at)
-                },
-            )
+            .label(row_label);
+            // Collapsed, the project card stands in for the name's tooltip.
+            if collapsed {
+                project_row.set_help("");
+            }
+            project_row.on_hover_change(move |s: &mut State, on: bool, _tx: &mut Tx| {
+                if collapsed {
+                    s.peek_hover(Target::Card(card_id.clone()), on);
+                }
+                if on {
+                    s.rail.hovered_project = Some(hover_id.clone());
+                } else if s.rail.hovered_project.as_deref() == Some(&hover_id) {
+                    s.rail.hovered_project = None;
+                }
+            })
+            .on_press(move |s: &mut State| {
+                if toggles {
+                    s.toggle_project_chats(&id);
+                }
+                s.select_project(&id);
+            })
+            .on_secondary_press(move |s: &mut State, at: PointerPress, _tx: &mut Tx| {
+                s.open_project_menu(&menu_id, at)
+            })
+            .on_drag(crate::rail_project_drag::project_drag(drag_id))
         }
     };
     let mut out = vec![row_el];
-    if !collapsed {
-        out.extend(
-            s.chats
-                .of_project(&project.id)
-                .take(CHATS_PER_PROJECT)
-                .map(|chat| chat_row(s, t, chat)),
-        );
-        if out.len() > 1 {
+    // The collapsed rail has no chevron: a folded list is simply not drawn.
+    if hidden || chats.is_empty() {
+        return out;
+    }
+    if collapsed {
+        out.push(crate::rail_peek_view::collapsed_chats(s, t, project, &chats, still));
+        return out;
+    }
+    out.push(
+        col()
+            .key(format!("rail-chats-collapse-{}", project.id))
+            .role("list")
+            .label(format!("Chats in {}", project.name))
+            .w_full()
+            .gap(1.0)
             // The chat list's `pb-1` under its last row.
-            out.push(el().h(3.0));
-        }
+            .pb(4.0)
+            .children(chat_list(s, t, &project.id, chats, true, false))
+            .transition(fold_transition(still)),
+    );
+    out
+}
+
+/// The fold's (open, close) seconds; None under Reduce Motion, where nothing moves.
+pub(crate) fn fold_motion(still: bool) -> Option<(f32, f32)> {
+    (!still).then_some((FOLD_OPEN, FOLD_CLOSE))
+}
+
+/// `RailChatCollapse`: the list fades in lifting 4 px over [`FOLD_OPEN`] and out over
+/// [`FOLD_CLOSE`], its slot closing as it goes; no motion under Reduce Motion.
+fn fold_transition(still: bool) -> Transition {
+    match fold_motion(still) {
+        None => Transition::none(),
+        Some((open, close)) => Transition::offset(0.0, -FOLD_LIFT)
+            .combined(Transition::opacity())
+            .hold_layout()
+            .springs(SpringPair::new(Spring::smooth(open, 0.0), Spring::smooth(close, 0.0))),
+    }
+}
+
+/// Whether the project menu, or the colour picker it opened, is up for `project` as the row's
+/// "More actions" dropdown (no press point): the row keeps its actions showing meanwhile.
+fn menu_open_on(s: &State, project: &str) -> bool {
+    s.rail.at.is_none()
+        && s.rail.project.as_deref() == Some(project)
+        && (s.overlays.is_open(crate::rail::PROJECT_MENU) || s.overlays.is_open(crate::rail::COLOUR))
+}
+
+/// The icon box of a project with chats: the project icon at rest; hovered, the chevron that
+/// folds or unfolds its chat list (right when folded, turned down when open). The chevron is
+/// always in the tree, so keyboards and screen readers reach it.
+fn chats_toggle(t: &'static Tokens, project: &Project, lead: El, open: bool, hovered: bool) -> El {
+    let c = &t.colors;
+    let id = project.id.clone();
+    let chevron = row()
+        .key(format!("project-chats-toggle-{}", project.id))
+        .role("button")
+        .label(format!("{} chats in {}", if open { "Hide" } else { "Show" }, project.name))
+        .expanded(open)
+        .absolute(-2.0, -2.0)
+        .size(20.0, 20.0)
+        .center()
+        .radius(4.0)
+        .hover(c.row_hover)
+        .focusable(true)
+        .focus_ring(2.0, 0.0, c.focus_ring)
+        .opacity(if hovered { 1.0 } else { 0.0 })
+        .child(
+            icon(glyph("ChevronRight"), 14.0)
+                .color(c.muted_foreground)
+                .rotate(if open { std::f32::consts::FRAC_PI_2 } else { 0.0 })
+                .a11y_hidden(),
+        )
+        .on_press(move |s: &mut State| s.toggle_project_chats(&id));
+    row()
+        .size(16.0, 16.0)
+        .child(lead.opacity(if hovered { 0.0 } else { 1.0 }))
+        .child(chevron)
+}
+
+/// A 20 px icon action at the end of a project row.
+fn row_action(t: &'static Tokens, key: String, glyph_name: &str, label: String, shown: bool) -> El {
+    let c = &t.colors;
+    row()
+        .key(key)
+        .role("button")
+        .label(label.clone())
+        .help(label)
+        .size(20.0, 20.0)
+        .shrink()
+        .center()
+        .radius(4.0)
+        .hover(c.row_hover)
+        .focusable(true)
+        .focus_ring(2.0, 0.0, c.focus_ring)
+        .opacity(if shown { 1.0 } else { 0.0 })
+        .child(icon(glyph(glyph_name), 12.0).color(c.muted_foreground).a11y_hidden())
+}
+
+/// A project row's trailing actions (`ProjectItem`): "More actions" and "Project settings"
+/// while hovered, the status marks (always shown), then the new-chat `+`, which the open
+/// project keeps at rest.
+fn row_actions(s: &State, t: &'static Tokens, project: &Project, is_active: bool, hovered: bool, marks: Option<El>) -> El {
+    let (more_id, settings_id, chat_in) = (project.id.clone(), project.id.clone(), project.id.clone());
+    let more_key = if menu_open_on(s, &project.id) {
+        crate::rail::PROJECT_MENU_TRIGGER.to_owned()
+    } else {
+        format!("project-more-{}", project.id)
+    };
+    let mut actions = row().gap(4.0).items_center().shrink();
+    if hovered {
+        actions = actions
+            .child(
+                row_action(t, more_key, "MoreHorizontal", format!("More actions for {}", project.name), true)
+                    .on_press(move |s: &mut State| s.open_project_dropdown(&more_id)),
+            )
+            .child(
+                row_action(
+                    t,
+                    format!("project-settings-{}", project.id),
+                    "Settings",
+                    format!("Settings for {}", project.name),
+                    true,
+                )
+                .on_press(move |s: &mut State| s.open_project_settings(Some(&settings_id), None)),
+            );
+    }
+    if let Some(marks) = marks {
+        actions = actions.child(marks);
+    }
+    actions.child(
+        row_action(
+            t,
+            format!("rail-new-chat-in-{}", project.id),
+            "Plus",
+            format!("New chat in {}", project.name),
+            is_active || hovered,
+        )
+        .on_press(move |s: &mut State| s.open_new_chat(Some(&chat_in), None, "project-row")),
+    )
+}
+
+/// `isRailChatRowShown`: a row shows when the list is opened past its first rows, it is one of
+/// the first [`CHAT_LIMIT`], or it is the open chat.
+pub(crate) fn row_shown(index: usize, pinned: Option<usize>, all: bool) -> bool {
+    all || index < CHAT_LIMIT || Some(index) == pinned
+}
+
+/// How many chats "Show N more" names: those past the limit, less the open chat it already
+/// shows (`RailShowMore`).
+pub(crate) fn hidden_count(total: usize, pinned: Option<usize>) -> usize {
+    let pinned_past = usize::from(pinned.is_some_and(|i| i >= CHAT_LIMIT));
+    total.saturating_sub(CHAT_LIMIT + pinned_past)
+}
+
+/// One chat list (`RailChatGroup`): its shown rows, then "Show N more" / "Show less" when
+/// some chats do not fit. `key` names the list in `shown_all`; `nested` lists sit under a
+/// project row; `peek` draws the collapsed rail's chat peek, whose keys start `rail-peek-`.
+pub(crate) fn chat_list(s: &State, t: &'static Tokens, key: &str, chats: Vec<&Chat>, nested: bool, peek: bool) -> Vec<El> {
+    let open = crate::view::active_chat_session(s);
+    let pinned = open.as_deref().and_then(|id| chats.iter().position(|c| c.session_id == id));
+    // The peek's list keeps its own "Show more", which goes with the peek (no `expandedKey`).
+    let all = if peek { s.rail.peek.shown_all() || s.rail.drag.peek_shows_all() } else { s.rail.shown_all.contains(key) };
+    let hidden = hidden_count(chats.len(), pinned);
+    let mut out: Vec<El> = chats
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| row_shown(*i, pinned, all))
+        .map(|(i, chat)| chat_row(s, t, chat, Some(i) == pinned, peek))
+        .collect();
+    if hidden > 0 || all {
+        out.push(show_more(t, key, hidden, all, nested, peek));
     }
     out
 }
 
-/// A chat row (`ProjectChatRow`): a 12 px bot glyph on the label column, the title, and its
-/// age; hovered, a "More actions" button takes the age's place.
-fn chat_row(s: &State, t: &'static Tokens, chat: &Chat) -> El {
+/// `RailShowMore`: a 30 px row whose muted words sit on the title column.
+fn show_more(t: &'static Tokens, key: &str, hidden: usize, all: bool, nested: bool, peek: bool) -> El {
     let c = &t.colors;
+    let list = key.to_owned();
+    let words = if all { "Show less".to_owned() } else { format!("Show {hidden} more") };
+    row()
+        .key(format!("rail-{}show-more-{key}", if peek { "peek-" } else { "" }))
+        .role("button")
+        .label(words.clone())
+        .expanded(all)
+        .w_full()
+        .h(30.0)
+        .pl(if nested { 34.0 } else { 56.0 })
+        .items_center()
+        .radius(8.0)
+        .hover(c.row_hover)
+        .hover_group()
+        .focusable(true)
+        .focus_ring(2.0, 0.0, c.focus_ring)
+        .child(
+            text(words)
+                .font(sans(12.0, 400.0, 16.0))
+                .color(c.muted_foreground)
+                .group_color(c.foreground)
+                .single_line(),
+        )
+        .on_press(move |s: &mut State| {
+            if peek {
+                s.rail.peek.toggle_shown_all();
+            } else if !s.rail.shown_all.remove(&list) {
+                s.rail.shown_all.insert(list.clone());
+            }
+        })
+}
+
+/// A chat row (`RailProjectChatRow`): the agent glyph (or a multi-agent stack) on the label
+/// column, the title, and the live trail (`ChatRowTrail`: running spinner, needs-you or
+/// finished dot, else the age); hovered, a "More actions" button takes the trail's place. The
+/// tooltip and accessible name say the live state.
+fn chat_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, peek: bool) -> El {
+    let c = &t.colors;
+    if let Some(r) = renaming(s, &Paint::Chat(chat.session_id.clone())) {
+        return crate::rail_forms::chat_rename_field(t, &r.edit, chat.label());
+    }
     let hovered = s.rail.hovered_chat.as_deref() == Some(chat.session_id.as_str())
         || s.rail.chat.as_deref() == Some(&chat.session_id);
     let (hover_id, menu_id, more_id, open_id) = (
@@ -385,33 +670,53 @@ fn chat_row(s: &State, t: &'static Tokens, chat: &Chat) -> El {
         .opacity(if hovered { 1.0 } else { 0.0 })
         .child(icon(glyph("MoreHorizontal"), 14.0).color(c.muted_foreground))
         .on_press(move |s: &mut State| s.open_chat_dropdown(&more_id));
+    let facts = crate::rail_live_view::chat_facts(s, chat);
     let trailing = if hovered {
         more
     } else {
-        el().child(
-            text(ids::age(ids::now_ms(), chat.last_activity_at))
-                .font(sans(12.0, 400.0, 16.0))
-                .color(c.muted_foreground),
-        )
-        .child(more.absolute(0.0, -2.0))
+        el().child(ui::shell::rail_chat_trail(t, facts.state, &facts.age).key("rail-chat-trail"))
+            .child(more.absolute(0.0, -2.0))
     };
-    row()
-        .key(format!("rail-chat-{}", chat.session_id))
+    // The stack's cutouts take the row's surface: the keycap, the hover wash, or the rail.
+    // An open chat's cutouts take its keycap (`CUTOUT_CLASS`). The peek sits on the popover
+    // (`RAIL_HOVER_PANEL_GROUND_CLASS`), so its ground and flattened wash are popover-based.
+    let surface = match (peek, open, hovered) {
+        (false, true, _) => c.rail_keycap_fill,
+        (true, true, _) => c.keycap_fill,
+        (false, false, true) => c.rail_row_hover_solid,
+        (false, false, false) => c.rail_ground,
+        (true, false, true) => peek_row_hover_solid(t),
+        (true, false, false) => c.popover,
+    };
+    // The open chat sits on the keycap (`RailChatRow` `open`): the Rail keycap on the Rail,
+    // the plain one in the peek. In the peek, the chat whose rail icon the pointer is on takes
+    // the hover fill too.
+    let (keycap_fill, keycap_shadow) =
+        if peek { (c.keycap_fill, &t.shadows.keycap_shadow) } else { (c.rail_keycap_fill, &t.shadows.rail_keycap_shadow) };
+    let e = row()
+        .fill(if open {
+            keycap_fill
+        } else if peek && hovered {
+            c.row_hover
+        } else {
+            rune::Color::TRANSPARENT
+        })
+        .key(format!("rail-{}chat-{}", if peek { "peek-" } else { "" }, chat.session_id))
         .role("button")
-        .label(chat.label().to_owned())
+        .label(crate::rail_live_view::chat_label(chat, &facts))
         .w_full()
         .h(30.0)
         .pl(34.0)
         .pr(12.0)
-        .gap(10.0)
+        // The 14 px icon box and an 8 px gap keep the title on x 56.
+        .gap(8.0)
         .items_center()
         .radius(8.0)
-        .hover(c.row_hover)
-        .child(
-            icon(glyph("Bot"), 12.0)
-                .color(c.muted_foreground)
-                .a11y_hidden(),
-        )
+        .hover(if open { keycap_fill } else { c.row_hover })
+        // Focusable, so Shift+F10 and the Menu key open its menu.
+        .focusable(true)
+        .focus_ring(2.0, 0.0, c.focus_ring)
+        .child(crate::rail_live_view::chat_icon(s, t, chat, surface, 12.0, false))
         .child(
             text(chat.label().to_owned())
                 .font(sans(12.0, 400.0, 16.0))
@@ -429,8 +734,29 @@ fn chat_row(s: &State, t: &'static Tokens, chat: &Chat) -> El {
                 s.rail.hovered_chat = None;
             }
         })
-        .on_press(move |s: &mut State| s.open_chat(&open_id))
+        .on_press(move |s: &mut State| {
+            s.open_chat(&open_id);
+            // A chat opened from the peek closes it.
+            if peek {
+                s.rail.peek.close();
+            }
+        })
         .on_secondary_press(move |s: &mut State, at: PointerPress, _tx: &mut Tx| {
             s.open_chat_menu(&menu_id, at)
-        })
+        });
+    let e = if open { ui::paint::shadows(e, keycap_shadow) } else { e };
+    let e = crate::rail_drag::draggable(s, chat, peek, e);
+    crate::rail_live_view::with_tooltip(e, chat, &facts)
 }
+
+/// The peek's `--rail-row-hover-solid` (`RAIL_HOVER_PANEL_GROUND_CLASS`): the row wash flattened
+/// on the popover, mixed in OKLab like CSS `color-mix(in oklab, …)`.
+fn peek_row_hover_solid(t: &Tokens) -> rune::Color {
+    let (base, ink) = (t.colors.popover.to_oklab(), t.colors.foreground.to_oklab());
+    let k = t.numbers.row_hover_strength;
+    rune::Color::from_oklab(std::array::from_fn(|i| base[i] + (ink[i] - base[i]) * k))
+}
+
+#[cfg(test)]
+#[path = "rail_view_tests.rs"]
+mod tests;

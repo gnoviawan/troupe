@@ -11,6 +11,7 @@ import { useAntigravityLimitProbe } from '@/components/chat/antigravity-account/
 import { useClaudeLimitActions } from '@/components/chat/claude-account/limit-actions'
 import { useCodexLimitActions } from '@/components/chat/codex-account/limit-actions'
 import { useCodexLimitProbe } from '@/components/chat/codex-account/limit-probe'
+import { ComuConsentCardHost } from '@/components/comu/ComuConsentCardHost'
 import { DirectoryPicker } from '@/components/DirectoryPicker'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { ExternalLinkConfirmHost } from '@/components/external-link/ExternalLinkConfirm'
@@ -86,6 +87,7 @@ import { useAppliedUiZoomSync } from './hooks/use-ui-zoom'
 import { useUpdateCheck } from './hooks/use-updater'
 import { useVisibilityState } from './hooks/use-visibility-state'
 import { useWorktreeBranchRenamed } from './hooks/use-worktree-branch-renamed'
+import { useRuneFallbackNotice } from './pages/app-preferences/rune-fallback-notice'
 
 // Hook to prevent Alt key from showing the default browser menu bar.
 // Only needed on Windows — on macOS, Alt/Option is used for typing special characters.
@@ -184,6 +186,7 @@ function AppEffects(): null {
   useUpdateCheck()
   useUpdateToast()
   useRenameNotice()
+  useRuneFallbackNotice()
   useVisibilityState()
   useTerminalExitNotification()
   useTerminalIdleNotification()
@@ -338,6 +341,7 @@ const App = () => {
                   desktop-only responder (the component no-ops on web; the host
                   auto-denies). */}
                 <BrowserConsentCardHost />
+                <ComuConsentCardHost />
                 <RouterProvider router={router} future={{ v7_startTransition: true }} />
                 <WhatsNewModal
                   isOpen={isTauriContext() && whatsNew.isOpen}

@@ -6,7 +6,8 @@ import {
   buildMentionSections,
   type MentionMatch,
   type MentionMenuInput,
-  type MentionMenuView
+  type MentionMenuView,
+  mentionPanelHeader
 } from './mention-menu-model'
 
 const ROOT = '/root'
@@ -142,5 +143,40 @@ describe('FileMentionMenu', () => {
   it('renders the empty label when there are no sections', () => {
     render(<FileMentionMenu menu={view({ filter: 'zzz' })} onSelect={vi.fn()} onBack={vi.fn()} />)
     expect(screen.getByText('No files or folders match. Try another name.')).toBeInTheDocument()
+  })
+
+  it('leads note rows with the hue dot and shows the count in the Notes header', () => {
+    const note = {
+      noteId: 'n1',
+      title: 'Retry backs off',
+      kindLabel: 'Code excerpt',
+      author: 'Claude',
+      createdAt: Date.now(),
+      color: 'violet' as const,
+      text: 'Retry backs off'
+    }
+    const panel = { kind: 'notes' } as const
+    render(
+      <FileMentionMenu
+        menu={view(
+          { panel, filter: '', notes: [note] },
+          { header: mentionPanelHeader(panel, ROOT, 3), enter: 'forward' }
+        )}
+        onSelect={vi.fn()}
+        onBack={vi.fn()}
+      />
+    )
+    expect(screen.getByRole('button', { name: 'Back from Notes' })).toHaveTextContent(
+      'Notes· 3 notes'
+    )
+    const [option] = screen.getAllByRole('option')
+    // The dot is the row's first mark: no Note icon, and before the label.
+    const dot = option.querySelector('[data-testid="note-mention-dot"]')
+    expect(dot).not.toBeNull()
+    expect(dot?.className).toContain('bg-note-dot-violet')
+    expect(option.querySelector('[data-termul-icon="Note"]')).toBeNull()
+    expect(option.firstElementChild?.contains(dot ?? null)).toBe(true)
+    expect(option).toHaveTextContent(/^Retry backs offCode excerpt·Claude · now$/)
+    expect(option.querySelector('.tabular-nums')).toHaveTextContent('Claude · now')
   })
 })

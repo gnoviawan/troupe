@@ -20,7 +20,7 @@ import type { ComposerAddHandle } from './ComposerAddSheet'
 import type { TermulToolRow } from './use-termul-tools'
 
 const LOG_SOURCE = 'composer-add-menu'
-const ICON = 'mr-2 shrink-0 text-muted-foreground'
+const ICON = 'shrink-0 text-muted-foreground'
 
 interface ComposerAddMenuProps {
   handle: ComposerAddHandle

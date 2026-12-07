@@ -72,14 +72,14 @@ export function ConflictResolutionPanel({
         </span>
       </div>
 
-      {/* Progress bar */}
+      {/* Progress bar — GPU-composited scaleX avoids layout per frame. */}
       <div className="h-1.5 w-full bg-muted rounded-full overflow-hidden">
         <div
           className={cn(
-            'h-full rounded-full transition-all duration-500 ease-out',
+            'h-full w-full origin-left rounded-full transition-[transform,background-color] duration-500 ease-out motion-reduce:transition-none',
             progressPercent === 100 ? 'bg-success-fill' : 'bg-primary-fill'
           )}
-          style={{ width: `${progressPercent}%` }}
+          style={{ transform: `scaleX(${progressPercent / 100})` }}
         />
       </div>
 

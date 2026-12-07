@@ -19,6 +19,13 @@
      appears without a transform. Reduced motion renders it instantly via
      motion-reduce:animate-none. */
   --animate-alive-in: alive-in 150ms cubic-bezier(0.23, 1, 0.32, 1);
+  /* Composer that opens on focus: a control's label (mode name, model effort)
+     fades in 60ms after the composer opens, once the placeholder has left the
+     toolbar row. Reduced motion: motion-reduce:animate-none. */
+  --animate-label-in: label-in 150ms cubic-bezier(0.23, 1, 0.32, 1) 60ms both;
+  /* The warning mode chip's tint widens from its 28px icon square with the
+     label, so the rising placeholder never passes over a wide yellow pill. */
+  --animate-chip-tint-in: chip-tint-in 150ms cubic-bezier(0.23, 1, 0.32, 1) 60ms both;
   /* Chat "agent is typing" dots: a gentle hop + scale, staggered per dot via
      animation-delay at the call site. */
   --animate-typing-bounce: typing-bounce 1s cubic-bezier(0.77, 0, 0.175, 1) infinite;
@@ -53,6 +60,19 @@
     }
     to {
       height: 0;
+    }
+  }
+  @keyframes label-in {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes chip-tint-in {
+    from {
+      clip-path: inset(0 calc(100% - 1.75rem) 0 0 round 0.5rem);
+    }
+    to {
+      clip-path: inset(0 0 0 0 round 0.5rem);
     }
   }
   @keyframes fade-in {
@@ -211,6 +231,10 @@
     --success: 0.723 0.192 149.6;
     --success-fill: 0.551 0.153 149.5;
     --success-foreground: 1 0 0;
+    /* GitHub "done" purple: merged PR, issue closed as completed (text-on-card, AA) */
+    --done: 0.661 0.193 298.1;
+    --done-fill: 0.55 0.193 298;
+    --done-foreground: 1 0 0;
     /* Live connection lamp (info cyan — not the same as success green) */
     --connection: 0.754 0.139 232.7;
     --warning: 0.795 0.162 86;
@@ -329,6 +353,14 @@
       oklch(var(--foreground)) var(--row-hover-strength),
       oklch(var(--background))
     );
+    /* The same wash flattened over the Rail ground (--rail-ground), for a
+       cutout that must match a hovered Rail row. Equals --row-hover-solid
+       wherever the Rail ground is the page. */
+    --rail-row-hover-solid: color-mix(
+      in oklab,
+      oklch(var(--foreground)) var(--row-hover-strength),
+      var(--rail-ground)
+    );
 
     /* Rail keycap fill: the `.keycap` surface inside the Rail
        (`[data-rail-surface]`). Computed from existing tokens, not a theme
@@ -424,6 +456,7 @@
     --control-fill: oklch(var(--muted));
     --control-fill-hover: color-mix(in oklab, oklch(var(--muted)), oklch(var(--foreground)) 5%);
     --shadow-control: 0 0 0 0.5px var(--popover-edge), 0 1px 2px rgb(0 0 0 / 0.5);
+    --rail-ground: oklch(var(--background));
     --rail-fill: oklch(var(--muted));
     --rail-edge: color-mix(in oklab, oklch(var(--muted)), oklch(var(--foreground)) 15%);
     --shadow-rail: 0 0 0 0.5px var(--rail-edge), 0 1px 2px rgb(0 0 0 / 0.5);
@@ -491,6 +524,11 @@
     -webkit-tap-highlight-color: transparent;
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
+  }
+
+  /* Links answer a tap at once (no double-tap-zoom wait) while keeping text selectable. */
+  a {
+    touch-action: manipulation;
   }
 
   /* Controls answer a tap at once (no double-tap-zoom wait) and a long press
@@ -909,6 +947,13 @@
   animation: none;
 }
 
+/* After a sheet or drawer snaps back from a gesture drag, suppress only its
+   open entry animation so clearing inline animation never replays slide-in,
+   while Radix's `data-state="closed"` slide-out exit still runs on close. */
+[data-sheet][data-state="open"][data-drag-settled] {
+  animation: none;
+}
+
 @keyframes termul-popover-fade-in {
   from {
     opacity: 0;
@@ -1089,7 +1134,7 @@
   .switch-track[data-state="checked"] {
     background-color: var(--switch-track-on);
   }
-  @media (hover: hover) {
+  @media (hover: hover) and (pointer: fine) {
     .switch-track[data-state="unchecked"]:enabled:hover {
       background-color: var(--switch-track-off-hover);
       transition-duration: var(--duration-quick, 150ms);
@@ -1201,6 +1246,23 @@
     white-space: nowrap;
     text-overflow: ellipsis;
     pointer-events: none;
+  }
+  /* First-send morph (chat-start-morph.tsx): the placeholder slides into the
+     one-line bar and would be clipped at the editor's top edge on the way,
+     so it fades out at the morph's start (120ms) and back in once it lands
+     (150ms). Only the morph sets the attribute; open and fold never fade. */
+  [data-composer-morphing] [data-composer-editor="true"] p.is-empty:first-child::before {
+    opacity: 0;
+    transition: opacity 120ms var(--ease-out);
+  }
+  [data-composer-settled] [data-composer-editor="true"] p.is-empty:first-child::before {
+    transition: opacity 150ms var(--ease-out);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    [data-composer-morphing] [data-composer-editor="true"] p.is-empty:first-child::before,
+    [data-composer-settled] [data-composer-editor="true"] p.is-empty:first-child::before {
+      transition: none;
+    }
   }
 }
 
@@ -1336,12 +1398,28 @@
     height: 14px;
     flex-shrink: 0;
   }
-  .chat-prose pre:hover .chat-code-copy,
   .chat-code-copy:focus-visible {
     opacity: 1;
   }
-  .chat-code-copy:hover {
+  @media (hover: hover) and (pointer: fine) {
+    .chat-prose pre:hover .chat-code-copy {
+      opacity: 1;
+    }
+    .chat-code-copy:hover {
+      color: oklch(var(--foreground));
+    }
+  }
+  /* Touch devices have no hover: keep the copy control visible at a 44px target. */
+  @media (hover: none), (pointer: coarse) {
+    .chat-code-copy {
+      min-width: 2.75rem;
+      min-height: 2.75rem;
+      opacity: 1;
+    }
+  }
+  .chat-code-copy:active {
     color: oklch(var(--foreground));
+    background: oklch(var(--secondary));
   }
   .chat-code-copy.is-copied {
     opacity: 1;
@@ -1552,6 +1630,7 @@
   }
   .t-think.is-settled .t-think-text {
     color: inherit;
+    will-change: auto;
   }
   .t-think.is-settled .t-think-text::before {
     /* biome-ignore lint/complexity/noImportantStyles: settled labels must suppress the live shimmer pseudo-element */
@@ -1667,8 +1746,10 @@
     transition-property: color;
     transition-duration: var(--duration-quick, 150ms);
   }
-  .chat-streamdown [data-streamdown="table-toolbar"] button:hover {
-    color: oklch(var(--foreground));
+  @media (hover: hover) and (pointer: fine) {
+    .chat-streamdown [data-streamdown="table-toolbar"] button:hover {
+      color: oklch(var(--foreground));
+    }
   }
   .chat-streamdown [data-streamdown="table-toolbar"] button:disabled {
     cursor: not-allowed;
@@ -1717,7 +1798,12 @@
     transition-property: color;
     transition-duration: var(--duration-quick, 150ms);
   }
-  [data-streamdown="table-fullscreen"] button:hover {
+  @media (hover: hover) and (pointer: fine) {
+    [data-streamdown="table-fullscreen"] button:hover {
+      color: oklch(var(--foreground));
+    }
+  }
+  [data-streamdown="table-fullscreen"] button:active {
     color: oklch(var(--foreground));
   }
   [data-streamdown="table-fullscreen"] button:disabled {
@@ -2110,9 +2196,14 @@
   .termul-marquee {
     animation: termul-marquee var(--termul-marquee-duration, 8s) ease-in-out infinite;
   }
-  /* WCAG 2.2.2 partial mitigation: hovering the label or keyboard-focusing
-     its parent control pauses the loop so the text can be read in place. */
-  .termul-marquee:hover,
+  /* WCAG 2.2.2 partial mitigation: hovering (on fine pointers), touching, or
+     keyboard-focusing its parent control pauses the loop so text can be read. */
+  @media (hover: hover) and (pointer: fine) {
+    .termul-marquee:hover {
+      animation-play-state: paused;
+    }
+  }
+  .termul-marquee:active,
   *:focus-visible .termul-marquee {
     animation-play-state: paused;
   }
@@ -2198,4 +2289,112 @@ html[data-translucent-rail] [data-shell-frame] {
 
 html[data-translucent-rail] [data-shell-frame] [data-rail-surface] {
   background-color: oklch(var(--background) / 0.6);
+}
+
+/* Thread note hues (Notes panel, in-chat highlights, the minimap rail).
+   Aliases of the project identity hues, so a theme that retunes those
+   retunes notes too. `neutral` is the freeform note. The strengths are the
+   resting tint and the jump pulse; light themes lift the tint because a 14%
+   wash vanishes on white (22% keeps foreground text above 4.5:1 on every
+   hue). Kept out of the first `:root` blocks, which the Rune client's theme
+   generator reads: Rune draws no notes. */
+:root {
+  --note-amber: var(--project-yellow);
+  --note-violet: var(--project-purple);
+  --note-blue: var(--project-blue);
+  --note-emerald: var(--project-green);
+  --note-neutral: var(--muted-foreground);
+  /* The dot swatch (rail dot, card meta, @ menu, chip): a control the eye has
+     to find, so it needs 3:1 against the surface (WCAG 1.4.11) where the tint
+     and pulse above only need to carry text. Dark themes use the hue as is. */
+  --note-dot-amber: var(--note-amber);
+  --note-dot-violet: var(--note-violet);
+  --note-dot-blue: var(--note-blue);
+  --note-dot-emerald: var(--note-emerald);
+  --note-dot-neutral: var(--note-neutral);
+  --note-tint-strength: 0.14;
+  --note-pulse-strength: 0.28;
+  --note-pulse-ring-strength: 0.7;
+}
+:root:not(.dark) {
+  --note-tint-strength: 0.22;
+  --note-pulse-strength: 0.34;
+  /* Same hues as the identity colors, lowered in lightness (chroma eased where
+     sRGB runs out) until each clears 3.5:1 on the Troupe Light page (#ffffff):
+     amber 3.97, emerald 4.00, blue 4.04, violet 5.38 (kept). */
+  --note-dot-amber: 0.6 0.12 85.7;
+  --note-dot-emerald: 0.58 0.15 149.5;
+  --note-dot-blue: 0.6 0.187 259.7;
+}
+
+/* Thread notes: saved excerpts tinted in their source message (CSS Custom
+   Highlight API, set by `use-chat-notes.ts`), and the jump pulse drawn over
+   the excerpt's line boxes (`.note-pulse-rect`) or, when the text cannot be
+   placed, as a ring round the whole bubble (`.note-pulse-ring`). Both are
+   drawn by `NotePulseOverlay`, beside the rows, never inside them. The pulse
+   peaks then fades in 600ms on --ease-out; reduced motion holds a static
+   ring instead (the scroll is instant too). */
+::highlight(troupe-note-amber) {
+  background-color: oklch(var(--note-amber) / var(--note-tint-strength));
+}
+::highlight(troupe-note-violet) {
+  background-color: oklch(var(--note-violet) / var(--note-tint-strength));
+}
+::highlight(troupe-note-blue) {
+  background-color: oklch(var(--note-blue) / var(--note-tint-strength));
+}
+::highlight(troupe-note-emerald) {
+  background-color: oklch(var(--note-emerald) / var(--note-tint-strength));
+}
+
+.note-pulse-rect {
+  position: absolute;
+  pointer-events: none;
+  border-radius: 2px;
+  background-color: oklch(var(--note-hue) / var(--note-pulse-strength));
+  box-shadow: 0 0 0 1px oklch(var(--note-hue) / var(--note-pulse-ring-strength));
+  animation: note-pulse 600ms var(--ease-out) forwards;
+}
+
+.note-pulse-ring {
+  position: absolute;
+  pointer-events: none;
+  border-radius: var(--radius);
+  animation: note-pulse-ring 600ms var(--ease-out) forwards;
+}
+
+@keyframes note-pulse {
+  0% {
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes note-pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 oklch(var(--note-hue) / 0);
+  }
+  20% {
+    box-shadow: 0 0 0 1px oklch(var(--note-hue) / var(--note-pulse-ring-strength));
+  }
+  100% {
+    box-shadow: 0 0 0 1px oklch(var(--note-hue) / 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .note-pulse-rect {
+    animation: none;
+    opacity: 1;
+  }
+
+  .note-pulse-ring {
+    animation: none;
+    box-shadow: 0 0 0 1px oklch(var(--note-hue) / var(--note-pulse-ring-strength));
+  }
 }

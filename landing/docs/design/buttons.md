@@ -46,10 +46,11 @@ Rules:
 
 Always use `<DownloadCta />`. Never build a download button or link to a release file by hand.
 
-- From 768px: "Download for <OS>" opens `DownloadMenu` (Stable and Nightly, chip line, "All releases").
-- Below 768px: "Get Troupe for your Mac" opens `DownloadSheet` (channel picker, "Send to my Mac", "Copy link"). A phone cannot install the app.
+- From 768px: "Download for <OS>" opens `DownloadMenu` (Stable and Nightly, chip line, "All releases"). The OS label and icon come from `html[data-os]`, set by an inline script in `index.html` before first paint, plus CSS. The prerendered HTML includes every OS variant. Without JavaScript, or on a phone ("other"), the label is macOS.
+- Below 768px: "Get Troupe for desktop" opens `DownloadSheet` (channel picker, "Send to my computer", "Copy link"). A phone cannot install the app. The sheet lists macOS, Windows and Linux, each as a download link.
+- Under the hero button, the subline follows the OS ("Also for Windows and Linux" on a Mac) and each name links to that OS's stable file. On a phone it lists all three.
 - `compact` is the header version ("Download", `sm`).
-- A shared link with `?channel=nightly` (from "Send to my Mac" / "Copy link") opens on Nightly: the desktop button reads "Download Nightly for <OS>", the menu lists Nightly first with a "From your link" badge, and the sheet starts on Nightly. Read it with `useLinkedChannel()` (`src/lib/linked-channel.ts`), never from `window.location` during render: it must be null in the prerendered HTML.
+- A shared link with `?channel=nightly` (from "Send to my computer" / "Copy link") opens on Nightly: the desktop button reads "Download Nightly for <OS>", the menu lists Nightly first with a "From your link" badge, and the sheet starts on Nightly. Read it with `useLinkedChannel()` (`src/lib/linked-channel.ts`), never from `window.location` during render: it must be null in the prerendered HTML.
 
 ```tsx
 // Correct — src/components/sections/ClosingCta.tsx

@@ -18,6 +18,7 @@
 pub mod budgets;
 pub mod core;
 pub mod engine;
+pub mod hosted;
 
 #[cfg(test)]
 pub use self::core::boundary::BROWSER_CALL_FAILED_PREFIX;
@@ -57,6 +58,15 @@ pub struct BrowserCall {
 
 pub type HostFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
+/// One page of a pane browser tab's console log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TabConsolePage {
+    pub entries: Vec<Value>,
+    pub cursor: u64,
+    pub more: bool,
+    pub dropped: u64,
+}
+
 /// Why the registry refused or failed a renderer-requested tab.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TabCreateError {
@@ -73,7 +83,9 @@ pub trait BrowserHost: Send + Sync {
         agent_id: &'a str,
         call: BrowserCall,
         deadline: Deadline,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Success, BrowserError>> + Send + 'a>>;
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<Success, BrowserError>> + Send + 'a>,
+    >;
     fn end_session(&self, session_id: &str);
     /// `browser_tab_create`: the registry validates the label, builds the
     /// webview and admits the tab once the engine confirmed it.
@@ -96,12 +108,31 @@ pub trait BrowserHost: Send + Sync {
     ) -> HostFuture<'a, Result<Vec<u8>, String>> {
         Box::pin(async { Err("browser host is not available".to_string()) })
     }
-    /// Drain queued annotation/action messages from the injected overlay's DOM outbox.
+    /// Drain queued annotation/action messages from the overlay's
+    /// isolated-world outbox.
     fn drain_annotation_outbox<'a>(
         &'a self,
         _label: &'a str,
     ) -> HostFuture<'a, Result<Vec<Value>, String>> {
         Box::pin(async { Ok(Vec::new()) })
+    }
+    /// Mount the annotation overlay in a user tab's isolated world.
+    fn mount_annotation_overlay<'a>(
+        &'a self,
+        _label: &'a str,
+        _nonce: &'a str,
+        _endpoint: Option<&'a str>,
+    ) -> HostFuture<'a, Result<(), String>> {
+        Box::pin(async { Err("browser host is not available".to_string()) })
+    }
+    /// Dispatch one typed command to the overlay in the isolated world.
+    /// `Ok(false)`: no overlay is mounted there.
+    fn annotation_command<'a>(
+        &'a self,
+        _label: &'a str,
+        _command: Value,
+    ) -> HostFuture<'a, Result<bool, String>> {
+        Box::pin(async { Err("browser host is not available".to_string()) })
     }
     /// Stop: latch the session until the user's next prompt turn. Returns
     /// false when it was already stopped. Hosts that drive no tabs have
@@ -111,6 +142,44 @@ pub trait BrowserHost: Send + Sync {
     }
     /// The user submitted a prompt in the session: clears Stop.
     fn user_turn(&self, _session_id: &str) {}
+    /// The owning `(session_id, project_id)` of a live agent tab, if any.
+    /// Mirrors `core::tabs::TabRegistry::resolve`: only a live `agent-<uuid>`
+    /// tab resolves, never falling back to another tab.
+    fn agent_tab_owner(&self, _label: &str) -> Option<(String, String)> {
+        None
+    }
+    /// The registry's current view of tab `label` (with any dialog
+    /// blocking it), for a pane that re-attaches.
+    fn tab_view(&self, _label: &str) -> Option<TabView> {
+        None
+    }
+    /// The page of tab `label`'s console after `cursor`, for its browser
+    /// pane. Hosts that hold no tab console refuse.
+    fn tab_console<'a>(
+        &'a self,
+        _label: &'a str,
+        _cursor: u64,
+        _limit: usize,
+    ) -> HostFuture<'a, Result<TabConsolePage, String>> {
+        Box::pin(async { Err("browser host is not available".to_string()) })
+    }
+    /// Whether the user stopped `session_id`'s agent browsing (latched
+    /// until the user's next turn).
+    fn session_stopped(&self, _session_id: &str) -> bool {
+        false
+    }
+    /// The user answered script dialog `dialog_id` blocking tab `label` on
+    /// the browser pane: OK (with `text` for a prompt) or Cancel. Errors
+    /// when that dialog no longer blocks the tab.
+    fn answer_tab_dialog<'a>(
+        &'a self,
+        _label: &'a str,
+        _dialog_id: u64,
+        _accept: bool,
+        _text: Option<String>,
+    ) -> HostFuture<'a, Result<(), String>> {
+        Box::pin(async { Err("browser host is not available".to_string()) })
+    }
     /// The registered engine's frozen capability table and traits.
     fn engine_facts(&self) -> EngineFacts;
 }
@@ -208,6 +277,42 @@ pub async fn destroy_tab(label: &str) {
     }
 }
 
+/// The owning `(session_id, project_id)` of a live agent tab, if any.
+pub fn agent_tab_owner(label: &str) -> Option<(String, String)> {
+    browser_host().and_then(|host| host.agent_tab_owner(label))
+}
+
+/// The current view of tab `label`, if the host knows it.
+pub fn tab_view(label: &str) -> Option<TabView> {
+    browser_host().and_then(|host| host.tab_view(label))
+}
+
+/// The console page of pane browser tab `label`, when a host is registered.
+pub async fn tab_console(label: &str, cursor: u64, limit: usize) -> Result<TabConsolePage, String> {
+    match browser_host() {
+        Some(host) => host.tab_console(label, cursor, limit).await,
+        None => Err("browser host is not available".to_string()),
+    }
+}
+
+/// Whether the user stopped `session_id`'s agent browsing.
+pub fn session_stopped(session_id: &str) -> bool {
+    browser_host().is_some_and(|host| host.session_stopped(session_id))
+}
+
+/// The browser pane's answer to the script dialog blocking `label`.
+pub async fn answer_tab_dialog(
+    label: &str,
+    dialog_id: u64,
+    accept: bool,
+    text: Option<String>,
+) -> Result<(), String> {
+    match browser_host() {
+        Some(host) => host.answer_tab_dialog(label, dialog_id, accept, text).await,
+        None => Err("browser host is not available".to_string()),
+    }
+}
+
 /// Capture a native PNG screenshot of a browser tab's visible viewport.
 pub async fn capture_tab_screenshot(label: &str) -> Result<Vec<u8>, String> {
     match browser_host() {
@@ -216,11 +321,32 @@ pub async fn capture_tab_screenshot(label: &str) -> Result<Vec<u8>, String> {
     }
 }
 
-/// Drain queued annotation/action items written by the overlay's DOM outbox bridge.
+/// Drain queued annotation/action items from the overlay's isolated-world outbox.
 pub async fn drain_annotation_outbox(label: &str) -> Result<Vec<Value>, String> {
     match browser_host() {
         Some(host) => host.drain_annotation_outbox(label).await,
         None => Ok(Vec::new()),
+    }
+}
+
+/// Mount the annotation overlay in a user tab's isolated world.
+pub async fn mount_annotation_overlay(
+    label: &str,
+    nonce: &str,
+    endpoint: Option<&str>,
+) -> Result<(), String> {
+    match browser_host() {
+        Some(host) => host.mount_annotation_overlay(label, nonce, endpoint).await,
+        None => Err("browser host is not available".to_string()),
+    }
+}
+
+/// Dispatch one typed command to a user tab's annotation overlay.
+/// `Ok(false)`: no overlay is mounted in the tab.
+pub async fn annotation_command(label: &str, command: Value) -> Result<bool, String> {
+    match browser_host() {
+        Some(host) => host.annotation_command(label, command).await,
+        None => Err("browser host is not available".to_string()),
     }
 }
 

@@ -356,6 +356,7 @@ impl State {
             Shared::AppSettings => self.settings_loaded(Ok(value)),
             Shared::Shortcuts => self.shortcuts_loaded(value),
             Shared::PinnedCommands => self.pinned_commands_loaded(value),
+            Shared::AcpAgents => self.agents_loaded(value),
         }
     }
 
@@ -369,6 +370,7 @@ impl State {
             }),
             Shared::Shortcuts => self.shortcuts_loaded(Some(value)),
             Shared::PinnedCommands => self.pinned_commands_changed(value),
+            Shared::AcpAgents => self.agents_loaded(Some(value)),
         }
     }
 }

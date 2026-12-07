@@ -1,7 +1,7 @@
 {
   "name": "termul-manager",
   "productName": "Troupe",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Project-aware terminal that treats workspaces as first-class citizens",
   "author": "gnoviawan",
   "contributors": [
@@ -88,6 +88,8 @@
     "perf": "node tools/perf/cli.ts",
     "parity": "bun tools/parity/pair.ts",
     "parity:matrix": "bun tools/parity/run.ts",
+    "bombadil:run": "bun tools/bombadil/run.ts",
+    "bombadil:states": "bun tools/bombadil/states.ts",
     "docs:dev": "bun run --cwd website-docs dev",
     "docs:build": "bun run --cwd website-docs build",
     "docs:lint": "bun run --cwd website-docs lint",
@@ -214,6 +216,7 @@
     "zustand": "^5.0.9"
   },
   "devDependencies": {
+    "@antithesishq/bombadil": "0.8.0",
     "@biomejs/biome": "2.4.16",
     "@tailwindcss/postcss": "^4",
     "@tailwindcss/typography": "^0.5.16",

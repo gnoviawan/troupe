@@ -8,6 +8,9 @@ description = "Troupe's Rune app root: connects to a Troupe server and draws the
 [dependencies]
 client = { path = "../client" }
 log = "0.4"
+url = "2"
+troupe-editor = { path = "../editor" }
+troupe-flow = { path = "../flow" }
 model = { path = "../model" }
 rune = { workspace = true, features = ["tooling"] }
 rune-kit = { workspace = true }
@@ -18,9 +21,19 @@ troupe-protocol = { path = "../../../../crates/troupe-protocol" }
 troupe-term = { path = "../term" }
 regex-lite = "0.1"
 ui = { path = "../ui" }
+base64 = "0.22"
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+dirs = "6"
+troupe-canvas = { path = "../canvas" }
+# The local time zone for the phone Recents times (`clock`: the system zone, nothing else).
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+[dev-dependencies]
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = "0.3"
 wasm-bindgen-futures = "0.4"
 wasm-bindgen = { workspace = true }
-web-sys = { version = "0.3", features = ["MediaQueryList", "Window"] }
+web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "ClipboardEvent", "CssStyleDeclaration", "DataTransfer", "DataTransferItem", "DataTransferItemList", "Document", "DragEvent", "Element", "Event", "EventTarget", "File", "FileList", "History", "HtmlAnchorElement", "HtmlElement", "HtmlInputElement", "HtmlIFrameElement", "Location", "MediaQueryList", "MessageEvent", "Navigator", "Node", "Notification", "NotificationOptions", "NotificationPermission", "Request", "RequestInit", "RequestMode", "Response", "Storage", "Url", "Window"] }

@@ -1,7 +1,7 @@
 import { writeClipboardImagePng } from '@/lib/composer-attachments-io'
 import { logFrontendError } from '@/lib/log-api'
 import { isTauriContext } from '@/lib/tauri-runtime'
-import type { PendingAnnotationItem } from '@/stores/browser-session-store'
+import type { PendingAnnotationItem, RulerGuideItem } from '@/stores/browser-session-store'
 
 export interface CropRect {
   x: number
@@ -158,13 +158,54 @@ export async function copyBase64PngToClipboard(
   return { ok: false, error }
 }
 
+function formatDelta(deltaPx: number | undefined): string {
+  return typeof deltaPx === 'number' && deltaPx !== 0
+    ? ` (${deltaPx > 0 ? `+${deltaPx}` : deltaPx}px off)`
+    : ''
+}
+
+/** Ruler guides with no saved comment: those with one are already listed as annotations. */
+export function copyableRulerGuides(
+  guides: readonly RulerGuideItem[] | undefined
+): RulerGuideItem[] {
+  return (guides ?? []).filter((g) => !g.commented)
+}
+
 /**
- * Format pending batch annotations (including ruler guides, measurements, and
- * persisted crop image paths) into concise, structured markdown ready for chat.
+ * Spacing between neighbouring parallel guides, so a copied set of rulers
+ * carries the measurements a designer reads off the page.
  */
-export function formatBatchAnnotationsForChat(url: string, items: PendingAnnotationItem[]): string {
+function guideSpacingLines(guides: readonly RulerGuideItem[]): string[] {
+  const lines: string[] = []
+  for (const axis of ['vertical', 'horizontal'] as const) {
+    const sorted = guides
+      .filter((g) => g.axis === axis)
+      .map((g) => g.positionPx)
+      .sort((a, b) => a - b)
+    for (let i = 1; i < sorted.length; i += 1) {
+      const gap = sorted[i] - sorted[i - 1]
+      if (gap <= 0) continue
+      const coord = axis === 'vertical' ? 'x' : 'y'
+      lines.push(`- ${coord} ${sorted[i - 1]}px → ${sorted[i]}px: ${gap}px`)
+    }
+  }
+  return lines
+}
+
+/**
+ * Format the annotation batch (comments, areas, ruler guides, measurements,
+ * persisted crop paths) and any placed ruler guides into concise markdown
+ * for the clipboard.
+ */
+export function formatAnnotationsForClipboard(
+  url: string,
+  items: PendingAnnotationItem[],
+  guides: readonly RulerGuideItem[] = []
+): string {
+  const rulers = copyableRulerGuides(guides)
+  const total = items.length + rulers.length
   const lines: string[] = [
-    `Page annotations (${items.length} ${items.length === 1 ? 'item' : 'items'}) on ${url || 'current page'}:`,
+    `Page annotations (${total} ${total === 1 ? 'item' : 'items'}) on ${url || 'current page'}:`,
     ''
   ]
   for (const item of items) {
@@ -178,15 +219,28 @@ export function formatBatchAnnotationsForChat(url: string, items: PendingAnnotat
           : item.kind === 'rectangle'
             ? '[Area]'
             : '[Element]'
-    const deltaNote =
-      typeof item.deltaPx === 'number' && item.deltaPx !== 0
-        ? ` (${item.deltaPx > 0 ? `+${item.deltaPx}` : item.deltaPx}px off)`
-        : ''
     const cropNote = item.cropPath ? ` (crop: \`${item.cropPath}\`)` : ''
     lines.push(
-      `${item.num}. ${kindTag} \`${item.elementPath || item.element}\`${deltaNote}${cropNote}`
+      `${item.num}. ${kindTag} \`${item.elementPath || item.element}\`${formatDelta(item.deltaPx)}${cropNote}`
     )
     lines.push(`   ${item.comment}`)
+  }
+  if (rulers.length > 0) {
+    if (items.length > 0) lines.push('')
+    lines.push('Ruler guides:')
+    let num = items.length
+    for (const guide of rulers) {
+      num += 1
+      const coord = guide.axis === 'vertical' ? 'x' : 'y'
+      const target = guide.targetSelector ? ` near \`${guide.targetSelector}\`` : ''
+      lines.push(
+        `${num}. [Guide ${guide.axis} ${coord} = ${guide.positionPx}px]${target}${formatDelta(guide.deltaPx)}`
+      )
+    }
+  }
+  const spacing = guideSpacingLines(guides)
+  if (spacing.length > 0) {
+    lines.push('', 'Guide spacing:', ...spacing)
   }
   return lines.join('\n')
 }

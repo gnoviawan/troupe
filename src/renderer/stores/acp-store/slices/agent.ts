@@ -21,6 +21,7 @@ import { answerBrowserConsent } from '@/lib/browser-consent-api'
 import { factoryKeyApi } from '@/lib/factory-key-api'
 import { logFrontendError } from '@/lib/log-api'
 import { useBrowserControlStore } from '@/stores/browser-control-store'
+import { useComuControlStore } from '@/stores/comu-control-store'
 import { useProjectStore } from '@/stores/project-store'
 import { agentChatTabId, findPaneContainingTab, useWorkspaceStore } from '@/stores/workspace-store'
 import { isDetachedReuseKey, parseReuseKey } from '../../acp-reuse-keys'
@@ -189,7 +190,7 @@ export function forgetAuthMethodForConfig(configId: string): void {
  * Promoted into `pendingSignIn` by `_onAgentSpawned`; cleared on
  * teardown via `clearPendingSignIn`.
  */
-const earlyBrowserOpen = new Map<AgentId, string>()
+const earlyBrowserOpen = new Map<AgentId, { url: string; agentOpened?: true; agentName?: string }>()
 
 /** Test-only: reset authenticate dedupe + authenticated-agent tracking. */
 export function _resetAcpAuthForTesting(): void {
@@ -923,7 +924,7 @@ export const createAgentSlice: StateCreator<AcpState, [], [], AgentSliceState> =
           [e.agentId]: 'connected'
         },
         ...(early !== undefined
-          ? { pendingSignIn: { ...s.pendingSignIn, [e.agentId]: { kind: 'browser', url: early } } }
+          ? { pendingSignIn: { ...s.pendingSignIn, [e.agentId]: { kind: 'browser', ...early } } }
           : {})
       }
     }),
@@ -1293,7 +1294,13 @@ export const createAgentSlice: StateCreator<AcpState, [], [], AgentSliceState> =
           source: 'acp-store:_onBrowserOpenRequest'
         })
       }
-      earlyBrowserOpen.set(e.agentId, e.url)
+      earlyBrowserOpen.set(e.agentId, {
+        url: e.url,
+        ...(e.agentOpened === true ? { agentOpened: true as const } : {}),
+        ...(typeof e.agentName === 'string' && e.agentName.length > 0
+          ? { agentName: e.agentName }
+          : {})
+      })
       void logFrontendError({
         level: 'info',
         message: `[acp] browser-open request buffered pending agent registration (agentId=${e.agentId})`,
@@ -1306,16 +1313,31 @@ export const createAgentSlice: StateCreator<AcpState, [], [], AgentSliceState> =
     // child looping `open https://evil/$RANDOM`) revokes it, and anything
     // outside a flight (including a buffered pre-registration capture, which
     // predates any authenticate dispatch) waits for a click.
+    // A URL the agent already opened itself is never auto-opened again.
+    const agentOpened = e.agentOpened === true
     const flight = currentAuthFlight(e.agentId)
-    const firstOfFlight = flight !== undefined && autoOpenGrantedFlight.get(e.agentId) !== flight
+    const firstOfFlight =
+      !agentOpened && flight !== undefined && autoOpenGrantedFlight.get(e.agentId) !== flight
     if (firstOfFlight) autoOpenGrantedFlight.set(e.agentId, flight)
     else if (flight === undefined) autoOpenGrantedFlight.delete(e.agentId)
+    const agentName =
+      typeof e.agentName === 'string' && e.agentName.length > 0 ? e.agentName : undefined
     set((s) => {
       const autoOpenBrowserUrl = { ...s.autoOpenBrowserUrl }
       if (firstOfFlight) autoOpenBrowserUrl[e.agentId] = e.url
-      else if (autoOpenBrowserUrl[e.agentId] !== e.url) delete autoOpenBrowserUrl[e.agentId]
+      else if (agentOpened || autoOpenBrowserUrl[e.agentId] !== e.url) {
+        delete autoOpenBrowserUrl[e.agentId]
+      }
       return {
-        pendingSignIn: { ...s.pendingSignIn, [e.agentId]: { kind: 'browser', url: e.url } },
+        pendingSignIn: {
+          ...s.pendingSignIn,
+          [e.agentId]: {
+            kind: 'browser',
+            url: e.url,
+            ...(agentOpened ? { agentOpened: true } : {}),
+            ...(agentName ? { agentName } : {})
+          }
+        },
         autoOpenBrowserUrl
       }
     })
@@ -1377,6 +1399,7 @@ export const createAgentSlice: StateCreator<AcpState, [], [], AgentSliceState> =
 
   _onBrowserTicketClosed: (e) => {
     if (typeof e.requestId !== 'string') return
+    useComuControlStore.getState().removePendingConsent(e.requestId)
     set((s) => {
       if (!s.pendingBrowserConsents[e.requestId]) return s
       const next = { ...s.pendingBrowserConsents }

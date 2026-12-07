@@ -4,7 +4,7 @@
 //! a row's pin toggles it in the shared pinned list. Up and Down move the highlight, Return
 //! runs it, Escape or a press outside closes the palette.
 
-use model::settings::palette::{self, Category, Commands, Event, Heading, Row};
+use model::settings::palette::{self, Category, ChatCard, Commands, Event, Heading, QuickChat, Row};
 use model::shortcuts::format_key_for_display;
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, icon, row, text, text_input};
 use serde_json::Value;
@@ -65,7 +65,7 @@ fn command(id: impl Into<String>, category: Category, label: impl Into<String>, 
 
 impl State {
     /// `getShortcutLabel`: the binding as the Settings page shows it, or None when unbound.
-    fn shortcut_label(&self, id: &str) -> Option<String> {
+    pub(crate) fn shortcut_label(&self, id: &str) -> Option<String> {
         let shortcut = self.shortcuts.shortcuts.get(id)?;
         let key = shortcut.custom_key.as_deref().unwrap_or(&shortcut.default_key);
         Some(format_key_for_display(key, self.shortcuts.platform)).filter(|l| !l.is_empty())
@@ -100,8 +100,18 @@ pub(crate) fn rows(s: &State, phone: bool) -> Vec<Row> {
     if !phone {
         out.push(command("open-canvas", Workspace, "Open Canvas", "Open the project's .figcraft design document as a canvas tab", &["canvas", "figcraft", "design", "drawing", "vector"]));
     }
+    let mut browser = command("new-browser-tab", Workspace, "New Browser Tab", "Open a browser tab in the active pane", &["browser", "web", "preview", "url", "tab"]);
+    browser.shortcut = s.shortcut_label("newBrowserTab");
+    out.push(browser);
     out.push(command("open-project-settings", Navigation, "Project Settings", "Configure the active project workspace", &["settings", "project", "configure", "config"]));
     out.push(command("open-app-preferences", Navigation, "App Preferences", "Open global application preferences", &["preferences", "prefs", "settings", "app", "global"]));
+    out.push(command(
+        "open-comu-preferences",
+        Navigation,
+        "Computer Use Settings",
+        "Configure Troupe Comu allowed apps, cursor, and system permissions",
+        &["comu", "computer use", "desktop", "permissions", "accessibility"],
+    ));
     for (index, p) in s.projects.store.projects.iter().enumerate() {
         let mut keywords = vec!["project".to_owned(), "switch".to_owned(), p.name.clone()];
         keywords.extend(p.path.clone().filter(|path| !path.is_empty()));
@@ -126,30 +136,113 @@ pub(crate) fn rows(s: &State, phone: bool) -> Vec<Row> {
         out.push(command("open-shortcut-menu", Tools, "Open Shortcut Menu", "View and edit common keyboard shortcuts", &["keyboard", "shortcuts", "hotkeys", "keys"]));
     }
     out.push(command("report-bug", Tools, "Report a Bug", "File a GitHub issue with diagnostics and screenshots", &["bug", "report", "issue", "github", "feedback", "diagnostics"]));
+    if crate::client_switch::OFFERED {
+        let (id, label) = (crate::client_switch::PALETTE_ID, crate::client_switch::LABEL);
+        out.push(command(id, Navigation, label, "Open the classic client on this device", &["classic", "react", "rune", "switch", "client", "experimental", "old"]));
+    }
     out
 }
 
-/// The rows in the order the list shows them, with the group each sits in.
+/// The rows in the order the list shows them, with the group each sits in: the chat groups
+/// above the commands, as the palette renders them.
 fn shown(s: &State) -> Vec<(Heading, Row)> {
     let rows = rows(s, s.palette.phone);
-    palette::groups(&rows, &s.palette.query.text, &s.palette.lists)
-        .into_iter()
-        .flat_map(|(heading, rows)| rows.into_iter().map(move |r| (heading, r.clone())))
-        .collect()
+    let mut out = chat_rows(s);
+    out.extend(
+        palette::groups(&rows, &s.palette.query.text, &s.palette.lists)
+            .into_iter()
+            .flat_map(|(heading, rows)| rows.into_iter().map(move |r| (heading, r.clone()))),
+    );
+    out
+}
+
+/// `UNTITLED_HOST_TITLE`: what a chat the host has not named is called.
+const UNTITLED: &str = "Untitled Chat";
+/// A chat row's id prefix: `chat:` opens a project chat, `quick-chat:` a quick chat.
+const CHAT: &str = "chat:";
+const QUICK_CHAT: &str = "quick-chat:";
+
+/// The project whose chats the Chats group searches (`chatsProject`): the active one, never on
+/// the phone shell.
+fn chats_project(s: &State) -> Option<&model::projects::Project> {
+    (!s.palette.phone).then(|| s.active_project()).flatten()
+}
+
+/// The Chats and Quick chats rows for the query (`CommandPaletteChats`,
+/// `CommandPaletteQuickChats`); the description is the meta line under the title.
+fn chat_rows(s: &State) -> Vec<(Heading, Row)> {
+    let query = &s.palette.query.text;
+    let cards: Vec<ChatCard> = chats_project(s)
+        .map(|p| {
+            let git = p.client.is_git_repo != Some(false);
+            s.chats
+                .of_project(&p.id)
+                .filter(|c| !c.discovered)
+                .map(|c| ChatCard {
+                    id: c.session_id.clone(),
+                    title: if c.title.is_empty() { UNTITLED.to_owned() } else { c.title.clone() },
+                    agent_name: s.shown_agent_name(&crate::composer::Host::Chat(c.session_id.clone())),
+                    index_model: c.model_name.clone().filter(|m| !m.is_empty()).or_else(|| c.model_id.clone()),
+                    branch: match (git, &c.worktree_path) {
+                        (false, _) => String::new(),
+                        (true, Some(_)) => c.worktree_branch.clone().unwrap_or_default(),
+                        (true, None) => p.client.git_branch.clone().unwrap_or_default(),
+                    },
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let quick: Vec<QuickChat> = s
+        .chats
+        .list
+        .iter()
+        .filter(|c| c.is_quick())
+        .map(|c| QuickChat {
+            id: c.session_id.clone(),
+            title: if c.title.is_empty() { UNTITLED.to_owned() } else { c.title.clone() },
+            created_at: c.created_at,
+        })
+        .collect();
+    let (chats, quick) = palette::chat_groups(&cards, &quick, query);
+    let row = |id: String, label: &str, meta: &str| Row {
+        id,
+        category: Category::Workspace,
+        label: label.to_owned(),
+        description: (!meta.is_empty()).then(|| meta.to_owned()),
+        keywords: Vec::new(),
+        shortcut: None,
+    };
+    let meta = |c: &ChatCard| {
+        let started_by = s
+            .chat_started_by(&c.id)
+            .or_else(|| s.chats.get(&c.id).and_then(|chat| chat.started_by.as_deref()).and_then(|parent| s.started_by_parent(parent)));
+        [c.agent_name.as_deref(), (!c.branch.is_empty()).then_some(c.branch.as_str()), started_by.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ")
+    };
+    let mut out: Vec<(Heading, Row)> = chats.into_iter().map(|c| (Heading::Chats, row(format!("{CHAT}{}", c.id), &c.title, &meta(c)))).collect();
+    out.extend(quick.into_iter().map(|q| (Heading::QuickChats, row(format!("{QUICK_CHAT}{}", q.id), &q.title, "Quick chat"))));
+    out
 }
 
 fn glyph(id: &str) -> &'static rune::Icon {
     let name = match id {
         "new-project" => "FolderPlus",
-        "new-chat" | "new-quick-chat" | "launch-agent" => "Bot",
+        "new-chat" | "new-quick-chat" => "MessageSquare",
+        "launch-agent" => "Terminal",
         "save-snapshot" => "Save",
         "open-canvas" => "Canvas",
+        "new-browser-tab" => "Globe",
         "open-project-settings" => "Settings",
         "open-app-preferences" => "SlidersHorizontal",
+        "open-comu-preferences" => "Monitor",
         "open-command-history" => "History",
         "change-color-theme" => "Palette",
         "open-shortcut-menu" => "Keyboard",
         "report-bug" => "Bug",
+        crate::client_switch::PALETTE_ID => "ArrowRightLeft",
         _ => "Terminal",
     };
     theme::icons::named(name).expect("bundled icon")
@@ -159,10 +252,16 @@ fn item(s: &State, t: &'static Tokens, heading: Heading, r: &Row, index: usize, 
     let c = &t.colors;
     let pinned = s.palette.lists.pinned_command_ids.contains(&r.id);
     let project = r.id.strip_prefix("project-").and_then(|id| s.projects.store.projects.iter().find(|p| p.id == id));
-    let badge = match project {
-        Some(p) => ui::shell::project_badge(t, &p.name, &p.color),
-        None => icon(glyph(&r.id), 16.0).color(if lit { c.foreground } else { c.muted_foreground }),
+    let agent_command = matches!(r.id.as_str(), "new-chat" | "new-quick-chat" | "launch-agent");
+    let first_agent = agent_command.then(|| s.composer.agents.first()).flatten();
+    let badge = match (project, first_agent) {
+        (Some(p), _) => crate::project_icons::view(s, t, p, 16.0),
+        (None, Some(agent)) => crate::agent_icons::view(s, t, &crate::agent_icons::config_data(agent), 16.0),
+        (None, None) => icon(glyph(&r.id), 16.0).color(if lit { c.foreground } else { c.muted_foreground }),
     };
+    if matches!(heading, Heading::Chats | Heading::QuickChats) {
+        return chat_item(s, t, r, index, lit);
+    }
     let mut words = col().min_w(0.0).shrink().child(text(r.label.clone()).font(sans(12.0, 500.0, 20.0)).color(c.foreground).truncate());
     if let Some(d) = &r.description {
         words = words.child(text(d.clone()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).truncate());
@@ -200,7 +299,7 @@ fn item(s: &State, t: &'static Tokens, heading: Heading, r: &Row, index: usize, 
     let prefix = match heading {
         Heading::Pinned => "pinned:",
         Heading::Recent => "recent:",
-        Heading::Category(_) => "",
+        Heading::Chats | Heading::QuickChats | Heading::Category(_) => "",
     };
     let mut e = row()
         .key(format!("cmd-{prefix}{}", r.id))
@@ -215,6 +314,48 @@ fn item(s: &State, t: &'static Tokens, heading: Heading, r: &Row, index: usize, 
         .radius(8.0)
         .child(left)
         .child(right)
+        .on_hover_change(move |s: &mut State, on: bool, _tx: &mut Tx| {
+            if on {
+                s.palette.set_lit(index);
+            }
+        })
+        .on_press(move |s: &mut State| s.run_command(&run_id));
+    if lit {
+        e = e.fill(c.foreground.alpha(0.06));
+    }
+    e
+}
+
+/// A chat row: the agent glyph in its box, the title, and the branch or "Quick chat" under it.
+/// Picking it opens the chat; it is not a command, so it has no pin and no recent entry.
+fn chat_item(s: &State, t: &'static Tokens, r: &Row, index: usize, lit: bool) -> El {
+    let c = &t.colors;
+    let session = r.id.strip_prefix(CHAT).or_else(|| r.id.strip_prefix(QUICK_CHAT)).unwrap_or_default();
+    let agent = match s.chats.get(session) {
+        Some(chat) => crate::rail_live_view::chat_icon(s, t, chat, c.popover, 14.0, false),
+        None => {
+            let data = crate::agent_icons::chat_data(s, session);
+            crate::agent_icons::view(s, t, &data, 14.0)
+        }
+    };
+    let mut words = col().min_w(0.0).shrink().child(text(r.label.clone()).font(sans(12.0, 500.0, 20.0)).color(c.foreground).truncate());
+    if let Some(d) = &r.description {
+        words = words.child(text(d.clone()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).truncate());
+    }
+    let run_id = r.id.clone();
+    let mut e = row()
+        .key(format!("cmd-{}", r.id))
+        .role("option")
+        .label(r.label.clone())
+        .focus_selected(lit)
+        .w_full()
+        .px(10.0)
+        .py(8.0)
+        .gap(10.0)
+        .items_center()
+        .radius(8.0)
+        .child(row().size(28.0, 28.0).center().radius(6.0).border(1.0, c.border).fill(c.foreground.alpha(0.03)).a11y_hidden().child(agent))
+        .child(words)
         .on_hover_change(move |s: &mut State, on: bool, _tx: &mut Tx| {
             if on {
                 s.palette.set_lit(index);
@@ -243,9 +384,11 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, window: (f32, f32), lay
     let shown = shown(s);
     let lit = s.palette.lit(shown.len());
     let search = theme::icons::named("Search").expect("bundled icon");
-    // React's desktop palette also searches the active project's chats and says so; this one
-    // does not search chats yet, so its placeholder leaves them out.
-    let placeholder = "Search commands, projects, settings…";
+    let placeholder = if chats_project(s).is_some() {
+        "Search commands, projects, chats, settings…"
+    } else {
+        "Search commands, projects, settings…"
+    };
     let field = text_input(&s.palette.query, sans(14.0, 400.0, 20.0))
         .single_line()
         .key("palette-input")
@@ -376,6 +519,12 @@ impl State {
 
     /// `executeCommand`: remember it, close the palette, then run it.
     pub(crate) fn run_command(&mut self, id: &str) {
+        if let Some(chat) = id.strip_prefix(CHAT).or_else(|| id.strip_prefix(QUICK_CHAT)) {
+            log::info!("[palette] open chat {chat}");
+            self.close(KEY);
+            self.open_chat(chat);
+            return;
+        }
         log::info!("[palette] run {id}");
         self.palette.lists.step(Event::AddRecentCommand(id.to_owned()));
         if self.palette.recent_ready {
@@ -383,15 +532,29 @@ impl State {
         } else {
             self.palette.early.runs.push(id.to_owned());
         }
+        if id == crate::client_switch::PALETTE_ID {
+            // The page is leaving. Closing the palette pops its history entry, and that
+            // traversal would cancel the navigation.
+            self.switch_to_classic();
+            return;
+        }
         self.close(KEY);
         let later = |s: &mut State, what: &str| s.toast_later(what);
         match id {
             "new-terminal" => self.new_terminal(None),
+            "new-chat" => self.open_new_chat(None, None, "command-palette"),
+            "new-quick-chat" => self.open_new_quick_chat("command-palette-quick"),
             "new-project" => self.overlays.open(crate::rail::NEW_PROJECT),
             "open-app-preferences" => self.open_settings(None),
+            "open-comu-preferences" => self.open_settings(Some(crate::settings_comu::PAGE)),
+            "open-project-settings" => self.open_project_settings(None, None),
             "open-command-history" => self.open_command_history(),
             "change-color-theme" => self.open_theme_picker(),
             "open-shortcut-menu" => self.overlays.open(crate::keys::MENU),
+            "save-snapshot" => self.open_create_snapshot(),
+            "open-canvas" => self.open_project_canvas(),
+            "new-browser-tab" => self.open_browser_tab(None, None),
+            "report-bug" => self.open_bug_report(),
             _ => {
                 if let Some(project) = id.strip_prefix("project-") {
                     self.select_project(project);

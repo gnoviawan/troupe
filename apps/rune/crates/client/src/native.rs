@@ -319,6 +319,13 @@ pub fn http_send(config: &Config, request: &HttpRequest) -> Result<Value, HttpEr
             if let Some(id) = &request.command_id {
                 builder = builder.header(COMMAND_ID_HEADER, id);
             }
+            if let Some(host_local) = config
+                .host_local
+                .as_ref()
+                .and_then(|credential| credential.read())
+            {
+                builder = builder.header(troupe_protocol::HOST_LOCAL_HEADER, &host_local);
+            }
             builder
                 .header("Accept", "application/json")
                 .call()
@@ -336,6 +343,13 @@ pub fn http_send(config: &Config, request: &HttpRequest) -> Result<Value, HttpEr
             if let Some(id) = &request.command_id {
                 builder = builder.header(COMMAND_ID_HEADER, id);
             }
+            if let Some(host_local) = config
+                .host_local
+                .as_ref()
+                .and_then(|credential| credential.read())
+            {
+                builder = builder.header(troupe_protocol::HOST_LOCAL_HEADER, &host_local);
+            }
             let body = request
                 .body
                 .as_ref()
@@ -351,6 +365,94 @@ pub fn http_send(config: &Config, request: &HttpRequest) -> Result<Value, HttpEr
     parse_body(status, &bytes)
 }
 
+/// How long a streamed reply may run (a large checkout streams for minutes).
+const STREAM_BUDGET: Duration = Duration::from_secs(600);
+
+/// `POST` a route that answers in NDJSON when it streams (`/worktree/create` with
+/// `streamProgress`): each frame goes to `on_frame` as it arrives, and the `result` frame is
+/// the outcome. A plain JSON reply (a refusal before the stream starts) reads as usual.
+pub fn http_send_ndjson(
+    config: &Config,
+    request: &HttpRequest,
+    on_frame: &mut dyn FnMut(Value),
+) -> Result<Value, HttpError> {
+    use std::io::Read;
+
+    use crate::http::{NdjsonLines, is_ndjson, stream_result};
+
+    let tls = ureq::tls::TlsConfig::builder()
+        .provider(ureq::tls::TlsProvider::Rustls)
+        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+        .build();
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .tls_config(tls)
+        .http_status_as_error(false)
+        .timeout_global(Some(STREAM_BUDGET))
+        .build()
+        .into();
+    let url = format!("{}{}", config.base_url.trim_end_matches('/'), request.path);
+    let network = |e: ureq::Error| HttpError::Network(e.to_string());
+    let mut builder = agent.post(&url);
+    if let Some(token) = &config.token {
+        builder = builder.header("Authorization", &format!("Bearer {token}"));
+    }
+    if let Some(id) = &request.command_id {
+        builder = builder.header(COMMAND_ID_HEADER, id);
+    }
+    if let Some(host_local) = config
+        .host_local
+        .as_ref()
+        .and_then(|credential| credential.read())
+    {
+        builder = builder.header(troupe_protocol::HOST_LOCAL_HEADER, &host_local);
+    }
+    let body = request.body.as_ref().map_or_else(String::new, Value::to_string);
+    let mut response = builder
+        .header("Accept", "application/x-ndjson, application/json")
+        .content_type("application/json")
+        .send(body.as_bytes())
+        .map_err(network)?;
+    let status = response.status().as_u16();
+    let streamed = response
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(is_ndjson);
+    if !streamed {
+        let bytes = response.body_mut().read_to_vec().map_err(network)?;
+        return parse_body(status, &bytes);
+    }
+    let mut reader = response.body_mut().as_reader();
+    let mut lines = NdjsonLines::default();
+    let mut outcome = None;
+    let mut chunk = [0_u8; 4096];
+    loop {
+        let read = reader
+            .read(&mut chunk)
+            .map_err(|e| HttpError::Network(e.to_string()))?;
+        let frames = if read == 0 {
+            lines.finish().into_iter().collect()
+        } else {
+            lines.push(&chunk[..read])
+        };
+        for frame in frames {
+            if let Some(result) = stream_result(&frame) {
+                outcome = Some(result);
+            } else {
+                on_frame(frame);
+            }
+        }
+        // The result is the last frame: a later read error must not discard it.
+        if let Some(result) = outcome.take() {
+            return result;
+        }
+        if read == 0 {
+            break;
+        }
+    }
+    outcome.unwrap_or_else(|| Err(HttpError::Network("the stream ended without a result".into())))
+}
+
 /// The largest body [`http_get_bytes`] reads: the host's video limit (`MEDIA_MAX_BYTES`).
 pub const MAX_RAW_BYTES: u64 = 100 * 1024 * 1024;
 
@@ -363,7 +465,7 @@ pub fn http_get_bytes(config: &Config, path: &str) -> Result<Vec<u8>, HttpError>
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .tls_config(tls)
         .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(120)))
+        .timeout_global(Some(Duration::from_secs(if path == "/health" { 10 } else { 120 })))
         .build()
         .into();
     let url = format!("{}{}", config.base_url.trim_end_matches('/'), path);
@@ -379,6 +481,41 @@ pub fn http_get_bytes(config: &Config, path: &str) -> Result<Vec<u8>, HttpError>
         return Ok(bytes);
     }
     parse_body(status, &bytes).and(Err(HttpError::Network(format!("HTTP {status}"))))
+}
+
+/// The largest picture [`http_get_image`] reads: the host's image limit (`MEDIA_MAX_BYTES.image`).
+pub const MAX_IMAGE_BYTES: u64 = 25 * 1024 * 1024;
+
+/// `GET url` for an image on the web (a chat image's `https:` address), as a browser loads an
+/// `<img>`: no Troupe credentials, redirects followed, the body capped at
+/// [`MAX_IMAGE_BYTES`]. The bytes on a 2xx, else a network error naming the status.
+pub fn http_get_image(url: &str) -> Result<Vec<u8>, HttpError> {
+    if !url.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("https://")) {
+        return Err(HttpError::Network("only https images load".into()));
+    }
+    let tls = ureq::tls::TlsConfig::builder()
+        .provider(ureq::tls::TlsProvider::Rustls)
+        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+        .build();
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .tls_config(tls)
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_secs(60)))
+        // Redirects too: an https image never lands from a plain http hop.
+        .https_only(true)
+        .build()
+        .into();
+    let network = |e: ureq::Error| HttpError::Network(e.to_string());
+    let mut response = agent.get(url).call().map_err(network)?;
+    let status = response.status().as_u16();
+    if !(200..300).contains(&status) {
+        return Err(HttpError::Network(format!("HTTP {status}")));
+    }
+    let bytes = response.body_mut().with_config().limit(MAX_IMAGE_BYTES + 1).read_to_vec().map_err(network)?;
+    if bytes.len() as u64 > MAX_IMAGE_BYTES {
+        return Err(HttpError::Network("the image is too large".into()));
+    }
+    Ok(bytes)
 }
 
 #[cfg(test)]

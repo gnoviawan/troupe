@@ -53,7 +53,7 @@ pub(super) fn separator<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, record: &Val
     let open = !summary.is_empty() && !(ctx.lenses.reader)(s).is_tool_open(&folded_key);
     let small = sans(12.0, 400.0, 16.0);
     let rule = || el().h(1.0).grow(1.0).fill(c.border).a11y_hidden();
-    let glyph = || icon(&i::BOT, 12.0).color(c.muted_foreground).a11y_hidden();
+    let glyph = |config: &str| (ctx.lenses.agent_glyph)(s, t, config, Some(config), None, 12.0).a11y_hidden();
     let chip = row()
         .gap(6.0)
         .items_center()
@@ -63,10 +63,10 @@ pub(super) fn separator<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, record: &Val
         .fill(c.muted.alpha(0.4))
         .px(10.0)
         .py(2.0)
-        .child(glyph())
+        .child(glyph(field("fromConfigId")))
         .child(text(from.clone()).font(small).color(c.muted_foreground).single_line().truncate().max_w(96.0))
         .child(icon(&i::ARROW_RIGHT, 11.0).color(c.muted_foreground.alpha(0.7)).a11y_hidden())
-        .child(glyph())
+        .child(glyph(field("toConfigId")))
         .child(text(to.clone()).font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground).single_line().truncate().max_w(96.0));
     let mut trigger = row()
         .key(format!("{key}-toggle"))

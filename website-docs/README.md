@@ -23,6 +23,10 @@ bun run docs:build
 
 Write public documentation in `content/docs/`. Each `.mdx` file becomes a page under `/docs`, and the whole site, including search and the `llms.txt` files, is served under `/docs/`. Link to other pages with their full path, such as `/docs/agents`. Each section folder has a `meta.json` that orders its pages, and `content/docs/meta.json` orders the sections.
 
+`content/docs/changelog.md` is generated from the repository `CHANGELOG.md` by `scripts/sync-changelog.ts` (it runs on install, `dev`, `build` and `types:check`) and is git-ignored. Edit `CHANGELOG.md` instead.
+
+Each page shows a **Last updated** date from the last git commit that changed its file (`source.config.ts`). A build from a shallow clone shows the clone date, so the deploy checks out the full history.
+
 ## Screenshots
 
 Screenshots in `public/screenshots/` come from a script, so you can re-take them all after a UI change:

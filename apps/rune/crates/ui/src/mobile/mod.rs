@@ -88,6 +88,12 @@ pub fn section(t: &Tokens, title: &str, action: Option<El>) -> El {
 
 /// A bottom sheet's row: a 16 px glyph and 16 px text, 44 px tall; destructive rows are red.
 pub fn sheet_row(t: &Tokens, glyph: &'static Icon, label: &str, destructive: bool) -> El {
+    let ink = if destructive { t.colors.destructive } else { t.colors.foreground };
+    sheet_row_icon(t, icon(glyph, 16.0).color(ink).a11y_hidden(), label, destructive)
+}
+
+/// `sheet_row` with a custom glyph element (an `IconSwap` for a Copied tick).
+pub fn sheet_row_icon(t: &Tokens, glyph: El, label: &str, destructive: bool) -> El {
     let c = &t.colors;
     let ink = if destructive {
         c.destructive
@@ -104,7 +110,7 @@ pub fn sheet_row(t: &Tokens, glyph: &'static Icon, label: &str, destructive: boo
         .items_center()
         .radius(10.0)
         .hover(c.foreground.alpha(0.06))
-        .child(icon(glyph, 16.0).color(ink).a11y_hidden())
+        .child(glyph)
         .child(
             text(label.to_owned())
                 .font(sans(16.0, 400.0, 24.0))

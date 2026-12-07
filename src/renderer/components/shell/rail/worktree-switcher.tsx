@@ -471,7 +471,7 @@ function WorkspaceRowView({
       </ContextMenuTrigger>
       <ContextMenuContent className="w-48">
         <ContextMenuItem disabled={disabled} onSelect={onOpenTerminal}>
-          <Terminal className="mr-2 size-3.5" /> Open terminal here
+          <Terminal className="size-3.5" /> Open terminal here
         </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>

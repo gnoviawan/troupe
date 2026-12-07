@@ -1,6 +1,5 @@
 import type { Editor } from '@tiptap/core'
-import type { MutableRefObject, RefObject } from 'react'
-import { useCallback, useMemo, useRef } from 'react'
+import { type MutableRefObject, type RefObject, useCallback, useMemo, useRef } from 'react'
 import { toast } from 'sonner'
 import type {
   AvailableCommand,
@@ -10,7 +9,8 @@ import type {
 } from '@/lib/acp-api'
 import { hasCanvasTokens } from '@/lib/composer/canvas-tokens'
 import { docOffsetToDisplayOffset, SKILL_PAD_DEFAULT } from '@/lib/composer/doc-to-prompt'
-import { fileMentionBlocks, resolveMentionContexts } from '@/lib/composer/retry-wire'
+import { hasNoteTokens, pruneNoteTokens } from '@/lib/composer/note-tokens'
+import { fileMentionBlocks, noteExists, resolveMentionContexts } from '@/lib/composer/retry-wire'
 import { hasSelectionContexts } from '@/lib/composer/selection-context'
 import { hasToolTokens } from '@/lib/composer/tool-tokens'
 import { composerWireText } from '@/lib/composer/wire-text'
@@ -27,8 +27,7 @@ import {
 import type { AgentSkillSummary } from '@/lib/skills-api'
 import { tryHandleMentionMenuKeyDown } from './mention-menu-keyboard'
 import type { SlashMenuHandle } from './SlashCommandMenu'
-import type { ComposerKeyboardEvent } from './slash-menu-keyboard'
-import { tryHandleSlashMenuKeyDown } from './slash-menu-keyboard'
+import { type ComposerKeyboardEvent, tryHandleSlashMenuKeyDown } from './slash-menu-keyboard'
 import {
   buildSlashSections,
   findSlashTrigger,
@@ -154,6 +153,8 @@ export interface ChatPromptParts {
   hasConversations: boolean
   /** True when the value carries canvas-layer pills (their summaries ride in `contextBlocks`). */
   hasCanvas: boolean
+  /** True when the value carries note pills (each note rides in `contextBlocks`). */
+  hasNotes: boolean
   /** True when the value carries Troupe tool pills (display keeps the tokens). */
   hasTools: boolean
   contextBlocks: ContentBlock[]
@@ -379,16 +380,19 @@ export function useChatComposer(args: UseChatComposerArgs): UseChatComposerResul
 
   const buildPromptParts = useCallback(
     (contexts?: ConversationContexts): ChatPromptParts => {
-      const conversationRefs = extractConversationRefs(value)
+      // A note pill whose note was deleted after the pick leaves the send (and
+      // the bubble) without a trace.
+      const sendValue = pruneNoteTokens(value, noteExists)
+      const conversationRefs = extractConversationRefs(sendValue)
       // Command tokens stay where the user typed them. The wire replaces each
       // token with `/<name>` in place so no sentinel leaks. A pasted second
       // token is kept in its sentence position too (insert still rejects a
       // second pick).
-      const commandNames = extractCommandNames(value)
+      const commandNames = extractCommandNames(sendValue)
       const commandName = commandNames[0] ?? null
       // Paths come from the pick-time ref, then the live skills list: an
       // edited and re-sent message has no ref entries. No path blocks the send.
-      const skillNames = extractSkillNames(value)
+      const skillNames = extractSkillNames(sendValue)
       const resolvedSkills = skillNames.map((name) => ({
         name,
         path: skillPathsRef.current[name] ?? skills.find((s) => s.name === name)?.path ?? ''
@@ -400,18 +404,18 @@ export function useChatComposer(args: UseChatComposerArgs): UseChatComposerResul
       const hasSkills = resolvedSkills.length > 0
       // A `resource_link` per mentioned file; the display keeps the file pills
       // and the wire text reads `(display)` in their place.
-      const fileBlocks = fileMentionBlocks(value)
-      const wireText = composerWireText(value, resolvedSkills, contexts)
+      const fileBlocks = fileMentionBlocks(sendValue)
+      const wireText = composerWireText(sendValue, resolvedSkills, contexts)
       // Display keeps every pill token where the user typed it. Wire text is
       // the same sentence with command tokens already replaced by `/<name>`.
-      const displayText = value
+      const displayText = sendValue
       const wireWithCommand = wireText
       const displayWithCommand = displayText
       return {
         skills: resolvedSkills,
         hasSkills,
         hasCommand: commandName !== null,
-        hasSelectionContexts: hasSelectionContexts(value),
+        hasSelectionContexts: hasSelectionContexts(sendValue),
         wireText,
         displayText,
         wireWithCommand,
@@ -420,8 +424,9 @@ export function useChatComposer(args: UseChatComposerArgs): UseChatComposerResul
         displayTrimmed: displayWithCommand.trim(),
         fileBlocks,
         hasConversations: conversationRefs.length > 0,
-        hasCanvas: hasCanvasTokens(value),
-        hasTools: hasToolTokens(value),
+        hasCanvas: hasCanvasTokens(sendValue),
+        hasNotes: hasNoteTokens(sendValue),
+        hasTools: hasToolTokens(sendValue),
         contextBlocks: contexts?.blocks ?? []
       }
     },

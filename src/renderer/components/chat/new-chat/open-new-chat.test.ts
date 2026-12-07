@@ -31,6 +31,7 @@ import { useAcpStore } from '@/stores/acp-store'
 import { useProjectStore } from '@/stores/project-store'
 import { useQuickChatStore } from '@/stores/quick-chat-store'
 import { useShellLayoutStore } from '@/stores/shell-layout-store'
+import { useSSHStore } from '@/stores/ssh-store'
 import { agentChatTabId, useWorkspaceStore } from '@/stores/workspace-store'
 import {
   newChatPlaceholderOptions,
@@ -110,6 +111,26 @@ describe('openNewChat', () => {
     expect(start).not.toHaveBeenCalled()
   })
 
+  it('leaves an open SSH workspace before opening the launcher', async () => {
+    useQuickChatStore.setState({ view: { mode: 'closed' } })
+    useSSHStore.setState({ workspaceOpen: true, selectedProfileId: 'host-1' })
+
+    expect(await openNewChat({ reason: 'rail' })).toEqual({ kind: 'launcher' })
+
+    expect(useSSHStore.getState().workspaceOpen).toBe(false)
+    expect(useWorkspaceStore.getState().agentLauncherPaneId).toBe('pane-1')
+  })
+
+  it('keeps the SSH workspace closed when none is open, and still opens the launcher', async () => {
+    useQuickChatStore.setState({ view: { mode: 'closed' } })
+    useSSHStore.setState({ workspaceOpen: false })
+
+    expect(await openNewChat({ reason: 'rail' })).toEqual({ kind: 'launcher' })
+
+    expect(useSSHStore.getState().workspaceOpen).toBe(false)
+    expect(useWorkspaceStore.getState().agentLauncherPaneId).toBe('pane-1')
+  })
+
   it('puts focus in the launcher composer once it can take typing', async () => {
     useQuickChatStore.setState({ view: { mode: 'closed' } })
     const button = document.createElement('button')
@@ -156,6 +177,38 @@ describe('openNewChat', () => {
 
     expect(await run).toEqual({ kind: 'launcher' })
     expect(useWorkspaceStore.getState().agentLauncherPaneId).toBe('pane-2')
+  })
+
+  it('keeps a project row New chat through a switch slower than its wait, and opens it on commit', async () => {
+    vi.useFakeTimers()
+    try {
+      useProjectStore.setState({
+        activeProjectId: 'p2',
+        projects: [
+          { id: 'p1', name: 'termul', path: '/work', isGitRepo: true },
+          { id: 'p2', name: 'other', path: '/other', isGitRepo: true }
+        ]
+      } as never)
+      useWorkspaceStore.setState({ activeProjectId: 'p1' } as never)
+      useProjectSwitchStatus.getState().apply({ kind: 'pending', projectId: 'p2' })
+
+      const run = openNewChat({ projectId: 'p2', reason: 'project-row' })
+      await vi.advanceTimersByTimeAsync(8_000)
+      expect(await run).toEqual({ kind: 'deferred' })
+      expect(useWorkspaceStore.getState().agentLauncherPaneId).toBeNull()
+
+      // The switch commits later: the request was kept and opens now.
+      useWorkspaceStore.setState({
+        activeProjectId: 'p2',
+        root: { type: 'leaf', id: 'pane-2', tabs: [], activeTabId: null },
+        activePaneId: 'pane-2'
+      } as never)
+      useProjectSwitchStatus.getState().apply({ kind: 'idle' })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(useWorkspaceStore.getState().agentLauncherPaneId).toBe('pane-2')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("opens no launcher for the selected project in the previous project's pane (slow switch)", async () => {
@@ -256,6 +309,17 @@ describe('openNewQuickChat', () => {
     } finally {
       main.remove()
     }
+  })
+
+  it('leaves an open SSH workspace when opening or focusing the quick chat launcher', () => {
+    useSSHStore.setState({ workspaceOpen: true, selectedProfileId: 'host-1' })
+    expect(openNewQuickChat('quick-chats-header')).toEqual({ kind: 'launcher' })
+    expect(useSSHStore.getState().workspaceOpen).toBe(false)
+
+    // When the launcher was already open before switching to SSH, clicking + again still leaves SSH.
+    useSSHStore.setState({ workspaceOpen: true, selectedProfileId: 'host-1' })
+    expect(openNewQuickChat('command-palette-quick')).toEqual({ kind: 'launcher' })
+    expect(useSSHStore.getState().workspaceOpen).toBe(false)
   })
 })
 

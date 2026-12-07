@@ -51,15 +51,35 @@ describe('AskUserQuestion (issue #411)', () => {
     expect(screen.queryByRole('button', { name: 'Previous question' })).not.toBeInTheDocument()
   })
 
-  it('bounds the option list in a scrollable region so the panel cannot cover the pane', () => {
-    render(<AskUserQuestion question={question} />)
+  it('bounds both a long question prompt and its options inside one scroller with header and footer pinned', () => {
+    const longQuestion = {
+      ...question,
+      question: [
+        'Before we migrate the mobile checkout and offline PWA queue across three environments, we need to lock down the rollout strategy and fallback guarantees.',
+        'Option A keeps the existing IndexedDB journal and replays mutations on reconnect with idempotency keys, but requires migrating legacy drafts stored in localStorage.',
+        'Option B swaps directly to the server-authoritative WebSocket log, drops local optimistic drafts when offline, and avoids dual-write drift on iOS Safari.',
+        'Which approach should we ship first for the iPhone PWA release?'
+      ].join('\n\n')
+    }
+    render(<AskUserQuestion question={longQuestion} />)
+    const heading = screen.getByRole('heading', { name: /Before we migrate/ })
     const scroller = screen
       .getByRole('button', { name: /Plan A/ })
-      .closest('[class*="overflow-y-auto"]')
+      .closest('[data-question-scroll-body]')
     expect(scroller).not.toBeNull()
+    expect(scroller?.className).toContain('overflow-y-auto')
+    expect(scroller?.className).toContain('overscroll-contain')
     expect(scroller?.className).toContain('max-h-')
     expect(scroller?.className).toContain('scroller-thin')
-    // The pinned footer sits outside the scroller so actions stay visible.
+    // Both the long question heading and the options live inside the single bounded scroller.
+    expect(scroller).toContainElement(heading)
+    expect(heading.className).toContain('whitespace-pre-wrap')
+    expect(heading.className).toContain('break-words')
+    // The header (Cancel/Minimize) and footer (Submit) stay pinned outside the scroller.
+    expect(scroller).not.toContainElement(screen.getByRole('button', { name: 'Cancel' }))
+    expect(scroller).not.toContainElement(
+      screen.getByRole('button', { name: 'Minimize questions' })
+    )
     expect(scroller).not.toContainElement(screen.getByRole('button', { name: 'Submit' }))
   })
 

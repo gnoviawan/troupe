@@ -9,6 +9,7 @@ import {
   ArrowLeftRightIcon,
   ArrowRight02Icon,
   ArrowUp02Icon,
+  AtIcon,
   BellIcon,
   Bookmark02Icon,
   BotIcon,
@@ -114,6 +115,7 @@ import {
   MoreHorizontalIcon,
   MusicNote01Icon,
   NetworkIcon,
+  Note01Icon,
   PaletteIcon,
   PanelLeftCloseIcon,
   PanelLeftIcon,
@@ -425,5 +427,7 @@ export const ChatEdit = hugeIcon('ChatEdit', ChatEdit01Icon)
 export const SearchList = hugeIcon('SearchList', SearchList01Icon)
 export const Canvas = hugeIcon('Canvas', CanvasIcon)
 export const CalendarClock = hugeIcon('CalendarClock', CalendarClockIcon)
+export const Note = hugeIcon('Note', Note01Icon)
+export const AtSign = hugeIcon('AtSign', AtIcon)
 export const Folder2 = hugeIcon('Folder2', Folder02Icon)
 export const QrCode = hugeIcon('QrCode', QrCodeIcon)

@@ -14,8 +14,11 @@ use troupe_editor::{Editor, Rope};
 
 use crate::Level;
 
+pub mod html_preview;
+pub mod images;
 pub mod markdown;
 pub mod media;
+pub mod outline;
 
 /// A draft the record kept for a file.
 #[derive(Clone, Debug, PartialEq)]

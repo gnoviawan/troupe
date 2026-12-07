@@ -25,6 +25,11 @@
  *   navigations ARE intercepted (so an offline deep-link boots the cached
  *   shell) but their responses are never stored.
  *
+ * - The Rune web client (/rune, /rune/*) and any `?ui=` switch navigation
+ *   are never intercepted: the server picks the client from the `troupe_ui`
+ *   cookie, so offline they fail like any uncached page instead of showing
+ *   the React shell.
+ *
  * Keys are normalized to the URL pathname (query strings ignored) so
  * ?foo=bar variants share one entry. Cache writes are waitUntil'd so the
  * worker can't terminate mid-put; CacheStorage failures degrade to plain
@@ -37,7 +42,7 @@
  * stored entry is capped at MAX_ASSET_ENTRY_BYTES by Content-Length and the
  * set is trimmed to the newest MAX_ASSET_ENTRIES after every put.
  */
-const CACHE_NAME = 'termul-pwa-v2'
+const CACHE_NAME = 'termul-pwa-v3'
 
 /** Upper bound on cached /assets/* entries kept across deploys. */
 const MAX_ASSET_ENTRIES = 150
@@ -60,6 +65,18 @@ const PRECACHE_URLS = [
   '/icons/pwa-maskable-512.png',
   '/icons/apple-touch-icon.png'
 ]
+
+/**
+ * True for the Rune web client (`/rune`, `/rune/*`) and for a `ui=` client
+ * switch query. The worker leaves both to the network.
+ */
+function isRuneClientRequest(url) {
+  return (
+    url.pathname === '/rune' ||
+    url.pathname.startsWith('/rune/') ||
+    url.searchParams.has('ui')
+  )
+}
 
 /** True iff `pathname` is an allowlisted static path the SW may serve/cache. */
 function isAllowlistedPath(pathname) {
@@ -310,6 +327,12 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url)
   // Same-origin only — cross-origin requests are never touched.
   if (url.origin !== self.location.origin) {
+    return
+  }
+  // The Rune web client and the `?ui=` client switch belong to the server:
+  // it reads the `troupe_ui` cookie and redirects, so the React shell must
+  // never answer them from cache, online or off.
+  if (isRuneClientRequest(url)) {
     return
   }
   // ANY same-origin GET navigation goes network-first, even on a

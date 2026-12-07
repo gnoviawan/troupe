@@ -12,6 +12,7 @@ import {
   docOffsetToDisplayOffset,
   docToDisplayText,
   FILE_PILL_NODE,
+  NOTE_PILL_NODE,
   SKILL_PILL_NODE,
   TOOL_PILL_NODE
 } from '@/lib/composer/doc-to-prompt'
@@ -22,6 +23,7 @@ import { CanvasPill } from './CanvasPillNode'
 import { CommandPill } from './CommandPillNode'
 import { ConversationPill } from './ConversationPillNode'
 import { FilePill } from './FilePillNode'
+import { NotePill } from './NotePillNode'
 import { SelectionContextPill } from './SelectionContextPillNode'
 import { SkillPill } from './SkillPillNode'
 import { ToolPill } from './ToolPillNode'
@@ -97,7 +99,8 @@ const ATOM_PILL_NODES = new Set([
   CONTEXT_PILL_NODE,
   CONVERSATION_PILL_NODE,
   TOOL_PILL_NODE,
-  CANVAS_PILL_NODE
+  CANVAS_PILL_NODE,
+  NOTE_PILL_NODE
 ])
 
 /**
@@ -300,6 +303,7 @@ export function ChatComposerEditor({
         ConversationPill,
         ToolPill,
         CanvasPill,
+        NotePill,
         createComposerKeymap(beforeKeyDownRef),
         Placeholder.configure({
           placeholder: () => placeholderRef.current,
@@ -349,7 +353,7 @@ export function ChatComposerEditor({
           onPasteAttachmentsRef.current?.(event as ClipboardEvent)
           if (event.defaultPrevented) return true
           const text = event.clipboardData?.getData('text/plain') ?? ''
-          if (!/[\uE000\uE004\uE006\uE008\uE00A\uE00C]/.test(text)) return false
+          if (!/[\uE000\uE004\uE006\uE008\uE00A\uE00C\uE00E\uE010]/.test(text)) return false
           event.preventDefault()
           try {
             const parsed = view.state.schema.nodeFromJSON(

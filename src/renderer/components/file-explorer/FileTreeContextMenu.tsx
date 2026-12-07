@@ -36,7 +36,7 @@ interface FileTreeContextMenuContentProps {
   onShowInFileManager: (path: string) => void
 }
 
-const ICON_CLASS = 'mr-2 h-3.5 w-3.5'
+const ICON_CLASS = 'h-3.5 w-3.5'
 
 /**
  * Declarative Radix `<ContextMenuContent>` for a file-tree node.

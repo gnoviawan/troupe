@@ -49,9 +49,9 @@ const CHROME = {
     showText: true
   },
   mobile: {
-    header: 'min-h-14 py-1 pl-1 pr-14',
-    track: 'h-10',
-    segment: 'h-9 min-w-9 justify-center',
+    header: 'min-h-14 py-1 pl-1 pr-2',
+    track: 'h-12',
+    segment: 'h-11 min-w-11 justify-center',
     segmentIcon: 16,
     showText: false
   }

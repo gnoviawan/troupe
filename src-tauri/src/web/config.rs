@@ -10,6 +10,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use crate::brand_env;
+use crate::web::assets::rune::RuneClient;
 use crate::web::auth::WebAuthToken;
 use crate::web::origin::OriginPolicy;
 use crate::web::server_config_file;
@@ -94,34 +95,59 @@ fn env_flag_on(suffix: &str) -> bool {
         .is_some_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "true" | "1"))
 }
 
-/// The Rune bundle directory to serve: the setting must be on AND a directory
-/// named. Either half alone leaves the client off with a startup warning, so
-/// an operator who set only one sees why `/rune/` answers 404.
-fn resolve_rune_web_dir(
-    on: bool,
+/// Whether a `TROUPE_`/`TERMUL_` boolean variable is explicitly off: `false`
+/// or `0`, case-insensitive. Unset and anything else are not.
+fn env_flag_off(suffix: &str) -> bool {
+    brand_env::value(suffix)
+        .is_some_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "false" | "0"))
+}
+
+/// `dir` made absolute against the working directory, so a relative
+/// `--rune-web-dir` names the same bundle for the life of the process.
+fn absolute_rune_web_dir(dir: PathBuf) -> PathBuf {
+    std::path::absolute(&dir).unwrap_or(dir)
+}
+
+/// Which Rune web client to serve (see [`RuneClient`]). The client is on
+/// whenever a bundle exists, the named directory first and then the one a
+/// `rune-web` build embeds. `$TROUPE_EXPERIMENTAL_RUNE_CLIENT=false|0` turns it
+/// off unless `--experimental-rune-client` is passed. A setting that cannot
+/// take effect queues a startup warning, so an operator sees why `/rune/`
+/// answers 404.
+fn resolve_rune_client(
+    flag_on: bool,
+    env_off: bool,
     dir: Option<PathBuf>,
     warnings: &mut Vec<String>,
-) -> Option<PathBuf> {
-    match (on, dir) {
-        (true, Some(dir)) => Some(dir),
-        (true, None) => {
-            warnings.push(
-                "--experimental-rune-client is on but no bundle directory is set \
-                 (--rune-web-dir or $TROUPE_RUNE_WEB_DIR); /rune/ stays off"
-                    .into(),
-            );
-            None
-        }
-        (false, Some(_)) => {
-            warnings.push(
-                "a Rune bundle directory is set but --experimental-rune-client is off \
-                 ($TROUPE_EXPERIMENTAL_RUNE_CLIENT=true enables it); /rune/ stays off"
-                    .into(),
-            );
-            None
-        }
-        (false, None) => None,
+) -> RuneClient {
+    let disabled = env_off && !flag_on;
+    if disabled && dir.is_some() {
+        warnings.push(
+            "a Rune bundle directory is set but $TROUPE_EXPERIMENTAL_RUNE_CLIENT turns the \
+             client off; /rune/ stays off"
+                .into(),
+        );
     }
+    let client = RuneClient::resolve(disabled, dir.map(absolute_rune_web_dir));
+    if flag_on && !client.is_on() {
+        warnings.push(
+            "--experimental-rune-client is on but this build embeds no Rune bundle and no \
+             bundle directory is set (--rune-web-dir or $TROUPE_RUNE_WEB_DIR); /rune/ stays off"
+                .into(),
+        );
+    }
+    client
+}
+
+/// The Rune web client for a host with no CLI (the desktop shared-live and
+/// remote-access hosts, the onboarded server): the same environment rules
+/// as `troupe-server`, so phones on remote access reach `/rune/` when the
+/// build embeds the bundle.
+pub fn rune_client_from_env() -> RuneClient {
+    RuneClient::resolve(
+        env_flag_off("EXPERIMENTAL_RUNE_CLIENT"),
+        trimmed_env_path("RUNE_WEB_DIR").map(absolute_rune_web_dir),
+    )
 }
 
 /// The idle-agent window for the desktop host, which has no CLI.
@@ -573,14 +599,12 @@ pub struct ServerConfig {
     /// [`Self::host`] — a `server-config.json` host always wins the VALUE
     /// while this flag only records that argv carried one.
     pub host_explicit: bool,
-    /// The experimental Rune web client's bundle directory (plan R5),
-    /// served at `/rune/` with `/?ui=rune` redirected there. `Some` only when
-    /// the setting is on (`--experimental-rune-client` /
-    /// `$TROUPE_EXPERIMENTAL_RUNE_CLIENT=true|1`) AND a bundle directory is
-    /// named (`--rune-web-dir` / `$TROUPE_RUNE_WEB_DIR`). `None`, the
-    /// default, answers `/rune/*` with 404 and keeps `/?ui=rune` on the
-    /// React client. The desktop shared-live host always passes `None`.
-    pub rune_web_dir: Option<PathBuf>,
+    /// The experimental Rune web client served at `/rune/`: the bundle
+    /// directory named by `--rune-web-dir` / `$TROUPE_RUNE_WEB_DIR`, else the
+    /// bundle a `rune-web` build embeds. [`RuneClient::Off`] when there is
+    /// none or `$TROUPE_EXPERIMENTAL_RUNE_CLIENT=false` turns it off; then
+    /// `/rune/*` answers 404 and `/?ui=rune` gets the React client.
+    pub rune_client: RuneClient,
 }
 
 impl ServerConfig {
@@ -1069,8 +1093,9 @@ impl ServerConfig {
         });
         let allowed_origins =
             OriginPolicy::from_cli_or_env(allowed_origins_cli).map_err(ParseCliError::Message)?;
-        let rune_web_dir = resolve_rune_web_dir(
+        let rune_client = resolve_rune_client(
             experimental_rune_client || env_flag_on("EXPERIMENTAL_RUNE_CLIENT"),
+            env_flag_off("EXPERIMENTAL_RUNE_CLIENT"),
             rune_web_dir.or_else(|| trimmed_env_path("RUNE_WEB_DIR")),
             &mut deprecation_warnings,
         );
@@ -1168,7 +1193,7 @@ impl ServerConfig {
             allowed_origins,
             explicit_config,
             host_explicit,
-            rune_web_dir,
+            rune_client,
         };
 
         // gh-1105: merge the persisted onboarding file AFTER argv/env/default

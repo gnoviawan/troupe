@@ -10,6 +10,8 @@
 //!   sub-agent profiles; [`profiles`] resolves and applies the profiles,
 //!   and [`agents`] lists the launchable agents.
 //! - [`sinks`] holds the child's filter and watcher sinks.
+//! - [`wake`] holds the per-chat wake mailbox and delivers settled sub-agent
+//!   results to idle root chats.
 //! - [`worktree`] snapshots the parent's state and manages the per-run
 //!   worktree.
 //!
@@ -22,22 +24,33 @@ mod engine;
 mod lifecycle;
 mod profiles;
 mod run;
+mod send;
 mod settings;
 mod sinks;
+mod stored_agents;
+mod task_engine;
+mod tasks;
+mod wake;
 mod worktree;
 
-pub use engine::OrchestratorEngine;
 #[cfg(test)]
 pub(crate) use engine::engine_with_installed;
-#[allow(unused_imports)]
-pub use run::{
-    AgentListing, CallerRef, RunId, RunLookupError, RunState, RunSummary, StartError, StartRequest,
-    StopError, StopOutcome, WaitOutcome,
-};
+pub use engine::OrchestratorEngine;
 #[allow(unused_imports)]
 pub use profiles::{Launchable, ResolvedProfile, SubagentApprovals, SubagentProfile};
 #[allow(unused_imports)]
+pub use run::{
+    AgentListing, CallerRef, MessageParentError, RunId, RunLookupError, RunState, RunSummary,
+    SendError, SendOutcome, SendRequest, StartError, StartRequest, StopError, StopOutcome,
+    WaitOutcome,
+};
+#[allow(unused_imports)]
 pub use settings::{OrchestratorSettings, SettingsInput};
+#[allow(unused_imports)]
+pub use task_engine::TaskCreateError;
+#[allow(unused_imports)]
+pub use tasks::{TaskGraphError, TaskId, TaskSnapshot, TaskSpec, TaskState};
+pub use wake::WakeSink;
 
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
@@ -46,8 +59,16 @@ use tokio::runtime::Handle;
 
 use crate::acp::install::AcpInstallService;
 use crate::acp::manager::AcpManager;
+use crate::web::WsRelaySink;
 
 static INSTALLED: OnceLock<Arc<OrchestratorEngine>> = OnceLock::new();
+
+/// Build the host event sink that wakes parent chats when their sub-agents
+/// settle. Add it to `AcpManager`'s sinks before calling [`install`].
+#[must_use]
+pub fn wake_sink() -> Arc<WakeSink> {
+    WakeSink::new()
+}
 
 /// Build and install the host's engine, and return it. The first call
 /// wins.
@@ -58,19 +79,25 @@ static INSTALLED: OnceLock<Arc<OrchestratorEngine>> = OnceLock::new();
 /// from contexts that hold no runtime (driver threads, `Drop`).
 /// `project_roots` scopes the startup sweep of abandoned subagent
 /// worktrees.
+#[allow(clippy::too_many_arguments)]
 pub fn install(
     manager: Arc<AcpManager>,
+    relay: Arc<WsRelaySink>,
+    wake_sink: Arc<WakeSink>,
     data_dir: PathBuf,
     installed_agents: Option<Arc<AcpInstallService>>,
+    store: Option<Arc<crate::web::store::WebStore>>,
     project_roots: Vec<PathBuf>,
     handle: Handle,
 ) -> Arc<OrchestratorEngine> {
-    let engine = Arc::new(OrchestratorEngine::new(
-        manager,
-        data_dir,
-        installed_agents,
-        handle,
-    ));
+    let host_plan_server = manager.host_plan_server();
+    let mut engine =
+        OrchestratorEngine::new(manager, data_dir, installed_agents, handle).with_relay(relay);
+    engine.store = store;
+    let engine = Arc::new(engine);
+    engine.attach_activity_source();
+    wake_sink.attach(&engine);
+    host_plan_server.set_orchestrator(Arc::clone(&engine));
     worktree::sweep(&engine.handle, project_roots);
     if INSTALLED.set(engine.clone()).is_err() {
         log::warn!("[orchestrator] an engine was already installed");

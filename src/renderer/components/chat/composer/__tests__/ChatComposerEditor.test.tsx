@@ -2,14 +2,21 @@ import { act, render, waitFor } from '@testing-library/react'
 import type { Editor } from '@tiptap/core'
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { canvasToken } from '@/lib/composer/canvas-tokens'
 import {
   displayOffsetToDocOffset,
   docOffsetToDisplayOffset,
   SKILL_PAD_DEFAULT
 } from '@/lib/composer/doc-to-prompt'
+import { noteToken } from '@/lib/composer/note-tokens'
 import { commandToken, fileToken, skillToken } from '@/lib/skill-tokens'
 import { ChatComposerEditor } from '../ChatComposerEditor'
-import { getComposerValue, setComposerValue } from '../chat-composer-test-helpers'
+import {
+  getComposerValue,
+  pressComposerKey,
+  setComposerCaret,
+  setComposerValue
+} from '../chat-composer-test-helpers'
 
 /**
  * Focused editor tests: paste sentinel-token round-trip (spec I/O matrix row 5:
@@ -135,6 +142,55 @@ describe('ChatComposerEditor.handlePaste', () => {
     // The path attr is seeded from getSkillPaths (patch 6: pasted pills get
     // known paths so buildPromptParts doesn't throw "missing a path").
     expect(pill.getAttribute('data-skill-path')).toBe('/abs/SKILL.md')
+  })
+
+  it('pastes a canvas-only clipboard as a canvas pill, not as sentinel text', async () => {
+    const { getByEditor } = mountEditor()
+    await waitFor(() => expect(getByEditor()).toBeTruthy())
+
+    setComposerValue('x ')
+    const editor = getByEditor()
+    const token = canvasToken({ label: 'Hero', ids: ['18446744073709551615'] })
+    act(() => {
+      editor.view.dom.dispatchEvent(pasteEvent(token))
+    })
+
+    await waitFor(() => expect(document.querySelector('[data-canvas-pill="true"]')).toBeTruthy())
+    const pill = document.querySelector('[data-canvas-pill="true"]') as HTMLElement
+    expect(pill.getAttribute('data-canvas-ids')).toBe('18446744073709551615')
+    expect(getComposerValue()).toContain(token)
+  })
+
+  it('pastes a note-only clipboard as a note pill, not as sentinel text', async () => {
+    const { getByEditor } = mountEditor()
+    await waitFor(() => expect(getByEditor()).toBeTruthy())
+
+    setComposerValue('x ')
+    const editor = getByEditor()
+    const token = noteToken({ label: 'Retry backs off', noteId: 'note-1' })
+    act(() => {
+      editor.view.dom.dispatchEvent(pasteEvent(token))
+    })
+
+    await waitFor(() => expect(document.querySelector('[data-note-pill="true"]')).toBeTruthy())
+    expect(document.querySelector('[data-note-pill="true"]')?.getAttribute('data-note-id')).toBe(
+      'note-1'
+    )
+    expect(getComposerValue()).toContain(token)
+  })
+
+  it('removes a note pill and its trailing space with one Backspace, like other pills', async () => {
+    const { getByEditor } = mountEditor()
+    await waitFor(() => expect(getByEditor()).toBeTruthy())
+    const token = noteToken({ label: 'Retry backs off', noteId: 'note-1' })
+    setComposerValue(`a ${token} `)
+    await waitFor(() => expect(document.querySelector('[data-note-pill="true"]')).toBeTruthy())
+    setComposerCaret(`a ${token} `.length)
+
+    pressComposerKey('Backspace')
+
+    await waitFor(() => expect(getComposerValue()).toBe('a '))
+    expect(document.querySelector('[data-note-pill="true"]')).toBeNull()
   })
 
   it('falls through to plain-text paste on a malformed (unclosed) sentinel clipboard without throwing', async () => {

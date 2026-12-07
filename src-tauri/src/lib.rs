@@ -10,6 +10,7 @@ pub mod automation;
 // TROUPE_* environment variables with the TERMUL_* names as a fallback.
 pub mod brand_env;
 mod browser_automation;
+mod browser_host;
 mod browser_tab_manager;
 mod browser_tab_permissions;
 mod browser_tab_saved_grants;
@@ -17,6 +18,10 @@ mod browser_tab_saved_grants;
 // unconditionally so the standalone `termul-server` mounts the same routes.
 pub mod canvas;
 mod commands;
+// Local Computer Use (Troupe Comu): runtime-neutral policy + ComuHost trait
+// shared with web routes; DesktopComuHost is registered only in desktop setup.
+pub mod comu;
+mod comu_screen_overlay;
 // One host per durable path (AD-14): sidecar `File::try_lock` locks taken before
 // any store opens. Tauri-free so the desktop and `termul-server` share it.
 pub mod data_lock;
@@ -25,6 +30,8 @@ pub mod data_lock;
 pub mod diagnostics;
 mod exit_cleanup;
 mod git_remote;
+// Returns freed heap to the OS after large history reads (#2251).
+mod heap_trim;
 // GitHub issues & PRs through the host `gh` CLI; shared by the Tauri commands
 // and the `/github/*` web routes.
 mod github;
@@ -33,10 +40,20 @@ mod html_preview;
 // NTFS directory junctions (worktree symlink fallback, Claude account linker).
 #[cfg(windows)]
 mod junction;
+// Removes a leftover pre-rename (0.4.x) install on Windows startup (#2156).
+mod legacy_uninstall;
 mod logging;
+// Renames a macOS bundle still installed as "Termul Manager.app" to
+// "Troupe.app" at start; pure decisions tested on every CI platform.
+mod macos_bundle_name;
+#[cfg(test)]
+mod macos_bundle_name_tests;
 pub mod mcp_catalog;
 mod media_bytes;
 mod migrations;
+// macOS: lift WKWebView's 60 fps pacing so the UI runs at the panel's rate.
+#[cfg(target_os = "macos")]
+mod native_frame_rate;
 mod path_validation;
 // Console-window hiding + Windows kill-on-close Job Objects for spawned processes.
 mod link_preview;
@@ -44,6 +61,7 @@ mod process_util;
 mod project_icon;
 mod pty;
 mod remote;
+mod rune_handoff;
 mod secure_storage;
 // Opt-in `termul-server` self-update subsystem. The library module itself is
 // intentionally NOT feature-gated so its full test suite — including signature
@@ -66,6 +84,11 @@ mod ssh;
 mod trackers;
 mod updater_api;
 pub mod web;
+// WebKitGTK renderer opt-out for NVIDIA + Wayland (issue #2400); the pure
+// decision logic is tested on every CI platform.
+mod webkit_dmabuf;
+#[cfg(test)]
+mod webkit_dmabuf_tests;
 mod window_chrome;
 // Main-window show safety net + Wayland detection (gh-719).
 mod window_visibility;
@@ -203,6 +226,7 @@ pub use acp::claude_admin;
 pub use acp::claude_limit;
 pub use acp::codex_admin;
 pub use acp::codex_limit;
+pub use acp::thread_control;
 pub use acp::worker_chats;
 // Codex Account store (PR1). The desktop and `troupe-server` reach it through
 // `AcpManager`; this re-export keeps the secret-free types part of the host
@@ -242,6 +266,7 @@ pub mod conformance_support {
     pub use crate::browser_tab_manager::{BrowserBounds, BrowserTabManager};
 }
 pub use pty::PtyManager;
+pub use remote::tunnel_config::TunnelMode;
 pub use trackers::{CwdTracker, ExitCodeTracker, GitTracker, TerminalEventHub};
 use web::{PermissionRendezvous, ProjectRegistry, QuestionRendezvous, WsRelaySink};
 
@@ -534,14 +559,6 @@ fn is_shell_available(shell_path: &str) -> bool {
     {
         Path::new(shell_path).exists()
     }
-}
-
-/// Register default application migrations
-///
-/// This function is called during app setup to register all known migrations.
-/// Add new migrations here as the application schema evolves.
-fn register_default_migrations(_manager: &MigrationManager) {
-    // Intentionally left empty until real migrations are implemented.
 }
 
 fn get_main_webview_window<R: tauri::Runtime>(
@@ -1168,7 +1185,6 @@ static RESTART_AFTER_CLEANUP: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
 /// True once an exit (quit or recovery restart) has claimed the cleanup path.
-#[cfg(target_os = "windows")]
 pub(crate) fn exit_cleanup_in_progress() -> bool {
     CLEANUP_IN_PROGRESS.load(std::sync::atomic::Ordering::SeqCst)
 }
@@ -1194,7 +1210,11 @@ pub(crate) fn request_restart_after_cleanup(app: &tauri::AppHandle) -> bool {
 /// requested, otherwise exits with code 0. `CLEANUP_DONE` is already set, so
 /// the `ExitRequested` either call raises returns early.
 fn finish_exit(app: &tauri::AppHandle) {
-    if RESTART_AFTER_CLEANUP.load(std::sync::atomic::Ordering::SeqCst) {
+    if rune_handoff::relaunch_requested() {
+        // The switch to Rune: start again once this process ends, and hand off there.
+        rune_handoff::relaunch();
+        app.exit(0);
+    } else if RESTART_AFTER_CLEANUP.load(std::sync::atomic::Ordering::SeqCst) {
         log::warn!("[exit] cleanup finished; relaunching (restart requested)");
         app.request_restart();
     } else {
@@ -1214,6 +1234,38 @@ pub fn run() {
     // Install the panic hook before anything can panic so Rust panics are
     // captured to the log file with a backtrace (issue #244).
     logging::install_panic_hook();
+    // Before anything can spawn a thread: `set_var` is unsound while another
+    // thread may read the environment (a DNS lookup through `ToSocketAddrs`
+    // is such a read), and `rune_handoff::at_startup` spawns its updater
+    // without joining it. Also before any webview exists (issue #2400). The
+    // Rune child inherits the variable; Rune has no WebKit and ignores it.
+    let webkit_dmabuf_disabled = webkit_dmabuf::apply();
+    // Before Tauri builds anything: a device that chose Rune starts it and ends here, with no
+    // window (rune_handoff).
+    let context: tauri::Context<tauri::Wry> = app_context();
+    // Before rune_handoff, which hands the Rune child this binary's path: a
+    // bundle still named "Termul Manager.app" is renamed and started again
+    // from "Troupe.app", and this process ends here.
+    let app_identifier = context.config().identifier.clone();
+    let bundle_rename = macos_bundle_name::apply(&app_identifier);
+    if bundle_rename.ends_startup() {
+        macos_bundle_name::record_without_logger(&bundle_rename, &app_identifier);
+        return;
+    }
+    let updater_pubkey = context
+        .config()
+        .plugins
+        .0
+        .get("updater")
+        .and_then(|updater| updater.get("pubkey"))
+        .and_then(|key| key.as_str());
+    if let rune_handoff::Startup::Exit =
+        rune_handoff::at_startup(&context.config().identifier, updater_pubkey)
+    {
+        // The logger never starts on this path.
+        macos_bundle_name::record_without_logger(&bundle_rename, &app_identifier);
+        return;
+    }
     // Before any webview exists: the engines read these at creation.
     let engine_scrub = host_perimeter::scrub_engine_debug_env();
 
@@ -1332,6 +1384,15 @@ pub fn run() {
             // Startup diagnostic banner (issue #244): version, OS/arch, build
             // channel, session id, and resolved log path on a single line.
             logging::log_startup_banner(&handle);
+            let remote_policy = web::host_policy::load_at_startup();
+            log::info!(
+                "administrator remote-access policy active: {}",
+                remote_policy.as_str()
+            );
+            // A leftover 0.4.x uninstaller can delete the shared agent
+            // history through the account junctions (#2156).
+            #[cfg(windows)]
+            legacy_uninstall::spawn_remove_legacy_install();
             brand_env::flush_deprecations();
             for key in &engine_scrub.changed {
                 log::warn!("[perimeter] removed engine debug setting from the environment: {key}");
@@ -1340,6 +1401,13 @@ pub fn run() {
             if engine_scrub.engine_debug_kept {
                 log::warn!(
                     "[perimeter] WebView2 debug port left enabled by the dev opt-in; any local process can drive this app. Debug builds only."
+                );
+            }
+            macos_bundle_name::log_outcome(&bundle_rename, &app_identifier);
+            if webkit_dmabuf_disabled {
+                log::info!(
+                    "[webkit] {}=1 set: proprietary NVIDIA module with a Wayland session (issue #2400)",
+                    webkit_dmabuf::DISABLE_VAR
                 );
             }
 
@@ -1451,6 +1519,7 @@ pub fn run() {
                     if let Err(e) = window.set_title_bar_style(tauri::TitleBarStyle::Overlay) {
                         log::warn!("[macOS] Failed to set overlay title bar style: {}", e);
                     }
+                    native_frame_rate::unlock_native_refresh_rate(&window);
                 }
             }
             #[cfg(not(target_os = "macos"))]
@@ -1756,6 +1825,7 @@ pub fn run() {
             let (codex_limit, codex_limit_inbox) = acp::codex_limit::CodexLimitHandle::channel();
             let (antigravity_limit, antigravity_limit_inbox) =
                 acp::antigravity_limit::AntigravityLimitHandle::channel();
+            let orchestrator_wake = acp::orchestrator::wake_sink();
             let (ws_relay, acp_manager) = match &session_persistence {
                 Some(persistence) => {
                     let relay = Arc::new(WsRelaySink::with_persistence(
@@ -1769,6 +1839,7 @@ pub fn run() {
                                 claude_limit.sink(),
                                 codex_limit.sink(),
                                 antigravity_limit.sink(),
+                                orchestrator_wake.clone(),
                             ],
                             Arc::clone(persistence),
                             Arc::clone(&claude_agent_service),
@@ -1787,6 +1858,7 @@ pub fn run() {
                                 claude_limit.sink(),
                                 codex_limit.sink(),
                                 antigravity_limit.sink(),
+                                orchestrator_wake.clone(),
                             ],
                             Arc::clone(&claude_agent_service),
                             Arc::clone(&codex_agent_service),
@@ -1823,6 +1895,13 @@ pub fn run() {
                 &ws_relay,
                 tauri::async_runtime::handle().inner(),
             );
+            acp::thread_control::install(
+                &acp_manager,
+                &ws_relay,
+                tauri::async_runtime::handle().inner(),
+            );
+            web::troupe_mcp::control::install(&app_data_dir, true);
+            tauri::async_runtime::spawn(web::troupe_mcp::control::sync());
             // Attach the permission and question rendezvous: every `/ws` client
             // (the desktop renderer's channel, a phone, a browser) answers
             // `acp:permission_request` and structured questions through them.
@@ -1879,8 +1958,11 @@ pub fn run() {
                 .collect();
             acp::orchestrator::install(
                 Arc::clone(&acp_manager),
+                Arc::clone(&ws_relay),
+                orchestrator_wake,
                 app_data_dir.clone(),
                 acp_install_service.clone(),
+                Some(handle.state::<remote::SharedLiveData>().store.clone()),
                 sweep_roots,
                 tauri::async_runtime::handle().inner().clone(),
             );
@@ -1954,12 +2036,16 @@ pub fn run() {
             }
             let project_of: browser_automation::core::ProjectResolver = {
                 let persistence = session_persistence.clone();
-                Arc::new(move |session_id| {
-                    persistence
-                        .as_ref()
-                        .and_then(|p| p.metadata(session_id).ok())
-                        .and_then(|m| m.project_id)
-                        .unwrap_or_else(|| acp::session_persistence::UNASSIGNED_PROJECT_ID.to_string())
+                Arc::new(move |session_id| match persistence.as_ref() {
+                    Some(p) => match p.metadata(session_id) {
+                        Ok(meta) => meta.project_id.unwrap_or_else(|| {
+                            acp::session_persistence::UNASSIGNED_PROJECT_ID.to_string()
+                        }),
+                        // Lookup failed: return empty string so neither Browser nor Comu
+                        // persists a project-scoped approval into the shared unassigned bucket.
+                        Err(_) => String::new(),
+                    },
+                    None => String::new(),
                 })
             };
             let root_of: browser_automation::core::RootResolver = {
@@ -1975,6 +2061,23 @@ pub fn run() {
                     }
                 })
             };
+            let comu_policy_service = {
+                let comu_policy_root = handle
+                    .path()
+                    .app_data_dir()
+                    .map_err(|e| format!("comu policy: app_data_dir: {e}"))?
+                    .join("comu-policy");
+                let service = Arc::new(comu::policy::ComuPolicyService::new(
+                    comu_policy_root,
+                    vec![ws_relay.clone()],
+                ));
+                comu::policy::install(Arc::clone(&service));
+                app.manage(Arc::clone(&service));
+                service
+            };
+            let comu_tickets = Arc::clone(&host_tickets);
+            let comu_project_of = Arc::clone(&project_of);
+
             let browser_host = browser_automation::DesktopBrowserHost::new(
                 handle.clone(),
                 browser_tab_manager.clone(),
@@ -1992,6 +2095,29 @@ pub fn run() {
             profile_control.attach(browser_host.profile_control());
             browser_automation::set_browser_host(browser_host);
 
+            let _ = troupe_comu_engine::ComuEngine::attach_macos_overlay_on_main_thread();
+            match comu::host::DesktopComuHost::new(
+                troupe_comu_engine::ComuEngineOptions {
+                    host_bundle_id: Some(handle.config().identifier.clone()),
+                    ..troupe_comu_engine::ComuEngineOptions::default()
+                },
+                vec![ws_relay.clone()],
+                comu_tickets,
+                comu_policy_service,
+                comu_project_of,
+            ) {
+                Ok(comu_host) => {
+                    comu_host.install_screen_indicator(comu_screen_overlay::ScreenOverlay::new(
+                        handle.clone(),
+                    ));
+                    comu::set_comu_host(comu_host);
+                    log::info!("[comu] desktop Computer Use host registered");
+                }
+                Err(error) => {
+                    log::error!("[comu] failed to initialize desktop Computer Use host: {error}");
+                }
+            }
+
             app.manage(Arc::clone(&acp_manager));
             app.manage(Arc::clone(&ws_relay));
 
@@ -2005,11 +2131,12 @@ pub fn run() {
                 web::AppState::desktop_local(web::router::DesktopLocalParts {
                     acp: acp_manager,
                     pty: pty_manager.clone(),
-                    relay: ws_relay,
+                    relay: Arc::clone(&ws_relay),
                     registry: Arc::clone(&project_registry),
                     acp_catalog: acp_catalog_service.clone(),
                     acp_install: acp_install_service.clone(),
                     store: handle.state::<remote::SharedLiveData>().store.clone(),
+                    remote_auth_dir: Some(handle.state::<remote::SharedLiveData>().data_dir.clone()),
                 }),
             ));
 
@@ -2032,48 +2159,22 @@ pub fn run() {
             let migration_manager = Arc::new(MigrationManager::new(handle.clone()));
             app.manage(migration_manager.clone());
 
-            // Create Remote Server State
+            // Create Remote Server State. The same object is the desktop
+            // shared-live route source for host-local `pairing.create`: while
+            // sharing is stopped (or its tunnel URL has not arrived) it yields
+            // no route; once attached it yields the public share URL whose
+            // bearer fragment `pairing_url` replaces with the one-time code.
             let remote_state = Arc::new(RemoteServerState::new());
+            let pairing_routes: Arc<dyn web::sink::PairingRouteProvider> = remote_state.clone();
+            ws_relay.set_pairing_route_provider(Some(pairing_routes));
             app.manage(remote_state);
 
             // Register default migrations
-            register_default_migrations(migration_manager.as_ref());
+            migrations::register_default_migrations(migration_manager.as_ref());
 
-            let migration_result = migration_manager.run_migrations();
-            let mut migration_failures = Vec::new();
-
-            if !migration_result.success {
-                migration_failures.push(
-                    migration_result
-                        .error
-                        .clone()
-                        .unwrap_or_else(|| "unknown migration error".to_string()),
-                );
-            }
-
-            if let Some(results) = migration_result.data.as_ref() {
-                for result in results.iter().filter(|result| !result.success) {
-                    migration_failures.push(format!(
-                        "Migration {} failed: {}",
-                        result.version,
-                        result.error.as_deref().unwrap_or("unknown migration error")
-                    ));
-                }
-
-                if migration_failures.is_empty() && !results.is_empty() {
-                    log::info!(
-                        "Completed {} data migration(s) during startup",
-                        results.len()
-                    );
-                }
-            }
-
-            if !migration_failures.is_empty() {
-                let failure_message = format!(
-                    "Data migration startup failed:\n{}",
-                    migration_failures.join("\n")
-                );
-
+            if let Err(failure_message) =
+                migrations::run_startup_migrations(migration_manager.as_ref())
+            {
                 let _ = app.emit("startup-migration-failed", failure_message.clone());
                 log::error!("{}", failure_message);
 
@@ -2159,6 +2260,11 @@ pub fn run() {
         .invoke_handler(host_perimeter::main_webview_only(tauri::generate_handler![
             // OS notification with click-to-focus (issue #865)
             commands::notification_show,
+            // The per-device switch to the Rune desktop app (rune_handoff)
+            rune_handoff::rune_handoff_status,
+            rune_handoff::rune_handoff_take_notice,
+            rune_handoff::rune_handoff_install,
+            rune_handoff::rune_handoff_switch,
             // Desktop `/ws` carrier over a Tauri `ipc::Channel`
             web::ws::channel::commands::ws_channel_open,
             web::ws::channel::commands::ws_channel_send,
@@ -2204,6 +2310,17 @@ pub fn run() {
             commands::browser_policy_get_app,
             commands::browser_policy_apply_project,
             commands::browser_policy_apply_app,
+            commands::troupe_mcp_get_status,
+            commands::troupe_mcp_update_settings,
+            commands::troupe_mcp_forget_client,
+            // Troupe Comu (local Computer Use, main webview only)
+            commands::comu_policy_get_app,
+            commands::comu_policy_apply_app,
+            commands::comu_policy_get_project,
+            commands::comu_policy_apply_project,
+            commands::comu_permissions_status,
+            commands::comu_request_permission,
+            commands::comu_stop,
             // Automations (main webview only)
             commands::automation_list,
             commands::automation_get,
@@ -2452,7 +2569,7 @@ pub fn run() {
             commands::html_preview_update,
             commands::html_preview_close,
         ]))
-        .build(app_context())
+        .build(context)
         .expect("error while building tauri application");
 
     app.run(|app_handle, event| {

@@ -1,0 +1,386 @@
+//! The handoff's four cases (a bad signature keeps the old install, two fast exits flip the
+//! choice to react, a repeated install is a no-op, a missing install falls back to react),
+//! plus the unpacker's refusals and the choice file's round trip.
+//!
+//! The fixtures are signed with a throwaway key (`fixtures/test.key.pub`); its secret key is
+//! not kept. `good.tar.gz` holds Unix names and `good.zip` Windows names, so each OS installs
+//! the one its unpacker accepts.
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::Duration;
+
+use sha2::{Digest, Sha256};
+
+use super::install::{self, Asset, Installed};
+use super::*;
+
+const TEST_PUBKEY: &str = include_str!("fixtures/test.key.pub");
+
+fn archive() -> (&'static [u8], &'static str, &'static str) {
+    if cfg!(windows) {
+        (
+            include_bytes!("fixtures/good.zip"),
+            include_str!("fixtures/good.zip.sig"),
+            "zip",
+        )
+    } else {
+        (
+            include_bytes!("fixtures/good.tar.gz"),
+            include_str!("fixtures/good.tar.gz.sig"),
+            "tar.gz",
+        )
+    }
+}
+
+fn asset_for(version: &str, bytes: &[u8], signature: &str, ext: &str) -> Asset {
+    let platform = install::platform_key().unwrap_or("linux-x64");
+    Asset {
+        file: format!("troupe-rune-{version}-{platform}.{ext}"),
+        url: format!("https://github.com/gnoviawan/troupe/releases/download/nightly/troupe-rune-{version}-{platform}.{ext}"),
+        sha256: Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect(),
+        size: bytes.len() as u64,
+        signature: signature.to_owned(),
+    }
+}
+
+fn key() -> minisign_verify::PublicKey {
+    crate::server_update::resolve_public_key(TEST_PUBKEY).expect("test key")
+}
+
+fn install_good(root: &Path, version: &str) -> anyhow::Result<Installed> {
+    let (bytes, sig, ext) = archive();
+    install::install(
+        root,
+        version,
+        &asset_for(version, bytes, sig, ext),
+        bytes,
+        &key(),
+    )
+}
+
+#[test]
+fn verifies_and_installs_a_signed_archive() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("rune");
+    assert_eq!(install_good(&root, "9.9.1").unwrap(), Installed::New);
+    assert!(install::is_installed(&root, "9.9.1"));
+    assert!(root.join("9.9.1").join(install::rune_exe_name()).is_file());
+    assert_eq!(install::installed_versions(&root), vec!["9.9.1".to_owned()]);
+    // No staging folder is left behind.
+    let names: Vec<_> = fs::read_dir(&root)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name())
+        .collect();
+    assert_eq!(names.len(), 1);
+}
+
+#[test]
+fn a_bad_signature_keeps_the_old_install() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("rune");
+    install_good(&root, "9.9.1").unwrap();
+
+    let (bytes, _, ext) = archive();
+    // A real minisign signature over other bytes (the other fixture).
+    let wrong_sig = if cfg!(windows) {
+        include_str!("fixtures/good.tar.gz.sig")
+    } else {
+        include_str!("fixtures/good.zip.sig")
+    };
+    let asset = asset_for("9.9.2", bytes, wrong_sig, ext);
+    let err = install::install(&root, "9.9.2", &asset, bytes, &key()).unwrap_err();
+    assert!(format!("{err:#}").contains("signature"), "{err:#}");
+    assert!(!root.join("9.9.2").exists());
+    assert_eq!(install::installed_versions(&root), vec!["9.9.1".to_owned()]);
+
+    // Tampered bytes fail on the sha256 before the signature.
+    let mut tampered = bytes.to_vec();
+    tampered[10] ^= 0xff;
+    let mut asset = asset_for("9.9.2", bytes, archive().1, ext);
+    asset.size = tampered.len() as u64;
+    let err = install::install(&root, "9.9.2", &asset, &tampered, &key()).unwrap_err();
+    assert!(format!("{err:#}").contains("sha256"), "{err:#}");
+    assert_eq!(install::installed_versions(&root), vec!["9.9.1".to_owned()]);
+}
+
+#[test]
+fn a_repeated_install_of_the_same_version_is_a_no_op() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("rune");
+    assert_eq!(install_good(&root, "9.9.1").unwrap(), Installed::New);
+    let exe = root.join("9.9.1").join(install::rune_exe_name());
+    let before = fs::metadata(&exe).unwrap().modified().unwrap();
+    assert_eq!(install_good(&root, "9.9.1").unwrap(), Installed::Already);
+    assert_eq!(fs::metadata(&exe).unwrap().modified().unwrap(), before);
+    // Even bytes that would fail the checks are not looked at again.
+    let (bytes, sig, ext) = archive();
+    let asset = asset_for("9.9.1", bytes, sig, ext);
+    assert_eq!(
+        install::install(&root, "9.9.1", &asset, b"garbage", &key()).unwrap(),
+        Installed::Already
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn the_unpacker_refuses_traversal_and_links() {
+    for fixture in [
+        &include_bytes!("fixtures/traversal.tar.gz")[..],
+        &include_bytes!("fixtures/symlink.tar.gz")[..],
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let err = install::unpack(fixture, false, dir.path()).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("outside its root")
+                || format!("{err:#}").contains("not a regular file"),
+            "{err:#}"
+        );
+        assert!(!dir.path().parent().unwrap().join("troupe-rune").exists());
+    }
+}
+
+#[test]
+fn versions_are_plain_semver() {
+    for ok in ["0.6.117", "1.2.3-nightly.20261203.1.gabc", "10.0.0-rc.1"] {
+        assert!(install::is_version(ok), "{ok}");
+    }
+    for bad in [
+        "../1.2.3",
+        "1.2",
+        "1.2.3/..",
+        "1.2.3-..",
+        "1.2.3-a/b",
+        "",
+        "1.2.3-",
+    ] {
+        assert!(!install::is_version(bad), "{bad}");
+    }
+}
+
+#[test]
+fn the_choice_round_trips_and_defaults_to_react() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(read_choice(dir.path()), UiChoice::default());
+    let choice = UiChoice {
+        client: Client::Rune,
+        rune_version: Some("9.9.1".into()),
+        failed_starts: 1,
+    };
+    write_choice(dir.path(), &choice).unwrap();
+    let text = fs::read_to_string(choice_path(dir.path())).unwrap();
+    assert!(text.contains("\"client\": \"rune\""), "{text}");
+    assert!(text.contains("\"runeVersion\": \"9.9.1\""), "{text}");
+    assert!(text.contains("\"failedStarts\": 1"), "{text}");
+    assert_eq!(read_choice(dir.path()), choice);
+    // A file from a newer build with an unknown client reads as React.
+    fs::write(choice_path(dir.path()), r#"{"client":"gpui","extra":true}"#).unwrap();
+    assert_eq!(read_choice(dir.path()).client, Client::React);
+    fs::write(choice_path(dir.path()), "not json").unwrap();
+    assert_eq!(read_choice(dir.path()), UiChoice::default());
+}
+
+/// A spawner that plays back scripted starts: `Some(false)` ends at once with a failure,
+/// `None` keeps running past the watch.
+struct Script {
+    starts: VecDeque<Option<bool>>,
+    spawned: Rc<RefCell<Vec<PathBuf>>>,
+}
+
+struct Scripted(Option<bool>);
+
+impl Running for Scripted {
+    fn wait_for(&mut self, _limit: Duration) -> Option<bool> {
+        self.0
+    }
+}
+
+impl Spawner for Script {
+    fn spawn(&mut self, exe: &Path) -> std::io::Result<Box<dyn Running>> {
+        self.spawned.borrow_mut().push(exe.to_path_buf());
+        let next = self.starts.pop_front().expect("an unexpected start");
+        Ok(Box::new(Scripted(next)))
+    }
+}
+
+fn script(starts: &[Option<bool>]) -> (Script, Rc<RefCell<Vec<PathBuf>>>) {
+    let spawned = Rc::new(RefCell::new(Vec::new()));
+    (
+        Script {
+            starts: starts.iter().copied().collect(),
+            spawned: spawned.clone(),
+        },
+        spawned,
+    )
+}
+
+fn choose_rune(data_dir: &Path, version: Option<&str>) {
+    write_choice(
+        data_dir,
+        &UiChoice {
+            client: Client::Rune,
+            rune_version: version.map(str::to_owned),
+            failed_starts: 0,
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn two_fast_exits_flip_the_choice_to_react() {
+    let dir = tempfile::tempdir().unwrap();
+    install_good(&rune_root(dir.path()), "9.9.1").unwrap();
+    choose_rune(dir.path(), Some("9.9.1"));
+    let (mut spawner, spawned) = script(&[Some(false), Some(false)]);
+    let outcome = hand_off(dir.path(), &mut spawner, Duration::ZERO);
+    assert_eq!(outcome, Outcome::OpenReact(Some(Fallback::Failed)));
+    assert_eq!(spawned.borrow().len(), 2);
+    let choice = read_choice(dir.path());
+    assert_eq!(choice.client, Client::React);
+    assert_eq!(choice.failed_starts, 0);
+    // The install stays, for a later try.
+    assert!(install::is_installed(&rune_root(dir.path()), "9.9.1"));
+    // The next start opens React without starting Rune.
+    let (mut spawner, spawned) = script(&[]);
+    assert_eq!(
+        hand_off(dir.path(), &mut spawner, Duration::ZERO),
+        Outcome::OpenReact(None)
+    );
+    assert!(spawned.borrow().is_empty());
+}
+
+#[test]
+fn one_fast_exit_retries_and_a_run_clears_the_count() {
+    let dir = tempfile::tempdir().unwrap();
+    install_good(&rune_root(dir.path()), "9.9.1").unwrap();
+    choose_rune(dir.path(), Some("9.9.1"));
+    let (mut spawner, spawned) = script(&[Some(false), None]);
+    let outcome = hand_off(dir.path(), &mut spawner, Duration::ZERO);
+    assert_eq!(
+        outcome,
+        Outcome::HandedOff {
+            version: "9.9.1".into()
+        }
+    );
+    assert_eq!(spawned.borrow().len(), 2);
+    let choice = read_choice(dir.path());
+    assert_eq!((choice.client, choice.failed_starts), (Client::Rune, 0));
+}
+
+#[test]
+fn a_missing_install_falls_back_to_react() {
+    let dir = tempfile::tempdir().unwrap();
+    choose_rune(dir.path(), Some("9.9.1"));
+    let (mut spawner, spawned) = script(&[]);
+    let outcome = hand_off(dir.path(), &mut spawner, Duration::ZERO);
+    assert_eq!(outcome, Outcome::OpenReact(Some(Fallback::Missing)));
+    assert!(spawned.borrow().is_empty());
+    assert_eq!(read_choice(dir.path()).client, Client::React);
+}
+
+#[test]
+fn a_newer_install_runs_first_and_replaces_the_old_once_it_starts() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = rune_root(dir.path());
+    install_good(&root, "9.9.1").unwrap();
+    install_good(&root, "9.9.2").unwrap();
+    choose_rune(dir.path(), Some("9.9.1"));
+    let (mut spawner, spawned) = script(&[None]);
+    let outcome = hand_off(dir.path(), &mut spawner, Duration::ZERO);
+    assert_eq!(
+        outcome,
+        Outcome::HandedOff {
+            version: "9.9.2".into()
+        }
+    );
+    assert!(spawned.borrow()[0].starts_with(root.join("9.9.2")));
+    assert_eq!(
+        read_choice(dir.path()).rune_version.as_deref(),
+        Some("9.9.2")
+    );
+    assert_eq!(install::installed_versions(&root), vec!["9.9.2".to_owned()]);
+}
+
+#[test]
+fn a_newer_install_that_fails_goes_and_the_old_one_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = rune_root(dir.path());
+    install_good(&root, "9.9.1").unwrap();
+    install_good(&root, "9.9.2").unwrap();
+    choose_rune(dir.path(), Some("9.9.1"));
+    let (mut spawner, spawned) = script(&[Some(false), None]);
+    let outcome = hand_off(dir.path(), &mut spawner, Duration::ZERO);
+    assert_eq!(
+        outcome,
+        Outcome::HandedOff {
+            version: "9.9.1".into()
+        }
+    );
+    assert!(spawned.borrow()[1].starts_with(root.join("9.9.1")));
+    assert_eq!(install::installed_versions(&root), vec!["9.9.1".to_owned()]);
+}
+
+#[test]
+fn a_react_choice_starts_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    install_good(&rune_root(dir.path()), "9.9.1").unwrap();
+    let (mut spawner, spawned) = script(&[]);
+    assert_eq!(
+        hand_off(dir.path(), &mut spawner, Duration::ZERO),
+        Outcome::OpenReact(None)
+    );
+    assert!(spawned.borrow().is_empty());
+}
+
+#[test]
+fn a_local_manifest_installs_from_beside_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (bytes, sig, ext) = archive();
+    let platform = install::platform_key().unwrap_or("linux-x64");
+    let asset = asset_for("9.9.1", bytes, sig, ext);
+    fs::write(dir.path().join(&asset.file), bytes).unwrap();
+    let manifest = serde_json::json!({
+        "schema": 1,
+        "version": "9.9.1",
+        "pub_date": "2026-12-03T00:00:00Z",
+        "platforms": { platform: {
+            "file": asset.file, "url": asset.url, "sha256": asset.sha256,
+            "size": asset.size, "signature": asset.signature,
+        }},
+    });
+    let manifest_path = dir.path().join("rune-nightly.json");
+    fs::write(&manifest_path, manifest.to_string()).unwrap();
+    let source = install::Source::File(manifest_path);
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let parsed = rt.block_on(install::fetch_manifest(&source)).unwrap();
+    let asset = parsed.asset(platform).unwrap().clone();
+    let fetched = rt
+        .block_on(install::fetch_archive(&source, &asset))
+        .unwrap();
+    let root = dir.path().join("rune");
+    assert_eq!(
+        install::install(&root, &parsed.version, &asset, &fetched, &key()).unwrap(),
+        Installed::New
+    );
+}
+
+#[test]
+fn the_release_source_refuses_archives_off_the_project() {
+    let (bytes, sig, ext) = archive();
+    let mut asset = asset_for("9.9.1", bytes, sig, ext);
+    asset.url = "https://example.com/troupe-rune.tar.gz".into();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    assert!(rt
+        .block_on(install::fetch_archive(&install::Source::Release, &asset))
+        .is_err());
+}

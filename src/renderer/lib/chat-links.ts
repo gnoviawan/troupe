@@ -8,8 +8,8 @@
 export type LinkSegment = { kind: 'text'; text: string } | { kind: 'link'; url: string }
 
 // Stops at whitespace, quotes, angle brackets and the private-use sentinel
-// range the message tokens use (U+E000–U+E00F).
-const URL_RE = /\bhttps?:\/\/[^\s<>"'`\uE000-\uE00F]+/gi
+// range the message tokens use (U+E000–U+E011).
+const URL_RE = /\bhttps?:\/\/[^\s<>"'`\uE000-\uE011]+/gi
 const TRAILING_PUNCT = '.,;:!?…'
 
 const PAIRS: Record<string, string> = { ')': '(', ']': '[', '}': '{' }

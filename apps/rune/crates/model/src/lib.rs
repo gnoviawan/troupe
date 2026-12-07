@@ -8,19 +8,45 @@
 //! stays on the client and which the server already owns.
 
 pub mod acp;
+pub mod automations;
+pub mod browser;
+pub mod bug_report;
+pub mod chat_activity;
+pub mod chat_media;
 pub mod chats;
+pub mod compact;
 pub mod editor;
 pub mod explorer;
+pub mod file_links;
 pub mod git;
+pub mod github;
+pub mod import_chats;
+pub mod link_previews;
+pub mod new_project;
+pub mod notify;
+pub mod note_markdown;
+pub mod notes;
 pub mod overlay;
 pub mod persistence;
+pub mod phone_shell;
 pub mod prefs;
 pub mod projects;
+pub mod prompt_history;
+pub mod rail_peek;
+pub mod remote;
+pub mod selector;
 pub mod settings;
+pub mod setup;
 pub mod shell_layout;
 pub mod shortcuts;
+pub mod snapshots;
+pub mod ssh;
 pub mod terminal;
+pub mod whats_new;
+pub mod updater;
 pub mod workspace;
+pub mod working_copies;
+pub mod worktrees;
 
 use serde::{Deserialize, Serialize};
 
@@ -103,7 +129,7 @@ impl Effect {
 
 /// `String.prototype.trim`: JavaScript's whitespace includes U+FEFF and
 /// excludes U+0085, unlike Rust's `str::trim`.
-fn js_trim(text: &str) -> &str {
+pub fn js_trim(text: &str) -> &str {
     text.trim_matches(|c: char| c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}'))
 }
 

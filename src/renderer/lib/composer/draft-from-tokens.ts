@@ -31,9 +31,11 @@ import {
   CONTEXT_PILL_NODE,
   CONVERSATION_PILL_NODE,
   FILE_PILL_NODE,
+  NOTE_PILL_NODE,
   SKILL_PILL_NODE,
   TOOL_PILL_NODE
 } from './doc-to-prompt'
+import { type NoteSegment, parseNoteSegments } from './note-tokens'
 import {
   contextToAttrs,
   parseSelectionContextSegments,
@@ -71,6 +73,7 @@ type ComposerSegment =
   | { kind: 'conversation'; title: string; sessionId: string }
   | ToolSegment
   | Extract<CanvasSegment, { kind: 'canvas' }>
+  | Extract<NoteSegment, { kind: 'note' }>
 
 /**
  * Split a composer value into ordered text/skill/command segments. Delegates
@@ -96,15 +99,25 @@ function parseComposerSegments(value: string): ComposerSegment[] {
     (
       seg
     ): Array<
-      SkillSegment | SelectionContextSegment | ConversationSegment | ToolSegment | CanvasSegment
+      | SkillSegment
+      | SelectionContextSegment
+      | ConversationSegment
+      | ToolSegment
+      | CanvasSegment
+      | NoteSegment
     > =>
       seg.kind === 'text'
         ? parseConversationSegments(seg.text).flatMap(
-            (c): Array<ConversationSegment | ToolSegment | CanvasSegment> =>
+            (c): Array<ConversationSegment | ToolSegment | CanvasSegment | NoteSegment> =>
               c.kind === 'text'
                 ? parseCanvasSegments(c.text).flatMap(
-                    (v): Array<ToolSegment | CanvasSegment> =>
-                      v.kind === 'text' ? parseToolSegments(v.text) : [v]
+                    (v): Array<ToolSegment | CanvasSegment | NoteSegment> =>
+                      v.kind === 'text'
+                        ? parseNoteSegments(v.text).flatMap(
+                            (n): Array<ToolSegment | NoteSegment> =>
+                              n.kind === 'text' ? parseToolSegments(n.text) : [n]
+                          )
+                        : [v]
                   )
                 : [c]
           )
@@ -120,7 +133,8 @@ function parseComposerSegments(value: string): ComposerSegment[] {
       seg.kind === 'context' ||
       seg.kind === 'conversation' ||
       seg.kind === 'tool' ||
-      seg.kind === 'canvas'
+      seg.kind === 'canvas' ||
+      seg.kind === 'note'
     ) {
       segments.push(seg)
       continue
@@ -252,6 +266,13 @@ export function draftFromTokens(
       paragraphs.at(-1)!.push({
         type: CANVAS_PILL_NODE,
         attrs: { label: seg.ref.label, ids: seg.ref.ids.join(',') }
+      })
+      continue
+    }
+    if (seg.kind === 'note') {
+      paragraphs.at(-1)!.push({
+        type: NOTE_PILL_NODE,
+        attrs: { label: seg.ref.label, noteId: seg.ref.noteId }
       })
       continue
     }

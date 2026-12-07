@@ -91,6 +91,12 @@ pub fn normalize_path(path: &str) -> String {
     }
 }
 
+/// [`normalize_path`] without the lowercasing: the form to read the file at.
+#[must_use]
+pub fn canonical_path(path: &str) -> String {
+    canonicalize(path)
+}
+
 fn canonicalize(path: &str) -> String {
     if path.is_empty() {
         return String::new();

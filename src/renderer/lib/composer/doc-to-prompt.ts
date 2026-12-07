@@ -44,6 +44,7 @@ import {
   SKILL_TOKEN_START
 } from '@/lib/skill-tokens'
 import { canvasToken } from './canvas-tokens'
+import { noteToken } from './note-tokens'
 import { contextFromAttrs, selectionContextToken } from './selection-context'
 import type { TermulToolId } from './termul-tools'
 import { toolToken } from './tool-tokens'
@@ -85,6 +86,9 @@ export const TOOL_PILL_NODE = 'toolPill'
 /** A canvas-layer mention. Its token (`\uE00E…\uE00F`) is owned by `canvas-tokens.ts`. */
 export const CANVAS_PILL_NODE = 'canvasPill'
 
+/** A Notes-panel note mention. Its token (`\uE010…\uE011`) is owned by `note-tokens.ts`. */
+export const NOTE_PILL_NODE = 'notePill'
+
 type PillKind =
   | 'pill'
   | 'commandPill'
@@ -93,6 +97,7 @@ type PillKind =
   | 'conversationPill'
   | 'toolPill'
   | 'canvasPill'
+  | 'notePill'
 
 function isPillKind(kind: DocSegment['kind']): kind is PillKind {
   return kind !== 'text'
@@ -204,6 +209,13 @@ export function walkDocSegments(doc: PmNode): DocSegment[] {
             ids: String(node.attrs.ids ?? '').split(',')
           })
           kind = 'canvasPill'
+          blockEndedInHardBreak = false
+        } else if (node.type.name === NOTE_PILL_NODE) {
+          displayText = noteToken({
+            label: String(node.attrs.label ?? ''),
+            noteId: String(node.attrs.noteId ?? '')
+          })
+          kind = 'notePill'
           blockEndedInHardBreak = false
         } else if (node.type.name === 'hardBreak') {
           displayText = '\n'

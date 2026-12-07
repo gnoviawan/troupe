@@ -423,7 +423,7 @@ export function toPersistedSessionSummaries(
 }
 
 export function deriveTitle(messages: ChatMessage[], fallbackTitle: string): string {
-  const firstUser = messages.find((message) => message.role === 'user')
+  const firstUser = messages.find((message) => message.role === 'user' && !message.subagentUpdate)
   if (firstUser) {
     // Stored display text may carry private-use pill sentinels (command/skill/
     // file tokens) — sanitize to readable text so a command-first message

@@ -53,6 +53,30 @@ pub fn put_pill(edit: &mut TextEdit, range: Range<usize>, pill: &Pill) {
     });
 }
 
+/// `insertPillAtCaret`: the selection goes, then `pill` lands at the caret, with a space before
+/// it when it would touch a word and one after it unless whitespace follows; the caret ends
+/// after them. One undo step.
+pub fn insert_pill_at_caret(edit: &mut TextEdit, pill: &Pill) {
+    let label = pill.label();
+    edit.undo_group(|e| {
+        let (a, b) = e.range();
+        if a != b {
+            e.insert("");
+        }
+        let at = e.range().1;
+        let before = e.text[..at].chars().next_back();
+        let after = e.text[at..].chars().next();
+        if before.is_some_and(|c| !c.is_whitespace()) {
+            e.insert(" ");
+        }
+        let at = e.range().1;
+        e.replace_with_pill(at..at, pill_id(pill), &label);
+        if !after.is_some_and(char::is_whitespace) {
+            e.insert(" ");
+        }
+    });
+}
+
 /// A field holding `doc`, for a draft or a quoted message.
 pub fn edit_of(doc: &Doc) -> TextEdit {
     let mut edit = TextEdit::new("").rich();

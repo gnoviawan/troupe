@@ -1,0 +1,126 @@
+use client::ws::Output;
+use rune::Runtime;
+use serde_json::json;
+
+use super::{hidden_count, row_shown};
+use crate::State;
+use crate::tests::{connected, present, projects_frame, read_reply, runtime_with, tap};
+
+/// The seeded state with `n` chats in alpha, `chat-0` the newest.
+fn with_chats(n: usize) -> Runtime<State> {
+    let mut s = connected();
+    for call in 1..=5 {
+        s.apply(read_reply(call, serde_json::Value::Null));
+    }
+    s.apply(projects_frame());
+    let chats: Vec<_> = (0..n)
+        .map(|i| json!({ "sessionId": format!("chat-{i}"), "projectId": "p-a", "title": format!("Chat {i}"), "lastActivityAt": 1000.0 - i as f64 }))
+        .collect();
+    s.apply(Output::Reply { call: 6, result: Ok(Some(json!(chats))) });
+    runtime_with(s, (1280.0, 800.0))
+}
+
+fn label(rt: &Runtime<State>, key: &str) -> Option<String> {
+    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting)?.label
+}
+
+fn listed(rt: &Runtime<State>) -> usize {
+    (0..20).filter(|i| present(rt, &format!("rail-chat-chat-{i}"))).count()
+}
+
+#[test]
+fn a_long_list_shows_five_chats_then_opens_to_all_and_back() {
+    let mut rt = with_chats(8);
+    assert_eq!(listed(&rt), 5);
+    assert_eq!(label(&rt, "rail-show-more-p-a").as_deref(), Some("Show 3 more"));
+    tap(&mut rt, "rail-show-more-p-a");
+    assert_eq!(listed(&rt), 8);
+    assert_eq!(label(&rt, "rail-show-more-p-a").as_deref(), Some("Show less"));
+    tap(&mut rt, "rail-show-more-p-a");
+    assert_eq!(listed(&rt), 5);
+}
+
+#[test]
+fn a_short_list_has_no_show_more_row() {
+    let rt = with_chats(5);
+    assert_eq!(listed(&rt), 5);
+    assert!(!present(&rt, "rail-show-more-p-a"));
+}
+
+#[test]
+fn the_chevron_folds_a_projects_chats_and_the_layout_keeps_it() {
+    let mut rt = with_chats(3);
+    tap(&mut rt, "project-chats-toggle-p-a");
+    assert_eq!(listed(&rt), 0);
+    assert_eq!(rt.state.layout.record.chats_hidden_by_project.get("p-a"), Some(&true));
+    tap(&mut rt, "project-chats-toggle-p-a");
+    assert_eq!(listed(&rt), 3);
+    assert!(!rt.state.layout.record.chats_hidden_by_project.contains_key("p-a"));
+}
+
+#[test]
+fn a_project_without_chats_has_no_chevron() {
+    let rt = with_chats(2);
+    assert!(present(&rt, "project-chats-toggle-p-a"));
+    assert!(!present(&rt, "project-chats-toggle-p-b"));
+}
+
+#[test]
+fn the_open_chat_past_the_limit_stays_listed_and_leaves_the_count() {
+    assert!(row_shown(7, Some(7), false));
+    assert!(!row_shown(6, Some(7), false));
+    assert_eq!(hidden_count(8, Some(7)), 2);
+    assert_eq!(hidden_count(8, Some(2)), 3);
+    assert_eq!(hidden_count(4, None), 0);
+}
+
+#[test]
+fn the_fold_opens_over_200_ms_closes_over_150_ms_and_never_moves_with_reduced_motion() {
+    assert_eq!(super::fold_motion(false), Some((0.2, 0.15)));
+    assert_eq!(super::fold_motion(true), None);
+}
+
+#[test]
+fn folding_animates_the_list_out_unless_motion_is_reduced() {
+    let exiting = |rt: &Runtime<State>| {
+        rt.elements().iter().any(|e| e.key.as_deref() == Some("rail-chats-collapse-p-a") && e.exiting)
+    };
+    let mut rt = with_chats(3);
+    assert!(present(&rt, "rail-chats-collapse-p-a"));
+    tap(&mut rt, "project-chats-toggle-p-a");
+    assert!(exiting(&rt), "the list fades out over the close");
+    let mut still = with_chats(3);
+    still.set_system_reduced_motion(true);
+    still.frame(0.05);
+    tap(&mut still, "project-chats-toggle-p-a");
+    assert!(!present(&still, "rail-chats-collapse-p-a"));
+    assert!(!exiting(&still), "nothing moves with reduced motion");
+}
+
+fn menu_key(rt: &mut Runtime<State>, focus: &str, key: rune::KeyEvent) {
+    let focus = focus.to_owned();
+    rt.update_if(move |_s, tx| {
+        tx.focus(focus.clone(), true);
+        true
+    });
+    rt.frame(0.1);
+    rt.key(key);
+    rt.frame(0.2);
+}
+
+#[test]
+fn shift_f10_on_a_chat_row_opens_its_menu() {
+    let mut rt = with_chats(2);
+    let shift = rune::Mods { shift: true, ..rune::Mods::default() };
+    menu_key(&mut rt, "rail-chat-chat-1", rune::KeyEvent { key: rune::Key::Function(10), mods: shift });
+    assert!(rt.state.overlays.is_open(crate::rail::CHAT_MENU));
+    assert_eq!(rt.state.rail.chat.as_deref(), Some("chat-1"));
+}
+
+#[test]
+fn the_context_menu_key_on_a_project_row_opens_its_menu() {
+    let mut rt = with_chats(2);
+    menu_key(&mut rt, "project-item-p-b", rune::KeyEvent { key: rune::Key::ContextMenu, mods: rune::Mods::default() });
+    assert!(rt.state.overlays.is_open(crate::rail::PROJECT_MENU));
+    assert_eq!(rt.state.rail.project.as_deref(), Some("p-b"));
+}

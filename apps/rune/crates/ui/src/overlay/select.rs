@@ -26,6 +26,7 @@ pub struct Select {
     group: Option<String>,
     width: f32,
     disabled: bool,
+    touch: bool,
     open: bool,
     toggle: Option<Box<dyn FnOnce(El) -> El>>,
     pick: Option<Pick>,
@@ -43,6 +44,7 @@ impl Select {
             group: None,
             width: 224.0,
             disabled: false,
+            touch: false,
             open: false,
             toggle: None,
             pick: None,
@@ -69,6 +71,12 @@ impl Select {
     }
     pub fn width(mut self, w: f32) -> Self {
         self.width = w;
+        self
+    }
+    /// The phone form: a full-width 44 px trigger and 44 px options with 15 px text;
+    /// `width` then only floors the listbox.
+    pub fn touch(mut self, touch: bool) -> Self {
+        self.touch = touch;
         self
     }
     pub fn disabled(mut self, d: bool) -> Self {
@@ -106,13 +114,15 @@ impl Select {
             None => (self.placeholder.clone(), c.muted_foreground),
         };
         let chevron = theme::icons::named("ChevronDown").expect("bundled icon");
-        let mut trigger = row()
+        let trigger = row()
             .key(trigger_key.clone())
             .role("combobox")
             .label(self.label.clone())
-            .expanded(self.open)
-            .w(self.width)
-            .h(40.0)
+            .expanded(self.open);
+        let trigger = if self.touch { trigger.w_full() } else { trigger.w(self.width) };
+        let font = if self.touch { 15.0 } else { 14.0 };
+        let mut trigger = trigger
+            .h(if self.touch { 44.0 } else { 40.0 })
             .pl(13.0)
             .pr(13.0)
             .items_center()
@@ -121,7 +131,7 @@ impl Select {
             .fill(c.card)
             .border(1.0, c.border.alpha(0.6))
             .focusable(!self.disabled)
-            .child(text(value).key("value").font(sans(14.0, 400.0, 20.0)).color(ink).truncate().shrink())
+            .child(text(value).key("value").font(sans(font, 400.0, 20.0)).color(ink).truncate().shrink())
             .child(icon(chevron, 16.0).color(c.foreground).opacity(0.5).a11y_hidden());
         if self.disabled {
             trigger = trigger.disabled(true).opacity(0.5);
@@ -147,7 +157,7 @@ impl Select {
                 .key(format!("option{i}"))
                 .role("option")
                 .label(option.clone())
-                .min_h(32.0)
+                .min_h(if self.touch { 44.0 } else { 32.0 })
                 .pt(6.0)
                 .pb(6.0)
                 .pr(8.0)
@@ -166,7 +176,7 @@ impl Select {
                         .a11y_hidden()
                         .child(icon(tick, 14.0).color(c.foreground).opacity(if picked { 1.0 } else { 0.0 })),
                 )
-                .child(text(option).font(sans(12.0, 400.0, 16.0)).color(c.foreground).truncate().shrink());
+                .child(text(option).font(if self.touch { sans(15.0, 400.0, 20.0) } else { sans(12.0, 400.0, 16.0) }).color(c.foreground).truncate().shrink());
             if let Some(pick) = &self.pick {
                 row_el = pick(row_el, i);
             }

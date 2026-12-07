@@ -53,8 +53,13 @@ export function ChangesFilter({
       <Search size={13} aria-hidden className={PANEL_FIELD_ICON_CLASS} />
       <input
         type="text"
+        inputMode="search"
         aria-label="Filter changes"
         placeholder="Filter changes"
+        autoCapitalize="off"
+        autoCorrect="off"
+        spellCheck={false}
+        enterKeyHint="search"
         className={cn(
           PANEL_FIELD_CLASS,
           'w-full pl-7 pr-2.5',
@@ -71,15 +76,22 @@ export function SectionHeader({
   label,
   count,
   selectionCount,
+  touch,
   children
 }: {
   label: string
   count: number
   selectionCount: number
+  touch?: boolean
   children?: React.ReactNode
 }) {
   return (
-    <div className="group/section flex h-8 items-center gap-1.5 pl-2 pr-1">
+    <div
+      className={cn(
+        'group/section flex items-center gap-1.5 pl-2 pr-1',
+        touch ? 'min-h-10' : 'h-8'
+      )}
+    >
       <ChevronDown size={11} className="shrink-0 text-muted-foreground" aria-hidden />
       <span className="label-panel truncate">{label}</span>
       <span className="text-2xs tabular-nums text-muted-foreground">{count}</span>
@@ -88,7 +100,9 @@ export function SectionHeader({
           · {selectionCount} selected
         </span>
       )}
-      <div className="ml-auto flex shrink-0 items-center gap-0.5">{children}</div>
+      <div className={cn('ml-auto flex shrink-0 items-center', touch ? 'gap-2' : 'gap-0.5')}>
+        {children}
+      </div>
     </div>
   )
 }
@@ -99,6 +113,7 @@ export function SectionAction({
   onClick,
   disabled,
   gated,
+  touch,
   variant
 }: {
   icon: React.ReactNode
@@ -108,6 +123,7 @@ export function SectionAction({
   /** Write control on a server that refuses writes: disabled, with the
       read-only reason exposed on hover and focus. */
   gated?: boolean
+  touch?: boolean
   variant?: 'danger'
 }) {
   return (
@@ -118,7 +134,10 @@ export function SectionAction({
         title={label}
         disabled={disabled || gated}
         onClick={onClick}
-        className={cn(actionButtonClass(variant), 'size-6')}
+        className={cn(
+          actionButtonClass(variant),
+          touch ? "relative size-8 after:absolute after:-inset-1.5 after:content-['']" : 'size-6'
+        )}
       >
         {icon}
       </button>
@@ -250,31 +269,31 @@ export function FileItem({
       onKeyDown={handleKeyDown}
       aria-selected={isActive || isSelected}
       className={cn(
-        'group/row flex w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-xs cursor-pointer select-none transition-colors duration-150 ease-out',
+        'group/row flex w-full min-w-0 items-center rounded-md text-left text-xs cursor-pointer select-none transition-colors duration-150 ease-out active:bg-foreground/[0.08]',
         FOCUS_RING_CLASS,
-        isMobile ? 'min-h-11 py-1' : 'h-7',
+        isMobile ? 'min-h-[52px] gap-2.5 px-2.5 py-2' : 'h-7 gap-2 px-2',
         ROW_STATE_CLASS[isActive ? 'active' : isSelected ? 'selected' : 'idle']
       )}
     >
       {/* Paper "File row": a plain outline file glyph, not the file-type icon. */}
-      <File size={14} aria-hidden className="shrink-0 text-project-blue" />
-      <div className="flex min-w-0 flex-1 items-baseline gap-2 overflow-hidden">
-        <span className="shrink-0 truncate max-w-full text-xs">{fileName}</span>
-        {dirName && (
-          <span
-            className={cn(
-              'min-w-0 truncate text-muted-foreground',
-              isMobile ? 'text-xs' : 'text-2xs'
-            )}
-          >
-            {dirName}
-          </span>
-        )}
-      </div>
+      <File size={isMobile ? 16 : 14} aria-hidden className="shrink-0 text-project-blue" />
+      {isMobile ? (
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          <span className="truncate text-xs font-medium text-foreground">{fileName}</span>
+          {dirName && <span className="truncate text-xs text-muted-foreground">{dirName}</span>}
+        </div>
+      ) : (
+        <div className="flex min-w-0 flex-1 items-baseline gap-2 overflow-hidden">
+          <span className="shrink-0 truncate max-w-full text-xs">{fileName}</span>
+          {dirName && (
+            <span className="min-w-0 truncate text-2xs text-muted-foreground">{dirName}</span>
+          )}
+        </div>
+      )}
       <div
         className={cn(
-          'flex shrink-0 items-center gap-0.5 transition-opacity duration-150 ease-out focus-within:opacity-100',
-          isMobile ? 'opacity-100' : 'opacity-0 group-hover/row:opacity-100'
+          'flex shrink-0 items-center transition-opacity duration-150 ease-out focus-within:opacity-100',
+          isMobile ? 'gap-2 opacity-100' : 'gap-0.5 opacity-0 group-hover/row:opacity-100'
         )}
       >
         {children}

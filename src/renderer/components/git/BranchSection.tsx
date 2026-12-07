@@ -70,8 +70,8 @@ export function BranchSection({
             variant="ghost"
             size={isMobile ? 'touch' : 'sm'}
             className={cn(
-              'px-2 font-medium text-xs flex items-center gap-1.5 max-w-[190px] truncate hover:bg-foreground/[0.03]',
-              isMobile ? 'min-h-11' : 'h-8'
+              'px-2 font-medium text-xs flex items-center gap-1.5 hover:bg-foreground/[0.03]',
+              isMobile ? 'min-h-11 min-w-0 max-w-[calc(100%-6.5rem)]' : 'h-8 max-w-[190px] truncate'
             )}
           >
             <GitBranch size={isMobile ? 14 : 13} className="text-muted-foreground shrink-0" />

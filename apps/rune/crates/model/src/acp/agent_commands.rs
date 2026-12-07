@@ -47,6 +47,8 @@ pub enum Killer {
     Quiet,
     /// The rollback of a switch whose session failed to open.
     Switch(super::switch_run::SwitchId),
+    /// A reload or crashed-chat Retry releasing the chat's old process.
+    Restart(u64),
 }
 
 impl State {
@@ -286,6 +288,7 @@ impl State {
                     Killer::Ensure(ensure) => self.finish_spawn(ensure, Ok(None), fx),
                     Killer::Evict(create) => self.on_create_evicted(create, fx),
                     Killer::Switch(id) => self.on_switch_kill(id, None, fx),
+                    Killer::Restart(id) => self.on_restart_kill(id, None, fx),
                 }
             }
             Effect::Authenticate {
@@ -364,6 +367,10 @@ impl State {
                 by: Killer::Switch(id),
                 ..
             } => return self.on_switch_kill(id, Some(message), fx),
+            Effect::KillAgent {
+                by: Killer::Restart(id),
+                ..
+            } => return self.on_restart_kill(id, Some(message), fx),
             Effect::Authenticate {
                 agent_id,
                 method_id,

@@ -16,7 +16,10 @@ describe('appPrefCategories', () => {
       'skills',
       'mcp-servers',
       'browser',
+      'comu',
+      'troupe-mcp',
       'shortcuts',
+      'experimental',
       'about'
     ])
   })

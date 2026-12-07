@@ -1,7 +1,6 @@
 import { RefreshCw } from '@/components/icons'
 import { ContextMenuItem } from '@/components/ui/context-menu'
 import { useReloadChat } from '@/hooks/use-reload-chat'
-import { cn } from '@/lib/utils'
 
 /**
  * "Reload this chat" for any context menu that targets one Agent chat. It owns
@@ -19,7 +18,7 @@ export function ReloadChatMenuItem({
   const { reload, disabled, reason } = useReloadChat(sessionId)
   return (
     <ContextMenuItem onSelect={reload} disabled={disabled}>
-      <RefreshCw className={cn('mr-2', iconClassName)} />
+      <RefreshCw className={iconClassName} />
       {disabled && reason ? <span title={reason}>Reload this chat</span> : 'Reload this chat'}
     </ContextMenuItem>
   )

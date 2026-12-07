@@ -44,6 +44,7 @@ import {
   useProjects,
   useProjectsLoaded
 } from '@/stores/project-store'
+import { leaveSshWorkspaceIfOpen } from '@/stores/ssh-store'
 import { useTerminals } from '@/stores/terminal-store'
 import { useActiveTab, useWorkspaceStore } from '@/stores/workspace-store'
 
@@ -113,9 +114,9 @@ export default function WorkspaceLayout(): React.JSX.Element {
   const handleSelectProject = useCallback(
     (id: string) => {
       selectProject(id)
-      ssh.selectSSHProfile(null) // Leave the SSH workspace when switching to a project
+      leaveSshWorkspaceIfOpen() // Leave the SSH workspace when switching to a project
     },
-    [selectProject, ssh.selectSSHProfile]
+    [selectProject]
   )
   const activeTab = useActiveTab()
   const isAgentLauncherOpen = useWorkspaceStore((s) => s.agentLauncherPaneId !== null)

@@ -127,6 +127,7 @@ export function MobileTerminalActionsSheet({
               <Input
                 autoFocus
                 value={draft}
+                enterKeyHint="done"
                 aria-label={`Rename ${name}`}
                 className="min-h-11 text-base md:text-base"
                 onChange={(event) => setDraft(event.target.value)}

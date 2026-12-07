@@ -115,26 +115,62 @@ pub fn project_badge(t: &Tokens, name: &str, color: &str) -> El {
         )
 }
 
-/// A project row: badge and name, then `trailing` (the active project's new-chat `+`). The
-/// collapsed rail shows the badge alone, on the keycap surface when `active`.
-pub fn project_row(
+/// A project row: `lead` (the 16 px project icon, or its chats chevron) and name, then
+/// `trailing` (the row's actions). The collapsed rail shows the lead alone, on the keycap
+/// surface when `active`. A press on the picked worktree's branch runs `on_branch` (the
+/// worktree switcher).
+#[allow(clippy::too_many_arguments)]
+pub fn project_row<S: 'static>(
     t: &Tokens,
     name: &str,
-    color: &str,
+    lead: El,
     active: bool,
     collapsed: bool,
     trailing: Option<El>,
+    worktree: Option<&str>,
+    on_branch: impl Fn(&mut S) + 'static,
 ) -> El {
-    let e = row_shell(t, &format!("Project: {name}"), collapsed, false)
-        .child(project_badge(t, name, color));
+    let c = &t.colors;
+    let mut badge = lead;
+    if let Some(branch) = worktree.filter(|_| collapsed) {
+        // `ProjectIconItem`'s pick mark: an 11 px muted disc on the icon's corner.
+        badge = row().w(16.0).h(16.0).child(badge).child(
+            row()
+                .absolute(10.0, 10.0)
+                .size(11.0, 11.0)
+                .radius(5.5)
+                .center()
+                .fill(c.muted)
+                .border(1.5, c.rail_ground)
+                .label(format!("Worktree: {branch}"))
+                .child(icon(&theme::icons::GIT_BRANCH, 7.0).color(c.foreground).a11y_hidden()),
+        );
+    }
+    let e = row_shell(t, &format!("Project: {name}"), collapsed, false).child(badge);
     if collapsed {
         return if active {
-            e.fill(t.colors.row_hover)
+            e.fill(c.row_hover)
         } else {
             e
         };
     }
-    let e = e.child(label_text(t, name, 500.0));
+    let e = match worktree {
+        // `RailWorktreeBranch`: the name keeps its width, the branch takes what is left.
+        Some(branch) => e.child(label_text(t, name, 500.0).grow(0.0)).child(
+            row()
+                .key("worktree-branch")
+                .role("button")
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(4.0)
+                .items_center()
+                .label(format!("Worktree: {branch}. Switch worktree"))
+                .on_press(on_branch)
+                .child(icon(&theme::icons::GIT_BRANCH, 10.0).color(c.muted_foreground).a11y_hidden())
+                .child(text(branch.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0)),
+        ),
+        None => e.child(label_text(t, name, 500.0)),
+    };
     match trailing {
         Some(trailing) => e.child(trailing),
         None => e,

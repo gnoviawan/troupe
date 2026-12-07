@@ -102,7 +102,8 @@ fn a_run_out_of_time_disposes_its_session_then_fails() {
     assert_eq!(
         answered,
         vec![Effect::ActionRejected {
-            message: "Error: Commit message generation timed out".into()
+            message: "Error: Commit message generation timed out".into(),
+            request: Some(4),
         }]
     );
     assert!(state.sessions.is_empty());
@@ -172,7 +173,8 @@ fn a_dispose_out_of_time_is_logged_and_the_run_answers() {
                 "Failed to dispose temporary ACP session t1: Error: Temporary ACP session disposal timed out".into()
             ),
             Effect::ActionRejected {
-                message: "Error: The ACP agent attempted to use a tool".into()
+                message: "Error: The ACP agent attempted to use a tool".into(),
+                request: Some(4),
             },
         ]
     );
@@ -212,5 +214,52 @@ fn a_turn_that_ends_before_its_prompt_is_acknowledged_waits_for_it() {
             "disposeEphemeralSession",
             "startOneShotTimer"
         ]
+    );
+}
+
+#[test]
+fn an_abandoned_run_disposes_its_session_and_answers_as_cancelled() {
+    let mut state = live();
+    let started = apply(&mut state, commit());
+    let new_session = take(&started, |e| matches!(e, Effect::NewSession { .. }));
+    apply(
+        &mut state,
+        Event::AgentCommandDone(new_session, json!({ "sessionId": "t1" })),
+    );
+    let abandoned = apply(&mut state, Event::AbandonOneShot(4));
+    assert_eq!(
+        kinds(&abandoned),
+        ["log", "cancelPrompt", "disposeEphemeralSession", "startOneShotTimer"]
+    );
+    assert_eq!(apply(&mut state, Event::AbandonOneShot(4)), Vec::new(), "once");
+    let dispose = take(&abandoned, |e| {
+        matches!(e, Effect::DisposeEphemeralSession { .. })
+    });
+    let answered = apply(&mut state, Event::AgentCommandDone(dispose, Value::Null));
+    assert_eq!(
+        answered,
+        vec![Effect::ActionRejected {
+            message: "Error: Cancelled".into(),
+            request: Some(4),
+        }]
+    );
+    assert!(state.sessions.is_empty());
+    assert_eq!(apply(&mut state, Event::OneShotTimerDue(overall(&started))), Vec::new());
+}
+
+#[test]
+fn a_run_abandoned_before_its_session_opens_disposes_it_once_it_does() {
+    let mut state = live();
+    let started = apply(&mut state, commit());
+    let new_session = take(&started, |e| matches!(e, Effect::NewSession { .. }));
+    let abandoned = apply(&mut state, Event::AbandonOneShot(4));
+    assert_eq!(kinds(&abandoned), ["log", "actionRejected"]);
+    let late = apply(
+        &mut state,
+        Event::AgentCommandDone(new_session, json!({ "sessionId": "t2" })),
+    );
+    assert_eq!(
+        kinds(&late),
+        ["cancelPrompt", "disposeEphemeralSession", "startOneShotTimer"]
     );
 }

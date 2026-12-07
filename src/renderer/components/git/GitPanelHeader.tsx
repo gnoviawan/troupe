@@ -28,7 +28,9 @@ interface GitPanelHeaderProps {
  */
 const HEADER_CHROME = {
   desktop: { row: 'h-10 pl-2 pr-1.5', stashButton: 'size-7', stashIcon: 14 },
-  mobile: { row: 'min-h-14 pl-1 pr-14', stashButton: 'size-11', stashIcon: 16 }
+  // MobileSheetContent owns the grab handle + title above GitPanel (no top-right X),
+  // so the branch row aligns cleanly to both edges.
+  mobile: { row: 'min-h-12 px-2', stashButton: 'size-11', stashIcon: 16 }
 } as const
 
 /**
@@ -85,7 +87,7 @@ export function GitPanelHeader({
 
   return (
     <>
-      <div className={cn('flex shrink-0 items-center gap-1', chrome.row)}>
+      <div className={cn('flex min-w-0 shrink-0 items-center gap-1.5', chrome.row)}>
         {/* BranchSection's trigger carries its own px-2, so pl-2 here puts
             the branch icon on the 16px panel inset. */}
         <BranchSection
@@ -97,7 +99,10 @@ export function GitPanelHeader({
         />
         {ahead > 0 && (
           <span
-            className="shrink-0 text-2xs tabular-nums text-muted-foreground"
+            className={cn(
+              'shrink-0 tabular-nums text-muted-foreground',
+              isMobile ? 'rounded-full bg-secondary px-2 py-0.5 text-xs font-medium' : 'text-2xs'
+            )}
             title={`${ahead} commit${ahead === 1 ? '' : 's'} ahead of upstream`}
           >
             ↑{ahead}
@@ -111,7 +116,7 @@ export function GitPanelHeader({
         />
       </div>
 
-      <div className="shrink-0 px-2 pb-2">
+      <div className={cn('shrink-0 pb-2', isMobile ? 'px-3' : 'px-2')}>
         <ChangesFilter
           value={searchQuery}
           onChange={onSearchQueryChange}

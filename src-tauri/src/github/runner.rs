@@ -7,13 +7,14 @@
 
 use std::collections::HashMap;
 use std::io::Write;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
 
 use parking_lot::{Condvar, Mutex};
 
 use super::error::{classify_failure, stderr_kind, GithubError, StderrKind};
-use crate::trackers::git_tracker::{resolve_executable, spawn_captured, GitWaitError, StdoutCap};
+use crate::trackers::git_tracker::{spawn_captured, GitWaitError, StdoutCap};
 
 pub(super) const GH_TIMEOUT: Duration = Duration::from_secs(20);
 /// Agents running `gh` share the user's hourly budget, so the UI keeps a
@@ -101,18 +102,97 @@ pub(super) trait GhProcess: Send + Sync {
     fn run(&self, call: &GhCall) -> Result<GhOutput, SpawnFailure>;
 }
 
+const PATH_DELIMITER: char = if cfg!(target_os = "windows") {
+    ';'
+} else {
+    ':'
+};
+
+/// Merge `base_path` ahead of platform fallback install directories so
+/// user-configured PATH entries always take precedence while GUI/service
+/// launches still find `gh` if the login-shell probe failed or omitted it.
+pub(super) fn build_gh_search_path(base_path: &str, fallback_dirs: &[&str]) -> String {
+    let fallback = fallback_dirs.join(&PATH_DELIMITER.to_string());
+    crate::pty::env_refresh::merge_path_segments(base_path, &fallback, PATH_DELIMITER)
+}
+
+fn platform_fallback_dirs() -> Vec<String> {
+    #[cfg(target_os = "macos")]
+    {
+        vec![
+            "/opt/homebrew/bin".to_string(),
+            "/usr/local/bin".to_string(),
+            "/opt/local/bin".to_string(),
+        ]
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        vec![
+            "/usr/local/bin".to_string(),
+            "/home/linuxbrew/.linuxbrew/bin".to_string(),
+        ]
+    }
+    #[cfg(target_os = "windows")]
+    {
+        ["ProgramFiles", "ProgramFiles(x86)"]
+            .into_iter()
+            .filter_map(std::env::var_os)
+            .filter(|dir| !dir.is_empty())
+            .map(|dir| {
+                PathBuf::from(dir)
+                    .join("GitHub CLI")
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect()
+    }
+    #[cfg(not(any(unix, target_os = "windows")))]
+    {
+        Vec::new()
+    }
+}
+
+fn gh_search_path() -> String {
+    let base_path = crate::acp::config::runtime_resolution_path();
+    let fallback_dirs = platform_fallback_dirs();
+    let fallback_refs: Vec<&str> = fallback_dirs.iter().map(String::as_str).collect();
+    build_gh_search_path(&base_path, &fallback_refs)
+}
+
+/// Resolve `gh` against non-empty segments of `search_path`.
+/// Empty segments are stripped first so `std::env::split_paths` never probes
+/// the current working directory.
+pub(super) fn resolve_gh_in_path(search_path: &str) -> Option<PathBuf> {
+    let cleaned = crate::pty::env_refresh::merge_path_segments(search_path, "", PATH_DELIMITER);
+    if cleaned.is_empty() {
+        return None;
+    }
+    crate::acp::config::resolve_runtime_executable("gh", &cleaned)
+}
+
 pub(super) struct SystemGh;
 
-impl GhProcess for SystemGh {
-    fn run(&self, call: &GhCall) -> Result<GhOutput, SpawnFailure> {
-        let mut command = Command::new(resolve_executable("gh"));
+impl SystemGh {
+    pub(super) fn run_with_search_path(
+        &self,
+        call: &GhCall,
+        search_path: &str,
+    ) -> Result<GhOutput, SpawnFailure> {
+        let Some(gh_path) = resolve_gh_in_path(search_path) else {
+            log::warn!(
+                "[github] gh executable not found on refreshed PATH or standard install locations"
+            );
+            return Err(SpawnFailure::Missing);
+        };
+        log::debug!("[github] resolved gh executable for {}", call.label());
+        let mut command = Command::new(&gh_path);
         crate::process_util::background_command_hygiene(&mut command);
         // Without an explicit cwd, never pick up a project checkout: every
         // call names its repo.
         let dir = call
             .cwd
             .as_ref()
-            .map_or_else(std::env::temp_dir, std::path::PathBuf::from);
+            .map_or_else(std::env::temp_dir, PathBuf::from);
         let stdin = if call.stdin.is_some() {
             Stdio::piped()
         } else {
@@ -122,6 +202,7 @@ impl GhProcess for SystemGh {
             .args(&call.args)
             .current_dir(dir)
             .stdin(stdin)
+            .env("PATH", search_path)
             .env("GH_PROMPT_DISABLED", "1")
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GH_PAGER", "cat")
@@ -156,6 +237,13 @@ impl GhProcess for SystemGh {
             Err(GitWaitError::TimedOut) => Err(SpawnFailure::TimedOut),
             Err(GitWaitError::Io(error)) => Err(SpawnFailure::Io(error.to_string())),
         }
+    }
+}
+
+impl GhProcess for SystemGh {
+    fn run(&self, call: &GhCall) -> Result<GhOutput, SpawnFailure> {
+        let search_path = gh_search_path();
+        self.run_with_search_path(call, &search_path)
     }
 }
 

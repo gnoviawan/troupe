@@ -14,12 +14,16 @@
 //! - no running prompt turn,
 //! - no unanswered permission, question or elicitation,
 //! - no running agent-owned ACP terminal ("reported background work"),
-//! - no running subagent,
+//! - no running native subagent,
+//! - no unsettled orchestrated sub-agent run (`subagent_start`) it parents:
+//!   starting, running, awaiting an approval, holding a queued follow-up,
+//!   stopping or settling (issue #2222),
 //! - no session the agent works in outside a prompt turn,
 //! - no command the agent left running in the background,
 //! - no session reopen in flight, and
 //! - `last_active_at` (turn start/end, session updates, ticket
-//!   register/resolve, prompt send) is at least one whole window old.
+//!   register/resolve, prompt send, and its orchestrated runs' events and
+//!   settles) is at least one whole window old.
 //!
 //! Connections, subscriptions, presence, tabs and renderer references never
 //! feed the decision: a disconnect never reaps, and an open viewer never pins.
@@ -64,7 +68,7 @@ async fn is_quiet(
             if activity.has_evidence() {
                 log::debug!(
                     target: LOG_TARGET,
-                    "idle reaper: keeping agent {} (active turns {}, pending permissions {}, questions {}, elicitations {}, running terminals {}, running subagents {}, reopens {}, unprompted sessions {}, background commands {})",
+                    "idle reaper: keeping agent {} (active turns {}, pending permissions {}, questions {}, elicitations {}, running terminals {}, running subagents {}, orchestrated runs {}, reopens {}, unprompted sessions {}, background commands {})",
                     agent_id.0,
                     activity.active_turns,
                     activity.pending_permissions,
@@ -72,6 +76,7 @@ async fn is_quiet(
                     activity.pending_elicitations,
                     activity.running_terminals,
                     activity.running_subagents,
+                    activity.running_orchestrated_runs,
                     activity.reopens_in_flight,
                     activity.unprompted_sessions,
                     activity.running_background_commands

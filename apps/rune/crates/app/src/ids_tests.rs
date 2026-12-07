@@ -1,0 +1,39 @@
+use chrono::FixedOffset;
+
+use super::*;
+
+/// 2023-11-14T22:13:20Z.
+const AT: f64 = 1_700_000_000_000.0;
+
+fn zone(hours: i32) -> FixedOffset {
+    FixedOffset::east_opt(hours * 3600).expect("a valid offset")
+}
+
+#[test]
+fn recents_times_print_the_local_clock_not_utc() {
+    // UTC+7 is already the next morning; UTC-8 is the same afternoon.
+    assert_eq!(clock_time_in(AT, &zone(7)), "5:13 AM");
+    assert_eq!(clock_time_in(AT, &zone(-8)), "2:13 PM");
+    assert_eq!(clock_time_in(AT, &zone(0)), "10:13 PM");
+}
+
+#[test]
+fn recents_days_start_at_local_midnight() {
+    // 2023-11-15T00:00+07:00 is 2023-11-14T17:00Z.
+    assert_eq!(day_start_in(AT, &zone(7)), 1_699_981_200_000.0);
+    // 2023-11-14T00:00-08:00 is 2023-11-14T08:00Z.
+    assert_eq!(day_start_in(AT, &zone(-8)), 1_699_948_800_000.0);
+    assert_eq!(day_start_in(AT, &zone(0)), 1_699_920_000_000.0);
+}
+
+#[test]
+fn recents_dates_use_the_local_calendar_day() {
+    let now = AT + 86_400_000.0;
+    assert_eq!(short_date_in(AT, now, &zone(7)), "Nov 15");
+    assert_eq!(short_date_in(AT, now, &zone(0)), "Nov 14");
+    // 2023-12-31T20:00Z is already 2024 at UTC+7, so a 2024 "now" drops the year there only.
+    let new_year = 1_704_052_800_000.0;
+    let next_day = new_year + 86_400_000.0;
+    assert_eq!(short_date_in(new_year, next_day, &zone(7)), "Jan 1");
+    assert_eq!(short_date_in(new_year, next_day, &zone(0)), "Dec 31, 2023");
+}

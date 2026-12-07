@@ -2,8 +2,9 @@
 //! History tab (`GitHistoryView` with its toolbar, scope and author menus, commit table and
 //! detail pane), and the commit diff tab (`CommitDiffTab`).
 
+use model::git::graph::{self, DESKTOP_GEOMETRY, Geometry, GraphLayout};
 use model::workspace::Tab;
-use rune::{El, col, el, icon, row, text};
+use rune::{Color, El, LineCap, Path, Shape, canvas, col, el, icon, row, text};
 use rune_kit::diff::{DiffState, DiffView};
 use theme::Tokens;
 use ui::git::glyph;
@@ -174,16 +175,23 @@ fn history_tab(s: &State, t: &'static Tokens, id: &str, cwd: &str, layer: &mut V
         None | Some(Read::Loading) => center_note(t, "Loading history..."),
         Some(Read::Failed(_)) | Some(Read::Ready(_)) if all == 0 => center_note(t, "No commit history"),
         _ => {
+            // The layout is the full list's: a filter hides the graph, it never changes it.
+            let layout = match s.history.log.get(cwd) {
+                Some(Read::Ready(commits)) => layout_of(commits),
+                _ => GraphLayout::default(),
+            };
+            let geometry = DESKTOP_GEOMETRY;
+            let graph_w = if filtering { FILTERED_INSET } else { geometry.column_width(layout.lane_count) };
             let header = row()
                 .w_full()
                 .h(28.0)
                 .pr(16.0)
                 .items_center()
                 .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
-                .child(head_cell(t, if filtering { "" } else { "Graph" }).w(40.0).pl(12.0))
+                .child(head_cell(t, if filtering { "" } else { "Graph" }).w(graph_w).pl(12.0))
                 .child(head_cell(t, "Message").grow(1.0).min_w(0.0))
                 .child(head_cell(t, "Author").w(160.0).pl(12.0))
-                .child(head_cell(t, "Date").w(80.0))
+                .child(row().w(80.0).justify_end().child(head_cell(t, "Date")))
                 .child(head_cell(t, "Hash").w(80.0).pl(16.0));
             let selected = s.history.selected.get(cwd).cloned();
             let now = now_ms();
@@ -191,9 +199,13 @@ fn history_tab(s: &State, t: &'static Tokens, id: &str, cwd: &str, layer: &mut V
             if filtering && visible.is_empty() {
                 rows = rows.child(center_note(t, "No commits match this filter.").py(32.0));
             }
-            let last = visible.len().saturating_sub(1);
-            for (index, commit) in visible.iter().enumerate() {
-                rows = rows.child(commit_row(t, cwd, commit, selected.as_deref() == Some(commit.hash.as_str()), index == 0, index > 0, index < last, !filtering, now));
+            for commit in &visible {
+                let picked = selected.as_deref() == Some(commit.hash.as_str());
+                rows = rows.child(commit_row(t, cwd, commit, picked, graph_w, geometry.row_height, now));
+            }
+            if !filtering {
+                let height = geometry.column_height(&layout);
+                rows = rows.min_h(height).child(lane_graph(t, id, &layout, &geometry).size(graph_w, height).pin(Some(0.0), Some(0.0), None, None));
             }
             let list = col()
                 .grow(1.0)
@@ -223,8 +235,58 @@ fn center_note(t: &Tokens, line: &str) -> El {
     col().w_full().grow(1.0).center().child(text(line.to_owned()).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground))
 }
 
-#[allow(clippy::too_many_arguments)]
-fn commit_row(t: &Tokens, cwd: &str, commit: &Commit, selected: bool, head: bool, above: bool, below: bool, graph: bool, now: f64) -> El {
+/// Inset of the rows while filtering, when the graph column is hidden (`FILTERED_INSET`).
+const FILTERED_INSET: f32 = 12.0;
+
+/// The lane colors, cycling through the project palette (`LANE_COLORS`).
+fn lane_color(t: &Tokens, lane: usize) -> Color {
+    let c = &t.colors;
+    let palette = [c.project_blue, c.project_green, c.project_purple, c.project_orange, c.project_cyan, c.project_pink, c.project_yellow, c.project_red];
+    palette[lane % palette.len()]
+}
+
+/// A disc as a polygon fine enough to read as a circle at node size.
+fn disc(center: [f32; 2], radius: f32) -> Vec<[f32; 2]> {
+    (0..24)
+        .map(|i| {
+            let a = i as f32 / 24.0 * std::f32::consts::TAU;
+            [center[0] + radius * a.cos(), center[1] + radius * a.sin()]
+        })
+        .collect()
+}
+
+/// `computeGraphLayout` over the loaded commits.
+fn layout_of(commits: &[Commit]) -> GraphLayout {
+    let pairs: Vec<(&str, &[String])> = commits.iter().map(|c| (c.hash.as_str(), c.parents.as_slice())).collect();
+    graph::compute_layout(&pairs)
+}
+
+/// `LaneGraph`: the parent edges (straight in a lane, a bend between lanes), then each
+/// commit's node with a ring of the background around it. Drawn over the rows, taking no
+/// input.
+fn lane_graph(t: &Tokens, tab_id: &str, layout: &GraphLayout, geometry: &Geometry) -> El {
+    let mut shape = Shape::new();
+    for segment in graph::segments(layout, geometry) {
+        let path = if segment.straight() {
+            Path::new().move_to(segment.from).line_to(segment.to)
+        } else {
+            let (c1, c2) = segment.controls();
+            Path::new().move_to(segment.from).cubic_to(c1, c2, segment.to)
+        };
+        shape = shape.stroke_path(&path, 1.5, LineCap::Butt, lane_color(t, segment.color_lane));
+    }
+    // The SVG node: an r-wide fill under a 1.5 stroke of the background, centered on the edge.
+    for row in &layout.rows {
+        let center = [geometry.lane_x(row.lane), geometry.row_y(row.row)];
+        shape = shape
+            .fill(disc(center, geometry.node_radius + 0.75), t.colors.background)
+            .fill(disc(center, geometry.node_radius - 0.75), lane_color(t, row.lane));
+    }
+    // Keyed by its tab: two history tabs on screen keep apart.
+    canvas(shape).key(format!("git-lane-graph-{tab_id}")).a11y_hidden()
+}
+
+fn commit_row(t: &Tokens, cwd: &str, commit: &Commit, selected: bool, graph_w: f32, height: f32, now: f64) -> El {
     let c = &t.colors;
     let (cwd_owned, hash) = (cwd.to_owned(), commit.hash.clone());
     let subject = if commit.subject.is_empty() { "(no message)".to_owned() } else { commit.subject.clone() };
@@ -233,23 +295,22 @@ fn commit_row(t: &Tokens, cwd: &str, commit: &Commit, selected: bool, head: bool
         message = message.child(ref_chip(t, raw));
     }
     message = message.child(text(subject.clone()).font(sans(12.0, 400.0, 16.0)).color(c.foreground).single_line().truncate().min_w(0.0));
-    let gutter = if graph { row().w(40.0).pl(14.0).child(dot(t, head, above, below, 28.0)) } else { row().w(40.0) };
     let r = row()
         .key(format!("git-commit-{}", commit.hash))
         .role("option")
         .label(subject)
         .checked(selected)
         .w_full()
-        .h(28.0)
+        .h(height)
         .pr(16.0)
         .items_center()
-        .child(gutter)
+        .child(el().w(graph_w))
         .child(message)
         .child(text(commit.author.clone()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().w(160.0).pl(12.0))
-        .child(row().w(80.0).justify_end().child(text(relative_time(&commit.date, now)).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground)))
-        .child(text(commit.short_hash.clone()).font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground).w(80.0).pl(16.0))
+        .child(row().w(80.0).justify_end().help(commit.date.clone()).child(text(relative_time(&commit.date, now)).font(sans(MICRO, 400.0, 16.0)).color(c.muted_foreground)))
+        .child(text(commit.short_hash.clone()).font(mono(MICRO, 400.0, 16.0)).color(c.muted_foreground).w(80.0).pl(16.0))
         .on_press(move |s: &mut State| s.select_commit(&cwd_owned, &hash));
-    if selected { r.fill(c.row_hover_solid) } else { r.hover(c.foreground.alpha(0.03)) }
+    if selected { r.radius(6.0).fill(c.row_hover_solid) } else { r.hover(c.foreground.alpha(0.03)) }
 }
 
 /// `HistoryToolbar`: the scope menu, the filter, the author menu, the count and refresh.

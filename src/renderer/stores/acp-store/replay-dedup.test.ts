@@ -164,6 +164,7 @@ import {
   _resetInFlightHistoryOpensForTesting,
   _resetLiveSwitchSourcesForTesting,
   initAcpEventListeners,
+  isHistoryHeadLoaded,
   useAcpStore
 } from '@/stores/acp-store'
 import { FRESH, flushTurnEnd, seedSession } from './testkit'
@@ -1733,6 +1734,9 @@ describe('replay render dedup on reconnect (story 11 / CAP-3 client half)', () =
       'turn:t1',
       'snapshot:agent:11'
     ])
+    // The window holds the whole conversation: Notes may treat a missing
+    // excerpt source as gone.
+    expect(isHistoryHeadLoaded('s-tail', useAcpStore.getState().messages['s-tail'])).toBe(true)
   })
 
   it('never truncates a windowed tail that opens mid-turn', async () => {
@@ -1770,6 +1774,8 @@ describe('replay render dedup on reconnect (story 11 / CAP-3 client half)', () =
     const installed = useAcpStore.getState().messages['s-window']
     expect(installed).toHaveLength(HISTORY_TAIL_MESSAGE_LIMIT)
     expect(installed[0].id).toBe('snapshot:agent:200')
+    // A full tail window is a cut, not the head: older history may exist.
+    expect(isHistoryHeadLoaded('s-window', installed)).toBe(false)
   })
 
   it('restores the hidden-filtered transcript when session/load fails', async () => {

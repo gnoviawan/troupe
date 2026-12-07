@@ -23,6 +23,7 @@ pub(super) fn emit_chunk(host: &Host) {
         ),
         message_id: None,
         parent_tool_call_id: None,
+        sender: None,
     };
     let sinks: Vec<Arc<dyn crate::web::EventSink>> = vec![host.relay.clone()];
     events::fan_out(&sinks, Some(SESSION), events::EVENT_MESSAGE_CHUNK, &event);
@@ -258,7 +259,11 @@ async fn audit_stop_with_open_socket_sends_close_1001_and_drains() {
         .await
         .expect("auth_required event not delivered in time")
         .expect("auth_required event");
-    assert_eq!(first["type"], "auth_required", "{first}");
+    let auth_required = first["type"] == "auth_required"
+        || first["events"].as_array().is_some_and(|events| {
+            events.iter().any(|event| event["type"] == "auth_required")
+        });
+    assert!(auth_required, "first frame must carry auth_required: {first}");
 
     assert_stop_closes_with_1001(&started, &mut client).await;
 }

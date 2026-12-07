@@ -1,6 +1,6 @@
-//! Engine-neutral CDP logic over a [`CdpTransport`]. WebView2's
-//! `CallDevToolsProtocolMethod` is the only transport today; a future
-//! CDP-speaking runtime reuses this module unchanged.
+//! Engine-neutral CDP logic over a [`CdpTransport`]. Two transports use
+//! it: WebView2's `CallDevToolsProtocolMethod` and the Chromium engine's
+//! CDP connection.
 //!
 //! Helpers run in an isolated world of the main frame: the page shares
 //! its DOM with that world but none of its globals, prototypes or
@@ -20,6 +20,12 @@ pub enum CdpMethod {
     PageGetFrameTree,
     PageCreateIsolatedWorld,
     RuntimeCallFunctionOn,
+    /// Main-world evaluation for the browser pane's debug console, which
+    /// exists only in debug builds (as the desktop app's DevTools do).
+    #[cfg(debug_assertions)]
+    RuntimeEvaluate,
+    #[cfg(debug_assertions)]
+    RuntimeReleaseObjectGroup,
     InputDispatchMouseEvent,
     InputDispatchKeyEvent,
     InputInsertText,
@@ -33,6 +39,32 @@ pub enum CdpMethod {
     DomSetFileInputFiles,
     PageEnable,
     PageSetInterceptFileChooserDialog,
+    PageNavigate,
+    PageReload,
+    PageStopLoading,
+    PageGetNavigationHistory,
+    PageNavigateToHistoryEntry,
+    PageHandleJavaScriptDialog,
+    FetchEnable,
+    FetchContinueRequest,
+    FetchFailRequest,
+    EmulationSetDeviceMetricsOverride,
+    TargetCreateTarget,
+    TargetAttachToTarget,
+    TargetCloseTarget,
+    TargetCreateBrowserContext,
+    TargetDisposeBrowserContext,
+    TargetSetDiscoverTargets,
+    TargetDetachFromTarget,
+    RuntimeRunIfWaitingForDebugger,
+    BrowserClose,
+    PageStartScreencast,
+    PageStopScreencast,
+    PageScreencastFrameAck,
+    InputDispatchTouchEvent,
+    InputImeSetComposition,
+    BrowserSetDownloadBehavior,
+    BrowserCancelDownload,
 }
 
 impl CdpMethod {
@@ -41,6 +73,10 @@ impl CdpMethod {
             CdpMethod::PageGetFrameTree => "Page.getFrameTree",
             CdpMethod::PageCreateIsolatedWorld => "Page.createIsolatedWorld",
             CdpMethod::RuntimeCallFunctionOn => "Runtime.callFunctionOn",
+            #[cfg(debug_assertions)]
+            CdpMethod::RuntimeEvaluate => "Runtime.evaluate",
+            #[cfg(debug_assertions)]
+            CdpMethod::RuntimeReleaseObjectGroup => "Runtime.releaseObjectGroup",
             CdpMethod::InputDispatchMouseEvent => "Input.dispatchMouseEvent",
             CdpMethod::InputDispatchKeyEvent => "Input.dispatchKeyEvent",
             CdpMethod::InputInsertText => "Input.insertText",
@@ -54,6 +90,32 @@ impl CdpMethod {
             CdpMethod::DomSetFileInputFiles => "DOM.setFileInputFiles",
             CdpMethod::PageEnable => "Page.enable",
             CdpMethod::PageSetInterceptFileChooserDialog => "Page.setInterceptFileChooserDialog",
+            CdpMethod::PageNavigate => "Page.navigate",
+            CdpMethod::PageReload => "Page.reload",
+            CdpMethod::PageStopLoading => "Page.stopLoading",
+            CdpMethod::PageGetNavigationHistory => "Page.getNavigationHistory",
+            CdpMethod::PageNavigateToHistoryEntry => "Page.navigateToHistoryEntry",
+            CdpMethod::PageHandleJavaScriptDialog => "Page.handleJavaScriptDialog",
+            CdpMethod::FetchEnable => "Fetch.enable",
+            CdpMethod::FetchContinueRequest => "Fetch.continueRequest",
+            CdpMethod::FetchFailRequest => "Fetch.failRequest",
+            CdpMethod::EmulationSetDeviceMetricsOverride => "Emulation.setDeviceMetricsOverride",
+            CdpMethod::TargetCreateTarget => "Target.createTarget",
+            CdpMethod::TargetAttachToTarget => "Target.attachToTarget",
+            CdpMethod::TargetCloseTarget => "Target.closeTarget",
+            CdpMethod::TargetCreateBrowserContext => "Target.createBrowserContext",
+            CdpMethod::TargetDisposeBrowserContext => "Target.disposeBrowserContext",
+            CdpMethod::TargetSetDiscoverTargets => "Target.setDiscoverTargets",
+            CdpMethod::TargetDetachFromTarget => "Target.detachFromTarget",
+            CdpMethod::RuntimeRunIfWaitingForDebugger => "Runtime.runIfWaitingForDebugger",
+            CdpMethod::BrowserClose => "Browser.close",
+            CdpMethod::PageStartScreencast => "Page.startScreencast",
+            CdpMethod::PageStopScreencast => "Page.stopScreencast",
+            CdpMethod::PageScreencastFrameAck => "Page.screencastFrameAck",
+            CdpMethod::InputDispatchTouchEvent => "Input.dispatchTouchEvent",
+            CdpMethod::InputImeSetComposition => "Input.imeSetComposition",
+            CdpMethod::BrowserSetDownloadBehavior => "Browser.setDownloadBehavior",
+            CdpMethod::BrowserCancelDownload => "Browser.cancelDownload",
         }
     }
 }

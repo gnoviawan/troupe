@@ -114,11 +114,16 @@ export function GitPanel({ cwd, isVisible }: GitPanelProps) {
   // Desktop shows both columns side by side. Dialogs stay mounted at the root
   // across the mobile swap.
   return (
-    <div className="flex h-full w-full bg-background overflow-hidden">
+    <div
+      className={cn(
+        'flex h-full w-full min-w-0 overflow-hidden',
+        isMobile ? 'bg-popover' : 'bg-background'
+      )}
+    >
       {(!isMobile || !selectedFile) && (
         <div
           className={cn(
-            'flex shrink-0 flex-col',
+            'flex min-h-0 min-w-0 shrink-0 flex-col',
             isMobile ? 'w-full' : 'w-80 border-r border-border'
           )}
         >

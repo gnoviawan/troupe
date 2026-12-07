@@ -6,6 +6,7 @@
     "write-a-prompt",
     "approvals",
     "follow-the-work",
+    "thread-notes",
     "start-other-agents",
     "chat-history",
     "switch-agents"

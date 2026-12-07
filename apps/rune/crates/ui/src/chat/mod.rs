@@ -4,34 +4,70 @@
 //! when scrolled up (`ScrollSpec::stick_bottom`; virtual rows keep their first visible row),
 //! with `MessageScrollerButton`'s "Scroll to latest" over the bottom while it is scrolled up.
 //!
-//! Tool calls draw as `ToolCallCard`s and subagent dispatches as their group; thoughts still
-//! draw a placeholder row.
+//! Tool calls draw as `ToolCallCard`s, subagent dispatches as their group and thought runs as
+//! `ThoughtGroup`s. Scrolling up to the first row pages older messages in
+//! (`loadOlderMessages`); the virtual rows keep the reader's row in place across the prepend.
+//! Back at the end, the window drops its backfill allowance (`clearSessionBackfill`).
 
 pub mod approvals;
+pub mod attachments;
+pub mod background;
+pub mod changes;
 pub mod consent;
 pub mod diff;
+pub mod enter;
 pub mod elicitation;
+pub mod elicitation_questions;
+pub mod lifecycle;
+pub mod lightbox;
 pub mod notice;
 pub mod plan;
 mod rows;
+pub mod selection;
 pub mod subagents;
+pub mod subagents_pill;
 mod switch;
+pub mod thought;
 pub use switch::strip_handoff_header;
 pub mod timeline;
 pub mod tool_call;
+pub mod tool_names;
+pub mod tool_results;
+pub mod turn;
+pub mod worktree_card;
 
+#[cfg(test)]
+mod approvals_tests;
+#[cfg(test)]
+mod attachments_tests;
 #[cfg(test)]
 mod diff_tests;
 #[cfg(test)]
 mod elicitation_tests;
 #[cfg(test)]
+mod elicitation_questions_tests;
+#[cfg(test)]
+mod message_actions_tests;
+#[cfg(test)]
 mod notice_tests;
+#[cfg(test)]
+mod plan_motion_tests;
+#[cfg(test)]
+mod plan_tests;
 #[cfg(test)]
 mod scroll_tests;
 #[cfg(test)]
 mod timeline_tests;
 #[cfg(test)]
+mod visible_keys_tests;
+#[cfg(test)]
 mod tool_call_tests;
+#[cfg(test)]
+mod tool_names_tests;
+#[cfg(test)]
+mod turn_tests;
+#[cfg(test)]
+mod enter_tests;
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -51,6 +87,8 @@ pub use timeline::{Activity, Item, Row, RowKind, message_text, rows};
 pub const LIST_PADDING_Y: f32 = 24.0;
 /// `max-w-3xl`.
 pub const COLUMN_MAX_W: f32 = 768.0;
+/// How many older messages one scroll-up pages in (`loadOlderMessages(sessionId, 50)`).
+pub const OLDER_PAGE: usize = 50;
 /// The scroll viewport's key; a chat's is `chat-scroll-{session}`.
 pub fn scroll_key(session_id: &str) -> String {
     format!("chat-scroll-{session_id}")
@@ -60,7 +98,15 @@ pub fn scroll_key(session_id: &str) -> String {
 /// scrolled up from their end.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Reader {
-    folds: BTreeMap<String, bool>,
+    /// Each turn's open state and the `active`, `attention` and `has_final` the view last saw
+    /// it with (`TurnActivity`'s `open` and its effect; `turn.rs`).
+    folds: std::cell::RefCell<BTreeMap<String, (bool, turn::Seen)>>,
+    /// Per turn, how many steps show (`useTurnStepWindow`), once the reader asked for earlier ones.
+    step_limits: BTreeMap<String, usize>,
+    /// Per session, the timeline ids that arrived live (`useEnterTracker`; `enter.rs`).
+    enter: std::cell::RefCell<BTreeMap<String, enter::Tracker>>,
+    /// A fixed clock (ms) for the enter window in place of the wall clock; tests step it.
+    pub enter_clock: Option<f64>,
     away: BTreeSet<String>,
     /// The options picked in the open questions.
     pub picks: approvals::Picks,
@@ -75,6 +121,8 @@ pub struct Reader {
     /// Per session, the plan bar the reader folded or opened, and whether the plan was
     /// finished then.
     plan_folds: BTreeMap<String, (bool, bool)>,
+    /// Per session, the keys of the last plan shown (`previousList`): a list sharing none is new.
+    plan_keys: BTreeMap<String, Vec<String>>,
     /// Plan entries showing their detail.
     plan_entries: BTreeSet<(String, usize)>,
     /// Per session, the error the reader dismissed (`dismissedError`).
@@ -83,23 +131,47 @@ pub struct Reader {
     pub error_details: BTreeSet<String>,
     /// What the reader entered in each open elicitation form, by request.
     forms: BTreeMap<String, elicitation::Form>,
+    /// Thought groups the reader opened or closed by hand (`userOverride`), by group key.
+    thought_folds: BTreeMap<String, bool>,
+    /// Thought groups showing all their text (More).
+    thoughts_expanded: BTreeSet<String>,
+    /// Thought groups whose text overflows the collapsed box, from its last collapsed layout.
+    thoughts_overflow: BTreeSet<String>,
+    /// Thought boxes the reader scrolled up from their end.
+    thoughts_away: BTreeSet<String>,
+    /// Subagent groups the reader folded or opened, and whether one ran then. The view drops a
+    /// pick once it sees the group start or stop running, as `SubagentGroup`'s effect resets it.
+    subagent_folds: std::cell::RefCell<BTreeMap<String, (bool, bool)>>,
+    /// The message in phone "Select text" mode (`message-select-mode.ts`): one at a time.
+    selecting: Option<String>,
+    /// Per tool card: whether the view last saw its call settled, and when it saw it settle.
+    tool_settles: std::cell::RefCell<BTreeMap<String, (bool, Option<f64>)>>,
 }
 
 impl Reader {
-    /// `useState(active || (!attentionRequired && !hasFinalResponse))`, then the reader's pick.
-    pub fn is_open(&self, key: &str, activity: &Activity) -> bool {
-        if activity.active {
-            return true;
-        }
-        self.folds
-            .get(key)
-            .copied()
-            .unwrap_or(!activity.attention && !activity.has_final)
+    /// The message in select-text mode, if any.
+    pub fn selecting(&self) -> Option<&str> {
+        self.selecting.as_deref()
     }
 
-    pub fn toggle(&mut self, key: &str, activity: &Activity) {
-        let open = self.is_open(key, activity);
-        self.folds.insert(key.to_owned(), !open);
+    /// `enterMessageSelectMode`: starts the mode on `message_id`; any other message leaves it.
+    pub fn enter_select(&mut self, message_id: &str) -> bool {
+        if self.selecting.as_deref() == Some(message_id) {
+            return false;
+        }
+        self.selecting = Some(message_id.to_owned());
+        log::info!("[chat] select text mode entered");
+        true
+    }
+
+    /// `exitMessageSelectMode`: leaves the mode if `message_id` holds it (None: any message).
+    pub fn exit_select(&mut self, message_id: Option<&str>) -> bool {
+        if self.selecting.is_none() || message_id.is_some_and(|id| self.selecting.as_deref() != Some(id)) {
+            return false;
+        }
+        self.selecting = None;
+        log::info!("[chat] select text mode left");
+        true
     }
 
     /// The session's transcript is scrolled up from its end.
@@ -132,6 +204,41 @@ impl Reader {
 
     pub fn is_stopping(&self, subagent_id: &str) -> bool {
         self.stopping.contains(subagent_id)
+    }
+
+    /// `SubagentGroup`'s open state: open while one runs, folded once all settle, else the
+    /// reader's pick until the group starts or stops running again. Seeing that change forgets
+    /// the pick, so a group opened while settled, then run and settled again, folds.
+    pub fn is_subagent_group_open(&self, key: &str, live: bool) -> bool {
+        let mut folds = self.subagent_folds.borrow_mut();
+        match folds.get(key) {
+            Some(&(open, was_live)) if was_live == live => open,
+            Some(_) => {
+                folds.remove(key);
+                live
+            }
+            None => live,
+        }
+    }
+
+    pub fn toggle_subagent_group(&mut self, key: &str, live: bool) {
+        let open = self.is_subagent_group_open(key, live);
+        self.subagent_folds.get_mut().insert(key.to_owned(), (!open, live));
+    }
+
+    /// `ToolCallCard`'s `endedAt`: the wall clock `now` when the view saw the card `key` turn
+    /// settled. A card first seen settled (loaded from history) gets none, so it never shows a
+    /// made-up duration; a stamp stays once taken, as React's state does.
+    pub fn tool_settled_at(&self, key: &str, settled: bool, now: f64) -> Option<f64> {
+        let mut seen = self.tool_settles.borrow_mut();
+        let entry = seen.entry(key.to_owned()).or_insert((settled, None));
+        if entry.0 != settled {
+            if settled {
+                entry.1 = Some(now);
+            }
+            entry.0 = settled;
+        }
+        entry.1
     }
 
     pub fn is_tool_open(&self, key: &str) -> bool {
@@ -185,6 +292,56 @@ impl Reader {
         self.forms.get(request_id)
     }
 
+    /// `ThoughtGroup`'s open state: the reader's pick, else open while it streams.
+    pub fn is_thought_open(&self, key: &str, streaming: bool) -> bool {
+        self.thought_folds.get(key).copied().unwrap_or(streaming)
+    }
+
+    pub fn toggle_thought(&mut self, key: &str, streaming: bool) {
+        let open = !self.is_thought_open(key, streaming);
+        self.thought_folds.insert(key.to_owned(), open);
+        if !open {
+            self.thoughts_expanded.remove(key);
+        }
+    }
+
+    pub fn is_thought_expanded(&self, key: &str) -> bool {
+        self.thoughts_expanded.contains(key)
+    }
+
+    pub fn toggle_thought_expanded(&mut self, key: &str) {
+        if !self.thoughts_expanded.remove(key) {
+            self.thoughts_expanded.insert(key.to_owned());
+        }
+    }
+
+    /// Whether the group's text clips in the collapsed box. Kept while expanded, so Less stays.
+    pub fn thought_overflows(&self, key: &str) -> bool {
+        self.thoughts_overflow.contains(key)
+    }
+
+    /// The group's text laid out `height` points tall; true when its overflow changed. An
+    /// expanded box shows everything, so it keeps the last collapsed measure.
+    pub fn measure_thought(&mut self, key: &str, height: f32) -> bool {
+        if self.thoughts_expanded.contains(key) {
+            return false;
+        }
+        if height > thought::BOX_MAX_H + 1.0 {
+            self.thoughts_overflow.insert(key.to_owned())
+        } else {
+            self.thoughts_overflow.remove(key)
+        }
+    }
+
+    pub fn is_thought_away(&self, key: &str) -> bool {
+        self.thoughts_away.contains(key)
+    }
+
+    /// Records whether the thought box shows its end; true when that changed.
+    pub fn set_thought_at_end(&mut self, key: &str, at_end: bool) -> bool {
+        if at_end { self.thoughts_away.remove(key) } else { self.thoughts_away.insert(key.to_owned()) }
+    }
+
     /// Records whether the transcript shows its end; true when that changed.
     pub fn set_at_end(&mut self, session_id: &str, at_end: bool) -> bool {
         if at_end { self.away.remove(session_id) } else { self.away.insert(session_id.to_owned()) }
@@ -200,8 +357,146 @@ pub struct Lenses<S> {
     pub step: fn(&mut S, acp::Event),
     /// Asks the host to stop a subagent (`stop_subagent`): the session and the record's id.
     pub stop_subagent: fn(&mut S, String, String),
-    /// Opens a file a card names, as `path` or `path:line`.
-    pub open_file: fn(&mut S, String),
+    /// Opens a file a card of the chat (the session id) names, as `path` or `path:line`; a
+    /// relative path is the chat's folder's.
+    pub open_file: fn(&mut S, &str, String),
+    /// The glyph of a subagent's agent (`SubagentGlyph`): agent id, optional persisted
+    /// config id and display name; the host owns stored-config resolution and the cache.
+    /// An agent with no icon wears `Bot` (`AgentGlyph`), never the letter tile.
+    pub agent_glyph: fn(&S, &Tokens, &str, Option<&str>, Option<&str>, f32) -> El,
+    /// The glyph of the chat's own agent, for `ChatEmptyState`.
+    pub session_glyph: fn(&S, &Tokens, &str, f32) -> El,
+    /// A user message's Edit: its text as typed, composer tokens and all, goes into the chat's
+    /// composer (`seedComposer`).
+    pub edit_message: fn(&mut S, &str, String, &mut rune::Tx),
+    /// Whether a reply offers Retry (`canOfferRetry`) in the session.
+    pub can_retry: fn(&S, &str) -> bool,
+    /// A reply's Retry: send the session's last user turn again (`handleRetry`).
+    pub retry: fn(&mut S, &str),
+    /// The worktree creation card of a chat launched into a new worktree, if it has one.
+    pub worktree_card: fn(&S, &'static Tokens, &str) -> Option<El>,
+    /// The transcript's text selection changed (`SelectionContextLayer`): the session and
+    /// what it would add to the composer, None once it clears or holds nothing to add.
+    pub select: fn(&mut S, &str, Option<Selected>),
+    /// The message a note jump is flashing, and its note colour (`NOTE_FLASH_MS`).
+    pub note_flash: fn(&S, &str) -> Option<(String, model::notes::NoteColor)>,
+    /// Phone: a long press or the row's More opens the message's actions sheet
+    /// (`MessageActionsContextMenu`).
+    pub message_sheet: fn(&mut S, &str, MessageSheet),
+    /// Whether the chat keeps notes (`NoteSaveContext`): Save to Notes shows only then.
+    pub keeps_notes: fn(&S, &str) -> bool,
+    /// Whether the chat holds a text selection Save to Notes can take.
+    pub has_selection: fn(&S, &str) -> bool,
+    /// Select mode's Save to Notes: saves the held selection; true when it saved.
+    pub save_selection: fn(&mut S, &mut rune::Tx) -> bool,
+    /// Select mode's Done (and Escape, and back): leaves the mode.
+    pub exit_select: fn(&mut S),
+}
+
+/// The message a phone actions sheet acts on (`MessageActionsContextMenu`'s props).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MessageSheet {
+    pub session: String,
+    pub message_id: String,
+    /// An agent reply ("Reply"); else the user's message ("Message").
+    pub reply: bool,
+    /// What Copy copies: a reply's whole turn (`turnText`), the user's typed text.
+    pub text: String,
+    /// What Save to Notes and Select text take: the message as its bubble shows it, no
+    /// Markdown syntax (`messageExcerpt`).
+    pub excerpt: crate::markdown::Rendered,
+    /// The user's Edit text, when the message offers Edit.
+    pub edit: Option<String>,
+    /// The reply offers Retry.
+    pub retry: bool,
+}
+
+impl MessageSheet {
+    /// The sheet's title.
+    #[must_use]
+    pub fn title(&self) -> &'static str {
+        if self.reply { "Reply" } else { "Message" }
+    }
+
+    /// The key of the element holding the message's text, for selecting all of it.
+    #[must_use]
+    pub fn text_key(&self) -> String {
+        message_key(&self.message_id)
+    }
+}
+
+/// The key of a message row's content, whose selectable text select mode selects.
+#[must_use]
+pub fn message_key(message_id: &str) -> String {
+    format!("msg-{message_id}")
+}
+
+/// The message a transcript selection started in (`SelectionSource`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SelectionSource {
+    pub message_id: String,
+    pub sender: String,
+    pub label: String,
+    pub turn_id: Option<String>,
+}
+
+/// A transcript selection that can become a selection context.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Selected {
+    pub context: crate::composer::Context,
+    /// A press is still making it: the "Add to context" button waits for the release.
+    pub dragging: bool,
+    /// The message the selection began in, when its element path names one.
+    pub source: Option<SelectionSource>,
+}
+
+
+/// `readMessageSelection`'s source bubble: the first selected text whose element path or key
+/// names a message. Virtual row keys are message ids, and assistant prose keys are `md-<id>`.
+#[must_use]
+pub fn selection_source(selection: &rune::TextSelection, messages: &[model::acp::types::ChatMessage]) -> Option<SelectionSource> {
+    selection_source_of(selection, &message_sources(messages))
+}
+
+fn message_sources(messages: &[model::acp::types::ChatMessage]) -> Vec<SelectionSource> {
+    messages
+        .iter()
+        .map(|message| {
+            let sender = match message.role {
+                model::acp::types::Role::User => "user",
+                model::acp::types::Role::Agent => "agent",
+                model::acp::types::Role::Thought => "thought",
+            };
+            let label = match message.role {
+                model::acp::types::Role::User => "You",
+                model::acp::types::Role::Agent => "Agent",
+                model::acp::types::Role::Thought => "Thought",
+            };
+            let turn_id = message.rest.get("turnId").and_then(serde_json::Value::as_str).map(str::to_owned);
+            SelectionSource { message_id: message.id.clone(), sender: sender.to_owned(), label: label.to_owned(), turn_id }
+        })
+        .collect()
+}
+
+fn selection_source_of(selection: &rune::TextSelection, sources: &[SelectionSource]) -> Option<SelectionSource> {
+    for selected in selection.texts().iter().filter(|t| t.is_selected()) {
+        for source in sources {
+            let markdown_key = format!("md-{}", source.message_id);
+            if selected.path().contains(&source.message_id) || selected.key() == Some(markdown_key.as_str()) {
+                return Some(source.clone());
+            }
+        }
+    }
+    None
+}
+
+/// `readMessageSelection`'s context: the selected text, keeping the language when the whole
+/// selection sits inside one code block.
+#[must_use]
+pub fn selection_context(selection: &rune::TextSelection) -> Option<crate::composer::Context> {
+    let paths = selection.texts().iter().filter(|t| t.is_selected()).map(rune::SelectedText::path);
+    let language = crate::markdown::code_language(paths);
+    crate::composer::create_context(selection.text(), language.as_deref())
 }
 
 impl<S> Clone for Lenses<S> {
@@ -218,6 +513,8 @@ pub(crate) struct Ctx<S> {
     pub rows: Vec<Row>,
     pub lenses: Lenses<S>,
     pub hooks: Hooks<S>,
+    /// The phone shell: message actions come from a long press and a sheet.
+    pub phone: bool,
 }
 
 impl<S> Ctx<S> {
@@ -247,21 +544,73 @@ pub fn transcript<S: 'static>(
     lenses: Lenses<S>,
     hooks: Hooks<S>,
 ) -> El {
+    transcript_on(t, state, session_id, lenses, hooks, false)
+}
+
+/// The keys a visible-row report names for `range`: each row's own key, plus, inside an
+/// Activity row, its narration messages' ids and thought runs' keys (the parents of the
+/// Markdown drawn in it, as `md-{key}`).
+pub(crate) fn visible_row_keys(rows: &[Row], range: std::ops::Range<usize>, messages: &[acp::types::ChatMessage]) -> Vec<String> {
+    let mut keys = Vec::new();
+    for row in range.filter_map(|n| rows.get(n)) {
+        keys.push(row.key.clone());
+        let RowKind::Activity(activity) = &row.kind else { continue };
+        for item in &activity.items {
+            match item {
+                Item::Message(n) => keys.extend(messages.get(*n).map(|m| m.id.clone())),
+                Item::Thoughts(run) => keys.extend(run.first().and_then(|n| messages.get(*n)).map(|m| thought::key_of(&m.id))),
+                Item::Tool(_) | Item::Switch(_) => {}
+            }
+        }
+    }
+    keys
+}
+
+/// [`transcript`], on the phone shell when `phone`.
+pub fn transcript_on<S: 'static>(
+    t: &'static Tokens,
+    state: &S,
+    session_id: &str,
+    lenses: Lenses<S>,
+    hooks: Hooks<S>,
+    phone: bool,
+) -> El {
     let acp_state = (lenses.acp)(state);
     let messages = acp_state.messages.get(session_id).map_or(&[][..], Vec::as_slice);
     let tools = acp_state.tool_calls.get(session_id).map_or(&[][..], Vec::as_slice);
     let switches = acp_state.agent_switches.get(session_id).map_or(&[][..], Vec::as_slice);
     let active = turn_active(acp_state, session_id);
-    let rows = rows(messages, tools, switches, active);
+    let mut rows = rows(messages, tools, switches, active);
+    if (lenses.worktree_card)(state, t, session_id).is_some() {
+        // `AgentChatPanel`: right after the first user message, else first.
+        let at = rows.iter().position(|r| matches!(r.kind, RowKind::User(_))).map_or(0, |n| n + 1);
+        rows.insert(at, Row { key: format!("worktree:{session_id}"), kind: RowKind::Worktree });
+    }
     if rows.is_empty() {
-        return empty(t, session_id);
+        return empty(t, state, session_id, lenses);
     }
     let count = rows.len();
     let away = (lenses.reader)(state).is_away(session_id);
-    let ctx = Rc::new(Ctx { t, session: session_id.to_owned(), rows, lenses, hooks });
-    let (keys, build) = (ctx.clone(), ctx.clone());
+    let ctx = Rc::new(Ctx { t, session: session_id.to_owned(), rows, lenses, hooks, phone });
+    // `useEnterTracker` over the whole timeline, so only rows that arrived live rise in.
+    (lenses.reader)(state).track_enter(session_id, &rows::enter_ids(&ctx, state));
+    let (keys, build, visible) = (ctx.clone(), ctx.clone(), ctx.clone());
+    let sources = std::rc::Rc::new(message_sources(messages));
+    let selecting = session_id.to_owned();
     let list = col()
         .key(format!("chat-rows-{session_id}"))
+        // The messages' text is one selection, as a web page's paragraphs are.
+        .selection_group(true)
+        .on_selection_change(move |s: &mut S, change: &rune::SelectionChange, _tx: &mut rune::Tx| {
+            let selected = change.selection().and_then(|selection| {
+                selection_context(selection).map(|context| Selected {
+                    context,
+                    dragging: change.dragging(),
+                    source: selection_source_of(selection, &sources),
+                })
+            });
+            (lenses.select)(s, &selecting, selected);
+        })
         .w_full()
         .max_w(COLUMN_MAX_W)
         .self_center()
@@ -274,7 +623,31 @@ pub fn transcript<S: 'static>(
                 Some(row) => rows::build(&build, s, row, n),
                 None => el(),
             },
-        );
+        )
+        .on_visible_rows(move |s: &mut S, range| {
+            // Reverse infinite scroll on the reader's intent only: scrolled up off the end to
+            // the first row. The model loads one page at a time and stops at the head.
+            if range.start == 0 && !range.is_empty() && (lenses.reader)(s).is_away(&visible.session) {
+                (lenses.step)(s, acp::Event::LoadOlderMessages(visible.session.clone(), OLDER_PAGE));
+            }
+            let keys = visible_row_keys(&visible.rows, range.clone(), visible.messages(s));
+            let changed = visible.hooks.visible_rows.clone().is_some_and(|report| report(s, &visible.session, keys));
+            let Some(scan) = visible.hooks.link_scan.clone() else {
+                return changed;
+            };
+            let messages = visible.messages(s);
+            for n in range {
+                let index = match visible.rows.get(n).map(|row| &row.kind) {
+                    Some(RowKind::User(index)) => Some(*index),
+                    Some(RowKind::Reply { index, .. }) => Some(*index),
+                    _ => None,
+                };
+                if let Some(message) = index.and_then(|index| messages.get(index)) {
+                    scan(&visible.session, message, true);
+                }
+            }
+            changed
+        });
     let fade = |top: bool| {
         let e = el()
             .w_full()
@@ -299,7 +672,14 @@ pub fn transcript<S: 'static>(
                 .min_h(0.0)
                 .px(20.0)
                 .scroll(ScrollSpec { stick_bottom: true })
-                .on_at_bottom_if(move |s: &mut S, at_end| (lenses.reader_mut)(s).set_at_end(&session, at_end))
+                .on_at_bottom_if(move |s: &mut S, at_end| {
+                    let changed = (lenses.reader_mut)(s).set_at_end(&session, at_end);
+                    // Back at the live edge: the next flush trims the window to its bound again.
+                    if changed && at_end {
+                        (lenses.step)(s, acp::Event::ClearSessionBackfill(session.clone()));
+                    }
+                    changed
+                })
                 .child(col().w_full().pt(LIST_PADDING_Y).pb(LIST_PADDING_Y).child(list)),
         )
         .child(fade(true))
@@ -333,7 +713,7 @@ fn scroll_to_latest<S: 'static>(t: &'static Tokens, session_id: &str) -> El {
 }
 
 /// `ChatEmptyState`, reduced: a chat with no messages yet.
-fn empty(t: &'static Tokens, session_id: &str) -> El {
+fn empty<S>(t: &'static Tokens, state: &S, session_id: &str, lenses: Lenses<S>) -> El {
     col()
         .key(format!("chat-empty-{session_id}"))
         .w_full()
@@ -341,30 +721,6 @@ fn empty(t: &'static Tokens, session_id: &str) -> El {
         .min_h(0.0)
         .center()
         .gap(10.0)
-        .child(icon(&i::BOT, 24.0).color(t.colors.muted_foreground))
+        .child((lenses.session_glyph)(state, t, session_id, 24.0))
         .child(text("No messages yet").font(sans(13.0, 400.0, 20.0)).color(t.colors.muted_foreground))
-}
-
-/// A row standing in for an inline card a later unit draws: its kind and a one-line summary.
-pub fn placeholder(t: &Tokens, kind: &str, summary: &str) -> El {
-    let c = &t.colors;
-    row()
-        .w_full()
-        .min_h(28.0)
-        .gap(8.0)
-        .px(8.0)
-        .py(4.0)
-        .items_center()
-        .radius(6.0)
-        .border(1.0, c.border.alpha(0.6))
-        .child(text(kind.to_owned()).font(sans(11.0, 500.0, 16.0)).color(c.muted_foreground))
-        .child(
-            text(summary.to_owned())
-                .font(sans(12.0, 400.0, 16.0))
-                .color(c.secondary_foreground)
-                .single_line()
-                .truncate()
-                .min_w(0.0)
-                .grow(1.0),
-        )
 }

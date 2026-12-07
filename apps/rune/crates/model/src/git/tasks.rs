@@ -429,6 +429,7 @@ impl Cx<'_> {
                     Ok(status) => {
                         if current {
                             self.state.statuses.insert(key.clone(), status);
+                            self.state.bump_status_revision();
                             self.state.patch_error(&key, ErrorField::Status, None);
                         }
                         Ok(None)
@@ -474,6 +475,7 @@ impl Cx<'_> {
                 match result.and_then(parse_reply) {
                     Ok(stat) => {
                         self.state.diff_stats.insert(key.clone(), stat);
+                        self.state.bump_status_revision();
                         self.state.patch_error(&key, ErrorField::DiffStat, None);
                     }
                     Err(failure) => {

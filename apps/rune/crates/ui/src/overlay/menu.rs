@@ -24,12 +24,15 @@ pub enum MenuEntry {
 pub struct MenuItem {
     label: String,
     icon: Option<&'static rune::Icon>,
+    leading: Option<El>,
     shortcut: Option<String>,
     checked: Option<bool>,
+    switch: Option<bool>,
     destructive: bool,
     disabled: bool,
     submenu: Option<Box<Menu>>,
     select: Option<Box<dyn FnOnce(El) -> El>>,
+    help: Option<String>,
 }
 
 impl MenuItem {
@@ -37,17 +40,30 @@ impl MenuItem {
         MenuItem {
             label: label.into(),
             icon: None,
+            leading: None,
             shortcut: None,
             checked: None,
+            switch: None,
             destructive: false,
             disabled: false,
             submenu: None,
             select: None,
+            help: None,
         }
+    }
+    /// The hover help, such as why a disabled row is off (a `title`).
+    pub fn help(mut self, h: impl Into<String>) -> Self {
+        self.help = Some(h.into());
+        self
     }
     /// A 14 px glyph before the label (`size-3.5 mr-2`).
     pub fn icon(mut self, i: &'static rune::Icon) -> Self {
         self.icon = Some(i);
+        self
+    }
+    /// A dynamic leading element (an agent logo raster), replacing the static icon.
+    pub fn leading(mut self, leading: El) -> Self {
+        self.leading = Some(leading);
         self
     }
     pub fn shortcut(mut self, s: impl Into<String>) -> Self {
@@ -57,6 +73,11 @@ impl MenuItem {
     /// A checkbox or radio row: the tick shows when `on`.
     pub fn checked(mut self, on: bool) -> Self {
         self.checked = Some(on);
+        self
+    }
+    /// A checkbox row drawn as an on/off switch at the row end (`SwitchMark`), with no tick lane.
+    pub fn switch(mut self, on: bool) -> Self {
+        self.switch = Some(on);
         self
     }
     /// Deletes or discards something for good: the last row, after a separator.
@@ -86,7 +107,7 @@ impl MenuItem {
     fn build(self, t: &Tokens, key: String, layer: &mut Vec<El>) -> El {
         let c = &t.colors;
         let ink = if self.destructive { c.destructive } else { c.foreground };
-        let role = if self.checked.is_some() { "menuitemcheckbox" } else { "menuitem" };
+        let role = if self.checked.is_some() || self.switch.is_some() { "menuitemcheckbox" } else { "menuitem" };
         let lane = self.checked.is_some();
         let mut e = row()
             .key(key.clone())
@@ -115,10 +136,16 @@ impl MenuItem {
                     .child(icon(tick, 14.0).color(ink).opacity(if on { 1.0 } else { 0.0 })),
             );
         }
-        if let Some(glyph) = self.icon {
+        if let Some(leading) = self.leading {
+            e = e.child(leading.key("icon").mr(8.0).a11y_hidden());
+        } else if let Some(glyph) = self.icon {
             e = e.child(icon(glyph, 14.0).key("icon").mr(8.0).color(ink).a11y_hidden());
         }
         e = e.child(text(self.label).key("label").font(sans(12.0, 400.0, 16.0)).color(ink).truncate().shrink().grow(1.0));
+        if let Some(on) = self.switch {
+            let mark = crate::base::Switch::new(on).size(crate::base::SwitchSize::Sm).build(t).focusable(false);
+            e = e.checked(on).child(row().key("switch").pl(16.0).a11y_hidden().child(mark));
+        }
         if let Some(s) = self.shortcut {
             e = e.child(text(s).key("shortcut").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).pl(16.0).a11y_hidden());
         }
@@ -132,6 +159,9 @@ impl MenuItem {
                 layer.push(anchor(surface, &key, Placement::RightStart, 4.0));
                 layer.extend(deeper);
             }
+        }
+        if let Some(h) = self.help {
+            e = e.help(h);
         }
         if self.disabled {
             return e.opacity(0.5);
@@ -152,6 +182,7 @@ pub struct Menu {
     open: bool,
     placement: Placement,
     width: Option<f32>,
+    min_width: f32,
     at: Option<PointerPress>,
     name: Option<String>,
     close: Option<Close>,
@@ -165,6 +196,7 @@ impl Menu {
             open: false,
             placement: Placement::BottomStart,
             width: None,
+            min_width: 128.0,
             at: None,
             name: None,
             close: None,
@@ -196,9 +228,14 @@ impl Menu {
         self.placement = p;
         self
     }
-    /// A fixed width (`w-56`); otherwise the rows set it, 128 at least.
+    /// A fixed width (`w-56`); otherwise the rows set it, `min_width` at least.
     pub fn width(mut self, w: f32) -> Self {
         self.width = Some(w);
+        self
+    }
+    /// The rows' minimum width (`min-w-56` is 224).
+    pub fn min_width(mut self, w: f32) -> Self {
+        self.min_width = w;
         self
     }
     /// A context menu: opens at the window point a secondary press (or Shift+F10) gave.
@@ -219,7 +256,7 @@ impl Menu {
             .key(format!("{key}-menu"))
             .role("menu")
             .focus_group()
-            .min_w(128.0)
+            .min_w(self.min_width)
             .padding(5.0)
             .items_stretch();
         if let Some(w) = self.width {
@@ -266,5 +303,18 @@ impl Menu {
         layer.push(anchor(surface, &anchor_to, placement, gap));
         layer.extend(subs);
         trigger
+    }
+
+    /// The open surface anchored to an element another view already drew (a menu whose state
+    /// lives above the trigger's view). Escape and a press outside close it through `on_close`.
+    pub fn overlay(self, t: &Tokens, layer: &mut Vec<El>, anchor_to: &str) {
+        if !self.open {
+            return;
+        }
+        let placement = self.placement;
+        let mut subs = Vec::new();
+        let surface = self.surface(t, &mut subs).focus_return(anchor_to);
+        layer.push(anchor(surface, anchor_to, placement, 4.0));
+        layer.extend(subs);
     }
 }

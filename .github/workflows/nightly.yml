@@ -10,17 +10,32 @@ name: Nightly
 # under the moving `nightly` tag with a `nightly.json` updater manifest
 # covering the desktop targets and the standalone `troupe-server` binary, plus
 # a `latest-nightly.json` copy for builds released before this scheme.
+#
+# The `rune` job (rune.yml with `archives`) builds the Rune desktop archives
+# and the Rune web bundle beside the Tauri build. publish-rune uploads them
+# with their manifest, rune-nightly.json, after publish. A Rune failure never
+# blocks the Tauri nightly, and nightly.json never lists Rune.
+#
+# A dispatch with `publish` off is a dry run: it builds the dispatched ref,
+# runs every build and the publish validation, uploads the would-be release
+# as workflow artifacts and publishes nothing.
 
 on:
   schedule:
     - cron: '0 17 * * *'
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish to the nightly release. Off builds the dispatched ref and publishes nothing.
+        type: boolean
+        default: true
 
 permissions:
   contents: write
 
 concurrency:
-  group: nightly
+  # A dry run never cancels, or waits on, a publishing run.
+  group: ${{ (github.event_name == 'workflow_dispatch' && !inputs.publish) && format('nightly-dry-{0}', github.run_id) || 'nightly' }}
   cancel-in-progress: true
 
 jobs:
@@ -39,6 +54,8 @@ jobs:
       # + publish jobs so the version baked into the binary, the actual build
       # commit, and the release target are all the same commit (no drift).
       commit_sha: ${{ steps.version.outputs.commit_sha }}
+      # 'false' on a dry run: build and validate, publish nothing.
+      publish: ${{ steps.version.outputs.publish }}
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@a5ad31d6a139d249332a2605b85202e8c0b78450 # v2
@@ -50,8 +67,9 @@ jobs:
         with:
           # Build dev HEAD. dev -> main only happens during a stable release, so
           # main would be stale between releases. Full history and tags are
-          # needed to count the commits since the last stable tag.
-          ref: dev
+          # needed to count the commits since the last stable tag. A dry run
+          # builds the ref it was dispatched on.
+          ref: ${{ (github.event_name == 'workflow_dispatch' && !inputs.publish) && github.sha || 'dev' }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -61,6 +79,7 @@ jobs:
         env:
           RUN_NUMBER: ${{ github.run_number }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PUBLISH: ${{ (github.event_name == 'workflow_dispatch' && !inputs.publish) && 'false' || 'true' }}
         run: |
           # 00:00 GMT+7 = 17:00 UTC; use the GMT+7 (Asia/Jakarta) date so the
           # legacy version reflects the local calendar day the build ships.
@@ -87,19 +106,53 @@ jobs:
 
           # A rebuild under a published version would overwrite its files in
           # place, and an X.Y.0 nightly would shadow the stable of that name.
+          # However, if a new stable tag just shipped and the published nightly
+          # is still on an older MAJOR.MINOR (e.g. 0.5.85 when v0.6.0 shipped),
+          # publish a prerelease X.Y.0-nightly.<date>.<run>.g<sha> so nightly
+          # users receive fixes merged into that release without shadowing X.Y.0.
           PUBLISHED="$(gh release download nightly --repo "$GITHUB_REPOSITORY" -p nightly.json -O - 2>/dev/null | jq -r '.version // empty' || true)"
-          SKIP=false
-          if [ "$COMMITS" = 0 ] || [ "$NIGHTLY_VERSION" = "$PUBLISHED" ]; then
-            SKIP=true
-            echo "Nothing to publish: $NIGHTLY_VERSION (published: ${PUBLISHED:-none})."
+          PUBLISHED_OLDER_THAN_STABLE=false
+          if [ -z "$PUBLISHED" ]; then
+            PUBLISHED_OLDER_THAN_STABLE=true
+          else
+            PUB_CORE="${PUBLISHED%%-*}"
+            IFS=. read -r PUB_MAJOR PUB_MINOR _ <<< "$PUB_CORE"
+            if [[ "$PUB_MAJOR" =~ ^[0-9]+$ && "$PUB_MINOR" =~ ^[0-9]+$ ]]; then
+              if (( 10#$PUB_MAJOR < 10#$MAJOR || (10#$PUB_MAJOR == 10#$MAJOR && 10#$PUB_MINOR < 10#$MINOR) )); then
+                PUBLISHED_OLDER_THAN_STABLE=true
+              fi
+            fi
           fi
 
-          # Builds released before this scheme only accept
-          # `<core>-nightly.<date>.<run>.<sha>` versions from latest-nightly.json.
-          # That manifest keeps advertising this build under such a version so
-          # they update onto it, and from then on they read nightly.json.
-          # The g keeps an all-digit SHA with a leading 0 valid SemVer.
-          LEGACY_VERSION="${NIGHTLY_VERSION}-nightly.${NIGHTLY_DATE}.${RUN_NUMBER}.g${SHORT_SHA}"
+          SKIP=false
+          if [ "$COMMITS" = 0 ]; then
+            if [ "$PUBLISHED_OLDER_THAN_STABLE" = true ]; then
+              NIGHTLY_VERSION="${MAJOR}.${MINOR}.0-nightly.${NIGHTLY_DATE}.${RUN_NUMBER}.g${SHORT_SHA}"
+              LEGACY_VERSION="$NIGHTLY_VERSION"
+              echo "Published nightly (${PUBLISHED:-none}) predates $STABLE_TAG; building prerelease $NIGHTLY_VERSION."
+            else
+              SKIP=true
+              LEGACY_VERSION="${NIGHTLY_VERSION}-nightly.${NIGHTLY_DATE}.${RUN_NUMBER}.g${SHORT_SHA}"
+              echo "Nothing to publish: $NIGHTLY_VERSION (published: ${PUBLISHED:-none})."
+            fi
+          else
+            # Builds released before this scheme only accept
+            # `<core>-nightly.<date>.<run>.<sha>` versions from latest-nightly.json.
+            # That manifest keeps advertising this build under such a version so
+            # they update onto it, and from then on they read nightly.json.
+            # The g keeps an all-digit SHA with a leading 0 valid SemVer.
+            LEGACY_VERSION="${NIGHTLY_VERSION}-nightly.${NIGHTLY_DATE}.${RUN_NUMBER}.g${SHORT_SHA}"
+            if [ "$NIGHTLY_VERSION" = "$PUBLISHED" ]; then
+              SKIP=true
+              echo "Nothing to publish: $NIGHTLY_VERSION (published: ${PUBLISHED:-none})."
+            fi
+          fi
+
+          # A dry run publishes nothing, so it always builds.
+          if [ "$PUBLISH" = false ]; then
+            SKIP=false
+            echo "Dry run: building $NIGHTLY_VERSION without publishing."
+          fi
 
           echo "Nightly $NIGHTLY_VERSION: $COMMITS commits after $STABLE_TAG (legacy $LEGACY_VERSION)."
           echo "nightly_version=$NIGHTLY_VERSION" >> "$GITHUB_OUTPUT"
@@ -108,6 +161,7 @@ jobs:
           echo "short_sha=$SHORT_SHA" >> "$GITHUB_OUTPUT"
           echo "nightly_date=$NIGHTLY_DATE" >> "$GITHUB_OUTPUT"
           echo "commit_sha=$COMMIT_SHA" >> "$GITHUB_OUTPUT"
+          echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
 
   # The MCP catalog snapshot (spine AD-3), fetched in its own job with no
   # secrets exactly as release.yml does. Both build jobs swap it in for the
@@ -164,9 +218,94 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # The Rune web client (the troupe-web wasm bundle), built once with the
+  # steps of rune.yml's wasm job and embedded by every build below through the
+  # `rune-web` feature, so nightly hosts serve /rune/. release.yml builds the
+  # same bundle for stable.
+  rune-web-bundle:
+    name: Build the Rune web bundle
+    needs: prepare
+    if: needs.prepare.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@a5ad31d6a139d249332a2605b85202e8c0b78450 # v2
+        with:
+          egress-policy: audit
+
+      # Check out the trusted branch the nightly builds (as `prepare` does),
+      # then move to the exact commit `prepare` picked only after proving it
+      # is on dev. This job runs with read-only permissions, so it never takes
+      # a ref an outside actor could steer (CodeQL untrusted-checkout and
+      # cache-poisoning checks).
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: dev
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Pin the commit prepare picked (must be on dev)
+        env:
+          BUILD_COMMIT: ${{ needs.prepare.outputs.commit_sha }}
+        run: |
+          if ! [[ "$BUILD_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::prepare did not output a full commit SHA: '$BUILD_COMMIT'"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$BUILD_COMMIT" HEAD; then
+            echo "::error::$BUILD_COMMIT is not on dev"
+            exit 1
+          fi
+          git checkout --quiet --detach "$BUILD_COMMIT"
+          test "$(git rev-parse HEAD)" = "$BUILD_COMMIT"
+
+      - name: Setup Rust (apps/rune toolchain)
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+          targets: wasm32-unknown-unknown
+
+      # No Rust cache: this feeds a release, so nothing restored from the
+      # shared Actions cache goes into it (CodeQL cache-poisoning check).
+      # web-build.sh requires a wasm-bindgen CLI whose version equals the one in
+      # the apps/rune Cargo.lock.
+      - name: Install wasm-bindgen-cli (Cargo.lock version)
+        working-directory: apps/rune
+        run: |
+          version=$(node -e "const t = require('node:fs').readFileSync('Cargo.lock', 'utf8'); console.log(t.match(/name = \"wasm-bindgen\"\nversion = \"([^\"]+)\"/)[1])")
+          cargo install wasm-bindgen-cli --version "$version" --locked
+
+      # Rune's build script lives in the git checkout Cargo made of the pinned
+      # rev; `cargo metadata` reports it.
+      - name: Build the Troupe web bundle (apps/rune/target/web-troupe)
+        working-directory: apps/rune
+        run: |
+          rune_root=$(node -e "
+            const m = JSON.parse(require('node:child_process').execSync('cargo metadata --format-version 1 --filter-platform wasm32-unknown-unknown', { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }));
+            const p = m.packages.find((p) => p.name === 'rune');
+            const path = require('node:path');
+            console.log(path.dirname(path.dirname(path.dirname(p.manifest_path))));
+          ")
+          bash "$rune_root/scripts/web-build.sh" troupe-web --out target/web-troupe --no-html
+          cp crates/web/index.html target/web-troupe/
+          test -s target/web-troupe/index.html && test -s target/web-troupe/app_bg.wasm
+
+      # Not named nightly-*: publish downloads that pattern as release inputs.
+      - name: Upload the Rune web bundle
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: rune-web-bundle
+          path: apps/rune/target/web-troupe/
+          if-no-files-found: error
+          retention-days: 1
+
   build:
     name: Build (${{ matrix.platform }})
-    needs: [prepare, mcp-snapshot]
+    needs: [prepare, mcp-snapshot, rune-web-bundle]
     runs-on: ${{ matrix.runner }}
     # The slowest leg (macos-x64) takes about 65 minutes. A wedged runner
     # otherwise sits for the 6-hour default until GitHub drops it (#1617).
@@ -304,6 +443,17 @@ jobs:
         shell: bash
         run: test -f canvas/bundle/index.html && test -s canvas/bundle/index.html
 
+      # The `rune-web` feature embeds this folder (see rune-web-bundle).
+      - name: Download the Rune web bundle (apps/rune/target/web-troupe)
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          name: rune-web-bundle
+          path: apps/rune/target/web-troupe
+
+      - name: Assert the Rune web bundle exists
+        shell: bash
+        run: test -s apps/rune/target/web-troupe/index.html && test -s apps/rune/target/web-troupe/app_bg.wasm
+
       # --- macOS signing & notarization (#1498) --------------------------------
       # Nightlies used to ship ad-hoc signed + unnotarized, so Gatekeeper
       # blocked them on first launch ("damaged and can't be opened"). When
@@ -408,7 +558,7 @@ jobs:
           APPLE_TEAM_ID: ${{ startsWith(matrix.platform, 'macos-') && steps.apple.outputs.apple_ok == 'true' && secrets.APPLE_TEAM_ID || '' }}
         with:
           tauriScript: bun run tauri
-          args: ${{ matrix.args }} --config src-tauri/tauri.conf.prod.json
+          args: ${{ matrix.args }} --config src-tauri/tauri.conf.prod.json --features rune-web
 
       - name: Persist Tauri artifact paths
         shell: bash
@@ -473,7 +623,7 @@ jobs:
 
   standalone-server:
     name: Build troupe-server (linux-${{ matrix.arch }})
-    needs: [prepare, mcp-snapshot]
+    needs: [prepare, mcp-snapshot, rune-web-bundle]
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -585,6 +735,17 @@ jobs:
         shell: bash
         run: test -f canvas/bundle/index.html && test -s canvas/bundle/index.html
 
+      # The `rune-web` feature embeds this folder (see rune-web-bundle).
+      - name: Download the Rune web bundle (apps/rune/target/web-troupe)
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          name: rune-web-bundle
+          path: apps/rune/target/web-troupe
+
+      - name: Assert the Rune web bundle exists
+        shell: bash
+        run: test -s apps/rune/target/web-troupe/index.html && test -s apps/rune/target/web-troupe/app_bg.wasm
+
       - name: Build troupe-server (linux-${{ matrix.arch }} release)
         working-directory: src-tauri
         # Bake the signing pubkey into the binary at compile time so the opt-in
@@ -593,7 +754,7 @@ jobs:
           TAURI_SIGNING_PUBLIC_KEY: ${{ secrets.TAURI_SIGNING_PUBLIC_KEY }}
         run: >
           cargo build --release --bin troupe-server
-          --features standalone-server
+          --features standalone-server,rune-web
 
       - name: Locate troupe-server binary
         working-directory: src-tauri
@@ -659,6 +820,23 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # The Rune desktop archives (troupe-rune + troupe-server per target) and the
+  # Rune web bundle, signed, built by rune.yml beside the Tauri build. Kept out
+  # of publish's needs so a Rune failure never blocks the Tauri nightly.
+  rune:
+    name: Rune
+    needs: [prepare, mcp-snapshot]
+    if: needs.prepare.outputs.skip != 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/rune.yml
+    with:
+      archives: true
+      version: ${{ needs.prepare.outputs.nightly_version }}
+      commit_sha: ${{ needs.prepare.outputs.commit_sha }}
+      mcp_snapshot: true
+    secrets: inherit
+
   # Same suite the Linux conformance job runs (known-test-failures included).
   # It does not block publish: a test failure turns this workflow red and
   # the nightly release still ships. Checkout uses the literal branch dev.
@@ -666,6 +844,8 @@ jobs:
   # then fails the CodeQL check.
   cargo-test:
     name: Cargo test (${{ matrix.name }})
+    # It tests dev, not the dispatched ref, so a dry run skips it.
+    if: github.event_name != 'workflow_dispatch' || inputs.publish
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     permissions:
@@ -854,12 +1034,28 @@ jobs:
             echo "No validated release assets were collected." >&2
             exit 1
           fi
+          {
+            echo "### Release assets ($release_file_count)"
+            find release-assets -maxdepth 1 -type f -printf '%f\n' | sort | sed 's/^/- /'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the would-be release (dry run)
+        if: needs.prepare.outputs.publish != 'true'
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: release-dry-run
+          path: |
+            release-assets/
+            nightly.json
+            latest-nightly.json
+          retention-days: 3
 
       # Versioned assets get a new name every night and are never clobbered, so
       # without this the release hits GitHub's 1000-asset cap (#1508). Runs before
       # the upload so a full release can still recover, and keeps the version the
       # published manifest points at so the updater never sees a 404.
       - name: Prune older nightly versions from the release
+        if: needs.prepare.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.prepare.outputs.nightly_version }}
@@ -895,7 +1091,7 @@ jobs:
           jq -r --arg current "$VERSION" --arg published "$PUBLISHED" '
             .assets[].name as $name
             | $name
-            | capture("^Troupe[-_](?<version>[0-9]+\\.[0-9]+\\.[0-9]+(-nightly\\.[0-9]+\\.[0-9]+\\.[0-9a-f]+)?)[-_]")
+            | capture("^Troupe[-_](?<version>[0-9]+\\.[0-9]+\\.[0-9]+(-nightly\\.[0-9]+\\.[0-9]+\\.g?[0-9a-f]+)?)[-_]")
             | select(.version != $current and .version != $published)
             | $name' <<< "$release" |
           while IFS= read -r name; do
@@ -904,6 +1100,7 @@ jobs:
           done
 
       - name: Publish (or update) the moving nightly release
+        if: needs.prepare.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.prepare.outputs.nightly_version }}
@@ -933,11 +1130,97 @@ jobs:
           assets+=(nightly.json latest-nightly.json)
           gh release upload nightly --repo "$GITHUB_REPOSITORY" "${assets[@]}" --clobber
 
+  # Uploads the Rune archives and rune-nightly.json after publish has moved the
+  # tag, then drops older Rune versions. Its own job, so a Rune failure leaves
+  # the Tauri release whole. A dry run keeps them as a workflow artifact.
+  publish-rune:
+    name: Publish the Rune archives
+    needs: [prepare, rune, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@a5ad31d6a139d249332a2605b85202e8c0b78450 # v2
+        with:
+          egress-policy: audit
+
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ needs.prepare.outputs.commit_sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Download the Rune archives
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          pattern: rune-nightly-*
+          path: rune-release
+          merge-multiple: true
+
+      - name: Write rune-nightly.json
+        env:
+          VERSION: ${{ needs.prepare.outputs.nightly_version }}
+          COMMIT_SHA: ${{ needs.prepare.outputs.commit_sha }}
+        run: |
+          node scripts/rune/rune-nightly-manifest.mjs \
+            --version "$VERSION" \
+            --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/nightly" \
+            --dir rune-release \
+            --commit "$COMMIT_SHA" \
+            --out rune-release/rune-nightly.json
+          {
+            echo '### Rune assets'
+            find rune-release -maxdepth 1 -type f -printf '%f\n' | sort | sed 's/^/- /'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the would-be Rune assets (dry run)
+        if: needs.prepare.outputs.publish != 'true'
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: rune-release-dry-run
+          path: rune-release/
+          retention-days: 3
+
+      - name: Upload to the nightly release
+        if: needs.prepare.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          assets=()
+          while IFS= read -r -d '' asset; do
+            assets+=("$asset")
+          done < <(find rune-release -maxdepth 1 -type f -print0 | sort -z)
+          # gh uploads in parallel: publish the archives and signatures first,
+          # and the manifest only once they all succeeded, so it never points
+          # at a missing archive.
+          archives=()
+          for asset in "${assets[@]}"; do
+            [[ "${asset##*/}" == rune-nightly.json ]] || archives+=("$asset")
+          done
+          gh release upload nightly --repo "$GITHUB_REPOSITORY" "${archives[@]}" --clobber
+          gh release upload nightly --repo "$GITHUB_REPOSITORY" rune-release/rune-nightly.json --clobber
+          # Versioned names: drop every Rune asset this run did not upload, now
+          # the manifest points at this version.
+          current=$(printf '%s\n' "${assets[@]##*/}" | jq -R . | jq -s .)
+          gh release view nightly --repo "$GITHUB_REPOSITORY" --json assets |
+            jq -r --argjson current "$current" '
+              .assets[].name
+              | select(startswith("troupe-rune-") and (IN($current[]) | not))' |
+            while IFS= read -r name; do
+              echo "Deleting $name"
+              gh release delete-asset nightly "$name" --repo "$GITHUB_REPOSITORY" --yes
+            done
+
   # The image downloads and verifies the `nightly` release assets, so it runs
-  # after publish.
+  # after publish. A dry run publishes no release, so it has none to read.
   container_image:
     name: Publish nightly container image
-    needs: publish
+    needs: [prepare, publish]
+    if: needs.prepare.outputs.publish == 'true'
     permissions:
       contents: read
       packages: write

@@ -4,8 +4,21 @@ export type Os = 'mac' | 'windows' | 'linux' | 'other';
 export type Arch = 'arm' | 'x64' | 'unknown';
 export type Platform = { os: Os; arch: Arch };
 
-/** The prerendered HTML and the first client render show macOS. */
+/** Fallback when there is no user agent, or when the OS is "other". The visible CTA label uses html[data-os] + CSS, not this value. */
 export const DEFAULT_PLATFORM: Platform = { os: 'mac', arch: 'unknown' };
+
+/** Desktop OSes that have a download file and a CTA label. */
+export const DESKTOP_OS = ['mac', 'windows', 'linux'] as const;
+export type DesktopOs = (typeof DESKTOP_OS)[number];
+
+/**
+ * Inline <head> script. It sets html[data-os] before first paint, with the
+ * same rules as osFromUserAgent. Keep this string in sync with the <script>
+ * in landing/index.html. scripts/write-headers.ts hashes it into the CSP.
+ */
+export const OS_BOOTSTRAP_SCRIPT =
+  '(function(d){var n=navigator,u=n.userAgent||"",t=n.maxTouchPoints||0,o="other";if(/iPhone|iPad|iPod|Android/i.test(u))o="other";else if(/Macintosh|Mac OS X/i.test(u))o=t>1?"other":"mac";else if(/Windows/i.test(u))o="windows";else if(/Linux|X11|CrOS/i.test(u))o="linux";d.documentElement.setAttribute("data-os",o)})(document);';
+
 
 type HighEntropy = { platform?: string; architecture?: string };
 type NavigatorLike = {
@@ -116,6 +129,27 @@ export function pickDownload(channel: ReleaseChannel, platform: Platform): Downl
     if (url) return { url, fileLabel: MAC_LABEL[chip] };
   }
   return { url: channel.releaseUrl, fileLabel: 'Release page' };
+}
+
+
+/** The other two desktop systems, for the "Also for …" subline. "other" follows the macOS default. */
+export function otherDesktopOs(os: Os): [DesktopOs, DesktopOs] {
+  const current: DesktopOs = os === 'windows' || os === 'linux' ? os : 'mac';
+  return DESKTOP_OS.filter((item) => item !== current) as [DesktopOs, DesktopOs];
+}
+
+/**
+ * When high-entropy hints disagree with the sync user-agent guess, return the
+ * OS to write to html[data-os]. This is rare. Do not overwrite a phone/iPad
+ * "other" guess, and do not write mac when the attribute is already absent
+ * (CSS already shows the macOS label).
+ */
+export function correctedPaintedOs(detected: Os, painted: string | undefined): DesktopOs | null {
+  if (detected !== 'mac' && detected !== 'windows' && detected !== 'linux') return null;
+  if (painted === 'other') return null;
+  if (painted === detected) return null;
+  if (!painted && detected === 'mac') return null;
+  return detected;
 }
 
 export function osLabel(os: Os): string {

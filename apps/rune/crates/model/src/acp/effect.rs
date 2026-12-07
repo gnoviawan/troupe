@@ -59,8 +59,13 @@ pub enum Effect {
         agent_id: String,
         session_id: String,
     },
-    /// The action the user took failed; show this.
-    ActionRejected { message: String },
+    /// The action the user took failed; show this. `request` names the action when it
+    /// carried an id (an open from history), so its caller can tell its own refusal.
+    ActionRejected {
+        message: String,
+        #[serde(skip_serializing)]
+        request: Option<RequestId>,
+    },
     /// Send `Event::QueueRetryDue` with this generation after `delay_ms`.
     RetryQueueAfter {
         session_id: String,
@@ -220,6 +225,10 @@ pub enum Effect {
     RequestBrowserPolicyResync,
     /// Hand a `browser_policy_changed` hint to the policy views.
     PublishBrowserPolicyChange { payload: Value },
+    /// Ask the Computer Use policy views to re-read: a hint may have been lost.
+    RequestComuPolicyResync,
+    /// Hand a `comu_policy_changed` hint to the policy views.
+    PublishComuPolicyChange { payload: Value },
     /// Ask the automation views to re-read: a change may have been lost.
     RequestAutomationResync,
     /// Hand an `automation_changed` hint to the automation views.
@@ -542,6 +551,16 @@ impl Effect {
     pub(crate) fn rejected(message: impl std::fmt::Display) -> Self {
         Self::ActionRejected {
             message: format!("Error: {message}"),
+            request: None,
+        }
+    }
+
+    /// The same refusal, named for the action `request` that met it, so its caller
+    /// can tell its own failure from another action's.
+    pub(crate) fn for_request(self, request: RequestId) -> Self {
+        match self {
+            Self::ActionRejected { message, .. } => Self::ActionRejected { message, request: Some(request) },
+            other => other,
         }
     }
 
@@ -550,6 +569,7 @@ impl Effect {
     pub(crate) fn rejected_by(error: &HostError) -> Self {
         Self::ActionRejected {
             message: error_text(error),
+            request: None,
         }
     }
 

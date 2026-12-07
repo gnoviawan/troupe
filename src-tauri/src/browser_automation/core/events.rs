@@ -9,7 +9,7 @@ use parking_lot::Mutex;
 use tauri::Url;
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use super::dialogs::Disposition;
+use super::dialogs::{Answerer, Disposition};
 use super::page_events::log_external_launch;
 use super::surface::TabSurface;
 use super::tabs::{Owner, TabRegistry, TabView};
@@ -124,14 +124,35 @@ pub(super) fn apply(registry: &mut TabRegistry, label: &str, event: TabEvent) ->
             message,
             default_text,
         } => {
-            let navigating = record.agent_navigating();
+            let answerer = match record.owner {
+                Owner::User => Answerer::User,
+                Owner::Agent { .. } => Answerer::Agent {
+                    navigating: record.agent_navigating(),
+                },
+            };
             let disposition = record
                 .dialogs
-                .opened(id, kind, &message, default_text.as_deref(), navigating);
+                .opened(id, kind, &message, default_text.as_deref(), answerer);
             Applied::Dialog {
                 id,
                 kind,
                 disposition,
+            }
+        }
+        TabEvent::DialogClosed { id } => {
+            // The engine closed it on its own: the tab is no longer blocked,
+            // the next dialog is decided afresh, and the agent hears of it
+            // on its next reply.
+            if !record.dialogs.expired(id) {
+                return Applied::Ignored;
+            }
+            let session = record.session_id().map(str::to_string);
+            match registry.view(label) {
+                Some(view) => Applied::Projected {
+                    projection: TabProjection::Updated(view),
+                    session,
+                },
+                None => Applied::Ignored,
             }
         }
         TabEvent::NewWindowRequested { url } => {
@@ -163,6 +184,7 @@ fn apply_navigation(registry: &mut TabRegistry, label: &str, event: TabEvent) ->
         TabEvent::TitleChanged { title } => record.title = title,
         TabEvent::Closed
         | TabEvent::DialogOpened { .. }
+        | TabEvent::DialogClosed { .. }
         | TabEvent::NewWindowRequested { .. }
         | TabEvent::Console(_)
         | TabEvent::Network(_)
@@ -255,6 +277,7 @@ fn event_kind(event: &TabEvent) -> &'static str {
         TabEvent::TitleChanged { .. } => "title_changed",
         TabEvent::Closed => "closed",
         TabEvent::DialogOpened { .. } => "dialog_opened",
+        TabEvent::DialogClosed { .. } => "dialog_closed",
         TabEvent::NewWindowRequested { .. } => "new_window_requested",
         TabEvent::ExternalProtocolBlocked => "external_protocol_blocked",
         TabEvent::Console(_) => "console",

@@ -74,6 +74,12 @@ pub(super) fn attach_pending_prompts(reply: &mut Value, relay: &WsRelaySink, ses
     }
     reply["pendingElicitations"] = Value::Array(elicitations);
     reply["pendingMcpInstalls"] = Value::Array(mcp_installs);
+    let comu = crate::comu::stop::session_runtime_state(session_id);
+    reply["comuState"] = json!({
+        "active": comu.active,
+        "stopped": comu.stopped,
+        "seq": comu.seq,
+    });
 }
 
 /// Wire `subscribe` → [`WsRelaySink::subscribe`] + forward replay/live to this connection.
@@ -241,37 +247,41 @@ pub(super) async fn handle_respond_permission(
 
     let option_id = parsed.option_id.as_deref();
     match rdz
-        .try_respond(client_id, &parsed.request_id, option_id)
+        .try_respond_as(client_id, &parsed.request_id, option_id, None)
         .await
     {
-        Ok(crate::web::permissions::RespondOutcome::Resolved) => {
+        Ok((agent_id, session_id)) => {
             info!(
                 target: "termul::web::ws",
                 request_id = %id,
                 "permission resolved by ticket"
             );
+            relay.notify_permission_resolved(&agent_id, &session_id, &parsed.request_id, None);
             WsReply::ok(id, Some(json!({})))
         }
         Err(err) => {
             // Map each rendezvous rejection to its stable `err.code` (mirrors
             // `RespondError::wire_code`, but goes through `WsErrorCode` so the
             // enum + TS const stay the single source of truth).
-            let (code, msg) = match err {
+            let (code, msg): (WsErrorCode, String) = match err {
                 crate::web::permissions::RespondError::NotFound => (
                     WsErrorCode::Stale,
-                    "no outstanding permission for this requestId",
+                    "no outstanding permission for this requestId".to_string(),
                 ),
-                crate::web::permissions::RespondError::AlreadyResolved => (
-                    WsErrorCode::AlreadyResolved,
-                    "this permission was already resolved (first-response-wins)",
-                ),
+                crate::web::permissions::RespondError::AlreadyResolved => {
+                    let msg = match rdz.resolved_by(&parsed.request_id) {
+                        Some(who) => format!("This permission request was already answered by {who}."),
+                        None => "this permission was already resolved (first-response-wins)".to_string(),
+                    };
+                    (WsErrorCode::AlreadyResolved, msg)
+                }
                 crate::web::permissions::RespondError::Duplicate => (
                     WsErrorCode::Duplicate,
-                    "this connection already responded to this permission",
+                    "this connection already responded to this permission".to_string(),
                 ),
                 crate::web::permissions::RespondError::InvalidOption => (
                     WsErrorCode::PermissionDenied,
-                    "optionId is not among the original permission options (TOCTOU defense)",
+                    "optionId is not among the original permission options (TOCTOU defense)".to_string(),
                 ),
             };
             WsReply::err(id, code, msg)

@@ -1,5 +1,5 @@
 //! The phone composer's Add to chat sheet (`ComposerAddSheet`, Paper "2.6d"): three attach
-//! tiles, Mention and Commands, then Troupe tools (a sub-view) and Connectors.
+//! tiles, Mention and Commands, then Troupe tools and Connectors (each a sub-view).
 
 use rune::{El, Tx, col, icon, row, text};
 use theme::Tokens;
@@ -10,10 +10,12 @@ use ui::type_::sans;
 
 use crate::State;
 use crate::composer::Host;
+use crate::composer_attach::PickKind;
 
-/// The sheet's overlay key, and its Troupe tools sub-view's above it.
+/// The sheet's overlay key, and its Troupe tools and Connectors sub-views' above it.
 pub const ADD_SHEET: &str = "composer-add-sheet";
 pub const ADD_TOOLS: &str = "composer-add-tools";
+pub const ADD_CONNECTORS: &str = "composer-add-connectors";
 
 impl State {
     /// The phone's +: the sheet for `host`'s composer.
@@ -49,8 +51,12 @@ fn well_text(t: &Tokens, c: &str) -> El {
 }
 
 /// `SheetRow`: the well, a 15-point title over a 14-point subtitle, and a chevron for a sub-view.
-fn sheet_row(t: &Tokens, key: &str, well: El, title: &str, subtitle: &str, chevron: bool) -> El {
+pub(crate) fn sheet_row(t: &Tokens, key: &str, well: El, title: &str, subtitle: &str, chevron: bool) -> El {
     let c = &t.colors;
+    let mut words = col().grow(1.0).min_w(0.0).child(text(title.to_owned()).font(sans(15.0, 400.0, 20.0)).color(c.foreground).truncate());
+    if !subtitle.is_empty() {
+        words = words.child(text(subtitle.to_owned()).font(sans(14.0, 400.0, 18.0)).color(c.muted_foreground).truncate());
+    }
     let mut e = row()
         .key(key.to_owned())
         .role("button")
@@ -64,13 +70,7 @@ fn sheet_row(t: &Tokens, key: &str, well: El, title: &str, subtitle: &str, chevr
         .items_center()
         .hover(c.foreground.alpha(0.04))
         .child(well)
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .child(text(title.to_owned()).font(sans(15.0, 400.0, 20.0)).color(c.foreground).truncate())
-                .child(text(subtitle.to_owned()).font(sans(14.0, 400.0, 18.0)).color(c.muted_foreground).truncate()),
-        );
+        .child(words);
     if chevron {
         e = e.child(icon(&i::CHEVRON_RIGHT, 14.0).color(c.muted_foreground));
     }
@@ -91,7 +91,7 @@ pub(crate) fn group(t: &Tokens, rows: Vec<El>) -> El {
 }
 
 /// `AttachTile`: an 18-point glyph over a 15-point label on a 76-point muted tile.
-fn tile(t: &Tokens, glyph: &'static rune::Icon, label: &'static str) -> El {
+fn tile(t: &Tokens, glyph: &'static rune::Icon, label: &'static str, kind: PickKind, enabled: bool) -> El {
     let c = &t.colors;
     let tile = col()
         .key(format!("add-tile-{}", label.to_lowercase()))
@@ -105,14 +105,27 @@ fn tile(t: &Tokens, glyph: &'static rune::Icon, label: &'static str) -> El {
         .fill(c.muted)
         .child(well(t, glyph))
         .child(text(label).font(sans(15.0, 400.0, 20.0)).color(c.foreground))
-        .on_press(|s: &mut State| {
+        .focusable(enabled)
+        .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+            // A disabled tile (`canPick` / `canPickImages` false) does nothing.
+            if !enabled {
+                return;
+            }
             s.close(ADD_SHEET);
-            s.toast_later("Attaching files from the picker");
+            if let Some(host) = s.composer.sheet_host.clone() {
+                s.composer_pick_files(&host, kind, tx);
+            }
         });
+    let tile = if enabled { tile } else { tile.opacity(0.5) };
     ui::paint::shadows(tile, &t.shadows.shadow_control)
 }
 
-fn root_view(t: &Tokens) -> Vec<El> {
+fn root_view(s: &State, t: &Tokens) -> Vec<El> {
+    // `canPick` and `canPickImages`: the web takes an image only for an agent that takes them.
+    let host = s.composer.sheet_host.as_ref();
+    let can_pick = host.is_some_and(|h| !s.composer_locked(h));
+    let can_pick_images = can_pick && host.is_some_and(|h| s.attach_caps(h).image || s.attach_caps(h).temp_files);
+    let connectors = host.map_or_else(|| "None added".to_owned(), |h| crate::composer_connectors::summary(&s.connectors(h)));
     let trigger = |key: &str, c: &'static str, title: &str, subtitle: &str| {
         sheet_row(t, key, well_text(t, c), title, subtitle, false)
             .on_press_tx(move |s: &mut State, tx: &mut Tx| s.sheet_add(c, tx))
@@ -121,9 +134,9 @@ fn root_view(t: &Tokens) -> Vec<El> {
         row()
             .w_full()
             .gap(8.0)
-            .child(tile(t, &i::CAMERA, "Camera"))
-            .child(tile(t, &i::IMAGE_ICON, "Photos"))
-            .child(tile(t, &i::FILE_TEXT, "Files")),
+            .child(tile(t, &i::CAMERA, "Camera", PickKind::Camera, can_pick_images))
+            .child(tile(t, &i::IMAGE_ICON, "Photos", PickKind::Photos, can_pick_images))
+            .child(tile(t, &i::FILE_TEXT, "Files", PickKind::Files, can_pick)),
         group(
             t,
             vec![
@@ -136,8 +149,8 @@ fn root_view(t: &Tokens) -> Vec<El> {
             vec![
                 sheet_row(t, "add-tools", well(t, &i::WRENCH), "Troupe tools", "Browser, canvas, automations and orchestration", true)
                     .on_press(|s: &mut State| s.overlays.open(ADD_TOOLS)),
-                sheet_row(t, "add-connectors", well(t, &i::SERVER), "Connectors", "None added", true)
-                    .on_press(|s: &mut State| s.toast_later("Connectors")),
+                sheet_row(t, "add-connectors", well(t, &i::SERVER), "Connectors", &connectors, true)
+                    .on_press(|s: &mut State| s.open_sheet_connectors()),
             ],
         ),
     ]
@@ -157,17 +170,17 @@ fn tools_view(t: &Tokens) -> Vec<El> {
 
 /// The sheet, when it is open.
 pub fn add_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut Vec<El>) {
-    let tools = s.overlays.is_open(ADD_TOOLS);
-    let (title, depth, body) = if tools {
-        ("Troupe tools", 1, tools_view(t))
-    } else {
-        ("Add to chat", 0, root_view(t))
+    let sub = [ADD_TOOLS, ADD_CONNECTORS].into_iter().find(|k| s.overlays.is_open(k));
+    let (title, depth, body) = match sub {
+        Some(ADD_TOOLS) => ("Troupe tools", 1, tools_view(t)),
+        Some(_) => ("Connectors", 1, crate::composer_connectors::sheet_view(s, t)),
+        None => ("Add to chat", 0, root_view(s, t)),
     };
     let mut sheet = crate::phone::sheet(ADD_SHEET, title.to_owned(), s)
         .depth(depth)
-        .on_back(|s: &mut State| s.close(ADD_TOOLS))
-        .on_close(move |s: &mut State| s.close(if tools { ADD_TOOLS } else { ADD_SHEET }));
-    if tools {
+        .on_back(move |s: &mut State| s.close(sub.unwrap_or(ADD_TOOLS)))
+        .on_close(move |s: &mut State| s.close(sub.unwrap_or(ADD_SHEET)));
+    if sub.is_some() {
         // The swipe dismisses the whole sheet, sub-view and all, as the web drawer does; the
         // card follows the finger at either depth.
         sheet = sheet.drag(s.phone.drag);

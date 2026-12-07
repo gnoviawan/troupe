@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+use parking_lot::Mutex;
 use tauri::Url;
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -24,10 +25,6 @@ pub enum CommitKind {
     NewDocument,
     /// The URL changed inside the same document (`pushState`, fragment,
     /// same-document history step).
-    #[cfg_attr(
-        all(target_os = "macos", not(test)),
-        allow(dead_code, reason = "WKWebView reports no same-document changes yet")
-    )]
     SameDocument,
 }
 
@@ -102,6 +99,11 @@ pub enum TabEvent {
         kind: DialogKind,
         message: String,
         default_text: Option<String>,
+    },
+    /// The engine closed held dialog `id` itself (the page navigated,
+    /// reloaded or went back), without an answer from the core.
+    DialogClosed {
+        id: u64,
     },
     /// The page asked for a new window. The engine refused it; the core
     /// decides whether `url` opens as an owned popup tab.
@@ -184,6 +186,10 @@ pub struct TabEvents {
     /// the latest hop that started before it.
     last_nav: Arc<AtomicU64>,
     last_dialog: Arc<AtomicU64>,
+    /// The main-frame URL this tab last published, by either commit path,
+    /// so an adapter that watches the URL itself can tell a new value from
+    /// one already reported.
+    last_url: Arc<Mutex<Option<String>>>,
     role: TabRole,
 }
 
@@ -199,6 +205,7 @@ impl TabEvents {
             policy,
             last_nav: Arc::new(AtomicU64::new(0)),
             last_dialog: Arc::new(AtomicU64::new(0)),
+            last_url: Arc::new(Mutex::new(None)),
             role: TabRole::User,
         }
     }
@@ -251,6 +258,7 @@ impl TabEvents {
 
     /// A new-document commit, attributed to the latest started hop.
     pub fn committed(&self, url: &str) {
+        *self.last_url.lock() = Some(url.to_string());
         let latest = self.last_nav.load(Ordering::Acquire);
         self.publish(TabEvent::NavCommitted {
             nav_id: (latest > 0).then_some(latest),
@@ -259,16 +267,20 @@ impl TabEvents {
         });
     }
 
-    #[cfg_attr(
-        all(target_os = "macos", not(test)),
-        allow(dead_code, reason = "WKWebView reports no same-document changes yet")
-    )]
     pub fn same_document(&self, url: &str) {
+        *self.last_url.lock() = Some(url.to_string());
         self.publish(TabEvent::NavCommitted {
             nav_id: None,
             kind: CommitKind::SameDocument,
             url: url.to_string(),
         });
+    }
+
+    /// The main-frame URL last published through [`Self::committed`] or
+    /// [`Self::same_document`].
+    #[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code, reason = "only the WKWebView URL watch reads it"))]
+    pub fn last_url(&self) -> Option<String> {
+        self.last_url.lock().clone()
     }
 
     pub fn holds_downloads(&self) -> bool {

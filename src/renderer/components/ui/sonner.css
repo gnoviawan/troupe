@@ -2,6 +2,19 @@
    load after sonner/dist/styles.css and paint every toast with Troupe
    tokens. One Carbon card. Status lives on the icon. Info stays neutral. */
 
+/* sonner 1.7.4 measures toast height once on mount and locks it to
+   --initial-height while expanded. A hidden or minimized desktop window
+   matches @media (max-width: 600px) and collapses toast width near 0px,
+   caching an oversized height. Keep a readable floor and size expanded
+   toasts to their content. */
+[data-sonner-toaster] [data-sonner-toast] {
+  min-width: 280px;
+}
+
+[data-sonner-toaster] [data-sonner-toast][data-mounted="true"][data-expanded="true"] {
+  height: auto;
+}
+
 [data-sonner-toaster] [data-sonner-toast][data-styled="true"] {
   background: oklch(var(--card));
   border-color: oklch(var(--border));
@@ -43,7 +56,15 @@ html.dark [data-sonner-toaster] [data-sonner-toast][data-styled="true"] {
   color: oklch(var(--muted-foreground));
 }
 
-[data-sonner-toaster] [data-sonner-toast] [data-close-button]:hover {
+@media (hover: hover) and (pointer: fine) {
+  [data-sonner-toaster] [data-sonner-toast] [data-close-button]:hover {
+    background: oklch(var(--secondary));
+    border-color: oklch(var(--border));
+    color: oklch(var(--foreground));
+  }
+}
+
+[data-sonner-toaster] [data-sonner-toast] [data-close-button]:active {
   background: oklch(var(--secondary));
   border-color: oklch(var(--border));
   color: oklch(var(--foreground));
@@ -60,7 +81,7 @@ html.dark [data-sonner-toaster] [data-sonner-toast][data-styled="true"] {
 }
 
 /* Touch screens: sonner draws a 20px close button. An invisible ::after
-   grows the hit area to 44px; the action buttons get a 36px floor. */
+   grows the hit area to 44px; the action buttons keep the 44px touch floor. */
 @media (pointer: coarse) {
   [data-sonner-toaster] [data-sonner-toast] [data-close-button]::after {
     content: "";
@@ -69,6 +90,6 @@ html.dark [data-sonner-toaster] [data-sonner-toast][data-styled="true"] {
   }
 
   [data-sonner-toaster] [data-sonner-toast] :is([data-button], [data-cancel]) {
-    min-height: 36px;
+    min-height: 44px;
   }
 }

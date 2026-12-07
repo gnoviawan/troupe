@@ -84,17 +84,28 @@ export function GitChangeList({
   const busy = isMutating || isGenerating
 
   const body = (
-    <div className={cn('space-y-2 px-2 pb-2', variant === 'desktop' ? 'w-[312px]' : 'w-full')}>
+    <div
+      className={cn(
+        'min-w-0',
+        variant === 'desktop'
+          ? 'w-[312px] space-y-2 px-2 pb-2'
+          : isMobile
+            ? 'w-full space-y-3 px-3 pb-3'
+            : 'w-full space-y-2 px-2 pb-2'
+      )}
+    >
       {stagedFiles.length > 0 && (
-        <div>
+        <div className="min-w-0">
           <SectionHeader
             label="Staged"
             count={stagedFiles.length}
             selectionCount={stagedSelectionCount}
+            touch={rowActionTouch}
           >
             <SectionAction
-              icon={<Minus size={13} />}
+              icon={<Minus size={rowIconSize} />}
               label="Unstage all changes"
+              touch={rowActionTouch}
               disabled={busy}
               gated={!admitted}
               onClick={() => runUnstage(stagedFiles.map((f) => f.path))}
@@ -125,25 +136,28 @@ export function GitChangeList({
         </div>
       )}
 
-      <div>
+      <div className="min-w-0">
         <SectionHeader
           label="Changes"
           count={unstagedFiles.length}
           selectionCount={unstagedSelectionCount}
+          touch={rowActionTouch}
         >
           {unstagedFiles.length > 0 && (
             <>
               <SectionAction
-                icon={<RotateCcw size={13} />}
+                icon={<RotateCcw size={rowIconSize} />}
                 label="Discard all changes"
+                touch={rowActionTouch}
                 variant="danger"
                 disabled={busy}
                 gated={!admitted}
                 onClick={() => requestDiscard(unstagedFiles.map((f) => f.path))}
               />
               <SectionAction
-                icon={<Plus size={13} />}
+                icon={<Plus size={rowIconSize} />}
                 label="Stage all changes"
+                touch={rowActionTouch}
                 disabled={busy}
                 gated={!admitted}
                 onClick={() => runStage(unstagedFiles.map((f) => f.path))}
@@ -211,5 +225,18 @@ export function GitChangeList({
   )
 
   if (isColumn) return body
+  // Mobile uses a native scroller instead of Radix ScrollArea: Radix wraps
+  // viewport children in `display: table; min-width: 100%`, which disables
+  // horizontal truncation on long paths and pushes row actions off-screen.
+  if (isMobile) {
+    return (
+      <div
+        data-git-mobile-list=""
+        className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain"
+      >
+        {body}
+      </div>
+    )
+  }
   return <ScrollArea className="flex-1 w-full">{body}</ScrollArea>
 }

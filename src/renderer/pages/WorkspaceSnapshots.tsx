@@ -183,7 +183,7 @@ export default function WorkspaceSnapshots(): React.JSX.Element {
            * name), p-2 rhythm, and exactly ONE create CTA — the header CTA
            * only when snapshots exist; the empty state carries the only CTA
            * when the list is empty. */
-          <div className="flex h-12 items-center justify-between gap-2 border-b border-border bg-card px-2">
+          <div className="flex h-12 items-center justify-between gap-2 border-b border-border bg-card pl-[max(0.5rem,env(safe-area-inset-left,0px))] pr-[max(0.5rem,env(safe-area-inset-right,0px))]">
             <div className="flex min-w-0 items-center gap-2">
               <h1 className="flex min-w-0 items-center gap-2 text-sm font-semibold text-foreground">
                 <span
@@ -227,8 +227,8 @@ export default function WorkspaceSnapshots(): React.JSX.Element {
         )}
 
         {isMobileWebShell ? (
-          /* Snapshot List (mobile): p-2 rhythm, one CTA in the empty state. */
-          <div className="flex-1 overflow-y-auto bg-terminal-bg p-2">
+          /* Snapshot List (mobile): p-2 rhythm, overscroll-contain, safe-area insets, one CTA in the empty state. */
+          <div className="flex-1 overflow-y-auto overscroll-contain bg-terminal-bg p-2 pl-[max(0.5rem,env(safe-area-inset-left,0px))] pr-[max(0.5rem,env(safe-area-inset-right,0px))] pb-[max(0.5rem,env(safe-area-inset-bottom,0px))]">
             <div className="mx-auto max-w-5xl space-y-3">
               {snapshots.length === 0 ? (
                 <div className="flex flex-col items-center justify-center px-2 py-16 text-center">
@@ -500,6 +500,7 @@ function MobileSnapshotCard({
               <input
                 type="text"
                 value={renameValue}
+                enterKeyHint="done"
                 onChange={(e) => onRenameValueChange(e.target.value)}
                 onBlur={onConfirmRename}
                 onKeyDown={(e) => {
@@ -533,7 +534,7 @@ function MobileSnapshotCard({
 
           <p className="mb-2 line-clamp-1 text-sm text-muted-foreground">{snapshot.description}</p>
 
-          <div className="flex items-center gap-4 text-xs text-muted-foreground font-mono">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground font-mono">
             <div className="flex items-center gap-1.5">
               <Clock size={14} />
               {formatTime(snapshot.createdAt)}
@@ -578,7 +579,7 @@ function MobileSnapshotCard({
           type="button"
           variant="ghost"
           size="touch"
-          className="w-11 shrink-0 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+          className="w-11 shrink-0 text-muted-foreground hover:text-destructive hover:bg-destructive/10 active:text-destructive active:bg-destructive/15"
           aria-label="Delete snapshot"
           onClick={() => onDelete(snapshot)}
         >
@@ -616,7 +617,7 @@ function SnapshotThumbnail({ snapshot }: { snapshot: Snapshot }) {
   }
 
   return (
-    <div className="w-40 h-24 bg-terminal-bg rounded border border-border relative overflow-hidden flex-shrink-0 shadow-inner p-1">
+    <div className="h-16 w-24 sm:h-24 sm:w-40 bg-terminal-bg rounded border border-border relative overflow-hidden flex-shrink-0 shadow-inner p-1">
       <div className="flex flex-col gap-0.5">
         {getLines().map((line, i) => (
           <div

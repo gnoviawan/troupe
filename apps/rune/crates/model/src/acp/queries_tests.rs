@@ -132,6 +132,17 @@ fn the_resend_skips_spliced_history_and_agent_messages() {
 }
 
 #[test]
+fn the_resend_skips_a_subagent_wake() {
+    let item = json!({ "kind": "settled", "runId": "r1", "title": "Task", "agentName": "Codex", "state": "completed" });
+    let wake = json!({ "type": "text", "text": "Subagent finished", "_meta": { "troupe.dev/subagentUpdate": { "version": 1, "items": [item] } } });
+    let mut woke = message("w1", "user", "");
+    woke.blocks = vec![wake];
+    let messages = [message("u1", "user", "build it"), woke];
+    let blocks = last_own_user_prompt_blocks(&messages).expect("an own prompt");
+    assert_eq!(blocks, [json!({ "type": "text", "text": "build it" })], "the wake is not the user's prompt");
+}
+
+#[test]
 fn a_session_project_reads_the_live_record_then_the_index() {
     let state = state(
         json!({

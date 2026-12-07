@@ -255,7 +255,7 @@ impl OnboardAnswers {
             // answers must never enter setup mode.
             explicit_config: true,
             host_explicit: true,
-            rune_web_dir: None,
+            rune_client: crate::web::config::rune_client_from_env(),
         }
     }
 

@@ -176,8 +176,17 @@ vi.mock('@/components/settings/provider/AntigravityProviderSettings', () => ({
   AntigravityProviderSettings: () => null
 }))
 
+vi.mock('@/components/settings/troupe-mcp/TroupeMcpSettings', () => ({
+  TroupeMcpSettings: () => <div data-testid="troupe-mcp-settings" />
+}))
 vi.mock('@/components/settings/BrowserPolicySettings', () => ({
   BrowserAppPolicy: () => null
+}))
+
+vi.mock('@/components/settings/ComuPolicySettings', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/components/settings/ComuPolicySettings')>()),
+  ComuAppPolicy: () => null,
+  ComuSection: () => null
 }))
 
 // Radix Select content does not render under jsdom. A native select keeps

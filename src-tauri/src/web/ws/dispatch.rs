@@ -49,6 +49,14 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
             // Idempotent re-auth — accept and succeed.
             WsReply::ok(id, Some(json!({})))
         }
+        // A signed device is answered by the connection's device gate before
+        // dispatch; a legacy or host-local socket has no registry approval to
+        // poll.
+        "get_auth_status" => WsReply::err_with_code(
+            id,
+            "AUTH_NOT_A_DEVICE",
+            "this connection does not carry a signed device",
+        ),
         // Application-level heartbeat: a client-emitted `ping` request keeps
         // the keepalive watchdog (`last_activity`) fresh through proxies that
         // strip WS-level Ping/Pong control frames (Cloudflare tunnels, etc.).
@@ -56,6 +64,14 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         // before routing, so this handler only needs to round-trip a reply so
         // the client's request promise resolves (no timeout).
         "ping" => WsReply::ok(id, Some(json!({}))),
+        "pairing.create" => handle_pairing_create(id, &req.payload, env).await,
+        "push.config" => super::push::handle_push(id, "push.config", &req.payload, env).await,
+        "push.subscribe" => super::push::handle_push(id, "push.subscribe", &req.payload, env).await,
+        "push.unsubscribe" => super::push::handle_push(id, "push.unsubscribe", &req.payload, env).await,
+        "devices.list" => handle_devices_list(id, &req.payload, env).await,
+        "devices.revoke" => handle_devices_revoke(id, &req.payload, env).await,
+        "devices.approve" => handle_devices_approve(id, &req.payload, env).await,
+        "devices.reject" => handle_devices_reject(id, &req.payload, env).await,
         "subscribe" => handle_subscribe(id, &req.payload, relay, out_tx, subscribed_clients).await,
         "list_persisted_sessions" => {
             handle_list_persisted_sessions(id, relay, history_mode).await
@@ -160,6 +176,10 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "mark_chat_read" => handle_mark_chat_read(id, &req.payload, relay),
         // The canvas gateway's renderer leg (`canvas.rs`): mounts this
         // connection holds and its answers to forwarded canvas calls.
+        // The browser pane (`browser_pane.rs`), served by `--browser-host`.
+        pane if browser_pane::is_pane_request(pane) => {
+            browser_pane::handle(id, pane, &req.payload, env).await
+        }
         "canvas_mount" => handle_canvas_mount(id, &req.payload, env),
         "canvas_unmount" => handle_canvas_unmount(id, &req.payload, env),
         "canvas_reply" => handle_canvas_reply(id, &req.payload, env),
@@ -185,6 +205,14 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "add_claude_account" => handle_add_claude_account(id, &req.payload, acp).await,
         "rename_claude_account" => handle_rename_claude_account(id, &req.payload, acp).await,
         "remove_claude_account" => handle_remove_claude_account(id, &req.payload, acp).await,
+        // SSH profiles, keys, sessions and SFTP (`ssh.rs`), under the Tauri
+        // command names; `host_local` connections only.
+        t if SSH_WS_REQUESTS.contains(&t) => handle_ssh_request(id, t, &req.payload, env).await,
+        // LAN listener, tunnel and remote token (`listeners.rs`);
+        // `host_local` connections only.
+        t if LISTENERS_WS_REQUESTS.contains(&t) => {
+            handle_listeners_request(id, t, &req.payload, env).await
+        }
         "start_claude_link_login" => handle_start_claude_link_login(id, &req.payload, acp).await,
         "finish_claude_link_login" => handle_finish_claude_link_login(id, &req.payload, acp).await,
         "cancel_claude_login" => handle_cancel_claude_login(id, &req.payload, acp).await,

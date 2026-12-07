@@ -1,10 +1,17 @@
 import { describe, expect, test } from 'bun:test';
 
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
 import {
+  OS_BOOTSTRAP_SCRIPT,
   archFromHint,
   archFromRenderer,
+  correctedPaintedOs,
   detectPlatform,
   osFromUserAgent,
+  osLabel,
+  otherDesktopOs,
   pickDownload,
 } from '../src/lib/platform';
 import type { ReleaseChannel } from '../src/lib/releases';
@@ -98,5 +105,73 @@ describe('pickDownload', () => {
       url: channel.releaseUrl,
       fileLabel: 'Release page',
     });
+  });
+});
+
+describe('OS bootstrap script', () => {
+  test('stays in sync with the inline script in index.html', () => {
+    const html = readFileSync(resolve(import.meta.dir, '../index.html'), 'utf8');
+    const match = html.match(/<script>\(function\(d\)\{var n=navigator[\s\S]*?\}\)\(document\);<\/script>/);
+    expect(match?.[0]).toBe(`<script>${OS_BOOTSTRAP_SCRIPT}</script>`);
+  });
+
+  test('paints the same OS as osFromUserAgent', () => {
+    const cases: Array<{ ua: string; touch?: number }> = [
+      { ua: MAC_UA },
+      { ua: WIN_UA },
+      { ua: LINUX_UA },
+      { ua: IPHONE_UA },
+      { ua: MAC_UA, touch: 5 },
+      { ua: 'UnknownBot/1.0' },
+    ];
+    for (const item of cases) {
+      let painted = '';
+      const document = {
+        documentElement: {
+          setAttribute(_name: string, value: string) {
+            painted = value;
+          },
+        },
+      };
+      const navigator = { userAgent: item.ua, maxTouchPoints: item.touch ?? 0 };
+      const run = new Function('document', 'navigator', OS_BOOTSTRAP_SCRIPT);
+      run(document, navigator);
+      expect(painted).toBe(osFromUserAgent(item.ua, item.touch ?? 0));
+    }
+  });
+});
+
+describe('otherDesktopOs', () => {
+  test('omits the current OS, and treats "other" as macOS', () => {
+    expect(otherDesktopOs('mac')).toEqual(['windows', 'linux']);
+    expect(otherDesktopOs('windows')).toEqual(['mac', 'linux']);
+    expect(otherDesktopOs('linux')).toEqual(['mac', 'windows']);
+    expect(otherDesktopOs('other')).toEqual(['windows', 'linux']);
+  });
+
+  test('formats the approved subline copy', () => {
+    const alsoFor = (os: 'mac' | 'windows' | 'linux' | 'other') => {
+      const [a, b] = otherDesktopOs(os);
+      return `Also for ${osLabel(a)} and ${osLabel(b)}`;
+    };
+    expect(alsoFor('windows')).toBe('Also for macOS and Linux');
+    expect(alsoFor('mac')).toBe('Also for Windows and Linux');
+    expect(alsoFor('linux')).toBe('Also for macOS and Windows');
+    expect(alsoFor('other')).toBe('Also for Windows and Linux');
+  });
+});
+
+describe('correctedPaintedOs', () => {
+  test('corrects a wrong desktop guess', () => {
+    expect(correctedPaintedOs('windows', 'mac')).toBe('windows');
+    expect(correctedPaintedOs('mac', 'windows')).toBe('mac');
+    expect(correctedPaintedOs('linux', undefined)).toBe('linux');
+  });
+
+  test('leaves a correct or phone paint alone', () => {
+    expect(correctedPaintedOs('windows', 'windows')).toBeNull();
+    expect(correctedPaintedOs('mac', undefined)).toBeNull();
+    expect(correctedPaintedOs('mac', 'other')).toBeNull();
+    expect(correctedPaintedOs('other', 'mac')).toBeNull();
   });
 });

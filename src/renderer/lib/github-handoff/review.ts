@@ -10,6 +10,7 @@ export function reviewPrPrompt(detail: GithubItemDetail, pr: GithubPullDetail): 
     instructions: [
       `Review pull request ${itemReference(detail.repo, number)}.`,
       `Read it with \`gh pr view ${number} --repo ${repoArg} --comments\`, \`gh pr diff ${number} --repo ${repoArg}\` and \`gh pr checks ${number} --repo ${repoArg}\`.`,
+      `Review the PR head ${pr.headSha}. The local checkout may be on another branch: take the change from \`gh pr diff\`, and read local files only as surrounding context.`,
       'Report correctness bugs, risky changes and missing tests, most severe first, each with its file and line.',
       'Do not post the review or any comment to GitHub, and do not change files.'
     ].join('\n'),

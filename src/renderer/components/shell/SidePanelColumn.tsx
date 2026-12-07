@@ -10,6 +10,10 @@ const FileExplorer = lazy(() =>
   import('@/components/file-explorer/FileExplorer').then((m) => ({ default: m.FileExplorer }))
 )
 
+const NotesPanel = lazy(() =>
+  import('@/components/notes/NotesPanel').then((m) => ({ default: m.NotesPanel }))
+)
+
 const GithubPanel = lazy(() =>
   import('@/components/github/GithubPanel').then((m) => ({ default: m.GithubPanel }))
 )
@@ -20,10 +24,10 @@ interface SidePanelColumnProps {
 
 /**
  * Body of the right panel for a project: the view the tool strip picked
- * (Explorer, Changes or GitHub, remembered per project, Explorer by default)
+ * (Explorer, Changes, GitHub or Notes, remembered per project, Explorer by default)
  * under its Paper panel header. The Explorer and Changes views draw that
  * header themselves (`ExplorerHeader`, `ChangesPanel`), because their actions
- * need the view's state. Mounted through `ExplorerColumn`'s `sidePanel` slot,
+ * need the view's state, and so does Notes (`NotesPanel`). Mounted through `ExplorerColumn`'s `sidePanel` slot,
  * never in SSH mode.
  */
 export function SidePanelColumn({ activeProject }: SidePanelColumnProps): React.JSX.Element {
@@ -46,6 +50,11 @@ export function SidePanelColumn({ activeProject }: SidePanelColumnProps): React.
             <GithubPanel projectId={projectId} cwd={cwd} />
           </Suspense>
         </>
+      )}
+      {selected === 'notes' && (
+        <Suspense fallback={<ShellSkeleton />}>
+          <NotesPanel projectId={projectId} />
+        </Suspense>
       )}
     </div>
   )

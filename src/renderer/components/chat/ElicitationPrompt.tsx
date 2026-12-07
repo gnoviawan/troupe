@@ -174,7 +174,11 @@ export function ElicitationPrompt({
       role="dialog"
       aria-label={request.message}
       tabIndex={isMobileShell ? -1 : undefined}
-      className={cn(CHAT_GUTTER_X, 'pb-6 pt-3', isMobileShell && 'outline-none')}
+      className={cn(
+        isMobileShell
+          ? 'px-3 pt-3 pl-[max(0.75rem,env(safe-area-inset-left,0px))] pr-[max(0.75rem,env(safe-area-inset-right,0px))] pb-[calc(1rem+max(0px,calc(env(safe-area-inset-bottom,0px)-var(--termul-keyboard-height,0px))))] outline-none'
+          : `${CHAT_GUTTER_X} pb-6 pt-3`
+      )}
       data-testid="elicitation-prompt"
       data-approval-prompt={`elicitation:${request.requestId}`}
     >

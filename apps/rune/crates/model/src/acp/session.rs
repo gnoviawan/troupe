@@ -224,7 +224,7 @@ fn activity(record: &Value) -> Option<&str> {
     record.get("activity").and_then(Value::as_str)
 }
 
-fn is_active(record: &Value) -> bool {
+pub(super) fn is_active(record: &Value) -> bool {
     matches!(activity(record), Some("running" | "requires_action"))
 }
 
@@ -272,6 +272,24 @@ fn running_background(calls: &[Object], boundary: Option<&Boundary>) -> Vec<Stri
 
 impl State {
     /// `runningBackgroundSubagents(...).length > 0` for the session.
+    /// `runningBackgroundSubagents(...).length`.
+    pub(crate) fn running_background_subagent_count(&self, session_id: &str) -> usize {
+        let Some(calls) = self.tool_calls.get(session_id) else {
+            return 0;
+        };
+        let boundary = self.messages.get(session_id).and_then(|messages| {
+            messages
+                .iter()
+                .rev()
+                .find(|message| message.role == super::types::Role::User)
+                .map(|message| Boundary {
+                    seq: message.seq,
+                    timestamp: Some(message.timestamp),
+                })
+        });
+        running_background(calls, boundary.as_ref()).len()
+    }
+
     pub(crate) fn runs_background_subagents(&self, session_id: &str) -> bool {
         let Some(calls) = self.tool_calls.get(session_id) else {
             return false;
@@ -372,6 +390,9 @@ impl State {
             return;
         }
         self.cancel_running_subagents(std::slice::from_ref(&id), env.now, fx);
+        if self.on_restarting_session_closed(&id, event.agent_id.as_deref()) {
+            return;
+        }
         let closed = Err("Error: The temporary ACP session closed unexpectedly".to_owned());
         if self.settle_collector(&id, closed) {
             return;
@@ -440,6 +461,7 @@ impl State {
         self.forget_prompt_turn(session_id);
         self.book.backfill_counts.remove(session_id);
         self.book.loading_older.remove(session_id);
+        self.book.at_oldest.remove(session_id);
         self.book.durability_probes.remove(session_id);
         self.book.untrimmable.remove(session_id);
         self.forget_composer_session(session_id);

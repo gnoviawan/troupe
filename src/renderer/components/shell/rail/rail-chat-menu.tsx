@@ -11,7 +11,7 @@ import {
 } from '@/components/ui/context-menu'
 import type { ChatRowMenuActions } from '../use-chat-row-menu-actions'
 
-const ICON = 'mr-2 size-3.5'
+const ICON = 'size-3.5'
 
 interface RailChatMenuProps {
   entry: ProjectChatEntry

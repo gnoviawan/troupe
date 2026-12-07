@@ -125,6 +125,15 @@ describe('shell-layout-store', () => {
       expect(record).not.toHaveProperty('somethingElse')
     })
 
+    it('keeps the Notes view in a v3 record', () => {
+      const record = sanitizeShellLayout({
+        version: 3,
+        lastColumnTabByProject: { a: 'notes', b: 'github', c: 'note' }
+      })
+      expect(record.version).toBe(3)
+      expect(record.lastColumnTabByProject).toEqual({ a: 'notes', b: 'github' })
+    })
+
     it('returns defaults for non-object input', () => {
       expect(sanitizeShellLayout(null)).toEqual(defaultShellLayoutRecord())
       expect(sanitizeShellLayout('x')).toEqual(defaultShellLayoutRecord())
@@ -405,6 +414,15 @@ describe('shell-layout-store', () => {
       state().setLastColumnTab('p2', 'changes')
       state().setLastColumnTab('p1', 'ssh' as unknown as 'chats')
       expect(state().lastColumnTabByProject).toEqual({ p1: 'explorer', p2: 'changes' })
+    })
+
+    it('remembers Notes as the last column tab of a project', () => {
+      state().setLastColumnTab('p1', 'notes')
+      expect(state().lastColumnTabByProject).toEqual({ p1: 'notes' })
+      const snapshot = mockWriteDebounced.mock.calls.at(-1)?.[1] as {
+        lastColumnTabByProject: Record<string, string>
+      }
+      expect(snapshot.lastColumnTabByProject).toEqual({ p1: 'notes' })
     })
 
     it('stores a normalized worktree pick and clears it with null', () => {

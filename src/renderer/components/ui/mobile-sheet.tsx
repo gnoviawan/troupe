@@ -24,9 +24,12 @@ import { useOverlayStackStore } from '@/stores/overlay-stack-store'
 import { INNER_FIELD_FOCUS_CLASS } from './panel-styles'
 import { SheetClose, SheetContent, SheetTitle } from './sheet'
 import { Switch } from './switch'
+import { SHEET_DRAG_IGNORE_ATTR, useSheetDrag } from './use-sheet-gesture'
+
+export { SHEET_DRAG_IGNORE_ATTR }
 
 const HEADER_BUTTON =
-  'flex size-11 items-center justify-center rounded-full text-foreground transition-colors duration-150 ease-out hover:bg-foreground/[0.06] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring'
+  'flex size-11 items-center justify-center rounded-full text-foreground transition-colors duration-150 ease-out pointer-fine:hover:bg-foreground/[0.06] active:bg-foreground/10 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring'
 
 /*
  * Composer V2 phone sheets (Paper "2.6d"–"2.6n"): rows sit in grouped cards
@@ -62,10 +65,17 @@ const FADE: Transition = { duration: 0.15, ease: 'easeOut' }
 const DIM = 0.35
 
 // The view on top slides across the full width; the one beneath moves 30% and dims.
+// Full `transform` strings keep the slide hardware-accelerated via WAAPI on framer-motion v12.
 const slide: Variants = {
-  enter: (dir: Direction) => (dir === 'push' ? { x: '100%', zIndex: 1 } : { x: '-30%', zIndex: 0 }),
-  center: { x: 0 },
-  exit: (dir: Direction) => (dir === 'push' ? { x: '-30%', zIndex: 0 } : { x: '100%', zIndex: 1 })
+  enter: (dir: Direction) =>
+    dir === 'push'
+      ? { transform: 'translateX(100%)', zIndex: 1 }
+      : { transform: 'translateX(-30%)', zIndex: 0 },
+  center: { transform: 'translateX(0%)' },
+  exit: (dir: Direction) =>
+    dir === 'push'
+      ? { transform: 'translateX(-30%)', zIndex: 0 }
+      : { transform: 'translateX(100%)', zIndex: 1 }
 }
 const dim: Variants = {
   enter: (dir: Direction) => ({ opacity: dir === 'push' ? 0 : DIM }),
@@ -152,173 +162,6 @@ function TitleText({ children }: { children: string }): React.JSX.Element {
       {children}
     </motion.span>
   )
-}
-
-/** iOS sheet curve (Vaul): very steep start, gentle settle. */
-const SHEET_EASE = 'cubic-bezier(0.32, 0.72, 0, 1)'
-/** A drag that does not dismiss snaps back fast; a dismiss leaves fast too. */
-const SHEET_SETTLE_MS = 200
-/** Movement before a press becomes a drag, so taps on Back and the handle stay taps. */
-const DRAG_SLOP_PX = 4
-/** Release speed that dismisses on its own (px/ms, a flick). */
-const DISMISS_VELOCITY = 0.11
-/** A move sample older than this at release is a hold, not a flick. */
-const STALE_VELOCITY_MS = 100
-/** Upward pull past the top: the sheet follows a fifth of the finger. */
-const RUBBER_BAND = 0.2
-
-/** The backdrop rendered just before a sheet's content (`data-sheet-overlay`). */
-function overlayOf(content: HTMLElement): HTMLElement | null {
-  const prev = content.previousElementSibling
-  return prev instanceof HTMLElement && prev.hasAttribute('data-sheet-overlay') ? prev : null
-}
-
-/** Move the sheet to `y` and fade the backdrop by how far it is from home. */
-function placeSheet(content: HTMLElement, y: number, height: number, transition: string): void {
-  content.style.transition = transition
-  content.style.transform = y === 0 ? '' : `translate3d(0, ${y}px, 0)`
-  const overlay = overlayOf(content)
-  if (overlay) {
-    overlay.style.transition = transition.replace('transform', 'opacity')
-    const progress = Math.min(1, Math.max(0, y / (height || 1)))
-    overlay.style.opacity = y <= 0 ? '' : String(1 - progress)
-  }
-}
-
-/**
- * Drag-to-dismiss for a phone bottom sheet (gestures, apple-design): while
- * the finger is down the sheet follows it 1:1 (a fifth of it upward, past
- * the top) and the backdrop fades with the drag; on release a pull past
- * min(64px, 15% of the sheet) or a downward flick closes the sheet from where
- * it is, else it snaps back. Only the handle and header start a drag, so the
- * list keeps its own scroll. Reduced motion: the sheet still tracks the
- * finger (the user makes that motion), then settles without travel.
- */
-function useSheetDrag(
-  contentRef: React.RefObject<HTMLDivElement>,
-  closeRef: React.RefObject<HTMLButtonElement>,
-  reduced: boolean
-): {
-  onPointerDown: (event: React.PointerEvent<HTMLDivElement>) => void
-  onClickCapture: (event: React.MouseEvent<HTMLDivElement>) => void
-} {
-  const drag = useRef<{
-    id: number
-    startY: number
-    y: number
-    lastY: number
-    lastT: number
-    velocity: number
-    dragging: boolean
-    height: number
-  } | null>(null)
-  // A drag ends with a click on whatever the finger lifted over: swallow it.
-  const swallowClick = useRef(false)
-
-  const onMove = useCallback(
-    (event: PointerEvent) => {
-      const state = drag.current
-      const content = contentRef.current
-      if (!state || !content || event.pointerId !== state.id) return
-      const dy = event.clientY - state.startY
-      if (!state.dragging) {
-        if (Math.abs(dy) < DRAG_SLOP_PX) return
-        state.dragging = true
-        state.height = content.offsetHeight
-        // The animation must not fight the finger.
-        content.style.animation = 'none'
-        ;(event.target as Element | null)?.setPointerCapture?.(event.pointerId)
-      }
-      const now = event.timeStamp
-      const dt = Math.max(1, now - state.lastT)
-      state.velocity = (event.clientY - state.lastY) / dt
-      state.lastY = event.clientY
-      state.lastT = now
-      state.y = dy >= 0 ? dy : dy * RUBBER_BAND
-      placeSheet(content, state.y, state.height, 'none')
-    },
-    [contentRef]
-  )
-
-  const onUp = useCallback(
-    (event: PointerEvent) => {
-      const state = drag.current
-      const content = contentRef.current
-      if (!state || event.pointerId !== state.id) return
-      drag.current = null
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-      window.removeEventListener('pointercancel', onUp)
-      if (!state.dragging || !content) return
-      swallowClick.current = true
-      // A finger that stopped before lifting has no speed left: a sample
-      // older than 100ms is not a flick (CodeRabbit on #1868).
-      const velocity = event.timeStamp - state.lastT > STALE_VELOCITY_MS ? 0 : state.velocity
-      const threshold = Math.min(64, state.height * 0.15)
-      const dismiss =
-        event.type !== 'pointercancel' &&
-        (state.y > threshold || (velocity > DISMISS_VELOCITY && state.y > 0))
-      const settle = reduced ? 'none' : `transform ${SHEET_SETTLE_MS}ms ${SHEET_EASE}`
-      if (!dismiss) {
-        placeSheet(content, 0, state.height, settle)
-        return
-      }
-      // Leave from where the finger let go: no exit keyframe restarting at 0.
-      content.setAttribute('data-drag-dismissed', '')
-      const overlay = overlayOf(content)
-      if (overlay) overlay.style.animation = 'none'
-      // Our own close click must pass the swallow above.
-      const close = (): void => {
-        swallowClick.current = false
-        closeRef.current?.click()
-      }
-      if (reduced) {
-        close()
-        return
-      }
-      placeSheet(content, state.height, state.height, settle)
-      window.setTimeout(close, SHEET_SETTLE_MS)
-    },
-    [contentRef, closeRef, onMove, reduced]
-  )
-
-  useEffect(
-    () => () => {
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-      window.removeEventListener('pointercancel', onUp)
-    },
-    [onMove, onUp]
-  )
-
-  const onPointerDown = useCallback(
-    (event: React.PointerEvent<HTMLDivElement>) => {
-      if (event.button !== 0 || drag.current) return
-      drag.current = {
-        id: event.pointerId,
-        startY: event.clientY,
-        y: 0,
-        lastY: event.clientY,
-        lastT: event.timeStamp,
-        velocity: 0,
-        dragging: false,
-        height: 0
-      }
-      window.addEventListener('pointermove', onMove)
-      window.addEventListener('pointerup', onUp)
-      window.addEventListener('pointercancel', onUp)
-    },
-    [onMove, onUp]
-  )
-
-  const onClickCapture = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
-    if (!swallowClick.current) return
-    swallowClick.current = false
-    event.preventDefault()
-    event.stopPropagation()
-  }, [])
-
-  return { onPointerDown, onClickCapture }
 }
 
 interface MobileSheetContentProps
@@ -758,6 +601,10 @@ export function SheetSearchField({
         onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder}
         aria-label={label}
+        autoCapitalize="off"
+        autoCorrect="off"
+        spellCheck={false}
+        enterKeyHint="search"
         className={cn(
           'h-full min-w-0 flex-1 bg-transparent text-base text-foreground placeholder:text-muted-foreground',
           INNER_FIELD_FOCUS_CLASS

@@ -59,10 +59,10 @@ export function conversationUsageMetrics(usage: SessionUsage): {
  */
 export function shouldShowSessionUsage(
   usage: SessionUsage | null | undefined,
-  messages: ReadonlyArray<{ role: string }>
+  messages: ReadonlyArray<{ role: string; subagentUpdate?: unknown }>
 ): SessionUsage | null {
   if (!isDisplayableSessionUsage(usage)) return null
-  if (!messages.some((m) => m.role === 'user')) return null
+  if (!messages.some((m) => m.role === 'user' && !m.subagentUpdate)) return null
 
   const { conversationUsed, percent } = conversationUsageMetrics(usage)
   if (conversationUsed <= 0) return null

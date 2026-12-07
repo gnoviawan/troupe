@@ -9,6 +9,12 @@
     })(window,document,'script','dataLayer','GTM-M7G7GR3C');</script>
     <!-- End Google Tag Manager -->
     <meta charset="UTF-8" />
+    <!-- Sets html[data-os] before first paint so the download label never
+         flashes from the macOS default to Windows or Linux. Same rules as
+         osFromUserAgent in src/lib/platform.ts. Without this script, or
+         when the OS is "other", CSS shows the macOS label. CSP: hashed
+         by scripts/write-headers.ts. Keep in sync with OS_BOOTSTRAP_SCRIPT. -->
+    <script>(function(d){var n=navigator,u=n.userAgent||"",t=n.maxTouchPoints||0,o="other";if(/iPhone|iPad|iPod|Android/i.test(u))o="other";else if(/Macintosh|Mac OS X/i.test(u))o=t>1?"other":"mac";else if(/Windows/i.test(u))o="windows";else if(/Linux|X11|CrOS/i.test(u))o="linux";d.documentElement.setAttribute("data-os",o)})(document);</script>
     <!-- Browsers request /favicon.ico. The SVG is the same mark for browsers that draw SVG icons. -->
     <link rel="icon" href="/favicon.ico" sizes="any" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
@@ -25,23 +31,47 @@
     <meta property="og:image:alt" content="Troupe: Any Agents in One UI. The Troupe app window with projects and chats." />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:image" content="https://usetroupe.dev/og-image.png" />
+    <!-- Structured data for search engines and AI answer engines. Keep it to
+         facts from the repo: free (price 0), MIT, the platforms in the docs. -->
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
-        "@type": "SoftwareApplication",
-        "name": "Troupe",
-        "applicationCategory": "DeveloperApplication",
-        "operatingSystem": "Windows, macOS, Linux",
-        "description": "Run every coding agent from one desktop app. Plan, review and ship with Claude Code, Codex, Gemini CLI and more, from your desk or phone.",
-        "url": "https://usetroupe.dev/",
-        "downloadUrl": "https://github.com/gnoviawan/troupe/releases/latest",
-        "softwareVersion": "%TROUPE_STABLE_VERSION%",
-        "license": "https://github.com/gnoviawan/troupe/blob/dev/LICENSE",
-        "offers": {
-          "@type": "Offer",
-          "price": "0",
-          "priceCurrency": "USD"
-        }
+        "@graph": [
+          {
+            "@type": "SoftwareApplication",
+            "@id": "https://usetroupe.dev/#app",
+            "name": "Troupe",
+            "alternateName": "Termul",
+            "applicationCategory": "DeveloperApplication",
+            "operatingSystem": "Windows, macOS, Linux",
+            "description": "Run every coding agent from one desktop app. Plan, review and ship with Claude Code, Codex, Gemini CLI and more, from your desk or phone.",
+            "url": "https://usetroupe.dev/",
+            "downloadUrl": "https://github.com/gnoviawan/troupe/releases/latest",
+            "softwareVersion": "%TROUPE_STABLE_VERSION%",
+            "license": "https://github.com/gnoviawan/troupe/blob/dev/LICENSE",
+            "isAccessibleForFree": true,
+            "sameAs": ["https://github.com/gnoviawan/troupe"],
+            "author": { "@id": "https://usetroupe.dev/#author" },
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "USD"
+            }
+          },
+          {
+            "@type": "Person",
+            "@id": "https://usetroupe.dev/#author",
+            "name": "gnoviawan",
+            "url": "https://github.com/gnoviawan"
+          },
+          {
+            "@type": "WebSite",
+            "@id": "https://usetroupe.dev/#website",
+            "name": "Troupe",
+            "url": "https://usetroupe.dev/",
+            "about": { "@id": "https://usetroupe.dev/#app" }
+          }
+        ]
       }
     </script>
   </head>

@@ -2,13 +2,25 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { isMac } from '@/lib/platform'
 import { useKeyboardShortcutsStore } from '@/stores/keyboard-shortcuts-store'
-import { SelectionContextLayer } from './SelectionContextLayer'
+import { clampBarCentre, SelectionContextLayer, selectionBarDensity } from './SelectionContextLayer'
 
-function renderLayer(onAdd = vi.fn()) {
+function renderLayer(onAdd = vi.fn(), onSaveNote?: ReturnType<typeof vi.fn>) {
   render(
     <>
-      <SelectionContextLayer onAdd={onAdd}>
-        <div data-selection-context-source="">
+      <SelectionContextLayer
+        onAdd={onAdd}
+        onSaveNote={onSaveNote}
+        noteDrag={
+          onSaveNote
+            ? { chatId: 'chat-1', authorOf: (role) => (role === 'user' ? 'You' : 'Claude') }
+            : undefined
+        }
+      >
+        <div
+          data-selection-context-source=""
+          data-chat-message-id="m1"
+          data-chat-message-role="agent"
+        >
           <p data-testid="prose">The agent explains the bug.</p>
           <div data-streamdown="code-block-body" data-language="ts">
             <pre>
@@ -41,9 +53,10 @@ function select(testId: string): void {
   })
 }
 
-function pressShortcut(): KeyboardEvent {
+function pressShortcut(shiftKey = false): KeyboardEvent {
   const event = new KeyboardEvent('keydown', {
-    key: 'l',
+    key: shiftKey ? 'L' : 'l',
+    shiftKey,
     bubbles: true,
     cancelable: true,
     metaKey: isMac,
@@ -76,9 +89,10 @@ describe('SelectionContextLayer', () => {
     renderLayer()
     select('prose')
     const button = screen.getByRole('button', { name: 'Add to context' })
-    expect(button).toHaveClass('bg-popover')
+    expect(button.parentElement).toHaveClass('bg-popover')
+    // Hover chrome is for a mouse only: a tap never leaves it stuck on.
     expect(button).toHaveClass(
-      'hover:bg-[color-mix(in_oklab,oklch(var(--popover)),oklch(var(--foreground))_6%)]'
+      'pointer-fine:hover:bg-[color-mix(in_oklab,oklch(var(--popover)),oklch(var(--foreground))_6%)]'
     )
     expect(button.className).not.toMatch(/hover:bg-[a-z-]+\/|hover:bg-transparent|hover:opacity-/)
   })
@@ -114,7 +128,7 @@ describe('SelectionContextLayer', () => {
     select('prose')
     const button = screen.getByRole('button', { name: 'Add to context' })
     expect(button.className).toContain('whitespace-nowrap')
-    const left = Number.parseFloat((button.parentElement as HTMLElement).style.left)
+    const left = Number.parseFloat((button.closest('.absolute') as HTMLElement).style.left)
     expect(left).toBeLessThanOrEqual(400 - 90)
   })
 
@@ -189,15 +203,88 @@ describe('SelectionContextLayer', () => {
     expect(onAdd).toHaveBeenCalledTimes(1)
   })
 
+  it('shows the bar for a keyboard selection after a drag cancelled the pointer', () => {
+    renderLayer()
+    fireEvent.pointerDown(screen.getByTestId('prose'), { pointerType: 'mouse' })
+    // A text drag ends the press with pointercancel, never pointerup.
+    fireEvent.pointerCancel(document, { pointerType: 'mouse' })
+    select('prose')
+    expect(screen.getByRole('button', { name: 'Add to context' })).toBeTruthy()
+  })
+
+  it('clears the press on dragend too', () => {
+    renderLayer()
+    fireEvent.pointerDown(screen.getByTestId('prose'), { pointerType: 'mouse' })
+    fireEvent.dragEnd(document)
+    select('prose')
+    expect(screen.getByRole('button', { name: 'Add to context' })).toBeTruthy()
+  })
+
   it('renders children without listeners when adding is unavailable', () => {
     render(
       <SelectionContextLayer>
-        <div data-selection-context-source="">
+        <div
+          data-selection-context-source=""
+          data-chat-message-id="m1"
+          data-chat-message-role="agent"
+        >
           <p data-testid="prose">text</p>
         </div>
       </SelectionContextLayer>
     )
     select('prose')
     expect(screen.queryByRole('button', { name: 'Add to context' })).toBeNull()
+  })
+
+  it('shows Save to Notes beside Add to context and saves the excerpt with its message', () => {
+    const onAdd = vi.fn()
+    const onSave = vi.fn()
+    renderLayer(onAdd, onSave)
+    select('prose')
+    expect(screen.getByRole('button', { name: 'Add to context' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Save to Notes' }))
+    expect(onAdd).not.toHaveBeenCalled()
+    expect(onSave).toHaveBeenCalledWith({
+      text: 'The agent explains the bug.',
+      isCode: false,
+      source: expect.objectContaining({ messageId: 'm1', role: 'agent' })
+    })
+  })
+
+  it('saves to Notes with Cmd/Ctrl+Shift+L', () => {
+    const onAdd = vi.fn()
+    const onSave = vi.fn()
+    renderLayer(onAdd, onSave)
+    select('code')
+    const event = pressShortcut(true)
+    expect(event.defaultPrevented).toBe(true)
+    expect(onAdd).not.toHaveBeenCalled()
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({ text: 'const x = 1', isCode: true })
+    )
+  })
+
+  it('has no Save to Notes button without a save handler', () => {
+    renderLayer()
+    select('prose')
+    expect(screen.queryByRole('button', { name: 'Save to Notes' })).toBeNull()
+  })
+
+  it('keeps the whole bar inside narrow lists and compacts it', () => {
+    // A 324px bar in a 400px list stays 8px clear of both edges.
+    expect(clampBarCentre(390, 400, 324)).toBe(400 - 170)
+    expect(clampBarCentre(5, 400, 324)).toBe(170)
+    // Narrower than the bar: centred, never pushed past an edge.
+    expect(clampBarCentre(300, 300, 324)).toBe(150)
+    expect(selectionBarDensity(400)).toBe('full')
+    expect(selectionBarDensity(320)).toBe('labels')
+    expect(selectionBarDensity(220)).toBe('icons')
+  })
+
+  it('draws the bar with a 0.5px hairline', () => {
+    renderLayer(vi.fn(), vi.fn())
+    select('prose')
+    const bar = screen.getByRole('button', { name: 'Save to Notes' }).parentElement
+    expect(bar).toHaveClass('border-[0.5px]')
   })
 })

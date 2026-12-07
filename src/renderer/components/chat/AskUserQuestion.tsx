@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
+import { useMobileWebShell } from '@/hooks/use-mobile-web-shell'
 import { cn } from '@/lib/utils'
 import { type PendingQuestion, useAcpStore } from '@/stores/acp-store'
-import { CHAT_GUTTER_X, PROMPT_PANEL_CLASS } from './chat-layout'
+import { CHAT_GUTTER_X, COMPOSER_PHONE_GUTTER_X, PROMPT_PANEL_CLASS } from './chat-layout'
 import { QuestionStepper } from './QuestionStepper'
 
 interface AskUserQuestionProps {
@@ -38,6 +39,7 @@ export function AskUserQuestion({
   autoFocusFirstOption = false
 }: AskUserQuestionProps): React.JSX.Element {
   const answer = useAcpStore((s) => s.answerQuestion)
+  const isMobileShell = useMobileWebShell()
   const multi = useMemo(() => isMulti(question), [question])
   const [selected, setSelected] = useState<string[]>([])
   // Free-text "Other" answer (issue #784 `ask_user`; the `_session/question`
@@ -100,7 +102,11 @@ export function AskUserQuestion({
     <div
       role="dialog"
       aria-label={question.question}
-      className={cn(CHAT_GUTTER_X, 'pb-6 pt-3')}
+      className={cn(
+        isMobileShell
+          ? `${COMPOSER_PHONE_GUTTER_X} pt-3 pl-[max(0.75rem,env(safe-area-inset-left,0px))] pr-[max(0.75rem,env(safe-area-inset-right,0px))] pb-[calc(1rem+max(0px,calc(env(safe-area-inset-bottom,0px)-var(--termul-keyboard-height,0px))))]`
+          : `${CHAT_GUTTER_X} pb-6 pt-3`
+      )}
       data-testid="ask-user-question"
       data-approval-prompt={`question:${question.questionId}`}
     >

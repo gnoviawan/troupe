@@ -220,7 +220,8 @@ fn a_listing_answered_with_no_page_fails() {
     assert_eq!(
         failed,
         vec![Effect::ActionRejected {
-            message: "Error: session/list answered with no page".into()
+            message: "Error: session/list answered with no page".into(),
+            request: Some(0),
         }]
     );
 }
@@ -249,4 +250,21 @@ fn date_parse_reads_what_javascript_reads() {
     ] {
         assert_eq!(date_parse(text), ms, "{text}");
     }
+}
+
+#[test]
+fn the_callers_known_sessions_are_not_offered_and_the_index_is_left_alone() {
+    let mut state = listing_state();
+    let asked = json!({ "listImportableSessions": ["claude", "/work", null, 5, ["known-1"]] });
+    let page = apply(&mut state, event(asked))
+        .into_iter()
+        .find(|effect| matches!(effect, Effect::ListSessions { .. }))
+        .expect("a page is asked for");
+    assert!(state.session_index.is_empty(), "the known ids never enter the chat index");
+    let reply = json!({ "sessions": [{ "sessionId": "known-1" }, { "sessionId": "new-1" }] });
+    let answered = apply(&mut state, Event::AgentCommandDone(page, reply));
+    assert_eq!(
+        resolved(&answered),
+        vec![json!({ "status": "ready", "agentId": "agent-1", "sessions": [{ "sessionId": "new-1" }] })]
+    );
 }

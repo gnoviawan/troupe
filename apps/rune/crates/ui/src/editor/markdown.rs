@@ -8,7 +8,7 @@ use rune::{Drag, El, Phase, ScrollSpec, Tx, col, el, row, text};
 use theme::Tokens;
 use troupe_editor::{Command, Selection};
 
-use super::Editors;
+use super::{Editors, HtmlMode};
 use super::view::{Get, Lens, Lines, line_row};
 use crate::type_::{mono, sans};
 use model::editor::markdown::{self as md, Block, Kind};
@@ -60,7 +60,7 @@ pub(super) fn preview<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static
     for (n, piece) in pieces(&blocks, caret_line, editing).into_iter().enumerate() {
         page = page.child(match piece {
             Piece::Source(lines) => source(editors, lens, t, path, lines, n),
-            Piece::Rendered(i) => rendered(t, lens, path, rope, &blocks[i], i),
+            Piece::Rendered(i) => rendered(t, lens, path, rope, &blocks[i], i, editors.images.as_ref()),
         });
     }
     let end = path.to_owned();
@@ -96,13 +96,12 @@ fn source<S: 'static>(editors: &Editors, lens: Lens<S>, t: &'static Tokens, path
 }
 
 /// A block drawn as the reader sees it; a press puts the caret at its start.
-fn rendered<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, rope: &troupe_editor::Rope, block: &Block, i: usize) -> El {
+fn rendered<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, rope: &troupe_editor::Rope, block: &Block, i: usize, images: Option<&super::Images>) -> El {
     let src = md::source(rope, block);
     let start = rope.line_to_char(block.lines.start);
     let body = match block.kind {
         Kind::Frontmatter => properties(t, &src),
-        _ => crate::markdown::markdown::<S>(t, src, false, &crate::markdown::Hooks::default())
-            .render(&crate::markdown::markdown_style(t)),
+        _ => crate::markdown::markdown::<S>(t, src, false, &hooks(path, images)).render(&crate::markdown::markdown_style(t)),
     };
     let pressed = path.to_owned();
     col()
@@ -116,6 +115,16 @@ fn rendered<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, rope: &tr
                 tx.focus(super::surface_key(&pressed), false);
             }
         })
+}
+
+/// The preview's Markdown hooks: images resolve against `path` through the app's store.
+fn hooks<S>(path: &str, images: Option<&super::Images>) -> crate::markdown::Hooks<S> {
+    let mut hooks = crate::markdown::Hooks::default();
+    if let Some(images) = images.cloned() {
+        let file = path.to_owned();
+        hooks.images = std::rc::Rc::new(move |src: &str| images(&file, src));
+    }
+    hooks
 }
 
 /// Front matter as `FrontmatterProperties` lists it: each key beside its value.
@@ -133,9 +142,54 @@ fn properties(t: &'static Tokens, src: &str) -> El {
     list
 }
 
-/// The toolbar of a Markdown file (`EditorToolbar`): its folder and name, and the
-/// Preview / Source switch.
-pub(super) fn toolbar<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, preview: bool) -> El {
+/// The phone shell's editor state the toolbar's Save button reads (`EditorToolbar`).
+#[derive(Clone, Copy)]
+pub(super) struct Shell {
+    pub phone: bool,
+    pub dirty: bool,
+    pub saving: bool,
+    /// A locked buffer (an unresolved draft conflict, or not loaded): Save stays disabled.
+    pub read_only: bool,
+}
+
+/// The toolbar of a Markdown file (`EditorToolbar`): its folder and name, the
+/// Preview / Source switch, the outline toggle, and the phone shell's Save button.
+pub(super) fn toolbar<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, preview: bool, shell: Shell, toc_open: bool) -> El {
+    let picked = path.to_owned();
+    let switch = crate::Segmented::new("View mode", &["Preview", "Source"], usize::from(!preview)).build(
+        t,
+        &format!("editor-view-mode-{path}"),
+        false,
+        move |s: &mut S, i| lens(s).set_preview(&picked, i == 0),
+    );
+    bar(t, lens, path, switch, shell, Some(toc_open))
+}
+
+/// The toolbar of an HTML file: Preview / Split / Source, without Split on a phone, where
+/// a split file shows its preview (`EditorToolbar`'s mobile shell).
+pub(super) fn html_toolbar<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, mode: HtmlMode, shell: Shell) -> El {
+    let modes: Vec<HtmlMode> = HtmlMode::ALL.into_iter().filter(|m| !shell.phone || *m != HtmlMode::Split).collect();
+    let labels: Vec<&str> = modes.iter().map(|m| m.label()).collect();
+    let shown = mode.on_phone(shell.phone);
+    let active = modes.iter().position(|m| *m == shown).unwrap_or(0);
+    let picked = path.to_owned();
+    let switch = crate::Segmented::new("View mode", &labels, active).build(t, &format!("editor-view-mode-{path}"), false, move |s: &mut S, i| {
+        if let Some(mode) = modes.get(i) {
+            lens(s).set_html_mode(&picked, *mode);
+        }
+    });
+    bar(t, lens, path, switch, shell, None)
+}
+
+/// The toolbar of a source file: Source is its only view mode, so the switch
+/// is inert; the phone shell's Save button is the same (`EditorToolbar`).
+pub(super) fn source_toolbar<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, shell: Shell) -> El {
+    let switch = crate::Segmented::new("View mode", &["Source"], 0).build(t, &format!("editor-view-mode-{path}"), false, |_: &mut S, _| {});
+    bar(t, lens, path, switch, shell, None)
+}
+
+/// The toolbar row: the file's folder and name, then `switch` and the shell actions.
+fn bar<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, switch: El, shell: Shell, toc_open: Option<bool>) -> El {
     let c = &t.colors;
     let mut parts: Vec<&str> = path.split(['/', '\\']).filter(|p| !p.is_empty()).collect();
     let name = parts.pop().unwrap_or(path).to_owned();
@@ -146,13 +200,6 @@ pub(super) fn toolbar<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str,
             .child(rune::icon(&theme::icons::CHEVRON_RIGHT, 12.0).color(c.muted_foreground.alpha(0.7)));
     }
     crumbs = crumbs.child(text(name).font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground));
-    let picked = path.to_owned();
-    let switch = crate::Segmented::new("View mode", &["Preview", "Source"], usize::from(!preview)).build(
-        t,
-        &format!("editor-view-mode-{path}"),
-        false,
-        move |s: &mut S, i| lens(s).set_preview(&picked, i == 0),
-    );
     row()
         .key(format!("editor-toolbar-{path}"))
         .w_full()
@@ -165,7 +212,59 @@ pub(super) fn toolbar<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str,
         .fill(c.background)
         .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
         .child(crumbs)
-        .child(switch)
+        .child({
+            let mut actions = row().items_center().gap(6.0).child(switch);
+            if let Some(open) = toc_open {
+                if !shell.phone {
+                    actions = actions.child(el().w(1.0).h(16.0).fill(c.border).a11y_hidden());
+                }
+                actions = actions.child(super::outline::toggle(t, lens, path, shell.phone, open));
+            }
+            actions.child(save_button(t, lens, path, shell))
+        })
+}
+
+/// The mobile shell's explicit Save (`EditorToolbar`): 44 px touch target, disabled until
+/// the buffer is dirty, while its write is in flight, and while the buffer is read-only.
+fn save_button<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, shell: Shell) -> El {
+    if !shell.phone {
+        return el();
+    }
+    let c = &t.colors;
+    let enabled = shell.dirty && !shell.saving && !shell.read_only;
+    let ink = if enabled { c.foreground } else { c.muted_foreground };
+    let label = format!("Save {}", path.rsplit(['/', '\\']).next().unwrap_or(path));
+    let saved = path.to_owned();
+    let mut button = row()
+        .disabled(!enabled)
+        .key(format!("editor-save-{path}"))
+        .role("button")
+        .label(label)
+        .min_w(44.0)
+        .h(44.0)
+        .px(12.0)
+        .center()
+        .gap(4.0)
+        .radius(8.0)
+        .help(if shell.read_only {
+            "Read-only".to_owned()
+        } else if shell.dirty {
+            "Save file".to_owned()
+        } else {
+            "No unsaved changes".to_owned()
+        })
+        .child(rune::icon(&theme::icons::SAVE, 12.0).color(ink).a11y_hidden())
+        .child(text("Save").font(sans(15.0, 400.0, 20.0)).color(ink));
+    if enabled {
+        button = button
+            .hover(c.secondary)
+            .focusable(true)
+            .focus_ring(2.0, 0.0, c.focus_ring)
+            .on_press(move |s: &mut S| lens(s).save(&saved));
+    } else {
+        button = button.opacity(0.6).focusable(false);
+    }
+    button
 }
 
 impl Editors {
@@ -174,6 +273,21 @@ impl Editors {
         if let Some(pane) = self.panes.get_mut(path) {
             pane.preview = preview && pane.markdown;
         }
+    }
+
+    /// Shows the HTML file `path` as its preview, split, or source.
+    pub fn set_html_mode(&mut self, path: &str, mode: HtmlMode) {
+        if let Some(pane) = self.panes.get_mut(path)
+            && pane.html
+        {
+            pane.html_mode = mode;
+        }
+    }
+
+    /// The HTML file `path`'s view, or None for any other file.
+    #[must_use]
+    pub fn html_mode(&self, path: &str) -> Option<HtmlMode> {
+        self.panes.get(path).filter(|p| p.html).map(|p| p.html_mode)
     }
 
     /// Whether `path` shows as a document.

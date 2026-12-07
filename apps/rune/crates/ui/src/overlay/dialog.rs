@@ -158,6 +158,7 @@ pub struct ConfirmDialog {
     cancel: Option<Close>,
     confirm: Option<Close>,
     secondary: Option<(String, Close)>,
+    extra: Option<El>,
 }
 
 impl ConfirmDialog {
@@ -174,12 +175,18 @@ impl ConfirmDialog {
             cancel: None,
             confirm: None,
             secondary: None,
+            extra: None,
         }
     }
     /// A third action between Cancel and the confirm (`secondaryAction`): a ghost button in
     /// destructive ink, such as "Discard".
     pub fn secondary<S: 'static>(mut self, label: impl Into<String>, f: impl Fn(&mut S) + Clone + 'static) -> Self {
         self.secondary = Some((label.into(), Close::new(f)));
+        self
+    }
+    /// A row under the message (`ConfirmDialog`'s children), such as a "Don't ask again" box.
+    pub fn extra(mut self, el: El) -> Self {
+        self.extra = Some(el);
         self
     }
     pub fn variant(mut self, v: ConfirmVariant) -> Self {
@@ -237,7 +244,8 @@ impl ConfirmDialog {
                 .shrink()
                 .gap(4.0)
                 .child(text(self.title.clone()).key("title").font(sans(14.0, 600.0, 20.0)).color(c.foreground).wrap())
-                .child(text(self.message.clone()).key("message").font(sans(14.0, 400.0, 20.0)).color(c.muted_foreground).wrap()),
+                .child(text(self.message.clone()).key("message").font(sans(14.0, 400.0, 20.0)).color(c.muted_foreground).wrap())
+                .children(self.extra.map(|extra| extra.mt(8.0))),
         );
         let disabled = self.loading;
         let mut cancel_button = Button::new(self.cancel_label).variant(ButtonVariant::Ghost).size(ButtonSize::Sm).disabled(disabled).build(t).key("cancel");

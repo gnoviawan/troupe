@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useReducedMotion } from 'framer-motion'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { findVisibleQuestionFocusTarget } from '@/components/chat/use-approval-dock'
 import {
@@ -15,13 +16,14 @@ import {
   Search,
   Settings,
   Terminal,
-  type TermulIcon
+  type TermulIcon,
+  X
 } from '@/components/icons'
 import { ProjectIcon } from '@/components/ProjectIcon'
 import { TermulMark } from '@/components/TermulMark'
 import { Button } from '@/components/ui/button'
 import { CountBadge } from '@/components/ui/count-badge'
-import { FOCUS_RING_CLASS } from '@/components/ui/panel-styles'
+import { FOCUS_RING_CLASS, QUIET_ICON_BUTTON_CLASS } from '@/components/ui/panel-styles'
 import {
   Sheet,
   SheetContent,
@@ -29,6 +31,7 @@ import {
   SheetHeader,
   SheetTitle
 } from '@/components/ui/sheet'
+import { useDrawerSwipeDismiss } from '@/components/ui/use-sheet-gesture'
 import {
   describeIsolationDetail,
   useChatIsolationContext
@@ -254,6 +257,13 @@ export function MobileShellDrawer({
   const contentRef = useRef<HTMLDivElement>(null)
   const titleRef = useRef<HTMLHeadingElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
+  const searchInputRef = useRef<HTMLInputElement>(null)
+  const reducedMotion = useReducedMotion() ?? false
+  const drawerSwipe = useDrawerSwipeDismiss(
+    contentRef,
+    useCallback(() => onOpenChange(false), [onOpenChange]),
+    reducedMotion
+  )
   // The pending focus return of a hand-off to a close confirm; cancelled when
   // the drawer unmounts first, or when a newer hand-off replaces it.
   const cancelFocusReturnRef = useRef<(() => void) | null>(null)
@@ -340,7 +350,10 @@ export function MobileShellDrawer({
         side="left"
         id="mobile-shell-drawer"
         // The side insets keep rows clear of the notch on a landscape phone.
-        className="flex w-full max-w-none flex-col gap-0 border-r-0 p-0 pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] sm:max-w-none [&>button:last-child]:mt-[env(safe-area-inset-top)]"
+        // touch-pan-y keeps vertical scrolling native while horizontal swipes reach the dismiss hook.
+        className="flex w-full max-w-none flex-col gap-0 border-r-0 p-0 pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] sm:max-w-none touch-pan-y data-[drag-dismissed]:animate-none! [&>button:last-child]:mt-[env(safe-area-inset-top)]"
+        onPointerDown={drawerSwipe.onPointerDown}
+        onClickCapture={drawerSwipe.onClickCapture}
         onEscapeKeyDown={(event) => {
           // Radix hears Escape on the document before the rename field does and
           // would dismiss the drawer. Inside a row's rename field the key only
@@ -417,7 +430,7 @@ export function MobileShellDrawer({
                     'flex min-h-11 min-w-0 flex-1 items-center justify-center rounded-full outline-none transition-colors duration-150 ease-out focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring',
                     isCurrent
                       ? 'bg-background text-foreground shadow-sm'
-                      : 'text-muted-foreground hover:text-foreground active:bg-foreground/[0.06] active:text-foreground'
+                      : 'text-muted-foreground pointer-fine:hover:text-foreground active:bg-foreground/[0.06] active:text-foreground'
                   )}
                 >
                   <span className="relative flex">
@@ -449,12 +462,39 @@ export function MobileShellDrawer({
                 className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
               />
               <input
+                ref={searchInputRef}
                 id={searchId}
+                type="text"
+                inputMode="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search chats…"
-                className={`min-h-11 w-full rounded-full bg-secondary py-1 pl-8 pr-3 text-base text-foreground placeholder:text-muted-foreground ${FOCUS_RING_CLASS}`}
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                enterKeyHint="search"
+                className={cn(
+                  'min-h-11 w-full rounded-full bg-secondary py-1 pl-8 text-base text-foreground placeholder:text-muted-foreground',
+                  query ? 'pr-11' : 'pr-3',
+                  FOCUS_RING_CLASS
+                )}
               />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuery('')
+                    searchInputRef.current?.focus()
+                  }}
+                  aria-label="Clear search"
+                  className={cn(
+                    QUIET_ICON_BUTTON_CLASS,
+                    'absolute right-0 top-1/2 flex size-11 -translate-y-1/2 rounded-full'
+                  )}
+                >
+                  <X size={16} />
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -462,7 +502,7 @@ export function MobileShellDrawer({
         {/* A column, so a section's empty message can take the free height and centre in it. */}
         <div
           ref={scrollRef}
-          className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain"
+          className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain touch-pan-y"
         >
           <h2 id={listHeadingId} tabIndex={-1} className="sr-only">
             {SECTION_HEADINGS[listSection]}

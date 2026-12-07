@@ -13,8 +13,7 @@ use crate::acp::{AcpManager, AgentId};
 use crate::web::agent_reaper::{
     install_agent_idle_baseline, reap_idle_agents, reset_agent_idle_window_for_tests,
     resolved_agent_idle_window, run_agent_idle_reaper, set_agent_idle_window_override,
-    IDLE_WINDOW_TEST_LOCK,
-    DEFAULT_SWEEP_INTERVAL,
+    DEFAULT_SWEEP_INTERVAL, IDLE_WINDOW_TEST_LOCK,
 };
 use crate::web::sink::WsRelaySink;
 
@@ -115,7 +114,7 @@ async fn idle_durable_session_does_not_pin_the_agent() {
 #[tokio::test]
 async fn running_evidence_blocks_the_reap() {
     type Edit = fn(&mut crate::acp::AgentActivity);
-    let cases: [(&str, Edit); 7] = [
+    let cases: [(&str, Edit); 8] = [
         ("active turn", |a| a.active_turns = 1),
         ("pending approval", |a| a.pending_permissions = 1),
         ("pending question", |a| a.pending_questions = 1),
@@ -123,6 +122,9 @@ async fn running_evidence_blocks_the_reap() {
         ("running agent terminal", |a| a.running_terminals = 1),
         ("running native subagent", |a| a.running_subagents = 1),
         ("reopen in flight", |a| a.reopens_in_flight = 1),
+        ("running orchestrated run", |a| {
+            a.running_orchestrated_runs = 1
+        }),
     ];
     for (name, edit) in cases {
         let manager = Arc::new(AcpManager::new(vec![]));

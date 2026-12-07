@@ -1,0 +1,263 @@
+import { PersistenceKeys } from '@shared/types/persistence.types'
+import { useEffect } from 'react'
+import { create } from 'zustand'
+import { persistenceApi } from '@/lib/api'
+import { logFrontendError } from '@/lib/log-api'
+import {
+  clampText,
+  type ExcerptNoteInput,
+  MAX_COMMENT_CHARS,
+  MAX_EXCERPT_CHARS,
+  nextExcerptColor,
+  type PersistedThreadNotes,
+  retainNewestNotes,
+  sanitizeThreadNotes,
+  type ThreadNote
+} from '@/lib/thread-notes/note-model'
+import { randomUUID } from '@/lib/uuid'
+
+const LOG_SOURCE = 'threadNotes'
+const EMPTY: readonly ThreadNote[] = Object.freeze([])
+
+/** A one-shot request from the Notes panel to a chat surface. A new `nonce` re-applies it. */
+export interface NoteRequest {
+  chatId: string
+  noteId: string
+  nonce: number
+}
+
+/** A deleted note and where it stood, so the undo toast can put it back in place. */
+export interface DeletedNote {
+  note: ThreadNote
+  index: number
+}
+
+interface ThreadNotesState {
+  /** Notes per chat, top of the panel first. */
+  byChat: Record<string, ThreadNote[]>
+  /** Scroll the chat to a note's source and pulse it. */
+  jumpRequest: NoteRequest | null
+  /** Insert a note pill into the chat's composer. */
+  mentionRequest: NoteRequest | null
+  addExcerptNote: (input: ExcerptNoteInput, index?: number) => ThreadNote | null
+  addFreeformNote: (chatId: string, body: string, index?: number) => ThreadNote | null
+  updateNoteComment: (chatId: string, noteId: string, comment: string) => void
+  deleteNote: (chatId: string, noteId: string) => DeletedNote | null
+  restoreNote: (deleted: DeletedNote) => void
+  reorderNote: (chatId: string, noteId: string, toIndex: number) => void
+  /** Record a re-anchored source id, or that the source is gone. */
+  setNoteSource: (
+    chatId: string,
+    noteId: string,
+    source: { messageId: string } | { gone: true }
+  ) => void
+  requestJump: (chatId: string, noteId: string) => void
+  requestMention: (chatId: string, noteId: string) => void
+  /** Drop a handled request (only when it is still the current one). */
+  settleRequest: (kind: 'jump' | 'mention', nonce: number) => void
+}
+
+const hydrations = new Map<string, Promise<boolean>>()
+const hydrated = new Set<string>()
+let nonce = 0
+
+function persist(chatId: string, notes: ThreadNote[]): void {
+  // A write before the first read would replace the persisted list: the
+  // hydration writes the merged list once it lands.
+  if (!hydrated.has(chatId)) return
+  const record: PersistedThreadNotes = { version: 1, notes }
+  void persistenceApi.write(PersistenceKeys.threadNotes(chatId), record).catch((err: unknown) => {
+    void logFrontendError({
+      level: 'warn',
+      source: LOG_SOURCE,
+      message: `Could not save the notes of chat ${chatId}: ${err instanceof Error ? err.message : String(err)}`
+    })
+  })
+}
+
+function insertAt<T>(list: readonly T[], item: T, index: number | undefined): T[] {
+  const at = index === undefined ? 0 : Math.max(0, Math.min(index, list.length))
+  return [...list.slice(0, at), item, ...list.slice(at)]
+}
+
+export const useThreadNotesStore = create<ThreadNotesState>((set, get) => {
+  const update = (chatId: string, fn: (notes: ThreadNote[]) => ThreadNote[]): void => {
+    if (!chatId) return
+    void hydrateThreadNotes(chatId)
+    const current = get().byChat[chatId] ?? []
+    const next = fn(current)
+    if (next === current) return
+    // Over the cap, the oldest note goes, wherever the user has moved it.
+    const capped = retainNewestNotes(next)
+    set((state) => ({ byChat: { ...state.byChat, [chatId]: capped } }))
+    persist(chatId, capped)
+  }
+  const patch = (chatId: string, noteId: string, fn: (note: ThreadNote) => ThreadNote): void =>
+    update(chatId, (notes) => {
+      const at = notes.findIndex((n) => n.id === noteId)
+      if (at === -1) return notes
+      const next = fn(notes[at])
+      return next === notes[at] ? notes : notes.map((n, i) => (i === at ? next : n))
+    })
+
+  return {
+    byChat: {},
+    jumpRequest: null,
+    mentionRequest: null,
+
+    addExcerptNote: (input, index) => {
+      const excerpt = input.excerpt.replace(/\r\n?/g, '\n')
+      if (!input.chatId || excerpt.trim() === '') return null
+      const now = Date.now()
+      const note: ThreadNote = {
+        id: randomUUID(),
+        chatId: input.chatId,
+        kind: 'excerpt',
+        color: nextExcerptColor(get().byChat[input.chatId] ?? []),
+        excerpt: clampText(excerpt, MAX_EXCERPT_CHARS),
+        ...(input.isCode ? { isCode: true } : {}),
+        comment: clampText(input.comment ?? '', MAX_COMMENT_CHARS),
+        ...(input.sourceMessageId ? { sourceMessageId: input.sourceMessageId } : {}),
+        ...(input.sourceRole ? { sourceRole: input.sourceRole } : {}),
+        ...(input.sourceAuthor ? { sourceAuthor: input.sourceAuthor } : {}),
+        ...(input.sourceOffset ? { sourceOffset: { ...input.sourceOffset } } : {}),
+        createdAt: now,
+        updatedAt: now
+      }
+      update(input.chatId, (notes) => insertAt(notes, note, index))
+      void logFrontendError({
+        level: 'info',
+        source: LOG_SOURCE,
+        message: `Excerpt note added (${input.isCode ? 'code' : 'text'}, ${excerpt.length} chars)`
+      })
+      return note
+    },
+
+    addFreeformNote: (chatId, body, index) => {
+      if (!chatId || body.trim() === '') return null
+      const now = Date.now()
+      const note: ThreadNote = {
+        id: randomUUID(),
+        chatId,
+        kind: 'freeform',
+        color: 'neutral',
+        comment: clampText(body.replace(/\r\n?/g, '\n'), MAX_COMMENT_CHARS),
+        createdAt: now,
+        updatedAt: now
+      }
+      update(chatId, (notes) => insertAt(notes, note, index))
+      void logFrontendError({ level: 'info', source: LOG_SOURCE, message: 'Freeform note added' })
+      return note
+    },
+
+    updateNoteComment: (chatId, noteId, comment) =>
+      patch(chatId, noteId, (note) => {
+        const next = clampText(comment.replace(/\r\n?/g, '\n'), MAX_COMMENT_CHARS)
+        return next === note.comment ? note : { ...note, comment: next, updatedAt: Date.now() }
+      }),
+
+    deleteNote: (chatId, noteId) => {
+      const notes = get().byChat[chatId] ?? []
+      const index = notes.findIndex((n) => n.id === noteId)
+      if (index === -1) return null
+      const note = notes[index]
+      update(chatId, (list) => list.filter((n) => n.id !== noteId))
+      void logFrontendError({ level: 'info', source: LOG_SOURCE, message: 'Note deleted' })
+      return { note, index }
+    },
+
+    restoreNote: ({ note, index }) =>
+      update(note.chatId, (notes) =>
+        notes.some((n) => n.id === note.id) ? notes : insertAt(notes, note, index)
+      ),
+
+    reorderNote: (chatId, noteId, toIndex) =>
+      update(chatId, (notes) => {
+        const from = notes.findIndex((n) => n.id === noteId)
+        if (from === -1) return notes
+        const rest = notes.filter((n) => n.id !== noteId)
+        const at = Math.max(0, Math.min(toIndex > from ? toIndex - 1 : toIndex, rest.length))
+        if (at === from) return notes
+        return insertAt(rest, notes[from], at)
+      }),
+
+    setNoteSource: (chatId, noteId, source) =>
+      patch(chatId, noteId, (note) => {
+        if ('gone' in source) return note.sourceGone ? note : { ...note, sourceGone: true }
+        if (note.sourceMessageId === source.messageId && !note.sourceGone) return note
+        const { sourceGone: _gone, ...rest } = note
+        return { ...rest, sourceMessageId: source.messageId }
+      }),
+
+    requestJump: (chatId, noteId) => set({ jumpRequest: { chatId, noteId, nonce: ++nonce } }),
+    requestMention: (chatId, noteId) => set({ mentionRequest: { chatId, noteId, nonce: ++nonce } }),
+    settleRequest: (kind, requestNonce) =>
+      set((state) => {
+        const key = kind === 'jump' ? 'jumpRequest' : 'mentionRequest'
+        return state[key]?.nonce === requestNonce ? { [key]: null } : state
+      })
+  }
+})
+
+/**
+ * Load a chat's persisted notes once, merged under any added this run (live
+ * notes stay on top). Idempotent; resolves false when the read failed (the
+ * next call reads again, and nothing is written until a read succeeds).
+ */
+export function hydrateThreadNotes(chatId: string): Promise<boolean> {
+  if (!chatId) return Promise.resolve(false)
+  const existing = hydrations.get(chatId)
+  if (existing) return existing
+  // Through a resolved promise: a persistence layer that throws synchronously
+  // lands in the catch below like a failed read.
+  const run = Promise.resolve()
+    .then(() => persistenceApi.read<unknown>(PersistenceKeys.threadNotes(chatId)))
+    .then((result) => {
+      if (!result.success && result.code !== 'KEY_NOT_FOUND') throw new Error(result.error)
+      const persisted = result.success ? sanitizeThreadNotes(result.data, chatId) : []
+      hydrated.add(chatId)
+      const live = useThreadNotesStore.getState().byChat[chatId] ?? []
+      const liveIds = new Set(live.map((n) => n.id))
+      const merged = retainNewestNotes([...live, ...persisted.filter((n) => !liveIds.has(n.id))])
+      useThreadNotesStore.setState((state) => ({ byChat: { ...state.byChat, [chatId]: merged } }))
+      if (live.length > 0) persist(chatId, merged)
+      return true
+    })
+    .catch((err: unknown) => {
+      hydrations.delete(chatId)
+      void logFrontendError({
+        level: 'warn',
+        source: LOG_SOURCE,
+        message: `Could not read the notes of chat ${chatId}: ${err instanceof Error ? err.message : String(err)}`
+      })
+      return false
+    })
+  hydrations.set(chatId, run)
+  return run
+}
+
+/** The chat's notes (hydrating them on first use). */
+export function useThreadNotes(chatId: string | null | undefined): readonly ThreadNote[] {
+  const notes = useThreadNotesStore((state) => (chatId ? state.byChat[chatId] : undefined))
+  useEffect(() => {
+    if (chatId) void hydrateThreadNotes(chatId)
+  }, [chatId])
+  return notes ?? EMPTY
+}
+
+/** A note by id across every loaded chat. */
+export function findThreadNote(noteId: string): ThreadNote | null {
+  for (const notes of Object.values(useThreadNotesStore.getState().byChat)) {
+    const note = notes.find((n) => n.id === noteId)
+    if (note) return note
+  }
+  return null
+}
+
+/** Test-only: forget what was read and every note. */
+export function _resetThreadNotesForTesting(): void {
+  hydrations.clear()
+  hydrated.clear()
+  nonce = 0
+  useThreadNotesStore.setState({ byChat: {}, jumpRequest: null, mentionRequest: null })
+}

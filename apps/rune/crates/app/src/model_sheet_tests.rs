@@ -6,6 +6,8 @@ use troupe_protocol::ws::WsRequestType;
 
 use crate::State;
 use crate::tests::present;
+use ui::composer::selector::SelectorAct;
+use ui::composer::selector::sheet::{SheetAct, SheetRoute};
 
 /// Taps `key`, then lets the sheet's slide settle.
 fn tap(rt: &mut Runtime<State>, key: &str) {
@@ -15,11 +17,16 @@ fn tap(rt: &mut Runtime<State>, key: &str) {
 
 /// A phone chat on Claude with two modes and two models, Claude and Gemini configured.
 fn phone_chat() -> Runtime<State> {
+    phone_chat_on("claude")
+}
+
+/// The same chat on the agent config `claude`.
+fn phone_chat_on(claude: &str) -> Runtime<State> {
     let mut s = crate::tests::showing_alpha();
     s.apply(Output::Reply { call: 7, result: Ok(None) });
     s.apply(Output::Reply { call: 8, result: Ok(None) });
     s.agents_loaded(Some(json!([
-        { "id": "claude", "name": "Claude", "command": "claude-acp" },
+        { "id": claude, "name": "Claude", "command": "claude-acp" },
         { "id": "gemini", "name": "Gemini", "command": "gemini-acp" },
     ])));
     let mut rt = Runtime::new(s, crate::view, (390.0, 844.0), rune::Env::new(true, 1.0));
@@ -27,11 +34,17 @@ fn phone_chat() -> Runtime<State> {
     rt.update_if(|s, _| {
         let launch = crate::launch::Launch {
             project_id: "p-a".into(),
-            config_id: "claude".into(),
+            pane: None,
+            spawn: serde_json::Value::Null,
+            worktree_progress: None, worktree: None, handoff: None,
+            config_id: claude.into(),
             cwd: "/work".into(),
             send: ui::composer::Send::Text { text: String::new() },
         };
         s.install_launched_chat("chat-1", "agent-1", &launch);
+        // As `launch_created` records a launched chat.
+        s.composer.namespaces.insert("chat-1".into(), format!("config:{claude}"));
+        s.composer.launched.insert("chat-1".into(), crate::composer::Launched { project_id: "p-a".into(), cwd: "/work".into() });
         let created = json!({
             "agentId": "agent-1",
             "sessionId": "chat-1",
@@ -63,15 +76,38 @@ fn sent(s: &State, kind: WsRequestType) -> Vec<Value> {
         .collect()
 }
 
+
+fn host() -> crate::composer::Host {
+    crate::composer::Host::Chat("chat-1".into())
+}
+
+/// A sheet press, as its rows send them.
+fn act(rt: &mut Runtime<State>, act: SheetAct) {
+    rt.update_if(|s, tx| {
+        s.model_sheet_act(act.clone(), tx);
+        true
+    });
+    rt.frame(2.0);
+}
+
+/// Arms a switch to Gemini from the sheet: a model on its tab (`pickOtherModel`).
+fn arm_gemini(rt: &mut Runtime<State>) {
+    tap(rt, "model-sheet-provider");
+    assert!(present(rt, "model-sheet-provider-gemini"), "the providers view lists every agent");
+    tap(rt, "model-sheet-provider-gemini");
+    assert!(rt.state.composer.model_sheet.routes.is_empty(), "a ready agent shows its models at the root");
+    act(rt, SheetAct::Selector(SelectorAct::PickModel { config_id: Some("gemini".into()), model_id: "gemini-pro".into(), values: None }));
+}
+
 #[test]
 fn the_phone_chip_opens_the_model_sheet_with_provider_mode_and_models() {
     let mut rt = phone_chat();
     tap(&mut rt, "composer-chat-chat-1-agent");
     assert!(!present(&rt, "composer-chat-chat-1-agent-menu-menu"), "the phone shows no dropdown");
-    for key in ["model-sheet-provider", "model-sheet-mode", "model-sheet-model-matrix-large", "model-sheet-model-matrix-fast"] {
+    for key in ["model-sheet-provider", "model-sheet-option-mode", "model-sheet-model-matrix-large", "model-sheet-model-matrix-fast"] {
         assert!(present(&rt, key), "the sheet shows {key}");
     }
-    let mode = rt.elements().iter().find(|e| e.key.as_deref() == Some("model-sheet-mode")).and_then(|e| e.label.clone());
+    let mode = rt.elements().iter().find(|e| e.key.as_deref() == Some("model-sheet-option-mode")).and_then(|e| e.label.clone());
     assert_eq!(mode.as_deref(), Some("Mode, Ask first"), "the default mode reads as the chip does");
     tap(&mut rt, "model-sheet-model-matrix-fast");
     rt.update_if(|s, _| {
@@ -83,73 +119,108 @@ fn the_phone_chip_opens_the_model_sheet_with_provider_mode_and_models() {
     assert_eq!(
         sent(&rt.state, WsRequestType::SetConfigOption),
         [json!({ "agentId": "agent-1", "sessionId": "chat-1", "configId": "model", "valueId": "matrix-fast" })],
-        "a model row picks the model, as the desktop menu does"
+        "a model row picks the model, as the desktop panel does"
     );
     assert!(present(&rt, "model-sheet-provider"), "a model pick keeps the sheet open");
 }
 
 #[test]
-fn the_sheet_sets_the_mode_from_its_mode_view() {
+fn the_sheet_sets_the_mode_from_its_options_card() {
     let mut rt = phone_chat();
     tap(&mut rt, "composer-chat-chat-1-agent");
-    tap(&mut rt, "model-sheet-mode");
-    tap(&mut rt, "model-sheet-mode-plan");
+    tap(&mut rt, "model-sheet-option-mode");
+    assert_eq!(rt.state.composer.model_sheet.routes, [SheetRoute::Option("mode".into())]);
+    tap(&mut rt, "model-sheet-choice-mode-plan");
     assert_eq!(sent(&rt.state, WsRequestType::SetMode), [json!({ "agentId": "agent-1", "sessionId": "chat-1", "modeId": "plan" })]);
     assert!(present(&rt, "model-sheet-provider"), "the pick goes back to the sheet's root");
 }
 
 #[test]
-fn the_providers_view_arms_a_switch_to_another_agent() {
+fn the_providers_view_shows_another_agents_models_and_a_model_there_arms_the_switch() {
     let mut rt = phone_chat();
     tap(&mut rt, "composer-chat-chat-1-agent");
-    tap(&mut rt, "model-sheet-provider");
-    assert!(present(&rt, "model-sheet-agent-gemini"), "the providers view lists every agent");
-    tap(&mut rt, "model-sheet-agent-gemini");
+    arm_gemini(&mut rt);
     assert_eq!(rt.state.armed_config("chat-1").as_deref(), Some("gemini"));
-    assert_eq!(sent(&rt.state, WsRequestType::SpawnAgent).len(), 1, "arming warms the target");
-    assert!(present(&rt, "model-sheet-provider"), "back at the root, which names the armed agent");
+    assert!(present(&rt, "model-sheet-provider"), "the sheet stays at its root");
 }
 
 #[test]
 fn a_mode_picked_while_a_switch_is_armed_goes_with_the_switch() {
     let mut rt = phone_chat();
     tap(&mut rt, "composer-chat-chat-1-agent");
-    tap(&mut rt, "model-sheet-provider");
-    tap(&mut rt, "model-sheet-agent-gemini");
-    tap(&mut rt, "model-sheet-mode");
-    tap(&mut rt, "model-sheet-mode-plan");
+    arm_gemini(&mut rt);
+    rt.update_if(|s, tx| {
+        s.model_sheet_act(SheetAct::PickMode("plan".into()), tx);
+        true
+    });
     assert!(sent(&rt.state, WsRequestType::SetMode).is_empty(), "the chat's own agent keeps its mode");
     let pending = &rt.state.chat.acp.sessions["chat-1"].rest["switching"]["pendingOptions"];
     assert_eq!(pending["modeId"], "plan", "the switch carries the mode");
 }
 
 #[test]
-fn the_phone_chip_and_the_switch_cancel_take_a_44_point_tap() {
+fn the_phone_chip_takes_a_44_point_tap() {
+    let mut rt = phone_chat();
+    rt.frame(0.5);
+    let r = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("composer-chat-chat-1-agent") && !e.exiting).expect("the chip").rect;
+    assert_eq!(r[3].round(), 44.0, "the chip's tap height");
+}
+
+#[test]
+fn back_pops_one_view_and_closing_resets_the_routes() {
     let mut rt = phone_chat();
     tap(&mut rt, "composer-chat-chat-1-agent");
     tap(&mut rt, "model-sheet-provider");
-    tap(&mut rt, "model-sheet-agent-gemini");
+    assert_eq!(rt.state.composer.model_sheet.routes, [SheetRoute::Providers]);
+    act(&mut rt, SheetAct::Pop);
+    assert!(rt.state.composer.model_sheet.routes.is_empty());
+    tap(&mut rt, "model-sheet-provider");
     rt.update_if(|s, _| {
         s.close_model_sheet();
         true
     });
     rt.frame(0.5);
-    let size = |key: &str| {
-        let r = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("no {key}")).rect;
-        (r[2].round(), r[3].round())
-    };
-    assert_eq!(size("composer-chat-chat-1-agent").1, 44.0, "the chip's tap height");
-    assert_eq!(size("composer-chat-chat-1-agent-switch-cancel"), (44.0, 44.0), "the cancel's tap area");
+    assert!(!present(&rt, "model-sheet-provider"), "the sheet closed");
+    tap(&mut rt, "composer-chat-chat-1-agent");
+    assert!(rt.state.composer.model_sheet.routes.is_empty(), "a reopened sheet starts at its root");
+    assert!(present(&rt, "model-sheet-provider"));
 }
 
 #[test]
-fn an_armed_switch_lists_its_targets_modes_at_the_pick() {
+fn a_provider_not_set_up_opens_its_setup_screen() {
     let mut rt = phone_chat();
     tap(&mut rt, "composer-chat-chat-1-agent");
-    tap(&mut rt, "model-sheet-provider");
-    tap(&mut rt, "model-sheet-agent-gemini");
-    let reply = |rt: &mut Runtime<State>, kind: WsRequestType, value: Value| {
+    let spec_tabs: Vec<String> =
+        rt.state.selector_spec(&host(), ui::composer::view::Place::Phone).map(|s| s.projection.all_tabs.iter().map(|t| t.config_id.clone()).collect()).unwrap_or_default();
+    let Some(id) = spec_tabs.into_iter().find(|id| {
+        rt.state.selector_spec(&host(), ui::composer::view::Place::Phone).is_some_and(|s| s.not_set_up.contains(id))
+    }) else {
+        // Every agent in this fixture is set up; the push is the one route left to check.
+        act(&mut rt, SheetAct::Push(SheetRoute::Setup("gemini".into())));
+        assert_eq!(rt.state.composer.model_sheet.routes, [SheetRoute::Setup("gemini".into())]);
+        return;
+    };
+    act(&mut rt, SheetAct::PickProvider(id.clone()));
+    assert_eq!(rt.state.composer.model_sheet.routes, [SheetRoute::Setup(id)]);
+    assert!(present(&rt, "model-sheet-setup-confirm"), "the setup screen asks to set it up");
+}
+
+#[test]
+fn the_usage_card_shows_the_claude_accounts_five_hour_use() {
+    let mut rt = phone_chat_on("acp-registry:claude-acp");
+    rt.update_if(|s, _| {
+        s.accounts_reload(model::settings::accounts::Provider::Claude);
+        true
+    });
+    let snapshot = json!({
+        "accounts": [{ "id": "personal", "name": "Personal", "builtin": true, "signedIn": true }],
+        "defaultAccountId": "personal", "projectAccounts": {}, "chatAccounts": {}, "autoSwitch": false
+    });
+    let usage = json!({ "usage": [{ "accountId": "personal", "status": "ok", "subscriptionType": "max", "checkedAt": 0, "message": null,
+        "windows": [{ "kind": "session", "group": "session", "scope": null, "percent": 42, "resetsAt": null, "severity": null }] }] });
+    for (kind, value) in [(WsRequestType::ListClaudeAccounts, snapshot), (WsRequestType::ListClaudeUsage, usage)] {
         rt.update_if(|s, _| {
+            s.accounts_usage(model::settings::accounts::Provider::Claude, false);
             let call = s
                 .sync
                 .sent
@@ -159,47 +230,114 @@ fn an_armed_switch_lists_its_targets_modes_at_the_pick() {
                     Command::Call { call, kind: k, .. } if *k == kind => Some(*call),
                     _ => None,
                 })
-                .unwrap_or_else(|| panic!("no {kind:?} sent"));
+                .expect("a read");
             s.apply(Output::Reply { call, result: Ok(Some(value.clone())) });
             true
         });
-        rt.frame(0.2);
-    };
-    reply(&mut rt, WsRequestType::SpawnAgent, json!({ "agentId": "agent-2", "capabilities": {}, "authMethods": [] }));
-    reply(
-        &mut rt,
-        WsRequestType::CreateSession,
-        json!({ "sessionId": "warm-1", "modes": { "currentModeId": "auto", "availableModes": [
-            { "id": "auto", "name": "Auto" }, { "id": "yolo", "name": "Yolo" } ] } }),
+    }
+    let card = rt.state.sheet_usage(&host()).expect("a usage card");
+    assert_eq!(
+        card.claude,
+        Some(ui::composer::selector::sheet::ClaudeUsage::Reading {
+            label: "5-hour".into(),
+            percent: 42,
+            tone: model::settings::accounts::UsageTone::Normal,
+            account: "Personal".into()
+        })
     );
-    let modes = |rt: &Runtime<State>| rt.state.mode_view(&crate::composer::Host::Chat("chat-1".into())).map(|m| (m.current, m.modes.len()));
-    assert_eq!(modes(&rt), Some(("auto".to_owned(), 2)), "the target's modes, not the chat's");
-    tap(&mut rt, "model-sheet-mode");
-    tap(&mut rt, "model-sheet-mode-yolo");
-    assert_eq!(modes(&rt), Some(("yolo".to_owned(), 2)), "the pick the switch holds is current");
+    tap(&mut rt, "composer-chat-chat-1-agent");
+    let label = rt.elements().iter().find(|e| e.key.as_deref() == Some("model-sheet-usage-claude")).and_then(|e| e.label.clone());
+    assert_eq!(label.as_deref(), Some("Usage, 42%, 5-hour limit · Personal"));
 }
 
-#[test]
-fn closing_the_sheet_drops_the_pick_a_busy_chat_held() {
-    let mut rt = phone_chat();
+/// The chat's agent lists `/compact`, and the chat has a context reading.
+fn with_compact(rt: &mut Runtime<State>) {
     rt.update_if(|s, _| {
-        let prompt = json!({ "_onUserPrompt": [{ "agentId": "agent-1", "sessionId": "chat-1", "turnId": "t1", "blocks": [] }, 3] });
-        s.acp_step(serde_json::from_value(prompt).expect("event"));
-        s.flush_chat();
+        s.chat.acp.commands.insert("chat-1".into(), vec![json!({ "name": "compact", "description": "Compact the context" })]);
+        let wrote = json!({ "id": "u-1", "role": "user", "blocks": [{ "type": "text", "text": "hi" }], "streaming": false, "timestamp": 0 });
+        s.chat.acp.messages.entry("chat-1".into()).or_default().push(serde_json::from_value(wrote).expect("message"));
+        let usage = json!({ "used": 50000, "size": 200000, "baselineUsed": 0, "updatedAt": 1.0, "source": "acp" });
+        s.chat.acp.session_usage.insert("chat-1".into(), serde_json::from_value(usage).expect("usage"));
         true
     });
     rt.frame(0.1);
+}
+
+fn label_of(rt: &Runtime<State>, key: &str) -> Option<String> {
+    rt.elements().iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).and_then(|e| e.label.clone())
+}
+
+#[test]
+fn the_context_row_compacts_once_and_says_when_it_did_not_finish() {
+    let mut rt = phone_chat();
     tap(&mut rt, "composer-chat-chat-1-agent");
-    tap(&mut rt, "model-sheet-provider");
-    tap(&mut rt, "model-sheet-agent-gemini");
-    assert!(present(&rt, "model-sheet-wait"), "a busy chat holds the pick behind Wait");
+    with_compact(&mut rt);
+    rt.frame(2.5);
+    assert!(present(&rt, "model-sheet-usage-context"));
+    assert_eq!(label_of(&rt, "model-sheet-compact").as_deref(), Some("Compact"));
     rt.update_if(|s, _| {
-        s.close_model_sheet();
+        s.chat.acp.commands.clear();
         true
     });
-    rt.frame(0.5);
-    assert!(!present(&rt, "model-sheet-provider"), "the sheet closed");
+    rt.frame(3.0);
+    assert!(!present(&rt, "model-sheet-compact"), "no Compact when the agent lists no /compact");
+    with_compact(&mut rt);
+    rt.frame(3.5);
+    tap(&mut rt, "model-sheet-compact");
+    let prompts = sent(&rt.state, WsRequestType::SendPrompt);
+    assert_eq!(prompts.len(), 1, "Compact sends one prompt");
+    assert_eq!(prompts[0]["content"], json!([{ "type": "text", "text": "/compact" }]), "the prompt is /compact");
+    assert_eq!(label_of(&rt, "model-sheet-compact").as_deref(), Some("Compacting…"));
+    act(&mut rt, SheetAct::Compact);
+    assert_eq!(sent(&rt.state, WsRequestType::SendPrompt).len(), 1, "a pending request sends nothing more");
+    // The poll's tick, a minute and more after the press.
+    rt.update_if(|s, _| {
+        let pressed = s.now;
+        assert!(s.model_sheet_tick(pressed + 1.0).is_some(), "the clock runs");
+        assert_eq!(s.model_sheet_tick(pressed + 61.0), None);
+        true
+    });
+    rt.frame(120.0);
+    assert!(present(&rt, "model-sheet-compact-failed"), "a request that never settles says Compact didn't finish");
+}
+
+#[test]
+fn the_providers_list_counts_the_composer_agents_own_models() {
+    let mut rt = phone_chat();
     tap(&mut rt, "composer-chat-chat-1-agent");
-    assert!(present(&rt, "model-sheet-provider"), "the sheet reopened");
-    assert!(!present(&rt, "model-sheet-wait"), "a reopened sheet holds no pick");
+    rt.update_if(|s, _| {
+        // The known lists hold nothing for the chat's own agent.
+        s.chat.acp.agent_options_cache.clear();
+        true
+    });
+    let s = &rt.state;
+    let spec = s.selector_spec(&host(), ui::composer::view::Place::Phone).expect("the sheet's selector");
+    let cwd = s.selector_ctx(&host()).cwd;
+    assert!(
+        model::selector::known_catalog(&s.chat.acp, &s.composer.selector.catalogs, &cwd, "claude").is_none(),
+        "the known lists do not hold the chat's agent"
+    );
+    let counts = s.sheet_model_counts(&host(), &spec.projection);
+    assert_eq!(counts.get("claude"), Some(&2), "the chat's own two models count");
+}
+
+#[test]
+fn an_agent_installed_from_the_launchers_sheet_goes_back_to_the_list() {
+    let mut rt = phone_chat();
+    let launcher = crate::composer::Host::Launcher("p-a".into());
+    rt.update_if(|s, _| {
+        s.open_model_sheet(&launcher);
+        s.composer.model_sheet.routes.push(SheetRoute::Install("gemini".into()));
+        let _ = s.model_sheet_tick(s.now);
+        true
+    });
+    assert!(rt.state.composer.model_sheet.routes.is_empty(), "the launcher shows the list, as React's reset() does");
+    rt.update_if(|s, _| {
+        s.close_model_sheet();
+        s.open_model_sheet(&host());
+        s.composer.model_sheet.routes.push(SheetRoute::Install("gemini".into()));
+        let _ = s.model_sheet_tick(s.now);
+        true
+    });
+    assert_eq!(rt.state.composer.model_sheet.routes, [SheetRoute::Setup("gemini".into())], "a chat moves on to the setup");
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-import { DEFAULT_PLATFORM, detectPlatform, type Platform } from './platform';
+import { DEFAULT_PLATFORM, correctedPaintedOs, detectPlatform, type Platform } from './platform';
 import { fetchLiveReleases, RELEASES_SNAPSHOT, type ReleasesResponse } from './releases';
 
 /**
@@ -27,14 +27,20 @@ export function useReleases(): ReleasesResponse {
   return releases;
 }
 
-/** The visitor's OS and chip. macOS until detection finishes after hydration. */
+/** The visitor's OS and chip. Starts as macOS so prerender and hydration match.
+ *  File URLs update after detection. The visible CTA label does not: it comes
+ *  from the head script and CSS. If high-entropy hints later disagree with
+ *  that sync guess, we correct html[data-os] (rare; see correctedPaintedOs). */
 export function usePlatform(): Platform {
   const [platform, setPlatform] = useState<Platform>(DEFAULT_PLATFORM);
 
   useEffect(() => {
     let active = true;
     void detectPlatform().then((detected) => {
-      if (active) setPlatform(detected);
+      if (!active) return;
+      setPlatform(detected);
+      const next = correctedPaintedOs(detected.os, document.documentElement.dataset.os);
+      if (next) document.documentElement.dataset.os = next;
     });
     return () => {
       active = false;

@@ -178,21 +178,7 @@ impl BrowserTabManager {
         };
         if enabled && crate::host_perimeter::agentation_allowed(&tab_id) {
             if let Some(endpoint_url) = &endpoint {
-                let encoded_endpoint =
-                    serde_json::to_string(endpoint_url).unwrap_or_else(|_| "\"\"".into());
-                let encoded_tab = serde_json::to_string(&tab_id).unwrap_or_else(|_| "\"\"".into());
-                let encoded_nonce = serde_json::to_string(&self.agentation_bridge_nonce)
-                    .unwrap_or_else(|_| "\"\"".into());
-                let init_script = format!(
-                    r#"
-                    if (window.top === window) {{
-                      window.__TERMUL_AGENTATION_ENDPOINT__ = {encoded_endpoint};
-                      window.__TERMUL_TAB_ID__ = {encoded_tab};
-                      window.__TERMUL_AGENTATION_NONCE__ = {encoded_nonce};
-                      window.__TERMUL_ANNOTATION_MODE__ = true;
-                    }}
-                    "#
-                );
+                let init_script = build_agentation_init_script(endpoint_url, &tab_id);
                 builder = builder.initialization_script(&init_script);
                 log::info!("[BrowserTab] Agentation init script set for tab={tab_id}");
             }
@@ -485,46 +471,33 @@ impl BrowserTabManager {
             .unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Inject the agentation toolbar bundle into a browser tab via eval.
-    /// Runs after a page load because the agentation library accesses
-    /// document.head at module top-level.
-    pub fn inject_agentation_toolbar(&self, tab_id: &str) -> Result<(), String> {
+    /// Mount the annotation overlay bundle in a browser tab's isolated
+    /// script world. Runs after a page load because the bundle accesses
+    /// `document.head` at module top-level. The overlay's globals and host
+    /// outbox stay in that world, so page scripts cannot read the bridge
+    /// nonce or queue forged annotations (#2401).
+    pub async fn inject_agentation_toolbar(&self, tab_id: &str) -> Result<(), String> {
+        let (nonce, endpoint) = self.overlay_mount_args(tab_id)?;
+        mount_overlay(tab_id, &nonce, endpoint.as_deref()).await
+    }
+
+    /// The bridge nonce (only with an endpoint, as before) and the endpoint.
+    fn overlay_mount_args(&self, tab_id: &str) -> Result<(String, Option<String>), String> {
         if !crate::host_perimeter::agentation_allowed(tab_id) {
             return Err("Agentation is not available in agent tabs".to_string());
         }
-        let webview = self.get_webview(tab_id)?;
-
+        self.get_webview(tab_id)?;
         let endpoint = self
             .agentation_endpoint
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
-        let encoded_tab = serde_json::to_string(tab_id).unwrap_or_else(|_| "\"\"".into());
-        let encoded_nonce =
-            serde_json::to_string(&self.agentation_bridge_nonce).unwrap_or_else(|_| "\"\"".into());
-        let mut globals_script = format!(
-            "window.__TERMUL_TAB_ID__ = {encoded_tab}; window.__TERMUL_AGENTATION_NONCE__ = {encoded_nonce}; window.__TERMUL_ANNOTATION_MODE__ = true;"
-        );
-        if let Some(ep) = endpoint {
-            let encoded_ep = serde_json::to_string(&ep).unwrap_or_else(|_| "\"\"".into());
-            globals_script.push_str(&format!(
-                " window.__TERMUL_AGENTATION_ENDPOINT__ = {encoded_ep};"
-            ));
-        }
-        let _ = webview.eval(&globals_script);
-
-        // Inject the agentation toolbar bundle (bundled IIFE).
-        // The bundle self-checks __TERMUL_AGENTATION_HOST__ to avoid double-mount.
-        let toolbar_script = include_str!("../resources/agentation-toolbar.js");
-        webview
-            .eval(toolbar_script)
-            .map_err(|e| format!("Failed to inject agentation toolbar: {}", e))?;
-
-        log::info!(
-            "[BrowserTab] Agentation toolbar injected (post-load) for tab={}",
-            tab_id
-        );
-        Ok(())
+        let nonce = if endpoint.is_some() {
+            self.agentation_bridge_nonce.clone()
+        } else {
+            String::new()
+        };
+        Ok((nonce, endpoint))
     }
 
     /// The toolbar's post-load injection on user tabs, when enabled.
@@ -532,9 +505,19 @@ impl BrowserTabManager {
         if !self.is_agentation_enabled() {
             return;
         }
-        if let Err(e) = self.inject_agentation_toolbar(tab_id) {
-            log::warn!("[BrowserTab] Agentation toolbar injection failed for tab={tab_id}: {e}");
-        }
+        let (nonce, endpoint) = match self.overlay_mount_args(tab_id) {
+            Ok(args) => args,
+            Err(e) => {
+                log::warn!("[BrowserTab] Agentation toolbar injection skipped: {e}");
+                return;
+            }
+        };
+        let tab_id = tab_id.to_string();
+        tauri::async_runtime::spawn(async move {
+            if let Err(e) = mount_overlay(&tab_id, &nonce, endpoint.as_deref()).await {
+                log::warn!("[BrowserTab] Agentation toolbar injection failed: {e}");
+            }
+        });
     }
 
     /// Close the tab's webview and wait until the engine has destroyed it,
@@ -625,20 +608,26 @@ impl BrowserTabManager {
     }
 
     /// Send a structured annotation control command to the host-controlled
-    /// Troupe annotation overlay inside a user browser tab.
-    pub fn send_annotation_command(&self, tab_id: &str, command_json: &str) -> Result<(), String> {
+    /// Troupe annotation overlay inside a user browser tab. The command runs
+    /// in the isolated world that mounted the overlay; a tab without one is
+    /// a no-op, as before.
+    pub async fn send_annotation_command(
+        &self,
+        tab_id: &str,
+        command_json: &str,
+    ) -> Result<(), String> {
         if !crate::host_perimeter::agentation_allowed(tab_id) {
             return Err("Annotation overlay is not available in agent tabs".to_string());
         }
-        let webview = self.get_webview(tab_id)?;
-        let encoded = serde_json::to_string(command_json)
-            .map_err(|e| format!("Failed to encode annotation command: {e}"))?;
-        let script = format!(
-            "if (window.__TROUPE_ANNOTATE__ && typeof window.__TROUPE_ANNOTATE__.dispatch === 'function') {{ window.__TROUPE_ANNOTATE__.dispatch(JSON.parse({encoded})); }}"
-        );
-        webview
-            .eval(&script)
-            .map_err(|e| format!("Annotation command failed: {}", e))?;
+        self.get_webview(tab_id)?;
+        let command: serde_json::Value = serde_json::from_str(command_json)
+            .map_err(|e| format!("Failed to decode annotation command: {e}"))?;
+        let mounted = crate::browser_automation::annotation_command(tab_id, command)
+            .await
+            .map_err(|e| format!("Annotation command failed: {e}"))?;
+        if !mounted {
+            log::debug!("[BrowserTab] Annotation command skipped: overlay not mounted");
+        }
         Ok(())
     }
 
@@ -778,6 +767,28 @@ fn native_history(platform: &tauri::webview::PlatformWebview, direction: History
         HistoryDirection::Back => webview.go_back(),
         HistoryDirection::Forward => webview.go_forward(),
     }
+}
+
+pub(crate) fn build_agentation_init_script(endpoint_url: &str, tab_id: &str) -> String {
+    let encoded_endpoint = serde_json::to_string(endpoint_url).unwrap_or_else(|_| "\"\"".into());
+    let encoded_tab = serde_json::to_string(tab_id).unwrap_or_else(|_| "\"\"".into());
+    format!(
+        r#"
+        if (window.top === window) {{
+          window.__TERMUL_AGENTATION_ENDPOINT__ = {encoded_endpoint};
+          window.__TERMUL_TAB_ID__ = {encoded_tab};
+          window.__TERMUL_ANNOTATION_MODE__ = true;
+        }}
+        "#
+    )
+}
+
+async fn mount_overlay(tab_id: &str, nonce: &str, endpoint: Option<&str>) -> Result<(), String> {
+    crate::browser_automation::mount_annotation_overlay(tab_id, nonce, endpoint)
+        .await
+        .map_err(|e| format!("Failed to inject agentation toolbar: {e}"))?;
+    log::info!("[BrowserTab] Agentation toolbar mounted in the isolated world");
+    Ok(())
 }
 
 #[cfg(test)]

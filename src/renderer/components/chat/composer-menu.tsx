@@ -24,6 +24,8 @@ export interface ComposerMenuItem {
   hint?: string | null
   description?: string | null
   icon?: TermulIcon
+  /** A custom leading mark (e.g. a note's hue dot), drawn in place of `icon`. */
+  leading?: ReactNode
   /** Override the default muted icon color (e.g. skill rows use `text-primary`
    * to match the accent `SkillChip`). Resolved via `cn`, so later classes win. */
   iconClassName?: string
@@ -232,7 +234,11 @@ export const ComposerMenu = forwardRef<ComposerMenuHandle, ComposerMenuProps>(
                 item.dimmed && 'text-disabled-foreground'
               )}
             >
-              {item.iconTile ? (
+              {item.leading ? (
+                <span className="flex size-3.5 shrink-0 items-center justify-center">
+                  {item.leading}
+                </span>
+              ) : item.iconTile ? (
                 <span className="grid size-6 shrink-0 place-items-center rounded-md bg-muted">
                   {icon}
                 </span>
@@ -282,7 +288,11 @@ export const ComposerMenu = forwardRef<ComposerMenuHandle, ComposerMenuProps>(
                 ref={listRef}
                 id={listboxId}
                 role="listbox"
-                className={cn(COMPOSER_MENU_MAX_H_CLASS, 'overflow-y-auto overscroll-contain')}
+                className={cn(
+                  COMPOSER_MENU_MAX_H_CLASS,
+                  // A classic scrollbar must not shift the right-aligned times.
+                  'overflow-y-auto overscroll-contain [scrollbar-gutter:stable]'
+                )}
               >
                 {rows}
               </div>
@@ -310,7 +320,7 @@ export const ComposerMenu = forwardRef<ComposerMenuHandle, ComposerMenuProps>(
         className={cn(
           COMPOSER_MENU_SHELL_CLASS,
           COMPOSER_MENU_MAX_H_CLASS,
-          'overflow-y-auto overscroll-contain'
+          'overflow-y-auto overscroll-contain [scrollbar-gutter:stable]'
         )}
       >
         {rows}

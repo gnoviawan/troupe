@@ -7,9 +7,15 @@ use crate::commands::IpcResult;
 use chrono::{DateTime, SecondsFormat, Utc};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use tauri::AppHandle;
 use tauri_plugin_store::StoreExt;
+
+/// The store file the schema version and the migration history live in,
+/// under the app data dir.
+const SETTINGS_FILE: &str = "settings.json";
 
 // ==================== Types ====================
 
@@ -88,6 +94,72 @@ impl<'a> Drop for ScopeGuard<'a> {
     }
 }
 
+// ==================== Settings File ====================
+
+/// Where `settings.json` is read and written. A trait object, so the
+/// plugin-store code is linked only where the Tauri app constructs it and
+/// `troupe-server` stays free of GUI libraries.
+trait SettingsFile: Send + Sync {
+    /// The stored value of `key`. `Err` means the store cannot be opened.
+    fn get(&self, key: &str) -> Result<Option<Value>, String>;
+    /// Store `value` under `key`. `Err` means the store cannot be opened or
+    /// written.
+    fn set(&self, key: &str, value: Value) -> Result<(), String>;
+}
+
+/// tauri-plugin-store, in the Tauri app. `set` leaves saving to the plugin.
+struct PluginSettings(AppHandle);
+
+impl SettingsFile for PluginSettings {
+    fn get(&self, key: &str) -> Result<Option<Value>, String> {
+        let store = self.0.store(SETTINGS_FILE).map_err(|e| e.to_string())?;
+        Ok(store.get(key))
+    }
+
+    fn set(&self, key: &str, value: Value) -> Result<(), String> {
+        let store = self.0.store(SETTINGS_FILE).map_err(|e| e.to_string())?;
+        store.set(key.to_string(), value);
+        Ok(())
+    }
+}
+
+/// The same file, read and written directly in the plugin's format, by the
+/// desktop-mode `troupe-server`. `set` writes the file at once.
+struct DirectSettings(PathBuf);
+
+impl DirectSettings {
+    /// The whole file. Like tauri-plugin-store, which ignores its load error
+    /// (`let _ = store_inner.load();`), a file that cannot be read or is not
+    /// a JSON object is an empty store; a later `set` replaces it, as the
+    /// plugin's save would.
+    fn read(&self) -> serde_json::Map<String, Value> {
+        use crate::web::plugin_store_file::{read, ReadError};
+        read(&self.0).unwrap_or_else(|e| {
+            let reason = match e {
+                ReadError::Io(e) => e.kind().to_string(),
+                ReadError::Parse(_) => "not a JSON object".to_string(),
+            };
+            log::warn!(
+                "settings.json cannot be read ({}); using an empty store",
+                reason
+            );
+            serde_json::Map::new()
+        })
+    }
+}
+
+impl SettingsFile for DirectSettings {
+    fn get(&self, key: &str) -> Result<Option<Value>, String> {
+        Ok(self.read().remove(key))
+    }
+
+    fn set(&self, key: &str, value: Value) -> Result<(), String> {
+        let mut file = self.read();
+        file.insert(key.to_string(), value);
+        crate::web::plugin_store_file::write(&self.0, &file).map_err(|e| e.to_string())
+    }
+}
+
 // ==================== Migration Manager ====================
 
 /// Manages data migrations, versioning, and history
@@ -95,19 +167,29 @@ pub struct MigrationManager {
     migrations: Mutex<HashMap<String, MigrationEntry>>,
     history: Mutex<Vec<MigrationRecord>>,
     is_running: Mutex<bool>,
-    app_handle: AppHandle,
+    settings: Box<dyn SettingsFile>,
     schema_version_key: String,
     migration_history_key: String,
 }
 
 impl MigrationManager {
-    /// Create a new migration manager
+    /// Create a new migration manager on the Tauri app's plugin store
     pub fn new(app_handle: AppHandle) -> Self {
+        Self::with_settings(Box::new(PluginSettings(app_handle)))
+    }
+
+    /// A migration manager on `data_dir/settings.json`, the file the Tauri
+    /// app's plugin store keeps there.
+    pub fn in_dir(data_dir: &Path) -> Self {
+        Self::with_settings(Box::new(DirectSettings(data_dir.join(SETTINGS_FILE))))
+    }
+
+    fn with_settings(settings: Box<dyn SettingsFile>) -> Self {
         Self {
             migrations: Mutex::new(HashMap::new()),
             history: Mutex::new(Vec::new()),
             is_running: Mutex::new(false),
-            app_handle,
+            settings,
             schema_version_key: "schema-version".to_string(),
             migration_history_key: "migration-history".to_string(),
         }
@@ -115,13 +197,13 @@ impl MigrationManager {
 
     /// Load migration history from store
     fn load_history(&self) -> Result<(), String> {
-        let store = self
-            .app_handle
-            .store("settings.json")
+        let stored = self
+            .settings
+            .get(&self.migration_history_key)
             .map_err(|e| format!("Failed to get store: {}", e))?;
 
         // Try to get history from store
-        if let Some(history_value) = store.get(&self.migration_history_key) {
+        if let Some(history_value) = stored {
             let parsed_history = serde_json::from_value::<Vec<MigrationRecord>>(
                 history_value.clone(),
             )
@@ -145,24 +227,19 @@ impl MigrationManager {
         let history_json = serde_json::to_value(history)
             .map_err(|e| format!("Failed to serialize history: {}", e))?;
 
-        let store = self
-            .app_handle
-            .store("settings.json")
-            .map_err(|e| format!("Failed to get store: {}", e))?;
-
-        store.set(self.migration_history_key.clone(), history_json);
-
-        Ok(())
+        self.settings
+            .set(&self.migration_history_key, history_json)
+            .map_err(|e| format!("Failed to get store: {}", e))
     }
 
     /// Get current schema version
     pub fn get_current_schema_version(&self) -> IpcResult<String> {
-        let store = match self.app_handle.store("settings.json") {
-            Ok(s) => s,
+        let stored = match self.settings.get(&self.schema_version_key) {
+            Ok(stored) => stored,
             Err(_) => return IpcResult::success("0.0.0".to_string()), // Fresh install or error
         };
 
-        if let Some(version_value) = store.get(&self.schema_version_key) {
+        if let Some(version_value) = stored {
             if let Some(version) = version_value.as_str() {
                 return IpcResult::success(version.to_string());
             }
@@ -172,15 +249,9 @@ impl MigrationManager {
     }
 
     fn set_schema_version_result(&self, version: String) -> Result<(), String> {
-        let store = match self.app_handle.store("settings.json") {
-            Ok(s) => s,
-            Err(e) => {
-                return Err(format!("Store error: {}", e));
-            }
-        };
-
-        store.set(self.schema_version_key.clone(), version);
-        Ok(())
+        self.settings
+            .set(&self.schema_version_key, Value::String(version))
+            .map_err(|e| format!("Store error: {}", e))
     }
 
     /// Register a migration
@@ -521,6 +592,62 @@ impl MigrationManager {
             Ok(()) => IpcResult::success(()),
             Err(err) => IpcResult::error(err, ERROR_ROLLBACK_FAILED),
         }
+    }
+}
+
+// ==================== Startup ====================
+
+/// Register default application migrations
+///
+/// This function is called during app setup to register all known migrations.
+/// Add new migrations here as the application schema evolves.
+pub(crate) fn register_default_migrations(_manager: &MigrationManager) {
+    // Intentionally left empty until real migrations are implemented.
+}
+
+/// Run the pending migrations at startup, as the Tauri app and the
+/// desktop-mode `troupe-server` both do before they serve anything.
+///
+/// # Errors
+/// The message to report when any migration, or the run itself, failed; the
+/// host must not start.
+pub(crate) fn run_startup_migrations(manager: &MigrationManager) -> Result<(), String> {
+    let migration_result = manager.run_migrations();
+    let mut migration_failures = Vec::new();
+
+    if !migration_result.success {
+        migration_failures.push(
+            migration_result
+                .error
+                .clone()
+                .unwrap_or_else(|| "unknown migration error".to_string()),
+        );
+    }
+
+    if let Some(results) = migration_result.data.as_ref() {
+        for result in results.iter().filter(|result| !result.success) {
+            migration_failures.push(format!(
+                "Migration {} failed: {}",
+                result.version,
+                result.error.as_deref().unwrap_or("unknown migration error")
+            ));
+        }
+
+        if migration_failures.is_empty() && !results.is_empty() {
+            log::info!(
+                "Completed {} data migration(s) during startup",
+                results.len()
+            );
+        }
+    }
+
+    if migration_failures.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "Data migration startup failed:\n{}",
+            migration_failures.join("\n")
+        ))
     }
 }
 

@@ -1,63 +1,193 @@
-//! The experimental Rune web client (plan R5): a wasm bundle the operator
-//! builds and names with `--rune-web-dir`, served at `/rune/` while the
-//! `--experimental-rune-client` setting is on. `/?ui=rune` redirects there.
+//! The experimental Rune web client: a wasm bundle served at `/rune/`.
 //!
-//! Off (the default), `/rune/*` answers 404 and `/?ui=rune` gets the React
-//! client unchanged. No Rune bundle is embedded in the binary yet.
+//! The bundle comes from a directory the operator names (`--rune-web-dir`),
+//! or from the copy a `rune-web` build embeds. The directory wins when both
+//! exist. The client is on whenever a bundle exists, unless
+//! `TROUPE_EXPERIMENTAL_RUNE_CLIENT=false` turns it off. Off, `/rune/*`
+//! answers 404 and every `/` request gets the React client.
+//!
+//! The choice of client is per device, kept in the `troupe_ui` cookie.
+//! `/?ui=rune` sets it and redirects to `/rune/`, `/?ui=react` clears it and
+//! serves React, and `/` with `troupe_ui=rune` redirects to `/rune/`. The
+//! cookie only picks which static client loads; it never takes part in
+//! authentication.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use axum::extract::{Request, State};
-use axum::http::StatusCode;
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::Router;
+use percent_encoding::percent_decode_str;
 
-use super::{bundle_response, read_dir_file};
+use super::{bundle_response, is_contained_bundle_path, BundleFile};
 
 /// Where the client is mounted. The trailing `/` matters: the bundle's
 /// `index.html` loads its script and wasm by relative URL.
 pub const MOUNT: &str = "/rune/";
 
+/// The cookie that keeps a device's client choice.
+pub const UI_COOKIE: &str = "troupe_ui";
+
+/// `Set-Cookie` that picks Rune on this device for a year.
+const SET_RUNE_COOKIE: &str = "troupe_ui=rune; Path=/; Max-Age=31536000; SameSite=Lax; HttpOnly";
+
+/// `Set-Cookie` that drops the choice, so `/` serves React again.
+const CLEAR_COOKIE: &str = "troupe_ui=; Path=/; Max-Age=0; SameSite=Lax; HttpOnly";
+
+/// Where `/rune/` reads its bundle from, resolved once at startup.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum RuneClient {
+    /// No bundle, or turned off: `/rune/*` is 404.
+    #[default]
+    Off,
+    /// A bundle directory on disk (`--rune-web-dir`), absolute.
+    Dir(PathBuf),
+    /// The bundle a `rune-web` build embeds.
+    Embedded,
+}
+
+impl RuneClient {
+    /// `disabled` is the off switch; `dir` the operator's bundle directory.
+    /// With neither, the embedded bundle is used when this build has one.
+    pub fn resolve(disabled: bool, dir: Option<PathBuf>) -> Self {
+        resolve_with(disabled, dir, embedded_bundle_ready())
+    }
+
+    pub fn is_on(&self) -> bool {
+        !matches!(self, Self::Off)
+    }
+}
+
+fn resolve_with(disabled: bool, dir: Option<PathBuf>, embedded: bool) -> RuneClient {
+    match (disabled, dir) {
+        (true, _) => RuneClient::Off,
+        (false, Some(dir)) => RuneClient::Dir(dir),
+        (false, None) if embedded => RuneClient::Embedded,
+        (false, None) => RuneClient::Off,
+    }
+}
+
+#[cfg(rune_web_bundle_missing)]
+compile_error!(
+    "the rune-web feature is on but apps/rune/target/web-troupe/index.html is missing: build \
+     the bundle with the pinned Rune checkout's scripts/web-build.sh troupe-web --out \
+     target/web-troupe (in apps/rune) and copy crates/web/index.html beside it"
+);
+
+/// The Rune web bundle, built by the pinned Rune checkout's
+/// `scripts/web-build.sh troupe-web --out target/web-troupe` in `apps/rune`.
+/// A release build with the feature and no bundle fails in `build.rs`.
+#[cfg(feature = "rune-web")]
+#[derive(rust_embed::Embed)]
+#[folder = "../apps/rune/target/web-troupe/"]
+#[allow_missing = true]
+struct EmbeddedBundle;
+
+/// Whether this build embeds a Rune bundle with a non-empty `index.html`.
+pub fn embedded_bundle_ready() -> bool {
+    read_embedded("index.html").is_some_and(|file| !file.data.is_empty())
+}
+
+#[cfg(feature = "rune-web")]
+fn read_embedded(path: &str) -> Option<BundleFile> {
+    let file = EmbeddedBundle::get(path)?;
+    Some(BundleFile {
+        mime: super::bundle_mime(path),
+        opaque: super::hex(&file.metadata.sha256_hash()),
+        data: file.data,
+    })
+}
+
+#[cfg(not(feature = "rune-web"))]
+fn read_embedded(_path: &str) -> Option<BundleFile> {
+    None
+}
+
+/// A bundle source the middleware reads files from.
+#[derive(Clone)]
+enum Source {
+    Dir(Arc<Path>),
+    Embedded(fn(&str) -> Option<BundleFile>),
+}
+
+impl Source {
+    fn of(client: RuneClient) -> Option<Self> {
+        match client {
+            RuneClient::Off => None,
+            RuneClient::Dir(dir) => Some(Self::Dir(Arc::from(dir))),
+            RuneClient::Embedded => Some(Self::Embedded(read_embedded)),
+        }
+    }
+
+    fn read(&self, path: &str) -> Option<BundleFile> {
+        match self {
+            Self::Dir(dir) => read_dir_bundle_file(dir, path),
+            Self::Embedded(read) => read(path),
+        }
+    }
+}
+
 /// Put the Rune routes in front of `router`, so the React SPA fallback never
-/// answers a `/rune/*` path. `bundle_dir` is the resolved setting
-/// ([`crate::web::config::ServerConfig::rune_web_dir`]); `None` is off.
-pub fn layer<S>(router: Router<S>, bundle_dir: Option<PathBuf>) -> Router<S>
+/// answers a `/rune/*` path.
+pub fn layer<S>(router: Router<S>, client: RuneClient) -> Router<S>
 where
     S: Clone + Send + Sync + 'static,
 {
-    let bundle_dir: Option<Arc<Path>> = bundle_dir.map(Arc::from);
-    router.layer(middleware::from_fn_with_state(bundle_dir, entry))
+    layer_with(router, Source::of(client))
 }
 
-async fn entry(
-    State(bundle_dir): State<Option<Arc<Path>>>,
-    request: Request,
-    next: Next,
-) -> Response {
+fn layer_with<S>(router: Router<S>, source: Option<Source>) -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    router.layer(middleware::from_fn_with_state(source, entry))
+}
+
+async fn entry(State(source): State<Option<Source>>, request: Request, next: Next) -> Response {
     let path = request.uri().path();
     if path == "/rune" || path.starts_with(MOUNT) {
-        let Some(dir) = bundle_dir else {
+        let Some(source) = source else {
             return not_found();
         };
-        let Some(file) = path.strip_prefix(MOUNT) else {
-            return Redirect::temporary(MOUNT).into_response();
+        let Some(raw) = path.strip_prefix(MOUNT) else {
+            return redirect_to_mount();
         };
-        let response = bundle_response(request.method(), file, request.headers(), |file| {
-            read_dir_file(&dir, file)
+        let Some(file) = decode_bundle_path(raw) else {
+            return not_found();
+        };
+        let response = bundle_response(request.method(), &file, request.headers(), |file| {
+            source.read(file)
         });
         if response.status() == StatusCode::NOT_FOUND {
-            tracing::warn!(
-                target: "termul::web::rune",
-                path,
-                "Rune web bundle has no such file"
-            );
+            tracing::warn!(target: "termul::web::rune", "Rune web bundle has no such file");
         }
         return response;
     }
-    if bundle_dir.is_some() && path == "/" && asks_for_rune(request.uri().query()) {
-        return Redirect::temporary(MOUNT).into_response();
+    if path == "/" && matches!(*request.method(), Method::GET | Method::HEAD) {
+        match ui_param(request.uri().query()) {
+            Some(Ui::React) => {
+                let mut response = next.run(request).await;
+                response
+                    .headers_mut()
+                    .append(header::SET_COOKIE, HeaderValue::from_static(CLEAR_COOKIE));
+                return response;
+            }
+            Some(Ui::Rune) if source.is_some() => {
+                let mut response = redirect_to_mount();
+                response.headers_mut().append(
+                    header::SET_COOKIE,
+                    HeaderValue::from_static(SET_RUNE_COOKIE),
+                );
+                return response;
+            }
+            None if source.is_some() && cookie_picks_rune(request.headers()) => {
+                return redirect_to_mount();
+            }
+            _ => {}
+        }
     }
     next.run(request).await
 }
@@ -66,9 +196,89 @@ fn not_found() -> Response {
     (StatusCode::NOT_FOUND, "404 Not Found").into_response()
 }
 
-/// Whether the query string carries the `ui=rune` pair.
-fn asks_for_rune(query: Option<&str>) -> bool {
-    query.is_some_and(|query| query.split('&').any(|pair| pair == "ui=rune"))
+/// A redirect that depends on the cookie, so no cache may keep it.
+fn redirect_to_mount() -> Response {
+    let mut response = Redirect::temporary(MOUNT).into_response();
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ui {
+    Rune,
+    React,
+}
+
+/// The first `ui=` pair of the query string, when it names a client.
+fn ui_param(query: Option<&str>) -> Option<Ui> {
+    let value = query?
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("ui="))?;
+    match value {
+        "rune" => Some(Ui::Rune),
+        "react" => Some(Ui::React),
+        _ => None,
+    }
+}
+
+/// Whether a `Cookie` header carries `troupe_ui=rune`.
+fn cookie_picks_rune(headers: &HeaderMap) -> bool {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';'))
+        .filter_map(|pair| pair.trim().split_once('='))
+        .any(|(name, value)| name == UI_COOKIE && value == "rune")
+}
+
+/// The bundle-relative file a `/rune/<raw>` URL names, with each segment
+/// percent-decoded. `None` for a segment that is empty, `.` or `..` once
+/// decoded, or that decodes to a separator, a drive colon, NUL or invalid
+/// UTF-8. An empty `raw` is the index.
+fn decode_bundle_path(raw: &str) -> Option<String> {
+    if raw.is_empty() {
+        return Some(String::new());
+    }
+    let mut segments = Vec::new();
+    for segment in raw.split('/') {
+        let decoded = percent_decode_str(segment).decode_utf8().ok()?;
+        if matches!(&*decoded, "" | "." | "..") || decoded.contains(['/', '\\', ':', '\0']) {
+            return None;
+        }
+        segments.push(decoded.into_owned());
+    }
+    let path = segments.join("/");
+    is_contained_bundle_path(&path).then_some(path)
+}
+
+/// `path` under `root`, read from disk. Every component below `root` must be
+/// a real entry, not a symlink, so a link inside the bundle directory cannot
+/// expose a file outside it. `root` itself may be a link.
+fn read_dir_bundle_file(root: &Path, path: &str) -> Option<BundleFile> {
+    use sha2::Digest as _;
+    if !is_contained_bundle_path(path) {
+        return None;
+    }
+    let mut full = root.to_path_buf();
+    for part in path.split('/') {
+        full.push(part);
+        if std::fs::symlink_metadata(&full)
+            .ok()?
+            .file_type()
+            .is_symlink()
+        {
+            return None;
+        }
+    }
+    let data = std::fs::read(&full).ok()?;
+    Some(BundleFile {
+        mime: super::bundle_mime(path),
+        opaque: super::hex(&sha2::Sha256::digest(&data)),
+        data: std::borrow::Cow::Owned(data),
+    })
 }
 
 #[cfg(test)]

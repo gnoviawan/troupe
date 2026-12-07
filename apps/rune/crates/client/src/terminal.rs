@@ -184,6 +184,7 @@ impl TerminalClient {
                         protocol_version: WS_PROTOCOL_VERSION,
                         device_id: self.config.device_id.clone(),
                         client_instance_id: self.config.client_instance_id.clone(),
+                        host_local_token: None,
                     };
                     let payload = serde_json::to_value(payload).unwrap_or(Value::Null);
                     self.send(
@@ -366,6 +367,7 @@ impl TerminalClient {
             }
         };
         match frame {
+            WebTerminalFrame::AuthChallenge(_) => {},
             WebTerminalFrame::Reply(reply) => self.reply(reply, now, fx),
             WebTerminalFrame::Replay(replay) => {
                 let Some(t) = self.terminals.get_mut(&replay.terminal_id) else {

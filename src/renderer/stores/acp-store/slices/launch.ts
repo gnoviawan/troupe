@@ -597,7 +597,7 @@ export const createLaunchSlice: StateCreator<AcpState, [], [], LaunchSliceState>
     set((s) => {
       const current = s.sessions[sessionId]
       if (!current || current.status === 'closed') return s
-      if ((s.messages[sessionId] ?? []).some((m) => m.role === 'user')) {
+      if ((s.messages[sessionId] ?? []).some((m) => m.role === 'user' && !m.subagentUpdate)) {
         return {
           launchingSessionIds: { ...s.launchingSessionIds, [sessionId]: true },
           sessions: {
@@ -834,7 +834,9 @@ export const createLaunchSlice: StateCreator<AcpState, [], [], LaunchSliceState>
 
       // Move optimistic UI onto the real session, then remap the tab before send
       // so the user stays on one chat (never a blank disconnected placeholder).
-      const hadOptimisticUser = (get().messages[placeholderId] ?? []).some((m) => m.role === 'user')
+      const hadOptimisticUser = (get().messages[placeholderId] ?? []).some(
+        (m) => m.role === 'user' && !m.subagentUpdate
+      )
       if (sessionId !== placeholderId) {
         set((s) => {
           const placeholder = s.sessions[placeholderId]

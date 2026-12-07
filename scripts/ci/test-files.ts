@@ -6,7 +6,9 @@ const TEST_FILE_GLOBS = [
   'scripts/**/*.test.ts',
   'design-system/**/*.test.{ts,tsx}',
   // Pure e2e-harness helpers; Playwright only collects `*.spec.ts`.
-  'tests/e2e/**/*.test.ts'
+  'tests/e2e/**/*.test.ts',
+  // The service worker's behaviour tests (public/sw.js in a vm sandbox).
+  'tests/sw/**/*.test.ts'
 ].map((pattern) => new Bun.Glob(pattern))
 
 export async function listTestFiles(): Promise<string[]> {

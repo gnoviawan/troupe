@@ -203,6 +203,40 @@ impl Registry {
         self.sessions.lock().by_token.remove(token).is_some()
     }
 
+    /// Whether `token` names an open session. The browser host's perimeter
+    /// asks this before it lets a hosted tab load `/preview/<token>/...` on
+    /// Troupe's own port.
+    #[cfg_attr(windows, allow(dead_code, reason = "the browser host runs on unix"))]
+    pub fn is_live(&self, token: &str) -> bool {
+        self.sessions.lock().by_token.contains_key(token)
+    }
+
+    /// The page of the session `token` on this host's own loopback listener,
+    /// for the browser host to load: `http://127.0.0.1:<port>/preview/<token>/<entry>`.
+    /// The server builds it from the token, so no client names an own-port
+    /// URL. `None` for a closed session or when no listener serves previews.
+    #[cfg_attr(windows, allow(dead_code, reason = "the browser host runs on unix"))]
+    pub fn loopback_url(&self, token: &str, reload: u64) -> Option<String> {
+        let port = serving_port()?;
+        let entry = self.lookup(token)?.1;
+        let entry = url::form_urlencoded::byte_serialize(entry.as_bytes())
+            .collect::<String>()
+            .replace('+', "%20");
+        Some(format!(
+            "http://127.0.0.1:{port}/preview/{token}/{entry}?r={reload}"
+        ))
+    }
+
+    /// End every session, so no `/preview/<token>/` URL a remote device
+    /// learned keeps serving files once its access is revoked. Returns how
+    /// many were open.
+    pub fn close_all(&self) -> usize {
+        let mut sessions = self.sessions.lock();
+        let open = sessions.by_token.len();
+        sessions.by_token.clear();
+        open
+    }
+
     /// The session's root, entry name and buffer, copied out of the lock.
     fn lookup(&self, token: &str) -> Option<(PathBuf, String, Option<String>)> {
         let sessions = self.sessions.lock();
@@ -213,6 +247,51 @@ impl Registry {
             session.buffer.clone(),
         ))
     }
+}
+
+/// Loopback ports whose listener serves `/preview/<token>/` (the web
+/// server), with a live claim count like `host_perimeter::OwnedPort`.
+static SERVING: std::sync::Mutex<Vec<u16>> = std::sync::Mutex::new(Vec::new());
+
+fn serving() -> std::sync::MutexGuard<'static, Vec<u16>> {
+    SERVING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Marks a loopback listener as serving preview pages until dropped. Only
+/// these ports get the browser host's `/preview/` exception.
+#[derive(Debug)]
+#[must_use = "the port stops serving previews when the guard drops"]
+pub struct ServingPort(u16);
+
+impl ServingPort {
+    pub fn claim(port: u16) -> Self {
+        if port != 0 {
+            serving().push(port);
+        }
+        Self(port)
+    }
+}
+
+impl Drop for ServingPort {
+    fn drop(&mut self) {
+        let mut ports = serving();
+        if let Some(at) = ports.iter().position(|port| *port == self.0) {
+            ports.remove(at);
+        }
+    }
+}
+
+/// Whether the listener on `port` serves preview pages.
+#[cfg_attr(windows, allow(dead_code, reason = "the browser host runs on unix"))]
+pub fn is_serving_port(port: u16) -> bool {
+    port != 0 && serving().contains(&port)
+}
+
+/// The first listener that serves previews.
+fn serving_port() -> Option<u16> {
+    serving().first().copied()
 }
 
 fn evict_oldest(sessions: &mut HashMap<String, PreviewSession>) {

@@ -28,6 +28,13 @@ const CANVAS_BUNDLE_MISSING_CFG: &str = "canvas_bundle_missing";
 /// --release`.
 const ALLOW_MISSING_CANVAS_BUNDLE_ENV: &str = "TERMUL_ALLOW_MISSING_CANVAS_BUNDLE";
 
+/// Cfg set when a release build with the `rune-web` feature finds no Rune
+/// web bundle to embed.
+const RUNE_WEB_BUNDLE_MISSING_CFG: &str = "rune_web_bundle_missing";
+
+/// The Rune web bundle `rune-web` embeds, relative to `src-tauri/`.
+const RUNE_WEB_BUNDLE_DIR: &str = "../apps/rune/target/web-troupe";
+
 fn is_override_on(value: &str) -> bool {
     matches!(value.trim(), "1" | "true")
 }
@@ -71,6 +78,20 @@ fn main() {
             "cargo:warning={ALLOW_MISSING_CANVAS_BUNDLE_ENV} is set: this build does not embed \
              the figcraft canvas bundle, and the canvas answers BUNDLE_MISSING"
         );
+    }
+
+    // The `rune-web` feature embeds the Rune web bundle the same way. A
+    // release build with the feature and no bundle would ship a `/rune/`
+    // that answers 404, so `web/assets/rune.rs` turns this cfg into a
+    // `compile_error!`. Without the feature nothing is embedded or checked.
+    println!("cargo:rustc-check-cfg=cfg({RUNE_WEB_BUNDLE_MISSING_CFG})");
+    if std::env::var_os("CARGO_FEATURE_RUNE_WEB").is_some() {
+        println!("cargo:rerun-if-changed={RUNE_WEB_BUNDLE_DIR}");
+        let has_rune_bundle = std::fs::metadata(format!("{RUNE_WEB_BUNDLE_DIR}/index.html"))
+            .is_ok_and(|meta| meta.is_file() && meta.len() > 0);
+        if std::env::var("PROFILE").unwrap_or_default() == "release" && !has_rune_bundle {
+            println!("cargo:rustc-cfg={RUNE_WEB_BUNDLE_MISSING_CFG}");
+        }
     }
 
     // Declare the custom `web_embed_missing` cfg so the 2024 edition's
@@ -125,5 +146,42 @@ fn main() {
         println!("cargo:rustc-cfg={RELEASE_WITHOUT_CUSTOM_PROTOCOL_CFG}");
     }
 
+    println!("cargo:rerun-if-changed=../comu/troupe-comu.pin");
+    emit_macos_swift_runtime_link_args();
+
     tauri_build::build()
+}
+
+fn emit_macos_swift_runtime_link_args() {
+    if std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default() != "macos" {
+        return;
+    }
+    println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
+    if let Ok(out) = std::process::Command::new("xcrun")
+        .args(["--sdk", "macosx", "--show-sdk-path"])
+        .output()
+    {
+        if out.status.success() {
+            let sdk_swift = Path::new(String::from_utf8_lossy(&out.stdout).trim())
+                .join("usr/lib/swift");
+            if sdk_swift.is_dir() {
+                println!("cargo:rustc-link-search=native={}", sdk_swift.display());
+            }
+        }
+    }
+    if let Ok(out) = std::process::Command::new("xcode-select").arg("-p").output() {
+        if out.status.success() {
+            let stdout_str = String::from_utf8_lossy(&out.stdout);
+            let dev_dir = Path::new(stdout_str.trim());
+            for sub in [
+                "Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/macosx",
+                "Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.5/macosx",
+            ] {
+                let candidate = dev_dir.join(sub);
+                if candidate.is_dir() {
+                    println!("cargo:rustc-link-search=native={}", candidate.display());
+                }
+            }
+        }
+    }
 }

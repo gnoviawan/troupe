@@ -3,9 +3,10 @@
 //! The reap decision depends only on what the host itself can see on the
 //! agent's driver thread: running prompt turns, unanswered permission /
 //! question / elicitation tickets, reopens in flight, running agent-owned ACP
-//! terminals, running native subagents, and how long ago any of these (or a
-//! session update) last happened. Connections, subscriptions, presence and
-//! tabs never feed it.
+//! terminals, running native subagents, the orchestrated sub-agent runs it
+//! parents (issue #2222), and how long ago any of these (or a session update,
+//! or a sub-agent's activity) last happened. Connections, subscriptions,
+//! presence and tabs never feed it.
 
 use std::time::{Duration, Instant};
 
@@ -55,6 +56,11 @@ pub struct AgentActivity {
     pub unprompted_sessions: usize,
     /// Commands the agent left running after their tool call or turn ended.
     pub running_background_commands: usize,
+    /// Orchestrated sub-agent runs (`subagent_start`) this agent parents that
+    /// have not settled: starting, running, stopping, settling, awaiting an
+    /// approval, or holding a queued follow-up. Their child sessions live on
+    /// the children's own drivers, so the orchestrator reports them here.
+    pub running_orchestrated_runs: usize,
     /// When any of the above, a session update, or a prompt send last
     /// happened.
     pub last_active_at: Instant,
@@ -74,6 +80,7 @@ impl AgentActivity {
             || self.reopens_in_flight > 0
             || self.unprompted_sessions > 0
             || self.running_background_commands > 0
+            || self.running_orchestrated_runs > 0
     }
 
     /// True when no evidence exists and the agent has been quiet for the whole

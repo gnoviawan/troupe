@@ -74,7 +74,7 @@ export const QuestionPanel = forwardRef<HTMLDivElement, QuestionPanelProps>(func
   }
   return (
     <QuestionPanelContext.Provider value={value}>
-      <div ref={ref} className={cn('min-w-0', className)} {...props}>
+      <div ref={ref} className={cn('flex min-w-0 flex-col overflow-hidden', className)} {...props}>
         {children}
       </div>
     </QuestionPanelContext.Provider>
@@ -219,7 +219,11 @@ export function QuestionPanelHeader({
 }: {
   children: React.ReactNode
 }): React.JSX.Element {
-  return <div className="flex items-center gap-2.5 pl-4 pr-2 pt-2.5">{children}</div>
+  return (
+    <div className="flex shrink-0 items-center gap-2.5 border-b border-border/50 pb-2 pl-4 pr-2 pt-2.5">
+      {children}
+    </div>
+  )
 }
 
 interface QuestionPromptProps {
@@ -239,13 +243,16 @@ export function QuestionPrompt({
 }: QuestionPromptProps): React.JSX.Element {
   const showEyebrow = Boolean(eyebrow?.trim()) && eyebrow !== heading
   return (
-    <div className="space-y-1.5 px-5 pb-1.5 pt-3.5">
+    <div className="space-y-1.5 px-4 pb-1.5 pt-3 sm:px-5 sm:pt-3.5">
       {showEyebrow ? (
         <p aria-hidden="true" className="text-xs font-medium text-muted-foreground">
           {eyebrow}
         </p>
       ) : null}
-      <h2 id={headingId} className="text-base font-semibold leading-snug text-foreground">
+      <h2
+        id={headingId}
+        className="whitespace-pre-wrap break-words text-base font-semibold leading-snug text-foreground"
+      >
         {heading}
       </h2>
       {children}
@@ -255,21 +262,27 @@ export function QuestionPrompt({
 
 /** Muted line under the heading (request message, "Select all that apply."). */
 export function QuestionHint({ children }: { children: React.ReactNode }): React.JSX.Element {
-  return <p className="text-xs text-muted-foreground">{children}</p>
+  return <p className="whitespace-pre-wrap break-words text-xs text-muted-foreground">{children}</p>
 }
 
-/** Scroll region for the option rows and the Other field; the footer stays outside. */
-export function QuestionOptions({ children }: { children: React.ReactNode }): React.JSX.Element {
+/** Unified scroll body holding both the prompt text and the options; header and footer stay pinned. */
+export function QuestionScrollBody({ children }: { children: React.ReactNode }): React.JSX.Element {
   return (
     <div
+      data-question-scroll-body=""
       className={cn(
-        'scroller-thin flex flex-col gap-0.5 overflow-y-auto overscroll-contain px-2 pb-1.5 pt-1.5',
+        'scroller-thin flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain',
         QUESTION_PANEL_MAX_H
       )}
     >
       {children}
     </div>
   )
+}
+
+/** Option rows and the Other field inside {@link QuestionScrollBody}. */
+export function QuestionOptions({ children }: { children: React.ReactNode }): React.JSX.Element {
+  return <div className="flex flex-col gap-0.5 px-2 pb-1.5 pt-1.5">{children}</div>
 }
 
 /** Number key on a row; it doubles as the keyboard shortcut. */
@@ -316,7 +329,7 @@ export const QuestionOption = forwardRef<HTMLButtonElement, QuestionOptionProps>
         aria-pressed={selected}
         data-question-row=""
         className={cn(
-          'flex min-h-9 w-full items-start gap-3 rounded-lg py-2 pl-2.5 pr-3 text-left transition-colors duration-150 ease-out pointer-coarse:min-h-11',
+          'flex min-h-9 w-full items-start gap-3 rounded-lg py-2 pl-2.5 pr-3 text-left transition-colors duration-150 ease-out pointer-coarse:min-h-11 active:bg-foreground/[0.08]',
           'focus-visible:outline-hidden focus-visible:bg-secondary focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/25',
           selected
             ? 'bg-primary/[0.07] ring-1 ring-inset ring-primary/30'
@@ -332,7 +345,7 @@ export const QuestionOption = forwardRef<HTMLButtonElement, QuestionOptionProps>
           <span className="flex min-h-5 flex-wrap items-center gap-x-2 gap-y-0.5">
             <span
               className={cn(
-                'text-sm font-medium leading-5',
+                'break-words text-sm font-medium leading-5',
                 muted && !selected ? 'text-muted-foreground' : 'text-foreground'
               )}
             >
@@ -346,7 +359,7 @@ export const QuestionOption = forwardRef<HTMLButtonElement, QuestionOptionProps>
             ) : null}
           </span>
           {description ? (
-            <span className="mt-0.5 block text-xs leading-normal text-muted-foreground">
+            <span className="mt-0.5 block break-words text-xs leading-normal text-muted-foreground">
               {description}
             </span>
           ) : null}
@@ -400,6 +413,7 @@ export const QuestionOtherField = forwardRef<HTMLInputElement, QuestionOtherFiel
           value={value}
           onChange={(event) => onValueChange(event.target.value)}
           placeholder="Something else? Type your own answer"
+          enterKeyHint="done"
           data-question-row=""
           className={cn(
             'h-5 min-w-0 flex-1 bg-transparent text-sm text-foreground caret-foreground placeholder:text-muted-foreground/70 pointer-coarse:text-base',
@@ -419,7 +433,7 @@ export function QuestionPanelFooter({
   children: React.ReactNode
 }): React.JSX.Element {
   return (
-    <div className="flex items-center gap-2 border-t border-border py-2.5 pl-5 pr-2.5 pointer-coarse:pl-3">
+    <div className="flex shrink-0 items-center gap-2 border-t border-border py-2.5 pl-5 pr-2.5 pointer-coarse:pl-3">
       {children}
     </div>
   )

@@ -149,3 +149,19 @@ fn a_renamed_file_keeps_its_unsaved_edits_and_focus() {
     assert!(e.panes.contains_key("/p/lib.rs") && !e.panes.contains_key(PATH));
     assert_eq!(e.focused.as_deref(), Some("/p/lib.rs"));
 }
+
+#[test]
+fn a_line_asked_for_before_the_file_loads_takes_the_caret_once_it_does() {
+    let mut e = Editors::default();
+    e.reveal_line(PATH, 3);
+    e.open(PATH, None);
+    assert_eq!(e.lines.get(PATH), Some(&3), "still loading");
+    let text = "a\nb\nc\n";
+    let read = Read { content: text.to_owned(), modified_at: 1.0, content_hash: Some(sha256_hex(text)) };
+    e.step(Event::Loaded { path: PATH.into(), result: Ok(read) });
+    assert_eq!(e.docs.docs[PATH].editor.line_col(), (3, 1));
+    assert!(e.lines.is_empty() && e.panes[PATH].reveal);
+    let mut ready = loaded("x\ny\n", None, 1.0);
+    ready.reveal_line(PATH, 2);
+    assert_eq!(ready.docs.docs[PATH].editor.line_col(), (2, 1), "a loaded file moves at once");
+}

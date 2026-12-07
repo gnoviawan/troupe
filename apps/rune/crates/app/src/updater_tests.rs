@@ -1,0 +1,68 @@
+//! The updater's steps on `State`: Off skips the check, the answers move the card, and the
+//! menu check hears its answer in a toast.
+
+use model::updater::{Channel, Phase, Step};
+use serde_json::json;
+
+use crate::State;
+
+#[test]
+fn checks_are_skipped_when_the_channel_is_off() {
+    let mut s = State::default();
+    s.settings_step(model::settings::Event::UpdateSetting(model::updater::CHANNEL_KEY.into(), json!("none")));
+    assert_eq!(s.update_channel(), Channel::Off);
+    s.updater_check(false);
+    assert_eq!(s.updater.phase, Phase::Idle);
+}
+
+#[test]
+fn stable_cannot_be_picked_yet() {
+    let mut s = State::default();
+    s.set_update_channel(Channel::Stable);
+    assert_eq!(s.update_channel(), Channel::Nightly);
+    s.set_update_channel(Channel::Off);
+    assert_eq!(s.update_channel(), Channel::Off);
+}
+
+#[test]
+fn a_check_answer_stamps_the_time_and_a_menu_check_toasts() {
+    let mut s = State::default();
+    s.updater.phase = Phase::Checking;
+    s.updater.from_menu = true;
+    let before = s.toasts.visible().len();
+    s.updater_report(Phase::UpToDate);
+    assert!(s.updater.last_checked.is_some());
+    assert!(!s.updater.from_menu);
+    assert_eq!(s.toasts.visible().len(), before + 1);
+    // A quiet start check that finds nothing says nothing.
+    s.updater.phase = Phase::Checking;
+    s.updater_report(Phase::UpToDate);
+    assert_eq!(s.toasts.visible().len(), before + 1);
+    // A found update is always announced, and remembered for Try again.
+    s.updater.phase = Phase::Checking;
+    s.updater_report(Phase::Available { version: "9.9.9".into() });
+    assert_eq!(s.toasts.visible().len(), before + 2);
+    assert_eq!(s.updater.found.as_deref(), Some("9.9.9"));
+}
+
+#[test]
+fn progress_moves_only_while_downloading() {
+    let mut s = State::default();
+    s.updater_progress(50);
+    assert_eq!(s.updater.phase, Phase::Idle);
+    s.updater.phase = Phase::Downloading { version: "9.9.9".into(), percent: 0 };
+    s.updater_progress(50);
+    assert_eq!(s.updater.phase, Phase::Downloading { version: "9.9.9".into(), percent: 50 });
+    s.updater_report(Phase::Failed { step: Step::Download, message: "the download failed".into() });
+    s.updater_progress(70);
+    assert!(matches!(s.updater.phase, Phase::Failed { .. }));
+}
+
+#[test]
+fn the_card_reads_the_state_word_for_word() {
+    let mut s = State::default();
+    s.updater.phase = Phase::Ready { version: "0.6.130".into() };
+    let card = crate::updater_view::card_model(&s);
+    assert_eq!(card.line, "Version 0.6.130 is downloaded.");
+    assert_eq!(card.button.unwrap().label, "Install and restart");
+}

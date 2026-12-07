@@ -13,7 +13,7 @@ use rune_core::machine::{Attempt, Effects};
 use serde_json::{Value, json};
 use troupe_protocol::version::WS_PROTOCOL_VERSION;
 use troupe_protocol::ws::{
-    AcpAuthenticatePayload, AcpAuthenticateReply, HistoryMode, SessionSnapshotEvent,
+    AcpAuthenticatePayload, AcpRuntimePolicy, AuthHost, HistoryMode, Route, SessionSnapshotEvent,
     SessionSubscribeReply, WsError, WsErrorCode, WsEvent, WsEventType, WsReply, WsRequest,
     WsRequestType, WsServerFrame, WsWatchName, WsWatchRevision,
 };
@@ -21,7 +21,7 @@ use troupe_protocol::ws::{
 use crate::cursor::{Cursor, Held, HeldItem, Verdict};
 use crate::ledger::{Carrier, Ledger, is_in_progress_receipt};
 use crate::link::{LinkEffect, LinkEvent, LinkMachine, Liveness, Status};
-use crate::machine::{CallId, Config, Effect, Event, Machine, SocketEvent};
+use crate::machine::{CallId, Config, Effect, Event, HostLocalCredential, Machine, SocketEvent};
 
 #[path = "ws_watch.rs"]
 mod watch;
@@ -57,13 +57,32 @@ pub enum Command {
         payload: Value,
         ledgered: bool,
     },
+    /// Send one unledgered request whose `type` name is not in `WsRequestType`
+    /// (for example the browser host's `browser_tab_*` pane requests).
+    RawCall {
+        call: CallId,
+        kind: String,
+        payload: Value,
+    },
 }
 
 /// What the machine hands the app.
+/// The `authenticate` reply as the host answered it. Legacy answers carry only
+/// history and policy; a v2 device answer also carries the public host identity
+/// and its advertised routes. No credential material is part of this type.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AuthenticatedReply {
+    pub history_mode: Option<HistoryMode>,
+    pub runtime_policy: Option<AcpRuntimePolicy>,
+    pub protocol_version: Option<u32>,
+    pub host: Option<AuthHost>,
+    pub routes: Option<Vec<Route>>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Output {
     Status(Status),
-    Authenticated(AcpAuthenticateReply),
+    Authenticated(AuthenticatedReply),
     /// A session event in seq order, each seq once, or an agent-level event
     /// (`sid` null, `seq` 0).
     Event(WsEvent),
@@ -102,9 +121,38 @@ pub enum Output {
     },
     /// A frame this machine does not own (canvas calls).
     Unhandled(Box<WsServerFrame>),
+    /// A server event whose `type` is not yet in `WsEventType` (browser pane/agent events).
+    RawEvent {
+        sid: Option<String>,
+        seq: u64,
+        kind: String,
+        payload: Value,
+    },
 }
 
 type Fx = Effects<Effect<Output>>;
+#[derive(Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AuthenticatedReplyWire {
+    history_mode: Option<HistoryMode>,
+    runtime_policy: Option<AcpRuntimePolicy>,
+    protocol_version: Option<u32>,
+    host: Option<AuthHost>,
+    routes: Option<Vec<Route>>,
+}
+
+impl From<AuthenticatedReplyWire> for AuthenticatedReply {
+    fn from(reply: AuthenticatedReplyWire) -> Self {
+        Self {
+            history_mode: reply.history_mode,
+            runtime_policy: reply.runtime_policy,
+            protocol_version: reply.protocol_version,
+            host: reply.host,
+            routes: reply.routes,
+        }
+    }
+}
+
 type WatchKey = (WsWatchName, String);
 
 /// Where one session's subscription stands on the current socket.
@@ -153,6 +201,7 @@ enum Purpose {
     Watch(WatchKey),
     Unwatch,
     Call(CallId),
+    RawCall(CallId, String),
 }
 
 pub struct WsClient {
@@ -228,6 +277,14 @@ impl WsClient {
         &self.link
     }
 
+    pub(crate) fn route_refused(&mut self, socket: Attempt, code: String, message: String, now: f64) -> Fx {
+        let mut fx = Effects::none();
+        self.link_step(LinkEvent::Opened(socket), now, &mut fx);
+        let mut fx = Effects::none();
+        self.link_step(LinkEvent::AuthRefused { socket, code, message, fatal: true }, now, &mut fx);
+        fx
+    }
+
     fn link_step(&mut self, event: LinkEvent, now: f64, fx: &mut Fx) {
         for effect in self.link.step(event, now) {
             match effect {
@@ -242,6 +299,7 @@ impl WsClient {
                         protocol_version: WS_PROTOCOL_VERSION,
                         device_id: self.config.device_id.clone(),
                         client_instance_id: self.config.client_instance_id.clone(),
+                        host_local_token: self.config.host_local.as_ref().and_then(HostLocalCredential::read),
                     };
                     let payload = serde_json::to_value(payload).unwrap_or(Value::Null);
                     self.send(
@@ -362,6 +420,45 @@ impl WsClient {
                 }
                 self.flush_calls(now, fx);
             }
+            Command::RawCall {
+                call,
+                kind,
+                payload,
+            } => {
+                let Some(socket) = self.link.live() else {
+                    let error = WsError {
+                        code: "closed".into(),
+                        message: format!("the socket is not live for {kind}"),
+                        details: None,
+                    };
+                    return fx.push(Effect::Output(Output::Reply {
+                        call,
+                        result: Err(error),
+                    }));
+                };
+                self.next_request += 1;
+                let id = format!("r{}", self.next_request);
+                let frame = json!({ "id": id, "type": kind, "payload": payload });
+                match serde_json::to_string(&frame) {
+                    Ok(text) => {
+                        self.inflight
+                            .insert(id, Purpose::RawCall(call, kind));
+                        fx.push(Effect::Send { socket, text });
+                    }
+                    Err(e) => {
+                        log::error!("[client] could not encode {kind}: {e}");
+                        let error = WsError {
+                            code: "encode_failed".into(),
+                            message: e.to_string(),
+                            details: None,
+                        };
+                        fx.push(Effect::Output(Output::Reply {
+                            call,
+                            result: Err(error),
+                        }));
+                    }
+                }
+            }
         }
     }
 
@@ -406,7 +503,20 @@ impl WsClient {
     }
 
     fn down(&mut self, fx: &mut Fx) {
-        self.inflight.clear();
+        let inflight = std::mem::take(&mut self.inflight);
+        for purpose in inflight.into_values() {
+            if let Purpose::RawCall(call, kind) = purpose {
+                let error = WsError {
+                    code: "closed".into(),
+                    message: format!("the socket closed before {kind} was answered"),
+                    details: None,
+                };
+                fx.push(Effect::Output(Output::Reply {
+                    call,
+                    result: Err(error),
+                }));
+            }
+        }
         for session in self.sessions.values_mut() {
             session.sync = Sync::Offline;
         }
@@ -432,6 +542,9 @@ impl WsClient {
         let frame = match serde_json::from_str::<WsServerFrame>(text) {
             Ok(frame) => frame,
             Err(e) => {
+                if self.raw_event_frame(text, fx) {
+                    return;
+                }
                 log::warn!("[client] unreadable /ws frame ({} bytes): {e}", text.len());
                 return;
             }
@@ -453,6 +566,62 @@ impl WsClient {
         }
     }
 
+    /// Fallback for `/ws` frames whose event `type` is outside `WsEventType` (such as
+    /// `browser_agent_tab`, `browser_stop_changed`, `browser_tab_updated`, `browser_tab_closed`).
+    /// Also handles `"events"` batches that mix known and raw events without dropping the batch.
+    fn raw_event_frame(&mut self, text: &str, fx: &mut Fx) -> bool {
+        let Ok(value) = serde_json::from_str::<Value>(text) else {
+            return false;
+        };
+        if value.get("type").and_then(Value::as_str) == Some("events")
+            && let Some(events) = value.get("events").and_then(Value::as_array)
+        {
+            for item in events {
+                if let Ok(event) = serde_json::from_value::<WsEvent>(item.clone()) {
+                    self.event(event, fx);
+                } else {
+                    self.emit_raw_event(item, fx);
+                }
+            }
+            return true;
+        }
+        self.emit_raw_event(&value, fx)
+    }
+
+    fn emit_raw_event(&mut self, value: &Value, fx: &mut Fx) -> bool {
+        let Some(kind) = value.get("type").and_then(Value::as_str) else {
+            return false;
+        };
+        let Some(payload) = value.get("payload").cloned() else {
+            return false;
+        };
+        let sid = value.get("sid").and_then(Value::as_str).map(str::to_owned);
+        let seq = value.get("seq").and_then(Value::as_u64).unwrap_or(0);
+        if let Some(session_id) = sid.as_deref()
+            && seq > 0
+            && let Some(session) = self.sessions.get_mut(session_id)
+            && matches!(session.sync, Sync::Live)
+        {
+            match session.cursor.judge(seq) {
+                Verdict::Duplicate => return true,
+                Verdict::Apply => session.cursor.last_seq = seq,
+                Verdict::Gap => {
+                    if let Some(socket) = self.link.live() {
+                        self.recover(socket, session_id, Held::default(), fx);
+                        return true;
+                    }
+                }
+            }
+        }
+        fx.push(Effect::Output(Output::RawEvent {
+            sid,
+            seq,
+            kind: kind.to_owned(),
+            payload,
+        }));
+        true
+    }
+
     fn reply(&mut self, reply: WsReply, now: f64, fx: &mut Fx) {
         let (id, result) = match reply {
             WsReply::Ok(ok) => (ok.id, Ok(ok.payload)),
@@ -467,13 +636,10 @@ impl WsClient {
         match purpose {
             Purpose::Authenticate => match result {
                 Ok(payload) => {
-                    let reply = payload
-                        .and_then(|p| serde_json::from_value::<AcpAuthenticateReply>(p).ok())
-                        .unwrap_or(AcpAuthenticateReply {
-                            history_mode: None,
-                            runtime_policy: None,
-                            protocol_version: None,
-                        });
+                    let reply: AuthenticatedReply = payload
+                        .and_then(|p| serde_json::from_value::<AuthenticatedReplyWire>(p).ok())
+                        .unwrap_or_default()
+                        .into();
                     // The link may refuse a reply past the handshake budget;
                     // report it only once the socket went live. `Up`
                     // resubscribes with the negotiated history mode.
@@ -523,6 +689,9 @@ impl WsClient {
                 } else if self.ledger.take(call).is_some() {
                     fx.push(Effect::Output(Output::Reply { call, result }));
                 }
+            }
+            Purpose::RawCall(call, _) => {
+                fx.push(Effect::Output(Output::Reply { call, result }));
             }
         }
     }

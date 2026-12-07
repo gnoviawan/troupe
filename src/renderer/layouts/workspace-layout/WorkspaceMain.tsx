@@ -11,6 +11,7 @@ import { useMobileActiveLeaf } from '@/hooks/use-mobile-active-leaf'
 import { QuickChatMain } from '@/layouts/workspace-layout/QuickChatMain'
 import { ShellSkeleton } from '@/layouts/workspace-layout/ShellSkeleton'
 import type { SSHWorkspaceState } from '@/layouts/workspace-layout/use-ssh-workspace'
+import { OVERFLOW_CLIP } from '@/lib/overflow-clip'
 import { useQuickChatStore } from '@/stores/quick-chat-store'
 import { useTerminalActions } from '@/stores/terminal-store'
 import { useWorkspaceStore, type WorkspaceTab } from '@/stores/workspace-store'
@@ -99,7 +100,7 @@ export function WorkspaceMain({
           {isWorkspaceRoute ? (
             <>
               <ChatRoute />
-              <div className="relative h-full min-h-0 flex-1 overflow-hidden">
+              <div className={`relative h-full min-h-0 flex-1 ${OVERFLOW_CLIP}`}>
                 <ProjectSwitchIndicator />
                 {mountedProjectIds.map((projectId) => {
                   const isActiveProject = projectId === activeTreeProjectId
@@ -120,7 +121,7 @@ export function WorkspaceMain({
               </div>
             </>
           ) : (
-            <div className="relative flex-1 overflow-hidden bg-background">
+            <div className={`relative min-h-0 flex-1 ${OVERFLOW_CLIP} bg-background`}>
               <div className="h-full w-full">
                 <Outlet />
               </div>

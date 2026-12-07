@@ -14,6 +14,7 @@
 //! Auth / sandbox land in later stories. The WS relay protocol (envelope, seq,
 //! event log, cursor, tiers) is [`ws`] (Story 1.4).
 
+pub mod push;
 pub mod agent_reaper;
 #[cfg(test)]
 mod agent_reaper_tests;
@@ -30,8 +31,12 @@ pub mod catalog_api;
 pub mod chat_activity;
 pub mod chat_reads;
 pub mod command_ledger;
+pub mod comu_api;
 pub mod config;
 pub mod connection_runtime;
+pub mod desktop_mode;
+#[cfg(test)]
+mod desktop_mode_tests;
 pub mod diagnostics_api;
 pub mod fs_api;
 pub mod fs_watcher;
@@ -41,6 +46,12 @@ pub mod git_history_api;
 pub mod git_hunk_api;
 pub mod github_api;
 pub mod host_allow;
+pub mod hosted_browser;
+pub mod host_local;
+pub mod host_policy;
+#[cfg(test)]
+mod host_local_tests;
+pub mod host_secrets;
 pub mod html_preview_api;
 pub mod install_api;
 pub mod log_api;
@@ -49,6 +60,9 @@ pub mod mcp_catalog_api;
 pub(crate) mod log_capture;
 pub mod mcp_oauth_api;
 pub mod link_preview_api;
+pub mod listeners_api;
+#[cfg(test)]
+mod listeners_api_tests;
 #[cfg(test)]
 mod html_preview_api_tests;
 #[cfg(test)]
@@ -57,10 +71,17 @@ pub mod mcp_probe_api;
 pub mod mcp_registry;
 pub mod openapi;
 pub mod origin;
+pub mod parent_watch;
+#[cfg(test)]
+mod parent_watch_tests;
+pub(crate) mod plugin_store_file;
 pub mod permissions;
 pub mod presence;
 pub mod project_icon_api;
 pub mod project_registry;
+pub mod release_notes_api;
+#[cfg(test)]
+mod release_notes_api_tests;
 pub mod projects_api;
 pub mod prompt_turn;
 #[cfg(test)]
@@ -75,7 +96,11 @@ pub mod setup;
 pub mod sink;
 pub mod skills_api;
 pub mod store;
+pub mod stream_cutoff;
+#[cfg(test)]
+mod stream_cutoff_tests;
 pub mod terminal_ws;
+pub mod troupe_mcp;
 pub mod watch;
 pub mod worktree_api;
 pub mod worktree_rename_api;
@@ -90,7 +115,8 @@ pub use ws::{AppState, HistoryMode, ReliabilityTier, RuntimePolicy, SequencedEve
 
 use std::future::Future;
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use tokio::net::TcpListener;
@@ -158,6 +184,9 @@ fn oauth_redirect_base(addr: SocketAddr) -> String {
 /// The standalone binary owns its agent lifetime end-to-end, so it kills agents
 /// on exit. The desktop-hosted shared-live path calls [`serve_router`] directly
 /// and must NOT kill the desktop's live agents — see [`serve_router`].
+///
+/// Remote access controls ([`listeners_api`]) are attached to every standalone
+/// server without starting a listener; they stop before the agents do.
 #[allow(clippy::too_many_arguments)]
 pub async fn serve(
     acp: Arc<AcpManager>,
@@ -168,12 +197,40 @@ pub async fn serve(
     exit_code_tracker: Arc<ExitCodeTracker>,
     ws_relay: Arc<WsRelaySink>,
     registry: Arc<crate::web::project_registry::ProjectRegistry>,
-    cfg: ServerConfig,
+    mut cfg: ServerConfig,
     acp_catalog: Option<Arc<crate::acp::AcpCatalogService>>,
     acp_install: Option<Arc<crate::acp::install::AcpInstallService>>,
     store: Arc<WebStore>,
     web_auth: Option<Arc<auth::WebAuth>>,
+    _remote_listeners: bool,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let remote_policy = host_policy::load_at_startup();
+    if remote_policy.forces_view_only() && cfg.allow_remote_writes {
+        warn!(
+            target: "termul::web::host_policy",
+            policy = remote_policy.as_str(),
+            "administrator policy disables remote writes despite --allow-remote-writes"
+        );
+        cfg.allow_remote_writes = false;
+    }
+    {
+        let listeners = Arc::new(listeners_api::Listeners::new(listeners_api::ListenerParts {
+            acp: Arc::clone(&acp),
+            pty: Arc::clone(&pty),
+            relay: Arc::clone(&ws_relay),
+            registry: Arc::clone(&registry),
+            acp_catalog: acp_catalog.clone(),
+            acp_install: acp_install.clone(),
+            store: Arc::clone(&store),
+            state_dir: cfg.service_account_state_dir(),
+            allow_remote_writes: cfg.allow_remote_writes,
+            remote_policy,
+            rune_client: cfg.rune_client.clone(),
+        }));
+        ws_relay.set_listeners(Some(Arc::clone(&listeners)));
+        ws_relay.set_pairing_route_provider(Some(listeners));
+    }
+    let listeners_relay = Arc::clone(&ws_relay);
     // Idle agent reaper (standalone server; the desktop starts its own from
     // `lib.rs` — see the module doc for why this is NOT in `serve_router`).
     // The shutdown future resolves
@@ -269,10 +326,19 @@ pub async fn serve(
         false,
         web_auth,
         server_admin,
+        None,
+        Arc::new(AtomicBool::new(false)),
     )
     .await?;
 
     let serve_result = handle.await;
+
+    // The remote listeners drain their sockets before the agents stop.
+    if let Some(listeners) = listeners_relay.listeners() {
+        listeners.stop_all().await;
+        listeners_relay.set_listeners(None);
+        listeners_relay.set_pairing_route_provider(None);
+    }
 
     // Reap loop cleanup: signal it to stop (no-op if the OS signal already
     // resolved its shutdown future) and join so a slow sweep cannot leak the
@@ -322,10 +388,19 @@ pub async fn serve(
     }
 }
 
-/// Startup record of the experimental Rune web client setting (plan R5).
-fn log_rune_web_client(bundle_dir: Option<&Path>) {
-    let Some(dir) = bundle_dir else {
-        return;
+/// Startup record of the experimental Rune web client setting.
+fn log_rune_web_client(client: &assets::rune::RuneClient) {
+    let dir = match client {
+        assets::rune::RuneClient::Off => return,
+        assets::rune::RuneClient::Embedded => {
+            info!(
+                target: "termul::web::rune",
+                "experimental Rune web client served at {} from the embedded bundle",
+                assets::rune::MOUNT
+            );
+            return;
+        }
+        assets::rune::RuneClient::Dir(dir) => dir,
     };
     if dir.join("index.html").is_file() {
         info!(
@@ -394,6 +469,8 @@ pub async fn serve_router(
     shared_live_writes_denied: bool,
     web_auth: Option<Arc<auth::WebAuth>>,
     server_admin: Option<server_config_file::ServerAdminContext>,
+    remote_auth_dir: Option<PathBuf>,
+    cloudflared_tunnel_active: Arc<AtomicBool>,
 ) -> Result<(SocketAddr, JoinHandle<()>), Box<dyn std::error::Error + Send + Sync>> {
     let bind_addr = cfg.bind_addr().ok_or_else(|| {
         format!(
@@ -405,6 +482,9 @@ pub async fn serve_router(
     let listener = TcpListener::bind(bind_addr).await?;
     let addr = listener.local_addr()?;
     let owned_port = crate::host_perimeter::OwnedPort::claim(addr.port());
+    // The router serves `/preview/<token>/`; the browser host may load those
+    // pages (and nothing else) from this own port (`perimeter::Policy`).
+    let preview_port = crate::html_preview::ServingPort::claim(addr.port());
     info!("ACP web server listening on http://{}", addr);
 
     // Only warn when NEITHER the on-disk `dist-web/` (dev) NOR the embedded
@@ -444,8 +524,17 @@ pub async fn serve_router(
         }
     }
     // AD-19: one shutdown handle + overflow tolerance for every socket this
-    // host upgrades.
-    let connections = ConnectionRuntime::from_config(&cfg);
+    // host upgrades. Remote listeners may override the device-identity state
+    // dir: desktop shared-live keeps it in the desktop data dir rather than
+    // the standalone service-account dir.
+    let connections = remote_auth_dir
+        .map_or_else(
+            || ConnectionRuntime::from_config(&cfg),
+            |dir| ConnectionRuntime::new(cfg.overflow_tolerance).with_remote_auth_dir(dir),
+        )
+        .with_cloudflared_tunnel_active(cloudflared_tunnel_active);
+    let route_dir = connections.remote_auth_dir().cloned().or_else(|| web_auth.as_ref().and_then(|a| a.challenge_dir.get().cloned())).unwrap_or_default();
+    let advertised_routes = auth::routes::ListenerRoutes::new(&route_dir, addr);
     // A serve start is a new host epoch for the watch hub: a client that sees
     // the epoch change rebuilds its watched state from a fresh full-state frame.
     ws_relay.watches().renew_epoch();
@@ -454,7 +543,7 @@ pub async fn serve_router(
     // Every change of a project's terminal set reaches its `terminals` watchers.
     crate::web::watch::attach_terminal_set_observer(&pty, &ws_relay);
     let socket_shutdown = connections.shutdown.clone();
-    log_rune_web_client(cfg.rune_web_dir.as_deref());
+    log_rune_web_client(&cfg.rune_client);
     let app = router::router(
         Arc::clone(&acp),
         pty,
@@ -476,14 +565,19 @@ pub async fn serve_router(
         host_allow,
         connections,
         server_admin,
-        cfg.rune_web_dir.clone(),
-    );
+        cfg.rune_client.clone(),
+    )
+    .layer(axum::middleware::from_fn_with_state(
+        socket_shutdown.stop_token(),
+        stream_cutoff::end_streams_on_stop,
+    ));
 
     // Stale device partitions are swept daily while this host serves; the
     // task stops with it (the desktop shared-live host starts and stops).
     let store_gc = store::spawn_gc_task(store_for_gc, Arc::clone(ws_relay.presence()));
     let handle = tokio::spawn(async move {
         let _owned_port = owned_port;
+        let _preview_port = preview_port;
         // Patch D: `into_make_service_with_connect_info::<SocketAddr>()` so
         // the fs WRITE routes can extract `ConnectInfo<SocketAddr>` for the
         // localhost-only guard. Read routes and `/ws` are unaffected.
@@ -505,6 +599,7 @@ pub async fn serve_router(
         .await
         .inspect_err(|e| error!("ACP web server error: {}", e));
 
+        drop(advertised_routes);
         // Also reached when the server errored rather than being stopped.
         socket_shutdown.begin();
         let stragglers = socket_shutdown.drain(SOCKET_DRAIN_BOUND).await;
@@ -540,7 +635,27 @@ async fn shutdown_signal_future() {
     }
 }
 
-/// Wait for Ctrl-C (SIGINT) or, on Unix, SIGTERM.
+/// The in-process stop request ([`request_shutdown`]).
+fn shutdown_request() -> &'static tokio::sync::watch::Sender<bool> {
+    static REQUEST: std::sync::OnceLock<tokio::sync::watch::Sender<bool>> =
+        std::sync::OnceLock::new();
+    REQUEST.get_or_init(|| tokio::sync::watch::channel(false).0)
+}
+
+/// Stop the standalone server as SIGTERM would: every waiter on the shutdown
+/// signal resolves, including ones that start waiting later.
+pub fn request_shutdown() {
+    shutdown_request().send_replace(true);
+}
+
+async fn shutdown_requested() {
+    let mut requested = shutdown_request().subscribe();
+    if requested.wait_for(|stop| *stop).await.is_err() {
+        std::future::pending::<()>().await;
+    }
+}
+
+/// Wait for Ctrl-C (SIGINT), on Unix SIGTERM, or [`request_shutdown`].
 ///
 /// Returns `Err` if signal handlers cannot be installed (no `expect`/`unwrap`).
 async fn shutdown_signal() -> Result<(), std::io::Error> {
@@ -553,6 +668,7 @@ async fn shutdown_signal() -> Result<(), std::io::Error> {
         tokio::select! {
             result = ctrl_c => result?,
             _ = sigterm.recv() => {},
+            () = shutdown_requested() => {},
         }
         Ok(())
     }
@@ -561,6 +677,9 @@ async fn shutdown_signal() -> Result<(), std::io::Error> {
     {
         // Windows: Ctrl-C / console ctrl handler via tokio. SIGTERM is not a
         // portable Win32 signal; service-stop is out of scope for this scaffold.
-        ctrl_c.await
+        tokio::select! {
+            result = ctrl_c => result,
+            () = shutdown_requested() => Ok(()),
+        }
     }
 }

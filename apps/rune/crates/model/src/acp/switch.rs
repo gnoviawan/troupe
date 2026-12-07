@@ -2,8 +2,9 @@
 //! (`armAgentSwitch`, with its busy gate), the composer picks made while it
 //! is armed (`setSwitchPendingOption`) and `cancelAgentSwitch`, the host's
 //! durable `agent_switch` marker, and the continuation edge it stamps on the
-//! index (`stampSwitchContinuation`). The switch itself (`switchAgent`, with
-//! the handoff summary and the transcript splice) is not ported yet.
+//! index (`stampSwitchContinuation`). The switch itself (`switchAgent`) runs
+//! in `switch_run.rs`, the handoff summary in `handoff.rs`, the transcript
+//! splice in `splice.rs` and the reopen redirect in `reopen_switch.rs`.
 
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -15,6 +16,11 @@ use super::{Effect, Env, State, js};
 
 const ARM_SOURCE: &str = "acp.switchAgent.start";
 const PICK_SOURCE: &str = "acp.setSwitchPendingOption";
+
+/// `isBackgroundWorkBlock`.
+pub(super) fn background_block(reason: &str) -> bool {
+    reason == SUBAGENTS_BLOCK || reason == COMMANDS_BLOCK
+}
 
 /// `BACKGROUND_SUBAGENTS_BLOCK_REASON`.
 pub(super) const SUBAGENTS_BLOCK: &str =
@@ -149,7 +155,7 @@ impl State {
 
     /// The busy gate without the running turn: what cancelling the turn
     /// would not clear.
-    pub(crate) fn switch_blocked_besides_turn(&self, session_id: &str) -> Option<&'static str> {
+    pub fn switch_blocked_besides_turn(&self, session_id: &str) -> Option<&'static str> {
         let Some(session) = self.sessions.get(session_id) else {
             return Some("session not found");
         };
@@ -224,7 +230,7 @@ impl State {
                 request,
                 value: json!(armed),
             }),
-            Err(message) => fx.push(Effect::ActionRejected { message }),
+            Err(message) => fx.push(Effect::ActionRejected { message, request: None }),
         }
     }
 
@@ -449,20 +455,26 @@ impl State {
 /// `runningBackgroundCommands(session) > 0`: commands the chat's own agent
 /// reported running, while the chat is live.
 fn running_background_commands(session: &super::types::Session) -> bool {
+    running_background_command_count(session) > 0
+}
+
+/// `runningBackgroundCommands(session)`.
+pub(crate) fn running_background_command_count(session: &super::types::Session) -> usize {
     if matches!(session.status, SessionStatus::Closed | SessionStatus::Error) {
-        return false;
+        return 0;
     }
     let Some(held) = &session.background_commands else {
-        return false;
+        return 0;
     };
     if held.get("agentId").and_then(Value::as_str) != Some(session.agent_id.as_str()) {
-        return false;
+        return 0;
     }
     held.get("commands")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .any(|command| command.get("state").and_then(Value::as_str) == Some("running"))
+        .filter(|command| command.get("state").and_then(Value::as_str) == Some("running"))
+        .count()
 }
 
 fn option_category<'a>(options: &'a [Value], id: &str) -> Option<Option<&'a str>> {
@@ -474,7 +486,8 @@ fn option_category<'a>(options: &'a [Value], id: &str) -> Option<Option<&'a str>
 
 /// `agentWideValues`: the values that stay across a model pick, the
 /// mode-category ones; all of them while no option is known.
-fn agent_wide_values(values: Map<String, Value>, options: &[Value]) -> Map<String, Value> {
+#[must_use]
+pub fn agent_wide_values(values: Map<String, Value>, options: &[Value]) -> Map<String, Value> {
     if options.is_empty() {
         return values;
     }

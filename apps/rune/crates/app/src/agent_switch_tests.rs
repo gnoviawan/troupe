@@ -27,6 +27,9 @@ fn claude_chat() -> Runtime<State> {
     rt.update_if(|s, _| {
         let launch = crate::launch::Launch {
             project_id: "p-a".into(),
+            pane: None,
+            spawn: serde_json::Value::Null,
+            worktree_progress: None, worktree: None, handoff: None,
             config_id: "claude".into(),
             cwd: "/work".into(),
             send: ui::composer::Send::Text { text: String::new() },
@@ -98,6 +101,9 @@ fn the_chat_menu_lists_every_agent_and_a_pick_arms_the_switch() {
     assert_eq!(spawns[0].1["config"]["configId"], "gemini");
     assert_eq!(rt.state.armed_config(CHAT).as_deref(), Some("gemini"));
     assert_eq!(rt.state.agent_label(&host()).as_deref(), Some("→ Gemini"));
+    let visual = crate::agent_icons::shown_data(&rt.state, &host()).expect("the armed chip has an agent visual");
+    assert_eq!(visual.agent_id.as_deref(), Some("gemini"), "the chip glyph follows the armed target");
+    assert_eq!(visual.name.as_deref(), Some("Gemini"));
     let view = rt.state.switch_view(&host()).expect("switch");
     assert_eq!(view.armed.as_deref(), Some("Gemini"));
     assert!(crate::tests::present(&rt, "composer-chat-chat-1-agent-switch-cancel"), "an armed chip has its cancel button");
@@ -134,6 +140,9 @@ fn two_chats_each_keep_their_own_cancel_then_switch() {
     rt.update_if(|s, _| {
         let launch = crate::launch::Launch {
             project_id: "p-a".into(),
+            pane: None,
+            spawn: serde_json::Value::Null,
+            worktree_progress: None, worktree: None, handoff: None,
             config_id: "claude".into(),
             cwd: "/work".into(),
             send: ui::composer::Send::Text { text: String::new() },

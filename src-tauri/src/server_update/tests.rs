@@ -1,6 +1,10 @@
 use super::*;
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+use base64::Engine as _;
+use std::cmp::Ordering;
 use std::fs;
 use tempfile::tempdir;
+use troupe_update::swap::{make_executable, sibling};
 
 // Official minisign-verify test vector (crate docs). A genuine minisign
 // keypair + signature over `b"test"` — used to exercise the real verify

@@ -111,26 +111,38 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     if matches!(key.key, Key::Escape) && s.close_top() {
         return true;
     }
+    if matches!(key.key, Key::Escape) && s.close_peek() {
+        return true;
+    }
+    if matches!(key.key, Key::Escape) && s.close_launcher_overlay() {
+        return true;
+    }
     if matches!(key.key, Key::Escape) && s.close_focused_find(tx) {
         return true;
     }
     if matches!(key.key, Key::Escape) && s.close_terminal_assist() {
         return true;
     }
-    if s.question_key(key) {
+    if s.question_key(key, tx) {
         return true;
     }
     if matches!(key.key, Key::Escape) {
         return false;
     }
-    let Some(chord) = chord(key, s.shortcuts.platform) else {
-        return false;
-    };
-    let Some(id) = shortcuts::find_match(&s.shortcuts, &chord).map(|sc| sc.id.clone()) else {
-        return false;
-    };
-    s.fire(&id, tx);
-    true
+    let id = chord(key, s.shortcuts.platform).and_then(|chord| shortcuts::find_match(&s.shortcuts, &chord).map(|sc| sc.id.clone()));
+    if let Some(id) = id {
+        s.fire(&id, tx);
+        return true;
+    }
+    // Cmd+L (Ctrl+L) adds a transcript selection to the chat's composer, when no app
+    // shortcut has the key (`SelectionContextLayer`).
+    if ui::chat::selection::is_add_shortcut(key, s.shortcuts.platform.mac) && s.can_add_selection(tx.focused()) {
+        return s.add_selection_context(tx);
+    }
+    if ui::chat::selection::is_save_shortcut(key, s.shortcuts.platform.mac) && s.can_add_selection(tx.focused()) {
+        return s.save_selection_note(tx);
+    }
+    false
 }
 
 fn record(s: &mut State, key: &KeyEvent) {
@@ -201,6 +213,9 @@ impl State {
         if let Some(fixed) = QUICK.iter().chain(OTHER.iter()).find(|q| **q == id) {
             self.keys.fired.push(fixed);
         }
+        if self.ssh_workspace_shortcut(id) {
+            return;
+        }
         match id {
             "sidebarToggle" => {
                 let expanded = self.layout.record.rail_expanded;
@@ -220,12 +235,36 @@ impl State {
                 }
             }
             "newProject" => self.overlays.open(crate::rail::NEW_PROJECT),
+            // React's Ctrl+T is the agent launcher, not a terminal.
+            "newTerminal" => self.launcher_shortcut(),
+            "worktreeOpenTerminal" => self.new_terminal(None),
+            "nextTerminal" => self.cycle_tab(1),
+            "prevTerminal" => self.cycle_tab(-1),
+            "closeTab" => self.close_active_tab(),
+            "newBrowserTab" => self.open_browser_tab(None, None),
             "zoomIn" => self.set_zoom(self.zoom.zoom_in()),
             "zoomOut" => self.set_zoom(self.zoom.zoom_out()),
             "zoomReset" => self.set_zoom(ui::Zoom::DEFAULT),
-            "worktreeSwitchRoot" | "worktreeSwitchNext" | "worktreeSwitchPrev" => {
-                self.toast_later(&label);
+            "saveFile" => {
+                if !self.save_active_canvas() {
+                    self.toast_later(&label);
+                }
             }
+            "worktreeCreate" => self.worktree_create_shortcut(),
+            // F2 and Delete act on the explorer's selection while the tree has focus; elsewhere
+            // they do nothing, as React's explorer keyboard hook checks the panel holds focus.
+            "fileExplorerRename" | "fileExplorerDelete" => {
+                if ui::explorer::has_focus(tx.focused()) {
+                    let lens = crate::explorer_host::lens;
+                    if id == "fileExplorerRename" {
+                        ui::explorer::rename_key(self, lens, tx);
+                    } else {
+                        ui::explorer::delete_key(self, lens, tx);
+                    }
+                    self.run_explorer_effects();
+                }
+            }
+            "worktreeSwitchRoot" | "worktreeSwitchNext" | "worktreeSwitchPrev" => self.worktree_switch_shortcut(id),
             _ => {
                 let _ = tx;
                 self.toast_later(&label);

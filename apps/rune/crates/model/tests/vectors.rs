@@ -3,9 +3,18 @@
 //! with the recorded ones after every step. A second test fails when a
 //! store's TypeScript source changed after its vectors were recorded.
 
+mod automations;
+mod browser;
+mod bug_report;
 mod common;
 mod git;
+mod github;
+mod selector;
 mod settings;
+mod setup;
+mod snapshots;
+mod ssh;
+mod terminal;
 
 use common::{Replay, call, diff, out_dir, parse, read_json, source_hash, to_value};
 
@@ -17,7 +26,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 /// One store under replay.
-trait Store {
+pub(crate) trait Store {
     type State: Serialize;
     fn setup(context: &Value, initial: &Value) -> Result<Self::State, String>;
     /// Apply a step; the effects and the reply, if the action returns one.
@@ -323,9 +332,26 @@ fn replays_every_vector() {
                 "pane-tree" => replay::<PaneTree>(vector),
                 "git-status" => git::replay(vector),
                 "git-routes" => git::replay_routes(vector),
+                "github" => github::replay(vector),
+                "github-routes" => github::replay_routes(vector),
                 "app-settings" => settings::replay(vector),
                 "settings-routes" => settings::replay_routes(vector),
                 "palette" => settings::replay_palette(vector),
+                "terminal-profiles" => settings::replay_terminal_profiles(vector),
+                "project-settings" => settings::replay_project_settings(vector),
+                "mcp-servers" => settings::replay_mcp_servers(vector),
+                "snapshots" => snapshots::replay(vector),
+                "ssh" => replay::<ssh::Ssh>(vector),
+                "setup" => setup::replay(vector),
+                "bug-report" => bug_report::replay(vector),
+                "automation-draft" => replay::<automations::DraftStore>(vector),
+                "automation-run" => replay::<automations::RunStore>(vector),
+                "automation-routes" => replay::<automations::RoutesStore>(vector),
+                "subagents" => settings::replay_subagents(vector),
+                "provider-usage" => settings::replay_accounts(vector),
+                "browser-session" => replay::<browser::BrowserSession>(vector),
+                "browser-control" => replay::<browser::BrowserControl>(vector),
+                "selector" => selector::replay(vector),
                 other => Err(format!("no replay for store {other}")),
             };
             match result {

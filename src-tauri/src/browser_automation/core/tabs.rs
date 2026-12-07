@@ -14,7 +14,7 @@ use serde::Serialize;
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
-use super::dialogs::TabDialogs;
+use super::dialogs::{PageDialog, TabDialogs};
 use super::ports::TabProfile;
 use super::BrowserError;
 use crate::browser_automation::engine::events::{CommitKind, NavVerdict};
@@ -318,6 +318,9 @@ pub struct TabView {
     pub loading: bool,
     pub agent_controlled: bool,
     pub epoch: u64,
+    /// The script dialog blocking the page, for the pane to show.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dialog: Option<PageDialog>,
 }
 
 #[derive(Default)]
@@ -351,6 +354,7 @@ impl TabRegistry {
             loading: record.loading,
             agent_controlled: matches!(record.owner, Owner::Agent { .. }),
             epoch: record.epoch,
+            dialog: record.dialogs.page_dialog(),
         })
     }
 

@@ -335,10 +335,10 @@ fn the_launcher_chip_switches_the_agent_and_remembers_it() {
     rt.frame(0.05);
     crate::tests::tap(&mut rt, "composer-launcher-p-a-agent");
     assert!(
-        crate::tests::present(&rt, "composer-launcher-p-a-agent-menu-item1"),
-        "the chip opens the agent menu"
+        crate::tests::present(&rt, "composer-launcher-p-a-tab-cfg-b"),
+        "the chip opens the selector with a tab per agent"
     );
-    crate::tests::tap(&mut rt, "composer-launcher-p-a-agent-menu-item1");
+    crate::tests::tap(&mut rt, "composer-launcher-p-a-tab-cfg-b");
     let host = Host::Launcher("p-a".into());
     assert_eq!(rt.state.agent_label(&host).as_deref(), Some("Second Agent"));
     let saved: Vec<Value> = rt
@@ -358,7 +358,8 @@ fn the_launcher_chip_switches_the_agent_and_remembers_it() {
         })
         .collect();
     assert_eq!(saved, [json!({ "agentId": "cfg-b", "mode": "acp" })]);
-    assert!(!rt.state.draft(&host).is_some_and(|d| d.agent_open), "the menu closes");
+    // `openAgent` with `selectAgent`: the panel stays open on the picked agent's models.
+    assert!(rt.state.draft(&host).is_some_and(|d| d.agent_open && d.selector.view.is_none()));
 }
 
 #[test]
@@ -412,6 +413,61 @@ fn the_explorer_lists_a_folder_and_a_file_pick_sends_a_resource_link() {
 }
 
 #[test]
+fn mention_menu_right_drills_and_backspace_backs_out() {
+    use rune::{Key, KeyEvent, Mods};
+    let (mut s, host) = chat();
+    let root = s.root_of(&host).expect("chat-1 is in alpha");
+    let dir = menu::Entry {
+        name: "src".into(),
+        rel_path: "src".into(),
+        abs_path: format!("{root}/src/"),
+        dir: true,
+        ignored: false,
+    };
+    s.composer.listings.insert(root.clone(), menu::Listing::Ready(vec![dir]));
+    s.draft_mut(&host).edit.insert("@");
+    s.draft_mut(&host).panel = menu::Panel::Explorer(root.clone());
+    let view = s.menu_view(&host).expect("the mention menu is open");
+    let row = menu::flat(&view.sections).iter().position(|item| item.label == "src").expect("the folder row");
+    s.draft_mut(&host).highlight = row;
+    let mut tx = rune::Tx::default();
+    let plain = Mods::default();
+    assert!(s.composer_key(&host, &KeyEvent { key: Key::Right, mods: plain }, &mut tx));
+    assert_eq!(s.draft(&host).map(|d| &d.panel), Some(&menu::Panel::Explorer(format!("{root}/src"))));
+    assert!(s.composer_key(&host, &KeyEvent { key: Key::Backspace, mods: plain }, &mut tx));
+    assert_eq!(s.draft(&host).map(|d| &d.panel), Some(&menu::Panel::Explorer(root)));
+    assert!(s.composer_key(&host, &KeyEvent { key: Key::Backspace, mods: plain }, &mut tx));
+    assert_eq!(s.draft(&host).map(|d| &d.panel), Some(&menu::Panel::Root));
+}
+
+#[test]
+fn mention_menu_right_rejects_files_and_backspace_yields_to_a_typed_query() {
+    use rune::{Key, KeyEvent, Mods};
+    let (mut s, host) = chat();
+    let root = s.root_of(&host).expect("chat-1 is in alpha");
+    let file = menu::Entry {
+        name: "main.rs".into(),
+        rel_path: "src/main.rs".into(),
+        abs_path: format!("{root}/src/main.rs"),
+        dir: false,
+        ignored: false,
+    };
+    s.composer.listings.insert(root.clone(), menu::Listing::Ready(vec![file.clone()]));
+    s.draft_mut(&host).edit.insert("@mai");
+    s.draft_mut(&host).panel = menu::Panel::Explorer(root.clone());
+    s.draft_mut(&host).mention_search.matches = vec![file];
+    let view = s.menu_view(&host).expect("the mention menu is open");
+    let row = menu::flat(&view.sections).iter().position(|item| item.label == "main.rs").expect("the file row");
+    s.draft_mut(&host).highlight = row;
+    let mut tx = rune::Tx::default();
+    let plain = Mods::default();
+    assert!(!s.composer_key(&host, &KeyEvent { key: Key::Right, mods: plain }, &mut tx), "a file has nowhere to drill");
+    assert_eq!(s.draft(&host).map(|d| &d.panel), Some(&menu::Panel::Explorer(root.clone())));
+    assert!(!s.composer_key(&host, &KeyEvent { key: Key::Backspace, mods: plain }, &mut tx), "Backspace edits a non-empty query");
+    assert_eq!(s.draft(&host).map(|d| &d.panel), Some(&menu::Panel::Explorer(root)));
+}
+
+#[test]
 fn the_phone_plus_opens_the_add_sheet_and_mention_puts_an_at_sign() {
     let mut s = crate::tests::showing_alpha();
     s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
@@ -433,7 +489,10 @@ fn the_phone_plus_opens_the_add_sheet_and_mention_puts_an_at_sign() {
 #[test]
 fn a_refused_send_puts_the_draft_back() {
     let (mut s, host) = chat();
-    s.chat.acp.sessions.get_mut("chat-1").expect("session").status = model::acp::types::SessionStatus::Closed;
+    // A failed resume: a clean stop would resume on the send and queue it instead.
+    let session = s.chat.acp.sessions.get_mut("chat-1").expect("session");
+    session.status = model::acp::types::SessionStatus::Closed;
+    session.last_error = Some(Some(format!("Resume failed: {}", crate::chat_lifecycle::RESUME_FAILED_REASON)));
     s.draft_mut(&host).edit.insert("keep me");
     s.composer_send(&host);
     assert!(prompts(&s).is_empty());
@@ -502,6 +561,9 @@ fn a_launched_chat_keeps_naming_its_own_agent() {
     s.last_agent_loaded(Some(json!({ "agentId": "cfg-b", "mode": "acp" })));
     s.composer.launching = Some(crate::launch::Launch {
         project_id: "p-a".into(),
+        pane: None,
+        spawn: serde_json::Value::Null,
+        worktree_progress: None, worktree: None, handoff: None,
         cwd: "/w".into(),
         config_id: "cfg-b".into(),
         send: ui::composer::Send::Text { text: "go".into() },
@@ -567,7 +629,12 @@ fn a_composer_foot_names_its_project_branch_only_when_read() {
     let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
     project.client.git_branch = Some("feature/login".into());
     assert_eq!(s.foot(&host), Foot::Chat { branch: Some("feature/login".into()) });
-    assert_eq!(s.foot(&launcher), Foot::Launcher { branch: Some("feature/login".into()) });
+    assert_eq!(s.foot(&launcher), Foot::Launcher { branch: Some("feature/login".into()), workspace: None }, "not a git repo: no strip");
+    let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
+    project.client.is_git_repo = Some(true);
+    let Foot::Launcher { workspace: Some(w), .. } = s.foot(&launcher) else { panic!("a git project's strip") };
+    assert_eq!(w.mode, ui::composer::view::Mode::Current);
+    assert_eq!(w.existing_reason.as_deref(), Some("No worktrees yet"));
 }
 
 #[test]
@@ -577,9 +644,10 @@ fn the_phone_launcher_shows_the_worktree_strip_and_a_phone_chat_does_not() {
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
     let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
     project.client.git_branch = Some("main".into());
+    project.client.is_git_repo = Some(true);
     let mut rt = rune::Runtime::new(s, crate::view, (390.0, 844.0), rune::Env::new(true, 1.0));
     rt.frame(0.0);
-    assert!(crate::tests::present(&rt, "composer-launcher-p-a-strip-checkout"));
+    assert!(crate::tests::present(&rt, "composer-launcher-p-a-strip-workspace"));
     assert!(crate::tests::present(&rt, "composer-launcher-p-a-strip-branch"));
     rt.update_if(|s, _| {
         s.install_new_chat("chat-1", "agent-1");
@@ -595,6 +663,9 @@ fn launching_in_alpha(s: &mut crate::State) {
     s.agents_loaded(Some(json!([{ "id": "cfg", "name": "A" }])));
     s.composer.launching = Some(crate::launch::Launch {
         project_id: "p-a".into(),
+        pane: None,
+        spawn: serde_json::Value::Null,
+        worktree_progress: None, worktree: None, handoff: None,
         cwd: "/w/alpha".into(),
         config_id: "cfg".into(),
         send: ui::composer::Send::Text { text: "go".into() },
@@ -645,4 +716,58 @@ fn a_launched_chat_reads_its_project_before_the_chat_list_names_it() {
     let chat = Host::Chat("chat-9".into());
     assert_eq!(s.root_of(&chat), s.root_of(&Host::Launcher("p-a".into())));
     assert!(s.root_of(&chat).is_some());
+}
+
+#[test]
+fn edit_resets_the_menu_as_if_the_text_were_typed() {
+    let (mut s, host) = chat();
+    let draft = s.draft_mut(&host);
+    draft.edit.insert("@");
+    draft.highlight = 3;
+    draft.panel = ui::composer::menu::Panel::Explorer("/w/src".into());
+    draft.dismissed = Some(0);
+    let mut tx = rune::Tx::default();
+    s.seed_composer("chat-1", "rewrite this", &mut tx);
+    let draft = s.draft(&host).expect("the draft");
+    assert_eq!(draft.edit.text, "rewrite this");
+    assert_eq!(draft.highlight, 0);
+    assert_eq!(draft.panel, ui::composer::menu::Panel::Root, "the drilled panel closes");
+    assert_eq!(draft.dismissed, None, "an earlier Escape does not keep a new @ closed");
+}
+
+#[test]
+fn the_launcher_composer_flies_down_into_the_new_chat() {
+    let mut s = crate::tests::showing_alpha();
+    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    let mut rt = rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.frame(0.5);
+    let (launcher, _) = rt.presented("composer-launcher-p-a-tray").expect("the launcher's composer shows");
+    rt.update_if(|s, _| {
+        s.install_new_chat("chat-1", "agent-1");
+        s.composer.morphed.insert("chat-1".into(), "p-a".into());
+        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+        true
+    });
+    rt.frame(1.0 / 120.0);
+    let (start, _) = rt.presented("composer-chat-chat-1-tray").expect("the chat's composer shows");
+    let moving = rt.elements().iter().any(|e| e.key.as_deref() == Some("composer-chat-chat-1-tray") && e.moving);
+    assert!(moving, "the chat's composer is in flight");
+    rt.frame(2.0);
+    let (rest, _) = rt.presented("composer-chat-chat-1-tray").expect("the chat's composer rests");
+    assert!(rest[1] > launcher[1] + 100.0, "the chat's composer rests below the launcher's: {rest:?} vs {launcher:?}");
+    assert!((start[1] - launcher[1]).abs() < (rest[1] - launcher[1]).abs() / 2.0, "it starts from the launcher's place: start {start:?}, launcher {launcher:?}, rest {rest:?}");
+}
+
+#[test]
+fn a_send_while_another_launch_runs_says_so_and_keeps_that_launch() {
+    let mut s = crate::tests::showing_alpha();
+    launching_in_alpha(&mut s);
+    let sent = s.sync.sent.len();
+    s.launch_from(&Host::Launcher("p-b".into()));
+    let titles: Vec<String> = s.toasts.visible().iter().map(|t| t.title.clone()).collect();
+    assert!(titles.contains(&"A chat is still starting".to_owned()), "{titles:?}");
+    assert_eq!(s.composer.launching.as_ref().map(|l| l.project_id.as_str()), Some("p-a"), "alpha's launch goes on");
+    assert_eq!(s.sync.sent.len(), sent, "nothing is spawned");
 }

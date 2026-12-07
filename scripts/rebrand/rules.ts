@@ -202,6 +202,13 @@ export const KEEP_PATTERNS: readonly KeepPattern[] = [
     include: ['src/renderer/lib/rename-notice.ts', 'src/renderer/hooks/use-rename-notice.test.tsx']
   },
   {
+    id: 'former-name-for-answer-engines',
+    reason:
+      'Search and AI answer engines still know the product as Termul. The site says once, in these exact words, that Troupe was called Termul, so they connect the two names (llms.txt, JSON-LD alternateName, FAQ).',
+    owner: 'keep forever',
+    pattern: /\bTroupe was called Termul\b|"alternateName": "Termul"/g
+  },
+  {
     id: 'commit-trailer',
     reason:
       'Commits carry a "Termul-Command-Id:" trailer in users\' git history, and resend lookups read it back; renaming it breaks resends of commits made before 0.5.0.',

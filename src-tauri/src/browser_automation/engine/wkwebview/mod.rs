@@ -10,6 +10,7 @@ pub mod files;
 pub mod input;
 mod screenshot;
 mod ui_delegate;
+pub mod url_watch;
 
 use std::path::PathBuf;
 use std::sync::Arc;

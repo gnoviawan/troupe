@@ -43,10 +43,10 @@ describe('public/manifest.webmanifest', () => {
     expect(manifest.start_url).toBe('/')
     expect(manifest.scope).toBe('/')
     expect(manifest.display).toBe('standalone')
-    expect(manifest.theme_color).toBe('#1E1E1E')
-    // The splash matches theme_color, so the install splash and the status
-    // bar are one colour.
-    expect(manifest.background_color).toBe('#1E1E1E')
+    // Matches TERMUL_DARK_CHROME.background (#08090a) so the PWA splash and
+    // status bar match first paint without a grey flash.
+    expect(manifest.theme_color).toBe('#08090a')
+    expect(manifest.background_color).toBe('#08090a')
     expect(manifest.categories).toEqual(expect.arrayContaining(['utilities', 'productivity']))
   })
 
@@ -105,5 +105,19 @@ describe('public/manifest.webmanifest', () => {
 
   it('the service worker the web client registers exists', () => {
     expect(existsSync(join(PUBLIC_DIR, 'sw.js'))).toBe(true)
+  })
+
+  it('index.html declares mobile-native viewport and scheme-aware theme-color meta tags', () => {
+    const html = readFileSync(resolve(__dirname, '../../../index.html'), 'utf8')
+    expect(html).toContain('viewport-fit=cover')
+    expect(html).toContain('interactive-widget=resizes-content')
+    expect(html).not.toMatch(/user-scalable\s*=\s*no|maximum-scale/i)
+    expect(html).toContain('<meta name="color-scheme" content="dark light" />')
+    expect(html).toContain(
+      '<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#08090a" />'
+    )
+    expect(html).toContain(
+      '<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />'
+    )
   })
 })

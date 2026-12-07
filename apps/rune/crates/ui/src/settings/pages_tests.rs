@@ -29,10 +29,10 @@ fn every_project_page_has_a_view_or_a_later_owner() {
 }
 
 #[test]
-fn the_browser_pages_wait_for_r11() {
+fn the_browser_pages_are_drawn_here() {
     for pages in [&APP_PAGES[..], &PROJECT_PAGES[..]] {
         let browser = pages.iter().find(|p| p.id == "browser").expect("a browser page");
-        assert_eq!(browser.owner, Owner::Later("R11"));
+        assert_eq!(browser.owner, Owner::Here);
     }
 }
 

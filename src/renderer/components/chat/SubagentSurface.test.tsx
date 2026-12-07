@@ -481,17 +481,60 @@ describe('subagents in the transcript', () => {
     )
   })
 
-  it('opens a full-height bottom sheet on the phone and closes it with system Back', () => {
+  it('opens a full-viewport inset-0 sheet on the phone with touch targets and closes with system Back', () => {
     mobileRef.current = true
-    renderChat({ toolCalls: [dispatch('a', { title: 'Audit auth flow' })] })
+    renderChat({
+      toolCalls: [
+        dispatch('a', { title: 'Audit auth flow' }),
+        dispatch('b', { title: 'Check mobile layout' })
+      ]
+    })
     fireEvent.click(row(/^Audit auth flow/))
     const sheet = screen.getByRole('dialog', { name: 'Audit auth flow' })
     expect(sheet).toHaveAttribute('data-sheet')
+    // Pinned on all four edges (`inset-0`), never `h-[100dvh]`, so iOS Safari
+    // cannot push the top toolbar and title above the viewport.
+    expect(sheet.className).toContain('inset-0')
+    expect(sheet.className).not.toContain('h-[100dvh]')
+    expect(sheet.className).toContain('pt-[env(safe-area-inset-top,0px)]')
+    expect(sheet.className).not.toContain('pb-[env(safe-area-inset-bottom')
+    expect(within(sheet).getByRole('button', { name: 'Back to chat' }).className).toContain(
+      'pointer-coarse:min-h-11'
+    )
+    // Touch sibling stepper navigates between subagents without keyboard arrows.
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Next subagent' }))
+    expect(screen.getByRole('dialog', { name: 'Check mobile layout' })).toBeInTheDocument()
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Previous subagent' }))
+    expect(screen.getByRole('dialog', { name: 'Audit auth flow' })).toBeInTheDocument()
+
     expect(useOverlayStackStore.getState().stack.map((e) => e.id)).toEqual(['subagent-panel'])
     act(() => {
       useOverlayStackStore.getState().stack.at(-1)?.close()
     })
     expect(screen.queryByRole('dialog', { name: 'Audit auth flow' })).toBeNull()
+  })
+
+  it('supports drag-down-to-dismiss from the mobile subagent header without hijacking Back', async () => {
+    mobileRef.current = true
+    const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(700)
+    try {
+      renderChat({ toolCalls: [dispatch('a', { title: 'Paper: Shadow shapes to code recipe' })] })
+      fireEvent.click(row(/^Paper: Shadow shapes/))
+      const sheet = screen.getByRole('dialog', { name: 'Paper: Shadow shapes to code recipe' })
+      const headerLabel = within(sheet).getByText('Subagent of this chat')
+
+      fireEvent.pointerDown(headerLabel, { pointerId: 7, button: 0, clientY: 80 })
+      fireEvent.pointerMove(window, { pointerId: 7, clientY: 200 })
+      expect(sheet.style.transform).toBe('translate3d(0, 120px, 0)')
+      fireEvent.pointerUp(window, { pointerId: 7, clientY: 200 })
+      await waitFor(() =>
+        expect(
+          screen.queryByRole('dialog', { name: 'Paper: Shadow shapes to code recipe' })
+        ).toBeNull()
+      )
+    } finally {
+      height.mockRestore()
+    }
   })
 })
 
@@ -798,5 +841,38 @@ describe('orchestrated subagents in the transcript', () => {
     const result = within(panel()).getByTestId('agent-prose')
     expect(result).toHaveAttribute('data-cwd', '/work/sub')
     expect(result).toHaveAttribute('data-project-root', '/work')
+  })
+
+  it('shows parent follow-up messages attributed to the parent agent in transcript order', () => {
+    renderChat({
+      toolCalls: [
+        orchestrated(
+          'sub-1',
+          { state: endedState() },
+          {
+            status: 'completed',
+            subagentMessages: [
+              { seq: 15, timestamp: 1_500, text: 'Initial pass done.' },
+              {
+                seq: 20,
+                timestamp: 1_600,
+                text: 'Also add a test for empty input.',
+                sender: 'Claude Code'
+              },
+              { seq: 25, timestamp: 1_700, text: 'Added empty-input test.' }
+            ],
+            rawOutput: { text: 'Added empty-input test.' }
+          }
+        )
+      ]
+    })
+    fireEvent.click(row(/^Implement the retry fix/))
+
+    const senderEl = panel().querySelector('[data-subagent-sender]')
+    expect(senderEl).toHaveTextContent('Claude Code')
+    expect(steps()).toHaveTextContent(
+      /Initial pass done\..*Claude Code.*Also add a test for empty input\..*Added empty-input test\./
+    )
+    expect(within(panel()).queryByTestId('agent-prose')).toBeNull()
   })
 })

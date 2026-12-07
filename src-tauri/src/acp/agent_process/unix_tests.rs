@@ -273,3 +273,117 @@ async fn protocol_shutdown_kills_a_launcher_that_ignores_stdin_eof() {
         "grandchild {grandchild} survived protocol shutdown"
     );
 }
+
+/// An agent that, like Antigravity's PyInstaller launcher, needs a moment
+/// after stdin EOF to clean up (remove its unpack folder) before it exits.
+/// Its cleanup is a marker file written 1.5s after EOF.
+fn slow_cleanup_agent(marker: &std::path::Path) -> TreeKillAgent {
+    TreeKillAgent::new(McpServer::Stdio(
+        McpServerStdio::new("slow-cleanup", PathBuf::from("sh")).args(vec![
+            "-c".to_string(),
+            "cat >/dev/null; sleep 1.5; : > \"$1\"".to_string(),
+            "slow-cleanup".to_string(),
+            marker.display().to_string(),
+        ]),
+    ))
+}
+
+fn cleanup_marker(name: &str) -> PathBuf {
+    let path =
+        std::env::temp_dir().join(format!("troupe-exit-grace-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    path
+}
+
+fn wait_for_file(path: &std::path::Path, timeout: Duration) -> bool {
+    let deadline = std::time::Instant::now() + timeout;
+    while !path.exists() {
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    true
+}
+
+#[tokio::test]
+async fn a_failed_protocol_still_lets_the_agent_finish_its_cleanup() {
+    // An initialize timeout ends the client's main closure with an error and
+    // the SDK drops the transport at once. The agent must still get its exit
+    // grace after stdin EOF instead of having its tree terminated from Drop
+    // (that left Antigravity's 143 MB unpack folder in %TEMP% every time).
+    let marker = cleanup_marker("error");
+    let agent = slow_cleanup_agent(&marker).with_exit_grace(Duration::from_secs(8));
+    let result = tokio::time::timeout(
+        PID_TIMEOUT,
+        Client
+            .builder()
+            .connect_with(agent, async move |_cx: ConnectionTo<Agent>| {
+                Err::<(), _>(agent_client_protocol::Error::internal_error())
+            }),
+    )
+    .await
+    .expect("connection settles after the failed protocol");
+
+    assert!(result.is_err(), "the protocol error is still reported");
+    assert!(
+        wait_for_file(&marker, Duration::from_secs(6)),
+        "the agent was terminated before it finished cleaning up"
+    );
+    let _ = std::fs::remove_file(&marker);
+}
+
+#[tokio::test]
+async fn a_clean_shutdown_lets_the_agent_finish_its_cleanup() {
+    let marker = cleanup_marker("clean");
+    let agent = slow_cleanup_agent(&marker).with_exit_grace(Duration::from_secs(8));
+    let result = tokio::time::timeout(
+        PID_TIMEOUT,
+        Client
+            .builder()
+            .connect_with(agent, async move |_cx: ConnectionTo<Agent>| Ok(())),
+    )
+    .await
+    .expect("connection settles after protocol shutdown");
+
+    assert!(result.is_ok(), "clean shutdown is not an error: {result:?}");
+    assert!(
+        wait_for_file(&marker, Duration::from_secs(6)),
+        "the agent was terminated inside its exit grace"
+    );
+    let _ = std::fs::remove_file(&marker);
+}
+
+#[tokio::test]
+async fn an_agent_that_ignores_stdin_eof_is_terminated_after_its_exit_grace() {
+    let (agent, mut pid_rx) = launcher_agent("exec sleep 600");
+    let agent = agent.with_exit_grace(Duration::from_secs(2));
+    let (grandchild_tx, grandchild_rx) = tokio::sync::oneshot::channel();
+    tokio::time::timeout(
+        PID_TIMEOUT,
+        Client
+            .builder()
+            .connect_with(agent, async move |_cx: ConnectionTo<Agent>| {
+                let pid = pid_rx
+                    .recv()
+                    .await
+                    .expect("fake launcher reported its grandchild");
+                let _ = grandchild_tx.send(pid);
+                Ok(())
+            }),
+    )
+    .await
+    .expect("connection settles after protocol shutdown")
+    .expect("clean protocol shutdown is not an error");
+    let grandchild = grandchild_rx.await.expect("grandchild pid forwarded");
+    let _cleanup = KillOnFail(grandchild);
+
+    assert!(
+        is_alive(grandchild),
+        "the tree was terminated before its exit grace ran"
+    );
+    assert!(
+        wait_for_exit(grandchild, EXIT_TIMEOUT),
+        "grandchild {grandchild} survived the exit grace"
+    );
+}

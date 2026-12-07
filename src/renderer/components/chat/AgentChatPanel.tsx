@@ -15,15 +15,13 @@ import { openChangesTab } from '@/components/shell/column-tab-focus'
 import { TermulMark } from '@/components/TermulMark'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
-import { useAcpStoreVisible } from '@/hooks/use-acp-visible-store'
 import { useAgentSkills } from '@/hooks/use-agent-skills'
 import { RECONNECT_GRACE_MS, useDelayedFlag } from '@/hooks/use-delayed-flag'
 import { useDockClearance } from '@/hooks/use-dock-clearance'
 import { useMobileWebShell } from '@/hooks/use-mobile-web-shell'
 import { useInterfaceOverlayOpen } from '@/hooks/use-native-webview-occlusion'
 import { useOskViewport } from '@/hooks/use-osk-viewport'
-import type { AvailableCommand, ContentBlock, PlanEntry, SessionId, ToolCall } from '@/lib/acp-api'
-import type { AgentSwitchRecord } from '@/lib/acp-history-persistence'
+import type { AvailableCommand, ContentBlock, PlanEntry, SessionId } from '@/lib/acp-api'
 import { formatAcpAgentError } from '@/lib/agents/acp-spawn-errors'
 import { CODEX_CLI_SIGNED_OUT_MESSAGE } from '@/lib/agents/codex-cli-auth'
 import { retryWireBlocks } from '@/lib/composer/retry-wire'
@@ -31,19 +29,14 @@ import type { SelectionContext } from '@/lib/composer/selection-context'
 import { logFrontendError } from '@/lib/log-api'
 import { extractSkillNames } from '@/lib/skill-tokens'
 import { getProjectRootPath } from '@/lib/worktree-context'
-import {
-  type ChatMessage,
-  prepareChatKey,
-  useAcpSession,
-  useAcpStore,
-  usePromptQueue
-} from '@/stores/acp-store'
+import { prepareChatKey, useAcpSession, useAcpStore, usePromptQueue } from '@/stores/acp-store'
 import type { OptionValues } from '@/stores/acp-store/composer-options'
 import { isResumeFailureError } from '@/stores/acp-store/helpers'
 import { isLaunchPlaceholderSessionId } from '@/stores/acp-store/live-turn'
 import { useConsentCardHost } from '@/stores/browser-consent-card-store'
 import { useIsConsentStripHosting } from '@/stores/browser-consent-strip-store'
 import { useSessionDrivesBrowser } from '@/stores/browser-control-store'
+import { useComuControlStore, useSessionDrivesComu } from '@/stores/comu-control-store'
 import { useConnectionStatusStore } from '@/stores/connection-status-store'
 import { useGitSheetStore } from '@/stores/git-sheet-store'
 import { hydrateGithubChatLinks } from '@/stores/github-chat-links-store'
@@ -51,6 +44,7 @@ import { useProjectStore } from '@/stores/project-store'
 import { isAgentDeadError, sessionTurnBusy } from '@/stores/prompt-queue-orchestration'
 import { useQuickChatStore } from '@/stores/quick-chat-store'
 import { agentChatTabId, useWorkspaceStore } from '@/stores/workspace-store'
+import { ComuAgentIndicator, ComuConsentCard } from '../comu/ComuConsentCardHost'
 import { AgentConnectionLamp } from './AgentConnectionLamp'
 import { AskUserQuestion } from './AskUserQuestion'
 import { AntigravityLimitNotice } from './antigravity-account/AntigravityLimitNotice'
@@ -62,12 +56,16 @@ import { BrowserConsentCard } from './BrowserConsentCard'
 import { ChatEmptyState } from './ChatEmptyState'
 import { ChatErrorNotice } from './ChatErrorNotice'
 import { ChatInputBar } from './ChatInputBar'
-import { ChatMessageList } from './ChatMessageList'
 import { ChatStartContextRow } from './ChatStartContextRow'
-import { ChatStatusChips } from './ChatStatusChips'
 import { CHAT_GUTTER_X, COMPOSER_CARD_CLASS, STATUS_RAIL_GUTTER_X } from './chat-layout'
+import {
+  ChatTimelineView,
+  LiveChatStatusChips,
+  LiveSubagentSurface,
+  useChatTimelineEmpty,
+  useLastUserBlocks
+} from './chat-live-sections'
 import { ChatStartFooter, ChatStartGlow, ChatTimelineStage } from './chat-start-morph'
-import { buildTimeline, consolidateThoughtGroups, spliceReloadMarker } from './chat-timeline'
 import { ClaudeLimitNotice } from './claude-account/ClaudeLimitNotice'
 import { isAtLimit, useClaudeLimit } from './claude-account/use-claude-limit'
 import { CodexLimitNotice } from './codex-account/CodexLimitNotice'
@@ -83,9 +81,9 @@ import { PlanPanel } from './PlanPanel'
 import { PromptReconcileNotice } from './PromptReconcileNotice'
 import { ReloadChatConfirmDialog } from './ReloadChatConfirmDialog'
 import { StoppedChatDock } from './StoppedChatDock'
-import { SubagentSurfaceProvider } from './SubagentSurface'
 import { useAdoptedLaunchSession } from './use-adopted-launch-session'
 import { useApprovalDock } from './use-approval-dock'
+import { useChatRehydrate } from './use-chat-rehydrate'
 import { AUTO_RESUME_FAILED_REASON, useIdleStopAutoResume } from './use-idle-stop-auto-resume'
 
 /** Concatenate the text blocks of a message into a single string. */
@@ -97,15 +95,16 @@ function messageText(blocks: ContentBlock[]): string {
 }
 
 const EMPTY_COMMANDS: AvailableCommand[] = []
-const EMPTY_MESSAGES: ChatMessage[] = []
-const EMPTY_TOOL_CALLS: ToolCall[] = []
-const EMPTY_AGENT_SWITCHES: AgentSwitchRecord[] = []
 const EMPTY_PLAN: PlanEntry[] = []
 
+/**
+ * Fades in only after 150 ms: a chat whose
+ * transcript arrives sooner never flashes it, a slow one still gets feedback.
+ */
 function ChatRestorePreload(): React.JSX.Element {
   return (
     <div
-      className="flex h-full flex-col items-center justify-center gap-4 bg-background text-muted-foreground"
+      className="flex h-full flex-col items-center justify-center gap-4 bg-background text-muted-foreground animate-in fade-in-0 fill-mode-both duration-200 [animation-delay:150ms] motion-reduce:animate-none"
       role="status"
       aria-live="polite"
       aria-label="Restoring chat"
@@ -143,20 +142,11 @@ export function AgentChatPanel({
   isVisible = true
 }: AgentChatPanelProps): React.JSX.Element {
   const session = useAcpSession(sessionId)
-  // Multi-project perf (render gate): `useAcpStoreVisible` suppresses the
-  // store notify while this tab is hidden — the subscription stays live, but
-  // a hidden panel pays ZERO render work per stream flush. Each selector
-  // returns the last-visible value while hidden (freeze contract, same as
-  // the previous useVisibleSnapshot wrapper) and re-syncs in the single
-  // commit that runs when the tab becomes active again.
-  const messages = useAcpStoreVisible((s) => s.messages[sessionId] ?? EMPTY_MESSAGES, isVisible)
-  const toolCalls = useAcpStoreVisible((s) => s.toolCalls[sessionId] ?? EMPTY_TOOL_CALLS, isVisible)
-  // Durable agent-switch markers (CAP-2): feed the timeline so the borderless
-  // separator renders at its seq position.
-  const agentSwitches = useAcpStoreVisible(
-    (s) => s.agentSwitches[sessionId] ?? EMPTY_AGENT_SWITCHES,
-    isVisible
-  )
+  // The transcript (messages, tool calls, switch markers) is read by the
+  // sections in `chat-live-sections.tsx`, not here: a stream flush re-renders
+  // the message list and status rail, never this panel and its composer.
+  // Their selectors are visibility-gated (`useAcpStoreVisible`): a hidden
+  // panel pays no render work per flush and re-syncs when its tab shows.
   // token names in the last user message (skill paths are not persisted with
   // the message — see the spec's Never: no new ContentBlock type).
   // Skills live at {project.path}/.agents/skills/ which is gitignored and
@@ -244,6 +234,14 @@ export function AgentChatPanel({
   const stripHosting = useIsConsentStripHosting()
   // The agent-control indicator with Stop shows while an agent drives a tab.
   const drivesBrowser = useSessionDrivesBrowser(sessionId)
+  const drivesComu = useSessionDrivesComu(sessionId)
+  const pendingComuConsent = useComuControlStore(
+    useShallow(
+      (s) => Object.values(s.pendingConsents).find((c) => c.sessionId === sessionId) ?? null
+    )
+  )
+  const registerComuCard = useComuControlStore((s) => s.registerHostedSession)
+  const unregisterComuCard = useComuControlStore((s) => s.unregisterHostedSession)
   const overlayOpen = useInterfaceOverlayOpen()
   const registerConsentCard = useConsentCardHost((s) => s.register)
   const unregisterConsentCard = useConsentCardHost((s) => s.unregister)
@@ -260,6 +258,7 @@ export function AgentChatPanel({
     registerConsentCard(sessionId)
     return () => unregisterConsentCard(sessionId)
   }, [consentCardHosted, sessionId, registerConsentCard, unregisterConsentCard])
+
   const sendPrompt = useAcpStore((s) => s.sendPrompt)
   const sendPromptBlocks = useAcpStore((s) => s.sendPromptBlocks)
   const cancelPrompt = useAcpStore((s) => s.cancelPrompt)
@@ -337,14 +336,7 @@ export function AgentChatPanel({
     }
   }, [osk.isOskOpen, isMobileShell])
 
-  // Restored-tab rehydration: a persisted `agent-chat` tab can outlive its
-  // in-memory session (app restart) or bind a stale crashed record. When this
-  // panel is visible and history exists for the id, reopen it from history
-  // (deduped store-side against a concurrent sidebar open) when the session
-  // record is missing OR errored — an 'error' record still points at the dead
-  // agent, so leaving it bound lets sends dispatch to `unknown agent`.
-  // `attemptedReopenRef` guards the loop: an open that resolves back to
-  // 'error' (degraded read-only) must not immediately re-fire the effect.
+  // Restored-tab rehydration (missing or errored record → reopen from history).
   const openHistorySession = useAcpStore((s) => s.openHistorySession)
   const openDiscoveredSession = useAcpStore((s) => s.openDiscoveredSession)
   const discoveredReopenContext = useAcpStore((s) => s.discoveredReopenContexts[sessionId] ?? null)
@@ -354,29 +346,13 @@ export function AgentChatPanel({
   const isLaunchingSession = useAcpStore((s) => Boolean(s.launchingSessionIds[sessionId]))
   // This panel showed the launch placeholder that became `sessionId`.
   const adoptedLaunch = useAdoptedLaunchSession(sessionId)
-  const [rehydrateError, setRehydrateError] = useState<string | null>(null)
-  const attemptedReopenRef = useRef<string | null>(null)
-  useEffect(() => {
-    if (!isVisible || !hasHistoryEntry || rehydrateError) return
-    if (session && session.status !== 'error') {
-      // Only a landed 'active' record resets the attempt: a mid-open 'closed'
-      // must NOT reset (an open resolving back to 'error' would otherwise
-      // re-fire forever). A future crash after a healthy open may reopen.
-      if (session.status === 'active') attemptedReopenRef.current = null
-      return
-    }
-    // A resolved-but-still-errored reopen must not re-fire (loop); only a
-    // rejected open retries via rehydrateError + user action.
-    if (attemptedReopenRef.current === sessionId) return
-    attemptedReopenRef.current = sessionId
-    let cancelled = false
-    void openHistorySession(sessionId).catch((err) => {
-      if (!cancelled) setRehydrateError(String(err))
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [isVisible, session, hasHistoryEntry, rehydrateError, openHistorySession, sessionId])
+  const { rehydrateError, retryRehydrate } = useChatRehydrate({
+    sessionId,
+    session,
+    isVisible,
+    hasHistoryEntry,
+    openHistorySession
+  })
 
   // A chat the idle reaper stopped resumes on the first keystroke or send
   // (never on view alone; the effect above deliberately skips 'closed').
@@ -392,6 +368,21 @@ export function AgentChatPanel({
     openHistorySession,
     markResumeFailed
   })
+
+  const restoringPreload =
+    isRestoringChat && !(session != null && (autoResumeActive || adoptedLaunch))
+  const showComuConsentCard =
+    pendingComuConsent != null &&
+    session != null &&
+    session.status !== 'closed' &&
+    !restoringPreload &&
+    !overlayOpen
+  const comuCardHosted = isVisible && showComuConsentCard
+  useEffect(() => {
+    if (!comuCardHosted) return
+    registerComuCard(sessionId)
+    return () => unregisterComuCard(sessionId)
+  }, [comuCardHosted, sessionId, registerComuCard, unregisterComuCard])
 
   // Manual "Resume chat" on a stopped chat (stopped bar or error notice). A
   // reopen can resolve still `closed` (read-only strategy) after clearing
@@ -621,12 +612,7 @@ export function AgentChatPanel({
   // the original blocks so retrying re-sends structured attachments (images,
   // resource/file-ref), not just the concatenated text; an attachment-only
   // prompt (no text) is still retryable via the blocks.
-  const lastUserBlocks = useMemo(() => {
-    for (let i = messages.length - 1; i >= 0; i--) {
-      if (messages[i].role === 'user') return messages[i].blocks
-    }
-    return null
-  }, [messages])
+  const lastUserBlocks = useLastUserBlocks(sessionId, isVisible)
   const lastUserText = lastUserBlocks ? messageText(lastUserBlocks) : ''
   const canRetryLastUserTurn = Boolean(
     lastUserBlocks?.some((b) => b.type !== 'text' || (b.text ?? '').trim().length > 0)
@@ -747,42 +733,14 @@ export function AgentChatPanel({
           },
     [quickChat, session, projects]
   )
-  const reloadMark = useAcpStore((s) => s.agentReloadMarks?.[sessionId] ?? null)
-  const timeline = useMemo(() => {
-    const items = consolidateThoughtGroups(buildTimeline(messages, toolCalls, agentSwitches))
-    // The worktree-creation progress row is a first-class timeline item
-    // injected right after the FIRST user message (index 0 when no user
-    // message exists — restart-without-prompt launches). `groupTurnActivity`
-    // emits it top-level like a switch marker. The row lives for the
-    // session's lifetime: `worktreeProgressId` and the op record are
-    // deliberately retained (never persisted) so the done row keeps rendering.
-    const progressId = session?.worktreeProgressId
-    if (progressId) {
-      const firstUser = items.findIndex(
-        (item) => item.kind === 'message' && item.message.role === 'user'
-      )
-      items.splice(firstUser >= 0 ? firstUser + 1 : 0, 0, {
-        kind: 'worktree',
-        key: `worktree:${progressId}`,
-        progressId
-      })
-    }
-    if (reloadMark) {
-      spliceReloadMarker(
-        items,
-        reloadMark,
-        `reload:${sessionId}:${reloadMark.afterMessageId ?? 'start'}`
-      )
-    }
-    return items
-  }, [messages, toolCalls, agentSwitches, session?.worktreeProgressId, reloadMark, sessionId])
   // Keep the bottom cue visible for the complete turn, including while thought,
   // tool, and agent-message surfaces stream their own local progress.
   // Agent work outside a prompt turn (a turn Claude Code started itself after a
   // background task finished) shows the same cue, Stop and queue as a turn.
   const showRunningIndicator = sessionTurnBusy(session ?? undefined)
   // Same rule as ChatMessageList's empty state.
-  const isEmptyChat = timeline.length === 0 && !showRunningIndicator
+  const isEmptyChat =
+    useChatTimelineEmpty(sessionId, isVisible, session?.worktreeProgressId) && !showRunningIndicator
   // The first-send morph (chat-start-morph.tsx) switches at once under reduced motion.
   const reducedMotion = useReducedMotion() ?? false
 
@@ -819,12 +777,10 @@ export function AgentChatPanel({
   // floats below the plan bar with no gutter, so it never shifts the layout.
   const [statusRailShown, setStatusRailShown] = useState(false)
   const statusRail = session ? (
-    <ChatStatusChips
+    <LiveChatStatusChips
       sessionId={session.id}
       cwd={session.cwd}
       projectId={session.projectId}
-      toolCalls={toolCalls}
-      messages={messages}
       turnActive={session.activeTurn}
       hideChanges={quickChat}
       onOpenGitChanges={
@@ -846,34 +802,28 @@ export function AgentChatPanel({
   // mounted; the "Resuming chat…" strip covers the reconnect instead. So does
   // a chat that started here on a launch placeholder: it is already on screen,
   // and the preload would remount the composer empty (#1941).
+  // A failed or stalled restore shows Retry even while the restore preload is
+  // still marked: a history fetch that never settles keeps that mark, and the
+  // watchdog's error must not sit behind the preload.
+  if (!session && rehydrateError) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
+        <div className="max-w-md space-y-1 px-6 text-center">
+          <div className="text-foreground">Failed to restore chat.</div>
+          <div className="break-words text-xs text-muted-foreground">{rehydrateError}</div>
+        </div>
+        <Button type="button" variant="outline" size="sm" onClick={retryRehydrate}>
+          Retry
+        </Button>
+      </div>
+    )
+  }
+
   if (isRestoringChat && !(session && (autoResumeActive || adoptedLaunch))) {
     return <ChatRestorePreload />
   }
 
   if (!session) {
-    if (rehydrateError) {
-      return (
-        <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
-          <div className="max-w-md space-y-1 px-6 text-center">
-            <div className="text-foreground">Failed to restore chat.</div>
-            <div className="break-words text-xs text-muted-foreground">{rehydrateError}</div>
-          </div>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              // A manual Retry is the sanctioned re-attempt — clear the
-              // attempt marker too, else the loop guard swallows this open.
-              attemptedReopenRef.current = null
-              setRehydrateError(null)
-            }}
-          >
-            Retry
-          </Button>
-        </div>
-      )
-    }
     if (isOpeningHistory || hasHistoryEntry || isLaunchPlaceholderSessionId(sessionId)) {
       return <ChatRestorePreload />
     }
@@ -1066,9 +1016,10 @@ export function AgentChatPanel({
         hero={<ChatEmptyState sessionId={session.id} />}
       >
         <SkillFilesProvider projectRoot={skillsProjectRoot}>
-          <ChatMessageList
-            items={timeline}
+          <ChatTimelineView
             sessionId={session.id}
+            isVisible={isVisible}
+            worktreeProgressId={session.worktreeProgressId}
             showRunningIndicator={showRunningIndicator}
             filePathContext={filePathContext}
             onEditMessage={seedComposer}
@@ -1104,10 +1055,24 @@ export function AgentChatPanel({
           </div>
         </div>
       )}
+      {!isClosed && drivesComu && (
+        <div className={`${CHAT_GUTTER_X} pt-2`}>
+          <div className="mx-auto w-full max-w-3xl">
+            <ComuAgentIndicator sessionId={sessionId} />
+          </div>
+        </div>
+      )}
       {showBrowserConsentCard && (
         <div className={`${CHAT_GUTTER_X} pb-2 pt-3`}>
           <div className="mx-auto w-full max-w-3xl">
             <BrowserConsentCard consent={pendingBrowserConsent} />
+          </div>
+        </div>
+      )}
+      {showComuConsentCard && pendingComuConsent != null && (
+        <div className={`${CHAT_GUTTER_X} pb-2 pt-3`}>
+          <div className="mx-auto w-full max-w-3xl">
+            <ComuConsentCard consent={pendingComuConsent} />
           </div>
         </div>
       )}
@@ -1230,16 +1195,14 @@ export function AgentChatPanel({
   )
 
   return (
-    <SubagentSurfaceProvider
+    <LiveSubagentSurface
       sessionId={session.id}
       agentId={session.agentId}
-      toolCalls={toolCalls}
-      messages={messages}
       turnActive={session.activeTurn}
       filePathContext={filePathContext}
       isVisible={isVisible}
     >
       {chat}
-    </SubagentSurfaceProvider>
+    </LiveSubagentSurface>
   )
 }

@@ -136,6 +136,8 @@ export interface ConversationContexts {
   gaps: ReadonlyMap<string, TranscriptGap>
   /** Set when the send mentions canvas layers: why a ref (keyed by its ids) has no details. */
   canvasGaps?: ReadonlyMap<string, CanvasGap>
+  /** Set when the send mentions notes: the ids that still exist (a deleted note's pill is dropped). */
+  liveNoteIds?: ReadonlySet<string>
 }
 
 export async function resolveConversationContexts(

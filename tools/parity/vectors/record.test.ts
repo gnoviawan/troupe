@@ -19,6 +19,7 @@ import {
   type Vector,
   writeOut
 } from './record'
+import { snapshotMock, writeSnapshots } from './stores/snapshot-mock'
 
 const lib = '../../../src/renderer/lib'
 
@@ -107,6 +108,7 @@ vi.mock(`${lib}/api`, async (importOriginal) => {
 })
 
 function writeRecord(key: string, record: Record<string, unknown>, immediate: boolean) {
+  if (snapshotMock.active && key.startsWith('snapshots/')) return writeSnapshots(key, record)
   if (key === 'settings/app') {
     emit({ kind: 'writeSettings', record, immediate })
     return { success: true, data: undefined }
@@ -192,6 +194,16 @@ vi.mock(`${lib}/git-api`, async (importOriginal) => {
     realGitApi: actual.gitApi
   }
 })
+// The GitHub store's host calls answer the vector's `context.github` queue.
+vi.mock(`${lib}/github-api`, async (importOriginal) => {
+  const { githubCall, GITHUB_OPS } = await import('./stores/github-mock')
+  // `realGithubApi` is the web client's own facade, for the route vectors.
+  const actual = await importOriginal<{ githubApi: object }>()
+  return {
+    githubApi: Object.fromEntries(GITHUB_OPS.map((op) => [op, githubCall(op)])),
+    realGithubApi: actual.githubApi
+  }
+})
 vi.mock(`${lib}/worktree-reconciler`, async (importOriginal) => ({
   ...(await importOriginal<object>()),
   reconcileWorktreeOwnerOf: (cwd: string) => {
@@ -203,11 +215,16 @@ vi.mock(`${lib}/worktree-reconciler`, async (importOriginal) => ({
 vi.mock('sonner', async (importOriginal) => {
   const actual = await importOriginal<typeof import('sonner')>()
   const { gitMock } = await import('./stores/git-mock')
+  const { snapshotMock } = await import('./stores/snapshot-mock')
   const error = (message: unknown) =>
     gitMock.active
       ? emit({ kind: 'toast', level: 'error', message })
       : actual.toast.error(String(message))
-  return { ...actual, toast: Object.assign(actual.toast, { error }) }
+  const warning = (message: unknown) =>
+    snapshotMock.active
+      ? emit({ kind: 'toast', level: 'warning', message })
+      : actual.toast.warning(String(message))
+  return { ...actual, toast: Object.assign(actual.toast, { error, warning }) }
 })
 
 const { workspaceRecorder, workspaceScenarios } = await import('./stores/workspace')
@@ -222,6 +239,36 @@ const { gitRoutesRecorder, gitRoutesScenarios } = await import('./stores/git-rou
 const { appSettingsRecorder, appSettingsScenarios } = await import('./stores/app-settings')
 const { settingsRoutesRecorder, settingsRoutesScenarios } = await import('./stores/settings-routes')
 const { paletteRecorder, paletteScenarios } = await import('./stores/palette')
+const { githubRecorder, githubScenarios, githubRoutesRecorder, githubRoutesScenarios } =
+  await import('./stores/github')
+const { realGithubApi } = (await import(`${lib}/github-api`)) as unknown as {
+  realGithubApi: Record<string, (...args: unknown[]) => unknown>
+}
+const { terminalProfilesRecorder, terminalProfilesScenarios } = await import(
+  './stores/terminal-profiles'
+)
+const { projectSettingsRecorder, projectSettingsScenarios } = await import(
+  './stores/project-settings'
+)
+const { mcpServersRecorder, mcpServersScenarios } = await import('./stores/mcp-servers')
+const { snapshotsRecorder, snapshotsScenarios } = await import('./stores/snapshots')
+const { sshRecorder, sshScenarios } = await import('./stores/ssh')
+const { setupRecorder, setupScenarios } = await import('./stores/setup')
+const { bugReportRecorder, bugReportScenarios } = await import('./stores/bug-report')
+const { subagentsRecorder, subagentsScenarios } = await import('./stores/subagents')
+const { accountsRecorder, accountsScenarios } = await import('./stores/accounts')
+const { browserSessionRecorder, browserSessionScenarios } = await import('./stores/browser-session')
+const { browserControlRecorder, browserControlScenarios } = await import('./stores/browser-control')
+const { selectorRecorder, selectorScenarios } = await import('./stores/selector')
+const {
+  automationDraftRecorder,
+  automationDraftScenarios,
+  automationRunRecorder,
+  automationRunScenarios,
+  automationRoutesRecorder,
+  automationRoutesScenarios
+} = await import('./stores/automations')
+const { webAutomationTransport } = await import(`${lib}/automation-api`)
 const { realGitApi } = (await import(`${lib}/git-api`)) as unknown as {
   realGitApi: Record<string, (...args: unknown[]) => unknown>
 }
@@ -237,7 +284,29 @@ const STORES: Array<[StoreRecorder, Scenario[]]> = [
   [gitRoutesRecorder(realGitApi), gitRoutesScenarios],
   [appSettingsRecorder, appSettingsScenarios],
   [settingsRoutesRecorder(), settingsRoutesScenarios],
-  [paletteRecorder, paletteScenarios]
+  [paletteRecorder, paletteScenarios],
+  [terminalProfilesRecorder, terminalProfilesScenarios],
+  [projectSettingsRecorder, projectSettingsScenarios],
+  [mcpServersRecorder, mcpServersScenarios],
+  [snapshotsRecorder, snapshotsScenarios],
+  [sshRecorder, sshScenarios],
+  [setupRecorder, setupScenarios],
+  [bugReportRecorder, bugReportScenarios],
+  [githubRecorder, githubScenarios],
+  [githubRoutesRecorder(realGithubApi), githubRoutesScenarios],
+  [automationDraftRecorder, automationDraftScenarios],
+  [automationRunRecorder, automationRunScenarios],
+  [
+    automationRoutesRecorder(
+      webAutomationTransport as unknown as Record<string, (...args: unknown[]) => unknown>
+    ),
+    automationRoutesScenarios
+  ],
+  [subagentsRecorder, subagentsScenarios],
+  [accountsRecorder, accountsScenarios],
+  [browserSessionRecorder, browserSessionScenarios],
+  [browserControlRecorder, browserControlScenarios],
+  [selectorRecorder, selectorScenarios]
 ]
 
 const write = process.env.RECORD_VECTORS === '1'
@@ -251,6 +320,7 @@ describe('test vectors', () => {
       const recorded: Vector[] = []
       for (const scenario of scenarios) recorded.push(await recordVector(recorder, scenario))
       gitMock.active = false
+      snapshotMock.active = false
       for (const file of ['parity-vectors.yml', 'rune.yml'] as const) {
         expect(sourcesOutsideWorkflow(recorder.sources, file), `${file} paths`).toEqual([])
       }

@@ -195,6 +195,11 @@ vi.mock(`${renderer}/lib/browser-policy-api`, async (importOriginal) => ({
   publishBrowserPolicyChange: (payload: unknown) =>
     emit({ kind: 'publishBrowserPolicyChange', payload })
 }))
+vi.mock(`${renderer}/lib/comu-policy-api`, async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  requestComuPolicyResync: () => emit({ kind: 'requestComuPolicyResync' }),
+  publishComuPolicyChange: (payload: unknown) => emit({ kind: 'publishComuPolicyChange', payload })
+}))
 vi.mock(`${renderer}/lib/automation-api`, async (importOriginal) => ({
   ...(await importOriginal<object>()),
   requestAutomationResync: () => emit({ kind: 'requestAutomationResync' }),

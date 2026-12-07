@@ -1,0 +1,104 @@
+//! A file link in a chat reply (`TermulFilePathButton` / `openFilePathFromTerminal`): resolved
+//! only under the chat's folder or its project's root (`model::file_links`), then checked on
+//! the host (`GET /fs/info`, `GET /fs/read` when the info route is refused) before an editor
+//! tab opens. A failure shows React's toast.
+
+use client::http::HttpError;
+use model::file_links::{self, Answer, Failure, Probe, Step};
+use serde_json::Value;
+
+use crate::State;
+use crate::host::Fetch;
+
+impl State {
+    /// The folders a link of `session` may resolve under: the chat's folder, then its
+    /// project's root (else the chat's folder again). A quick chat, or no chat, has none; the
+    /// active project never stands in for a chat's own.
+    pub(crate) fn file_link_roots(&self, session: Option<&str>) -> (Option<String>, Option<String>) {
+        let Some(id) = session else { return (None, None) };
+        // The live session's metadata first (a chat started here may not be listed yet), then
+        // the persisted row.
+        let live = self.chat.acp.sessions.get(id).map(|s| &s.rest);
+        let live_str = |key: &str| live.and_then(|r| r.get(key)).and_then(Value::as_str).map(str::to_owned);
+        let listed = self.chats.get(id);
+        if live.is_none() && listed.is_none() {
+            return (None, None);
+        }
+        let kind = live_str("kind").or_else(|| listed.and_then(|c| c.kind.clone()));
+        let project_id = live_str("projectId").or_else(|| listed.and_then(|c| c.project_id.clone())).filter(|p| !p.is_empty());
+        // A quick chat, or one with no project: no folder to open from.
+        if kind.as_deref() == Some("quick") || project_id.is_none() {
+            return (None, None);
+        }
+        let cwd = live_str("cwd").or_else(|| listed.and_then(|c| c.cwd.clone())).filter(|c| !c.trim().is_empty());
+        let project = project_id.as_deref().and_then(|id| self.projects.store.projects.iter().find(|p| p.id == id));
+        let root = project.and_then(|p| p.path.clone()).filter(|p| !p.trim().is_empty()).or_else(|| cwd.clone());
+        (cwd, root)
+    }
+
+    /// A file link in a reply of `session`: check its candidates on the host, then open the
+    /// first that is a file.
+    pub fn open_file_link(&mut self, session: Option<&str>, path: &str) {
+        log::info!("[chat] open file link");
+        let (cwd, root) = self.file_link_roots(session);
+        let paths = match file_links::candidates(path, cwd.as_deref(), root.as_deref()) {
+            Ok(paths) => paths,
+            Err(failure) => return self.file_link_failed(path, failure),
+        };
+        let (probe, step) = Probe::start(paths);
+        let request = self.chat.next_file_link;
+        self.chat.next_file_link += 1;
+        self.chat.file_links.insert(request, (path.to_owned(), probe));
+        self.file_link_step(request, step);
+    }
+
+    fn file_link_step(&mut self, request: u64, step: Step) {
+        let url = match &step {
+            Step::Info(path) => format!("/fs/info?path={}", ui::composer::encode_query(path)),
+            Step::Read(path) => format!("/fs/read?path={}", ui::composer::encode_query(path)),
+            Step::Open(path) => {
+                self.chat.file_links.remove(&request);
+                let path = path.clone();
+                return self.open_file(&path);
+            }
+            Step::Fail(failure) => {
+                let failure = *failure;
+                if let Some((raw, _)) = self.chat.file_links.remove(&request) {
+                    self.file_link_failed(&raw, failure);
+                }
+                return;
+            }
+        };
+        match &mut self.host {
+            Some(host) => host.fetch(url, Fetch::FileLink(request)),
+            None => {
+                self.chat.file_links.remove(&request);
+                self.toast_error("Failed to open file from chat.", "");
+            }
+        }
+    }
+
+    /// The host's answer for a link's current candidate.
+    pub(crate) fn file_link_answered(&mut self, request: u64, result: Result<Value, HttpError>) {
+        let Some((_, probe)) = self.chat.file_links.get_mut(&request) else { return };
+        let reading = probe.reading();
+        let answer = match (reading, result) {
+            (false, Ok(info)) => match info.get("type").and_then(Value::as_str) {
+                Some("file") => Answer::File,
+                _ => Answer::Folder,
+            },
+            (false, Err(HttpError::Refused { code, .. })) if code == "FORBIDDEN" => Answer::Forbidden,
+            (false, Err(_)) => Answer::Missing,
+            (true, Ok(_)) => Answer::ReadOk,
+            (true, Err(HttpError::Refused { message, .. })) => file_links::read_failure(&message),
+            (true, Err(e)) => file_links::read_failure(&e.to_string()),
+        };
+        let step = probe.answer(answer);
+        self.file_link_step(request, step);
+    }
+
+    fn file_link_failed(&mut self, raw: &str, failure: Failure) {
+        log::info!("[chat] file link not opened: {failure:?}");
+        self.toast_error(&file_links::message(raw, failure), "");
+    }
+}

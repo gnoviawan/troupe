@@ -36,6 +36,23 @@ describe('DiffPreview', () => {
     expect(container.textContent).toContain('const b = 3')
   })
 
+  it('paints a remounted card in color on its first render', async () => {
+    const remountDiff = { ...diff, newText: 'const a = 1\nconst b = 4\n' }
+    const first = render(<DiffPreview diff={remountDiff} />)
+    await waitFor(() => {
+      const colored = [...first.container.querySelectorAll('span')].filter((span) =>
+        span.style.getPropertyValue('--dtok')
+      )
+      expect(colored.length).toBeGreaterThan(0)
+    })
+    first.unmount()
+    const again = render(<DiffPreview diff={remountDiff} />)
+    const colored = [...again.container.querySelectorAll('span')].filter((span) =>
+      span.style.getPropertyValue('--dtok')
+    )
+    expect(colored.length).toBeGreaterThan(0)
+  })
+
   it('renders gap markers without numbers', () => {
     const base = Array.from({ length: 30 }, (_, i) => `line ${i}`)
     const oldText = base.join('\n')

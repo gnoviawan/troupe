@@ -18,8 +18,10 @@ const {
   mockOpenTerminalAtCwd,
   mockCopyBase64PngToClipboard,
   mockCropBase64Png,
-  mockOcclusionPreview
+  mockOcclusionPreview,
+  mockCopyText
 } = vi.hoisted(() => ({
+  mockCopyText: vi.fn().mockResolvedValue(true),
   annotationListeners: [] as Array<(p: AgentationCreatedPayload) => void>,
   updatedListeners: [] as Array<(p: AgentationUpdatedPayload) => void>,
   actionListeners: [] as Array<(p: AgentationActionPayload) => void>,
@@ -48,6 +50,10 @@ vi.mock('@/lib/browser-screenshot', async () => {
     copyBase64PngToClipboard: (...args: unknown[]) => mockCopyBase64PngToClipboard(...args)
   }
 })
+
+vi.mock('@/lib/copy-text', () => ({
+  copyText: (...args: unknown[]) => mockCopyText(...args)
+}))
 
 vi.mock('@/lib/terminal-spawn', () => ({
   openTerminalAtCwd: (...args: unknown[]) => mockOpenTerminalAtCwd(...args)
@@ -98,6 +104,7 @@ describe('BrowserPanel', () => {
     mockOpenTerminalAtCwd.mockClear()
     mockCopyBase64PngToClipboard.mockClear()
     mockCropBase64Png.mockClear()
+    mockCopyText.mockClear()
     mockOcclusionPreview.current = null
     useBrowserSessionStore.setState({ tabs: new Map(), recentUrls: [] })
     useProjectStore.setState({
@@ -243,7 +250,7 @@ describe('BrowserPanel', () => {
 
     // Deleting a single pending item syncs both overlay clear and Rust SQLite delete
     const { browserTabAnnotationCmd, browserAnnotationsSync } = await import('@/lib/browser-api')
-    fireEvent.click(screen.getByLabelText('View 1 pending comments'))
+    fireEvent.click(screen.getByLabelText('View 1 pending annotations'))
     fireEvent.click(screen.getByLabelText('Remove comment 1'))
     expect(browserTabAnnotationCmd).toHaveBeenCalledWith('tab-1', {
       type: 'clear',
@@ -333,7 +340,90 @@ describe('BrowserPanel', () => {
     await waitFor(() => expect(browserTabInjectAgentation).toHaveBeenCalledWith('tab-1'))
   })
 
-  it('copies area screenshot to clipboard without queuing into Send to chat and exits standalone mode', async () => {
+  it('mirrors placed ruler guides and copies them without a comment', async () => {
+    const { browserTabAnnotationCmd } = await import('@/lib/browser-api')
+    useBrowserSessionStore.getState().createTab('tab-1', 'http://localhost:3000/')
+    useBrowserSessionStore.getState().setAnnotateMode('tab-1', true)
+    useBrowserSessionStore.getState().setAnnotateTool('tab-1', 'ruler')
+
+    render(
+      <TooltipProvider>
+        <BrowserPanel browserTabId="tab-1" isVisible />
+      </TooltipProvider>
+    )
+
+    const copyButton = screen.getByTestId('annotation-copy-button') as HTMLButtonElement
+    expect(copyButton.disabled).toBe(true)
+
+    act(() => {
+      actionListeners[0]?.({
+        tabId: 'tab-1',
+        output: JSON.stringify({
+          kind: 'guides_changed',
+          tabId: 'tab-1',
+          guides: [
+            { id: 'g1', axis: 'vertical', positionPx: 24, commented: false },
+            { id: 'g2', axis: 'vertical', positionPx: 64, deltaPx: 3, commented: false },
+            { id: 'bad', axis: 'diagonal', positionPx: 1 }
+          ]
+        })
+      })
+    })
+
+    expect(useBrowserSessionStore.getState().getTab('tab-1')?.rulerGuides).toEqual([
+      { id: 'g1', axis: 'vertical', positionPx: 24, commented: false },
+      { id: 'g2', axis: 'vertical', positionPx: 64, deltaPx: 3, commented: false }
+    ])
+
+    // An older snapshot of the same overlay stream arriving late is ignored.
+    const snapshot = (revision: number, positionPx: number) =>
+      act(() => {
+        actionListeners[0]?.({
+          tabId: 'tab-1',
+          output: JSON.stringify({
+            kind: 'guides_changed',
+            tabId: 'tab-1',
+            stream: 'gs-1',
+            revision,
+            guides: [{ id: 'g1', axis: 'vertical', positionPx, commented: false }]
+          })
+        })
+      })
+    snapshot(3, 30)
+    snapshot(2, 99)
+    expect(useBrowserSessionStore.getState().getTab('tab-1')?.rulerGuides?.[0].positionPx).toBe(30)
+    // Restore the two-guide set the rest of this test copies.
+    snapshot(4, 24)
+    act(() => {
+      useBrowserSessionStore.getState().setRulerGuides('tab-1', [
+        { id: 'g1', axis: 'vertical', positionPx: 24, commented: false },
+        { id: 'g2', axis: 'vertical', positionPx: 64, deltaPx: 3, commented: false }
+      ])
+    })
+    expect(copyButton.disabled).toBe(false)
+
+    fireEvent.click(copyButton)
+    await waitFor(() => expect(mockCopyText).toHaveBeenCalledTimes(1))
+    const copied = mockCopyText.mock.calls[0][0] as string
+    expect(copied).toContain('Page annotations (2 items) on http://localhost:3000/')
+    expect(copied).toContain('[Guide vertical x = 24px]')
+    expect(copied).toContain('[Guide vertical x = 64px] (+3px off)')
+    expect(copied).toContain('- x 24px → 64px: 40px')
+    expect(screen.queryByText(/send to chat/i)).toBeNull()
+
+    // A guide can be dropped from the copy queue; the overlay removes it too.
+    fireEvent.click(screen.getByLabelText('View 2 pending annotations'))
+    fireEvent.click(screen.getByLabelText('Remove guide 1'))
+    expect(browserTabAnnotationCmd).toHaveBeenCalledWith('tab-1', { type: 'clear', ids: ['g1'] })
+    expect(
+      useBrowserSessionStore
+        .getState()
+        .getTab('tab-1')
+        ?.rulerGuides?.map((g) => g.id)
+    ).toEqual(['g2'])
+  })
+
+  it('copies area screenshot to clipboard without queuing an annotation and exits standalone mode', async () => {
     const { browserTabAnnotationCmd } = await import('@/lib/browser-api')
     useBrowserSessionStore.getState().createTab('tab-1', 'https://absenin.id')
     useBrowserSessionStore.getState().setAnnotateMode('tab-1', true)
@@ -360,12 +450,226 @@ describe('BrowserPanel', () => {
     })
 
     await waitFor(() => expect(mockCopyBase64PngToClipboard).toHaveBeenCalledWith('CROPPED=='))
+    expect(browserTabAnnotationCmd).toHaveBeenCalledWith('tab-1', {
+      type: 'set_capture_hidden',
+      hidden: true
+    })
+    expect(browserTabAnnotationCmd).toHaveBeenCalledWith('tab-1', {
+      type: 'set_capture_hidden',
+      hidden: false
+    })
     expect(useBrowserSessionStore.getState().getTab('tab-1')?.pendingAnnotations).toHaveLength(0)
     expect(useBrowserSessionStore.getState().getTab('tab-1')?.annotateMode).toBe(false)
+    expect(useBrowserSessionStore.getState().getTab('tab-1')?.lastScreenshotCopiedAt).toBeDefined()
     expect(browserTabAnnotationCmd).toHaveBeenCalledWith('tab-1', {
       type: 'set_active',
       active: false
     })
+  })
+
+  it('scopes area-capture cleanup by capture token so late completion cannot cancel a newer capture', async () => {
+    const { browserTabScreenshot } = await import('@/lib/browser-api')
+    let resolveFirstShot:
+      | ((v: { success: true; data: { base64: string; mimeType: string } }) => void)
+      | null = null
+    vi.mocked(browserTabScreenshot).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFirstShot = resolve
+        })
+    )
+
+    useBrowserSessionStore.getState().createTab('tab-1', 'https://absenin.id')
+    useBrowserSessionStore.getState().setAnnotateMode('tab-1', true)
+    useBrowserSessionStore.getState().setAnnotateTool('tab-1', 'screenshot-area')
+    useBrowserSessionStore.getState().setStandaloneScreenshotArea('tab-1', true)
+    useBrowserSessionStore.getState().bumpScreenshotAreaToken('tab-1')
+
+    render(
+      <TooltipProvider>
+        <BrowserPanel browserTabId="tab-1" isVisible />
+      </TooltipProvider>
+    )
+
+    act(() => {
+      actionListeners[0]?.({
+        tabId: 'tab-1',
+        output: JSON.stringify({
+          kind: 'screenshot_area',
+          tabId: 'tab-1',
+          rect: { x: 10, y: 20, width: 100, height: 80 }
+        })
+      })
+    })
+
+    await waitFor(() => expect(resolveFirstShot).not.toBeNull())
+
+    // User starts a second area capture before the first screenshot resolves
+    act(() => {
+      useBrowserSessionStore.getState().bumpScreenshotAreaToken('tab-1')
+    })
+
+    await act(async () => {
+      resolveFirstShot?.({ success: true, data: { base64: 'AA==', mimeType: 'image/png' } })
+      await Promise.resolve()
+    })
+
+    await waitFor(() => expect(mockCopyBase64PngToClipboard).toHaveBeenCalledWith('CROPPED=='))
+    // Second capture remains active and undisturbed
+    expect(useBrowserSessionStore.getState().getTab('tab-1')?.annotateMode).toBe(true)
+    expect(useBrowserSessionStore.getState().getTab('tab-1')?.standaloneScreenshotArea).toBe(true)
+  })
+
+  it('removes guide annotations on annotations_removed action and clears pending annotations across cross-origin navigation', async () => {
+    const { browserAnnotationsSync } = await import('@/lib/browser-api')
+    useBrowserSessionStore.getState().createTab('tab-1', 'https://absenin.id')
+    useBrowserSessionStore.getState().setAnnotateMode('tab-1', true)
+    useBrowserSessionStore.getState().addPendingAnnotation('tab-1', {
+      id: 'ann-g1',
+      kind: 'guide',
+      element: 'Vertical guide',
+      elementPath: 'div.hero',
+      comment: 'Align'
+    })
+    useBrowserSessionStore.getState().addPendingAnnotation('tab-1', {
+      id: 'ann-keep',
+      kind: 'feedback',
+      element: 'h1',
+      elementPath: 'h1',
+      comment: 'Keep until navigation'
+    })
+
+    render(
+      <TooltipProvider>
+        <BrowserPanel browserTabId="tab-1" isVisible />
+      </TooltipProvider>
+    )
+
+    act(() => {
+      actionListeners[0]?.({
+        tabId: 'tab-1',
+        output: JSON.stringify({
+          kind: 'annotations_removed',
+          tabId: 'tab-1',
+          ids: ['ann-g1']
+        })
+      })
+    })
+
+    expect(
+      useBrowserSessionStore
+        .getState()
+        .getTab('tab-1')
+        ?.pendingAnnotations.map((a) => a.id)
+    ).toEqual(['ann-keep'])
+    expect(browserAnnotationsSync).toHaveBeenCalledWith('delete', ['ann-g1'])
+
+    // Navigating to another origin clears stale pending annotations from the previous site
+    act(() => {
+      useBrowserSessionStore.getState().updateUrl('tab-1', 'http://127.0.0.1:18765/')
+    })
+    expect(useBrowserSessionStore.getState().getTab('tab-1')?.pendingAnnotations).toHaveLength(0)
+  })
+
+  it('skips appending an annotation if annotations_removed arrives while its crop screenshot is in flight', async () => {
+    const { browserTabScreenshot } = await import('@/lib/browser-api')
+    let resolveShot:
+      | ((v: { success: true; data: { base64: string; mimeType: string } }) => void)
+      | null = null
+    vi.mocked(browserTabScreenshot).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveShot = resolve
+        })
+    )
+
+    useBrowserSessionStore.getState().createTab('tab-1', 'https://absenin.id')
+    useBrowserSessionStore.getState().setAnnotateMode('tab-1', true)
+
+    render(
+      <TooltipProvider>
+        <BrowserPanel browserTabId="tab-1" isVisible />
+      </TooltipProvider>
+    )
+
+    act(() => {
+      annotationListeners[0]?.({
+        id: 'ann-in-flight',
+        tabId: 'tab-1',
+        url: 'https://absenin.id',
+        kind: 'guide',
+        element: 'Vertical guide',
+        elementPath: 'div.hero',
+        comment: 'Deleted before crop finishes'
+      })
+    })
+    await waitFor(() => expect(resolveShot).not.toBeNull())
+
+    act(() => {
+      actionListeners[0]?.({
+        tabId: 'tab-1',
+        output: JSON.stringify({
+          kind: 'annotations_removed',
+          tabId: 'tab-1',
+          ids: ['ann-in-flight']
+        })
+      })
+    })
+
+    await act(async () => {
+      resolveShot?.({ success: true, data: { base64: 'AA==', mimeType: 'image/png' } })
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    expect(useBrowserSessionStore.getState().getTab('tab-1')?.pendingAnnotations).toHaveLength(0)
+  })
+
+  it('discards an in-flight annotation completion if the tab navigates to a different page before crop finishes', async () => {
+    const { browserTabScreenshot } = await import('@/lib/browser-api')
+    let resolveShot:
+      | ((v: { success: true; data: { base64: string; mimeType: string } }) => void)
+      | null = null
+    vi.mocked(browserTabScreenshot).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveShot = resolve
+        })
+    )
+
+    useBrowserSessionStore.getState().createTab('tab-1', 'https://absenin.id/pricing')
+    useBrowserSessionStore.getState().setAnnotateMode('tab-1', true)
+
+    render(
+      <TooltipProvider>
+        <BrowserPanel browserTabId="tab-1" isVisible />
+      </TooltipProvider>
+    )
+
+    act(() => {
+      annotationListeners[0]?.({
+        id: 'ann-old-page',
+        tabId: 'tab-1',
+        url: 'https://absenin.id/pricing',
+        kind: 'feedback',
+        element: 'h1',
+        elementPath: 'h1',
+        comment: 'Old page comment'
+      })
+    })
+    await waitFor(() => expect(resolveShot).not.toBeNull())
+
+    act(() => {
+      useBrowserSessionStore.getState().updateUrl('tab-1', 'https://absenin.id/about')
+    })
+
+    await act(async () => {
+      resolveShot?.({ success: true, data: { base64: 'AA==', mimeType: 'image/png' } })
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    expect(useBrowserSessionStore.getState().getTab('tab-1')?.pendingAnnotations).toHaveLength(0)
   })
 
   it('renders frozen occlusion snapshot image behind open dropdowns when provided by useBrowserWebview', () => {

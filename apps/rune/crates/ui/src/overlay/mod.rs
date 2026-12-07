@@ -46,7 +46,7 @@ use theme::Tokens;
 
 pub use command::{Command, CommandItem};
 pub use dialog::{ConfirmDialog, ConfirmVariant, Dialog, DialogKind};
-pub use floating::{HoverCard, Placement, Popover, Tooltip, at_point};
+pub use floating::{HoverCard, Placement, Popover, Tooltip, at_anchor, at_point};
 pub use menu::{Menu, MenuEntry, MenuItem};
 pub use mobile_sheet::{MobileSheet, SheetDrag, SheetRelease};
 pub use modal::Modal;

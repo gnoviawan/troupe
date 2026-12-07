@@ -34,14 +34,14 @@ export function GroupContextMenuContent({
   return (
     <ContextMenuContent className="w-56">
       <ContextMenuItem onSelect={() => onStartRename(group)}>
-        <Edit className="mr-2 size-3.5" /> Rename group
+        <Edit className="size-3.5" /> Rename group
       </ContextMenuItem>
       <ContextMenuItem onSelect={() => onOpenColorPicker(group.id, 'group')}>
-        <Palette className="mr-2 size-3.5" /> Change color
+        <Palette className="size-3.5" /> Change color
       </ContextMenuItem>
       <ContextMenuSub>
         <ContextMenuSubTrigger>
-          <Plus className="mr-2 size-3.5" /> Add project
+          <Plus className="size-3.5" /> Add project
         </ContextMenuSubTrigger>
         <ContextMenuSubContent
           data-testid="add-project-submenu"
@@ -66,16 +66,16 @@ export function GroupContextMenuContent({
           ))}
           <ContextMenuSeparator />
           <ContextMenuItem onSelect={() => onImportProject(group.id)}>
-            <FolderPlus className="mr-2 size-3.5" /> Import project…
+            <FolderPlus className="size-3.5" /> Import project…
           </ContextMenuItem>
         </ContextMenuSubContent>
       </ContextMenuSub>
       <ContextMenuSeparator />
       <ContextMenuItem onSelect={() => onConfirmDelete(group, false)}>
-        <Trash2 className="mr-2 size-3.5" /> Delete group (keep projects)
+        <Trash2 className="size-3.5" /> Delete group (keep projects)
       </ContextMenuItem>
       <ContextMenuItem variant="destructive" onSelect={() => onConfirmDelete(group, true)}>
-        <Trash2 className="mr-2 size-3.5" /> Delete group and all projects
+        <Trash2 className="size-3.5" /> Delete group and all projects
       </ContextMenuItem>
     </ContextMenuContent>
   )

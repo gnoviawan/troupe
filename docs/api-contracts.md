@@ -540,7 +540,16 @@ The class column is the request's command class, defined in `src-tauri/src/web/c
 <!-- acp-reference:ws-requests -->
 | Request | Class | Purpose |
 | --- | --- | --- |
-| `authenticate` | read | Connection handshake, not agent sign-in. Checks `protocolVersion` and the `deviceId` and `clientInstanceId` identity, then the web token when the host has a gate. |
+| `authenticate` | read | Connection handshake, not agent sign-in. Checks `protocolVersion` and the `deviceId` and `clientInstanceId` identity. A v2 signed connection then requires exactly one secret: a device credential or signed one-time `pairingCode`; legacy connections use the web token only when the host has a gate, and host-local connections may present `hostLocalToken`. Pairing redemption creates the device and returns its credential once; a same-key retry recovers the same credential for 120 seconds after the first redemption. |
+| `get_auth_status` | read | A signed device's own registry state: `{deviceId, approval, access}`. The only request a pending (not yet approved) device may make; everything else is `DEVICE_PENDING`. Legacy token and host-local connections carry no registry device and are refused `AUTH_NOT_A_DEVICE`. |
+| `pairing.create` | command | Mints a short-lived single-use pairing URL, `{access}` → `{url, expiresAt}`. Only an approved full-control device or the host-local operator may call it; view-only and legacy-token principals are refused `PAIRING_NOT_AUTHORIZED`, while pending devices are refused `DEVICE_PENDING`. Remote policy `Off` is refused `REMOTE_POLICY_OFF`, and `ViewOnly` caps the grant. The plaintext code exists only in this reply URL; the host keeps only `sha256(code)` in memory, accepts it inside the 120-second TTL, and never logs or ledgers it. Redemption attempts are rate-limited per edge-visible client address (so tunnel clients do not share the host's loopback bucket) and globally. |
+| `push.config` | read | Returns `{publicKey, supported: true}` using the persisted VAPID public key. Requires a live approved, non-revoked device. Initial key creation uses `TROUPE_VAPID_SUBJECT` (mailto/HTTPS), defaulting to `https://troupe.dev`; a persisted contact is preserved. |
+| `push.subscribe` | idempotent | Registers `{subscription: {endpoint, keys: {p256dh, auth}, expirationTime?}, origin, hideContent}` and returns `{id}`. The principal supplies deviceId. Validates endpoint, P-256/auth keys, origin, future expiration and the 8 KiB request cap; limits registration to 10/minute and 4 endpoints per device, updating an existing endpoint in place. Storage uses owner-only atomic `remote/push.json` writes with a 1 MiB total cap and Unix-millisecond timestamps. Stale generations and revoked devices are inert; revoke removes their records. |
+| `push.unsubscribe` | idempotent | Removes the calling device's subscription by `{id}` and returns `{}`. Missing ids and another device's ids both return `PUSH_NOT_FOUND`; pending or revoked devices cannot call it. |
+| `devices.list` | read | Lists public paired-device records as an array. Records contain id, name, platform, first/last seen, access, approval and revoked only — never `publicSpki`, `credentialHash`, or the approval-code hash. |
+| `devices.revoke` | idempotent | Revokes `{deviceId}` and returns `{deviceId, revoked: true}`. The registry write commits before live disconnects begin. |
+| `devices.approve` | command | Approves `{deviceId}` when its six-digit pairing approval code matches (constant time) and sets its access; returns the public device. The code is cleared by the decision and is never ledgered. |
+| `devices.reject` | idempotent | Permanently rejects a pending `{deviceId}`, clears its approval code and returns `{deviceId, rejected: true}`; repeating rejection succeeds, while an approved or revoked device is refused with a typed code. |
 | `ping` | read | Keeps the host's silent-peer watchdog fed and returns an ok reply. |
 | `spawn_agent` | create | Starts an agent subprocess, completes `initialize`, and returns the spawn metadata and the agent's capabilities. Optional `projectId` selects the Project's Claude, Codex and Antigravity Account. Optional `sessionId` names the existing chat the agent opens; a managed Claude agent then runs that chat's own Account when it has one. |
 | `kill_agent` | idempotent | Stops an agent. Every live session of the agent ends with `session_closed`. |
@@ -643,6 +652,32 @@ The class column is the request's command class, defined in `src-tauri/src/web/c
 | `canvas_mount` | idempotent | Tells the host this connection runs a project's canvas mount (`{projectId, mountSeq}`). Replies `{attached: true}`, or `{attached: false, heldElsewhere}` when the host holds no such mount for this renderer. The host then forwards agent canvas calls to the connection as `canvas_call` frames. |
 | `canvas_unmount` | idempotent | Tells the host this connection no longer runs the mount (`{projectId, mountSeq}`) and replies `{unmounted}`. The mount itself closes only through the host's save-then-close sequence. |
 | `canvas_reply` | idempotent | Answers one `canvas_call` (`{callId, mountSeq, ok}` plus a `result` or an `error`) and replies `{resolved}`. A reply to a call that is no longer waiting is ignored. A `result` too long for one message (`/ws` takes at most 16 MiB a frame and 64 MiB a message from any peer) goes as several `canvas_reply`, each with `partial: true` but the last; the host joins them (up to 256 MiB) and answers a partial one `{accepted}`, which is `false` once the call is gone or the reply passed the limit. |
+| `ssh_list_profiles` | read | Lists the saved SSH hosts (`ssh-profiles.json` in the state dir). Never carries a stored secret. |
+| `ssh_save_profile` | idempotent | Creates or replaces one host by `profile.id`. A password or passphrase sent with the save goes to the OS keychain; a host moved to another target loses its stored secrets. |
+| `ssh_delete_profile` | command, payload | Deletes one host and its keychain secrets. An unknown id fails, so a resend replays the first answer. |
+| `ssh_duplicate_profile` | command, payload | Copies one host without its secrets and answers the copy. A resend answers the same copy. |
+| `ssh_import_config` | command, payload | Imports the hosts of `~/.ssh/config` and answers the imported hosts. |
+| `ssh_inspect_key` | read | Reads one private key file's status, type and whether it is encrypted, never its contents. |
+| `ssh_list_keys` | read | Lists the private keys in `~/.ssh`. |
+| `ssh_session_open` | command, receipt-only | Connects the client-chosen `request.sessionId` to a host and adopts its shell as a terminal. The reply carries the terminal's claim, so a resend answers a receipt only; `ssh_session_list` gives a fresh claim. |
+| `ssh_session_respond_host_key` | command, payload | Answers the open host-key question of a session. `trust: true` must name the `fingerprint` the question showed. |
+| `ssh_session_cancel` | idempotent | Aborts a connect in progress. |
+| `ssh_session_close` | idempotent | Closes a session's terminal, or cancels its connect. A gone session answers ok. |
+| `ssh_session_list` | read | Lists the live sessions, each with a fresh terminal claim. |
+| `sftp_list_dir` | read | Lists one remote directory of a live session (`request.connectionId` is the session id). |
+| `sftp_realpath` | read | Resolves a remote path. |
+| `sftp_download` | command, payload | Copies a remote file to a local path; progress arrives on the `ssh` watch. |
+| `sftp_upload` | command, payload | Copies a local file to a remote path; progress arrives on the `ssh` watch. |
+| `sftp_delete` | command, payload | Deletes a remote file or empty directory. |
+| `sftp_mkdir` | command, payload | Creates a remote directory. |
+| `sftp_rename` | command, payload | Renames or moves a remote path. |
+| `sftp_read_file` | read | Reads a remote text file. |
+| `sftp_write_file` | idempotent | Replaces a remote file's contents. |
+| `sftp_create_file` | command, payload | Creates an empty remote file; an existing one fails. |
+| `listeners_status` | read | Answers the LAN listener, the tunnel and whether remote writes are allowed. The URLs carry the remote token. |
+| `listeners_set_lan` | idempotent | Starts (`{enabled: true, port?}`) or stops the LAN listener and answers the status. |
+| `listeners_set_tunnel` | idempotent | Starts or stops the tunnel and answers the status. |
+| `listeners_rotate_token` | command, receipt-only | Replaces the remote token and restarts the running listeners. The reply carries the new URLs, so a resend answers a receipt only. |
 
 ### Events
 
@@ -676,6 +711,7 @@ A session log event has one of three delivery tiers (`tier_of` in `src-tauri/src
 | `acp:agent_working` | session | Session log event (reliable). Live only. The agent started or stopped working in the session outside a prompt turn, `{agentId, sessionId, working}`. The `list_agents` summary carries the current set as `workingSessions`. |
 | `acp:background_commands` | session | Session log event (reliable). Live only. The whole list of commands the agent left running in the session, `{agentId, sessionId, revision, commands}`. Every change on the agent takes the next `revision`, so a client replaces its list only with one of a higher revision from the same agent; two lists can arrive out of order. Each command is `{toolCallId, title, command, startedAtMs, state}`, with `endedAtMs` when `state` is `ended`. A command runs from a tool call that showed `terminal_info` and reported a final status without `terminal_exit`, or from a tool call still open when its prompt turn ended. After a turn that ended with any stop reason except `cancelled`, every open call counts. After a cancel, only a call `in_progress` that showed `terminal_info` counts. After an error or a timeout, none does. A call whose permission request the host cancelled never counts, and a call opened between turns does not count at the next turn end. It ends at its `terminal_exit`, at the final status of a call left open, or at a Qwen Code `background_task_completed` chunk naming it. An ended command stays listed until the session's next prompt starts. When the session listed commands, a close sends an empty list before `session_closed`, and so do a delete and the disposal of an ephemeral session. A stopped agent drops the list without this event (`session_closed` follows). The `list_agents` summary carries the lists as `backgroundCommands: {revision, sessions}`, where `sessions` is keyed by session id and leaves out a session with no command. |
 | `acp:permission_request` | session | Session log event (reliable). Live only: never written to the durable log. A `host:` request id with `_meta.termul.origin_kind = "browser"` is a host-originated browser consent ticket with the fixed options `allow_session`, `allow_project` and `deny`. |
+| `acp:permission_resolved` | session | Session log event (reliable). Live only: never written to the durable log. A pending permission request was answered (from a UI client or Troupe MCP), `{agentId, sessionId, requestId, answeredBy?}`, so every subscribed surface drops its approval card. |
 | `acp:question_request` | session | Session log event (reliable). A structured question from the agent, including one from the host `ask_user` tool. |
 | `acp:question_cancelled` | session | Session log event (reliable). A pending question can no longer be answered. |
 | `acp:mcp_install_request` | session | Session log event (reliable). Live only. The chat approval card for `mcp_install`, `{agentId, sessionId, requestId, name, title, transport, form, consent, planId, launchDigest, error?}`. `name` is the server name that will be saved. `consent` is the same review as Settings: command, arguments, URL, environment variables, headers, host mounts, provenance, and warnings. Secret values the user types are not in the event. A subscribe reply lists the ones still waiting as `pendingMcpInstalls`. |
@@ -687,6 +723,8 @@ A session log event has one of three delivery tiers (`tier_of` in `src-tauri/src
 | `acp:local_title_generated` | session | Session log event (reliable). Durable record of a host-generated background title. Clients have no handler for it: the title reaches the UI through the `acp:session_info_update` that follows. |
 | `acp:browser_ticket_closed` | session | Session log event (reliable). Live only. A browser consent ticket was answered, timed out or withdrawn, `{sessionId, requestId, outcome}`, so every surface drops it. |
 | `acp:browser_stop_changed` | session | Session log event (reliable). Live only. Stop latched or cleared for the session, `{sessionId, stopped}`. |
+| `acp:comu_session_active` | session | Session log event (reliable). Live only. Computer Use started or ended in the session, `{sessionId, active, seq}`; `subscribe` and `recover_session_snapshot` restore current flags in `comuState`. |
+| `acp:comu_stop_changed` | session | Session log event (reliable). Live only. Computer Use Stop latched or cleared for the session, `{sessionId, stopped, seq}`; `subscribe` and `recover_session_snapshot` restore current flags in `comuState`. |
 | `acp:browser_agent_tab` | session | Session log event (reliable). The agent's browser tab opened or closed. |
 | `acp:browser_tab_updated` | session | Session log event (reliable). The tab registry's view of one of the session's agent tabs, `{tabId, url, title, loading, agentControlled, epoch}`, after an engine navigation, title or load event. |
 | `acp:browser_tab_closed` | session | Session log event (reliable). The engine destroyed one of the session's agent tabs, `{tabId}`. |
@@ -696,7 +734,7 @@ A session log event has one of three delivery tiers (`tier_of` in `src-tauri/src
 | `acp:worktree_branch_renamed` | agent | `chat_history` watch delta. The host renamed a worktree's branch. |
 | `acp:worktree_progress` | none | Plain Tauri event on the desktop only, `{progressId, line}`. The `worktree_create` command emits it while `git worktree add` runs. It never travels the relay. |
 
-The relay also sends three frames that are not `acp:*` events. They appear in `WS_EVENT_TYPES`.
+The relay also sends three delivery frames that are not `acp:*` events. They appear in `WS_EVENT_TYPES`.
 
 <!-- acp-reference:relay-frames -->
 | Frame | Purpose |
@@ -704,6 +742,10 @@ The relay also sends three frames that are not `acp:*` events. They appear in `W
 | `auth_required` | First frame of every connection, with `seq = 0`. Asks the client to send `authenticate`. |
 | `gap` | `{type: "gap", sid}` with no `seq`. Lossy events of `sid` were dropped for this connection. The client answers with `recover_session_snapshot`. |
 | `heartbeat` | `{type: "heartbeat"}` with no `seq`. The host writes one every 10 seconds. |
+
+`authChallenge` is a relay-level event (`seq = 0`) sent after `auth_required` when the host carries signed-device identity state. Its payload is `{version, hostId, publicSpki, nonce, expiresAt, carrier}`. A device signs the v2 transcript over that nonce with either its enrolled credential or the one-time pairing code.
+
+`device.paired` is a relay-level event (`sid: null, seq = 0`) rather than one of the unsequenced frame types above: `{device, approvalCode?}` is sent only to approved full-control and host-local `/ws` connections when a pairing code enrolls a device. `device` is the public projection (no public key or credential hash). The optional six-digit approval code is human-comparison material, not a credential. It belongs to the generated `WsEventType` union but not the hand-written session-event registry. `device.approved {deviceId, access}` and `device.revoked {deviceId}` use the same authorized recipient set and carry no secrets. All four `devices.*` requests are limited to approved full-control devices and host-local operators; view-only and legacy principals are refused `DEVICE_MANAGEMENT_FORBIDDEN`, while pending devices keep the `DEVICE_PENDING` gate. Revocation closes that device's sockets with close code `4001` and reason `DEVICE_REVOKED`.
 
 ### HTTP routes
 
@@ -976,6 +1018,29 @@ A host that stops on purpose closes every socket (`/ws`, `/terminal/ws` and the 
 - This is an **internal desktop IPC API**, not a third-party/public integration API.
 - The most important compatibility point is keeping Rust command payloads and shared TS types aligned.
 - Browser annotation features add an additional script-driven contract between injected page JS and native commands.
+
+### Signed device HTTP sessions
+
+`POST /api/auth/session/challenge` returns bare `{hostId, nonce, expiresAt}`.
+The base64url nonce contains 16 random bytes, an 8-byte big-endian expiry and
+a 32-byte HMAC-SHA256 tag under a memory-only startup secret. It expires after
+30 seconds and is consumed only after a valid device signature
+on one exchange. `POST /api/auth/session` accepts
+`{deviceId, credential, publicSpki, signature, nonce}`. Sign the UTF-8 transcript
+`troupe-http-auth-v1\n<hostId>\nhttp\n<nonce>\n<b64url sha256(credential)>\n<b64url sha256(publicSpki)>`
+with ECDSA P-256 SHA-256. `publicSpki` is DER SPKI encoded as unpadded
+base64url; `signature` is the 64-byte P1363 value encoded as unpadded base64url. Success returns bare
+`{session, expiresAt}`; send `Authorization: Bearer <session>` on API requests.
+Sessions are memory-only and expire after five minutes. Every request checks
+live approval/revocation. Pending, rejected and revoked devices receive typed
+`DEVICE_PENDING`, `DEVICE_REJECTED`, and `DEVICE_REVOKED` failures. Policy Off
+refuses non-loopback/proxied authentication with `REMOTE_POLICY_OFF`.
+Device access intersects deployment write permissions and administrator policy.
+Legacy bearer and host-local authorization remain available. These sessions
+are not socket credentials. Existing explicit-origin policy is unchanged;
+no wildcard credentialed CORS access is introduced. Challenge issuance stores no outstanding nonce state or per-peer quota;
+only successfully authenticated nonces are retained until expiry to prevent replay. Session exchange request bodies are
+limited to 16 KiB and a five-second read deadline.
 
 ---
 

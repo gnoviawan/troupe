@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
+  _resetDiffHighlightCacheForTesting,
   DIFF_HIGHLIGHT_MAX_CHARS,
   DIFF_HIGHLIGHT_MAX_LINES,
   highlightDiffText,
+  peekDiffHighlight,
   resolveDiffLanguage
 } from './diff-highlight'
 
@@ -62,10 +64,10 @@ describe('highlightDiffText', () => {
     const tokens = lines?.[0] ?? []
     const keyword = tokens.find((token) => token.content === 'const')
     const string = tokens.find((token) => token.content.includes('ada'))
-    expect(keyword?.dark?.toLowerCase()).toBe('#95d0cd')
-    expect(keyword?.light?.toLowerCase()).toBe('#3e7875')
-    expect(string?.dark?.toLowerCase()).toBe('#d898d8')
-    expect(string?.light?.toLowerCase()).toBe('#945995')
+    expect(keyword?.dark?.toLowerCase()).toBe('#f75f8f')
+    expect(keyword?.light?.toLowerCase()).toBe('#c41562')
+    expect(string?.dark?.toLowerCase()).toBe('#62c073')
+    expect(string?.light?.toLowerCase()).toBe('#107d32')
   })
 
   it('keeps multi-line block comments one color across lines', async () => {
@@ -107,5 +109,44 @@ describe('highlightDiffText', () => {
     const lines = await highlightDiffText('const x = 1\r\nconst y = 2\r\n', 'typescript')
     expect(lines?.[0].map((t) => t.content).join('')).toBe('const x = 1')
     expect(lines?.[1].map((t) => t.content).join('')).toBe('const y = 2')
+  })
+})
+
+describe('highlight cache', () => {
+  it('reuses one result per text, language and theme, and serves it synchronously', async () => {
+    _resetDiffHighlightCacheForTesting()
+    const text = 'const cached = 1\nexport { cached }'
+    expect(peekDiffHighlight(text, 'typescript', 'termul')).toBeUndefined()
+    const first = highlightDiffText(text, 'typescript', 'termul')
+    expect(highlightDiffText(text, 'typescript', 'termul')).toBe(first)
+    const lines = await first
+    expect(lines).not.toBeNull()
+    expect(peekDiffHighlight(text, 'typescript', 'termul')).toBe(lines)
+    // Another theme is its own entry.
+    expect(peekDiffHighlight(text, 'typescript', 'other-theme')).toBeUndefined()
+  })
+
+  it('answers plain text synchronously without caching it', () => {
+    expect(peekDiffHighlight('hello', 'plaintext')).toBeNull()
+    expect(peekDiffHighlight('hello', 'not-a-real-lang')).toBeNull()
+  })
+
+  it('evicts the least recently used texts past its bound', async () => {
+    _resetDiffHighlightCacheForTesting()
+    const texts = Array.from({ length: 100 }, (_, i) => `const v${i} = ${i}`)
+    await Promise.all(texts.map((text) => highlightDiffText(text, 'typescript', 'termul')))
+    expect(peekDiffHighlight(texts[0], 'typescript', 'termul')).toBeUndefined()
+    expect(peekDiffHighlight(texts[99], 'typescript', 'termul')).not.toBeUndefined()
+  })
+
+  it('keeps a text that is read synchronously ahead of texts nobody reads', async () => {
+    _resetDiffHighlightCacheForTesting()
+    const texts = Array.from({ length: 96 }, (_, i) => `const r${i} = ${i}`)
+    await Promise.all(texts.map((text) => highlightDiffText(text, 'typescript', 'termul')))
+    // The oldest text is shown again (a remount reads it synchronously).
+    expect(peekDiffHighlight(texts[0], 'typescript', 'termul')).not.toBeUndefined()
+    await highlightDiffText('const extra = 1', 'typescript', 'termul')
+    expect(peekDiffHighlight(texts[0], 'typescript', 'termul')).not.toBeUndefined()
+    expect(peekDiffHighlight(texts[1], 'typescript', 'termul')).toBeUndefined()
   })
 })

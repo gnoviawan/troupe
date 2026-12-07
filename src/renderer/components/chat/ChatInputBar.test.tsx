@@ -9,6 +9,7 @@ import { getAgentIconCatalog } from '@/lib/agents/agent-icon-catalog'
 import type { SupportedAcpAgentEntry } from '@/lib/agents/supported-acp-agents'
 import { SKILL_PAD_DEFAULT } from '@/lib/composer/doc-to-prompt'
 import { selectionContextToken } from '@/lib/composer/selection-context'
+import { COMPOSER_OPENS_ON_FOCUS_KEY } from '@/lib/composer-fold-flag'
 import { parseConversationEnvelope } from '@/lib/conversation-envelope'
 import { commandToken, conversationToken, fileToken, skillToken } from '@/lib/skill-tokens'
 import { ChatInputBar } from './ChatInputBar'
@@ -278,7 +279,9 @@ vi.mock('@/stores/acp-store', () => {
         ? (mockAgentConfigs.current.find((c) => c.id === agentConfigId)?.icon ?? null)
         : null,
     useSessionUsage: () => null,
-    useAcpMessages: () => [],
+    // The composer reads its chat's transcript from the store state
+    // (`messages`); the prompt history suite seeds `mockMessages`.
+    useAcpMessages: (sessionId: string) => mockMessages.current[sessionId] ?? [],
     // Story 1.8: ChatInputBar reads the global MCP server count for the
     // read-only MCP badge; Story 4 added the switcher's seams above
     // (agentConfigs/switching/arm/cancel/cancelPrompt/saveAgentConfig).
@@ -394,6 +397,10 @@ beforeEach(() => {
   // Start each test from a clean skill slate (web/no-skills default). Skill
   // tests override mockSkills.current.
   mockSkills.current = []
+  // No agent switch armed by an earlier test (an armed pill drops its effort
+  // and chevron, so a random test order could leak it into the fold tests).
+  mockSwitching.current = null
+  mockSessionAgentId.current = 'agent-1'
 })
 
 // Destroy lingering Tiptap/ProseMirror editors after each test. React's
@@ -498,12 +505,31 @@ describe('ChatInputBar config controls', () => {
   })
 
   it('working chat: the one-line text area and the dock padding', () => {
+    localStorage.setItem(COMPOSER_OPENS_ON_FOCUS_KEY, '0')
+    try {
+      const { container } = renderInputBar({})
+      const row = container.querySelector('[data-composer-row]') as HTMLElement
+      // Composer V2 raised card: 16 top, 10 bottom, 18 left, 10 right.
+      expect(row).toHaveClass('pl-[18px]', 'pr-2.5', 'pb-2.5', 'pt-4')
+      const scroll = row.querySelector('[data-composer-scroll]') as HTMLElement
+      expect(scroll.style.getPropertyValue('--composer-min-h')).toBe('26px')
+      expect(scroll.style.maxHeight).toBe('78px')
+      expect(container.firstElementChild).toHaveClass('pb-6', 'pt-3')
+      expect(container.querySelector('[data-composer-body]')).toBeNull()
+    } finally {
+      localStorage.removeItem(COMPOSER_OPENS_ON_FOCUS_KEY)
+    }
+  })
+
+  it('working chat that opens on focus: a one-line row that grows to six lines', () => {
     const { container } = renderInputBar({})
     const row = container.querySelector('[data-composer-row]') as HTMLElement
-    // Composer V2 raised card: 16 top, 10 bottom, 18 left, 10 right.
-    expect(row).toHaveClass('pl-[18px]', 'pr-2.5', 'pb-2.5', 'pt-4')
+    // useComposerFold places the editor; no padding classes on the row.
+    expect(row).toHaveClass('absolute')
+    expect(row).not.toHaveClass('pt-4')
     const scroll = row.querySelector('[data-composer-scroll]') as HTMLElement
     expect(scroll.style.getPropertyValue('--composer-min-h')).toBe('26px')
+    expect(scroll.style.maxHeight).toBe('136.5px')
     expect(container.firstElementChild).toHaveClass('pb-6', 'pt-3')
   })
 
@@ -2828,5 +2854,442 @@ describe('ChatInputBar conversation mentions', () => {
       [{ type: 'text', text: `see ${token} ` }]
     )
     expect(onSend).not.toHaveBeenCalled()
+  })
+})
+
+describe('ChatInputBar opens on focus (docked desktop)', () => {
+  function body(): HTMLElement {
+    return document.querySelector('[data-composer-body]') as HTMLElement
+  }
+  function editor(): HTMLElement {
+    const el = document.querySelector('[data-composer-editor="true"]')
+    if (!el) throw new Error('composer editor not mounted')
+    return el as HTMLElement
+  }
+  /** Focus leaves for a control outside the composer, then the fold timer runs. */
+  async function focusAway(): Promise<void> {
+    const outside = document.createElement('button')
+    document.body.appendChild(outside)
+    outside.focus()
+    fireEvent.focusOut(editor(), { relatedTarget: outside })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    outside.remove()
+  }
+  function bypassSession(): AcpSession {
+    return {
+      ...session(),
+      modes: {
+        currentModeId: 'bypassPermissions',
+        availableModes: [
+          { id: 'default', name: 'Default' },
+          { id: 'bypassPermissions', name: 'Bypass permissions' }
+        ]
+      }
+    }
+  }
+
+  beforeEach(() => {
+    persistenceStore.clear()
+    fakePersistenceApi.readFails = false
+  })
+
+  it('rests on one line with an icon-only mode chip that keeps its full name', async () => {
+    const s = bypassSession()
+    renderInputBar({ session: s, modes: s.modes })
+    await waitFor(() => expect(body()).toHaveAttribute('data-composer-body', 'rest'))
+    const chip = document.querySelector('[data-mode-risk="danger"]') as HTMLElement
+    // At rest the chip is a square icon; a risky mode keeps its warning tint.
+    expect(chip.textContent).toBe('')
+    expect(chip).toHaveAccessibleName('Bypass permissions')
+    expect(chip).toHaveAttribute('title', 'Bypass permissions')
+    expect(chip).toHaveClass('text-warning', 'bg-warning/[0.12]', 'w-7', 'px-0', 'justify-center')
+    // 28px pill, 36×40 hit area: 4px either side, 6px above and below.
+    expect(chip).toHaveClass(
+      'after:-inset-x-1',
+      'after:-inset-y-1.5',
+      '@[400px]:pointer-fine:after:-inset-y-1.5'
+    )
+    // Send stays visible (disabled) at rest.
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled()
+    // The body clips the open/fold glide (lifted only for the first-send morph).
+    expect(body()).toHaveClass('overflow-hidden')
+  })
+
+  it('opens when the editor takes focus and shows the full mode label', async () => {
+    const s = bypassSession()
+    renderInputBar({ session: s, modes: s.modes })
+    await waitFor(() => expect(body()).toHaveAttribute('data-composer-body', 'rest'))
+    fireEvent.focusIn(editor())
+    expect(body()).toHaveAttribute('data-composer-body', 'open')
+    const chip = document.querySelector('[data-mode-risk="danger"]') as HTMLElement
+    expect(chip).toHaveTextContent('Bypass permissions')
+    expect(chip).not.toHaveAttribute('aria-label')
+    expect(chip).not.toHaveAttribute('title')
+    expect(chip).not.toHaveClass('w-7')
+    // The name fades in after a 60ms delay, once the placeholder has risen.
+    expect(within(chip).getByText('Bypass permissions')).toHaveClass('animate-label-in')
+    // The warning tint widens on the same delay (a clip-path, no layout change).
+    expect(chip).toHaveClass('animate-chip-tint-in')
+    await focusAway()
+    expect(body()).toHaveAttribute('data-composer-body', 'rest')
+    expect(chip.textContent).toBe('')
+  })
+
+  it('reveals the model effort and chevron only on open', async () => {
+    renderInputBar()
+    await waitFor(() => expect(body()).toHaveAttribute('data-composer-body', 'rest'))
+    const pill = screen.getByTestId('agent-model-selector-trigger')
+    const restText = pill.textContent
+    fireEvent.focusIn(editor())
+    expect(body()).toHaveAttribute('data-composer-body', 'open')
+    const added = [...pill.querySelectorAll('span')].filter((el) =>
+      el.classList.contains('animate-label-in')
+    )
+    // The effort text (when the model has one) and the chevron slot fade in.
+    expect(added.length).toBeGreaterThan(0)
+    expect(pill.textContent?.startsWith(restText ?? '')).toBe(true)
+  })
+
+  it('shows a safe mode as a square icon at rest too', async () => {
+    renderInputBar()
+    await waitFor(() => expect(body()).toHaveAttribute('data-composer-body', 'rest'))
+    const chip = document.querySelector('[data-compact="true"]:not([data-testid])') as HTMLElement
+    expect(chip.textContent).toBe('')
+    expect(chip).toHaveClass('w-8', 'px-0', 'justify-center')
+    expect(chip.getAttribute('aria-label')).toBeTruthy()
+    expect(chip.getAttribute('title')).toBe(chip.getAttribute('aria-label'))
+  })
+
+  it('folds back when focus leaves an empty composer', async () => {
+    renderInputBar()
+    await waitFor(() => expect(body()).toHaveAttribute('data-composer-body', 'rest'))
+    fireEvent.focusIn(editor())
+    expect(body()).toHaveAttribute('data-composer-body', 'open')
+    await focusAway()
+    expect(body()).toHaveAttribute('data-composer-body', 'rest')
+  })
+
+  it('folds an open, empty composer that lost focus without a focusout on the next outside press', async () => {
+    renderInputBar()
+    await waitFor(() => expect(body()).toHaveAttribute('data-composer-body', 'rest'))
+    // fireEvent.focusIn opens it without moving real focus, the same state as
+    // an editor that went read-only or remounted while open.
+    fireEvent.focusIn(editor())
+    expect(body()).toHaveAttribute('data-composer-body', 'open')
+    expect(document.activeElement).toBe(document.body)
+    fireEvent.pointerDown(body() as HTMLElement)
+    expect(body()).toHaveAttribute('data-composer-body', 'open')
+    fireEvent.pointerDown(document.body)
+    await waitFor(() => expect(body()).toHaveAttribute('data-composer-body', 'rest'))
+  })
+
+  it('stays open with a draft after focus leaves', async () => {
+    renderInputBar()
+    await waitFor(() => expect(body()).toHaveAttribute('data-composer-body', 'rest'))
+    setComposerValue('half a thought')
+    expect(body()).toHaveAttribute('data-composer-body', 'open')
+    await focusAway()
+    expect(body()).toHaveAttribute('data-composer-body', 'open')
+  })
+
+  it('stays open when the draft is cleared by hand while focused', async () => {
+    renderInputBar()
+    await waitFor(() => expect(body()).toHaveAttribute('data-composer-body', 'rest'))
+    fireEvent.focusIn(editor())
+    setComposerValue('typo')
+    setComposerValue('')
+    expect(body()).toHaveAttribute('data-composer-body', 'open')
+  })
+
+  it('folds to one line after a send', async () => {
+    const onSend = vi.fn()
+    renderInputBar({ onSend })
+    await waitFor(() => expect(body()).toHaveAttribute('data-composer-body', 'rest'))
+    fireEvent.focusIn(editor())
+    setComposerValue('ship it')
+    const send = screen.getByRole('button', { name: 'Send message' })
+    await waitFor(() => expect(send).toBeEnabled())
+    fireEvent.click(send)
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith('ship it'))
+    await waitFor(() => expect(body()).toHaveAttribute('data-composer-body', 'rest'))
+  })
+
+  it('a press on the empty body area opens it', async () => {
+    renderInputBar()
+    await waitFor(() => expect(body()).toHaveAttribute('data-composer-body', 'rest'))
+    fireEvent.mouseDown(body())
+    expect(body()).toHaveAttribute('data-composer-body', 'open')
+  })
+
+  it('moves focus to the editor when the last attachment is removed, then folds on click-away', async () => {
+    renderInputBar({ imageCapable: true })
+    await waitFor(() => expect(body()).toHaveAttribute('data-composer-body', 'rest'))
+    const file = new File(['png'], 'shot.png', { type: 'image/png' })
+    const dataTransfer = {
+      files: [] as unknown as FileList,
+      items: [{ kind: 'file', getAsFile: () => file }]
+    } as unknown as DataTransfer
+    fireEvent.drop(screen.getByRole('textbox'), { dataTransfer })
+    await screen.findByRole('button', { name: 'shot.png' })
+    // An attachment keeps it open.
+    expect(body()).toHaveAttribute('data-composer-body', 'open')
+    const remove = screen.getByRole('button', { name: /Remove / })
+    remove.focus()
+    fireEvent.click(remove)
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'shot.png' })).toBeNull())
+    // The chip's button unmounts: focus lands on the editor, not the page.
+    await waitFor(() => expect(editor().contains(document.activeElement)).toBe(true))
+    expect(body()).toHaveAttribute('data-composer-body', 'open')
+    await focusAway()
+    expect(body()).toHaveAttribute('data-composer-body', 'rest')
+  })
+
+  it('stays on one line when the + menu closes with Escape', async () => {
+    renderInputBar()
+    await waitFor(() => expect(body()).toHaveAttribute('data-composer-body', 'rest'))
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Add to chat' }), {
+      button: 0,
+      ctrlKey: false
+    })
+    const menu = await screen.findByRole('menu')
+    fireEvent.keyDown(menu, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
+    // Focus goes back to the editor, quietly: the composer keeps its one line.
+    await waitFor(() => expect(editor().contains(document.activeElement)).toBe(true))
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    })
+    expect(body()).toHaveAttribute('data-composer-body', 'rest')
+  })
+
+  it('lands the first send of a new chat on one line as the morph starts', async () => {
+    const onSend = vi.fn()
+    const view = renderInputBar({ startScreen: true, onSend })
+    await waitFor(() =>
+      expect(document.querySelector('[data-composer-editor="true"]')).not.toBeNull()
+    )
+    fireEvent.focusIn(editor())
+    setComposerValue('first prompt')
+    const send = screen.getByRole('button', { name: 'Send message' })
+    await waitFor(() => expect(send).toBeEnabled())
+    fireEvent.click(send)
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith('first prompt'))
+    // The chat leaves the start screen: the morph's spring carries the
+    // composer straight to the one-line bar (no fold after it lands).
+    const s = session()
+    view.rerender(
+      <TooltipProvider>
+        <ChatInputBar
+          session={s}
+          busy={false}
+          disabled={false}
+          onSend={onSend}
+          onSendBlocks={vi.fn()}
+          onCancel={vi.fn()}
+          commands={[]}
+          configOptions={[]}
+          modes={s.modes}
+          onSetConfig={mockSetConfig}
+          onSetMode={mockSetMode}
+          onSetModel={mockSetModel}
+          startScreen={false}
+        />
+      </TooltipProvider>
+    )
+    expect(document.querySelector('[data-composer-morph="frame"]')).not.toBeNull()
+    expect(body()).toHaveAttribute('data-composer-body', 'rest')
+    // Nothing clips the toolbar while it travels (Send stays whole).
+    expect(body()).not.toHaveClass('overflow-hidden')
+    // The placeholder hides while it travels, then shows again as soon as the
+    // composer carries no transform (jsdom never sets one: it lands on the
+    // next frame), well before Motion reports the spring complete.
+    const row = () => document.querySelector('[data-composer-row]')
+    expect(row()).toHaveAttribute('data-composer-morphing', 'true')
+    expect(row()).not.toHaveAttribute('data-composer-settled')
+    await waitFor(() => expect(row()).toHaveAttribute('data-composer-settled', 'true'))
+    expect(row()).not.toHaveAttribute('data-composer-morphing')
+    expect(document.querySelector('[data-composer-morph="frame"]')).not.toBeNull()
+  })
+
+  it('never hides the placeholder on a normal open and fold', () => {
+    renderInputBar()
+    const row = () => document.querySelector('[data-composer-row]')
+    expect(row()).toHaveAttribute('data-composer-settled', 'true')
+    fireEvent.focusIn(editor())
+    expect(body()).toHaveAttribute('data-composer-body', 'open')
+    expect(row()).not.toHaveAttribute('data-composer-morphing')
+    fireEvent.focusOut(editor(), { relatedTarget: document.body })
+    expect(row()).not.toHaveAttribute('data-composer-morphing')
+  })
+
+  it('keeps the start screen composer open', () => {
+    renderInputBar({ startScreen: true })
+    expect(body()).toBeNull()
+  })
+})
+
+describe('ChatInputBar prompt history (ArrowUp / ArrowDown)', () => {
+  function userPrompt(id: string, text: string) {
+    return { id, role: 'user', blocks: [{ type: 'text', text }], streaming: false, timestamp: 0 }
+  }
+
+  // jsdom has no layout: ProseMirror's own ArrowUp/ArrowDown caret move reads
+  // Range rects. Empty rects let the editor-owned paths run without throwing.
+  const rangeProto = Range.prototype as Partial<Range>
+  const hadClientRects = typeof rangeProto.getClientRects === 'function'
+  const hadBoundingRect = typeof rangeProto.getBoundingClientRect === 'function'
+
+  beforeEach(() => {
+    if (!hadClientRects) rangeProto.getClientRects = () => [] as unknown as DOMRectList
+    if (!hadBoundingRect) rangeProto.getBoundingClientRect = () => new DOMRect()
+    mockMessages.current = {
+      'session-1': [
+        userPrompt('m1', 'first prompt'),
+        { id: 'a1', role: 'agent', blocks: [{ type: 'text', text: 'reply' }], streaming: false },
+        userPrompt('m2', 'second prompt')
+      ]
+    }
+  })
+  afterEach(() => {
+    mockMessages.current = {}
+    mobileRef.current = false
+    if (!hadClientRects) delete rangeProto.getClientRects
+    if (!hadBoundingRect) delete rangeProto.getBoundingClientRect
+  })
+
+  async function renderReady() {
+    renderInputBar()
+    // The persisted draft read settles before the composer takes history keys.
+    await waitFor(() => expect(getComposerValue()).toBe(''))
+  }
+
+  it('loads the newest prompt, then older ones, and shows the position', async () => {
+    await renderReady()
+
+    pressComposerKey('ArrowUp')
+    await waitFor(() => expect(getComposerValue()).toBe('second prompt'))
+    expect(screen.getByText('History 1/2')).toBeInTheDocument()
+
+    pressComposerKey('ArrowUp')
+    await waitFor(() => expect(getComposerValue()).toBe('first prompt'))
+    expect(screen.getByText('History 2/2')).toBeInTheDocument()
+
+    // The oldest entry stays put.
+    pressComposerKey('ArrowUp')
+    expect(getComposerValue()).toBe('first prompt')
+    expect(screen.getByText('History 2/2')).toBeInTheDocument()
+  })
+
+  it('walks back with ArrowDown and gives the unsent draft back past the newest prompt', async () => {
+    await renderReady()
+    setComposerValue('my draft')
+    setComposerCaret(0)
+
+    pressComposerKey('ArrowUp')
+    await waitFor(() => expect(getComposerValue()).toBe('second prompt'))
+    pressComposerKey('ArrowUp')
+    await waitFor(() => expect(getComposerValue()).toBe('first prompt'))
+
+    pressComposerKey('ArrowDown')
+    await waitFor(() => expect(getComposerValue()).toBe('second prompt'))
+    pressComposerKey('ArrowDown')
+    await waitFor(() => expect(getComposerValue()).toBe('my draft'))
+    expect(screen.queryByText(/^History \d+\/\d+$/)).not.toBeInTheDocument()
+  })
+
+  it('leaves ArrowDown to the editor while not browsing history', async () => {
+    await renderReady()
+    setComposerValue('my draft')
+
+    pressComposerKey('ArrowDown')
+    expect(getComposerValue()).toBe('my draft')
+    expect(screen.queryByText(/^History \d+\/\d+$/)).not.toBeInTheDocument()
+  })
+
+  it('keeps ArrowUp for caret movement when the caret is below the first line', async () => {
+    await renderReady()
+    setComposerValue('line one\nline two')
+    setComposerCaret('line one\nline'.length)
+
+    pressComposerKey('ArrowUp')
+    expect(getComposerValue()).toBe('line one\nline two')
+    expect(screen.queryByText(/^History \d+\/\d+$/)).not.toBeInTheDocument()
+  })
+
+  it('ignores ArrowUp with a modifier or during IME composition', async () => {
+    await renderReady()
+
+    pressComposerKey('ArrowUp', { shiftKey: true })
+    pressComposerKey('ArrowUp', { altKey: true })
+    pressComposerKey('ArrowUp', { isComposing: true })
+    expect(getComposerValue()).toBe('')
+  })
+
+  it('ends history browsing once the recalled prompt is edited', async () => {
+    await renderReady()
+
+    pressComposerKey('ArrowUp')
+    await waitFor(() => expect(getComposerValue()).toBe('second prompt'))
+    setComposerValue('second prompt, edited')
+
+    expect(screen.queryByText(/^History \d+\/\d+$/)).not.toBeInTheDocument()
+    // A new ArrowUp starts over from the newest prompt and keeps the edit as the draft.
+    setComposerCaret(0)
+    pressComposerKey('ArrowUp')
+    await waitFor(() => expect(getComposerValue()).toBe('second prompt'))
+    pressComposerKey('ArrowDown')
+    await waitFor(() => expect(getComposerValue()).toBe('second prompt, edited'))
+  })
+
+  it('keeps its prompt list while browsing and reads the new prompts on the next browse', async () => {
+    await renderReady()
+
+    pressComposerKey('ArrowUp')
+    await waitFor(() => expect(getComposerValue()).toBe('second prompt'))
+    // A queued prompt lands mid-browse: the position does not shift.
+    mockMessages.current = {
+      'session-1': [...(mockMessages.current['session-1'] ?? []), userPrompt('m3', 'third prompt')]
+    }
+    pressComposerKey('ArrowUp')
+    await waitFor(() => expect(getComposerValue()).toBe('first prompt'))
+    expect(screen.getByText('History 2/2')).toBeInTheDocument()
+
+    pressComposerKey('ArrowDown')
+    await waitFor(() => expect(getComposerValue()).toBe('second prompt'))
+    pressComposerKey('ArrowDown')
+    await waitFor(() => expect(getComposerValue()).toBe(''))
+
+    pressComposerKey('ArrowUp')
+    await waitFor(() => expect(getComposerValue()).toBe('third prompt'))
+    expect(screen.getByText('History 1/3')).toBeInTheDocument()
+  })
+
+  it('leaves ArrowUp to an open slash menu that matches nothing', async () => {
+    await renderReady()
+    setComposerValue('/no-such-command')
+    setComposerCaret('/no-such-command'.length)
+    await waitFor(() => expect(screen.getByText(/No commands match/)).toBeInTheDocument())
+
+    pressComposerKey('ArrowUp')
+    expect(getComposerValue()).toBe('/no-such-command')
+    expect(screen.queryByText(/^History \d+\/\d+$/)).not.toBeInTheDocument()
+  })
+
+  it('does nothing when the chat has no prompts yet', async () => {
+    mockMessages.current = {}
+    await renderReady()
+
+    pressComposerKey('ArrowUp')
+    expect(getComposerValue()).toBe('')
+  })
+
+  it('is off on the mobile shell', async () => {
+    mobileRef.current = true
+    await renderReady()
+
+    pressComposerKey('ArrowUp')
+    expect(getComposerValue()).toBe('')
   })
 })

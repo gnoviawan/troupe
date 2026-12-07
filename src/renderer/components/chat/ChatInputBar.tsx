@@ -1,6 +1,6 @@
 import type { Editor } from '@tiptap/core'
 import { motion, useReducedMotion } from 'framer-motion'
-import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { AntigravityAccountChip } from '@/components/chat/antigravity-account/AntigravityAccountChip'
 import { AntigravityLimitWarning } from '@/components/chat/antigravity-account/AntigravityLimitWarning'
@@ -9,11 +9,11 @@ import { ClaudeLimitWarning } from '@/components/chat/claude-account/ClaudeLimit
 import { CodexAccountChip } from '@/components/chat/codex-account/CodexAccountChip'
 import { CodexLimitWarning } from '@/components/chat/codex-account/CodexLimitWarning'
 import { Paperclip } from '@/components/icons'
+import { useAcpStoreVisible } from '@/hooks/use-acp-visible-store'
 import { useAgentSkills } from '@/hooks/use-agent-skills'
 import { useAttachmentDropZone } from '@/hooks/use-attachment-drop-zone'
 import { useMentionRecents } from '@/hooks/use-mention-recents'
 import { useMobileWebShell } from '@/hooks/use-mobile-web-shell'
-import { useVisibleSnapshot } from '@/hooks/use-visible-snapshot'
 import type {
   AvailableCommand,
   ContentBlock,
@@ -22,9 +22,15 @@ import type {
 } from '@/lib/acp-api'
 import { registerSessionTempFiles } from '@/lib/attachment-temp-cleanup'
 import type { TermulToolId } from '@/lib/composer/termul-tools'
+import { isComposerOpensOnFocusEnabled } from '@/lib/composer-fold-flag'
 import { cn } from '@/lib/utils'
-import type { AcpSession, PendingPermission, QueuedPrompt } from '@/stores/acp-store'
-import { useAcpMessages, useSessionUsage } from '@/stores/acp-store'
+import {
+  type AcpSession,
+  type ChatMessage,
+  type PendingPermission,
+  type QueuedPrompt,
+  useSessionUsage
+} from '@/stores/acp-store'
 import type { OptionValues } from '@/stores/acp-store/composer-options'
 import { useAntigravityRestartingStore } from '@/stores/antigravity-account-restart'
 import { useCodexRestartingStore } from '@/stores/codex-account-restart'
@@ -62,6 +68,7 @@ import { ChatComposerEditor, focusComposerFromRowPress } from './composer/ChatCo
 import { ComposerAddMenu } from './composer/ComposerAddMenu'
 import { ComposerAddSheet } from './composer/ComposerAddSheet'
 import { ComposerConnectorsButton, ComposerFootRow, ComposerRaised } from './composer/ComposerFoot'
+import { ComposerHistoryHint } from './composer/ComposerHistoryHint'
 import { ComposerSendButton } from './composer/ComposerSendButton'
 import { blurComposerEditor, insertComposerTrigger } from './composer/insert-composer-trigger'
 import { insertComposerTool } from './composer/insert-pill'
@@ -69,7 +76,10 @@ import {
   type SelectionContextInsertRequest,
   useSelectionContextInsertRequest
 } from './composer/insert-selection-context'
+import { useNoteMentionInsert } from './composer/NotePillNode'
 import { useChatConnectors } from './composer/use-chat-connectors'
+import { COMPOSER_FOLD_MAX_HEIGHT, useComposerFold } from './composer/use-composer-fold'
+import { useMorphLanded } from './composer/use-morph-landed'
 import { useTermulTools } from './composer/use-termul-tools'
 import { buildComposerSend } from './composer-send-blocks'
 import { FileMentionMenu } from './FileMentionMenu'
@@ -84,6 +94,7 @@ import { useComposerCaretRestore, useComposerMentionSelect } from './use-compose
 import { useComposerDraft } from './use-composer-draft'
 import { useComposerDraftStart } from './use-composer-draft-start'
 import { useComposerMentions } from './use-composer-mentions'
+import { useComposerPromptHistory } from './use-composer-prompt-history'
 import { useComposerSendLock } from './use-composer-send-lock'
 import { useScrollEditorOnOsk } from './use-scroll-editor-on-osk'
 
@@ -192,6 +203,7 @@ interface ChatInputBarProps {
 }
 
 const NO_CONFIG_OPTIONS: SessionConfigOption[] = []
+const EMPTY_COMPOSER_MESSAGES: ChatMessage[] = []
 
 export function ChatInputBar({
   session,
@@ -265,10 +277,14 @@ export function ChatInputBar({
     }),
     [session.status, session.activeTurn, session.opencodeNotice?.compaction]
   )
-  // Render gate (multi-project perf): the live subscription stays, but the
-  // derived value freezes while the host panel is hidden (the composer only
-  // reads `messages` for the context-usage ring's bootstrap filter).
-  const messages = useVisibleSnapshot(isVisible, useAcpMessages(session.id))
+  // Render gate (multi-project perf): while the host panel is hidden the store
+  // does not notify this selector at all, so a background stream costs the
+  // hidden composer no render (the composer only reads `messages` for the
+  // context-usage ring's bootstrap filter).
+  const messages = useAcpStoreVisible(
+    (s) => s.messages?.[session.id] ?? EMPTY_COMPOSER_MESSAGES,
+    isVisible
+  )
   const {
     currentAgentConfigId,
     agentName: modeAgentName,
@@ -375,12 +391,59 @@ export function ChatInputBar({
   })
   const slashOpen = composerSlashOpen && !sending
   const mentionMenuOpen = mentions.menuOpen && !disabled && !sending && !slashOpen
+  // Docked desktop composer that opens on focus (flag `termul.composerOpensOnFocus`):
+  // the ring joins the toolbar and the editor grows to six lines. On a wide
+  // pane only; the first send's morph lands it straight on the one-line bar.
+  const [opensOnFocus] = useState(isComposerOpensOnFocusEnabled)
+  const focusEditorEnd = useCallback(() => {
+    editorRef.current?.commands.focus('end', { scrollIntoView: false })
+  }, [])
+  const dockedFold = opensOnFocus && !isMobileShell && !startScreen
+  const foldEnabled = dockedFold && toolbarMode === 'wide'
+  const firstSendMorph = !startScreen && Boolean(morph.frame.layout)
+  const fold = useComposerFold({
+    enabled: foldEnabled,
+    layoutDriven: firstSendMorph,
+    hasContent: value.length > 0 || attachments.length > 0,
+    reduced,
+    sending,
+    focusEditor: focusEditorEnd
+  })
+  const { foldAfterSend, focusQuietly } = fold
+  // The placeholder hides while the first-send morph travels and fades back
+  // in as soon as the composer lands on screen (index.css).
+  const morphLanded = useMorphLanded(firstSendMorph, fold.cellRef)
+  const placeholderTravelling = firstSendMorph && !morphLanded
+  // The chip's remove button unmounts with the chip: keep focus in the
+  // composer (on the editor) instead of dropping it on the page. The viewer
+  // dialog restores its own focus. The phone skips it (no keyboard pop-up).
+  const removeAttachmentKeepFocus = useCallback(
+    (id: string) => {
+      const active = document.activeElement
+      removeAttachment(id)
+      if (isMobileShell || (active instanceof Element && active.closest('[role="dialog"]'))) return
+      focusEditorEnd()
+    },
+    [removeAttachment, isMobileShell, focusEditorEnd]
+  )
 
   const { handleValueChange, handleComposerPaste } = useComposerDraftStart({
     draftEmpty: value.length === 0 && attachments.length === 0,
     onDraftStart,
     setValue,
     handlePaste
+  })
+
+  const { onHistoryKeyDown, position: historyPosition } = useComposerPromptHistory({
+    sessionId: session.id,
+    messages,
+    value,
+    setValue,
+    editorRef,
+    scheduleRestoreCaret,
+    onRecall: (text) => updateMentionsStable(text, text.length),
+    menuOpen: slashOpen || mentionMenuOpen,
+    enabled: !disabled && !sending && draftHydrated && !isMobileShell
   })
 
   const canSend = !disabled && !sending && (value.trim().length > 0 || attachments.length > 0)
@@ -420,6 +483,7 @@ export function ChatInputBar({
       skillPathsRef.current = {}
       clearAttachments(attachments)
       resetMentions()
+      foldAfterSend()
     }).catch((err: unknown) => {
       // Skill path resolution throws a specific user-facing message — keep it.
       const msg = err instanceof Error ? err.message : ''
@@ -439,7 +503,8 @@ export function ChatInputBar({
     conversationContexts,
     skillPathsRef,
     setValue,
-    holdComposer
+    holdComposer,
+    foldAfterSend
   ])
 
   const handleKeyDown = useCallback(
@@ -452,6 +517,7 @@ export function ChatInputBar({
       // surface-specific (the running chatbox cancels a busy turn on Escape
       // and morphs send/stop). Ctrl/Cmd+Enter is part of the frozen
       // accessibility baseline (parity with `AgentLauncher`).
+      if (onHistoryKeyDown(event) === true) return true
       if (onSlashOrMentionKeyDown(event) === true) return true
       if (event.key === 'Escape' && busy) {
         event.preventDefault()
@@ -484,7 +550,7 @@ export function ChatInputBar({
       }
       return undefined
     },
-    [onSlashOrMentionKeyDown, busy, showStop, onCancel, submit, isMobileShell]
+    [onSlashOrMentionKeyDown, onHistoryKeyDown, busy, showStop, onCancel, submit, isMobileShell]
   )
 
   // Load externally-seeded text (edit a message, pick a starter prompt), then
@@ -515,6 +581,9 @@ export function ChatInputBar({
     [value, setValue, updateMentionsStable, scheduleRestoreCaret, onRemoveQueued]
   )
   useSelectionContextInsertRequest(editorRef, selectionContextInsert, disabled)
+  // A note mention waits while the editor is locked by a send and until the
+  // stored draft is applied (a mention inserted before then is overwritten).
+  useNoteMentionInsert(editorRef, session.id, disabled || sending || !draftHydrated)
 
   useScrollEditorOnOsk(editorRef, isMobileShell)
 
@@ -555,6 +624,9 @@ export function ChatInputBar({
       agentIcon={agentIcon}
       onSetConfig={onSetConfig}
       onSetModel={onSetModel}
+      compact={!fold.expanded}
+      // The first-send morph moves the pill itself (Motion `position`).
+      compactSlide={!firstSendMorph}
       phone={
         isMobileShell
           ? {
@@ -574,6 +646,7 @@ export function ChatInputBar({
       onSelect={onSetMode}
       label="Agent"
       agentName={modeAgentName}
+      compact={!fold.expanded}
     />
   )
   const composerAddHandle = useMemo(
@@ -583,10 +656,12 @@ export function ChatInputBar({
       pickFiles,
       insertTrigger: (trigger: '@' | '/') => insertComposerTrigger(editorRef.current, trigger),
       blurEditor: () => blurComposerEditor(editorRef.current),
-      focusEditor: () => editorRef.current?.commands.focus(undefined, { scrollIntoView: false }),
+      // A menu closing hands focus back without opening a one-line composer.
+      focusEditor: () =>
+        focusQuietly(() => editorRef.current?.commands.focus(undefined, { scrollIntoView: false })),
       insertTool: (id: TermulToolId) => insertComposerTool(editorRef.current, id)
     }),
-    [canPick, canPickImages, pickFiles]
+    [canPick, canPickImages, pickFiles, focusQuietly]
   )
   const sendButton = (
     <ComposerSendButton
@@ -603,13 +678,15 @@ export function ChatInputBar({
     <div
       ref={rootRef}
       className={cn(
-        isMobileShell ? COMPOSER_PHONE_GUTTER_X : CHAT_GUTTER_X,
-        !(startScreen && !isMobileShell) && 'pt-3',
-        // Phone: keep the composer clear of the home indicator. While the
-        // keyboard is open it covers the inset, so the keyboard height is
-        // taken off and the plain 24px floor wins (no double space).
         isMobileShell
-          ? 'pb-[max(1.5rem,calc(env(safe-area-inset-bottom,0px)-var(--termul-keyboard-height,0px)))]'
+          ? `${COMPOSER_PHONE_GUTTER_X} pl-[max(0.75rem,env(safe-area-inset-left,0px))] pr-[max(0.75rem,env(safe-area-inset-right,0px))]`
+          : CHAT_GUTTER_X,
+        !(startScreen && !isMobileShell) && 'pt-3',
+        // Phone/PWA: keep 1rem of air ABOVE the home indicator in standalone PWA
+        // (max(1.5rem, 34px) gave 0px gap above the 34px inset). While the keyboard
+        // is open it covers the inset, so the safe-area term clamps to 0.
+        isMobileShell
+          ? 'pb-[calc(1rem+max(0px,calc(env(safe-area-inset-bottom,0px)-var(--termul-keyboard-height,0px))))]'
           : !startScreen && 'pb-6',
         // The slash/mention menu overflows upward into the message list; lift
         // it above the list's jump-to-latest button (z-20).
@@ -684,156 +761,208 @@ export function ChatInputBar({
                 )}
                 <AttachmentPreviewGroup
                   attachments={attachments}
-                  onRemove={removeAttachment}
+                  onRemove={removeAttachmentKeepFocus}
                   removeDisabled={disabled || sending}
                 />
-                {/* Pointer-only focus aid for the padding; the editor is the accessible target. */}
-                <motion.div
-                  data-composer-row
+                {historyPosition && <ComposerHistoryHint {...historyPosition} />}
+                {/* Opens on focus: the body's height and the editor's place are
+                  set by useComposerFold; the toolbar sits on the body's bottom. */}
+                <div
+                  ref={fold.bodyRef}
+                  data-composer-body={foldEnabled ? (fold.expanded ? 'open' : 'rest') : undefined}
+                  // No clip during the first-send morph: Motion draws the toolbar
+                  // controls where they were while the card scales, and send would
+                  // be cut at the card's edge. The one-line editor fits without it.
                   className={cn(
-                    'flex items-start',
-                    isMobileShell
-                      ? COMPOSER_PHONE_INPUT_ROW_CLASS
-                      : startScreen
-                        ? CHAT_START_INPUT_ROW_CLASS
-                        : 'gap-1 pb-2.5 pl-[18px] pr-2.5 pt-4'
+                    foldEnabled && 'relative',
+                    foldEnabled && !firstSendMorph && 'overflow-hidden'
                   )}
-                  onMouseDown={(event) => focusComposerFromRowPress(event, editorRef.current)}
-                  {...morph.content}
+                  {...fold.bodyProps}
                 >
-                  {/* Tiptap rich-text editor — the skill "pill" is a real inline
+                  {/* Pointer-only focus aid for the padding; the editor is the accessible target. */}
+                  <motion.div
+                    ref={fold.cellRef}
+                    data-composer-row
+                    data-composer-morphing={placeholderTravelling ? 'true' : undefined}
+                    data-composer-settled={
+                      dockedFold && !placeholderTravelling ? 'true' : undefined
+                    }
+                    className={cn(
+                      'flex items-start',
+                      isMobileShell
+                        ? COMPOSER_PHONE_INPUT_ROW_CLASS
+                        : startScreen
+                          ? CHAT_START_INPUT_ROW_CLASS
+                          : foldEnabled
+                            ? 'absolute'
+                            : dockedFold
+                              ? 'gap-1 pb-2.5 pl-[18px] pr-3.5 pt-4'
+                              : 'gap-1 pb-2.5 pl-[18px] pr-2.5 pt-4'
+                    )}
+                    onMouseDown={(event) => focusComposerFromRowPress(event, editorRef.current)}
+                    {...morph.content}
+                  >
+                    {/* Tiptap rich-text editor — the skill "pill" is a real inline
                   DOM node (a Tiptap `NodeView`), so the caret sits flush
                   against the pill's right edge by construction. No transparent
                   textarea + mirror overlay, no canvas padding, no overlay
                   scroll-sync. The `value` string (sentinel-token format) is
                   the shared model the wire builder + draft persistence +
                   timeline consume (byte-identical wire payload). */}
-                  <SkillFilesProvider projectRoot={projectRoot ?? session.cwd}>
-                    <ChatComposerEditor
-                      className="min-w-0 flex-1"
-                      value={value}
-                      onValueChange={handleValueChange}
-                      onCaretChange={mentions.update}
-                      onBeforeEditorKeyDown={handleKeyDown}
-                      enterKeyHint={isMobileShell ? 'enter' : 'send'}
-                      onPasteAttachments={handleComposerPaste}
-                      getSkillPaths={() => skillPathsRef.current}
-                      editorRef={editorRef}
-                      inputRef={composerInputRef}
-                      disabled={disabled || sending}
-                      // Working chat: 1 line (16px × 1.625) up to 3 lines, then scroll.
-                      minHeight={
-                        isMobileShell
-                          ? COMPOSER_PHONE_INPUT_MIN_HEIGHT
-                          : startScreen
-                            ? CHAT_START_INPUT_MIN_HEIGHT
-                            : 26
-                      }
-                      maxHeight={
-                        isMobileShell
-                          ? COMPOSER_PHONE_INPUT_MAX_HEIGHT
-                          : startScreen
-                            ? CHAT_START_INPUT_MAX_HEIGHT
-                            : 78
-                      }
-                      placeholder={
-                        disabled
-                          ? disabledPlaceholder
-                          : hasCommandToken
-                            ? 'Add a message (optional)…'
-                            : isMobileShell
-                              ? COMPOSER_PHONE_PLACEHOLDER
-                              : 'Ask anything… (/ for commands, @ for files and chats)'
-                      }
-                    />
-                  </SkillFilesProvider>
-                  {/* Context usage ring: top right, centered on the first line.
-                  The mobile row carries the ring in its toolbar instead. */}
-                  {!isMobileShell && (
-                    <ContextUsageIndicator
-                      usage={sessionUsage}
-                      messages={messages}
-                      className="-mr-2 -my-[3px]"
-                      onCompact={onCompact}
-                      compactSignals={compactSignals}
-                    />
-                  )}
-                </motion.div>
-                {/* The toolbar's two groups move on their own (`position`), so the
-                  right group keeps to the card's right edge while it grows. */}
-                <div
-                  className={cn(
-                    'flex items-center justify-between',
-                    // Phone (Paper "2.6b"): 4px left, 6px right, 6px bottom.
-                    isMobileShell ? 'pb-1.5 pl-1 pr-1.5' : 'gap-3 px-2 pb-2'
-                  )}
-                  data-composer-toolbar={toolbarMode}
-                >
-                  {isMobileShell ? (
-                    <div
-                      className="flex min-w-0 flex-1 items-center gap-1"
-                      data-composer-toolbar-row="mobile"
-                    >
-                      <ComposerAddSheet
-                        handle={composerAddHandle}
+                    <SkillFilesProvider projectRoot={projectRoot ?? session.cwd}>
+                      <ChatComposerEditor
+                        className="min-w-0 flex-1"
+                        value={value}
+                        onValueChange={handleValueChange}
+                        onCaretChange={mentions.update}
+                        onBeforeEditorKeyDown={handleKeyDown}
+                        enterKeyHint={isMobileShell ? 'enter' : 'send'}
+                        onPasteAttachments={handleComposerPaste}
+                        getSkillPaths={() => skillPathsRef.current}
+                        editorRef={editorRef}
+                        inputRef={composerInputRef}
                         disabled={disabled || sending}
-                        termulTools={termulTools}
-                        connectorsHost={connectorsHost}
-                        {...connectors}
+                        // Working chat: 1 line (16px × 1.625) up to 3 lines, then scroll;
+                        // opens on focus: up to 6 lines (14px × 1.625 × 6).
+                        minHeight={
+                          isMobileShell
+                            ? COMPOSER_PHONE_INPUT_MIN_HEIGHT
+                            : startScreen
+                              ? CHAT_START_INPUT_MIN_HEIGHT
+                              : 26
+                        }
+                        maxHeight={
+                          isMobileShell
+                            ? COMPOSER_PHONE_INPUT_MAX_HEIGHT
+                            : startScreen
+                              ? CHAT_START_INPUT_MAX_HEIGHT
+                              : dockedFold
+                                ? COMPOSER_FOLD_MAX_HEIGHT
+                                : 78
+                        }
+                        placeholder={
+                          disabled
+                            ? disabledPlaceholder
+                            : hasCommandToken
+                              ? 'Add a message (optional)…'
+                              : isMobileShell
+                                ? COMPOSER_PHONE_PLACEHOLDER
+                                : 'Ask anything… (/ for commands, @ for files and chats)'
+                        }
                       />
-                      {modelSelector}
-                      <div className="flex-1" />
+                    </SkillFilesProvider>
+                    {/* Context usage ring: top right, centered on the first line.
+                  The mobile row carries the ring in its toolbar instead. */}
+                    {!isMobileShell && !dockedFold && (
                       <ContextUsageIndicator
                         usage={sessionUsage}
                         messages={messages}
+                        className="-mr-2 -my-[3px]"
                         onCompact={onCompact}
                         compactSignals={compactSignals}
                       />
-                      {sendButton}
-                    </div>
-                  ) : (
-                    <>
-                      <motion.div className="flex min-w-0 items-center gap-1.5" {...morph.content}>
-                        {/* While the composer is inert its rows are disabled, not
-                    hidden. Composer V2: the mode chip sits right of `+`. */}
-                        <ComposerAddMenu
+                    )}
+                  </motion.div>
+                  {/* The toolbar's two groups move on their own (`position`), so the
+                  right group keeps to the card's right edge while it grows. */}
+                  <div
+                    className={cn(
+                      'flex items-center justify-between',
+                      // Phone (Paper "2.6b"): 4px left, 6px right, 6px bottom.
+                      isMobileShell ? 'pb-1.5 pl-1 pr-1.5' : 'gap-3 px-2 pb-2',
+                      // Opens on focus: 8px from the sides and bottom; the empty
+                      // middle lets presses through to the editor and the body.
+                      foldEnabled &&
+                        'pointer-events-none absolute inset-x-0 bottom-0 *:pointer-events-auto'
+                    )}
+                    data-composer-toolbar={toolbarMode}
+                  >
+                    {isMobileShell ? (
+                      <div
+                        className="flex min-w-0 flex-1 items-center gap-1"
+                        data-composer-toolbar-row="mobile"
+                      >
+                        <ComposerAddSheet
                           handle={composerAddHandle}
                           disabled={disabled || sending}
                           termulTools={termulTools}
+                          connectorsHost={connectorsHost}
+                          {...connectors}
                         />
-                        {agentModeChip}
-                        <ClaudeAccountChip sessionId={session.id} />
-                        <CodexAccountChip sessionId={session.id} />
-                        <AntigravityAccountChip sessionId={session.id} />
-                      </motion.div>
-                      <motion.div
-                        {...morph.content}
-                        className={cn(
-                          // #859: no wrap in narrow mode — the chip rows scroll
-                          // horizontally instead of stacking to 3 lines.
-                          'flex min-w-0 items-center justify-end gap-1',
-                          toolbarMode === 'narrow' && 'flex-1'
-                        )}
-                      >
-                        {/* #859: a narrow toolbar scrolls the model chip
-                          horizontally instead of wrapping it. */}
-                        {selectorMounted ? (
-                          <div
-                            className={cn(
-                              'flex min-w-0 items-center justify-end',
-                              toolbarMode === 'narrow'
-                                ? 'max-w-full flex-1 gap-2 overflow-x-auto scrollbar-hide'
-                                : 'flex-wrap gap-2.5'
-                            )}
-                            data-composer-toolbar-row={toolbarMode === 'narrow' ? '1' : 'single'}
-                          >
-                            {modelSelector}
-                          </div>
-                        ) : null}
+                        {modelSelector}
+                        <div className="flex-1" />
+                        <ContextUsageIndicator
+                          usage={sessionUsage}
+                          messages={messages}
+                          onCompact={onCompact}
+                          compactSignals={compactSignals}
+                        />
                         {sendButton}
-                      </motion.div>
-                    </>
-                  )}
+                      </div>
+                    ) : (
+                      <>
+                        <motion.div
+                          ref={fold.leftRef}
+                          className="flex min-w-0 items-center gap-1.5"
+                          {...morph.content}
+                        >
+                          {/* While the composer is inert its rows are disabled, not
+                    hidden. Composer V2: the mode chip sits right of `+`. */}
+                          <ComposerAddMenu
+                            handle={composerAddHandle}
+                            disabled={disabled || sending}
+                            termulTools={termulTools}
+                          />
+                          {agentModeChip}
+                          <ClaudeAccountChip sessionId={session.id} />
+                          <CodexAccountChip sessionId={session.id} />
+                          <AntigravityAccountChip sessionId={session.id} />
+                        </motion.div>
+                        {/* Each control moves on its own (`position`) in the first-send
+                        morph: Motion measures a box from its left edge, so a right
+                        group that narrows (the compact model pill) would throw
+                        send 66px left for a frame. */}
+                        <div
+                          ref={fold.rightRef}
+                          className={cn(
+                            // #859: no wrap in narrow mode — the chip rows scroll
+                            // horizontally instead of stacking to 3 lines.
+                            'flex min-w-0 items-center justify-end gap-1',
+                            toolbarMode === 'narrow' && 'flex-1'
+                          )}
+                        >
+                          {/* #859: a narrow toolbar scrolls the model chip
+                          horizontally instead of wrapping it. */}
+                          {selectorMounted ? (
+                            <motion.div
+                              {...morph.content}
+                              className={cn(
+                                'flex min-w-0 items-center justify-end',
+                                toolbarMode === 'narrow'
+                                  ? 'max-w-full flex-1 gap-2 overflow-x-auto scrollbar-hide'
+                                  : 'flex-wrap gap-2.5'
+                              )}
+                              data-composer-toolbar-row={toolbarMode === 'narrow' ? '1' : 'single'}
+                            >
+                              {modelSelector}
+                            </motion.div>
+                          ) : null}
+                          {/* Opens on focus: the ring sits by send, so it never moves. */}
+                          {dockedFold ? (
+                            <ContextUsageIndicator
+                              usage={sessionUsage}
+                              messages={messages}
+                              onCompact={onCompact}
+                              compactSignals={compactSignals}
+                            />
+                          ) : null}
+                          <motion.div className="flex" {...morph.content}>
+                            {sendButton}
+                          </motion.div>
+                        </div>
+                      </>
+                    )}
+                  </div>
                 </div>
               </ComposerRaised>
               {isMobileShell ? null : (

@@ -1,0 +1,142 @@
+//! Fetching a Rune desktop archive from `rune-nightly.json` and installing it. The manifest
+//! parse, the size, sha256 and minisign checks, the unpacker and the versioned install live in
+//! the shared `troupe-update` crate (the Rune desktop updater uses them too); this module adds
+//! the updater key from `tauri.conf.json`, the manifest source and the async download.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::time::Duration;
+
+use anyhow::{anyhow, bail, Context, Result};
+use futures::StreamExt;
+use minisign_verify::PublicKey;
+
+use crate::server_update::{resolve_public_key, validate_binary_url};
+
+pub use troupe_update::archive::{
+    install, installed_versions, is_installed, platform_key, remove_other_versions, rune_exe_name,
+    Asset, Installed, Manifest, MANIFEST_URL, MAX_ARCHIVE_BYTES,
+};
+#[cfg(test)]
+pub use troupe_update::archive::is_version;
+// Only the unix test reads the unpacker directly (the fixtures' names are unix names).
+#[cfg(all(test, unix))]
+pub use troupe_update::archive::unpack;
+
+/// The updater's minisign key from `tauri.conf.json` (`plugins.updater.pubkey`), set once at
+/// startup. Debug builds take `TROUPE_RUNE_PUBKEY` over it, for local test archives.
+static PUBKEY: OnceLock<String> = OnceLock::new();
+
+pub fn set_public_key(outer_b64: &str) {
+    let _ = PUBKEY.set(outer_b64.to_owned());
+}
+
+pub fn public_key() -> Result<PublicKey> {
+    #[cfg(debug_assertions)]
+    if let Some(key) = crate::brand_env::value("RUNE_PUBKEY").filter(|k| !k.trim().is_empty()) {
+        return resolve_public_key(&key);
+    }
+    let outer = PUBKEY
+        .get()
+        .ok_or_else(|| anyhow!("the updater public key is not configured"))?;
+    resolve_public_key(outer)
+}
+
+fn http_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .user_agent("troupe-rune-handoff")
+            .timeout(Duration::from_secs(600))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    })
+}
+
+/// Where the manifest comes from: the nightly release, or the `TROUPE_RUNE_MANIFEST_URL`
+/// override.
+#[derive(Clone, Debug)]
+pub enum Source {
+    Release,
+    Url(String),
+    File(PathBuf),
+}
+
+impl Source {
+    pub fn from_env() -> Source {
+        match crate::brand_env::value("RUNE_MANIFEST_URL").map(|v| v.trim().to_owned()) {
+            Some(v) if v.starts_with("https://") || v.starts_with("http://") => Source::Url(v),
+            Some(v) if !v.is_empty() => {
+                Source::File(PathBuf::from(v.strip_prefix("file://").unwrap_or(&v)))
+            }
+            _ => Source::Release,
+        }
+    }
+}
+
+async fn get(url: &str, cap: usize) -> Result<Vec<u8>> {
+    let response = http_client()
+        .get(url)
+        .send()
+        .await
+        .context("the download failed")?;
+    if !response.status().is_success() {
+        bail!("the download returned HTTP {}", response.status());
+    }
+    if response
+        .content_length()
+        .is_some_and(|len| len > cap as u64)
+    {
+        bail!("the download is larger than {cap} bytes");
+    }
+    let mut buf = Vec::new();
+    let mut stream = response.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.context("the download was cut off")?;
+        if buf.len() + chunk.len() > cap {
+            bail!("the download is larger than {cap} bytes");
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(buf)
+}
+
+pub async fn fetch_manifest(source: &Source) -> Result<Manifest> {
+    let bytes = match source {
+        Source::Release => get(MANIFEST_URL, 1024 * 1024).await?,
+        Source::Url(url) => get(url, 1024 * 1024).await?,
+        Source::File(path) => fs::read(path).context("cannot read the local rune-nightly.json")?,
+    };
+    serde_json::from_slice(&bytes).context("rune-nightly.json is not a manifest")
+}
+
+pub async fn fetch_archive(source: &Source, asset: &Asset) -> Result<Vec<u8>> {
+    match source {
+        Source::Release => {
+            validate_binary_url(&asset.url)?;
+            get(&asset.url, MAX_ARCHIVE_BYTES).await
+        }
+        Source::Url(_) => get(&asset.url, MAX_ARCHIVE_BYTES).await,
+        // A local manifest's archives sit beside it, under the names it gives.
+        Source::File(path) => {
+            let dir = path.parent().unwrap_or(Path::new("."));
+            fs::read(dir.join(&asset.file)).context("cannot read the local archive")
+        }
+    }
+}
+
+/// Downloads and installs the manifest's archive for this platform into `root`, newer or not.
+/// Returns the manifest's version.
+pub async fn fetch_and_install(root: &Path, source: &Source) -> Result<(String, Installed)> {
+    let platform = platform_key().ok_or_else(|| anyhow!("no Rune build for this computer"))?;
+    let manifest = fetch_manifest(source).await?;
+    let asset = manifest.asset(platform)?.clone();
+    if is_installed(root, &manifest.version) {
+        return Ok((manifest.version, Installed::Already));
+    }
+    let key = public_key()?;
+    let bytes = fetch_archive(source, &asset).await?;
+    let installed = install(root, &manifest.version, &asset, &bytes, &key)?;
+    Ok((manifest.version, installed))
+}

@@ -23,7 +23,90 @@ const VIEW_ONLY: Capabilities = Capabilities::none(Carrier::Ws);
 const WRITER: Capabilities = Capabilities {
     carrier: Carrier::Ws,
     write: true,
+    host_local: false,
 };
+
+#[test]
+fn rate_limit_peer_uses_cf_edge_address_only_for_an_active_managed_tunnel() {
+    let mut headers = HeaderMap::new();
+    headers.insert("cf-connecting-ip", axum::http::HeaderValue::from_static("203.0.113.9"));
+    assert_eq!(
+        rate_limit_peer(peer([127, 0, 0, 1]), &headers, true),
+        "203.0.113.9"
+    );
+    assert_eq!(
+        rate_limit_peer(peer([127, 0, 0, 1]), &headers, false),
+        "127.0.0.1",
+        "a direct loopback client can write cf-connecting-ip itself"
+    );
+    assert_eq!(
+        rate_limit_peer(peer([192, 168, 1, 20]), &headers, true),
+        "192.168.1.20",
+        "a direct LAN peer cannot spoof a different rate-limit identity"
+    );
+}
+
+#[test]
+fn rate_limit_peer_never_trusts_x_forwarded_for() {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        "x-forwarded-for",
+        axum::http::HeaderValue::from_static("198.51.100.8, 10.0.0.1"),
+    );
+    assert_eq!(
+        rate_limit_peer(peer([127, 0, 0, 1]), &headers, true),
+        "127.0.0.1"
+    );
+    assert_eq!(
+        rate_limit_peer(peer([127, 0, 0, 1]), &headers, false),
+        "127.0.0.1"
+    );
+}
+
+#[test]
+fn rate_limit_peer_never_trusts_x_real_ip() {
+    let mut headers = HeaderMap::new();
+    headers.insert("x-real-ip", axum::http::HeaderValue::from_static("198.51.100.8"));
+    assert_eq!(
+        rate_limit_peer(peer([127, 0, 0, 1]), &headers, true),
+        "127.0.0.1"
+    );
+    assert_eq!(
+        rate_limit_peer(peer([127, 0, 0, 1]), &headers, false),
+        "127.0.0.1"
+    );
+}
+
+#[test]
+fn rate_limit_peer_never_trusts_forwarded() {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        "forwarded",
+        axum::http::HeaderValue::from_static("for=203.0.113.9;proto=https"),
+    );
+    assert_eq!(
+        rate_limit_peer(peer([127, 0, 0, 1]), &headers, true),
+        "127.0.0.1"
+    );
+    assert_eq!(
+        rate_limit_peer(peer([127, 0, 0, 1]), &headers, false),
+        "127.0.0.1"
+    );
+}
+
+#[test]
+fn rate_limit_peer_falls_back_to_the_direct_peer_without_an_edge_header() {
+    assert_eq!(
+        rate_limit_peer(peer([127, 0, 0, 1]), &HeaderMap::new(), true),
+        "127.0.0.1"
+    );
+    let mut headers = HeaderMap::new();
+    headers.insert("cf-connecting-ip", axum::http::HeaderValue::from_static("not-an-ip"));
+    assert_eq!(
+        rate_limit_peer(peer([127, 0, 0, 1]), &headers, true),
+        "127.0.0.1"
+    );
+}
 
 #[test]
 fn write_decision_matrix() {
@@ -58,6 +141,82 @@ fn write_decision_matrix() {
         write_decision(lan, flags(true, true)),
         WriteDecision::DeniedSharedLive
     );
+}
+
+#[test]
+fn administrator_view_only_requires_host_local_proof_even_on_loopback() {
+    let local = peer([127, 0, 0, 1]);
+    assert_eq!(
+        write_decision_with_policy(
+            local,
+            flags(true, false),
+            crate::web::host_policy::RemotePolicy::ViewOnly,
+            false,
+        ),
+        WriteDecision::DeniedAdminPolicy,
+        "the remote bearer token does not turn a reverse-proxied loopback peer into the desktop"
+    );
+    assert_eq!(
+        write_decision_with_policy(
+            local,
+            flags(true, false),
+            crate::web::host_policy::RemotePolicy::ViewOnly,
+            true,
+        ),
+        WriteDecision::Allowed,
+        "the verified host-local desktop credential keeps local writes working"
+    );
+    assert_eq!(
+        write_decision_with_policy(
+            peer([192, 168, 1, 50]),
+            flags(true, false),
+            crate::web::host_policy::RemotePolicy::ViewOnly,
+            true,
+        ),
+        WriteDecision::DeniedAdminPolicy,
+        "host-local proof never admits a non-loopback peer"
+    );
+}
+
+#[test]
+fn host_local_credential_unblocks_writes_but_not_ssh_privilege_off_ws() {
+    let policy = CapabilityPolicy {
+        carrier: Carrier::Ws,
+        peer: peer([127, 0, 0, 1]),
+        flags: flags(true, false),
+        token_gated: true,
+        proxied: false,
+        remote_policy: crate::web::host_policy::RemotePolicy::Unrestricted,
+    };
+    let remote_token = policy.resolve_with_policy(
+        false,
+        crate::web::host_policy::RemotePolicy::ViewOnly,
+    );
+    assert!(!remote_token.write);
+    assert!(!remote_token.host_local);
+
+    let desktop = policy.resolve_with_policy(true, crate::web::host_policy::RemotePolicy::ViewOnly);
+    assert!(desktop.write);
+    assert!(desktop.host_local);
+
+    let terminal = CapabilityPolicy {
+        carrier: Carrier::TerminalWs,
+        ..policy
+    }
+    .resolve_with_policy(true, crate::web::host_policy::RemotePolicy::ViewOnly);
+    assert!(terminal.write, "the desktop terminal socket may write");
+    assert!(
+        !terminal.host_local,
+        "host-credential operations stay exclusive to /ws"
+    );
+
+    let proxied = CapabilityPolicy {
+        proxied: true,
+        ..policy
+    }
+    .resolve_with_policy(true, crate::web::host_policy::RemotePolicy::ViewOnly);
+    assert!(!proxied.write);
+    assert!(!proxied.host_local);
 }
 
 #[test]
@@ -267,4 +426,24 @@ fn terminal_view_allow_list_excludes_every_mutation() {
     ] {
         assert!(!terminal_request_is_view(mutation), "{mutation}");
     }
+}
+
+#[test]
+fn only_a_host_local_connection_may_watch_ssh() {
+    let id = identity("dev1");
+    let host_local = Capabilities {
+        host_local: true,
+        ..WRITER
+    };
+    let ssh = json!({ "watch": "ssh", "scope": "" });
+    assert!(!ws_request_permitted("watch", &ssh, VIEW_ONLY, Some(&id)));
+    assert!(!ws_request_permitted("watch", &ssh, WRITER, Some(&id)));
+    assert!(ws_request_permitted("watch", &ssh, host_local, Some(&id)));
+    assert_eq!(
+        ws_request_requirement("watch", &ssh),
+        Requirement::HostLocal
+    );
+    let projects = json!({ "watch": "projects", "scope": "" });
+    assert!(ws_request_permitted("watch", &projects, VIEW_ONLY, Some(&id)));
+    assert!(ws_request_permitted("unwatch", &ssh, VIEW_ONLY, Some(&id)));
 }

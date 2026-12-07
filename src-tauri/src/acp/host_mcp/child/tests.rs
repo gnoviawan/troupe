@@ -272,7 +272,9 @@ async fn initialize_advertises_the_chat_and_canvas_instructions() {
             "load its definition (for example with tool search)",
             "Delegate long work through Troupe",
             "`subagent_list_agents`, `subagent_start` an allowed agent",
+            "`subagent_send`",
             "Use your client's built-in subagent tool for short lookups",
+            "call `comu_guide` first, then use the `comu_*` tools",
         ] {
             assert!(instructions.contains(needle), "missing {needle:?}");
         }
@@ -670,9 +672,11 @@ fn without_a_host_the_browser_tool_is_advertised_fail_closed() {
     }
 }
 
-const HOST_TOOLS: [&str; 23] = [
+const HOST_TOOLS: [&str; 30] = [
     "ask_user",
     "mcp_install",
+    "message_parent",
+    "subagent_answer",
     "automation_apply_ops",
     "automation_capabilities",
     "automation_create",
@@ -681,6 +685,7 @@ const HOST_TOOLS: [&str; 23] = [
     "automation_list",
     "automation_propose",
     "browser",
+    "comu_guide",
     "get_canvas_style",
     "list_started_chats",
     "plan",
@@ -690,9 +695,13 @@ const HOST_TOOLS: [&str; 23] = [
     "set_session_title",
     "start_chat",
     "subagent_list_agents",
+    "subagent_send",
     "subagent_start",
     "subagent_status",
     "subagent_stop",
+    "subagent_task_cancel",
+    "subagent_task_create",
+    "subagent_task_list",
     "subagent_wait",
 ];
 
@@ -772,7 +781,10 @@ async fn tools_list_carries_figcraft_tools_by_name_with_the_canvas_tag() {
             .filter(|name| !HOST_TOOLS.contains(name))
             .collect();
         canvas.sort_unstable();
-        for name in HOST_TOOLS.iter().filter(|name| name.starts_with("subagent_")) {
+        for name in HOST_TOOLS
+            .iter()
+            .filter(|name| name.starts_with("subagent_"))
+        {
             assert!(
                 tools.iter().any(|tool| tool["name"] == *name),
                 "{name} is advertised"

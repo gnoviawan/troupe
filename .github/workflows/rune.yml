@@ -11,11 +11,19 @@ name: Rune
 # apps/rune/Cargo.toml equal to apps/rune/rune.pin. Linux draws through Mesa's
 # lavapipe Vulkan driver, Windows through WARP and macOS through a virtual
 # Metal adapter — the runners have no GPU.
+#
+# With `archives` (a dispatch, or nightly.yml calling this workflow) it skips the
+# checks and builds the nightly Rune archives instead: troupe-rune and
+# troupe-server per desktop target, notarized on macOS, packed by
+# scripts/rune/package-nightly.* and minisign-signed, plus the troupe-web
+# bundle tarball. It
+# publishes nothing; nightly.yml's publish-rune job uploads them. A dispatch
+# with `smoke` also runs each archive on its own runner and uploads a frame.
 
 on:
   pull_request:
     types: [opened, synchronize, reopened]
-    branches: [main, develop, dev, "rune/r4b-fix-*", "rune/r4c-overlays*", "rune/r6a-acp-model-*", "rune/r6a2-acp-model-*", "rune/r7a-terminal-*", "rune/r7b-terminal-*", "rune/r8a-editor-*"]
+    branches: [main, develop, dev, "rune/r4b-fix-*", "rune/r4c-overlays*", "rune/r6a-acp-model-*", "rune/r6a2-acp-model-*", "rune/r7a-terminal-*", "rune/r7b-terminal-*", "rune/r8a-editor-*", "rune/r10a-*", "rune/r9c-*"]
     paths:
       - '.github/workflows/rune.yml'
       - 'apps/rune/**'
@@ -25,16 +33,24 @@ on:
       # tools/parity/vectors/out/). A change to one runs the model's
       # staleness test on its own PR; record.ts checks this list is complete.
       - 'src/renderer/components/chat/agent-model-selector/selector-model.ts'
+      - 'src/renderer/components/chat/agent-model-selector/favorite-models.ts'
+      - 'src/renderer/components/chat/agent-model-selector/provider-setup.ts'
+      - 'src/renderer/components/chat/agent-model-selector/SelectorFooter.tsx'
       - 'src/renderer/components/chat/background-commands.ts'
       - 'src/renderer/components/chat/chat-attachments.ts'
       - 'src/renderer/components/chat/composer-send-blocks.ts'
       - 'src/renderer/components/chat/use-chat-composer.ts'
+      - 'src/renderer/components/chat/tool-call-format.ts'
+      - 'src/renderer/components/chat/tool-call-names.ts'
+      - 'src/renderer/components/chat/tool-call-results.ts'
+      - 'src/renderer/components/chat/tool-call-summary.ts'
       - 'src/renderer/lib/composer/**'
       - 'src/renderer/lib/conversation-envelope.ts'
       - 'src/renderer/lib/media-kind.ts'
       - 'src/renderer/lib/path-basename.ts'
       - 'src/renderer/lib/skill-tokens.ts'
       - 'src/renderer/lib/skills-prompt.ts'
+      - 'src/renderer/lib/terminal-profiles.ts'
       - 'src/renderer/components/chat/chat-input-bar-config.ts'
       - 'src/renderer/components/chat/handoff-summary.ts'
       - 'src/renderer/components/chat/subagent-strip.ts'
@@ -47,6 +63,9 @@ on:
       - 'src/renderer/lib/agent-chat-notify.ts'
       - 'src/renderer/lib/agents/acp-spawn-errors.ts'
       - 'src/renderer/lib/browser-consent-api.ts'
+      - 'src/renderer/lib/browser-url.ts'
+      - 'src/renderer/stores/browser-session-store.ts'
+      - 'src/renderer/stores/browser-control-store.ts'
       - 'src/renderer/lib/command-engine.ts'
       - 'src/renderer/lib/diff-tab-identity.ts'
       - 'src/renderer/lib/github-handoff/read-only-guard.ts'
@@ -59,7 +78,20 @@ on:
       - 'src/renderer/lib/shell-layout-record.ts'
       - 'src/renderer/lib/working-copy.ts'
       - 'src/renderer/stores/git-status-store.ts'
+      - 'src/renderer/components/automations/canvas/draft/draft.ts'
+      - 'src/renderer/components/automations/canvas/draft/apply-op.ts'
+      - 'src/renderer/components/automations/canvas/draft/inverse.ts'
+      - 'src/renderer/components/automations/canvas/draft/gestures.ts'
+      - 'src/renderer/components/automations/canvas/layout.ts'
+      - 'src/renderer/components/automations/canvas/ports.ts'
+      - 'src/renderer/components/automations/canvas/palette/node-kinds.ts'
+      - 'src/renderer/components/automations/canvas/run/run-overlay.ts'
+      - 'src/renderer/components/automations/canvas/inspector/template-scope.ts'
+      - 'src/renderer/components/automations/automation-format.ts'
+      - 'src/renderer/lib/automation-api.ts'
       - 'src/renderer/lib/git-api.ts'
+      - 'src/renderer/lib/github-api.ts'
+      - 'src/renderer/stores/github-store.ts'
       - 'src/renderer/lib/web-server-api.ts'
       - 'src/renderer/lib/ipc/http.ts'
       - 'src/renderer/lib/workspace-tab-kinds.ts'
@@ -71,6 +103,22 @@ on:
       - 'src/renderer/stores/recent-commands-store.ts'
       - 'src/renderer/stores/pinned-commands-store.ts'
       - 'src/renderer/components/CommandPalette.tsx'
+      - 'src/renderer/components/CommandPaletteChats.tsx'
+      - 'src/renderer/components/CommandPaletteQuickChats.tsx'
+      - 'src/renderer/components/shell/chat-cards.ts'
+      - 'src/renderer/lib/env-parser.ts'
+      - 'src/renderer/components/settings/shell-options.ts'
+      - 'src/renderer/lib/mcp-server-draft.ts'
+      - 'src/renderer/components/settings/mcp-server-view.ts'
+      - 'src/renderer/lib/mcp-catalog-copy.ts'
+      - 'src/renderer/lib/mcp-json-import.ts'
+      - 'src/renderer/components/settings/McpInstallForm.tsx'
+      - 'src/renderer/hooks/use-mcp-catalog-install.ts'
+      - 'src/renderer/pages/app-preferences/subagent-profiles/profile-model.ts'
+      - 'src/renderer/lib/claude-usage-format.ts'
+      - 'src/renderer/lib/codex-usage-format.ts'
+      - 'src/renderer/lib/antigravity-usage-format.ts'
+      - 'src/renderer/components/settings/provider/account-status.tsx'
       - 'src/renderer/stores/acp-reuse-keys.ts'
       - 'src/renderer/stores/acp-store/agent-roster-watch.ts'
       - 'src/renderer/stores/acp-store/browser-agent-tabs.ts'
@@ -117,6 +165,19 @@ on:
       - 'src/renderer/types/settings.ts'
       - 'src/shared/types/antigravity-accounts.types.ts'
       - 'src/shared/types/web-protocol.types.ts'
+      - 'src/renderer/components/terminal/command-editor/editor-keys.ts'
+      - 'src/renderer/hooks/use-command-history.ts'
+      - 'src/renderer/lib/command-editor-transport.ts'
+      - 'src/renderer/lib/command-lifecycle/**'
+      - 'src/renderer/lib/persistence-trim.ts'
+      - 'src/renderer/stores/command-history-store.ts'
+      - 'src/renderer/stores/snapshot-store.ts'
+      - 'src/renderer/stores/ssh-store.ts'
+      - 'src/renderer/lib/bug-report-api.ts'
+      - 'src/renderer/components/onboarding/land-onboarding.ts'
+      - 'src/renderer/components/onboarding/onboarding-gate.ts'
+      - 'src/renderer/components/setup/RestartingScreen.tsx'
+      - 'src/renderer/components/setup/ServerSetupWizard.tsx'
   # Runs on dev save the Rust cache (`save-if` below) that PR runs restore.
   push:
     branches: [dev]
@@ -126,18 +187,52 @@ on:
       - 'scripts/rune/**'
       - 'tools/parity/vectors/**'
   workflow_dispatch:
+    inputs:
+      archives:
+        description: Build the signed nightly Rune archives instead of the checks. Nothing is published.
+        type: boolean
+        default: false
+      smoke:
+        description: With archives, run each archive on its own runner and upload a frame.
+        type: boolean
+        default: true
+      version:
+        description: With archives, the version to stamp (default 0.0.0-dispatch.<run number>).
+        type: string
+        default: ''
+  workflow_call:
+    inputs:
+      archives:
+        type: boolean
+        default: false
+      smoke:
+        type: boolean
+        default: false
+      version:
+        type: string
+        default: ''
+      # The commit to build; the caller's commit when empty.
+      commit_sha:
+        type: string
+        default: ''
+      # Embed the caller's `mcp-registry-snapshot` artifact in troupe-server.
+      mcp_snapshot:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # An archive run never queues behind, or cancels, another run.
+  group: ${{ github.workflow }}-${{ github.ref }}${{ inputs.archives && format('-archives-{0}', github.run_id) || '' }}
   # A dev run that is cancelled saves no cache.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check-pin:
     name: Rune pin check
+    if: ${{ !inputs.archives }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -157,6 +252,7 @@ jobs:
 
   native:
     name: hello (${{ matrix.os }})
+    if: ${{ !inputs.archives }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     strategy:
@@ -234,6 +330,17 @@ jobs:
           icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
           VK_ICD_FILENAMES="$icd" ./target/debug/troupe-dev --snap troupe-dev-Linux.png
 
+      # The desktop app (troupe-rune). A headless run starts no server, so this
+      # draws the shell unconnected at the desktop window's 1200x800 default.
+      - name: Snapshot the desktop app (Linux)
+        if: runner.os == 'Linux'
+        working-directory: apps/rune
+        run: |
+          cargo build -p troupe-desktop
+          icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
+          TROUPE_RUNE_DATA_DIR="$RUNNER_TEMP/troupe-rune" VK_ICD_FILENAMES="$icd" \
+            ./target/debug/troupe-rune --snap troupe-rune-Linux.png
+
       # `cargo test` built the gallery binary; renders one design-system scene.
       - name: Snapshot the gallery (Linux)
         if: runner.os == 'Linux'
@@ -282,6 +389,13 @@ jobs:
           name: troupe-dev-Linux
           path: apps/rune/troupe-dev-Linux.png
 
+      - name: Upload the desktop app snapshot (Linux)
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: troupe-rune-Linux
+          path: apps/rune/troupe-rune-Linux.png
+
       - name: Upload driven frame (Linux)
         if: runner.os == 'Linux'
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
@@ -291,6 +405,7 @@ jobs:
 
   wasm:
     name: hello (wasm32)
+    if: ${{ !inputs.archives }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -312,9 +427,9 @@ jobs:
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/dev' }}
 
-      - name: Check client and the terminal and editor models (wasm32)
+      - name: Check client, the terminal and editor models and the flow canvas (wasm32)
         working-directory: apps/rune
-        run: cargo check --target wasm32-unknown-unknown -p client -p troupe-term -p troupe-editor
+        run: cargo check --target wasm32-unknown-unknown -p client -p troupe-term -p troupe-editor -p troupe-flow
 
       # Off Unix the live driver is a no-op; this proves it still builds.
       - name: Check hello with the live driver (wasm32)
@@ -376,3 +491,506 @@ jobs:
         with:
           name: hello-web
           path: apps/rune/target/web/
+
+  # The troupe-server of the PR head, for the live lanes that drive the browser pane
+  # (troupe-rune) against a
+  # server at the same head (local src-tauri builds are not used for evidence).
+  live-server:
+    name: troupe-server for live lanes
+    if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'rune/')
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libdbus-1-dev patchelf
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+
+      - name: Cache Rust
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+          cache-on-failure: true
+          save-if: false
+
+      - name: Build troupe-server
+        working-directory: src-tauri
+        run: cargo build --bin troupe-server --features standalone-server
+
+      - name: Upload troupe-server
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: troupe-server-live
+          path: src-tauri/target/debug/troupe-server
+          retention-days: 3
+
+  # ---- Nightly Rune archives (inputs.archives) --------------------------------
+
+  archive-version:
+    name: Rune archive version
+    if: ${{ inputs.archives }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      ref: ${{ steps.v.outputs.ref }}
+    steps:
+      - name: Resolve the version and commit
+        id: v
+        env:
+          VERSION: ${{ inputs.version }}
+          COMMIT: ${{ inputs.commit_sha }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          version=${VERSION:-0.0.0-dispatch.$RUN_NUMBER}
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Not a semver version: $version" >&2
+            exit 1
+          fi
+          ref=${COMMIT:-$GITHUB_SHA}
+          if [[ ! "$ref" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Not a full commit sha: $ref" >&2
+            exit 1
+          fi
+          echo "Rune archives $version from $ref"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
+  # One job per target: troupe-rune and troupe-server build side by side (the
+  # desktop build runs in the background while the server's web bundle is
+  # prepared and built), then pack, sign and upload. macOS x64 cross-compiles
+  # on the arm runner, so the Rune archives take two macOS runners: the Tauri
+  # build and cargo-test hold three of the five a nightly gets.
+  archive:
+    name: Rune archive (${{ matrix.target }})
+    needs: archive-version
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x64
+            runner: ubuntu-22.04
+            rust_target: x86_64-unknown-linux-gnu
+          - target: windows-x64
+            runner: windows-latest
+            rust_target: x86_64-pc-windows-msvc
+          - target: macos-aarch64
+            runner: macos-latest
+            rust_target: aarch64-apple-darwin
+          - target: macos-x64
+            runner: macos-latest
+            rust_target: x86_64-apple-darwin
+    env:
+      RUST_TARGET: ${{ matrix.rust_target }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ needs.archive-version.outputs.ref }}
+          persist-credentials: false
+
+      - name: Stamp the version into the sources
+        shell: bash
+        env:
+          VERSION: ${{ needs.archive-version.outputs.version }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const v = process.env.VERSION;
+            const stamp = (file) => fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/^version\s*=\s*".*"/m, `version = "${v}"`));
+            stamp("apps/rune/crates/desktop/Cargo.toml");
+            stamp("src-tauri/Cargo.toml");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            pkg.version = v;
+            fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
+            const conf = JSON.parse(fs.readFileSync("src-tauri/tauri.conf.json", "utf8"));
+            conf.version = v;
+            fs.writeFileSync("src-tauri/tauri.conf.json", JSON.stringify(conf, null, 2));
+          '
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev \
+            libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libdbus-1-dev patchelf
+
+      # As nightly.yml's cargo-test: the default 3 GB pagefile runs rustc out of memory.
+      - name: Enlarge the pagefile (Windows)
+        if: runner.os == 'Windows'
+        uses: al-cheb/configure-pagefile-action@9b6da52fb72a3c6147c1aad2df22d8d905681adc # v1.5
+        with:
+          minimum-size: 24GB
+          maximum-size: 32GB
+          disk-root: "D:"
+
+      # apps/rune pins its toolchain (rust-toolchain.toml); src-tauri builds on stable.
+      # Keep `toolchain` equal to that file's channel.
+      - name: Setup Rust (apps/rune)
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+          targets: ${{ matrix.rust_target }}
+
+      - name: Setup Rust (src-tauri)
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      # Restore only: release targets of four platforms would crowd the 10 GB cap.
+      - name: Cache Rust
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            apps/rune
+            src-tauri
+          save-if: false
+
+      - name: Start the troupe-rune build
+        shell: bash
+        working-directory: apps/rune
+        run: |
+          # The step shell runs with -e: record the status inside a conditional,
+          # or a failing cargo would end the subshell before the status is written.
+          date +%s > "$RUNNER_TEMP/desktop-build.start"
+          ( if cargo build --release -p troupe-desktop --target "$RUST_TARGET"; then
+              echo 0 > "$RUNNER_TEMP/desktop-build.exit"
+            else
+              echo $? > "$RUNNER_TEMP/desktop-build.exit"
+            fi ) > "$RUNNER_TEMP/desktop-build.log" 2>&1 &
+
+      # troupe-server embeds dist-web/, the figcraft bundle and the MCP catalog,
+      # as nightly.yml's standalone-server job builds it.
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.3.x
+
+      - name: Install Bun dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Bypass strict version alignment (nightly)
+        run: bun scripts/align-version.ts --nightly
+
+      - name: Swap in the nightly MCP registry snapshot
+        if: inputs.mcp_snapshot
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          name: mcp-registry-snapshot
+          path: src-tauri/resources/mcp-registry
+
+      - name: Verify the embedded MCP registry snapshot
+        if: inputs.mcp_snapshot
+        run: bun scripts/fetch-mcp-registry-snapshot.mjs --verify src-tauri/resources/mcp-registry
+
+      - name: Build web client (dist-web/)
+        run: bun run build:web
+
+      - name: Fetch and verify figcraft bundle (canvas/bundle/)
+        shell: bash
+        run: |
+          bun scripts/canvas/check-figcraft-pin.mjs
+          bun scripts/canvas/fetch-figcraft-bundle.mjs
+          test -s dist-web/index.html && test -s canvas/bundle/index.html
+
+      - name: Build troupe-server (release)
+        working-directory: src-tauri
+        shell: bash
+        # The signing pubkey lets the server's opt-in self-update verify downloads.
+        env:
+          TAURI_SIGNING_PUBLIC_KEY: ${{ secrets.TAURI_SIGNING_PUBLIC_KEY }}
+        run: cargo build --release --bin troupe-server --features standalone-server --target "$RUST_TARGET"
+
+      - name: Wait for the troupe-rune build
+        shell: bash
+        run: |
+          # 80 minutes after the build started, inside the job's 90, so a build
+          # that never reports a status still prints its log before the job is killed.
+          deadline=$(( $(cat "$RUNNER_TEMP/desktop-build.start") + 80 * 60 ))
+          while [[ ! -s "$RUNNER_TEMP/desktop-build.exit" ]]; do
+            if (( $(date +%s) >= deadline )); then
+              echo "::error::the troupe-rune build wrote no exit status within 80 minutes"
+              tail -n 80 "$RUNNER_TEMP/desktop-build.log" || true
+              exit 1
+            fi
+            sleep 10
+          done
+          tail -n 40 "$RUNNER_TEMP/desktop-build.log"
+          exit "$(cat "$RUNNER_TEMP/desktop-build.exit")"
+
+      - name: Stage the binaries
+        shell: bash
+        run: |
+          ext=""
+          [[ "$RUNNER_OS" == Windows ]] && ext=.exe
+          mkdir -p part
+          cp "apps/rune/target/$RUST_TARGET/release/troupe-rune$ext" part/
+          cp "src-tauri/target/$RUST_TARGET/release/troupe-server$ext" part/
+          ls -l part
+
+      - name: Resolve Apple signing availability
+        id: apple
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          missing=()
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            [[ -n "${!name:-}" ]] || missing+=("$name")
+          done
+          if [[ "${#missing[@]}" -eq 0 ]]; then
+            echo "apple_ok=true" >> "$GITHUB_OUTPUT"
+          else
+            printf 'Apple signing secrets missing (%s); the Rune binaries stay ad-hoc signed and Gatekeeper blocks them.\n' "${missing[*]}" >&2
+            echo "apple_ok=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Sign and notarize the binaries (macOS)
+        if: runner.os == 'macOS' && steps.apple.outputs.apple_ok == 'true'
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          keychain_password="$(openssl rand -base64 32)"
+          p12="$RUNNER_TEMP/certificate.p12"
+          keychain="$RUNNER_TEMP/build.keychain-db"
+          trap 'rm -f "$p12"' EXIT
+          printf '%s' "$APPLE_CERTIFICATE" | openssl base64 -d -A > "$p12"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security default-keychain -s "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -t 3600 -u "$keychain"
+          security import "$p12" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain"
+          for bin in part/troupe-rune part/troupe-server; do
+            codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$bin"
+            codesign --verify --strict --verbose=2 "$bin"
+          done
+          # Bare binaries cannot be stapled; Gatekeeper finds the ticket online.
+          zip="$RUNNER_TEMP/notarize.zip"
+          ditto -c -k --keepParent part "$zip"
+          result=$(xcrun notarytool submit "$zip" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" \
+            --team-id "$APPLE_TEAM_ID" --wait --output-format json)
+          status=$(node -e 'console.log(JSON.parse(process.argv[1]).status)' "$result")
+          echo "Notarization: $status"
+          if [[ "$status" != Accepted ]]; then
+            id=$(node -e 'console.log(JSON.parse(process.argv[1]).id)' "$result")
+            xcrun notarytool log "$id" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" || true
+            exit 1
+          fi
+
+      - name: Pack (Linux, macOS)
+        if: runner.os != 'Windows'
+        env:
+          VERSION: ${{ needs.archive-version.outputs.version }}
+          TARGET: ${{ matrix.target }}
+        run: bash scripts/rune/package-nightly.sh desktop "$VERSION" "$TARGET" part/troupe-rune part/troupe-server out
+
+      - name: Check troupe-rune.exe (GUI subsystem, icon resource)
+        if: runner.os == 'Windows'
+        run: node scripts/rune/check-windows-exe.mjs part/troupe-rune.exe
+
+      - name: Pack (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.archive-version.outputs.version }}
+        run: ./scripts/rune/package-nightly.ps1 -Version $env:VERSION -Desktop part/troupe-rune.exe -Server part/troupe-server.exe -Out out
+
+      # The minisign key standalone-server signs troupe-server with.
+      - name: Sign the archive
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          archive=$(ls out/troupe-rune-*)
+          full="$(pwd)/$archive"
+          [[ "$RUNNER_OS" == Windows ]] && full=$(cygpath -w "$full")
+          bun run tauri signer sign "$full"
+          test -s "$archive.sig"
+          sha256sum "$archive" 2>/dev/null || shasum -a 256 "$archive"
+
+      - name: Upload the archive
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: rune-nightly-${{ matrix.target }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 3
+
+  archive-web:
+    name: Rune web archive
+    needs: archive-version
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ needs.archive-version.outputs.ref }}
+          persist-credentials: false
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Rust
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps/rune
+          save-if: false
+
+      - name: Install wasm-bindgen-cli (Cargo.lock version)
+        working-directory: apps/rune
+        run: |
+          version=$(node -e "const t = require('node:fs').readFileSync('Cargo.lock', 'utf8'); console.log(t.match(/name = \"wasm-bindgen\"\nversion = \"([^\"]+)\"/)[1])")
+          cargo install wasm-bindgen-cli --version "$version" --locked
+
+      - name: Build the troupe-web bundle
+        run: bash scripts/rune/web-bundle.sh web-bundle
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.3.x
+
+      - name: Install Bun dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Pack and sign the web archive
+        env:
+          VERSION: ${{ needs.archive-version.outputs.version }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          archive=$(bash scripts/rune/package-nightly.sh web "$VERSION" web-bundle out)
+          bun run tauri signer sign "$archive"
+          test -s "$archive.sig"
+          sha256sum "$archive"
+
+      - name: Upload the web archive
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: rune-nightly-web
+          path: out/
+          if-no-files-found: error
+          retention-days: 3
+
+  # Runs each archive as a user would, on a fresh runner and data dir: the app
+  # starts its own troupe-server and draws. macOS also asks Gatekeeper.
+  archive-smoke:
+    name: Rune archive smoke (${{ matrix.target }})
+    if: ${{ inputs.smoke }}
+    needs: archive
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x64
+            runner: ubuntu-22.04
+          - target: windows-x64
+            runner: windows-latest
+          - target: macos-aarch64
+            runner: macos-latest
+          - target: macos-x64
+            runner: macos-15-intel
+    steps:
+      - name: Checkout the smoke scripts
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          sparse-checkout: scripts/rune
+          persist-credentials: false
+
+      - name: Download the archive
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          name: rune-nightly-${{ matrix.target }}
+          path: archive
+
+      - name: Install Linux runtime dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers libxkbcommon-x11-0 xvfb
+
+      - name: Unpack (Linux, macOS)
+        if: runner.os != 'Windows'
+        run: mkdir app && tar -xzf archive/troupe-rune-*.tar.gz -C app && ls -l app
+
+      - name: Unpack (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Expand-Archive -Path (Get-Item archive/troupe-rune-*.zip).FullName -DestinationPath app
+          Get-ChildItem app
+
+      - name: Gatekeeper assessment (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          for bin in app/troupe-rune app/troupe-server; do
+            codesign -dvv "$bin" 2>&1 | grep -E 'Authority=Developer ID Application|TeamIdentifier|Runtime Version|flags='
+            spctl -a -vv -t open --context context:primary-signature "$bin" 2>&1 | tee -a spctl.txt
+          done
+          grep -c 'source=Notarized Developer ID' spctl.txt | grep -qx 2
+
+      - name: Run the app (Linux)
+        if: runner.os == 'Linux'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
+          VK_ICD_FILENAMES="$icd" xvfb-run -a -s '-screen 0 1280x800x24' \
+            bash scripts/rune/smoke-archive.sh app "rune-smoke-$TARGET.png"
+
+      - name: Run the app (macOS)
+        if: runner.os == 'macOS'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: bash scripts/rune/smoke-archive.sh app "rune-smoke-$TARGET.png"
+
+      - name: Run the app (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
+        run: ./scripts/rune/smoke-archive.ps1 -Dir app -Png "rune-smoke-$env:TARGET.png"
+
+      - name: Upload the frame
+        if: always()
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: rune-smoke-${{ matrix.target }}
+          path: |
+            rune-smoke-*
+            spctl.txt
+          if-no-files-found: warn
+          retention-days: 7

@@ -1,6 +1,11 @@
 //! The shell frame. Desktop: rail | main area | side panel | tool strip (`ShellFrame`). Below
 //! the phone breakpoint the phone shell (`phone`) replaces it. Every open overlay mounts in one
 //! layer above the frame.
+//!
+//! Where the window has no native titlebar (Windows), the top row is the titlebar, as in the
+//! Tauri app: Rune draws the caption buttons at the top-right over the tool strip, which starts
+//! below them, and the top row left of the strip ends with drag space for their remainder. A
+//! screen without the shell, the phone shell included, sits under a drag band instead.
 
 use client::link::Status;
 use model::shell_layout::{self, Event as LayoutEvent, Tab};
@@ -8,7 +13,7 @@ use rune::{Cx, Drag, El, Phase, Tx, col, el, row, text};
 use serde_json::json;
 use theme::Tokens;
 use theme::icons as i;
-use ui::shell::{self, COLLAPSED_RAIL, PHONE_MAX_WIDTH, TOOL_STRIP};
+use ui::shell::{self, COLLAPSED_RAIL, PHONE_MAX_WIDTH, TOOL_STRIP, TOP_ROW};
 use ui::type_::{mono, sans};
 
 use crate::explorer_host;
@@ -17,41 +22,136 @@ use crate::{Edge, Route, State};
 const ROOT: &str = "troupe-root";
 const RAIL_TOGGLE: &str = "Expand or collapse projects";
 
+/// What the window's own controls take of the view, from `Cx::chrome_insets`.
+#[derive(Clone, Copy)]
+struct Caption {
+    /// The view is the window's titlebar (Windows): the shell's top row, or a drag band over a
+    /// screen without one.
+    titlebar: bool,
+    /// The caption buttons' width from the window's right edge; 0 in full screen and where the
+    /// native titlebar stays.
+    width: f32,
+}
+
+impl Caption {
+    fn of(insets: rune::ChromeInsets) -> Self {
+        let titlebar = insets.height > 0.0;
+        Self { titlebar, width: if titlebar { insets.trailing } else { 0.0 } }
+    }
+}
+
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let t = s.tokens();
+    // Each build records afresh the chats it draws (`chat_view::tab_body`).
+    s.chat.drawn.borrow_mut().clear();
+    let caption = Caption::of(cx.chrome_insets());
+    if caption.titlebar {
+        // Rune takes the height in window points and the top row lays out in zoomed ones.
+        cx.titlebar_height(TOP_ROW * s.zoom.factor());
+        cx.caption_color(t.colors.foreground);
+    }
+    let mut layer = Vec::new();
+    let root = screen(s, t, cx, caption, &mut layer);
+    ui::overlay::root(root, layer)
+}
+
+/// A drag band the height of the shell's top row, for a screen without that row where the view
+/// is the window's titlebar.
+pub(crate) fn titlebar_band() -> El {
+    el().key("titlebar-band").w_full().h(TOP_ROW).window_drag()
+}
+
+/// `screen` under [`titlebar_band`] where the view is the window's titlebar.
+fn banded(screen: El, caption: Caption) -> El {
+    if !caption.titlebar {
+        return screen;
+    }
+    col().w_full().h_full().child(titlebar_band()).child(screen.grow(1.0).min_h(0.0))
+}
+
+/// The screen, keyed `ROOT`; its overlays go onto `layer`.
+fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, layer: &mut Vec<El>) -> El {
+    // The composers this frame draws record themselves: a page drop lands only in one of them.
+    s.composer.attach.shown.borrow_mut().clear();
+    // The HTML preview panes this frame draws record themselves; one not drawn closes.
+    s.html_previews.shown_now.borrow_mut().clear();
+    s.browser.embedded_now.borrow_mut().clear();
     s.zoom.apply(cx);
     ui::overlay::history::sync(s.overlays.depth());
     let size = cx.layout_size(ROOT);
     let phone = size.is_some_and(|[w, _]| w <= PHONE_MAX_WIDTH);
     let window = size.map_or((1280.0, 800.0), |[w, h]| (w, h));
+    // The collapsed rail's hover panels and diff stat watches exist only on the desktop.
+    s.rail.collapsed_drawn.set(!phone && !s.layout.record.rail_expanded);
+    // A rail chat drag tests the panes the last frame laid out.
+    s.rail.drag.geometry.replace(std::rc::Rc::new(ui::workspace::drop_geometry(&s.workspace, cx)));
+    s.rail.drag.still.set(cx.is_reduced_motion());
+    ui::base::shimmer_text::sync_reduced_motion(cx.is_reduced_motion());
+    s.chat.motion.observe(cx.is_reduced_motion());
+    s.rail.drag.desktop.set(!phone);
     let root = row().key(ROOT).w_full().h_full().fill(t.colors.background);
-    if let Route::NotFound(path) = &s.route {
-        return root.child(not_found(t, path));
+    if let Some(screen) = crate::first_run_view::screen(s, t, phone, layer) {
+        // Onboarding's project step opens the new project modal over its screen.
+        crate::rail_forms::build(s, t, phone, window.1, layer);
+        crate::new_project_view::build_picker(s, t, phone, window.1, layer);
+        return root.child(banded(screen, caption));
     }
-    let mut layer = Vec::new();
+    if let Route::NotFound(path) = &s.route {
+        return root.child(banded(not_found(t, path), caption));
+    }
     let root = if phone {
-        root.child(crate::phone::frame(s, t, workspace_main(s, t)))
+        let main = if s.route == Route::Snapshots { crate::snapshots_view::page(s, t, true, 0.0) } else { workspace_main(s, t, layer) };
+        root.child(banded(crate::phone::frame(s, t, main, window.0), caption))
     } else {
-        root.children(desktop_frame(s, t, cx, &mut layer))
+        root.children(desktop_frame(s, t, cx, caption.width, layer))
     };
-    crate::rail_menus::build(s, t, &mut layer);
-    crate::rail_forms::build(s, t, &mut layer);
-    crate::phone::sheets(s, t, window, &mut layer);
-    crate::theme_picker::build(s, t, phone, &mut layer);
-    crate::palette::build(s, t, phone, window, &mut layer);
-    crate::chat_view::layer(s, t, &mut layer);
-    crate::keys::build(s, t, window.1, &mut layer);
-    crate::term_menu::build(s, t, &mut layer);
-    crate::command_history::build(s, t, phone, window.1, &mut layer);
-    crate::git_view::dialogs(s, t, &mut layer);
-    crate::settings_view::build(s, t, phone, &mut layer);
+    crate::rail_menus::build(s, t, layer);
+    crate::import_chats_view::build(s, t, phone, layer);
+    crate::rail_forms::build(s, t, phone, window.1, layer);
+    crate::worktrees_view::build(s, t, phone, layer);
+    crate::phone::sheets(s, t, window, layer);
+    crate::theme_picker::build(s, t, phone, layer);
+    crate::palette::build(s, t, phone, window, layer);
+    crate::chat_view::layer(s, t, phone, layer);
+    crate::chat_select::selection_layer(s, t, cx, phone, layer);
+    crate::composer_attach::layer(s, t, window, layer);
+    crate::keys::build(s, t, window.1, layer);
+    crate::term_menu::build(s, t, layer);
+    crate::term_close::build(s, t, phone, layer);
+    crate::command_history::build(s, t, phone, window.1, layer);
+    crate::git_view::dialogs(s, t, layer);
+    crate::automations_view::dialogs(s, t, layer);
+    crate::automation_editor_view::dialogs(s, t, layer);
+    crate::settings_view::build(s, t, phone, window, caption.titlebar, layer);
+    // Above Project settings: a folder change saved there can come back busy.
+    crate::project_busy::layer(s, t, layer);
+    crate::new_project_view::build_picker(s, t, phone, window.1, layer);
+    crate::agent_auth::dialog(s, t, layer);
+    crate::snapshots_view::dialogs(s, t, phone, layer);
+    crate::ssh_view::dialogs(s, t, layer);
+    crate::bug_report::build(s, t, phone, layer);
+    crate::whats_new::build(s, t, layer);
+    s.browser_layer(t, layer);
+    ui::canvas::view::unmount_confirms(s, |s: &State| &s.canvases, |s: &mut State| &mut s.canvases, t, layer);
+    s.sync_canvas_slots(cx, phone, !layer.is_empty());
+    s.sync_browser_panes(cx, phone);
     layer.push(
         row()
             .key("toaster-layer")
             .pin(None, None, Some(16.0), Some(16.0))
-            .child(s.toasts.build(t, |id| Box::new(move |s: &mut State| s.toasts.dismiss(id)))),
+            .child(s.toasts.build_with_action(
+                t,
+                |id| Box::new(move |s: &mut State| s.toasts.dismiss(id)),
+                |id| {
+                    Some(Box::new(move |s: &mut State| {
+                        s.run_undo(id);
+                        s.run_note_undo(id);
+                        s.run_refusal_toast(id);
+                    }) as Box<dyn Fn(&mut State)>)
+                },
+            )),
     );
-    ui::overlay::root(root, layer)
+    root
 }
 
 fn workspace(s: &mut State) -> &mut ui::workspace::Workspace {
@@ -66,33 +166,39 @@ fn editors_mut(s: &mut State) -> &mut ui::editor::Editors {
     &mut s.editors
 }
 
-/// An editor tab's body: the code editor for its file.
-fn editor_body(s: &State, t: &'static Tokens, tab: &model::workspace::Tab) -> Option<El> {
+/// An editor tab's body: the code editor for its file, with an HTML file's preview.
+fn editor_body(s: &State, t: &'static Tokens, tab: &model::workspace::Tab, phone: bool) -> Option<El> {
     let model::workspace::Tab::Editor { file_path, .. } = tab else {
         return None;
     };
+    let html = move |s: &State, path: &str| s.html_preview_pane(t, path, phone);
+    let host = ui::editor::PreviewHost { phone, html: &html };
     ui::viewers::view(s, |s: &State| &s.viewers, |s: &mut State| &mut s.viewers, t, file_path)
-        .or_else(|| ui::editor::view(s, editors, editors_mut, t, file_path))
+        .or_else(|| ui::editor::view_with(s, editors, editors_mut, t, file_path, &host))
 }
 
+/// The desktop shell. `caption` is the caption buttons' width: the side panel's header ends
+/// clear of them while it shows, else the main area's top row (`selectTopRowRoles`).
 fn desktop_frame(
     s: &State,
     t: &'static Tokens,
     cx: &Cx<State>,
+    caption: f32,
     layer: &mut Vec<El>,
 ) -> Vec<El> {
     let expanded = s.layout.record.rail_expanded;
-    let mut parts = vec![rail(s, t, !expanded, s.width(Edge::Rail) as f32, layer)];
+    let side = s.layout.record.side_panel_visible && s.active_project().is_some();
+    let mut parts = vec![rail(s, t, !expanded, cx.is_reduced_motion(), s.width(Edge::Rail) as f32, layer)];
     let mut shell_row = row()
         .key("shell-row")
         .grow(1.0)
         .h_full()
         .min_w(0.0)
-        .child(main_area(s, t, !expanded, cx, layer));
-    if s.layout.record.side_panel_visible && s.active_project().is_some() {
-        shell_row = shell_row.child(side_panel(s, t, layer));
+        .child(main_area(s, t, !expanded, cx, if side { 0.0 } else { caption }, layer));
+    if side {
+        shell_row = shell_row.child(side_panel(s, t, caption, layer));
     }
-    parts.push(shell_row.child(tool_strip(s, t)));
+    parts.push(shell_row.child(tool_strip(s, t, caption > 0.0)));
     s.measure_panes(cx);
     parts
 }
@@ -135,7 +241,7 @@ fn resize(edge: Edge, sign: f32) -> impl Fn(&mut State, &mut Drag, &mut Tx) + 's
     }
 }
 
-fn rail(s: &State, t: &'static Tokens, collapsed: bool, width: f32, layer: &mut Vec<El>) -> El {
+fn rail(s: &State, t: &'static Tokens, collapsed: bool, still: bool, width: f32, layer: &mut Vec<El>) -> El {
     let width = if collapsed { COLLAPSED_RAIL } else { width };
     let mut nav = col()
         .key("shell-rail")
@@ -144,8 +250,8 @@ fn rail(s: &State, t: &'static Tokens, collapsed: bool, width: f32, layer: &mut 
         .w(width)
         .h_full()
         .clip_rounded(0.0)
-        .fill(t.colors.background)
-        .child(crate::rail_view::body(s, t, collapsed, (!collapsed).then(|| rail_toggle(t, true)), layer));
+        .fill(t.colors.rail_ground)
+        .child(crate::rail_view::body(s, t, collapsed, still, (!collapsed).then(|| rail_toggle(t, true)), layer));
     if !collapsed {
         nav = nav.child(
             shell::resize_handle(t, "Resize projects rail")
@@ -161,13 +267,43 @@ fn new_tab_button(t: &Tokens) -> El {
     shell::rail_button(t, &i::PLUS, "New tab", 28.0, 14.0, false).key("new-tab")
 }
 
+/// A chat tab's trailing status (`useAgentChatStatusSignals`): the host's `chat_activity`
+/// state, with Needs you read from the shared `chatNeedsYou` (the tab is open, so this
+/// client's own session counts), so the tab, the rail and the phone pill always agree.
+pub(crate) fn workspace_chat_tab(s: &State, session_id: &str) -> ui::workspace::ChatTab {
+    use model::chat_activity::LiveState;
+    use ui::workspace::ChatTabStatus;
+
+    let session = s.chat.acp.sessions.get(session_id);
+    let needs_you = !s.chat.acp.is_ephemeral_session(session_id) && s.chat_needs_you(session_id, true);
+    let status = match s.chat_live_state(session_id) {
+        _ if needs_you => ChatTabStatus::NeedsYou,
+        LiveState::NeedsYou => ChatTabStatus::NeedsYou, // covered by `needs_you`; kept for exhaustiveness
+        LiveState::Running => ChatTabStatus::Working,
+        LiveState::Done => ChatTabStatus::NewActivity,
+        LiveState::Idle => ChatTabStatus::Idle,
+    };
+    // Only this client's own session dims the tab (`session?.status === 'closed'`).
+    let closed = session.is_some_and(|session| session.status == model::acp::types::SessionStatus::Closed);
+    // The live edge follows the turn alone (`alive={showWorking}`), not the slot's priority.
+    let busy = s.chat_turn_busy(session_id);
+    ui::workspace::ChatTab { status, busy, closed }
+}
+
 fn main_area(
     s: &State,
     t: &'static Tokens,
     rail_collapsed: bool,
     cx: &Cx<State>,
+    caption: f32,
     layer: &mut Vec<El>,
 ) -> El {
+    if s.route == Route::Snapshots {
+        return crate::snapshots_view::page(s, t, false, caption);
+    }
+    if s.ssh.model.workspace_open && s.ssh_available() {
+        return crate::ssh_view::workspace(s, t, caption);
+    }
     let start = if rail_collapsed {
         vec![rail_toggle(t, false)]
     } else {
@@ -179,32 +315,69 @@ fn main_area(
         .h_full()
         .min_w(0.0)
         .border_sides([0.0, 0.0, 0.0, 1.0], t.colors.border);
+    if s.new_chat.quick.is_some() {
+        return main
+            .child(shell::top_row(t, start, shell::controls_inset(caption).into_iter().collect()))
+            .child(quick_main(s, t, false));
+    }
     let shown = s.active_project().filter(|p| s.workspace.project() == Some(p.id.as_str()));
     if let Some(project) = shown {
         let (id, name) = (project.id.clone(), project.name.clone());
+        let (launcher_id, launcher_name) = (id.clone(), name.clone());
         let empty = move || crate::composer_view::launcher(s, t, &id, &name);
+        let launcher = move || crate::composer_view::launcher(s, t, &launcher_id, &launcher_name);
         let leading = start
             .into_iter()
             .map(|toggle| row().pl(8.0).pr(4.0).h_full().items_center().child(toggle))
             .collect();
         let menus = std::cell::RefCell::new(Vec::new());
         let tab = |tab: &model::workspace::Tab| {
-            crate::terminal_view::tab_body(s, t, tab)
+            crate::terminal_view::tab_body(s, t, tab, false)
                 .or_else(|| crate::git_history_view::tab_body(s, t, tab, &mut menus.borrow_mut()))
                 .or_else(|| crate::chat_view::tab_body(s, t, tab, ui::composer::view::Place::Chat))
                 .or_else(|| crate::git_diff::tab_body(s, t, tab))
-                .or_else(|| editor_body(s, t, tab))
+                .or_else(|| crate::git_view::tab_body(s, t, tab, &mut menus.borrow_mut()))
+                .or_else(|| crate::github_item_view::tab_body(s, t, tab, false, &mut menus.borrow_mut()))
+                .or_else(|| editor_body(s, t, tab, false))
+                .or_else(|| crate::automations_view::tab_body(s, t, tab, false))
+                .or_else(|| s.canvas_tab_body(t, tab, false))
+                .or_else(|| s.browser_tab_body(t, tab, false, &mut menus.borrow_mut()))
         };
         let slots = ui::workspace::Slots {
             leading,
             empty: &empty,
+            launcher: &launcher,
+            new_tab: s.new_tab_spec(),
             tab: &tab,
-            title: &|tab: &model::workspace::Tab| crate::terminal_view::tab_title(s, tab).or_else(|| crate::chat_view::tab_title(s, tab)),
+            title: &|tab: &model::workspace::Tab| {
+                crate::terminal_view::tab_title(s, tab)
+                    .or_else(|| crate::chat_view::tab_title(s, tab))
+                    .or_else(|| s.browser_tab_title(tab))
+            },
             badge: &|tab: &model::workspace::Tab| match tab {
                 model::workspace::Tab::Git { cwd, .. } => model::git::changed_file_count(&s.git.cache, cwd),
                 _ => 0,
             },
+            glyph: &|tab: &model::workspace::Tab| match tab {
+                model::workspace::Tab::AgentChat { session_id, .. } => {
+                    let data = crate::agent_icons::chat_data(s, session_id);
+                    Some(crate::agent_icons::view(s, t, &data, 12.0))
+                }
+                _ => None,
+            },
+            chat_tab: &|tab: &model::workspace::Tab| match tab {
+                model::workspace::Tab::AgentChat { session_id, .. } => workspace_chat_tab(s, session_id),
+                _ => ui::workspace::ChatTab::default(),
+            },
+            editor_busy: &|path: &str| {
+                s.editors.docs.docs.get(path).is_some_and(|doc| doc.saving.is_some() || doc.load == model::editor::Load::Loading)
+            },
+            // Rune removes a terminal tab before its kill goes on the wire, so it has no
+            // close-in-flight row to guard yet.
+            terminal_closing: &|_| false,
+            reload_blocked: &|session: &str| s.chat.acp.reload_blocked_reason(session).map(str::to_owned),
             dark: true,
+            caption,
         };
         let view = ui::workspace::view(&s.workspace, workspace, t, cx, slots, layer);
         layer.extend(menus.into_inner());
@@ -216,7 +389,13 @@ fn main_area(
         .h_full()
         .min_w(0.0)
         .border_sides([0.0, 0.0, 0.0, 1.0], t.colors.border)
-        .child(shell::top_row(t, start, vec![new_tab_button(t)]))
+        .child(shell::top_row(
+            t,
+            start,
+            std::iter::once(new_tab_button(t).on_press(|s: &mut State| s.open_new_chat(None, None, "menu")))
+                .chain(shell::controls_inset(caption))
+                .collect(),
+        ))
         .child(
             col()
                 .key("workspace-main")
@@ -290,7 +469,7 @@ fn close_panel(s: &mut State) {
     s.layout_step(LayoutEvent::SetSidePanelVisible(json!(false)));
 }
 
-fn side_panel(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
+fn side_panel(s: &State, t: &'static Tokens, caption: f32, layer: &mut Vec<El>) -> El {
     let project = s
         .active_project()
         .map(|p| p.id.as_str())
@@ -306,9 +485,14 @@ fn side_panel(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
             (actions, ui::explorer::view(s, explorer_host::get, explorer_host::lens, t, explorer_host::hooks()))
         }
         Tab::Changes => (crate::git_view::header_actions(s, t, layer), crate::git_view::changes_panel(s, t, false)),
-        _ => (Vec::new(), shell::panel_skeleton(t).key(format!("side-panel-{}", tab.label().to_lowercase()))),
+        Tab::Github => (Vec::new(), crate::github_view::panel(s, t, false, layer)),
+        Tab::Notes => {
+            let chat = active_chat_session(s);
+            (Vec::new(), crate::notes_view::panel(s, t, chat.as_deref(), false))
+        }
     };
     actions.push(close);
+    actions.extend(shell::controls_inset(caption));
     col()
         .key("side-panel")
         .role("complementary")
@@ -348,7 +532,9 @@ fn changes_badge(s: &State, tab: Tab) -> Option<u64> {
     (count > 0).then_some(count)
 }
 
-fn tool_strip(s: &State, t: &'static Tokens) -> El {
+/// The tool strip; `under_caption` starts it below the caption buttons, under a top row cell
+/// with the row's hairline.
+fn tool_strip(s: &State, t: &'static Tokens, under_caption: bool) -> El {
     let project = s.active_project();
     let has_path = project.is_some_and(|p| p.path.is_some());
     let visible = s.layout.record.side_panel_visible;
@@ -357,6 +543,7 @@ fn tool_strip(s: &State, t: &'static Tokens) -> El {
         Tab::Explorer => &i::FOLDER2,
         Tab::Changes => &i::GIT_BRANCH,
         Tab::Github => &i::GITHUB,
+        Tab::Notes => &i::NOTE,
     };
     let views = Tab::ALL.map(|tab| {
         shell::tool_button(
@@ -364,7 +551,8 @@ fn tool_strip(s: &State, t: &'static Tokens) -> El {
             glyph(tab),
             tab.label(),
             visible && selected == Some(tab),
-            !has_path,
+            // Notes needs only the chat, not a folder.
+            !has_path && tab != Tab::Notes,
             changes_badge(s, tab),
         )
         .key(format!("tool-strip-{}", tab.label().to_lowercase()))
@@ -376,11 +564,14 @@ fn tool_strip(s: &State, t: &'static Tokens) -> El {
         .label("Tools")
         .w(TOOL_STRIP)
         .h_full()
+        .fill(t.colors.rail_ground)
         .items_center()
-        .pt(6.0)
+        .pt(if under_caption { 0.0 } else { 6.0 })
         .pb(8.0)
         .gap(4.0)
         .border_sides([0.0, 0.0, 0.0, 1.0], t.colors.border)
+        // 6 points between the hairline and the first button, as the strip's own top padding.
+        .children(under_caption.then(|| el().w_full().h(TOP_ROW).mb(2.0).border_sides([0.0, 0.0, 1.0, 0.0], t.colors.border)))
         .children(views)
         .child(el().grow(1.0).w_full().window_drag())
         .child(
@@ -391,11 +582,54 @@ fn tool_strip(s: &State, t: &'static Tokens) -> El {
         .child(shell::connection_lamp(t, s.status == Status::Live))
 }
 
+/// The quick chat view (`QuickChatMain`): the launcher of a new quick chat, or the quick chat
+/// it started.
+fn quick_main(s: &State, t: &'static Tokens, phone: bool) -> El {
+    let main = col().key("quick-chat-main").grow(1.0).w_full().min_h(0.0);
+    if let Some(tab) = s.quick_chat_tab() {
+        let place = if phone { ui::composer::view::Place::Phone } else { ui::composer::view::Place::Chat };
+        return main.children(crate::chat_view::tab_body(s, t, &tab, place));
+    }
+    if phone {
+        main.child(crate::composer_view::launcher_phone(s, t, crate::new_chat::QUICK, ""))
+    } else {
+        main.child(crate::composer_view::launcher(s, t, crate::new_chat::QUICK, ""))
+    }
+}
+
+/// The phone launcher over the active pane's tab (New chat), with its close control.
+fn phone_launcher_overlay(s: &State, t: &'static Tokens, project: &model::projects::Project) -> El {
+    let pane = s.workspace.tree().active_pane_id.clone();
+    let close = ui::mobile::icon_button(t, &theme::icons::X, "Close agent launcher")
+        .key(format!("agent-launcher-close-{pane}"))
+        .pin(None, Some(8.0), Some(8.0), None)
+        .on_press(|s: &mut State| {
+            s.workspace.hide_launcher();
+        });
+    col()
+        .key(ui::workspace::launcher_key(&pane))
+        .role("dialog")
+        .label("Agent launcher")
+        .grow(1.0)
+        .w_full()
+        .min_h(0.0)
+        .child(crate::composer_view::launcher_phone(s, t, &project.id, &project.name))
+        .child(close)
+}
+
 /// The main area under the phone header.
 /// The phone's main area shows the active pane's chat when its active tab is one (a chat the
 /// launcher just started, say); otherwise the launcher.
 fn active_chat_tab(s: &State) -> Option<&model::workspace::Tab> {
     active_phone_tab(s).filter(|tab| matches!(tab, model::workspace::Tab::AgentChat { .. }))
+}
+
+/// The chat the active pane shows: where a file dropped on the web page attaches.
+pub(crate) fn active_chat_session(s: &State) -> Option<String> {
+    match active_chat_tab(s)? {
+        model::workspace::Tab::AgentChat { session_id, .. } => Some(session_id.clone()),
+        _ => None,
+    }
 }
 
 /// The visible project's active pane's active tab.
@@ -411,9 +645,29 @@ fn active_phone_tab(s: &State) -> Option<&model::workspace::Tab> {
         .find(|tab| Some(tab.id()) == leaf.active_tab_id.as_deref())
 }
 
-fn workspace_main(s: &State, t: &'static Tokens) -> El {
+fn workspace_main(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
+    if s.new_chat.quick.is_some() {
+        return col().key("workspace-main").grow(1.0).w_full().min_h(0.0).child(quick_main(s, t, true));
+    }
+    if let Some(project) = s.active_project()
+        && s.workspace.launcher_pane().is_some_and(|pane| *pane == s.workspace.tree().active_pane_id)
+        && active_phone_tab(s).is_some()
+    {
+        return col()
+            .key("workspace-main")
+            .grow(1.0)
+            .w_full()
+            .min_h(0.0)
+            .child(phone_launcher_overlay(s, t, project));
+    }
+    // An issue or PR the GitHub sheet opened.
+    if let Some(tab @ model::workspace::Tab::GithubItem { .. }) = active_phone_tab(s)
+        && let Some(body) = crate::github_item_view::tab_body(s, t, tab, true, layer)
+    {
+        return col().key("workspace-main").grow(1.0).w_full().min_h(0.0).child(body);
+    }
     if let Some(tab @ model::workspace::Tab::Terminal { terminal_id, .. }) = active_phone_tab(s)
-        && let Some(body) = crate::terminal_view::tab_body(s, t, tab)
+        && let Some(body) = crate::terminal_view::tab_body(s, t, tab, true)
     {
         // `MobileChatShell`: the key bar shows under a terminal this client runs.
         let mut main = col().key("workspace-main").grow(1.0).w_full().min_h(0.0).child(body);
@@ -424,7 +678,22 @@ fn workspace_main(s: &State, t: &'static Tokens) -> El {
     }
     // A file the Files sheet opened.
     if let Some(tab @ model::workspace::Tab::Editor { .. }) = active_phone_tab(s)
-        && let Some(body) = editor_body(s, t, tab)
+        && let Some(body) = editor_body(s, t, tab, true)
+    {
+        return col().key("workspace-main").grow(1.0).w_full().min_h(0.0).child(body);
+    }
+    if let Some(tab @ model::workspace::Tab::Automations { .. }) = active_phone_tab(s)
+        && let Some(body) = crate::automations_view::tab_body(s, t, tab, true)
+    {
+        return col().key("workspace-main").grow(1.0).w_full().min_h(0.0).child(body);
+    }
+    if let Some(tab @ model::workspace::Tab::Canvas { .. }) = active_phone_tab(s)
+        && let Some(body) = s.canvas_tab_body(t, tab, true)
+    {
+        return col().key("workspace-main").grow(1.0).w_full().min_h(0.0).child(body);
+    }
+    if let Some(tab @ model::workspace::Tab::Browser { .. }) = active_phone_tab(s)
+        && let Some(body) = s.browser_tab_body(t, tab, true, layer)
     {
         return col().key("workspace-main").grow(1.0).w_full().min_h(0.0).child(body);
     }

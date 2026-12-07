@@ -31,6 +31,8 @@ import { splitReadOnlyGuard } from '@/lib/github-handoff/read-only-guard'
 import { logFrontendError } from '@/lib/log-api'
 import { markPlanTool, planEventHasList, plansAfterToolCall } from '@/lib/plan-session'
 import { wireBlocksToDisplay } from '@/lib/skills-wire-reverse'
+import { parseSubagentUpdate } from '@/lib/subagent-update'
+import { useChatActivityStore } from '@/stores/chat-activity-store'
 import { dismissSettledChildApprovals } from '../child-approvals'
 import { forgetComposerSession, persistComposerOptions } from '../composer-options'
 import {
@@ -53,6 +55,7 @@ import {
   withCommands,
   writeOptionsCacheFromSession
 } from '../helpers'
+import { forgetHistoryHead, noteHistoryHead } from '../history-head'
 import { useAcpStore } from '../index'
 import { withRateLimit } from '../rate-limit'
 import { forgetRegistryMcpServers } from '../registry-mcp-fingerprints'
@@ -82,6 +85,7 @@ import type {
   AcpSession,
   AcpState,
   ChatMessage,
+  LoadOlderResult,
   MessageRole,
   OpenCodeSessionNotice
 } from '../types'
@@ -729,6 +733,7 @@ export function dropSessionBookkeeping(
   activeWirePromptTurns.delete(sessionId)
   echoedWirePromptTurns.delete(sessionId)
   loadingOlderSessions.delete(sessionId)
+  forgetHistoryHead(sessionId)
   historySeqWatermarks.delete(sessionId)
   inFlightDurabilityProbes.delete(sessionId)
   untrimmableSessions.delete(sessionId)
@@ -801,19 +806,45 @@ let coalescedBuffer: CoalescedUpdate[] = []
  * buffers chunk updates unboundedly: F-1, the #133 memory-growth class).
  */
 const coalesceClock = createFlushClock({
-  isWatched: (sessionId) => useAcpStore.getState().activeSessionId === sessionId,
+  isWatched: (sessionId) => isWatchedSession(sessionId),
   flush: (tier) => flushCoalescedTier(tier),
   hasPending: (tier) => coalescedBuffer.some((update) => tierMatches(tier, update.sessionId))
 })
 
+/**
+ * The chats on screen: every chat a visible pane (or the quick-chat view)
+ * shows, as `useShellUnreadTracker` publishes it on each tab switch. Before the
+ * shell has published anything (tests, the first frame) the store's
+ * `activeSessionId` stands in. `activeSessionId` alone is not enough: it is set
+ * once when a chat is created and never follows a tab switch, so the chat the
+ * reader is looking at would stream on the 100 ms background clock.
+ */
+export function isWatchedSession(sessionId: SessionId): boolean {
+  const viewing = useChatActivityStore.getState().viewing
+  if (viewing.length > 0) return viewing.includes(sessionId)
+  return useAcpStore.getState().activeSessionId === sessionId
+}
+
 function tierMatches(tier: FlushTier, sessionId: SessionId): boolean {
   if (tier === 'all') return true
-  const watched = useAcpStore.getState().activeSessionId === sessionId
+  const watched = isWatchedSession(sessionId)
   return tier === 'watched' ? watched : !watched
 }
 
-/** Sessions whose `loadOlderMessages` is in flight (prevents concurrent loads). */
-const loadingOlderSessions = new Set<SessionId>()
+// A chat switched to may hold updates armed on the background timer: re-arm
+// them on the frame clock so the newly shown chat catches up on the next frame.
+useChatActivityStore.subscribe((state, prev) => {
+  if (state.viewing === prev.viewing || coalescedBuffer.length === 0) return
+  const noted = new Set<SessionId>()
+  for (const { sessionId } of coalescedBuffer) {
+    if (noted.has(sessionId) || !state.viewing.includes(sessionId)) continue
+    noted.add(sessionId)
+    coalesceClock.note(sessionId)
+  }
+})
+
+/** Each session's in-flight `loadOlderMessages` (one load at a time; a second call shares it). */
+const loadingOlderSessions = new Map<SessionId, Promise<LoadOlderResult>>()
 
 /**
  * Per-session count of older messages the reader lazy-loaded by scrolling up.
@@ -847,13 +878,16 @@ function flushCoalescedTier(tier: FlushTier): void {
   coalescedBuffer = remaining
   if (updates.length === 0) return
   useAcpStore.setState((s) => {
-    let working = s
-    let merged: Partial<AcpState> = {}
+    // One shallow copy for the whole batch, patched in place: spreading the
+    // full store state per buffered update made a 50-update flush copy every
+    // store key 100 times. Each `apply` still sees the previous one's result.
+    const working: AcpState = updates.length === 1 ? s : { ...s }
+    const merged: Partial<AcpState> = {}
     const affectedSessions = new Set<SessionId>()
     for (const { sessionId, apply } of updates) {
       const patch = apply(working)
-      working = { ...working, ...patch }
-      merged = { ...merged, ...patch }
+      if (updates.length > 1) Object.assign(working, patch)
+      Object.assign(merged, patch)
       affectedSessions.add(sessionId)
     }
     // Seal the buffered text deltas into their block copies BEFORE building
@@ -904,7 +938,7 @@ export function _flushCoalescedForTesting(): void {
 
 /** Test-only: reset coalescing state (clear buffer + cancel pending schedule). */
 export function _resetCoalesceForTesting(): void {
-  coalesceClock.cancel()
+  coalesceClock.resetForTesting()
   coalescedBuffer = []
   textDeltaParts.clear()
 }
@@ -1002,139 +1036,149 @@ export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSli
    * Idempotent at the history head (no infinite loop).
    * Reversible trim — disk format unchanged.
    */
-  loadOlderMessages: async (sessionId, count) => {
-    // Prevent concurrent loads for the same session (rapid scroll-up).
-    if (loadingOlderSessions.has(sessionId)) return
-    loadingOlderSessions.add(sessionId)
-    try {
-      // Best-effort read: a disk/server failure must not surface as an
-      // unhandled promise rejection in the UI — the reader keeps the current
-      // view and can retry by scrolling up again.
-      let payload = await loadSessionPayload(sessionId).catch((e: unknown) => {
-        console.warn('[acp] loadOlderMessages: payload read failed', e)
-        return null
-      })
-      if (!payload) return
-      const headAtRead = get().messages[sessionId]?.[0]
-      if (headAtRead && !payloadReachesHead(payload, headAtRead)) {
-        try {
-          payload = (await reloadSessionPayloadFromHost(sessionId)) ?? payload
-        } catch {
-          void logFrontendError({
-            level: 'warn',
-            source: 'acp.loadOlderMessages',
-            message: `Host re-read for session ${sessionId.slice(0, 8)}… failed; scroll-back waits for the next scroll-up instead of paging from a stale copy`
-          })
-          return
-        }
-      }
-      // Re-read current state after the async gap — new chunks may have arrived.
-      const head = get().messages[sessionId]?.[0]
-      if (!head) return
-      const origin = spliceOrigin(head.id)
-      let older: ChatMessage[] | null
-      // Payload ids, kept only when the head anchored on its renderer seq. Only
-      // then can a live bubble's persisted twin sit inside the page under
-      // another id: a host-stamped head anchors exactly.
-      let persistedIds: Set<string> | null = null
-      if (origin) {
-        older = await olderInSourceBand(origin, head, count, get().agentSwitches[sessionId] ?? [])
-      } else {
-        // Hidden turns never render — the backfill window must not resurrect the
-        // greeting prefix when scrolling to the transcript head.
-        const fullMessages = renderableRows(payload)
-        // An id miss means the live head is a locally-created bubble (`msg-*`
-        // streams, whose twins carry `snapshot:*`/`user:seq-*` ids), or a
-        // persisted install whose tail fold minted a window-local `snapshot:` id
-        // before the backend deepened tail windows to a fold boundary. The seq
-        // anchor finds the persisted bubble that contains the head's host seq.
-        const oldestIdx = anchorIndex(fullMessages, head.id, hostSeqOf(head))
-        if (oldestIdx === -1) {
-          void logFrontendError({
-            level: 'warn',
-            source: 'acp.loadOlderMessages',
-            message: `Oldest live message for session ${sessionId} is not in the persisted payload and could not be anchored by seq; older history will not load`
-          })
-          return
-        }
-        if (fullMessages[oldestIdx].id !== head.id) {
-          void logFrontendError({
-            level: 'warn',
-            source: 'acp.loadOlderMessages',
-            message: `Oldest live message id for session ${sessionId} missing from persisted payload; anchored scroll-back by seq at index ${oldestIdx}`
-          })
-          if (head.hostSeq === undefined) persistedIds = new Set(fullMessages.map((m) => m.id))
-        }
-        older = fullMessages.slice(Math.max(0, oldestIdx - count), oldestIdx)
-      }
-      if (older === null) return
-      // At the head of a band: a switched chat continues into the band spliced
-      // before it.
-      const crossedSeam = older.length === 0
-      const seqAnchoredIds = crossedSeam ? null : persistedIds
-      const page = crossedSeam
-        ? await newestOfPreviousBand(
-            get().agentSwitches[sessionId] ?? [],
-            sessionId,
-            origin?.sourceId ?? sessionId,
-            count
-          )
-        : older
-      if (page.length === 0) return
-      set((s) => {
-        const live = s.messages[sessionId] ?? []
-        // A trim during the awaits moved the head: this page no longer abuts it.
-        if (live[0]?.id !== head.id) return {}
-        // Under an id or host-seq anchor, and on every spliced page, each live
-        // bubble's persisted twin sits at or after the head, so a page row
-        // folds only by id. Equal text in the window is a later message, not
-        // this one. A head anchored on its renderer seq (an unstamped live-only
-        // bubble) can leave twins inside the page under another id. Those fold by host seq, or
-        // by content against bubbles with no persisted identity, consumed
-        // seam-ward so a repeated prompt deeper in the page keeps its copy.
-        const liveIds = new Set(live.map((m) => m.id))
-        const liveHostSeqs = new Set(live.map((m) => m.hostSeq))
-        const twinUsed = new Array<boolean>(live.length).fill(false)
-        const deduped: ChatMessage[] = []
-        for (let i = page.length - 1; i >= 0; i -= 1) {
-          const candidate = page[i]
-          if (liveIds.has(candidate.id)) continue
-          if (seqAnchoredIds) {
-            if (candidate.seq !== undefined && liveHostSeqs.has(candidate.seq)) continue
-            const candidateDistFromEnd = page.length - 1 - i
-            const twin = live.findIndex(
-              (m, index) =>
-                !twinUsed[index] &&
-                m.hostSeq === undefined &&
-                !seqAnchoredIds.has(m.id) &&
-                !m.id.startsWith(SWITCH_SPLICE_ID_PREFIX) &&
-                isPersistedTwin(
-                  candidate,
-                  m,
-                  live.length - 1 - index - candidateDistFromEnd >= 0 &&
-                    live.length - 1 - index - candidateDistFromEnd <= TWIN_SEAM_SLACK
-                )
-            )
-            if (twin !== -1) {
-              twinUsed[twin] = true
-              continue
-            }
+  loadOlderMessages: (sessionId, count) => {
+    // One load per session at a time (rapid scroll-up): a call while one
+    // runs waits for that load and gets its result.
+    const running = loadingOlderSessions.get(sessionId)
+    if (running) return running
+    const run = (async (): Promise<LoadOlderResult> => {
+      try {
+        // Best-effort read: a disk/server failure must not surface as an
+        // unhandled promise rejection in the UI — the reader keeps the current
+        // view and can retry by scrolling up again.
+        let payload = await loadSessionPayload(sessionId).catch((e: unknown) => {
+          console.warn('[acp] loadOlderMessages: payload read failed', e)
+          return null
+        })
+        if (!payload) return 'failed'
+        const headAtRead = get().messages[sessionId]?.[0]
+        if (headAtRead && !payloadReachesHead(payload, headAtRead)) {
+          try {
+            payload = (await reloadSessionPayloadFromHost(sessionId)) ?? payload
+          } catch {
+            void logFrontendError({
+              level: 'warn',
+              source: 'acp.loadOlderMessages',
+              message: `Host re-read for session ${sessionId.slice(0, 8)}… failed; scroll-back waits for the next scroll-up instead of paging from a stale copy`
+            })
+            return 'failed'
           }
-          deduped.push(candidate)
         }
-        deduped.reverse()
-        if (deduped.length === 0) return {}
-        // Grow the retained window by the number of older messages actually
-        // prepended so the next coalesced flush keeps them (no load→trim thrash
-        // while a turn streams and the reader is scrolled up).
-        backfillCounts.set(sessionId, (backfillCounts.get(sessionId) ?? 0) + deduped.length)
-        return {
-          messages: { ...s.messages, [sessionId]: [...deduped, ...live] }
+        // Re-read current state after the async gap — new chunks may have arrived.
+        const head = get().messages[sessionId]?.[0]
+        if (!head) return 'failed'
+        const origin = spliceOrigin(head.id)
+        let older: ChatMessage[] | null
+        // Payload ids, kept only when the head anchored on its renderer seq. Only
+        // then can a live bubble's persisted twin sit inside the page under
+        // another id: a host-stamped head anchors exactly.
+        let persistedIds: Set<string> | null = null
+        if (origin) {
+          older = await olderInSourceBand(origin, head, count, get().agentSwitches[sessionId] ?? [])
+        } else {
+          // Hidden turns never render — the backfill window must not resurrect the
+          // greeting prefix when scrolling to the transcript head.
+          const fullMessages = renderableRows(payload)
+          // An id miss means the live head is a locally-created bubble (`msg-*`
+          // streams, whose twins carry `snapshot:*`/`user:seq-*` ids), or a
+          // persisted install whose tail fold minted a window-local `snapshot:` id
+          // before the backend deepened tail windows to a fold boundary. The seq
+          // anchor finds the persisted bubble that contains the head's host seq.
+          const oldestIdx = anchorIndex(fullMessages, head.id, hostSeqOf(head))
+          if (oldestIdx === -1) {
+            void logFrontendError({
+              level: 'warn',
+              source: 'acp.loadOlderMessages',
+              message: `Oldest live message for session ${sessionId} is not in the persisted payload and could not be anchored by seq; older history will not load`
+            })
+            return 'failed'
+          }
+          if (fullMessages[oldestIdx].id !== head.id) {
+            void logFrontendError({
+              level: 'warn',
+              source: 'acp.loadOlderMessages',
+              message: `Oldest live message id for session ${sessionId} missing from persisted payload; anchored scroll-back by seq at index ${oldestIdx}`
+            })
+            if (head.hostSeq === undefined) persistedIds = new Set(fullMessages.map((m) => m.id))
+          }
+          older = fullMessages.slice(Math.max(0, oldestIdx - count), oldestIdx)
         }
-      })
-    } finally {
-      loadingOlderSessions.delete(sessionId)
-    }
+        if (older === null) return 'failed'
+        // At the head of a band: a switched chat continues into the band spliced
+        // before it.
+        const crossedSeam = older.length === 0
+        const seqAnchoredIds = crossedSeam ? null : persistedIds
+        const page = crossedSeam
+          ? await newestOfPreviousBand(
+              get().agentSwitches[sessionId] ?? [],
+              sessionId,
+              origin?.sourceId ?? sessionId,
+              count
+            )
+          : older
+        if (page.length === 0) {
+          // Nothing older anywhere: this head is the start of the chat.
+          noteHistoryHead(sessionId, head.id)
+          return 'head'
+        }
+        set((s) => {
+          const live = s.messages[sessionId] ?? []
+          // A trim during the awaits moved the head: this page no longer abuts it.
+          if (live[0]?.id !== head.id) return {}
+          // Under an id or host-seq anchor, and on every spliced page, each live
+          // bubble's persisted twin sits at or after the head, so a page row
+          // folds only by id. Equal text in the window is a later message, not
+          // this one. A head anchored on its renderer seq (an unstamped live-only
+          // bubble) can leave twins inside the page under another id. Those fold by host seq, or
+          // by content against bubbles with no persisted identity, consumed
+          // seam-ward so a repeated prompt deeper in the page keeps its copy.
+          const liveIds = new Set(live.map((m) => m.id))
+          const liveHostSeqs = new Set(live.map((m) => m.hostSeq))
+          const twinUsed = new Array<boolean>(live.length).fill(false)
+          const deduped: ChatMessage[] = []
+          for (let i = page.length - 1; i >= 0; i -= 1) {
+            const candidate = page[i]
+            if (liveIds.has(candidate.id)) continue
+            if (seqAnchoredIds) {
+              if (candidate.seq !== undefined && liveHostSeqs.has(candidate.seq)) continue
+              const candidateDistFromEnd = page.length - 1 - i
+              const twin = live.findIndex(
+                (m, index) =>
+                  !twinUsed[index] &&
+                  m.hostSeq === undefined &&
+                  !seqAnchoredIds.has(m.id) &&
+                  !m.id.startsWith(SWITCH_SPLICE_ID_PREFIX) &&
+                  isPersistedTwin(
+                    candidate,
+                    m,
+                    live.length - 1 - index - candidateDistFromEnd >= 0 &&
+                      live.length - 1 - index - candidateDistFromEnd <= TWIN_SEAM_SLACK
+                  )
+              )
+              if (twin !== -1) {
+                twinUsed[twin] = true
+                continue
+              }
+            }
+            deduped.push(candidate)
+          }
+          deduped.reverse()
+          if (deduped.length === 0) return {}
+          // Grow the retained window by the number of older messages actually
+          // prepended so the next coalesced flush keeps them (no load→trim thrash
+          // while a turn streams and the reader is scrolled up).
+          backfillCounts.set(sessionId, (backfillCounts.get(sessionId) ?? 0) + deduped.length)
+          return {
+            messages: { ...s.messages, [sessionId]: [...deduped, ...live] }
+          }
+        })
+        return 'loaded'
+      } finally {
+        loadingOlderSessions.delete(sessionId)
+      }
+    })()
+    loadingOlderSessions.set(sessionId, run)
+    return run
   },
 
   clearSessionBackfill: (sessionId) => {
@@ -1184,6 +1228,7 @@ export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSli
     // F-2 sibling: bound non-text block payloads (attachment/resource data)
     // at ingest — the echo path carries the same unbounded wire blocks.
     const guarded = splitReadOnlyGuard(e.content ?? [])
+    const subagentUpdate = parseSubagentUpdate(guarded.blocks)
     const content = [...wireBlocksToDisplay(guarded.blocks)].map(clampLiveContentBlock)
     // spec-agent-switch-separator-redesign: a framed `# Conversation
     // handoff` echo persisted by an OLD-format sender (queued flush on a
@@ -1213,7 +1258,10 @@ export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSli
       const trailingUser = [...list]
         .reverse()
         .find(
-          (message) => message.role === 'user' && !message.id.startsWith(SWITCH_SPLICE_ID_PREFIX)
+          (message) =>
+            message.role === 'user' &&
+            !message.subagentUpdate &&
+            !message.id.startsWith(SWITCH_SPLICE_ID_PREFIX)
         )
       const duplicate =
         (e.turnId && list.some((message) => message.id === `turn:${e.turnId}`)) ||
@@ -1239,7 +1287,8 @@ export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSli
         timestamp: Date.now(),
         seq: nextSeq(),
         hostSeq: eventSeq,
-        ...(guarded.guard ? { readOnlyGuard: guarded.guard } : {})
+        ...(guarded.guard ? { readOnlyGuard: guarded.guard } : {}),
+        ...(subagentUpdate ? { subagentUpdate } : {})
       }
       if (duplicate) return {}
       return {

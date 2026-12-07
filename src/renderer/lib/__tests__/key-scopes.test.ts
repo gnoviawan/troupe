@@ -27,6 +27,7 @@ const DECLARED_SCOPES: Record<keyof typeof PersistenceKeys, KeyScope> = {
   lastLaunchDraft: 'device',
   chatDraft: 'device',
   githubChatLinks: 'device',
+  threadNotes: 'device',
   acpAgents: 'sharedLww',
   acpAuthMethods: 'sharedLww',
   acpMcpServers: 'sharedLww',
@@ -75,6 +76,7 @@ describe('PersistenceKeys', () => {
   it('builds parametrized keys from every argument', () => {
     expect(PersistenceKeys.chatDraft('p1', 's1')).toBe('chat-draft/p1/s1')
     expect(PersistenceKeys.commandHistory('p1')).toBe('projects/p1/command-history')
+    expect(PersistenceKeys.threadNotes('s1')).toBe('thread-notes/s1')
     expect(PersistenceKeys.lastLaunchDraft('p1')).toBe('last-launch-draft/p1')
     expect(PersistenceKeys.acpMentionRecents('p1%00%2Fwork')).toBe(
       'acp/mention-recents/p1%00%2Fwork'

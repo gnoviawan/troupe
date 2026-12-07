@@ -32,6 +32,8 @@ use tokio::sync::mpsc;
 pub const EVENT_PROGRESS: &str = "ssh-session-progress";
 pub const EVENT_HOST_KEY: &str = "ssh-session-host-key";
 pub const EVENT_ENDED: &str = "ssh-session-ended";
+/// A host-key question was answered, cancelled or timed out.
+pub const EVENT_HOST_KEY_RESOLVED: &str = "ssh-session-host-key-resolved";
 
 /// How long a host-key question waits for an answer before failing closed.
 const HOST_KEY_PROMPT_TIMEOUT: Duration = Duration::from_secs(300);
@@ -47,6 +49,43 @@ pub struct SessionTarget {
     pub username: String,
     pub auth_method: String,
     pub key_path: Option<String>,
+}
+
+impl SessionTarget {
+    /// Everything that decides which host a secret goes to.
+    #[must_use]
+    pub fn fingerprint(&self) -> String {
+        format!(
+            "{}\u{0}{}\u{0}{}\u{0}{}\u{0}{}",
+            self.host,
+            self.port,
+            self.username,
+            self.auth_method,
+            self.key_path.as_deref().unwrap_or("")
+        )
+    }
+}
+
+/// An `open`'s hold on its session id. Dropping it (the open finished,
+/// failed, or its future was dropped) releases the id, unless another open
+/// has taken it since.
+struct PendingReservation<'a> {
+    manager: &'a SshSessionManager,
+    session_id: &'a str,
+    pending: Arc<Pending>,
+}
+
+impl Drop for PendingReservation<'_> {
+    fn drop(&mut self) {
+        let mut pending = lock(&self.manager.pending);
+        if pending
+            .get(self.session_id)
+            .is_some_and(|held| Arc::ptr_eq(held, &self.pending))
+        {
+            pending.remove(self.session_id);
+            lock(&self.manager.early_ends).remove(self.session_id);
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -74,12 +113,19 @@ struct LiveSession {
 struct Pending {
     cancelled: AtomicBool,
     decision_tx: Mutex<Option<mpsc::UnboundedSender<HostKeyDecision>>>,
+    /// The host-key question open now, as the event carried it.
+    prompt: Mutex<Option<serde_json::Value>>,
 }
 
 struct SecretEntry {
     secret: String,
     sessions: usize,
+    /// The host the secret worked for ([`SessionTarget::fingerprint`]).
+    target: String,
 }
+
+/// Most connects that may be in progress at once.
+pub const MAX_PENDING_CONNECTS: usize = 8;
 
 pub struct SshSessionManager {
     emit: Emit,
@@ -118,23 +164,30 @@ impl ConnectHooks for SessionHooks {
                 crate::logging::redact_session_id(&self.session_id),
                 status
             );
-            (self.emit)(
-                EVENT_HOST_KEY,
-                json!({
-                    "sessionId": self.session_id,
-                    "status": status,
-                    "host": info.host,
-                    "port": info.port,
-                    "keyType": info.key_type,
-                    "fingerprint": info.fingerprint,
-                }),
-            );
+            let prompt = json!({
+                "sessionId": self.session_id,
+                "status": status,
+                "host": info.host,
+                "port": info.port,
+                "keyType": info.key_type,
+                "fingerprint": info.fingerprint,
+                "previousFingerprints": info.previous_fingerprints,
+            });
+            *lock(&self.pending.prompt) = Some(prompt.clone());
+            (self.emit)(EVENT_HOST_KEY, prompt);
             let mut decisions = self.decisions.lock().await;
             // A dropped sender (cancel) or the timeout both reject.
-            match tokio::time::timeout(HOST_KEY_PROMPT_TIMEOUT, decisions.recv()).await {
-                Ok(Some(decision)) if !self.cancelled() => decision,
-                _ => HostKeyDecision::Reject,
-            }
+            let decision =
+                match tokio::time::timeout(HOST_KEY_PROMPT_TIMEOUT, decisions.recv()).await {
+                    Ok(Some(decision)) if !self.cancelled() => decision,
+                    _ => HostKeyDecision::Reject,
+                };
+            lock(&self.pending.prompt).take();
+            (self.emit)(
+                EVENT_HOST_KEY_RESOLVED,
+                json!({ "sessionId": self.session_id }),
+            );
+            decision
         })
     }
 
@@ -181,23 +234,37 @@ impl SshSessionManager {
         })
     }
 
-    /// The secret kept for a host with a live session, if any.
+    /// The secret kept for a profile with a live session, whatever its
+    /// target (a probe for tests; callers use [`Self::cached_secret_for`]).
+    #[cfg(test)]
     pub fn cached_secret(&self, profile_id: &str) -> Option<String> {
         lock(&self.secrets)
             .get(profile_id)
             .map(|entry| entry.secret.clone())
     }
 
-    fn retain_secret(&self, profile_id: &str, secret: &str) {
+    /// [`Self::cached_secret`], only when it worked for this exact target:
+    /// a profile edited to another host, port, user or key never gets the
+    /// old host's secret.
+    pub fn cached_secret_for(&self, target: &SessionTarget) -> Option<String> {
+        lock(&self.secrets)
+            .get(&target.profile_id)
+            .filter(|entry| entry.target == target.fingerprint())
+            .map(|entry| entry.secret.clone())
+    }
+
+    fn retain_secret(&self, target: &SessionTarget, secret: &str) {
         let mut secrets = lock(&self.secrets);
         let entry = secrets
-            .entry(profile_id.to_string())
+            .entry(target.profile_id.clone())
             .or_insert_with(|| SecretEntry {
                 secret: String::new(),
                 sessions: 0,
+                target: String::new(),
             });
         // The newest secret that worked wins (the user may have changed it).
         entry.secret = secret.to_string();
+        entry.target = target.fingerprint();
         entry.sessions += 1;
     }
 
@@ -232,6 +299,7 @@ impl SshSessionManager {
         let pending = Arc::new(Pending {
             cancelled: AtomicBool::new(false),
             decision_tx: Mutex::new(Some(decision_tx)),
+            prompt: Mutex::new(None),
         });
         {
             // Lock order: live before pending (see SshSessionManager).
@@ -243,8 +311,22 @@ impl SshSessionManager {
                     "Session id already in use",
                 ));
             }
+            if pending_map.len() >= MAX_PENDING_CONNECTS {
+                return Err(ConnectError::new(
+                    ConnectErrorKind::Internal,
+                    "Too many connections are being opened; wait for one to finish",
+                ));
+            }
             pending_map.insert(session_id.to_string(), pending.clone());
         }
+        // Dropped with this future (a client that disconnected mid-open
+        // aborts its request): the reservation is released, not left until
+        // the host-key timeout.
+        let _reservation = PendingReservation {
+            manager: self,
+            session_id,
+            pending: Arc::clone(&pending),
+        };
         log::info!(
             "[SSH] Opening session {} for profile {} ({})",
             crate::logging::redact_session_id(session_id),
@@ -287,7 +369,7 @@ impl SshSessionManager {
             let cancelled = pending.cancelled.load(Ordering::Acquire);
             if !cancelled && early_end.is_none() {
                 if let Some(secret) = secret.as_deref() {
-                    self.retain_secret(&target.profile_id, secret);
+                    self.retain_secret(&target, secret);
                 }
                 live.insert(
                     session_id.to_string(),
@@ -487,6 +569,44 @@ impl SshSessionManager {
             if trust { "trusted" } else { "rejected" }
         );
         sent
+    }
+
+    /// Trust the host key of the question open for `session_id`, only when
+    /// it is the key whose `fingerprint` the person was shown. A trust with
+    /// no question open, or for another key, is refused (false) and never
+    /// queued for a later question.
+    pub fn trust_host_key_shown(&self, session_id: &str, fingerprint: &str) -> bool {
+        let Some(pending) = lock(&self.pending).get(session_id).cloned() else {
+            return false;
+        };
+        let prompt = lock(&pending.prompt);
+        let shown = prompt
+            .as_ref()
+            .is_some_and(|prompt| prompt["fingerprint"].as_str() == Some(fingerprint));
+        if !shown {
+            log::warn!(
+                "[SSH] Session {} host key trust refused: it names no open question's key",
+                crate::logging::redact_session_id(session_id)
+            );
+            return false;
+        }
+        let sent = lock(&pending.decision_tx)
+            .as_ref()
+            .is_some_and(|tx| tx.send(HostKeyDecision::Trust).is_ok());
+        log::info!(
+            "[SSH] Session {} host key trusted",
+            crate::logging::redact_session_id(session_id)
+        );
+        sent
+    }
+
+    /// The host-key questions open now, as their events carried them.
+    pub fn host_key_prompts(&self) -> Vec<serde_json::Value> {
+        let pending: Vec<Arc<Pending>> = lock(&self.pending).values().cloned().collect();
+        pending
+            .iter()
+            .filter_map(|pending| lock(&pending.prompt).clone())
+            .collect()
     }
 
     /// Abort a connect in progress. Returns false when nothing was pending.

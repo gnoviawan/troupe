@@ -1,6 +1,13 @@
 import type { GithubItemKind, GithubRepoSlot } from '@shared/types/github.types'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { AlertTriangle } from '@/components/icons'
+import {
+  AlertTriangle,
+  Bot,
+  Comment,
+  ListChecks,
+  MessageSquare,
+  type TermulIcon
+} from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useDockClearance } from '@/hooks/use-dock-clearance'
@@ -25,7 +32,7 @@ import { GithubLinkedChats, useGithubLinkedChats } from './GithubLinkedChats'
 import { GithubMergeControls } from './GithubMergeControls'
 import { GithubReviewThreads } from './GithubReviewThreads'
 import { GithubTimeline } from './GithubTimeline'
-import { relativeAgo } from './github-status'
+import { GithubHostContext, relativeAgo } from './github-status'
 import { useGithubPoll } from './use-github-poll'
 
 const ITEM_POLL_MS = 2 * 60_000
@@ -177,18 +184,29 @@ export function GithubItemPanel({
   const failedCount = shownChecks.data?.checks.filter((c) => c.status === 'failure').length ?? 0
   const tabs: TabSpec[] = pr
     ? [
-        { id: 'conversation', label: 'Conversation', count: data.item.commentCount },
+        {
+          id: 'conversation',
+          label: 'Conversation',
+          Icon: Comment,
+          count: data.item.commentCount
+        },
         {
           id: 'checks',
+          Icon: ListChecks,
           label: 'Checks',
           badge: failedCount > 0 ? `${failedCount} failed` : undefined,
           count: failedCount > 0 ? undefined : shownChecks.data?.checks.length
         },
-        { id: 'threads', label: 'Threads', count: pr.reviewThreads.length }
+        { id: 'threads', label: 'Threads', Icon: MessageSquare, count: pr.reviewThreads.length }
       ]
     : [
-        { id: 'conversation', label: 'Conversation', count: data.item.commentCount },
-        { id: 'linked', label: 'Linked chats', count: linkedChats.length }
+        {
+          id: 'conversation',
+          label: 'Conversation',
+          Icon: Comment,
+          count: data.item.commentCount
+        },
+        { id: 'linked', label: 'Linked chats', Icon: Bot, count: linkedChats.length }
       ]
   const meta = (layout: 'rows' | 'sidebar') => (
     <GithubItemMeta
@@ -203,127 +221,133 @@ export function GithubItemPanel({
     useGithubStore.getState().comment(itemRef, { kind: 'conversation' }, body)
 
   return (
-    <div
-      ref={measureRef}
-      className="flex h-full min-h-0 flex-col bg-background"
-      // The pinned composer stays above the keyboard where the layout viewport does not shrink (iOS).
-      style={
-        pinComposer && osk.isOskOpen && osk.keyboardHeight > 0
-          ? { paddingBottom: `var(--termul-keyboard-height, ${osk.keyboardHeight}px)` }
-          : undefined
-      }
-    >
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <div
-          className={cn('mx-auto flex gap-8 px-4 py-4 sm:px-6', wide ? 'max-w-6xl' : 'max-w-3xl')}
-        >
-          <div className="flex min-w-0 flex-1 flex-col gap-4">
-            <GithubItemHeader
-              itemRef={itemRef}
-              detail={data}
-              refreshing={refreshing}
-              onRefresh={refresh}
-              onEditLabels={() => setEditing('labels')}
-              onEditAssignees={() => setEditing('assignees')}
-            />
-            {!wide && meta('rows')}
-            <GithubHandoffBar
-              itemRef={itemRef}
-              detail={data}
-              // Fix CI acts on the current head's failures only.
-              checks={checksStale ? null : checks.data}
-            />
+    // Logins on this page belong to the repository's host (github.com or Enterprise).
+    <GithubHostContext.Provider value={data.repo.host}>
+      <div
+        ref={measureRef}
+        className="flex h-full min-h-0 flex-col bg-background"
+        // The pinned composer stays above the keyboard where the layout viewport does not shrink (iOS).
+        style={
+          pinComposer && osk.isOskOpen && osk.keyboardHeight > 0
+            ? { paddingBottom: `var(--termul-keyboard-height, ${osk.keyboardHeight}px)` }
+            : undefined
+        }
+      >
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div
+            className={cn('mx-auto flex gap-8 px-4 py-4 sm:px-6', wide ? 'max-w-6xl' : 'max-w-3xl')}
+          >
+            <div className="flex min-w-0 flex-1 flex-col gap-4">
+              <GithubItemHeader
+                itemRef={itemRef}
+                detail={data}
+                refreshing={refreshing}
+                onRefresh={refresh}
+                onEditLabels={() => setEditing('labels')}
+                onEditAssignees={() => setEditing('assignees')}
+              />
+              {!wide && meta('rows')}
+              <GithubHandoffBar
+                itemRef={itemRef}
+                detail={data}
+                // Fix CI acts on the current head's failures only.
+                checks={checksStale ? null : checks.data}
+              />
 
-            {detail.status === 'error' && (
-              <p
-                role="status"
-                className="flex items-start gap-1.5 rounded-lg bg-warning/10 px-2.5 py-1.5 text-xs text-warning"
-              >
-                <AlertTriangle size={14} aria-hidden="true" className="mt-px shrink-0" />
-                {detail.errorCode === 'GH_RATE_LIMITED'
-                  ? 'GitHub rate limit reached.'
-                  : "Couldn't refresh."}{' '}
-                Showing what was loaded {relativeAgo(data.fetchedAt)}.
-              </p>
+              {detail.status === 'error' && (
+                <p
+                  role="status"
+                  className="flex items-start gap-1.5 rounded-lg bg-warning/10 px-2.5 py-1.5 text-xs text-warning"
+                >
+                  <AlertTriangle size={14} aria-hidden="true" className="mt-px shrink-0" />
+                  {detail.errorCode === 'GH_RATE_LIMITED'
+                    ? 'GitHub rate limit reached.'
+                    : "Couldn't refresh."}{' '}
+                  Showing what was loaded {relativeAgo(data.fetchedAt)}.
+                </p>
+              )}
+
+              <ItemTabs tabs={tabs} active={tab} onChange={setTab}>
+                {tab === 'conversation' && (
+                  <div className="flex min-w-0 flex-col gap-5">
+                    {pr && <GithubLinkedChats chats={linkedChats} />}
+                    <GithubTimeline detail={data} scope={key} />
+                    {pr && (
+                      <GithubMergeControls
+                        itemRef={itemRef}
+                        detail={data}
+                        pr={pr}
+                        refreshing={refreshing}
+                      />
+                    )}
+                    {!isMobile && (
+                      <GithubCommentComposer
+                        label="Add a comment"
+                        submitLabel="Comment"
+                        placeholder="Leave a comment (Markdown)"
+                        onSubmit={postComment}
+                      />
+                    )}
+                  </div>
+                )}
+                {tab === 'checks' && (
+                  <GithubChecksList cwd={cwd} repo={repo} checks={shownChecks} />
+                )}
+                {tab === 'threads' && pr && (
+                  <GithubReviewThreads
+                    threads={pr.reviewThreads}
+                    onReply={(threadId, body) =>
+                      useGithubStore
+                        .getState()
+                        .comment(itemRef, { kind: 'review_thread', threadId }, body)
+                    }
+                  />
+                )}
+                {tab === 'threads' && pr?.reviewThreads.length === 0 && (
+                  <p className="text-sm text-muted-foreground">No review threads.</p>
+                )}
+                {tab === 'linked' && (
+                  <GithubLinkedChats
+                    chats={linkedChats}
+                    empty={
+                      <p className="text-sm text-muted-foreground">
+                        No agent chats started from this issue yet. Start working or Ask opens one.
+                      </p>
+                    }
+                  />
+                )}
+              </ItemTabs>
+            </div>
+            {wide && (
+              <aside aria-label="Details" className="w-64 shrink-0 pt-1">
+                {meta('sidebar')}
+              </aside>
             )}
-
-            <ItemTabs tabs={tabs} active={tab} onChange={setTab}>
-              {tab === 'conversation' && (
-                <div className="flex min-w-0 flex-col gap-5">
-                  {pr && <GithubLinkedChats chats={linkedChats} />}
-                  <GithubTimeline detail={data} scope={key} />
-                  {pr && (
-                    <GithubMergeControls
-                      itemRef={itemRef}
-                      detail={data}
-                      pr={pr}
-                      refreshing={refreshing}
-                    />
-                  )}
-                  {!isMobile && (
-                    <GithubCommentComposer
-                      label="Add a comment"
-                      submitLabel="Comment"
-                      placeholder="Leave a comment (Markdown)"
-                      onSubmit={postComment}
-                    />
-                  )}
-                </div>
-              )}
-              {tab === 'checks' && <GithubChecksList cwd={cwd} repo={repo} checks={shownChecks} />}
-              {tab === 'threads' && pr && (
-                <GithubReviewThreads
-                  threads={pr.reviewThreads}
-                  onReply={(threadId, body) =>
-                    useGithubStore
-                      .getState()
-                      .comment(itemRef, { kind: 'review_thread', threadId }, body)
-                  }
-                />
-              )}
-              {tab === 'threads' && pr?.reviewThreads.length === 0 && (
-                <p className="text-sm text-muted-foreground">No review threads.</p>
-              )}
-              {tab === 'linked' && (
-                <GithubLinkedChats
-                  chats={linkedChats}
-                  empty={
-                    <p className="text-sm text-muted-foreground">
-                      No agent chats started from this issue yet. Start working or Ask opens one.
-                    </p>
-                  }
-                />
-              )}
-            </ItemTabs>
           </div>
-          {wide && (
-            <aside aria-label="Details" className="w-64 shrink-0 pt-1">
-              {meta('sidebar')}
-            </aside>
-          )}
         </div>
+        {pinComposer && (
+          <div
+            ref={dockRef}
+            className="shrink-0 border-t border-border bg-background px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2"
+          >
+            <GithubCommentComposer
+              pinned
+              label="Add a comment"
+              submitLabel="Comment"
+              placeholder="Comment (Markdown)"
+              onSubmit={postComment}
+            />
+          </div>
+        )}
       </div>
-      {pinComposer && (
-        <div
-          ref={dockRef}
-          className="shrink-0 border-t border-border bg-background px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2"
-        >
-          <GithubCommentComposer
-            pinned
-            label="Add a comment"
-            submitLabel="Comment"
-            placeholder="Comment (Markdown)"
-            onSubmit={postComment}
-          />
-        </div>
-      )}
-    </div>
+    </GithubHostContext.Provider>
   )
 }
 
 interface TabSpec {
   id: ItemTab
   label: string
+  Icon: TermulIcon
   count?: number
   /** Replaces the count with an alert ("1 failed"). */
   badge?: string
@@ -376,20 +400,25 @@ function ItemTabs({
               tabIndex={selected ? 0 : -1}
               onClick={() => onChange(tab.id)}
               className={cn(
-                '-mb-px flex h-10 shrink-0 items-center gap-1.5 border-b-2 px-3 text-sm transition-colors duration-150 ease-out pointer-coarse:h-12',
+                '-mb-px flex h-11 shrink-0 items-center gap-2 border-b-2 px-3 text-sm transition-colors duration-150 ease-out pointer-coarse:h-12',
                 'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring',
                 selected
                   ? 'border-foreground font-medium text-foreground'
-                  : 'border-transparent text-muted-foreground hover:text-foreground'
+                  : 'border-transparent text-muted-foreground hover:border-border hover:text-foreground'
               )}
             >
+              <tab.Icon
+                size={16}
+                aria-hidden="true"
+                className={selected ? 'text-foreground' : 'text-muted-foreground'}
+              />
               {tab.label}
               {tab.badge ? (
-                <span className="rounded-full bg-destructive/20 px-1.5 text-xs tabular-nums text-destructive">
+                <span className="rounded-full bg-destructive/10 px-2 text-xs font-medium tabular-nums text-destructive">
                   {tab.badge}
                 </span>
               ) : tab.count !== undefined ? (
-                <span className="rounded-full bg-muted px-1.5 text-xs tabular-nums text-muted-foreground">
+                <span className="min-w-5 rounded-full bg-foreground/10 px-1.5 text-center text-xs font-medium tabular-nums text-foreground">
                   {tab.count}
                 </span>
               ) : null}

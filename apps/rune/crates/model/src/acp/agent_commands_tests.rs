@@ -33,7 +33,7 @@ fn click(state: &mut State) -> Vec<Effect> {
 fn rejections(effects: &[Effect]) -> usize {
     effects
         .iter()
-        .filter(|effect| matches!(effect, Effect::ActionRejected { message } if message == "Error: denied"))
+        .filter(|effect| matches!(effect, Effect::ActionRejected { message, .. } if message == "Error: denied"))
         .count()
 }
 

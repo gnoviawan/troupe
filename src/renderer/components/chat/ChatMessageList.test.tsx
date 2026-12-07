@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAcpStore } from '@/stores/acp-store'
 import { seedSession } from '@/stores/acp-store/testkit'
 import { useWorktreeProgressStore } from '@/stores/worktree-progress-store'
-import { ChatMessageList } from './ChatMessageList'
+import { ChatMessageList, FIRST_PAINT_TAIL_ROWS } from './ChatMessageList'
 import type { TimelineItem } from './chat-timeline'
 
 const { mobileShellRef, virtualizerOverride } = vi.hoisted(() => ({
@@ -846,5 +846,83 @@ describe('ChatMessageList scroll ownership', () => {
       />
     )
     expect(scrollToEnd).toHaveBeenCalledTimes(2)
+  })
+
+  it('hands the stream follow to native scroll anchoring when the browser supports it', () => {
+    vi.stubGlobal('CSS', { supports: (property: string) => property === 'overflow-anchor' })
+    try {
+      const seen: Array<Record<string, unknown>> = []
+      virtualizerOverride.current = windowedVirtualizer(seen, () => undefined)
+      render(<ChatMessageList items={items} sessionId="session-1" showRunningIndicator={false} />)
+
+      // Still end-anchored, so a history prepend keeps the reading position,
+      // but the virtualizer no longer writes scrollTop as the tail grows.
+      expect(seen.at(-1)).toMatchObject({ anchorTo: 'end', followOnAppend: false })
+      expect(seen.at(-1)?.scrollEndThreshold).toBeLessThan(0)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+})
+
+describe('ChatMessageList first paint', () => {
+  beforeEach(() => {
+    useAcpStore.setState({ sessions: {}, messages: {}, toolCalls: {} })
+  })
+
+  function manyMessages(count: number): TimelineItem[] {
+    return Array.from({ length: count }, (_, i) => ({
+      kind: 'message',
+      key: `m-${i}`,
+      message: {
+        id: `m-${i}`,
+        role: i % 2 === 0 ? 'user' : 'agent',
+        blocks: [{ type: 'text', text: `message ${i}` }],
+        streaming: false,
+        timestamp: i,
+        seq: i
+      }
+    })) as TimelineItem[]
+  }
+
+  it('mounts only the tail before the virtualizer has measured a real viewport', () => {
+    // A laid-out viewport (clientHeight > 0) whose virtualizer has not measured
+    // yet: the opening commit of a chat in the app.
+    const descriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight')
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+      configurable: true,
+      get: () => 600
+    })
+    try {
+      render(
+        <ChatMessageList
+          items={manyMessages(80)}
+          sessionId="session-1"
+          showRunningIndicator={false}
+        />
+      )
+      expect(screen.queryByTestId('message-m-0')).not.toBeInTheDocument()
+      expect(
+        screen.queryByTestId(`message-m-${79 - FIRST_PAINT_TAIL_ROWS}`)
+      ).not.toBeInTheDocument()
+      expect(screen.getByTestId(`message-m-${80 - FIRST_PAINT_TAIL_ROWS}`)).toBeInTheDocument()
+      expect(screen.getByTestId('message-m-79')).toBeInTheDocument()
+    } finally {
+      // clientHeight lives on Element.prototype; drop the own override.
+      if (descriptor) Object.defineProperty(HTMLElement.prototype, 'clientHeight', descriptor)
+      else delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight
+    }
+  })
+
+  it('keeps every row in normal flow when the viewport has no layout (jsdom)', () => {
+    render(
+      <ChatMessageList
+        items={manyMessages(30)}
+        sessionId="session-1"
+        showRunningIndicator={false}
+      />
+    )
+    expect(screen.getByTestId('message-m-0')).toBeInTheDocument()
+    expect(screen.getByTestId('message-m-29')).toBeInTheDocument()
   })
 })

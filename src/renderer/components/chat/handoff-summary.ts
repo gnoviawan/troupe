@@ -329,7 +329,7 @@ function partitionTurns(items: HandoffItem[], budget: TranscriptBudget): Handoff
     if (message.streaming) continue
     const fullText = messageText(message)
     const text = truncateFragment(fullText, maxFragmentChars)
-    if (message.role === 'user') {
+    if (message.role === 'user' && !message.subagentUpdate) {
       // An attachment-only user turn (no text blocks) still counts: the
       // attachment is conversation content, so emit a placeholder rather
       // than letting the turn vanish from the summary.

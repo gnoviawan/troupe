@@ -10,13 +10,15 @@ export const LICENSE_URL = `${GITHUB_REPO_URL}/blob/dev/LICENSE`;
 export const DOCS_URL = '/docs/';
 export const DOCS = {
   gettingStarted: '/docs/getting-started',
+  install: '/docs/getting-started/install',
+  agents: '/docs/agents',
   agentSetup: '/docs/agent-setup',
   remote: '/docs/remote',
   serverApi: '/docs/server-api',
 } as const;
 
-/** There is no changelog page in the docs; GitHub Releases has the notes. */
-export const CHANGELOG_URL = RELEASES_PAGE_URL;
+/** The docs build this page from CHANGELOG.md (website-docs/scripts/sync-changelog.ts). */
+export const CHANGELOG_URL = '/docs/changelog';
 
 /** Page sections. */
 export const SECTION = {
@@ -24,5 +26,5 @@ export const SECTION = {
   agents: 'agents',
 } as const;
 
-/** The download link that "Send to my Mac" and "Copy link" share. */
+/** The download link that "Send to my computer" and "Copy link" share. */
 export const DOWNLOAD_PAGE_URL = 'https://usetroupe.dev/#download';

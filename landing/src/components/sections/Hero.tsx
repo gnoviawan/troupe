@@ -1,3 +1,4 @@
+import { AlsoForSubline } from '@/components/download/AlsoForSubline';
 import { DownloadCta } from '@/components/download/DownloadCta';
 import { buttonClassName } from '@/components/ui/Button';
 import { GitHubIcon } from '@/components/ui/Icons';
@@ -35,12 +36,7 @@ export function Hero() {
               View on GitHub
             </a>
           </div>
-          <p className="hero-in text-center text-sm leading-5 text-muted-foreground [--n:2] md:text-left md:text-[13px]">
-            Also for Windows and Linux
-            <span className="hidden md:inline"> · </span>
-            <br className="md:hidden" />
-            Free and open source, MIT
-          </p>
+          <AlsoForSubline />
         </div>
       </Container>
     </section>

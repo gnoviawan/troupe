@@ -46,6 +46,7 @@ impl McpError {
     pub(super) fn rejected(&self) -> Effect {
         Effect::ActionRejected {
             message: self.shown(),
+            request: None,
         }
     }
 }

@@ -14,12 +14,26 @@ export type AcpAuthenticatePayload = {
   clientInstanceId: string
   /** Per install or browser profile. */
   deviceId: string
+  /**
+   * The host-local credential: the contents of `<state>/host-local.token`,
+   * which only a `troupe-server --desktop` host writes. Sent by the Rune
+   * desktop app; a host grants `host_local` only to a direct loopback
+   * connection that presents it.
+   */
+  hostLocalToken?: string
   protocolVersion: number
   token?: string
 }
 
 /** `authenticate` reply payload. */
 export type AcpAuthenticateReply = {
+  /**
+   * One freshly minted per-device credential for a legacy token client.
+   * Compat enrollments rotate this value on every reconnect because the
+   * host only stores its SHA-256 digest; a legacy-enrolled signed device
+   * receives one exactly once.
+   */
+  credential?: string
   historyMode?: HistoryMode
   /** The protocol version the host speaks. */
   protocolVersion?: number
@@ -80,6 +94,7 @@ export type AgentsWatchEvent =
   | 'agent_sign_in_request'
   | 'agent_sign_in_resolved'
   | 'browser_policy_changed'
+  | 'comu_policy_changed'
   | 'automation_changed'
   | 'automation_resync'
 
@@ -92,6 +107,7 @@ export const AgentsWatchEventValues = [
   'agent_sign_in_request',
   'agent_sign_in_resolved',
   'browser_policy_changed',
+  'comu_policy_changed',
   'automation_changed',
   'automation_resync'
 ] as const
@@ -100,6 +116,28 @@ export const AgentsWatchEventValues = [
 export type AuthCapabilities = {
   logout?: unknown
   [key: string]: unknown
+}
+
+export type AuthChallenge = {
+  carrier: string
+  expiresAt: number
+  hostId: string
+  nonce: string
+  publicSpki: string
+  version: number
+}
+
+export type AuthDevice = {
+  access: DeviceAccess
+  approval: DeviceApproval
+  id: string
+}
+
+export type AuthHost = {
+  displayName: string
+  generation: number
+  id: string
+  publicSpki: string
 }
 
 /** A command the agent left running after its tool call or turn ended. */
@@ -216,6 +254,144 @@ export type DeleteSessionPayload = {
   sessionId: string
 }
 
+/** Access a trusted device holds on the host. */
+export type DeviceAccess = 'view-only' | 'full-control'
+
+export const DeviceAccessValues = ['view-only', 'full-control'] as const
+
+/** Approval state of a device in the host registry. */
+export type DeviceApproval = 'pending' | 'approved' | 'rejected'
+
+export const DeviceApprovalValues = ['pending', 'approved', 'rejected'] as const
+
+/** `device.approved` event payload. */
+export type DeviceApprovedEvent = {
+  access: DeviceAccess
+  deviceId: string
+}
+
+/** The write and host-local capabilities resolved for one authenticated socket. */
+export type DeviceAuthCapabilities = {
+  hostLocal: boolean
+  write: boolean
+}
+
+/** A device's own registry state, the only data a pending device may read. */
+export type DeviceAuthStatus = {
+  access: DeviceAccess
+  approval: DeviceApproval
+  deviceId: string
+}
+
+export type DeviceAuthenticatePayload = {
+  clientInstanceId: string
+  credential?: string
+  cursor?: number
+  deviceId?: string
+  name?: string
+  pairingCode?: string
+  platform?: string
+  protocolVersion: number
+  publicSpki?: string
+  signature?: string
+  token?: string
+  version: number
+}
+
+export type DeviceAuthenticateReply = {
+  /** The six-digit human comparison code when enrollment is pending approval. */
+  approvalCode?: string
+  capabilities: DeviceAuthCapabilities
+  /**
+   * The device credential, present only in the enrollment reply after a
+   * pairing-code redemption (including its same-key lost-reply recovery).
+   */
+  credential?: string
+  device: AuthDevice
+  historyMode?: HistoryMode
+  host: AuthHost
+  protocolVersion?: number
+  routes?: Array<Route>
+  runtimePolicy?: AcpRuntimePolicy
+  version: number
+}
+
+/**
+ * How a device entered the host trust registry. `paired` is the default
+ * and is omitted on the wire so older clients can read new projections.
+ */
+export type DeviceOrigin = 'paired' | 'legacy-enrolled' | 'compat'
+
+export const DeviceOriginValues = ['paired', 'legacy-enrolled', 'compat'] as const
+
+/**
+ * `device.paired` event payload. The six-digit approval code is for human
+ * comparison only; it is not an authentication secret.
+ */
+export type DevicePairedEvent = {
+  approvalCode?: string
+  device: DevicePublic
+  legacy?: boolean
+}
+
+/** The public projection of one paired device: no public key and no credential hash. */
+export type DevicePublic = {
+  access: DeviceAccess
+  approval: DeviceApproval
+  compat?: boolean
+  firstSeen: number
+  id: string
+  lastSeen: number
+  name: string
+  origin?: DeviceOrigin
+  platform: string
+  requiresTokenRotation?: boolean
+  revoked: boolean
+}
+
+/** `device.revoked` event payload. */
+export type DeviceRevokedEvent = {
+  deviceId: string
+}
+
+/**
+ * `devices.approve` request payload. `approval_code` is the six-digit
+ * human-comparison code issued at pairing, not an authentication secret.
+ */
+export type DevicesApprovePayload = {
+  access: DeviceAccess
+  approvalCode: string
+  deviceId: string
+}
+
+/** `devices.list` request payload: no fields. */
+export type DevicesListPayload = Record<string, never>
+
+/** `devices.list` reply payload: public device records only. */
+export type DevicesListReply = Array<DevicePublic>
+
+/** `devices.reject` request payload. */
+export type DevicesRejectPayload = {
+  deviceId: string
+}
+
+/** `devices.reject` reply payload. */
+export type DevicesRejectReply = {
+  deviceId: string
+  rejected: true
+}
+
+/** `devices.revoke` request payload. */
+export type DevicesRevokePayload = {
+  deviceId: string
+}
+
+/** `devices.revoke` reply payload. */
+export type DevicesRevokeReply = {
+  deviceId: string
+  revoked: true
+}
+
 /** One debounced batch of changed paths under the project root. */
 export type FsWatchChangeDelta = {
   paths: Array<string>
@@ -257,6 +433,20 @@ export type McpCapabilities = {
   http?: boolean
   sse?: boolean
   [key: string]: unknown
+}
+
+/** `pairing.create` request payload. */
+export type PairingCreatePayload = {
+  access: DeviceAccess
+}
+
+/**
+ * `pairing.create` reply payload. `url` carries the one-time plaintext code
+ * in its fragment and is never logged or replayed by the host.
+ */
+export type PairingCreateReply = {
+  expiresAt: number
+  url: string
 }
 
 /** Lifecycle state of a persisted session. */
@@ -317,6 +507,40 @@ export type PromptCapabilities = {
   [key: string]: unknown
 }
 
+export type PushConfigPayload = Record<string, never>
+
+export type PushConfigReply = {
+  publicKey: string
+  supported: true
+}
+
+export type PushKeys = {
+  auth: string
+  p256dh: string
+}
+
+export type PushSubscribePayload = {
+  hideContent: boolean
+  origin: string
+  subscription: PushSubscription
+}
+
+export type PushSubscribeReply = {
+  id: string
+}
+
+export type PushSubscription = {
+  endpoint: string
+  expirationTime?: number
+  keys: PushKeys
+}
+
+export type PushUnsubscribePayload = {
+  id: string
+}
+
+export type PushUnsubscribeReply = Record<string, never>
+
 /**
  * `record_agent_switch` request payload: the host appends one durable
  * `agent_switch` record built from it.
@@ -344,6 +568,26 @@ export type RemoveProjectPayload = {
 /** `rotate_claim` reply data: the fresh credential. */
 export type RotatedClaim = {
   claim: string
+}
+
+export type Route = {
+  kind: RouteKind
+  source: RouteSource
+  url: string
+}
+
+/** Address transport advertised by the host. */
+export type RouteKind = 'lan' | 'tailnet' | 'tunnel' | 'custom'
+
+export const RouteKindValues = ['lan', 'tailnet', 'tunnel', 'custom'] as const
+
+/** Origin of a host route. */
+export type RouteSource = 'advertised'
+
+export const RouteSourceValues = ['advertised'] as const
+
+export type RoutesChanged = {
+  routes: Array<Route>
 }
 
 /** Which optional session methods the agent serves. */
@@ -404,6 +648,99 @@ export type SpawnedTerminal = {
   pid: number
   rows: number
   shell: string
+}
+
+/**
+ * `ssh_session_respond_host_key` payload. Trusting over `/ws` names the
+ * fingerprint the person saw; the host refuses a trust whose fingerprint is
+ * not the one of the question open for that session.
+ */
+export type SshHostKeyAnswer = {
+  fingerprint?: string
+  sessionId: string
+  trust: boolean
+}
+
+/** A host-key question waiting for an answer. */
+export type SshHostKeyPrompt = {
+  /** `SHA256:<base64>` of the key the server presented. */
+  fingerprint: string
+  host: string
+  /** OpenSSH key type name, e.g. `ssh-ed25519`. */
+  keyType: string
+  port: number
+  /**
+   * `SHA256:<base64>` of each key known_hosts records for this host and key
+   * type. Empty unless `status` is `changed`.
+   */
+  previousFingerprints?: Array<string>
+  sessionId: string
+  status: SshHostKeyStatus
+}
+
+/** A host-key question was answered, cancelled or timed out. */
+export type SshHostKeyResolved = {
+  sessionId: string
+}
+
+/**
+ * Why a host key needs a person. A trusted key is never asked about and
+ * a revoked one is refused without asking.
+ */
+export type SshHostKeyStatus = 'unknown' | 'changed'
+
+export const SshHostKeyStatusValues = ['unknown', 'changed'] as const
+
+/**
+ * A session's shell ended: `exited` (with its code), `lost` (with a
+ * detail) or `closed`.
+ */
+export type SshSessionEnded = {
+  detail: string | null
+  exitCode: number | null
+  reason: string
+  sessionId: string
+  terminalId: string | null
+}
+
+/**
+ * A connect moved to its next stage (`connecting`, `verifyingHostKey`,
+ * `authenticating`, `startingShell`).
+ */
+export type SshSessionProgress = {
+  sessionId: string
+  stage: string
+}
+
+/** Progress of one SFTP upload or download. */
+export type SshTransferProgress = {
+  bytesTransferred: number
+  /** The session the transfer runs on. */
+  connectionId: string
+  /** `upload` or `download`. */
+  direction: string
+  error: string | null
+  localPath: string
+  remotePath: string
+  /** `in-progress`, `completed`, `failed` or `cancelled`. */
+  status: string
+  totalBytes: number
+}
+
+/** An `ssh` delta: one SSH fact, tagged by `event`. */
+export type SshWatchDelta =
+  | SshSessionProgress
+  | SshHostKeyPrompt
+  | SshHostKeyResolved
+  | SshSessionEnded
+  | SshTransferProgress
+
+/**
+ * `ssh` watch state: the host-key questions open now. A client that missed
+ * a `host_key` delta finds the question here when it watches again.
+ */
+export type SshWatchState = {
+  hostKeys: Array<SshHostKeyPrompt>
 }
 
 /** `store_delete` request payload; shared keys follow the write preconditions. */
@@ -561,6 +898,11 @@ export type WatchResyncDelta = {
   resync: true
 }
 
+export type WebTerminalAuthChallenge = {
+  payload: AuthChallenge
+  type: 'authChallenge'
+}
+
 /** One sequenced output chunk of an attached terminal. */
 export type WebTerminalDataFrame = {
   /** Raw output bytes. */
@@ -653,8 +995,12 @@ export type WebTerminalEventPayload =
       type: 'exit_code_changed'
     }
 
-/** Any frame the host writes on `/terminal/ws`. */
+/**
+ * Terminal session frames. Additive host control messages use dedicated types
+ * so existing clients can adopt them without changing exhaustive matches.
+ */
 export type WebTerminalFrame =
+  | WebTerminalAuthChallenge
   | WebTerminalReply
   | WebTerminalDataFrame
   | WebTerminalReplayFrame
@@ -719,6 +1065,7 @@ export type WebTerminalRequest = {
 /** A `/terminal/ws` request `type`. */
 export type WebTerminalRequestType =
   | 'authenticate'
+  | 'get_auth_status'
   | 'spawn'
   | 'write'
   | 'command_editor_submit'
@@ -739,6 +1086,7 @@ export type WebTerminalRequestType =
 
 export const WebTerminalRequestTypeValues = [
   'authenticate',
+  'get_auth_status',
   'spawn',
   'write',
   'command_editor_submit',
@@ -757,6 +1105,11 @@ export const WebTerminalRequestTypeValues = [
   'get_exit_code',
   'list_preserved'
 ] as const
+
+export type WebTerminalRoutesChanged = {
+  payload: RoutesChanged
+  type: 'routes.changed'
+}
 
 /** One element of the `list_agents` reply. Older hosts omit the session lists. */
 export type WsAgentSummary = {
@@ -949,10 +1302,10 @@ export type WsEventBatchFrame = {
 }
 
 /**
- * The `type` of a `/ws` session log event. `gap` and `heartbeat` name the
+ * The `type` of a `/ws` session log or host control event. `gap` and `heartbeat` name the
  * top-level delivery frames. The host publishes every session-scoped ACP
- * event, so this list also holds the nine types after `heartbeat` that the
- * hand-written `WS_EVENT_TYPES` lacks.
+ * event; the suffix after `heartbeat` holds the remaining session-scoped
+ * and relay-level types that the hand-written `WS_EVENT_TYPES` lacks.
  */
 export type WsEventType =
   | 'agent_spawned'
@@ -982,6 +1335,7 @@ export type WsEventType =
   | 'heartbeat'
   | 'question_request'
   | 'question_cancelled'
+  | 'permission_resolved'
   | 'elicitation_request'
   | 'mcp_install_request'
   | 'mcp_install_resolved'
@@ -990,6 +1344,11 @@ export type WsEventType =
   | 'claude_limit_action'
   | 'codex_limit_action'
   | 'antigravity_limit_action'
+  | 'authChallenge'
+  | 'routes.changed'
+  | 'device.paired'
+  | 'device.approved'
+  | 'device.revoked'
 
 export const WsEventTypeValues = [
   'agent_spawned',
@@ -1019,6 +1378,7 @@ export const WsEventTypeValues = [
   'heartbeat',
   'question_request',
   'question_cancelled',
+  'permission_resolved',
   'elicitation_request',
   'mcp_install_request',
   'mcp_install_resolved',
@@ -1026,7 +1386,12 @@ export const WsEventTypeValues = [
   'browser_ticket_closed',
   'claude_limit_action',
   'codex_limit_action',
-  'antigravity_limit_action'
+  'antigravity_limit_action',
+  'authChallenge',
+  'routes.changed',
+  'device.paired',
+  'device.approved',
+  'device.revoked'
 ] as const
 
 /**
@@ -1099,6 +1464,15 @@ export type WsRequestType =
   | 'kill_agent'
   | 'list_agents'
   | 'authenticate'
+  | 'get_auth_status'
+  | 'pairing.create'
+  | 'push.config'
+  | 'push.subscribe'
+  | 'push.unsubscribe'
+  | 'devices.list'
+  | 'devices.revoke'
+  | 'devices.approve'
+  | 'devices.reject'
   | 'authenticate_agent'
   | 'logout_agent'
   | 'delete_agent_session'
@@ -1179,6 +1553,32 @@ export type WsRequestType =
   | 'canvas_mount'
   | 'canvas_unmount'
   | 'canvas_reply'
+  | 'ssh_list_profiles'
+  | 'ssh_save_profile'
+  | 'ssh_delete_profile'
+  | 'ssh_duplicate_profile'
+  | 'ssh_import_config'
+  | 'ssh_inspect_key'
+  | 'ssh_list_keys'
+  | 'ssh_session_open'
+  | 'ssh_session_respond_host_key'
+  | 'ssh_session_cancel'
+  | 'ssh_session_close'
+  | 'ssh_session_list'
+  | 'sftp_list_dir'
+  | 'sftp_realpath'
+  | 'sftp_download'
+  | 'sftp_upload'
+  | 'sftp_delete'
+  | 'sftp_mkdir'
+  | 'sftp_rename'
+  | 'sftp_read_file'
+  | 'sftp_write_file'
+  | 'sftp_create_file'
+  | 'listeners_status'
+  | 'listeners_set_lan'
+  | 'listeners_set_tunnel'
+  | 'listeners_rotate_token'
 
 export const WsRequestTypeValues = [
   'send_prompt',
@@ -1204,6 +1604,15 @@ export const WsRequestTypeValues = [
   'kill_agent',
   'list_agents',
   'authenticate',
+  'get_auth_status',
+  'pairing.create',
+  'push.config',
+  'push.subscribe',
+  'push.unsubscribe',
+  'devices.list',
+  'devices.revoke',
+  'devices.approve',
+  'devices.reject',
   'authenticate_agent',
   'logout_agent',
   'delete_agent_session',
@@ -1283,7 +1692,33 @@ export const WsRequestTypeValues = [
   'start_antigravity_account_login',
   'canvas_mount',
   'canvas_unmount',
-  'canvas_reply'
+  'canvas_reply',
+  'ssh_list_profiles',
+  'ssh_save_profile',
+  'ssh_delete_profile',
+  'ssh_duplicate_profile',
+  'ssh_import_config',
+  'ssh_inspect_key',
+  'ssh_list_keys',
+  'ssh_session_open',
+  'ssh_session_respond_host_key',
+  'ssh_session_cancel',
+  'ssh_session_close',
+  'ssh_session_list',
+  'sftp_list_dir',
+  'sftp_realpath',
+  'sftp_download',
+  'sftp_upload',
+  'sftp_delete',
+  'sftp_mkdir',
+  'sftp_rename',
+  'sftp_read_file',
+  'sftp_write_file',
+  'sftp_create_file',
+  'listeners_status',
+  'listeners_set_lan',
+  'listeners_set_tunnel',
+  'listeners_rotate_token'
 ] as const
 
 /** Any frame the host writes on `/ws`. */
@@ -1321,9 +1756,11 @@ export type WsWatchDeltaFrame = {
 export type WsWatchFrame = WsWatchStateFrame | WsWatchDeltaFrame
 
 /**
- * A watch a connection can hold. `projects`, `chat_history`, `agents` and
- * `chat_activity` have the empty scope; `fs` and `terminals` are scoped
- * to a project id, `store` to a store key.
+ * A watch a connection can hold. `projects`, `chat_history`, `agents`,
+ * `chat_activity` and `ssh` have the empty scope; `fs` and `terminals`
+ * are scoped to a project id, `store` to a store key,
+ * `browser_screencast` to a tab id. Only a `host_local` connection may
+ * watch `ssh`.
  */
 export type WsWatchName =
   | 'projects'
@@ -1332,6 +1769,8 @@ export type WsWatchName =
   | 'fs'
   | 'store'
   | 'terminals'
+  | 'ssh'
+  | 'browser_screencast'
   | 'chat_activity'
 
 export const WsWatchNameValues = [
@@ -1341,6 +1780,8 @@ export const WsWatchNameValues = [
   'fs',
   'store',
   'terminals',
+  'ssh',
+  'browser_screencast',
   'chat_activity'
 ] as const
 

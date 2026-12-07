@@ -1,0 +1,3485 @@
+[
+ {
+  "store": "selector",
+  "name": "names_tooltips_and_capabilities",
+  "initial": null,
+  "steps": [
+   {
+    "event": {
+     "action": "rowAccessibleName",
+     "args": [
+      {
+       "name": "  Opus 4.6  "
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": "Opus 4.6",
+    "state": null
+   },
+   {
+    "event": {
+     "action": "rowAccessibleName",
+     "args": [
+      {
+       "name": "GPT-5",
+       "agentName": "Codex"
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": "GPT-5 · Codex",
+    "state": null
+   },
+   {
+    "event": {
+     "action": "rowTooltip",
+     "args": [
+      {
+       "name": "  Opus  ",
+       "agentName": "Claude",
+       "details": "Deep reasoning"
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": "Opus\n\nClaude\n\nDeep reasoning",
+    "state": null
+   },
+   {
+    "event": {
+     "action": "rowTooltip",
+     "args": [
+      {
+       "name": "Opus"
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": "Opus",
+    "state": null
+   },
+   {
+    "event": {
+     "action": "rowTooltipDescription",
+     "args": [
+      {
+       "agentName": "Codex",
+       "agentInName": true,
+       "details": "Fast"
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": "Fast",
+    "state": null
+   },
+   {
+    "event": {
+     "action": "rowTooltipDescription",
+     "args": [
+      {
+       "agentName": "Codex",
+       "agentInName": false
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": "Codex",
+    "state": null
+   },
+   {
+    "event": {
+     "action": "rowTooltipDescription",
+     "args": [
+      {
+       "agentName": "Codex",
+       "agentInName": true
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": " ",
+    "state": null
+   },
+   {
+    "event": {
+     "action": "rowHasDescription",
+     "args": [
+      " "
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": false,
+    "state": null
+   },
+   {
+    "event": {
+     "action": "rowHasDescription",
+     "args": [
+      "Fast"
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": true,
+    "state": null
+   },
+   {
+    "event": {
+     "action": "editButtonAccessibleName",
+     "args": [
+      {
+       "name": " Opus ",
+       "thinking": "High",
+       "sections": "Thinking and Fast mode",
+       "inFavorites": false
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": "Edit Opus, thinking High",
+    "state": null
+   },
+   {
+    "event": {
+     "action": "editButtonAccessibleName",
+     "args": [
+      {
+       "name": "Opus",
+       "sections": "Context and Fast mode",
+       "inFavorites": true
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": "Edit Context and Fast mode for Opus in Favorites",
+    "state": null
+   },
+   {
+    "event": {
+     "action": "capabilitySummary",
+     "args": [
+      null
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": null,
+    "state": null
+   },
+   {
+    "event": {
+     "action": "capabilitySummary",
+     "args": [
+      {
+       "promptCapabilities": {
+        "image": true,
+        "audio": false,
+        "embeddedContext": true
+       }
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": "Accepts: Text · Images · Embedded context",
+    "state": null
+   },
+   {
+    "event": {
+     "action": "capabilitySummary",
+     "args": [
+      {
+       "promptCapabilities": {
+        "image": false
+       },
+       "mcpCapabilities": {
+        "http": true,
+        "sse": true
+       }
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": "Accepts: Text only\nMCP servers: stdio · HTTP · SSE",
+    "state": null
+   },
+   {
+    "event": {
+     "action": "capabilitySummary",
+     "args": [
+      {
+       "mcpCapabilities": {
+        "http": false,
+        "sse": false
+       }
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": "MCP servers: stdio only",
+    "state": null
+   }
+  ]
+ },
+ {
+  "store": "selector",
+  "name": "catalogs_and_option_controls",
+  "initial": null,
+  "steps": [
+   {
+    "event": {
+     "action": "catalogFromSessionState",
+     "args": [
+      {
+       "currentModelId": "hermes-3",
+       "availableModels": [
+        {
+         "modelId": "hermes-3",
+         "name": "Hermes 3",
+         "description": "Legacy model"
+        },
+        {
+         "modelId": "hermes-mini",
+         "name": "Hermes Mini"
+        }
+       ]
+      },
+      null
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "id": "model",
+     "source": "models",
+     "options": [
+      {
+       "value": "hermes-3",
+       "name": "Hermes 3",
+       "description": "Legacy model"
+      },
+      {
+       "value": "hermes-mini",
+       "name": "Hermes Mini",
+       "description": null
+      }
+     ],
+     "currentValue": "hermes-3"
+    },
+    "state": null
+   },
+   {
+    "event": {
+     "action": "catalogFromSessionState",
+     "args": [
+      null,
+      [
+       {
+        "id": "model_select",
+        "name": "Model",
+        "category": "model",
+        "type": "select",
+        "currentValue": "opus",
+        "options": [
+         {
+          "group": "flagship",
+          "name": "Flagship",
+          "options": [
+           {
+            "value": "opus",
+            "name": "Opus",
+            "description": "Top tier"
+           }
+          ]
+         },
+         {
+          "value": "sonnet",
+          "name": "Sonnet"
+         }
+        ]
+       }
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "id": "model_select",
+     "source": "config",
+     "options": [
+      {
+       "value": "opus",
+       "name": "Opus",
+       "description": "Top tier"
+      },
+      {
+       "value": "sonnet",
+       "name": "Sonnet",
+       "description": null
+      }
+     ],
+     "currentValue": "opus"
+    },
+    "state": null
+   },
+   {
+    "event": {
+     "action": "catalogFromPersisted",
+     "args": [
+      {
+       "models": null,
+       "modelOption": {
+        "id": "model",
+        "name": "Model",
+        "currentValue": "sonnet",
+        "options": [
+         {
+          "value": "sonnet",
+          "name": "Sonnet",
+          "description": null
+         }
+        ]
+       },
+       "updatedAt": 100
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "id": "model",
+     "source": "config",
+     "options": [
+      {
+       "value": "sonnet",
+       "name": "Sonnet",
+       "description": null
+      }
+     ],
+     "currentValue": "sonnet"
+    },
+    "state": null
+   },
+   {
+    "event": {
+     "action": "catalogFromPersisted",
+     "args": [
+      null
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": null,
+    "state": null
+   },
+   {
+    "event": {
+     "action": "isContextOption",
+     "args": [
+      {
+       "id": "context_window",
+       "name": "Context",
+       "category": "model_config",
+       "type": "select",
+       "currentValue": "1m",
+       "options": [
+        {
+         "value": "200k",
+         "name": "200K"
+        },
+        {
+         "value": "1m",
+         "name": "1M"
+        }
+       ]
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": true,
+    "state": null
+   },
+   {
+    "event": {
+     "action": "isContextOption",
+     "args": [
+      {
+       "id": "reasoning_effort",
+       "name": "Reasoning effort",
+       "category": "thought_level",
+       "type": "select",
+       "currentValue": "high",
+       "options": [
+        {
+         "value": "low",
+         "name": "Low"
+        },
+        {
+         "value": "medium",
+         "name": "Medium"
+        },
+        {
+         "value": "high",
+         "name": "High"
+        }
+       ]
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": false,
+    "state": null
+   },
+   {
+    "event": {
+     "action": "isContextOption",
+     "args": [
+      {
+       "id": "context",
+       "name": "Context",
+       "type": "boolean",
+       "currentValue": true
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": false,
+    "state": null
+   },
+   {
+    "event": {
+     "action": "splitContextOption",
+     "args": [
+      [
+       {
+        "id": "reasoning_effort",
+        "name": "Reasoning effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+         {
+          "value": "low",
+          "name": "Low"
+         },
+         {
+          "value": "medium",
+          "name": "Medium"
+         },
+         {
+          "value": "high",
+          "name": "High"
+         }
+        ]
+       },
+       {
+        "id": "context_window",
+        "name": "Context",
+        "category": "model_config",
+        "type": "select",
+        "currentValue": "1m",
+        "options": [
+         {
+          "value": "200k",
+          "name": "200K"
+         },
+         {
+          "value": "1m",
+          "name": "1M"
+         }
+        ]
+       },
+       {
+        "id": "fast_mode",
+        "name": "Fast mode",
+        "category": "model_config",
+        "type": "select",
+        "currentValue": "on",
+        "options": [
+         {
+          "value": "off",
+          "name": "Off"
+         },
+         {
+          "value": "on",
+          "name": "On"
+         }
+        ]
+       }
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "context": "context_window",
+     "rest": [
+      "reasoning_effort",
+      "fast_mode"
+     ]
+    },
+    "state": null
+   },
+   {
+    "event": {
+     "action": "composerOptionControls",
+     "args": [
+      {
+       "models": {
+        "currentModelId": "legacy-1",
+        "availableModels": [
+         {
+          "modelId": "legacy-1",
+          "name": "Legacy 1"
+         }
+        ]
+       },
+       "modes": {
+        "currentModeId": "default",
+        "availableModes": [
+         {
+          "id": "default",
+          "name": "Default"
+         }
+        ]
+       },
+       "configOptions": [
+        {
+         "id": "reasoning_effort",
+         "name": "Reasoning effort",
+         "category": "thought_level",
+         "type": "select",
+         "currentValue": "high",
+         "options": [
+          {
+           "value": "low",
+           "name": "Low"
+          },
+          {
+           "value": "medium",
+           "name": "Medium"
+          },
+          {
+           "value": "high",
+           "name": "High"
+          }
+         ]
+        },
+        {
+         "id": "fast_mode",
+         "name": "Fast mode",
+         "category": "model_config",
+         "type": "select",
+         "currentValue": "on",
+         "options": [
+          {
+           "value": "off",
+           "name": "Off"
+          },
+          {
+           "value": "on",
+           "name": "On"
+          }
+         ]
+        },
+        {
+         "id": "context_window",
+         "name": "Context",
+         "category": "model_config",
+         "type": "select",
+         "currentValue": "1m",
+         "options": [
+          {
+           "value": "200k",
+           "name": "200K"
+          },
+          {
+           "value": "1m",
+           "name": "1M"
+          }
+         ]
+        },
+        {
+         "id": "mode",
+         "name": "Mode",
+         "category": "mode",
+         "type": "select",
+         "currentValue": "default",
+         "options": [
+          {
+           "value": "default",
+           "name": "Default"
+          }
+         ]
+        },
+        {
+         "id": "web",
+         "name": "Web search",
+         "type": "boolean",
+         "currentValue": true
+        }
+       ]
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "modelId": "model",
+     "modelSource": "models",
+     "thoughtId": "reasoning_effort",
+     "fastId": "fast_mode",
+     "fastEnabled": true,
+     "fastOpposite": "off",
+     "modelConfigIds": [
+      "context_window"
+     ],
+     "genericIds": [
+      "web"
+     ]
+    },
+    "state": null
+   },
+   {
+    "event": {
+     "action": "effortGrid",
+     "args": [
+      1
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "columns": 1,
+     "spans": [
+      1
+     ]
+    },
+    "state": null
+   },
+   {
+    "event": {
+     "action": "effortGrid",
+     "args": [
+      3
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "columns": 3,
+     "spans": [
+      1,
+      1,
+      1
+     ]
+    },
+    "state": null
+   },
+   {
+    "event": {
+     "action": "effortGrid",
+     "args": [
+      4
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "columns": 4,
+     "spans": [
+      1,
+      1,
+      1,
+      1
+     ]
+    },
+    "state": null
+   },
+   {
+    "event": {
+     "action": "effortGrid",
+     "args": [
+      5
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "columns": 6,
+     "spans": [
+      2,
+      2,
+      2,
+      3,
+      3
+     ]
+    },
+    "state": null
+   },
+   {
+    "event": {
+     "action": "effortGrid",
+     "args": [
+      6
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "columns": 3,
+     "spans": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+     ]
+    },
+    "state": null
+   }
+  ]
+ },
+ {
+  "store": "selector",
+  "name": "agent_tabs_groups_and_capacity",
+  "initial": null,
+  "steps": [
+   {
+    "event": {
+     "action": "armableConfigId",
+     "args": [
+      {
+       "id": "claude-acp",
+       "configId": "acp-registry:claude-acp",
+       "agent": {
+        "id": "claude-acp",
+        "name": "Claude Code",
+        "version": "1.0.0",
+        "description": "",
+        "distribution": {}
+       },
+       "config": {
+        "id": "acp-registry:claude-acp",
+        "name": "Claude Code",
+        "command": "agent",
+        "args": [],
+        "env": {},
+        "allowTerminal": false
+       },
+       "status": "ready",
+       "install": null,
+       "manualInstall": null,
+       "runtimeLauncher": null,
+       "unavailableReason": null
+      },
+      [
+       {
+        "id": "acp-registry:claude-acp",
+        "name": "Claude Code",
+        "command": "agent",
+        "args": [],
+        "env": {},
+        "allowTerminal": false
+       },
+       {
+        "id": "acp-registry:codex-acp",
+        "name": "Codex",
+        "command": "agent",
+        "args": [],
+        "env": {},
+        "allowTerminal": false
+       }
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": "acp-registry:claude-acp",
+    "state": null
+   },
+   {
+    "event": {
+     "action": "armableConfigId",
+     "args": [
+      {
+       "id": "gemini",
+       "configId": "acp-registry:gemini",
+       "agent": {
+        "id": "gemini",
+        "name": "Gemini CLI",
+        "version": "1.0.0",
+        "description": "",
+        "distribution": {}
+       },
+       "config": {
+        "id": "acp-registry:gemini",
+        "name": "Gemini CLI",
+        "command": "agent",
+        "args": [],
+        "env": {},
+        "allowTerminal": false
+       },
+       "status": "ready",
+       "install": null,
+       "manualInstall": null,
+       "runtimeLauncher": null,
+       "unavailableReason": null
+      },
+      [
+       {
+        "id": "acp-registry:claude-acp",
+        "name": "Claude Code",
+        "command": "agent",
+        "args": [],
+        "env": {},
+        "allowTerminal": false
+       },
+       {
+        "id": "acp-registry:codex-acp",
+        "name": "Codex",
+        "command": "agent",
+        "args": [],
+        "env": {},
+        "allowTerminal": false
+       }
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": null,
+    "state": null
+   },
+   {
+    "event": {
+     "action": "entryDisableReason",
+     "args": [
+      {
+       "id": "claude-acp",
+       "configId": "acp-registry:claude-acp",
+       "agent": {
+        "id": "claude-acp",
+        "name": "Claude Code",
+        "version": "1.0.0",
+        "description": "",
+        "distribution": {}
+       },
+       "config": {
+        "id": "acp-registry:claude-acp",
+        "name": "Claude Code",
+        "command": "agent",
+        "args": [],
+        "env": {},
+        "allowTerminal": false
+       },
+       "status": "ready",
+       "install": null,
+       "manualInstall": null,
+       "runtimeLauncher": null,
+       "unavailableReason": null
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": null,
+    "state": null
+   },
+   {
+    "event": {
+     "action": "entryDisableReason",
+     "args": [
+      {
+       "id": "cursor",
+       "configId": "acp-registry:cursor",
+       "agent": {
+        "id": "cursor",
+        "name": "Cursor",
+        "version": "1.0.0",
+        "description": "",
+        "distribution": {}
+       },
+       "config": null,
+       "status": "install-required",
+       "install": null,
+       "manualInstall": null,
+       "runtimeLauncher": null,
+       "unavailableReason": null
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": null,
+    "state": null
+   },
+   {
+    "event": {
+     "action": "entryDisableReason",
+     "args": [
+      {
+       "id": "pi-acp",
+       "configId": "acp-registry:pi-acp",
+       "agent": {
+        "id": "pi-acp",
+        "name": "Pi",
+        "version": "1.0.0",
+        "description": "",
+        "distribution": {}
+       },
+       "config": null,
+       "status": "needs-runtime",
+       "install": null,
+       "manualInstall": null,
+       "runtimeLauncher": "uvx",
+       "unavailableReason": null
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": "Runtime missing",
+    "state": null
+   },
+   {
+    "event": {
+     "action": "entryDisableReason",
+     "args": [
+      {
+       "id": "hermes",
+       "configId": "acp-registry:hermes",
+       "agent": {
+        "id": "hermes",
+        "name": "Hermes",
+        "version": "1.0.0",
+        "description": "",
+        "distribution": {}
+       },
+       "config": null,
+       "status": "manual-install",
+       "install": null,
+       "manualInstall": null,
+       "runtimeLauncher": null,
+       "unavailableReason": null
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": "Manual install required",
+    "state": null
+   },
+   {
+    "event": {
+     "action": "entryDisableReason",
+     "args": [
+      {
+       "id": "win-only",
+       "configId": "acp-registry:win-only",
+       "agent": {
+        "id": "win-only",
+        "name": "WinOnly",
+        "version": "1.0.0",
+        "description": "",
+        "distribution": {}
+       },
+       "config": null,
+       "status": "unavailable",
+       "install": null,
+       "manualInstall": null,
+       "runtimeLauncher": null,
+       "unavailableReason": "macOS only"
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": "macOS only",
+    "state": null
+   },
+   {
+    "event": {
+     "action": "agentTabSelected",
+     "args": [
+      {
+       "configId": "acp-registry:opencode",
+       "name": "OpenCode",
+       "config": null,
+       "entry": {
+        "id": "opencode",
+        "configId": "acp-registry:opencode",
+        "agent": {
+         "id": "opencode",
+         "name": "OpenCode",
+         "version": "1.0.0",
+         "description": "",
+         "distribution": {}
+        },
+        "config": {
+         "id": "acp-registry:opencode",
+         "name": "OpenCode",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        "status": "ready",
+        "install": null,
+        "manualInstall": null,
+        "runtimeLauncher": null,
+        "unavailableReason": null
+       }
+      },
+      "acp-registry:opencode-v2"
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": true,
+    "state": null
+   },
+   {
+    "event": {
+     "action": "agentTabSelected",
+     "args": [
+      {
+       "configId": "opencode",
+       "name": "Custom OC",
+       "config": {
+        "id": "opencode",
+        "name": "Custom OC",
+        "command": "agent",
+        "args": [],
+        "env": {},
+        "allowTerminal": false
+       },
+       "entry": null
+      },
+      "acp-registry:opencode-v2"
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": false,
+    "state": null
+   },
+   {
+    "event": {
+     "action": "agentTabViewId",
+     "args": [
+      {
+       "configId": "acp-registry:opencode",
+       "name": "OpenCode",
+       "config": null,
+       "entry": {
+        "id": "opencode",
+        "configId": "acp-registry:opencode",
+        "agent": {
+         "id": "opencode",
+         "name": "OpenCode",
+         "version": "1.0.0",
+         "description": "",
+         "distribution": {}
+        },
+        "config": {
+         "id": "acp-registry:opencode",
+         "name": "OpenCode",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        "status": "ready",
+        "install": null,
+        "manualInstall": null,
+        "runtimeLauncher": null,
+        "unavailableReason": null
+       }
+      },
+      "acp-registry:opencode-v2"
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": "acp-registry:opencode-v2",
+    "state": null
+   },
+   {
+    "event": {
+     "action": "isInstalledTab",
+     "args": [
+      {
+       "configId": "acp-registry:cursor",
+       "name": "Cursor",
+       "config": null,
+       "entry": {
+        "id": "cursor",
+        "configId": "acp-registry:cursor",
+        "agent": {
+         "id": "cursor",
+         "name": "Cursor",
+         "version": "1.0.0",
+         "description": "",
+         "distribution": {}
+        },
+        "config": null,
+        "status": "install-required",
+        "install": null,
+        "manualInstall": null,
+        "runtimeLauncher": null,
+        "unavailableReason": null
+       }
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": false,
+    "state": null
+   },
+   {
+    "event": {
+     "action": "agentGroup",
+     "args": [
+      {
+       "configId": "acp-registry:gemini",
+       "name": "Gemini CLI",
+       "config": {
+        "id": "acp-registry:gemini",
+        "name": "Gemini CLI",
+        "command": "agent",
+        "args": [],
+        "env": {},
+        "allowTerminal": false
+       },
+       "entry": {
+        "id": "gemini",
+        "configId": "acp-registry:gemini",
+        "agent": {
+         "id": "gemini",
+         "name": "Gemini CLI",
+         "version": "1.0.0",
+         "description": "",
+         "distribution": {}
+        },
+        "config": {
+         "id": "acp-registry:gemini",
+         "name": "Gemini CLI",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        "status": "ready",
+        "install": null,
+        "manualInstall": null,
+        "runtimeLauncher": null,
+        "unavailableReason": null
+       }
+      },
+      [
+       {
+        "id": "acp-registry:claude-acp",
+        "name": "Claude Code",
+        "command": "agent",
+        "args": [],
+        "env": {},
+        "allowTerminal": false
+       }
+      ],
+      "acp-registry:claude-acp"
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": "setup",
+    "state": null
+   },
+   {
+    "event": {
+     "action": "agentGroup",
+     "args": [
+      {
+       "configId": "acp-registry:gemini",
+       "name": "Gemini CLI",
+       "config": {
+        "id": "acp-registry:gemini",
+        "name": "Gemini CLI",
+        "command": "agent",
+        "args": [],
+        "env": {},
+        "allowTerminal": false
+       },
+       "entry": {
+        "id": "gemini",
+        "configId": "acp-registry:gemini",
+        "agent": {
+         "id": "gemini",
+         "name": "Gemini CLI",
+         "version": "1.0.0",
+         "description": "",
+         "distribution": {}
+        },
+        "config": {
+         "id": "acp-registry:gemini",
+         "name": "Gemini CLI",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        "status": "ready",
+        "install": null,
+        "manualInstall": null,
+        "runtimeLauncher": null,
+        "unavailableReason": null
+       }
+      },
+      [
+       {
+        "id": "acp-registry:claude-acp",
+        "name": "Claude Code",
+        "command": "agent",
+        "args": [],
+        "env": {},
+        "allowTerminal": false
+       }
+      ],
+      "acp-registry:gemini"
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": "ready",
+    "state": null
+   },
+   {
+    "event": {
+     "action": "stableAgentTabs",
+     "args": [
+      {
+       "currentConfigId": "acp-registry:codex-acp",
+       "armedConfigId": null,
+       "viewConfigId": null,
+       "entries": [
+        {
+         "id": "codex-acp",
+         "configId": "acp-registry:codex-acp",
+         "agent": {
+          "id": "codex-acp",
+          "name": "Codex",
+          "version": "1.0.0",
+          "description": "",
+          "distribution": {}
+         },
+         "config": {
+          "id": "acp-registry:codex-acp",
+          "name": "Codex",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "status": "ready",
+         "install": null,
+         "manualInstall": null,
+         "runtimeLauncher": null,
+         "unavailableReason": null
+        },
+        {
+         "id": "claude-acp",
+         "configId": "acp-registry:claude-acp",
+         "agent": {
+          "id": "claude-acp",
+          "name": "Claude Code",
+          "version": "1.0.0",
+          "description": "",
+          "distribution": {}
+         },
+         "config": {
+          "id": "acp-registry:claude-acp",
+          "name": "Claude Code",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "status": "ready",
+         "install": null,
+         "manualInstall": null,
+         "runtimeLauncher": null,
+         "unavailableReason": null
+        },
+        {
+         "id": "gemini",
+         "configId": "acp-registry:gemini",
+         "agent": {
+          "id": "gemini",
+          "name": "Gemini CLI",
+          "version": "1.0.0",
+          "description": "",
+          "distribution": {}
+         },
+         "config": {
+          "id": "acp-registry:gemini",
+          "name": "Gemini CLI",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "status": "ready",
+         "install": null,
+         "manualInstall": null,
+         "runtimeLauncher": null,
+         "unavailableReason": null
+        },
+        {
+         "id": "cursor",
+         "configId": "acp-registry:cursor",
+         "agent": {
+          "id": "cursor",
+          "name": "Cursor",
+          "version": "1.0.0",
+          "description": "",
+          "distribution": {}
+         },
+         "config": null,
+         "status": "install-required",
+         "install": null,
+         "manualInstall": null,
+         "runtimeLauncher": null,
+         "unavailableReason": null
+        }
+       ],
+       "agentConfigs": [
+        {
+         "id": "acp-registry:claude-acp",
+         "name": "Claude Code",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "acp-registry:codex-acp",
+         "name": "Codex",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        }
+       ],
+       "capacity": 4
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "visible": [
+      {
+       "configId": "acp-registry:claude-acp",
+       "name": "Claude Code"
+      },
+      {
+       "configId": "acp-registry:codex-acp",
+       "name": "Codex"
+      }
+     ],
+     "overflow": [
+      {
+       "configId": "acp-registry:gemini",
+       "name": "Gemini CLI"
+      },
+      {
+       "configId": "acp-registry:cursor",
+       "name": "Cursor"
+      }
+     ]
+    },
+    "state": null
+   },
+   {
+    "event": {
+     "action": "buildAgentTabs",
+     "args": [
+      {
+       "currentConfigId": "acp-registry:codex-acp",
+       "armedConfigId": "acp-registry:claude-acp",
+       "viewConfigId": "acp-registry:cursor",
+       "entries": [
+        {
+         "id": "codex-acp",
+         "configId": "acp-registry:codex-acp",
+         "agent": {
+          "id": "codex-acp",
+          "name": "Codex",
+          "version": "1.0.0",
+          "description": "",
+          "distribution": {}
+         },
+         "config": {
+          "id": "acp-registry:codex-acp",
+          "name": "Codex",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "status": "ready",
+         "install": null,
+         "manualInstall": null,
+         "runtimeLauncher": null,
+         "unavailableReason": null
+        },
+        {
+         "id": "claude-acp",
+         "configId": "acp-registry:claude-acp",
+         "agent": {
+          "id": "claude-acp",
+          "name": "Claude Code",
+          "version": "1.0.0",
+          "description": "",
+          "distribution": {}
+         },
+         "config": {
+          "id": "acp-registry:claude-acp",
+          "name": "Claude Code",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "status": "ready",
+         "install": null,
+         "manualInstall": null,
+         "runtimeLauncher": null,
+         "unavailableReason": null
+        },
+        {
+         "id": "gemini",
+         "configId": "acp-registry:gemini",
+         "agent": {
+          "id": "gemini",
+          "name": "Gemini CLI",
+          "version": "1.0.0",
+          "description": "",
+          "distribution": {}
+         },
+         "config": {
+          "id": "acp-registry:gemini",
+          "name": "Gemini CLI",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "status": "ready",
+         "install": null,
+         "manualInstall": null,
+         "runtimeLauncher": null,
+         "unavailableReason": null
+        },
+        {
+         "id": "cursor",
+         "configId": "acp-registry:cursor",
+         "agent": {
+          "id": "cursor",
+          "name": "Cursor",
+          "version": "1.0.0",
+          "description": "",
+          "distribution": {}
+         },
+         "config": null,
+         "status": "install-required",
+         "install": null,
+         "manualInstall": null,
+         "runtimeLauncher": null,
+         "unavailableReason": null
+        }
+       ],
+       "agentConfigs": [
+        {
+         "id": "acp-registry:claude-acp",
+         "name": "Claude Code",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "acp-registry:codex-acp",
+         "name": "Codex",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "acp-registry:opencode-v2",
+         "name": "OpenCode (legacy ID)",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        }
+       ],
+       "max": 3
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "visible": [
+      {
+       "configId": "acp-registry:codex-acp",
+       "name": "Codex"
+      },
+      {
+       "configId": "acp-registry:claude-acp",
+       "name": "Claude Code"
+      },
+      {
+       "configId": "acp-registry:cursor",
+       "name": "Cursor"
+      }
+     ],
+     "overflow": [
+      {
+       "configId": "acp-registry:gemini",
+       "name": "Gemini CLI"
+      }
+     ]
+    },
+    "state": null
+   },
+   {
+    "event": {
+     "action": "orderAndSplit",
+     "args": [
+      {
+       "tabs": [
+        {
+         "configId": "acp-registry:cursor",
+         "name": "Cursor",
+         "config": null,
+         "entry": {
+          "id": "cursor",
+          "configId": "acp-registry:cursor",
+          "agent": {
+           "id": "cursor",
+           "name": "Cursor",
+           "version": "1.0.0",
+           "description": "",
+           "distribution": {}
+          },
+          "config": null,
+          "status": "install-required",
+          "install": null,
+          "manualInstall": null,
+          "runtimeLauncher": null,
+          "unavailableReason": null
+         }
+        },
+        {
+         "configId": "acp-registry:codex-acp",
+         "name": "Codex",
+         "config": {
+          "id": "acp-registry:codex-acp",
+          "name": "Codex",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": {
+          "id": "codex-acp",
+          "configId": "acp-registry:codex-acp",
+          "agent": {
+           "id": "codex-acp",
+           "name": "Codex",
+           "version": "1.0.0",
+           "description": "",
+           "distribution": {}
+          },
+          "config": {
+           "id": "acp-registry:codex-acp",
+           "name": "Codex",
+           "command": "agent",
+           "args": [],
+           "env": {},
+           "allowTerminal": false
+          },
+          "status": "ready",
+          "install": null,
+          "manualInstall": null,
+          "runtimeLauncher": null,
+          "unavailableReason": null
+         }
+        },
+        {
+         "configId": "acp-registry:gemini",
+         "name": "Gemini CLI",
+         "config": {
+          "id": "acp-registry:gemini",
+          "name": "Gemini CLI",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": {
+          "id": "gemini",
+          "configId": "acp-registry:gemini",
+          "agent": {
+           "id": "gemini",
+           "name": "Gemini CLI",
+           "version": "1.0.0",
+           "description": "",
+           "distribution": {}
+          },
+          "config": {
+           "id": "acp-registry:gemini",
+           "name": "Gemini CLI",
+           "command": "agent",
+           "args": [],
+           "env": {},
+           "allowTerminal": false
+          },
+          "status": "ready",
+          "install": null,
+          "manualInstall": null,
+          "runtimeLauncher": null,
+          "unavailableReason": null
+         }
+        },
+        {
+         "configId": "acp-registry:claude-acp",
+         "name": "Claude Code",
+         "config": {
+          "id": "acp-registry:claude-acp",
+          "name": "Claude Code",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": {
+          "id": "claude-acp",
+          "configId": "acp-registry:claude-acp",
+          "agent": {
+           "id": "claude-acp",
+           "name": "Claude Code",
+           "version": "1.0.0",
+           "description": "",
+           "distribution": {}
+          },
+          "config": {
+           "id": "acp-registry:claude-acp",
+           "name": "Claude Code",
+           "command": "agent",
+           "args": [],
+           "env": {},
+           "allowTerminal": false
+          },
+          "status": "ready",
+          "install": null,
+          "manualInstall": null,
+          "runtimeLauncher": null,
+          "unavailableReason": null
+         }
+        }
+       ],
+       "configs": [
+        {
+         "id": "acp-registry:claude-acp",
+         "name": "Claude Code",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "acp-registry:codex-acp",
+         "name": "Codex",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        }
+       ],
+       "currentConfigId": "acp-registry:claude-acp",
+       "capacity": 3
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "ordered": [
+      "acp-registry:claude-acp",
+      "acp-registry:codex-acp",
+      "acp-registry:gemini",
+      "acp-registry:cursor"
+     ],
+     "visible": [
+      "acp-registry:claude-acp",
+      "acp-registry:codex-acp"
+     ],
+     "groups": [
+      {
+       "group": "setup",
+       "label": "Needs setup",
+       "ids": [
+        "acp-registry:gemini"
+       ]
+      },
+      {
+       "group": "install",
+       "label": "Install",
+       "ids": [
+        "acp-registry:cursor"
+       ]
+      }
+     ]
+    },
+    "state": null
+   },
+   {
+    "event": {
+     "action": "orderAndSplit",
+     "args": [
+      {
+       "tabs": [
+        {
+         "configId": "custom:0",
+         "name": "Zed",
+         "config": {
+          "id": "custom:0",
+          "name": "Zed",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": null
+        },
+        {
+         "configId": "custom:1",
+         "name": "Øresund",
+         "config": {
+          "id": "custom:1",
+          "name": "Øresund",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": null
+        },
+        {
+         "configId": "custom:2",
+         "name": "oak",
+         "config": {
+          "id": "custom:2",
+          "name": "oak",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": null
+        },
+        {
+         "configId": "custom:3",
+         "name": "Ozone",
+         "config": {
+          "id": "custom:3",
+          "name": "Ozone",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": null
+        },
+        {
+         "configId": "custom:4",
+         "name": "Æther",
+         "config": {
+          "id": "custom:4",
+          "name": "Æther",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": null
+        },
+        {
+         "configId": "custom:5",
+         "name": "adder",
+         "config": {
+          "id": "custom:5",
+          "name": "adder",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": null
+        },
+        {
+         "configId": "custom:6",
+         "name": "afar",
+         "config": {
+          "id": "custom:6",
+          "name": "afar",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": null
+        },
+        {
+         "configId": "custom:7",
+         "name": "Straße",
+         "config": {
+          "id": "custom:7",
+          "name": "Straße",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": null
+        },
+        {
+         "configId": "custom:8",
+         "name": "strasse",
+         "config": {
+          "id": "custom:8",
+          "name": "strasse",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": null
+        },
+        {
+         "configId": "custom:9",
+         "name": "strbt",
+         "config": {
+          "id": "custom:9",
+          "name": "strbt",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": null
+        },
+        {
+         "configId": "custom:10",
+         "name": "Łódź",
+         "config": {
+          "id": "custom:10",
+          "name": "Łódź",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": null
+        },
+        {
+         "configId": "custom:11",
+         "name": "lodz",
+         "config": {
+          "id": "custom:11",
+          "name": "lodz",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": null
+        },
+        {
+         "configId": "custom:12",
+         "name": "Lp",
+         "config": {
+          "id": "custom:12",
+          "name": "Lp",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": null
+        },
+        {
+         "configId": "custom:13",
+         "name": "dad",
+         "config": {
+          "id": "custom:13",
+          "name": "dad",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": null
+        },
+        {
+         "configId": "custom:14",
+         "name": "Đuro",
+         "config": {
+          "id": "custom:14",
+          "name": "Đuro",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": null
+        },
+        {
+         "configId": "custom:15",
+         "name": "Due",
+         "config": {
+          "id": "custom:15",
+          "name": "Due",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": null
+        },
+        {
+         "configId": "custom:16",
+         "name": "Ðx",
+         "config": {
+          "id": "custom:16",
+          "name": "Ðx",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": null
+        },
+        {
+         "configId": "custom:17",
+         "name": "Þor",
+         "config": {
+          "id": "custom:17",
+          "name": "Þor",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": null
+        },
+        {
+         "configId": "custom:18",
+         "name": "zz",
+         "config": {
+          "id": "custom:18",
+          "name": "zz",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": null
+        },
+        {
+         "configId": "custom:19",
+         "name": "a-b",
+         "config": {
+          "id": "custom:19",
+          "name": "a-b",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": null
+        },
+        {
+         "configId": "custom:20",
+         "name": "a b",
+         "config": {
+          "id": "custom:20",
+          "name": "a b",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": null
+        },
+        {
+         "configId": "custom:21",
+         "name": "a1",
+         "config": {
+          "id": "custom:21",
+          "name": "a1",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": null
+        },
+        {
+         "configId": "custom:22",
+         "name": "a:b",
+         "config": {
+          "id": "custom:22",
+          "name": "a:b",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": null
+        },
+        {
+         "configId": "custom:23",
+         "name": "a_b",
+         "config": {
+          "id": "custom:23",
+          "name": "a_b",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": null
+        },
+        {
+         "configId": "custom:24",
+         "name": "ab",
+         "config": {
+          "id": "custom:24",
+          "name": "ab",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": null
+        },
+        {
+         "configId": "custom:25",
+         "name": "Claude Code",
+         "config": {
+          "id": "custom:25",
+          "name": "Claude Code",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": null
+        },
+        {
+         "configId": "custom:26",
+         "name": "Claude-Code",
+         "config": {
+          "id": "custom:26",
+          "name": "Claude-Code",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": null
+        },
+        {
+         "configId": "custom:27",
+         "name": "Claude2",
+         "config": {
+          "id": "custom:27",
+          "name": "Claude2",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": null
+        },
+        {
+         "configId": "custom:28",
+         "name": "Ilk",
+         "config": {
+          "id": "custom:28",
+          "name": "Ilk",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": null
+        },
+        {
+         "configId": "custom:29",
+         "name": "ıla",
+         "config": {
+          "id": "custom:29",
+          "name": "ıla",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": null
+        },
+        {
+         "configId": "custom:30",
+         "name": "iz",
+         "config": {
+          "id": "custom:30",
+          "name": "iz",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": null
+        },
+        {
+         "configId": "custom:31",
+         "name": "Éclair",
+         "config": {
+          "id": "custom:31",
+          "name": "Éclair",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": null
+        },
+        {
+         "configId": "custom:32",
+         "name": "eagle",
+         "config": {
+          "id": "custom:32",
+          "name": "eagle",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": null
+        },
+        {
+         "configId": "custom:33",
+         "name": "Apple",
+         "config": {
+          "id": "custom:33",
+          "name": "Apple",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": null
+        },
+        {
+         "configId": "custom:34",
+         "name": "ébène",
+         "config": {
+          "id": "custom:34",
+          "name": "ébène",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": null
+        },
+        {
+         "configId": "custom:35",
+         "name": "Ölberg",
+         "config": {
+          "id": "custom:35",
+          "name": "Ölberg",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": null
+        },
+        {
+         "configId": "custom:36",
+         "name": "Çava",
+         "config": {
+          "id": "custom:36",
+          "name": "Çava",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": null
+        },
+        {
+         "configId": "custom:37",
+         "name": "cello",
+         "config": {
+          "id": "custom:37",
+          "name": "cello",
+          "command": "agent",
+          "args": [],
+          "env": {},
+          "allowTerminal": false
+         },
+         "entry": null
+        }
+       ],
+       "configs": [
+        {
+         "id": "custom:0",
+         "name": "Zed",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "custom:1",
+         "name": "Øresund",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "custom:2",
+         "name": "oak",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "custom:3",
+         "name": "Ozone",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "custom:4",
+         "name": "Æther",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "custom:5",
+         "name": "adder",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "custom:6",
+         "name": "afar",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "custom:7",
+         "name": "Straße",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "custom:8",
+         "name": "strasse",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "custom:9",
+         "name": "strbt",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "custom:10",
+         "name": "Łódź",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "custom:11",
+         "name": "lodz",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "custom:12",
+         "name": "Lp",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "custom:13",
+         "name": "dad",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "custom:14",
+         "name": "Đuro",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "custom:15",
+         "name": "Due",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "custom:16",
+         "name": "Ðx",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "custom:17",
+         "name": "Þor",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "custom:18",
+         "name": "zz",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "custom:19",
+         "name": "a-b",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "custom:20",
+         "name": "a b",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "custom:21",
+         "name": "a1",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "custom:22",
+         "name": "a:b",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "custom:23",
+         "name": "a_b",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "custom:24",
+         "name": "ab",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "custom:25",
+         "name": "Claude Code",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "custom:26",
+         "name": "Claude-Code",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "custom:27",
+         "name": "Claude2",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "custom:28",
+         "name": "Ilk",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "custom:29",
+         "name": "ıla",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "custom:30",
+         "name": "iz",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "custom:31",
+         "name": "Éclair",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "custom:32",
+         "name": "eagle",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "custom:33",
+         "name": "Apple",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "custom:34",
+         "name": "ébène",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "custom:35",
+         "name": "Ölberg",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "custom:36",
+         "name": "Çava",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        },
+        {
+         "id": "custom:37",
+         "name": "cello",
+         "command": "agent",
+         "args": [],
+         "env": {},
+         "allowTerminal": false
+        }
+       ],
+       "currentConfigId": null,
+       "capacity": 40
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "ordered": [
+      "custom:20",
+      "custom:23",
+      "custom:19",
+      "custom:22",
+      "custom:21",
+      "custom:24",
+      "custom:5",
+      "custom:4",
+      "custom:6",
+      "custom:33",
+      "custom:36",
+      "custom:37",
+      "custom:25",
+      "custom:26",
+      "custom:27",
+      "custom:13",
+      "custom:15",
+      "custom:14",
+      "custom:16",
+      "custom:32",
+      "custom:34",
+      "custom:31",
+      "custom:28",
+      "custom:30",
+      "custom:29",
+      "custom:10",
+      "custom:11",
+      "custom:12",
+      "custom:2",
+      "custom:35",
+      "custom:1",
+      "custom:3",
+      "custom:7",
+      "custom:8",
+      "custom:9",
+      "custom:0",
+      "custom:18",
+      "custom:17"
+     ],
+     "visible": [
+      "custom:20",
+      "custom:23",
+      "custom:19",
+      "custom:22",
+      "custom:21",
+      "custom:24",
+      "custom:5",
+      "custom:4",
+      "custom:6",
+      "custom:33",
+      "custom:36",
+      "custom:37",
+      "custom:25",
+      "custom:26",
+      "custom:27",
+      "custom:13",
+      "custom:15",
+      "custom:14",
+      "custom:16",
+      "custom:32",
+      "custom:34",
+      "custom:31",
+      "custom:28",
+      "custom:30",
+      "custom:29",
+      "custom:10",
+      "custom:11",
+      "custom:12",
+      "custom:2",
+      "custom:35",
+      "custom:1",
+      "custom:3",
+      "custom:7",
+      "custom:8",
+      "custom:9",
+      "custom:0",
+      "custom:18",
+      "custom:17"
+     ],
+     "groups": []
+    },
+    "state": null
+   },
+   {
+    "event": {
+     "action": "tabTrackCapacity",
+     "args": [
+      300,
+      36,
+      8
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": 8,
+    "state": null
+   },
+   {
+    "event": {
+     "action": "tabTrackCapacity",
+     "args": [
+      20,
+      36,
+      8
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": 1,
+    "state": null
+   },
+   {
+    "event": {
+     "action": "agentTrackCapacity",
+     "args": [
+      {
+       "rail": "top",
+       "touch": false,
+       "width": null
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": 8,
+    "state": null
+   },
+   {
+    "event": {
+     "action": "agentTrackCapacity",
+     "args": [
+      {
+       "rail": "top",
+       "touch": true,
+       "width": null
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": 5,
+    "state": null
+   },
+   {
+    "event": {
+     "action": "agentTrackCapacity",
+     "args": [
+      {
+       "rail": "top",
+       "touch": true,
+       "width": 390
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": 8,
+    "state": null
+   },
+   {
+    "event": {
+     "action": "agentTrackCapacity",
+     "args": [
+      {
+       "rail": "left",
+       "touch": false,
+       "width": null
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": 10,
+    "state": null
+   },
+   {
+    "event": {
+     "action": "modelMatches",
+     "args": [
+      {
+       "value": "claude-opus-4-6",
+       "name": "Opus 4.6",
+       "description": "Deep reasoning"
+      },
+      "reason"
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": true,
+    "state": null
+   },
+   {
+    "event": {
+     "action": "modelMatches",
+     "args": [
+      {
+       "value": "claude-opus-4-6",
+       "name": "Opus 4.6",
+       "description": "Deep reasoning"
+      },
+      "gpt"
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": false,
+    "state": null
+   }
+  ]
+ },
+ {
+  "store": "selector",
+  "name": "favorites_and_setup_phase",
+  "initial": null,
+  "steps": [
+   {
+    "event": {
+     "action": "optionsSignature",
+     "args": [
+      null
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": "",
+    "state": null
+   },
+   {
+    "event": {
+     "action": "optionsSignature",
+     "args": [
+      {}
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": "",
+    "state": null
+   },
+   {
+    "event": {
+     "action": "optionsSignature",
+     "args": [
+      {
+       "z": "1",
+       "a": "2"
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": "[[\"a\",\"2\"],[\"z\",\"1\"]]",
+    "state": null
+   },
+   {
+    "event": {
+     "action": "favoriteKey",
+     "args": [
+      "acp-registry:claude-acp",
+      "opus",
+      {}
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "configId": "acp-registry:claude-acp",
+     "modelId": "opus"
+    },
+    "state": null
+   },
+   {
+    "event": {
+     "action": "favoriteKey",
+     "args": [
+      "acp-registry:claude-acp",
+      "opus",
+      {
+       "effort": "high"
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "configId": "acp-registry:claude-acp",
+     "modelId": "opus",
+     "options": {
+      "effort": "high"
+     }
+    },
+    "state": null
+   },
+   {
+    "event": {
+     "action": "favoritePath",
+     "args": [
+      {
+       "configId": "acp-registry:claude-acp",
+       "modelId": "opus"
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": "/me/favorite-models/acp-registry%3Aclaude-acp/opus",
+    "state": null
+   },
+   {
+    "event": {
+     "action": "favoritePath",
+     "args": [
+      {
+       "configId": "acp-registry:claude-acp",
+       "modelId": "opus",
+       "options": {
+        "b": "2",
+        "a": "1"
+       }
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": "/me/favorite-models/acp-registry%3Aclaude-acp/opus?options=%5B%5B%22a%22%2C%221%22%5D%2C%5B%22b%22%2C%222%22%5D%5D",
+    "state": null
+   },
+   {
+    "event": {
+     "action": "favoriteId",
+     "args": [
+      {
+       "configId": "acp-registry:claude-acp",
+       "modelId": "opus",
+       "options": {
+        "b": "2",
+        "a": "1"
+       }
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": "acp-registry:claude-acp\u0000opus\u0000[[\"a\",\"1\"],[\"b\",\"2\"]]",
+    "state": null
+   },
+   {
+    "event": {
+     "action": "sameFavorite",
+     "args": [
+      {
+       "configId": "c",
+       "modelId": "m",
+       "options": {
+        "b": "2",
+        "a": "1"
+       }
+      },
+      {
+       "configId": "c",
+       "modelId": "m",
+       "options": {
+        "a": "1",
+        "b": "2"
+       }
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": true,
+    "state": null
+   },
+   {
+    "event": {
+     "action": "parseFavorites",
+     "args": [
+      "[{\"configId\":\"c\",\"modelId\":\"m1\",\"addedAt\":\"2026-01-01T00:00:00Z\"},{\"configId\":\"c\",\"modelId\":\"m1\",\"addedAt\":\"2026-01-02T00:00:00Z\"},{\"configId\":\"\",\"modelId\":\"bad\",\"addedAt\":\"2026-01-01T00:00:00Z\"},{\"configId\":\"c\",\"modelId\":\"m2\",\"options\":{\"effort\":\"high\"},\"addedAt\":\"2026-01-01T00:00:00Z\"},{\"configId\":\"c\",\"modelId\":\"badopt\",\"options\":{\"x\":42},\"addedAt\":\"2026-01-01T00:00:00Z\"}]"
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": [
+     {
+      "configId": "c",
+      "modelId": "m1",
+      "addedAt": "2026-01-01T00:00:00Z"
+     },
+     {
+      "configId": "c",
+      "modelId": "m2",
+      "options": {
+       "effort": "high"
+      },
+      "addedAt": "2026-01-01T00:00:00Z"
+     }
+    ],
+    "state": null
+   },
+   {
+    "event": {
+     "action": "parseFavorites",
+     "args": [
+      "not json"
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": [],
+    "state": null
+   },
+   {
+    "event": {
+     "action": "snapshotEffortLabel",
+     "args": [
+      {
+       "reasoning_effort": "high"
+      },
+      [
+       {
+        "id": "reasoning_effort",
+        "name": "Reasoning effort",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+         {
+          "value": "low",
+          "name": "Low"
+         },
+         {
+          "value": "medium",
+          "name": "Medium"
+         },
+         {
+          "value": "high",
+          "name": "High"
+         }
+        ]
+       }
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": "High",
+    "state": null
+   },
+   {
+    "event": {
+     "action": "snapshotEffortLabel",
+     "args": [
+      {
+       "thinking_budget": "medium"
+      },
+      []
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": "Medium",
+    "state": null
+   },
+   {
+    "event": {
+     "action": "snapshotEffortLabel",
+     "args": [
+      {
+       "thinking_budget": "true"
+      },
+      []
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": null,
+    "state": null
+   },
+   {
+    "event": {
+     "action": "resolveFavorites",
+     "args": [
+      {
+       "favorites": [
+        {
+         "configId": "acp-registry:claude-acp",
+         "modelId": "opus",
+         "options": {
+          "reasoning_effort": "high",
+          "fast_mode": "off"
+         },
+         "addedAt": "2026-01-01T00:00:00Z"
+        },
+        {
+         "configId": "acp-registry:claude-acp",
+         "modelId": "opus",
+         "options": {
+          "reasoning_effort": "high",
+          "fast_mode": "on"
+         },
+         "addedAt": "2026-01-02T00:00:00Z"
+        },
+        {
+         "configId": "acp-registry:cursor",
+         "modelId": "auto",
+         "addedAt": "2026-01-03T00:00:00Z"
+        }
+       ],
+       "catalogs": {
+        "acp-registry:claude-acp": {
+         "id": "model",
+         "source": "config",
+         "options": [
+          {
+           "value": "opus",
+           "name": "Opus",
+           "description": null
+          }
+         ],
+         "currentValue": "opus"
+        },
+        "acp-registry:cursor": {
+         "id": "model",
+         "source": "config",
+         "options": [
+          {
+           "value": "auto",
+           "name": "Auto",
+           "description": null
+          }
+         ],
+         "currentValue": "auto"
+        }
+       },
+       "installedIds": [
+        "acp-registry:claude-acp"
+       ],
+       "optionsByConfig": {
+        "acp-registry:claude-acp": [
+         {
+          "id": "reasoning_effort",
+          "name": "Reasoning effort",
+          "category": "thought_level",
+          "type": "select",
+          "currentValue": "high",
+          "options": [
+           {
+            "value": "low",
+            "name": "Low"
+           },
+           {
+            "value": "medium",
+            "name": "Medium"
+           },
+           {
+            "value": "high",
+            "name": "High"
+           }
+          ]
+         },
+         {
+          "id": "fast_mode",
+          "name": "Fast mode",
+          "category": "model_config",
+          "type": "select",
+          "currentValue": "on",
+          "options": [
+           {
+            "value": "off",
+            "name": "Off"
+           },
+           {
+            "value": "on",
+            "name": "On"
+           }
+          ]
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": [
+     {
+      "configId": "acp-registry:claude-acp",
+      "modelId": "opus",
+      "label": "High",
+      "rowName": "Opus · High"
+     },
+     {
+      "configId": "acp-registry:claude-acp",
+      "modelId": "opus",
+      "label": "High · Fast",
+      "rowName": "Opus · High · Fast"
+     }
+    ],
+    "state": null
+   },
+   {
+    "event": {
+     "action": "snapshotMatches",
+     "args": [
+      {
+       "effort": "high"
+      },
+      {
+       "effort": "high",
+       "fast": "off"
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": true,
+    "state": null
+   },
+   {
+    "event": {
+     "action": "snapshotMatches",
+     "args": [
+      {
+       "effort": "high"
+      },
+      {
+       "effort": "low"
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": false,
+    "state": null
+   },
+   {
+    "event": {
+     "action": "snapshotMatches",
+     "args": [
+      {
+       "effort": "high"
+      },
+      {}
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": true,
+    "state": null
+   },
+   {
+    "event": {
+     "action": "setupPhase",
+     "args": [
+      {
+       "stored": false,
+       "save": {
+        "kind": "idle"
+       },
+       "modelsKnown": false,
+       "prepareError": null
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "kind": "confirm"
+    },
+    "state": null
+   },
+   {
+    "event": {
+     "action": "setupPhase",
+     "args": [
+      {
+       "stored": false,
+       "save": {
+        "kind": "saving"
+       },
+       "modelsKnown": false,
+       "prepareError": null
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "kind": "saving"
+    },
+    "state": null
+   },
+   {
+    "event": {
+     "action": "setupPhase",
+     "args": [
+      {
+       "stored": false,
+       "save": {
+        "kind": "failed",
+        "message": "disk full"
+       },
+       "modelsKnown": false,
+       "prepareError": null
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "kind": "failed",
+     "title": "Setup failed",
+     "detail": "disk full"
+    },
+    "state": null
+   },
+   {
+    "event": {
+     "action": "setupPhase",
+     "args": [
+      {
+       "stored": true,
+       "save": {
+        "kind": "idle"
+       },
+       "modelsKnown": false,
+       "prepareError": null
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "kind": "starting"
+    },
+    "state": null
+   },
+   {
+    "event": {
+     "action": "setupPhase",
+     "args": [
+      {
+       "stored": true,
+       "save": {
+        "kind": "idle"
+       },
+       "modelsKnown": true,
+       "prepareError": null
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "kind": "ready"
+    },
+    "state": null
+   },
+   {
+    "event": {
+     "action": "setupPhase",
+     "args": [
+      {
+       "stored": true,
+       "save": {
+        "kind": "idle"
+       },
+       "modelsKnown": false,
+       "prepareError": {
+        "category": "auth",
+        "label": "Sign in required",
+        "detail": "Run login",
+        "definite": true
+       }
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "kind": "sign-in",
+     "error": {
+      "category": "auth",
+      "label": "Sign in required",
+      "detail": "Run login",
+      "definite": true
+     }
+    },
+    "state": null
+   },
+   {
+    "event": {
+     "action": "setupPhase",
+     "args": [
+      {
+       "stored": true,
+       "save": {
+        "kind": "idle"
+       },
+       "modelsKnown": false,
+       "prepareError": {
+        "category": "spawn",
+        "label": "Not found",
+        "detail": "Missing binary",
+        "definite": true
+       }
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "kind": "failed",
+     "title": "Not found",
+     "detail": "Missing binary"
+    },
+    "state": null
+   }
+  ]
+ }
+]

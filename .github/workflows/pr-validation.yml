@@ -1,6 +1,7 @@
 name: PR Validation
 
 on:
+  workflow_dispatch:
   pull_request:
     # No `edited`: a title or description edit runs pr-metadata.yml only. An
     # edit run here would replace this run's job results with skipped ones and
@@ -47,7 +48,7 @@ jobs:
         shell: bash
         env:
           # A push compares against the previous tip of the branch.
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || 'dev' }}
         run: |
           set -euo pipefail
 
@@ -316,7 +317,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-22.04
-    timeout-minutes: 20
+    # The rune-web unit tests compile the library's test target too.
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -363,13 +365,29 @@ jobs:
       - name: Assert dist-web/index.html exists
         run: test -f dist-web/index.html && test -s dist-web/index.html
 
+      # With `rune-web`, as nightly builds it. A debug build reads the Rune
+      # bundle from apps/rune/target/web-troupe at run time, so no wasm build
+      # is needed to compile it; the default build has no Rune bundle at all.
       - name: Build troupe-server (native host)
         working-directory: src-tauri
-        run: cargo build --bin troupe-server --features standalone-server
+        run: cargo build --bin troupe-server --features standalone-server,rune-web
 
       - name: Clippy troupe-server (feature on)
         working-directory: src-tauri
-        run: cargo clippy --bin troupe-server --features standalone-server -- -D warnings
+        run: cargo clippy --bin troupe-server --features standalone-server,rune-web -- -D warnings
+
+      # The Rune web client tests with the bundle embed compiled in; the
+      # Rust job runs them without the feature.
+      - name: Rune web client tests (rune-web)
+        working-directory: src-tauri
+        run: cargo test --lib --features rune-web rune
+
+      - name: Upload troupe-server (rune-web, debug)
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: troupe-server-rune-web
+          path: src-tauri/target/debug/troupe-server
+          retention-days: 3
 
       # The headless server must not link GTK/WebKit (#1349); it has to start on
       # hosts without them. Runs against the dev build above (rust-lld).

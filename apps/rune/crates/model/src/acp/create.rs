@@ -304,6 +304,12 @@ impl State {
         }
         self.invalidate_session_reopen(&session_id);
         self.add_created_session(&call, &session_id, reply, env);
+        if !call.options.ephemeral {
+            // A warm-pool prepare is not a chat the user opened; it must not hide Restart.
+            // Nor may a chat on a detached agent: that process still runs the old version.
+            let config_id = self.current_config_id_for_agent(&call.agent_id);
+            self.clear_pending_restart(config_id.as_deref());
+        }
         if call.options.ephemeral {
             self.book.ephemeral_sessions.insert(session_id.clone());
         }

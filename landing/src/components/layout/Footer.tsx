@@ -7,7 +7,6 @@ import {
   GITHUB_REPO_URL,
   ISSUES_URL,
   RELEASES_PAGE_URL,
-  SECTION,
 } from '@/lib/links';
 
 const COLUMNS = [
@@ -15,7 +14,10 @@ const COLUMNS = [
     title: 'Product',
     links: [
       { label: 'Download', href: '/#download' },
-      { label: 'Features', href: `/#${SECTION.tour}` },
+      { label: 'Features', href: '/features/' },
+      { label: 'Pricing', href: '/pricing/' },
+      { label: 'FAQ', href: '/faq/' },
+      { label: 'Compare', href: '/compare/' },
       { label: 'Changelog', href: CHANGELOG_URL },
     ],
   },

@@ -1,6 +1,6 @@
 import { docs } from 'collections/server'
 import { loader } from 'fumadocs-core/source'
-import { docsContentRoute, docsRoute } from './shared'
+import { docsContentRoute, docsRoute, siteOrigin } from './shared'
 
 export const source = loader({
   source: docs.toFumadocsSource(),
@@ -22,4 +22,13 @@ export async function getLLMText(page: (typeof source)['$inferPage']) {
   return `# ${page.data.title} (${page.url})
 
 ${processed}`
+}
+
+/**
+ * The absolute URL of a page, with the trailing slash that the host adds
+ * (it redirects /docs/agents to /docs/agents/). Canonical links and the
+ * sitemap use it, so crawlers do not see two URLs for one page.
+ */
+export function getCanonicalUrl(page: (typeof source)['$inferPage']) {
+  return `${siteOrigin}${page.url.replace(/\/?$/, '/')}`
 }

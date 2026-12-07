@@ -23,6 +23,7 @@ import { cn } from '@/lib/utils'
 import type { AcpSession } from '@/stores/acp-store'
 import { ComposerPill } from './ComposerPill'
 import { flattenConfigOptionValues } from './chat-input-bar-config'
+import { useLabelReveal } from './composer/use-label-reveal'
 import { ModeIcon, ModeMenuList, modeChipLabel, modeKind } from './mode-menu'
 import { KNOWN_CATEGORY_HEADINGS } from './slash-menu-model'
 import { useOptimisticSelect } from './use-optimistic-select'
@@ -291,7 +292,8 @@ export function ModeChip({
   disabled,
   onSelect,
   label = 'Mode',
-  agentName
+  agentName,
+  compact = false
 }: {
   session: AcpSession
   disabled: boolean
@@ -299,6 +301,11 @@ export function ModeChip({
   label?: string
   /** Names the "Let <agent> act" group. */
   agentName?: string
+  /**
+   * Composer at rest (opens on focus): a square, icon-only chip; the full mode
+   * name stays the accessible name and the tooltip.
+   */
+  compact?: boolean
 }): React.JSX.Element | null {
   const modes = session.modes
   const [open, setOpen] = useState(false)
@@ -306,6 +313,7 @@ export function ModeChip({
   const touchStartRef = useRef<{ x: number; y: number } | null>(null)
   const lastInputType = useRef<'mouse' | 'touch' | null>(null)
   const { displayValue, pending, select } = useOptimisticSelect(modes?.currentModeId, onSelect)
+  const labelReveal = useLabelReveal(compact)
 
   if (!modes || modes.availableModes.length === 0) return null
 
@@ -326,10 +334,22 @@ export function ModeChip({
       disabled={disabled}
       pending={pending}
       data-mode-risk={danger ? 'danger' : undefined}
+      data-compact={compact ? 'true' : undefined}
+      aria-label={compact ? modeLabel : undefined}
+      title={compact ? modeLabel : undefined}
       className={cn(
         'gap-1.5',
         danger &&
-          'h-7 min-h-7 rounded-lg bg-warning/[0.12] px-2.5 text-warning hover:text-warning disabled:text-warning/60'
+          'h-7 min-h-7 rounded-lg bg-warning/[0.12] px-2.5 text-warning hover:text-warning disabled:text-warning/60',
+        // Square, the icon centred. Hit area: 32×40 (the pill's own), and
+        // 36×40 for the 28px warning pill.
+        compact && 'justify-center px-0',
+        // Opening: the tint widens from the icon square with the label.
+        danger && labelReveal.className && 'animate-chip-tint-in motion-reduce:animate-none',
+        compact &&
+          (danger
+            ? 'w-7 after:-inset-x-1 after:-inset-y-1.5 @[400px]:pointer-fine:after:-inset-y-1.5'
+            : 'w-8')
       )}
     >
       {pending ? (
@@ -337,7 +357,11 @@ export function ModeChip({
       ) : (
         <ModeIcon modeId={current?.id} size={14} />
       )}
-      {modeLabel}
+      {compact ? null : (
+        <span className={labelReveal.className} onAnimationEnd={labelReveal.onAnimationEnd}>
+          {modeLabel}
+        </span>
+      )}
     </ComposerPill>
   )
 

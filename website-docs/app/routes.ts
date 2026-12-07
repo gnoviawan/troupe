@@ -8,6 +8,7 @@ export default [
   route('llms.txt', 'llms/index.ts'),
   route('llms-full.txt', 'llms/full.ts'),
   route('llms.mdx/*', 'llms/mdx.ts'),
+  route('sitemap.xml', 'routes/sitemap.ts'),
 
   // A splat route does not match the basename root, so the docs home needs an index route.
   index('routes/docs.tsx', { id: 'docs-home' }),

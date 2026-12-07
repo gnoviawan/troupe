@@ -13,6 +13,7 @@
 //! `updateStoresWithBranch` (the project and terminal stores read the branch from the
 //! commit context here).
 
+pub mod graph;
 mod selectors;
 mod tasks;
 
@@ -153,6 +154,8 @@ struct Book {
     next_task: TaskId,
     /// Bumped whenever `diffs` changes, so a reader rebuilds only then.
     diff_revision: u64,
+    /// Bumped whenever a status list, a diff stat or a read error is stored.
+    status_revision: u64,
 }
 
 pub type TaskId = u64;
@@ -563,12 +566,36 @@ impl State {
         self.book.tasks.contains_key(&task)
     }
 
+    /// Changes whenever a status list, a diff stat or a read error is stored, so a reader of
+    /// [`State::statuses`], [`State::diff_stat`] and [`State::errors`] rebuilds only then.
+    #[must_use]
+    pub fn status_revision(&self) -> u64 {
+        self.book.status_revision
+    }
+
+    /// Records a change to the statuses, diff stats or errors.
+    pub fn bump_status_revision(&mut self) {
+        self.book.status_revision += 1;
+    }
+
     fn patch_error(&mut self, key: &str, field: ErrorField, message: Option<String>) {
+        self.book.status_revision += 1;
         let mut errors = self.errors.remove(key).unwrap_or_default();
         *errors.slot(field) = message;
         if !errors.is_empty() {
             self.errors.insert(key.to_owned(), errors);
         }
+    }
+
+    /// Drops one cached diff and its error, so a caller that only needed it once (the commit
+    /// message generation) does not keep a large staged diff alive. A read still in flight
+    /// for the key still lands.
+    pub fn forget_diff(&mut self, cwd: &str, path: &str, staged: bool) {
+        let key = diff_key(cwd, path, staged);
+        if self.diffs.remove(&key).is_some() {
+            self.book.diff_revision += 1;
+        }
+        self.diff_errors.remove(&key);
     }
 
     fn invalidate_file_diffs(&mut self, cwd: &str, path: &str) {

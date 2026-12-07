@@ -1,14 +1,14 @@
-//! The Keyboard shortcuts and About pages of App Preferences.
+//! The Keyboard shortcuts page of App Preferences.
 
 use model::shortcuts::{Shortcut, format_key_for_display};
-use rune::{El, col, row, text};
+use rune::{El, row, text};
 use theme::Tokens;
-use ui::settings::{card, group, setting};
+use ui::settings::{card, group};
 use ui::type_::sans;
-use ui::{Button, ButtonSize, ButtonVariant};
+use ui::{Button, ButtonVariant};
 
 use crate::State;
-use crate::settings_view::{RESET_ALL, RESET_SHORTCUTS};
+use crate::settings_view::RESET_SHORTCUTS;
 
 /// `SHORTCUT_GROUPS`, in order; ids not listed fall into Other.
 const SHORTCUT_GROUPS: [(&str, &[&str]); 5] = [
@@ -161,70 +161,4 @@ pub fn shortcuts(s: &State, t: &'static Tokens) -> Vec<El> {
         ));
     }
     out
-}
-
-pub fn about(t: &'static Tokens) -> Vec<El> {
-    let c = &t.colors;
-    let version = setting(
-        t,
-        "server-version",
-        &format!("termul-server {}", env!("CARGO_PKG_VERSION")),
-        "The web client is served by the termul-server and updates together with it. Reload the page after the server updates.",
-        None,
-    );
-    let logs = group(
-        t,
-        "logs",
-        "Logs and bug reports",
-        vec![],
-        vec![card(
-            t,
-            "logs-card",
-            vec![setting(
-                t,
-                "report-bug",
-                "Report a bug",
-                "File an issue with a redacted diagnostics bundle.",
-                Some(
-                    Button::new("Report a bug")
-                        .variant(ButtonVariant::Secondary)
-                        .size(ButtonSize::Xs)
-                        .build(t)
-                        .key("report-bug-button")
-                        .on_press(|s: &mut State| s.toast_later("Report a bug")),
-                ),
-            )],
-        )],
-    );
-    let reset = row()
-        .key("reset-all")
-        .w_full()
-        .px(16.0)
-        .py(14.0)
-        .gap(24.0)
-        .items_center()
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(2.0)
-                .child(text("Reset all settings").font(sans(12.0, 500.0, 16.0)).color(c.foreground))
-                .child(
-                    text("Every setting goes back to its default, including keyboard shortcuts. Terminal profiles stay.")
-                        .font(sans(12.0, 400.0, 16.0))
-                        .color(c.muted_foreground)
-                        .wrap(),
-                ),
-        )
-        .child(
-            Button::new("Reset settings")
-                .variant(ButtonVariant::Secondary)
-                .size(ButtonSize::Xs)
-                .ink(c.destructive)
-                .build(t)
-                .key("reset-settings")
-                .on_press(|s: &mut State| s.overlays.open(RESET_ALL)),
-        );
-    let reset = card(t, "reset-card", vec![reset]);
-    vec![card(t, "version-card", vec![version]), logs, reset]
 }

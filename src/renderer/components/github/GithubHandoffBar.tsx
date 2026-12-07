@@ -14,6 +14,7 @@ import {
   DialogHeader,
   DialogTitle
 } from '@/components/ui/dialog'
+import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
 import { WriteGate } from '@/components/ui/write-gate'
 import { useMobileWebShell } from '@/hooks/use-mobile-web-shell'
@@ -107,7 +108,11 @@ export function GithubHandoffBar({
                 title={blockedReason ?? HINTS[action]}
                 onClick={() => onAction(action)}
               >
-                <Icon size={14} aria-hidden="true" />
+                {running === action ? (
+                  <Spinner size={14} decorative />
+                ) : (
+                  <Icon size={14} aria-hidden="true" />
+                )}
                 {running === action ? `${label}…` : label}
               </Button>
             </WriteGate>

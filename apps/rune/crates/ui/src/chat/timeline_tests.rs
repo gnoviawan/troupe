@@ -1,7 +1,7 @@
 use model::acp::types::{ChatMessage, Object};
 use serde_json::json;
 
-use super::timeline::{Activity, Item, Row, RowKind, rows};
+use super::timeline::{Activity, Item, ParentTurn, Row, RowKind, rows, turn_text};
 
 fn message(id: &str, role: &str, text: &str, seq: f64, ts: f64) -> ChatMessage {
     serde_json::from_value(json!({
@@ -40,9 +40,10 @@ fn a_finished_turn_folds_its_work_and_keeps_the_last_reply_outside() {
             duration_ms: Some(12_000.0),
             attention: false,
             has_final: true,
+            parent_turn: ParentTurn::Ended,
         })
     );
-    assert_eq!(out[2].kind, RowKind::Reply { index: 4, tail: true });
+    assert_eq!(out[2].kind, RowKind::Reply { index: 4, tail: true, turn: vec![3, 4] });
 }
 
 #[test]
@@ -66,7 +67,7 @@ fn seqless_history_sorts_before_live_items_and_plan_tools_draw_no_row() {
     plan.insert("planTool".into(), json!(true));
     let out = rows(&messages, &[plan], &[], false);
     assert_eq!(keys(&out), ["u0", "a1"]);
-    assert_eq!(out[1].kind, RowKind::Reply { index: 0, tail: true });
+    assert_eq!(out[1].kind, RowKind::Reply { index: 0, tail: true, turn: vec![0] });
 }
 
 #[test]
@@ -99,4 +100,41 @@ fn the_handoff_card_drops_the_wire_headline_and_preamble() {
     assert_eq!(super::strip_handoff_header(wire), "User: fix it");
     assert_eq!(super::strip_handoff_header("# Conversation handoff\n\nUser: fix it"), "User: fix it");
     assert_eq!(super::strip_handoff_header("plain"), "plain");
+}
+
+#[test]
+fn a_turn_tail_copies_every_agent_message_of_its_turn() {
+    let messages = [
+        message("u1", "user", "Check", 1.0, 1_000.0),
+        message("a1", "agent", "Checking files", 2.0, 2_000.0),
+        message("a2", "agent", "```termul-plan\n{\"entries\":[]}\n```\n", 4.0, 2_500.0),
+        message("a3", "agent", "Done", 5.0, 3_000.0),
+    ];
+    let tools = [tool("read", 3.0, 2_200.0, "completed")];
+    let out = rows(&messages, &tools, &[], false);
+    let RowKind::Reply { tail: true, turn, .. } = &out[2].kind else { panic!("{:?}", out[2]) };
+    // React's turnText: "Checking files\n\nDone", the plan snapshot fence dropped.
+    assert_eq!(turn_text(&messages, turn).as_deref(), Some("Checking files\n\nDone"));
+    assert_eq!(turn_text(&messages, &[]), None);
+}
+
+#[test]
+fn the_agents_subagent_start_call_folds_into_the_host_card_for_its_run() {
+    let start = |id: &str, seq: f64, run: &str, status: &str| {
+        let mut call = tool(id, seq, seq * 1_000.0, status);
+        call.insert("title".into(), json!("mcp__troupe__subagent_start"));
+        call.insert("rawOutput".into(), json!([{ "type": "text", "text": json!({ "subagentId": run, "state": "running" }).to_string() }]));
+        call
+    };
+    let tools = [
+        start("start-a", 2.0, "run-a", "completed"),
+        tool("termul-subagent:run-a", 3.0, 3_000.0, "completed"),
+        // No card for run-b in this chat (trimmed or another chat's): the call stays.
+        start("start-b", 4.0, "run-b", "completed"),
+        start("start-c", 5.0, "run-c", "failed"),
+        tool("termul-subagent:run-c", 6.0, 6_000.0, "completed"),
+    ];
+    let out = rows(&[message("u1", "user", "Go", 1.0, 1_000.0)], &tools, &[], false);
+    let RowKind::Activity(a) = &out[1].kind else { panic!("{:?}", out[1]) };
+    assert_eq!(a.items, [Item::Tool(1), Item::Tool(2), Item::Tool(3), Item::Tool(4)]);
 }

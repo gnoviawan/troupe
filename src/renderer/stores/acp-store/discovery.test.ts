@@ -491,7 +491,7 @@ describe('session discovery (gh-407)', () => {
     expect(session.configOptions).toBe(existingConfig)
   })
 
-  it('openDiscoveredSession clears only the current restore marker after its minimum', async () => {
+  it('openDiscoveredSession clears its restore marker once the open settles', async () => {
     vi.useFakeTimers()
     try {
       useAcpStore.setState({
@@ -507,9 +507,6 @@ describe('session discovery (gh-407)', () => {
         .openDiscoveredSession('agent-1', 'sess-preload', '/work', 'p1')
       expect(useAcpStore.getState().restoringChatIds['sess-preload']).toBe(true)
       await opening
-      expect(useAcpStore.getState().restoringChatIds['sess-preload']).toBe(true)
-
-      await vi.advanceTimersByTimeAsync(400)
       expect(useAcpStore.getState().restoringChatIds['sess-preload']).toBeUndefined()
     } finally {
       vi.useRealTimers()

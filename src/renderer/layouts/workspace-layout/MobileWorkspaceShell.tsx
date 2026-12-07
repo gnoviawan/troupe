@@ -65,7 +65,13 @@ export function MobileWorkspaceShell({
   const { closeTerminal, renameTerminal } = useTerminalActions()
 
   return (
-    <div className="flex h-dvh flex-col overflow-hidden bg-background pt-[env(safe-area-inset-top)]">
+    <div className="fixed inset-0 flex flex-col overflow-hidden bg-background pt-[env(safe-area-inset-top)]">
+      {/* `fixed inset-0` (not `h-dvh`): html/body lock to `height: 100%;
+          overflow: hidden`, so on mobile Chrome when the visible viewport is
+          taller than the ICB (dynamic toolbar / `viewport-fit=cover`) an
+          in-flow `h-dvh` root is clipped by `body` and focus scrolls `body`.
+          `fixed inset-0` tracks the dynamic visible viewport directly without
+          clipping or leaving an empty band when the toolbar collapses. */}
       {/* pt-[env(safe-area-inset-top)] (Story 7, QA F2): with
           `viewport-fit=cover` the webview extends under the notch; the shell
           root pads by the top inset so the header's 44px buttons clear
@@ -84,7 +90,7 @@ export function MobileWorkspaceShell({
       <div
         aria-hidden="true"
         data-safari-edge="bottom"
-        className="pointer-events-none fixed inset-x-0 bottom-0 z-40 h-[max(5px,env(safe-area-inset-bottom))] bg-background"
+        className="pointer-events-none fixed inset-x-0 bottom-0 z-40 h-[5px] bg-background"
       />
       <Suspense fallback={<ShellSkeleton />}>
         <MobileChatShell
@@ -155,7 +161,7 @@ export function MobileWorkspaceShell({
         <MobileSheetContent
           title="Git changes"
           className="h-[calc(90dvh-env(safe-area-inset-top))] max-h-[calc(90dvh-env(safe-area-inset-top))] [&>div:last-child]:flex-1"
-          bodyClassName="gap-0 p-0 pb-[env(safe-area-inset-bottom)]"
+          bodyClassName="gap-0 p-0 pl-[env(safe-area-inset-left,0px)] pr-[env(safe-area-inset-right,0px)] pb-[env(safe-area-inset-bottom)]"
           aria-label="Git changes"
           aria-describedby={undefined}
           onCloseAutoFocus={sheetCloseAutoFocus('git-sheet')}

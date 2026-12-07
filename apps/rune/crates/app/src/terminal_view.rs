@@ -5,7 +5,7 @@ use model::terminal::Status;
 use model::workspace::Tab;
 use rune::{Cursor, El, Key, col, icon, row, text, text_input};
 use theme::Tokens;
-use ui::terminal::{PAD, Palette, Screen};
+use ui::terminal::{PAD, PAD_PHONE, Palette, Screen};
 use ui::type_::mono;
 
 use crate::State;
@@ -17,7 +17,8 @@ pub fn tab_title(s: &State, tab: &Tab) -> Option<String> {
     s.terms.names.get(terminal_id).cloned()
 }
 
-pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab) -> Option<El> {
+/// `touch` is the phone shell, whose command editor keeps the touch font floor.
+pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, touch: bool) -> Option<El> {
     let Tab::Terminal { terminal_id, .. } = tab else { return None };
     let palette = Palette::new(t);
     let m = s.terms.metrics();
@@ -27,8 +28,8 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab) -> Option<El> {
         .grow(1.0)
         .min_h(0.0)
         .fill(palette.bg)
-        .pl(PAD[0])
-        .pr(PAD[0])
+        .pl(if touch { PAD_PHONE } else { PAD[0] })
+        .pr(if touch { PAD_PHONE } else { PAD[0] })
         .pt(PAD[1])
         .pb(PAD[2]);
     let note = |message: String| text(message).font(mono(13.0, 400.0, 18.0)).color(t.colors.muted_foreground);
@@ -41,7 +42,9 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab) -> Option<El> {
     let focused = s.terms.focused.as_deref() == Some(terminal_id.as_str());
     let marks = term_select::marks(view, &term, &palette, [t.colors.search_match, t.colors.search_match_active], focused);
     let blink_on = s.cursor_shown(terminal_id, term.cursor().blink.unwrap_or(true));
-    let shown = Screen { term: &term, scrolled: view.scrolled, focused: true, blink_on, marks: &marks };
+    // The command editor holds focus at a prompt, so xterm.js draws its cursor hollow.
+    let editing = s.terms.editor.lines.contains_key(terminal_id);
+    let shown = Screen { term: &term, scrolled: view.scrolled, focused: !editing, blink_on, marks: &marks, compact: touch };
     let id = terminal_id.clone();
     let screen = ui::terminal::screen(&format!("terminal-{terminal_id}"), &shown, &palette, &m, &view.cache)
         .cursor(if view.hover.is_some() { Cursor::Pointer } else { Cursor::Text })
@@ -79,7 +82,10 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab) -> Option<El> {
     if let Some(card) = crate::term_menu::assist_card(s, t, &id) {
         surface = surface.child(rune::el().pin(None, None, Some(12.0), Some(12.0)).child(card));
     }
-    let mut body = body.child(surface);
+    // The dots sit in the left padding, outside the surface's clip.
+    let pad = if touch { PAD_PHONE } else { PAD[0] };
+    let gutter = ui::terminal::status_gutter(&format!("terminal-{terminal_id}"), &shown, &palette, &m, pad).absolute(0.0, PAD[1]);
+    let mut body = body.child(surface).child(gutter);
     match s.terms.sessions.get(terminal_id).map(|session| &session.status) {
         Some(Status::Exited { code }) => {
             let code = code.map_or_else(|| "unknown".to_owned(), |c| c.to_string());
@@ -88,7 +94,11 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab) -> Option<El> {
         Some(Status::Lost { reason }) => body = body.child(note(format!("Disconnected from this terminal: {reason}"))),
         _ => {}
     }
-    Some(body)
+    // At a trusted prompt the command editor sits under the screen, the full width of the tab.
+    match crate::command_editor_view::strip(s, t, terminal_id, touch) {
+        Some(strip) => Some(col().key(format!("tab-stack-{}", tab.id())).w_full().grow(1.0).min_h(0.0).child(body).child(strip)),
+        None => Some(body),
+    }
 }
 
 type FindAction = dyn Fn(&mut State, &mut rune::Tx);

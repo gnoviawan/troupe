@@ -183,7 +183,7 @@ pub async fn http_get_bytes(config: &Config, path: &str) -> Result<Vec<u8>, Http
     let init = RequestInit::new();
     init.set_method("GET");
     init.set_headers(&headers);
-    init.set_signal(Some(&AbortSignal::timeout_with_u32(4 * HTTP_BUDGET_MS)));
+    init.set_signal(Some(&AbortSignal::timeout_with_u32(if path == "/health" { 10_000 } else { 4 * HTTP_BUDGET_MS })));
     let req = Request::new_with_str_and_init(&url, &init).map_err(js)?;
     let window = web_sys::window().ok_or_else(|| HttpError::Network("no window".into()))?;
     let response: Response = JsFuture::from(window.fetch_with_request(&req)).await.map_err(js)?.dyn_into().map_err(js)?;
@@ -210,6 +210,15 @@ pub async fn http_send(config: &Config, request: &HttpRequest) -> Result<Value, 
     if let Some(id) = &request.command_id {
         headers.set(COMMAND_ID_HEADER, id).map_err(js)?;
     }
+    if let Some(host_local) = config
+        .host_local
+        .as_ref()
+        .and_then(|credential| credential.read())
+    {
+        headers
+            .set(troupe_protocol::HOST_LOCAL_HEADER, &host_local)
+            .map_err(js)?;
+    }
     let init = RequestInit::new();
     init.set_method(request.method.as_str());
     if let (Some(body), Method::Post | Method::Put) = (&request.body, request.method) {
@@ -233,4 +242,102 @@ pub async fn http_send(config: &Config, request: &HttpRequest) -> Result<Value, 
         .await
         .map_err(js)?;
     parse_body(status, &js_sys::Uint8Array::new(&buffer).to_vec())
+}
+
+/// How long a streamed reply may run (a large checkout streams for minutes).
+const STREAM_BUDGET_MS: u32 = 600_000;
+
+/// `POST` a route that answers in NDJSON when it streams (`/worktree/create` with
+/// `streamProgress`): each frame goes to `on_frame` as the body arrives, and the `result`
+/// frame is the outcome. A plain JSON reply (a refusal before the stream starts) reads as
+/// usual.
+pub async fn http_send_ndjson(
+    config: &Config,
+    request: &HttpRequest,
+    mut on_frame: impl FnMut(Value),
+) -> Result<Value, HttpError> {
+    use crate::http::{NdjsonLines, is_ndjson, stream_result};
+
+    let js = |e: JsValue| HttpError::Network(format!("{e:?}"));
+    let url = format!("{}{}", config.base_url.trim_end_matches('/'), request.path);
+    let headers = Headers::new().map_err(js)?;
+    headers.set("Accept", "application/x-ndjson, application/json").map_err(js)?;
+    headers.set("Content-Type", "application/json").map_err(js)?;
+    if let Some(token) = &config.token {
+        headers.set("Authorization", &format!("Bearer {token}")).map_err(js)?;
+    }
+    if let Some(id) = &request.command_id {
+        headers.set(COMMAND_ID_HEADER, id).map_err(js)?;
+    }
+    if let Some(host_local) = config
+        .host_local
+        .as_ref()
+        .and_then(|credential| credential.read())
+    {
+        headers
+            .set(troupe_protocol::HOST_LOCAL_HEADER, &host_local)
+            .map_err(js)?;
+    }
+    let init = RequestInit::new();
+    init.set_method(Method::Post.as_str());
+    if let Some(body) = &request.body {
+        init.set_body(&JsValue::from_str(&body.to_string()));
+    }
+    init.set_headers(&headers);
+    init.set_signal(Some(&AbortSignal::timeout_with_u32(STREAM_BUDGET_MS)));
+    let req = Request::new_with_str_and_init(&url, &init).map_err(js)?;
+    let window = web_sys::window().ok_or_else(|| HttpError::Network("no window".into()))?;
+    let response: Response = JsFuture::from(window.fetch_with_request(&req))
+        .await
+        .map_err(js)?
+        .dyn_into()
+        .map_err(js)?;
+    let status = response.status();
+    let streamed = response
+        .headers()
+        .get("content-type")
+        .ok()
+        .flatten()
+        .is_some_and(|t| is_ndjson(&t));
+    let body = response.body().filter(|_| streamed);
+    let Some(body) = body else {
+        let buffer = JsFuture::from(response.array_buffer().map_err(js)?)
+            .await
+            .map_err(js)?;
+        return parse_body(status, &js_sys::Uint8Array::new(&buffer).to_vec());
+    };
+    let reader: web_sys::ReadableStreamDefaultReader = body
+        .get_reader()
+        .dyn_into()
+        .map_err(|_| HttpError::Network("no stream reader".into()))?;
+    let mut lines = NdjsonLines::default();
+    let mut outcome = None;
+    loop {
+        let chunk = JsFuture::from(reader.read()).await.map_err(js)?;
+        let done = js_sys::Reflect::get(&chunk, &JsValue::from_str("done"))
+            .map_err(js)?
+            .as_bool()
+            .unwrap_or(true);
+        let frames = if done {
+            lines.finish().into_iter().collect()
+        } else {
+            let value = js_sys::Reflect::get(&chunk, &JsValue::from_str("value")).map_err(js)?;
+            lines.push(&js_sys::Uint8Array::new(&value).to_vec())
+        };
+        for frame in frames {
+            if let Some(result) = stream_result(&frame) {
+                outcome = Some(result);
+            } else {
+                on_frame(frame);
+            }
+        }
+        // The result is the last frame: a later read error must not discard it.
+        if let Some(result) = outcome.take() {
+            return result;
+        }
+        if done {
+            break;
+        }
+    }
+    outcome.unwrap_or_else(|| Err(HttpError::Network("the stream ended without a result".into())))
 }

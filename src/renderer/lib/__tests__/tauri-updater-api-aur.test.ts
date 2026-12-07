@@ -38,21 +38,21 @@ afterAll(() => {
 })
 
 describe('tauri-updater-api in AUR mode', () => {
-  it('tells the user to update the troupe AUR package instead of downloading', async () => {
+  it('tells the user to update the AUR package instead of downloading', async () => {
     expect(api.isAurUpdateMode()).toBe(true)
     expect((await api.checkForUpdates())?.version).toBe('0.5.0')
 
     expect(await api.downloadUpdate()).toEqual({
       success: false,
-      error: 'AUR build cannot self-update. Update with: yay -S troupe',
+      error: 'AUR build cannot self-update. Update with: yay -S termul-manager',
       code: UpdaterErrorCodes.UPDATE_NOT_AVAILABLE
     })
   })
 
-  it('tells the user to update the troupe AUR package instead of installing', async () => {
+  it('tells the user to update the AUR package instead of installing', async () => {
     expect(await api.installAndRestart()).toEqual({
       success: false,
-      error: 'AUR build cannot self-install updates. Update with: yay -S troupe',
+      error: 'AUR build cannot self-install updates. Update with: yay -S termul-manager',
       code: UpdaterErrorCodes.UPDATE_NOT_AVAILABLE
     })
   })

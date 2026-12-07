@@ -1,0 +1,272 @@
+//! Load any chat on this host, follow its agent-switch links and render one
+//! page of it with `host_mcp::read_chat`. Shared by the `read_chat` host tool
+//! and the external thread control service. Logs carry redacted ids and
+//! counts, never titles or message text.
+
+use std::sync::Arc;
+
+use crate::acp::host_mcp::read_chat::{
+    chat_from_records, render_page, switch_link, Message, Names, Page, Role,
+};
+use crate::acp::session_persistence::{
+    PersistedEventRecord, SessionMetadata, SessionPersistence, SessionPersistenceError,
+};
+use crate::logging::redact_session_id;
+
+/// How many agent-switch links one read follows before it stops, so a
+/// corrupt chain cannot replay every session on the host.
+const MAX_LINKED_SEGMENTS: usize = 20;
+
+/// One rendered page of a chat and how many messages the chat holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadPage {
+    pub page: Page,
+    pub total: usize,
+}
+
+#[derive(Debug)]
+pub enum ReadChatError {
+    /// No chat with that id on this host.
+    NotFound,
+    /// The history could not be read.
+    Failed(String),
+}
+
+/// Read `chat_id` and render the page that starts `offset` messages in.
+pub async fn read_page(
+    persistence: &Arc<SessionPersistence>,
+    chat_id: &str,
+    offset: Option<u32>,
+    limit: Option<u32>,
+) -> Result<ReadPage, ReadChatError> {
+    let target = redact_session_id(chat_id);
+    let first = match load(persistence, chat_id).await {
+        Ok(first) => first,
+        Err(SessionPersistenceError::SessionNotFound) => return Err(ReadChatError::NotFound),
+        Err(error) => return Err(ReadChatError::Failed(error.to_string())),
+    };
+    // A chat that switched agents continues in the linked session; pull every
+    // segment before folding so the page does not stop at the switch. A chain
+    // that cannot be fully read is noted on the transcript rather than passed
+    // off as whole. Each segment after the first carries the switch record's
+    // time so the boundary line shows when the handoff happened.
+    let mut segments = vec![(0, first)];
+    let mut visited: std::collections::HashSet<String> =
+        [chat_id.to_string()].into_iter().collect();
+    let mut continuation: Option<String> = None;
+    while segments.len() < MAX_LINKED_SEGMENTS {
+        let Some((linked, switch_at)) = switch_link(&segments.last().expect("non-empty").1.records)
+            .filter(|(id, _)| !visited.contains(id))
+        else {
+            break;
+        };
+        visited.insert(linked.clone());
+        match load(persistence, &linked).await {
+            Ok(segment) => segments.push((switch_at, segment)),
+            Err(error) => {
+                log::warn!(
+                    "[read-chat] chat {target}: linked chat {} unreadable: {error}",
+                    redact_session_id(&linked)
+                );
+                continuation = Some(format!(
+                    "the chat continues in linked chat {linked}, which could not be read; retry or call read_chat with chat_id {linked}"
+                ));
+                break;
+            }
+        }
+    }
+    if continuation.is_none() {
+        if let Some((next, _)) = switch_link(&segments.last().expect("non-empty").1.records)
+            .filter(|(id, _)| !visited.contains(id))
+        {
+            continuation = Some(format!(
+                "the chat's agent-switch chain exceeds {MAX_LINKED_SEGMENTS} chats; continue from chat {next} with read_chat"
+            ));
+        }
+    }
+    // The fold and render are pure CPU; keep them off the caller's runtime
+    // thread so a long chat or one huge message does not starve it.
+    tokio::task::spawn_blocking(move || {
+        let registry = crate::web::project_registry::installed();
+        let mut iter = segments.into_iter();
+        let (_, first) = iter.next().expect("one segment");
+        let mut stale = first.stale;
+        let mut chat = chat_from_records(
+            &first.metadata,
+            &first.records,
+            names(&first.metadata, registry.as_deref()),
+        );
+        let mut previous_agent = chat.agent.clone();
+        for (switch_at, segment) in iter {
+            let linked = chat_from_records(
+                &segment.metadata,
+                &segment.records,
+                names(&segment.metadata, registry.as_deref()),
+            );
+            // A boundary line between segments so messages past a switch are
+            // not attributed to the chat's first agent.
+            chat.messages.push(Message {
+                role: Role::Assistant,
+                timestamp: switch_at,
+                body: format!(
+                    "--- agent switch: {} → {} (chat {}) ---",
+                    previous_agent.as_deref().unwrap_or("unknown agent"),
+                    linked.agent.as_deref().unwrap_or("unknown agent"),
+                    linked.id
+                ),
+                tools: Vec::new(),
+            });
+            // The live end describes the chat now: status, activity and agent
+            // come from the last segment while identity stays the original
+            // chat's.
+            chat.status = linked.status.clone();
+            chat.last_activity_at = linked.last_activity_at;
+            chat.agent = linked.agent.clone();
+            previous_agent = linked.agent;
+            chat.messages.extend(linked.messages);
+            stale |= segment.stale;
+        }
+        if stale {
+            chat.notes.push(
+                "recent messages may be missing: the chat's writer could not flush its queue"
+                    .to_string(),
+            );
+        }
+        if let Some(continuation) = continuation {
+            chat.notes.push(continuation);
+        }
+        ReadPage {
+            page: render_page(&chat, offset, limit),
+            total: chat.messages.len(),
+        }
+    })
+    .await
+    .map_err(|error| ReadChatError::Failed(error.to_string()))
+}
+
+/// The newest assistant message of `chat_id`, or `None` when it has none.
+/// Follows agent-switch links like [`read_page`].
+pub async fn last_reply(
+    persistence: &Arc<SessionPersistence>,
+    chat_id: &str,
+) -> Result<Option<String>, ReadChatError> {
+    let first = match load(persistence, chat_id).await {
+        Ok(first) => first,
+        Err(SessionPersistenceError::SessionNotFound) => return Err(ReadChatError::NotFound),
+        Err(error) => return Err(ReadChatError::Failed(error.to_string())),
+    };
+    // Newest segment first: a chat that switched agents keeps the earlier
+    // agent's reply until the new one answers.
+    let mut segments = vec![first];
+    let mut visited: std::collections::HashSet<String> =
+        [chat_id.to_string()].into_iter().collect();
+    for _ in 1..MAX_LINKED_SEGMENTS {
+        let Some((linked, _)) = segments
+            .last()
+            .and_then(|segment| switch_link(&segment.records))
+            .filter(|(id, _)| !visited.contains(id))
+        else {
+            break;
+        };
+        visited.insert(linked.clone());
+        match load(persistence, &linked).await {
+            Ok(next) => segments.push(next),
+            Err(error) => {
+                log::warn!(
+                    "[read-chat] last reply: linked chat {} unreadable: {error}",
+                    redact_session_id(&linked)
+                );
+                break;
+            }
+        }
+    }
+    tokio::task::spawn_blocking(move || {
+        segments.iter().rev().find_map(|segment| {
+            chat_from_records(&segment.metadata, &segment.records, Names::default())
+                .messages
+                .into_iter()
+                .rev()
+                .find(|message| message.role == Role::Assistant && !message.body.trim().is_empty())
+                .map(|message| message.body)
+        })
+    })
+    .await
+    .map_err(|error| ReadChatError::Failed(error.to_string()))
+}
+
+/// One readable segment: the chat's metadata and every durable record, plus
+/// whether the durable tail may lag the live session.
+struct Loaded {
+    metadata: SessionMetadata,
+    records: Vec<PersistedEventRecord>,
+    /// `true` when the writer could not flush its queue — replay then works
+    /// but can end before the session's newest records.
+    stale: bool,
+}
+
+/// The chat's metadata and every durable record, after the writer flushed
+/// what it had queued. A failed data flush leaves the tail potentially stale
+/// (`stale`); a failed index write does not — durable records are already
+/// complete and must not block reading a finalized chat.
+async fn load(
+    persistence: &Arc<SessionPersistence>,
+    chat_id: &str,
+) -> Result<Loaded, SessionPersistenceError> {
+    let stale = match persistence.flush_session(chat_id).await {
+        Ok(()) => false,
+        Err(
+            error @ (SessionPersistenceError::PersistenceUnhealthy(_)
+            | SessionPersistenceError::WriterStopped),
+        ) => {
+            log::warn!(
+                "[read-chat] flush of chat {} failed, durable records may lag: {error}",
+                redact_session_id(chat_id)
+            );
+            true
+        }
+        Err(error) => {
+            log::warn!(
+                "[read-chat] flush of chat {} failed, reading durable state: {error}",
+                redact_session_id(chat_id)
+            );
+            false
+        }
+    };
+    let metadata = persistence.metadata(chat_id)?;
+    let records = persistence
+        .replay_after_async(chat_id.to_string(), 0)
+        .await?;
+    Ok(Loaded {
+        metadata,
+        records,
+        stale,
+    })
+}
+
+/// The project's name from `registry` and the agent's name from the agents
+/// this host has launched, when either knows the id.
+pub(crate) fn names(
+    metadata: &SessionMetadata,
+    registry: Option<&crate::web::project_registry::ProjectRegistry>,
+) -> Names {
+    let project = metadata
+        .project_id
+        .as_deref()
+        .and_then(|id| registry?.get(id).map(|project| project.name));
+    let agent = metadata
+        .stable_agent_namespace
+        .as_deref()
+        .and_then(|namespace| namespace.strip_prefix("config:"))
+        .and_then(|config_id| {
+            crate::automation::service::installed()?
+                .engine()
+                .agents()
+                .resolve(config_id)
+                .map(|config| config.name)
+        });
+    Names { project, agent }
+}
+
+#[cfg(test)]
+#[path = "chat_reader_tests.rs"]
+mod tests;

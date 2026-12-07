@@ -1,0 +1,284 @@
+//! The selector's in-picker agent setup (`useProviderSetup`, `useSelectorAgentSignIn`,
+//! `useAgentSignIn`): save the agent's config the way the launcher's explicit pick does (one
+//! write, rolled back when it fails), start the agent in the composer's folder to read its
+//! models, and run the sign-in it asks for. Typed keys go to the host only; they are never
+//! logged or kept after the press.
+
+use model::acp::{Event, PrepareOptions, PrepareRequest};
+use model::selector::{self as sel, PrepareError, SaveState, SetupPhase};
+use serde_json::{Value, json};
+use ui::composer::selector::{AuthMethodView, SetupView, SignInView};
+
+use crate::State;
+use crate::composer::{Draft, Host};
+use crate::composer_selector_view::tab_in;
+use crate::sync::Shared;
+
+/// An authenticate the picker started on a config's live agent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SelectorSignIn {
+    pub agent_id: String,
+    pub config_id: String,
+    pub method_id: String,
+}
+
+/// The config list a setup save replaced, kept to roll back when the write fails.
+pub(crate) struct SetupSave {
+    host: Host,
+    config_id: String,
+    previous: Vec<Value>,
+}
+
+impl State {
+    fn setup_tab(&self, host: &Host) -> Option<sel::AgentTab> {
+        let id = self.draft(host)?.selector.setup_config_id.clone()?;
+        let ctx = self.selector_ctx(host);
+        let projection = self.selector_projection(host, &ctx, false);
+        tab_in(&projection, &id)
+    }
+
+    /// `start`: save the tab's config (`saveAgentConfig`: optimistic, rolled back on failure).
+    pub(crate) fn selector_setup_start(&mut self, host: &Host) {
+        let Some(tab) = self.setup_tab(host) else { return };
+        if self.composer.selector.setup_save.is_some()
+            || self.draft(host).is_some_and(|d| d.selector.setup_save == SaveState::Saving)
+        {
+            return;
+        }
+        let Some(config) = tab.entry.as_ref().and_then(|e| e.config.as_ref()).or(tab.config.as_ref()) else { return };
+        let value = if config.raw.is_object() { config.raw.clone() } else { serde_json::to_value(config).unwrap_or(Value::Null) };
+        if !value.is_object() {
+            return;
+        }
+        let previous: Vec<Value> = self.composer.agents.iter().map(|a| a.raw.clone()).collect();
+        let mut next = previous.clone();
+        match next.iter_mut().find(|c| c.get("id").and_then(Value::as_str) == Some(config.id.as_str())) {
+            Some(slot) => *slot = value,
+            None => next.push(value),
+        }
+        log::info!("[composer] saving an agent config so the chat can switch to it");
+        self.draft_mut(host).selector.setup_save = SaveState::Saving;
+        self.composer.selector.setup_save = Some(SetupSave { host: host.clone(), config_id: config.id.clone(), previous });
+        self.agents_loaded(Some(Value::Array(next.clone())));
+        self.write_shared(Shared::AcpAgents, Value::Array(next));
+        if self.composer.selector.setup_save.is_some() && !self.shared_read(Shared::AcpAgents) {
+            self.selector_agents_saved(Err("The agent list was not read yet.".to_owned()));
+        }
+    }
+
+    /// The `acp/agents` write settled.
+    pub(crate) fn selector_agents_saved(&mut self, result: Result<(), String>) {
+        let Some(save) = self.composer.selector.setup_save.take() else { return };
+        match result {
+            Ok(()) => {
+                if let Some(draft) = self.composer.drafts.get_mut(&save.host) {
+                    draft.selector.setup_save = SaveState::Idle;
+                }
+                self.selector_setup_prepare(&save.host, &save.config_id, false);
+            }
+            Err(message) => {
+                log::warn!("[composer] saving an agent config failed");
+                self.agents_loaded(Some(Value::Array(save.previous)));
+                if let Some(draft) = self.composer.drafts.get_mut(&save.host) {
+                    draft.selector.setup_save = SaveState::Failed { message };
+                }
+            }
+        }
+    }
+
+    /// `prepare`: start the agent in the composer's folder; a retry drops the recorded failure.
+    pub(crate) fn selector_setup_prepare(&mut self, host: &Host, config_id: &str, fresh: bool) {
+        let cwd = self.selector_ctx(host).cwd;
+        if cwd.is_empty() || !self.composer.agents.iter().any(|a| a.id == config_id) {
+            return;
+        }
+        if fresh {
+            self.acp_step(Event::CancelPreparedChat(model::acp::State::prepare_key(config_id, &cwd)));
+        }
+        let request = PrepareRequest(
+            config_id.to_owned(),
+            cwd,
+            None,
+            self.project_of(host),
+            Some(PrepareOptions { silent: true }),
+        );
+        self.acp_step(Event::PrepareChat(request));
+    }
+
+    /// Opening a tab's setup: a stored config not running yet starts now.
+    pub(crate) fn selector_setup_opened(&mut self, host: &Host) {
+        let Some(tab) = self.setup_tab(host) else { return };
+        let cwd = self.selector_ctx(host).cwd;
+        let status = self.chat.acp.prepare_status(&tab.config_id, &cwd);
+        if self.composer.agents.iter().any(|a| a.id == tab.config_id) && !status.prepared && !status.preparing && status.error.is_none() {
+            self.selector_setup_prepare(host, &tab.config_id, false);
+        }
+    }
+
+    /// `retry`: save again after a failed save, else start the agent again.
+    pub(crate) fn selector_setup_retry(&mut self, host: &Host) {
+        let failed = self.draft(host).is_some_and(|d| matches!(d.selector.setup_save, SaveState::Failed { .. }));
+        if failed {
+            self.draft_mut(host).selector.setup_save = SaveState::Idle;
+            self.selector_setup_start(host);
+            return;
+        }
+        if let Some(tab) = self.setup_tab(host) {
+            self.selector_setup_prepare(host, &tab.config_id, true);
+        }
+    }
+
+    /// A sign-in method pressed (`handleAuthMethod`), with the typed key or gateway when the
+    /// method takes one. Only `agent` methods (or untyped ones) reach `authenticate`.
+    pub(crate) fn selector_sign_in(&mut self, host: &Host, config_id: &str, method_id: &str, input: Option<Value>) {
+        let cwd = self.selector_ctx(host).cwd;
+        let project = self.project_of(host);
+        let Some(agent_id) = self.chat.acp.live_agent_for(config_id, &cwd, project.as_deref()) else {
+            self.toast_error("Agent is not connected. Use Retry to reconnect, then sign in again.", "");
+            return;
+        };
+        let kind = self.auth_methods(&agent_id).into_iter().find(|m| m.id == method_id).map(|m| m.kind);
+        match kind.as_deref() {
+            Some("terminal") => {
+                self.toast_error("This agent signs in from a terminal, which the Rune client cannot open yet.", "");
+                return;
+            }
+            Some("agent" | "api-key" | "gateway") => {}
+            _ => {
+                self.toast_error("This sign-in method is not supported yet.", "");
+                return;
+            }
+        }
+        log::info!("[composer] signing in to an agent from the selector");
+        if let Some(draft) = self.composer.drafts.get_mut(host) {
+            draft.selector_api_key = crate::composer_selector::fresh_search();
+            draft.selector_gateway_key = crate::composer_selector::fresh_search();
+        }
+        self.composer.selector.signing_in.insert(
+            agent_id.clone(),
+            SelectorSignIn { agent_id: agent_id.clone(), config_id: config_id.to_owned(), method_id: method_id.to_owned() },
+        );
+        // The agent's browser or device-code prompts show in the shared sign-in dialog
+        // (`agent_auth`), which names the agent from `selector_sign_in_name`.
+        self.acp_step(Event::AuthenticateAgent(agent_id, method_id.to_owned(), input));
+    }
+
+    /// The methods a live agent advertises, classified as `SignInActions` lists them.
+    fn auth_methods(&self, agent_id: &str) -> Vec<AuthMethodView> {
+        let methods = self.chat.acp.agents.get(agent_id).and_then(|a| a.get("authMethods")).and_then(Value::as_array);
+        methods
+            .into_iter()
+            .flatten()
+            .filter_map(|m| {
+                let id = m.get("id").and_then(Value::as_str)?.to_owned();
+                let name = m.get("name").and_then(Value::as_str).unwrap_or(&id).to_owned();
+                let kind = match (m.get("type").and_then(Value::as_str), id.as_str()) {
+                    (_, "gateway") => "gateway",
+                    (Some("terminal"), _) => "terminal",
+                    (Some("env_var" | "api-key" | "api_key"), _) => "api-key",
+                    (Some("agent") | None, _) => "agent",
+                    _ => "guidance",
+                };
+                Some(AuthMethodView {
+                    id,
+                    name,
+                    description: m.get("description").and_then(Value::as_str).map(str::to_owned),
+                    kind: kind.to_owned(),
+                })
+            })
+            .collect()
+    }
+
+    /// The setup screen the panel draws for `draft`'s open setup tab.
+    pub(crate) fn selector_setup_view<'a>(&'a self, host: &Host, draft: &'a Draft) -> Option<SetupView<'a>> {
+        let id = draft.selector.setup_config_id.clone()?;
+        let ctx = self.selector_ctx(host);
+        let projection = self.selector_projection(host, &ctx, false);
+        let tab = tab_in(&projection, &id)?;
+        let stored = self.composer.agents.iter().any(|a| a.id == tab.config_id);
+        let status = self.chat.acp.prepare_status(&tab.config_id, &ctx.cwd);
+        let known = sel::known_catalog(&self.chat.acp, &self.composer.selector.catalogs, &ctx.cwd, &tab.config_id).is_some();
+        let error = status.error.as_ref().and_then(PrepareError::from_value);
+        let phase = sel::setup_phase(stored, &draft.selector.setup_save, known || status.prepared, error.as_ref());
+        let command = tab.entry.as_ref().and_then(|e| e.config.as_ref()).or(tab.config.as_ref()).map(|c| {
+            std::iter::once(c.command.clone()).chain(c.args.iter().cloned()).collect::<Vec<_>>().join(" ")
+        });
+        let sign_in = matches!(phase, SetupPhase::SignIn { .. })
+            .then(|| self.sign_in_view(host, &tab.config_id, &tab.name, &ctx.cwd, draft))
+            .flatten();
+        Some(SetupView { tab, phase, command, sign_in })
+    }
+
+    fn sign_in_view<'a>(&self, host: &Host, config_id: &str, name: &str, cwd: &str, draft: &'a Draft) -> Option<SignInView<'a>> {
+        let project = self.project_of(host);
+        let agent_id = self.chat.acp.live_agent_for(config_id, cwd, project.as_deref())?;
+        let signing_in_method = self
+            .composer
+            .selector
+            .signing_in
+            .get(&agent_id)
+            .filter(|sign| sign.config_id == config_id)
+            .map(|sign| sign.method_id.clone());
+        Some(SignInView {
+            config_id: config_id.to_owned(),
+            agent_name: name.to_owned(),
+            methods: self.auth_methods(&agent_id),
+            signing_in_method,
+            api_key_edit: &draft.selector_api_key,
+            gateway_url_edit: &draft.selector_gateway_url,
+            gateway_key_edit: &draft.selector_gateway_key,
+        })
+    }
+
+    /// The typed key for an API-key sign-in, as `authenticate`'s input.
+    pub(crate) fn selector_api_key_input(&self, host: &Host) -> Option<Value> {
+        let key = self.draft(host)?.selector_api_key.text.trim().to_owned();
+        (!key.is_empty()).then(|| json!({ "apiKey": key }))
+    }
+
+    /// The typed gateway for a gateway sign-in.
+    pub(crate) fn selector_gateway_input(&self, host: &Host) -> Option<Value> {
+        let draft = self.draft(host)?;
+        let url = draft.selector_gateway_url.text.trim().to_owned();
+        if url.is_empty() {
+            return None;
+        }
+        let mut input = json!({ "gateway": { "baseUrl": url } });
+        let key = draft.selector_gateway_key.text.trim();
+        if !key.is_empty() {
+            input["gateway"]["apiKey"] = json!(key);
+        }
+        Some(input)
+    }
+
+    /// The authenticate of `agent_id` ended. Only the picker's own sign-in settles here
+    /// (the account dialogs settle theirs in `accounts_agent_auth_settled`): the pressed
+    /// method stops spinning and, once signed in, the agent starts again
+    /// (`onSignedIn`); a failure leaves the setup on its sign-in step. Returns whether
+    /// the authenticate was the picker's.
+    pub(crate) fn selector_sign_in_settled(&mut self, agent_id: &str, outcome: Result<(), String>) -> bool {
+        let Some(sign) = self.composer.selector.signing_in.remove(agent_id) else { return false };
+        if outcome.is_err() {
+            log::info!("[composer] a sign-in from the selector did not finish");
+            return true;
+        }
+        log::info!("[composer] signed in from the selector; reading the agent's models again");
+        let hosts: Vec<Host> = self
+            .composer
+            .drafts
+            .iter()
+            .filter(|(_, d)| d.selector.setup_config_id.as_deref() == Some(sign.config_id.as_str()))
+            .map(|(h, _)| h.clone())
+            .collect();
+        for host in hosts {
+            self.selector_setup_prepare(&host, &sign.config_id, true);
+        }
+        true
+    }
+
+    /// The name the shared sign-in dialog gives an agent the picker is signing in to.
+    pub(crate) fn selector_sign_in_name(&self, agent_id: &str) -> Option<String> {
+        let sign = self.composer.selector.signing_in.get(agent_id)?;
+        Some(self.composer.agents.iter().find(|a| a.id == sign.config_id).map_or_else(|| sign.config_id.clone(), |a| a.name.clone()))
+    }
+}

@@ -17,8 +17,12 @@
  */
 export const SHELL_LAYOUT_VERSION = 3
 
-/** Views the right panel remembers per project. SSH is a mode, never a last view. */
-export const SHELL_LAST_COLUMN_TABS = ['explorer', 'changes', 'github'] as const
+/**
+ * Views the right panel remembers per project. SSH is a mode, never a last view.
+ * `notes` joined after v3 shipped: an older build drops it on read (unknown
+ * tabs are skipped), so no version bump.
+ */
+export const SHELL_LAST_COLUMN_TABS = ['explorer', 'changes', 'github', 'notes'] as const
 export type ShellLastColumnTab = (typeof SHELL_LAST_COLUMN_TABS)[number]
 
 export interface ShellLayoutBounds {

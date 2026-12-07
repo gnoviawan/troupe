@@ -9,6 +9,7 @@
 //! confirm.
 
 mod phone;
+mod search;
 mod view;
 
 #[cfg(test)]
@@ -18,7 +19,8 @@ use model::explorer::{self as store, Effect, Event, Inline};
 use rune::{PointerPress, TextEdit};
 
 pub use phone::{FILES, PHONE_NAME_KEY, PhoneHooks, files_sheet, phone_confirm};
-pub use view::{Hooks, NAME_KEY, TREE_KEY, confirm, header_actions, layer, row_key, view};
+pub use search::SEARCH_KEY;
+pub use view::{Hooks, NAME_KEY, TREE_KEY, confirm, delete_key, has_focus, header_actions, layer, rename_key, row_key, view};
 
 /// A file row dragged toward a pane (`startFileDrag`).
 #[derive(Clone, Debug, PartialEq)]
@@ -43,6 +45,9 @@ pub struct Explorer {
     pub effects: Vec<Effect>,
     /// The inline create or rename field.
     pub name: TextEdit,
+    /// The search field (`ExplorerSearchField`); the app runs its text through
+    /// `tree.search`.
+    pub query: TextEdit,
     pub menu: Option<MenuAt>,
     /// The header's More menu.
     pub more: bool,
@@ -56,7 +61,11 @@ impl Explorer {
     /// up to its extension, as `InlineNameInput` does).
     pub fn step(&mut self, event: Event) {
         let before = self.tree.inline.clone();
+        let root = self.tree.root.clone();
         let fx = store::step(&mut self.tree, event);
+        if self.tree.root != root {
+            self.query = TextEdit::default();
+        }
         for effect in &fx {
             if let Effect::Deleted { path } = effect
                 && let Some(dir) = &self.phone_dir

@@ -90,6 +90,7 @@ import {
   _resetCoalesceForTesting,
   useAcpStore
 } from '@/stores/acp-store'
+import { useChatActivityStore } from '@/stores/chat-activity-store'
 import { BACKGROUND_FLUSH_MS, WATCHED_FLUSH_MS } from './slices/transcript-flush-clock'
 import { FRESH, seedSession } from './testkit'
 
@@ -186,5 +187,36 @@ describe('transcript render clocks (store integration)', () => {
     vi.advanceTimersByTime(WATCHED_FLUSH_MS + 20)
     expect(text('background')).toBe('now watched!')
     _flushCoalescedForTesting()
+  })
+
+  it('the chat a pane shows is watched even when activeSessionId points elsewhere', () => {
+    // activeSessionId is set once at create time and never follows a tab
+    // switch; the shell's viewing set is what the reader actually sees.
+    useChatActivityStore.getState().setViewing(['background'])
+    try {
+      chunk('watched', 'off screen')
+      chunk('background', 'on screen')
+      vi.advanceTimersByTime(WATCHED_FLUSH_MS + 20)
+      expect(text('background')).toBe('on screen')
+      expect(text('watched')).toBe('')
+      vi.advanceTimersByTime(BACKGROUND_FLUSH_MS)
+      expect(text('watched')).toBe('off screen')
+    } finally {
+      useChatActivityStore.getState().setViewing([])
+    }
+  })
+
+  it('switching tabs to a chat with background-armed updates paints it on the next frame', () => {
+    useChatActivityStore.getState().setViewing(['watched'])
+    try {
+      chunk('background', 'waiting on the slow clock')
+      vi.advanceTimersByTime(WATCHED_FLUSH_MS)
+      expect(text('background')).toBe('')
+      useChatActivityStore.getState().setViewing(['background'])
+      vi.advanceTimersByTime(WATCHED_FLUSH_MS + 20)
+      expect(text('background')).toBe('waiting on the slow clock')
+    } finally {
+      useChatActivityStore.getState().setViewing([])
+    }
   })
 })

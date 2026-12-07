@@ -7,6 +7,8 @@ use theme::Tokens;
 
 use crate::type_::{MICRO, mono, sans};
 
+pub mod hunk;
+
 /// A bundled icon by its `components/icons` name.
 pub fn glyph(name: &str) -> &'static Icon {
     theme::icons::named(name).unwrap_or(&theme::icons::X)

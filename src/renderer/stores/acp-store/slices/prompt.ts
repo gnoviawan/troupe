@@ -27,11 +27,13 @@ import { AcpTransportError, isOutcomeUncertainError } from '@/lib/acp-transport'
 import { bumpTurnEndNotice } from '@/lib/agent-chat-notify'
 import { parseBrowserConsentTicket } from '@/lib/browser-consent-api'
 import { COMMAND_RESEND_DELAYS_MS, settleCommand } from '@/lib/command-engine'
+import { parseComuConsentTicket } from '@/lib/comu-policy-api'
 import { logFrontendError } from '@/lib/log-api'
 import { settleRunningPlan } from '@/lib/plan-session'
 import { randomUUID } from '@/lib/uuid'
 import { isAntigravityAccountRestarting } from '@/stores/antigravity-account-restart'
 import { isCodexAccountRestarting } from '@/stores/codex-account-restart'
+import { useComuControlStore } from '@/stores/comu-control-store'
 import { readOnlyGuardOfSession } from '@/stores/github-chat-links-store'
 import {
   appendQueuedPrompt,
@@ -444,7 +446,11 @@ export async function runPromptTurn(
         // `switch-splice:` record is projected history, never this turn's
         // reusable optimistic draft bubble (rebranding one would hide the
         // draft and corrupt the copied transcript).
-        if (list[i].role === 'user' && !list[i].id.startsWith(SWITCH_SPLICE_ID_PREFIX)) {
+        if (
+          list[i].role === 'user' &&
+          !list[i].subagentUpdate &&
+          !list[i].id.startsWith(SWITCH_SPLICE_ID_PREFIX)
+        ) {
           userIndex = i
           break
         }
@@ -815,6 +821,7 @@ type PromptSliceState = Pick<
   | 'answerQuestion'
   | 'respondElicitation'
   | '_onPermissionRequest'
+  | '_onPermissionResolved'
   | '_onQuestionRequest'
   | '_onQuestionCancelled'
   | '_onElicitationRequest'
@@ -1257,10 +1264,11 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
     try {
       await acpApi.respondPermission(pending.agentId, requestId, optionId)
     } catch (err) {
-      // Another connection already answered this ticket, or its turn or session
-      // ended: the request is gone for good, so restoring it would resurrect a
-      // modal nobody can answer. Mirrors the desktop command's idempotent resolve.
-      if (isAlreadyResolved(err)) return
+      // Another connection (or Troupe MCP) already answered this ticket, or
+      // its turn or session ended: keep the card removed (restoring it would
+      // resurrect an unanswerable modal), and propagate so the UI informs the
+      // user instead of pretending their click applied.
+      if (isAlreadyResolved(err)) throw err
       // Restore the entry so the user can retry.
       set((s) => ({ pendingPermissions: { ...s.pendingPermissions, [requestId]: pending } }))
       throw err
@@ -1303,6 +1311,11 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
     const browserTicket = parseBrowserConsentTicket(e)
     if (browserTicket) {
       get()._onBrowserConsentTicket(browserTicket)
+      return
+    }
+    const comuTicket = parseComuConsentTicket(e)
+    if (comuTicket) {
+      useComuControlStore.getState().addPendingConsent(comuTicket)
       return
     }
     const hadCommit = commitMessageCollectors.has(e.sessionId)
@@ -1445,6 +1458,15 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
           }
         }
       }
+    })
+  },
+
+  _onPermissionResolved: (e) => {
+    set((s) => {
+      if (!s.pendingPermissions[e.requestId]) return {}
+      const pendingPermissions = { ...s.pendingPermissions }
+      delete pendingPermissions[e.requestId]
+      return { pendingPermissions }
     })
   },
 

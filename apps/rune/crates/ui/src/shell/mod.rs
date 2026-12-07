@@ -5,15 +5,19 @@
 //!
 //! The desktop frame is rail | main area | side panel | tool strip, edge to edge on the
 //! background surface, split by hairlines. The rail header, the main area's top row and the
-//! side panel header share one 44 px top row.
+//! side panel header share one 44 px top row. Where it is the window's titlebar (Windows), the
+//! caption buttons sit over the tool strip's top and the row left of the strip ends with
+//! [`controls_inset`].
 
 mod parts;
 mod rail;
+mod rail_marks;
 
 pub use parts::{
-    TROUPE_MARK, connection_lamp, launcher_heading, panel_header, panel_skeleton, resize_handle,
+    TROUPE_MARK, connection_lamp, controls_inset, launcher_heading, launcher_question, panel_header, panel_skeleton, resize_handle,
     tool_button, top_row,
 };
+pub use rail_marks::{agent_stack, chat_status_dot, crash_mark, needs_you_pill, phone_chat_status, rail_chat_trail, running_mark, status_dot_fill};
 pub use rail::{
     nav_row, project_badge, project_color, project_row, rail_button, rail_header, section_header,
 };

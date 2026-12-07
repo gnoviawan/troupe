@@ -1,6 +1,6 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
 
-import { osLabel, pickDownload, type DownloadTarget, type Platform } from '@/lib/platform';
+import { osLabel, pickDownload, type DesktopOs, type DownloadTarget, type Platform } from '@/lib/platform';
 import { formatReleaseDate, formatShortReleaseDate, type ReleaseChannel } from '@/lib/releases';
 import { usePlatform, useReleases } from '@/lib/use-releases';
 import { RELEASES_PAGE_URL } from '@/lib/links';
@@ -29,6 +29,8 @@ type DownloadContextValue = {
   allReleasesUrl: string;
   /** Intel file for Macs, for the footer link. */
   intelUrl?: string;
+  /** Stable file for one desktop OS. Apple silicon on macOS. Falls back to the releases page. */
+  stableUrlForOs: (os: DesktopOs) => string;
 };
 
 const DownloadContext = createContext<DownloadContextValue | null>(null);
@@ -68,6 +70,10 @@ export function DownloadProvider({ children }: { children: ReactNode }) {
       getChannel: (id) => channels.find((channel) => channel.id === id),
       allReleasesUrl: RELEASES_PAGE_URL,
       intelUrl: releases.stable?.assets.macIntel,
+      stableUrlForOs: (os) => {
+        if (!releases.stable) return RELEASES_PAGE_URL;
+        return pickDownload(releases.stable, { os, arch: os === 'mac' ? 'arm' : 'unknown' }).url;
+      },
     };
   }, [releases, platform]);
 

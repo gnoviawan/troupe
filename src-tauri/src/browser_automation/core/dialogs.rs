@@ -4,8 +4,11 @@
 //! Policy: an agent tab's `alert` is accepted at once, and so is a
 //! `beforeunload` raised by a navigation the agent asked for. Every other
 //! dialog holds the tab until the agent answers it or the answer budget
-//! runs out, which dismisses it. One dialog at a time: a page cannot open
-//! a second while the first blocks it, so a second is dismissed.
+//! runs out, which dismisses it. A user tab holds every dialog, `alert`
+//! included, for the pane to show and the user to answer, as the desktop
+//! webview shows its own; the same budget dismisses it when no client
+//! answers. One dialog at a time: a page cannot open a second while the
+//! first blocks it, so a second is dismissed.
 
 use serde::Serialize;
 use tokio::sync::watch;
@@ -30,6 +33,30 @@ pub struct DialogView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_text: Option<String>,
     pub state: DialogState,
+}
+
+/// Who answers a tab's dialogs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answerer {
+    /// An agent tab; `navigating` is true while a navigation the agent
+    /// asked for is in flight on it.
+    Agent { navigating: bool },
+    /// A user tab: the browser pane shows the dialog.
+    User,
+}
+
+/// The dialog a tab view carries while it blocks the page, for the pane
+/// to draw: page text only, capped like every reply.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageDialog {
+    /// Which dialog this is: the pane sends it back with its answer, so an
+    /// answer meant for a closed dialog never reaches the next one.
+    pub id: u64,
+    pub kind: &'static str,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_text: Option<String>,
 }
 
 /// What the host does with a dialog the engine holds.
@@ -66,15 +93,14 @@ impl Default for TabDialogs {
 }
 
 impl TabDialogs {
-    /// Decide a dialog the engine just opened. `agent_navigating` is true
-    /// while a navigation the agent asked for is in flight on the tab.
+    /// Decide a dialog the engine just opened on a tab `answerer` answers.
     pub fn opened(
         &mut self,
         id: u64,
         kind: DialogKind,
         message: &str,
         default_text: Option<&str>,
-        agent_navigating: bool,
+        answerer: Answerer,
     ) -> Disposition {
         let view = |state| DialogView {
             kind: kind.as_str(),
@@ -84,8 +110,11 @@ impl TabDialogs {
         };
         let disposition = match kind {
             _ if self.open.is_some() => Disposition::Dismiss,
+            _ if answerer == Answerer::User => Disposition::Hold,
             DialogKind::Alert => Disposition::Accept,
-            DialogKind::BeforeUnload if agent_navigating => Disposition::Accept,
+            DialogKind::BeforeUnload if answerer == (Answerer::Agent { navigating: true }) => {
+                Disposition::Accept
+            }
             _ => Disposition::Hold,
         };
         match disposition {
@@ -108,7 +137,17 @@ impl TabDialogs {
         self.open.as_ref()
     }
 
-    /// The agent answered `id`: the tab is unblocked. Returns the closed
+    /// The blocking dialog, as the tab view carries it.
+    pub fn page_dialog(&self) -> Option<PageDialog> {
+        self.open.as_ref().map(|open| PageDialog {
+            id: open.id,
+            kind: open.view.kind,
+            message: open.view.message.clone(),
+            default_text: open.view.default_text.clone(),
+        })
+    }
+
+    /// The agent (or the user, on the pane) answered `id`: the tab is unblocked. Returns the closed
     /// dialog, or None when `id` no longer blocks the tab.
     pub fn answered(&mut self, id: u64, accepted: bool) -> Option<DialogView> {
         if self.open.as_ref().is_none_or(|d| d.id != id) {

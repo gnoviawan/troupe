@@ -5,9 +5,8 @@
 //! head, without the bubbles the window already shows, and the window keeps
 //! it (`backfillCounts`) until the reader returns to the live edge.
 //!
-//! Not here: paging into the bands an in-chat switch spliced before the
-//! chat's own head (`olderInSourceBand`, `newestOfPreviousBand`). Only the
-//! live switch splice makes such a band, and it is not ported.
+//! A switched chat pages on past its own head into the bands an in-chat
+//! switch spliced before it (`older_band.rs`).
 
 use std::collections::BTreeSet;
 
@@ -52,7 +51,7 @@ fn payload_reaches_head(payload: &Value, head: &ChatMessage) -> bool {
 
 /// `anchorIndex`: the row that holds the head, by id, else the last row at
 /// or below the head's host seq.
-fn anchor_index(rows: &[ChatMessage], id: &str, host_seq: Option<f64>) -> Option<usize> {
+pub(super) fn anchor_index(rows: &[ChatMessage], id: &str, host_seq: Option<f64>) -> Option<usize> {
     if let Some(index) = rows.iter().position(|row| row.id == id) {
         return Some(index);
     }
@@ -131,6 +130,10 @@ impl State {
         count: usize,
         fx: &mut Vec<Effect>,
     ) {
+        let head = self.messages.get(&session_id).and_then(|list| list.first());
+        if head.is_some_and(|head| self.book.at_oldest.get(&session_id) == Some(&head.id)) {
+            return;
+        }
         if !self.book.loading_older.insert(session_id.clone()) {
             return;
         }
@@ -213,10 +216,12 @@ impl State {
         else {
             return;
         };
-        if head.id.starts_with(SPLICE) {
-            return;
+        if let Some(origin) = super::older_band::splice_origin(&head.id) {
+            return self.older_in_source_band(session_id, count, &head, origin, fx);
         }
         let rows = super::history_install::renderable_rows(payload);
+        // A head the payload cannot anchor is not the oldest message: the reader can scroll
+        // up again (as React's `loadOlderMessages`), so nothing marks the chat at its oldest.
         let Some(oldest) = anchor_index(&rows, &head.id, host_seq_of(&head)) else {
             return fx.push(Effect::warn(
                 SOURCE,
@@ -240,12 +245,37 @@ impl State {
             }
         }
         let page = &rows[oldest.saturating_sub(count)..oldest];
-        // At the head of the chat's own band: the band an in-chat switch
-        // spliced before it is not ported, so there is nothing older.
+        // At the head of the chat's own band: a switched chat continues into
+        // the band spliced before it.
         if page.is_empty() {
+            return self.newest_of_previous_band(session_id, count, &head.id, session_id, fx);
+        }
+        self.prepend_older(session_id, &head.id, page.to_vec(), seq_anchored);
+    }
+
+    /// Paging found nothing older than the window head `head_id`.
+    pub(super) fn mark_at_oldest(&mut self, session_id: &str, head_id: &str) {
+        self.book.at_oldest.insert(session_id.to_owned(), head_id.to_owned());
+    }
+
+    /// Lands `page` in front of the window head `head_id`, without the
+    /// bubbles the window already shows, and grows the window's allowance by
+    /// what it kept. `seq_anchored` holds the payload's ids when the head
+    /// anchored on its renderer seq, so twins under other ids fold too.
+    pub(super) fn prepend_older(
+        &mut self,
+        session_id: &str,
+        head_id: &str,
+        page: Vec<ChatMessage>,
+        seq_anchored: Option<BTreeSet<String>>,
+    ) {
+        let Some(live) = self.messages.get(session_id) else {
+            return;
+        };
+        // A trim during the reads moved the head: this page no longer abuts it.
+        if live.first().map(|head| head.id.as_str()) != Some(head_id) {
             return;
         }
-        let live = &self.messages[session_id];
         let live_ids: BTreeSet<&str> = live.iter().map(|m| m.id.as_str()).collect();
         let live_host_seqs: Vec<Option<f64>> = live.iter().map(|m| m.host_seq).collect();
         let mut twin_used = vec![false; live.len()];

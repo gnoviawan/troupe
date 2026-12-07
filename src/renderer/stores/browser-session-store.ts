@@ -4,6 +4,7 @@ import type { BrowserTabView } from '@/lib/browser-api'
 export type ViewportPreset = 'desktop' | 'tablet' | 'mobile'
 export type ViewportOrientation = 'portrait' | 'landscape'
 export type AnnotateTool = 'comment' | 'rectangle' | 'ruler' | 'screenshot-area'
+export type RulerAxis = 'vertical' | 'horizontal'
 
 export interface BrowserLoadError {
   code: string
@@ -30,6 +31,19 @@ export interface PendingAnnotationItem {
   cropPath?: string
 }
 
+/** A ruler guide placed on the page by the annotation overlay. */
+export interface RulerGuideItem {
+  id: string
+  axis: 'horizontal' | 'vertical'
+  /** Guide position in CSS px from the viewport's left (vertical) or top (horizontal). */
+  positionPx: number
+  /** Offset of the nearest misaligned element edge, when one was found. */
+  deltaPx?: number
+  targetSelector?: string
+  /** True when the guide already has a saved comment in `pendingAnnotations`. */
+  commented: boolean
+}
+
 export interface RecentBrowserUrl {
   url: string
   host: string
@@ -53,10 +67,17 @@ export interface BrowserTab {
   customViewportWidth?: number
   annotateMode: boolean
   annotateTool: AnnotateTool
+  rulerAxis: RulerAxis
   standaloneScreenshotArea?: boolean
+  /** Monotonic counter scoping async area-capture cleanup to the capture that started it. */
+  screenshotAreaToken?: number
+  /** Timestamp of the most recent screenshot copy for transient top-chrome feedback. */
+  lastScreenshotCopiedAt?: number
   animationsPaused: boolean
   pinsHidden: boolean
   pendingAnnotations: PendingAnnotationItem[]
+  /** Ruler guides currently placed on the page (mirrored from the overlay). */
+  rulerGuides?: RulerGuideItem[]
   loadError: BrowserLoadError | null
   previousUrl?: string
   stopGeneration?: number
@@ -129,6 +150,17 @@ function parseUrlParts(rawUrl: string): { host: string; path: string } | null {
   }
 }
 
+function isSameAnnotationPage(a: string, b: string): boolean {
+  if (!a || !b) return true
+  try {
+    const ua = new URL(a)
+    const ub = new URL(b)
+    return ua.origin === ub.origin && ua.pathname === ub.pathname
+  } catch {
+    return a === b
+  }
+}
+
 export interface BrowserSessionState {
   tabs: Map<string, BrowserTab>
   recentUrls: RecentBrowserUrl[]
@@ -151,13 +183,17 @@ export interface BrowserSessionState {
   setCustomViewportWidth: (id: string, width: number | undefined) => void
   setAnnotateMode: (id: string, active: boolean) => void
   setAnnotateTool: (id: string, tool: AnnotateTool) => void
+  setRulerAxis: (id: string, axis: RulerAxis) => void
   setStandaloneScreenshotArea: (id: string, active: boolean) => void
+  bumpScreenshotAreaToken: (id: string) => number
+  markScreenshotCopied: (id: string) => void
   toggleAnimationsPaused: (id: string) => boolean
   togglePinsHidden: (id: string) => boolean
   addPendingAnnotation: (id: string, item: Omit<PendingAnnotationItem, 'num'>) => void
   removePendingAnnotation: (id: string, annotationId: string) => void
   removePendingAnnotations: (id: string, annotationIds: string[]) => void
   clearPendingAnnotations: (id: string) => void
+  setRulerGuides: (id: string, guides: RulerGuideItem[]) => void
   setLoadError: (id: string, error: BrowserLoadError | null) => void
   bumpStopGeneration: (id: string) => void
   clearRecentUrls: () => void
@@ -208,9 +244,11 @@ export const useBrowserSessionStore = create<BrowserSessionState>((set, get) => 
       viewportOrientation: 'portrait',
       annotateMode: false,
       annotateTool: 'comment',
+      rulerAxis: 'vertical',
       animationsPaused: false,
       pinsHidden: false,
       pendingAnnotations: [],
+      rulerGuides: [],
       loadError: null
     }
     set((state) => {
@@ -241,7 +279,17 @@ export const useBrowserSessionStore = create<BrowserSessionState>((set, get) => 
         existing.url && existing.url !== url && !existing.loadError
           ? existing.url
           : existing.previousUrl
-      next.set(id, { ...existing, url, previousUrl, loadError: null, loading: Boolean(url) })
+      const pageChanged =
+        Boolean(existing.url) && Boolean(url) && !isSameAnnotationPage(existing.url, url)
+      next.set(id, {
+        ...existing,
+        url,
+        previousUrl,
+        loadError: null,
+        loading: Boolean(url),
+        pendingAnnotations: pageChanged ? [] : existing.pendingAnnotations,
+        rulerGuides: pageChanged ? [] : existing.rulerGuides
+      })
       return {
         tabs: next,
         recentUrls: url ? recordRecent(state.recentUrls, url) : state.recentUrls
@@ -254,6 +302,8 @@ export const useBrowserSessionStore = create<BrowserSessionState>((set, get) => 
       const t = state.tabs.get(view.tabId)
       if (!t) return state
       const next = new Map(state.tabs)
+      const pageChanged =
+        Boolean(t.url) && Boolean(view.url) && !isSameAnnotationPage(t.url, view.url)
       next.set(view.tabId, {
         ...t,
         url: view.url,
@@ -261,7 +311,10 @@ export const useBrowserSessionStore = create<BrowserSessionState>((set, get) => 
         loading: view.loading,
         agentControlled: view.agentControlled,
         epoch: view.epoch,
-        loadError: view.loading ? null : t.loadError
+        loadError: view.loading ? null : t.loadError,
+        pendingAnnotations: pageChanged ? [] : t.pendingAnnotations,
+        // A new document drops the overlay, and the guides drawn on it.
+        rulerGuides: pageChanged || view.epoch !== t.epoch ? [] : t.rulerGuides
       })
       return {
         tabs: next,
@@ -333,8 +386,20 @@ export const useBrowserSessionStore = create<BrowserSessionState>((set, get) => 
   setAnnotateTool: (id, tool) =>
     set((state) => updateTab(state, id, (t) => ({ ...t, annotateTool: tool }))),
 
+  setRulerAxis: (id, axis) =>
+    set((state) => updateTab(state, id, (t) => ({ ...t, rulerAxis: axis }))),
+
   setStandaloneScreenshotArea: (id, active) =>
     set((state) => updateTab(state, id, (t) => ({ ...t, standaloneScreenshotArea: active }))),
+
+  bumpScreenshotAreaToken: (id) => {
+    const next = (get().tabs.get(id)?.screenshotAreaToken ?? 0) + 1
+    set((state) => updateTab(state, id, (t) => ({ ...t, screenshotAreaToken: next })))
+    return next
+  },
+
+  markScreenshotCopied: (id) =>
+    set((state) => updateTab(state, id, (t) => ({ ...t, lastScreenshotCopiedAt: Date.now() }))),
 
   toggleAnimationsPaused: (id) => {
     const next = !(get().tabs.get(id)?.animationsPaused ?? false)
@@ -381,7 +446,12 @@ export const useBrowserSessionStore = create<BrowserSessionState>((set, get) => 
     }),
 
   clearPendingAnnotations: (id) =>
-    set((state) => updateTab(state, id, (t) => ({ ...t, pendingAnnotations: [] }))),
+    set((state) =>
+      updateTab(state, id, (t) => ({ ...t, pendingAnnotations: [], rulerGuides: [] }))
+    ),
+
+  setRulerGuides: (id, guides) =>
+    set((state) => updateTab(state, id, (t) => ({ ...t, rulerGuides: guides }))),
 
   setLoadError: (id, loadError) =>
     set((state) => updateTab(state, id, (t) => ({ ...t, loadError, loading: false }))),

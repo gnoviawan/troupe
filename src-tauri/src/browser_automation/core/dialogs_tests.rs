@@ -13,7 +13,7 @@ fn alerts_and_agent_navigation_unloads_close_at_once_everything_else_holds() {
     for (kind, navigating, want) in table {
         let mut dialogs = TabDialogs::default();
         assert_eq!(
-            dialogs.opened(1, kind, "m", None, navigating),
+            dialogs.opened(1, kind, "m", None, Answerer::Agent { navigating }),
             want,
             "{kind:?} navigating={navigating}"
         );
@@ -25,7 +25,7 @@ fn a_held_dialog_blocks_until_answered_and_is_reported_while_open() {
     let mut dialogs = TabDialogs::default();
     let watch = dialogs.watch();
     assert_eq!(
-        dialogs.opened(7, DialogKind::Prompt, "Name?", Some("Ada"), false),
+        dialogs.opened(7, DialogKind::Prompt, "Name?", Some("Ada"), Answerer::Agent { navigating: false }),
         Disposition::Hold
     );
     assert!(
@@ -46,7 +46,7 @@ fn a_held_dialog_blocks_until_answered_and_is_reported_while_open() {
     );
 
     assert_eq!(
-        dialogs.opened(8, DialogKind::Confirm, "again?", None, false),
+        dialogs.opened(8, DialogKind::Confirm, "again?", None, Answerer::Agent { navigating: false }),
         Disposition::Dismiss
     );
     assert_eq!(
@@ -64,7 +64,7 @@ fn a_held_dialog_blocks_until_answered_and_is_reported_while_open() {
 #[test]
 fn an_unanswered_dialog_expires_dismissed_and_is_reported_once() {
     let mut dialogs = TabDialogs::default();
-    dialogs.opened(3, DialogKind::Confirm, "Delete?", None, false);
+    dialogs.opened(3, DialogKind::Confirm, "Delete?", None, Answerer::Agent { navigating: false });
     assert!(dialogs.expired(3));
     assert!(!dialogs.expired(3), "already closed");
     assert!(dialogs.open().is_none());
@@ -79,7 +79,7 @@ fn an_unanswered_dialog_expires_dismissed_and_is_reported_once() {
 fn dialog_text_is_capped_like_other_page_text() {
     let mut dialogs = TabDialogs::default();
     let long = "x".repeat(100_000);
-    dialogs.opened(1, DialogKind::Confirm, &long, None, false);
+    dialogs.opened(1, DialogKind::Confirm, &long, None, Answerer::Agent { navigating: false });
     let report = dialogs.report().unwrap();
     assert!(report.message.len() < long.len());
 }

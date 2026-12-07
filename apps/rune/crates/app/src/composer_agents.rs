@@ -3,17 +3,14 @@
 
 use rune::{ClipboardContent, Tx};
 use serde_json::Value;
-use ui::composer::Attachment;
 
 use crate::State;
 use crate::composer::{AgentConfig, Host};
 use crate::sync::Pending;
 
-/// `MAX_IMAGE_BYTES`: the largest image sent inline.
-pub const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
-/// `useComposerAttachments`' toast for an image the agent cannot take: the web client has no
-/// temp file to link it by path, and neither has the Rune client.
-pub const NO_IMAGES: &str = "This agent can't accept images in the browser";
+#[cfg(test)]
+pub use ui::composer::attach::MAX_IMAGE_BYTES;
+pub use ui::composer::attach::{NO_EMBED, NO_IMAGES};
 
 impl State {
     /// The agent a composer's chip names; a chat with a model choice names its model
@@ -41,7 +38,7 @@ impl State {
 
     /// A chat's own agent config (`useCurrentAgentConfigId`), else none; the launcher's pick,
     /// else the first config.
-    fn shown_agent(&self, host: &Host) -> Option<&AgentConfig> {
+    pub(crate) fn shown_agent(&self, host: &Host) -> Option<&AgentConfig> {
         let agents = &self.composer.agents;
         let by_id = |id: &str| agents.iter().find(|a| a.id == id);
         match host {
@@ -82,6 +79,15 @@ impl State {
     /// not warmed yet takes no images. The launcher's agent starts on Send, so it is checked
     /// then.
     pub(crate) fn image_capable(&self, host: &Host) -> Option<bool> {
+        self.prompt_capability(host, "image")
+    }
+
+    /// `promptCapabilities.embeddedContext`: whether the agent takes embedded text files.
+    pub(crate) fn embed_capable(&self, host: &Host) -> Option<bool> {
+        self.prompt_capability(host, "embeddedContext")
+    }
+
+    fn prompt_capability(&self, host: &Host, name: &str) -> Option<bool> {
         let Host::Chat(id) = host else { return None };
         let session = match self.armed_config(id) {
             Some(_) => match self.chat.acp.switch_target_session(id) {
@@ -90,14 +96,23 @@ impl State {
             },
             None => self.chat.acp.sessions.get(id)?,
         };
-        let agent = &session.agent_id;
-        let capabilities = self.chat.acp.agents.get(agent)?.get("capabilities")?;
-        Some(capabilities.pointer("/promptCapabilities/image").and_then(Value::as_bool) == Some(true))
+        let capabilities = self.chat.acp.agents.get(&session.agent_id)?.get("capabilities")?;
+        Some(capabilities.pointer(&format!("/promptCapabilities/{name}")).and_then(Value::as_bool) == Some(true))
     }
 
-    /// A paste with an image becomes an image attachment (`addFiles`): refused over
-    /// [`MAX_IMAGE_BYTES`] or when the agent takes no images. Text pastes as usual.
+    /// A paste with an image becomes an attachment (`handlePaste`, then `addFiles`): inline
+    /// when the agent takes images (10 MB at most), else a temp file linked by path on the
+    /// desktop; the web refuses it. Copied files come first and attach as a drop does
+    /// (`dataTransferFiles`, then `addFiles`). Text pastes as usual.
     pub(crate) fn composer_paste(&mut self, host: &Host, content: &ClipboardContent) -> bool {
+        let files = content.files();
+        if !files.is_empty() {
+            if !self.composer_locked(host) {
+                log::info!("[composer] pasted {} file(s)", files.len());
+                self.attach_dropped(host, files);
+            }
+            return true;
+        }
         let Some(image) = content.image() else {
             return false;
         };
@@ -105,25 +120,8 @@ impl State {
         if self.composer_locked(host) {
             return true;
         }
-        if bytes.len() > MAX_IMAGE_BYTES {
-            log::warn!("[composer] pasted image refused: {} bytes", bytes.len());
-            self.toast_error("File too large", "");
-            return true;
-        }
-        if self.image_capable(host) == Some(false) {
-            log::warn!("[composer] pasted image refused: the agent takes no images");
-            self.toast_error(NO_IMAGES, "");
-            return true;
-        }
-        let draft = self.draft_mut(host);
-        let n = draft.attachments.len() + 1;
         log::info!("[composer] pasted an image ({} bytes) into {}", bytes.len(), host.key());
-        draft.attachments.push(Attachment::Image {
-            id: format!("paste-{n}"),
-            name: "pasted-image.png".into(),
-            mime_type: "image/png".into(),
-            base64: ui::composer::base64(bytes),
-        });
+        self.attach_pasted(host, bytes);
         true
     }
 
@@ -149,10 +147,17 @@ impl State {
             return;
         }
         log::info!("[composer] launcher agent: {id}");
+        // The agent the launcher shows (the first one before any pick), not only the saved pick.
+        let changed = self.shown_agent(host).map(|a| a.id.as_str()) != Some(id);
         self.composer.picked = Some(id.to_owned());
+        if changed && let Host::Launcher(project) = host {
+            // The new agent's saved worktree choice replaces the last one's.
+            self.reset_launch_workspace(project);
+            self.restore_launch_isolation(project);
+        }
         let key = "agents/last-selected";
         self.write(key, serde_json::json!({ "agentId": id, "mode": "acp" }), Pending::Write(key.to_owned()));
-        tx.focus(format!("{}-field", host.key()), false);
+        self.refocus_field_quietly(host, tx);
     }
 
     /// What the launcher's agent menu lists; a chat's menu lists its models.
@@ -172,12 +177,14 @@ impl State {
                 id: a.id.clone(),
                 name: a.name.clone(),
                 picked: shown == Some(a.id.as_str()),
+                visual: Some(crate::agent_icons::config_data(a)),
             })
             .collect()
     }
 
     /// The agent configs (`acp/agents`) as read.
     pub(crate) fn agents_loaded(&mut self, data: Option<Value>) {
+        self.composer.agents_read = true;
         self.composer.agents = data
             .and_then(|v| v.as_array().cloned())
             .unwrap_or_default()
@@ -191,6 +198,7 @@ impl State {
         log::info!("[composer] {} agent configs", self.composer.agents.len());
         let configs = self.composer.agents.iter().filter_map(|a| a.raw.as_object().cloned()).collect();
         self.acp_step(model::acp::Event::AgentConfigsChanged(configs));
+        self.import_agents_changed();
     }
 
     /// `readLastSelectedAgentId`: the saved pick counts only when its mode is `acp`, and never
@@ -203,5 +211,12 @@ impl State {
         self.composer.picked = data
             .filter(|v| v.get("mode").and_then(Value::as_str) == Some("acp"))
             .and_then(|v| v.get("agentId").and_then(Value::as_str).map(str::to_owned));
+        // A launcher already on screen restores for the agent it now shows.
+        if self.composer.picked.is_some()
+            && self.workspace.launcher_pane().is_some()
+            && let Some(project) = self.workspace.project().map(str::to_owned)
+        {
+            self.restore_launch_isolation(&project);
+        }
     }
 }

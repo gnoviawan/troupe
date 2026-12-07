@@ -7,6 +7,7 @@ description = "Troupe's transport: HTTP, /ws and /terminal/ws as pure state mach
 
 [dependencies]
 log = "0.4"
+model = { path = "../model" }
 rune-core = { workspace = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -31,6 +32,8 @@ web-sys = { version = "0.3", features = [
   "Event",
   "Headers",
   "MessageEvent",
+  "ReadableStream",
+  "ReadableStreamDefaultReader",
   "Request",
   "RequestInit",
   "Response",

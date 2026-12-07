@@ -615,6 +615,7 @@ impl State {
                 self.finish_open(open, None, fx);
             }
         }
+        self.after_restarts(env, fx);
     }
 }
 

@@ -1766,3 +1766,84 @@ describe('MobileShellDrawer opened from the real header', () => {
     await waitFor(() => expect(menu).toHaveFocus())
   })
 })
+
+describe('MobileShellDrawer swipe-to-dismiss and search clear', () => {
+  function pointer(type: string, clientX: number, clientY: number, timeStamp: number): Event {
+    const event = new MouseEvent(type, { bubbles: true, clientX, clientY, button: 0 })
+    Object.defineProperty(event, 'pointerId', { value: 9 })
+    Object.defineProperty(event, 'timeStamp', { value: timeStamp })
+    return event
+  }
+
+  function renderOpenDrawer(onOpenChange: (open: boolean) => void = vi.fn()): HTMLElement {
+    render(
+      <MobileShellDrawer
+        open
+        onOpenChange={onOpenChange}
+        activeTabId={null}
+        activeSessionId={null}
+        canNewChat
+        onNewChat={vi.fn()}
+        onOpenProjects={vi.fn()}
+      />
+    )
+    return screen.getByRole('dialog', { name: 'Troupe' })
+  }
+
+  it('tracks a horizontal left swipe 1:1 and dismisses past threshold', async () => {
+    const width = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(360)
+    const onOpenChange = vi.fn()
+    try {
+      const dialog = renderOpenDrawer(onOpenChange)
+      fireEvent(dialog, pointer('pointerdown', 240, 200, 0))
+      fireEvent(window, pointer('pointermove', 120, 202, 20))
+      expect(dialog.style.transform).toBe('translate3d(-120px, 0, 0)')
+      fireEvent(window, pointer('pointerup', 120, 202, 30))
+      expect(dialog).toHaveAttribute('data-drag-dismissed')
+      await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
+    } finally {
+      width.mockRestore()
+    }
+  })
+
+  it('does not hijack vertical scrolling inside the drawer', () => {
+    const onOpenChange = vi.fn()
+    const dialog = renderOpenDrawer(onOpenChange)
+    fireEvent(dialog, pointer('pointerdown', 200, 200, 0))
+    fireEvent(window, pointer('pointermove', 190, 280, 20))
+    expect(dialog.style.transform).toBe('')
+    fireEvent(window, pointer('pointerup', 190, 280, 30))
+    expect(onOpenChange).not.toHaveBeenCalled()
+  })
+
+  it('shows a touch-sized Clear search button when a query is entered and clears it on tap', () => {
+    renderOpenDrawer()
+    const input = screen.getByRole('textbox', { name: 'Search chats' })
+    expect(input).toHaveAttribute('inputmode', 'search')
+    expect(input).toHaveAttribute('enterkeyhint', 'search')
+    expect(screen.queryByRole('button', { name: 'Clear search' })).not.toBeInTheDocument()
+
+    fireEvent.change(input, { target: { value: 'alpha' } })
+    const clear = screen.getByRole('button', { name: 'Clear search' })
+    expect(clear).toHaveClass('size-11')
+    fireEvent.click(clear)
+    expect(input).toHaveValue('')
+    expect(input).toHaveFocus()
+  })
+
+  it('does not treat an opening transform offset as an active drag on tap', () => {
+    const width = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(360)
+    const onOpenChange = vi.fn()
+    try {
+      const dialog = renderOpenDrawer(onOpenChange)
+      // Simulate Radix entry slide still 120px left of rest (no gesture settle active).
+      dialog.style.transform = 'translate3d(-120px, 0, 0)'
+      fireEvent(dialog, pointer('pointerdown', 200, 200, 0))
+      fireEvent(window, pointer('pointerup', 200, 200, 10))
+      expect(dialog).not.toHaveAttribute('data-drag-dismissed')
+      expect(onOpenChange).not.toHaveBeenCalled()
+    } finally {
+      width.mockRestore()
+    }
+  })
+})

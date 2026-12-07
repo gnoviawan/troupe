@@ -1,6 +1,7 @@
 use super::{HostAcpCatalogStore, HostAcpInstallStore, IpcResult};
 use crate::pty::PtyManager;
 use crate::remote;
+use crate::web::host_policy;
 use std::sync::Arc;
 use tauri::State;
 
@@ -37,7 +38,15 @@ pub async fn remote_server_start(
     shared_live_data: State<'_, remote::SharedLiveData>,
     bind_mode: Option<String>,
     allow_writes: Option<bool>,
+    tunnel_mode: Option<remote::TunnelMode>,
 ) -> Result<IpcResult<remote::RemoteStatus>, String> {
+    let policy = host_policy::current();
+    if let Err(error) = host_policy::ensure_remote_start_allowed(policy) {
+        return Ok(IpcResult::error(
+            error.to_string(),
+            host_policy::REMOTE_POLICY_OFF_CODE,
+        ));
+    }
     // Omitted → view-only. Full control is an explicit desktop-user opt-in.
     let access = remote::RemoteAccess::from_allow_writes(allow_writes.unwrap_or(false));
     log::info!("remote_server_start: access={}", access.as_str());
@@ -61,6 +70,22 @@ pub async fn remote_server_start(
     // `POST /acp/install` + WS `install_acp_agent`. `None` degrades to
     // `ACP_INSTALL_UNAVAILABLE`.
     let acp_install = acp_install_store.store().map(Arc::clone);
+    // A supplied mode replaces the persisted selection before the server is
+    // started; no supply means the saved selection (or Quick on first run).
+    let tunnel_mode = match tunnel_mode {
+        Some(mode) => {
+            if let Err(e) = mode.save(&shared_live_data.data_dir) {
+                return Ok(IpcResult::error(e.to_string(), "REMOTE_TUNNEL_CONFIG_INVALID"));
+            }
+            mode
+        }
+        None => match remote::tunnel_config::TunnelMode::load(&shared_live_data.data_dir) {
+            Ok(mode) => mode,
+            Err(e) => {
+                return Ok(IpcResult::error(e.to_string(), "REMOTE_TUNNEL_CONFIG_INVALID"));
+            }
+        },
+    };
     let started = remote_state
         .start_with_access(
             acp_manager.inner().clone(),
@@ -71,7 +96,8 @@ pub async fn remote_server_start(
             // The cloudflared tunnel starts right after the bind below, so the
             // host must be token-gated from the first request.
             true,
-            crate::browser_automation::browser_host().is_some(),
+            crate::browser_automation::browser_host().is_some()
+                || crate::comu::comu_host().is_some(),
             shared_live_data.inner(),
             acp_catalog,
             acp_install,
@@ -94,11 +120,12 @@ pub async fn remote_server_start(
                     ))
                 }
             };
-            match remote::cloudflared::start_quick_tunnel(port).await {
+            match remote::cloudflared::start_configured_tunnel(&tunnel_mode, port).await {
                 Ok(tunnel) => {
                     // Clone the URL before attach consumes it, so the background
                     // probe can log reachability without blocking the QR.
                     let probe_url = tunnel.url.clone();
+                    let uses_cloudflared = tunnel.uses_cloudflared;
                     if let Err(e) = remote_state.attach_tunnel(tunnel.url, tunnel.child) {
                         // Server stopped between start and attach; attach already
                         // killed the orphan child. Surface the error.
@@ -108,7 +135,9 @@ pub async fn remote_server_start(
                     // whether the edge routes to the origin. Non-blocking so the
                     // QR appears immediately; never hides the QR on probe timeout
                     // (a slow edge / cold start must not block the connect UI).
-                    tokio::spawn(remote::cloudflared::log_tunnel_reachability(probe_url));
+                    if uses_cloudflared {
+                        tokio::spawn(remote::cloudflared::log_tunnel_reachability(probe_url));
+                    }
                     Ok(IpcResult::success(remote_state.status()))
                 }
                 Err(e) => {
@@ -137,12 +166,27 @@ pub async fn remote_server_stop(
     }
 }
 
-/// Get the desktop-hosted web server status.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteStatusWithTunnel {
+    #[serde(flatten)]
+    status: remote::RemoteStatus,
+    tunnel_mode: Option<remote::TunnelMode>,
+    tunnel_config_error: Option<String>,
+}
+
+/// Get the desktop-hosted web server status and saved tunnel selection.
 #[tauri::command]
 pub async fn remote_server_status(
+    shared_live_data: State<'_, remote::SharedLiveData>,
     remote_state: State<'_, Arc<remote::RemoteServerState>>,
-) -> Result<IpcResult<remote::RemoteStatus>, String> {
-    Ok(IpcResult::success(remote_state.status()))
+) -> Result<IpcResult<RemoteStatusWithTunnel>, String> {
+    let mode = remote::TunnelMode::load(&shared_live_data.data_dir);
+    Ok(IpcResult::success(RemoteStatusWithTunnel {
+        status: remote_state.status(),
+        tunnel_config_error: mode.as_ref().err().map(|error| error.to_string()),
+        tunnel_mode: mode.ok(),
+    }))
 }
 
 /// Payload of [`project_registry_import`].

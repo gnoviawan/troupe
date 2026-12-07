@@ -13,9 +13,9 @@ use serde_json::{json, Value};
 use tauri::Url;
 
 use super::actions::check_web_url;
-use super::dialogs::Disposition;
+use super::dialogs::{DialogView, Disposition};
 use super::dispatch::{self, ActionSpec, Verb};
-use super::events::label_prefix;
+use super::events::{label_prefix, TabProjection};
 use super::reply::{engine_error, Fidelity, PageData, Success};
 use super::tabs::{mint_agent_label, BrowserAgentTabEvent, PopupNote, EVENT_AGENT_TAB};
 use super::{spawn, BrowserCall, BrowserError, DesktopBrowserHost, ERR_CONFIRMATION};
@@ -186,6 +186,8 @@ impl DesktopBrowserHost {
             Disposition::Accept => DialogAnswer::Accept { text: None },
             Disposition::Dismiss => DialogAnswer::Dismiss,
             Disposition::Hold => {
+                // The tab view now carries the dialog: the pane shows it.
+                self.project_tab(&label);
                 spawn(expire_after_budget(me, label, id));
                 return;
             }
@@ -218,21 +220,61 @@ impl DesktopBrowserHost {
     ) -> Result<Success, BrowserError> {
         let label = self.resolve_tab(session_id, args)?;
         let accept = args.get("accept").and_then(Value::as_bool).unwrap_or(false);
+        let text = args.get("text").and_then(Value::as_str);
+        let view = self.answer_held_dialog(&label, None, accept, text).await?;
+        let mut page = self.page_meta(&label);
+        if let Some(page) = page.as_mut() {
+            page.dialog = Some(view);
+        }
+        Ok(Success {
+            fidelity: Some(Fidelity::Trusted),
+            tab: Some(self.tab_facts(&label)?),
+            page,
+            ..Success::default()
+        })
+    }
+
+    /// Answer the dialog blocking `label`: the agent's `handle_dialog`, or
+    /// the user on the browser pane. The registry is claimed first, so the
+    /// answer budget and a second answerer find it closed. `text` answers a
+    /// prompt (its default text when absent). With `dialog_id` (the pane's
+    /// answer), only that dialog is answered: a stale answer is refused.
+    pub(super) async fn answer_held_dialog(
+        &self,
+        label: &str,
+        dialog_id: Option<u64>,
+        accept: bool,
+        text: Option<&str>,
+    ) -> Result<DialogView, BrowserError> {
         let claimed = {
             let mut registry = self.registry.lock();
-            let dialogs = registry.get_mut(&label).map(|r| &mut r.dialogs);
-            dialogs.and_then(|d| {
-                let open = d.open()?.clone();
-                d.answered(open.id, accept).map(|view| (open, view))
+            let dialogs = registry.get_mut(label).map(|r| &mut r.dialogs);
+            dialogs.map(|d| {
+                let Some(open) = d.open().cloned() else {
+                    return Err("no_dialog");
+                };
+                if dialog_id.is_some_and(|id| id != open.id) {
+                    return Err("dialog_closed");
+                }
+                d.answered(open.id, accept)
+                    .map(|view| (open, view))
+                    .ok_or("no_dialog")
             })
         };
-        let Some((open, view)) = claimed else {
-            return Err(
-                BrowserError::invalid("no dialog is open on this tab").with_reason("no_dialog")
-            );
+        let (open, view) = match claimed {
+            Some(Ok(claimed)) => claimed,
+            Some(Err("dialog_closed")) => {
+                return Err(BrowserError::invalid("that dialog already closed")
+                    .with_reason("dialog_closed"))
+            }
+            _ => {
+                return Err(BrowserError::invalid("no dialog is open on this tab")
+                    .with_reason("no_dialog"))
+            }
         };
+        // The tab view drops the dialog whatever the engine says next.
+        self.project_tab(label);
         let answer = if accept {
-            let text = args.get("text").and_then(Value::as_str);
             DialogAnswer::Accept {
                 text: (open.kind == DialogKind::Prompt).then(|| {
                     text.map(str::to_string)
@@ -245,24 +287,36 @@ impl DesktopBrowserHost {
         };
         let delivered = self
             .engine
-            .answer_dialog(&label, open.id, answer)
+            .answer_dialog(label, open.id, answer)
             .await
-            .map_err(|e| engine_error(e, &label))?;
+            .map_err(|e| engine_error(e, label))?;
         if !delivered {
             return Err(
                 BrowserError::invalid("the dialog already closed").with_reason("dialog_closed")
             );
         }
-        let mut page = self.page_meta(&label);
-        if let Some(page) = page.as_mut() {
-            page.dialog = Some(view);
-        }
-        Ok(Success {
-            fidelity: Some(Fidelity::Trusted),
-            tab: Some(self.tab_facts(&label)?),
-            page,
-            ..Success::default()
-        })
+        Ok(view)
+    }
+
+    /// Send `label`'s current view to the renderer and, for an agent tab,
+    /// its session's clients.
+    pub(super) fn project_tab(&self, label: &str) {
+        let (view, session) = {
+            let registry = self.registry.lock();
+            let Some(view) = registry.view(label) else {
+                return;
+            };
+            let session = registry
+                .get(label)
+                .and_then(|r| r.session_id().map(str::to_string));
+            (view, session)
+        };
+        super::events::publish(
+            self.surface.as_ref(),
+            &self.sinks,
+            session.as_deref(),
+            &TabProjection::Updated(view),
+        );
     }
 
     /// The page on agent tab `opener` asked for a new window: open it as
@@ -360,6 +414,7 @@ async fn expire_after_budget(host: Weak<DesktopBrowserHost>, label: String, id: 
             "[browser-agent] dialog dismissed unanswered tab={}",
             label_prefix(&label)
         );
+        host.project_tab(&label);
         host.deliver(&label, id, DialogAnswer::Dismiss).await;
     }
 }

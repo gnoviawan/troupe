@@ -71,6 +71,7 @@ export const rosterScenarios: Scenario[] = [
     name: 'agents_watch_hands_policy_and_automation_hints_on',
     steps: [
       delta('browser_policy_changed', { scope: 'project', projectId: 'p1', revision: 3 }),
+      delta('comu_policy_changed', { scope: 'app', revision: 4 }),
       delta('automation_changed', { project_id: 'p1', automation_id: 'auto-1' }),
       delta('automation_resync', { missed: 3 }),
       delta('automation_resync')

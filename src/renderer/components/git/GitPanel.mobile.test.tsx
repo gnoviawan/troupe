@@ -158,18 +158,50 @@ describe('GitPanel mobile branch', () => {
     expect(screen.getByPlaceholderText('Filter changes')).toHaveClass('pointer-coarse:text-base')
   })
 
-  it('reserves the sheet close target on the right of both header rows', () => {
-    // The sheet close box is absolute at the top right (44px on coarse pointers),
-    // so the header rows must keep clear of it; without pr-14 it covers the
-    // Stash changes button.
+  it('keeps both header rows flush without dead top-right close padding inside MobileSheetContent', () => {
     const { unmount } = render(<GitPanel cwd="/work" isVisible />)
     const stash = screen.getByTitle('Stash changes')
-    expect(stash.closest('.pr-14')).not.toBeNull()
+    expect(stash.closest('.pr-14')).toBeNull()
     unmount()
 
     gitState.selectedFile = 'a.ts'
     render(<GitPanel cwd="/work" isVisible />)
-    expect(screen.getByLabelText('Back to file list').closest('.pr-14')).not.toBeNull()
+    expect(screen.getByLabelText('Back to file list').closest('.pr-14')).toBeNull()
+  })
+
+  it('uses a native overflow-x-hidden list scroller and truncates long branch names in Commit', () => {
+    gitState.statuses['/work'] = [
+      {
+        path: 'src/renderer/components/ui/use-sheet-gesture.ts',
+        staged: false,
+        status: 'added'
+      }
+    ]
+    gitState.commitContexts['/work'] = {
+      ...gitState.commitContexts['/work'],
+      branch: 'julianromli/audit-improve-mobile-pwa-ux-ce2e',
+      ahead: 2,
+      hasUpstream: true
+    }
+    const { container } = render(<GitPanel cwd="/work" isVisible />)
+
+    const scroller = container.querySelector('[data-git-mobile-list]')
+    expect(scroller).not.toBeNull()
+    expect(scroller?.className).toContain('overflow-x-hidden')
+    expect(scroller?.className).toContain('overscroll-contain')
+
+    // Section action gets 44px touch hit-slop on mobile too.
+    const stageAll = screen.getByLabelText('Stage all changes')
+    expect(stageAll.className).toContain('size-8')
+    expect(stageAll.className).toContain('after:-inset-1.5')
+
+    // Long branch name truncates inside the Commit button so Push stays on screen.
+    const commitBtn = screen.getByRole('button', {
+      name: /Commit to julianromli\/audit-improve-mobile-pwa-ux-ce2e/
+    })
+    expect(commitBtn.className).toContain('min-w-0')
+    expect(commitBtn.querySelector('.truncate')).not.toBeNull()
+    expect(screen.getByRole('button', { name: /Push 2/ })).toBeInTheDocument()
   })
 
   it('swaps to the diff view with a back button when a file is selected', () => {

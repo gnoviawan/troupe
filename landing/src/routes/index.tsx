@@ -1,8 +1,12 @@
 import type { RouteObject } from 'react-router';
 
 import { App } from '../App';
+import { ComparePage } from './ComparePage';
+import { FaqPage } from './FaqPage';
+import { FeaturesPage } from './FeaturesPage';
 import { HomePage } from './HomePage';
 import { NotFoundPage } from './NotFoundPage';
+import { PricingPage } from './PricingPage';
 import { PrivacyPage } from './PrivacyPage';
 import { RouteError } from './RouteError';
 import { TermsPage } from './TermsPage';
@@ -22,6 +26,22 @@ export const routes: RouteObject[] = [
           {
             index: true,
             Component: HomePage,
+          },
+          {
+            path: 'features',
+            Component: FeaturesPage,
+          },
+          {
+            path: 'pricing',
+            Component: PricingPage,
+          },
+          {
+            path: 'faq',
+            Component: FaqPage,
+          },
+          {
+            path: 'compare',
+            Component: ComparePage,
           },
           {
             path: 'testimonial/submit',

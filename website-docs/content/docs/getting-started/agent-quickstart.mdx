@@ -1,0 +1,106 @@
+---
+title: Quickstart for AI agents
+description: Copy-paste steps for a coding agent, such as Claude Code, Codex or Cursor, that installs and checks Troupe for a person.
+---
+
+This page is for an AI coding agent that sets up Troupe for a person, and for a person who gives these steps to an agent. Every command here runs without questions. Each step ends with a check that tells you if it worked.
+
+## Read these docs as Markdown
+
+- [`/docs/llms.txt`](https://usetroupe.dev/docs/llms.txt) lists every docs page with a one-line summary.
+- [`/docs/llms-full.txt`](https://usetroupe.dev/docs/llms-full.txt) has all docs pages in one text file.
+- Each page also has a Markdown copy. Put `llms.mdx/` after `/docs/` and add `/content.md` at the end. For example, this page is at `https://usetroupe.dev/docs/llms.mdx/getting-started/agent-quickstart/content.md`.
+
+## Facts
+
+- Troupe is a free, open-source (MIT) desktop app for AI coding agents. There is no paid plan and no account.
+- The desktop app runs on macOS (Apple silicon and Intel), Windows (x64) and Linux (x86_64). `troupe-server` runs on Linux (x64 and arm64) and serves Troupe to a browser.
+- Agents in Troupe use the person's own accounts. Troupe does not sell model usage.
+- Find the current stable version:
+
+```bash
+curl -fsSL https://usetroupe.dev/api/releases
+```
+
+The answer is JSON. `stable.version` is the version, for example `0.6.0`, and `stable.assets` has the download links. The same data is on the [GitHub releases page](https://github.com/gnoviawan/troupe/releases/latest).
+
+## Install the desktop app
+
+### macOS
+
+```bash
+brew tap gnoviawan/termul
+brew install --cask troupe
+```
+
+Check: `ls -d /Applications/Troupe.app` prints the path.
+
+Without Homebrew, use the install script. `TROUPE_INSTALL_YES=1` answers its question for you:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/gnoviawan/troupe/v0.6.0/scripts/install.sh | TROUPE_INSTALL_YES=1 bash
+```
+
+The script always installs the newest release, and it checks the download against the release checksums.
+
+### Linux
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/gnoviawan/troupe/v0.6.0/scripts/install.sh | TROUPE_INSTALL_YES=1 bash
+```
+
+The script saves the AppImage as `~/.local/bin/troupe.AppImage`, adds the `~/.local/bin/troupe` command and a **Troupe** menu entry. The last line of its output is `Installed Troupe to <folder>/troupe`.
+
+Check: `ls ~/.local/bin/troupe` prints the path. If the script warned that `~/.local/bin` is not in `PATH`, add it before you run `troupe`. The app needs WebKitGTK 2.40 or later (Debian 12, Ubuntu 24.04).
+
+For `.deb`, `.rpm` and the AUR, see [Install Troupe](/docs/getting-started/install#linux).
+
+### Windows
+
+The install script does not work on Windows. Download the file that ends in `_x64-setup.exe` or `_x64_en-US.msi` from the [latest release](https://github.com/gnoviawan/troupe/releases/latest) and run it. The person must click through the installer.
+
+## Install troupe-server (headless, fully checkable)
+
+Use this on a Linux machine without a screen, or when you want to check that Troupe runs.
+
+```bash
+case "$(uname -m)" in
+	x86_64)        asset=troupe-server ;;
+	aarch64|arm64) asset=troupe-server-linux-aarch64 ;;
+	*) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+esac
+curl -fL -o troupe-server "https://github.com/gnoviawan/troupe/releases/latest/download/$asset"
+chmod +x troupe-server
+./troupe-server --version
+```
+
+Check: the last command prints `troupe-server <version> (Troupe)`, for example `troupe-server 0.6.0 (Troupe)`. The build needs glibc 2.35 or newer (Ubuntu 22.04 and later). Alpine and other musl systems are not supported.
+
+Start it on this machine only, in the background, then ask it for its health:
+
+```bash
+./troupe-server --host 127.0.0.1 --port 8080 > troupe-server.log 2>&1 &
+sleep 3
+curl -s http://127.0.0.1:8080/health
+```
+
+Check: the answer contains `"status":"ok"`. Open `http://127.0.0.1:8080` in a browser on the same machine to use Troupe. To stop the server, run `kill %1` in the same shell.
+
+To reach it from a phone or another computer, the server needs an access token and, outside a trusted network, HTTPS. Follow [Install and start troupe-server](/docs/remote/server) and [Server options](/docs/remote/server-options). Docker is also on that page.
+
+## Set up the agents inside Troupe
+
+Troupe runs the agents that are installed on the machine. Some it downloads for you. See [Install an agent](/docs/agent-setup/install-agents).
+
+The person must sign in to each agent's account, for example with `claude auth login` for Claude Code or a ChatGPT login for Codex. An agent cannot do this for them. See [Claude accounts](/docs/agent-setup/claude-accounts) and [Codex accounts](/docs/agent-setup/codex-accounts).
+
+## Use the API
+
+`troupe-server` has an HTTP and WebSocket API with an OpenAPI 3.1 spec. The API is not versioned yet. Read the spec that matches the server version. See [Build your own client](/docs/server-api).
+
+## Steps that need a person
+
+- Running the Windows installer.
+- Signing in to Claude, ChatGPT, Google or another agent account.
+- Scanning a QR code to connect a phone.
+- On macOS, opening an app from a disk image for the first time. See [Troubleshooting](/docs/troubleshooting).

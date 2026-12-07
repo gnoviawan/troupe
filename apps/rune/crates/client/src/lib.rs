@@ -15,6 +15,8 @@ pub mod http;
 pub mod ledger;
 pub mod link;
 pub mod machine;
+pub mod raced_ws;
+pub mod route_probe;
 pub mod terminal;
 pub mod ws;
 
@@ -23,7 +25,7 @@ pub mod native;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
 
-pub use machine::{CallId, Config, Effect, Event, Machine, SocketEvent};
+pub use machine::{CallId, Config, Effect, Event, HostLocalCredential, Machine, SocketEvent};
 pub use rune_core::machine::{Attempt, Effects};
 
 #[cfg(test)]

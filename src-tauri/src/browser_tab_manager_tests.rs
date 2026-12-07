@@ -1,4 +1,4 @@
-use super::{clamp_tab_zoom, MAX_TAB_ZOOM, MIN_TAB_ZOOM};
+use super::{build_agentation_init_script, clamp_tab_zoom, MAX_TAB_ZOOM, MIN_TAB_ZOOM};
 
 #[test]
 fn clamp_tab_zoom_respects_bounds_and_rounds() {
@@ -9,4 +9,12 @@ fn clamp_tab_zoom_respects_bounds_and_rounds() {
     assert_eq!(clamp_tab_zoom(f64::NAN), 1.0);
     assert_eq!(clamp_tab_zoom(f64::INFINITY), 1.0);
     assert_eq!(clamp_tab_zoom(f64::NEG_INFINITY), 1.0);
+}
+
+#[test]
+fn agentation_init_script_omits_bridge_nonce_from_window() {
+    let init = build_agentation_init_script("http://127.0.0.1:4321/secret", "tab-1");
+    assert!(init.contains("__TERMUL_AGENTATION_ENDPOINT__"));
+    assert!(init.contains("__TERMUL_TAB_ID__"));
+    assert!(!init.contains("__TERMUL_AGENTATION_NONCE__"));
 }

@@ -1,0 +1,33 @@
+# Troupe
+
+> Troupe is a free, open-source (MIT) desktop app for AI coding agents, for macOS, Windows and Linux. It runs Claude Code, Codex, Gemini CLI, Cursor, OpenCode and other Agent Client Protocol (ACP) agents in one window, next to terminals, a file editor, Git and worktree tools, an embedded browser and SSH. You can also open it in a browser or on your phone with troupe-server.
+
+Facts:
+
+- Price: free. There is no paid plan. You use your own agent accounts and subscriptions (for example Claude or ChatGPT).
+- License: MIT. Source code: https://github.com/gnoviawan/troupe
+- Platforms: macOS (Apple silicon and Intel), Windows, Linux. troupe-server runs on Linux and serves the web version.
+- Install: Homebrew (`brew tap gnoviawan/termul && brew install --cask troupe`), the install script, or a download from https://github.com/gnoviawan/troupe/releases/latest
+- Old name: Troupe was called Termul before version 0.5.0. The Homebrew tap still has the old name: gnoviawan/termul.
+
+## Docs
+
+- [Docs home](https://usetroupe.dev/docs/): What Troupe is and the three ways to use it.
+- [Install Troupe](https://usetroupe.dev/docs/getting-started/install/): Homebrew, install script and download steps for macOS, Windows and Linux.
+- [AI agents](https://usetroupe.dev/docs/agents/): Chat with agents, approve their actions, review their changes.
+- [Agent setup](https://usetroupe.dev/docs/agent-setup/): Install agents, sign in, add MCP servers and skills.
+- [Browser and phone](https://usetroupe.dev/docs/remote/): troupe-server and remote access from a phone.
+- [Server API](https://usetroupe.dev/docs/server-api/): Build your own client for troupe-server.
+- [Docs index for LLMs](https://usetroupe.dev/docs/llms.txt): Every docs page with a one-line summary.
+- [Full docs as text](https://usetroupe.dev/docs/llms-full.txt): All docs pages in one plain-text file.
+
+## Project
+
+- [Source code](https://github.com/gnoviawan/troupe): The GitHub repository.
+- [Releases and changelog](https://github.com/gnoviawan/troupe/releases): Downloads and release notes.
+- [License](https://github.com/gnoviawan/troupe/blob/dev/LICENSE): MIT License.
+
+## Optional
+
+- [Privacy](https://usetroupe.dev/privacy/): What the website collects.
+- [Terms](https://usetroupe.dev/terms/): Terms of use.

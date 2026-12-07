@@ -1,11 +1,22 @@
 import type { Subagent, SubagentWorkspace } from '@shared/types/subagent'
 import { useReducedMotion } from 'framer-motion'
 import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, Clock, FileDiff, Folder, GitBranch, Square, X } from '@/components/icons'
+import {
+  ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  FileDiff,
+  Folder,
+  GitBranch,
+  Square,
+  X
+} from '@/components/icons'
 import { Bubble, BubbleContent } from '@/components/ui/bubble'
 import { Button } from '@/components/ui/button'
 import { IconActionButton } from '@/components/ui/icon-action-button'
 import { Message, MessageContent } from '@/components/ui/message'
+import { SHEET_DRAG_IGNORE_ATTR } from '@/components/ui/use-sheet-gesture'
 import type { ToolCall } from '@/lib/acp-api'
 import type { FilePathResolutionContext } from '@/lib/file-path-links'
 import { cn } from '@/lib/utils'
@@ -50,10 +61,11 @@ function Missing({ children }: { children: ReactNode }): React.JSX.Element {
 }
 
 /**
- * The task the subagent was given, as the opening user turn of its chat. A
- * long prompt is clamped to a few lines until the reader expands it.
+ * A prompt sent to the subagent (either the opening task or a follow-up from
+ * the parent agent via `subagent_send`). A long prompt is clamped to a few
+ * lines until the reader expands it.
  */
-function PromptTurn({ prompt }: { prompt: string }): React.JSX.Element {
+function PromptTurn({ prompt, sender }: { prompt: string; sender?: string }): React.JSX.Element {
   const [expanded, setExpanded] = useState(false)
   const [overflows, setOverflows] = useState(false)
   const ref = useRef<HTMLParagraphElement>(null)
@@ -66,6 +78,11 @@ function PromptTurn({ prompt }: { prompt: string }): React.JSX.Element {
   return (
     <Message align="end" className="py-2">
       <MessageContent className="w-fit max-w-[85%] items-end">
+        {sender && (
+          <span data-subagent-sender="" className="px-1 text-xs font-medium text-muted-foreground">
+            {sender}
+          </span>
+        )}
         <Bubble variant="tinted" align="end" className="max-w-full">
           <BubbleContent>
             <p ref={ref} className={cn('whitespace-pre-wrap', !expanded && 'line-clamp-3')}>
@@ -180,14 +197,14 @@ function useRecordFilePathContext(
   )
 }
 
-/** The subagent's messages as chat messages; only the newest streams, and only while it runs. */
+/** The subagent's messages (and parent follow-ups) as chat messages; only the newest agent message streams. */
 function subagentChatMessages(toolCall: ToolCall, running: boolean): ChatMessageType[] {
   const messages = toolCall.subagentMessages ?? []
   return messages.map((message, index) => ({
     id: `${toolCall.toolCallId}:${message.seq}`,
-    role: 'agent',
+    role: message.sender ? 'user' : 'agent',
     blocks: [{ type: 'text', text: message.text }],
-    streaming: running && index === messages.length - 1,
+    streaming: !message.sender && running && index === messages.length - 1,
     timestamp: message.timestamp,
     seq: message.seq
   }))
@@ -213,6 +230,15 @@ function Steps({
 }): React.JSX.Element | null {
   const filePathContext = useRecordFilePathContext(toolCall.subagent)
   const running = status === 'running'
+  const senderById = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const message of toolCall.subagentMessages ?? []) {
+      if (message.sender) {
+        map.set(`${toolCall.toolCallId}:${message.seq}`, message.sender)
+      }
+    }
+    return map
+  }, [toolCall.toolCallId, toolCall.subagentMessages])
   const items = useMemo(
     () =>
       consolidateThoughtGroups(
@@ -245,6 +271,13 @@ function Steps({
         enter={enter}
         filePathContext={filePathContext}
         nested
+        renderUserMessage={(message) => {
+          const text = message.blocks
+            .filter((block) => block.type === 'text')
+            .map((block) => block.text ?? '')
+            .join('')
+          return <PromptTurn prompt={text} sender={senderById.get(message.id) ?? agentName} />
+        }}
       />
     </div>
   )
@@ -257,7 +290,10 @@ function Steps({
  */
 function endsTheSteps(toolCall: ToolCall, result: string): boolean {
   const answer = result.trim()
-  const written = (toolCall.subagentMessages ?? []).map((message) => message.text).join('')
+  const written = (toolCall.subagentMessages ?? [])
+    .filter((message) => !message.sender)
+    .map((message) => message.text)
+    .join('')
   return answer.length > 0 && written.trim().endsWith(answer)
 }
 
@@ -348,7 +384,7 @@ function StopButton({
       type="button"
       variant="outline"
       size="xs"
-      className="ml-auto"
+      className="ml-auto shrink-0 pointer-coarse:min-h-11 pointer-coarse:px-3.5"
       disabled={stopping}
       onClick={stop}
     >
@@ -373,6 +409,11 @@ export interface SubagentPanelProps {
   renderTitle?: (title: string) => ReactNode
   /** Where the clicked row's avatar was: the header avatar grows out of it. */
   morphFrom?: DOMRect | null
+  /** Mobile full-screen sheet drag-to-dismiss handlers attached to the header. */
+  mobileSheetDrag?: {
+    onPointerDown: (event: React.PointerEvent<HTMLDivElement>) => void
+    onClickCapture: (event: React.MouseEvent<HTMLDivElement>) => void
+  }
 }
 
 export const SUBAGENT_TITLE_CLASS = 'line-clamp-2 break-words text-sm font-semibold text-foreground'
@@ -425,7 +466,8 @@ export function SubagentPanel({
   onClose,
   onStep,
   renderTitle,
-  morphFrom
+  morphFrom,
+  mobileSheetDrag
 }: SubagentPanelProps): React.JSX.Element {
   const avatarRef = useRef<HTMLSpanElement>(null)
   useAvatarMorph(avatarRef, morphFrom, useReducedMotion() ?? false)
@@ -464,19 +506,52 @@ export function SubagentPanel({
         }
       }}
     >
-      <div className="flex items-center gap-1 px-1.5 pt-1.5">
-        <IconActionButton label="Back" onClick={(event) => onBack(event.detail === 0)}>
-          <ArrowLeft />
-        </IconActionButton>
-        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground tabular-nums">
-          Subagent of this chat
-          {position.total > 1 && ` · ${position.index + 1} of ${position.total}`}
-        </span>
-        <IconActionButton label="Close" onClick={(event) => onClose(event.detail === 0)}>
-          <X />
-        </IconActionButton>
+      <div
+        className={cn('shrink-0', mobileSheetDrag && 'touch-none select-none')}
+        onPointerDown={mobileSheetDrag?.onPointerDown}
+        onClickCapture={mobileSheetDrag?.onClickCapture}
+      >
+        {mobileSheetDrag ? (
+          <div className="flex h-5 items-center justify-center pt-1" aria-hidden="true">
+            <span className="h-[5px] w-9 rounded-full bg-muted shadow-control" />
+          </div>
+        ) : null}
+        <div className="flex min-h-11 items-center gap-1 px-1.5 pt-1">
+          <span {...(mobileSheetDrag ? { [SHEET_DRAG_IGNORE_ATTR]: '' } : {})}>
+            <IconActionButton label="Back" onClick={(event) => onBack(event.detail === 0)}>
+              <ArrowLeft />
+            </IconActionButton>
+          </span>
+          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground tabular-nums">
+            Subagent of this chat
+            {position.total > 1 && ` · ${position.index + 1} of ${position.total}`}
+          </span>
+          {mobileSheetDrag && position.total > 1 ? (
+            <div className="flex shrink-0 items-center" {...{ [SHEET_DRAG_IGNORE_ATTR]: '' }}>
+              <IconActionButton
+                label="Previous subagent"
+                disabled={position.index <= 0}
+                onClick={() => onStep(-1)}
+              >
+                <ChevronLeft />
+              </IconActionButton>
+              <IconActionButton
+                label="Next subagent"
+                disabled={position.index >= position.total - 1}
+                onClick={() => onStep(1)}
+              >
+                <ChevronRight />
+              </IconActionButton>
+            </div>
+          ) : null}
+          <span {...(mobileSheetDrag ? { [SHEET_DRAG_IGNORE_ATTR]: '' } : {})}>
+            <IconActionButton label="Close" onClick={(event) => onClose(event.detail === 0)}>
+              <X />
+            </IconActionButton>
+          </span>
+        </div>
       </div>
-      <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 border-b border-border px-4 pb-3">
+      <div className="grid shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 border-b border-border px-4 pb-3 pt-1">
         <span ref={avatarRef} data-subagent-morph="" className="relative z-10 inline-flex shrink-0">
           <SubagentAvatar
             agent={record?.agent}
@@ -494,7 +569,7 @@ export function SubagentPanel({
         </div>
         <div
           data-slot="subagent-actions"
-          className="col-span-2 col-start-2 flex items-center gap-2 @[28rem]:col-span-1 @[28rem]:col-start-3 @[28rem]:row-start-1"
+          className="col-span-2 col-start-2 flex min-w-0 flex-wrap items-center gap-2 @[28rem]:col-span-1 @[28rem]:col-start-3 @[28rem]:row-start-1"
         >
           <SubagentStatusLabel toolCall={toolCall} status={status} />
           <SubagentElapsed
@@ -527,13 +602,14 @@ export function SubagentPanel({
         </div>
         <Outcome toolCall={toolCall} status={status} agentName={agentName} />
       </div>
-      <div className="flex items-center gap-2 border-t border-border px-4 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] text-xs text-muted-foreground">
+      <div className="flex shrink-0 items-center gap-2 border-t border-border px-4 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] text-xs text-muted-foreground">
         <Clock size={14} className="shrink-0" aria-hidden="true" />
         <span className="min-w-0 flex-1">You can't message it.</span>
         <Button
           type="button"
           variant="ghost"
           size="xs"
+          className="shrink-0 pointer-coarse:min-h-11 pointer-coarse:px-3"
           onClick={(event) => onClose(event.detail === 0)}
         >
           Back to chat

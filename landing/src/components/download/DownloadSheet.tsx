@@ -17,6 +17,7 @@ import { Button } from '@/components/ui/Button';
 import { ArrowUpRightIcon, CheckIcon, CloseIcon, CopyIcon, ShareIcon } from '@/components/ui/Icons';
 import { DOWNLOAD_PAGE_URL } from '@/lib/links';
 import { cn } from '@/lib/utils';
+import { AlsoForSubline } from './AlsoForSubline';
 import { useDownload, type ChannelId } from './DownloadContext';
 
 type SheetState = { channel: ChannelId; setChannel: (channel: ChannelId) => void };
@@ -28,7 +29,7 @@ function useSheet(): SheetState {
   return context;
 }
 
-/** The phone sheet: "Get Troupe on your Mac". Uncontrolled or controlled channel. */
+/** The phone sheet: "Get Troupe on your computer". Uncontrolled or controlled channel. */
 function Root({
   children,
   channel,
@@ -95,8 +96,8 @@ function Content({ children, className }: { children: ReactNode; className?: str
 }
 
 function Header({
-  title = 'Get Troupe on your Mac',
-  description = 'Troupe is a desktop app. Send the download link to your Mac, then open it there.',
+  title = 'Get Troupe on your computer',
+  description = 'Troupe is a desktop app. Send the download link to your computer, then open it there.',
 }: {
   title?: string;
   description?: string;
@@ -166,7 +167,7 @@ const subscribeNever = () => () => {};
 const hasShareSheet = () => typeof navigator.share === 'function';
 const noShareSheet = () => false;
 
-/** "Send to my Mac" (Web Share API) and "Copy link". Share hides where the browser has no share sheet. */
+/** "Send to my computer" (Web Share API) and "Copy link". Share hides where the browser has no share sheet. */
 function Actions() {
   const { channel } = useSheet();
   // Read during render (no effect), so the sheet opens with its final buttons
@@ -188,11 +189,11 @@ function Actions() {
         <Button
           size="touch"
           onClick={() => {
-            void navigator.share({ title: 'Troupe', text: 'Download Troupe for your Mac', url }).catch(() => {});
+            void navigator.share({ title: 'Troupe', text: 'Download Troupe for your computer', url }).catch(() => {});
           }}
         >
           <ShareIcon size={17} />
-          Send to my Mac
+          Send to my computer
         </Button>
       ) : null}
       <Button
@@ -218,8 +219,8 @@ function Footer() {
   const { allReleasesUrl } = useDownload();
   return (
     <div className="flex min-h-11 items-center justify-between">
-      <span className="text-sm leading-5 text-muted-foreground">Also for Windows and Linux</span>
-      <a href={allReleasesUrl} className="flex h-11 items-center gap-1 text-sm leading-5 font-medium text-foreground">
+      <AlsoForSubline variant="sheet" />
+      <a href={allReleasesUrl} className="flex h-11 items-center gap-1 rounded-sm text-sm leading-5 font-medium text-foreground outline-hidden focus-ring">
         All releases <ArrowUpRightIcon />
       </a>
     </div>

@@ -39,3 +39,20 @@ export function openChangesTab(projectId: string, cwd: string): void {
   })
   focusStripButton('changes')
 }
+
+/**
+ * Shows Notes in the right panel. Save to Notes keeps focus in the chat
+ * (`focus: false`); other callers move it to the tool strip Notes button.
+ */
+export function openNotesTab(projectId: string, { focus = true }: { focus?: boolean } = {}): void {
+  useSSHStore.getState().selectProfile(null)
+  const layout = useShellLayoutStore.getState()
+  layout.setLastColumnTab(projectId, 'notes')
+  layout.setSidePanelVisible(true)
+  void logFrontendError({
+    level: 'info',
+    message: `openNotesTab: show Notes in the right panel for project ${projectId}`,
+    source: 'column-tab-focus'
+  })
+  if (focus) focusStripButton('notes')
+}

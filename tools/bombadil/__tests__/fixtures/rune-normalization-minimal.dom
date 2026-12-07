@@ -1,0 +1,45 @@
+<!doctype html>
+<!-- Hand-minimized normalization fixture, not a capture. Real captures: *-alpha-chat.dom. -->
+<html lang="en">
+  <body>
+    <canvas></canvas>
+    <textarea aria-label="Text input"></textarea>
+    <input type="password" aria-label="Password input" />
+    <div data-rune-a11y="" role="document">
+      <button type="button">Expand or collapse projects</button>
+      <button type="button">New chat</button>
+      <button type="button">Search</button>
+      <button type="button">Open canvas</button>
+      <button type="button" aria-expanded="false">Add project or folder group</button>
+      <button type="button">Project: alpha</button>
+      <button type="button">New chat in alpha</button>
+      <button type="button">Project: beta</button>
+      <button type="button">Project: gamma</button>
+      <button type="button">Project: delta</button>
+      <button type="button">New quick chat</button>
+      <button type="button">Settings</button>
+      <button type="button">Report a bug</button>
+      <button type="button">Color themes</button>
+      <button type="button">Open keyboard shortcuts menu</button>
+      <div role="tablist">
+        <button type="button" role="tab" aria-selected="true">How does the web client decide which routes rend…</button>
+      </div>
+      <button type="button">Close tab</button>
+      <button type="button" aria-expanded="false">New tab</button>
+      <button type="button">Copy</button>
+      <button type="button">Edit</button>
+      <button type="button">Worked for 1s</button>
+      <button type="button">Copy table</button>
+      <button type="button">Download table</button>
+      <button type="button">View fullscreen</button>
+      <button type="button">Retry</button>
+      <button type="button" aria-expanded="false">Add to chat</button>
+      <button type="button">Send message</button>
+      <button type="button">Connectors, 0 on</button>
+      <button type="button">Explorer</button>
+      <button type="button">Changes</button>
+      <button type="button">GitHub</button>
+      <button type="button">New terminal</button>
+    </div>
+  </body>
+</html>

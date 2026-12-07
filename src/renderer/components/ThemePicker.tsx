@@ -55,6 +55,7 @@ export function ThemePicker(): React.JSX.Element | null {
   const [query, setQuery] = useState('')
   const [focusIndex, setFocusIndex] = useState(0)
   const listRef = useRef<HTMLDivElement>(null)
+  const dialogRef = useRef<HTMLElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const previousQueryRef = useRef(query)
 
@@ -113,20 +114,33 @@ export function ThemePicker(): React.JSX.Element | null {
   const wasOpenRef = useRef(false)
 
   useEffect(() => {
-    if (isOpen && !wasOpenRef.current) {
-      const highlightedIndex = highlightedThemeId
-        ? flatFilteredRows.findIndex((row) => row.themeId === highlightedThemeId)
-        : 0
-      setFocusIndex(highlightedIndex >= 0 ? highlightedIndex : 0)
-    }
+    const justOpened = isOpen && !wasOpenRef.current
     wasOpenRef.current = isOpen
+    if (!justOpened) return
 
+    const highlightedIndex = highlightedThemeId
+      ? flatFilteredRows.findIndex((row) => row.themeId === highlightedThemeId)
+      : 0
+    setFocusIndex(highlightedIndex >= 0 ? highlightedIndex : 0)
+  }, [flatFilteredRows, highlightedThemeId, isOpen])
+
+  // Schedule initial focus only on open so preview/filter changes never cancel
+  // the opening frame or pull focus out of the search input while typing.
+  const isMobileShellRef = useRef(isMobileShell)
+  isMobileShellRef.current = isMobileShell
+  useEffect(() => {
     if (!isOpen) return
     const frame = requestAnimationFrame(() => {
-      inputRef.current?.focus()
+      // On phones focusing the search field immediately pops the on-screen
+      // keyboard over the theme list; focus the dialog container instead.
+      if (isMobileShellRef.current) {
+        dialogRef.current?.focus()
+      } else {
+        inputRef.current?.focus()
+      }
     })
     return () => cancelAnimationFrame(frame)
-  }, [flatFilteredRows, highlightedThemeId, isOpen])
+  }, [isOpen])
 
   useEffect(() => {
     if (!isOpen) return
@@ -216,15 +230,17 @@ export function ThemePicker(): React.JSX.Element | null {
       />
 
       <section
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label="Color theme picker"
         className={cn(
-          'pointer-events-auto absolute flex flex-col rounded-xl border border-border bg-popover/95 shadow-2xl backdrop-blur-sm',
+          'pointer-events-auto absolute flex flex-col rounded-xl border border-border bg-popover/95 shadow-2xl backdrop-blur-sm focus:outline-none',
           // Phone: no Rail beside it, so the panel fills the screen inside a
           // 16px gutter and clear of the notch and home bar.
           isMobileShell
-            ? 'inset-x-4 top-[calc(env(safe-area-inset-top)+1rem)] bottom-[calc(env(safe-area-inset-bottom)+1rem)]'
+            ? 'left-[max(1rem,env(safe-area-inset-left,0px))] right-[max(1rem,env(safe-area-inset-right,0px))] top-[calc(env(safe-area-inset-top,0px)+1rem)] bottom-[calc(env(safe-area-inset-bottom,0px)+1rem)]'
             : 'top-4 bottom-4 w-[min(20rem,calc(100vw-2rem))]'
         )}
         style={
@@ -269,6 +285,10 @@ export function ThemePicker(): React.JSX.Element | null {
                 setFocusIndex(0)
               }}
               placeholder="Search themes…"
+              autoCapitalize="off"
+              autoCorrect="off"
+              spellCheck={false}
+              enterKeyHint="search"
               className={`w-full rounded-md border border-border bg-secondary/50 py-1.5 pl-8 pr-3 text-sm pointer-coarse:text-base text-foreground placeholder:text-muted-foreground ${FIELD_FOCUS_CLASS}`}
               aria-label="Search themes"
             />

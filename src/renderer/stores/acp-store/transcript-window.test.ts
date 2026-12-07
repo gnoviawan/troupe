@@ -160,6 +160,7 @@ import {
   _resetCoalesceForTesting,
   _resetLoadingOlderForTesting,
   type ChatMessage,
+  isHistoryHeadLoaded,
   MAX_LIVE_TOOL_CALLS,
   MAX_LIVE_WINDOW_MESSAGES,
   useAcpStore
@@ -610,9 +611,33 @@ describe('acp-store live window + lazy-load + coalescing', () => {
     const beforeHead = useAcpStore.getState().messages[sid].length
 
     // Idempotent at head — no duplicate, no infinite loop.
-    await useAcpStore.getState().loadOlderMessages(sid, 50)
+    expect(isHistoryHeadLoaded(sid, useAcpStore.getState().messages[sid])).toBe(false)
+    await expect(useAcpStore.getState().loadOlderMessages(sid, 50)).resolves.toBe('head')
     expect(useAcpStore.getState().messages[sid].length).toBe(beforeHead)
     expect(useAcpStore.getState().messages[sid][0].id).toBe('m0')
+    // Proven: the window now starts at the chat's head.
+    expect(isHistoryHeadLoaded(sid, useAcpStore.getState().messages[sid])).toBe(true)
+    expect(isHistoryHeadLoaded(sid, useAcpStore.getState().messages[sid].slice(1))).toBe(false)
+  })
+
+  it('(c1) loadOlderMessages reports a page, a failed read, and shares an in-flight load', async () => {
+    const sid = 's-older-result'
+    seedSession(sid, 'agent-1', false)
+    const fullMessages = buildMessages(401)
+    setCachedSessionPayload(sid, { metadata: fakeMetadata(sid, 401), messages: fullMessages })
+    useAcpStore.setState({ messages: { [sid]: fullMessages.slice(300) } })
+
+    const first = useAcpStore.getState().loadOlderMessages(sid, 50)
+    const second = useAcpStore.getState().loadOlderMessages(sid, 50)
+    expect(second).toBe(first)
+    await expect(first).resolves.toBe('loaded')
+    // One page, not two: the second call waited for the first.
+    expect(useAcpStore.getState().messages[sid][0].id).toBe('m250')
+    expect(isHistoryHeadLoaded(sid, useAcpStore.getState().messages[sid])).toBe(false)
+
+    // No messages to anchor on: the load cannot run, which is not the head.
+    useAcpStore.setState({ messages: { ...useAcpStore.getState().messages, [sid]: [] } })
+    await expect(useAcpStore.getState().loadOlderMessages(sid, 50)).resolves.toBe('failed')
   })
 
   it('(c2) loadOlderMessages anchors by seq when the head id is absent from the payload', async () => {

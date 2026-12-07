@@ -22,6 +22,9 @@ pub enum LinkTarget {
 /// scheme names a file; `#x` is a fragment; anything else is a URL.
 pub fn classify(url: &str) -> LinkTarget {
     let url = url.trim();
+    if let Some(inner) = url.strip_prefix(crate::markdown::EXPLICIT_SCHEME) {
+        return LinkTarget::Url(inner.to_owned());
+    }
     if let Some(path) = url.strip_prefix(FILE_SCHEME) {
         return LinkTarget::File(percent_decode(path));
     }

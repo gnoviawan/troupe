@@ -7,6 +7,7 @@ import {
 } from '@/lib/skill-tokens'
 import { type FramedSkill, formatPromptWithSkills } from '@/lib/skills-prompt'
 import { canvasRefKey, canvasWireLabel, replaceCanvasTokensInline } from './canvas-tokens'
+import { noteWireLabel, replaceNoteTokensInline } from './note-tokens'
 import { serializeSelectionContexts } from './selection-context'
 import { replaceToolTokensInline } from './tool-tokens'
 
@@ -18,7 +19,8 @@ import { replaceToolTokensInline } from './tool-tokens'
  *
  * `contexts` is the resolved conversation transcripts and canvas layers;
  * without it every mentioned conversation is labelled as unavailable, and
- * every canvas pill as the canvas not being open.
+ * every canvas pill as the canvas not being open. A note pill whose note is
+ * not in `contexts.liveNoteIds` (deleted before the send) is dropped.
  */
 export function composerWireText(
   value: string,
@@ -45,5 +47,9 @@ export function composerWireText(
         : (contexts.canvasGaps.get(canvasRefKey(ref)) ?? null)
     )
   )
-  return formatPromptWithSkills(skills, replaceToolTokensInline(withCanvas))
+  const liveNotes = contexts?.liveNoteIds
+  const withNotes = replaceNoteTokensInline(withCanvas, (ref) =>
+    liveNotes === undefined || liveNotes.has(ref.noteId) ? noteWireLabel(ref) : ''
+  )
+  return formatPromptWithSkills(skills, replaceToolTokensInline(withNotes))
 }

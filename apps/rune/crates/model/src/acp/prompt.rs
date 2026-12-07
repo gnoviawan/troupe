@@ -71,6 +71,9 @@ enum Caller {
     /// An agent switch's handoff prompt: the turn takes over no bubble of its
     /// own, and the outcome moves the switch on.
     Switch(super::switch_run::SwitchId),
+    /// A crashed chat's Retry sending its last prompt again (`skipUserAppend`): no second
+    /// bubble, and a failure rejects as the user's send does.
+    Resend,
 }
 
 /// What the outcome of a dispatched prompt needs from when it was sent.
@@ -133,6 +136,25 @@ impl State {
         self.run_prompt_turn(session_id, turn, env, fx);
     }
 
+    /// A reopened chat's last user prompt, sent again under its existing bubble
+    /// (`retryCrashedSession`): `blocks` on the wire, the bubble's `display` to the host.
+    pub(crate) fn resend_last_prompt(
+        &mut self,
+        session_id: &str,
+        blocks: Vec<Value>,
+        display: Vec<Value>,
+        env: &mut Env<'_>,
+        fx: &mut Vec<Effect>,
+    ) {
+        let turn = Turn {
+            caller: Caller::Resend,
+            display: Some(display),
+            blocks,
+            queued_origin: None,
+        };
+        self.run_prompt_turn(session_id, turn, env, fx);
+    }
+
     /// An agent switch's handoff prompt to its new session: the summary and
     /// the draft on the wire, the draft alone as the bubble.
     pub(crate) fn send_handoff_prompt(
@@ -153,9 +175,12 @@ impl State {
         self.run_prompt_turn(session_id, turn, env, fx);
     }
 
-    /// The guard of a read-only GitHub chat, from the newest turn that
-    /// carried it. The chat's link (`github-chat-links-store`) is not ported.
+    /// The guard of a read-only GitHub chat: its link's when this client
+    /// linked it, else the newest turn that carried it (`readOnlyGuardOf`).
     fn read_only_guard(&self, session_id: &str) -> Option<String> {
+        if let Some(guard) = self.book.read_only_guards.get(session_id) {
+            return Some(guard.clone());
+        }
         self.messages
             .get(session_id)?
             .iter()
@@ -174,7 +199,12 @@ impl State {
     ) {
         let refused = match self.sessions.get(session_id) {
             None => Some(format!("unknown session {session_id}")),
-            Some(session) if session.status == SessionStatus::Closed => {
+            // A history reopen keeps the record closed until the load lands: a send typed in
+            // that window queues and flushes onto the live agent when the open ends.
+            Some(session)
+                if session.status == SessionStatus::Closed
+                    && !self.book.history.opening(session_id) =>
+            {
                 Some("session is closed".into())
             }
             Some(_) if turn.blocks.is_empty() => Some("prompt content must not be empty".into()),
@@ -182,7 +212,7 @@ impl State {
         };
         if let Some(message) = refused {
             return match turn.caller {
-                Caller::User => fx.push(Effect::rejected(message)),
+                Caller::User | Caller::Resend => fx.push(Effect::rejected(message)),
                 Caller::Switch(id) => self.on_switch_dispatched(id, Some(message), env, fx),
                 Caller::QueueFlush | Caller::SendNow => {}
             };
@@ -194,7 +224,10 @@ impl State {
         };
         let turn_id = env.ids.next_id();
         let busy = session.turn_busy();
-        let awaiting_agent = session.agent_id.is_empty();
+        // A mid-reopen session waits too: until the open repoints its agent, a dispatch
+        // would reach the old (possibly dead) one.
+        let awaiting_agent =
+            session.agent_id.is_empty() || self.book.history.opening(session_id);
         let retry_armed = self
             .book
             .busy_retries
@@ -204,8 +237,14 @@ impl State {
             .prompt_queues
             .get(session_id)
             .is_some_and(|queue| !queue.is_empty());
-        let hold = turn.queued_origin.is_none() && (queued_before || retry_armed);
-        if (busy || awaiting_agent || hold) && switch.is_none() {
+        // A Retry's resend is never held here: it goes straight to the host, which
+        // puts it at the back of its queue when the turn is busy (as React's does).
+        let hold = turn.queued_origin.is_none()
+            && turn.caller != Caller::Resend
+            && (queued_before || retry_armed);
+        // A Retry's resend never queues: its bubble is already on screen, and a
+        // queued copy would paint a second one when it flushes (`!skipUserAppend`).
+        if (busy || awaiting_agent || hold) && switch.is_none() && turn.caller != Caller::Resend {
             let drain = !busy && !awaiting_agent && !retry_armed;
             let item = match turn.queued_origin {
                 Some(origin) => Some((origin, true)),
@@ -226,7 +265,8 @@ impl State {
         }
         let open_turn_id = env.new_id("turn");
         let guard = self.read_only_guard(session_id);
-        let previous_open_turn_id = if switch.is_some() {
+        // A resend takes over the turn its Retry painted, which never ran.
+        let previous_open_turn_id = if switch.is_some() || turn.caller == Caller::Resend {
             None
         } else {
             session.open_turn_id.clone()
@@ -238,15 +278,19 @@ impl State {
         let own_user = list.iter().rposition(|message| {
             message.role == Role::User && !message.id.starts_with(super::splice::SPLICE_PREFIX)
         });
-        let user_message_id = match (switch, own_user) {
-            (Some(_), Some(at)) => {
+        // A Retry's resend takes over its own last bubble too, re-stamped to the
+        // turn so the host's echo is matched and a busy host takes it off again.
+        let takes_over = switch.is_some() || turn.caller == Caller::Resend;
+        let user_message_id = match (takes_over, own_user) {
+            (true, Some(at)) => {
                 list[at].id = format!("turn:{turn_id}");
                 if guard.is_some() {
                     list[at].read_only_guard.clone_from(&guard);
                 }
                 list[at].id.clone()
             }
-            (Some(_), None) if turn.display.as_ref().is_some_and(Vec::is_empty) => String::new(),
+            (true, None) if turn.caller == Caller::Resend => String::new(),
+            (true, None) if turn.display.as_ref().is_some_and(Vec::is_empty) => String::new(),
             _ => {
                 let message = ChatMessage {
                     id: format!("turn:{turn_id}"),
@@ -298,7 +342,7 @@ impl State {
                 // A send-now and a handoff pass their display blocks to the
                 // host; a summary-only handoff passes none.
                 turn.display.clone().filter(|display| match turn.caller {
-                    Caller::SendNow => true,
+                    Caller::SendNow | Caller::Resend => true,
                     Caller::Switch(_) => !display.is_empty(),
                     Caller::User | Caller::QueueFlush => false,
                 }),
@@ -389,7 +433,7 @@ impl State {
                 self.fail_prompt_turn(&session_id, message.clone(), agent_dead);
                 match dispatch.caller {
                     Caller::Switch(_) => failure = Some(raw),
-                    Caller::User => fx.push(Effect::ActionRejected { message }),
+                    Caller::User | Caller::Resend => fx.push(Effect::ActionRejected { message, request: None }),
                     Caller::SendNow => {
                         if let Some(origin) = dispatch.queued_origin.clone() {
                             self.prompt_queues
@@ -397,7 +441,7 @@ impl State {
                                 .or_default()
                                 .insert(0, origin);
                         }
-                        fx.push(Effect::ActionRejected { message });
+                        fx.push(Effect::ActionRejected { message, request: None });
                     }
                     Caller::QueueFlush if !agent_dead => {
                         fx.push(Effect::warn(
@@ -655,6 +699,10 @@ impl State {
             return fx.push(Effect::rejected(format!("unknown session {session_id}")));
         };
         if session.status == SessionStatus::Closed {
+            // A reopen in flight (a stopped chat's automatic resume) flushes the item.
+            if self.book.history.opening(session_id) {
+                return;
+            }
             return fx.push(Effect::rejected("session is closed"));
         }
         let busy = session.turn_busy();

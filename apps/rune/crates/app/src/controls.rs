@@ -83,6 +83,21 @@ impl State {
         }
     }
 
+    /// Reads a config's saved picks once, without writing (the launcher's restore).
+    pub(crate) fn read_saved_picks(&mut self, config_id: String) {
+        let queued = match self.chat.saved_picks.remove(&config_id) {
+            Some(SavedPicks::Unread(queued)) => queued,
+            Some(other) => {
+                self.chat.saved_picks.insert(config_id, other);
+                return;
+            }
+            None => Vec::new(),
+        };
+        self.chat.saved_picks.insert(config_id.clone(), SavedPicks::Reading(queued));
+        let key = self.device_key(&composer_options_key(&config_id));
+        self.call(WsRequestType::StoreRead, json!({ "key": key }), Pending::SavedPicks(config_id));
+    }
+
     /// The saved picks' first read: merge the waiting patches into it and write once.
     pub(crate) fn saved_picks_read(&mut self, config_id: String, result: Result<Option<Value>, WsError>) {
         let Some(SavedPicks::Reading(queued)) = self.chat.saved_picks.remove(&config_id) else { return };
@@ -96,8 +111,11 @@ impl State {
         };
         let merged = queued.iter().fold(saved, |acc, patch| merge_picks(&acc, patch));
         self.chat.saved_picks.insert(config_id.clone(), SavedPicks::Read(merged.clone()));
-        log::info!("[chat] saving the composer picks of {config_id}");
-        self.write(&composer_options_key(&config_id), merged, Pending::Write(composer_options_key(&config_id)));
+        if !queued.is_empty() {
+            log::info!("[chat] saving the composer picks of {config_id}");
+            self.write(&composer_options_key(&config_id), merged, Pending::Write(composer_options_key(&config_id)));
+        }
+        self.launch_isolation_read(&config_id);
     }
 
     /// Runs a control effect; any other effect comes back.
@@ -188,6 +206,7 @@ impl ChatModels {
                 id: id.clone(),
                 name: name.clone(),
                 picked: self.current.as_deref() == Some(id.as_str()),
+                visual: None,
             })
             .collect()
     }
@@ -199,20 +218,12 @@ impl State {
         models_of(&self.chat.acp.sessions.get(session_id)?.rest)
     }
 
-    /// A chat's modes for the mode chip.
+    /// A composer's modes for the mode chip: a chat's own, or the launcher agent's.
     pub(crate) fn mode_view(&self, host: &Host) -> Option<ModeView> {
-        let Host::Chat(id) = host else { return None };
-        let own = self.chat.acp.sessions.get(id)?;
-        let not_null = |s: &model::acp::types::Session| s.rest.get("modes").filter(|m| !m.is_null()).cloned();
-        // An armed switch shows its target's modes, current at the pick it holds
-        // (`armedOptions ? armedOptions.modes : session.modes`).
-        let armed = self.chat.acp.switch_target_session(id).and_then(not_null).map(|mut modes| {
-            if let Some(pick) = own.rest.get("switching").and_then(|sw| sw.pointer("/pendingOptions/modeId")).filter(|m| m.is_string()) {
-                modes["currentModeId"] = pick.clone();
-            }
-            modes
-        });
-        let modes = &armed.or_else(|| not_null(own))?;
+        let modes = &match host {
+            Host::Chat(id) => self.chat_modes(id)?,
+            Host::Launcher(_) => self.launcher_modes(host)?,
+        };
         let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
         let rows: Vec<ModeRow> = modes
             .get("availableModes")
@@ -229,6 +240,20 @@ impl State {
         })
     }
 
+    fn chat_modes(&self, id: &str) -> Option<Value> {
+        let own = self.chat.acp.sessions.get(id)?;
+        let not_null = |s: &model::acp::types::Session| s.rest.get("modes").filter(|m| !m.is_null()).cloned();
+        // An armed switch shows its target's modes, current at the pick it holds
+        // (`armedOptions ? armedOptions.modes : session.modes`).
+        let armed = self.chat.acp.switch_target_session(id).and_then(not_null).map(|mut modes| {
+            if let Some(pick) = own.rest.get("switching").and_then(|sw| sw.pointer("/pendingOptions/modeId")).filter(|m| m.is_string()) {
+                modes["currentModeId"] = pick.clone();
+            }
+            modes
+        });
+        armed.or_else(|| not_null(own))
+    }
+
     /// A chat's context window for the ring (`sessionUsage`), shown once the user wrote.
     pub(crate) fn usage_view(&self, host: &Host) -> Option<UsageView> {
         let Host::Chat(id) = host else { return None };
@@ -239,7 +264,52 @@ impl State {
             size: usage.size,
             baseline: usage.baseline_used,
             open: self.draft(host).is_some_and(|d| d.usage_open),
+            compact: self.ring_compact_view(id),
         })
+    }
+
+    /// The context card's Compact button, when the chat's agent lists `/compact`.
+    fn ring_compact_view(&self, session: &str) -> Option<ui::composer::selector::sheet::CompactView> {
+        let listed = self.chat.acp.commands.get(session).is_some_and(|list| list.iter().any(|c| c.get("name").and_then(Value::as_str) == Some("compact")));
+        if !listed {
+            return None;
+        }
+        let signals = self.sheet_compact_signals(session);
+        let phase = self.composer.compacts.get(session).map_or(model::compact::CompactPhase::Idle, model::compact::CompactRequest::phase);
+        Some(ui::composer::selector::sheet::CompactView { phase, blocked: signals.active_turn || !signals.connected })
+    }
+
+    /// The context card's Compact (`onSend('/compact')`): sends the command as a prompt, once
+    /// while the request is pending.
+    fn ring_compact(&mut self, session: &str) {
+        if self.ring_compact_view(session).is_none_or(|k| k.blocked) {
+            return;
+        }
+        let signals = self.sheet_compact_signals(session);
+        let now = self.now;
+        if !self.composer.compacts.entry(session.to_owned()).or_default().request(now, signals) {
+            return;
+        }
+        log::info!("[composer] compact requested from the context card");
+        self.acp_step(Event::SendPrompt(session.to_owned(), "/compact".to_owned()));
+    }
+
+    /// Runs each chat's Compact request on its signals and clock; a settled one is dropped.
+    /// Returns when a clock wants a look again.
+    pub(crate) fn compact_tick(&mut self, now: f64) -> Option<f64> {
+        let sessions: Vec<String> = self.composer.compacts.keys().cloned().collect();
+        let mut wake: Option<f64> = None;
+        for session in sessions {
+            let signals = self.sheet_compact_signals(&session);
+            let Some(request) = self.composer.compacts.get_mut(&session) else { continue };
+            if let Some(due) = request.tick(now, signals) {
+                wake = Some(wake.map_or(due, |w: f64| w.min(due)));
+            }
+            if request.phase() == model::compact::CompactPhase::Idle {
+                self.composer.compacts.remove(&session);
+            }
+        }
+        wake
     }
 
     /// A press on the mode chip, a mode, or the ring.
@@ -247,9 +317,14 @@ impl State {
         match act {
             ControlAct::ModeMenu(open) => self.draft_mut(host).mode_open = open,
             ControlAct::Usage(open) => self.draft_mut(host).usage_open = open,
+            ControlAct::Compact => {
+                if let Host::Chat(session) = host {
+                    self.ring_compact(&session.clone());
+                }
+            }
             ControlAct::Mode(mode_id) => {
                 self.draft_mut(host).mode_open = false;
-                let Host::Chat(session) = host else { return };
+                let Host::Chat(session) = host else { return self.launcher_mode_pick(host, mode_id) };
                 // An armed switch takes the pick for its target (`handleSetMode`).
                 if self.armed_config(session).is_some() {
                     log::info!("[composer] chat {session} picks mode {mode_id} for its switch");

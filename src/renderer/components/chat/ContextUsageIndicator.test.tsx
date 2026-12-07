@@ -112,9 +112,12 @@ describe('ContextUsageIndicator on the mobile web shell', () => {
     const sheet = screen.getByRole('dialog', { name: 'Context window' })
     expect(sheet).toHaveAttribute('data-sheet')
     expect(sheet.className).toContain('max-h-[85dvh]')
-    expect(sheet.className).toContain('overflow-y-auto')
-    expect(sheet.className).toContain('overscroll-contain')
-    expect(sheet.className).toContain('pb-[max(0.5rem,env(safe-area-inset-bottom))]')
+    // MobileSheetContent keeps the grab handle + header pinned and scrolls the body inside.
+    expect(within(sheet).getByRole('button', { name: 'Close' })).toHaveClass('h-[5px]', 'w-9')
+    const scrollBody = sheet.querySelector('.overflow-y-auto')
+    expect(scrollBody).not.toBeNull()
+    expect(scrollBody?.className).toContain('overscroll-contain')
+    expect(scrollBody?.className).toContain('env(safe-area-inset-bottom')
     // The title carries the heading, so the details do not repeat it.
     expect(within(sheet).getAllByText('Context window')).toHaveLength(1)
     expect(within(sheet).getByText('25% used')).toBeInTheDocument()

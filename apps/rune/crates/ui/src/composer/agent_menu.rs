@@ -11,6 +11,7 @@ use theme::Tokens;
 use theme::icons as i;
 
 use super::view::{AgentChoice, Hooks, Place, Spec};
+use crate::agent_icon::{AgentIconData, AgentIcons};
 use crate::overlay::{Menu, MenuItem, Placement};
 use crate::type_::sans;
 
@@ -42,6 +43,18 @@ pub struct SwitchView {
     pub busy: Option<(String, bool)>,
 }
 
+
+/// An agent glyph inside the composer; model rows, which carry no visual, keep
+/// the generic bot glyph.
+fn visual(t: &Tokens, icons: Option<&AgentIcons>, data: Option<&AgentIconData>, size: f32) -> El {
+    let empty = AgentIconData::default();
+    let data = data.unwrap_or(&empty);
+    match icons {
+        Some(icons) => icons.view(t, data.input(), size, 2.0, t.colors.foreground.alpha(0.8), t.dark),
+        None => AgentIcons::default().view(t, data.input(), size, 1.0, t.colors.foreground.alpha(0.8), t.dark),
+    }
+}
+
 fn chip<S: 'static>(t: &'static Tokens, spec: &Spec, label: &str, hooks: &Hooks<S>) -> El {
     let c = &t.colors;
     let agent = hooks.agent.clone();
@@ -67,12 +80,12 @@ fn chip<S: 'static>(t: &'static Tokens, spec: &Spec, label: &str, hooks: &Hooks<
             .pl(4.0)
             .pr(6.0)
             .radius(10.0)
-            .child(icon(&i::BOT, 14.0).color(c.muted_foreground))
+            .child(visual(t, spec.agent_icons, spec.agent_visual.as_ref(), 14.0))
             .child(text(label.to_owned()).font(sans(14.0, 400.0, 20.0)).color(ink).single_line().truncate().min_w(0.0))
             .on_press_tx(move |s: &mut S, tx: &mut Tx| switch(s, SwitchAct::OpenSheet, tx));
     }
     chip = chip
-        .child(icon(&i::BOT, 12.0).color(c.muted_foreground))
+        .child(visual(t, spec.agent_icons, spec.agent_visual.as_ref(), 12.0))
         .child(text(label.to_owned()).font(sans(12.0, 400.0, 16.0)).color(ink).single_line().truncate().min_w(0.0));
     if !armed {
         chip = chip.child(icon(&i::CHEVRON_DOWN, 12.0).color(c.muted_foreground));
@@ -91,7 +104,7 @@ pub(super) fn agent_chip<S: 'static>(t: &'static Tokens, spec: &Spec, label: &st
     let menu = if (spec.agents.is_empty() && spec.switch.is_none()) || phone_sheet(spec) {
         trigger
     } else {
-        menu(spec, hooks).build(t, layer, trigger)
+        menu(t, spec, hooks).build(t, layer, trigger)
     };
     if spec.switch.as_ref().and_then(|sw| sw.armed.as_ref()).is_none() {
         return menu;
@@ -121,7 +134,7 @@ pub(super) fn agent_chip<S: 'static>(t: &'static Tokens, spec: &Spec, label: &st
     row().gap(2.0).items_center().min_w(0.0).child(menu).child(cancel)
 }
 
-fn menu<S: 'static>(spec: &Spec, hooks: &Hooks<S>) -> Menu {
+fn menu<S: 'static>(t: &Tokens, spec: &Spec, hooks: &Hooks<S>) -> Menu {
     let mut menu = Menu::new(format!("{}-agent-menu", spec.key))
         .name("Agent")
         .width(240.0)
@@ -132,21 +145,21 @@ fn menu<S: 'static>(spec: &Spec, hooks: &Hooks<S>) -> Menu {
     }
     for choice in &spec.agents {
         let (pick, id) = (hooks.pick_agent.clone(), choice.id.clone());
-        menu = menu.item(
-            MenuItem::new(choice.name.clone())
-                .checked(choice.picked)
-                .on_select_tx(move |s: &mut S, tx: &mut Tx| pick(s, &id, tx)),
-        );
+        let mut item = MenuItem::new(choice.name.clone()).checked(choice.picked);
+        if choice.visual.is_some() {
+            item = item.leading(visual(t, spec.agent_icons, choice.visual.as_ref(), 14.0));
+        }
+        menu = menu.item(item.on_select_tx(move |s: &mut S, tx: &mut Tx| pick(s, &id, tx)));
     }
     let close = hooks.agent.clone();
     let menu = menu.on_close(move |s: &mut S| close(s, false)).open(spec.agent_open);
     match switch {
-        Some(sw) => switch_rows(menu, sw, !spec.agents.is_empty(), hooks),
+        Some(sw) => switch_rows(t, spec.agent_icons, menu, sw, !spec.agents.is_empty(), hooks),
         None => menu,
     }
 }
 
-fn switch_rows<S: 'static>(mut menu: Menu, sw: &SwitchView, after_models: bool, hooks: &Hooks<S>) -> Menu {
+fn switch_rows<S: 'static>(t: &Tokens, icons: Option<&AgentIcons>, mut menu: Menu, sw: &SwitchView, after_models: bool, hooks: &Hooks<S>) -> Menu {
     if after_models {
         menu = menu.separator();
     }
@@ -158,7 +171,7 @@ fn switch_rows<S: 'static>(mut menu: Menu, sw: &SwitchView, after_models: bool, 
     for agent in &sw.agents {
         menu = menu.item(
             MenuItem::new(agent.name.clone())
-                .icon(&i::BOT)
+                .leading(visual(t, icons, agent.visual.as_ref(), 14.0))
                 .checked(agent.picked)
                 .on_select_tx(act(SwitchAct::Agent(agent.id.clone()))),
         );

@@ -61,6 +61,7 @@ const TAIL_DEEPEN_MAX_LINES: usize = 16_384;
 const STALE_TEMP_AGE: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
 mod controls;
+mod cwd;
 mod diff_stat;
 mod imported;
 mod jsonl;
@@ -68,11 +69,13 @@ mod model;
 mod normalize;
 mod session_cache;
 mod sweep;
+mod tail_scan;
 mod types;
 mod worktree_branch;
 mod writer;
 
 use jsonl::*;
+use tail_scan::BoundedTail;
 use writer::*;
 
 pub(crate) use model::snapshot_from_model_state;
@@ -1999,6 +2002,66 @@ impl SessionPersistence {
     ) -> Result<crate::acp::session_payload::MaterializedSessionPayload> {
         self.flush_session(session_id).await?;
         let metadata = self.metadata(session_id)?;
+        let persistence = Arc::clone(self);
+        let id = session_id.to_string();
+        let tail = tokio::task::spawn_blocking(move || {
+            let tail = persistence.read_with_salvage(&id, "bounded_tail", |persistence| {
+                persistence.bounded_tail(&id, limit)
+            });
+            #[cfg(test)]
+            if let Some(hook) = persistence.replay_hook.lock().clone() {
+                hook.wait();
+            }
+            tail
+        })
+        .await
+        .map_err(|error| SessionPersistenceError::PersistenceUnhealthy(error.to_string()))??;
+        let (payload, source) = match tail {
+            BoundedTail::Legacy => {
+                log::info!(
+                    "[acp-history] session_payload_tail session_id={} limit={} \
+                     source=legacy (tool log out of seq order)",
+                    crate::logging::redact_session_id(session_id),
+                    limit
+                );
+                return self.session_payload_tail_legacy_async(session_id, limit).await;
+            }
+            BoundedTail::Full(payload) => (payload, "full"),
+            BoundedTail::Window(mut payload) => {
+                payload.commands = self.last_commands_async(session_id).await?;
+                payload.controls = self.last_controls_async(session_id).await?;
+                (payload, "tail")
+            }
+            BoundedTail::Ceiling(mut payload) => {
+                payload.commands = self.last_commands_async(session_id).await?;
+                payload.controls = self.last_controls_async(session_id).await?;
+                (payload, "ceiling")
+            }
+        };
+        log::info!(
+            "[acp-history] session_payload_tail session_id={} limit={} \
+             messages={} tool_summaries={} source={source} on_disk={}",
+            crate::logging::redact_session_id(session_id),
+            limit,
+            payload.messages.len(),
+            payload.tool_calls.len(),
+            metadata.message_count
+        );
+        controls::log_payload_controls(session_id, payload.controls.as_ref());
+        Ok(payload)
+    }
+
+    /// The tail payload as computed before #2251: it parses the whole tool
+    /// log (and, on its fallbacks, the whole transcript). Kept for a tool
+    /// log out of seq order, which [`Self::bounded_tail`] does not handle,
+    /// and as the oracle the bounded path is tested against.
+    pub(crate) async fn session_payload_tail_legacy_async(
+        self: &Arc<Self>,
+        session_id: &str,
+        limit: usize,
+    ) -> Result<crate::acp::session_payload::MaterializedSessionPayload> {
+        self.flush_session(session_id).await?;
+        let metadata = self.metadata(session_id)?;
         let TailReplay {
             records,
             tool_records,
@@ -2746,6 +2809,8 @@ fn continuation_in_scope(
 #[cfg(test)]
 mod continued_from_tests;
 #[cfg(test)]
+mod cwd_tests;
+#[cfg(test)]
 mod diff_stat_tests;
 #[cfg(test)]
 mod model_tests;
@@ -2763,3 +2828,5 @@ mod jsonl_tests;
 mod log_scan_tests;
 #[cfg(test)]
 mod store_hygiene_tests;
+#[cfg(test)]
+mod tail_scan_tests;

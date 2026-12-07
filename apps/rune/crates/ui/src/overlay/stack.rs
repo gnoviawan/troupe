@@ -126,4 +126,13 @@ impl HistorySentinels {
         self.pushed = pushed;
         self.expected = 0;
     }
+
+    /// Whether the page sits on one of this session's sentinel entries. A reload starts the
+    /// count over, so an entry the browser kept from before it does not count: its overlay is
+    /// gone and nothing will ever consume the entry. A back step of our own counts until its
+    /// `popstate` arrives: `reconcile` zeroes `pushed` when the step is made, but the page
+    /// leaves the entry only when the navigation lands.
+    pub fn on_entry(&self) -> bool {
+        self.pushed > 0 || self.expected > 0
+    }
 }

@@ -67,8 +67,13 @@ function MobileGitHistory({ cwd, isVisible }: GitHistoryPanelProps): React.JSX.E
           <Search size={14} aria-hidden className={PANEL_FIELD_ICON_CLASS} />
           <input
             type="text"
+            inputMode="search"
             placeholder="Filter commits..."
             aria-label="Filter commits"
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+            enterKeyHint="search"
             className={cn(PANEL_FIELD_CLASS, 'h-11 w-full pl-9 pr-3 text-base')}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -142,8 +147,8 @@ function MobileCommitRow({
 }): React.JSX.Element {
   return (
     <div
-      className="flex flex-col justify-center overflow-hidden pr-3 border-b border-border/40"
-      style={{ height: rowHeight }}
+      className="flex flex-col justify-center overflow-hidden pr-3 border-b border-border/40 [content-visibility:auto]"
+      style={{ height: rowHeight, containIntrinsicSize: `auto ${rowHeight}px` }}
       title={`${commit.shortHash} — ${commit.subject}`}
     >
       {/* min-h-5 keeps the line's 20px when the subject is empty (an

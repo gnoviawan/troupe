@@ -12,30 +12,37 @@ use tokio::runtime::Handle;
 use crate::acp::config::{AgentConfig, AgentId, SessionId};
 use crate::acp::install::AcpInstallService;
 use crate::acp::manager::{AcpManager, ChildOrigin, SessionCreationContext};
-use crate::acp::orchestrator::lifecycle::{now_millis, ChildLease};
+use crate::acp::orchestrator::lifecycle::{now_millis, ChildLease, Reservation, StartProgress};
 use crate::acp::orchestrator::profiles::{self, SubagentApprovals, SubagentProfile};
 use crate::acp::orchestrator::run::{
     bounded, CallerRef, ChildRun, RunBody, RunCapture, RunEnd, RunId, RunLedger, RunLookupError,
-    RunSummary, StartError, StartRequest, Starting, StopError, StopOutcome, WaitOutcome,
+    RunSummary, StartError, StartRequest, Starting, StopError, StopOrigin, StopOutcome,
+    WaitOutcome,
 };
 use crate::acp::orchestrator::settings::{OrchestratorSettings, SettingsInput, SettingsStore};
 use crate::acp::orchestrator::sinks::{RerouteFilter, RunWatcher};
+use crate::acp::orchestrator::tasks::TaskGraph;
+use crate::acp::orchestrator::wake::WakeRegistry;
 use crate::acp::subagents::{SubagentAgent, SubagentWorkspace, SubagentWorkspaceMode};
 use crate::automation::agents::{self, AgentRegistry};
-use crate::web::EventSink;
+use crate::web::{EventSink, WsRelaySink};
 
 /// How long `start` may take end to end; every step below it has its own
 /// bound, so reaching this means a wedged host.
-const SPAWN_BOUND: Duration = Duration::from_secs(120);
-/// `subagent_start` task length bound.
-const MAX_TASK_CHARS: usize = 8_000;
+pub(super) const SPAWN_BOUND: Duration = Duration::from_secs(120);
+/// `subagent_start` task and `subagent_send` message length bound.
+pub(super) const MAX_TASK_CHARS: usize = 8_000;
 
 pub struct OrchestratorEngine {
     pub(super) manager: Arc<AcpManager>,
+    pub(super) relay: Option<Arc<WsRelaySink>>,
     pub(super) registry: AgentRegistry,
+    pub(super) store: Option<Arc<crate::web::store::WebStore>>,
     pub(super) installed: Option<Arc<AcpInstallService>>,
     pub(super) settings: SettingsStore,
     pub(super) ledger: Mutex<RunLedger>,
+    pub(super) task_graphs: Mutex<std::collections::HashMap<String, TaskGraph>>,
+    pub(super) wake: WakeRegistry,
     pub(super) handle: Handle,
 }
 
@@ -48,14 +55,31 @@ impl OrchestratorEngine {
     ) -> Self {
         let engine = Self {
             registry: AgentRegistry::open(data_dir.join(agents::FILE_NAME)),
+            store: None,
             installed,
             settings: SettingsStore::open(&data_dir),
             ledger: Mutex::new(RunLedger::new()),
+            task_graphs: Mutex::new(std::collections::HashMap::new()),
+            wake: WakeRegistry::new(),
+            relay: None,
             manager,
             handle,
         };
         engine.migrate_bare_switches();
         engine
+    }
+
+    pub(crate) fn with_relay(mut self, relay: Arc<WsRelaySink>) -> Self {
+        self.relay = Some(relay);
+        self
+    }
+
+    /// Report this engine's runs to the manager's activity probe, so the idle
+    /// reaper keeps a parent agent while its runs work (issue #2222).
+    pub(crate) fn attach_activity_source(self: &Arc<Self>) {
+        let weak = Arc::downgrade(self);
+        let source: std::sync::Weak<dyn crate::acp::manager::ParentActivitySource> = weak;
+        self.manager.set_parent_activity_source(source);
     }
 
     /// The run the caller's session belongs to (the spawning run of a
@@ -75,12 +99,28 @@ impl OrchestratorEngine {
 
     /// The root of the caller's chat: the root of its run, else the session
     /// itself. Lookups of another chat's run answer `NotFound`.
-    fn caller_root(&self, caller: &CallerRef) -> String {
+    pub(super) fn caller_root(&self, caller: &CallerRef) -> String {
         let ledger = self.ledger.lock();
         ledger
             .run_with_session(caller)
             .map(|run| run.root.clone())
             .unwrap_or_else(|| caller.session.0.clone())
+    }
+
+    /// The child session of `run` when the caller session started it.
+    /// `None` is indistinguishable between another chat's run, an unknown run
+    /// and a settled run (whose questions are already closed).
+    pub(crate) fn child_session_for_caller(
+        &self,
+        caller: &CallerRef,
+        run: &RunId,
+    ) -> Option<SessionId> {
+        let ledger = self.ledger.lock();
+        let entry = ledger.runs.get(run)?;
+        if entry.parent_session_id != caller.session.0 {
+            return None;
+        }
+        entry.session().cloned()
     }
 
     /// The caller session's workspace root, from the caller agent's
@@ -99,7 +139,7 @@ impl OrchestratorEngine {
     }
 
     /// The project of the chat the run renders in.
-    fn project_id(&self, root: &str) -> Option<String> {
+    pub(super) fn project_id(&self, root: &str) -> Option<String> {
         let persistence = self.manager.persistence()?;
         let metadata = persistence.metadata(root).ok()?;
         metadata
@@ -176,6 +216,16 @@ impl OrchestratorEngine {
         })
     }
 
+    /// Validate a start without taking capacity. Task-graph creation uses the
+    /// same gates as `subagent_start`; the later launch checks them again.
+    pub(crate) fn check_start(
+        &self,
+        caller: &CallerRef,
+        req: &StartRequest,
+    ) -> Result<(), StartError> {
+        self.checks(caller, req).map(|_| ())
+    }
+
     pub async fn start(
         self: &Arc<Self>,
         caller: CallerRef,
@@ -194,8 +244,21 @@ impl OrchestratorEngine {
         req: StartRequest,
         abandoned: tokio_util::sync::CancellationToken,
     ) -> Result<RunSummary, StartError> {
+        self.start_with_id_until(caller, req, abandoned, None).await
+    }
+
+    /// [`start_until`](Self::start_until), optionally using a pre-minted run id.
+    /// The task graph uses this so a start failure after the announce still
+    /// settles the task that launched it.
+    pub(super) async fn start_with_id_until(
+        self: &Arc<Self>,
+        caller: CallerRef,
+        req: StartRequest,
+        abandoned: tokio_util::sync::CancellationToken,
+        run_id: Option<RunId>,
+    ) -> Result<RunSummary, StartError> {
         let checks = self.checks(&caller, &req)?;
-        let reservation = self.reserve(&checks, &abandoned)?;
+        let reservation = self.reserve(&checks, &abandoned, run_id)?;
         let run = Arc::new(reservation.run.clone());
         let cancel = reservation.cancel.clone();
         let progress: Arc<Mutex<StartProgress>> = Arc::default();
@@ -224,6 +287,11 @@ impl OrchestratorEngine {
         };
         if let Err(error) = &outcome {
             let end = if cancel.is_cancelled() {
+                if abandoned.is_cancelled() {
+                    if let Some(entry) = self.ledger.lock().runs.get_mut(&run) {
+                        entry.stop_origin.get_or_insert(StopOrigin::Parent);
+                    }
+                }
                 RunEnd::Cancelled
             } else {
                 RunEnd::Failed(bounded(&error.to_string(), 512))
@@ -241,17 +309,30 @@ impl OrchestratorEngine {
         self: &Arc<Self>,
         checks: &StartChecks,
         abandoned: &tokio_util::sync::CancellationToken,
+        requested: Option<RunId>,
     ) -> Result<Reservation, StartError> {
         let mut ledger = self.ledger.lock();
         let max = checks.settings.max_running;
         if ledger.occupied_of_root(&checks.root) >= max as usize {
             return Err(StartError::Capacity { max });
         }
-        let run = loop {
-            let candidate = RunId::mint();
-            if !ledger.runs.contains_key(&candidate) && !ledger.starting.contains_key(&candidate) {
-                break candidate;
+        let run = match requested {
+            Some(run) => {
+                if ledger.runs.contains_key(&run) || ledger.starting.contains_key(&run) {
+                    return Err(StartError::SpawnFailed(
+                        "the pre-minted subagent run id collided".to_string(),
+                    ));
+                }
+                run
             }
+            None => loop {
+                let candidate = RunId::mint();
+                if !ledger.runs.contains_key(&candidate)
+                    && !ledger.starting.contains_key(&candidate)
+                {
+                    break candidate;
+                }
+            },
         };
         let cancel = abandoned.child_token();
         ledger.starting.insert(
@@ -262,6 +343,7 @@ impl OrchestratorEngine {
                 cancel: cancel.clone(),
             },
         );
+        ledger.touch_parent(&checks.parent_agent);
         Ok(Reservation {
             engine: self.clone(),
             run,
@@ -310,7 +392,8 @@ impl OrchestratorEngine {
                     let run = (*run).clone();
                     let progress = Arc::clone(&progress);
                     tokio::spawn(async move {
-                        let prepared = crate::acp::orchestrator::worktree::prepare(&cwd, &run).await?;
+                        let prepared =
+                            crate::acp::orchestrator::worktree::prepare(&cwd, &run).await?;
                         if let (Some(path), Some(branch)) =
                             (&prepared.workspace.path, &prepared.workspace.branch)
                         {
@@ -340,7 +423,10 @@ impl OrchestratorEngine {
         };
         let capture = Arc::new(RunCapture::default());
         let sinks: Vec<Arc<dyn EventSink>> = vec![
-            Arc::new(RerouteFilter::new(root.clone(), self.manager.sinks().to_vec())),
+            Arc::new(RerouteFilter::new(
+                root.clone(),
+                self.manager.sinks().to_vec(),
+            )),
             Arc::new(RunWatcher::new(
                 self.clone(),
                 (*run).clone(),
@@ -349,14 +435,12 @@ impl OrchestratorEngine {
         ];
         let run_log = crate::logging::redact_session_id(run.as_str());
         let chat_log = crate::logging::redact_session_id(&root);
-        log::info!(
-            "[orchestrator] run {run_log} starting in chat {chat_log} (depth {depth})"
-        );
+        log::info!("[orchestrator] run {run_log} starting in chat {chat_log} (depth {depth})");
         let project_id = self.project_id(&root);
         let spawned = self
             .manager
             .spawn_private(
-                config,
+                config.clone(),
                 project_id.as_deref(),
                 // The chat's own Claude account, as its agent runs on.
                 &crate::acp::claude_agent::LaunchChat::Existing(SessionId(root.clone())),
@@ -369,11 +453,18 @@ impl OrchestratorEngine {
             })?;
         progress.lock().child = Some(spawned.agent_id.clone());
         let child_agent = spawned.agent_id;
+        let child_cwd = match workspace.mode {
+            SubagentWorkspaceMode::Worktree => {
+                workspace.path.clone().unwrap_or_else(|| cwd.clone())
+            }
+            SubagentWorkspaceMode::Shared => cwd.clone(),
+        };
         let parent_dispatch_id = parent_run.as_ref().map(|parent| parent.dispatch_id());
         let entry = ChildRun {
             run: (*run).clone(),
             root: root.clone(),
             parent_agent,
+            parent_session_id: caller.session.0.clone(),
             parent_run,
             depth,
             identity: SubagentAgent {
@@ -381,6 +472,10 @@ impl OrchestratorEngine {
                 config_id,
                 agent_id: child_agent.0.clone(),
             },
+            profile_id: profile.id.clone(),
+            execution_policy: Some((config.clone(), profile.clone(), model.clone())),
+            child_cwd: child_cwd.clone(),
+            session_id: None,
             title: req.title.clone().unwrap_or_else(|| {
                 if profile.id == profile.agent_id {
                     agent_name.clone()
@@ -396,18 +491,14 @@ impl OrchestratorEngine {
             body: RunBody::Spawning {
                 child_agent: child_agent.clone(),
             },
+            stop_origin: None,
             result: None,
             waiters: Vec::new(),
             capture,
+            queued_prompts: std::collections::VecDeque::new(),
         };
         self.ledger.lock().insert(entry);
 
-        let child_cwd = match self.ledger.lock().runs.get(&run) {
-            Some(entry) if entry.workspace.mode == SubagentWorkspaceMode::Worktree => {
-                entry.workspace.path.clone().unwrap_or_else(|| cwd.clone())
-            }
-            _ => cwd.clone(),
-        };
         let origin = ChildOrigin {
             root_session_id: root.clone(),
             parent_session_id: caller.session.0.clone(),
@@ -440,6 +531,7 @@ impl OrchestratorEngine {
         {
             let mut ledger = self.ledger.lock();
             if let Some(entry) = ledger.runs.get_mut(&run) {
+                entry.session_id = Some(session.clone());
                 entry.body = RunBody::Live {
                     child_agent: child_agent.clone(),
                     session: session.clone(),
@@ -465,7 +557,12 @@ impl OrchestratorEngine {
 
         // Announce: from here on, failures settle through the card path,
         // even while the announce itself is still queued on the driver.
-        let announce = self.ledger.lock().runs.get(&run).map(|entry| entry.record());
+        let announce = self
+            .ledger
+            .lock()
+            .runs
+            .get(&run)
+            .map(|entry| entry.record());
         if let Some(record) = announce {
             progress.lock().announced = true;
             if let Err(error) = self
@@ -506,9 +603,7 @@ impl OrchestratorEngine {
             .runs
             .get(&run)
             .map(|entry| entry.summary())
-            .ok_or_else(|| {
-                StartError::SpawnFailed("the run vanished during startup".to_string())
-            })
+            .ok_or_else(|| StartError::SpawnFailed("the run vanished during startup".to_string()))
     }
 
     fn parent_agent_of(&self, run: &RunId) -> AgentId {
@@ -533,7 +628,7 @@ impl OrchestratorEngine {
             let Some(entry) = ledger.runs.get_mut(&run) else {
                 return Err(RunLookupError);
             };
-            if entry.root != root {
+            if entry.parent_session_id != caller.session.0 {
                 return Err(RunLookupError);
             }
             if !entry.is_live() {
@@ -548,10 +643,10 @@ impl OrchestratorEngine {
             }
         };
         let Some(waiter) = waiter else {
-            return self.settled_summary(&run);
+            return self.settled_summary(&root, &run);
         };
         match tokio::time::timeout(budget, waiter).await {
-            Ok(Ok(())) | Ok(Err(_)) => self.settled_summary(&run),
+            Ok(Ok(())) | Ok(Err(_)) => self.settled_summary(&root, &run),
             Err(_) => {
                 let state = self
                     .ledger
@@ -565,7 +660,7 @@ impl OrchestratorEngine {
         }
     }
 
-    fn settled_summary(&self, run: &RunId) -> Result<WaitOutcome, RunLookupError> {
+    fn settled_summary(&self, root: &str, run: &RunId) -> Result<WaitOutcome, RunLookupError> {
         let summary = self
             .ledger
             .lock()
@@ -573,6 +668,9 @@ impl OrchestratorEngine {
             .get(run)
             .map(|entry| entry.summary())
             .ok_or(RunLookupError)?;
+        if summary.state.is_terminal() {
+            self.wake.acknowledge(root, &summary.run);
+        }
         Ok(WaitOutcome::Settled(Box::new(summary)))
     }
 
@@ -584,27 +682,36 @@ impl OrchestratorEngine {
         runs: Option<Vec<RunId>>,
     ) -> Result<Vec<RunSummary>, RunLookupError> {
         let root = self.caller_root(&caller);
-        let ledger = self.ledger.lock();
-        match runs {
-            Some(runs) => {
-                let mut summaries = Vec::new();
-                for run in runs {
-                    let Some(entry) = ledger.runs.get(&run) else {
-                        return Err(RunLookupError);
-                    };
-                    if entry.root != root {
-                        return Err(RunLookupError);
+        let summaries = {
+            let ledger = self.ledger.lock();
+            match runs {
+                Some(runs) => {
+                    let mut summaries = Vec::new();
+                    for run in runs {
+                        let Some(entry) = ledger.runs.get(&run) else {
+                            return Err(RunLookupError);
+                        };
+                        if entry.parent_session_id != caller.session.0 {
+                            return Err(RunLookupError);
+                        }
+                        summaries.push(entry.summary());
                     }
-                    summaries.push(entry.summary());
+                    summaries
                 }
-                Ok(summaries)
+                None => ledger
+                    .runs_of_root(&root)
+                    .into_iter()
+                    .filter(|entry| entry.parent_session_id == caller.session.0)
+                    .map(|entry| entry.summary())
+                    .collect(),
             }
-            None => Ok(ledger
-                .runs_of_root(&root)
-                .into_iter()
-                .map(|entry| entry.summary())
-                .collect()),
+        };
+        for summary in &summaries {
+            if summary.state.is_terminal() {
+                self.wake.acknowledge(&root, &summary.run);
+            }
         }
+        Ok(summaries)
     }
 
     /// Stop a run: convergent, so a stop of an ended run answers
@@ -615,7 +722,16 @@ impl OrchestratorEngine {
         run: RunId,
     ) -> Result<StopOutcome, StopError> {
         let root = self.caller_root(&caller);
-        self.stop_run(&run, &root)
+        if !self
+            .ledger
+            .lock()
+            .runs
+            .get(&run)
+            .is_some_and(|entry| entry.parent_session_id == caller.session.0)
+        {
+            return Err(StopError::NotFound);
+        }
+        self.stop_run(&run, &root, StopOrigin::Parent)
             .await
             .unwrap_or(Err(StopError::NotFound))
     }
@@ -647,33 +763,6 @@ impl OrchestratorEngine {
     }
 }
 
-/// What a start has made so far, for the cleanup of a start that fails or
-/// is cancelled partway.
-#[derive(Default)]
-pub(super) struct StartProgress {
-    pub(super) child: Option<AgentId>,
-    /// `(repository root, worktree path, branch)`.
-    pub(super) worktree: Option<(String, String, String)>,
-    /// Set by the cleanup: a worktree finished after it is removed by the
-    /// task that made it.
-    pub(super) abandoned: bool,
-    /// The announce card was submitted, so the chat may show the run.
-    pub(super) announced: bool,
-}
-
-/// A held capacity slot; dropping it frees the slot.
-struct Reservation {
-    engine: Arc<OrchestratorEngine>,
-    run: RunId,
-    cancel: tokio_util::sync::CancellationToken,
-}
-
-impl Drop for Reservation {
-    fn drop(&mut self) {
-        self.engine.ledger.lock().starting.remove(&self.run);
-    }
-}
-
 struct StartChecks {
     root: String,
     parent_run: Option<RunId>,
@@ -686,8 +775,23 @@ struct StartChecks {
     settings: OrchestratorSettings,
 }
 
+impl crate::acp::manager::ParentActivitySource for OrchestratorEngine {
+    fn parent_activity(&self, agent_id: &AgentId) -> crate::acp::manager::ParentActivity {
+        let ledger = self.ledger.lock();
+        crate::acp::manager::ParentActivity {
+            busy_runs: ledger.busy_runs_of_agent(agent_id),
+            last_active_at: ledger.parent_touched.get(agent_id).copied(),
+        }
+    }
+}
+
 #[cfg(test)]
 #[path = "engine_tests.rs"]
 mod engine_tests;
+
 #[cfg(test)]
 pub(crate) use engine_tests::engine_with_installed;
+
+#[cfg(test)]
+#[path = "reaper_tests.rs"]
+mod reaper_tests;

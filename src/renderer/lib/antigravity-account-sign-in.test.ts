@@ -54,6 +54,16 @@ describe('signInAntigravityAccount', () => {
     expect(killAgent).toHaveBeenCalledWith('agent-sign-in')
   })
 
+  it('reports the started agent before authenticate runs', async () => {
+    const order: string[] = []
+    authenticateAgent.mockImplementation(async () => {
+      order.push('authenticate')
+      return true
+    })
+    await signInAntigravityAccount('ab12', 'oauth-personal', () => order.push('started'))
+    expect(order).toEqual(['started', 'authenticate'])
+  })
+
   it('refuses the API-key and Agent Platform methods and does not spawn', async () => {
     await expect(signInAntigravityAccount('ab12', 'gemini-api-key')).rejects.toThrow(/Google only/)
     await expect(signInAntigravityAccount('ab12', 'agent-platform')).rejects.toThrow(/Google only/)

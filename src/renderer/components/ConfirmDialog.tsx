@@ -1,4 +1,4 @@
-import { AnimatePresence, motion } from 'framer-motion'
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { type KeyboardEvent, useCallback, useEffect, useId, useRef } from 'react'
 import { AlertTriangle } from '@/components/icons'
 import {
@@ -56,6 +56,7 @@ export function ConfirmDialog({
   // Mobile web shell: system back cancels this dialog (inert on desktop).
   const dialogId = useId()
   const overlayId = `${CONFIRM_DIALOG_OVERLAY_PREFIX}${dialogId}`
+  const reducedMotion = useReducedMotion() ?? false
   useOverlayRegistration(overlayId, isOpen, onCancel, { mobileShellOnly: true })
 
   // Focus moves into the dialog (Cancel for a danger confirm, so a stray
@@ -156,10 +157,24 @@ export function ConfirmDialog({
           onClick={onCancel}
         >
           <motion.div
-            initial={{ opacity: 0, scale: 0.95, y: 10 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.95, y: 10, transition: { duration: 0.1 } }}
-            transition={{ duration: 0.15 }}
+            initial={
+              reducedMotion
+                ? { opacity: 0 }
+                : { opacity: 0, transform: 'translateY(10px) scale(0.95)' }
+            }
+            animate={
+              reducedMotion ? { opacity: 1 } : { opacity: 1, transform: 'translateY(0px) scale(1)' }
+            }
+            exit={
+              reducedMotion
+                ? { opacity: 0, transition: { duration: 0 } }
+                : {
+                    opacity: 0,
+                    transform: 'translateY(10px) scale(0.95)',
+                    transition: { duration: 0.1 }
+                  }
+            }
+            transition={{ duration: reducedMotion ? 0 : 0.15 }}
             className={`bg-card rounded-lg shadow-2xl max-w-[400px] border border-border overflow-hidden ${PHONE_MODAL_CARD_CLASS}`}
             onClick={(e) => e.stopPropagation()}
             onKeyDown={handleKeyDown}

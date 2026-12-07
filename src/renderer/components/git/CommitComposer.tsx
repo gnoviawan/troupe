@@ -79,13 +79,14 @@ export function CommitComposer({
       // summary row carries an inline Generate sparkle, Amend is a de-weighted
       // checkbox, Commit is the only primary, and Push/Publish moves into an
       // overflow menu until an upstream exists (reachable either way).
-      <div className="border-t border-border p-2 space-y-2 bg-background/60">
+      <div className="shrink-0 space-y-2 border-t border-border/60 bg-card/60 px-3 py-2.5">
         <div className="relative">
           <input
             type="text"
             aria-label="Commit summary"
             placeholder={amend ? 'Update commit message' : 'Summary (required)'}
-            className={cn(PANEL_FIELD_CLASS, 'h-11 w-full pl-2.5 pr-12')}
+            enterKeyHint="done"
+            className={cn(PANEL_FIELD_CLASS, 'h-11 w-full pl-3 pr-12')}
             value={summary}
             onChange={(e) => onSummaryChange(e.target.value)}
             disabled={isCommitting || isGenerating}
@@ -119,15 +120,15 @@ export function CommitComposer({
         <textarea
           aria-label="Commit description"
           placeholder="Description (optional)"
-          rows={3}
-          className={cn(PANEL_FIELD_CLASS, 'w-full resize-none px-2.5 py-1.5')}
+          rows={2}
+          className={cn(PANEL_FIELD_CLASS, 'w-full resize-none px-3 py-2')}
           value={description}
           onChange={(e) => onDescriptionChange(e.target.value)}
           disabled={isCommitting || isGenerating}
         />
         <label
           className={cn(
-            'flex items-center gap-2 text-xs select-none',
+            'flex min-h-9 items-center gap-2.5 text-xs select-none',
             commitContext?.hasHead
               ? 'text-muted-foreground cursor-pointer'
               : 'text-muted-foreground/75 cursor-not-allowed'
@@ -140,20 +141,20 @@ export function CommitComposer({
         >
           <input
             type="checkbox"
-            className="size-4 accent-foreground"
+            className="size-4 shrink-0 accent-foreground"
             checked={amend}
             onChange={onToggleAmend}
             disabled={!commitContext?.hasHead || isCommitting || isGenerating}
           />
           Amend last commit
         </label>
-        <div className="flex items-center gap-2">
-          <WriteGate gated={!admitted} className="flex-1">
+        <div className="flex min-w-0 items-center gap-2">
+          <WriteGate gated={!admitted} className="min-w-0 flex-1">
             <Button
               type="button"
               variant="default"
               size="touch"
-              className="h-11 flex-1 text-xs gap-2"
+              className="h-11 w-full min-w-0 gap-2 px-3 text-xs"
               onClick={onCommit}
               disabled={!canCommit || !admitted}
               title={
@@ -164,14 +165,16 @@ export function CommitComposer({
                     : 'Commit staged changes'
               }
             >
-              <GitCommit size={14} />
-              {isCommitting
-                ? 'Committing...'
-                : amend
-                  ? 'Amend commit'
-                  : commitContext?.branch
-                    ? `Commit to ${commitContext.branch}`
-                    : 'Commit'}
+              <GitCommit size={14} className="shrink-0" />
+              <span className="truncate">
+                {isCommitting
+                  ? 'Committing...'
+                  : amend
+                    ? 'Amend commit'
+                    : commitContext?.branch
+                      ? `Commit to ${commitContext.branch}`
+                      : 'Commit'}
+              </span>
             </Button>
           </WriteGate>
           {commitContext?.hasUpstream ? (

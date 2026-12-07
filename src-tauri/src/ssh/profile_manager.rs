@@ -1,11 +1,16 @@
 //! SSH Profile Manager
 //!
-//! CRUD operations for SSH connection profiles, persisted via tauri-plugin-store.
-//! Sensitive credentials (password, passphrase) are stored in the OS keychain
-//! via the credential_store module — they are never written to disk.
+//! CRUD operations for SSH connection profiles, persisted in
+//! `<app data dir>/ssh-profiles.json`: through tauri-plugin-store in the
+//! Tauri app, and directly, in the plugin's file format, by
+//! `troupe-server --desktop`. The data lock keeps the two from running on one
+//! data dir at once. Sensitive credentials (password, passphrase) are stored
+//! in the OS keychain via the credential_store module — they are never
+//! written to disk.
 
 use super::credential_store;
 use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::AppHandle;
 use tauri_plugin_store::StoreExt;
@@ -170,28 +175,92 @@ impl From<&SSHProfile> for StoredSSHProfile {
     }
 }
 
+/// Where the profile file is read and written. A trait object, so the
+/// plugin-store code is linked only where the Tauri app constructs it and
+/// `troupe-server` stays free of GUI libraries.
+trait ProfileFile: Send + Sync {
+    /// The stored `profiles` value, if any.
+    fn load(&self) -> Result<Option<serde_json::Value>, String>;
+    fn save(&self, value: serde_json::Value) -> Result<(), String>;
+}
+
+/// tauri-plugin-store, in the Tauri app.
+struct PluginFile(AppHandle);
+
+impl ProfileFile for PluginFile {
+    fn load(&self) -> Result<Option<serde_json::Value>, String> {
+        Ok(self
+            .0
+            .store(STORE_FILE)
+            .map_err(|e| format!("Failed to open SSH store: {}", e))?
+            .get(STORE_KEY))
+    }
+
+    fn save(&self, value: serde_json::Value) -> Result<(), String> {
+        let store = self
+            .0
+            .store(STORE_FILE)
+            .map_err(|e| format!("Failed to open SSH store: {}", e))?;
+        store.set(STORE_KEY, value);
+        store
+            .save()
+            .map_err(|e| format!("Failed to save SSH store: {}", e))
+    }
+}
+
+/// The same file, read and written directly in the plugin's format.
+struct DirectFile(PathBuf);
+
+impl ProfileFile for DirectFile {
+    fn load(&self) -> Result<Option<serde_json::Value>, String> {
+        Ok(read_store_file(&self.0)?.remove(STORE_KEY))
+    }
+
+    fn save(&self, value: serde_json::Value) -> Result<(), String> {
+        let mut file = read_store_file(&self.0)?;
+        file.insert(STORE_KEY.to_string(), value);
+        crate::web::plugin_store_file::write(&self.0, &file).map_err(|e| {
+            log::error!("[SSH] Failed to write the profile store: {}", e);
+            format!("Failed to save SSH store: {}", e)
+        })
+    }
+}
+
 pub struct ProfileManager {
-    app_handle: AppHandle,
+    file: Box<dyn ProfileFile>,
     /// In-memory cache of profiles for fast access
     cache: Mutex<Option<Vec<SSHProfile>>>,
+}
+
+/// The whole plugin-store file.
+fn read_store_file(path: &Path) -> Result<serde_json::Map<String, serde_json::Value>, String> {
+    use crate::web::plugin_store_file::{read, ReadError};
+    read(path).map_err(|e| match e {
+        ReadError::Io(e) => format!("Failed to open SSH store: {}", e),
+        ReadError::Parse(e) => format!("Failed to deserialize SSH profiles: {}", e),
+    })
 }
 
 impl ProfileManager {
     pub fn new(app_handle: AppHandle) -> Self {
         Self {
-            app_handle,
+            file: Box::new(PluginFile(app_handle)),
+            cache: Mutex::new(None),
+        }
+    }
+
+    /// Profiles in `data_dir/ssh-profiles.json`, the file the Tauri app's
+    /// plugin store keeps there.
+    pub fn in_dir(data_dir: &Path) -> Self {
+        Self {
+            file: Box::new(DirectFile(data_dir.join(STORE_FILE))),
             cache: Mutex::new(None),
         }
     }
 
     /// Load profiles from store (secrets are NOT loaded here)
     fn load_from_store(&self) -> Result<Vec<SSHProfile>, String> {
-        let store = self
-            .app_handle
-            .store(STORE_FILE)
-            .map_err(|e| format!("Failed to open SSH store: {}", e))?;
-
-        let value = store.get(STORE_KEY).unwrap_or(serde_json::json!([]));
+        let value = self.file.load()?.unwrap_or(serde_json::json!([]));
 
         let stored: Vec<StoredSSHProfile> = serde_json::from_value(value)
             .map_err(|e| format!("Failed to deserialize SSH profiles: {}", e))?;
@@ -201,22 +270,12 @@ impl ProfileManager {
 
     /// Save profiles to store (only non-secret fields)
     fn save_to_store(&self, profiles: &[SSHProfile]) -> Result<(), String> {
-        let store = self
-            .app_handle
-            .store(STORE_FILE)
-            .map_err(|e| format!("Failed to open SSH store: {}", e))?;
-
         let stored: Vec<StoredSSHProfile> = profiles.iter().map(StoredSSHProfile::from).collect();
 
         let value = serde_json::to_value(&stored)
             .map_err(|e| format!("Failed to serialize profiles: {}", e))?;
 
-        store.set(STORE_KEY, value);
-        store
-            .save()
-            .map_err(|e| format!("Failed to save SSH store: {}", e))?;
-
-        Ok(())
+        self.file.save(value)
     }
 
     /// Get all profiles (uses cache). Secrets are NOT included in the returned profiles.

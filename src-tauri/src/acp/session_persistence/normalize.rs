@@ -21,11 +21,14 @@ pub fn is_durable_event(type_: &str) -> bool {
     !matches!(
         type_,
         "permission_request"
+            | "permission_resolved"
             | "mcp_install_request"
             | "mcp_install_resolved"
             | "mcp_registry_changed"
             | "browser_ticket_closed"
             | "browser_stop_changed"
+            | "comu_stop_changed"
+            | "comu_session_active"
             | "agent_working"
             | "background_commands"
             | "auth_required"

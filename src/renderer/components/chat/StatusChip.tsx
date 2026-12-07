@@ -1,6 +1,7 @@
 import { createContext, forwardRef, useContext, useEffect, useRef, useState } from 'react'
+import { MobileSheetContent } from '@/components/ui/mobile-sheet'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { Sheet, SheetContent, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
+import { Sheet, SheetTrigger } from '@/components/ui/sheet'
 import { Spinner } from '@/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
@@ -298,17 +299,14 @@ export function StatusChip({
     return (
       <Sheet open={open} onOpenChange={onOpenChange}>
         <SheetTrigger asChild>{button}</SheetTrigger>
-        <SheetContent
-          side="bottom"
+        <MobileSheetContent
+          title={panelTitle}
           aria-describedby={undefined}
           onCloseAutoFocus={onCloseAutoFocus}
-          className="flex max-h-[85dvh] flex-col gap-0 overscroll-contain bg-popover p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
+          bodyClassName="gap-0 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-0"
         >
-          <SheetTitle className="flex min-h-11 items-center px-2.5 pr-10 text-sm font-semibold text-foreground">
-            {panelTitle}
-          </SheetTitle>
           <ChipSurfaceContext.Provider value="sheet">{children}</ChipSurfaceContext.Provider>
-        </SheetContent>
+        </MobileSheetContent>
       </Sheet>
     )
   }

@@ -1,18 +1,18 @@
 {
  "sources": {
   "src/renderer/components/chat/chat-attachments.ts": "73c209ccc477fe3277aa4947c4a87c8480ba2e8a",
-  "src/renderer/components/chat/composer-send-blocks.ts": "9273fad4482bcac25c820a9128dc646a9dd057c1",
-  "src/renderer/components/chat/use-chat-composer.ts": "db1559071b037a9141f774c43f3d413c81ac7696",
-  "src/renderer/lib/composer/doc-to-prompt.ts": "f1c21d0bc4e0ac297b3c219b3e3a730f85ec5824",
-  "src/renderer/lib/composer/retry-wire.ts": "a7d58ea890618b7dec1a190085c15820af89d506",
-  "src/renderer/lib/composer/selection-context.ts": "8c43d52356b1a282ee3351e172868082d2abc821",
-  "src/renderer/lib/composer/termul-tools.ts": "b85342c5e94a7b678b9d69e2c61a2b0943dc9a8e",
+  "src/renderer/components/chat/composer-send-blocks.ts": "ec37c39eef905bc2ed89c1ae680768c77fbd0736",
+  "src/renderer/components/chat/use-chat-composer.ts": "b60724813cf88c7a25e83231f60d06ec5688064f",
+  "src/renderer/lib/composer/doc-to-prompt.ts": "987d6905fef83e6f0bf88abfd6e0a6a415d15411",
+  "src/renderer/lib/composer/retry-wire.ts": "06dd9aca3bce0e322ce505d49665465e2735882d",
+  "src/renderer/lib/composer/selection-context.ts": "1f55628faeac07897216a51dfd7e9075e4329d24",
+  "src/renderer/lib/composer/termul-tools.ts": "1de144a6a4210922aef435426c3263afcab95442",
   "src/renderer/lib/composer/tool-tokens.ts": "3119ea47b97e5b4e04825622d4de84d694bdfdf3",
-  "src/renderer/lib/composer/wire-text.ts": "0984d7b72fc98d3dd18d4b4295e4805baa25a0a1",
+  "src/renderer/lib/composer/wire-text.ts": "7ad03670ad6a83b840461e6d2b924c561262f0c5",
   "src/renderer/lib/conversation-envelope.ts": "c48e28de37038dd70e06ab44f3660fafd4c4e472",
   "src/renderer/lib/media-kind.ts": "a200e169ac0e964cd29dee3d7254595b1a6127eb",
   "src/renderer/lib/path-basename.ts": "c608df8af3b4281bd9c21724bbbf5eaccdcc593e",
-  "src/renderer/lib/skill-tokens.ts": "a1f7ea95a1e710db2561342fd3cd3027f8c5377a",
+  "src/renderer/lib/skill-tokens.ts": "dfee05b80480d97736617c767a3abe7c3f5ab0b2",
   "src/renderer/lib/skills-prompt.ts": "d2a198c473b229bd309c5c8755170ae4308ac1e3"
  },
  "documents": [

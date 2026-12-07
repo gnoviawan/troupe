@@ -226,6 +226,34 @@ describe('ChatMessage', () => {
     copyTextMock.mockClear()
   })
 
+  it('renders a sub-agent update as a timeline event instead of a user bubble', () => {
+    const message: ChatMessageType = {
+      id: 'turn:subagent-wake-1',
+      role: 'user',
+      blocks: [{ type: 'text', text: '[Troupe] Sub-agent update.\n\nPatch builder completed.' }],
+      streaming: false,
+      timestamp: 0,
+      subagentUpdate: {
+        version: 1,
+        items: [
+          {
+            kind: 'settled',
+            runId: 'run-1',
+            title: 'Patch builder',
+            agentName: 'Codex',
+            state: 'completed',
+            excerpt: 'all tests passed'
+          }
+        ]
+      }
+    }
+
+    render(<ChatMessage message={message} />)
+
+    expect(screen.getByText('1 sub-agent update')).toBeInTheDocument()
+    expect(screen.queryByText(/Patch builder completed/)).not.toBeInTheDocument()
+  })
+
   it('shows the Streamdown caret while the live agent message is streaming', () => {
     render(<ChatMessage message={agentMessage(true)} isLast />)
 
@@ -310,7 +338,9 @@ describe('ChatMessage', () => {
     render(<ChatMessage message={agentMessage(false)} isLast />)
 
     expect(screen.getByTestId('streamdown')).toHaveAttribute('data-animating', 'false')
-    expect(screen.getByTestId('streamdown')).toHaveAttribute('data-mode', 'static')
+    // Block mode stays on after the stream settles: static mode renders a
+    // different tree, which rebuilt the whole reply at every turn end.
+    expect(screen.getByTestId('streamdown')).toHaveAttribute('data-mode', 'streaming')
   })
 
   it('never wires a termul-plan renderer, live or historical', () => {
@@ -363,7 +393,7 @@ describe('ChatMessage', () => {
     render(<ChatMessage message={agentMessage(true)} isLast={false} />)
 
     expect(screen.getByTestId('streamdown')).toHaveAttribute('data-animating', 'false')
-    expect(screen.getByTestId('streamdown')).toHaveAttribute('data-mode', 'static')
+    expect(screen.getByTestId('streamdown')).toHaveAttribute('data-mode', 'streaming')
   })
 
   it('shows the fallback caret when a live empty terminated fence is stripped', () => {

@@ -1035,6 +1035,8 @@ impl DriverState {
                     .sum::<usize>(),
             unprompted_sessions: self.unprompted.count(),
             running_background_commands: self.background_commands.running_count(),
+            // Filled by `AcpManager::agent_activity` from the orchestrator.
+            running_orchestrated_runs: 0,
             last_active_at: self.last_active.last(),
         }
     }

@@ -10,7 +10,7 @@ use super::agents::{
 use super::answer::Answer;
 use super::approvals::{
     BrowserTicketClosedEvent, ElicitationRequestEvent, PermissionRequestEvent,
-    QuestionCancelledEvent, QuestionRequestEvent,
+    PermissionResolvedEvent, QuestionCancelledEvent, QuestionRequestEvent,
 };
 use super::controls::{ConfigOptionsUpdateEvent, ModeUpdateEvent, ModelsUpdateEvent};
 use super::mcp::McpError;
@@ -49,6 +49,8 @@ pub enum Event {
     UsageUpdate(UsageUpdateEvent),
     #[serde(rename = "_onPermissionRequest")]
     PermissionRequest(PermissionRequestEvent, #[serde(default)] Option<f64>),
+    #[serde(rename = "_onPermissionResolved")]
+    PermissionResolved(PermissionResolvedEvent),
     #[serde(rename = "_onQuestionRequest")]
     QuestionRequest(QuestionRequestEvent, #[serde(default)] Option<f64>),
     #[serde(rename = "_onQuestionCancelled")]
@@ -148,6 +150,10 @@ pub enum Event {
     /// A timer an [`Effect::StartOneShotTimer`] started ran out.
     #[serde(skip_deserializing)]
     OneShotTimerDue(Effect),
+    /// The caller no longer wants the answer of the one-shot run it started as this request
+    /// (a terminal assist card closed or asked again): its session is cancelled and disposed.
+    #[serde(skip_deserializing)]
+    AbandonOneShot(super::import::RequestId),
     #[serde(rename = "openHistorySession")]
     OpenHistorySession(super::history::OpenHistoryRequest),
     /// The replay window an [`Effect::EndReplay`] asked to close.
@@ -199,13 +205,15 @@ pub enum Event {
     #[serde(rename = "discoverSessions")]
     DiscoverSessions(String, String),
     /// Answered by `actionResolved` with `{ status, agentId?, sessions? }`
-    /// and the trailing request id.
+    /// and the trailing request id. The last field names sessions the caller
+    /// already has that the chat index may not hold yet; they are not offered.
     #[serde(rename = "listImportableSessions")]
     ListImportableSessions(
         String,
         String,
         #[serde(default)] Option<String>,
         #[serde(default)] import::RequestId,
+        #[serde(default)] Vec<String>,
     ),
     /// Each session's outcome is an `importProgress`; the outcomes are
     /// answered once the reloaded index arrives.
@@ -225,6 +233,10 @@ pub enum Event {
     /// `renewAgentCredentials`: the Project's account for the config changed.
     #[serde(rename = "renewAgentCredentials")]
     RenewAgentCredentials(String, String),
+    /// The chats with an Account of their own changed (the Claude, Codex and Antigravity
+    /// account lists' `chatAccounts`).
+    #[serde(rename = "setOwnAccountChats")]
+    SetOwnAccountChats(Vec<String>),
     /// The user's Projects changed (`useProjectStore`).
     #[serde(rename = "setProjects")]
     SetProjects(Vec<Value>),
@@ -232,6 +244,13 @@ pub enum Event {
     /// until it is ported (PR 8).
     #[serde(rename = "agentConfigsChanged")]
     AgentConfigsChanged(Vec<Object>),
+    /// An agent update saved its config (`applyAgentUpdate`'s tail): the config's warm
+    /// state goes and the version waits for the next chat.
+    #[serde(rename = "agentUpdateApplied")]
+    AgentUpdateApplied(String, String),
+    /// A saved config was removed (`deleteAgentConfig` after its write).
+    #[serde(rename = "agentConfigDeleted")]
+    AgentConfigDeleted(String),
     #[serde(rename = "authenticateAgent")]
     AuthenticateAgent(String, String, #[serde(default)] Option<Value>),
     #[serde(rename = "logoutAgent")]
@@ -259,6 +278,14 @@ pub enum Event {
     SetActiveSession(Option<String>),
     #[serde(rename = "markResumeFailed")]
     MarkResumeFailed(String, String),
+    /// "Reload this chat": move it onto a new agent process (`reloadAgentChat`).
+    #[serde(rename = "reloadChat")]
+    ReloadChat(String),
+    /// Retry of a crashed, stopped or retired chat: reopen it on a new process and send its
+    /// last prompt again. The client may pass the wire it built for that prompt
+    /// (`retryWireBlocks`); without one, or when the last prompt changed, its blocks go as they are.
+    #[serde(rename = "retryCrashedSession")]
+    RetryCrashedSession(String, #[serde(default)] Option<super::RetryWire>),
     #[serde(rename = "sendPrompt")]
     SendPrompt(String, String),
     #[serde(rename = "sendPromptBlocks")]

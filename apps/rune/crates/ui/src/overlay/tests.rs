@@ -151,6 +151,39 @@ fn history_sentinels_close_one_overlay_per_entry_and_undo_a_forward() {
 }
 
 #[test]
+fn a_reloaded_page_is_not_on_an_overlay_entry_though_the_browser_kept_it() {
+    // Before the reload the page sat on a sentinel, and the browser still has that entry.
+    let mut before = HistorySentinels::default();
+    assert_eq!(before.reconcile(2), Some(HistoryStep::Push(1..3)));
+    assert!(before.on_entry());
+    // The reload starts the counters over: the kept entry's overlay is gone and nothing will
+    // ever consume the entry, so the hash router settles again instead of staying stuck.
+    let mut after = HistorySentinels::default();
+    assert!(!after.on_entry());
+    assert_eq!(after.reconcile(0), None, "no step follows: the orphaned entries are inert");
+}
+
+#[test]
+fn on_entry_follows_the_pushed_sentinels_across_backs_and_forwards() {
+    let mut h = HistorySentinels::default();
+    assert!(!h.on_entry());
+    assert_eq!(h.reconcile(2), Some(HistoryStep::Push(1..3)));
+    assert!(h.on_entry());
+    // Escape closed both overlays: our own back step consumes the entries. Until its popstate
+    // lands the page is still on a sentinel, or the hash router would read the entry early.
+    assert_eq!(h.reconcile(0), Some(HistoryStep::Back(2)));
+    assert!(h.on_entry());
+    assert_eq!(h.popstate(0), 0);
+    assert!(!h.on_entry());
+    // The user backing out one entry at a time is on a sentinel until the last one closes.
+    assert_eq!(h.reconcile(2), Some(HistoryStep::Push(1..3)));
+    assert_eq!(h.popstate(1), 1);
+    assert!(h.on_entry(), "the page sits on the depth-1 sentinel");
+    assert_eq!(h.popstate(0), 1);
+    assert!(!h.on_entry());
+}
+
+#[test]
 fn a_failed_history_call_keeps_the_entries_that_exist() {
     let mut h = HistorySentinels::default();
     assert_eq!(h.reconcile(2), Some(HistoryStep::Push(1..3)));
@@ -215,4 +248,18 @@ fn a_toast_a_dismissal_reveals_gets_its_full_time() {
     assert_eq!((first.title.as_str(), first.until), ("toast 0", Some(1.0 + toast::DURATION)));
     assert!(toasts.expire(toast::DURATION + 0.1), "the others leave on their own time");
     assert_eq!(toasts.visible().len(), 1);
+}
+
+#[test]
+fn a_toast_can_stay_longer_or_shorter_than_the_default() {
+    let mut toasts = Toasts::default();
+    let undo = toasts.push(0.0, ToastKind::Message, "Note deleted", None);
+    let saved = toasts.push(0.0, ToastKind::Message, "Saved to Notes", None);
+    toasts.lasts(undo, 5.0, 0.0);
+    toasts.lasts(saved, 2.0, 0.0);
+    assert!(toasts.expire(2.1));
+    assert_eq!(toasts.visible().iter().map(|t| t.id).collect::<Vec<_>>(), [undo]);
+    assert!(!toasts.expire(toast::DURATION + 0.1), "the undo toast outlives the default");
+    assert!(toasts.expire(5.1));
+    assert!(toasts.visible().is_empty());
 }

@@ -6,10 +6,13 @@ import {
   Info,
   Keyboard,
   KeyRound,
+  Monitor,
   Network,
+  Plug,
   Sliders,
   Sparkles,
-  Terminal
+  Terminal,
+  Zap
 } from '@/components/icons'
 import type { SettingsCategory } from '@/components/settings/SettingsLayout'
 import { isTauriContext } from '@/lib/tauri-runtime'
@@ -90,11 +93,34 @@ const APP_PREF_CATEGORIES: SettingsCategory[] = [
     icon: <Globe size={RAIL_ICON_SIZE} />
   },
   {
+    id: 'comu',
+    group: 'Agents',
+    label: 'Computer Use',
+    description:
+      'Which desktop apps agents may operate on this machine, virtual cursor settings, and OS permissions.',
+    icon: <Monitor size={RAIL_ICON_SIZE} />
+  },
+  {
+    id: 'troupe-mcp',
+    group: 'App',
+    label: 'Troupe MCP',
+    description:
+      'Let other AI apps, such as Claude Code, Cursor or ChatGPT, start and watch chats in Troupe. See which AI is connected and what it did.',
+    icon: <Plug size={RAIL_ICON_SIZE} />
+  },
+  {
     id: 'shortcuts',
     group: 'App',
     label: 'Keyboard shortcuts',
     description: 'Select a shortcut, then press the new keys. Esc cancels.',
     icon: <Keyboard size={RAIL_ICON_SIZE} />
+  },
+  {
+    id: 'experimental',
+    group: 'App',
+    label: 'Experimental',
+    description: 'Early clients and features to try on this device.',
+    icon: <Zap size={RAIL_ICON_SIZE} />
   },
   {
     id: 'about',

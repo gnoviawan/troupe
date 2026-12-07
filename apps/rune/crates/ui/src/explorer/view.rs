@@ -5,7 +5,7 @@
 
 use std::hash::{Hash, Hasher};
 
-use model::explorer::{Entry, Event, Inline, Kind, Listing, Nav, Row};
+use model::explorer::{Entry, Event, Inline, Kind, Listing, Nav, Row, Selection};
 use rune::{Drag, El, GrowthSpec, Key, Phase, ScrollSpec, Tx, col, el, icon, row, text, text_input};
 use rune_kit::{TreeItem, TreeRow, TreeStyle};
 use theme::Tokens;
@@ -33,6 +33,12 @@ pub struct Hooks<S> {
     pub file_drag: fn(&mut S, &FileDrag, Phase, bool),
     /// A folder menu's Open in Terminal.
     pub open_terminal: fn(&mut S, &str),
+    /// Desktop only: Open with External App on a file and Show in File Manager on any row
+    /// (absent on the web, as React gates them by `isTauriContext()`).
+    pub open_external: Option<fn(&mut S, &str)>,
+    pub reveal: Option<fn(&mut S, &str)>,
+    /// A search result: open the file with the caret on this line.
+    pub open_match: fn(&mut S, &str, usize),
 }
 
 impl<S> Clone for Hooks<S> {
@@ -71,8 +77,19 @@ fn act<S>(s: &mut S, lens: Lens<S>, event: Event, tx: &mut Tx) {
     }
 }
 
-/// The panel body under the header.
+/// The panel body under the header: the search field, then the tree, the search results, or
+/// the tree's loading, error or no-project state.
 pub fn view<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Tokens, hooks: Hooks<S>) -> El {
+    col()
+        .key("explorer-body")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(super::search::field(s, get, lens, t))
+        .child(body(s, get, lens, t, hooks))
+}
+
+fn body<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Tokens, hooks: Hooks<S>) -> El {
     let x = get(s);
     let c = &t.colors;
     let Some(root) = x.tree.root.as_deref() else {
@@ -91,6 +108,27 @@ pub fn view<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Tokens, h
         }
         _ => return loading(t),
     }
+    let search = &x.tree.search;
+    let mut viewport = col().key("explorer-viewport").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false });
+    if search.shows_tree() {
+        viewport = viewport.child(tree_list(x, get, lens, t, hooks));
+    }
+    if search.is_active() {
+        viewport = viewport.child(super::search::results(x, lens, t, hooks));
+    }
+    col()
+        .key(TREE_KEY)
+        .role("tree")
+        .label("Files")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .focusable(true)
+        .on_key(move |s: &mut S, key, tx| on_key(s, lens, key, tx))
+        .child(viewport)
+}
+
+fn tree_list<S: 'static>(x: &Explorer, get: Get<S>, lens: Lens<S>, t: &'static Tokens, hooks: Hooks<S>) -> El {
     let rows = x.tree.rows();
     let mut version = std::collections::hash_map::DefaultHasher::new();
     for r in &rows {
@@ -99,7 +137,7 @@ pub fn view<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Tokens, h
             Row::Create { .. } => "\0create".hash(&mut version),
         }
     }
-    let list = col()
+    col()
         .key("explorer-rows")
         .w_full()
         .px(8.0)
@@ -117,25 +155,43 @@ pub fn view<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Tokens, h
                 Some(r) => tree_row(get(s), lens, t, r, hooks),
                 None => el(),
             },
-        );
-    col()
-        .key(TREE_KEY)
-        .role("tree")
-        .label("Files")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .focusable(true)
-        .on_key(move |s: &mut S, key, tx| on_key(s, lens, key, tx))
-        .child(col().key("explorer-viewport").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(list))
+        )
 }
 
+/// The tree's own keys: arrows, Home, End and Return walk and open rows; Ctrl/Cmd+A, C, X
+/// and V select all, copy, cut and paste; Escape clears the selection (`useExplorerKeyboard`).
+/// The rename and delete keys are the `fileExplorerRename` and `fileExplorerDelete` shortcuts,
+/// which the app fires while the tree has focus.
+///
+/// While search results stand in for the tree, the tree's keys are off: its selection is not
+/// on screen, and a focused result takes its own Return.
 fn on_key<S>(s: &mut S, lens: Lens<S>, key: &rune::KeyEvent, tx: &mut Tx) -> bool {
-    let m = key.mods;
-    if m.cmd || m.ctrl || m.alt {
+    if !lens(s).tree.search.shows_tree() {
         return false;
     }
-    let selected = lens(s).tree.selected.clone();
+    let m = key.mods;
+    if m.cmd || m.ctrl {
+        if m.shift || m.alt {
+            return false;
+        }
+        let letter = match &key.key {
+            Key::Command(c) => c.to_ascii_lowercase(),
+            Key::Text(t) if t.len() == 1 => t.chars().next().unwrap_or_default().to_ascii_lowercase(),
+            _ => return false,
+        };
+        let event = match letter {
+            'a' => Event::SelectAll,
+            'c' => Event::Copy,
+            'x' => Event::Cut,
+            'v' => Event::Paste(None),
+            _ => return false,
+        };
+        act(s, lens, event, tx);
+        return true;
+    }
+    if m.alt || m.shift {
+        return false;
+    }
     let event = match &key.key {
         Key::Up => Event::Nav(Nav::Up),
         Key::Down => Event::Nav(Nav::Down),
@@ -144,18 +200,28 @@ fn on_key<S>(s: &mut S, lens: Lens<S>, key: &rune::KeyEvent, tx: &mut Tx) -> boo
         Key::Home => Event::Nav(Nav::Home),
         Key::End => Event::Nav(Nav::End),
         Key::Enter => Event::Activate,
-        Key::Function(2) => match selected {
-            Some(path) => Event::StartRename(path),
-            None => return false,
-        },
-        Key::Delete => match selected {
-            Some(path) => Event::RequestDelete(path),
-            None => return false,
-        },
+        Key::Escape if !lens(s).tree.selection.is_empty() => Event::ClearSelection,
         _ => return false,
     };
     act(s, lens, event, tx);
     true
+}
+
+/// Whether a key arrived while the tree (or one of its rows) had focus: the explorer's rename
+/// and delete shortcuts act only then, as React's keyboard hook checks the panel holds focus.
+#[must_use]
+pub fn has_focus(focused: Option<&str>) -> bool {
+    focused.is_some_and(|k| k == TREE_KEY || k.starts_with("explorer-row-"))
+}
+
+/// The `fileExplorerRename` shortcut: rename the one selected row.
+pub fn rename_key<S>(s: &mut S, lens: Lens<S>, tx: &mut Tx) {
+    act(s, lens, Event::RenameSelection, tx);
+}
+
+/// The `fileExplorerDelete` shortcut: ask to delete the selection.
+pub fn delete_key<S>(s: &mut S, lens: Lens<S>, tx: &mut Tx) {
+    act(s, lens, Event::RequestDeleteSelection(None), tx);
 }
 
 /// `ExplorerNoProject` and `ExplorerError`: a 32 pt glyph tile, a title, a line, an action.
@@ -230,30 +296,76 @@ fn tree_row<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens, r: &Row
 fn entry_row<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens, entry: &Entry, depth: u32, open: bool, hooks: Hooks<S>) -> El {
     let c = &t.colors;
     let k = theme::kit(&t.family, t.dark);
-    let selected = x.tree.selected.as_deref() == Some(&entry.path);
-    let glyph_icon = if entry.dir {
-        if open { glyph("FolderOpen") } else { glyph("Folder") }
-    } else {
-        rune_kit::file_icon(&entry.name)
-    };
-    let mut item = TreeItem::new(entry.name.clone()).icon(glyph_icon).icon_color(c.muted_foreground);
+    let selection = x.tree.selection_of(&entry.path);
+    // React's Material icon set (`TreeEntryIcon`): the badge paints its own colours.
+    let glyph_icon = if entry.dir { theme::icons::folder(&entry.name, open, depth == 0, t.dark) } else { theme::icons::file(&entry.name, t.dark) };
+    let mut item = TreeItem::new(entry.name.clone()).icon(glyph_icon);
+    let mark = if entry.dir { None } else { x.tree.decorations.file(&entry.path) };
+    let renaming = matches!(&x.tree.inline, Some(Inline::Rename { entry: e }) if e.path == entry.path);
     if entry.ignored {
         item = item.label_color(c.muted_foreground.alpha(0.6));
+    } else if let Some(mark) = mark {
+        item = item.label_color(mark_color(t, mark));
     }
-    let state = TreeRow::new(&entry.path, depth).expanded(entry.dir.then_some(open)).selected(selected);
+    if !renaming {
+        if let Some(mark) = mark {
+            // `GIT_STATUS_LETTER` in the status tint, said as its label.
+            item = item.trailing(
+                text(mark.letter())
+                    .key("git")
+                    .font(crate::type_::mono(crate::type_::MICRO, 400.0, 16.0))
+                    .color(mark_color(t, mark))
+                    .w(14.0)
+                    .ml(4.0)
+                    .align(rune::Align::Center)
+                    .help(mark.label().to_owned())
+                    .a11y_hidden(),
+            );
+        } else if entry.dir && x.tree.decorations.dirty(&entry.path) {
+            item = item.trailing(
+                row()
+                    .key("git")
+                    .w(14.0)
+                    .ml(4.0)
+                    .center()
+                    .help("Contains changes".to_owned())
+                    .child(el().size(6.0, 6.0).radius(3.0).fill(c.diff_modified))
+                    .a11y_hidden(),
+            );
+        }
+    }
+    let said = match mark {
+        Some(m) => format!("{}, {}", entry.name, m.label()),
+        None if entry.dir && x.tree.decorations.dirty(&entry.path) => format!("{}, contains changes", entry.name),
+        None => entry.name.clone(),
+    };
+    let state = TreeRow::new(&entry.path, depth).expanded(entry.dir.then_some(open)).selected(selection == Selection::Primary);
     let (pressed, menu_path, dragged) = (entry.path.clone(), entry.path.clone(), entry.path.clone());
     let mut e = item
         .build(k, &state, &tree_style(t, k))
+        .label(said)
         .key(row_key(&entry.path))
         .on_press_tx(move |s: &mut S, tx| {
-            act(s, lens, Event::Press(pressed.clone()), tx);
+            // Ctrl/Cmd click toggles the row, Shift click selects a range (`handleNodeClick`).
+            let m = tx.mods();
+            let event = if m.cmd || m.ctrl {
+                Event::ToggleSelect(pressed.clone())
+            } else if m.shift {
+                Event::SelectRange(pressed.clone())
+            } else {
+                Event::Press(pressed.clone())
+            };
+            act(s, lens, event, tx);
             tx.focus(TREE_KEY, false);
         })
         .on_secondary_press(move |s: &mut S, at, _tx| {
             let x = lens(s);
-            x.step(Event::Select(menu_path.clone()));
+            x.step(Event::MenuOn(menu_path.clone()));
             x.menu = Some(MenuAt { path: menu_path.clone(), at });
         });
+    if selection == Selection::Multi {
+        e = e.fill(c.foreground.alpha(0.06)).radius(6.0);
+    }
     if !entry.dir {
         e = e.on_drag(move |s: &mut S, d: &mut Drag, _tx| {
             let x = lens(s);
@@ -275,6 +387,17 @@ fn entry_row<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens, entry:
         });
     }
     e
+}
+
+/// `GIT_STATUS_TEXT_CLASS`: the tint of a status letter and its file's name.
+fn mark_color(t: &Tokens, mark: model::explorer::git::Mark) -> rune::Color {
+    use model::explorer::git::Mark;
+    let c = &t.colors;
+    match mark {
+        Mark::Modified | Mark::Renamed => c.diff_modified,
+        Mark::Added | Mark::Untracked => c.diff_added,
+        Mark::Deleted => c.destructive,
+    }
 }
 
 /// The create or rename row (`InlineCreateRow`, `InlineNameInput`).
@@ -318,7 +441,8 @@ fn name_row<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens, depth: 
             }
             _ => false,
         });
-    let glyph_icon = if dir { glyph("Folder") } else { glyph("File") };
+    let name = x.name.text.as_str();
+    let glyph_icon = if dir { theme::icons::folder(name, false, depth == 0, t.dark) } else { theme::icons::file(name, t.dark) };
     row()
         .key(key.to_owned())
         .w_full()
@@ -327,7 +451,7 @@ fn name_row<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens, depth: 
         .pl(indent(depth))
         .pr(6.0)
         .child(el().size(16.0, 16.0))
-        .child(icon(glyph_icon, 16.0).color(c.muted_foreground).mr(6.0).a11y_hidden())
+        .child(icon(glyph_icon, 16.0).mr(6.0).a11y_hidden())
         .child(field)
 }
 
@@ -367,7 +491,7 @@ pub fn layer<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Tokens, 
     if let Some(MenuAt { path, at }) = &x.menu
         && let Some(entry) = x.tree.entry(path)
     {
-        row_menu(entry, *at, lens, hooks).build(t, layer, el());
+        row_menu(&x.tree, entry, *at, lens, hooks).build(t, layer, el());
     }
     confirm(s, get, lens, t, layer);
 }
@@ -375,8 +499,9 @@ pub fn layer<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Tokens, 
 /// The delete confirm, when open (the tree's and the phone's).
 pub fn confirm<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Tokens, layer: &mut Vec<El>) {
     let x = get(s);
-    if let Some(entry) = &x.tree.deleting {
-        ConfirmDialog::new(DELETE, model::explorer::delete_title(entry), model::explorer::delete_message(entry))
+    let targets = &x.tree.deleting;
+    if !targets.is_empty() {
+        ConfirmDialog::new(DELETE, model::explorer::delete_title(targets), model::explorer::delete_message(targets))
             .variant(ConfirmVariant::Danger)
             .confirm_label("Delete")
             .loading(x.tree.busy)
@@ -387,11 +512,15 @@ pub fn confirm<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Tokens
     }
 }
 
-/// `FileTreeContextMenuContent` for one entry: a folder's create items, Duplicate, Rename, Copy
-/// Path, Open in Terminal for a folder, then Delete.
-fn row_menu<S: 'static>(entry: &Entry, at: rune::PointerPress, lens: Lens<S>, hooks: Hooks<S>) -> Menu {
+/// `FileTreeContextMenuContent` for one entry: a folder's New File and New Folder; Copy, Cut,
+/// Paste (a folder, with something copied) and Duplicate, counted for a multi-selection; Rename
+/// (one row only) and Copy Path; Open in Terminal on a folder and the desktop's Open with
+/// External App and Show in File Manager; then Delete.
+fn row_menu<S: 'static>(tree: &model::explorer::Explorer, entry: &Entry, at: rune::PointerPress, lens: Lens<S>, hooks: Hooks<S>) -> Menu {
     let close = move |s: &mut S| lens(s).menu = None;
     let path = entry.path.clone();
+    let count = tree.selection.len();
+    let counted = |label: &str| if count > 1 { format!("{label} ({count})") } else { label.to_owned() };
     let mut menu = Menu::new(MENU).width(224.0).at(Some(at)).on_close(close);
     if entry.dir {
         let (file_in, folder_in) = (path.clone(), path.clone());
@@ -406,14 +535,28 @@ fn row_menu<S: 'static>(entry: &Entry, at: rune::PointerPress, lens: Lens<S>, ho
             }))
             .separator();
     }
-    let (renamed, copied, deleted, terminal, duplicated) = (path.clone(), path.clone(), path.clone(), path.clone(), path);
-    menu = menu
-        .item(MenuItem::new("Duplicate").icon(glyph("Files")).on_select(move |s: &mut S| {
+    let simple = move |event: fn() -> Event| {
+        move |s: &mut S| {
             close(s);
-            lens(s).step(Event::Duplicate(duplicated.clone()));
-        }))
+            lens(s).step(event());
+        }
+    };
+    menu = menu
+        .item(MenuItem::new(counted("Copy")).icon(glyph("Copy")).on_select(simple(|| Event::Copy)))
+        .item(MenuItem::new(counted("Cut")).icon(glyph("Scissors")).on_select(simple(|| Event::Cut)));
+    if entry.dir && tree.clipboard.is_some() {
+        let into = path.clone();
+        menu = menu.item(MenuItem::new("Paste").icon(glyph("ClipboardPaste")).on_select(move |s: &mut S| {
+            close(s);
+            lens(s).step(Event::Paste(Some(into.clone())));
+        }));
+    }
+    let (renamed, copied, deleted, terminal, external, revealed) = (path.clone(), path.clone(), path.clone(), path.clone(), path.clone(), path);
+    let rename = if count > 1 { "Rename (1 item)" } else { "Rename" };
+    menu = menu
+        .item(MenuItem::new(counted("Duplicate")).icon(glyph("Files")).on_select(simple(|| Event::DuplicateSelection)))
         .separator()
-        .item(MenuItem::new("Rename").icon(glyph("Edit")).on_select_tx(move |s: &mut S, tx: &mut Tx| {
+        .item(MenuItem::new(rename).icon(glyph("Edit")).disabled(count > 1).on_select_tx(move |s: &mut S, tx: &mut Tx| {
             close(s);
             act(s, lens, Event::StartRename(renamed.clone()), tx);
         }))
@@ -421,14 +564,30 @@ fn row_menu<S: 'static>(entry: &Entry, at: rune::PointerPress, lens: Lens<S>, ho
             close(s);
             tx.copy(copied.clone());
         }));
+    let open_external = hooks.open_external.filter(|_| !entry.dir);
+    if entry.dir || open_external.is_some() || hooks.reveal.is_some() {
+        menu = menu.separator();
+    }
     if entry.dir {
-        menu = menu.separator().item(MenuItem::new("Open in Terminal").icon(glyph("Terminal")).on_select(move |s: &mut S| {
+        menu = menu.item(MenuItem::new("Open in Terminal").icon(glyph("Terminal")).on_select(move |s: &mut S| {
             close(s);
             (hooks.open_terminal)(s, &terminal);
         }));
     }
-    menu.separator().item(MenuItem::new("Delete…").icon(glyph("Trash2")).destructive().on_select(move |s: &mut S| {
+    if let Some(open) = open_external {
+        menu = menu.item(MenuItem::new("Open with External App").icon(glyph("ExternalLink")).on_select(move |s: &mut S| {
+            close(s);
+            open(s, &external);
+        }));
+    }
+    if let Some(reveal) = hooks.reveal {
+        menu = menu.item(MenuItem::new("Show in File Manager").icon(glyph("FolderOpen")).on_select(move |s: &mut S| {
+            close(s);
+            reveal(s, &revealed);
+        }));
+    }
+    menu.separator().item(MenuItem::new(format!("{}…", counted("Delete"))).icon(glyph("Trash2")).destructive().on_select(move |s: &mut S| {
         close(s);
-        lens(s).step(Event::RequestDelete(deleted.clone()));
+        lens(s).step(Event::RequestDeleteSelection(Some(deleted.clone())));
     }))
 }

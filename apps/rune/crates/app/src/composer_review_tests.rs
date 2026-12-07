@@ -34,18 +34,20 @@ fn mention_labels(s: &mut crate::State, host: &Host) -> Vec<String> {
 }
 
 #[test]
-fn a_pasted_image_over_10_mb_is_refused_as_too_large() {
+fn a_pasted_image_over_10_mb_is_refused_as_an_image_too_large() {
     let (mut s, host) = chat();
     assert!(s.composer_paste(&host, &png(MAX_IMAGE_BYTES + 1)));
     assert!(s.draft(&host).is_none_or(|d| d.attachments.is_empty()));
-    assert_eq!(toasts(&s), ["File too large"]);
+    assert_eq!(toasts(&s), ["Image too large (max 10 MB)"], "`handlePaste`'s own toast");
     assert!(s.composer_paste(&host, &png(MAX_IMAGE_BYTES)));
     assert_eq!(s.draft(&host).map(|d| d.attachments.len()), Some(1), "10 MB itself is allowed");
 }
 
 #[test]
-fn an_agent_without_image_prompts_refuses_a_pasted_image() {
+fn an_agent_without_image_prompts_refuses_a_pasted_image_on_the_web() {
     let (mut s, host) = chat();
+    // The web has no temp file to link the image by path (the desktop's is in composer_attach_tests).
+    s.composer.attach.no_temp_files = true;
     s.chat.acp.agents.insert("agent-1".into(), json!({ "capabilities": { "promptCapabilities": { "image": false } } }));
     assert!(s.composer_paste(&host, &png(64)));
     assert!(s.draft(&host).is_none_or(|d| d.attachments.is_empty()));
@@ -62,6 +64,9 @@ fn a_launch_with_an_image_for_an_agent_without_images_keeps_the_draft() {
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
     s.composer.launching = Some(crate::launch::Launch {
         project_id: "p-a".into(),
+        pane: None,
+        spawn: serde_json::Value::Null,
+        worktree_progress: None, worktree: None, handoff: None,
         cwd: "/w/alpha".into(),
         config_id: "cfg".into(),
         send: ui::composer::Send::Blocks {
@@ -72,7 +77,14 @@ fn a_launch_with_an_image_for_an_agent_without_images_keeps_the_draft() {
     let sent = s.sync.sent.len();
     s.launch_spawned(Ok(Some(json!({ "agentId": "agent-9", "capabilities": { "promptCapabilities": { "image": false } }, "authMethods": [], "hostAuthReady": false }))));
     assert!(s.composer.launching.is_none());
-    assert_eq!(s.sync.sent.len(), sent, "no session is created");
+    let kinds: Vec<_> = s.sync.sent[sent..]
+        .iter()
+        .filter_map(|c| match c {
+            client::ws::Command::Call { kind, payload, .. } => Some((*kind, payload["agentId"].clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(kinds, [(troupe_protocol::ws::WsRequestType::KillAgent, json!("agent-9"))], "no session is created, and the agent is killed");
     assert_eq!(toasts(&s), [NO_IMAGES]);
     assert!(s.chat.acp.agents.contains_key("agent-9"), "the spawn reply registers the agent");
 }
@@ -118,6 +130,9 @@ fn the_launcher_draft_takes_no_edits_while_its_chat_starts() {
     s.draft_mut(&host).edit.insert("go");
     s.composer.launching = Some(crate::launch::Launch {
         project_id: "p-a".into(),
+        pane: None,
+        spawn: serde_json::Value::Null,
+        worktree_progress: None, worktree: None, handoff: None,
         cwd: "/w/alpha".into(),
         config_id: "cfg".into(),
         send: ui::composer::Send::Text { text: "go".into() },

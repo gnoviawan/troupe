@@ -69,6 +69,13 @@ const DIFF_ADDED_BORDER_DARK = '0.69 0.135 153'
 const GLOW_GREEN_COMPONENTS = '0.72 0.192 149.5'
 const GLOW_BLUE_COMPONENTS = '0.625 0.187 259.7'
 const GLOW_PURPLE_COMPONENTS = '0.557 0.251 301.9'
+/**
+ * GitHub's "done" purple (merged PR, issue closed as completed): Primer
+ * `done.fg` per appearance. Mirrored so the GitHub tabs read like github.com;
+ * AA-shifted like the other text tokens.
+ */
+const GITHUB_DONE_LIGHT = '#8250df'
+const GITHUB_DONE_DARK = '#a371f7'
 
 /**
  * Text-only tokens whose lightness is shifted (hue kept) until they pass AA
@@ -81,7 +88,8 @@ export const TEXT_TOKENS = [
   '--primary',
   '--success',
   '--warning',
-  '--destructive'
+  '--destructive',
+  '--done'
 ] as const
 
 /**
@@ -152,7 +160,7 @@ function applyCssVariables(
   palette: ThemePalette,
   appearance: ThemeAppearance,
   chrome?: ThemeChrome
-): void {
+): string {
   const root = document.documentElement
   const baseNeutralSurface = chrome
     ? emittedSurface(chrome.background)
@@ -181,7 +189,8 @@ function applyCssVariables(
     '--primary': palette.primary,
     '--success': palette.success,
     '--warning': palette.warning,
-    '--destructive': palette.error
+    '--destructive': palette.error,
+    '--done': appearance === 'light' ? GITHUB_DONE_LIGHT : GITHUB_DONE_DARK
   }
   const readableTokens = Object.fromEntries(
     TEXT_TOKENS.map((token) => [token, readable(readableSources[token])])
@@ -192,6 +201,7 @@ function applyCssVariables(
   const accentFill = brandFill ?? solidFillComponents(palette.accent)
   const successFill = solidFillComponents(palette.success)
   const destructiveFill = solidFillComponents(palette.error)
+  const doneFill = solidFillComponents(readableSources['--done'])
   const primaryForeground = brandFill
     ? '1 0 0'
     : appearance === 'light'
@@ -231,6 +241,8 @@ function applyCssVariables(
     '--destructive-foreground': '1 0 0',
     '--success-foreground': '1 0 0',
     '--success-fill': successFill,
+    '--done-fill': doneFill,
+    '--done-foreground': '1 0 0',
     '--connection': hexToOklchComponents(palette.info),
     '--warning-foreground': fillInkComponents(warningFillHex),
     ...readableTokens,
@@ -280,6 +292,7 @@ function applyCssVariables(
   }
 
   applyDocumentAppearance(appearance)
+  return tintedNeutralSurface.emittedHex
 }
 
 export function paletteToXtermTheme(
@@ -354,35 +367,32 @@ function suppressTransitionsForThemeSwap(): void {
 
 /**
  * Phone browsers colour the status bar and browser chrome from
- * `<meta name="theme-color">`. The app switches themes with CSS variables, not
- * the OS setting, so the tag follows the applied `--background` (the colour at
- * the very top of the app). Read through a 1px canvas so any CSS colour space
- * (oklch) lands as plain sRGB hex, which every browser's chrome accepts.
+ * `<meta name="theme-color">`. Initial HTML carries per-scheme media tags so
+ * first paint matches the OS scheme; once Troupe applies an explicit theme,
+ * collapse them to one unconditional tag holding the exact sRGB hex of
+ * `--background` (no layout reflow or 2D canvas needed).
  */
-function syncThemeColorMeta(): void {
-  if (typeof document === 'undefined' || !document.body) return
-  const background = getComputedStyle(document.body).backgroundColor
-  if (!background) return
-  let hex: string | null = null
-  try {
-    const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
-    if (ctx) {
-      ctx.fillStyle = background
-      ctx.fillRect(0, 0, 1, 1)
-      const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data
-      hex = `#${[r, g, b].map((v) => (v ?? 0).toString(16).padStart(2, '0')).join('')}`
-    }
-  } catch {
-    // No 2D canvas (tests, locked-down webviews): keep the tag as it is.
+function syncThemeColorMeta(backgroundHex: string): void {
+  if (
+    typeof document === 'undefined' ||
+    !document.head ||
+    typeof document.querySelectorAll !== 'function' ||
+    !backgroundHex
+  ) {
+    return
   }
-  if (!hex) return
-  let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
-  if (!meta) {
-    meta = document.createElement('meta')
-    meta.name = 'theme-color'
-    document.head.append(meta)
+  const metas = Array.from(document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]'))
+  let primary = metas[0] ?? null
+  for (let i = 1; i < metas.length; i += 1) {
+    metas[i]?.remove()
   }
-  meta.content = hex
+  if (!primary) {
+    primary = document.createElement('meta')
+    primary.name = 'theme-color'
+    document.head.append(primary)
+  }
+  primary.removeAttribute('media')
+  primary.content = backgroundHex
 }
 
 /** Apply theme to document, terminals, and notify editors (instant, no persistence). */
@@ -393,9 +403,9 @@ export function applyColorTheme(themeId: string): void {
   const xtermTheme = paletteToXtermTheme(variant.palette, theme.appearance, variant.chrome)
 
   suppressTransitionsForThemeSwap()
-  applyCssVariables(variant.palette, theme.appearance, variant.chrome)
+  const backgroundHex = applyCssVariables(variant.palette, theme.appearance, variant.chrome)
   applyTerminalThemes(xtermTheme)
-  syncThemeColorMeta()
+  syncThemeColorMeta(backgroundHex)
   lastAppliedThemeId = theme.id
   dispatchThemeChanged({ themeId: theme.id, syntax })
 }

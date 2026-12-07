@@ -9,9 +9,19 @@
 //! A connection without [`Capabilities::write`] is *view-only*: it may read,
 //! ping, subscribe and write `device/<its deviceId>/…` store keys, and every
 //! other mutation is refused with the stable `forbidden` code.
+//!
+//! [`Capabilities::host_local`] is the narrower grant for requests that act
+//! with the host's own credentials: a `/ws` connection from a loopback peer,
+//! on a token-gated host that does not deny writes, whose upgrade names no
+//! proxy ([`PROXY_HEADERS`]), and that presented the host-local credential
+//! (`web::host_local`) at `authenticate`. `--allow-remote-writes` never
+//! grants it.
 
 use std::net::SocketAddr;
 
+use axum::http::HeaderMap;
+
+use crate::web::host_policy::{self, RemotePolicy};
 use crate::web::ws::{AppState, ClientIdentity};
 
 /// Which WebSocket carrier a connection arrived on.
@@ -70,6 +80,9 @@ pub enum WriteDecision {
     DeniedSharedLive,
     /// Non-loopback peer without the opt-in.
     DeniedRemotePeer,
+    /// Administrator policy caps remote access at view-only and this
+    /// connection did not prove it is the host-local desktop channel.
+    DeniedAdminPolicy,
 }
 
 impl WriteDecision {
@@ -90,6 +103,9 @@ impl WriteDecision {
             Self::DeniedRemotePeer => Some(format!(
                 "write routes are localhost-only (peer {peer} is not loopback)"
             )),
+            Self::DeniedAdminPolicy => {
+                Some("administrator policy makes this connection read-only".to_string())
+            }
         }
     }
 }
@@ -97,11 +113,33 @@ impl WriteDecision {
 /// THE remote-write predicate. Deployment-mode deny comes first: the desktop
 /// shared-live host binds localhost and a cloudflared quick-tunnel forwards
 /// public traffic to it from a loopback source, so `is_loopback()` cannot
-/// tell a tunnelled browser from a genuine local caller.
+/// tell a tunnelled browser from a genuine local caller. The administrator
+/// policy is part of the decision itself: under `view-only` (or the stronger
+/// `off`) a loopback peer is not enough — only a connection that proved the
+/// host-local desktop credential may write.
 #[must_use]
 pub fn write_decision(peer: SocketAddr, flags: WriteFlags) -> WriteDecision {
+    write_decision_with_policy(peer, flags, host_policy::current(), false)
+}
+
+/// The write predicate with the policy and host-local proof explicit. Production
+/// callers use [`write_decision`]; socket authentication uses this after it has
+/// verified the host-local credential, and tests use it to exercise policies
+/// without mutating the process-wide startup value. `host_local_proof` is
+/// honored only for a loopback peer, never as a way to admit a remote address.
+#[must_use]
+pub(crate) fn write_decision_with_policy(
+    peer: SocketAddr,
+    flags: WriteFlags,
+    remote_policy: RemotePolicy,
+    host_local_proof: bool,
+) -> WriteDecision {
     if flags.shared_live_writes_denied {
         return WriteDecision::DeniedSharedLive;
+    }
+    let host_local_proof = host_local_proof && peer.ip().is_loopback();
+    if remote_policy.forces_view_only() && !host_local_proof {
+        return WriteDecision::DeniedAdminPolicy;
     }
     if peer.ip().is_loopback() {
         WriteDecision::Allowed
@@ -119,6 +157,9 @@ pub struct Capabilities {
     pub carrier: Carrier,
     /// May mutate host state (otherwise view-only).
     pub write: bool,
+    /// Runs on the host as the server's user and may act with the host's own
+    /// credentials (see the module doc).
+    pub host_local: bool,
 }
 
 impl Capabilities {
@@ -128,6 +169,7 @@ impl Capabilities {
         Self {
             carrier,
             write: false,
+            host_local: false,
         }
     }
 
@@ -136,7 +178,21 @@ impl Capabilities {
     /// carrier only — never a token).
     #[must_use]
     pub fn resolve(carrier: Carrier, peer: SocketAddr, flags: WriteFlags) -> Self {
-        let decision = write_decision(peer, flags);
+        Self::resolve_with_policy(carrier, peer, flags, host_policy::current(), false)
+    }
+
+    fn resolve_with_policy(
+        carrier: Carrier,
+        peer: SocketAddr,
+        flags: WriteFlags,
+        remote_policy: RemotePolicy,
+        host_local_proof: bool,
+    ) -> Self {
+        // The Tauri `ipc::Channel` never crosses a network socket; it is the
+        // desktop host channel by construction. Network carriers need the
+        // host-local credential proof instead.
+        let host_local_proof = host_local_proof || carrier == Carrier::Ipc;
+        let decision = write_decision_with_policy(peer, flags, remote_policy, host_local_proof);
         match decision {
             WriteDecision::Allowed => {}
             WriteDecision::AdmittedByOptIn => tracing::warn!(
@@ -145,7 +201,9 @@ impl Capabilities {
                 peer = %peer,
                 "connection granted write capability (--allow-remote-writes)",
             ),
-            WriteDecision::DeniedSharedLive | WriteDecision::DeniedRemotePeer => tracing::info!(
+            WriteDecision::DeniedSharedLive
+            | WriteDecision::DeniedRemotePeer
+            | WriteDecision::DeniedAdminPolicy => tracing::info!(
                 target: "termul::web::capabilities",
                 carrier = carrier.as_str(),
                 peer = %peer,
@@ -156,8 +214,62 @@ impl Capabilities {
         Self {
             carrier,
             write: decision.is_allowed(),
+            host_local: false,
         }
     }
+}
+
+/// Headers a reverse proxy or tunnel adds to a forwarded request. Their
+/// presence on a loopback upgrade means the client is somewhere else.
+/// Defense in depth behind the host-local credential: nginx adds none of
+/// them by default.
+pub const PROXY_HEADERS: [&str; 11] = [
+    "forwarded",
+    "via",
+    "x-forwarded-for",
+    "x-forwarded-host",
+    "x-forwarded-proto",
+    "x-real-ip",
+    "x-client-ip",
+    "true-client-ip",
+    "cf-connecting-ip",
+    "cf-ray",
+    "tailscale-user-login",
+];
+
+/// Whether `headers` carry any of [`PROXY_HEADERS`].
+#[must_use]
+pub fn names_a_proxy(headers: &HeaderMap) -> bool {
+    PROXY_HEADERS.iter().any(|name| headers.contains_key(*name))
+}
+
+/// The identity used for pairing-attempt rate limits. A managed cloudflared
+/// tunnel reaches the host from loopback, so the socket address alone shares
+/// one bucket across every tunnel client. Only while that child is attached
+/// may a loopback request's `cf-connecting-ip` be treated as edge-supplied;
+/// without the tunnel the header is client-controlled, and the generic
+/// forwarding headers (`x-forwarded-for`, `x-real-ip`) are never edge proof
+/// here. A non-loopback peer is already the real client and its spoofed
+/// forwarding headers are ignored.
+#[must_use]
+pub fn rate_limit_peer(
+    peer: SocketAddr,
+    headers: &HeaderMap,
+    cloudflared_tunnel_active: bool,
+) -> String {
+    if peer.ip().is_loopback() && cloudflared_tunnel_active {
+        let header_ip = |name: &str| {
+            headers
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.split(',').next())
+                .and_then(|value| value.trim().parse::<std::net::IpAddr>().ok())
+        };
+        if let Some(ip) = header_ip("cf-connecting-ip") {
+            return ip.to_string();
+        }
+    }
+    peer.ip().to_string()
 }
 
 /// Everything needed to resolve [`Capabilities`] at `authenticate`, captured
@@ -167,6 +279,12 @@ pub struct CapabilityPolicy {
     pub carrier: Carrier,
     pub peer: SocketAddr,
     pub flags: WriteFlags,
+    /// The host requires the bearer token at `authenticate`.
+    pub token_gated: bool,
+    /// The upgrade carried a [`PROXY_HEADERS`] header.
+    pub proxied: bool,
+    /// The administrator policy pinned for this connection.
+    pub remote_policy: RemotePolicy,
 }
 
 impl CapabilityPolicy {
@@ -177,13 +295,77 @@ impl CapabilityPolicy {
             carrier,
             peer,
             flags: WriteFlags::from_state(state),
+            token_gated: state.web_auth.is_some(),
+            proxied: false,
+            remote_policy: host_policy::current(),
         }
     }
 
-    /// Resolve the connection's capabilities (called once, at authenticate).
+    /// The same policy for an upgrade that did (`true`) or did not carry a
+    /// proxy header.
     #[must_use]
-    pub fn resolve(&self) -> Capabilities {
-        Capabilities::resolve(self.carrier, self.peer, self.flags)
+    pub const fn through_proxy(mut self, proxied: bool) -> Self {
+        self.proxied = proxied;
+        self
+    }
+
+    /// Resolve the connection's capabilities (called once, at authenticate).
+    /// `host_credential`: the client presented the host-local credential.
+    #[must_use]
+    pub fn resolve(&self, host_credential: bool) -> Capabilities {
+        self.resolve_with_policy(host_credential, self.remote_policy)
+    }
+
+    /// Resolve with an explicit administrator policy. The host-local credential
+    /// is proof of the desktop channel for WRITE purposes on either socket
+    /// carrier; the narrower `host_local` privilege still exists only on `/ws`.
+    #[must_use]
+    pub(crate) fn resolve_with_policy(
+        &self,
+        host_credential: bool,
+        remote_policy: RemotePolicy,
+    ) -> Capabilities {
+        let host_proof = host_credential
+            && self.token_gated
+            && !self.proxied
+            && self.peer.ip().is_loopback()
+            && !self.flags.shared_live_writes_denied;
+        let mut capabilities = Capabilities::resolve_with_policy(
+            self.carrier,
+            self.peer,
+            self.flags,
+            remote_policy,
+            host_proof,
+        );
+        if !host_credential || self.carrier != Carrier::Ws {
+            return capabilities;
+        }
+        let refusal = if !self.token_gated {
+            Some("the host is not token-gated")
+        } else if self.proxied {
+            Some("the upgrade carried a proxy header")
+        } else if !host_proof {
+            Some("the peer is not a direct loopback writer")
+        } else {
+            None
+        };
+        capabilities.host_local = refusal.is_none();
+        match refusal {
+            None => tracing::info!(
+                target: "termul::web::capabilities",
+                carrier = self.carrier.as_str(),
+                peer = %self.peer,
+                "connection is host-local",
+            ),
+            Some(reason) => tracing::warn!(
+                target: "termul::web::capabilities",
+                carrier = self.carrier.as_str(),
+                peer = %self.peer,
+                reason,
+                "host-local credential presented but refused",
+            ),
+        }
+        capabilities
     }
 }
 
@@ -211,6 +393,10 @@ pub enum Requirement {
     DeviceStore,
     /// Every other mutation: needs [`Capabilities::write`].
     Write,
+    /// Acts with the host's own credentials or changes who can reach the
+    /// host (the SSH requests, the remote access controls): needs
+    /// [`Capabilities::host_local`].
+    HostLocal,
 }
 
 /// Classify a `/ws` request type. Allow-list of the view-level types; every
@@ -220,6 +406,17 @@ pub enum Requirement {
 pub fn ws_requirement(request_type: &str) -> Requirement {
     match request_type {
         "authenticate"
+        | "get_auth_status"
+        // Trust administration is narrower than write and is authorized
+        // explicitly by its handler (approved full-control or host-local).
+        | "pairing.create"
+        | "push.config"
+        | "push.subscribe"
+        | "push.unsubscribe"
+        | "devices.list"
+        | "devices.revoke"
+        | "devices.approve"
+        | "devices.reject"
         | "ping"
         | "subscribe"
         // The watches (projects, chat history, agents, file changes, store
@@ -252,8 +449,23 @@ pub fn ws_requirement(request_type: &str) -> Requirement {
         | "store_read"
         | "mark_chat_read" => Requirement::View,
         "store_write" | "store_delete" => Requirement::DeviceStore,
+        t if crate::web::ws::SSH_WS_REQUESTS.contains(&t)
+            || crate::web::ws::LISTENERS_WS_REQUESTS.contains(&t) =>
+        {
+            Requirement::HostLocal
+        }
         _ => Requirement::Write,
     }
+}
+
+/// [`ws_requirement`] for one request: watching `ssh` is host-local, because
+/// its frames name SSH hosts, remote paths and host keys.
+#[must_use]
+pub fn ws_request_requirement(request_type: &str, payload: &serde_json::Value) -> Requirement {
+    if request_type == "watch" && payload["watch"] == "ssh" {
+        return Requirement::HostLocal;
+    }
+    ws_requirement(request_type)
 }
 
 /// Whether `caps` may run a `/ws` request of `request_type` whose payload is
@@ -265,9 +477,10 @@ pub fn ws_request_permitted(
     caps: Capabilities,
     identity: Option<&ClientIdentity>,
 ) -> bool {
-    match ws_requirement(request_type) {
+    match ws_request_requirement(request_type, payload) {
         Requirement::View => true,
         Requirement::Write => caps.write,
+        Requirement::HostLocal => caps.host_local,
         Requirement::DeviceStore => {
             caps.write
                 || payload["key"]
@@ -293,6 +506,7 @@ pub fn terminal_request_is_view(request_type: &str) -> bool {
     matches!(
         request_type,
         "authenticate"
+            | "get_auth_status"
             | "attach"
             | "detach"
             | "get_cwd"

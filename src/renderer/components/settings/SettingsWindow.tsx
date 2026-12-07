@@ -120,9 +120,17 @@ export function SettingsWindow({
         <motion.div
           ref={windowRef}
           tabIndex={-1}
-          initial={{ opacity: 0, y: rise }}
-          animate={{ opacity: 1, y: 0, transition: { duration: 0.2, ease: EASE_OUT } }}
-          exit={{ opacity: 0, y: rise, transition: { duration: 0.15, ease: EASE_OUT } }}
+          initial={{ opacity: 0, transform: `translateY(${rise}px)` }}
+          animate={{
+            opacity: 1,
+            transform: 'translateY(0px)',
+            transition: { duration: 0.2, ease: EASE_OUT }
+          }}
+          exit={{
+            opacity: 0,
+            transform: `translateY(${rise}px)`,
+            transition: { duration: 0.15, ease: EASE_OUT }
+          }}
           className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-background focus:outline-none"
           role="dialog"
           aria-modal="true"

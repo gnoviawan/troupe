@@ -38,11 +38,12 @@ const SHARED_BRAND_TOKENS = {
  * Emboss on the primary fill: a dark outer hairline, a short drop, a white
  * top bevel and a dark bottom bevel. The bevels make the depth read on the
  * blue fill itself, so it works on both canvases. Hover lifts a little.
+ * Light draws its outer ring and drops in the light ink (#171717), not black.
  */
 const LIGHT_EMBOSS =
-  '0 0 0 0.5px #00000033, 0 1px 2px #00000026, 0 2px 4px -1px #0000001a, inset 0 1px 0 #ffffff47, inset 0 -1px 0 #00000026'
+  '0 0 0 0.5px #17171733, 0 1px 2px #17171726, 0 2px 4px -1px #1717171a, inset 0 1px 0 #ffffff47, inset 0 -1px 0 #00000026'
 const LIGHT_EMBOSS_HOVER =
-  '0 0 0 0.5px #0000003d, 0 1px 2px #0000002e, 0 3px 6px -1px #00000024, inset 0 1px 0 #ffffff52, inset 0 -1px 0 #0000002e'
+  '0 0 0 0.5px #1717173d, 0 1px 2px #1717172e, 0 3px 6px -1px #17171724, inset 0 1px 0 #ffffff52, inset 0 -1px 0 #0000002e'
 /**
  * Dark: a drop barely reads on the near-black canvas, so depth comes from a
  * brighter top bevel, a 2px bottom bevel and a faint white inner rim.

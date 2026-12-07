@@ -10,6 +10,7 @@
 import type { CanvasRef } from '@/lib/composer/canvas-tokens'
 import { basename } from '@/lib/path-basename'
 import { isComposerTriggerBoundary } from '@/lib/skill-tokens'
+import type { NoteColor } from '@/lib/thread-notes/note-model'
 
 export interface MentionToken {
   /** Index of the `@` in the composer value. */
@@ -83,6 +84,7 @@ export function isFolderMatch(m: MentionMatch): boolean {
 export type MentionPanel =
   | { kind: 'root' }
   | { kind: 'conversations' }
+  | { kind: 'notes' }
   | { kind: 'explorer'; dir: string }
   | { kind: 'canvas' }
 
@@ -94,12 +96,26 @@ export interface ConversationMatch {
   running: boolean
 }
 
+/** One note of the current chat, as the Notes panel of the menu lists it. */
+export interface NoteMatch {
+  noteId: string
+  title: string
+  /** "Excerpt", "Code excerpt" or "Note". */
+  kindLabel: string
+  author: string | null
+  createdAt: number
+  color: NoteColor
+  /** Excerpt and note text, for the filter. */
+  text: string
+}
+
 export type MentionRow =
-  | { kind: 'category'; target: 'conversations' | 'explorer' | 'canvas' }
+  | { kind: 'category'; target: 'conversations' | 'notes' | 'explorer' | 'canvas' }
   | { kind: 'use-folder'; match: MentionMatch }
   | { kind: 'file'; match: MentionMatch }
   | { kind: 'dir'; match: MentionMatch }
   | { kind: 'conversation'; conversation: ConversationMatch }
+  | { kind: 'note'; note: NoteMatch }
   | { kind: 'canvas-layer'; ref: CanvasRef; selection: boolean }
 
 export type DirListing =
@@ -148,6 +164,8 @@ export interface MentionMenuInput {
   matches: MentionMatch[]
   recents: MentionMatch[]
   conversations: ConversationMatch[]
+  /** The current chat's notes; the root lists a Notes category when there are any. */
+  notes?: NoteMatch[]
   listing?: DirListing
   /** True when the project's canvas is open: the root lists a Canvas category. */
   canvasAvailable?: boolean
@@ -158,6 +176,11 @@ export const MAX_ROOT_CONVERSATION_RESULTS = 5
 
 export const CONVERSATIONS_EMPTY_LABEL = 'No other chats in this project yet.'
 export const CONVERSATIONS_NO_MATCH_LABEL = 'No chats match. Try another title.'
+
+export const MAX_ROOT_NOTE_RESULTS = 5
+
+export const NOTES_EMPTY_LABEL = 'No notes in this chat yet.'
+export const NOTES_NO_MATCH_LABEL = 'No notes match. Try other words.'
 
 export const CANVAS_EMPTY_LABEL = 'Nothing on this canvas page yet.'
 export const CANVAS_NO_MATCH_LABEL = 'No layers match. Try another name.'
@@ -293,6 +316,27 @@ export function filterConversations(
   )
 }
 
+function noteItem(n: NoteMatch): MentionItem {
+  return {
+    key: `note:${n.noteId}`,
+    label: n.title,
+    description: n.kindLabel,
+    ignored: false,
+    row: { kind: 'note', note: n }
+  }
+}
+
+export function filterNotes(notes: NoteMatch[], filter: string): NoteMatch[] {
+  const q = filter.trim().toLowerCase()
+  if (q === '') return notes
+  return notes.filter(
+    (n) =>
+      n.title.toLowerCase().includes(q) ||
+      n.text.toLowerCase().includes(q) ||
+      (n.author?.toLowerCase().includes(q) ?? false)
+  )
+}
+
 function canvasSections(canvas: CanvasListing | undefined, filter: string): MentionSection[] {
   if (!canvas || canvas.status === 'loading') {
     return [{ id: 'canvas-status', notice: LISTING_LOADING_LABEL, items: [] }]
@@ -343,8 +387,21 @@ function canvasSections(canvas: CanvasListing | undefined, filter: string): Ment
 function categorySection(
   root: string,
   conversationCount: number,
-  canvasAvailable: boolean
+  canvasAvailable: boolean,
+  noteCount: number
 ): MentionSection {
+  const notes: MentionItem[] =
+    noteCount > 0
+      ? [
+          {
+            key: 'category:notes',
+            label: 'Notes',
+            description: `${noteCount} in this chat`,
+            ignored: false,
+            row: { kind: 'category', target: 'notes' }
+          }
+        ]
+      : []
   const canvas: MentionItem[] = canvasAvailable
     ? [
         {
@@ -366,6 +423,7 @@ function categorySection(
         ignored: false,
         row: { kind: 'category', target: 'conversations' }
       },
+      ...notes,
       {
         key: 'category:explorer',
         label: 'Explorer',
@@ -380,8 +438,13 @@ function categorySection(
 
 export function buildMentionSections(input: MentionMenuInput): MentionSection[] {
   const { panel, root, filter, matches, recents, conversations, listing } = input
+  const notes = input.notes ?? []
   const searching = filter.trim() !== ''
   if (panel.kind === 'canvas') return canvasSections(input.canvas, filter)
+  if (panel.kind === 'notes') {
+    const items = filterNotes(notes, filter).map(noteItem)
+    return items.length > 0 ? [{ id: 'notes', items }] : []
+  }
   if (panel.kind === 'conversations') {
     const items = filterConversations(conversations, filter).map(conversationItem)
     return items.length > 0 ? [{ id: 'conversations', items }] : []
@@ -390,22 +453,32 @@ export function buildMentionSections(input: MentionMenuInput): MentionSection[] 
     const hits = filterConversations(conversations, filter)
       .slice(0, MAX_ROOT_CONVERSATION_RESULTS)
       .map(conversationItem)
+    const noteHits = filterNotes(notes, filter).slice(0, MAX_ROOT_NOTE_RESULTS).map(noteItem)
     const files = searchSections(matches)
-    return hits.length > 0
-      ? [{ id: 'conversations', heading: 'Conversations', items: hits }, ...files]
-      : files
+    return [
+      ...(hits.length > 0 ? [{ id: 'conversations', heading: 'Conversations', items: hits }] : []),
+      ...(noteHits.length > 0 ? [{ id: 'notes', heading: 'Notes', items: noteHits }] : []),
+      ...files
+    ]
   }
   if (searching) return searchSections(matches)
   if (panel.kind === 'explorer') return explorerSections(panel.dir, root, recents, listing)
-  return [categorySection(root, conversations.length, input.canvasAvailable ?? false)]
+  return [categorySection(root, conversations.length, input.canvasAvailable ?? false, notes.length)]
+}
+
+/** "1 note" / "3 notes". */
+export function noteCountLabel(count: number): string {
+  return count === 1 ? '1 note' : `${count} notes`
 }
 
 export function mentionPanelHeader(
   panel: MentionPanel,
-  root: string
+  root: string,
+  noteCount = 0
 ): { title: string; crumb: string } | null {
   if (panel.kind === 'root') return null
   if (panel.kind === 'conversations') return { title: 'Conversations', crumb: '' }
+  if (panel.kind === 'notes') return { title: 'Notes', crumb: `· ${noteCountLabel(noteCount)}` }
   if (panel.kind === 'canvas') return { title: 'Canvas', crumb: '' }
   return { title: 'Explorer', crumb: relativeDir(root, panel.dir) }
 }

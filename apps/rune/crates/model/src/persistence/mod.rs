@@ -9,6 +9,7 @@
 //! the host store, wrapped as the web client wraps every value ([`stored`]).
 
 pub mod pane_tree;
+pub mod terminal_layout;
 
 use std::collections::BTreeSet;
 

@@ -61,10 +61,12 @@ export function WebTokenGateScreen(): React.JSX.Element {
   }
 
   return (
-    // `h-dvh` + its own scroller: the page root does not scroll, so with the
-    // on-screen keyboard open the Continue button must stay reachable here.
-    // `my-auto` centres the form and still lets it scroll when it does not fit.
-    <div className="flex h-dvh flex-col items-center overflow-y-auto overscroll-contain bg-background px-6 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+    // `fixed inset-0` + its own scroller: pins to the visible viewport instead
+    // of flowing inside `body` (`height: 100%; overflow: hidden`), so mobile
+    // Chrome's dynamic toolbar cannot clip the bottom and the Continue button
+    // stays reachable with the on-screen keyboard open. `my-auto` centres the
+    // form and still lets it scroll when it does not fit.
+    <div className="fixed inset-0 flex flex-col items-center overflow-y-auto overscroll-contain bg-background px-6 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))]">
       <form
         className="my-auto flex w-full max-w-sm flex-col gap-4"
         onSubmit={(event) => {

@@ -1,6 +1,7 @@
 import type { DetectedShells } from '@shared/types/ipc.types'
 import { useEffect, useMemo, useState } from 'react'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { ComuSection } from '@/components/settings/ComuPolicySettings'
 import { SettingsLayout } from '@/components/settings/SettingsLayout'
 import { SettingsWindow } from '@/components/settings/SettingsWindow'
 import {
@@ -27,6 +28,7 @@ import { AboutSection } from './app-preferences/about-section'
 import { AiAgentsSection } from './app-preferences/ai-agents-section'
 import { BrowserSection } from './app-preferences/browser-section'
 import { appPrefCategories, appPrefSearchIndex } from './app-preferences/categories'
+import { ExperimentalSection } from './app-preferences/experimental-section'
 import { McpServersSection } from './app-preferences/mcp-servers-section'
 import { PreferencesSection } from './app-preferences/preferences-section'
 import { ProviderSection } from './app-preferences/provider-section'
@@ -35,6 +37,7 @@ import { SkillsSection } from './app-preferences/skills-section'
 import { SubagentsSection } from './app-preferences/subagents-section'
 import { TerminalProfilesSection } from './app-preferences/terminal-profiles-section'
 import { TerminalSection } from './app-preferences/terminal-section'
+import { TroupeMcpSection } from './app-preferences/troupe-mcp-section'
 
 export function AppPreferencesModal(): React.JSX.Element {
   const isOpen = useSettingsModalStore((state) => state.view === 'app')
@@ -165,12 +168,15 @@ export function AppPreferencesModal(): React.JSX.Element {
           <ProviderSection />
           <McpServersSection />
           <BrowserSection />
+          <ComuSection />
+          <TroupeMcpSection />
           <ShortcutsSection
             shortcuts={shortcuts}
             updateShortcut={updateShortcut}
             resetShortcut={resetShortcut}
             setIsResetShortcutsDialogOpen={setIsResetShortcutsDialogOpen}
           />
+          <ExperimentalSection />
           <AboutSection onResetAll={() => setIsResetDialogOpen(true)} />
         </SettingsLayout>
       </SettingsWindow>

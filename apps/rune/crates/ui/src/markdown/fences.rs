@@ -74,14 +74,14 @@ pub(crate) fn fence_marker(trimmed: &str) -> Option<(u8, usize)> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct Fence {
+pub(crate) struct Fence {
     ch: u8,
     len: usize,
 }
 
 /// A CommonMark fence line: at most three spaces, then three or more backticks or tildes. A
 /// backtick fence's info string has no backtick. Returns the fence and the text after the run.
-fn parse_fence(line: &str) -> Option<(Fence, &str)> {
+pub(crate) fn parse_fence(line: &str) -> Option<(Fence, &str)> {
     let indent = line.bytes().take_while(|&b| b == b' ').count();
     if indent > 3 {
         return None;
@@ -102,7 +102,7 @@ fn parse_fence(line: &str) -> Option<(Fence, &str)> {
     Some((Fence { ch, len }, after))
 }
 
-fn closes(line: &str, open: Fence) -> bool {
+pub(crate) fn closes(line: &str, open: Fence) -> bool {
     parse_fence(line).is_some_and(|(f, after)| f.ch == open.ch && f.len >= open.len && after.trim().is_empty())
 }
 

@@ -1,7 +1,7 @@
-//! Starting a chat from the launcher's composer (`AgentLauncher.launch`): spawn the picked
-//! agent for the project, create a session in the project's folder, open its tab, then send
-//! the draft through `model::acp` as a chat's composer does. The model's launch slice (warm
-//! sessions, configs) is a later R6a unit; until then the app runs these three commands.
+//! Starting a chat from the launcher's composer (`AgentLauncher.launch`): take the warm
+//! session the launcher prepared in the project folder (`claimPreparedChat`), or else spawn the
+//! picked agent and create a session, then open its tab and send the draft through
+//! `model::acp` as a chat's composer does.
 
 use model::acp::Event;
 use model::acp::prompt::SendOptions;
@@ -12,7 +12,32 @@ use ui::composer::field;
 
 use crate::State;
 use crate::composer::Host;
+use crate::new_chat::{QUICK, QuickView};
 use crate::sync::Pending;
+
+/// Request ids the launch holds take, apart from any other caller's.
+const LAUNCH_HOLD_BASE: u64 = 0x4C41_0000_0000;
+/// The request id of a Send's claim of the launcher's warm session (`claimPreparedChat`).
+const LAUNCH_CLAIM: u64 = 0x4C43_0000_0000;
+/// How long a first prompt waits on the launcher's picks before it goes anyway.
+const LAUNCH_HOLD_TIMEOUT_S: f64 = 30.0;
+
+/// The launcher's placeholder while its chat starts.
+pub(crate) const STARTING: &str = "Starting the chat…";
+/// The launcher's placeholder while another launcher's chat starts: one launch runs at a time.
+pub(crate) const STARTING_ELSEWHERE: &str = "Another chat is starting…";
+/// What a Send says while a launch runs.
+const STILL_STARTING: &str = "A chat is still starting";
+
+/// A new chat's first prompt, held until the launcher's model and option picks are applied
+/// (`AgentLauncher` awaits `applyPendingLauncherOptions` before it sends).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct LaunchHold {
+    pub session_id: String,
+    /// The send, once the launch reached it.
+    pub send: Option<Send>,
+    pub since: f64,
+}
 
 /// A launch in flight: the draft's send, waiting for its session.
 #[derive(Clone, Debug, PartialEq)]
@@ -22,17 +47,57 @@ pub struct Launch {
     pub config_id: String,
     pub cwd: String,
     pub send: Send,
+    /// The pane the launcher covered: the new chat's tab lands there.
+    pub pane: Option<String>,
+    /// The `spawn_agent` payload, sent once the checkout is ready.
+    pub spawn: Value,
+    /// The progress id of the worktree this launch made: its chat shows the card.
+    pub worktree_progress: Option<String>,
+    /// The worktree the chat runs in (New or Existing worktree): `session/new` links it.
+    pub worktree: Option<LaunchWorktree>,
+    /// A GitHub hand-off's own part (`runGithubHandoff`); None for the launcher's Send.
+    pub handoff: Option<Box<crate::github_handoff::HandoffLaunch>>,
+}
+
+/// A launch's worktree, sent as `worktreePath` and `worktreeBranch` (`PrepareLaunchWorktreeResult`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LaunchWorktree {
+    pub path: String,
+    pub branch: String,
+}
+
+impl Launch {
+    /// A quick chat: no project, a folder the host mints.
+    pub fn quick(&self) -> bool {
+        self.project_id == QUICK
+    }
 }
 
 impl State {
     pub(crate) fn launch_from(&mut self, host: &Host) {
         let Host::Launcher(project_id) = host else { return };
-        if self.composer.launching.is_some() || !self.launcher_ready(project_id) {
+        if self.composer.launching.is_some() {
+            // One launch at a time: say so instead of dropping the Send.
+            log::info!("[launch] a Send waits: another launch runs");
+            self.toasts.push(self.now, ui::overlay::ToastKind::Info, STILL_STARTING, Some("Send again once it opens."));
             return;
         }
+        if !self.launcher_ready(project_id) {
+            return;
+        }
+        let token_text = self.draft(host).map(|d| field::doc_of(&d.edit).display_text()).unwrap_or_default();
+        if !self.skills_ready_for(host, &token_text) {
+            return;
+        }
+        let chats = match self.mention_contexts(host, &token_text) {
+            crate::composer_mention_contexts::MentionContexts::Ready(chats) => chats,
+            crate::composer_mention_contexts::MentionContexts::Waiting => return,
+        };
         let Some(draft) = self.draft(host) else { return };
         let doc = field::doc_of(&draft.edit);
-        let send = match ui::composer::compose(&doc, &[], None, &draft.attachments) {
+        // A skill pill keeps only its name in the field: its path comes from the skills list.
+        let skills = self.skill_paths(host);
+        let send = match ui::composer::compose(&doc, &skills, chats.as_ref(), &draft.attachments) {
             Ok(Some(send)) => send,
             Ok(None) => return,
             Err(e) => {
@@ -50,7 +115,7 @@ impl State {
             self.toast_error("No agent to start", "Add an agent in Settings first.");
             return;
         };
-        let cwd = self
+        let root = self
             .projects
             .store
             .projects
@@ -58,30 +123,132 @@ impl State {
             .find(|p| &p.id == project_id)
             .and_then(|p| p.path.clone())
             .unwrap_or_default();
+        // The Workspace pick: the project folder, a listed worktree, or a new one made first.
+        let checkout = match self.launch_checkout(project_id) {
+            Ok(checkout) => checkout,
+            Err(why) => {
+                self.toast_error(&why, "");
+                return;
+            }
+        };
+        let (cwd, worktree) = match &checkout {
+            crate::worktree_launch::Checkout::Existing { path, branch } => {
+                (path.clone(), Some(LaunchWorktree { path: path.clone(), branch: branch.clone() }))
+            }
+            _ => (root.clone(), None),
+        };
+        // A new launch replaces the failed worktree card the launcher showed.
+        self.clear_failed_launch_card(project_id);
         log::info!("[launch] starting {config_id} in {project_id}");
-        self.composer.launching = Some(Launch {
-            project_id: project_id.clone(),
-            config_id,
-            cwd,
-            send,
+        let quick = project_id == QUICK;
+        let pane = (!quick).then(|| {
+            self.workspace
+                .launcher_pane()
+                .map_or_else(|| self.workspace.tree().active_pane_id.clone(), str::to_owned)
         });
-        self.command(
-            WsRequestType::SpawnAgent,
-            json!({ "config": config, "projectId": project_id }),
-            Pending::LaunchSpawn,
-        );
+        // A quick chat's agent is keyed by no project (`QUICK_CHAT_AGENT_CWD`).
+        let spawn = if quick {
+            json!({ "config": config })
+        } else {
+            json!({ "config": config, "projectId": project_id })
+        };
+        let launch = Launch { project_id: project_id.clone(), config_id, cwd, send, pane, spawn, worktree_progress: None, worktree, handoff: None };
+        self.composer.launch_chats = chats;
+        // The project folder's warm session becomes the chat, as `AgentLauncher` claims it
+        // before `launchChat`: starting another agent would leave the warm one idle.
+        if !quick
+            && matches!(checkout, crate::worktree_launch::Checkout::Current)
+            && let Some((session_id, agent_id)) = self.claim_warm_chat(&launch)
+        {
+            log::info!("[launch] chat {session_id} on warm agent {agent_id}");
+            self.install_claimed_chat(&session_id, &launch);
+            // The send already carries the contexts; a later relink must not reuse them.
+            self.composer.launch_chats = None;
+            return self.open_launched_chat(session_id, launch);
+        }
+        self.composer.launching = Some(launch);
+        if quick && self.new_chat.quick == Some(QuickView::Launcher) {
+            // The quick view moves to the starting chat, as `launchChat` opens its placeholder.
+            self.new_chat.quick = Some(QuickView::Starting);
+        }
+        self.composer.launch_seq += 1;
+        if let crate::worktree_launch::Checkout::New(base) = checkout {
+            return self.begin_launch_worktree(&root, &base, None);
+        }
+        self.launch_spawn();
+    }
+
+    /// Starts the launch's agent once its checkout is ready.
+    pub(crate) fn launch_spawn(&mut self) {
+        let Some(spawn) = self.composer.launching.as_ref().map(|l| l.spawn.clone()) else { return };
+        self.command(WsRequestType::SpawnAgent, spawn, Pending::LaunchSpawn(self.composer.launch_seq));
+    }
+
+    /// The user called the launch off before its chat started (`LaunchAbort`): its draft stays,
+    /// and its late replies are dropped, the agent they name killed
+    /// ([`Self::cancelled_launch_replied`]).
+    pub(crate) fn cancel_launch(&mut self, reason: &str) {
+        self.composer.launch_chats = None;
+        let Some(launch) = self.composer.launching.take() else {
+            return;
+        };
+        if let Some(c) = self.worktrees.launch.take() {
+            self.worktrees.ops.remove(&c.progress);
+            match c.path {
+                // Made, its `.worktree-include` copy in flight: it goes (`removeLaunchWorktree`).
+                Some(path) => self.remove_launch_worktree(&c.project, &c.root, &path),
+                // Still being made: its late reply removes it.
+                None => {
+                    self.worktrees.abandoned.insert(c.progress, (c.project, c.root));
+                }
+            }
+        } else if let (Some(_), Some(w)) = (&launch.worktree_progress, &launch.worktree) {
+            // The launch made this worktree and its agent had not started a chat in it.
+            let root = self.project_by_id(&launch.project_id).and_then(|p| p.path.clone()).unwrap_or_default();
+            self.remove_launch_worktree(&launch.project_id, &root, &w.path);
+        }
+        self.composer.launch_seq += 1;
+        log::info!("[launch] reason={reason} cancelled a launch that had not started");
+    }
+
+    /// A reply of a cancelled launch: the agent it spawned, or the one its session was created
+    /// on, is killed so it does not keep running with no chat.
+    pub(crate) fn cancelled_launch_replied(&mut self, agent_id: Option<String>, result: Result<Option<Value>, WsError>) {
+        let agent_id = agent_id.or_else(|| {
+            result
+                .as_ref()
+                .ok()
+                .and_then(|reply| reply.as_ref()?.get("agentId")?.as_str().map(str::to_owned))
+        });
+        match agent_id {
+            Some(agent_id) => {
+                log::info!("[launch] killed the agent of a cancelled launch");
+                self.acp_step(Event::KillAgent(agent_id));
+            }
+            None => log::info!("[launch] dropped the reply of a cancelled launch"),
+        }
     }
 
     /// A launch needs the saved agent read, and `project_id`'s own workspace tree showing, so
     /// the new tab lands in that project.
     pub(crate) fn launcher_ready(&self, project_id: &str) -> bool {
-        self.composer.picked_read && self.workspace.project() == Some(project_id)
+        self.composer.picked_read && (project_id == QUICK || self.workspace.project() == Some(project_id))
     }
 
     fn launch_failed(&mut self, step: &str, e: &WsError) {
         log::warn!("[launch] {step} failed: {}: {}", e.code, e.message);
-        self.composer.launching = None;
+        self.launch_ended();
         self.toast_error("Could not start the chat", &e.message);
+    }
+
+    /// A launch that did not start a chat: a quick chat's placeholder goes back to its
+    /// launcher, where the draft still is (`rollbackLaunchPlaceholder`).
+    pub(crate) fn launch_ended(&mut self) {
+        self.composer.launching = None;
+        self.composer.launch_chats = None;
+        if self.new_chat.quick == Some(QuickView::Starting) {
+            self.new_chat.quick = Some(QuickView::Launcher);
+        }
     }
 
     pub(crate) fn launch_spawned(&mut self, result: Result<Option<Value>, WsError>) {
@@ -93,7 +260,7 @@ impl State {
             reply.get("agentId").and_then(Value::as_str).map(str::to_owned),
             self.composer.launching.clone(),
         ) else {
-            self.composer.launching = None;
+            self.launch_ended();
             return log::warn!("[launch] the spawn reply names no agent");
         };
         // The spawn reply is the agent's registration (CAP-4): its capabilities decide images.
@@ -101,30 +268,63 @@ impl State {
             Ok(spawned) => self.acp_step(Event::AgentSpawned(spawned)),
             Err(e) => log::warn!("[launch] unreadable spawn reply for {agent_id}: {e}"),
         }
-        let image_capable = reply.pointer("/capabilities/promptCapabilities/image").and_then(Value::as_bool) == Some(true);
-        if sends_image(&launch.send) && !image_capable {
-            log::warn!("[launch] {agent_id} takes no images; the draft stays");
-            self.composer.launching = None;
-            self.toast_error(crate::composer_agents::NO_IMAGES, "");
+        let takes = |name: &str| reply.pointer(&format!("/capabilities/promptCapabilities/{name}")).and_then(Value::as_bool) == Some(true);
+        let mut launch = launch;
+        if sends_block(&launch.send, "image") && !takes("image") {
+            // The desktop links the images by path, as `addFiles` stages them for this agent.
+            match self.relink_launch_images(&launch) {
+                Ok(Some(send)) => {
+                    launch.send = send.clone();
+                    if let Some(l) = self.composer.launching.as_mut() {
+                        l.send = send;
+                    }
+                }
+                Ok(None) => {}
+                Err(()) => {
+                    self.acp_step(Event::KillAgent(agent_id));
+                    self.launch_ended();
+                    self.toast_error(ui::composer::attach::READ_FAILED, "");
+                    return;
+                }
+            }
+        }
+        let refusal = if sends_block(&launch.send, "image") && !takes("image") {
+            Some(crate::composer_agents::NO_IMAGES)
+        } else if sends_block(&launch.send, "resource") && !takes("embeddedContext") {
+            Some(crate::composer_agents::NO_EMBED)
+        } else {
+            None
+        };
+        if let Some(refusal) = refusal {
+            log::warn!("[launch] {agent_id} takes none of the draft's attachments; the draft stays");
+            // The agent was spawned for this chat only: it does not stay running with none.
+            self.acp_step(Event::KillAgent(agent_id));
+            self.launch_ended();
+            self.toast_error(refusal, "");
             return;
         }
-        self.command(
-            WsRequestType::CreateSession,
-            json!({ "agentId": agent_id, "cwd": launch.cwd, "projectId": launch.project_id }),
-            Pending::LaunchSession(agent_id),
-        );
+        // `kind: "quick"` asks the host for the chat's folder; the client sends none.
+        let create = create_payload(&agent_id, &launch);
+        self.command(WsRequestType::CreateSession, create, Pending::LaunchSession(agent_id, self.composer.launch_seq));
     }
 
     pub(crate) fn launch_created(&mut self, agent_id: String, result: Result<Option<Value>, WsError>) {
         let reply = match result {
             Ok(reply) => reply.unwrap_or(Value::Null),
-            Err(e) => return self.launch_failed("creating the session", &e),
-        };
-        let Some(launch) = self.composer.launching.take() else {
-            return;
+            Err(e) => {
+                // The agent was spawned for this chat only: it does not stay running with none.
+                self.acp_step(Event::KillAgent(agent_id));
+                return self.launch_failed("creating the session", &e);
+            }
         };
         let Some(session_id) = reply.get("sessionId").and_then(Value::as_str).map(str::to_owned) else {
+            self.acp_step(Event::KillAgent(agent_id));
+            self.launch_ended();
             return log::warn!("[launch] the session reply names no session");
+        };
+        self.composer.launch_chats = None;
+        let Some(launch) = self.composer.launching.take() else {
+            return;
         };
         log::info!("[launch] chat {session_id} on agent {agent_id}");
         self.install_launched_chat(&session_id, &agent_id, &launch);
@@ -139,6 +339,59 @@ impl State {
         match serde_json::from_value(created) {
             Ok(created) => self.acp_step(model::acp::Event::SessionCreated(created)),
             Err(e) => log::warn!("[launch] the session reply's options are unreadable: {e}"),
+        }
+        self.open_launched_chat(session_id, launch);
+    }
+
+    /// The launch's warm session, when the model hands it over (`claimPreparedChat`) and its
+    /// agent takes every block the draft sends. Anything else starts the agent as before.
+    fn claim_warm_chat(&mut self, launch: &Launch) -> Option<(String, String)> {
+        let key = model::acp::State::prepare_key(&launch.config_id, &launch.cwd);
+        let warm = self.chat.acp.prepared_sessions.get(&key)?;
+        let agent_id = self.chat.acp.sessions.get(warm)?.agent_id.clone();
+        let takes = |name: &str| {
+            self.chat
+                .acp
+                .agents
+                .get(&agent_id)
+                .and_then(|a| a.pointer(&format!("/capabilities/promptCapabilities/{name}")))
+                .and_then(Value::as_bool)
+                == Some(true)
+        };
+        if (sends_block(&launch.send, "image") && !takes("image")) || (sends_block(&launch.send, "resource") && !takes("embeddedContext")) {
+            log::info!("[launch] the warm agent {agent_id} takes none of the draft's attachments; starting another");
+            return None;
+        }
+        self.composer.launch_claim = Some(None);
+        self.acp_step(Event::ClaimPreparedChat(key, launch.project_id.clone(), LAUNCH_CLAIM));
+        let claimed = self.composer.launch_claim.take().flatten()?;
+        Some((claimed, agent_id))
+    }
+
+    /// A launch's chat exists: the launcher's picks apply, its tab opens and the first prompt goes.
+    fn open_launched_chat(&mut self, session_id: String, launch: Launch) {
+        if let Some(progress) = launch.worktree_progress.clone() {
+            self.worktrees.session_cards.insert(session_id.clone(), progress);
+        }
+        if let Some(handoff) = launch.handoff.clone() {
+            return self.handoff_opened(session_id, launch, *handoff);
+        }
+        // The model and options the launcher's selector picked (`applyPendingLauncherOptions`).
+        if let Some(picks) = self.take_launcher_picks(&launch.project_id, &launch.config_id) {
+            match serde_json::from_value(picks) {
+                Ok(picks) => {
+                    let ui = &mut self.composer;
+                    ui.launch_hold_seq += 1;
+                    let request = LAUNCH_HOLD_BASE + ui.launch_hold_seq;
+                    ui.launch_holds.insert(request, LaunchHold { session_id: session_id.clone(), send: None, since: self.now });
+                    self.acp_step(Event::ApplyPendingLauncherOptions(session_id.clone(), Some(picks), request));
+                }
+                Err(e) => log::warn!("[launch] unreadable launcher picks: {e}"),
+            }
+        }
+        if launch.quick() {
+            self.composer.namespaces.insert(session_id.clone(), format!("config:{}", launch.config_id));
+            return self.quick_launched(session_id, launch);
         }
         // One chat per project carries the shared id, so the newest launch is the one matched.
         self.composer.morphed.retain(|_, project| *project != launch.project_id);
@@ -160,14 +413,81 @@ impl State {
         let host = Host::Launcher(launch.project_id.clone());
         let draft = self.draft_mut(&host);
         draft.edit.clear();
-        draft.attachments.clear();
+        let sent = std::mem::take(&mut draft.attachments);
+        self.register_sent_temps(&session_id, &sent);
         if self.workspace.project() == Some(launch.project_id.as_str()) {
             self.workspace
-                .step(model::workspace::Event::AddAgentChatTab(session_id.clone(), None));
+                .step(model::workspace::Event::AddAgentChatTab(session_id.clone(), launch.pane.clone()));
         } else {
             log::warn!("[launch] {} is not on screen; chat {session_id} opens from the rail", launch.project_id);
         }
-        let event = match launch.send {
+        self.send_launch(session_id, launch.send);
+    }
+
+    /// A quick chat started: it opens in the quick chat view, where its launcher was.
+    fn quick_launched(&mut self, session_id: String, launch: Launch) {
+        let draft = self.draft_mut(&Host::Launcher(QUICK.to_owned()));
+        draft.edit.clear();
+        let sent = std::mem::take(&mut draft.attachments);
+        self.register_sent_temps(&session_id, &sent);
+        if self.new_chat.quick == Some(QuickView::Starting) {
+            self.new_chat.quick = Some(QuickView::Chat(session_id.clone()));
+        } else {
+            log::info!("[launch] the quick chat view closed; quick chat {session_id} opens from the rail");
+        }
+        self.send_launch(session_id, launch.send);
+    }
+
+    /// Sends the first prompt, or holds it while the launcher's picks are still applied.
+    pub(crate) fn send_launch(&mut self, session_id: String, send: Send) {
+        if let Some(hold) = self.composer.launch_holds.values_mut().find(|h| h.session_id == session_id && h.send.is_none()) {
+            log::info!("[launch] the first prompt waits for the launcher's picks");
+            hold.send = Some(send);
+            return;
+        }
+        self.dispatch_launch(session_id, send);
+    }
+
+    /// The launcher's picks for a new chat were applied (`actionResolved`): its held prompt goes.
+    pub(crate) fn launch_hold_released(&mut self, request: u64) {
+        let Some(hold) = self.composer.launch_holds.remove(&request) else { return };
+        if let Some(send) = hold.send {
+            self.dispatch_launch(hold.session_id, send);
+        }
+    }
+
+    /// A held prompt whose picks never settle goes anyway. Returns when to look again.
+    pub(crate) fn launch_holds_tick(&mut self, now: f64) -> Option<f64> {
+        let late: Vec<u64> =
+            self.composer.launch_holds.iter().filter(|(_, h)| now - h.since >= LAUNCH_HOLD_TIMEOUT_S).map(|(r, _)| *r).collect();
+        for request in late {
+            log::warn!("[launch] the launcher's picks did not settle in time; sending the first prompt");
+            self.launch_hold_released(request);
+        }
+        self.composer.launch_holds.values().map(|h| h.since + LAUNCH_HOLD_TIMEOUT_S).reduce(f64::min)
+    }
+
+    /// Whether `request` is a launch hold's.
+    pub(crate) fn is_launch_hold(&self, request: u64) -> bool {
+        self.composer.launch_holds.contains_key(&request)
+    }
+
+    /// The launch's send again, after the launcher's images were linked by path: None where
+    /// nothing changed (the web), Err when a temp file could not be written.
+    fn relink_launch_images(&mut self, launch: &Launch) -> Result<Option<Send>, ()> {
+        let host = Host::Launcher(launch.project_id.clone());
+        if !self.link_launcher_images(&host)? {
+            return Ok(None);
+        }
+        let Some(draft) = self.draft(&host) else { return Ok(None) };
+        let doc = field::doc_of(&draft.edit);
+        let chats = self.composer.launch_chats.as_ref();
+        let skills = self.skill_paths(&host);
+        Ok(ui::composer::compose(&doc, &skills, chats, &draft.attachments).ok().flatten())
+    }
+
+    fn dispatch_launch(&mut self, session_id: String, send: Send) {
+        let event = match send {
             Send::Text { text } => Event::SendPrompt(session_id, text),
             Send::Blocks { wire, display } => Event::SendPromptBlocks(
                 session_id,
@@ -181,16 +501,41 @@ impl State {
     }
 }
 
-fn sends_image(send: &Send) -> bool {
+/// Whether `request` is a Send's claim of the warm session.
+pub(crate) fn is_launch_claim(request: u64) -> bool {
+    request == LAUNCH_CLAIM
+}
+
+/// The `session/new` payload of a launch: a quick chat asks the host for its folder (`kind:
+/// "quick"`); a worktree launch links the chat to its worktree (`worktreePath`,
+/// `worktreeBranch`), as `newSession` sends them.
+pub(crate) fn create_payload(agent_id: &str, launch: &Launch) -> Value {
+    if launch.quick() {
+        return json!({ "agentId": agent_id, "kind": "quick" });
+    }
+    let mut create = json!({ "agentId": agent_id, "cwd": launch.cwd, "projectId": launch.project_id });
+    if let Some(w) = &launch.worktree {
+        if !w.path.is_empty() {
+            create["worktreePath"] = json!(w.path);
+        }
+        if !w.branch.is_empty() {
+            create["worktreeBranch"] = json!(w.branch);
+        }
+    }
+    create
+}
+
+/// Whether the send carries a block of `kind` (`image`, or an embedded `resource`).
+fn sends_block(send: &Send, kind: &str) -> bool {
     match send {
         Send::Text { .. } => false,
-        Send::Blocks { wire, .. } => wire.iter().any(|b| b.get("type").and_then(Value::as_str) == Some("image")),
+        Send::Blocks { wire, .. } => wire.iter().any(|b| b.get("type").and_then(Value::as_str) == Some(kind)),
     }
 }
 
 /// The `spawn_agent` config of a stored agent (`StoredAgentConfig` to `AgentConfig`): the host
 /// takes `configId`, `name`, `command`, `args`, `env` and `allowTerminal`, nothing else.
-fn spawn_config(stored: &Value) -> Value {
+pub(crate) fn spawn_config(stored: &Value) -> Value {
     let mut config = serde_json::Map::new();
     config.insert("configId".into(), stored.get("id").cloned().unwrap_or(Value::Null));
     for field in ["name", "command", "args", "env", "allowTerminal"] {

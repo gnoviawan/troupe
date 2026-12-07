@@ -153,6 +153,7 @@ import { commandToken } from '@/lib/skill-tokens'
 import { mockAcpSession } from '@/lib/test-utils/acp'
 import {
   _flushCoalescedForTesting,
+  _installTransportRecoveryForTesting,
   _resetAcpAuthForTesting,
   _resetBusyQueueRetriesForTesting,
   _resetCoalesceForTesting,
@@ -169,6 +170,7 @@ import {
   _resetGithubChatLinksForTesting,
   useGithubChatLinksStore
 } from '@/stores/github-chat-links-store'
+import { normalizeUserMessageBlocks } from './helpers'
 import { forgetHostReports } from './host-session-reports'
 import { flushNextQueuedPrompt } from './slices/prompt'
 import { deferred, FRESH, flushTurnEnd, seedSession } from './testkit'
@@ -1827,5 +1829,89 @@ describe('read-only GitHub chats (CAP-6)', () => {
       agentId: 'agent-1',
       sessionId: 's1'
     })
+  })
+})
+
+describe('sub-agent update ingest', () => {
+  const meta = {
+    'troupe.dev/subagentUpdate': {
+      version: 1,
+      items: [
+        {
+          kind: 'settled',
+          runId: 'run-1',
+          title: 'Patch builder',
+          agentName: 'Codex',
+          agentId: 'agent-child-1',
+          configId: 'codex-config',
+          state: 'completed',
+          excerpt: 'all tests passed'
+        }
+      ]
+    }
+  }
+  const wakeBlock = {
+    type: 'text',
+    text: '[Troupe] Sub-agent update.\n\nPatch builder completed.',
+    _meta: meta
+  }
+
+  beforeEach(() => {
+    _resetCoalesceForTesting()
+    _resetEphemeralSessionIdsForTesting()
+    _resetHistorySeqWatermarksForTesting()
+    _resetPromptReconcileForTesting()
+    useAcpStore.setState(FRESH)
+  })
+
+  it('sets subagentUpdate from the live user_prompt echo raw blocks', () => {
+    seedSession('s-wake-live', 'agent-1', false)
+
+    useAcpStore.getState()._onUserPrompt({
+      agentId: 'agent-1',
+      sessionId: 's-wake-live',
+      turnId: 'subagent-wake-1',
+      content: [wakeBlock]
+    })
+
+    const message = useAcpStore.getState().messages['s-wake-live'][0]
+    expect(message.subagentUpdate).toEqual(meta['troupe.dev/subagentUpdate'])
+    expect(message.blocks[0]?.text).toContain('Patch builder completed')
+  })
+
+  it('sets subagentUpdate when payload install normalizes a recorded user prompt', () => {
+    const normalized = normalizeUserMessageBlocks({
+      id: 'turn:subagent-wake-2',
+      role: 'user',
+      blocks: [wakeBlock],
+      streaming: false,
+      timestamp: 1,
+      seq: 2
+    })
+
+    expect(normalized.subagentUpdate).toEqual(meta['troupe.dev/subagentUpdate'])
+    expect(normalized.blocks[0]?.text).toContain('Patch builder completed')
+  })
+
+  it('sets subagentUpdate in the reconnect recovery fold', async () => {
+    seedSession('s-wake-recovery', 'agent-1', false)
+
+    await _installTransportRecoveryForTesting({
+      sessionId: 's-wake-recovery',
+      watermark: 4,
+      events: [
+        {
+          sid: 's-wake-recovery',
+          seq: 4,
+          type: 'user_prompt',
+          payload: { turnId: 'subagent-wake-3', content: [wakeBlock] }
+        }
+      ]
+    } as never)
+
+    const message = useAcpStore.getState().messages['s-wake-recovery'][0]
+    expect(message.id).toBe('turn:subagent-wake-3')
+    expect(message.subagentUpdate).toEqual(meta['troupe.dev/subagentUpdate'])
+    expect(message.blocks[0]?.text).toContain('Patch builder completed')
   })
 })

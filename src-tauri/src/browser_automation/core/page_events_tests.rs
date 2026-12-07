@@ -225,3 +225,149 @@ async fn no_agent_tab_opens_on_an_engine_missing_a_floor_hook() {
             != Support::Trusted
     );
 }
+
+const USER_TAB: &str = "tab-6a1d2c3b-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+
+async fn user_tab(h: &Harness) {
+    h.host
+        .create_tab(USER_TAB, "https://user.test/", crate::browser_automation::core::tests::bounds())
+        .await
+        .unwrap();
+    h.settle_events().await;
+}
+
+/// The dialog of the last view the pane was sent for the user tab.
+fn last_pane_dialog(h: &Harness) -> Option<Option<PageDialogShape>> {
+    h.pane.published.lock().iter().rev().find_map(|p| match p {
+        TabProjection::Updated(view) if view.tab_id == USER_TAB => Some(
+            view.dialog
+                .as_ref()
+                .map(|d| (d.kind, d.message.clone(), d.default_text.clone())),
+        ),
+        _ => None,
+    })
+}
+
+type PageDialogShape = (&'static str, String, Option<String>);
+
+#[tokio::test]
+async fn a_user_tab_holds_even_an_alert_and_its_view_carries_the_dialog_until_the_pane_answers() {
+    let h = harness_with(FakeEngine::new(webview2_like()));
+    user_tab(&h).await;
+    open_dialog(&h, USER_TAB, DialogKind::Alert, None).await;
+    assert!(
+        h.engine.answers.lock().is_empty(),
+        "nobody answers the user's alert for them"
+    );
+    assert_eq!(
+        last_pane_dialog(&h),
+        Some(Some(("alert", "Proceed?".to_string(), None))),
+        "the pane is sent the dialog"
+    );
+    let json = serde_json::to_value(h.host.registry.lock().view(USER_TAB).unwrap()).unwrap();
+    assert_eq!(json["dialog"], json!({ "id": 1, "kind": "alert", "message": "Proceed?" }));
+
+    h.host.answer_tab_dialog(USER_TAB, 1, true, None).await.unwrap();
+    assert_eq!(*h.engine.answers.lock(), [(1, DialogAnswer::Accept { text: None })]);
+    assert_eq!(last_pane_dialog(&h), Some(None), "the answered dialog leaves the view");
+    let again = h.host.answer_tab_dialog(USER_TAB, 1, true, None).await;
+    assert!(again.is_err(), "a second answer finds no dialog");
+
+    open_dialog(&h, USER_TAB, DialogKind::Prompt, Some("Ada")).await;
+    let json = serde_json::to_value(h.host.registry.lock().view(USER_TAB).unwrap()).unwrap();
+    assert_eq!(
+        json["dialog"],
+        json!({ "id": 2, "kind": "prompt", "message": "Proceed?", "defaultText": "Ada" })
+    );
+    h.host
+        .answer_tab_dialog(USER_TAB, 2, true, Some("Bob".into()))
+        .await
+        .unwrap();
+    assert_eq!(
+        h.engine.answers.lock().last(),
+        Some(&(2, DialogAnswer::Accept { text: Some("Bob".into()) })),
+        "the pane's prompt text reaches the page"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unanswered_user_dialog_is_dismissed_after_the_budget_and_leaves_the_view() {
+    let h = harness_with(FakeEngine::new(webview2_like()));
+    user_tab(&h).await;
+    open_dialog(&h, USER_TAB, DialogKind::Confirm, None).await;
+    assert_eq!(
+        last_pane_dialog(&h),
+        Some(Some(("confirm", "Proceed?".to_string(), None)))
+    );
+
+    tokio::time::sleep(budgets::DIALOG_ANSWER + Duration::from_secs(1)).await;
+    h.settle_events().await;
+    assert_eq!(*h.engine.answers.lock(), [(1, DialogAnswer::Dismiss)]);
+    assert_eq!(last_pane_dialog(&h), Some(None));
+    assert!(
+        h.host.answer_tab_dialog(USER_TAB, 1, true, None).await.is_err(),
+        "a late answer finds the dialog closed"
+    );
+}
+
+#[tokio::test]
+async fn an_agent_tab_still_accepts_alerts_at_once_and_the_stop_gate_answers_the_pane() {
+    let h = harness_with(FakeEngine::new(webview2_like()));
+    let tab = agent_tab(&h).await;
+    open_dialog(&h, &tab, DialogKind::Alert, None).await;
+    assert_eq!(*h.engine.answers.lock(), [(1, DialogAnswer::Accept { text: None })]);
+    assert!(h.host.registry.lock().view(&tab).unwrap().dialog.is_none());
+
+    open_dialog(&h, &tab, DialogKind::Confirm, None).await;
+    let view = h.host.registry.lock().view(&tab).unwrap();
+    assert_eq!(view.dialog.map(|d| d.kind), Some("confirm"), "a held agent dialog shows read-only");
+
+    assert!(!h.host.session_stopped("s1"));
+    h.host.stop("s1");
+    assert!(h.host.session_stopped("s1"), "the pane reads Stop from the gate");
+    h.host.user_turn("s1");
+    assert!(!h.host.session_stopped("s1"));
+}
+
+#[tokio::test]
+async fn a_dialog_the_engine_closes_on_navigation_leaves_the_view_and_the_next_one_is_held() {
+    let h = harness_with(FakeEngine::new(webview2_like()));
+    user_tab(&h).await;
+    open_dialog(&h, USER_TAB, DialogKind::Confirm, None).await;
+    assert_eq!(last_pane_dialog(&h), Some(Some(("confirm", "Proceed?".to_string(), None))));
+
+    // Chromium closed it itself: the page navigated away.
+    h.pane.events(USER_TAB).publish(TabEvent::DialogClosed { id: 1 });
+    h.settle_events().await;
+    assert_eq!(last_pane_dialog(&h), Some(None), "the pane drops the dead dialog");
+    assert!(h.host.registry.lock().get(USER_TAB).unwrap().dialogs.open().is_none());
+
+    open_dialog(&h, USER_TAB, DialogKind::Prompt, Some("Ada")).await;
+    assert!(
+        h.engine.answers.lock().is_empty(),
+        "the new page's dialog is held for the user, not dismissed as a second dialog"
+    );
+    assert_eq!(
+        last_pane_dialog(&h),
+        Some(Some(("prompt", "Proceed?".to_string(), Some("Ada".to_string()))))
+    );
+    // A late close of the first dialog does not touch the second.
+    h.pane.events(USER_TAB).publish(TabEvent::DialogClosed { id: 1 });
+    h.settle_events().await;
+    assert!(h.host.registry.lock().get(USER_TAB).unwrap().dialogs.open().is_some());
+}
+
+#[tokio::test]
+async fn an_answer_for_another_dialog_id_is_refused_and_the_open_dialog_stays() {
+    let h = harness_with(FakeEngine::new(webview2_like()));
+    user_tab(&h).await;
+    open_dialog(&h, USER_TAB, DialogKind::Confirm, None).await;
+
+    let stale = h.host.answer_tab_dialog(USER_TAB, 7, true, None).await;
+    assert!(stale.is_err(), "an answer meant for another dialog is refused");
+    assert!(h.engine.answers.lock().is_empty(), "nothing reaches the page");
+    assert_eq!(last_pane_dialog(&h), Some(Some(("confirm", "Proceed?".to_string(), None))));
+
+    h.host.answer_tab_dialog(USER_TAB, 1, false, None).await.unwrap();
+    assert_eq!(*h.engine.answers.lock(), [(1, DialogAnswer::Dismiss)]);
+}

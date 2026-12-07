@@ -15,6 +15,7 @@ import {
   QuestionPrimaryButton,
   QuestionProgress,
   QuestionPrompt,
+  QuestionScrollBody,
   QuestionShortcuts,
   type QuestionStepState,
   QuestionWindowActions
@@ -258,43 +259,45 @@ export function QuestionStepper({
               />
             </div>
           </QuestionPanelHeader>
-          <fieldset className="min-w-0" data-testid={questionTestId}>
+          <fieldset className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid={questionTestId}>
             <legend className="sr-only">{legend ?? heading}</legend>
-            <QuestionPrompt heading={heading} headingId={headingId} eyebrow={legend}>
-              {note ? <QuestionHint>{note}</QuestionHint> : null}
-              {multi ? <QuestionHint>Select all that apply.</QuestionHint> : null}
-            </QuestionPrompt>
-            {canAnswer ? (
-              <QuestionOptions>
-                {options.map((option, optionIndex) => (
-                  <QuestionOption
-                    key={option.value}
-                    ref={optionIndex === 0 ? firstOptionRef : undefined}
-                    shortcut={optionIndex + 1}
-                    label={option.label}
-                    description={option.description}
-                    selected={selected.has(option.value)}
-                    multi={multi}
-                    muted={!multi && typedOther}
-                    onClick={() => onToggle(option.value)}
-                  />
-                ))}
-                {allowOther ? (
-                  <QuestionOtherField
-                    ref={otherRef}
-                    shortcut={otherShortcut}
-                    value={otherText}
-                    onValueChange={(text) => onOtherChange?.(text)}
-                    aria-label={otherLabel}
-                    data-testid={otherTestId}
-                  />
-                ) : null}
-              </QuestionOptions>
-            ) : (
-              <p className="px-5 pb-3 text-xs text-muted-foreground">
-                The agent provided no options.
-              </p>
-            )}
+            <QuestionScrollBody>
+              <QuestionPrompt heading={heading} headingId={headingId} eyebrow={legend}>
+                {note ? <QuestionHint>{note}</QuestionHint> : null}
+                {multi ? <QuestionHint>Select all that apply.</QuestionHint> : null}
+              </QuestionPrompt>
+              {canAnswer ? (
+                <QuestionOptions>
+                  {options.map((option, optionIndex) => (
+                    <QuestionOption
+                      key={option.value}
+                      ref={optionIndex === 0 ? firstOptionRef : undefined}
+                      shortcut={optionIndex + 1}
+                      label={option.label}
+                      description={option.description}
+                      selected={selected.has(option.value)}
+                      multi={multi}
+                      muted={!multi && typedOther}
+                      onClick={() => onToggle(option.value)}
+                    />
+                  ))}
+                  {allowOther ? (
+                    <QuestionOtherField
+                      ref={otherRef}
+                      shortcut={otherShortcut}
+                      value={otherText}
+                      onValueChange={(text) => onOtherChange?.(text)}
+                      aria-label={otherLabel}
+                      data-testid={otherTestId}
+                    />
+                  ) : null}
+                </QuestionOptions>
+              ) : (
+                <p className="px-5 pb-3 text-xs text-muted-foreground">
+                  The agent provided no options.
+                </p>
+              )}
+            </QuestionScrollBody>
           </fieldset>
           {canAnswer || onSkip ? (
             <QuestionPanelFooter>

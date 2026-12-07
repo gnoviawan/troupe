@@ -21,6 +21,7 @@ pub struct Modal {
     width: f32,
     open: bool,
     close: Option<Close>,
+    max_h: Option<f32>,
 }
 
 impl Modal {
@@ -33,6 +34,7 @@ impl Modal {
             width: 400.0,
             open: false,
             close: None,
+            max_h: None,
         }
     }
     pub fn child(mut self, e: El) -> Self {
@@ -46,6 +48,12 @@ impl Modal {
     /// The card's widest (`max-w-lg` is 512).
     pub fn width(mut self, w: f32) -> Self {
         self.width = w;
+        self
+    }
+    /// A card taller than the window (`window_h`) scrolls in its layer instead of running off
+    /// screen; one that fits stays centred.
+    pub fn max_height(mut self, window_h: f32) -> Self {
+        self.max_h = Some(window_h);
         self
     }
     pub fn open(mut self, o: bool) -> Self {
@@ -101,15 +109,9 @@ impl Modal {
             .clip_rounded(8.0)
             .fill(c.card)
             .border(1.0, c.border)
-            .child(header)
-            .child(
-                col()
-                    .key("body")
-                    .w_full()
-                    .padding(16.0)
-                    .gap(16.0)
-                    .children(self.body),
-            );
+            .child(header);
+        let body = col().key("body").w_full().padding(16.0).gap(16.0).children(self.body);
+        card = card.child(body);
         if !self.footer.is_empty() {
             card = card.child(
                 band("footer")
@@ -121,15 +123,12 @@ impl Modal {
         }
         let card = close.modal(shadows(card, &t.shadows.elevation_2xl));
         layer.push(scrim(format!("{}-scrim", self.key), c.overlay.alpha(0.6)).backdrop_blur(4.0));
-        layer.push(
-            col()
-                .key(format!("{}-layer", self.key))
-                .absolute(0.0, 0.0)
-                .w_full()
-                .h_full()
-                .padding(16.0)
-                .center()
-                .child(card),
-        );
+        let layer_el = col().key(format!("{}-layer", self.key)).absolute(0.0, 0.0).w_full().h_full();
+        layer.push(match self.max_h {
+            Some(h) => layer_el
+                .scroll(rune::ScrollSpec { stick_bottom: false })
+                .child(col().key("fit").w_full().min_h(h).padding(16.0).center().child(card)),
+            None => layer_el.padding(16.0).center().child(card),
+        });
     }
 }

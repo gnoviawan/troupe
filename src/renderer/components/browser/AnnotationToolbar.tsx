@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
 import {
   Camera,
   Check,
@@ -16,6 +17,8 @@ import {
 } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import {
+  MENU_CONTENT_CLASS,
+  MENU_ITEM_CLASS,
   MENU_MOTION_CLASS,
   MENU_SHORTCUT_CLASS,
   OVERLAY_PANEL_SURFACE_CLASS
@@ -29,49 +32,97 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { browserAnnotationsSync, browserTabAnnotationCmd } from '@/lib/browser-api'
-import { formatBatchAnnotationsForChat } from '@/lib/browser-screenshot'
+import { copyableRulerGuides, formatAnnotationsForClipboard } from '@/lib/browser-screenshot'
+import { copyText } from '@/lib/copy-text'
 import { logFrontendError } from '@/lib/log-api'
 import { isMac } from '@/lib/platform'
 import { cn } from '@/lib/utils'
-import { type AnnotateTool, useBrowserSessionStore } from '@/stores/browser-session-store'
+import {
+  type AnnotateTool,
+  type RulerAxis,
+  useBrowserSessionStore
+} from '@/stores/browser-session-store'
 
 interface AnnotationToolbarProps {
   browserTabId: string
+  copiedScreenshot?: boolean
   onExit: () => void
   onCaptureVisible: () => Promise<void>
-  onSendToChat: (
-    markdown: string,
-    crops: Array<{ name: string; base64: string; dataUrl: string; path?: string }>
-  ) => Promise<boolean> | boolean
 }
 
-const CORE_TOOLS: ReadonlyArray<{
-  id: Exclude<AnnotateTool, 'screenshot-area'>
+const DIRECT_TOOLS: ReadonlyArray<{
+  id: 'comment' | 'rectangle'
   label: string
   shortcut: string
 }> = [
   { id: 'comment', label: 'Comment', shortcut: 'C' },
-  { id: 'rectangle', label: 'Rectangle', shortcut: 'R' },
-  { id: 'ruler', label: 'Ruler', shortcut: 'M' }
+  { id: 'rectangle', label: 'Rectangle', shortcut: 'R' }
 ]
+
+const RULER_ORIENTATIONS: ReadonlyArray<{
+  axis: RulerAxis
+  label: string
+}> = [
+  { axis: 'vertical', label: 'Vertical ruler' },
+  { axis: 'horizontal', label: 'Horizontal ruler' }
+]
+
+function RulerOrientationIcon({
+  axis,
+  size = 14
+}: {
+  axis: RulerAxis
+  size?: number
+}): React.JSX.Element {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.6}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+      data-ruler-axis-icon={axis}
+    >
+      {axis === 'vertical' ? (
+        <>
+          <rect x="9" y="3" width="6" height="18" rx="1" />
+          <path d="M9 7.5h2.5M9 12h3.5M9 16.5h2.5" />
+        </>
+      ) : (
+        <>
+          <rect x="3" y="9" width="18" height="6" rx="1" />
+          <path d="M7.5 9v2.5M12 9v3.5M16.5 9v2.5" />
+        </>
+      )}
+    </svg>
+  )
+}
 
 export function AnnotationToolbar({
   browserTabId,
+  copiedScreenshot = false,
   onExit,
-  onCaptureVisible,
-  onSendToChat
+  onCaptureVisible
 }: AnnotationToolbarProps): React.JSX.Element {
   const tab = useBrowserSessionStore((s) => s.tabs.get(browserTabId))
   const setAnnotateTool = useBrowserSessionStore((s) => s.setAnnotateTool)
+  const setRulerAxis = useBrowserSessionStore((s) => s.setRulerAxis)
   const setStandaloneScreenshotArea = useBrowserSessionStore((s) => s.setStandaloneScreenshotArea)
+  const bumpScreenshotAreaToken = useBrowserSessionStore((s) => s.bumpScreenshotAreaToken)
   const toggleAnimationsPaused = useBrowserSessionStore((s) => s.toggleAnimationsPaused)
   const togglePinsHidden = useBrowserSessionStore((s) => s.togglePinsHidden)
   const removePendingAnnotation = useBrowserSessionStore((s) => s.removePendingAnnotation)
-  const removePendingAnnotations = useBrowserSessionStore((s) => s.removePendingAnnotations)
+  const setRulerGuides = useBrowserSessionStore((s) => s.setRulerGuides)
   const clearPendingAnnotations = useBrowserSessionStore((s) => s.clearPendingAnnotations)
 
   const [copied, setCopied] = useState(false)
   const [queueOpen, setQueueOpen] = useState(false)
+  const [rulerOpen, setRulerOpen] = useState(false)
   const copyTimerRef = useRef<number | null>(null)
 
   useEffect(() => {
@@ -83,10 +134,12 @@ export function AnnotationToolbar({
   }, [])
 
   const activeTool = tab?.annotateTool ?? 'comment'
+  const rulerAxis = tab?.rulerAxis ?? 'vertical'
   const paused = tab?.animationsPaused ?? false
   const pinsHidden = tab?.pinsHidden ?? false
   const pending = tab?.pendingAnnotations ?? []
-  const count = pending.length
+  const rulers = copyableRulerGuides(tab?.rulerGuides)
+  const count = pending.length + rulers.length
 
   const sendCmd = useCallback(
     (cmd: Parameters<typeof browserTabAnnotationCmd>[1]) => {
@@ -106,6 +159,13 @@ export function AnnotationToolbar({
   const selectTool = (tool: AnnotateTool) => {
     setAnnotateTool(browserTabId, tool)
     sendCmd({ type: 'set_tool', tool })
+  }
+
+  const selectRulerOrientation = (axis: RulerAxis) => {
+    setRulerAxis(browserTabId, axis)
+    setAnnotateTool(browserTabId, 'ruler')
+    sendCmd({ type: 'set_tool', tool: 'ruler', axis })
+    setRulerOpen(false)
   }
 
   const handleTogglePause = () => {
@@ -134,9 +194,32 @@ export function AnnotationToolbar({
     setQueueOpen(false)
   }
 
-  const handleCopyBatch = () => {
-    if (count === 0) return
-    const text = formatBatchAnnotationsForChat(tab?.url ?? '', pending)
+  const handleRemoveGuide = (guideId: string) => {
+    const current = useBrowserSessionStore.getState().getTab(browserTabId)?.rulerGuides ?? []
+    setRulerGuides(
+      browserTabId,
+      current.filter((g) => g.id !== guideId)
+    )
+    sendCmd({ type: 'clear', ids: [guideId] })
+  }
+
+  const handleCopy = async () => {
+    const latest = useBrowserSessionStore.getState().getTab(browserTabId)
+    const items = latest?.pendingAnnotations ?? []
+    const placed = latest?.rulerGuides ?? []
+    const total = items.length + copyableRulerGuides(placed).length
+    if (total === 0) return
+    const text = formatAnnotationsForClipboard(latest?.url ?? '', items, placed)
+    const ok = await copyText(text)
+    if (!ok) {
+      toast.error('Could not copy annotations to clipboard.')
+      void logFrontendError({
+        level: 'warn',
+        message: 'annotation copy failed: every clipboard strategy failed',
+        source: 'AnnotationToolbar'
+      })
+      return
+    }
     if (copyTimerRef.current !== null) {
       window.clearTimeout(copyTimerRef.current)
     }
@@ -144,37 +227,16 @@ export function AnnotationToolbar({
     copyTimerRef.current = window.setTimeout(() => {
       setCopied(false)
       copyTimerRef.current = null
-    }, 1200)
-    void navigator.clipboard?.writeText(text).catch(() => {
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current)
-        copyTimerRef.current = null
-      }
-      setCopied(false)
-    })
-  }
-
-  const handleSendBatch = async () => {
-    if (count === 0) return
-    const submitted = [...pending]
-    const submittedIds = submitted.map((item) => item.id)
-    const markdown = formatBatchAnnotationsForChat(tab?.url ?? '', submitted)
-    const crops = submitted
-      .filter((item) => item.cropBase64 && item.cropDataUrl)
-      .map((item) => ({
-        name: `annotation-${item.num}.png`,
-        base64: item.cropBase64 as string,
-        dataUrl: item.cropDataUrl as string,
-        path: item.cropPath
-      }))
-    const delivered = await onSendToChat(markdown, crops)
-    if (!delivered) return
-    removePendingAnnotations(browserTabId, submittedIds)
-    void browserAnnotationsSync('resolve', submittedIds)
-    const remaining =
-      useBrowserSessionStore.getState().getTab(browserTabId)?.pendingAnnotations ?? []
-    sendCmd(remaining.length === 0 ? { type: 'clear' } : { type: 'clear', ids: submittedIds })
-    if (remaining.length === 0) setQueueOpen(false)
+    }, 1600)
+    const cropCount = items.filter((item) => Boolean(item.cropPath)).length
+    toast.success(
+      `Copied ${total} ${total === 1 ? 'annotation' : 'annotations'}`,
+      cropCount > 0
+        ? {
+            description: `Includes ${cropCount} saved crop ${cropCount === 1 ? 'path' : 'paths'}.`
+          }
+        : undefined
+    )
   }
 
   const areaHint = isMac ? '⇧⌘A' : 'Ctrl+Shift+A'
@@ -206,7 +268,7 @@ export function AnnotationToolbar({
           aria-label="Annotation tools"
           className={cn(SEGMENTED_TRACK_CLASS, 'h-7 shrink-0 bg-card')}
         >
-          {CORE_TOOLS.map((tool) => {
+          {DIRECT_TOOLS.map((tool) => {
             const selected = activeTool === tool.id
             return (
               <button
@@ -221,15 +283,74 @@ export function AnnotationToolbar({
               >
                 {tool.id === 'comment' ? (
                   <MessageSquare size={12} aria-hidden="true" />
-                ) : tool.id === 'rectangle' ? (
-                  <Square size={12} aria-hidden="true" />
                 ) : (
-                  <Ruler size={12} aria-hidden="true" />
+                  <Square size={12} aria-hidden="true" />
                 )}
                 <span className="hidden md:inline">{tool.label}</span>
               </button>
             )
           })}
+
+          <Popover open={rulerOpen} onOpenChange={setRulerOpen}>
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTool === 'ruler'}
+                aria-haspopup="menu"
+                aria-expanded={rulerOpen}
+                aria-label="Ruler"
+                data-testid="annotation-ruler-trigger"
+                title="Ruler (M)"
+                className={cn(
+                  segmentClass(activeTool === 'ruler' || rulerOpen),
+                  'h-[22px] gap-1 px-2'
+                )}
+              >
+                {activeTool === 'ruler' ? (
+                  <RulerOrientationIcon axis={rulerAxis} size={12} />
+                ) : (
+                  <Ruler size={12} aria-hidden="true" />
+                )}
+                <span className="hidden md:inline">Ruler</span>
+                <ChevronDown size={10} className="opacity-70" aria-hidden="true" />
+              </button>
+            </PopoverTrigger>
+            <PopoverContent
+              align="start"
+              sideOffset={6}
+              role="menu"
+              aria-label="Ruler orientation"
+              className={cn(MENU_CONTENT_CLASS, MENU_MOTION_CLASS, 'w-48')}
+            >
+              {RULER_ORIENTATIONS.map((option) => {
+                const picked = activeTool === 'ruler' && rulerAxis === option.axis
+                return (
+                  <button
+                    key={option.axis}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={picked}
+                    data-state={picked ? 'checked' : 'unchecked'}
+                    data-testid={`annotation-ruler-option-${option.axis}`}
+                    onClick={() => selectRulerOrientation(option.axis)}
+                    className={cn(
+                      MENU_ITEM_CLASS,
+                      'w-full justify-between text-foreground',
+                      picked
+                        ? 'bg-foreground/10 hover:bg-foreground/10'
+                        : 'hover:bg-foreground/[0.06]'
+                    )}
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <RulerOrientationIcon axis={option.axis} size={14} />
+                      <span>{option.label}</span>
+                    </span>
+                  </button>
+                )
+              })}
+            </PopoverContent>
+          </Popover>
         </div>
 
         <div className="hidden h-[18px] w-[0.5px] shrink-0 bg-border lg:block" />
@@ -238,6 +359,7 @@ export function AnnotationToolbar({
           <button
             type="button"
             onClick={() => {
+              bumpScreenshotAreaToken(browserTabId)
               setStandaloneScreenshotArea(browserTabId, false)
               selectTool('screenshot-area')
             }}
@@ -272,6 +394,17 @@ export function AnnotationToolbar({
       </div>
 
       <div className="flex shrink-0 items-center gap-1">
+        {copiedScreenshot && (
+          <span
+            role="status"
+            aria-live="polite"
+            data-testid="browser-screenshot-copied-pill"
+            className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-success/20 bg-success/10 px-2 text-xs font-medium text-success"
+          >
+            <Check size={12} aria-hidden="true" />
+            <span>Copied</span>
+          </span>
+        )}
         {paused ? (
           <button
             type="button"
@@ -326,33 +459,12 @@ export function AnnotationToolbar({
           </TooltipContent>
         </Tooltip>
 
-        <button
-          type="button"
-          disabled={count === 0}
-          onClick={handleCopyBatch}
-          aria-label="Copy batch annotations"
-          title="Copy feedback"
-          className={cn(
-            PANEL_ICON_BUTTON_CLASS,
-            'disabled:pointer-events-none disabled:opacity-40'
-          )}
-        >
-          <span className="t-icon-swap" data-state={copied ? 'b' : 'a'}>
-            <span className="t-icon" data-icon="a">
-              <Copy size={13} />
-            </span>
-            <span className="t-icon" data-icon="b">
-              <Check size={13} className="text-success" />
-            </span>
-          </span>
-        </button>
-
         {count > 0 && (
           <Popover open={queueOpen} onOpenChange={setQueueOpen}>
             <PopoverTrigger asChild>
               <button
                 type="button"
-                aria-label={`View ${count} pending comments`}
+                aria-label={`View ${count} pending annotations`}
                 className={cn(
                   'inline-flex h-7 items-center gap-1 rounded-md bg-control-fill px-2 font-mono text-xs font-medium text-foreground shadow-control transition-colors duration-150 ease-out hover:bg-control-fill-hover',
                   FOCUS_RING_CLASS
@@ -373,7 +485,7 @@ export function AnnotationToolbar({
             >
               <div className="flex items-center justify-between border-b border-border/80 px-3.5 py-2.5">
                 <div className="flex items-center gap-2">
-                  <span className="text-sm font-medium text-foreground">Batch comments</span>
+                  <span className="text-sm font-medium text-foreground">Annotations</span>
                   <span className="rounded-full bg-primary/15 px-2 py-0.5 font-mono text-xs font-medium text-primary">
                     {count} pending
                   </span>
@@ -429,24 +541,54 @@ export function AnnotationToolbar({
                     </button>
                   </div>
                 ))}
+                {rulers.map((guide, idx) => (
+                  <div
+                    key={guide.id}
+                    data-testid="annotation-queue-guide"
+                    className="flex items-start gap-2.5 px-3.5 py-2.5"
+                  >
+                    <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-destructive font-mono text-xs font-medium text-primary-foreground">
+                      {pending.length + idx + 1}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="inline-flex items-center gap-1.5 text-xs font-medium leading-5 text-foreground">
+                        <RulerOrientationIcon axis={guide.axis} size={12} />
+                        <span>
+                          {guide.axis === 'vertical' ? 'Vertical' : 'Horizontal'} guide ·{' '}
+                          {guide.axis === 'vertical' ? 'x' : 'y'} = {guide.positionPx}px
+                        </span>
+                      </p>
+                      {(guide.targetSelector || typeof guide.deltaPx === 'number') && (
+                        <p className="truncate font-mono text-xs text-muted-foreground">
+                          {guide.targetSelector ?? ''}
+                          {typeof guide.deltaPx === 'number' && guide.deltaPx !== 0
+                            ? `${guide.targetSelector ? ' · ' : ''}${guide.deltaPx > 0 ? '+' : ''}${guide.deltaPx}px off`
+                            : ''}
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      aria-label={`Remove guide ${pending.length + idx + 1}`}
+                      onClick={() => handleRemoveGuide(guide.id)}
+                      className={cn(
+                        'flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors duration-150 ease-out hover:bg-foreground/[0.06] hover:text-destructive',
+                        FOCUS_RING_CLASS
+                      )}
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </div>
+                ))}
               </div>
               <div className="flex items-center justify-between border-t border-border/80 bg-card px-3.5 py-2.5">
                 <span className="text-xs text-muted-foreground">
-                  Includes DOM selectors + saved crops
+                  Copies selectors, ruler guides + saved crop paths
                 </span>
-                <div className="flex items-center gap-2">
-                  <Button type="button" variant="outline" size="sm" onClick={handleCopyBatch}>
-                    Copy
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="default"
-                    size="sm"
-                    onClick={() => void handleSendBatch()}
-                  >
-                    Send to chat ({count})
-                  </Button>
-                </div>
+                <Button type="button" variant="default" size="sm" onClick={() => void handleCopy()}>
+                  <Copy size={12} aria-hidden="true" />
+                  Copy ({count})
+                </Button>
               </div>
             </PopoverContent>
           </Popover>
@@ -454,18 +596,24 @@ export function AnnotationToolbar({
 
         <Button
           type="button"
-          variant={count > 0 && !queueOpen ? 'default' : 'outline'}
+          variant={count > 0 ? 'default' : 'outline'}
           size="sm"
           disabled={count === 0}
-          onClick={() => void handleSendBatch()}
+          onClick={() => void handleCopy()}
+          aria-label={count > 0 ? `Copy ${count} annotations` : 'Copy annotations'}
+          title="Copy annotations to clipboard"
+          data-testid="annotation-copy-button"
           className="h-7 gap-1.5 px-2.5 text-xs"
         >
-          <span>Send to chat</span>
-          {count > 0 && (
-            <span className="inline-flex min-w-[18px] items-center justify-center rounded-full bg-current/15 px-1 font-mono text-xs tabular-nums">
-              {count}
+          <span className="t-icon-swap" data-state={copied ? 'b' : 'a'}>
+            <span className="t-icon" data-icon="a">
+              <Copy size={12} aria-hidden="true" />
             </span>
-          )}
+            <span className="t-icon" data-icon="b">
+              <Check size={12} aria-hidden="true" />
+            </span>
+          </span>
+          <span>{copied ? 'Copied' : 'Copy'}</span>
         </Button>
       </div>
     </div>

@@ -119,7 +119,7 @@ fn server_config_bind_addr() {
         state_dir: None,
         explicit_config: false,
         host_explicit: false,
-        rune_web_dir: None,
+        rune_client: RuneClient::Off,
     };
     assert_eq!(
         cfg.bind_addr(),
@@ -149,7 +149,7 @@ fn server_config_bind_addr() {
         state_dir: None,
         explicit_config: false,
         host_explicit: false,
-        rune_web_dir: None,
+        rune_client: RuneClient::Off,
     };
     assert_eq!(bad.bind_addr(), None);
 }
@@ -655,7 +655,7 @@ fn service_account_state_dir_falls_through_empty_env_var() {
         state_dir: None,
         explicit_config: false,
         host_explicit: false,
-        rune_web_dir: None,
+        rune_client: RuneClient::Off,
     };
     // Under `lock_env` the state-dir env vars are ours to pin (#1710):
     // unlocked, a sibling test's `XDG_STATE_HOME=relative/state` leaked in.
@@ -2073,7 +2073,7 @@ fn semantically_invalid_config_file_is_ignored_and_recovers() {
     assert_eq!(flagged.port, 8088, "invalid file port must not win");
 }
 
-// --- experimental Rune web client (plan R5) ---
+// --- experimental Rune web client ---
 
 fn rune_warnings(cfg: &ServerConfig) -> Vec<&String> {
     cfg.deprecation_warnings
@@ -2082,10 +2082,31 @@ fn rune_warnings(cfg: &ServerConfig) -> Vec<&String> {
         .collect()
 }
 
+fn rune_dir(path: &str) -> RuneClient {
+    RuneClient::Dir(std::path::absolute(path).expect("absolute"))
+}
+
+/// What a server with no Rune setting serves: the embedded bundle in a
+/// `rune-web` build that has one, else nothing.
+fn rune_default() -> RuneClient {
+    if crate::web::assets::rune::embedded_bundle_ready() {
+        RuneClient::Embedded
+    } else {
+        RuneClient::Off
+    }
+}
+
 #[test]
-fn rune_client_is_off_by_default() {
+fn rune_client_defaults_to_the_embedded_bundle_or_off() {
     let cfg = from_args_isolated(Vec::<&str>::new()).expect("parse");
-    assert_eq!(cfg.rune_web_dir, None);
+    assert_eq!(cfg.rune_client, rune_default());
+    assert!(rune_warnings(&cfg).is_empty());
+}
+
+#[test]
+fn a_bundle_dir_alone_turns_the_rune_client_on() {
+    let cfg = from_args_isolated(["--rune-web-dir", " /srv/rune "]).expect("parse");
+    assert_eq!(cfg.rune_client, rune_dir("/srv/rune"));
     assert!(rune_warnings(&cfg).is_empty());
 }
 
@@ -2097,17 +2118,26 @@ fn flags_turn_the_rune_client_on() {
         " /srv/rune ",
     ])
     .expect("parse");
-    assert_eq!(cfg.rune_web_dir, Some(PathBuf::from("/srv/rune")));
+    assert_eq!(cfg.rune_client, rune_dir("/srv/rune"));
     assert!(rune_warnings(&cfg).is_empty());
 }
 
 #[test]
-fn env_turns_the_rune_client_on() {
+fn a_relative_bundle_dir_is_made_absolute() {
+    let cfg = from_args_isolated(["--rune-web-dir", "bundles/rune"]).expect("parse");
+    let expected = std::env::current_dir()
+        .expect("cwd")
+        .join("bundles")
+        .join("rune");
+    assert_eq!(cfg.rune_client, RuneClient::Dir(expected));
+}
+
+#[test]
+fn env_dir_turns_the_rune_client_on() {
     let _env = lock_env();
-    std::env::set_var("TROUPE_EXPERIMENTAL_RUNE_CLIENT", "TRUE");
     std::env::set_var("TROUPE_RUNE_WEB_DIR", "/srv/rune");
     let cfg = ServerConfig::from_args(["--state-dir", "/tmp/rune-config-env"]).expect("parse");
-    assert_eq!(cfg.rune_web_dir, Some(PathBuf::from("/srv/rune")));
+    assert_eq!(cfg.rune_client, rune_dir("/srv/rune"));
 }
 
 #[test]
@@ -2117,40 +2147,89 @@ fn flag_dir_wins_over_env_dir() {
     let cfg = ServerConfig::from_args([
         "--state-dir",
         "/tmp/rune-config-flag",
-        "--experimental-rune-client",
         "--rune-web-dir",
         "/srv/flag",
     ])
     .expect("parse");
-    assert_eq!(cfg.rune_web_dir, Some(PathBuf::from("/srv/flag")));
+    assert_eq!(cfg.rune_client, rune_dir("/srv/flag"));
 }
 
 #[test]
-fn an_env_value_other_than_true_or_1_stays_off() {
+fn env_false_or_0_turns_the_rune_client_off() {
+    for value in ["false", "FALSE", "0"] {
+        let _env = lock_env();
+        std::env::set_var("TROUPE_EXPERIMENTAL_RUNE_CLIENT", value);
+        let cfg = ServerConfig::from_args([
+            "--state-dir",
+            "/tmp/rune-config-off",
+            "--rune-web-dir",
+            "/srv/rune",
+        ])
+        .expect("parse");
+        assert_eq!(cfg.rune_client, RuneClient::Off, "{value}");
+        let warnings = rune_warnings(&cfg);
+        assert_eq!(warnings.len(), 1, "{value}");
+        assert!(warnings[0].contains("turns the client off"), "{warnings:?}");
+    }
+}
+
+#[test]
+fn env_false_turns_the_embedded_rune_client_off_too() {
+    let _env = lock_env();
+    std::env::set_var("TROUPE_EXPERIMENTAL_RUNE_CLIENT", "false");
+    let cfg =
+        ServerConfig::from_args(["--state-dir", "/tmp/rune-config-off-embed"]).expect("parse");
+    assert_eq!(cfg.rune_client, RuneClient::Off);
+    assert!(rune_warnings(&cfg).is_empty());
+}
+
+#[test]
+fn the_flag_wins_over_env_false() {
+    let _env = lock_env();
+    std::env::set_var("TROUPE_EXPERIMENTAL_RUNE_CLIENT", "false");
+    let cfg = ServerConfig::from_args([
+        "--state-dir",
+        "/tmp/rune-config-flag-wins",
+        "--experimental-rune-client",
+        "--rune-web-dir",
+        "/srv/rune",
+    ])
+    .expect("parse");
+    assert_eq!(cfg.rune_client, rune_dir("/srv/rune"));
+}
+
+#[test]
+fn an_env_value_other_than_false_or_0_leaves_the_client_on() {
     let _env = lock_env();
     std::env::set_var("TROUPE_EXPERIMENTAL_RUNE_CLIENT", "yes");
     std::env::set_var("TROUPE_RUNE_WEB_DIR", "/srv/rune");
     let cfg = ServerConfig::from_args(["--state-dir", "/tmp/rune-config-yes"]).expect("parse");
-    assert_eq!(cfg.rune_web_dir, None);
-    assert_eq!(rune_warnings(&cfg).len(), 1);
+    assert_eq!(cfg.rune_client, rune_dir("/srv/rune"));
+    assert!(rune_warnings(&cfg).is_empty());
 }
 
 #[test]
-fn setting_on_without_a_dir_stays_off_with_a_warning() {
+fn the_flag_without_any_bundle_stays_off_with_a_warning() {
+    if crate::web::assets::rune::embedded_bundle_ready() {
+        return;
+    }
     let cfg = from_args_isolated(["--experimental-rune-client"]).expect("parse");
-    assert_eq!(cfg.rune_web_dir, None);
+    assert_eq!(cfg.rune_client, RuneClient::Off);
     let warnings = rune_warnings(&cfg);
     assert_eq!(warnings.len(), 1);
-    assert!(warnings[0].contains("no bundle directory"), "{warnings:?}");
+    assert!(
+        warnings[0].contains("embeds no Rune bundle"),
+        "{warnings:?}"
+    );
 }
 
 #[test]
-fn dir_without_the_setting_stays_off_with_a_warning() {
-    let cfg = from_args_isolated(["--rune-web-dir", "/srv/rune"]).expect("parse");
-    assert_eq!(cfg.rune_web_dir, None);
-    let warnings = rune_warnings(&cfg);
-    assert_eq!(warnings.len(), 1);
-    assert!(warnings[0].contains("client is off"), "{warnings:?}");
+fn hosts_without_a_cli_read_the_same_env() {
+    let _env = lock_env();
+    std::env::set_var("TROUPE_RUNE_WEB_DIR", "/srv/rune");
+    assert_eq!(rune_client_from_env(), rune_dir("/srv/rune"));
+    std::env::set_var("TROUPE_EXPERIMENTAL_RUNE_CLIENT", "0");
+    assert_eq!(rune_client_from_env(), RuneClient::Off);
 }
 
 #[test]

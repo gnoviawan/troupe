@@ -212,7 +212,7 @@ export interface ToolCallLocation {
   line?: number
 }
 
-/** One stretch of text a subagent wrote between two of its tool calls. */
+/** One stretch of text a subagent wrote between two of its tool calls, or a follow-up from its parent agent. */
 export interface SubagentMessage {
   /** Timeline seq of the chunk that opened it; orders it among the subagent's tool calls. */
   seq: number
@@ -220,6 +220,8 @@ export interface SubagentMessage {
   text: string
   /** ACP `messageId` of its chunks, when the agent sent one. */
   messageId?: string
+  /** Parent agent name when this message was sent to the subagent via `subagent_send`. */
+  sender?: string
 }
 
 export interface ToolCall {
@@ -486,6 +488,14 @@ export interface AgentSpawnedEvent {
 export interface BrowserOpenRequestEvent {
   agentId: AgentId
   url: string
+  /**
+   * The agent already opened `url` in the system browser and printed it
+   * (Antigravity on Windows). Open/Copy are a fallback only: no auto-open, no
+   * paste-back.
+   */
+  agentOpened?: boolean
+  /** The agent's display name, when the renderer cannot resolve it itself. */
+  agentName?: string
 }
 
 /**
@@ -554,6 +564,8 @@ export interface MessageChunkEvent {
   messageId?: string
   /** Subagent dispatch that wrote this chunk; its text stays out of the main reply. */
   parentToolCallId?: string
+  /** Host-stamped parent agent name for a `subagent_send` follow-up. */
+  sender?: string
 }
 export interface ToolCallEvent {
   agentId: AgentId
@@ -632,6 +644,17 @@ export interface AskUserQuestionEvent {
   allowFreeText?: boolean
   /** `ask_user` (issue #784): more than one option may be picked. */
   multiSelect?: boolean
+}
+
+/**
+ * `acp:permission_resolved` payload — a pending permission request was
+ * answered (by another UI client or Troupe MCP), so open chats drop the card.
+ */
+export interface PermissionResolvedEvent {
+  agentId: AgentId
+  sessionId: SessionId
+  requestId: string
+  answeredBy?: string
 }
 
 /**
@@ -858,6 +881,7 @@ export const ACP_EVENTS = {
   modelsUpdate: 'acp:models_update',
   configOptionsUpdate: 'acp:config_options_update',
   permissionRequest: 'acp:permission_request',
+  permissionResolved: 'acp:permission_resolved',
   questionRequest: 'acp:question_request',
   questionCancelled: 'acp:question_cancelled',
   mcpInstallRequest: 'acp:mcp_install_request',
@@ -883,6 +907,8 @@ export const ACP_EVENTS = {
   browserAgentTab: 'acp:browser_agent_tab',
   browserTicketClosed: 'acp:browser_ticket_closed',
   browserStopChanged: 'acp:browser_stop_changed',
+  comuSessionActive: 'acp:comu_session_active',
+  comuStopChanged: 'acp:comu_stop_changed',
   /** An agent tab's URL, title, loading state or epoch changed. The
    *  desktop pane mirrors the Tauri event of the same name instead. */
   browserTabUpdated: 'acp:browser_tab_updated',
@@ -900,6 +926,20 @@ export interface BrowserTicketClosedEvent {
 export interface BrowserStopChangedEvent {
   sessionId: string
   stopped: boolean
+}
+
+/** Computer Use became active (`active: true`) or ended (`active: false`) in a session. */
+export interface ComuSessionActiveEvent {
+  sessionId: string
+  active: boolean
+  seq?: number
+}
+
+/** Computer Use Stop latched (`stopped: true`) or cleared on the next user turn. */
+export interface ComuStopChangedEvent {
+  sessionId: string
+  stopped: boolean
+  seq?: number
 }
 
 /** Agent browser tab lifecycle — the host asks the desktop renderer to open

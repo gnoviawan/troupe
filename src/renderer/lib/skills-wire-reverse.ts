@@ -18,6 +18,13 @@
  */
 import { fileUrlToPath } from '@/components/chat/chat-attachments'
 import { isCanvasEnvelope, restoreCanvasLabels } from '@/lib/composer/canvas-tokens'
+import {
+  isNoteEnvelope,
+  NOTE_TOKEN_START,
+  noteToken,
+  parseNoteSegments,
+  restoreNoteLabels
+} from '@/lib/composer/note-tokens'
 import { selectionContextsToDisplay } from '@/lib/composer/selection-context'
 import { restoreToolTokens } from '@/lib/composer/tool-tokens'
 import { parseConversationEnvelope, restoreConversationLabels } from '@/lib/conversation-envelope'
@@ -200,6 +207,17 @@ function restoreFileTokens(text: string, paths: Map<string, string>): string {
   })
 }
 
+/**
+ * Apply `restore` to the text between note pills only. A note label is the
+ * user's text: a `(README.md)` inside it stays text, so the pill stays whole.
+ */
+function outsideNoteTokens(text: string, restore: (text: string) => string): string {
+  if (!text.includes(NOTE_TOKEN_START)) return restore(text)
+  return parseNoteSegments(text)
+    .map((segment) => (segment.kind === 'note' ? noteToken(segment.ref) : restore(segment.text)))
+    .join('')
+}
+
 export function wireBlocksToDisplay<T extends WireBlock>(blocks: T[] | null | undefined): T[] {
   if (!Array.isArray(blocks)) return blocks ?? []
   const filePaths = unambiguousFilePaths(blocks)
@@ -207,7 +225,9 @@ export function wireBlocksToDisplay<T extends WireBlock>(blocks: T[] | null | un
     (block) =>
       block?.type !== 'text' ||
       typeof block.text !== 'string' ||
-      (parseConversationEnvelope(block.text) === null && !isCanvasEnvelope(block.text))
+      (parseConversationEnvelope(block.text) === null &&
+        !isCanvasEnvelope(block.text) &&
+        !isNoteEnvelope(block.text))
   )
   let changed = kept.length !== blocks.length
   const next = kept.map((block) => {
@@ -217,7 +237,9 @@ export function wireBlocksToDisplay<T extends WireBlock>(blocks: T[] | null | un
       .map((s) =>
         s.kind === 'conversation'
           ? conversationToken(s.title, s.sessionId)
-          : restoreFileTokens(restoreToolTokens(restoreCanvasLabels(s.text)), filePaths)
+          : outsideNoteTokens(restoreNoteLabels(restoreCanvasLabels(s.text)), (text) =>
+              restoreFileTokens(restoreToolTokens(text), filePaths)
+            )
       )
       .join('')
     if (text === block.text) return block

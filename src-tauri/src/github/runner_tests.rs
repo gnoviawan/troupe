@@ -4,7 +4,10 @@ use std::time::{Duration, SystemTime};
 
 use super::error::GithubError;
 use super::fake_gh::{fail, fake_gh, ok};
-use super::runner::{exhausted_reset, GhCall, GhRunner, SpawnFailure};
+use super::runner::{
+    build_gh_search_path, exhausted_reset, resolve_gh_in_path, GhCall, GhRunner, SpawnFailure,
+    SystemGh,
+};
 
 fn call(host: &str) -> GhCall {
     GhCall::new(Some(host), ["api", "graphql"])
@@ -139,4 +142,113 @@ fn at_most_four_gh_processes_run_at_once() {
         assert_eq!(thread.join().unwrap(), Ok(()));
     }
     assert_eq!(peak.load(Ordering::SeqCst), 4);
+}
+
+#[test]
+fn build_gh_search_path_keeps_base_precedence_and_deduplicates() {
+    let sep = if cfg!(target_os = "windows") {
+        ";"
+    } else {
+        ":"
+    };
+    let base = format!("{sep}/custom/bin{sep}/usr/bin{sep}");
+    let merged = build_gh_search_path(&base, &["/opt/homebrew/bin", "/usr/bin", "/usr/local/bin"]);
+    assert_eq!(
+        merged,
+        format!("/custom/bin{sep}/usr/bin{sep}/opt/homebrew/bin{sep}/usr/local/bin")
+    );
+}
+
+#[test]
+fn resolve_gh_in_path_ignores_empty_segments_and_finds_executable() {
+    let sep = if cfg!(target_os = "windows") {
+        ";"
+    } else {
+        ":"
+    };
+    assert_eq!(resolve_gh_in_path(""), None);
+    assert_eq!(resolve_gh_in_path(&format!("{sep}{sep}")), None);
+
+    let root = tempfile::tempdir().expect("tempdir");
+    let first = root.path().join("first");
+    let second = root.path().join("second");
+    std::fs::create_dir_all(&first).unwrap();
+    std::fs::create_dir_all(&second).unwrap();
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+
+        let non_exec = first.join("gh");
+        std::fs::write(&non_exec, b"#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&non_exec, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        let cellar_dir = root.path().join("cellar");
+        std::fs::create_dir_all(&cellar_dir).unwrap();
+        let target = cellar_dir.join("gh");
+        std::fs::write(&target, b"#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let linked = second.join("gh");
+        symlink(&target, &linked).unwrap();
+
+        let search_path = format!("{sep}{}{sep}{}", first.display(), second.display());
+        assert_eq!(resolve_gh_in_path(&search_path), Some(linked));
+    }
+
+    #[cfg(windows)]
+    {
+        let exe = second.join("gh.exe");
+        std::fs::write(&exe, b"MZ").unwrap();
+        let search_path = format!("{sep}{}{sep}{}", first.display(), second.display());
+        assert_eq!(resolve_gh_in_path(&search_path), Some(exe));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn system_gh_runs_binary_from_search_path_and_propagates_path() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let gh = dir.path().join("gh");
+    std::fs::write(
+        &gh,
+        "#!/bin/sh\nprintf 'args=%s\\npath=%s\\n' \"$*\" \"$PATH\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let search_path = format!(
+        "{}:/termul-gh-test-sentinel:/usr/bin:/bin",
+        dir.path().display()
+    );
+    let output = SystemGh
+        .run_with_search_path(&GhCall::new(None, ["auth", "status"]), &search_path)
+        .expect("stub gh runs");
+    assert!(output.success);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("args=auth status"),
+        "expected forwarded args, got: {stdout}"
+    );
+    assert!(
+        stdout.contains("/termul-gh-test-sentinel"),
+        "expected refreshed PATH in child env, got: {stdout}"
+    );
+}
+
+#[test]
+fn system_gh_returns_missing_when_gh_absent_from_search_path() {
+    let empty = tempfile::tempdir().expect("tempdir");
+    let err = SystemGh
+        .run_with_search_path(
+            &GhCall::new(None, ["--version"]),
+            &empty.path().to_string_lossy(),
+        )
+        .expect_err("missing gh must fail");
+    assert!(
+        matches!(err, SpawnFailure::Missing),
+        "expected SpawnFailure::Missing, got: {err:?}"
+    );
 }

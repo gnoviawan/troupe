@@ -1,23 +1,27 @@
-use std::path::Path;
+use std::borrow::Cow;
+use std::path::{Path, PathBuf};
 
 use axum::body::{to_bytes, Body};
-use axum::http::{header, Request, StatusCode};
+use axum::http::{header, Method, Request, StatusCode};
 use axum::Router;
 use tower::ServiceExt as _;
 
-use super::layer;
+use super::{layer, layer_with, resolve_with, BundleFile, RuneClient, Source};
 use crate::web::assets::static_service_from;
 
 const REACT_INDEX: &str = "<!doctype html><title>react</title>";
 const RUNE_INDEX: &str = "<!doctype html><title>rune</title>";
+const EMBEDDED_INDEX: &str = "<!doctype html><title>embedded rune</title>";
 const WASM: &[u8] = b"\0asm\x01\0\0\0";
 
 /// A served root laid out like a real host: the React bundle, the Rune bundle
 /// beside it, and a secret one level above the Rune bundle.
 struct Fixture {
-    _root: tempfile::TempDir,
-    react: std::path::PathBuf,
-    rune: std::path::PathBuf,
+    // Held for the tempdir's lifetime everywhere; read only by the unix symlink tests.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    root: tempfile::TempDir,
+    react: PathBuf,
+    rune: PathBuf,
 }
 
 fn fixture() -> Fixture {
@@ -31,33 +35,50 @@ fn fixture() -> Fixture {
     std::fs::write(rune.join("app.js"), "export default 1").expect("rune js");
     std::fs::write(rune.join("app_bg.wasm"), WASM).expect("rune wasm");
     std::fs::write(rune.join("fonts/inter.woff2"), b"wOF2").expect("rune font");
+    std::fs::write(rune.join("fonts/my font.woff2"), b"spaced").expect("spaced font");
     std::fs::write(root.path().join("secret.txt"), "top secret").expect("secret");
-    Fixture {
-        _root: root,
-        react,
-        rune,
-    }
+    Fixture { root, react, rune }
+}
+
+fn react_router(react: &Path) -> Router {
+    Router::new().fallback_service(static_service_from(react))
 }
 
 fn app(react: &Path, rune: Option<&Path>) -> Router {
-    layer(
-        Router::new().fallback_service(static_service_from(react)),
-        rune.map(Path::to_path_buf),
-    )
+    let client = rune.map_or(RuneClient::Off, |dir| RuneClient::Dir(dir.to_path_buf()));
+    layer(react_router(react), client)
+}
+
+/// A stand-in for the bundle a `rune-web` build embeds.
+fn fake_embedded(path: &str) -> Option<BundleFile> {
+    let data: &'static [u8] = match path {
+        "index.html" => EMBEDDED_INDEX.as_bytes(),
+        "app_bg.wasm" => WASM,
+        "fonts/my font.woff2" => b"spaced",
+        _ => return None,
+    };
+    Some(BundleFile {
+        mime: crate::web::assets::bundle_mime(path),
+        opaque: "fake".into(),
+        data: Cow::Borrowed(data),
+    })
+}
+
+fn embedded_app(react: &Path) -> Router {
+    layer_with(react_router(react), Some(Source::Embedded(fake_embedded)))
 }
 
 struct Reply {
     status: StatusCode,
     content_type: Option<String>,
     location: Option<String>,
+    set_cookie: Option<String>,
+    cache_control: Option<String>,
     body: Vec<u8>,
 }
 
-async fn get(app: Router, uri: &str) -> Reply {
-    let response = app
-        .oneshot(Request::get(uri).body(Body::empty()).expect("request"))
-        .await
-        .expect("response");
+async fn send(app: Router, request: Request<Body>) -> Reply {
+    let response = app.oneshot(request).await.expect("response");
     let header_value = |name: header::HeaderName| {
         response
             .headers()
@@ -66,6 +87,8 @@ async fn get(app: Router, uri: &str) -> Reply {
     };
     let content_type = header_value(header::CONTENT_TYPE);
     let location = header_value(header::LOCATION);
+    let set_cookie = header_value(header::SET_COOKIE);
+    let cache_control = header_value(header::CACHE_CONTROL);
     let status = response.status();
     let body = to_bytes(response.into_body(), usize::MAX)
         .await
@@ -75,9 +98,36 @@ async fn get(app: Router, uri: &str) -> Reply {
         status,
         content_type,
         location,
+        set_cookie,
+        cache_control,
         body,
     }
 }
+
+async fn get(app: Router, uri: &str) -> Reply {
+    send(app, Request::get(uri).body(Body::empty()).expect("request")).await
+}
+
+async fn get_with_cookie(app: Router, uri: &str, cookie: &str) -> Reply {
+    let request = Request::get(uri)
+        .header(header::COOKIE, cookie)
+        .body(Body::empty())
+        .expect("request");
+    send(app, request).await
+}
+
+fn assert_redirects_to_mount(reply: &Reply, what: &str) {
+    assert_eq!(reply.status, StatusCode::TEMPORARY_REDIRECT, "{what}");
+    assert_eq!(reply.location.as_deref(), Some("/rune/"), "{what}");
+    assert_eq!(reply.cache_control.as_deref(), Some("no-store"), "{what}");
+}
+
+fn assert_react(reply: &Reply, what: &str) {
+    assert_eq!(reply.status, StatusCode::OK, "{what}");
+    assert_eq!(reply.body, REACT_INDEX.as_bytes(), "{what}");
+}
+
+// --- serving the bundle ---
 
 #[tokio::test]
 async fn serves_the_wasm_as_application_wasm_when_on() {
@@ -114,11 +164,24 @@ async fn serves_the_bundle_files_when_on() {
 }
 
 #[tokio::test]
+async fn serves_percent_encoded_names() {
+    let f = fixture();
+    for (uri, body) in [
+        ("/rune/fonts/my%20font.woff2", b"spaced".as_slice()),
+        ("/rune/app%2Ejs", b"export default 1".as_slice()),
+        ("/rune/%61pp.js", b"export default 1".as_slice()),
+    ] {
+        let reply = get(app(&f.react, Some(&f.rune)), uri).await;
+        assert_eq!(reply.status, StatusCode::OK, "{uri}");
+        assert_eq!(reply.body, body, "{uri}");
+    }
+}
+
+#[tokio::test]
 async fn bare_mount_redirects_to_the_slash_form_when_on() {
     let f = fixture();
     let reply = get(app(&f.react, Some(&f.rune)), "/rune").await;
-    assert_eq!(reply.status, StatusCode::TEMPORARY_REDIRECT);
-    assert_eq!(reply.location.as_deref(), Some("/rune/"));
+    assert_redirects_to_mount(&reply, "/rune");
 }
 
 #[tokio::test]
@@ -146,6 +209,13 @@ async fn a_missing_bundle_file_is_404_not_the_react_shell() {
 }
 
 #[tokio::test]
+async fn a_directory_inside_the_bundle_is_404() {
+    let f = fixture();
+    let reply = get(app(&f.react, Some(&f.rune)), "/rune/fonts").await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn refuses_paths_that_leave_the_bundle_dir() {
     let f = fixture();
     for uri in [
@@ -155,8 +225,14 @@ async fn refuses_paths_that_leave_the_bundle_dir() {
         "/rune//app.js",
         "/rune/..%2fsecret.txt",
         "/rune/%2e%2e/secret.txt",
+        "/rune/%2e%2e/",
+        "/rune/%2E%2E%2Fsecret.txt",
+        "/rune/fonts%2f..%2f..%2fsecret.txt",
         "/rune/..%5csecret.txt",
         "/rune/C:/secret.txt",
+        "/rune/C%3a/secret.txt",
+        "/rune/app.js%00",
+        "/rune/%ff.js",
     ] {
         let reply = get(app(&f.react, Some(&f.rune)), uri).await;
         assert_eq!(reply.status, StatusCode::NOT_FOUND, "{uri}");
@@ -164,30 +240,224 @@ async fn refuses_paths_that_leave_the_bundle_dir() {
     }
 }
 
+#[cfg(unix)]
 #[tokio::test]
-async fn ui_rune_redirects_to_the_mount_when_on() {
+async fn refuses_symlinks_inside_the_bundle_dir() {
+    let f = fixture();
+    std::os::unix::fs::symlink(f.root.path().join("secret.txt"), f.rune.join("link.txt"))
+        .expect("file link");
+    std::os::unix::fs::symlink(f.root.path(), f.rune.join("up")).expect("dir link");
+    std::os::unix::fs::symlink(f.rune.join("app.js"), f.rune.join("inner.js")).expect("inner link");
+    for uri in ["/rune/link.txt", "/rune/up/secret.txt", "/rune/inner.js"] {
+        let reply = get(app(&f.react, Some(&f.rune)), uri).await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{uri}");
+        assert_eq!(reply.body, b"404 Not Found", "{uri}");
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_symlinked_bundle_root_is_served() {
+    let f = fixture();
+    let link = f.root.path().join("current");
+    std::os::unix::fs::symlink(&f.rune, &link).expect("root link");
+    let reply = get(app(&f.react, Some(&link)), "/rune/app.js").await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(reply.body, b"export default 1");
+}
+
+#[tokio::test]
+async fn refuses_methods_other_than_get_and_head() {
+    let f = fixture();
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/rune/app.js")
+        .body(Body::empty())
+        .expect("request");
+    let reply = send(app(&f.react, Some(&f.rune)), request).await;
+    assert_eq!(reply.status, StatusCode::METHOD_NOT_ALLOWED);
+}
+
+// --- the embedded bundle and the off switch ---
+
+#[tokio::test]
+async fn serves_the_embedded_bundle_without_a_dir() {
+    let f = fixture();
+    let reply = get(embedded_app(&f.react), "/rune/").await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(reply.body, EMBEDDED_INDEX.as_bytes());
+    let reply = get(embedded_app(&f.react), "/rune/fonts/my%20font.woff2").await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(reply.body, b"spaced");
+    let reply = get(embedded_app(&f.react), "/rune/%2e%2e/secret.txt").await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    let reply = get(embedded_app(&f.react), "/?ui=rune").await;
+    assert_redirects_to_mount(&reply, "embedded ?ui=rune");
+}
+
+#[test]
+fn the_dir_wins_over_the_embedded_bundle() {
+    let dir = PathBuf::from("/srv/rune");
+    assert_eq!(
+        resolve_with(false, Some(dir.clone()), true),
+        RuneClient::Dir(dir.clone())
+    );
+    assert_eq!(
+        resolve_with(false, Some(dir.clone()), false),
+        RuneClient::Dir(dir)
+    );
+}
+
+#[test]
+fn the_embedded_bundle_is_used_without_a_dir() {
+    assert_eq!(resolve_with(false, None, true), RuneClient::Embedded);
+    assert_eq!(resolve_with(false, None, false), RuneClient::Off);
+}
+
+#[test]
+fn the_off_switch_wins_over_every_bundle() {
+    assert_eq!(resolve_with(true, None, true), RuneClient::Off);
+    assert_eq!(
+        resolve_with(true, Some(PathBuf::from("/srv/rune")), true),
+        RuneClient::Off
+    );
+}
+
+#[tokio::test]
+async fn off_switch_serves_404_and_react_to_a_cookie_holder() {
+    let f = fixture();
+    let off = resolve_with(true, Some(f.rune.clone()), true);
+    let off_app = || layer(react_router(&f.react), off.clone());
+    let reply = get(off_app(), "/rune/").await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    let reply = get_with_cookie(off_app(), "/", "troupe_ui=rune").await;
+    assert_react(&reply, "cookie holder with the client off");
+    let reply = get(off_app(), "/?ui=rune").await;
+    assert_react(&reply, "?ui=rune with the client off");
+    assert_eq!(reply.set_cookie, None);
+}
+
+/// Without the `rune-web` feature nothing is embedded: a server with no
+/// bundle directory answers `/rune/` with 404 and `?ui=rune` with React.
+#[cfg(not(feature = "rune-web"))]
+#[tokio::test]
+async fn without_the_feature_rune_is_404_and_ui_rune_serves_react() {
+    assert!(!super::embedded_bundle_ready());
+    let client = RuneClient::resolve(false, None);
+    assert_eq!(client, RuneClient::Off);
+    let f = fixture();
+    let reply = get(layer(react_router(&f.react), client.clone()), "/rune/").await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    let reply = get(layer(react_router(&f.react), client.clone()), "/?ui=rune").await;
+    assert_react(&reply, "?ui=rune without the feature");
+    let reply = get_with_cookie(layer(react_router(&f.react), client), "/", "troupe_ui=rune").await;
+    assert_react(&reply, "cookie without the feature");
+}
+
+/// With the feature and a built bundle, a server with no directory serves
+/// the embedded copy.
+#[cfg(feature = "rune-web")]
+#[tokio::test]
+async fn with_the_feature_the_embedded_bundle_is_served_without_a_dir() {
+    if !super::embedded_bundle_ready() {
+        eprintln!("skipped: apps/rune/target/web-troupe/index.html is not built");
+        return;
+    }
+    let client = RuneClient::resolve(false, None);
+    assert_eq!(client, RuneClient::Embedded);
+    let f = fixture();
+    let reply = get(layer(react_router(&f.react), client.clone()), "/rune/").await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(
+        reply.content_type.as_deref(),
+        Some("text/html; charset=utf-8")
+    );
+    let reply = get(layer(react_router(&f.react), client), "/?ui=rune").await;
+    assert_redirects_to_mount(&reply, "embedded ?ui=rune");
+    assert_eq!(RuneClient::resolve(true, None), RuneClient::Off);
+}
+
+// --- the per-device choice ---
+
+#[tokio::test]
+async fn ui_rune_sets_the_cookie_and_redirects_to_the_mount() {
     let f = fixture();
     for uri in ["/?ui=rune", "/?ui=rune&debug=1", "/?debug=1&ui=rune"] {
         let reply = get(app(&f.react, Some(&f.rune)), uri).await;
-        assert_eq!(reply.status, StatusCode::TEMPORARY_REDIRECT, "{uri}");
-        assert_eq!(reply.location.as_deref(), Some("/rune/"), "{uri}");
+        assert_redirects_to_mount(&reply, uri);
+        let cookie = reply.set_cookie.expect("Set-Cookie");
+        assert!(cookie.starts_with("troupe_ui=rune;"), "{cookie}");
+        assert!(cookie.contains("Max-Age=31536000"), "{cookie}");
+        assert!(cookie.contains("SameSite=Lax"), "{cookie}");
+        assert!(cookie.contains("Path=/"), "{cookie}");
     }
 }
 
 #[tokio::test]
-async fn ui_rune_falls_through_to_react_when_off() {
+async fn root_with_the_cookie_redirects_to_the_mount() {
     let f = fixture();
-    let reply = get(app(&f.react, None), "/?ui=rune").await;
-    assert_eq!(reply.status, StatusCode::OK);
-    assert_eq!(reply.body, REACT_INDEX.as_bytes());
+    for cookie in [
+        "troupe_ui=rune",
+        "a=b; troupe_ui=rune",
+        "troupe_ui=rune;theme=dark",
+    ] {
+        let reply = get_with_cookie(app(&f.react, Some(&f.rune)), "/", cookie).await;
+        assert_redirects_to_mount(&reply, cookie);
+        assert_eq!(reply.set_cookie, None, "{cookie}");
+    }
+    let head = Request::head("/")
+        .header(header::COOKIE, "troupe_ui=rune")
+        .body(Body::empty())
+        .expect("request");
+    let reply = send(app(&f.react, Some(&f.rune)), head).await;
+    assert_redirects_to_mount(&reply, "HEAD /");
+}
+
+#[tokio::test]
+async fn root_without_the_cookie_stays_react() {
+    let f = fixture();
+    let reply = get(app(&f.react, Some(&f.rune)), "/").await;
+    assert_react(&reply, "no cookie");
+    assert_eq!(reply.set_cookie, None);
+    for cookie in [
+        "troupe_ui=react",
+        "troupe_ui=",
+        "xtroupe_ui=rune",
+        "troupe_ui=runes",
+    ] {
+        let reply = get_with_cookie(app(&f.react, Some(&f.rune)), "/", cookie).await;
+        assert_react(&reply, cookie);
+    }
+}
+
+#[tokio::test]
+async fn ui_react_clears_the_cookie_and_serves_react() {
+    let f = fixture();
+    let reply = get_with_cookie(app(&f.react, Some(&f.rune)), "/?ui=react", "troupe_ui=rune").await;
+    assert_react(&reply, "?ui=react");
+    let cookie = reply.set_cookie.expect("Set-Cookie");
+    assert!(cookie.starts_with("troupe_ui=;"), "{cookie}");
+    assert!(cookie.contains("Max-Age=0"), "{cookie}");
+    // With the client off the clear still goes out, so a stale choice ends.
+    let reply = get_with_cookie(app(&f.react, None), "/?ui=react", "troupe_ui=rune").await;
+    assert_react(&reply, "?ui=react off");
+    assert!(reply.set_cookie.is_some());
+}
+
+#[tokio::test]
+async fn the_cookie_only_steers_the_root() {
+    let f = fixture();
+    for uri in ["/index.html", "/projects/rune", "/assets/missing.js"] {
+        let reply = get_with_cookie(app(&f.react, Some(&f.rune)), uri, "troupe_ui=rune").await;
+        assert_ne!(reply.status, StatusCode::TEMPORARY_REDIRECT, "{uri}");
+    }
 }
 
 #[tokio::test]
 async fn other_paths_and_queries_stay_on_react_when_on() {
     let f = fixture();
-    for uri in ["/", "/?ui=react", "/?ui=runes", "/runes", "/projects/rune"] {
+    for uri in ["/", "/?ui=runes", "/?xui=rune", "/runes", "/projects/rune"] {
         let reply = get(app(&f.react, Some(&f.rune)), uri).await;
-        assert_eq!(reply.status, StatusCode::OK, "{uri}");
-        assert_eq!(reply.body, REACT_INDEX.as_bytes(), "{uri}");
+        assert_react(&reply, uri);
     }
 }

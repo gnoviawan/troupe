@@ -1,6 +1,6 @@
 [package]
 name = "termul-manager"
-version = "0.6.0"
+version = "0.7.0"
 description = "Project-aware terminal that treats workspaces as first-class citizens"
 authors = ["gnoviawan", "mannnrachman (Tauri port)"]
 edition = "2021"
@@ -45,6 +45,11 @@ default = []
 # "default `cargo build` / `tauri build` do NOT bundle the standalone server
 # binary" invariant.
 standalone-server = []
+# Embeds the Rune web bundle (apps/rune/target/web-troupe/, built by the pinned
+# Rune checkout's scripts/web-build.sh) and serves it at /rune/. Nightly builds
+# turn it on; stable builds leave it off. A release build with the feature
+# and no bundle fails in build.rs.
+rune-web = []
 # Forwards to `tauri/custom-protocol`, which makes the Tauri build script
 # embed `frontendDist` instead of loading `devUrl`. The Tauri CLI (`tauri
 # build`) enables it itself; raw `cargo build --release` packagers must pass
@@ -70,7 +75,7 @@ tauri-build = { version = "2.7", features = [] }
 [dependencies]
 # unstable is required for child/multi-webview support used by BrowserTabManager;
 # image-png enables JsImage::Bytes PNG decoding for clipboard-manager writeImage.
-tauri = { version = "2.12.3", features = ["unstable", "devtools", "tray-icon", "image-png"] }
+tauri = { version = "2.12.3", features = ["unstable", "devtools", "tray-icon", "image-png", "macos-private-api"] }
 tauri-plugin-os = "2"
 tauri-plugin-store = "2"
 notify = "8"
@@ -88,6 +93,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 # The /ws and /terminal/ws wire types, shared with the Rune client.
 troupe-protocol = { path = "../crates/troupe-protocol" }
+troupe-update = { path = "../crates/troupe-update" }
 # Derives JSON Schemas from the serde types for the OpenAPI spec (web::openapi);
 # already in the tree via rmcp.
 schemars = "1"
@@ -114,6 +120,9 @@ portable-pty = "0.9"
 anyhow = "1"
 tokio = { version = "1", features = ["full", "test-util"] }
 parking_lot = "0.12"
+# Native window ids of the Computer Use screen-edge indicator
+# (comu_screen_overlay). Already in the tree via tauri.
+raw-window-handle = "0.6"
 futures = "0.3"
 futures-concurrency = "7"
 async-process = "2"
@@ -143,6 +152,10 @@ agent-client-protocol = { version = "1.3", features = ["unstable_auth_methods", 
 #     re-exports `rmcp::schemars` for `JsonSchema` derives — no direct `schemars`
 #     dep needed). 3.5.0 speaks MCP 2026-07-28 (`server/discover`) and still
 #     accepts the legacy initialize handshake.
+#  3. `src/web/troupe_mcp/` — Troupe MCP, the external MCP SERVER other AI apps
+#     add as a connector, served over Streamable HTTP at `/mcp`. Uses
+#     `transport-streamable-http-server` (`StreamableHttpService`, a tower
+#     service nested in the axum router).
 rmcp = { version = "3.5.0", features = [
     "client",
     "transport-child-process",
@@ -152,6 +165,7 @@ rmcp = { version = "3.5.0", features = [
     "transport-io",
     "macros",
     "auth",
+    "transport-streamable-http-server",
 ] }
 # figcraft's MCP crate (spine AD-18): its `Backend` trait is implemented by the
 # canvas `Bridge` in `src/acp/host_mcp/bridge.rs`. Nothing here constructs its
@@ -163,6 +177,9 @@ figcraft-mcp = { git = "https://github.com/gnoviawan/figcraft", tag = "termul-v0
 # a `ui.key` call as the command its key runs (`acp/host_mcp/canvas_policy.rs`).
 # Same tag as figcraft-mcp; a test checks the lock holds one figcraft-engine.
 figcraft-engine = { git = "https://github.com/gnoviawan/figcraft", tag = "termul-v0.6.0" }
+# Troupe Comu local Computer Use engine (MIT crates extracted from trycua/cua).
+# Pinned by `troupe-*` release tag, checked by `scripts/comu/check-comu-pin.mjs`.
+troupe-comu-engine = { git = "https://github.com/naddrzz/troupe-comu", tag = "troupe-v0.1.1" }
 # OAuth2 — needed for the `TokenResponse` trait used by the MCP OAuth flow
 # (rmcp's `auth` feature pulls this transitively, but we use it directly).
 oauth2 = "5.0"
@@ -207,6 +224,7 @@ tower-http = { version = "0.6", features = ["cors", "fs", "trace", "compression-
 
 # Cryptographic random generation for auth tokens
 getrandom = "0.2"
+ring = "=0.17.14"
 
 # Terminal claim credentials (CAP-3 reclaimable terminal leases): SHA-256
 # digest-only storage of issued credentials + constant-time comparison.
@@ -229,6 +247,8 @@ async-trait = "0.1"
 # green when the bundle is absent; the release build fails clearly via
 # build.rs when it is missing.
 rust-embed = { version = "8.12", features = ["mime-guess"] }
+# Decodes `/rune/<file>` URL segments (already in the tree through `url`).
+percent-encoding = "2"
 
 # Standalone `troupe-server` self-update (opt-in, default off): verifies
 # downloaded binary signatures against the same minisign keypair the desktop
@@ -256,6 +276,10 @@ tokio-util = { version = "0.7", features = ["compat", "rt"] }
 # Compact terminal QR rendering for `troupe-server qr` and interactive setup mode.
 # default-features = false keeps it pure Rust with zero image/SVG dependencies.
 qrcode = { version = "0.14", default-features = false }
+
+hkdf = "0.12"
+aes-gcm = "0.11"
+p256 = { version = "0.14", features = ["ecdsa", "pkcs8", "ecdh"] }
 
 [dev-dependencies]
 tauri = { version = "2.12.3", features = ["test"] }
@@ -306,18 +330,25 @@ cairo-rs = { version = "0.18", features = ["png"] }
 # (web::auth::open_token_file). Already in the tree transitively.
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+nix = { version = "0.31.3", features = ["net"] }
 # Directory-relative (openat/renameat) canvas export writes
 # (acp::host_mcp::canvas_policy). Already in the tree transitively.
 rustix = { version = "1", features = ["fs"] }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
+# CDP WebSocket client for the Windows hosted browser (engine::chromium::pipe).
+# Pinned to the version axum already resolves in Cargo.lock.
+tokio-tungstenite = { version = "=0.29.0", default-features = false, features = ["connect"] }
 # WebView2 CDP for agent browser automation (browser_automation::cdp).
 # Already in the tree transitively via wry. Keep it on the wry-resolved 0.39 line so the
 # ICoreWebView2 type identity is shared with `with_webview`'s PlatformWebview.
 webview2-com = "0.39"
 windows-core = "0.62"
 windows-sys = { version = "0.59", features = [
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock",
     "Win32_UI_WindowsAndMessaging",
     "Win32_Foundation",
     # Owner-only DACL on the persisted web auth token file (web::auth).

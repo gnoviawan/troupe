@@ -87,3 +87,17 @@ fn a_commit_before_any_start_hop_carries_no_hop_id() {
         }
     );
 }
+
+#[test]
+fn both_commit_paths_move_the_last_published_url_shared_by_clones() {
+    let (tx, _rx) = unbounded_channel();
+    let events = TabEvents::new("tab-x", tx, Arc::new(DenyHost("blocked.test")));
+    let watcher = events.clone();
+    assert_eq!(watcher.last_url(), None);
+    events.same_document("https://a.test/a");
+    assert_eq!(watcher.last_url().as_deref(), Some("https://a.test/a"));
+    // A new document moves the baseline too, so a later replaceState back
+    // to the earlier URL is a change, not a repeat.
+    events.committed("https://a.test/b");
+    assert_eq!(watcher.last_url().as_deref(), Some("https://a.test/b"));
+}

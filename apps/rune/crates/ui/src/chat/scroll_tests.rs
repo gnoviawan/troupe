@@ -1,5 +1,6 @@
 //! The transcript's "Scroll to latest" button: it appears once the reader scrolls up from the
-//! end and takes them back to it.
+//! end and takes them back to it. Scrolling up to the first row pages older messages in, and
+//! the messages' Edit and Retry reach the app.
 
 use model::acp;
 use rune::{Cx, El, Env, Runtime};
@@ -20,12 +21,46 @@ impl model::Ids for NoIds {
 struct S {
     acp: acp::State,
     reader: Reader,
+    /// The events the transcript stepped, by their debug form.
+    stepped: Vec<String>,
+    edited: Option<(String, String)>,
+    retried: usize,
+    can_retry: bool,
+    /// The chat was launched into a new worktree: its creation card shows.
+    worktree: bool,
+    /// What the transcript's selection would add, by session.
+    selected: Option<(String, super::Selected)>,
 }
 
 fn view(s: &S, _cx: &mut Cx<S>) -> El {
-    let lenses = Lenses { acp: |s: &S| &s.acp, reader: |s: &S| &s.reader, reader_mut: |s: &mut S| &mut s.reader, step: |s: &mut S, e| {
-        acp::step(&mut s.acp, e, &mut acp::Env { now: 0.0, ids: &mut NoIds, server_history: true });
-    }, stop_subagent: |_: &mut S, _, _| {}, open_file: |_: &mut S, _| {} };
+    let lenses = Lenses {
+        acp: |s: &S| &s.acp,
+        reader: |s: &S| &s.reader,
+        reader_mut: |s: &mut S| &mut s.reader,
+        step: |s: &mut S, e| {
+            s.stepped.push(format!("{e:?}"));
+            acp::step(&mut s.acp, e, &mut acp::Env { now: 0.0, ids: &mut NoIds, server_history: true });
+        },
+        stop_subagent: |_: &mut S, _, _| {},
+        open_file: |_: &mut S, _, _| {},
+        agent_glyph: |_, t, agent_id, _, name, size| {
+            crate::agent_icon::fallback_view_or_bot(t, crate::agent_icon::AgentIconInput { agent_id: Some(agent_id), name, ..crate::agent_icon::AgentIconInput::default() }, size)
+        },
+        session_glyph: |_, t, session_id, size| {
+            crate::agent_icon::fallback_view(t, crate::agent_icon::AgentIconInput { agent_id: Some(session_id), ..crate::agent_icon::AgentIconInput::default() }, size)
+        },
+        edit_message: |s: &mut S, session, typed, _| s.edited = Some((session.to_owned(), typed)),
+        can_retry: |s: &S, _| s.can_retry,
+        retry: |s: &mut S, _| s.retried += 1,
+        worktree_card: |s: &S, _, _| s.worktree.then(|| rune::el().key("worktree-card").w_full().h(28.0)),
+        select: |s: &mut S, session, selected| s.selected = selected.map(|x| (session.to_owned(), x)),
+        note_flash: |_, _| None,
+        message_sheet: |_, _, _| {},
+        keeps_notes: |_, _| false,
+        has_selection: |_, _| false,
+        save_selection: |_, _| false,
+        exit_select: |_| {},
+    };
     transcript(theme::tokens("termul", true), s, "c1", lenses, Hooks::default())
 }
 
@@ -79,4 +114,235 @@ fn scrolling_up_shows_scroll_to_latest_and_pressing_it_returns_to_the_end() {
     settle(&mut rt);
     assert_eq!(rt.scroll_at_bottom("chat-scroll-c1"), Some(true), "the press scrolls to the end");
     assert_eq!(latest_button(&rt), None, "and the button goes");
+}
+
+/// The chat's last agent message, grown by `lines` more lines of streamed prose.
+fn stream(rt: &mut Runtime<S>, lines: usize) {
+    rt.update_if(move |s, _| {
+        let last = s.acp.messages.get_mut("c1").and_then(|m| m.last_mut()).expect("a message");
+        let mut text = String::new();
+        for n in 0..lines {
+            text.push_str(&format!("Streamed line {n}, long enough to take its own row in the transcript.\n\n"));
+        }
+        *last = serde_json::from_value(json!({
+            "id": "m-live", "role": "agent", "streaming": true, "timestamp": 1.0e9, "seq": 1.0e6,
+            "blocks": [{ "type": "text", "text": text }],
+        }))
+        .unwrap();
+        true
+    });
+    settle(rt);
+}
+
+#[test]
+fn a_stream_keeps_a_reader_at_the_end_pinned() {
+    let mut rt = chat(30);
+    for lines in [4, 8, 12] {
+        stream(&mut rt, lines);
+        assert_eq!(rt.scroll_at_bottom("chat-scroll-c1"), Some(true), "the end follows the stream ({lines} lines)");
+    }
+}
+
+/// #2165: a small scroll up while a reply streams lets go of the end at once; the growing
+/// reply does not pull the reader back down.
+#[test]
+fn a_small_scroll_up_during_a_stream_is_not_pulled_back_to_the_end() {
+    let mut rt = chat(30);
+    stream(&mut rt, 4);
+    assert_eq!(rt.scroll_at_bottom("chat-scroll-c1"), Some(true));
+    rt.wheel(400.0, 300.0, 20.0);
+    rt.frame(1.0 / 60.0);
+    settle(&mut rt);
+    assert_eq!(rt.scroll_at_bottom("chat-scroll-c1"), Some(false), "20 px up lets go of the end");
+    for lines in [8, 12, 16] {
+        stream(&mut rt, lines);
+        assert_eq!(rt.scroll_at_bottom("chat-scroll-c1"), Some(false), "the stream does not pull the reader back ({lines} lines)");
+    }
+    assert!(latest_button(&rt).is_some(), "Scroll to latest offers the way back");
+}
+
+fn older_loads(rt: &Runtime<S>) -> usize {
+    rt.state.stepped.iter().filter(|e| e.starts_with("LoadOlderMessages(\"c1\", 50)")).count()
+}
+
+fn scroll_to_top(rt: &mut Runtime<S>) {
+    for _ in 0..80 {
+        rt.wheel(400.0, 300.0, 600.0);
+        rt.frame(1.0 / 60.0);
+    }
+    settle(rt);
+}
+
+#[test]
+fn opening_a_chat_at_its_end_loads_nothing_older() {
+    let rt = chat(30);
+    assert_eq!(older_loads(&rt), 0, "the first paint is no reader intent");
+    let short = chat(1);
+    assert_eq!(older_loads(&short), 0, "nor is a chat that fits the viewport");
+}
+
+#[test]
+fn scrolling_up_to_the_first_row_pages_older_messages_in() {
+    let mut rt = chat(30);
+    scroll_to_top(&mut rt);
+    assert!(older_loads(&rt) >= 1, "reaching the first row asks for the page before it");
+}
+
+#[test]
+fn a_prepended_page_keeps_the_readers_row_in_place() {
+    let mut rt = chat(30);
+    scroll_to_top(&mut rt);
+    let row_y = |rt: &Runtime<S>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.starts_with("Message 2,")))
+            .map(|e| e.rect[1])
+    };
+    let before = row_y(&rt).expect("the third message shows at the top");
+    rt.update_if(|s, _| {
+        let older: Vec<acp::types::ChatMessage> = (0..20)
+            .map(|n| {
+                serde_json::from_value(json!({
+                    "id": format!("old{n}"), "role": if n % 2 == 0 { "user" } else { "agent" }, "streaming": false,
+                    "timestamp": n as f64, "seq": n as f64 - 100.0,
+                    "blocks": [{ "type": "text", "text": format!("Older {n}, a line of prose long enough to read.") }],
+                }))
+                .unwrap()
+            })
+            .collect();
+        let list = s.acp.messages.get_mut("c1").expect("the chat");
+        let mut next = older;
+        next.append(list);
+        *list = next;
+        true
+    });
+    settle(&mut rt);
+    let after = row_y(&rt).expect("the reader's message still shows");
+    assert!((after - before).abs() < 2.0, "the page lands above the fold: {before} -> {after}");
+}
+
+#[test]
+fn returning_to_the_end_drops_the_backfill_allowance() {
+    let mut rt = chat(30);
+    scroll_to_top(&mut rt);
+    let (x, y) = latest_button(&rt).expect("scrolled up");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+    assert!(rt.state.stepped.iter().any(|e| e == "ClearSessionBackfill(\"c1\")"));
+}
+
+fn pressed(rt: &mut Runtime<S>, label: &str) -> bool {
+    let Some((x, y)) = rt
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.label.as_deref() == Some(label))
+        .last()
+        .map(|e| (e.rect[0] + e.rect[2] / 2.0, e.rect[1] + e.rect[3] / 2.0))
+    else {
+        return false;
+    };
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(rt);
+    true
+}
+
+#[test]
+fn edit_loads_the_users_message_and_retry_resends_the_turn() {
+    let mut rt = chat(2);
+    assert!(pressed(&mut rt, "Edit"), "the user's message offers Edit");
+    let (session, typed) = rt.state.edited.clone().expect("Edit reached the app");
+    assert_eq!(session, "c1");
+    assert_eq!(typed, "Message 2, a line of prose long enough to read.", "the last user message's text");
+
+    assert!(!pressed(&mut rt, "Retry"), "no Retry while the chat does not offer one");
+    rt.update_if(|s, _| {
+        s.can_retry = true;
+        true
+    });
+    settle(&mut rt);
+    assert!(pressed(&mut rt, "Retry"), "the reply's tail offers Retry");
+    assert_eq!(rt.state.retried, 1);
+}
+
+#[test]
+fn a_finished_thought_run_folds_to_its_line_count_and_opens_on_press() {
+    let mut s = S::default();
+    let message = |id: &str, role: &str, text: &str, n: f64| -> acp::types::ChatMessage {
+        serde_json::from_value(json!({
+            "id": id, "role": role, "streaming": false, "timestamp": n * 1000.0, "seq": n,
+            "blocks": [{ "type": "text", "text": text }],
+        }))
+        .unwrap()
+    };
+    s.acp.messages.insert(
+        "c1".into(),
+        vec![
+            message("u", "user", "Why?", 0.0),
+            message("t1", "thought", "Reading the code.\n**Plan**", 1.0),
+            message("t2", "thought", "Then answer.", 2.0),
+            message("a", "agent", "Because.", 3.0),
+        ],
+    );
+    let mut rt = Runtime::new(s, view, (800.0, 600.0), Env::new(true, 1.0));
+    settle(&mut rt);
+    let shows = |rt: &Runtime<S>, text: &str| rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some(text));
+    assert!(pressed(&mut rt, "Worked"), "the finished turn folds its steps");
+    assert!(pressed(&mut rt, "Thought · 3 lines"), "the run is one group with its line count");
+    assert!(!rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|t| t.contains("Thinking…"))), "a finished run is not thinking");
+    assert!(shows(&rt, "Then answer."), "pressing it opens the thinking");
+    assert!(pressed(&mut rt, "Thought · 3 lines"));
+    assert!(!shows(&rt, "Then answer."), "and pressing again folds it");
+}
+
+#[test]
+fn a_worktree_launch_shows_its_card_after_the_first_user_message() {
+    let mut rt = chat(2);
+    assert!(!rt.elements().iter().any(|e| e.key.as_deref() == Some("worktree-card")));
+    rt.update_if(|s, _| {
+        s.worktree = true;
+        true
+    });
+    settle(&mut rt);
+    let y = |rt: &Runtime<S>, key: &str| rt.elements().iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).map(|e| e.rect[1]);
+    let card = y(&rt, "worktree-card").expect("the card row");
+    let first = rt.elements().iter().filter(|e| !e.exiting && e.label.as_deref() == Some("Message 0, a line of prose long enough to read.")).map(|e| e.rect[1]).next();
+    let second = rt.elements().iter().filter(|e| !e.exiting && e.label.as_deref() == Some("Message 1, a line of prose long enough to read.")).map(|e| e.rect[1]).next();
+    if let (Some(first), Some(second)) = (first, second) {
+        assert!(first < card && card < second, "between the first user message and the reply");
+    }
+}
+
+/// `SelectionContextLayer`: a word double-clicked in a reply is what "Add to context" would
+/// add, and a press elsewhere clears it.
+#[test]
+fn a_selection_in_the_messages_reaches_the_app_as_a_context() {
+    let mut rt = chat(1);
+    let (x, y) = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.starts_with("Message 1,")))
+        .map(|e| (e.rect[0] + 20.0, e.rect[1] + e.rect[3] / 2.0))
+        .expect("the reply shows");
+    for _ in 0..2 {
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+    }
+    settle(&mut rt);
+    let (session, selected) = rt.state.selected.clone().expect("the selection reached the lens");
+    assert_eq!(session, "c1");
+    assert!(!selected.dragging);
+    assert_eq!(selected.context.language, None, "prose stays prose");
+    assert!("Message 1, a line of prose".contains(selected.context.text.as_str()), "{:?}", selected.context.text);
+}
+
+#[test]
+fn a_selection_inside_one_code_block_keeps_its_language() {
+    assert_eq!(crate::markdown::code_language(["chat-rows-c1/r1/md-m1/seg0/#0/code-0~rust/#0"]), Some("rust".into()));
+    assert_eq!(crate::markdown::code_language(["a/code-0~ts/x", "a/code-0~ts/y"]), Some("ts".into()));
+    assert_eq!(crate::markdown::code_language(["a/code-0~ts/x", "a/code-1~ts/y"]), None, "two blocks");
+    assert_eq!(crate::markdown::code_language(["a/code-0~ts/x", "a/p/#1"]), None, "prose too");
+    assert_eq!(crate::markdown::code_language(["a/code-2~/x"]), Some(String::new()), "a block with no language");
 }

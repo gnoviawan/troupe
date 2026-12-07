@@ -34,7 +34,14 @@ impl State {
                 client::http::HttpError::Network(m) => ("NETWORK_ERROR".to_owned(), m),
                 client::http::HttpError::InProgress => ("COMMAND_IN_PROGRESS".to_owned(), String::new()),
             });
-            self.viewers.loaded(&path, result);
+            // A read the Markdown preview asked for is its own; a media tab on the same
+            // file still gets the bytes while it waits for them.
+            // A chat picture's read is the chat's; then the preview's; a media tab on the
+            // same file still gets the bytes while it waits for them.
+            let chat = self.chat_image_read(&path, &result);
+            if !(chat || self.editor_image_read(&path, &result)) || self.viewers.is_loading(&path) {
+                self.viewers.loaded(&path, result);
+            }
         }
         changed |= self.viewers.pump();
         self.run_viewer_effects();

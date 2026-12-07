@@ -7,10 +7,11 @@ use axum::{
     extract::{ConnectInfo, State},
     http::StatusCode,
     response::{IntoResponse, Response},
-    Json,
+    Extension, Json,
 };
 use serde::{Deserialize, Serialize};
 
+use crate::web::host_policy;
 use crate::web::ws::AppState;
 
 /// Liveness + capability probe for the ACP web server. Returns JSON so the
@@ -38,6 +39,7 @@ use crate::web::ws::AppState;
 pub(super) async fn health_check(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    rune_client: Option<Extension<RuneClientOn>>,
 ) -> impl IntoResponse {
     // The same predicate `/ws`, `/terminal/ws` and the write routes use.
     let allow = crate::web::capabilities::write_decision(
@@ -63,6 +65,8 @@ pub(super) async fn health_check(
             case_insensitive_paths: PATHS_CASE_INSENSITIVE_BY_TARGET,
             setup_required: false,
             standalone_server: state.server_admin.is_some(),
+            rune_client: rune_client.is_some_and(|Extension(RuneClientOn(on))| on),
+            remote_policy: host_policy::current().as_str(),
         }),
     )
 }
@@ -86,7 +90,17 @@ pub(crate) struct HealthBody {
     /// desktop shared-live host.
     #[schemars(description = r#"`true` when served by standalone `troupe-server`; `false` on desktop shared-live remote."#)]
     standalone_server: bool,
+    /// `true` when this host serves the Rune web client at `/rune/`.
+    #[schemars(description = r#"`true` when this host serves the experimental Rune web client at `/rune/`, so `/?ui=rune` switches this device to it."#)]
+    rune_client: bool,
+    /// Administrator remote-access policy pinned at startup (`unrestricted`, `view-only`, or `off`).
+    #[schemars(description = r#"Administrator remote-access policy pinned at startup: `unrestricted`, `view-only`, or `off`."#)]
+    remote_policy: &'static str,
 }
+
+/// Whether the router serves the Rune web client, for `/health`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RuneClientOn(pub bool);
 
 /// `GET /host/agent-idle-window` — the live idle-chat window. Same `IpcResult`
 /// envelope as the other host reads so the web client can parse it with

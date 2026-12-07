@@ -1,6 +1,7 @@
 import { motion } from 'framer-motion'
 import { memo, useMemo, useRef } from 'react'
 import { useShallow } from 'zustand/shallow'
+import { OVERFLOW_CLIP } from '@/lib/overflow-clip'
 import { findPaneById, useWorkspaceStore, type WorkspaceTab } from '@/stores/workspace-store'
 import { ProjectPaneContext, selectProjectTree } from '@/stores/workspace-store/pane-context'
 import type { LeafNode } from '@/types/workspace.types'
@@ -80,7 +81,7 @@ function ProjectTreeHostView({
           initial={{ opacity: 0.85, scale: 0.97 }}
           animate={{ opacity: 1, scale: 1 }}
           transition={{ duration: 0.2, ease: 'easeOut' }}
-          className="h-full min-h-0 flex-1 overflow-hidden"
+          className={`h-full min-h-0 flex-1 ${OVERFLOW_CLIP}`}
         >
           <PaneRenderer
             key={leafOverride?.id}

@@ -91,6 +91,9 @@ TypeScript lines are whole files, comments included. Every path below is under
 | `live-turn.ts` | 153 | `acp/session.rs` | state | 6 |
 | `slices/prompt.ts` permission, question and elicitation handlers | 1,671 | `acp/approvals.rs` | state; `respond_*` are socket effects | 2 |
 | `slices/prompt.ts` (`_onPromptComplete`, `scheduleTurnEnd`, `_onAgentWorking`, `_onBackgroundCommands`) and `lib/agent-chat-notify.ts` `bumpTurnEndNotice` | (same) | `acp/turn.rs` | state; the deferred close and the queued send are effects | 3 |
+| `lib/agent-chat-notify.ts` `decideAgentChatNotifications` and the deferred finish in `hooks/use-agent-chat-notification.ts` | 328 | `notify/chat.rs` (the snapshot reads this store; the app delivers) | state; posting a notification is the app's | R15c |
+| `stores/reload-chat.ts` (`reloadAgentChat`, `reloadChatBlockedReason`), `retryCrashedSession` in `slices/session.ts`, the `stoppedWorkText` of `ReloadChatConfirmDialog` | 280 | `acp/restart.rs` | state; the kill or close, the reopen and the resend are effects | R15g |
+| `stores/agent-update-orchestration.ts` (`teardownConfigForUpdate`, `applyAgentUpdateFlow`, `pendingRestartVersionsAfterSpawn`), `deleteAgentConfig`'s teardown, `lib/agents/agent-update-utils.ts`, `acp-registry.ts`, `use-acp-registry-catalog.ts` | 300 | `acp/agent_update.rs`, `settings/agents.rs` | the teardown is state plus kill effects; the update is a step machine the app drives (`settings_agents.rs`) | R15h |
 | `slices/prompt.ts` (send, cancel, queue, send-now, busy retry) and `../prompt-queue-orchestration.ts` | (same) + 277 | `acp/prompt.rs` | state; the dispatch, the cancel and the retry timer are effects | 5 |
 | `slices/prompt-reconcile.ts` | 173 | the client crate's command ledger, plus a `waiting to confirm` state | the resend is the ledger's | 11 |
 | `pending-permission-sync.ts` | 146 | `acp/approvals.rs` | state | 6 |
@@ -725,7 +728,7 @@ does its own way), or **missing** (a gap with no slice planned yet).
 | `retryCrashedSession` | missing | Reopens on a fresh agent (`forceNewAgent`, ported) and resends the last own prompt (`queries::last_own_user_prompt_blocks`, ported). Small once the reload hand-off (`reloadInFlight`) is ported. |
 | `openDiscoveredSession` | missing | Continues a `session/list` result through load or resume. Discovery (10b) is ported, but this open is not. |
 | `loadAgentConfigs`, `saveAgentConfig`, `deleteAgentConfig` | deferred | The config slice (`slices/config.ts`). Until then the app sets `agentConfigs` through `agentConfigsChanged`. |
-| `applyAgentUpdate`, `detachAgentForNewCredentials` | deferred | The agent-update orchestration (`lib/agent-update`) that these delegate to, with the config slice. |
+| `detachAgentForNewCredentials` | deferred | `applyAgentUpdate` is ported (R15h: `settings::agents::Updates` and `acp/agent_update.rs`). |
 | `testConnection` | deferred | Spawns and kills a throwaway agent for the settings form; config slice. |
 | `loadSessionIndex` | ported as effects | `refreshSessionIndex` asks the app, and `applySessionIndexSnapshot` (6b) answers. |
 | `flushLiveSessionSaves` | React-only | The `beforeunload` flush of queued payload writes. Rune's app owns its own shutdown flush. |
