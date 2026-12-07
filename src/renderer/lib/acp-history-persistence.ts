@@ -1254,7 +1254,6 @@ const hostPayloadCaches = new Map<
   { payloads: typeof payloadCache; pins: typeof pinnedPayloads; fences: typeof planFences }
 >()
 let cacheHost = getActiveHostId()
-let legacyCacheClaimed = false
 onHostChange(() => {
   hostPayloadCaches.set(cacheHost, {
     payloads: payloadCache,
@@ -1268,11 +1267,20 @@ onHostChange(() => {
   pendingHistoryOperations.clear()
   deletedSessionIds.clear()
   const next = getActiveHostId()
-  if (!legacyCacheClaimed && next !== 'local') {
-    legacyCacheClaimed = true
+  // Legacy memory has no host identity of its own. Only the durable migration
+  // owner can authorize adopting it; a different first connection cannot claim it.
+  let legacyOwner: string | null = null
+  try {
+    legacyOwner = localStorage.getItem('troupe-legacy-host')
+  } catch {
+    /* Without provenance the local cache remains local. */
+  }
+  if (next !== 'local' && legacyOwner === next) {
     const legacy = hostPayloadCaches.get('local')
-    if (legacy && !hostPayloadCaches.has(next)) hostPayloadCaches.set(next, legacy)
-    hostPayloadCaches.delete('local')
+    if (legacy && !hostPayloadCaches.has(next)) {
+      hostPayloadCaches.set(next, legacy)
+      hostPayloadCaches.delete('local')
+    }
   }
   const existing = hostPayloadCaches.get(next)
   payloadCache = existing?.payloads ?? new Map()

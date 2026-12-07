@@ -1580,3 +1580,30 @@ describe('server-first host payload reads', () => {
     setActiveHostId('local')
   })
 })
+
+describe('legacy in-memory payload ownership', () => {
+  it('keeps owner A transcripts away from a first connection to B', () => {
+    setActiveHostId('local')
+    localStorage.setItem('troupe-legacy-host', 'legacy-owner-A')
+    setCachedSessionPayload('c1', payload('c1', [msg('assistant', 'A legacy transcript')]))
+    setActiveHostId('legacy-foreign-B')
+    expect(getCachedSessionPayload('c1')).toBeUndefined()
+    setActiveHostId('legacy-owner-A')
+    expect(getCachedSessionPayload('c1')?.messages[0].blocks).toEqual([
+      { type: 'text', text: 'A legacy transcript' }
+    ])
+    localStorage.removeItem('troupe-legacy-host')
+    setActiveHostId('local')
+  })
+  it('leaves unclaimed local transcripts local rather than guessing ownership', () => {
+    setActiveHostId('local')
+    localStorage.removeItem('troupe-legacy-host')
+    setCachedSessionPayload('c1', payload('c1', [msg('assistant', 'unclaimed transcript')]))
+    setActiveHostId('unclaimed-remote')
+    expect(getCachedSessionPayload('c1')).toBeUndefined()
+    setActiveHostId('local')
+    expect(getCachedSessionPayload('c1')?.messages[0].blocks).toEqual([
+      { type: 'text', text: 'unclaimed transcript' }
+    ])
+  })
+})
