@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mockAttachResult, mockSpawnedTerminal } from '@/lib/test-utils/terminal'
 
+vi.mock('./acp-transport', async (original) => ({
+  ...(await original<object>()),
+  getAcpTransport: () => ({ connect: async () => {} })
+}))
+
 /**
  * Story 10 (F9/F10) — facade-level guard: `createWebTerminalApi().write` must
  * route through `WebTerminalClient.write` (the buffering path), NOT bare
@@ -89,6 +94,8 @@ describe('createWebTerminalApi write delegation (Story 10)', () => {
     vi.stubGlobal('WebSocket', FakeWS)
     FakeWS.instances = []
     // Fresh module graph → the singleton client binds the stubbed WebSocket.
+    const { activateAuthenticatedHost } = await import('./host-context')
+    activateAuthenticatedHost('local')
     const { createWebTerminalApi } = await import('./web-terminal-api')
     const api = createWebTerminalApi()
 
@@ -123,6 +130,8 @@ describe('createWebTerminalApi spawn refused by a host terminal cap', () => {
       error: 'Terminal limit reached (10 per project, 30 total): this project is at its limit',
       code: 'TERMINAL_LIMIT'
     }
+    const { activateAuthenticatedHost } = await import('./host-context')
+    activateAuthenticatedHost('local')
     const { createWebTerminalApi } = await import('./web-terminal-api')
     const api = createWebTerminalApi()
 
