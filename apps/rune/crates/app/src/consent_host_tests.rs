@@ -2,13 +2,14 @@
 //! (`useConsentArmed`).
 
 use model::acp::Event;
-use rune::Runtime;
+use rune::{Key, KeyEvent, Mods, Runtime};
 use serde_json::json;
 use troupe_protocol::ws::WsRequestType;
 
 use crate::State;
 use crate::consent_host::Surface;
-use crate::chat_strips_tests::{chat, sent, set};
+use crate::chat_strips_tests::{chat, chat_at, sent, set};
+use crate::rail::NEW_PROJECT;
 use crate::tests::{arm_consents, present, tap};
 
 /// One arming poll at the current time, as the app's poll runs after a frame; the view draws
@@ -55,11 +56,11 @@ fn the_chat_on_screen_hosts_its_comu_card_until_an_overlay_covers_it() {
     assert!(present(&rt, "comu-consent-host:comu-8"), "the open chat hosts the card");
     assert!(!present(&rt, "comu-consent-card-host"), "no corner copy while the chat shows it");
     set(&mut rt, |s| {
-        s.overlays.open(crate::rail::NEW_PROJECT);
+        s.overlays.open(NEW_PROJECT);
     });
     assert!(present(&rt, "comu-consent-corner-host:comu-8"), "an overlay covers the chat: the corner shows the card above it");
     set(&mut rt, |s| {
-        s.close(crate::rail::NEW_PROJECT);
+        s.close(NEW_PROJECT);
     });
     assert!(!present(&rt, "comu-consent-card-host"), "the overlay closed: the chat hosts it again");
 }
@@ -123,7 +124,7 @@ fn an_overlay_hands_the_card_to_the_corner_which_waits_again() {
     comu_ticket(&mut rt, "chat-1", "host:comu-13");
     arm_consents(&mut rt);
     set(&mut rt, |s| {
-        s.overlays.open(crate::rail::NEW_PROJECT);
+        s.overlays.open(NEW_PROJECT);
     });
     // The poll the overlay's first frame wakes: the chats draw again without their card.
     arm_poll(&mut rt);
@@ -140,11 +141,11 @@ fn the_chat_card_waits_again_after_an_overlay_covered_it() {
     comu_ticket(&mut rt, "chat-1", "host:comu-11");
     arm_consents(&mut rt);
     set(&mut rt, |s| {
-        s.overlays.open(crate::rail::NEW_PROJECT);
+        s.overlays.open(NEW_PROJECT);
     });
     arm_poll(&mut rt);
     set(&mut rt, |s| {
-        s.close(crate::rail::NEW_PROJECT);
+        s.close(NEW_PROJECT);
     });
     arm_poll(&mut rt);
     assert!(present(&rt, "comu-consent-host:comu-11"), "the chat hosts the card again");
@@ -181,18 +182,37 @@ fn an_answer_just_before_the_arming_delay_sends_nothing_and_one_after_it_answers
     );
 }
 
-#[test]
-fn the_armed_corner_card_answers_above_a_modal_which_stays_open() {
-    let mut rt = chat();
-    comu_ticket(&mut rt, "chat-1", "host:comu-14");
-    set(&mut rt, |s| {
-        s.overlays.open(crate::rail::NEW_PROJECT);
+/// The path of the element with keyboard focus.
+fn focused(rt: &Runtime<State>) -> Option<String> {
+    rt.elements().into_iter().find(|e| e.focused && !e.exiting).map(|e| e.path)
+}
+
+fn typed(rt: &mut Runtime<State>, text: &str) {
+    for ch in text.chars() {
+        rt.key(KeyEvent { key: Key::Text(ch.to_string()), mods: Mods::default() });
+    }
+    rt.frame(rt.state.now + 0.2);
+}
+
+/// The New Project dialog open, with its folder field focused.
+fn new_project_open(rt: &mut Runtime<State>) -> String {
+    set(rt, |s| {
+        s.overlays.open(NEW_PROJECT);
     });
+    rt.frame(rt.state.now + 0.5);
+    let field = focused(rt).expect("the dialog focuses its field");
+    assert!(field.contains(&format!("{NEW_PROJECT}-dialog")), "the focus is in the dialog: {field}");
+    field
+}
+
+#[test]
+fn the_armed_corner_card_answers_above_a_modal_which_keeps_its_focused_field() {
+    let mut rt = chat();
+    let field = new_project_open(&mut rt);
+    comu_ticket(&mut rt, "chat-1", "host:comu-14");
     arm_poll(&mut rt);
-    let dialog = format!("{}-dialog", crate::rail::NEW_PROJECT);
-    assert!(present(&rt, &dialog), "the New Project modal is open");
-    assert!(present(&rt, "comu-consent-card-host-modal"), "above a modal the corner stack is the top modal");
-    assert!(present(&rt, "comu-consent-corner-host:comu-14"));
+    let dialog = format!("{NEW_PROJECT}-dialog");
+    assert!(present(&rt, "comu-consent-corner-host:comu-14"), "the modal covers the chat: the corner shows the card");
     arm_consents(&mut rt);
     tap(&mut rt, "comu-consent-corner-allow_session");
     assert_eq!(
@@ -200,20 +220,74 @@ fn the_armed_corner_card_answers_above_a_modal_which_stays_open() {
         [json!({ "agentId": "agent-1", "requestId": "host:comu-14", "optionId": "allow_session" })],
         "the press reaches the corner card above the modal"
     );
-    assert!(rt.state.overlays.is_open(crate::rail::NEW_PROJECT), "answering leaves the modal open");
+    assert!(rt.state.overlays.is_open(NEW_PROJECT), "answering leaves the modal open");
     assert!(present(&rt, &dialog));
     assert!(!present(&rt, "comu-consent-card-host"), "answered: the corner leaves");
+    assert_eq!(focused(&rt), Some(field), "the last card gone, the dialog's field has focus");
+    typed(&mut rt, "/w/after");
+    assert_eq!(rt.state.rail.project_path.text, "/w/after", "typing reaches the field");
 }
 
 #[test]
-fn the_corner_stack_is_no_modal_without_one_under_it() {
+fn the_dialog_under_a_pending_corner_card_keeps_focus_typing_and_escape() {
+    let mut rt = chat();
+    let field = new_project_open(&mut rt);
+    comu_ticket(&mut rt, "chat-1", "host:comu-16");
+    arm_poll(&mut rt);
+    arm_consents(&mut rt);
+    assert!(present(&rt, "comu-consent-corner-host:comu-16"));
+    assert_eq!(focused(&rt), Some(field), "the corner card leaves focus in the dialog");
+    typed(&mut rt, "/w/during");
+    assert_eq!(rt.state.rail.project_path.text, "/w/during", "the field takes typing while the card waits");
+    rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+    rt.frame(rt.state.now + 0.5);
+    assert!(!rt.state.overlays.is_open(NEW_PROJECT), "Escape closes the dialog, not the card");
+    arm_poll(&mut rt);
+    assert!(present(&rt, "comu-consent-host:comu-16"), "the dialog gone, the chat hosts the card again");
+    assert!(sent(&rt.state, WsRequestType::RespondPermission).is_empty(), "the card is still unanswered");
+}
+
+/// The rect (x, y, width, height) of the element keyed `key`.
+fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
+    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("no {key}")).rect
+}
+
+#[test]
+fn the_corner_stack_sits_at_the_window_corner_with_or_without_a_modal() {
     let mut rt = chat();
     set(&mut rt, |s| {
         s.install_chat("chat-2", json!({ "agentId": "agent-1", "turnActive": false, "projectId": "p-a", "cwd": "/w/alpha" }));
     });
     comu_ticket(&mut rt, "chat-2", "host:comu-15");
-    assert!(present(&rt, "comu-consent-card-host"));
-    assert!(!present(&rt, "comu-consent-card-host-modal"), "no modal open: the workspace stays pressable");
+    let corner = |r: [f32; 4]| ((r[0] + r[2]).round(), (r[1] + r[3]).round());
+    let bare = rect(&rt, "comu-consent-card-host");
+    assert_eq!(corner(bare), (1264.0, 784.0), "16 points in from the bottom-right corner");
+    assert_eq!(bare[2].round(), 384.0, "React's max-w-sm");
+    set(&mut rt, |s| {
+        s.overlays.open(NEW_PROJECT);
+    });
+    let above = rect(&rt, "comu-consent-card-host");
+    assert_eq!(above, bare, "above the dialog the stack stays where it was, unclipped by the dialog");
+}
+
+#[test]
+fn the_phone_drawer_hands_the_card_to_the_corner_which_answers_above_it() {
+    let mut rt = chat_at((390.0, 844.0));
+    comu_ticket(&mut rt, "chat-1", "host:comu-17");
+    assert!(present(&rt, "comu-consent-host:comu-17"), "the phone's chat hosts the card");
+    set(&mut rt, |s| s.open_drawer());
+    arm_poll(&mut rt);
+    assert!(present(&rt, crate::DRAWER), "the drawer is open");
+    assert!(present(&rt, "comu-consent-corner-host:comu-17"), "the drawer covers the chat: the corner shows the card");
+    assert!(!present(&rt, "comu-consent-host:comu-17"), "the chat hides its card behind the drawer");
+    arm_consents(&mut rt);
+    tap(&mut rt, "comu-consent-corner-allow_session");
+    assert_eq!(
+        sent(&rt.state, WsRequestType::RespondPermission),
+        [json!({ "agentId": "agent-1", "requestId": "host:comu-17", "optionId": "allow_session" })],
+        "the press reaches the corner card above the drawer"
+    );
+    assert!(rt.state.overlays.is_open(crate::DRAWER), "answering leaves the drawer open");
 }
 
 #[test]
@@ -253,8 +327,37 @@ fn a_ticket_armed_on_the_strip_waits_again_in_the_chat_card() {
     assert_eq!(sent(&rt.state, WsRequestType::RespondPermission).len(), 1, "armed in the chat: the answer goes");
 }
 
-/// Every modal surface goes through `ui::overlay::modal` (or `Close`, which calls it), so the
-/// corner host knows when it must become the top modal.
+/// The one direct `El::modal` call: the helper's, in `ui/src/overlay/mod.rs`.
+const MODAL_HELPER: &str = "e.child(point).modal(click_outside, dismiss)";
+
+/// The lines of `src` that call `El::modal` or `El::modal_tx` directly, in any spelling.
+fn raw_modal_calls(src: &str) -> Vec<&str> {
+    src.lines()
+        .map(str::trim)
+        .filter(|l| !l.starts_with("//"))
+        .filter(|l| [".modal(", ".modal::<", ".modal_tx(", ".modal_tx::<", "El::modal"].iter().any(|p| l.contains(p)))
+        .collect()
+}
+
+#[test]
+fn the_raw_modal_guard_catches_every_spelling_of_a_direct_call() {
+    for call in [
+        "panel.modal(click_outside, dismiss)",
+        "panel.modal(true, |s: &mut State| s.close(KEY))",
+        ".modal(",
+        "panel.modal::<State>(false, f)",
+        "panel.modal_tx(true, tx)",
+        "El::modal(panel, true, f)",
+    ] {
+        assert_eq!(raw_modal_calls(call), [call.trim()], "{call}");
+    }
+    for fine in ["close.surface(panel)", "panel.modal_surface(true, f)", "ui::overlay::modal(panel, true, f)", "// [`El::modal`]"] {
+        assert!(raw_modal_calls(fine).is_empty(), "{fine}");
+    }
+}
+
+/// Every modal surface goes through `ui::overlay::modal` (or `Close`, which calls it), so it
+/// carries the corner host's point and is noted as covering the workspace.
 #[test]
 fn every_modal_surface_is_noted_for_the_corner_host() {
     fn walk(dir: &std::path::Path, out: &mut Vec<String>) {
@@ -264,8 +367,11 @@ fn every_modal_surface_is_noted_for_the_corner_host() {
                 walk(&path, out);
             } else if path.extension().is_some_and(|e| e == "rs") && !path.to_string_lossy().ends_with("_tests.rs") {
                 let src = std::fs::read_to_string(&path).expect("a source file");
-                if src.lines().any(|l| l.contains(".modal(true") || l.contains(".modal(false") || l.contains(".modal_tx(")) {
-                    out.push(path.display().to_string());
+                let helper = path.ends_with("ui/src/overlay/mod.rs");
+                for call in raw_modal_calls(&src) {
+                    if !(helper && call == MODAL_HELPER) {
+                        out.push(format!("{}: {call}", path.display()));
+                    }
                 }
             }
         }
@@ -275,5 +381,7 @@ fn every_modal_surface_is_noted_for_the_corner_host() {
     for c in ["app/src", "ui/src"] {
         walk(&crates.join(c), &mut raw);
     }
-    assert!(raw.is_empty(), "raw El::modal calls skip the corner host's note: {raw:?}");
+    assert!(raw.is_empty(), "raw El::modal calls skip the corner host: {raw:?}");
+    let helper = std::fs::read_to_string(crates.join("ui/src/overlay/mod.rs")).expect("the overlay module");
+    assert_eq!(raw_modal_calls(&helper), [MODAL_HELPER], "the helper makes the one direct call");
 }

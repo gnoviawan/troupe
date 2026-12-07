@@ -136,16 +136,17 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     crate::whats_new::build(s, t, layer);
     s.browser_layer(t, layer);
     ui::canvas::view::unmount_confirms(s, |s: &State| &s.canvases, |s: &mut State| &mut s.canvases, t, layer);
-    // An overlay on the layer covers the workspace (`useInterfaceOverlayOpen`).
-    let overlay = !layer.is_empty();
+    // An overlay on the layer covers the workspace (`useInterfaceOverlayOpen`), and so does a
+    // modal the frame built (the phone drawer).
+    let overlay = !layer.is_empty() || ui::overlay::take_modal_built();
     s.sync_canvas_slots(cx, phone, overlay);
     s.sync_browser_panes(cx, phone);
     // Above every overlay, under the toasts (`ComuConsentCardHost`, z-60).
-    let modal = ui::overlay::take_modal_built();
-    crate::consent_host::corner(s, t, phone, window, overlay, modal, layer);
+    crate::consent_host::corner(s, t, phone, window, overlay, layer);
     layer.push(
         row()
             .key("toaster-layer")
+            .paint_order(1)
             .pin(None, None, Some(16.0), Some(16.0))
             .child(s.toasts.build_with_action(
                 t,

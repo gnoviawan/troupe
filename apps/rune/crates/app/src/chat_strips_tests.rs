@@ -12,17 +12,26 @@ use crate::composer::Host;
 use crate::tests::{arm_consents, present, tap};
 
 pub(crate) fn chat() -> Runtime<State> {
-    let mut rt = unread_chat();
+    chat_at((1280.0, 800.0))
+}
+
+/// [`chat`] in a window of `size`.
+pub(crate) fn chat_at(size: (f32, f32)) -> Runtime<State> {
+    let mut rt = unread_chat_at(size);
     set(&mut rt, |s| s.strips.snoozes_read = SnoozeRead::Settled);
     rt
 }
 
 /// A chat whose saved snoozes were not read yet, as after a reload.
 fn unread_chat() -> Runtime<State> {
+    unread_chat_at((1280.0, 800.0))
+}
+
+fn unread_chat_at(size: (f32, f32)) -> Runtime<State> {
     let mut s = crate::tests::showing_alpha();
     s.apply(Output::Reply { call: 7, result: Ok(None) });
     s.apply(Output::Reply { call: 8, result: Ok(None) });
-    let mut rt = Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
+    let mut rt = Runtime::new(s, crate::view, size, rune::Env::new(true, 1.0));
     rt.frame(0.0);
     set(&mut rt, |s| {
         s.install_chat("chat-1", json!({ "agentId": "agent-1", "turnActive": false, "projectId": "p-a", "cwd": "/w/alpha" }));

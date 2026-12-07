@@ -182,7 +182,7 @@ impl Select {
             }
             list = list.child(row_el);
         }
-        let list = close.modal(popover_surface(t, list, 12.0)).focus_return(&trigger_key);
+        let list = close.surface(popover_surface(t, list, 12.0)).focus_return(&trigger_key);
         layer.push(anchor(list, &trigger_key, Placement::BottomStart, 4.0));
         trigger
     }

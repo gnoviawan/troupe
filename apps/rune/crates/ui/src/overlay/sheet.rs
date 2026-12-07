@@ -133,7 +133,7 @@ impl Sheet {
             SheetSide::Top => panel.w_full(),
             SheetSide::Bottom => panel.w_full().corners([12.0, 12.0, 0.0, 0.0]),
         };
-        let panel = close.modal(shadows(panel, &t.shadows.elevation_lg));
+        let panel = close.surface(shadows(panel, &t.shadows.elevation_lg));
         let place = col().key(format!("{}-layer", self.key)).absolute(0.0, 0.0).w_full().h_full();
         let place = match self.side {
             SheetSide::Top => place.justify_start(),

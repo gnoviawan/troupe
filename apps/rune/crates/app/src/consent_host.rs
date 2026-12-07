@@ -17,27 +17,22 @@
 //! (`StripsUi::consent_shown`, which each surface fills as it draws). A card drawn before the
 //! arming poll saw it wakes the window once, so its wait starts at once.
 //!
-//! React's corner host sits at z-60, above the dialogs, and takes presses while one is open.
-//! Rune's modal stack makes everything outside the top modal inert and has no way to exempt a
-//! layer, so while a modal surface is open the corner stack becomes the top modal itself: its
-//! dismissal does nothing (Escape and presses outside it are ignored, so the dialog under it
-//! stays open), and focus moves to the stack, not to an answer, and goes back to the dialog when
-//! the last card leaves. The cost: the dialog under it takes no input until the cards are
-//! answered.
+//! React's corner host sits at z-60, above the dialogs, and takes presses while one is open,
+//! which keeps its focus, typing and Escape. Rune's modal stack makes everything outside the top
+//! modal inert but for the overlays anchored inside it, so the stack hangs from the corner point
+//! every modal surface carries ([`ui::overlay::corner`]).
 
 use rune::{El, col};
 use serde_json::Value;
 use theme::Tokens;
 use ui::chat::comu_consent::Place;
-use ui::overlay::ModalSurface;
+use ui::overlay::CORNER_INSET;
 
 use crate::State;
 use crate::composer::Host;
 
 /// React's `max-w-sm`.
 const CORNER_MAX_W: f32 = 384.0;
-/// React's `right-4 bottom-4` and the `2rem` the stack leaves free of the window.
-const CORNER_INSET: f32 = 16.0;
 
 /// Where a consent card is drawn; each place arms on its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -150,9 +145,8 @@ impl State {
 }
 
 /// `ComuConsentCardHost`: the corner stack of the unhosted Computer Use cards, pushed onto
-/// `layer` above what it holds; `overlay` says an overlay covers the workspace, and
-/// `modal` says a modal surface is open under it: the stack then becomes the top modal.
-pub(crate) fn corner(s: &State, t: &'static Tokens, phone: bool, window: (f32, f32), overlay: bool, modal: bool, layer: &mut Vec<El>) {
+/// `layer` above what it holds; `overlay` says an overlay covers the workspace.
+pub(crate) fn corner(s: &State, t: &'static Tokens, phone: bool, window: (f32, f32), overlay: bool, layer: &mut Vec<El>) {
     if *s.strips.strip_last.borrow() != s.strip_drawn()
         && let Some(wake) = &s.waker
     {
@@ -189,13 +183,5 @@ pub(crate) fn corner(s: &State, t: &'static Tokens, phone: bool, window: (f32, f
         .gap(8.0)
         .scroll(rune::ScrollSpec { stick_bottom: false })
         .children(cards);
-    let stack = if modal {
-        log::debug!("[comu] corner consent host above a modal");
-        // Focus lands on the stack, never on an answer a key press could take.
-        let focus = col().key("comu-consent-card-host-focus").w_full().focusable(true).tab_index(-1).no_focus_ring().autofocus().child(stack);
-        col().key("comu-consent-card-host-modal").w(width).child(focus).modal_surface(false, |_: &mut State| {})
-    } else {
-        stack
-    };
-    layer.push(stack.pin(None, None, Some(CORNER_INSET), Some(CORNER_INSET)));
+    layer.push(ui::overlay::corner(stack));
 }

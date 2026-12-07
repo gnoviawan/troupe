@@ -137,5 +137,5 @@ pub fn view<S: 'static>(t: &'static Tokens, lightbox: &Lightbox, picture: Option
         .child(top)
         .child(middle)
         .child(foot);
-    layer.push(shut.modal(body));
+    layer.push(shut.surface(body));
 }
