@@ -10,8 +10,8 @@
 //! hidden, or switched to Source) closes the session and its browser tab, as React's
 //! unmount does. `model::editor::html_preview::Session` decides the calls.
 //!
-//! React's console panel reads the page's `console.*` through `postMessage` from its iframe;
-//! a browser host tab has no parent to post to, so the console is not shown here.
+//! The console panel reads the host browser tab's CDP console observations through
+//! `browser_tab_console`, the pane equivalent of React's `postMessage` console bridge.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,7 +21,7 @@ use model::editor::html_preview::{Effect, Session, Shown};
 use rune::{El, col, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
-use ui::type_::sans;
+use ui::type_::{mono, sans};
 
 use crate::State;
 use crate::host::Fetch;
@@ -40,6 +40,8 @@ struct Preview {
     session: Session,
     /// The embedded browser pane's id.
     tab: String,
+    /// The console panel shows.
+    console_open: bool,
 }
 
 #[derive(Default)]
@@ -106,21 +108,35 @@ impl State {
             }
             log::info!("[editor] html preview opened");
             let (session, effects) = Session::new();
-            self.html_previews.previews.insert(path.clone(), Preview { session, tab });
+            self.html_previews.previews.insert(path.clone(), Preview { session, tab, console_open: false });
             self.run_html_effects(&path, effects);
         }
         let mut next: Option<f64> = None;
+        let mut console_polls = Vec::new();
         let paths: Vec<String> = self.html_previews.previews.keys().cloned().collect();
         for path in paths {
             let Some(doc) = self.editors.docs.docs.get(&path) else { continue };
             let v = version(doc);
             let Some(preview) = self.html_previews.previews.get_mut(&path) else { continue };
+            let preview_tab = preview.tab.clone();
             let (effects, wait) = preview.session.tick(now * 1000.0, v, || doc.editor.rope().to_string());
             if let Some(ms) = wait {
                 let due = now + ms / 1000.0;
                 next = Some(next.map_or(due, |n| n.min(due)));
             }
             self.run_html_effects(&path, effects);
+            if let Some(rt) = self.browser.panes.get_mut(&preview_tab) {
+                if now >= rt.console_next_poll {
+                    rt.console_next_poll = now + if rt.host_tab_id.is_some() { 1.0 } else { 0.5 };
+                    if rt.host_tab_id.is_some() {
+                        console_polls.push(preview_tab.clone());
+                    }
+                }
+                next = Some(next.map_or(rt.console_next_poll, |n: f64| n.min(rt.console_next_poll)));
+            }
+        }
+        for tab in console_polls {
+            self.request_browser_console(&tab);
         }
         next
     }
@@ -198,6 +214,13 @@ impl State {
         self.run_html_effects(&effects.0, effects.1);
     }
 
+    /// The preview bar's console toggle.
+    fn html_preview_toggle_console(&mut self, path: &str) {
+        if let Some(preview) = self.html_previews.previews.get_mut(path) {
+            preview.console_open = !preview.console_open;
+        }
+    }
+
     /// The preview bar's Reload: resend the buffer and load the page again, or reopen.
     fn html_preview_reload(&mut self, path: &str) {
         let Some((v, content)) = self.html_buffer(path) else { return };
@@ -220,6 +243,47 @@ impl State {
             wake();
         }
         let shown = preview.map_or(Shown::Opening, |p| p.session.shown());
+        let entries = preview.and_then(|p| self.browser.panes.get(&p.tab)).map(|rt| rt.console.as_slice()).unwrap_or(&[]);
+        let errors = entries.iter().filter(|entry| entry.level == "error").count();
+        let summary = if errors > 0 {
+            format!("{} error{}", errors, if errors == 1 { "" } else { "s" })
+        } else {
+            format!("{} message{}", entries.len(), if entries.len() == 1 { "" } else { "s" })
+        };
+        let console_open = preview.is_some_and(|p| p.console_open);
+        let console_label = format!("{} console, {}", if console_open { "Hide" } else { "Show" }, summary);
+        let console_path = path.to_owned();
+        let console_count = if errors > 0 { summary.clone() } else { entries.len().to_string() };
+        let console_ink = if errors > 0 {
+            c.destructive
+        } else if console_open {
+            c.foreground
+        } else {
+            c.muted_foreground
+        };
+        let console_toggle = row()
+            .key(format!("html-preview-console-toggle-{path}"))
+            .role("button")
+            .label(console_label)
+            .checked(console_open)
+            .min_w(if phone { 44.0 } else { 0.0 })
+            .h(if phone { 44.0 } else { 24.0 })
+            .px(if phone { 12.0 } else { 6.0 })
+            .gap(4.0)
+            .center()
+            .radius(6.0)
+            .fill(if console_open { c.foreground.alpha(0.06) } else { rune::Color::TRANSPARENT })
+            .hover(c.secondary)
+            .focusable(true)
+            .focus_ring(2.0, 0.0, c.focus_ring)
+            .help(if console_open { "Hide console" } else { "Show console" })
+            .on_press(move |s: &mut State| s.html_preview_toggle_console(&console_path))
+            .child(rune::icon(&theme::icons::TERMINAL, 14.0).color(console_ink).a11y_hidden())
+            .child(
+                text(console_count)
+                    .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 }))
+                    .color(console_ink),
+            );
         let reload_path = path.to_owned();
         let mut reload = ui::shell::rail_button(t, &theme::icons::ROTATE_CW, "Reload preview", if phone { 44.0 } else { 24.0 }, 14.0, false)
             .key(format!("html-preview-reload-{path}"))
@@ -251,6 +315,7 @@ impl State {
             ),
             None => bar,
         }
+        .child(console_toggle)
         .child(reload);
         let note = |message: &str| {
             col().w_full().grow(1.0).min_h(0.0).center().padding(16.0).child(text(message.to_owned()).font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 })).color(c.muted_foreground))
@@ -282,7 +347,57 @@ impl State {
             }
             _ => note("Loading..."),
         };
-        col().key(format!("html-preview-{path}")).w_full().grow(1.0).min_w(0.0).min_h(0.0).fill(c.background).child(bar).child(page)
+        let mut root = col()
+            .key(format!("html-preview-{path}"))
+            .w_full()
+            .grow(1.0)
+            .min_w(0.0)
+            .min_h(0.0)
+            .fill(c.background)
+            .child(bar)
+            .child(page);
+        if console_open {
+            let rows: Vec<El> = entries
+                .iter()
+                .map(|entry| {
+                    let ink = match entry.level.as_str() {
+                        "error" => c.destructive,
+                        "warn" | "warning" => c.warning,
+                        _ => c.muted_foreground,
+                    };
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .child(text(entry.level.clone()).font(mono(12.0, 400.0, 16.0)).color(ink))
+                        .child(
+                            text(entry.text.clone())
+                                .font(mono(12.0, 400.0, 16.0))
+                                .color(c.secondary_foreground)
+                                .min_w(0.0),
+                        )
+                })
+                .collect();
+            let body = if rows.is_empty() {
+                col().w_full().child(text("No output").font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground))
+            } else {
+                col().w_full().children(rows)
+            };
+            root = root.child(
+                col()
+                    .key(format!("html-preview-console-{path}"))
+                    .role("log")
+                    .label("Preview console")
+                    .w_full()
+                    .h(128.0)
+                    .px(12.0)
+                    .py(6.0)
+                    .fill(c.card)
+                    .border_sides([1.0, 0.0, 0.0, 0.0], c.border)
+                    .scroll(rune::ScrollSpec { stick_bottom: true })
+                    .child(body),
+            );
+        }
+        root
     }
 }
 

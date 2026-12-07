@@ -59,6 +59,15 @@ pub struct BrowserCall {
 
 pub type HostFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
+/// One page of a pane browser tab's console log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TabConsolePage {
+    pub entries: Vec<Value>,
+    pub cursor: u64,
+    pub more: bool,
+    pub dropped: u64,
+}
+
 /// Why the registry refused or failed a renderer-requested tab.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TabCreateError {
@@ -144,6 +153,16 @@ pub trait BrowserHost: Send + Sync {
     /// blocking it), for a pane that re-attaches.
     fn tab_view(&self, _label: &str) -> Option<TabView> {
         None
+    }
+    /// The page of tab `label`'s console after `cursor`, for its browser
+    /// pane. Hosts that hold no tab console refuse.
+    fn tab_console<'a>(
+        &'a self,
+        _label: &'a str,
+        _cursor: u64,
+        _limit: usize,
+    ) -> HostFuture<'a, Result<TabConsolePage, String>> {
+        Box::pin(async { Err("browser host is not available".to_string()) })
     }
     /// Whether the user stopped `session_id`'s agent browsing (latched
     /// until the user's next turn).
@@ -269,6 +288,15 @@ pub fn agent_tab_owner(label: &str) -> Option<(String, String)> {
 #[cfg_attr(windows, allow(dead_code))]
 pub fn tab_view(label: &str) -> Option<TabView> {
     browser_host().and_then(|host| host.tab_view(label))
+}
+
+/// The console page of pane browser tab `label`, when a host is registered.
+#[cfg_attr(windows, allow(dead_code, reason = "the browser pane socket is unix-only"))]
+pub async fn tab_console(label: &str, cursor: u64, limit: usize) -> Result<TabConsolePage, String> {
+    match browser_host() {
+        Some(host) => host.tab_console(label, cursor, limit).await,
+        None => Err("browser host is not available".to_string()),
+    }
 }
 
 /// Whether the user stopped `session_id`'s agent browsing.

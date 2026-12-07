@@ -217,6 +217,7 @@ impl State {
                 if self.workspace.project() != Some(project.as_str()) {
                     self.select_project(&project);
                 } else {
+                    self.leave_ssh_workspace_if_open();
                     self.leave_quick_view("notification");
                 }
                 self.notify.pending_terminal = Some((project, terminal_id));

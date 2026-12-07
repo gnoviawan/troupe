@@ -5,7 +5,7 @@ use model::browser::{BrowserLoadError, BrowserTabView, SessionEvent, step_sessio
 use serde_json::Value;
 use troupe_protocol::ws::WsError;
 
-use super::{BrowserWsPending, now_u64};
+use super::{BrowserWsPending, ReloadGate, now_u64};
 use crate::State;
 
 impl State {
@@ -43,14 +43,20 @@ impl State {
                         rt.host_tab_id = Some(host_tab_id.clone());
                         rt.last_size = None;
                         rt.status_note = None;
+                        rt.console.clear();
+                        rt.console_cursor = 0;
+                        rt.console_generation += 1;
+                        rt.console_epoch = None;
+                        rt.console_reload = ReloadGate::Open;
+                        rt.console_held.clear();
+                        rt.console_last_reload = None;
+                        let generation = rt.console_generation;
                         if let Some(nav) = rt.queued_nav.take() {
                             let payload = self.browser_tab_payload(&tab_id, &host_tab_id, nav);
                             self.raw_call(
                                 "browser_tab_navigate",
                                 payload,
-                                Pending::Browser(BrowserWsPending::Navigate {
-                                    tab_id: tab_id.clone(),
-                                }),
+                                Pending::Browser(BrowserWsPending::Navigate { tab_id: tab_id.clone(), generation }),
                             );
                         }
                         if let Some(tab_val) = v.get("tab")
@@ -131,9 +137,19 @@ impl State {
                     );
                 }
             },
-            BrowserWsPending::Navigate { tab_id } => {
+            BrowserWsPending::Navigate { tab_id, generation } => {
+                // A reply from an older generation was overtaken by a later reload: its
+                // failure must not mark the page the newer navigate loaded.
+                let current = self.browser.panes.get_mut(&tab_id).is_none_or(|rt| {
+                    rt.reload_committed(generation, result.is_ok());
+                    rt.console_generation == generation
+                });
                 if let Err(e) = result {
                     log::warn!("[browser] browser_tab_navigate failed: {}", e.code);
+                    if !current {
+                        log::info!("[browser] ignoring a superseded navigate failure");
+                        return;
+                    }
                     let host = self
                         .browser
                         .session
@@ -188,6 +204,14 @@ impl State {
                     e.code
                 ),
             },
+            BrowserWsPending::Console { tab_id, generation } => {
+                if let Ok(Some(v)) = result
+                    && let Some(rt) = self.browser.panes.get_mut(&tab_id)
+                    && rt.console_generation == generation
+                {
+                    rt.apply_console_reply(&v);
+                }
+            }
             BrowserWsPending::Zoom { tab_id } => self.browser_zoom_reply(&tab_id, result),
             BrowserWsPending::Find { tab_id, query } => {
                 self.browser_find_reply(&tab_id, &query, result)

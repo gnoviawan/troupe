@@ -82,7 +82,18 @@ pub fn view_with<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Toke
     let doc = editors.docs.docs.get(path)?;
     let pane = editors.panes.get(path)?;
     let c = &t.colors;
-    let mut body = col().key(format!("editor-{path}")).w_full().grow(1.0).min_h(0.0).fill(c.background);
+    let width_path = path.to_owned();
+    let mut body = col()
+        .key(format!("editor-{path}"))
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .fill(c.background)
+        .on_layout_tx(move |s: &mut S, [_, _, w, _], _tx| {
+            if let Some(pane) = lens(s).panes.get_mut(&width_path) {
+                pane.width = w;
+            }
+        });
     if doc.draft_conflict.is_some() {
         body = body.child(conflict_bar(t, lens, path));
     }
@@ -94,10 +105,18 @@ pub fn view_with<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Toke
         model::editor::Load::Ready => {}
     }
     let html = pane.html.then(|| pane.html_mode.on_phone(host.phone));
+    let shell = super::markdown::Shell {
+        phone: host.phone,
+        dirty: doc.is_dirty(),
+        saving: doc.saving.is_some(),
+        read_only: doc.read_only(),
+    };
     if pane.markdown {
-        body = body.child(super::markdown::toolbar(t, lens, path, pane.preview));
+        body = body.child(super::markdown::toolbar(t, lens, path, pane.preview, shell, editors.toc.open));
     } else if pane.html {
-        body = body.child(super::markdown::html_toolbar(t, lens, path, pane.html_mode, host.phone));
+        body = body.child(super::markdown::html_toolbar(t, lens, path, pane.html_mode, shell));
+    } else {
+        body = body.child(super::markdown::source_toolbar(t, lens, path, shell));
     }
     if html == Some(HtmlMode::Preview) {
         return Some(body.child(html_pane(s, t, path, host, false)));
@@ -147,6 +166,27 @@ pub fn view_with<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Toke
         let source = col().key(format!("editor-split-source-{path}")).w_frac(0.5).h_full().min_w(0.0).child(surface);
         let split = row().key(format!("editor-split-{path}")).w_full().grow(1.0).min_h(0.0).child(source).child(html_pane(s, t, path, host, true));
         return Some(body.child(split));
+    }
+    if pane.markdown && editors.toc.open {
+        let narrow = host.phone || (pane.width > 0.0 && pane.width < super::outline::NARROW_PANE);
+        let content = if narrow {
+            row()
+                .key(format!("editor-toc-strip-layout-{path}"))
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .child(surface)
+                .child(super::outline::strip(editors, doc, lens, t, path))
+        } else {
+            row()
+                .key(format!("editor-toc-layout-{path}"))
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .child(surface)
+                .child(super::outline::panel(editors, doc, lens, t, path))
+        };
+        return Some(body.child(content));
     }
     Some(body.child(surface))
 }
@@ -223,7 +263,7 @@ pub fn field_key(path: &str, which: Field) -> String {
     format!("editor-field-{which:?}-{path}")
 }
 
-fn caret_key(path: &str, line: usize) -> String {
+pub(super) fn caret_key(path: &str, line: usize) -> String {
     format!("editor-line-{path}-{line}")
 }
 

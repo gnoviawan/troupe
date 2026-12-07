@@ -11,6 +11,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::web::host_policy;
 use crate::web::ws::AppState;
 
 /// Liveness + capability probe for the ACP web server. Returns JSON so the
@@ -65,6 +66,7 @@ pub(super) async fn health_check(
             setup_required: false,
             standalone_server: state.server_admin.is_some(),
             rune_client: rune_client.is_some_and(|Extension(RuneClientOn(on))| on),
+            remote_policy: host_policy::current().as_str(),
         }),
     )
 }
@@ -91,6 +93,9 @@ pub(crate) struct HealthBody {
     /// `true` when this host serves the Rune web client at `/rune/`.
     #[schemars(description = r#"`true` when this host serves the experimental Rune web client at `/rune/`, so `/?ui=rune` switches this device to it."#)]
     rune_client: bool,
+    /// Administrator remote-access policy pinned at startup (`unrestricted`, `view-only`, or `off`).
+    #[schemars(description = r#"Administrator remote-access policy pinned at startup: `unrestricted`, `view-only`, or `off`."#)]
+    remote_policy: &'static str,
 }
 
 /// Whether the router serves the Rune web client, for `/health`.

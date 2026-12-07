@@ -13,8 +13,12 @@ use serde_json::Value;
 use troupe_protocol::ws::WsRequestType;
 use ui::composer::field::{self, Trigger, TriggerKind};
 use ui::composer::menu::{self, ChatRef, Item, Listing, NoteRef, Panel, Row, Skill};
+
 use ui::composer::view::{Hooks, MenuView, QueueAct, QueueRow};
 use ui::composer::{Attachment, Pill, Send};
+
+use crate::composer_mention_contexts::MentionContexts;
+use crate::composer_mentions::{MentionRecents, MentionSearch};
 
 use crate::State;
 use crate::sync::Pending;
@@ -47,6 +51,9 @@ pub struct Draft {
     pub drop_active: bool,
     pub highlight: usize,
     pub panel: Panel,
+    /// The panels under `panel`, oldest first (React's panel stack minus its top): a drill
+    /// pushes the open panel here, Backspace or ArrowLeft pops it back.
+    pub(crate) panel_stack: Vec<Panel>,
     /// The trigger start Escape closed the menu at; it stays closed until the trigger moves.
     dismissed: Option<usize>,
     pub add_open: bool,
@@ -73,6 +80,20 @@ pub struct Draft {
     pub opened: bool,
     /// A menu is handing focus back to the field: it stays on one line.
     pub(crate) quiet_focus: bool,
+    /// The debounced project file-name search a mention query runs.
+    pub(crate) mention_search: MentionSearch,
+    /// The ArrowUp and ArrowDown prompt recall running in this draft.
+    pub(crate) history: crate::composer_keys::Browse,
+    /// The queue panel's last reorder words ("Moved to place 2 of 3").
+    pub(crate) queue_announcement: String,
+}
+
+impl Draft {
+    /// Back to the mention root with an empty panel stack (`setPanels(ROOT_STACK)`).
+    pub(crate) fn reset_panels(&mut self) {
+        self.panel = Panel::Root;
+        self.panel_stack.clear();
+    }
 }
 
 impl Default for Draft {
@@ -84,6 +105,7 @@ impl Default for Draft {
             drop_active: false,
             highlight: 0,
             panel: Panel::Root,
+            panel_stack: Vec::new(),
             dismissed: None,
             add_open: false,
             tools_open: false,
@@ -100,6 +122,9 @@ impl Default for Draft {
             selector_gateway_key: crate::composer_selector::fresh_search(),
             opened: false,
             quiet_focus: false,
+            mention_search: MentionSearch::default(),
+            history: crate::composer_keys::Browse::default(),
+            queue_announcement: String::new(),
         }
     }
 }
@@ -128,6 +153,13 @@ pub struct ComposerUi {
     pub skills_loading: std::collections::BTreeSet<String>,
     /// The folders the mention menu's Explorer read, by absolute path.
     pub listings: BTreeMap<String, Listing>,
+    /// Mention recents by the raw `(project, cwd)` partition React stores under.
+    pub(crate) mention_recents: BTreeMap<String, MentionRecents>,
+    /// Transcript reads a Send of `@conversation` pills waits on, by composer.
+    pub(crate) mention_reads: BTreeMap<Host, crate::composer_mention_contexts::MentionRead>,
+    pub(crate) mention_read_seq: u64,
+    /// The running launch's mentioned-chat contexts, for its image relink.
+    pub(crate) launch_chats: Option<ui::composer::ChatContexts>,
     pub agents: Vec<AgentConfig>,
     /// The `acp/agents` read came back (even empty): the selector shows, with its setup list.
     pub agents_read: bool,
@@ -244,7 +276,7 @@ impl State {
     }
 
     /// The trigger at the draft's caret, unless Escape closed it there.
-    fn open_trigger(&self, host: &Host) -> Option<Trigger> {
+    pub(crate) fn open_trigger(&self, host: &Host) -> Option<Trigger> {
         let draft = self.draft(host)?;
         let trigger = field::trigger(&draft.edit)?;
         (draft.dismissed != Some(trigger.range.start)).then_some(trigger)
@@ -265,7 +297,7 @@ impl State {
             }
             TriggerKind::Mention => {
                 let panel = self.draft(host).map(|d| d.panel.clone()).unwrap_or_default();
-                let root = self.root_of(host).unwrap_or_default();
+                let root = self.root_of(host).filter(|r| !r.is_empty()).map(|r| menu::normalize_root(&r));
                 let skip = match host {
                     Host::Chat(id) => id.as_str(),
                     Host::Launcher(_) => NO_DRAFT,
@@ -300,7 +332,9 @@ impl State {
                         .collect(),
                     Host::Launcher(_) => Vec::new(),
                 };
-                menu::mention_sections(&panel, &root, &chats, &notes, &trigger.query, listing)
+                let searching = self.draft(host).map(|d| d.mention_search.matches.as_slice()).unwrap_or(&[]);
+                let recents = self.mention_recents(host);
+                menu::mention_sections(&panel, root.as_deref(), &chats, &notes, &trigger.query, listing, searching, recents)
             }
         }
     }
@@ -310,7 +344,11 @@ impl State {
         let trigger = self.open_trigger(host)?;
         let draft = self.draft(host)?;
         let sections = self.sections(host, &trigger);
-        let root = self.root_of(host).unwrap_or_default();
+        let root = menu::normalize_root(&self.root_of(host).unwrap_or_default());
+        let file_searching = trigger.kind == TriggerKind::Mention
+            && matches!(draft.panel, Panel::Root | Panel::Explorer(_))
+            && !trigger.query.trim().is_empty();
+        let mention_empty = if draft.mention_search.pending { menu::MENTION_SEARCHING } else { menu::MENTION_EMPTY };
         let (title, crumb, empty) = match (trigger.kind, &draft.panel) {
             (TriggerKind::Slash, _) => (None, String::new(), "No commands match. Try another name."),
             (TriggerKind::Mention, Panel::Conversations) => {
@@ -320,9 +358,13 @@ impl State {
                 (Some("Notes".to_owned()), String::new(), "No notes match. Try another title.")
             }
             (TriggerKind::Mention, Panel::Explorer(dir)) => {
-                (Some("Explorer".to_owned()), menu::relative_dir(&root, dir), "Nothing matches. Try another name.")
+                let empty = if file_searching { mention_empty } else { "Nothing matches. Try another name." };
+                (Some("Explorer".to_owned()), menu::relative_dir(&root, dir), empty)
             }
-            (TriggerKind::Mention, Panel::Root) => (None, String::new(), "Nothing matches. Try another name."),
+            (TriggerKind::Mention, Panel::Root) => {
+                let empty = if file_searching { mention_empty } else { "Nothing matches. Try another name." };
+                (None, String::new(), empty)
+            }
         };
         let count = menu::flat(&sections).len();
         Some(MenuView {
@@ -337,11 +379,12 @@ impl State {
     /// The field changed: reset the highlight, and leave a drilled panel when the trigger goes.
     pub(crate) fn composer_changed(&mut self, host: &Host) {
         self.composer.attach.last_host = Some(host.clone());
+        self.end_stale_history(host);
         let trigger = self.draft(host).and_then(|d| field::trigger(&d.edit));
         let draft = self.draft_mut(host);
         draft.highlight = 0;
         if trigger.as_ref().is_none_or(|t| t.kind != TriggerKind::Mention) {
-            draft.panel = Panel::Root;
+            draft.reset_panels();
         }
         if draft
             .dismissed
@@ -349,9 +392,13 @@ impl State {
         {
             draft.dismissed = None;
         }
-        if trigger.is_some_and(|t| t.kind == TriggerKind::Slash) {
+        if trigger.as_ref().is_some_and(|t| t.kind == TriggerKind::Slash) {
             self.fetch_skills(host);
         }
+        if trigger.as_ref().is_some_and(|t| t.kind == TriggerKind::Mention) {
+            self.ensure_mention_recents(host, true);
+        }
+        self.sync_mention_search(host);
     }
 
     /// Asks the host for the project's skills once per folder (`skillsApi.listSkills`).
@@ -393,12 +440,19 @@ impl State {
         }
     }
 
-    /// The menu's keys: move, pick, back out and close. False when no menu is open.
-    fn composer_key(&mut self, host: &Host, key: &KeyEvent, tx: &mut Tx) -> bool {
+    /// The menu's keys: move, pick, back out and close. With no menu open, Escape stops a
+    /// running turn.
+    pub(crate) fn composer_key(&mut self, host: &Host, key: &KeyEvent, tx: &mut Tx) -> bool {
         let Some(view) = self.menu_view(host) else {
-            return false;
+            return self.composer_stop_key(host, key);
         };
         let items: Vec<Item> = menu::flat(&view.sections).into_iter().cloned().collect();
+        let plain = !key.mods.shift && !key.mods.cmd && !key.mods.ctrl && !key.mods.alt;
+        let query_empty = self
+            .draft(host)
+            .and_then(|d| field::trigger(&d.edit))
+            .is_some_and(|t| t.query.is_empty());
+        let can_back = self.draft(host).is_some_and(|d| d.panel != Panel::Root);
         let draft = self.draft_mut(host);
         match key.key {
             Key::Down | Key::Up if !items.is_empty() => {
@@ -410,14 +464,21 @@ impl State {
                 Some(item) => self.composer_pick(host, item, tx),
                 None => return false,
             },
+            // `reset`: Escape closes the picker from any panel, leaves the `@tok` text and
+            // starts the next open at the root.
             Key::Escape => {
-                if draft.panel != Panel::Root {
-                    draft.panel = Panel::Root;
-                } else {
-                    draft.dismissed = field::trigger(&draft.edit).map(|t| t.range.start);
-                }
+                draft.reset_panels();
+                draft.dismissed = field::trigger(&draft.edit).map(|t| t.range.start);
             }
-            Key::Left if draft.panel != Panel::Root => self.panel_back(host),
+            Key::Left | Key::Backspace if plain && query_empty && can_back => self.panel_back(host),
+            Key::Right if plain => match items.get(view.highlight) {
+                Some(item)
+                    if matches!(item.row, Row::Conversations | Row::Notes | Row::Explorer | Row::Dir(_)) =>
+                {
+                    self.composer_pick(host, item, tx)
+                }
+                _ => return false,
+            },
             _ => return false,
         }
         true
@@ -427,6 +488,13 @@ impl State {
         let Some(trigger) = self.draft(host).and_then(|d| field::trigger(&d.edit)) else {
             return;
         };
+        let recent_entry = match &item.row {
+            Row::File(entry) | Row::UseFolder(entry) => Some(entry.clone()),
+            _ => None,
+        };
+        if let Some(entry) = recent_entry {
+            self.push_mention_recent(host, &entry);
+        }
         let pill = match &item.row {
             Row::Skill(skill) => Pill::Skill {
                 name: skill.name.clone(),
@@ -456,8 +524,9 @@ impl State {
             Row::Conversations => return self.drill(host, Panel::Conversations, tx),
             Row::Notes => return self.drill(host, Panel::Notes, tx),
             Row::Explorer => {
-                let Some(root) = self.root_of(host).filter(|r| !r.is_empty()) else { return };
-                return self.drill(host, Panel::Explorer(root), tx);
+                // A project at `/` normalizes to `""`, which `listing_path` reads as `/`.
+                let Some(raw) = self.root_of(host).filter(|r| !r.is_empty()) else { return };
+                return self.drill(host, Panel::Explorer(menu::normalize_root(&raw)), tx);
             }
             Row::Dir(entry) => return self.drill(host, Panel::Explorer(entry.folder()), tx),
             Row::Config { .. } | Row::Mode { .. } => return self.slash_option_pick(host, trigger.range, &item.row, tx),
@@ -465,13 +534,15 @@ impl State {
         log::info!("[composer] pill {:?} into {}", pill_kind(&pill), host.key());
         let draft = self.draft_mut(host);
         field::put_pill(&mut draft.edit, trigger.range, &pill);
-        draft.panel = Panel::Root;
+        // A pick edits a recalled prompt: the browse ends, so an undo cannot bring it back.
+        draft.history = Default::default();
+        draft.reset_panels();
         draft.highlight = 0;
         tx.focus(format!("{}-field", host.key()), true);
     }
 
     /// Opens a mention panel with the query cleared (`push` and `clearQuery`), reading an
-    /// Explorer folder the first time it shows.
+    /// Explorer folder each time it shows.
     fn drill(&mut self, host: &Host, panel: Panel, tx: &mut Tx) {
         if let Panel::Explorer(dir) = &panel {
             self.read_listing(host, dir.clone());
@@ -481,32 +552,30 @@ impl State {
             draft.edit.set_selection(t.range.start + 1, t.range.end);
             draft.edit.insert("");
         }
-        draft.panel = panel;
+        let from = std::mem::replace(&mut draft.panel, panel);
+        draft.panel_stack.push(from);
         draft.highlight = 0;
         tx.focus(format!("{}-field", host.key()), false);
     }
 
-    /// Back one mention panel: an Explorer folder to its parent, the root folder to the root.
+    /// `back`: pops to the panel the user drilled from; the root stays put.
     fn panel_back(&mut self, host: &Host) {
-        let root = self.root_of(host).unwrap_or_default();
         let draft = self.draft_mut(host);
-        draft.panel = match &draft.panel {
-            Panel::Explorer(dir) if dir != &root && dir.starts_with(&root) => {
-                Panel::Explorer(dir.rsplit_once('/').map_or(root.clone(), |(parent, _)| parent.to_owned()))
-            }
-            _ => Panel::Root,
-        };
+        draft.panel = draft.panel_stack.pop().unwrap_or_default();
         draft.highlight = 0;
+        if let Panel::Explorer(dir) = draft.panel.clone() {
+            self.read_listing(host, dir);
+        }
     }
 
     /// `filesystemApi.readDirectory` for an Explorer folder; a ready listing is kept.
     fn read_listing(&mut self, host: &Host, dir: String) {
-        if dir.is_empty() || matches!(self.composer.listings.get(&dir), Some(Listing::Ready(_))) {
+        if matches!(self.composer.listings.get(&dir), Some(Listing::Ready(_))) {
             return;
         }
-        let root = self.root_of(host).unwrap_or_default();
+        let root = menu::normalize_root(&self.root_of(host).unwrap_or_default());
         self.composer.listings.insert(dir.clone(), Listing::Loading);
-        let path = format!("/fs/ls?path={}", ui::composer::encode_query(&dir));
+        let path = format!("/fs/ls?path={}", ui::composer::encode_query(&menu::listing_path(&dir)));
         if let Some(link) = &mut self.host {
             link.fetch(path, crate::host::Fetch::Listing { dir, root });
         }
@@ -566,6 +635,8 @@ impl State {
                 field::put_pill(&mut draft.edit, a..b, &Pill::Tool { id: id.to_owned() });
             }
         }
+        // The user's own insert, as a keystroke is: it may start a stopped chat's resume.
+        self.draft_started(host, false);
         self.composer_changed(host);
         tx.focus(format!("{}-field", host.key()), true);
     }
@@ -588,9 +659,18 @@ impl State {
             return;
         }
         let token_text = self.draft(host).map(|draft| field::doc_of(&draft.edit).display_text()).unwrap_or_default();
+        // A send into a stopped chat resumes it first (`handleSend`); the prompt queues behind
+        // the reopen.
+        if self.draft(host).is_some_and(|d| !d.edit.text.trim().is_empty() || !d.attachments.is_empty()) {
+            self.start_auto_resume(session);
+        }
         if !self.notes_ready_for(session, &token_text) {
             return;
         }
+        let chats = match self.mention_contexts(host, &token_text) {
+            MentionContexts::Ready(chats) => chats,
+            MentionContexts::Waiting => return,
+        };
         let Some(draft) = self.draft(host) else { return };
         let mut doc = field::doc_of(&draft.edit);
         let notes = self.notes_of(session).to_vec();
@@ -601,7 +681,7 @@ impl State {
         });
         let note_blocks = ui::composer::send::resolve_note_contexts(&doc.display_text(), &notes);
         let skills = self.skill_paths(host);
-        let send = match ui::composer::compose(&doc, &skills, None, &draft.attachments) {
+        let send = match ui::composer::compose(&doc, &skills, chats.as_ref(), &draft.attachments) {
             Ok(Some(send)) => send,
             Ok(None) => return,
             Err(e) => {
@@ -653,15 +733,18 @@ impl State {
         let draft = self.draft_mut(host);
         let kept = (draft.edit.clone(), std::mem::take(&mut draft.attachments));
         draft.edit.clear();
-        draft.panel = Panel::Root;
+        draft.reset_panels();
         self.composer.rejected = false;
         self.acp_step(event);
         if std::mem::take(&mut self.composer.rejected) {
             let draft = self.draft_mut(host);
             (draft.edit, draft.attachments) = kept;
         } else {
-            // `foldAfterSend`: back to one line; focus stays in the field.
-            self.draft_mut(host).opened = false;
+            // `foldAfterSend`: back to one line; focus stays in the field. A sent recalled
+            // prompt ends its browse.
+            let draft = self.draft_mut(host);
+            draft.opened = false;
+            draft.history = Default::default();
             // The agent reads them during the turn: they go when the session closes.
             self.register_sent_temps(session, &kept.1);
         }
@@ -735,9 +818,20 @@ impl State {
                     s.acp_step(Event::CancelPrompt(id.clone()));
                 }
             }),
-            changed: h(|s, host, _| s.composer_changed(host)),
+            // A user edit (never a seeded draft) may start a stopped chat's resume.
+            changed: h(|s, host, _| {
+                s.draft_started(host, false);
+                s.composer_changed(host);
+            }),
             key: Rc::new(move |s: &mut State, k: &KeyEvent, tx: &mut Tx| s.composer_key(&key_host, k, tx)),
-            paste: Rc::new(move |s: &mut State, c: &ClipboardContent, _: &mut Tx| s.composer_paste(&paste_host, c)),
+            history: {
+                let host = host.clone();
+                Rc::new(move |s: &mut State, k: &KeyEvent, tx: &mut Tx| s.composer_history_key(&host, k, tx))
+            },
+            paste: Rc::new(move |s: &mut State, c: &ClipboardContent, _: &mut Tx| {
+                s.draft_started(&paste_host, true);
+                s.composer_paste(&paste_host, c)
+            }),
             pick: Rc::new(move |s: &mut State, item: &Item, tx: &mut Tx| s.composer_pick(&pick_host, item, tx)),
             hover: Rc::new(move |s: &mut State, n: usize| s.draft_mut(&hover_host).highlight = n),
             back: h(|s, host, tx| {
@@ -793,7 +887,7 @@ impl State {
 
     /// A press in the queue panel: Steer, Remove and Clear go to the model; Edit takes a
     /// text-only prompt back under the draft (`editQueued`).
-    fn composer_queue(&mut self, host: &Host, act: QueueAct, tx: &mut Tx) {
+    pub(crate) fn composer_queue(&mut self, host: &Host, act: QueueAct, tx: &mut Tx) {
         let Host::Chat(session) = host else { return };
         let session = session.clone();
         match act {
@@ -804,6 +898,7 @@ impl State {
             QueueAct::Clear => self.acp_step(Event::ClearQueuedPrompts(session)),
             QueueAct::Steer(id) => self.acp_step(Event::SendQueuedPromptNow(session, Value::String(id))),
             QueueAct::Remove(id) => self.acp_step(Event::RemoveQueuedPrompt(session, Value::String(id))),
+            QueueAct::Move(id, to) => self.move_queued(&session, id, to),
             QueueAct::Edit(id) => {
                 let Some((text, true)) = self
                     .chat
@@ -823,6 +918,7 @@ impl State {
                     format!("{}\n{text}", current.trim_end_matches(ui::composer::is_js_space))
                 };
                 draft.edit = field::edit_of(&ui::composer::parse_display(&next));
+                draft.history = Default::default();
                 let end = draft.edit.text.len();
                 draft.edit.set_caret(end);
                 self.acp_step(Event::RemoveQueuedPrompt(session, Value::String(id)));

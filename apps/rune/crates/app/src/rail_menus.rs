@@ -4,11 +4,10 @@
 //! `ColorPickerPopover`, `AddProjectMenu`, `GroupContextMenuContent`, `RailChatMenu`,
 //! `ProjectSidebar`'s `ConfirmDialog`s, `ChatDeleteConfirmDialog`).
 
-use model::projects::{Event as ProjectEvent, GroupUpdates};
+use model::prefs::ClientFields;
+use model::projects::{Event as ProjectEvent, GroupUpdates, ProjectUpdates};
 use rune::{El, Tx, col, el, row, text};
-use serde_json::json;
 use theme::Tokens;
-use troupe_protocol::ws::WsRequestType;
 use ui::overlay::{ConfirmDialog, ConfirmVariant, Dialog, DialogKind, Menu, MenuItem, at_anchor, at_point};
 use ui::type_::sans;
 use ui::{Button, ButtonVariant};
@@ -42,6 +41,34 @@ fn project_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
         return;
     }
     let id = project.id.clone();
+
+    // `ArchivedProjectContextMenuContent`: an archived row gets Restore and Delete only.
+    if project.is_archived == Some(true) {
+        let restore_id = id.clone();
+        let menu = Menu::new(PROJECT_MENU)
+            .width(192.0)
+            .at(s.rail.at)
+            .placement(ui::overlay::Placement::BottomEnd)
+            .open(true)
+            .item(MenuItem::new("Restore").icon(glyph("RotateCcw")).on_select(
+                move |s: &mut State| {
+                    s.close(PROJECT_MENU);
+                    s.restore_project(&restore_id);
+                },
+            ))
+            .item(
+                MenuItem::new("Delete")
+                    .icon(glyph("Trash2"))
+                    .destructive()
+                    .on_select(|s: &mut State| {
+                        s.open_from_menu(PROJECT_MENU, DELETE_PROJECT);
+                    }),
+            )
+            .on_close(|s: &mut State| s.close(PROJECT_MENU));
+        let _ = menu.build(t, layer, el());
+        return;
+    }
+
     let git = project.client.is_git_repo.unwrap_or(false);
     let groups = &s.projects.store.groups;
     let current = groups
@@ -101,7 +128,55 @@ fn project_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
     });
     // `WriteGate`: on a read-only server the item says why it is off.
     let new_worktree = if git && !admitted { new_worktree.help(ui::base::READ_ONLY_SERVER_REASON) } else { new_worktree };
-    let menu =
+
+    // `ProjectContextMenuContent`'s shell radio group: detected shells only, checked when the
+    // project's stored shell is the path, the name, or the path's basename.
+    let wanted_shell = project.client.default_shell.clone();
+    let shells = s.shells();
+    let current_shell = wanted_shell.as_deref().and_then(|wanted| {
+        shells
+            .iter()
+            .find(|shell| {
+                wanted == shell.path
+                    || wanted == shell.name
+                    || shell.path.rsplit(['\\', '/']).next() == Some(wanted)
+            })
+            .map(|shell| shell.path.clone())
+    });
+    let shell_item = (!shells.is_empty()).then(|| {
+        let mut detected = Menu::new(SHELL_MENU)
+            .width(192.0)
+            .open(s.overlays.is_open(SHELL_MENU));
+        for shell in shells {
+            let path = shell.path.clone();
+            let project_id = id.clone();
+            let label = if shell.display_name.is_empty() { shell.name.clone() } else { shell.display_name.clone() };
+            detected = detected.item(
+                MenuItem::new(label)
+                    .checked(current_shell.as_deref() == Some(shell.path.as_str()))
+                    .on_select(move |s: &mut State| {
+                        s.close(PROJECT_MENU);
+                        s.projects_step(ProjectEvent::UpdateProject(
+                            project_id.clone(),
+                            ProjectUpdates {
+                                client: ClientFields {
+                                    default_shell: Some(path.clone()),
+                                    ..Default::default()
+                                },
+                                ..Default::default()
+                            },
+                        ));
+                        s.projects_step(ProjectEvent::PersistProjectPrefs);
+                    }),
+            );
+        }
+        MenuItem::new("Default shell")
+            .icon(glyph("Terminal"))
+            .submenu(detected)
+            .on_select(|s: &mut State| s.overlays.open(SHELL_MENU))
+    });
+
+    let mut menu =
         Menu::new(PROJECT_MENU)
             .width(224.0)
             .at(s.rail.at)
@@ -127,18 +202,11 @@ fn project_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
                         s.rail.paint = Some(Paint::Project(colour_id.clone()));
                         s.open_from_menu(PROJECT_MENU, COLOUR);
                     }),
-            )
-            .item(
-                MenuItem::new("Default shell")
-                    .icon(glyph("Terminal"))
-                    .submenu(
-                        Menu::new(SHELL_MENU)
-                            .width(192.0)
-                            .open(s.overlays.is_open(SHELL_MENU))
-                            .item(MenuItem::new("System default").checked(true).disabled(true)),
-                    )
-                    .on_select(|s: &mut State| s.overlays.open(SHELL_MENU)),
-            )
+            );
+    if let Some(shell_item) = shell_item {
+        menu = menu.item(shell_item);
+    }
+    let menu = menu
             .item(
                 MenuItem::new("Move to group")
                     .icon(glyph("Folder"))
@@ -175,12 +243,45 @@ fn project_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
 }
 
 fn group_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
-    let Some((gid, _)) = &s.rail.group else {
+    let Some((gid, _)) = s.rail.group.clone() else {
         return;
     };
     if !s.overlays.is_open(GROUP_MENU) {
         return;
     }
+    let Some(group) = s.projects.store.groups.iter().find(|g| g.id == gid) else {
+        return;
+    };
+
+    // `GroupContextMenuContent`'s Add project submenu: every non-archived project is a
+    // checkbox, and Import project picks a folder straight away.
+    let mut add = Menu::new(GROUP_ADD_MENU)
+        .width(192.0)
+        .open(s.overlays.is_open(GROUP_ADD_MENU));
+    for project in s.projects.store.projects.iter().filter(|p| p.is_archived != Some(true)) {
+        let project_id = project.id.clone();
+        let target = gid.clone();
+        let in_group = group.project_ids.contains(&project.id);
+        add = add.item(
+            MenuItem::new(project.name.clone())
+                .checked(in_group)
+                .on_select(move |s: &mut State| {
+                    let target = (!in_group).then(|| target.clone());
+                    // React keeps the submenu open after a checkbox flip.
+                    s.group_step(ProjectEvent::MoveProjectToGroup(project_id.clone(), target, None));
+                }),
+        );
+    }
+    let import_group = gid.clone();
+    add = add.separator().item(
+        MenuItem::new("Import project…")
+            .icon(glyph("FolderPlus"))
+            .on_select_tx(move |s: &mut State, tx: &mut Tx| {
+                s.close(GROUP_MENU);
+                s.browse_folder(crate::new_project::PickFor::GroupImport(import_group.clone()), tx);
+            }),
+    );
+
     let (rename, colour, keep, all) = (gid.clone(), gid.clone(), gid.clone(), gid.clone());
     let menu = Menu::new(GROUP_MENU)
         .width(224.0)
@@ -200,6 +301,12 @@ fn group_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
                     s.rail.paint = Some(Paint::Group(colour.clone()));
                     s.open_from_menu(GROUP_MENU, COLOUR);
                 }),
+        )
+        .item(
+            MenuItem::new("Add project")
+                .icon(glyph("Plus"))
+                .submenu(add)
+                .on_select(|s: &mut State| s.overlays.open(GROUP_ADD_MENU)),
         )
         .separator()
         .item(
@@ -235,7 +342,9 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
     let reference = chat_reference(s, &chat.session_id);
     let cwd = chat.cwd.clone().filter(|c| !c.is_empty());
     // A quick or older chat has no project pane: no split, no terminal there.
-    let project = chat.project_id.clone();
+    let project = chat.project().map(str::to_owned);
+    // Only a quick chat takes a local title (`rename_session`); React's quick list passes `onRename`.
+    let rename = chat.is_quick().then(|| chat.session_id.clone());
     let (id_copy, id) = (chat.session_id.clone(), chat.session_id.clone());
     let (split_id, reveal_cwd, terminal_cwd, copy_cwd) = (chat.session_id.clone(), cwd.clone(), cwd.clone(), cwd.clone());
     let mut menu = Menu::new(CHAT_MENU)
@@ -330,7 +439,15 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
                     );
                 }),
         )
-        .separator()
+        .separator();
+    let menu = match rename {
+        Some(rename) => menu.item(MenuItem::new("Rename").icon(glyph("Edit")).on_select_tx(move |s: &mut State, tx: &mut Tx| {
+            s.close(CHAT_MENU);
+            s.start_rename(Paint::Chat(rename.clone()), tx);
+        })),
+        None => menu,
+    };
+    let menu = menu
         .item(
             MenuItem::new("Delete chat")
                 .icon(glyph("Trash2"))
@@ -359,7 +476,7 @@ pub fn chat_reference(s: &State, session_id: &str) -> String {
         format!("Troupe chat: {title}"),
         format!("Chat ID: {session_id}"),
     ];
-    if let Some(pid) = chat.project_id.as_deref().filter(|p| !p.is_empty()) {
+    if let Some(pid) = chat.project() {
         match s.projects.store.projects.iter().find(|p| p.id == pid) {
             Some(p) => lines.push(format!("Project: {} (ID {pid})", p.name)),
             None => lines.push(format!("Project: ID {pid}")),
@@ -394,6 +511,7 @@ fn colour_picker(s: &State, t: &Tokens, layer: &mut Vec<El>) {
             .iter()
             .find(|g| g.id == *id)
             .and_then(|g| g.color.clone()),
+        Paint::Chat(_) => None,
     }
     .unwrap_or_else(|| "blue".to_owned());
     let swatches = COLOURS.map(|colour| {
@@ -503,6 +621,8 @@ fn confirms(s: &State, t: &Tokens, layer: &mut Vec<El>) {
     let chat = s.rail.chat.as_ref().and_then(|id| s.chats.get(id));
     if let Some(chat) = chat.filter(|_| s.overlays.is_open(DELETE_CHAT)) {
         let id = chat.session_id.clone();
+        let scope = crate::rail_delete::delete_scope(chat, s.rail.delete_from_recents);
+        let (title, message) = crate::rail_delete::delete_copy(chat, scope);
         let cancel = Button::new("Cancel")
             .variant(ButtonVariant::Outline)
             .build(t)
@@ -514,20 +634,11 @@ fn confirms(s: &State, t: &Tokens, layer: &mut Vec<El>) {
             .key("confirm")
             .on_press(move |s: &mut State| {
                 s.close(DELETE_CHAT);
-                s.chats.remove(&id);
-                s.github_unlink_chat(&id);
-                s.host_command(
-                    WsRequestType::DeleteSession,
-                    json!({ "sessionId": id }),
-                    "Failed to delete the chat",
-                );
+                s.delete_chat(&id, scope);
             });
-        Dialog::new(DELETE_CHAT, "Delete chat")
+        Dialog::new(DELETE_CHAT, title)
             .kind(DialogKind::Alert)
-            .description(format!(
-                "Delete “{}”? This action cannot be undone.",
-                chat.label()
-            ))
+            .description(message)
             .footer(cancel)
             .footer(delete)
             .open(true)
@@ -591,6 +702,7 @@ impl State {
                     ..Default::default()
                 },
             )),
+            Paint::Chat(_) => {}
         }
     }
 

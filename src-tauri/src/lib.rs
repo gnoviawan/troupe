@@ -217,6 +217,7 @@ pub use acp::claude_admin;
 pub use acp::claude_limit;
 pub use acp::codex_admin;
 pub use acp::codex_limit;
+pub use acp::thread_control;
 pub use acp::worker_chats;
 // Codex Account store (PR1). The desktop and `troupe-server` reach it through
 // `AcpManager`; this re-export keeps the secret-free types part of the host
@@ -256,6 +257,7 @@ pub mod conformance_support {
     pub use crate::browser_tab_manager::{BrowserBounds, BrowserTabManager};
 }
 pub use pty::PtyManager;
+pub use remote::tunnel_config::TunnelMode;
 pub use trackers::{CwdTracker, ExitCodeTracker, GitTracker, TerminalEventHub};
 use web::{PermissionRendezvous, ProjectRegistry, QuestionRendezvous, WsRelaySink};
 
@@ -1356,6 +1358,11 @@ pub fn run() {
             // Startup diagnostic banner (issue #244): version, OS/arch, build
             // channel, session id, and resolved log path on a single line.
             logging::log_startup_banner(&handle);
+            let remote_policy = web::host_policy::load_at_startup();
+            log::info!(
+                "administrator remote-access policy active: {}",
+                remote_policy.as_str()
+            );
             // A leftover 0.4.x uninstaller can delete the shared agent
             // history through the account junctions (#2156).
             #[cfg(windows)]
@@ -1855,6 +1862,13 @@ pub fn run() {
                 &ws_relay,
                 tauri::async_runtime::handle().inner(),
             );
+            acp::thread_control::install(
+                &acp_manager,
+                &ws_relay,
+                tauri::async_runtime::handle().inner(),
+            );
+            web::troupe_mcp::control::install(&app_data_dir, true);
+            tauri::async_runtime::spawn(web::troupe_mcp::control::sync());
             // Attach the permission and question rendezvous: every `/ws` client
             // (the desktop renderer's channel, a phone, a browser) answers
             // `acp:permission_request` and structured questions through them.
@@ -2084,11 +2098,12 @@ pub fn run() {
                 web::AppState::desktop_local(web::router::DesktopLocalParts {
                     acp: acp_manager,
                     pty: pty_manager.clone(),
-                    relay: ws_relay,
+                    relay: Arc::clone(&ws_relay),
                     registry: Arc::clone(&project_registry),
                     acp_catalog: acp_catalog_service.clone(),
                     acp_install: acp_install_service.clone(),
                     store: handle.state::<remote::SharedLiveData>().store.clone(),
+                    remote_auth_dir: Some(handle.state::<remote::SharedLiveData>().data_dir.clone()),
                 }),
             ));
 
@@ -2111,8 +2126,14 @@ pub fn run() {
             let migration_manager = Arc::new(MigrationManager::new(handle.clone()));
             app.manage(migration_manager.clone());
 
-            // Create Remote Server State
+            // Create Remote Server State. The same object is the desktop
+            // shared-live route source for host-local `pairing.create`: while
+            // sharing is stopped (or its tunnel URL has not arrived) it yields
+            // no route; once attached it yields the public share URL whose
+            // bearer fragment `pairing_url` replaces with the one-time code.
             let remote_state = Arc::new(RemoteServerState::new());
+            let pairing_routes: Arc<dyn web::sink::PairingRouteProvider> = remote_state.clone();
+            ws_relay.set_pairing_route_provider(Some(pairing_routes));
             app.manage(remote_state);
 
             // Register default migrations
@@ -2256,6 +2277,9 @@ pub fn run() {
             commands::browser_policy_get_app,
             commands::browser_policy_apply_project,
             commands::browser_policy_apply_app,
+            commands::troupe_mcp_get_status,
+            commands::troupe_mcp_update_settings,
+            commands::troupe_mcp_forget_client,
             // Troupe Comu (local Computer Use, main webview only)
             commands::comu_policy_get_app,
             commands::comu_policy_apply_app,

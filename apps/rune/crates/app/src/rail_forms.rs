@@ -120,7 +120,43 @@ pub fn rename_field(t: &Tokens, edit: &TextEdit) -> El {
         })
 }
 
+/// A quick chat row's rename field (`ChatList`'s input): 30 px tall, inset 8 px, Return or
+/// focus leaving it saves, and Escape cancels.
+pub fn chat_rename_field(t: &Tokens, edit: &TextEdit, title: &str) -> El {
+    let c = &t.colors;
+    rune::el().w_full().px(8.0).child(
+        rename_field(t, edit)
+            .label(format!("Rename {title}"))
+            .w_full()
+            .h(30.0)
+            .px(8.0)
+            .radius(6.0)
+            .fill(c.background),
+    )
+}
+
 impl State {
+    /// `onBlur={() => onRenameSave(id)}` on the quick chat rename field: once the field has
+    /// held focus, focus anywhere else saves like Return. Escape and Return already closed the
+    /// field, so they never reach here. True when it saved.
+    pub(crate) fn chat_rename_blur_tick(&mut self, focused: Option<&str>) -> bool {
+        if !self.rail.rename.as_ref().is_some_and(|r| matches!(r.target, Paint::Chat(_))) {
+            self.rail.rename_focused = false;
+            return false;
+        }
+        if focused == Some(RENAME_FIELD) {
+            self.rail.rename_focused = true;
+            return false;
+        }
+        if !self.rail.rename_focused {
+            return false;
+        }
+        self.rail.rename_focused = false;
+        log::info!("[rail] the quick chat rename field lost focus; saving");
+        self.save_rename();
+        true
+    }
+
     fn create_group(&mut self) {
         let name = self.rail.group_name.text.trim().to_owned();
         if name.is_empty() {
@@ -160,12 +196,14 @@ impl State {
                 .iter()
                 .find(|g| g.id == *id)
                 .map(|g| g.name.clone()),
+            Paint::Chat(id) => self.chats.get(id).map(|c| c.title.clone()),
         };
         let Some(name) = name else { return };
         let mut edit = TextEdit::new(&name);
         edit.anchor = 0;
         edit.focus = name.len();
         self.rail.rename = Some(Rename { target, edit });
+        self.rail.rename_focused = false;
         tx.focus_when_shown(RENAME_FIELD, false);
     }
 
@@ -173,6 +211,11 @@ impl State {
         let Some(Rename { target, edit }) = self.rail.rename.take() else {
             return;
         };
+        if let Paint::Chat(id) = &target {
+            // `renameQuickChat`: trims, and a blank or unchanged title does nothing.
+            self.rename_quick_chat(id, &edit.text);
+            return;
+        }
         let name = edit.text.trim().to_owned();
         if name.is_empty() {
             return;
@@ -186,6 +229,7 @@ impl State {
                 },
             )),
             Paint::Group(id) => self.group_step(ProjectEvent::RenameGroup(id, name)),
+            Paint::Chat(_) => {}
         }
     }
 }

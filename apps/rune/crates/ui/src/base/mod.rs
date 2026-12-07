@@ -20,6 +20,8 @@ pub mod resizable;
 pub mod scroll_area;
 pub mod separator;
 pub mod shimmer_text;
+#[cfg(test)]
+mod shimmer_text_tests;
 pub mod skeleton;
 pub mod spinner;
 pub mod switch;

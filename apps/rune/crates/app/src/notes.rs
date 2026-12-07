@@ -252,49 +252,92 @@ impl State {
     }
 
     /// Saves the held transcript selection as an excerpt note (`Save to Notes`).
+    /// True when there was a selection to take (a refused write included: its toast already
+    /// says so), so the shortcut is consumed.
     pub(crate) fn save_selection_note(&mut self, tx: &mut rune::Tx) -> bool {
-        let Some(held) = self.chat.selection.held.clone() else { return false };
-        if !self.selection_shown(&held) {
+        self.save_selection_note_at(0, tx) != Saved::Nothing
+    }
+
+    /// Select mode's Save to Notes: true only when the note was written, so a refused write
+    /// keeps the mode open for another try.
+    pub(crate) fn save_selection_note_written(&mut self, tx: &mut rune::Tx) -> bool {
+        self.save_selection_note_at(0, tx) == Saved::Written
+    }
+
+    /// [`Self::save_selection_note`] at `index` among the chat's notes: where a drag onto the
+    /// Notes panel dropped it (`addExcerptNote(…, index)`).
+    pub(crate) fn save_selection_note_at(&mut self, index: usize, tx: &mut rune::Tx) -> Saved {
+        let Some(held) = self.chat.selection.held.clone() else { return Saved::Nothing };
+        if !self.keeps_notes(&held.session) {
+            return Saved::Nothing;
+        }
+        if !self.selection_visible(&held) {
             self.chat.selection.drop_held();
-            return false;
+            return Saved::Nothing;
         }
-        let now = crate::ids::now_ms();
-        let source = held.source.clone();
-        let note = ThreadNote {
-            id: crate::ids::uuid(),
-            chat_id: held.session.clone(),
-            kind: NoteKind::Excerpt,
-            color: notes::next_excerpt_color(self.notes_of(&held.session)),
-            excerpt: Some(notes::clamp_text(&held.context.text.replace("\r\n", "\n").replace('\r', "\n"), notes::MAX_EXCERPT_CHARS)),
-            is_code: held.context.language.is_some(),
-            comment: String::new(),
-            created_at: now,
-            updated_at: now,
-            source_message_id: source.as_ref().map(|s| s.message_id.clone()),
-            source_role: source.as_ref().map(|s| s.sender.clone()),
-            source_author: source.as_ref().map(|s| s.label.clone()),
-            ..ThreadNote::default()
-        };
-        log::info!("[notes] excerpt note added ({} chars)", note.excerpt.as_deref().unwrap_or("").chars().count());
-        if !self.mutate_notes(&held.session, |list| list.insert(0, note)) {
-            return true;
+        let is_code = held.context.language.is_some();
+        if !self.insert_excerpt_note(&held.session, &held.context.text, is_code, held.source.as_ref(), index) {
+            return Saved::Refused;
         }
-        let phone = self.chat.selection.phone.get();
         self.chat.selection.drop_held();
         self.chat.selection.hover = false;
         tx.clear_text_selection();
-        // `useSaveExcerptNote`: show the chat's Notes panel, or confirm with a toast on the
-        // phone shell, which has no panel. A quick chat has no project and no panel.
+        self.confirm_note_saved(&held.session);
+        Saved::Written
+    }
+
+    /// The actions sheet's Save to Notes: the whole message as an excerpt (`messageExcerpt`).
+    pub(crate) fn save_message_note(&mut self, session: &str, text: &str, is_code: bool, source: Option<&ui::chat::SelectionSource>) {
+        if text.trim().is_empty() {
+            self.toasts.push(self.now, ToastKind::Error, "Could not save this message to Notes.", None);
+            return;
+        }
+        log::info!("[notes] message saved from its actions sheet");
+        if self.insert_excerpt_note(session, text, is_code, source, 0) {
+            self.confirm_note_saved(session);
+        }
+    }
+
+    /// One excerpt note at `index` (clamped) in `session`'s notes; false when the record
+    /// refused the write.
+    fn insert_excerpt_note(&mut self, session: &str, excerpt: &str, is_code: bool, source: Option<&ui::chat::SelectionSource>, index: usize) -> bool {
+        let now = crate::ids::now_ms();
+        let note = ThreadNote {
+            id: crate::ids::uuid(),
+            chat_id: session.to_owned(),
+            kind: NoteKind::Excerpt,
+            color: notes::next_excerpt_color(self.notes_of(session)),
+            excerpt: Some(notes::clamp_text(&excerpt.replace("\r\n", "\n").replace('\r', "\n"), notes::MAX_EXCERPT_CHARS)),
+            is_code,
+            comment: String::new(),
+            created_at: now,
+            updated_at: now,
+            source_message_id: source.map(|s| s.message_id.clone()),
+            source_role: source.map(|s| s.sender.clone()),
+            source_author: source.map(|s| s.label.clone()),
+            ..ThreadNote::default()
+        };
+        log::info!("[notes] excerpt note added ({} chars)", note.excerpt.as_deref().unwrap_or("").chars().count());
+        self.mutate_notes(session, |list| {
+            let at = index.min(list.len());
+            list.insert(at, note);
+        })
+    }
+
+    /// `useSaveExcerptNote`: show the chat's Notes panel, or confirm with a toast on the
+    /// phone shell, which has no panel. A quick chat has no project and no panel.
+    fn confirm_note_saved(&mut self, session: &str) {
+        let phone = self.chat.selection.phone.get();
         let project = self
             .chat
             .acp
             .sessions
-            .get(&held.session)
+            .get(session)
             .and_then(|session| session.rest.get("projectId"))
             .and_then(Value::as_str)
             .filter(|id| !id.is_empty())
             .map(str::to_owned);
-        let Some(project) = project else { return true };
+        let Some(project) = project else { return };
         if phone {
             if let Some(old) = self.chat.notes.saved_toast.take() {
                 self.toasts.dismiss(old);
@@ -305,7 +348,6 @@ impl State {
         } else {
             self.open_notes_panel(project);
         }
-        true
     }
 
     /// Flips the checklist item on `line` of a note's body (`toggleChecklistLine`).
@@ -480,6 +522,16 @@ impl State {
         self.layout_step(model::shell_layout::Event::SetLastColumnTab(project, json!(model::shell_layout::Tab::Notes)));
         self.layout_step(model::shell_layout::Event::SetSidePanelVisible(json!(true)));
     }
+}
+
+/// What a Save to Notes of the held selection did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Saved {
+    /// No shown selection to save.
+    Nothing,
+    /// The note record refused the write (its toast says so).
+    Refused,
+    Written,
 }
 
 #[cfg(test)]

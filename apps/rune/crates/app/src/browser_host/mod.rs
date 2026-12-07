@@ -4,6 +4,7 @@
 mod capture;
 mod capture_chrome;
 mod chrome;
+mod console_gate;
 mod controls;
 mod debug_console;
 mod replies;
@@ -26,6 +27,9 @@ use crate::State;
 use crate::editor_host::epoch_ms;
 use crate::sync::Pending;
 
+use console_gate::ReloadGate;
+#[cfg(test)]
+pub(crate) use state::BrowserConsoleEntry;
 pub(crate) use state::{BrowserUi, BrowserWsPending};
 use state::{PaneRuntime, moves_page_focus};
 
@@ -36,10 +40,12 @@ pub(super) fn now_u64() -> u64 {
 impl State {
     /// Opens a new browser tab in `pane` (or the active pane), optionally navigating to `url`.
     pub fn open_browser_tab(&mut self, pane: Option<String>, url: Option<String>) {
+        self.leave_ssh_workspace_if_open();
         let Some(project_id) = self.active_project().map(|p| p.id.clone()) else {
             self.toast_error("Browser unavailable", "Select a project first.");
             return;
         };
+        self.leave_quick_view("new-browser-tab");
         let tab_id = format!("browser-{}", self.workspace.ids().next_id());
         let initial_url = url
             .as_deref()
@@ -131,8 +137,34 @@ impl State {
     /// builds the page's URL on its own loopback listener from the token, the one own-port
     /// URL its browser host loads (`browser_tab_navigate {preview}`).
     pub(crate) fn browser_show_preview(&mut self, tab_id: &str, token: &str, reload: u64) {
+        let host_epoch = self
+            .browser
+            .session
+            .tabs
+            .get(tab_id)
+            .and_then(|tab| tab.epoch);
+        if let Some(rt) = self.browser.panes.get_mut(tab_id) {
+            rt.console.clear();
+            rt.console_generation += 1;
+            let known = host_epoch.into_iter().chain(rt.console_epoch).max();
+            rt.start_reload(known, reload);
+        }
         let nav = json!({ "preview": { "token": token, "reload": reload } });
         self.browser_navigate_with(tab_id, nav, "about:blank");
+    }
+
+    /// Polls the console of a pane's host tab (`browser_tab_console`).
+    pub(crate) fn request_browser_console(&mut self, tab_id: &str) {
+        let Some(rt) = self.browser.panes.get(tab_id) else { return };
+        let Some(host_tab_id) = rt.host_tab_id.clone() else { return };
+        let cursor = rt.console_cursor;
+        let generation = rt.console_generation;
+        let payload = self.browser_tab_payload(tab_id, &host_tab_id, json!({ "cursor": cursor, "limit": 200 }));
+        self.raw_call(
+            "browser_tab_console",
+            payload,
+            Pending::Browser(BrowserWsPending::Console { tab_id: tab_id.to_owned(), generation }),
+        );
     }
 
     /// Sends `nav` (`browser_tab_navigate`'s `url` or `preview`) to the pane's host tab;
@@ -144,13 +176,12 @@ impl State {
         };
         match rt.host_tab_id.clone() {
             Some(host_tab_id) => {
+                let generation = rt.console_generation;
                 let payload = self.browser_tab_payload(tab_id, &host_tab_id, nav);
                 self.raw_call(
                     "browser_tab_navigate",
                     payload,
-                    Pending::Browser(BrowserWsPending::Navigate {
-                        tab_id: tab_id.to_owned(),
-                    }),
+                    Pending::Browser(BrowserWsPending::Navigate { tab_id: tab_id.to_owned(), generation }),
                 );
             }
             None if rt.opening => rt.queued_nav = Some(nav),
@@ -389,6 +420,7 @@ impl State {
         };
         view.tab_id = tab_id.to_owned();
         let updated_url = view.url.clone();
+        let view_epoch = view.epoch;
         let was_loading = self
             .browser
             .session
@@ -441,11 +473,16 @@ impl State {
                 self.browser_enter_annotate(tab_id, tool, false);
             }
         }
-        if let Some(rt) = self.browser.panes.get_mut(tab_id)
-            && !rt.url_dirty
-            && !updated_url.is_empty()
-        {
-            rt.url_edit = TextEdit::new(&updated_url);
+        if let Some(rt) = self.browser.panes.get_mut(tab_id) {
+            if let Some(epoch) = view_epoch {
+                let newest = rt.console_epoch.map_or(epoch, |seen| seen.max(epoch));
+                rt.console_epoch = Some(newest);
+                rt.console.retain(|entry| entry.epoch.is_some_and(|entry_epoch| entry_epoch >= newest));
+                rt.reload_view(&updated_url, epoch);
+            }
+            if !rt.url_dirty && !updated_url.is_empty() {
+                rt.url_edit = TextEdit::new(&updated_url);
+            }
         }
     }
 

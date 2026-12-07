@@ -1,0 +1,43 @@
+//! Running subagents' elapsed timers in the chats on screen. Each poll compares what the drawn
+//! chats' timers show with the last poll and reports a change when one turned over, so the
+//! view rebuilds; it wakes again at the next turnover. No running subagent on screen, no wake.
+//! "On screen" is what the last view build drew (`ChatUi::drawn`), not a second guess at it.
+//! A window that is not visible draws no frames, so `drawn` goes stale: it neither changes nor
+//! wakes until the visibility wake, whose poll reads the timers afresh.
+
+use crate::State;
+
+impl State {
+    /// The chats the last view build drew a body for.
+    pub(crate) fn drawn_chats(&self) -> Vec<String> {
+        self.chat.drawn.borrow().clone()
+    }
+
+    /// Whether a drawn chat's running subagent timer turned over since the last poll, and when
+    /// (in `now`'s clock) the next one does. Nothing while the window is not `visible`.
+    pub(crate) fn subagent_clock_tick(&mut self, now: f64, visible: bool) -> (bool, Option<f64>) {
+        self.settle_subagents_panel();
+        if !visible {
+            return (false, None);
+        }
+        let wall = ui::chat::subagents::now_ms();
+        let (mut shown, mut next_ms): (Vec<u64>, Option<f64>) = (Vec::new(), None);
+        for session_id in self.drawn_chats() {
+            let (seconds, next) = ui::chat::subagents::clock(&self.chat.acp, &session_id, wall);
+            shown.extend(seconds);
+            next_ms = match (next_ms, next) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+        }
+        let changed = shown != self.chat.subagent_clock;
+        if shown.is_empty() != self.chat.subagent_clock.is_empty() {
+            log::debug!("[subagents] running timers on screen: {}", shown.len());
+        }
+        if changed {
+            self.chat.subagent_clock = shown;
+        }
+        // A hair past the turnover, so the next poll reads the new label.
+        (changed, next_ms.map(|ms| now + ms / 1000.0 + 0.002))
+    }
+}

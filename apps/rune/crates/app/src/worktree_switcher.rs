@@ -227,6 +227,7 @@ impl State {
 
     /// `openTerminalAtCwd`: a terminal in `cwd`; another project's opens once it shows.
     pub(crate) fn open_terminal_at(&mut self, project: &str, cwd: String) -> TerminalOpen {
+        self.leave_ssh_workspace_if_open();
         if self.active_project().map(|p| p.id.as_str()) == Some(project) {
             return match self.spawn_terminal_in(None, Some(cwd)) {
                 Some(_) => TerminalOpen::Opened,

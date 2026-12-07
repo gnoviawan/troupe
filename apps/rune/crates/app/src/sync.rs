@@ -61,6 +61,8 @@ pub(crate) enum Pending {
     ReadRecentCommands,
     /// This device's diff layout (`git/diff-view-mode`).
     ReadDiffMode,
+    /// Mention recents for one `(project, cwd)` partition; `legacy` reads the unscoped key.
+    ReadMentionRecents { partition: String, legacy: bool },
     WriteShared(Shared),
     ListChats,
     /// An index reload the ACP store asked for (`RefreshSessionIndex`).
@@ -75,9 +77,13 @@ pub(crate) enum Pending {
     WritePrefs(String),
     /// A host command; a refusal shows as a toast with this text.
     Host(&'static str),
+    /// A quick chat's `rename_session`, by its request number, with the title it sent.
+    RenameChat(String, u64, String),
     /// A delete, archive or folder change that can find the project busy; true for the
     /// busy dialog's cascade resend.
     ProjectCommand(Box<crate::project_busy::ProjectCommand>, Option<u64>),
+    /// `update_project { isArchived: false }` for this project.
+    RestoreProject(String),
     /// `set_default_project` for this project.
     SetDefault(String),
     /// `add_project`: select the new project once the host has it.
@@ -92,6 +98,12 @@ pub(crate) enum Pending {
     WriteWorkspace(String),
     /// A chat's thread-note record.
     ReadNotes(String),
+    /// A mentioned chat's transcript tail a composer's Send waits on.
+    MentionTranscript {
+        host: crate::composer::Host,
+        seq: u64,
+        member: String,
+    },
     WriteNotes(String),
     /// A session payload the model's history read asked for (`get_session_payload`).
     Payload(Box<model::acp::Effect>),
@@ -113,6 +125,8 @@ pub(crate) enum Pending {
     SavedPicks(String),
     /// A subagent's `stop_subagent`, by the record's id.
     StopSubagent(String),
+    /// A `mark_chat_read` for a chat's turn end, on its `attempt`th resend.
+    ChatRead { session_id: String, point: model::chat_activity::TurnEnd, attempt: usize },
     /// A browser consent answer, with the ticket to restore if the host refuses it.
     BrowserConsent(Box<Value>),
     /// An agent, session or switch command the model sent; its reply goes back to the model.
@@ -235,7 +249,7 @@ impl State {
         // arrive on this watch rather than on a session log. Settings can start
         // an account sign-in before a workspace record exists, so it is part of
         // the connection's first subscriptions.
-        for watch in [WsWatchName::Projects, WsWatchName::ChatHistory, WsWatchName::Agents] {
+        for watch in [WsWatchName::Projects, WsWatchName::ChatHistory, WsWatchName::Agents, WsWatchName::ChatActivity] {
             self.send(Command::Watch {
                 watch,
                 scope: String::new(),
@@ -264,6 +278,9 @@ impl State {
             );
         }
         self.list_chats();
+        // ProjectSidebar reads the detected shells once on mount; the rail's Default shell
+        // submenu and the terminal menus share that list.
+        self.fetch_shells();
         self.ssh_begin();
         self.layout_step(LayoutEvent::StartHydrate);
         self.palette_link_reset();
@@ -383,6 +400,13 @@ impl State {
 
     /// The chat list the host answered: the rail shows it.
     pub(crate) fn chats_listed(&mut self, result: Result<Option<Value>, WsError>) {
+        // In step with the rail's list: a list replaces it, an empty answer clears it, and a
+        // failed or unreadable one keeps it, as it keeps the rows.
+        match &result {
+            Ok(Some(Value::Array(rows))) => self.rail.listed = rows.iter().filter_map(model::acp::index_entry_from_summary).collect(),
+            Ok(None) => self.rail.listed.clear(),
+            _ => {}
+        }
         match result.map(|r| r.map(parse_chat_list)) {
             Ok(Some(Ok((list, namespaces)))) => {
                 for (session_id, namespace) in namespaces {
@@ -429,6 +453,7 @@ impl State {
                 crate::host::Fetch::LinkPreview(url) => self.link_preview_fetched(url, result),
                 crate::host::Fetch::ProjectIcon { project, path } => self.project_icon_fetched(project, path, result),
                 crate::host::Fetch::Listing { dir, root } => self.listing_read(dir, &root, result),
+                crate::host::Fetch::MentionSearch { host, id, root } => self.mention_searched(&host, id, &root, result),
                 tag @ (crate::host::Fetch::ExplorerList(_) | crate::host::Fetch::ExplorerOp(_) | crate::host::Fetch::ExplorerSearch(_)) => self.explorer_fetched(tag, result),
                 crate::host::Fetch::Git(task) => self.git_replied(task, result),
                 crate::host::Fetch::Github(task) => self.github_replied(task, result),
@@ -437,6 +462,7 @@ impl State {
                 crate::host::Fetch::Settings(tag) => self.idle_replied(tag, result),
                 crate::host::Fetch::Policy(tag) => self.policy_fetched(tag, result),
                 crate::host::Fetch::ComuPermissions(tag) => self.comu_permissions_fetched(tag, result),
+                crate::host::Fetch::TroupeMcp(tag) => self.troupe_mcp_fetched(tag, result),
                 crate::host::Fetch::Shells => self.shells_listed(result),
                 crate::host::Fetch::ProjectEnv { request, project, root } => self.env_read((request, project, root), result),
                 crate::host::Fetch::Gitignore { project, why } => self.gitignore_parsed(&project, why, result),
@@ -522,6 +548,8 @@ impl State {
                 scope,
                 delta: state,
             } => self.browser_screencast_frame(&scope, &state),
+            Output::WatchState { watch: WsWatchName::ChatActivity, state, .. } => self.chat_activity_watched(Some(state), None),
+            Output::WatchDelta { watch: WsWatchName::ChatActivity, delta, .. } => self.chat_activity_watched(None, Some(delta)),
             Output::WatchState { watch: WsWatchName::Ssh, state, .. } => self.ssh_watched(Some(state), None),
             Output::WatchDelta { watch: WsWatchName::Ssh, delta, .. } => self.ssh_watched(None, Some(delta)),
             Output::WatchRefused { watch, error, .. } => {
@@ -595,6 +623,7 @@ impl State {
                 Ok(reply) => self.diff_mode_loaded(stored_value(reply)),
                 Err(e) => self.diff_mode_unread(&e.code),
             },
+            Pending::ReadMentionRecents { partition, legacy } => self.mention_recents_read(partition, legacy, result),
             Pending::ReadShared(shared) => match result {
                 Ok(reply) => {
                     let revision = reply
@@ -687,6 +716,7 @@ impl State {
             Pending::Prompt { session_id, turn_id } => self.prompt_settled(session_id, turn_id, result),
             Pending::Answer(answer) => self.answer_settled(*answer, result),
             Pending::StopSubagent(id) => self.subagent_stop_settled(id, result),
+            Pending::ChatRead { session_id, point, attempt } => self.chat_read_replied(session_id, point, attempt, result),
             Pending::BrowserConsent(ticket) => self.browser_consent_settled(*ticket, result),
             Pending::Control(effect) => self.control_settled(*effect, result),
             Pending::ComposerOptions(effect) => self.composer_options_read(*effect, result),
@@ -779,7 +809,11 @@ impl State {
                 }
             }
             Pending::ProjectCommand(command, resent) => self.project_command_replied(*command, resent, result),
+            Pending::RestoreProject(project) => self.project_restored(&project, result),
             Pending::SetDefault(project) => self.default_project_set(&project, result),
+            Pending::RenameChat(session_id, seq, title) => {
+                self.chat_renamed(&session_id, seq, &title, result.as_ref().map(|_| ()).map_err(|e| format!("{}: {}", e.code, e.message)));
+            }
             Pending::Host(what) => {
                 if let Err(e) = result {
                     log::warn!("[app] {what} failed: {}: {}", e.code, e.message);
@@ -789,6 +823,7 @@ impl State {
             Pending::AddProject(id) => {
                 // A new project's creation run reports its own failure.
                 let ran = self.new_project_registered(&id, result.as_ref().map(|_| ()).map_err(|e| e.message.clone()));
+                let imported = self.group_import_registered(&id, result.is_ok());
                 match result {
                     Ok(_) => {
                         self.sync.select_when_listed = Some(id.clone());
@@ -798,7 +833,9 @@ impl State {
                     }
                     Err(e) => {
                         log::warn!("[app] add_project failed: {}: {}", e.code, e.message);
-                        if !ran {
+                        if imported {
+                            self.toast_error("Error", &format!("Failed to create project from folder: {}", e.message));
+                        } else if !ran {
                             self.toast_error("Failed to create the project", &e.message);
                         }
                     }
@@ -806,6 +843,7 @@ impl State {
             }
             Pending::Payload(effect) => self.history_payload_read(*effect, result),
             Pending::ReadNotes(chat) => self.notes_loaded(chat, result),
+            Pending::MentionTranscript { host, seq, member } => self.mention_transcript_read(host, seq, member, result),
             Pending::WriteNotes(chat) => self.notes_written(chat, result),
             Pending::WriteWorkspace(project_id) => {
                 if let Err(e) = result {
@@ -846,6 +884,7 @@ impl State {
                 self.sync.select_when_listed = Some(id);
             }
         }
+        self.group_imports_listed();
     }
 
     pub fn projects_step(&mut self, event: ProjectEvent) {

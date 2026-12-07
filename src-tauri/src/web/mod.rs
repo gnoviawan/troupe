@@ -14,6 +14,7 @@
 //! Auth / sandbox land in later stories. The WS relay protocol (envelope, seq,
 //! event log, cursor, tiers) is [`ws`] (Story 1.4).
 
+pub mod push;
 pub mod agent_reaper;
 #[cfg(test)]
 mod agent_reaper_tests;
@@ -48,6 +49,7 @@ pub mod host_allow;
 #[cfg(unix)]
 pub mod hosted_browser;
 pub mod host_local;
+pub mod host_policy;
 #[cfg(test)]
 mod host_local_tests;
 pub mod host_secrets;
@@ -99,6 +101,7 @@ pub mod stream_cutoff;
 #[cfg(test)]
 mod stream_cutoff_tests;
 pub mod terminal_ws;
+pub mod troupe_mcp;
 pub mod watch;
 pub mod worktree_api;
 pub mod worktree_rename_api;
@@ -113,6 +116,8 @@ pub use ws::{AppState, HistoryMode, ReliabilityTier, RuntimePolicy, SequencedEve
 
 use std::future::Future;
 use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use tokio::net::TcpListener;
@@ -181,8 +186,8 @@ fn oauth_redirect_base(addr: SocketAddr) -> String {
 /// on exit. The desktop-hosted shared-live path calls [`serve_router`] directly
 /// and must NOT kill the desktop's live agents — see [`serve_router`].
 ///
-/// `remote_listeners` (`--desktop`) attaches the remote access controls
-/// ([`listeners_api`]) to the relay; they stop before the agents do.
+/// Remote access controls ([`listeners_api`]) are attached to every standalone
+/// server without starting a listener; they stop before the agents do.
 #[allow(clippy::too_many_arguments)]
 pub async fn serve(
     acp: Arc<AcpManager>,
@@ -193,28 +198,38 @@ pub async fn serve(
     exit_code_tracker: Arc<ExitCodeTracker>,
     ws_relay: Arc<WsRelaySink>,
     registry: Arc<crate::web::project_registry::ProjectRegistry>,
-    cfg: ServerConfig,
+    mut cfg: ServerConfig,
     acp_catalog: Option<Arc<crate::acp::AcpCatalogService>>,
     acp_install: Option<Arc<crate::acp::install::AcpInstallService>>,
     store: Arc<WebStore>,
     web_auth: Option<Arc<auth::WebAuth>>,
-    remote_listeners: bool,
+    _remote_listeners: bool,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    if remote_listeners {
-        ws_relay.set_listeners(Some(Arc::new(listeners_api::Listeners::new(
-            listeners_api::ListenerParts {
-                acp: Arc::clone(&acp),
-                pty: Arc::clone(&pty),
-                relay: Arc::clone(&ws_relay),
-                registry: Arc::clone(&registry),
-                acp_catalog: acp_catalog.clone(),
-                acp_install: acp_install.clone(),
-                store: Arc::clone(&store),
-                state_dir: cfg.service_account_state_dir(),
-                allow_remote_writes: cfg.allow_remote_writes,
-                rune_client: cfg.rune_client.clone(),
-            },
-        ))));
+    let remote_policy = host_policy::load_at_startup();
+    if remote_policy.forces_view_only() && cfg.allow_remote_writes {
+        warn!(
+            target: "termul::web::host_policy",
+            policy = remote_policy.as_str(),
+            "administrator policy disables remote writes despite --allow-remote-writes"
+        );
+        cfg.allow_remote_writes = false;
+    }
+    {
+        let listeners = Arc::new(listeners_api::Listeners::new(listeners_api::ListenerParts {
+            acp: Arc::clone(&acp),
+            pty: Arc::clone(&pty),
+            relay: Arc::clone(&ws_relay),
+            registry: Arc::clone(&registry),
+            acp_catalog: acp_catalog.clone(),
+            acp_install: acp_install.clone(),
+            store: Arc::clone(&store),
+            state_dir: cfg.service_account_state_dir(),
+            allow_remote_writes: cfg.allow_remote_writes,
+            remote_policy,
+            rune_client: cfg.rune_client.clone(),
+        }));
+        ws_relay.set_listeners(Some(Arc::clone(&listeners)));
+        ws_relay.set_pairing_route_provider(Some(listeners));
     }
     let listeners_relay = Arc::clone(&ws_relay);
     // Idle agent reaper (standalone server; the desktop starts its own from
@@ -312,6 +327,8 @@ pub async fn serve(
         false,
         web_auth,
         server_admin,
+        None,
+        Arc::new(AtomicBool::new(false)),
     )
     .await?;
 
@@ -321,6 +338,7 @@ pub async fn serve(
     if let Some(listeners) = listeners_relay.listeners() {
         listeners.stop_all().await;
         listeners_relay.set_listeners(None);
+        listeners_relay.set_pairing_route_provider(None);
     }
 
     // Reap loop cleanup: signal it to stop (no-op if the OS signal already
@@ -452,6 +470,8 @@ pub async fn serve_router(
     shared_live_writes_denied: bool,
     web_auth: Option<Arc<auth::WebAuth>>,
     server_admin: Option<server_config_file::ServerAdminContext>,
+    remote_auth_dir: Option<PathBuf>,
+    cloudflared_tunnel_active: Arc<AtomicBool>,
 ) -> Result<(SocketAddr, JoinHandle<()>), Box<dyn std::error::Error + Send + Sync>> {
     let bind_addr = cfg.bind_addr().ok_or_else(|| {
         format!(
@@ -505,8 +525,17 @@ pub async fn serve_router(
         }
     }
     // AD-19: one shutdown handle + overflow tolerance for every socket this
-    // host upgrades.
-    let connections = ConnectionRuntime::from_config(&cfg);
+    // host upgrades. Remote listeners may override the device-identity state
+    // dir: desktop shared-live keeps it in the desktop data dir rather than
+    // the standalone service-account dir.
+    let connections = remote_auth_dir
+        .map_or_else(
+            || ConnectionRuntime::from_config(&cfg),
+            |dir| ConnectionRuntime::new(cfg.overflow_tolerance).with_remote_auth_dir(dir),
+        )
+        .with_cloudflared_tunnel_active(cloudflared_tunnel_active);
+    let route_dir = connections.remote_auth_dir().cloned().or_else(|| web_auth.as_ref().and_then(|a| a.challenge_dir.get().cloned())).unwrap_or_default();
+    let advertised_routes = auth::routes::ListenerRoutes::new(&route_dir, addr);
     // A serve start is a new host epoch for the watch hub: a client that sees
     // the epoch change rebuilds its watched state from a fresh full-state frame.
     ws_relay.watches().renew_epoch();
@@ -571,6 +600,7 @@ pub async fn serve_router(
         .await
         .inspect_err(|e| error!("ACP web server error: {}", e));
 
+        drop(advertised_routes);
         // Also reached when the server errored rather than being stopped.
         socket_shutdown.begin();
         let stragglers = socket_shutdown.drain(SOCKET_DRAIN_BOUND).await;

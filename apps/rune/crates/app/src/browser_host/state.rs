@@ -7,6 +7,7 @@ use model::browser::{ControlState, LocalDevServer, SessionState};
 use rune::{Pixels, PointerPress, TextEdit};
 use serde_json::Value;
 
+use super::console_gate::ReloadGate;
 /// One CSS-pixel rectangle selected in the page overlay, with the viewport data needed to scale it into screenshot pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CaptureRect {
@@ -30,43 +31,20 @@ use super::controls::{FilePick, FindBar};
 /// Pending `/ws` calls made by the browser pane host.
 #[derive(Clone, Debug, PartialEq)]
 pub enum BrowserWsPending {
-    Open {
-        tab_id: String,
-    },
-    Attach {
-        tab_id: String,
-        host_tab_id: String,
-    },
-    Navigate {
-        tab_id: String,
-    },
-    History {
-        tab_id: String,
-    },
-    Clipboard {
-        tab_id: String,
-        action: String,
-    },
-    Close {
-        host_tab_id: String,
-    },
-    Resize {
-        tab_id: String,
-    },
+    Open { tab_id: String },
+    Attach { tab_id: String, host_tab_id: String },
+    /// `generation` is the pane's console generation when the navigate was sent.
+    Navigate { tab_id: String, generation: u64 },
+    History { tab_id: String },
+    Clipboard { tab_id: String, action: String },
+    Close { host_tab_id: String },
+    Resize { tab_id: String },
     Input,
-    Zoom {
-        tab_id: String,
-    },
-    Find {
-        tab_id: String,
-        query: String,
-    },
-    Dialog {
-        tab_id: String,
-    },
-    FileChooser {
-        tab_id: String,
-    },
+    Console { tab_id: String, generation: u64 },
+    Zoom { tab_id: String },
+    Find { tab_id: String, query: String },
+    Dialog { tab_id: String },
+    FileChooser { tab_id: String },
     LocalServers,
     DebugEval {
         tab_id: String,
@@ -97,6 +75,17 @@ pub enum BrowserWsPending {
         purpose: ScreenshotPurpose,
         restore_overlay: bool,
     },
+}
+
+/// One console message observed in a host browser tab.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BrowserConsoleEntry {
+    pub seq: u64,
+    /// The host document epoch this message came from.
+    pub epoch: Option<u64>,
+    pub level: String,
+    pub text: String,
+    pub source: Option<String>,
 }
 
 /// Live runtime state of one browser pane tab.
@@ -138,6 +127,26 @@ pub struct PaneRuntime {
     pub debug_edit: TextEdit,
     /// `(input, ok, text)` rows shown in the debug console.
     pub debug_entries: Vec<(bool, bool, String)>,
+    /// Console messages the host observed in the page, oldest first.
+    pub console: Vec<BrowserConsoleEntry>,
+    /// The host log cursor already read.
+    pub console_cursor: u64,
+    /// The next time (State::now, seconds) the owning view may poll the console.
+    pub console_next_poll: f64,
+    /// The page generation the console shows, bumped by every reload and host
+    /// tab so a reply of an earlier page is dropped.
+    pub console_generation: u64,
+    /// The newest host document epoch a tab view or console entry has reported.
+    /// Host `seq` survives navigation, so this is the local lower bound even
+    /// when a commit projection and a console reply arrive out of order.
+    pub console_epoch: Option<u64>,
+    /// Which entries the latest preview reload keeps out (those of the document
+    /// it replaced).
+    pub console_reload: ReloadGate,
+    /// Entries a pending reload keeps out until it settles, oldest first.
+    pub console_held: Vec<BrowserConsoleEntry>,
+    /// The `reload` value of the latest preview shown in this host tab.
+    pub console_last_reload: Option<u64>,
     /// Whether the annotation bundle was injected for the current document.
     pub annotation_injected: bool,
     /// A `browser_tab_annotation_outbox` request is in flight.
@@ -185,6 +194,14 @@ impl PaneRuntime {
             debug_open: false,
             debug_edit: TextEdit::new(""),
             debug_entries: Vec::new(),
+            console: Vec::new(),
+            console_cursor: 0,
+            console_next_poll: 0.0,
+            console_generation: 0,
+            console_epoch: None,
+            console_reload: ReloadGate::Open,
+            console_held: Vec::new(),
+            console_last_reload: None,
             annotation_injected: false,
             annotation_outbox_inflight: false,
             annotation_outbox_poll: 0,

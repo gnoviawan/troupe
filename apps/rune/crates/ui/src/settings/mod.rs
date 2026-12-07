@@ -4,6 +4,9 @@
 //! shell and the pages are the app's; these hold the look.
 
 mod group;
+#[cfg(test)]
+#[path = "notice_tests.rs"]
+mod notice_tests;
 pub mod pages;
 
 pub use group::{COLUMN, Heading, Layout, SPLIT_FROM, after_lead, column_width, described, group, group_with_meta, page, section, split, split_heading, split_row};
@@ -243,7 +246,7 @@ pub fn toned_notice(t: &Tokens, key: &str, tone: Tone, body: &str) -> El {
             text(body)
                 .font(sans(12.0, 400.0, 19.5))
                 .color(c.secondary_foreground)
-                .wrap()
+                .wrap_anywhere()
                 .grow(1.0)
                 .min_w(0.0),
         )

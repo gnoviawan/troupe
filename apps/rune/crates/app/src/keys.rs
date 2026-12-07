@@ -111,6 +111,9 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     if matches!(key.key, Key::Escape) && s.close_top() {
         return true;
     }
+    if matches!(key.key, Key::Escape) && s.close_peek() {
+        return true;
+    }
     if matches!(key.key, Key::Escape) && s.close_launcher_overlay() {
         return true;
     }
@@ -120,7 +123,7 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     if matches!(key.key, Key::Escape) && s.close_terminal_assist() {
         return true;
     }
-    if s.question_key(key) {
+    if s.question_key(key, tx) {
         return true;
     }
     if matches!(key.key, Key::Escape) {
@@ -209,6 +212,9 @@ impl State {
         log::info!("[keys] shortcut {id}");
         if let Some(fixed) = QUICK.iter().chain(OTHER.iter()).find(|q| **q == id) {
             self.keys.fired.push(fixed);
+        }
+        if self.ssh_workspace_shortcut(id) {
+            return;
         }
         match id {
             "sidebarToggle" => {

@@ -15,6 +15,7 @@
 #![forbid(unsafe_code)]
 
 mod agent_auth;
+mod chat_select;
 #[cfg(test)]
 mod agent_auth_tests;
 mod agent_host;
@@ -26,6 +27,8 @@ mod client_switch_tests;
 #[cfg(test)]
 mod agent_switch_tests;
 #[cfg(test)]
+mod rail_archive_tests;
+#[cfg(test)]
 mod composer_selector_tests;
 #[cfg(test)]
 mod composer_accounts_tests;
@@ -35,6 +38,8 @@ mod composer_connectors_tests;
 mod composer_fold_tests;
 #[cfg(test)]
 mod composer_slash_tests;
+#[cfg(test)]
+mod composer_mentions_tests;
 #[cfg(test)]
 mod limits_tests;
 mod answers;
@@ -63,13 +68,25 @@ mod canvas_host_tests;
 mod canvas_web;
 #[cfg(test)]
 mod cards_tests;
+#[cfg(test)]
+mod plan_motion_tests;
+#[cfg(test)]
+mod elicitation_tests;
 mod chat;
 mod chat_changes;
 mod chat_images;
+mod chat_lightbox;
 mod chat_lifecycle;
+mod chat_restore;
+#[cfg(test)]
+mod chat_restore_tests;
 #[cfg(test)]
 mod chat_lifecycle_tests;
 mod chat_view;
+mod chat_status_rail;
+mod subagent_tick;
+#[cfg(test)]
+mod subagent_tick_tests;
 mod command_editor;
 mod command_editor_view;
 mod command_history;
@@ -77,6 +94,14 @@ mod composer;
 mod composer_agents;
 mod composer_attach;
 mod composer_fold;
+mod composer_keys;
+mod composer_mention_contexts;
+#[cfg(test)]
+mod composer_mention_contexts_tests;
+#[cfg(test)]
+mod composer_mention_launcher_tests;
+mod composer_mentions;
+mod host_motion;
 #[cfg(target_arch = "wasm32")]
 mod composer_attach_web;
 mod composer_accounts;
@@ -98,11 +123,13 @@ mod file_link;
 mod file_link_tests;
 mod viewer_host;
 mod explorer_host;
+mod remote_policy;
 mod first_run;
 mod first_run_view;
 #[cfg(test)]
 mod first_run_tests;
 mod phone_files;
+mod phone_recents;
 mod phone_terminals;
 #[cfg(test)]
 mod explorer_host_tests;
@@ -160,8 +187,17 @@ mod new_project_view;
 mod new_project_tests;
 mod rail;
 mod rail_actions;
+mod rail_archive;
+mod rail_drag;
+mod rail_project_drag;
 mod rail_forms;
+mod rail_live;
+mod rail_read;
+mod rail_live_view;
+mod rail_delete;
 mod rail_menus;
+mod rail_peek;
+mod rail_peek_view;
 mod mcp_catalog;
 mod mcp_card;
 #[cfg(test)]
@@ -189,6 +225,9 @@ mod settings_browser_tests;
 mod settings_comu;
 #[cfg(test)]
 mod settings_comu_tests;
+mod settings_troupe_mcp;
+#[cfg(test)]
+mod settings_troupe_mcp_tests;
 mod settings_policy;
 mod settings_policy_view;
 mod settings_accounts_dialogs;
@@ -201,6 +240,7 @@ mod settings_about;
 #[cfg(test)]
 mod settings_about_tests;
 mod settings_server;
+mod settings_tunnel;
 mod settings_shortcuts;
 mod updater;
 mod updater_view;
@@ -237,6 +277,8 @@ mod worktrees;
 mod worktrees_view;
 #[cfg(test)]
 mod worktrees_tests;
+#[cfg(test)]
+mod turn_motion_tests;
 
 use client::Config;
 use client::link::Status;
@@ -359,6 +401,8 @@ pub struct State {
     pub policies: settings_policy::PoliciesUi,
     /// The Computer Use page's OS permissions check.
     pub comu_perms: settings_comu::PermissionsUi,
+    /// Settings → Troupe MCP: the host's status, its refresh and the copy labels.
+    pub troupe_mcp: settings_troupe_mcp::TroupeMcpUi,
     /// The browser-auth paste-back and device-code prompts.
     pub agent_auth: agent_auth::AgentAuthUi,
     pub(crate) sync: sync::Sync,
@@ -464,6 +508,7 @@ impl Default for State {
             accounts_ui: settings_accounts::AccountsUi::default(),
             policies: settings_policy::PoliciesUi::default(),
             comu_perms: settings_comu::PermissionsUi::default(),
+            troupe_mcp: settings_troupe_mcp::TroupeMcpUi::default(),
             agent_auth: agent_auth::AgentAuthUi::default(),
             sync: sync::Sync::default(),
             bug: bug_report::BugReportUi::default(),
@@ -507,6 +552,7 @@ impl State {
 
     /// Switches to `id`, closes the phone drawer and returns to the workspace.
     pub fn select_project(&mut self, id: &str) {
+        self.leave_ssh_workspace_if_open();
         // A newer pick replaces the switch a deferred open waited on (`projectSwitch.request`
         // keeps only the latest `afterCommit`): its terminal or chat never opens later.
         if self.worktrees.switcher.terminal_when_shown.as_ref().is_some_and(|(project, _)| project != id) {
@@ -605,6 +651,7 @@ fn setup(state: &mut State, wake: Waker) {
             state.first_run_start(config, wake);
             return;
         }
+        state.remember_launch_config(&config);
         state.terms.host = Some(term_host::TermHost::connect(config.clone(), wake.clone()));
         state.connect(Host::connect(config, wake));
     }
@@ -621,6 +668,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.pump_viewers();
     state.sync_terminal_close_setting();
     changed |= state.pump_terminals(now);
+    state.refocus_after_close(tx);
     changed |= state.blink_flipped();
     state.sync_chats();
     // Before `sync_new_chat`, so the launcher New chat opened gets its focus this poll.
@@ -630,13 +678,18 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.link_previews_tick();
     state.project_icons_tick();
     state.read_agents();
+    let (mention_search_changed, next_mention_search) = state.mention_search_tick();
+    changed |= mention_search_changed;
     state.custom_agent_icon_tick();
     state.subagents_tick();
-    changed |= state.flush_chat();
+    state.approval_guard_tick(tx.window_visible());
+    state.agent_auth_tick(tx);
+    changed |= state.chat_tick(tx);
     state.note_composer_focus(tx.focused());
     state.notes_tick();
     changed |= state.poll_note_jump(tx);
     let focused = tx.focused().map(str::to_owned);
+    changed |= state.chat_rename_blur_tick(focused.as_deref());
     changed |= state.composer_fold_tick(focused.as_deref(), tx);
     changed |= state.drain_attachments();
     changed |= state.new_project_tick();
@@ -662,9 +715,12 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_github = state.github_tick();
     let next_mcp = state.mcp_tick(now);
     let next_catalog = state.catalog_tick(now);
+    let next_troupe_mcp = state.troupe_mcp_tick(now);
     let next_accounts = state.accounts_tick(now);
     let next_chips = state.account_chips_tick(now);
     let next_limits = state.limits_tick(now);
+    let (clock_changed, next_clock) = state.subagent_clock_tick(now, tx.window_visible());
+    changed |= clock_changed;
     let next_compact = state.compact_tick(now);
     let next_launch_hold = state.launch_holds_tick(now);
     let next_selector = state.selector_tick(now);
@@ -684,10 +740,24 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= canvas_changed;
     changed |= state.pump_browsers(tx);
     state.pump_editor_images();
+    state.pump_chat_images();
     let next_html_preview = state.pump_html_previews(now);
     let next_terminal_layout = state.terminal_layout_tick();
+    let (live_changed, next_live) = state.rail_live_tick(now);
+    let (drag_changed, next_drag_lift) = crate::rail_project_drag::tick(state, now);
+    changed |= drag_changed;
+    let (peek_changed, next_peek) = state.rail_peek_tick(now, focused.as_deref());
+    changed |= peek_changed;
+    state.rail_read_marker();
+    state.end_unseen_history();
+    let next_read = state.rail_read_tick(now);
+    changed |= live_changed;
     let waits = [
         next_terminal_layout,
+        next_live,
+        next_drag_lift,
+        next_peek,
+        next_read,
         next_html_preview,
         state.toasts.next_expiry(),
         next_retry,
@@ -703,15 +773,18 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_mcp,
         next_first_run,
         next_catalog,
+        next_troupe_mcp,
         next_accounts,
         next_chips,
         next_limits,
+        next_clock,
         next_compact,
         next_launch_hold,
         next_selector,
         next_agents,
         next_sheet,
         next_completion,
+        next_mention_search,
         next_automation,
         next_preview,
         next_canvas,
@@ -750,6 +823,10 @@ pub fn spec(launch: Launch) -> AppSpec<State> {
         setup: Some(setup),
         poll: Some(poll),
         on_key: Some(on_key),
+        scenes: &[
+            ("rail-archived", rail_archive::archived_scene),
+            ("rail-empty", rail_archive::empty_scene),
+        ],
         min_size: Some((360.0, 400.0)),
         ..AppSpec::new("Troupe", (1280.0, 800.0), State::default, view)
     }

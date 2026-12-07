@@ -118,3 +118,30 @@ fn reopening_the_chat_reads_an_unreadable_record_again() {
     assert!(!rt.state.chat.notes.is_unreadable(CHAT));
     assert_eq!(rt.state.notes_of(CHAT).len(), 1);
 }
+
+#[test]
+fn a_refused_save_is_not_reported_written_so_select_mode_stays() {
+    let mut rt = unreadable();
+    // A reply on screen, so the transcript is laid out under the held selection.
+    rt.update_if(|s, _| {
+        let message = json!({ "id": "m1", "role": "agent", "streaming": false, "timestamp": 1.0, "seq": 1.0,
+            "blocks": [{ "type": "text", "text": "keep this" }] });
+        s.chat.acp.messages.insert(CHAT.into(), vec![serde_json::from_value(message).unwrap()]);
+        s.chat.loaded.insert(CHAT.into());
+        true
+    });
+    settle(&mut rt);
+    let hold = |rt: &mut Runtime<State>| {
+        rt.update_if(|s, _| {
+            let context = ui::composer::Context { text: "keep".into(), language: None };
+            s.transcript_selected(CHAT, Some(ui::chat::Selected { context, dragging: false, source: None }));
+            true
+        });
+        settle(rt);
+    };
+    hold(&mut rt);
+    assert!(!rt.update_if(|s, tx| s.save_selection_note_written(tx)), "the unreadable record refused it");
+    assert!(rt.state.notes_of(CHAT).is_empty());
+    assert!(rt.state.chat.selection.held.is_some(), "a refused write keeps the selection");
+    assert!(rt.update_if(|s, tx| s.save_selection_note(tx)), "the shortcut still counts as handled");
+}

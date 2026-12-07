@@ -21,6 +21,8 @@ pub enum Fetch {
     LinkPreview(String),
     /// `/fs/ls` of a folder the mention menu's Explorer shows, under a project root.
     Listing { dir: String, root: String },
+    /// A mention menu's debounced `/search/file-names`, by composer and generation.
+    MentionSearch { host: crate::composer::Host, id: u64, root: String },
     /// `/host/release-notes/{version}` for the desktop What's New modal.
     ReleaseNotes,
     /// `/fs/read` of a file an editor tab opened.
@@ -51,6 +53,8 @@ pub enum Fetch {
     Policy(crate::settings_policy::PolicyFetch),
     /// The Computer Use OS permissions check or request.
     ComuPermissions(crate::settings_comu::PermissionsFetch),
+    /// A Settings → Troupe MCP read or change.
+    TroupeMcp(crate::settings_troupe_mcp::McpFetch),
     /// `/shells`: the shells the host found.
     Shells,
     /// `/fs/read` of a project's `.env` for the project settings import, with what makes it stale.
@@ -246,7 +250,10 @@ mod imp {
             let (config, wake, done) = (self.config.clone(), self.wake.clone(), self.fetched.0.clone());
             let failed = tag.clone();
             let spawned = thread::Builder::new().name("troupe-http".into()).spawn(move || {
-                let result = client::native::http_send(&config, &request);
+                let result = if matches!(tag, Fetch::About(crate::settings_server::AboutFetch::TunnelHealth)) {
+                    client::native::http_get_bytes(&config, "/health")
+                        .and_then(|bytes| serde_json::from_slice(&bytes).map_err(|error| HttpError::Network(error.to_string())))
+                } else { client::native::http_send(&config, &request) };
                 if done.send((tag, result)).is_ok() {
                     wake();
                 }
@@ -306,6 +313,28 @@ mod imp {
             if let Err(e) = spawned {
                 log::warn!("[app] could not start a media read: {e}");
                 let _ = self.media.0.send((asked, Err(HttpError::Network(format!("could not start the read: {e}")))));
+                (self.wake)();
+            }
+        }
+
+        /// Fetches a chat image's `https:` address; the bytes come back through
+        /// [`Host::media_fetched`] under the address.
+        pub fn fetch_web_image(&mut self, url: String) {
+            let (wake, done) = (self.wake.clone(), self.media.0.clone());
+            let asked = url.clone();
+            let spawned = thread::Builder::new().name("troupe-web-image".into()).spawn(move || {
+                let result = client::native::http_get_image(&url);
+                if result.is_err() {
+                    // The error can name the address; it stays out of the log.
+                    log::info!("[chat] a web image did not load");
+                }
+                if done.send((url, result)).is_ok() {
+                    wake();
+                }
+            });
+            if let Err(e) = spawned {
+                log::warn!("[app] could not start a web image fetch: {e}");
+                let _ = self.media.0.send((asked, Err(HttpError::Network(format!("could not start the fetch: {e}")))));
                 (self.wake)();
             }
         }
@@ -390,7 +419,10 @@ mod imp {
         pub fn request(&mut self, request: HttpRequest, tag: Fetch) {
             let (config, wake, done) = (self.config.clone(), self.wake.clone(), self.fetched.clone());
             wasm_bindgen_futures::spawn_local(async move {
-                let result = client::web::http_send(&config, &request).await;
+                let result = if matches!(tag, Fetch::About(crate::settings_server::AboutFetch::TunnelHealth)) {
+                    client::web::http_get_bytes(&config, "/health").await
+                        .and_then(|bytes| serde_json::from_slice(&bytes).map_err(|error| HttpError::Network(error.to_string())))
+                } else { client::web::http_send(&config, &request).await };
                 done.borrow_mut().push((tag, result));
                 wake();
             });

@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 use std::time::SystemTime;
 
-use agent_client_protocol::schema::v1::{ContentBlock, SessionModeState, TextContent};
+use agent_client_protocol::schema::v1::SessionModeState;
 use parking_lot::Mutex;
 use serde::Serialize;
 
@@ -22,9 +22,8 @@ use crate::acp::manager::{LaunchRecipe, SessionCreationContext};
 use crate::acp::session_persistence::{SessionKind, UNASSIGNED_PROJECT_ID};
 use crate::acp::{AcpManager, SpawnScope};
 use crate::logging::redact_session_id;
-use crate::web::prompt_turn::{
-    accept_prompt_turn, complete_prompt_turn, PromptAdmission, PromptTurnError, PromptTurnRequest,
-};
+use crate::acp::chat_turn::{is_busy, live_owner, start_text_turn};
+use crate::web::prompt_turn::PromptTurnError;
 use crate::web::project_registry::ProjectRegistry;
 use crate::web::WsRelaySink;
 
@@ -574,41 +573,26 @@ impl WorkerChats {
         session_id: &SessionId,
         prompt: String,
     ) -> Result<(), WorkerChatError> {
-        let blocks = vec![ContentBlock::Text(TextContent::new(prompt))];
-        let request = PromptTurnRequest {
-            agent_id: agent_id.clone(),
-            session_id: session_id.clone(),
-            content: blocks.clone(),
-            record_content: blocks,
-            turn_id: Some(format!("worker-chat-{}", uuid::Uuid::new_v4())),
-        };
-        let chat = redact_session_id(&session_id.0);
-        match accept_prompt_turn(acp, &self.relay, request).await {
-            Ok(PromptAdmission::Running(running)) => {
-                let acp = Arc::clone(acp);
-                tokio::spawn(async move {
-                    match complete_prompt_turn(&acp, running).await {
-                        Ok(reason) => log::info!("[worker-chats] worker chat {chat} turn ended ({reason:?})"),
-                        Err(_) => log::warn!("[worker-chats] the turn of worker chat {chat} failed"),
-                    }
-                });
-                Ok(())
+        start_text_turn(
+            acp,
+            &self.relay,
+            agent_id,
+            session_id,
+            prompt,
+            "worker-chat",
+            "worker-chats",
+        )
+        .await
+        .map_err(|error| {
+            if is_busy(&error) {
+                return WorkerChatError::Busy(session_id.0.clone());
             }
-            Ok(PromptAdmission::Receipt(_)) => Ok(()),
-            Err(error) => {
-                log::warn!("[worker-chats] worker chat {chat} refused a message ({})", error.kind());
-                Err(match error {
-                    PromptTurnError::Busy { .. } => WorkerChatError::Busy(session_id.0.clone()),
-                    PromptTurnError::NotOwned => WorkerChatError::Stopped(session_id.0.clone()),
-                    PromptTurnError::Failed(reason)
-                        if reason.starts_with("ACP_TURN_IN_PROGRESS") =>
-                    {
-                        WorkerChatError::Busy(session_id.0.clone())
-                    }
-                    PromptTurnError::Failed(reason) => WorkerChatError::Failed(reason),
-                })
+            match error {
+                PromptTurnError::NotOwned => WorkerChatError::Stopped(session_id.0.clone()),
+                PromptTurnError::Failed(reason) => WorkerChatError::Failed(reason),
+                PromptTurnError::Busy { .. } => WorkerChatError::Busy(session_id.0.clone()),
             }
-        }
+        })
     }
 
     /// Hold a place for one more worker chat of `parent`, or refuse at the cap.
@@ -680,15 +664,6 @@ impl Drop for Reservation<'_> {
 fn is_live(acp: &AcpManager, chat: &SessionId) -> bool {
     acp.launch_recipe(chat)
         .is_some_and(|recipe| acp.agent_launch(&recipe.agent_id).is_some())
-}
-
-async fn live_owner(acp: &AcpManager, chat: &SessionId) -> Option<AgentId> {
-    for agent in acp.list_agents() {
-        if acp.owns_session(&agent, chat.clone()).await.unwrap_or(false) {
-            return Some(agent);
-        }
-    }
-    None
 }
 
 /// Read what [`pick_account`] needs from the caller's provider and name the

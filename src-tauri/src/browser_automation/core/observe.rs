@@ -14,6 +14,7 @@ use super::dispatch::Verb;
 use super::events::label_prefix;
 use super::reply::{Fidelity, Success};
 use super::{BrowserError, DesktopBrowserHost};
+use crate::browser_automation::TabConsolePage;
 use crate::browser_automation::engine::observe::{ConsoleEntry, NetworkEntry};
 use crate::browser_automation::engine::{CapabilityId, Support};
 
@@ -119,6 +120,29 @@ fn page_args(args: &Value) -> Result<(u64, usize), BrowserError> {
 }
 
 impl DesktopBrowserHost {
+    /// The page of `label`'s observed console after `cursor`, for its browser
+    /// pane. The pane shows one page's console (the React preview's postMessage
+    /// bridge lives and dies with the document), so entries of an earlier
+    /// document epoch are filtered out; the log itself keeps them for the
+    /// agent's console verb.
+    pub(super) fn console_page(&self, label: &str, cursor: u64, limit: usize) -> Result<TabConsolePage, String> {
+        let registry = self.registry.lock();
+        let record = registry.get(label).filter(|record| record.is_live()).ok_or_else(|| "tab not found".to_string())?;
+        let epoch = record.epoch;
+        let page = record.observed.console.page(cursor, limit);
+        let entries = page
+            .entries
+            .into_iter()
+            .filter(|entry| entry.get("epoch").and_then(Value::as_u64) == Some(epoch))
+            .collect();
+        Ok(TabConsolePage {
+            entries,
+            cursor: page.cursor,
+            more: page.more,
+            dropped: page.dropped,
+        })
+    }
+
     pub(super) async fn observe(&self, session_id: &str, verb: Verb, args: &Value) -> Result<Success, BrowserError> {
         let label = self.resolve_tab(session_id, args)?;
         let (cursor, limit) = page_args(args)?;
@@ -167,7 +191,7 @@ impl DesktopBrowserHost {
     /// Bring a page-shim console up to date. Best effort: an open dialog
     /// blocks page script, and a failed pull still returns what the host
     /// holds.
-    async fn pull_console(&self, label: &str) {
+    pub(super) async fn pull_console(&self, label: &str) {
         let blocked = self
             .registry
             .lock()

@@ -1,0 +1,96 @@
+//! The full-window table: every way it closes lets its table go, and it closes when its chat
+//! is no longer the one shown.
+
+use rune::Runtime;
+
+use crate::State;
+use crate::composer_accounts_tests::{claude_chat, settle};
+use crate::tests::{present, tap};
+use ui::markdown::{TABLE_ZOOM, ZoomedTable};
+
+const CHAT: &str = "chat-1";
+
+/// `claude_chat` with the table of its chat zoomed, as the table's Fullscreen button does.
+fn zoomed() -> Runtime<State> {
+    let mut rt = claude_chat();
+    rt.update_if(|s, _| {
+        s.chat.zoomed_table = Some(ZoomedTable { src: "| a |\n| - |\n| b |\n".into(), drawn: "| a |\n| - |\n| b |\n".into() });
+        s.chat.zoomed_session = Some(CHAT.into());
+        s.overlays.open(TABLE_ZOOM);
+        true
+    });
+    settle(&mut rt);
+    assert!(present(&rt, "table-zoom-exit"), "the full-window table shows");
+    rt
+}
+
+fn let_go(rt: &Runtime<State>) {
+    assert!(!rt.state.overlays.is_open(TABLE_ZOOM));
+    assert!(rt.state.chat.zoomed_table.is_none(), "the table's Markdown is let go");
+    assert!(rt.state.chat.zoomed_session.is_none(), "and the chat it came from");
+}
+
+#[test]
+fn exit_fullscreen_lets_the_table_go() {
+    let mut rt = zoomed();
+    tap(&mut rt, "table-zoom-exit");
+    settle(&mut rt);
+    let_go(&rt);
+    assert!(!present(&rt, "table-zoom-exit"));
+}
+
+#[test]
+fn back_lets_the_table_go() {
+    let mut rt = zoomed();
+    rt.update_if(|s, _| s.close_top());
+    settle(&mut rt);
+    let_go(&rt);
+}
+
+#[test]
+fn switching_to_another_chat_closes_the_table() {
+    let mut rt = zoomed();
+    rt.update_if(|s, _| {
+        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-2".into(), None));
+        true
+    });
+    settle(&mut rt);
+    assert_ne!(crate::view::active_chat_session(&rt.state).as_deref(), Some(CHAT), "chat-2 shows now");
+    rt.state.chat_changes_tick();
+    settle(&mut rt);
+    let_go(&rt);
+    assert!(!present(&rt, "table-zoom-exit"), "chat-1's table no longer covers chat-2");
+}
+
+#[test]
+fn the_table_stays_while_its_chat_shows() {
+    let mut rt = zoomed();
+    rt.state.chat_changes_tick();
+    settle(&mut rt);
+    assert!(rt.state.overlays.is_open(TABLE_ZOOM));
+    assert_eq!(rt.state.chat.zoomed_session.as_deref(), Some(CHAT));
+}
+
+#[test]
+fn a_quick_chats_table_stays_while_the_quick_chat_shows() {
+    let mut rt = claude_chat();
+    rt.update_if(|s, _| {
+        s.new_chat.quick = Some(crate::new_chat::QuickView::Chat("chat-q".into()));
+        s.chat.zoomed_table = Some(ZoomedTable { src: "| a |\n".into(), drawn: "| a |\n".into() });
+        s.chat.zoomed_session = Some("chat-q".into());
+        s.overlays.open(TABLE_ZOOM);
+        true
+    });
+    settle(&mut rt);
+    rt.state.chat_changes_tick();
+    assert!(rt.state.overlays.is_open(TABLE_ZOOM), "the quick chat is the main view");
+    assert_eq!(rt.state.chat.zoomed_session.as_deref(), Some("chat-q"));
+    // Leaving the quick chat for the workspace, where chat-1 shows, closes it.
+    rt.update_if(|s, _| {
+        s.new_chat.quick = None;
+        true
+    });
+    settle(&mut rt);
+    rt.state.chat_changes_tick();
+    let_go(&rt);
+}

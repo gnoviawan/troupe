@@ -75,6 +75,26 @@ impl crate::browser_automation::BrowserHost for SpyAutomationHost {
         self.stopped.lock().contains(session_id)
     }
 
+    fn tab_console<'a>(
+        &'a self,
+        _label: &'a str,
+        cursor: u64,
+        _limit: usize,
+    ) -> crate::browser_automation::HostFuture<'a, Result<crate::browser_automation::TabConsolePage, String>> {
+        Box::pin(async move {
+            Ok(crate::browser_automation::TabConsolePage {
+                entries: if cursor == 0 {
+                    vec![serde_json::json!({ "seq": 1, "epoch": 1, "level": "log", "text": "ready" })]
+                } else {
+                    Vec::new()
+                },
+                cursor: 1,
+                more: false,
+                dropped: 0,
+            })
+        })
+    }
+
     fn engine_facts(&self) -> crate::browser_automation::engine::EngineFacts {
         crate::browser_automation::engine::EngineFacts::all_trusted()
     }
@@ -996,6 +1016,63 @@ fn agent_tab_refuses_user_driving_until_the_agent_is_stopped() {
         spy.stopped.lock().remove("chat-a");
         let reply = handle_with_host("c".into(), driving[0].0, &driving[0].1, &env, &rig.host).await;
         assert_eq!(err_code(&reply), "forbidden");
+    });
+}
+
+/// `browser_tab_console` is read-only for the tab's owner but follows the same
+/// stable-owner authorization as the pane's other requests.
+#[test]
+fn console_pages_the_owning_chat_and_refuses_other_chats() {
+    let _host_lock = crate::browser_automation::TEST_HOST_LOCK.lock().unwrap();
+    let _clear = ClearHost;
+    let spy = Arc::new(SpyAutomationHost::default());
+    crate::browser_automation::set_browser_host(spy);
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let rig = TestRig::new().await;
+        rig.host.claim_user_tab(
+            USER_TAB,
+            TabOwner::new("chat-a", "proj-1", Some("host-token".into())),
+        );
+        rig.host.mark_test_tab_live(USER_TAB);
+        let (owner_env, _owner_tx, _owner_rx) = rig.client_env(&["chat-a"], Some("device-a"));
+        let reply = handle_with_host(
+            "c1".into(),
+            "browser_tab_console",
+            &json!({ "tabId": USER_TAB, "cursor": 0, "limit": 50 }),
+            &owner_env,
+            &rig.host,
+        )
+        .await;
+        assert!(reply.ok, "owner reads the console: {:?}", reply.err);
+        let payload = reply.payload.expect("console payload");
+        assert_eq!(payload["entries"][0]["text"], "ready");
+        assert_eq!(payload["cursor"], 1);
+
+        let (other_env, _other_tx, _other_rx) = rig.client_env(&["chat-b"], Some("device-a"));
+        let refused = handle_with_host(
+            "c2".into(),
+            "browser_tab_console",
+            &json!({ "tabId": USER_TAB }),
+            &other_env,
+            &rig.host,
+        )
+        .await;
+        assert_eq!(err_code(&refused), "forbidden");
+
+        let malformed = handle_with_host(
+            "c3".into(),
+            "browser_tab_console",
+            &json!({ "tabId": USER_TAB, "unexpected": true }),
+            &owner_env,
+            &rig.host,
+        )
+        .await;
+        assert_eq!(err_code(&malformed), "unsupported");
     });
 }
 

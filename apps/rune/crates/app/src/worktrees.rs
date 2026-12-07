@@ -267,6 +267,12 @@ impl State {
         let Some(root) = self.project_by_id(project).and_then(|p| p.path.clone()) else {
             return;
         };
+        self.reconcile_worktrees_at(project, root);
+    }
+
+    /// `reconcileProjectWorktrees` when the caller already holds the root, as a group import does
+    /// before the projects watch has listed the registration.
+    pub(crate) fn reconcile_worktrees_at(&mut self, project: &str, root: String) {
         self.worktrees.list_seq += 1;
         let request = self.worktrees.list_seq;
         self.worktrees.list_reads.insert(project.to_owned(), request);

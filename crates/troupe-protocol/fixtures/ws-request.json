@@ -839,5 +839,12 @@
       "watch": "projects",
       "scope": ""
     }
+  },
+  "pairing.create": {
+    "id": "req-pairing-create",
+    "type": "pairing.create",
+    "payload": {
+      "access": "view-only"
+    }
   }
 }

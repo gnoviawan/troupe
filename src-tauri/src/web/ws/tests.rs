@@ -1146,6 +1146,7 @@ pub(super) fn test_policy(
         },
         token_gated: false,
         proxied: false,
+        remote_policy: crate::web::host_policy::RemotePolicy::Unrestricted,
     }
 }
 
@@ -1187,6 +1188,9 @@ pub(super) fn test_env(
         acp_install: None,
         store: None,
         identity: Arc::new(std::sync::OnceLock::new()),
+        principal: Arc::new(std::sync::OnceLock::new()),
+        connections: crate::web::connection_runtime::ConnectionRuntime::default(),
+        remote_auth_dir: None,
         browser_principal: Arc::new(std::sync::OnceLock::new()),
         carrier: Carrier::Ws,
         web_auth: None,

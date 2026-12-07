@@ -1,0 +1,140 @@
+use super::*;
+use axum::{body::Body, http::Request as HttpRequest, routing::get};
+use tower::ServiceExt;
+use crate::web::auth::{WebAuthToken, challenge::register_signed_test_device, principal::RemoteAuth, registry::{Approval, Access}};
+
+fn token(auth: &WebAuth, dir: &std::path::Path, id: &str) -> String {
+    let device = register_signed_test_device(dir, id, &format!("test-credential-{id}"), Approval::Approved);
+    let mut challenge = auth.sessions.challenge(dir.into()).unwrap();
+    challenge["carrier"] = serde_json::json!("http");
+    let mut proof = device.payload(&challenge);
+    proof["nonce"] = challenge["nonce"].clone();
+    auth.sessions.issue(&proof).unwrap()["session"].as_str().unwrap().into()
+}
+fn request(method: &str, token: &str) -> HttpRequest<Body> {
+    let mut request = HttpRequest::builder().method(method).uri("/fs/test")
+        .header("authorization", format!("Bearer {token}"))
+        .body(Body::empty()).unwrap();
+    request.extensions_mut().insert(ConnectInfo("192.0.2.1:8080".parse::<SocketAddr>().unwrap()));
+    request
+}
+
+#[tokio::test]
+async fn sessions_read_write_revoke_and_preserve_legacy() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("file");
+    std::fs::write(&path, "before").unwrap();
+    let auth = Arc::new(WebAuth::new(WebAuthToken::new("legacy-bearer").unwrap()));
+    let live = RemoteAuth::shared(dir.path().into()).unwrap();
+    let full = token(&auth, dir.path(), "full");
+    let viewer = token(&auth, dir.path(), "viewer");
+    live.approve("viewer", Access::ViewOnly).unwrap();
+    let read = path.clone();
+    let write = path.clone();
+    let router = maybe_gate_api(Some(auth.clone()), None, capabilities::WriteFlags { allow_remote_writes: true, shared_live_writes_denied: false }, Router::new().route("/fs/test", get(move || async move { std::fs::read_to_string(read).unwrap() }).post(move || async move { std::fs::write(write, "after").unwrap(); "written" })));
+    assert_eq!(router.clone().oneshot(request("GET", &viewer)).await.unwrap().status(), StatusCode::OK);
+    assert_eq!(router.clone().oneshot(request("POST", &viewer)).await.unwrap().status(), StatusCode::FORBIDDEN);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "before");
+    assert_eq!(router.clone().oneshot(request("POST", &full)).await.unwrap().status(), StatusCode::OK);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "after");
+    live.revoke("full").unwrap();
+    let response = router.clone().oneshot(request("GET", &full)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let bytes = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["code"], "DEVICE_REVOKED");
+    assert_eq!(router.clone().oneshot(request("GET", &viewer)).await.unwrap().status(), StatusCode::OK);
+    let mut legacy = request("POST", "legacy-bearer");
+    legacy.headers_mut().insert(troupe_protocol::HOST_LOCAL_HEADER, "host-proof".parse().unwrap());
+    auth.set_host_local_credential(WebAuthToken::new("host-proof").unwrap());
+    assert_eq!(router.oneshot(legacy).await.unwrap().status(), StatusCode::OK);
+    assert!(auth.accepts_host_local("host-proof"));
+}
+
+#[test]
+fn policy_off_refuses_remote_session_admission() {
+    assert_eq!(session_admission("192.0.2.1:8080".parse().unwrap(), false, host_policy::RemotePolicy::Off), Err("REMOTE_POLICY_OFF"));
+    assert!(!host_policy::token_auth_allowed_for_origin(
+        "192.0.2.1:8080".parse().unwrap(), false, host_policy::RemotePolicy::Off,
+    ));
+    assert!(!host_policy::token_auth_allowed_for_origin(
+        "127.0.0.1:8080".parse().unwrap(), true, host_policy::RemotePolicy::Off,
+    ));
+    assert!(host_policy::token_auth_allowed_for_origin(
+        "127.0.0.1:8080".parse().unwrap(), false, host_policy::RemotePolicy::Off,
+    ));
+}
+
+#[test]
+fn post_queries_remain_read_only_and_unknown_posts_require_write_access() {
+    assert!(!is_write_request(&axum::http::Method::POST, "/git/status"));
+    assert!(!is_write_request(&axum::http::Method::POST, "/github/item"));
+    assert!(is_write_request(&axum::http::Method::POST, "/fs/write"));
+    assert!(is_write_request(&axum::http::Method::POST, "/canvas/read-document"));
+    assert!(is_write_request(&axum::http::Method::POST, "/new-route"));
+    assert!(is_write_request(&axum::http::Method::POST, "/search/cancel"));
+}
+
+#[tokio::test]
+async fn ungated_host_bootstraps_sessions_without_requiring_legacy_token() {
+    let dir = tempfile::tempdir().unwrap();
+    let router = maybe_gate_api(None, Some(dir.path().into()), capabilities::WriteFlags {
+        allow_remote_writes: false, shared_live_writes_denied: false,
+    }, Router::new().route("/fs/test", get(|| async { "readable" })));
+    let read = router.clone().oneshot(HttpRequest::builder().uri("/fs/test").body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(read.status(), StatusCode::OK);
+    let challenge = router.oneshot(HttpRequest::builder().method("POST").uri("/api/auth/session/challenge").body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(challenge.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(challenge.into_body(), 4096).await.unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(value["nonce"].as_str().unwrap().len(), 75);
+}
+
+#[tokio::test]
+async fn socket_authority_directory_wins_over_legacy_token_directory() {
+    let legacy = tempfile::tempdir().unwrap();
+    let remote = tempfile::tempdir().unwrap();
+    let auth = Arc::new(WebAuth::new(WebAuthToken::new("legacy-token").unwrap()));
+    auth.challenge_dir.set(legacy.path().into()).unwrap();
+    let expected = RemoteAuth::shared(remote.path().into()).unwrap();
+    let router = maybe_gate_api(Some(auth), Some(remote.path().into()), capabilities::WriteFlags {
+        allow_remote_writes: false, shared_live_writes_denied: true,
+    }, Router::new());
+    let response = router.oneshot(HttpRequest::builder().method("POST").uri("/api/auth/session/challenge").body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(value["hostId"], expected.host().id);
+    assert!(!legacy.path().join("remote/identity.json").exists());
+}
+
+#[tokio::test]
+async fn session_post_policy_off_returns_typed_refusal() {
+    let auth = Arc::new(WebAuth::new(WebAuthToken::new("legacy").unwrap()));
+    let state = (auth, capabilities::WriteFlags { allow_remote_writes: true, shared_live_writes_denied: false }, true, None);
+    let app = Router::new().route("/api/auth/session", axum::routing::post(|| async { "unreachable" }))
+        .layer(middleware::from_fn_with_state(state, |state, request, next| async move {
+            web_auth_gate_with_policy(state, request, next, host_policy::RemotePolicy::Off).await
+        }));
+    let mut req = HttpRequest::builder().method("POST").uri("/api/auth/session").body(Body::from("{}")).unwrap();
+    req.extensions_mut().insert(ConnectInfo("192.0.2.1:8080".parse::<SocketAddr>().unwrap()));
+    let response = app.oneshot(req).await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let bytes = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["code"], "REMOTE_POLICY_OFF");
+}
+
+#[tokio::test]
+async fn canvas_document_read_requires_full_control() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = Arc::new(WebAuth::new(WebAuthToken::new("legacy").unwrap()));
+    let live = RemoteAuth::shared(dir.path().into()).unwrap();
+    let full = token(&auth, dir.path(), "full");
+    let viewer = token(&auth, dir.path(), "viewer");
+    live.approve("viewer", Access::ViewOnly).unwrap();
+    let app = maybe_gate_api(Some(auth), None, capabilities::WriteFlags { allow_remote_writes: true, shared_live_writes_denied: false }, Router::new().route("/canvas/read-document", axum::routing::post(|| async { "allowed" })));
+    for (bearer, expected) in [(viewer, StatusCode::FORBIDDEN), (full, StatusCode::OK)] {
+        let mut req = request("POST", &bearer);
+        *req.uri_mut() = "/canvas/read-document".parse().unwrap();
+        assert_eq!(app.clone().oneshot(req).await.unwrap().status(), expected);
+    }
+}

@@ -269,6 +269,27 @@ fn a_query_finds_the_active_projects_chats_and_quick_chats_above_the_commands() 
     assert_eq!(ids_shown(&rt).first().map(String::as_str), Some("Chats/chat:c-new"), "the model line is searched too");
 }
 
+
+#[test]
+fn a_chat_row_names_its_agent_branch_and_parent_chat() {
+    let mut rt = desktop();
+    with_chats(&mut rt);
+    rt.update_if(|s, _| {
+        s.composer.agents = vec![crate::composer::AgentConfig { id: "cfg-a".into(), name: "Claude".into(), raw: Value::Null }];
+        s.composer.namespaces.insert("c-new".into(), "config:cfg-a".into());
+        if let Some(chat) = s.chats.list.iter_mut().find(|chat| chat.session_id == "c-new") {
+            chat.worktree_path = Some("/w/alpha-wt".into());
+            chat.worktree_branch = Some("feature/login".into());
+            chat.started_by = Some("c-old".into());
+        }
+        s.palette.query = rune::TextEdit::new("redirect");
+        true
+    });
+    let rows = super::shown(&rt.state);
+    let row = rows.iter().find(|(_, row)| row.id == "chat:c-new").map(|(_, row)| row).expect("the chat row");
+    assert_eq!(row.description.as_deref(), Some("Claude · feature/login · Started by Fix the login form"));
+}
+
 #[test]
 fn picking_a_chat_opens_it_and_saves_no_recent_command() {
     let mut rt = desktop();

@@ -106,6 +106,7 @@ fn wizard(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
     let err = |key: &str| errs.get(key).map(|m| error(t, m));
     let host_index = setup::HOSTS.iter().position(|(v, _)| *v == a.host).unwrap_or(0);
     let host = Select::new(HOST_SELECT, &[setup::HOSTS[0].1, setup::HOSTS[1].1])
+        .disabled(!s.remote_controls_allowed())
         .value(Some(host_index))
         .label("Where can Troupe be reached?")
         .width(448.0)
@@ -173,7 +174,7 @@ fn wizard(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
         );
     }
     form = form
-        .child(group(vec![Some(label(t, "Where can Troupe be reached?")), Some(host), Some(hint(t, setup::host_hint(&a.host))), err("host")]))
+        .child(group(vec![Some(label(t, "Where can Troupe be reached?")), Some(host), Some(hint(t, if s.remote_policy_message().is_empty() { setup::host_hint(&a.host) } else { s.remote_policy_message() })), err("host")]))
         .child(group(vec![
             Some(label(t, "Port")),
             Some(
@@ -198,7 +199,7 @@ fn wizard(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
                     col().grow(1.0).min_w(0.0).gap(6.0).children(
                         [
                             Some(label(t, "Let other devices make changes")),
-                            Some(hint(t, "When off, other devices can watch terminals and browse files but can't type or edit.")),
+                            Some(hint(t, if s.remote_policy_message().is_empty() { "When off, other devices can watch terminals and browse files but can't type or edit." } else { s.remote_policy_message() })),
                             err("allowRemoteWrites"),
                         ]
                         .into_iter()
@@ -207,6 +208,7 @@ fn wizard(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
                 )
                 .child(
                     ui::Switch::new(a.allow_remote_writes)
+                        .disabled(!s.remote_writes_allowed())
                         .label("Let other devices make changes")
                         .build(t)
                         .on_press(|s: &mut State| s.wizard_toggle_remote()),

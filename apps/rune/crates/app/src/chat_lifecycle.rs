@@ -14,7 +14,7 @@ use crate::State;
 /// `AUTO_RESUME_FAILED_REASON`: a resume that ended with the chat still stopped.
 pub const RESUME_FAILED_REASON: &str = "could not reconnect to the agent";
 /// `CODEX_CLI_SIGNED_OUT_MESSAGE`: a stopped Codex chat signs in from the launcher.
-pub const CODEX_SIGNED_OUT: &str = "Codex signed out. Sign in again to continue this chat.";
+pub const CODEX_SIGNED_OUT: &str = model::chat_activity::CODEX_SIGNED_OUT;
 /// The overlay key of "Reload this chat?".
 pub const RELOAD_CONFIRM: &str = "reload-chat-confirm";
 /// `RECONNECT_GRACE_MS`: a reconnect shorter than this shows nothing.

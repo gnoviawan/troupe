@@ -184,22 +184,7 @@ impl Host {
     }
 
     async fn spawn_agent(&self, env: &[(&str, &str)]) -> AgentId {
-        let entrypoint = self
-            .state()
-            .join("acp-registry-binaries/claude-acp/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js");
-        let mut vars = HashMap::from([
-            ("MOCK_RESUME_OK".to_string(), "1".to_string()),
-            ("MOCK_SESSION_IDS".to_string(), "1".to_string()),
-        ]);
-        vars.extend(env.iter().map(|(k, v)| ((*k).to_string(), (*v).to_string())));
-        let config = AgentConfig {
-            config_id: Some(super::CLAUDE_CONFIG_ID.to_string()),
-            name: "Claude Agent".to_string(),
-            command: "node".to_string(),
-            args: vec![entrypoint.to_string_lossy().to_string()],
-            env: vars,
-            allow_terminal: false,
-        };
+        let config = self.mock_agent_config(env);
         self.acp
             .spawn_with_command_id(
                 config,
@@ -212,6 +197,26 @@ impl Host {
             .await
             .expect("managed mock agent spawns")
             .agent_id
+    }
+
+    /// The launch config of the managed mock agent, reading `env`.
+    pub(crate) fn mock_agent_config(&self, env: &[(&str, &str)]) -> AgentConfig {
+        let entrypoint = self
+            .state()
+            .join("acp-registry-binaries/claude-acp/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js");
+        let mut vars = HashMap::from([
+            ("MOCK_RESUME_OK".to_string(), "1".to_string()),
+            ("MOCK_SESSION_IDS".to_string(), "1".to_string()),
+        ]);
+        vars.extend(env.iter().map(|(k, v)| ((*k).to_string(), (*v).to_string())));
+        AgentConfig {
+            config_id: Some(super::CLAUDE_CONFIG_ID.to_string()),
+            name: "Claude Agent".to_string(),
+            command: "node".to_string(),
+            args: vec![entrypoint.to_string_lossy().to_string()],
+            env: vars,
+            allow_terminal: false,
+        }
     }
 
     pub(crate) fn cwd(&self) -> String {

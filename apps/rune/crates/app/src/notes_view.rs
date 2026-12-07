@@ -255,7 +255,10 @@ pub fn panel(s: &State, t: &'static Tokens, chat: Option<&str>, phone: bool) -> 
         .gap(8.0)
         .padding(8.0)
         .scroll(rune::ScrollSpec { stick_bottom: false });
+    // The Save to Notes chip held over the list: where its excerpt would land.
+    let slot = s.note_drop_slot(chat);
     if notes.is_empty() {
+        let active = slot.is_some();
         list = list.child(
             col()
                 .key("notes-empty-drop-zone")
@@ -264,15 +267,23 @@ pub fn panel(s: &State, t: &'static Tokens, chat: Option<&str>, phone: bool) -> 
                 .center()
                 .gap(4.0)
                 .radius(8.0)
-                .border(1.0, c.border)
-                .padding(16.0)
-                // Dropping a selection here is not supported in Rune yet, so only the button path.
-                .child(text("No notes yet").font(sans(12.0, 500.0, 16.0)).color(c.foreground))
-                .child(text("Select chat text and click Save to Notes").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap()),
+                .border(1.0, if active { c.primary_fill } else { c.border })
+                .fill(if active { c.primary_fill.alpha(0.04) } else { rune::Color::TRANSPARENT })
+                .px(16.0)
+                .py(32.0)
+                // Nothing drags onto the phone's Notes sheet, so it names only the button.
+                .child(text(if phone { "No notes yet" } else { "Drop a selection here" }).font(sans(12.0, 500.0, 16.0)).color(c.foreground))
+                .child(text(if phone { "Select chat text and tap Save to Notes" } else { "or select chat text and click Save to Notes" }).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap().center()),
         );
     } else {
-        for note in notes {
+        for (n, note) in notes.iter().enumerate() {
+            if slot == Some(n) {
+                list = list.child(drop_line(t, n));
+            }
             list = list.child(note_card(s, t, chat, note, phone));
+        }
+        if slot == Some(notes.len()) {
+            list = list.child(drop_line(t, notes.len()));
         }
     }
     col()
@@ -282,6 +293,12 @@ pub fn panel(s: &State, t: &'static Tokens, chat: Option<&str>, phone: bool) -> 
         .min_h(0.0)
         .child(list)
         .child(col().w_full().border_sides([0.5, 0.0, 0.0, 0.0], c.border).padding(8.0).child(quick_add(s, t, chat, phone)))
+}
+
+/// `DropLine`: a 2 px bar between two cards; its negative margins cancel its height and the
+/// extra gap, so the cards do not move.
+fn drop_line(t: &'static Tokens, slot: usize) -> El {
+    rune::el().key(format!("notes-drop-line-{slot}")).w_full().h(2.0).my(-5.0).radius(1.0).fill(t.colors.primary_fill).a11y_hidden()
 }
 
 /// The phone sheet title's chat notes.
