@@ -1,4 +1,4 @@
-import { DeviceAuth, pollDeviceApproval } from '../device-auth'
+import { DeviceAuth, deviceRefusalKind, pollDeviceApproval } from '../device-auth'
 import { type DeviceChallenge, deviceSecurityState } from '../device-credential'
 import { flagDeviceWaiting } from '../web-auth-gate'
 /**
@@ -2466,6 +2466,10 @@ export class WsAcpTransport implements AcpTransport {
               'DEVICE_REVOKED',
               'DEVICE_REJECTED',
               'DEVICE_PENDING',
+              'AUTH_REVOKED',
+              'AUTH_NOT_APPROVED',
+              'AUTH_WRONG_KEY',
+              'AUTH_UNKNOWN_CREDENTIAL',
               WS_ERROR_CODES.UNAUTHORIZED,
               WS_ERROR_CODES.PROTOCOL_VERSION_MISMATCH,
               WS_ERROR_CODES.INVALID_CLIENT_IDENTITY
@@ -2473,15 +2477,20 @@ export class WsAcpTransport implements AcpTransport {
         )
         if (refusal) {
           await this.deviceAuth.refused(refusal.code)
+          const refusalKind = deviceRefusalKind(refusal.code)
+          if (refusalKind === 'pending') {
+            flagDeviceWaiting()
+            throw refusal
+          }
           this.reconnecting = false
           this.reconnectAttempt = 0
           this.onReconnectStateChange?.(false, false)
           this.emitConnectionState('disconnected')
           if (
             refusal.code === WS_ERROR_CODES.UNAUTHORIZED ||
-            refusal.code === 'DEVICE_REVOKED' ||
-            refusal.code === 'DEVICE_REJECTED' ||
-            refusal.code === 'DEVICE_PENDING'
+            refusalKind === 'revoked' ||
+            refusalKind === 'rejected' ||
+            refusalKind === 're-pair'
           ) {
             this.tokenHalted = true
             flagWebAuthUnauthorized('WsAcpTransport')
@@ -3545,7 +3554,10 @@ export class WsAcpTransport implements AcpTransport {
         }
         this.finishAuthenticatedHandshake(auth)
       } catch (err) {
-        if (err instanceof AcpTransportError) await this.deviceAuth.refused(err.code)
+        if (err instanceof AcpTransportError) {
+          await this.deviceAuth.refused(err.code)
+          if (deviceRefusalKind(err.code) === 'pending') flagDeviceWaiting()
+        }
         if (err instanceof Error && err.message === 'HostKeyChanged') {
           this.tokenHalted = true
           flagWebAuthUnauthorized('HostKeyChanged')
@@ -3593,8 +3605,7 @@ export class WsAcpTransport implements AcpTransport {
         if (
           err instanceof AcpTransportError &&
           (err.code === WS_ERROR_CODES.UNAUTHORIZED ||
-            err.code === 'DEVICE_REVOKED' ||
-            err.code === 'DEVICE_REJECTED')
+            ['revoked', 'rejected', 're-pair'].includes(deviceRefusalKind(err.code) ?? ''))
         ) {
           this.tokenHalted = true
           // The reconnect cycle is over — it can never succeed with this

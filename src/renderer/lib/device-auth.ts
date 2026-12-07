@@ -14,6 +14,27 @@ import {
 import { initialDevicePairing } from './device-pairing'
 import { buildAuthenticatePayload } from './web-client-identity'
 
+export type DeviceRefusalKind = 'revoked' | 'rejected' | 're-pair' | 'pending'
+
+/** Classify device trust refusals without trusting their human message text. */
+export function deviceRefusalKind(code: string): DeviceRefusalKind | null {
+  switch (code) {
+    case 'DEVICE_REVOKED':
+    case 'AUTH_REVOKED':
+      return 'revoked'
+    case 'DEVICE_REJECTED':
+    case 'AUTH_NOT_APPROVED':
+      return 'rejected'
+    case 'AUTH_WRONG_KEY':
+    case 'AUTH_UNKNOWN_CREDENTIAL':
+      return 're-pair'
+    case 'DEVICE_PENDING':
+      return 'pending'
+    default:
+      return null
+  }
+}
+
 export class DeviceAuth {
   private pairing =
     (typeof location === 'undefined' ? null : consumePairingFragment()) ?? initialDevicePairing
@@ -74,7 +95,8 @@ export class DeviceAuth {
   }
 
   async refused(code: string): Promise<void> {
-    if ((code === 'DEVICE_REVOKED' || code === 'DEVICE_REJECTED') && this.hostId) {
+    const kind = deviceRefusalKind(code)
+    if ((kind === 'revoked' || kind === 'rejected' || kind === 're-pair') && this.hostId) {
       await clearDeviceCredential(this.hostId)
       this.record = undefined
     }

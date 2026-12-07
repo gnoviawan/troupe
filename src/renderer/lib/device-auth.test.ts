@@ -93,6 +93,32 @@ it('refuses a changed host key without sending a credential', async () => {
   )
 })
 
+it.each([
+  'DEVICE_REVOKED',
+  'DEVICE_REJECTED',
+  'AUTH_REVOKED',
+  'AUTH_NOT_APPROVED',
+  'AUTH_WRONG_KEY',
+  'AUTH_UNKNOWN_CREDENTIAL'
+])('clears the host credential for terminal refusal %s', async (code) => {
+  const auth = new DeviceAuth()
+  await auth.payload(challenge, 'legacy-secret')
+  await auth.refused(code)
+  expect(clearDeviceCredential).toHaveBeenCalledWith('host-a')
+})
+
+it.each([
+  'DEVICE_PENDING',
+  'AUTH_EXPIRED',
+  'AUTH_REPLAY',
+  'AUTH_INVALID_SIGNATURE'
+])('keeps the host credential for non-terminal refusal %s', async (code) => {
+  const auth = new DeviceAuth()
+  await auth.payload(challenge, 'legacy-secret')
+  await auth.refused(code)
+  expect(clearDeviceCredential).not.toHaveBeenCalled()
+})
+
 it('enters waiting and polls until approved', async () => {
   const waiting = vi.fn()
   let calls = 0

@@ -25,6 +25,7 @@ vi.mock('@/lib/web-protocol-reload', () => ({
 
 import { WS_PROTOCOL_VERSION } from '@shared/types/web-protocol.types'
 import type { SavedHost } from '@/lib/saved-hosts'
+import { flagWebAuthUnauthorized } from '@/lib/web-auth-gate'
 import { WsAcpTransport } from './ws-transport'
 
 const challenge = {
@@ -52,6 +53,7 @@ function authenticateReply() {
 class ScriptSocket {
   static instances: ScriptSocket[] = []
   static openScript: unknown[] = []
+  static authenticateError: { code: string; message: string } | null = null
 
   readyState = 0
   onopen: ((ev: Event) => void) | null = null
@@ -79,7 +81,11 @@ class ScriptSocket {
     this.sent.push(request)
     if (request.type === 'authenticate') {
       queueMicrotask(() => {
-        this.emit({ id: request.id, ok: true, payload: authenticateReply() })
+        if (ScriptSocket.authenticateError) {
+          this.emit({ id: request.id, ok: false, err: ScriptSocket.authenticateError })
+        } else {
+          this.emit({ id: request.id, ok: true, payload: authenticateReply() })
+        }
       })
     }
   }
@@ -91,7 +97,9 @@ class ScriptSocket {
   close(): void {
     if (this.readyState === 3) return
     this.readyState = 3
-    this.onclose?.({ code: 1000, reason: '', wasClean: true } as CloseEvent)
+    setTimeout(() => {
+      this.onclose?.({ code: 1000, reason: '', wasClean: true } as CloseEvent)
+    }, 0)
   }
 }
 
@@ -119,6 +127,7 @@ describe('WsAcpTransport device challenge wire order', () => {
     credentialRecords.clear()
     ScriptSocket.instances = []
     ScriptSocket.openScript = []
+    ScriptSocket.authenticateError = null
   })
 
   afterEach(() => {
@@ -201,6 +210,39 @@ describe('WsAcpTransport device challenge wire order', () => {
     })
     expect(reauth?.token).toBeUndefined()
     secondTransport.dispose()
+  })
+
+  it.each([
+    'AUTH_REVOKED',
+    'AUTH_NOT_APPROVED',
+    'AUTH_WRONG_KEY',
+    'AUTH_UNKNOWN_CREDENTIAL',
+    'DEVICE_REVOKED',
+    'DEVICE_REJECTED'
+  ])('clears the credential and halts unauthorized on %s', async (code) => {
+    ScriptSocket.openScript = [{ type: 'events', events: [authRequiredFrame, authChallengeFrame] }]
+    const enrolledTransport = new WsAcpTransport({
+      url: 'ws://test/ws',
+      WebSocketImpl: ScriptSocket as unknown as typeof WebSocket,
+      savedHost: null
+    })
+    await enrolledTransport.connect()
+    expect(credentialRecords.has('host-a')).toBe(true)
+    enrolledTransport.dispose()
+    vi.mocked(flagWebAuthUnauthorized).mockClear()
+
+    ScriptSocket.authenticateError = { code, message: code }
+    const refusedTransport = new WsAcpTransport({
+      url: 'ws://test/ws',
+      WebSocketImpl: ScriptSocket as unknown as typeof WebSocket,
+      savedHost: null
+    })
+    await expect(refusedTransport.connect()).rejects.toMatchObject({ code })
+
+    expect(credentialRecords.has('host-a')).toBe(false)
+    expect((refusedTransport as unknown as { tokenHalted: boolean }).tokenHalted).toBe(true)
+    expect(flagWebAuthUnauthorized).toHaveBeenCalledWith('WsAcpTransport')
+    refusedTransport.dispose()
   })
 
   it('falls back to the legacy payload only after the bounded old-server wait', async () => {
