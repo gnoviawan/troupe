@@ -269,7 +269,6 @@ describe('WsAcpTransport device challenge wire order', () => {
   })
 
   it('clears the credential and does not reconnect when approval polling is refused', async () => {
-    vi.useFakeTimers()
     deviceApproval = 'pending'
     ScriptSocket.statusApprovals = ['rejected']
     ScriptSocket.openScript = [{ type: 'events', events: [authRequiredFrame, authChallengeFrame] }]
@@ -279,21 +278,12 @@ describe('WsAcpTransport device challenge wire order', () => {
       savedHost: null
     })
     const initialConnect = transport.connect().catch((error: unknown) => error)
-    for (let i = 0; i < 20 && vi.mocked(flagDeviceWaiting).mock.calls.length === 0; i++) {
-      await vi.advanceTimersByTimeAsync(1)
-      await flushMicrotasks()
-    }
-    expect(flagDeviceWaiting).toHaveBeenCalled()
+    await until(() => vi.mocked(flagDeviceWaiting).mock.calls.length > 0)
+    await until(() => !credentialRecords.has('host-a'))
+    await until(() => transport.getConnectionState() === 'disconnected')
 
-    await vi.advanceTimersByTimeAsync(1_000)
-    await vi.advanceTimersByTimeAsync(0)
-    await flushMicrotasks()
-
-    expect(credentialRecords.has('host-a')).toBe(false)
-    expect(transport.getConnectionState()).toBe('disconnected')
-    const socketsWhenRefused = ScriptSocket.instances.length
-    await vi.advanceTimersByTimeAsync(10_001)
-    expect(ScriptSocket.instances).toHaveLength(socketsWhenRefused)
+    expect(ScriptSocket.instances).toHaveLength(1)
+    expect((transport as unknown as { reconnectTimer: unknown }).reconnectTimer ?? null).toBeNull()
 
     transport.dispose()
     await initialConnect
