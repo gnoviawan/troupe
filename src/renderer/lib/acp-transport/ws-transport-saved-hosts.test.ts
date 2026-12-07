@@ -19,7 +19,11 @@ vi.mock('@/lib/web-protocol-reload', () => ({
 import type { RouteProbe } from '@/lib/route-racer'
 import type { SavedHost, SavedHostRoute } from '@/lib/saved-hosts'
 import { isOutcomeUncertainError, WsAcpTransport } from '../acp-transport'
-import { getActiveHostId } from '../host-context'
+import {
+  __resetHostAuthenticationForTesting,
+  getActiveHostId,
+  setActiveHostId
+} from '../host-context'
 import { AcpTransportError } from './types'
 
 interface Frame {
@@ -40,6 +44,7 @@ interface HostConn {
 
 class FakeHost {
   conns: HostConn[] = []
+  hostId?: string
   authPayloads: Array<Record<string, unknown>> = []
   hold = new Set<string>()
   private held: Array<{ conn: HostConn; id: string; type: string }> = []
@@ -80,7 +85,16 @@ class FakeHost {
     switch (frame.type) {
       case 'authenticate':
         this.authPayloads.push(frame.payload)
-        conn.emit({ id: frame.id, ok: true, payload: { historyMode: 'live_only' } })
+        conn.emit({
+          id: frame.id,
+          ok: true,
+          payload: {
+            historyMode: 'live_only',
+            ...(this.hostId
+              ? { host: { id: this.hostId, displayName: 'Host', publicSpki: 'key', generation: 1 } }
+              : {})
+          }
+        })
         return
       case 'subscribe':
         conn.emit({
@@ -149,6 +163,7 @@ async function until(condition: () => boolean): Promise<void> {
 
 describe('WsAcpTransport saved-host routes', () => {
   beforeEach(() => {
+    __resetHostAuthenticationForTesting()
     vi.useFakeTimers()
   })
 
@@ -274,6 +289,42 @@ describe('WsAcpTransport saved-host routes', () => {
     await vi.advanceTimersByTimeAsync(60_000)
     expect(probe).toHaveBeenCalledTimes(1)
     transport.dispose()
+  })
+
+  it.each(['A', 'B'])('auth for %s keeps only the same host running', async (id) => {
+    setActiveHostId('A')
+    const host = new FakeHost()
+    host.hostId = id
+    const originalLocation = window.location
+    const reload = vi.fn()
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...originalLocation, reload }
+    })
+    const transport = new WsAcpTransport({
+      url: 'ws://origin.test/ws',
+      WebSocketImpl: class extends ProbeSocket {
+        constructor(url: string) {
+          super(host, url)
+        }
+      } as unknown as typeof WebSocket
+    })
+    try {
+      if (id === 'A') {
+        await transport.connect()
+        expect(reload).toHaveBeenCalledTimes(0)
+        expect(host.conns[0].closedByClient).toBe(false)
+      } else {
+        await expect(transport.connect()).rejects.toBeDefined()
+        expect(reload).toHaveBeenCalledTimes(1)
+        expect(host.conns[0].closedByClient).toBe(true)
+        expect(host.conns[0].received.map((frame) => frame.type)).toEqual(['authenticate'])
+        expect(sessionStorage.getItem('troupe.activeHostId')).toBe('B')
+      }
+    } finally {
+      transport.dispose()
+      Object.defineProperty(window, 'location', { configurable: true, value: originalLocation })
+    }
   })
 
   it('uses the unchanged page-origin legacy handshake when no host is saved', async () => {

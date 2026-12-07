@@ -6,6 +6,42 @@ function restoredHostId(): string {
   }
 }
 let activeHostId = restoredHostId()
+let authenticated = false
+let reloadPending = false
+let resolveAuthenticated: () => void
+let ready = new Promise<void>((resolve) => {
+  resolveAuthenticated = resolve
+})
+export function authenticatedHostReady(): Promise<void> {
+  return ready
+}
+export function activateAuthenticatedHost(id: string): boolean {
+  if (reloadPending || (activeHostId !== 'local' && activeHostId !== id)) return false
+  if (!authenticated) {
+    setActiveHostId(id)
+    authenticated = true
+    resolveAuthenticated()
+  }
+  return true
+}
+export function switchHost(id: string): void {
+  if (reloadPending) return
+  reloadPending = true
+  try {
+    window.sessionStorage.setItem('troupe.activeHostId', id)
+  } catch {
+    /* Reload still isolates live state. */
+  }
+  window.location.reload()
+}
+export function __resetHostAuthenticationForTesting(): void {
+  authenticated = false
+  reloadPending = false
+  ready = new Promise<void>((resolve) => {
+    resolveAuthenticated = resolve
+  })
+  setActiveHostId('local')
+}
 const listeners = new Set<() => void>()
 
 export function getActiveHostId(): string {

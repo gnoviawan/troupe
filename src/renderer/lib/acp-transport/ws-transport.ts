@@ -1,4 +1,4 @@
-import { setActiveHostId } from '../host-context'
+import { activateAuthenticatedHost, switchHost } from '../host-context'
 /**
  * Web/server ACP transport (Story 1.6): the multiplexed `/ws` client —
  * request/reply by `id`, events with `seq` dedup + gap-fill, cursor
@@ -2110,7 +2110,7 @@ export class WsAcpTransport implements AcpTransport {
           : 'winning route closed before the transport adopted it'
       )
     }
-    setActiveHostId(host.id)
+    this.activateHost(host.id)
     this.adoptAuthenticatedSocket(winner)
     this.activeSavedHost = host
     this.activeRoute = winner.route
@@ -3277,6 +3277,13 @@ export class WsAcpTransport implements AcpTransport {
     }
   }
 
+  private activateHost(id: string): void {
+    if (activateAuthenticatedHost(id)) return
+    this.dispose()
+    switchHost(id)
+    throw new AcpTransportError('closed', 'Host changed; reloading client')
+  }
+
   /** Persist a v2 reply's public host identity and addresses; credentials never enter this store. */
   private noteAuthenticatedHost(auth: unknown): void {
     if (!auth || typeof auth !== 'object') return
@@ -3292,7 +3299,7 @@ export class WsAcpTransport implements AcpTransport {
     ) {
       return
     }
-    setActiveHostId(host.id)
+    this.activateHost(host.id)
     const routes = Array.isArray(reply.routes) ? (reply.routes as Route[]) : []
     void savedHostsStore()
       .upsertHost(
