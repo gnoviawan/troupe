@@ -1,4 +1,9 @@
-import { activateAuthenticatedHost, authenticatedHostReady, switchHost } from './host-context'
+import {
+  activateAuthenticatedHost,
+  authenticatedHostReady,
+  getActiveHostId,
+  switchHost
+} from './host-context'
 import { isTauriContext } from './tauri-runtime'
 /**
  * Persistence facade over the host store (issue #613, scoped in #1073).
@@ -273,7 +278,21 @@ export class WebStoreSocket {
       this.pending.set(id, {
         resolve: (reply) => {
           const host = (reply as { host?: { id?: string } } | undefined)?.host
-          if (!isTauriContext() && host?.id && !activateAuthenticatedHost(host.id)) {
+          const hostId = typeof host?.id === 'string' && host.id ? host.id : null
+          if (!isTauriContext() && !hostId && getActiveHostId() !== 'local') {
+            const err = {
+              code: 'HOST_ID_REQUIRED',
+              message: 'Authenticated server did not identify the selected remote host'
+            }
+            this.halted = err
+            this.authed = false
+            this.stopKeepAlive()
+            this.socket?.close()
+            this.rejectAll(err)
+            reject(err)
+            return
+          }
+          if (!isTauriContext() && !activateAuthenticatedHost(hostId ?? 'local')) {
             const err = { code: 'closed', message: 'Host changed; reloading client' }
             this.halted = err
             void logFrontendError({
@@ -285,7 +304,7 @@ export class WebStoreSocket {
             this.stopKeepAlive()
             this.socket?.close()
             this.rejectAll(err)
-            switchHost(host.id)
+            switchHost(hostId ?? 'local')
             reject(err)
             return
           }
@@ -626,9 +645,12 @@ export function createWebPersistenceApi(opts?: {
         kind = 'store_cas_write'
         intent = `${hostKey}|${JSON.stringify(expected)}|${JSON.stringify(wrapped)}`
         payload.expected = expected
-        await socket.connect()
-        if (!isTauriContext()) await authenticatedHostReady()
-        payload.commandId = casCommandId(kind, intent, writeOpts?.commandId)
+        const prepared = await toResult(async () => {
+          await socket.connect()
+          if (!isTauriContext()) await authenticatedHostReady()
+          payload.commandId = casCommandId(kind, intent, writeOpts?.commandId)
+        })
+        if (!prepared.success) return prepared
       }
       watchTracker.sendStarted(hostKey, { exists: true, data })
       const result = await toResult(() => socket.request<StoreWriteReply>('store_write', payload))
@@ -673,9 +695,12 @@ export function createWebPersistenceApi(opts?: {
         kind = 'store_cas_delete'
         intent = `${hostKey}|${JSON.stringify(expected)}`
         payload.expected = expected
-        await socket.connect()
-        if (!isTauriContext()) await authenticatedHostReady()
-        payload.commandId = casCommandId(kind, intent, undefined)
+        const prepared = await toResult(async () => {
+          await socket.connect()
+          if (!isTauriContext()) await authenticatedHostReady()
+          payload.commandId = casCommandId(kind, intent, undefined)
+        })
+        if (!prepared.success) return prepared
       }
       watchTracker.sendStarted(hostKey, { exists: false })
       const result = await toResult(() => socket.request('store_delete', payload))
