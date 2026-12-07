@@ -65,6 +65,7 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         // the client's request promise resolves (no timeout).
         "ping" => WsReply::ok(id, Some(json!({}))),
         "pairing.create" => handle_pairing_create(id, &req.payload, env).await,
+        "push.config" | "push.subscribe" | "push.unsubscribe" => super::push::handle_push(id, req.type_.as_str(), &req.payload, env).await,
         "devices.list" => handle_devices_list(id, &req.payload, env).await,
         "devices.revoke" => handle_devices_revoke(id, &req.payload, env).await,
         "devices.approve" => handle_devices_approve(id, &req.payload, env).await,

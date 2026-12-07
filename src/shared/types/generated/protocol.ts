@@ -507,6 +507,40 @@ export type PromptCapabilities = {
   [key: string]: unknown
 }
 
+export type PushConfigPayload = Record<string, never>
+
+export type PushConfigReply = {
+  publicKey: string
+  supported: true
+}
+
+export type PushKeys = {
+  auth: string
+  p256dh: string
+}
+
+export type PushSubscribePayload = {
+  hideContent: boolean
+  origin: string
+  subscription: PushSubscription
+}
+
+export type PushSubscribeReply = {
+  id: string
+}
+
+export type PushSubscription = {
+  endpoint: string
+  expirationTime?: number
+  keys: PushKeys
+}
+
+export type PushUnsubscribePayload = {
+  id: string
+}
+
+export type PushUnsubscribeReply = Record<string, never>
+
 /**
  * `record_agent_switch` request payload: the host appends one durable
  * `agent_switch` record built from it.
@@ -1432,6 +1466,9 @@ export type WsRequestType =
   | 'authenticate'
   | 'get_auth_status'
   | 'pairing.create'
+  | 'push.config'
+  | 'push.subscribe'
+  | 'push.unsubscribe'
   | 'devices.list'
   | 'devices.revoke'
   | 'devices.approve'
@@ -1569,6 +1606,9 @@ export const WsRequestTypeValues = [
   'authenticate',
   'get_auth_status',
   'pairing.create',
+  'push.config',
+  'push.subscribe',
+  'push.unsubscribe',
   'devices.list',
   'devices.revoke',
   'devices.approve',

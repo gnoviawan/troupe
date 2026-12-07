@@ -765,14 +765,14 @@
     },
     "DevicesRejectPayload": {
       "additionalProperties": false,
+      "description": "`devices.reject` request payload.",
       "properties": {
         "deviceId": {
           "type": "string"
         }
       },
       "required": ["deviceId"],
-      "type": "object",
-      "description": "`devices.reject` request payload."
+      "type": "object"
     },
     "DevicesRejectReply": {
       "description": "`devices.reject` reply payload.",
@@ -781,8 +781,8 @@
           "type": "string"
         },
         "rejected": {
-          "type": "boolean",
-          "const": true
+          "const": true,
+          "type": "boolean"
         }
       },
       "required": ["deviceId", "rejected"],
@@ -790,14 +790,14 @@
     },
     "DevicesRevokePayload": {
       "additionalProperties": false,
+      "description": "`devices.revoke` request payload.",
       "properties": {
         "deviceId": {
           "type": "string"
         }
       },
       "required": ["deviceId"],
-      "type": "object",
-      "description": "`devices.revoke` request payload."
+      "type": "object"
     },
     "DevicesRevokeReply": {
       "description": "`devices.revoke` reply payload.",
@@ -806,8 +806,8 @@
           "type": "string"
         },
         "revoked": {
-          "type": "boolean",
-          "const": true
+          "const": true,
+          "type": "boolean"
         }
       },
       "required": ["deviceId", "revoked"],
@@ -1099,6 +1099,87 @@
           "type": "boolean"
         }
       },
+      "type": "object"
+    },
+    "PushConfigPayload": {
+      "type": "object"
+    },
+    "PushConfigReply": {
+      "properties": {
+        "publicKey": {
+          "type": "string"
+        },
+        "supported": {
+          "const": true,
+          "type": "boolean"
+        }
+      },
+      "required": ["publicKey", "supported"],
+      "type": "object"
+    },
+    "PushKeys": {
+      "properties": {
+        "auth": {
+          "type": "string"
+        },
+        "p256dh": {
+          "type": "string"
+        }
+      },
+      "required": ["p256dh", "auth"],
+      "type": "object"
+    },
+    "PushSubscribePayload": {
+      "properties": {
+        "hideContent": {
+          "type": "boolean"
+        },
+        "origin": {
+          "type": "string"
+        },
+        "subscription": {
+          "$ref": "#/$defs/PushSubscription"
+        }
+      },
+      "required": ["subscription", "origin", "hideContent"],
+      "type": "object"
+    },
+    "PushSubscribeReply": {
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": ["id"],
+      "type": "object"
+    },
+    "PushSubscription": {
+      "properties": {
+        "endpoint": {
+          "type": "string"
+        },
+        "expirationTime": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "keys": {
+          "$ref": "#/$defs/PushKeys"
+        }
+      },
+      "required": ["endpoint", "keys"],
+      "type": "object"
+    },
+    "PushUnsubscribePayload": {
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": ["id"],
+      "type": "object"
+    },
+    "PushUnsubscribeReply": {
       "type": "object"
     },
     "RecordAgentSwitchPayload": {
@@ -2813,6 +2894,9 @@
         "authenticate",
         "get_auth_status",
         "pairing.create",
+        "push.config",
+        "push.subscribe",
+        "push.unsubscribe",
         "devices.list",
         "devices.revoke",
         "devices.approve",

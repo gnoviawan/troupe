@@ -104,6 +104,9 @@ fn every_ws_request_round_trips() {
             WsRequestType::PairingCreate => {
                 let _ = round_trip::<PairingCreatePayload>(&label, body);
             }
+            WsRequestType::PushConfig => drop(round_trip::<PushConfigPayload>(&label, body)),
+            WsRequestType::PushSubscribe => drop(round_trip::<PushSubscribePayload>(&label, body)),
+            WsRequestType::PushUnsubscribe => drop(round_trip::<PushUnsubscribePayload>(&label, body)),
             WsRequestType::DevicesList => drop(round_trip::<DevicesListPayload>(&label, body)),
             WsRequestType::DevicesRevoke => drop(round_trip::<DevicesRevokePayload>(&label, body)),
             WsRequestType::DevicesApprove => drop(round_trip::<DevicesApprovePayload>(&label, body)),
