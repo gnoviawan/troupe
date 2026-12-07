@@ -27,7 +27,7 @@ fn race(routes: Vec<SavedHostRoute>) -> RouteRaceConfig {
         routes,
         page_protocol: None,
         last_successful_url: None,
-        authenticate_payload: Arc::new(|_| json!({"version":2,"credential":"credential","signature":"signed"})),
+        authenticate_payload: Arc::new(|_| Ok(json!({"version":2,"credential":"credential","signature":"signed"}))),
     }
 }
 
@@ -39,6 +39,7 @@ fn config() -> Config {
         client_instance_id: "tab-1".into(),
         seed: 7,
         host_local: None,
+        device: None,
     }
 }
 

@@ -630,14 +630,17 @@ dependencies = [
 name = "client"
 version = "0.0.1"
 dependencies = [
+ "base64 0.22.1",
  "js-sys",
  "log",
  "model",
+ "ring",
  "rune-core",
  "rustls",
  "rustls-platform-verifier",
  "serde",
  "serde_json",
+ "tempfile",
  "troupe-protocol",
  "tungstenite",
  "ureq",

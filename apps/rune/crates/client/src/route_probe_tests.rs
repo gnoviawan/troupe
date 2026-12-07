@@ -10,7 +10,7 @@ fn config(challenge_payload: Value) -> ProbeConfig {
         base_url: "http://192.168.1.20:8080".into(),
         expected_host_id: "host-1".into(),
         expected_public_spki: "spki-1".into(),
-        authenticate_payload: std::sync::Arc::new(move |_| challenge_payload.clone()),
+        authenticate_payload: std::sync::Arc::new(move |_| Ok(challenge_payload.clone())),
     }
 }
 
@@ -168,4 +168,34 @@ fn authentication_refusals_keep_their_wire_code() {
 fn secure_saved_base_urls_map_to_secure_socket_urls() {
     assert_eq!(RouteProbe::socket_url("https://host.example.com"), Some("wss://host.example.com/ws".into()));
     assert_eq!(RouteProbe::socket_url("http://192.168.1.20:8080"), Some("ws://192.168.1.20:8080/ws".into()));
+}
+
+#[test]
+fn a_batched_auth_required_and_challenge_still_authenticates() {
+    let mut probe = RouteProbe::new(config(json!({"version":2,"credential":"secret","signature":"signed"})));
+    start(&mut probe);
+    let batched = json!({
+        "type":"events",
+        "events":[
+            {"sid":null,"seq":0,"type":"auth_required","payload":{}},
+            serde_json::from_str::<Value>(&challenge("host-1", "spki-1")).unwrap(),
+        ]
+    })
+    .to_string();
+    let fx = probe.step(text(1, batched), 0.1).into_iter().collect::<Vec<_>>();
+    assert!(matches!(fx.first(), Some(Effect::Send { .. })), "batched challenge sends authenticate");
+    let Effect::Send { text, .. } = &fx[0] else { return };
+    let frame: Value = serde_json::from_str(text).unwrap();
+    assert_eq!(frame["payload"]["credential"], json!("secret"));
+}
+
+#[test]
+fn a_payload_factory_error_closes_before_authentication_material_leaves() {
+    let mut cfg = config(json!({"credential":"secret"}));
+    cfg.authenticate_payload = std::sync::Arc::new(|_| Err("host key changed".into()));
+    let mut probe = RouteProbe::new(cfg);
+    start(&mut probe);
+    let fx = probe.step(text(1, challenge("host-1", "spki-1")), 0.1).into_iter().collect::<Vec<_>>();
+    assert!(matches!(fx.first(), Some(Effect::Close { .. })));
+    assert!(!fx.iter().any(|effect| matches!(effect, Effect::Send { .. })));
 }
