@@ -224,7 +224,22 @@ fn rename_and_relaunch(exe: &Path, from: &Path, to: &Path, data_dir: Option<&Pat
         None => Err(std::io::Error::other("the running binary has no file name")),
     };
     match spawned {
-        Ok(()) => Outcome::Relaunched,
+        Ok(()) => {
+            // The relaunch succeeded, but neither failure would be recorded:
+            // the new process only logs the rename from the marker, which stays.
+            if let Some(dir) = data_dir {
+                crate::rune_handoff::log_line(
+                    dir,
+                    &format!(
+                        "[bundle] {reason}; renaming {} back to {} failed ({rollback}); started {} directly",
+                        to.display(),
+                        from.display(),
+                        new_exe.as_deref().unwrap_or(to).display()
+                    ),
+                );
+            }
+            Outcome::Relaunched
+        }
         Err(error) => {
             if let Some(dir) = data_dir {
                 clear_marker(dir);
