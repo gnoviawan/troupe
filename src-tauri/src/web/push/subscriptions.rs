@@ -3,6 +3,8 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
 use serde::{Deserialize, Serialize};
 use crate::web::auth::{persistence, principal::{DevicePrincipal, RemoteAuth, state_refusal}, registry::{Approval, DeviceRegistry}};
 
+const MAX_STORAGE_BYTES: usize = 1024 * 1024;
+
 pub type Result<T> = std::result::Result<T, &'static str>;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,7 +25,7 @@ impl Stored {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self { version: 1, generation, subscriptions: vec![] },
             Err(_) => return Err("PUSH_STORAGE"),
             Ok(m) => {
-                if m.len() > 1024 * 1024 { return Err("PUSH_STORAGE"); }
+                if m.len() > MAX_STORAGE_BYTES as u64 { return Err("PUSH_STORAGE"); }
                 persistence::read(&path).map_err(|_| "PUSH_STORAGE")?
             }
         };
@@ -36,7 +38,8 @@ impl Stored {
         if stored.generation != generation { stored.subscriptions.clear(); stored.generation = generation; }
         Ok(stored)
     }
-    fn save(&self, dir: &Path) -> Result<()> {
+    pub(super) fn save(&self, dir: &Path) -> Result<()> {
+        if serde_json::to_vec(self).map_err(|_| "PUSH_STORAGE")?.len() > MAX_STORAGE_BYTES { return Err("PUSH_STORAGE"); }
         let path = persistence::remote(dir).map_err(|_| "PUSH_STORAGE")?.join("push.json");
         persistence::write(&path, self, false).map_err(|_| "PUSH_STORAGE")
     }

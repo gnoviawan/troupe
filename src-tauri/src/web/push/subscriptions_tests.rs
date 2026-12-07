@@ -97,3 +97,19 @@ fn p1b_owner_can_update_and_remove_subscription() {
     assert_eq!(Stored::load(dir.path(), auth.host().generation).unwrap().subscriptions.len(), 0);
     assert_eq!(service.unsubscribe(&auth, &principal, &id), Err("PUSH_NOT_FOUND"));
 }
+#[test]
+fn p1b_storage_capacity_failure_preserves_restartable_file() {
+    let (dir, auth, principal) = fixture();
+    let mut service = Subscriptions::default();
+    service.subscribe(&auth, &principal, valid("https://8.8.8.8/push")).unwrap();
+    let mut stored = Stored::load(dir.path(), auth.host().generation).unwrap();
+    let first = stored.subscriptions[0].clone();
+    for index in 1..8192 {
+        let mut record = first.clone();
+        record.id = format!("subscription-{index}");
+        record.device_id = format!("device-{index}");
+        stored.subscriptions.push(record);
+    }
+    assert_eq!(stored.save(dir.path()), Err("PUSH_STORAGE"));
+    assert_eq!(Stored::load(dir.path(), auth.host().generation).unwrap().subscriptions.len(), 1);
+}
