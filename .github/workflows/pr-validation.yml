@@ -295,7 +295,7 @@ jobs:
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
-          shared-key: src-tauri
+          shared-key: rust-checks
           cache-on-failure: true
           # PR-scoped caches are invisible to other PRs and crowd the 10 GB cap.
           save-if: ${{ github.ref == 'refs/heads/dev' }}
@@ -369,7 +369,7 @@ jobs:
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
-          shared-key: src-tauri
+          shared-key: rust-checks
           # Restores the dev cache saved by rust-checks instead of storing a
           # duplicate 1.75 GB Linux dependency entry against the 10 GB repo cap.
           save-if: false
@@ -441,7 +441,7 @@ jobs:
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
-          shared-key: src-tauri
+          shared-key: rust-windows-check
           cache-on-failure: true
           # PR-scoped caches are invisible to other PRs and crowd the 10 GB cap.
           save-if: ${{ github.ref == 'refs/heads/dev' }}

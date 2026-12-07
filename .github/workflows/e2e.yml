@@ -83,7 +83,7 @@ jobs:
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
-          shared-key: src-tauri
+          shared-key: rust-checks
           # Restores the dev cache saved by pr-validation.yml's rust-checks job.
           save-if: false
 

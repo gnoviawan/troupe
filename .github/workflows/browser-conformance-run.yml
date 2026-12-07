@@ -67,7 +67,7 @@ jobs:
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
-          shared-key: src-tauri
+          shared-key: ${{ runner.os == 'Windows' && 'rust-windows-check' || 'rust-checks' }}
           cache-on-failure: true
           # Linux and Windows restore the dev cache saved by pr-validation.yml.
           save-if: ${{ github.ref == 'refs/heads/dev' && runner.os == 'macOS' }}

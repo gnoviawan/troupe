@@ -319,7 +319,7 @@ jobs:
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/rune
-          shared-key: rune-native
+          shared-key: native
           save-if: false
 
       - name: Replay parity vectors and check source hashes
@@ -358,7 +358,7 @@ jobs:
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/rune
-          shared-key: rune-native
+          shared-key: native
           cache-on-failure: true
           # PR-scoped caches are invisible to other PRs and crowd the 10 GB cap.
           save-if: ${{ github.ref == 'refs/heads/dev' }}
@@ -503,7 +503,7 @@ jobs:
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/rune
-          shared-key: rune-wasm
+          shared-key: wasm
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/dev' }}
 
@@ -590,7 +590,7 @@ jobs:
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
-          shared-key: src-tauri
+          shared-key: rust-checks
           cache-on-failure: true
           save-if: false
 
@@ -937,7 +937,7 @@ jobs:
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/rune
-          shared-key: rune-wasm
+          shared-key: wasm
           save-if: false
 
       - name: Install wasm-bindgen-cli (Cargo.lock version)
