@@ -56,3 +56,7 @@ fn decode(value: &str) -> Result<Vec<u8>, ()> {
     if !value.is_ascii() || value.len() % 2 != 0 { return Err(()); }
     (0..value.len()).step_by(2).map(|i| u8::from_str_radix(&value[i..i+2], 16).map_err(|_| ())).collect()
 }
+
+#[cfg(test)]
+#[path = "server_devices_proof_tests.rs"]
+mod tests;
