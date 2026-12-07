@@ -27,6 +27,8 @@ type Run = {
   conclusion: string | null
 }
 
+export type RunnerMultiplier = 1 | 2 | 10
+
 export type JobTiming = {
   run: number
   workflow: string
@@ -35,10 +37,18 @@ export type JobTiming = {
   waitMs: number
   setupMs: number
   runningMs: number
-  windows: boolean
+  multiplier: RunnerMultiplier
 }
 
-export type RunTiming = { run: number; rust: boolean; resultMs: number }
+export type RunTiming = { run: number; workflow: string; rust: boolean; resultMs: number }
+
+const DEFAULT_PR_WORKFLOWS = [
+  'pr-validation.yml',
+  'rune.yml',
+  'e2e.yml',
+  'codeql.yml',
+  'browser-conformance.yml'
+]
 
 const SETUP_STEP =
   /^(Set up job|Complete job|Post |Checkout|Setup |Set up |Install |Cache |Restore |Download )/i
@@ -47,11 +57,24 @@ export function isSetupStep(name: string): boolean {
   return SETUP_STEP.test(name)
 }
 
+export function runnerMultiplier(labels: readonly string[]): RunnerMultiplier {
+  if (labels.some((label) => label.toLowerCase().includes('macos'))) return 10
+  if (labels.some((label) => label.toLowerCase().includes('windows'))) return 2
+  return 1
+}
+
 const span = (from: string | null, to: string | null) =>
   from && to ? Math.max(0, Date.parse(to) - Date.parse(from)) : 0
 
 export function timeJob(run: Run, job: Job): JobTiming | null {
-  if (job.conclusion === 'skipped' || !job.started_at || !job.completed_at) return null
+  if (
+    job.conclusion === 'skipped' ||
+    job.conclusion === 'cancelled' ||
+    !job.started_at ||
+    !job.completed_at
+  ) {
+    return null
+  }
   let setupMs = 0
   let runningMs = 0
   for (const step of job.steps ?? []) {
@@ -67,19 +90,26 @@ export function timeJob(run: Run, job: Job): JobTiming | null {
     waitMs: span(job.created_at, job.started_at),
     setupMs,
     runningMs,
-    windows: job.labels.some((label) => label.includes('windows'))
+    multiplier: runnerMultiplier(job.labels)
   }
 }
 
-const CODE_JOB = /^(Lint, Typecheck & Test|Rust Checks|Web Client Build)$/
+const PR_VALIDATION_CODE_JOB =
+  /^(Checks|Test \(\d+\/\d+\)|Lint, Typecheck & Test|Rust Checks|Web Client Build)$/
 
 export function timeRun(run: Run, jobs: Job[]): RunTiming | null {
   if (run.conclusion === 'cancelled') return null
-  const ran = jobs.filter((job) => job.conclusion !== 'skipped' && job.completed_at)
-  if (!ran.some((job) => CODE_JOB.test(job.name))) return null
+  const ran = jobs.filter(
+    (job) => job.conclusion !== 'skipped' && job.conclusion !== 'cancelled' && job.completed_at
+  )
+  if (ran.length === 0) return null
+  if (run.name === 'PR Validation' && !ran.some((job) => PR_VALIDATION_CODE_JOB.test(job.name))) {
+    return null
+  }
   const last = Math.max(...ran.map((job) => Date.parse(job.completed_at as string)))
   return {
     run: run.id,
+    workflow: run.name,
     rust: ran.some((job) => job.name === 'Rust Checks'),
     resultMs: last - Date.parse(run.created_at)
   }
@@ -100,12 +130,7 @@ async function api<T>(path: string): Promise<T> {
   return JSON.parse(await $`gh api ${path}`.quiet().text()) as T
 }
 
-async function main() {
-  const repo = flag('repo', 'gnoviawan/troupe')
-  const limit = Number(flag('limit', '150'))
-  const workflow = flag('workflow', 'pr-validation.yml')
-  const tsv = flag('tsv', '')
-
+async function fetchWorkflowRuns(repo: string, workflow: string, limit: number): Promise<Run[]> {
   const runs: Run[] = []
   for (let page = 1; runs.length < limit; page++) {
     const { workflow_runs } = await api<{ workflow_runs: Run[] }>(
@@ -115,13 +140,33 @@ async function main() {
     runs.push(...workflow_runs)
   }
   runs.length = Math.min(runs.length, limit)
+  return runs
+}
+
+async function main() {
+  const repo = flag('repo', 'gnoviawan/troupe')
+  const limit = Number(flag('limit', '150'))
+  const allPr = process.argv.includes('--all-pr')
+  const workflows = allPr
+    ? DEFAULT_PR_WORKFLOWS
+    : flag('workflow', 'pr-validation.yml')
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean)
+  const tsv = flag('tsv', '')
+
+  const runs = (
+    await Promise.all(workflows.map((workflow) => fetchWorkflowRuns(repo, workflow, limit)))
+  ).flat()
+  runs.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
 
   const jobs: JobTiming[] = []
   const results: RunTiming[] = []
   let errors = 0
+  const cancelledRuns = runs.filter((run) => run.conclusion === 'cancelled').length
   await Promise.all(
     runs.map(async (run, i) => {
-      await Bun.sleep(i * 40)
+      await Bun.sleep(i * 35)
       try {
         const page = await api<{ jobs: Job[] }>(
           `repos/${repo}/actions/runs/${run.id}/jobs?per_page=100&filter=latest`
@@ -143,7 +188,7 @@ async function main() {
   const p = (values: number[]) => `${s(percentile(values, 50))}/${s(percentile(values, 95))}`
 
   console.log(
-    `runs=${runs.length} jobs=${jobs.length} errors=${errors} window=${runs.at(-1)?.created_at}..${runs[0]?.created_at}`
+    `runs=${runs.length} completed=${results.length} cancelled=${cancelledRuns} jobs=${jobs.length} errors=${errors} window=${runs.at(-1)?.created_at}..${runs[0]?.created_at}`
   )
   console.log('seconds as p50/p95')
   console.log(['n', 'wait', 'setup', 'running', 'busy_min', 'job'].join('\t'))
@@ -165,19 +210,27 @@ async function main() {
   console.log(
     `all jobs: wait ${p(jobs.map((j) => j.waitMs))} setup ${p(jobs.map((j) => j.setupMs))} running ${p(jobs.map((j) => j.runningMs))}`
   )
-  const rust = results.filter((r) => r.rust).map((r) => r.resultMs)
-  const other = results.filter((r) => !r.rust).map((r) => r.resultMs)
-  console.log(
-    `time-to-result: all ${p(results.map((r) => r.resultMs))} (n=${results.length}) | no-rust ${p(other)} (n=${other.length}) | rust ${p(rust)} (n=${rust.length})`
-  )
+  for (const [workflow, group] of Map.groupBy(results, (result) => result.workflow)) {
+    if (workflow === 'PR Validation') {
+      const rust = group.filter((r) => r.rust).map((r) => r.resultMs)
+      const other = group.filter((r) => !r.rust).map((r) => r.resultMs)
+      console.log(
+        `time-to-result [${workflow}]: all ${p(group.map((r) => r.resultMs))} (n=${group.length}) | no-rust ${p(other)} (n=${other.length}) | rust ${p(rust)} (n=${rust.length})`
+      )
+    } else {
+      console.log(
+        `time-to-result [${workflow}]: ${p(group.map((r) => r.resultMs))} (n=${group.length})`
+      )
+    }
+  }
   const minutes = jobs.reduce(
-    (sum, job) => sum + Math.ceil((job.setupMs + job.runningMs) / 60_000) * (job.windows ? 2 : 1),
+    (sum, job) => sum + Math.ceil((job.setupMs + job.runningMs) / 60_000) * job.multiplier,
     0
   )
-  console.log(`runner minutes (rounded up per job, windows x2): ${minutes}`)
+  console.log(`billed runner minutes (rounded up per job, windows x2, macos x10): ${minutes}`)
 
   if (tsv) {
-    const header = 'run\tworkflow\tjob\tconclusion\twait_s\tsetup_s\trunning_s\twindows'
+    const header = 'run\tworkflow\tjob\tconclusion\twait_s\tsetup_s\trunning_s\tmultiplier'
     const lines = jobs.map((j) =>
       [
         j.run,
@@ -187,7 +240,7 @@ async function main() {
         j.waitMs / 1e3,
         j.setupMs / 1e3,
         j.runningMs / 1e3,
-        j.windows
+        j.multiplier
       ].join('\t')
     )
     await Bun.write(tsv, [header, ...lines].join('\n'))
