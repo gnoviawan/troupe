@@ -43,7 +43,7 @@ impl Clock for SystemClock {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SendRequest {
     pub subscription_id: String,
     pub device_id: String,
@@ -52,6 +52,20 @@ pub struct SendRequest {
     pub auth: Vec<u8>,
     pub payload: Vec<u8>,
     pub ttl_secs: u32,
+}
+
+impl std::fmt::Debug for SendRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SendRequest")
+            .field("subscription_id", &self.subscription_id)
+            .field("device_id", &self.device_id)
+            .field("endpoint", &"[REDACTED]")
+            .field("p256dh", &"[REDACTED]")
+            .field("auth", &"[REDACTED]")
+            .field("payload_len", &self.payload.len())
+            .field("ttl_secs", &self.ttl_secs)
+            .finish()
+    }
 }
 
 #[async_trait::async_trait]
@@ -688,7 +702,10 @@ impl Dispatcher {
             if cancel.is_cancelled() {
                 break;
             }
-            self.process_due().await;
+            tokio::select! {
+                () = cancel.cancelled() => break,
+                _ = self.process_due() => {}
+            }
             if cancel.is_cancelled() {
                 break;
             }

@@ -720,4 +720,7 @@ async fn worker_loop_cancels_cleanly_on_shutdown() {
         .expect("worker stopped promptly on cancellation")
         .expect("worker exited cleanly");
     assert_eq!(sender.sent().len(), 1);
+    let debug = format!("{:?}", sender.sent()[0]);
+    assert!(debug.contains("[REDACTED]"));
+    assert!(!debug.contains("https://8.8.8.8/p"));
 }
