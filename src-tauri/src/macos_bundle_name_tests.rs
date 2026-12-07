@@ -25,7 +25,7 @@ fn bundle_root_ignores_binaries_outside_a_bundle() {
     for exe in [
         "/home/me/troupe/src-tauri/target/debug/troupe",
         "/Applications/Termul Manager.app/Contents/Resources/troupe",
-        "/Applications/Termul Manager/Contents/MacOS/troupe",
+        "/Applications/Troupe/Contents/MacOS/troupe",
         "troupe",
     ] {
         assert_eq!(bundle_root(Path::new(exe)), None, "{exe}");

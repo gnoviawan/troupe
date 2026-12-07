@@ -1,11 +1,12 @@
 //! Renames a macOS app bundle still installed under the pre-0.5.0 name.
 //!
-//! 0.5.0 renamed the app from "Termul Manager" to Troupe, but an update from
+//! 0.5.0 renamed `Termul Manager.app` to `Troupe.app`, but an update from
 //! inside the app never renames the bundle: the updater plugin unpacks the new
-//! `Troupe.app` over the path that is running, so `/Applications/Termul
-//! Manager.app` stays, and Finder, Launchpad, Spotlight and the Dock keep
-//! showing "Termul Manager". The DMG that the v0.4.60 `install.sh` downloads
-//! also holds the app under the old name (`scripts/release/legacy-install-assets.sh`).
+//! `Troupe.app` over the path that is running, so the old
+//! `/Applications/Termul Manager.app` stays, and Finder, Launchpad, Spotlight
+//! and the Dock keep showing the old name. The DMG that the v0.4.60
+//! `install.sh` downloads also holds the app under the old name
+//! (`scripts/release/legacy-install-assets.sh`).
 //!
 //! [`apply`] runs before Tauri builds anything. When the running bundle is
 //! `Termul Manager.app` and no `Troupe.app` sits next to it, it renames the
