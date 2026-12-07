@@ -35,6 +35,21 @@ export function deviceRefusalKind(code: string): DeviceRefusalKind | null {
   }
 }
 
+export class DeviceApprovalRefusal extends Error {
+  constructor(readonly code: string) {
+    super(code)
+    this.name = 'DeviceApprovalRefusal'
+  }
+}
+
+function terminalApprovalRefusalCode(error: unknown): string | null {
+  if (error instanceof DeviceApprovalRefusal) return error.code
+  const code = (error as { code?: unknown } | null)?.code
+  if (typeof code !== 'string') return null
+  const kind = deviceRefusalKind(code)
+  return kind === 'revoked' || kind === 'rejected' || kind === 're-pair' ? code : null
+}
+
 export class DeviceAuth {
   private pairing =
     (typeof location === 'undefined' ? null : consumePairingFragment()) ?? initialDevicePairing
@@ -132,14 +147,27 @@ async function hostFingerprint(spki: string): Promise<string> {
 export async function pollDeviceApproval(
   status: () => Promise<{ approval: string }>,
   waiting: () => void,
-  pause: () => Promise<void> = () => new Promise((resolve) => setTimeout(resolve, 1000))
+  pause: () => Promise<void> = () => new Promise((resolve) => setTimeout(resolve, 1000)),
+  active: () => boolean = () => true
 ): Promise<void> {
   waiting()
-  while (true) {
+  while (active()) {
     await pause()
-    const reply = await status()
+    if (!active()) return
+    let reply: { approval: string }
+    try {
+      reply = await status()
+    } catch (error) {
+      const refusal = terminalApprovalRefusalCode(error)
+      if (refusal) throw new DeviceApprovalRefusal(refusal)
+      // A dropped or half-open socket rejects the outstanding status request.
+      // That is a transport boundary, not an approval decision: keep the
+      // credential and try the next tick, by which time reconnect may have
+      // opened the replacement socket.
+      continue
+    }
     if (reply.approval === 'pending') continue
-    if (reply.approval !== 'approved') throw new Error('DEVICE_REJECTED')
+    if (reply.approval !== 'approved') throw new DeviceApprovalRefusal('DEVICE_REJECTED')
     return
   }
 }

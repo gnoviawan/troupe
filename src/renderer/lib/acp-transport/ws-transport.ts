@@ -1,4 +1,9 @@
-import { DeviceAuth, deviceRefusalKind, pollDeviceApproval } from '../device-auth'
+import {
+  DeviceApprovalRefusal,
+  DeviceAuth,
+  deviceRefusalKind,
+  pollDeviceApproval
+} from '../device-auth'
 import { type DeviceChallenge, deviceSecurityState } from '../device-credential'
 import { flagDeviceWaiting } from '../web-auth-gate'
 /**
@@ -3541,11 +3546,14 @@ export class WsAcpTransport implements AcpTransport {
         ) {
           void pollDeviceApproval(
             () => this.sendWhenOpen<{ approval: string }>('get_auth_status', {}),
-            flagDeviceWaiting
+            flagDeviceWaiting,
+            undefined,
+            () => !this.disposed
           ).then(
             () => this.socket?.close(),
-            async () => {
-              await this.deviceAuth.refused('DEVICE_REJECTED')
+            async (error) => {
+              const code = error instanceof DeviceApprovalRefusal ? error.code : 'DEVICE_REJECTED'
+              await this.deviceAuth.refused(code)
               flagWebAuthUnauthorized('DeviceApproval')
               this.socket?.close()
             }

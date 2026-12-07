@@ -25,7 +25,7 @@ vi.mock('@/lib/web-protocol-reload', () => ({
 
 import { WS_PROTOCOL_VERSION } from '@shared/types/web-protocol.types'
 import type { SavedHost } from '@/lib/saved-hosts'
-import { flagWebAuthUnauthorized } from '@/lib/web-auth-gate'
+import { flagDeviceWaiting, flagWebAuthUnauthorized } from '@/lib/web-auth-gate'
 import { WsAcpTransport } from './ws-transport'
 
 const challenge = {
@@ -39,11 +39,13 @@ const challenge = {
 const authRequiredFrame = { sid: null, seq: 0, type: 'auth_required', payload: {} }
 const authChallengeFrame = { sid: null, seq: 0, type: 'authChallenge', payload: challenge }
 
+let deviceApproval: 'approved' | 'pending' | 'rejected' = 'approved'
+
 function authenticateReply() {
   return {
     version: 2,
     host: { id: 'host-a', displayName: 'Host', publicSpki: 'aG9zdA', generation: 1 },
-    device: { id: 'server-device-1', approval: 'approved', access: 'full-control' },
+    device: { id: 'server-device-1', approval: deviceApproval, access: 'full-control' },
     capabilities: { write: true, hostLocal: false },
     credential: 'server-credential',
     historyMode: 'live_only'
@@ -54,6 +56,7 @@ class ScriptSocket {
   static instances: ScriptSocket[] = []
   static openScript: unknown[] = []
   static authenticateError: { code: string; message: string } | null = null
+  static statusApprovals: string[] = []
 
   readyState = 0
   onopen: ((ev: Event) => void) | null = null
@@ -87,7 +90,20 @@ class ScriptSocket {
           this.emit({ id: request.id, ok: true, payload: authenticateReply() })
         }
       })
+      return
     }
+    if (request.type === 'get_auth_status') {
+      const approval = ScriptSocket.statusApprovals.shift()
+      if (approval !== undefined) {
+        queueMicrotask(() => {
+          this.emit({ id: request.id, ok: true, payload: { approval } })
+        })
+      }
+      return
+    }
+    queueMicrotask(() => {
+      this.emit({ id: request.id, ok: true, payload: {} })
+    })
   }
 
   emit(frame: unknown): void {
@@ -115,19 +131,33 @@ function authenticatePayload() {
   return frame.payload
 }
 
+function flagDeviceWaitingMock() {
+  return vi.mocked(flagDeviceWaiting)
+}
+
 async function flushMicrotasks(): Promise<void> {
-  await Promise.resolve()
-  await Promise.resolve()
+  for (let i = 0; i < 10; i++) await Promise.resolve()
+}
+
+async function until(condition: () => boolean): Promise<void> {
+  const deadline = Date.now() + 5_000
+  while (!condition() && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  expect(condition()).toBe(true)
 }
 
 describe('WsAcpTransport device challenge wire order', () => {
   beforeEach(() => {
+    vi.clearAllMocks()
     vi.stubGlobal('crypto', webcrypto)
     vi.stubGlobal('indexedDB', { open: vi.fn() })
     credentialRecords.clear()
     ScriptSocket.instances = []
     ScriptSocket.openScript = []
     ScriptSocket.authenticateError = null
+    ScriptSocket.statusApprovals = []
+    deviceApproval = 'approved'
   })
 
   afterEach(() => {
@@ -210,6 +240,31 @@ describe('WsAcpTransport device challenge wire order', () => {
     })
     expect(reauth?.token).toBeUndefined()
     secondTransport.dispose()
+  })
+
+  it('keeps the credential and resumes approval polling after the waiting socket drops', async () => {
+    deviceApproval = 'pending'
+    ScriptSocket.openScript = [{ type: 'events', events: [authRequiredFrame, authChallengeFrame] }]
+    const transport = new WsAcpTransport({
+      url: 'ws://test/ws',
+      WebSocketImpl: ScriptSocket as unknown as typeof WebSocket,
+      savedHost: null
+    })
+    const initialConnect = transport.connect().catch((error: unknown) => error)
+    await until(() => vi.mocked(flagDeviceWaiting).mock.calls.length > 0)
+    expect(credentialRecords.has('host-a')).toBe(true)
+
+    await until(() => socket(0).sent.some((frame) => frame.type === 'get_auth_status'))
+    socket(0).close()
+    await until(() => ScriptSocket.instances.length === 2)
+    await until(() => socket(1).sent.some((frame) => frame.type === 'authenticate'))
+    await until(() => socket(1).sent.some((frame) => frame.type === 'get_auth_status'))
+
+    expect(credentialRecords.has('host-a')).toBe(true)
+    expect(vi.mocked(flagWebAuthUnauthorized)).not.toHaveBeenCalled()
+
+    transport.dispose()
+    await initialConnect
   })
 
   it.each([

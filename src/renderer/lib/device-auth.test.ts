@@ -127,6 +127,19 @@ it('enters waiting and polls until approved', async () => {
   expect(waiting).toHaveBeenCalledTimes(1)
   expect(status).toHaveBeenCalledTimes(2)
 })
+it('keeps polling through a transport failure until approval arrives', async () => {
+  const waiting = vi.fn()
+  let calls = 0
+  const status = vi.fn(async () => {
+    calls += 1
+    if (calls === 1) return { approval: 'pending' }
+    if (calls === 2) throw Object.assign(new Error('socket closed'), { code: 'closed' })
+    return { approval: 'approved' }
+  })
+  await pollDeviceApproval(status, waiting, async () => {})
+  expect(status).toHaveBeenCalledTimes(3)
+})
+
 it('pairs with a matching fingerprint and stores its host credential', async () => {
   vi.stubGlobal('location', {
     hash: '#pair=pair-code&host=host-a&key=R0CuY0ewFywBJU_1W65a_w',
