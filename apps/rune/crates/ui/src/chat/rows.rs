@@ -1,12 +1,12 @@
 //! One transcript row: the user's message, a turn's activity disclosure, or a visible reply.
 
-use rune::{El, col, el, icon, row, text};
+use rune::{El, col, el, row, text};
 use theme::icons as i;
 
 use std::rc::Rc;
 
-use super::timeline::{Activity, Item, Row, RowKind, message_text, tool_id};
-use super::{Ctx, tool_call};
+use super::timeline::{Activity, Item, Row, RowKind, message_text, tool_id, turn_text};
+use super::{Ctx, MessageSheet, message_key, tool_call, turn};
 use crate::markdown::{self, LinkChipView, classify};
 use crate::type_::sans;
 use crate::{BubbleAlign, BubbleLink, BubbleVariant, IconActionButton, IconActionSize};
@@ -23,13 +23,16 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
     let body = match &r.kind {
         RowKind::User(i) => messages.get(*i).map(|m| {
             scan_message(ctx, m);
-            user(ctx, &message_text(m), last)
+            user(ctx, s, &m.id, &message_text(m), &m.blocks, last)
         }),
-        RowKind::Reply { index, tail } => messages.get(*index).map(|m| {
+        RowKind::Reply { index, tail, turn } => messages.get(*index).map(|m| {
             scan_message(ctx, m);
             let streaming = m.streaming && last;
             let retry = (ctx.lenses.can_retry)(s, &ctx.session);
-            reply(ctx, &m.id, &message_text(m), streaming, *tail && !m.streaming, last, retry)
+            let words = message_text(m);
+            // The tail's Copy takes the whole turn's text (`agentCopyText = turnText ?? text`).
+            let copy = turn_text(messages, turn).unwrap_or_else(|| words.clone());
+            reply(ctx, s, m, &words, &copy, streaming, *tail && !m.streaming, last, retry)
         }),
         RowKind::Activity(a) => Some(activity(ctx, s, &r.key, a)),
         RowKind::Switch(i) => ctx.switches(s).get(*i).map(|record| super::switch::separator(ctx, s, &r.key, record)),
@@ -74,47 +77,111 @@ enum Second {
     None,
 }
 
-/// `MessageActions`: Copy, then Edit (the user's) or Retry (a reply) when the chat offers it.
-/// Hover reveals the row unless it is pinned (the last message).
-fn actions<S: 'static>(ctx: &Ctx<S>, text: String, second: Second, pinned: bool) -> El {
+/// `MessageActions`: Copy, then Edit (the user's) or Retry (a reply) when the chat offers it,
+/// and on the phone `⋯`, which opens the actions sheet. Hover reveals the row unless it is
+/// pinned (the last message); the phone, which has no hover, always shows it with 44 px
+/// targets (`touchSlots`).
+fn actions<S: 'static>(ctx: &Ctx<S>, id: &str, text: String, second: Second, pinned: bool, more: Option<MessageSheet>) -> El {
     let t = ctx.t;
+    let size = if ctx.phone { IconActionSize::Default } else { IconActionSize::Sm };
     let user = matches!(second, Second::Edit(_));
-    let mut buttons = vec![
-        IconActionButton::new(&i::COPY, "Copy")
-            .size(IconActionSize::Sm)
-            .build(t)
-            .on_press_tx(markdown::copies::<S>(text)),
-    ];
+    let mut buttons = vec![markdown::copy_button(t, size, &format!("copy:message:{}:{id}", ctx.session), text, &ctx.hooks, false)];
     let (lenses, session) = (ctx.lenses, ctx.session.clone());
     match second {
         Second::Edit(typed) => buttons.push(
             IconActionButton::new(&i::EDIT, "Edit")
-                .size(IconActionSize::Sm)
+                .size(size)
                 .build(t)
                 .on_press_tx(move |s: &mut S, tx: &mut rune::Tx| (lenses.edit_message)(s, &session, typed.clone(), tx)),
         ),
         Second::Retry => buttons.push(
             IconActionButton::new(&i::ROTATE_CCW, "Retry")
-                .size(IconActionSize::Sm)
+                .size(size)
                 .build(t)
                 .on_press(move |s: &mut S| (lenses.retry)(s, &session)),
         ),
         Second::None => {}
     }
-    let mut bar = row().gap(10.0).items_center().children(buttons);
-    if user {
-        bar = bar.justify_end().mr(-4.0);
-    } else {
-        bar = bar.ml(-4.0);
+    if let Some(sheet) = more {
+        let open = ctx.lenses.message_sheet;
+        let session = ctx.session.clone();
+        buttons.push(
+            IconActionButton::new(&i::MORE_HORIZONTAL, "More actions")
+                .size(size)
+                .build(t)
+                .key(format!("message-more-{}", sheet.message_id))
+                .on_press(move |s: &mut S| open(s, &session, sheet.clone())),
+        );
     }
-    if pinned { bar } else { bar.group_opacity(0.0, 1.0) }
+    // A 44 px slot centres its 14 px glyph 15 px in, so the phone row pulls in by that.
+    let (gap, inset) = if ctx.phone { (0.0, -15.0) } else { (10.0, -4.0) };
+    let mut bar = row().gap(gap).items_center().children(buttons);
+    if user {
+        bar = bar.justify_end().mr(inset);
+    } else {
+        bar = bar.ml(inset);
+    }
+    if pinned || ctx.phone { bar } else { bar.group_opacity(0.0, 1.0) }
 }
 
-/// The user's turn: a tinted bubble at the end of the row, `max-w-[85%]`, with its actions.
-fn user<S: 'static>(ctx: &Ctx<S>, words: &str, last: bool) -> El {
+/// The phone sheet of a message with actions, unless it is in select mode (the sheet is off
+/// while selecting, as React disables its menu trigger).
+fn phone_sheet<S>(ctx: &Ctx<S>, s: &S, sheet: MessageSheet) -> Option<MessageSheet> {
+    (ctx.phone && (ctx.lenses.reader)(s).selecting() != Some(sheet.message_id.as_str())).then_some(sheet)
+}
+
+/// `message` with the phone's long press (a secondary press on touch) opening its sheet.
+fn long_press<S: 'static>(ctx: &Ctx<S>, message: El, sheet: Option<MessageSheet>) -> El {
+    let Some(sheet) = sheet else { return message };
+    let open = ctx.lenses.message_sheet;
+    let session = ctx.session.clone();
+    message.on_secondary_press(move |s: &mut S, _at: rune::PointerPress, _tx: &mut rune::Tx| open(s, &session, sheet.clone()))
+}
+
+/// `MessageSelectHint` under the message in select mode, while it still has actions
+/// (`selecting = mobileActions && selectingRaw`: a reply that is no longer the settled turn
+/// tail drops it).
+fn select_hint<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, has_actions: bool) -> Option<El> {
+    if !ctx.phone || !has_actions || (ctx.lenses.reader)(s).selecting() != Some(id) {
+        return None;
+    }
+    let lenses = ctx.lenses;
+    let save = (lenses.keeps_notes)(s, &ctx.session).then(|| {
+        let enabled = (lenses.has_selection)(s, &ctx.session);
+        (enabled, move |s: &mut S, tx: &mut rune::Tx| {
+            if (lenses.save_selection)(s, tx) {
+                (lenses.exit_select)(s);
+            }
+        })
+    });
+    Some(super::selection::select_hint(ctx.t, id, save, move |s: &mut S| (lenses.exit_select)(s)))
+}
+
+/// A message's attachments (`MediaBlocks`) keyed under its id, or None without any.
+fn media<S: 'static>(ctx: &Ctx<S>, id: &str, blocks: &[serde_json::Value]) -> Option<El> {
+    let items = model::chat_media::attachments(blocks);
+    let open = ctx.hooks.chat_media.as_ref().map(|m| &m.open);
+    super::attachments::media_blocks(ctx.t, &format!("media-{id}"), &items, Some(&ctx.hooks.images), open)
+}
+
+/// The user's turn: its attachments, then a tinted bubble at the end of the row,
+/// `max-w-[85%]`, with its actions.
+fn user<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, words: &str, blocks: &[serde_json::Value], last: bool) -> El {
     // Edit keeps the raw token text, so the composer re-seeds with its chips inline.
     let edit = if words.is_empty() { Second::None } else { Second::Edit(words.to_owned()) };
+    let copy = crate::composer::wire::copy_text(words);
     let (shown, spans, links) = user_inline(ctx.t, words, &ctx.hooks);
+    // The bubble's own text, its chips as their labels (`messageExcerpt` reads `innerText`).
+    let excerpt = markdown::Rendered { text: shown.trim().to_owned(), is_code: false };
+    let sheet = phone_sheet(ctx, s, MessageSheet {
+        session: ctx.session.clone(),
+        message_id: id.to_owned(),
+        reply: false,
+        text: copy.clone(),
+        excerpt,
+        edit: (!words.is_empty()).then(|| words.to_owned()),
+        retry: false,
+    });
     let bubble = crate::Bubble::new(shown).spans(spans).links(links).variant(BubbleVariant::Tinted).align(BubbleAlign::End).selectable(true);
     let on_link = ctx.hooks.on_link.clone();
     let bubble = bubble.build_with_links(ctx.t, move |s: &mut S, url: &str, tx: &mut rune::Tx| {
@@ -122,12 +189,19 @@ fn user<S: 'static>(ctx: &Ctx<S>, words: &str, last: bool) -> El {
             on_link(s, classify(url), tx);
         }
     });
-    col()
-        .w_full()
-        .py(8.0)
-        .items_end()
-        .hover_group()
-        .child(col().w_frac(0.85).items_end().gap(4.0).child(bubble).child(actions(ctx, crate::composer::wire::copy_text(words), edit, last)))
+    let mut content = col().key(message_key(id)).w_frac(0.85).items_end().gap(4.0);
+    if let Some(media) = media(ctx, id, blocks) {
+        content = content.child(media.items_end());
+    }
+    if !words.is_empty() {
+        content = content.child(bubble);
+    }
+    let content = content.child(actions(ctx, id, copy, edit, last, sheet.clone()));
+    let mut out = col().w_full().py(8.0).items_end().hover_group().child(long_press(ctx, content, sheet));
+    if let Some(hint) = select_hint(ctx, s, id, true) {
+        out = out.child(hint);
+    }
+    out
 }
 
 
@@ -181,26 +255,55 @@ fn user_inline<S>(t: &theme::Tokens, display: &str, hooks: &crate::markdown::Hoo
 
 /// A visible reply: its prose in a ghost bubble, then the turn's actions on its tail, shown
 /// at rest only on the last row.
-fn reply<S: 'static>(ctx: &Ctx<S>, id: &str, words: &str, streaming: bool, tail: bool, pinned: bool, retry: bool) -> El {
+#[allow(clippy::too_many_arguments)]
+fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, m: &model::acp::types::ChatMessage, words: &str, copy: &str, streaming: bool, tail: bool, pinned: bool, retry: bool) -> El {
+    let id = m.id.as_str();
     let prose = markdown::prose(ctx.t, &format!("md-{id}"), words, streaming, &ctx.hooks);
-    let mut content = col().w_full().min_w(0.0).gap(4.0).child(prose);
+    let mut content = col().key(message_key(id)).w_full().min_w(0.0).gap(4.0).child(prose);
+    if let Some(media) = media(ctx, id, &m.blocks) {
+        content = content.child(media);
+    }
+    // Only a settled turn tail has actions, on the phone too (`hasActions`).
+    let sheet = tail
+        .then(|| MessageSheet {
+            session: ctx.session.clone(),
+            message_id: id.to_owned(),
+            reply: true,
+            text: copy.to_owned(),
+            excerpt: markdown::rendered_text(&markdown::display_source(words, false, &ctx.hooks)),
+            edit: None,
+            retry,
+        })
+        .and_then(|sheet| phone_sheet(ctx, s, sheet));
     if tail {
         let second = if retry { Second::Retry } else { Second::None };
-        content = content.child(actions(ctx, words.to_owned(), second, pinned));
+        content = content.child(actions(ctx, id, copy.to_owned(), second, pinned, sheet.clone()));
     }
-    col().w_full().py(8.0).hover_group().child(content)
+    let mut out = col().w_full().py(8.0).hover_group().child(long_press(ctx, content, sheet));
+    if let Some(hint) = select_hint(ctx, s, id, tail) {
+        out = out.child(hint);
+    }
+    out
 }
 
-/// `TurnActivity`: the chevron and "Worked for 12s" (or "Working…"), and when open, the
-/// turn's steps: thought groups and tool call cards, narration as prose.
+/// `TurnActivity`: the chevron and "Worked for 12s" (or "Working…", or the live compaction or
+/// retry line), and when open, the turn's steps: thought groups and tool call cards, narration
+/// as prose. The reader can fold it while it runs; a press glides it open or shut.
 fn activity<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, a: &Activity) -> El {
     let t = ctx.t;
     let c = &t.colors;
-    let open = (ctx.lenses.reader)(s).is_open(key, a);
-    let label = if a.active {
-        "Working…".to_owned()
-    } else {
-        a.duration_ms.map_or_else(|| "Worked".to_owned(), |ms| format!("Worked for {}", duration(ms)))
+    let reader = (ctx.lenses.reader)(s);
+    let open = reader.is_open(key, a);
+    let still = crate::base::shimmer_text::reduced_motion();
+    let status_line = a
+        .active
+        .then(|| (ctx.lenses.acp)(s).sessions.get(&ctx.session).and_then(|session| session.opencode_notice.as_ref()))
+        .flatten()
+        .and_then(model::acp::types::OpencodeNotice::status_line);
+    let label = match status_line {
+        Some(line) => line,
+        None if a.active => "Working…".to_owned(),
+        None => a.duration_ms.map_or_else(|| "Worked".to_owned(), |ms| format!("Worked for {}", duration(ms))),
     };
     let ink = if a.attention && !a.active { c.destructive } else { c.muted_foreground };
     let mut header = row()
@@ -211,9 +314,7 @@ fn activity<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, a: &Activity) -> El {
         .min_h(28.0)
         .gap(6.0)
         .items_center()
-        // A down chevron, not a rotated right one: the web client's CPU canvas stops presenting
-        // frames while a rotated icon is on screen (Rune at the pin).
-        .child(icon(if open { &i::CHEVRON_DOWN } else { &i::CHEVRON_RIGHT }, 13.0).color(ink))
+        .child(turn::chevron(open, 13.0, ink).key(format!("activity-chevron-{key}")))
         .child(super::thought::thinking_status(t, &label, a.active, sans(12.0, 500.0, 16.0), ink));
     let tools = ctx.tools(s);
     let calls: Vec<&model::acp::types::Object> = a.items.iter().filter_map(|i| if let Item::Tool(n) = i { tools.get(*n) } else { None }).collect();
@@ -223,15 +324,27 @@ fn activity<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, a: &Activity) -> El {
     if a.attention && !a.active {
         header = header.child(text("· needs attention").font(sans(12.0, 400.0, 16.0)).color(ink));
     }
-    let (reader, row_key, toggled) = (ctx.lenses.reader_mut, key.to_owned(), a.clone());
-    let header = header.on_press(move |s: &mut S| reader(s).toggle(&row_key, &toggled));
+    let (reader_mut, row_key, toggled) = (ctx.lenses.reader_mut, key.to_owned(), a.clone());
+    let header = header.on_press_tx(move |s: &mut S, tx: &mut rune::Tx| {
+        reader_mut(s).toggle(&row_key, &toggled);
+        turn::glide(tx, crate::base::shimmer_text::reduced_motion());
+    });
+    let units = units(&a.items, |n| is_dispatch(tools, n));
     let mut frame = col().w_full().my(4.0).min_w(0.0).child(header);
     if open {
-        frame = frame.child(col().w_full().min_w(0.0).pl(16.0).pb(4.0).gap(4.0).children(steps(ctx, s, a)));
+        let body = col()
+            .key(format!("activity-body-{key}"))
+            .w_full()
+            .min_w(0.0)
+            .pl(16.0)
+            .pb(4.0)
+            .gap(4.0)
+            .transition(turn::fold_body(still))
+            .children(steps(ctx, s, key, a, units, still));
+        frame = frame.child(body);
     } else {
         // Subagents stay in the transcript when the turn folds: its groups, in launch order,
-        // under its header.
-        let tools = ctx.tools(s);
+        // under its header, once the steps have folded away (`stepsFolded`).
         let groups: Vec<El> = layout(&a.items, |n| is_dispatch(tools, n))
             .into_iter()
             .filter_map(|slot| match slot {
@@ -240,7 +353,10 @@ fn activity<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, a: &Activity) -> El {
             })
             .collect();
         if !groups.is_empty() {
-            frame = frame.child(col().key(format!("turn-subagents-{key}")).w_full().min_w(0.0).pl(16.0).children(groups));
+            let (transition, delay) = turn::after_fold(still);
+            frame = frame.child(
+                col().key(format!("turn-subagents-{key}")).w_full().min_w(0.0).pl(16.0).transition(transition).enter_delay(delay).children(groups),
+            );
         }
     }
     frame
@@ -310,21 +426,76 @@ fn subagent_group<S: 'static>(ctx: &Ctx<S>, s: &S, a: &Activity, calls: &[usize]
     super::subagents::group(ctx.t, s, &ctx.session, &group, a.parent_turn, ctx.lenses)
 }
 
-/// The turn's steps (`TurnSteps`), in `layout`'s order.
-fn steps<S: 'static>(ctx: &Ctx<S>, s: &S, a: &Activity) -> Vec<El> {
-    let tools = ctx.tools(s);
+/// The turn's steps as `TurnSteps` counts them: `layout`'s slots, with a run of thoughts alone
+/// (which draws bare) split into its thoughts.
+pub(super) fn units(items: &[Item], dispatch: impl Fn(usize) -> bool) -> Vec<Slot<'_>> {
+    let mut out = Vec::new();
+    for slot in layout(items, dispatch) {
+        match slot {
+            Slot::Run(members) if !members.iter().any(|m| matches!(m, Item::Tool(_))) => {
+                out.extend(members.into_iter().map(|m| Slot::Run(vec![m])));
+            }
+            slot => out.push(slot),
+        }
+    }
+    out
+}
+
+/// How many of `count` steps the window hides, showing the newest `limit`.
+pub(super) fn hidden_steps(count: usize, limit: usize) -> usize {
+    count.saturating_sub(limit)
+}
+
+/// The turn's steps (`TurnSteps`), in `layout`'s order: the newest `step_limit` of them under
+/// "Show N earlier steps". Thoughts and subagent groups that arrived live rise in
+/// (`RowReveal`); the rest mount in place.
+fn steps<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, a: &Activity, units: Vec<Slot<'_>>, still: bool) -> Vec<El> {
     let last = a.items.last();
-    layout(&a.items, |n| is_dispatch(tools, n))
-        .into_iter()
-        .map(|slot| match slot {
+    let hidden = hidden_steps(units.len(), (ctx.lenses.reader)(s).step_limit(key));
+    let mut out = Vec::with_capacity(units.len() - hidden + 1);
+    if hidden > 0 {
+        out.push(show_earlier(ctx, key, hidden));
+    }
+    let reader = (ctx.lenses.reader)(s);
+    for slot in units.into_iter().skip(hidden) {
+        let reveal = |id: &str, body: El| turn::row_reveal(format!("step-{key}-{id}"), reader.arrival(&ctx.session, id), still, body);
+        out.push(match slot {
             Slot::Run(items) => {
                 let live = a.active && items.last().copied() == last;
-                work_run(ctx, s, &items, live)
+                match items.as_slice() {
+                    [Item::Thoughts(run)] => {
+                        let id = ctx.messages(s).get(run[0]).map_or_else(String::new, |m| m.id.clone());
+                        reveal(&id, work_run(ctx, s, &items, live))
+                    }
+                    _ => work_run(ctx, s, &items, live),
+                }
             }
-            Slot::Group(calls) => subagent_group(ctx, s, a, &calls),
+            Slot::Group(calls) => {
+                let id = ctx.tools(s).get(calls[0]).map_or("", tool_id).to_owned();
+                reveal(&id, subagent_group(ctx, s, a, &calls))
+            }
             Slot::Step(item) => step(ctx, s, item, a.active, false),
-        })
-        .collect()
+        });
+    }
+    out
+}
+
+/// `TurnSteps`' "Show N earlier steps" button: 50 more show.
+fn show_earlier<S: 'static>(ctx: &Ctx<S>, key: &str, hidden: usize) -> El {
+    let c = &ctx.t.colors;
+    let label = turn::show_earlier_label(hidden);
+    let (reader, turn_key) = (ctx.lenses.reader_mut, key.to_owned());
+    row()
+        .key(format!("activity-earlier-{key}"))
+        .role("button")
+        .label(label.clone())
+        .w_full()
+        .min_h(28.0)
+        .items_center()
+        .focusable(true)
+        .hover_group()
+        .child(text(label).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).group_color(c.foreground).single_line())
+        .on_press(move |s: &mut S| reader(s).show_earlier(&turn_key))
 }
 
 /// `WorkRunGroup`: the run's rollup ("Read 1 file, ran 2 commands" and `+N −M`), red when a
@@ -352,19 +523,56 @@ fn work_run<S: 'static>(ctx: &Ctx<S>, s: &S, items: &[&Item], live: bool) -> El 
         .gap(6.0)
         .items_center()
         .focusable(true)
-        // A down chevron, not a rotated right one: a rotated icon stops the CPU canvas (pin).
-        .child(icon(if open { &i::CHEVRON_DOWN } else { &i::CHEVRON_RIGHT }, 13.0).color(ink).a11y_hidden())
+        .child(turn::chevron(open, 13.0, ink).key(format!("{key}-chevron")))
         .child(if live { crate::shimmer_text(t, label, font, false).min_w(0.0) } else { text(label).font(font).color(ink).single_line().truncate().min_w(0.0) });
     if added > 0 || removed > 0 {
         trigger = trigger.child(super::diff::stat(t, added, removed, false, sans(crate::type_::MICRO, 400.0, 18.0)));
     }
     let (reader, toggled) = (ctx.lenses.reader_mut, key.clone());
-    let trigger = trigger.on_press(move |s: &mut S| reader(s).toggle_tool(&toggled));
-    let mut frame = col().key(key).w_full().min_w(0.0).child(trigger);
+    let trigger = trigger.on_press_tx(move |s: &mut S, tx: &mut rune::Tx| {
+        reader(s).toggle_tool(&toggled);
+        turn::glide(tx, crate::base::shimmer_text::reduced_motion());
+    });
+    let mut frame = col().key(key.clone()).w_full().min_w(0.0).child(trigger);
     if open {
-        frame = frame.child(col().w_full().min_w(0.0).pl(16.0).children(steps_of(ctx, s, items, live)));
+        let still = crate::base::shimmer_text::reduced_motion();
+        // `RowReveal` around each member: one that arrived live rises in.
+        let reader = (ctx.lenses.reader)(s);
+        let members = steps_of(ctx, s, items, live).into_iter().zip(items).enumerate().map(|(n, (body, item))| {
+            let id = enter_id(ctx, s, item).unwrap_or_else(|| n.to_string());
+            turn::row_reveal(format!("{key}-step-{id}"), reader.arrival(&ctx.session, &id), still, body)
+        });
+        frame = frame.child(
+            col().key(format!("{key}-body")).w_full().min_w(0.0).pl(16.0).transition(turn::fold_body(still)).children(members.collect::<Vec<_>>()),
+        );
     }
     frame
+}
+
+/// The id `useEnterTracker` knows a turn item by: a message's or tool call's id, a thought
+/// run's first message's id. None for an agent switch, or an index no longer in the session.
+pub(super) fn enter_id<S: 'static>(ctx: &Ctx<S>, s: &S, item: &Item) -> Option<String> {
+    match item {
+        Item::Message(i) => ctx.messages(s).get(*i).map(|m| m.id.clone()),
+        Item::Thoughts(run) => run.first().and_then(|i| ctx.messages(s).get(*i)).map(|m| m.id.clone()),
+        Item::Tool(i) => ctx.tools(s).get(*i).map(|t| tool_id(t).to_owned()),
+        Item::Switch(_) => None,
+    }
+}
+
+/// The transcript's timeline ids in order, for `Reader::track_enter`: each row's message, or
+/// each item of its turn.
+pub(super) fn enter_ids<S: 'static>(ctx: &Ctx<S>, s: &S) -> Vec<String> {
+    let messages = ctx.messages(s);
+    let mut out = Vec::new();
+    for row in &ctx.rows {
+        match &row.kind {
+            RowKind::User(i) | RowKind::Reply { index: i, .. } => out.extend(messages.get(*i).map(|m| m.id.clone())),
+            RowKind::Activity(a) => out.extend(a.items.iter().filter_map(|item| enter_id(ctx, s, item))),
+            RowKind::Switch(_) | RowKind::Worktree => {}
+        }
+    }
+    out
 }
 
 /// A run's steps; only its last can be the turn's live tail.
@@ -406,8 +614,18 @@ fn tool_card<S: 'static>(ctx: &Ctx<S>, s: &S, tool: &model::acp::types::Object) 
         open_file: Some(Rc::new(move |s: &mut S, path: String, line: Option<usize>| {
             (lenses.open_file)(s, &session, line.map_or_else(|| path.clone(), |l| format!("{path}:{l}")))
         })),
+        open_image: ctx.hooks.chat_media.as_ref().map(|m| m.open.clone()),
     };
-    tool_call::card(ctx.t, &key, tool, tool_call::Shown { open: reader.is_tool_open(&key), expanded: &expanded }, actions)
+    let now = super::subagents::now_ms();
+    let status = tool.get("status").and_then(serde_json::Value::as_str);
+    let settled_at = reader.tool_settled_at(&format!("{}/{key}", ctx.session), matches!(status, Some("completed" | "failed")), now);
+    let started_at = tool.get("timestamp").and_then(serde_json::Value::as_f64);
+    let duration_ms = settled_at.zip(started_at).map(|(end, start)| end - start);
+    let id = tool_id(tool);
+    let commands = (lenses.acp)(s).sessions.get(&ctx.session).map(super::background::commands).unwrap_or_default();
+    let background = commands.iter().find(|c| c.tool_call_id == id);
+    let shown = tool_call::Shown { open: reader.is_tool_open(&key), expanded: &expanded, duration_ms, background, now, images: Some(&ctx.hooks.images) };
+    tool_call::card(ctx.t, &key, tool, shown, actions)
 }
 
 #[cfg(test)]

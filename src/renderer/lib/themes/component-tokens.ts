@@ -70,6 +70,11 @@ export const COMPONENT_TOKEN_DEFAULTS = {
   '--control-fill-hover': 'color-mix(in oklab, oklch(var(--muted)), oklch(var(--foreground)) 5%)',
   /** Secondary and outline button edge and drop: a 0.5px edge and a tight black drop. */
   '--shadow-control': '0 0 0 0.5px var(--popover-edge), 0 1px 2px rgb(0 0 0 / 0.5)',
+  /**
+   * Ground under the Rail and the tool strip. Defaults to the page, so most
+   * themes keep one canvas; Troupe Light sets it one step below the white panel.
+   */
+  '--rail-ground': 'oklch(var(--background))',
   /** Status rail surface: one step above the chat. Troupe Light uses the white container. */
   '--rail-fill': 'oklch(var(--muted))',
   /** Status rail edge and dividers: three steps above the rail fill. */

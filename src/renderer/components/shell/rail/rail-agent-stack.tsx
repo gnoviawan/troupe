@@ -55,16 +55,16 @@ const STACK_MAX = 5
 /**
  * The cutout behind a glyph that sits in front of another: the row's own
  * surface, so the glyph behind reads as passing under it. Rest = the Rail
- * background. Hover and an open menu = the flattened row-hover wash (the
+ * ground. Hover and an open menu = the row-hover wash flattened on it (the
  * row keeps that wash while the menu is open). The current chat = the
  * keycap fill, and the Rail keycap when the row sits on the Rail surface.
  * The open fills use `!` so they win over the menu wash: a current chat
  * stays on the keycap while its menu is open.
  */
 const CUTOUT_CLASS = [
-  'bg-background',
-  'group-hover/rail-chat:bg-row-hover-solid',
-  'group-data-[state=open]/rail-chat:bg-row-hover-solid',
+  'bg-rail-ground',
+  'group-hover/rail-chat:bg-[var(--rail-row-hover-solid)]',
+  'group-data-[state=open]/rail-chat:bg-[var(--rail-row-hover-solid)]',
   '[[data-open]_&]:!bg-[var(--keycap-fill)]',
   '[[data-rail-surface]_&]:[[data-open]_&]:!bg-[var(--rail-keycap-fill)]'
 ].join(' ')

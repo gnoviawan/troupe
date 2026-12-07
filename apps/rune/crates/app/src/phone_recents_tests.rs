@@ -393,3 +393,19 @@ fn more_offers_close_chat_over_a_chat_and_close_tab_over_other_tabs() {
     let tabs: usize = model::workspace::leaves(rt.state.workspace.root()).iter().map(|l| l.tabs.len()).sum();
     assert_eq!(tabs, 0, "Close tab closed the Git tab");
 }
+
+#[test]
+fn a_rename_and_its_rollback_retitle_the_open_chat_tab() {
+    let mut s = seeded(&[("q1", None, 1.0)], json!({}));
+    let session = json!({
+        "id": "q1", "agentId": "a1", "status": "active", "title": "Title q1", "activeTurn": false,
+        "openTurnId": null, "projectId": "__unassigned__"
+    });
+    s.chat.acp.sessions.insert("q1".into(), serde_json::from_value(session).expect("a session"));
+    let tab = model::workspace::Tab::AgentChat { id: "chat-q1".into(), session_id: "q1".into(), mount_key: None };
+    // The tab reads the live session's title first, so the record has to follow the rename.
+    assert!(s.rename_quick_chat("q1", "Plans"));
+    assert_eq!(crate::chat_view::tab_title(&s, &tab).as_deref(), Some("Plans"));
+    s.chat_renamed("q1", s.phone.rename_seq, "Plans", Err("refused".into()));
+    assert_eq!(crate::chat_view::tab_title(&s, &tab).as_deref(), Some("Title q1"), "the rollback retitles it too");
+}

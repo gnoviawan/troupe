@@ -506,6 +506,7 @@ pub fn sheets(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut Vec
             crate::model_sheet::MODEL_SHEET => crate::model_sheet::model_sheet(s, t, window, layer),
             ui::explorer::FILES => crate::phone_files::files_sheet(s, t, window, layer),
             crate::phone_files::FILE_ACTIONS => crate::phone_files::actions_sheet(s, t, window, layer),
+            crate::chat_select::MESSAGE_SHEET => crate::chat_select::message_sheet(s, t, window, layer),
             crate::github::GITHUB_SHEET => {
                 sheet(crate::github::GITHUB_SHEET, "GitHub".to_owned(), s)
                     .child(col().w_full().h((window.1 * 0.9 - 72.0).max(320.0)).child(crate::github_view::panel(s, t, true, layer)))

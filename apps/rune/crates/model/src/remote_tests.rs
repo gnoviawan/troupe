@@ -199,29 +199,14 @@ fn starts_tunnel_250ms_after_lan_and_cancels_the_loser_when_lan_wins() {
 }
 
 #[test]
-fn fallback_delay_is_not_restarted_when_three_direct_probes_fill_the_slots() {
-    let direct: Vec<_> = (1..=3)
-        .map(|index| saved(&format!("http://192.168.1.{index}:8080"), RouteKind::Lan))
-        .collect();
+fn fallback_starts_at_exactly_250ms_with_three_stalled_direct_routes() {
+    let mut routes: Vec<_> = (1..=3).map(|i| saved(&format!("http://192.168.1.{i}:8080"), RouteKind::Lan)).collect();
     let tunnel = saved("https://tunnel.example.com", RouteKind::Tunnel);
-    let routes: Vec<_> = direct.iter().cloned().chain([tunnel.clone()]).collect();
+    routes.push(tunnel.clone());
     let (mut racer, fx) = RouteRacer::start("host-1", &routes, None, None, 0);
-    assert_eq!(fx.iter().filter(|effect| matches!(effect, RaceEffect::StartProbe { .. })).count(), 3);
-
-    let fx = racer.step(RaceEvent::Tick { now: ROUTE_FALLBACK_DELAY_MS });
-    assert_eq!(fx, vec![]);
-    let fx = racer.step(RaceEvent::ProbeFailed {
-        url: direct[0].url.clone(),
-        now: 300,
-        error: "direct failed".into(),
-    });
-    assert_eq!(
-        fx,
-        vec![RaceEffect::StartProbe {
-            route: tunnel,
-            deadline: 300 + ROUTE_PROBE_TIMEOUT_MS,
-        }]
-    );
+    assert_eq!(fx.iter().filter(|e| matches!(e, RaceEffect::StartProbe { .. })).count(), 2);
+    assert!(racer.step(RaceEvent::Tick { now: 249 }).is_empty());
+    assert_eq!(racer.step(RaceEvent::Tick { now: 250 }), vec![RaceEffect::StartProbe { route: tunnel, deadline: 3250 }]);
 }
 
 #[test]

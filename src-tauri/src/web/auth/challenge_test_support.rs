@@ -7,6 +7,61 @@ use ring::{
 
 use crate::web::auth::registry::Access;
 
+
+/// A fresh device key for tests that need to choose the authenticate secret
+/// (pairing code, legacy token, or enrolled credential) at each call.
+pub(crate) struct TestClientKey {
+    key: EcdsaKeyPair,
+    public: String,
+}
+
+impl TestClientKey {
+    pub(crate) fn new() -> Self {
+        let rng = SystemRandom::new();
+        let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
+        let key = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &rng).unwrap();
+        let mut der = SPKI_PREFIX.to_vec();
+        der.extend_from_slice(key.public_key().as_ref());
+        Self { key, public: B64.encode(der) }
+    }
+
+    pub(crate) fn payload(
+        &self,
+        challenge: &Value,
+        secret_field: &str,
+        secret: &str,
+        device_id: Option<&str>,
+    ) -> Value {
+        let text = transcript(
+            challenge["hostId"].as_str().unwrap(),
+            challenge["carrier"].as_str().unwrap(),
+            challenge["nonce"].as_str().unwrap(),
+            secret,
+            &self.public,
+        );
+        let signature = B64.encode(
+            self.key
+                .sign(&SystemRandom::new(), text.as_bytes())
+                .unwrap()
+                .as_ref(),
+        );
+        let mut payload = json!({
+            "version": 2,
+            "protocolVersion": crate::web::ws::WS_PROTOCOL_VERSION,
+            "clientInstanceId": "signed-tab",
+            "publicSpki": self.public,
+            "signature": signature,
+            "name": "Alice phone",
+            "platform": "ios",
+        });
+        payload[secret_field] = json!(secret);
+        if let Some(device_id) = device_id {
+            payload["deviceId"] = json!(device_id);
+        }
+        payload
+    }
+}
+
 /// A registered signed device plus the private key needed to authenticate it
 /// again under a fresh challenge nonce.
 pub(crate) struct SignedTestDevice {
@@ -43,6 +98,7 @@ impl SignedTestDevice {
                     public_spki: public.clone(),
                     credential_hash: B64.encode(Sha256::digest(credential.as_bytes())),
                     revoked: false,
+                    origin: crate::web::auth::registry::DeviceOrigin::Paired,
                 },
             )
             .unwrap();

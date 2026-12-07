@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use model::acp::{Effect, Event, ImportRequest};
 use model::import_chats::{self as rules, ImportChats};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
 
 use crate::State;
@@ -44,21 +44,6 @@ pub struct ImportChatsUi {
 
 pub(crate) fn is_import_request(request: u64) -> bool {
     (REQUEST_BASE..REQUEST_BASE + (1 << 32)).contains(&request)
-}
-
-/// A `list_persisted_sessions` row as a chat index entry (`id` is its session id).
-fn index_entry(row: &Value) -> Option<Map<String, Value>> {
-    let mut entry = row.as_object()?.clone();
-    let id = entry.get("sessionId").cloned()?;
-    entry.insert("id".into(), id);
-    // The config its history names (`stableAgentNamespace` `config:<id>`), as `index_chat` reads it.
-    if !entry.contains_key("agentConfigId")
-        && let Some(config) = entry.get("stableAgentNamespace").and_then(Value::as_str).and_then(|ns| ns.strip_prefix("config:"))
-    {
-        let config = json!(config);
-        entry.insert("agentConfigId".into(), config);
-    }
-    Some(entry)
 }
 
 impl State {
@@ -263,7 +248,7 @@ impl State {
         match result {
             Ok(reply) => {
                 let rows = reply.clone().unwrap_or(json!([]));
-                let entries = rows.as_array().into_iter().flatten().filter_map(index_entry).collect();
+                let entries = rows.as_array().into_iter().flatten().filter_map(model::acp::index_entry_from_summary).collect();
                 self.chats_listed(Ok(reply));
                 self.acp_step(Event::SessionIndexReloaded(effect, entries));
             }

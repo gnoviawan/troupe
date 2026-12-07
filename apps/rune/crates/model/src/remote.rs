@@ -585,6 +585,13 @@ impl RouteRacer {
             return;
         }
         while self.active.len() < self.max_concurrent && self.next_index < self.plan.candidates.len() {
+            if let Some(offset) = self.plan.candidates[self.next_index..].iter().position(|p| p.delayed)
+                && self.active.len() >= self.max_concurrent - 1
+            {
+                if !self.fallback_open { return; }
+                let fallback = self.plan.candidates.remove(self.next_index + offset);
+                self.plan.candidates.insert(self.next_index, fallback);
+            }
             let planned = self.plan.candidates[self.next_index].clone();
             if planned.delayed && !self.fallback_open {
                 return;

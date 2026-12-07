@@ -62,6 +62,21 @@ pub struct OpencodeNotice {
     pub retry_attempt: Option<f64>,
 }
 
+impl OpencodeNotice {
+    /// `opencodeStatusLine`: the line a running turn shows in place of "Working…".
+    #[must_use]
+    pub fn status_line(&self) -> Option<String> {
+        if let Some(attempt) = self.retry_attempt {
+            return Some(format!("Retrying, attempt {}", crate::js_number(attempt)));
+        }
+        match self.compaction {
+            Some(Compaction::Started) => Some("Compacting context".to_owned()),
+            Some(Compaction::Failed) => Some("Compaction failed".to_owned()),
+            None => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Session {
@@ -205,3 +220,7 @@ impl PlanEntry {
         self.text("content").unwrap_or_default()
     }
 }
+
+#[cfg(test)]
+#[path = "opencode_status_tests.rs"]
+mod opencode_status_tests;

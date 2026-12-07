@@ -15,6 +15,7 @@
 #![forbid(unsafe_code)]
 
 mod agent_auth;
+mod chat_select;
 #[cfg(test)]
 mod agent_auth_tests;
 mod agent_host;
@@ -68,11 +69,17 @@ mod canvas_web;
 #[cfg(test)]
 mod cards_tests;
 #[cfg(test)]
+mod plan_motion_tests;
+#[cfg(test)]
 mod elicitation_tests;
 mod chat;
 mod chat_changes;
 mod chat_images;
+mod chat_lightbox;
 mod chat_lifecycle;
+mod chat_restore;
+#[cfg(test)]
+mod chat_restore_tests;
 #[cfg(test)]
 mod chat_lifecycle_tests;
 mod chat_view;
@@ -87,6 +94,12 @@ mod composer;
 mod composer_agents;
 mod composer_attach;
 mod composer_fold;
+mod composer_keys;
+mod composer_mention_contexts;
+#[cfg(test)]
+mod composer_mention_contexts_tests;
+#[cfg(test)]
+mod composer_mention_launcher_tests;
 mod composer_mentions;
 mod host_motion;
 #[cfg(target_arch = "wasm32")]
@@ -182,6 +195,7 @@ mod rail_forms;
 mod rail_live;
 mod rail_read;
 mod rail_live_view;
+mod rail_delete;
 mod rail_menus;
 mod rail_peek;
 mod rail_peek_view;
@@ -264,6 +278,8 @@ mod worktrees;
 mod worktrees_view;
 #[cfg(test)]
 mod worktrees_tests;
+#[cfg(test)]
+mod turn_motion_tests;
 
 use client::Config;
 use client::link::Status;
@@ -680,11 +696,15 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.custom_agent_icon_tick();
     state.subagents_tick();
     state.approval_guard_tick(tx.window_visible());
+    state.agent_auth_tick(tx);
     changed |= state.chat_tick(tx);
+    changed |= state.message_sheet_tick(now);
+    changed |= state.copy_ticks_tick(now);
     state.note_composer_focus(tx.focused());
     state.notes_tick();
     changed |= state.poll_note_jump(tx);
     let focused = tx.focused().map(str::to_owned);
+    changed |= state.chat_rename_blur_tick(focused.as_deref());
     changed |= state.composer_fold_tick(focused.as_deref(), tx);
     changed |= state.drain_attachments();
     changed |= state.new_project_tick();
@@ -735,6 +755,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= canvas_changed;
     changed |= state.pump_browsers(tx);
     state.pump_editor_images();
+    state.pump_chat_images();
     let next_html_preview = state.pump_html_previews(now);
     let next_terminal_layout = state.terminal_layout_tick();
     let (live_changed, next_live) = state.rail_live_tick(now);
@@ -743,6 +764,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let (peek_changed, next_peek) = state.rail_peek_tick(now, focused.as_deref());
     changed |= peek_changed;
     state.rail_read_marker();
+    state.end_unseen_history();
     let next_read = state.rail_read_tick(now);
     changed |= live_changed;
     let waits = [

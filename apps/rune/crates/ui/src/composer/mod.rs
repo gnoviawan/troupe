@@ -14,6 +14,8 @@ pub mod field;
 pub mod limit_dock;
 mod foot;
 pub mod menu;
+pub mod mentions;
+pub mod queue;
 pub mod selector;
 pub mod send;
 mod uri;
@@ -28,7 +30,11 @@ mod beam_tests;
 #[cfg(test)]
 mod field_tests;
 #[cfg(test)]
+mod mentions_tests;
+#[cfg(test)]
 mod menu_tests;
+#[cfg(test)]
+mod queue_tests;
 #[cfg(test)]
 mod serialize_tests;
 

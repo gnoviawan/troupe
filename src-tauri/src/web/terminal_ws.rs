@@ -541,8 +541,14 @@ async fn handle(
                 ));
             }
             let signed = if v2 {
+                let legacy_token = state.web_auth.as_deref().map(crate::web::auth::WebAuth::token);
+                let legacy_access = crate::web::auth::legacy::token_access(
+                    ctx.capability_policy.flags,
+                    ctx.capability_policy.remote_policy,
+                );
                 let (device, reply) = ctx.challenge.as_mut().ok_or(("AUTH_UNAVAILABLE", "Challenge unavailable".into()))?
-                    .authenticate(&payload).map_err(|e| { warn!("Signed terminal challenge refused: {}", e.code()); (e.code(), e.code().to_string()) })?;
+                    .authenticate_with_legacy_token(&payload, legacy_token, legacy_access)
+                    .map_err(|e| { warn!("Signed terminal challenge refused: {}", e.code()); (e.code(), e.code().to_string()) })?;
                 payload["deviceId"] = json!(device.id);
                 Some((device, reply))
             } else { None };
@@ -571,6 +577,42 @@ async fn handle(
                         request.id
                     );
                     return Err(("UNAUTHORIZED", "Unauthorized".to_string()));
+                }
+            }
+            let mut compat_credential = None;
+            if !v2 && state.web_auth.is_some() {
+                let auth = ctx
+                    .challenge
+                    .as_ref()
+                    .map(|challenge| challenge.remote_auth())
+                    .or_else(|| state.connections.remote_auth());
+                if let Some(auth) = auth {
+                    let _ = auth.refresh();
+                    match auth.enroll_compat_device(
+                        &identity.device_id,
+                        crate::web::auth::legacy::token_access(
+                            ctx.capability_policy.flags,
+                            ctx.capability_policy.remote_policy,
+                        ),
+                        crate::web::auth::challenge::now(),
+                        ctx.capability_policy.remote_policy,
+                    ) {
+                        Ok(Some(enrollment)) => compat_credential = Some(enrollment.credential),
+                        Ok(None) => {}
+                        Err(crate::web::auth::pairing::Error::Revoked) => {
+                            warn!(
+                                "[terminal-ws] authenticate rejected id={} (compat device revoked)",
+                                request.id
+                            );
+                            return Err(("UNAUTHORIZED", "Unauthorized".to_string()));
+                        }
+                        Err(_) => {
+                            warn!(
+                                "[terminal-ws] compat enrollment failed id={}; legacy authenticate continues",
+                                request.id
+                            );
+                        }
+                    }
                 }
             }
             let host_credential = state.web_auth.as_ref().is_some_and(|gate| {
@@ -619,7 +661,10 @@ async fn handle(
                     host_local: ctx.capabilities.host_local,
                 };
                 serde_json::to_value(reply).expect("signed authenticate reply serializes")
-            }).unwrap_or_else(|| json!({})))
+            }).unwrap_or_else(|| match compat_credential {
+                Some(credential) => json!({"credential": credential}),
+                None => json!({}),
+            }))
         }
         ConnectionGate::Allow => match request.type_.as_str() {
             "spawn" => commands::spawn(&request, state, ctx).await,

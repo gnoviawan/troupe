@@ -13,6 +13,8 @@ mod agent_commands_tests;
 pub mod agents;
 pub mod answer;
 #[cfg(test)]
+mod browser_open_tests;
+#[cfg(test)]
 mod answer_tests;
 pub mod approvals;
 pub mod asking;
@@ -21,8 +23,13 @@ mod asking_tests;
 mod auth_retry;
 #[cfg(test)]
 mod auth_retry_tests;
+mod chain;
+#[cfg(test)]
+mod chain_tests;
 mod clamp;
 mod close;
+#[cfg(test)]
+mod close_tests;
 pub mod controls;
 mod create;
 pub mod changed_files;
@@ -34,6 +41,9 @@ mod effect;
 mod ensure;
 mod event;
 mod handoff;
+pub mod mention_transcript;
+#[cfg(test)]
+mod mention_transcript_tests;
 mod history;
 mod history_install;
 mod host_error;
@@ -73,6 +83,8 @@ mod reopen_switch;
 mod restart;
 #[cfg(test)]
 mod restart_tests;
+#[cfg(test)]
+mod reopen_prompt_tests;
 mod restore;
 #[cfg(test)]
 mod restore_tests;
@@ -115,6 +127,8 @@ pub use create::{CreateOptions, CreateRequest};
 pub use effect::Effect;
 pub use ensure::{EnsureId, Holder};
 pub use event::Event;
+pub use chain::index_entry_from_summary;
+pub use handoff::{build_conversation_context, cap_context_fragment};
 pub use switch::agent_wide_values;
 pub use warm::{PrepareOptions, PrepareRequest, PrepareStatus};
 pub use history::{OpenHistoryOptions, OpenHistoryRequest};
@@ -122,7 +136,7 @@ pub use restart::{RetryWire, reload_confirm_text};
 pub use import::{ImportRequest, RequestId};
 pub(crate) use import::date_parse;
 use mcp::{McpBook, RegistryOp};
-pub use plan::is_plan_tool;
+pub use plan::{entry_keys as plan_entry_keys, is_new_plan_list, is_plan_tool};
 use prompt::{BusyRetry, Dispatch, SendNow, SendOptions};
 use restore::Run;
 pub use restore::RunId;
@@ -311,7 +325,7 @@ pub struct Book {
     pub own_account_chats: BTreeSet<String>,
     /// Browser-open URLs caught before their agent registered, oldest first.
     #[serde(skip)]
-    pub early_browser_opens: VecDeque<(String, String)>,
+    pub early_browser_opens: VecDeque<(String, agents::EarlyBrowserOpen)>,
     /// The app shows native panes, such as an agent's browser tab
     /// (`isTauriContext`). The app sets it once.
     #[serde(skip)]

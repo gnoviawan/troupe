@@ -32,7 +32,7 @@ describe('ToolStrip', () => {
       'pt-1.5',
       'border-l-[0.5px]',
       'border-border',
-      'bg-background'
+      'bg-rail-ground'
     )
   })
 

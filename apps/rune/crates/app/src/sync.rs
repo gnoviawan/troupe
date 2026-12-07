@@ -98,6 +98,12 @@ pub(crate) enum Pending {
     WriteWorkspace(String),
     /// A chat's thread-note record.
     ReadNotes(String),
+    /// A mentioned chat's transcript tail a composer's Send waits on.
+    MentionTranscript {
+        host: crate::composer::Host,
+        seq: u64,
+        member: String,
+    },
     WriteNotes(String),
     /// A session payload the model's history read asked for (`get_session_payload`).
     Payload(Box<model::acp::Effect>),
@@ -394,6 +400,13 @@ impl State {
 
     /// The chat list the host answered: the rail shows it.
     pub(crate) fn chats_listed(&mut self, result: Result<Option<Value>, WsError>) {
+        // In step with the rail's list: a list replaces it, an empty answer clears it, and a
+        // failed or unreadable one keeps it, as it keeps the rows.
+        match &result {
+            Ok(Some(Value::Array(rows))) => self.rail.listed = rows.iter().filter_map(model::acp::index_entry_from_summary).collect(),
+            Ok(None) => self.rail.listed.clear(),
+            _ => {}
+        }
         match result.map(|r| r.map(parse_chat_list)) {
             Ok(Some(Ok((list, namespaces)))) => {
                 for (session_id, namespace) in namespaces {
@@ -834,6 +847,7 @@ impl State {
             }
             Pending::Payload(effect) => self.history_payload_read(*effect, result),
             Pending::ReadNotes(chat) => self.notes_loaded(chat, result),
+            Pending::MentionTranscript { host, seq, member } => self.mention_transcript_read(host, seq, member, result),
             Pending::WriteNotes(chat) => self.notes_written(chat, result),
             Pending::WriteWorkspace(project_id) => {
                 if let Err(e) = result {
