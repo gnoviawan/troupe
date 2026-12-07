@@ -31,7 +31,7 @@ impl Stored {
         };
         let mut ids = std::collections::HashSet::new();
         for record in &mut stored.subscriptions {
-            if record.id.is_empty() || record.device_id.is_empty() || !ids.insert(&record.id) { return Err("PUSH_STORAGE"); }
+            if record.id.is_empty() || record.device_id.is_empty() || !ids.insert(record.id.clone()) { return Err("PUSH_STORAGE"); }
             let payload = troupe_protocol::ws::PushSubscribePayload { subscription: troupe_protocol::ws::PushSubscription { endpoint: record.endpoint.clone(), keys: troupe_protocol::ws::PushKeys { p256dh: record.p256dh.clone(), auth: record.auth.clone() }, expiration_time: None }, origin: record.origin.clone(), hide_content: record.hide_content };
             record.endpoint = validate_canonical(&payload).map_err(|_| "PUSH_STORAGE")?;
         }
