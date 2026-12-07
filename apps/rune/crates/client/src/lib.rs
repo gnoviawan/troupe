@@ -42,3 +42,6 @@ mod reconnect_tests;
 mod terminal_tests;
 #[cfg(test)]
 mod ws_device_tests;
+
+#[cfg(windows)]
+mod device_windows;

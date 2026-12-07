@@ -665,7 +665,10 @@ pub mod native_file {
                 use std::os::unix::fs::OpenOptionsExt;
                 options.mode(0o600);
             }
+            #[cfg(not(windows))]
             let mut out = options.open(&tmp)?;
+            #[cfg(windows)]
+            let mut out = crate::device_windows::create(&tmp)?;
             created = true;
             out.write_all(
                 &serde_json::to_vec(&Value::Object(root.clone()))
