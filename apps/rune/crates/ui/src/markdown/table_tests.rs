@@ -17,6 +17,7 @@ struct S {
     menu_hook: bool,
     menu: Option<TableDownload>,
     copied: Option<String>,
+    streaming: bool,
 }
 
 fn view(s: &S, _cx: &mut Cx<S>) -> El {
@@ -38,7 +39,7 @@ fn view(s: &S, _cx: &mut Cx<S>) -> El {
     if let Some(table) = &s.zoomed {
         table_zoom(t, table, true, &hooks, |s: &mut S| s.zoomed = None, &mut layer);
     }
-    col().key("root").w_full().h_full().child(prose(t, "reply", REPLY, false, &hooks)).children(layer)
+    col().key("root").w_full().h_full().child(prose(t, "reply", REPLY, s.streaming, &hooks)).children(layer)
 }
 
 fn press(rt: &mut Runtime<S>, key: &str) {
@@ -156,4 +157,32 @@ fn a_menu_hook_opens_the_format_menu_on_the_button_that_was_pressed() {
     assert!(menu.drawn.contains(TABLE.trim_end()), "the menu downloads the table as rendered");
     assert!(menu.drawn.contains("[r]: https://example.com/"), "with the reply's reference definitions");
     assert!(rt.state.downloads.is_empty(), "no format downloads before a menu pick");
+}
+
+/// The ink of the glyph inside the button `key`.
+fn glyph_ink(rt: &Runtime<S>, key: &str) -> Option<rune::Color> {
+    let all = rt.elements();
+    let button = all.iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("{key} drawn")).path.clone();
+    all.into_iter().filter(|e| e.path.starts_with(&button) && e.path != button).find_map(|e| e.text_color)
+}
+
+#[test]
+fn a_streaming_tables_actions_are_dimmed_and_inert() {
+    for menu_hook in [false, true] {
+        let clipboard = rune::clipboard::memory();
+        let rt = &mut Runtime::new(S { streaming: true, menu_hook, ..S::default() }, view, (760.0, 1200.0), Env::new(true, 1.0));
+        rt.use_clipboard(&clipboard);
+        for _ in 0..60 {
+            rt.frame(1.0 / 30.0);
+        }
+        let dim = theme::tokens("termul", true).colors.disabled_foreground;
+        for key in ["copy:reply-table-1:table-action", "reply-table-1-download", "table-fullscreen"] {
+            assert_eq!(glyph_ink(rt, key), Some(dim), "{key} is dimmed while the reply streams");
+            press(rt, key);
+        }
+        assert_eq!(clipboard.text(), None, "Copy does nothing while the reply streams");
+        assert_eq!(rt.state.copied, None);
+        assert!(rt.state.downloads.is_empty() && rt.state.menu.is_none(), "Download does nothing while the reply streams");
+        assert_eq!(rt.state.zoomed, None, "View fullscreen does nothing while the reply streams");
+    }
 }

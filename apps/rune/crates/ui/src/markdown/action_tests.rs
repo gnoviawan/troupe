@@ -12,6 +12,7 @@ const REPLY: &str = "```rust\nfn main() {}\n```\n";
 struct S {
     downloads: Vec<Download>,
     copied: Option<String>,
+    reply: String,
 }
 
 fn view(s: &S, _cx: &mut Cx<S>) -> El {
@@ -26,7 +27,7 @@ fn view(s: &S, _cx: &mut Cx<S>) -> El {
         })),
         ..Hooks::default()
     };
-    col().key("root").w_full().h_full().child(prose(t, "md-m1", REPLY, false, &hooks))
+    col().key("root").w_full().h_full().child(prose(t, "md-m1", if s.reply.is_empty() { REPLY } else { &s.reply }, false, &hooks))
 }
 
 fn settle(rt: &mut Runtime<S>) {
@@ -54,7 +55,7 @@ fn a_code_block_download_saves_its_source_as_a_file_in_its_language() {
     press(rt, "code-download-md-m1-seg0-0");
     assert_eq!(rt.state.downloads.len(), 1);
     let file = &rt.state.downloads[0];
-    assert_eq!((file.filename.as_str(), file.mime.as_str()), ("file.rs", "text/plain;charset=utf-8"));
+    assert_eq!((file.filename.as_str(), file.mime.as_str()), ("file.rust", "text/plain;charset=utf-8"));
     assert_eq!(file.contents, "fn main() {}");
 }
 
@@ -73,14 +74,13 @@ fn copy_shows_the_copied_tick_after_copying() {
 }
 
 #[test]
-fn code_download_extensions_match_their_language_aliases() {
-    use super::language_extensions::extension;
-    assert_eq!(extension("rust"), "rs");
-    assert_eq!(extension("javascript"), "js");
-    assert_eq!(extension("typescript"), "ts");
-    assert_eq!(extension("shellsession"), "sh");
-    assert_eq!(extension("codeowners"), "CODEOWNERS");
-    assert_eq!(extension("text"), "txt");
-    assert_eq!(extension(""), "txt");
-    assert_eq!(extension("not-a-language"), "txt");
+fn a_code_block_download_names_the_file_after_its_fence_language() {
+    // Troupe's `CodeDownloadAction`: `language && language !== 'text' ? language : 'txt'`.
+    for (fence, name) in [("rust", "file.rust"), ("tsx", "file.tsx"), ("text", "file.txt"), ("", "file.txt")] {
+        let reply = format!("```{fence}\nx\n```\n");
+        let rt = &mut Runtime::new(S { reply, ..S::default() }, view, (760.0, 800.0), Env::new(true, 1.0));
+        settle(rt);
+        press(rt, "code-download-md-m1-seg0-0");
+        assert_eq!(rt.state.downloads.iter().map(|d| d.filename.as_str()).collect::<Vec<_>>(), [name], "```{fence}");
+    }
 }

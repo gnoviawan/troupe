@@ -13,7 +13,6 @@
 mod chips;
 mod fences;
 mod highlight;
-mod language_extensions;
 mod links;
 mod rendered;
 mod segments;
@@ -335,14 +334,17 @@ pub(crate) fn copies<S: 'static>(text: String) -> impl Fn(&mut S, &mut rune::Tx)
 }
 
 /// A Copy action with the web client's Copied tick: the glyph cross-fades to a success Check
-/// and the label reads Copied while `hooks.copied` says the key is fresh.
+/// and the label reads Copied while `hooks.copied` says the key is fresh. A `disabled` Copy
+/// (a streaming reply) is dimmed and inert, as the web client's `disabled={isAnimating}`.
 pub(crate) fn copy_button<S: 'static>(t: &'static Tokens, size: IconActionSize, key: &str, text: String, hooks: &Hooks<S>, disabled: bool) -> El {
+    if disabled {
+        return IconActionButton::new(&i::COPY, "Copy").size(size).disabled(true).build(t).key(format!("{key}-action"));
+    }
     let copied = hooks.copied.as_ref().is_some_and(|copied| copied(key));
     let (glyph, state, ink) = if copied { (&i::CHECK, "copied", t.colors.success) } else { (&i::COPY, "copy", t.colors.muted_foreground) };
     let label = if copied { "Copied" } else { "Copy" };
     let button = IconActionButton::new(glyph, label)
         .size(size)
-        .disabled(disabled)
         .icon_element(icon_swap_hover(glyph, state, 14.0, ink, (!copied).then_some(t.colors.foreground)))
         .build(t)
         .key(format!("{key}-action"));
@@ -368,7 +370,8 @@ fn code_card<S: 'static>(
     hooks: &Hooks<S>,
 ) -> El {
     let c = &t.colors;
-    let ext = language_extensions::extension(language);
+    // Troupe's `CodeDownloadAction`: the fence language itself is the extension.
+    let ext = if language.is_empty() || language == "text" { "txt" } else { language };
     let download = IconActionButton::new(&i::DOWNLOAD, "Download")
         .size(IconActionSize::Sm)
         .disabled(open)

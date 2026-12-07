@@ -96,6 +96,9 @@ pub fn table_markdown(src: &str) -> String {
 fn download_button<S: 'static>(t: &'static Tokens, size: IconActionSize, drawn: &str, hooks: &Hooks<S>, key: &str, disabled: bool) -> El {
     let trigger = format!("{key}-download");
     let button = IconActionButton::new(&i::DOWNLOAD, "Download table").size(size).disabled(disabled).build(t).key(trigger.clone());
+    if disabled {
+        return button;
+    }
     if let Some(open) = hooks.on_table_download_menu.clone() {
         let menu = TableDownload { key: trigger, drawn: drawn.to_owned() };
         return button.on_press(move |s: &mut S| open(s, menu.clone()));
@@ -121,15 +124,13 @@ pub(super) fn framed<S: 'static>(t: &'static Tokens, src: &str, drawn: &str, liv
     let edge = c.border.alpha(0.4);
     let zoom = hooks.on_table_zoom.clone();
     let zoomed = ZoomedTable { src: src.to_owned(), drawn: drawn.to_owned() };
+    let fullscreen = IconActionButton::new(&i::MAXIMIZE2, "View fullscreen").size(IconActionSize::Sm).disabled(disabled).build(t).key("table-fullscreen");
+    // A streaming table's actions are dimmed and inert (`disabled={isAnimating}`).
+    let fullscreen = if disabled { fullscreen } else { fullscreen.on_press(move |s: &mut S| zoom(s, zoomed.clone())) };
     let buttons = vec![
         super::copy_button(t, IconActionSize::Sm, &format!("copy:{key}:table"), src.to_owned(), hooks, disabled),
         download_button(t, IconActionSize::Sm, drawn, hooks, key, disabled),
-        IconActionButton::new(&i::MAXIMIZE2, "View fullscreen")
-            .size(IconActionSize::Sm)
-            .disabled(disabled)
-            .build(t)
-            .key("table-fullscreen")
-            .on_press(move |s: &mut S| zoom(s, zoomed.clone())),
+        fullscreen,
     ];
     col()
         .w_full()
