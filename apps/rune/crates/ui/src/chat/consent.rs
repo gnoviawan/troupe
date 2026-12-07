@@ -64,7 +64,7 @@ pub fn option_label(option: &str, action: &str, file: bool) -> &'static str {
 }
 
 /// The card for `ticket`, from `agent`; `answer` sends the pressed option. Until `armed`
-/// (`useConsentArmed`) the answers are disabled and take no press.
+/// (`useConsentArmed`) the answers are disabled and a press on one does nothing.
 pub fn card<S: 'static>(t: &'static Tokens, ticket: &Value, agent: &str, phone: bool, armed: bool, answer: fn(&mut S, String, String)) -> El {
     let c = &t.colors;
     let request = s(ticket, "requestId").unwrap_or_default().to_owned();
@@ -136,7 +136,9 @@ pub fn card<S: 'static>(t: &'static Tokens, ticket: &Value, agent: &str, phone: 
         };
         let button = b.disabled(!armed).build(t).key(format!("browser-consent-{option}")).radius(8.0).px(12.0);
         if !armed {
-            return button;
+            // Takes the press and does nothing, as a disabled button does, so it never falls
+            // through to what is under the card.
+            return button.on_press(|_: &mut S| {});
         }
         let (request, option) = (request.clone(), option.clone());
         button.on_press(move |s: &mut S| answer(s, request.clone(), option.clone()))

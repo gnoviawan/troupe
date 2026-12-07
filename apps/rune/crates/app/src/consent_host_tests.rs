@@ -10,12 +10,10 @@ use crate::State;
 use crate::chat_strips_tests::{chat, sent, set};
 use crate::tests::{arm_consents, present, tap};
 
-/// One arming poll at the current time, as the app's poll runs after a frame.
+/// One arming poll at the current time, as the app's poll runs after a frame; the view draws
+/// again only when the poll says so.
 fn arm_poll(rt: &mut Runtime<State>) {
-    rt.update_if(|s, _| {
-        s.consent_arm_tick(s.now);
-        true
-    });
+    rt.update_if(|s, _| s.consent_arm_tick(s.now).0);
     rt.frame(0.016);
 }
 
@@ -91,16 +89,18 @@ fn a_comu_answer_pressed_before_the_card_armed_sends_nothing() {
 }
 
 #[test]
-fn the_corner_copy_waits_again_when_an_overlay_hands_it_the_card() {
+fn the_corner_copy_waits_again_when_its_chat_leaves_the_screen() {
     let mut rt = chat();
     comu_ticket(&mut rt, "chat-1", "host:comu-10");
     arm_consents(&mut rt);
+    assert!(rt.state.consent_armed("host:comu-10"), "the chat's card armed");
     set(&mut rt, |s| {
-        s.overlays.open(crate::rail::NEW_PROJECT);
+        s.install_chat("chat-2", json!({ "agentId": "agent-1", "turnActive": false, "projectId": "p-a", "cwd": "/w/alpha" }));
+        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-2".into(), None));
     });
-    assert!(present(&rt, "comu-consent-corner-host:comu-10"), "the corner shows the card above the overlay");
-    assert!(!present(&rt, "comu-consent-host:comu-10"), "the chat hides its card while an overlay covers it");
     arm_poll(&mut rt);
+    assert!(!present(&rt, "comu-consent-host:comu-10"), "chat-1 is behind chat-2's tab");
+    assert!(present(&rt, "comu-consent-corner-host:comu-10"), "the corner hosts chat-1's card");
     tap(&mut rt, "comu-consent-corner-allow_session");
     assert!(sent(&rt.state, WsRequestType::RespondPermission).is_empty(), "the corner card just appeared: nothing sent");
     rt.update_if(|s, _| {
@@ -114,6 +114,23 @@ fn the_corner_copy_waits_again_when_an_overlay_hands_it_the_card() {
         sent(&rt.state, WsRequestType::RespondPermission),
         [json!({ "agentId": "agent-1", "requestId": "host:comu-10", "optionId": "allow_session" })]
     );
+}
+
+#[test]
+fn an_overlay_hands_the_card_to_the_corner_which_waits_again() {
+    let mut rt = chat();
+    comu_ticket(&mut rt, "chat-1", "host:comu-13");
+    arm_consents(&mut rt);
+    set(&mut rt, |s| {
+        s.overlays.open(crate::rail::NEW_PROJECT);
+    });
+    // The poll the overlay's first frame wakes: the chats draw again without their card.
+    arm_poll(&mut rt);
+    assert!(present(&rt, "comu-consent-corner-host:comu-13"), "the corner shows the card above the overlay");
+    assert!(!present(&rt, "comu-consent-host:comu-13"), "the chat hides its card while an overlay covers it");
+    assert!(!rt.state.consent_armed(&crate::consent_host::corner_key("host:comu-13")), "the corner's copy is new: it waits");
+    arm_consents(&mut rt);
+    assert!(rt.state.consent_armed(&crate::consent_host::corner_key("host:comu-13")), "then it arms");
 }
 
 #[test]

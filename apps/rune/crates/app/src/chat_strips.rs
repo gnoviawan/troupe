@@ -58,6 +58,8 @@ pub struct StripsUi {
     pub(crate) corner_drawn: std::cell::RefCell<Vec<String>>,
     /// Whether an overlay covered the workspace in the last view (`useInterfaceOverlayOpen`).
     pub(crate) overlay_drawn: std::cell::Cell<bool>,
+    /// `overlay_drawn` as the last arming poll saw it: a flip redraws the chats' cards.
+    pub(crate) overlay_seen: bool,
     /// Consent cards drawn before the arming poll saw them, which woke the window once.
     pub(crate) consent_woke: std::cell::RefCell<BTreeSet<String>>,
     /// Every HTTP call sent, for the tests.

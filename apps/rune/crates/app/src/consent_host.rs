@@ -3,7 +3,8 @@
 //! `useConsentArmed` (`browser/consent-intent.ts`): every consent card's answers (the browser
 //! strip, the in-chat browser card and the Computer Use card) take presses only a moment
 //! after the card showed, per request ([`model::consent_arm`]). An unarmed button is drawn
-//! disabled and has no press handler; the answer paths check again.
+//! disabled and its press does nothing (it never falls through to what is under the card); the
+//! answer paths check again.
 //!
 //! `ComuConsentCardHost` (`comu/ComuConsentCardHost.tsx`): a pending Computer Use ticket whose
 //! chat did not draw its card this frame (`ChatUi::drawn`: the chat is not on screen, or it is
@@ -85,8 +86,9 @@ impl State {
         shown
     }
 
-    /// Notes the consent cards that showed since the last poll. Returns whether one armed (its
-    /// buttons draw again) and when the next one arms.
+    /// Notes the consent cards that showed since the last poll. Returns whether the view must
+    /// draw again (a card armed, or an overlay came or went, which moves the Computer Use cards
+    /// between the chats and the corner) and when the next card arms.
     pub(crate) fn consent_arm_tick(&mut self, now: f64) -> (bool, Option<f64>) {
         let shown = self.consent_cards_shown();
         let (armed, next) = self.strips.arming.track(shown, now);
@@ -95,7 +97,9 @@ impl State {
         if armed {
             log::debug!("[consent] a consent card armed");
         }
-        (armed, next)
+        let overlay = self.strips.overlay_drawn.get();
+        let flipped = overlay != std::mem::replace(&mut self.strips.overlay_seen, overlay);
+        (armed || flipped, next)
     }
 
     /// An answer pressed on a Computer Use card: ignored until the card armed.
