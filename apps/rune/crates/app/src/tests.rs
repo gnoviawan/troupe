@@ -235,8 +235,8 @@ fn failed(call: u64) -> Output {
     }
 }
 
-/// Alpha selected and shown, every read `begin` sent answered (calls 1 to 6): its workspace
-/// record is read with call 7 and its terminals with call 8.
+/// Alpha selected and shown, every read `begin` sent answered (calls 1 to 7): its workspace
+/// record is read with call 8 and its terminals with call 9.
 pub(crate) fn showing_alpha() -> State {
     let mut s = connected();
     s.apply(read_reply(2, json!("p-a")));
@@ -304,7 +304,7 @@ fn a_failed_workspace_write_is_sent_again_with_the_same_value() {
     s.apply(read_reply(9, Value::Null));
     s.persist_workspace();
     assert_eq!(s.workspace_writes(), ["p-a"]);
-    s.apply(failed(9));
+    s.apply(failed(10));
     s.workspace.revision += 1;
     s.persist_workspace();
     assert_eq!(s.workspace_writes(), ["p-a"], "the same record goes out again");

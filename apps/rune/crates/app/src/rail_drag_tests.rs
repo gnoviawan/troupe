@@ -20,9 +20,9 @@ fn desktop() -> Runtime<State> {
         { "sessionId": "chat-q", "projectId": "__unassigned__", "kind": "quick", "title": "Quick one", "lastActivityAt": 0.0 }
     ]);
     s.apply(Output::Reply { call: 6, result: Ok(Some(chats)) });
-    // Alpha's records (calls 7 and 8): none saved, so a fresh tree shows.
-    s.apply(Output::Reply { call: 7, result: Ok(None) });
+    // Alpha's records (calls 8 and 9): none saved, so a fresh tree shows.
     s.apply(Output::Reply { call: 8, result: Ok(None) });
+    s.apply(Output::Reply { call: 9, result: Ok(None) });
     assert_eq!(s.workspace.project(), Some("p-a"));
     s.workspace.step(WorkspaceEvent::AddEditorTab("/w/alpha/a.md".into(), None));
     let mut rt = runtime_with(s, (1280.0, 800.0));
@@ -257,8 +257,8 @@ fn a_placement_before_the_workspace_record_loads_changes_nothing() {
     s.open_chat_in_split("chat-1");
     assert_eq!(s.workspace.root(), &before, "the placeholder tree is untouched");
     assert!(s.toasts.visible().is_empty(), "not another project's chat: no toast");
-    s.apply(Output::Reply { call: 7, result: Ok(None) });
     s.apply(Output::Reply { call: 8, result: Ok(None) });
+    s.apply(Output::Reply { call: 9, result: Ok(None) });
     assert!(s.workspace_settled());
     assert!(store::find_pane_containing_tab(s.workspace.root(), "chat-chat-1").is_none(), "nothing was placed");
     s.open_chat_placed("chat-1", &first_pane_of(&s), Position::Center, "pane-dnd");
@@ -296,8 +296,8 @@ fn a_drag_from_the_chat_peek_closes_it_but_keeps_its_row_until_the_drop() {
     let mut s = crate::tests::showing_alpha();
     let chat = json!({ "sessionId": "chat-1", "projectId": "p-a", "title": "First", "lastActivityAt": 0.0 });
     s.apply(Output::Reply { call: 6, result: Ok(Some(json!([chat]))) });
-    s.apply(Output::Reply { call: 7, result: Ok(None) });
     s.apply(Output::Reply { call: 8, result: Ok(None) });
+    s.apply(Output::Reply { call: 9, result: Ok(None) });
     s.layout.record.rail_expanded = false;
     s.workspace.step(WorkspaceEvent::AddEditorTab("/w/alpha/a.md".into(), None));
     let mut rt = runtime_with(s, (1280.0, 800.0));
@@ -351,8 +351,8 @@ fn a_drag_from_an_expanded_chat_peek_keeps_a_row_past_the_first_few_until_the_dr
         .map(|i| json!({ "sessionId": format!("chat-{i}"), "projectId": "p-a", "title": format!("Chat {i}"), "lastActivityAt": 100.0 - f64::from(i) }))
         .collect();
     s.apply(Output::Reply { call: 6, result: Ok(Some(json!(chats))) });
-    s.apply(Output::Reply { call: 7, result: Ok(None) });
     s.apply(Output::Reply { call: 8, result: Ok(None) });
+    s.apply(Output::Reply { call: 9, result: Ok(None) });
     s.layout.record.rail_expanded = false;
     s.workspace.step(WorkspaceEvent::AddEditorTab("/w/alpha/a.md".into(), None));
     let mut rt = runtime_with(s, (1280.0, 800.0));

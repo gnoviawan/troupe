@@ -37,8 +37,8 @@ fn ssh_workspace() -> Runtime<State> {
     let mut s = showing_alpha();
     let chat = json!({ "sessionId": "chat-1", "projectId": "p-a", "title": "How does the web client decide", "lastActivityAt": 0.0 });
     s.apply(Output::Reply { call: 6, result: Ok(Some(json!([chat]))) });
-    s.apply(read_reply(7, Value::Null));
     s.apply(read_reply(8, Value::Null));
+    s.apply(read_reply(9, Value::Null));
     s.install_new_chat("chat-0", "agent-1");
     s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-0".into(), None));
     s.ssh.model.set_profiles(hosts());
