@@ -84,3 +84,16 @@ fn p1b_unsafe_storage_is_rejected() {
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
     assert_eq!(Stored::load(dir.path(), auth.host().generation).err(), Some("PUSH_STORAGE"));
 }
+#[test]
+fn p1b_owner_can_update_and_remove_subscription() {
+    let (dir, auth, principal) = fixture();
+    let mut service = Subscriptions::default();
+    let id = service.subscribe(&auth, &principal, valid("https://8.8.8.8/push")).unwrap();
+    let mut updated = valid("https://8.8.8.8/push");
+    updated.hide_content = false;
+    assert_eq!(service.subscribe(&auth, &principal, updated).unwrap(), id);
+    assert!(!Stored::load(dir.path(), auth.host().generation).unwrap().subscriptions[0].hide_content);
+    service.unsubscribe(&auth, &principal, &id).unwrap();
+    assert_eq!(Stored::load(dir.path(), auth.host().generation).unwrap().subscriptions.len(), 0);
+    assert_eq!(service.unsubscribe(&auth, &principal, &id), Err("PUSH_NOT_FOUND"));
+}
