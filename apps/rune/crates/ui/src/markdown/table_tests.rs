@@ -110,6 +110,16 @@ fn table_download_keeps_empty_edge_cells_in_their_columns() {
 }
 
 #[test]
+fn table_download_keeps_empty_single_column_rows() {
+    let header = "| |\n| --- |\n| value |\n";
+    assert_eq!(super::table::table_csv(header), "\u{FEFF}\nvalue");
+    assert_eq!(super::table::table_markdown(header), "|  |\n| --- |\n| value |");
+    let body = "| H |\n| --- |\n| |\n| v |\n";
+    assert_eq!(super::table::table_csv(body), "\u{FEFF}H\n\nv");
+    assert_eq!(super::table::table_markdown(body), "| H |\n| --- |\n|  |\n| v |");
+}
+
+#[test]
 fn a_tab_inside_a_cells_code_stays_in_its_cell() {
     let src = "| A | B |\n| --- | --- |\n| `x\ty` | z |\n";
     assert_eq!(super::table::table_csv(src), "\u{FEFF}A,B\nx\ty,z");

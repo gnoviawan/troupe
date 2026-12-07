@@ -37,9 +37,13 @@ pub(super) const CELL_BREAK: char = '\u{f0000}';
 /// cell survives trimming and a tab in the cell's own text stays inside its cell.
 pub(super) const CELL_SPLIT: char = '\u{f0001}';
 
+/// The start of a table row while the table is extracted: a private-use sentinel before its
+/// first cell, so a row whose cells are all empty still has a line of its own.
+pub(super) const CELL_ROW: char = '\u{f0002}';
+
 fn rendered_text_with_cell_breaks(raw: &str, cell_break: Option<char>) -> Rendered {
     let src = agent_prose(raw, false);
-    let mut out = Out { cell_sep: if cell_break.is_some() { CELL_SPLIT } else { '\t' }, ..Out::default() };
+    let mut out = Out { cell_sep: if cell_break.is_some() { CELL_SPLIT } else { '\t' }, row_mark: cell_break.map(|_| CELL_ROW), ..Out::default() };
     let mut depth = 0usize;
     let (mut top_blocks, mut code_blocks, mut in_code, mut in_image, mut in_cell) = (0usize, 0usize, 0usize, 0usize, 0usize);
     let mut outside_code = false;
@@ -109,6 +113,8 @@ struct Out {
     breaks: usize,
     cell: bool,
     cell_sep: char,
+    /// Table extraction's row sentinel, written before a row's first cell.
+    row_mark: Option<char>,
 }
 
 impl Out {
@@ -117,11 +123,15 @@ impl Out {
         self.cell = false;
     }
 
-    /// A table cell after the first in its row starts after a tab.
+    /// A table cell after the first in its row starts after a tab; while a table is
+    /// extracted, the first starts after the row sentinel.
     fn cell(&mut self) {
         if self.cell {
             self.flush();
             self.text.push(self.cell_sep);
+        } else if let Some(mark) = self.row_mark {
+            self.flush();
+            self.text.push(mark);
         }
         self.cell = true;
     }
