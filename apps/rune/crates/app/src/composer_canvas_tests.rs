@@ -9,7 +9,6 @@ use troupe_protocol::ws::WsRequestType;
 use ui::canvas::{Effect, Phase, Then};
 use ui::composer::Pill;
 use ui::composer::field::{put_pill, trigger};
-use ui::composer::menu::Row;
 
 use crate::State;
 use crate::composer::{Host, Launched};
@@ -192,4 +191,114 @@ fn a_missing_layer_or_a_closed_canvas_is_named_on_the_wire() {
     let sent = prompts(&s);
     assert_eq!(sent.len(), 1, "no canvas open: the send goes at once");
     assert_eq!(texts(&sent[0]), ["tweak (canvas: Foundation, details unavailable: the canvas is not open [troupe-canvas:7]) darker"]);
+}
+
+/// Closes the project's canvas: the host's unmount and its reply.
+fn close_canvas(s: &mut State) {
+    s.canvases.unmount(PROJECT, true);
+    let _ = s.canvases.take_effects();
+    s.canvases.replied(PROJECT, Then::Close { mount_seq: 4, discard: true }, Ok(json!({})), 3_000.0);
+    let _ = s.canvases.take_effects();
+    assert!(!s.canvases.is_ready(PROJECT), "the canvas is closed");
+}
+
+fn notice(s: &State, host: &Host) -> Option<String> {
+    s.menu_view(host).and_then(|m| m.sections.first().and_then(|x| x.notice.clone()))
+}
+
+/// The panel read again before its first read came back: the older reply is dropped, so it
+/// never replaces the newer page.
+#[test]
+fn a_reply_for_a_superseded_listing_is_dropped() {
+    let (mut s, host) = chat(true);
+    pick(&mut s, &host, "Canvas");
+    let first = to_editor(&mut s)[0].1;
+    s.read_canvas_listing(&host);
+    let second = to_editor(&mut s)[0].1;
+    reply(&mut s, second, r#"{"currentPage":1,"selection":[],"pages":[{"id":1,"name":"p","children":[{"id":30,"name":"Newer","type":"FRAME","width":1,"height":1}]}]}"#);
+    assert_eq!(labels(&s, &host), ["Newer"]);
+    reply(&mut s, first, DOCUMENT);
+    assert_eq!(labels(&s, &host), ["Newer"], "the superseded read changes nothing");
+    assert!(to_editor(&mut s).is_empty(), "and looks nothing up");
+}
+
+/// The canvas closed while its panel is open: the panel says the read failed instead of
+/// loading for ever.
+#[test]
+fn a_canvas_closed_under_its_open_panel_is_not_loading() {
+    let (mut s, host) = chat(true);
+    pick(&mut s, &host, "Canvas");
+    assert_eq!(notice(&s, &host).as_deref(), Some("Loading…"));
+    close_canvas(&mut s);
+    assert_eq!(notice(&s, &host).as_deref(), Some("Couldn't read the canvas"));
+}
+
+/// The inspect came back after the canvas closed, with a selected layer to look up: the
+/// listing fails at once, so no deadline is left expired with nothing to answer it.
+#[test]
+fn a_listing_whose_lookups_cannot_start_fails() {
+    let (mut s, host) = chat(true);
+    pick(&mut s, &host, "Canvas");
+    let inspect = to_editor(&mut s)[0].1;
+    s.canvases.editor_messages(PROJECT, &[json!({ "id": inspect, "ok": true, "result": DOCUMENT, "mountSeq": 4 })], 2_000.0);
+    close_canvas(&mut s);
+    s.drain_canvas_mentions(crate::editor_host::epoch_ms());
+    assert_eq!(s.canvas_mention_due(), None, "nothing waits");
+    s.read_canvas_listing(&host);
+    assert_eq!(notice(&s, &host).as_deref(), Some("Couldn't read the canvas"));
+}
+
+/// The draft changed while the layer was read: nothing goes, and the read is not kept for a
+/// later Send of the same text, which reads the canvas again.
+#[test]
+fn a_draft_changed_during_the_read_drops_it() {
+    let (mut s, host) = chat(true);
+    with_pill(&mut s, &host, &["20"]);
+    s.composer_send(&host);
+    let call = to_editor(&mut s)[0].1;
+    let before = s.draft(&host).expect("draft").edit.clone();
+    s.draft_mut(&host).edit.insert("!");
+    reply(&mut s, call, r#"{"id":20,"name":"Old","type":"FRAME","width":1,"height":1}"#);
+    assert!(prompts(&s).is_empty(), "the edited draft is not sent");
+    s.draft_mut(&host).edit = before;
+    s.composer_send(&host);
+    assert_eq!(to_editor(&mut s).len(), 1, "the same text reads the canvas again");
+    assert!(prompts(&s).is_empty());
+}
+
+/// A file attached while the layer was read: no Send goes by itself; another Send takes it.
+#[test]
+fn an_attachment_added_during_the_read_stops_the_resume() {
+    let (mut s, host) = chat(true);
+    with_pill(&mut s, &host, &["20"]);
+    s.composer_send(&host);
+    let call = to_editor(&mut s)[0].1;
+    s.attach_files(&host, vec![crate::composer_attach::ReadFile { name: "a.md".into(), mime: None, size: 2, bytes: b"hi".to_vec() }]);
+    let attached = s.draft(&host).map_or(0, |d| d.attachments.len());
+    reply(&mut s, call, r#"{"id":20,"name":"Old","type":"FRAME","width":1,"height":1}"#);
+    assert!(prompts(&s).is_empty(), "nothing goes without another Send");
+    assert_eq!(s.draft(&host).map(|d| d.attachments.len()), Some(attached), "the draft keeps it");
+}
+
+/// Retry reads the mentioned layers again, as `retryWireBlocks` does, and sends their outline.
+#[test]
+fn retry_reads_the_mentioned_layers_again() {
+    let (mut s, _) = chat(true);
+    let pill = Pill::Canvas { label: "Foundation".into(), ids: vec!["20".into()] }.token();
+    let message = serde_json::from_value(json!({
+        "id": "turn:t0", "role": "user", "blocks": [{ "type": "text", "text": format!("tweak {pill}") }], "streaming": false, "timestamp": 1.0
+    }))
+    .expect("a message");
+    s.chat.acp.messages.entry("chat-1".into()).or_default().push(message);
+    assert!(s.can_offer_retry("chat-1"));
+    s.retry_last_turn("chat-1");
+    assert!(prompts(&s).is_empty(), "Retry waits for the layer");
+    let call = to_editor(&mut s);
+    assert_eq!(call.len(), 1);
+    reply(&mut s, call[0].1, r#"{"id":20,"name":"ds4a / Components","type":"SECTION","width":80,"height":400}"#);
+    let sent = prompts(&s);
+    assert_eq!(sent.len(), 1, "Retry goes once the layer is read");
+    let blocks = texts(&sent[0]);
+    assert_eq!(blocks[0], "tweak (canvas: Foundation [troupe-canvas:20])", "an open canvas is not called closed");
+    assert!(blocks.iter().any(|b| b.starts_with("<troupe-canvas ids=\"20\"")), "{blocks:?}");
 }

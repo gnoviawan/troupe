@@ -86,6 +86,11 @@ impl State {
             return;
         }
         let token_text = self.draft(host).map(|d| field::doc_of(&d.edit).display_text()).unwrap_or_default();
+        // The canvas first: its reads keep their result, while taking the mentioned chats'
+        // contexts uses them up, so they must not be taken for a send that still waits.
+        if self.canvas_waiting(host, &token_text) {
+            return;
+        }
         let chats = match self.mention_contexts(host, &token_text) {
             crate::composer_mention_contexts::MentionContexts::Ready(chats) => chats,
             crate::composer_mention_contexts::MentionContexts::Waiting => return,

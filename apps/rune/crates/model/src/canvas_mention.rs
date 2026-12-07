@@ -43,8 +43,10 @@ impl CanvasRef {
     }
 }
 
+/// A node id: a u64 in its canonical decimal form, so it can be written as a raw JSON number
+/// (`012` or a value past `u64::MAX` would make the params invalid or change the id).
 fn is_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 20 && id.bytes().all(|b| b.is_ascii_digit())
+    id.bytes().all(|b| b.is_ascii_digit()) && id.parse::<u64>().is_ok_and(|n| n.to_string() == id)
 }
 
 fn is_control(c: char) -> bool {
@@ -226,7 +228,10 @@ pub fn is_envelope(text: &str) -> bool {
     let Some(rest) = text.strip_prefix("<troupe-canvas ids=\"") else { return false };
     let Some((ids, rest)) = rest.split_once('"') else { return false };
     let attrs_ok = !ids.is_empty() && ids.split(',').all(is_id) && rest.starts_with(" label=\"");
-    let head_ok = rest.split_once('\n').is_some_and(|(head, _)| head.ends_with("\">") && !head[8..head.len() - 2].contains('"'));
+    // A head too short to hold ` label="…">` is no envelope (a checked slice, never a panic).
+    let head_ok = rest
+        .split_once('\n')
+        .is_some_and(|(head, _)| head.ends_with("\">") && head.get(8..head.len() - 2).is_some_and(|label| !label.contains('"')));
     attrs_ok && head_ok && text.ends_with(&format!("\n{CLOSE_TAG}"))
 }
 

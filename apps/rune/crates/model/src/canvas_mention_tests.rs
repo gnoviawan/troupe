@@ -38,6 +38,15 @@ fn a_non_numeric_id_or_an_empty_label_is_no_token() {
     assert_eq!(normalize_ids(&[" 3", "3", "x", "4"]), ["3", "4"], "trimmed, deduplicated, digits only");
 }
 
+/// An id is written into `node.get` as a raw JSON number: only a canonical u64 passes.
+#[test]
+fn an_id_must_be_a_canonical_u64() {
+    assert_eq!(normalize_ids(&["012", "18446744073709551616", "18446744073709551615", "0"]), ["18446744073709551615", "0"]);
+    assert_eq!(decode("Hero\u{1F}012"), None, "a leading zero is no id");
+    let params = node_params("18446744073709551615", 0, &MENU_FIELDS);
+    assert_eq!(parse(&params)["id"].as_u64(), Some(u64::MAX), "the largest id stays exact");
+}
+
 #[test]
 fn the_wire_label_names_the_ids_and_why_details_are_missing() {
     assert_eq!(wire_label(&card(), None), "(canvas: Button and Card [troupe-canvas:42])");
@@ -72,6 +81,13 @@ fn the_envelope_stays_whole_and_reads_as_one() {
     assert_eq!(tricky.matches("</troupe-canvas>").count(), 1);
     assert!(is_envelope(&tricky));
     assert!(!is_envelope("<troupe-canvas ids=\"x\" label=\"a\">\nbody\n</troupe-canvas>"));
+}
+
+/// Malformed heads shorter than ` label="…">` are no envelope, never a panic.
+#[test]
+fn a_short_malformed_head_is_no_envelope() {
+    assert!(!is_envelope("<troupe-canvas ids=\"42\"\">\n</troupe-canvas>"));
+    assert!(!is_envelope("<troupe-canvas ids=\"42\" label=\">\n</troupe-canvas>"));
 }
 
 fn envelope_of_close() -> String {

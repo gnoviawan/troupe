@@ -530,6 +530,8 @@ pub fn mention_sections(
     let has_root = root.is_some();
     let root = root.unwrap_or_default();
     match panel {
+        // The canvas closed while its panel is open: no read can finish, so say it failed.
+        Panel::Canvas if canvas.is_none() => vec![Section { heading: None, notice: Some(CANVAS_ERROR.to_owned()), items: Vec::new() }],
         Panel::Canvas => canvas_sections(canvas.flatten(), filter),
         Panel::Conversations => {
             let items: Vec<Item> = filter_chats(chats, filter).map(chat_item).collect();

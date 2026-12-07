@@ -682,6 +682,11 @@ impl State {
         if !self.notes_ready_for(session, &token_text) {
             return;
         }
+        // The canvas first: its reads keep their result, while taking the mentioned chats'
+        // contexts uses them up, so they must not be taken for a send that still waits.
+        if self.canvas_waiting(host, &token_text) {
+            return;
+        }
         let chats = match self.mention_contexts(host, &token_text) {
             MentionContexts::Ready(chats) => chats,
             MentionContexts::Waiting => return,
