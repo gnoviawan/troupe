@@ -5,13 +5,13 @@ pub(super) async fn handle_push(id: String, request: &str, payload: &Value, env:
     let Some(auth) = env.remote_auth() else { return WsReply::err_with_code(id, "AUTH_UNAVAILABLE", "device registry unavailable"); };
     let Some(principal) = env.principal.get() else { return WsReply::err_with_code(id, "AUTH_NOT_A_DEVICE", "device principal required"); };
     let result = (|| -> Result<Value, &'static str> {
-        crate::web::push::subscriptions::authorize(&auth, principal)?;
+        let device_id = crate::web::push::subscriptions::authorize(&auth, principal)?;
         if serde_json::to_vec(payload).map_err(|_| "PUSH_INVALID")?.len() > 8192 { return Err("PUSH_TOO_LARGE"); }
         match request {
             "push.config" => {
                 let _: PushConfigPayload = serde_json::from_value(payload.clone()).map_err(|_| "PUSH_INVALID")?;
                 let registry = auth.registry.read();
-                let device = registry.devices.iter().find(|device| device.id == principal.device_id()).ok_or("DEVICE_REVOKED")?;
+                let device = registry.devices.iter().find(|device| device.id == device_id).ok_or("DEVICE_REVOKED")?;
                 if device.revoked { return Err("DEVICE_REVOKED"); }
                 match device.approval {
                     crate::web::auth::registry::Approval::Approved => {},

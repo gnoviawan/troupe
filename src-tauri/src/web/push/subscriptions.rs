@@ -49,8 +49,9 @@ impl Stored {
     }
 }
 pub fn authorize(auth: &RemoteAuth, principal: &DevicePrincipal) -> Result<String> {
-    if let Some((code, _)) = state_refusal(auth.live_state(principal.device_id())) { return Err(code); }
-    Ok(principal.device_id().into())
+    let (device_id, _, _) = principal.signed_device().ok_or("AUTH_NOT_A_DEVICE")?;
+    if let Some((code, _)) = state_refusal(auth.live_state(device_id)) { return Err(code); }
+    Ok(device_id.into())
 }
 pub fn validate(payload: &troupe_protocol::ws::PushSubscribePayload) -> Result<()> {
     let subscription = &payload.subscription;
