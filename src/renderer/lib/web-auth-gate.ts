@@ -244,3 +244,15 @@ export function useWebAuthGateOk(): boolean {
 export function flagDeviceWaiting(): void {
   setState({ status: 'waiting' })
 }
+
+/**
+ * A pending device completed a fresh credential authenticate. This is the only
+ * path back from `waiting` to `ok`: approval by itself is not enough until the
+ * replacement socket proves the credential.
+ */
+export function flagDeviceAuthenticated(): void {
+  if (gateState.status !== 'waiting') return
+  probeInFlight = false
+  probeGeneration += 1
+  setState({ status: 'ok', submitting: false })
+}

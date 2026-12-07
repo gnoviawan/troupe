@@ -5,7 +5,7 @@ import {
   pollDeviceApproval
 } from '../device-auth'
 import { type DeviceChallenge, deviceSecurityState } from '../device-credential'
-import { flagDeviceWaiting } from '../web-auth-gate'
+import { flagDeviceAuthenticated, flagDeviceWaiting } from '../web-auth-gate'
 /**
  * Web/server ACP transport (Story 1.6): the multiplexed `/ws` client —
  * request/reply by `id`, events with `seq` dedup + gap-fill, cursor
@@ -3453,6 +3453,7 @@ export class WsAcpTransport implements AcpTransport {
     historyMode?: HistoryMode
     runtimePolicy?: AcpRuntimePolicy
   }): void {
+    if (this.deviceAuth.hasCredential) flagDeviceAuthenticated()
     this.noteAuthenticatedHost(auth)
     this.negotiatedHistoryMode = auth?.historyMode ?? 'live_only'
     this.runtimePolicy = auth?.runtimePolicy ?? null

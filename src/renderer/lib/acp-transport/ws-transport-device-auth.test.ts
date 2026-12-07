@@ -14,6 +14,7 @@ vi.mock('../device-credential-store', () => ({
 }))
 vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn() }))
 vi.mock('@/lib/web-auth-gate', () => ({
+  flagDeviceAuthenticated: vi.fn(),
   flagDeviceWaiting: vi.fn(),
   flagWebAuthUnauthorized: vi.fn(),
   getWebAuthGateState: () => ({ status: 'ok', submitting: false })
@@ -25,7 +26,11 @@ vi.mock('@/lib/web-protocol-reload', () => ({
 
 import { WS_PROTOCOL_VERSION } from '@shared/types/web-protocol.types'
 import type { SavedHost } from '@/lib/saved-hosts'
-import { flagDeviceWaiting, flagWebAuthUnauthorized } from '@/lib/web-auth-gate'
+import {
+  flagDeviceAuthenticated,
+  flagDeviceWaiting,
+  flagWebAuthUnauthorized
+} from '@/lib/web-auth-gate'
 import { WsAcpTransport } from './ws-transport'
 
 const challenge = {
@@ -129,10 +134,6 @@ function authenticatePayload() {
   const frame = socket().sent.find((frame) => frame.type === 'authenticate')
   if (!frame) throw new Error('authenticate was not sent')
   return frame.payload
-}
-
-function flagDeviceWaitingMock() {
-  return vi.mocked(flagDeviceWaiting)
 }
 
 async function flushMicrotasks(): Promise<void> {
@@ -263,6 +264,35 @@ describe('WsAcpTransport device challenge wire order', () => {
     expect(credentialRecords.has('host-a')).toBe(true)
     expect(vi.mocked(flagWebAuthUnauthorized)).not.toHaveBeenCalled()
 
+    transport.dispose()
+    await initialConnect
+  })
+
+  it('returns the waiting gate to ok only after approved credential re-auth and data flows', async () => {
+    deviceApproval = 'pending'
+    ScriptSocket.statusApprovals = ['approved']
+    ScriptSocket.openScript = [{ type: 'events', events: [authRequiredFrame, authChallengeFrame] }]
+    const transport = new WsAcpTransport({
+      url: 'ws://test/ws',
+      WebSocketImpl: ScriptSocket as unknown as typeof WebSocket,
+      savedHost: null
+    })
+    const initialConnect = transport.connect().catch((error: unknown) => error)
+    await until(() => vi.mocked(flagDeviceWaiting).mock.calls.length > 0)
+    expect(vi.mocked(flagDeviceAuthenticated)).not.toHaveBeenCalled()
+
+    deviceApproval = 'approved'
+    await until(() => socket(0).sent.some((frame) => frame.type === 'get_auth_status'))
+    expect(vi.mocked(flagDeviceAuthenticated)).not.toHaveBeenCalled()
+
+    await until(() => ScriptSocket.instances.length === 2)
+    await until(() => socket(1).sent.some((frame) => frame.type === 'authenticate'))
+    await until(() => vi.mocked(flagDeviceAuthenticated).mock.calls.length > 0)
+
+    const data = await (
+      transport as unknown as { listSessions(agentId: string): Promise<unknown> }
+    ).listSessions('agent')
+    expect(data).toEqual({})
     transport.dispose()
     await initialConnect
   })
