@@ -146,7 +146,8 @@ pub async fn conformance_host(
     sinks: Vec<Arc<dyn EventSink>>,
     services: HostServices,
 ) -> Option<Arc<dyn crate::browser_automation::engine::BrowserEngine>> {
-    use crate::browser_automation::engine::chromium::LocalSource;
+    use crate::browser_automation::engine::chromium::{BrowserSource, LocalSource};
+    use crate::browser_automation::engine::profile::DataStore;
 
     let binary = launch::find()?;
     {
@@ -168,6 +169,14 @@ pub async fn conformance_host(
         true,
         perimeter,
     ));
+    // Cold first launch on Linux can exceed ACTION_NEW_TAB's 15s budget.
+    if let Err(error) = source.browser_for("conformance", &DataStore::Global).await {
+        tracing::warn!(
+            target: "termul::web::hosted_browser",
+            %error,
+            "chromium conformance prewarm failed"
+        );
+    }
     let tabs = Arc::new(Tabs::new(source, policy));
     let host = DesktopBrowserHost::hosted(
         Arc::new(HostedSurface {

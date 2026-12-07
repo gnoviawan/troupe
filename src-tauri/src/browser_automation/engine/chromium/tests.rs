@@ -14,7 +14,7 @@ use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 
 use super::perimeter::{InternalAddresses, Perimeter, Policy};
-use super::{launch, ChromiumEngine, LocalSource, Tabs};
+use super::{launch, BrowserSource, ChromiumEngine, LocalSource, Tabs};
 use crate::browser_automation::engine::assets;
 use crate::browser_automation::engine::events::{NavPolicy, NavVerdict, TabEvent, TabEvents};
 use crate::browser_automation::engine::profile::DataStore;
@@ -256,4 +256,47 @@ async fn a_loopback_page_is_refused_by_default() {
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(h.eval(assets::location()).await, json!("about:blank"));
     h.tabs.close(LABEL).await;
+}
+
+#[tokio::test]
+async fn prewarming_global_store_reuses_agent_browser_for_global_and_ephemeral_tabs() {
+    let Some(binary) = launch::find() else {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "CI runners must have a Chromium"
+        );
+        return;
+    };
+    let profiles = tempfile::tempdir().unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(profiles.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let perimeter = Perimeter::start(InternalAddresses::Allow).await.unwrap();
+    let source = LocalSource::new(
+        binary,
+        profiles.path().to_path_buf(),
+        profiles.path().join("browser-host/profiles"),
+        true,
+        perimeter,
+    );
+    let warmed = source
+        .browser_for("conformance", &DataStore::Global)
+        .await
+        .expect("agent browser starts");
+    let global = source
+        .browser_for(LABEL, &DataStore::Global)
+        .await
+        .expect("global store reuses browser");
+    let ephemeral = source
+        .browser_for(
+            LABEL,
+            &DataStore::Ephemeral {
+                dir: profiles.path().join("ephemeral"),
+            },
+        )
+        .await
+        .expect("ephemeral store reuses agent browser");
+    assert!(Arc::ptr_eq(&warmed, &global));
+    assert!(Arc::ptr_eq(&warmed, &ephemeral));
 }
