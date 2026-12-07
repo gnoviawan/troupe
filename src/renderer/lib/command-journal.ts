@@ -1,3 +1,4 @@
+import { getActiveHostId, hostStorageKey, onHostChange } from './host-context'
 /**
  * Command journal (AD-5/AD-6): the client-side record of mutating commands
  * that were SENT but have not resolved yet.
@@ -111,7 +112,7 @@ function load(): CommandJournalEntry[] {
     return memoryEntries
   }
   try {
-    const raw = storage.getItem(COMMAND_JOURNAL_STORAGE_KEY)
+    const raw = storage.getItem(hostStorageKey(storage, COMMAND_JOURNAL_STORAGE_KEY))
     if (raw === null) return []
     const parsed: unknown = JSON.parse(raw)
     return Array.isArray(parsed) ? parsed.filter(isEntry) : []
@@ -131,8 +132,10 @@ function save(entries: CommandJournalEntry[]): void {
     return
   }
   try {
-    if (entries.length === 0) storage.removeItem(COMMAND_JOURNAL_STORAGE_KEY)
-    else storage.setItem(COMMAND_JOURNAL_STORAGE_KEY, JSON.stringify(entries))
+    if (entries.length === 0)
+      storage.removeItem(hostStorageKey(storage, COMMAND_JOURNAL_STORAGE_KEY))
+    else
+      storage.setItem(hostStorageKey(storage, COMMAND_JOURNAL_STORAGE_KEY), JSON.stringify(entries))
     memoryAuthoritative = false
   } catch {
     memoryAuthoritative = true
@@ -232,3 +235,13 @@ export function __resetCommandJournalForTesting(): void {
   memoryAuthoritative = false
   warnedFallback = false
 }
+
+const hostFallbacks = new Map<string, { entries: CommandJournalEntry[]; authoritative: boolean }>()
+let journalHost = getActiveHostId()
+onHostChange(() => {
+  hostFallbacks.set(journalHost, { entries: memoryEntries, authoritative: memoryAuthoritative })
+  journalHost = getActiveHostId()
+  const fallback = hostFallbacks.get(journalHost)
+  memoryEntries = fallback?.entries ?? []
+  memoryAuthoritative = fallback?.authoritative ?? false
+})

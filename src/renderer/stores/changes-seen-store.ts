@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
+import { hostStorageKey, onHostChange } from '@/lib/host-context'
 
 /** Most chats kept; the one seen longest ago drops first. */
 export const MAX_SEEN_SESSIONS = 200
@@ -40,8 +41,22 @@ export const useChangesSeenStore = create<ChangesSeenState>()(
     {
       name: CHANGES_SEEN_STORAGE_KEY,
       version: 1,
-      storage: createJSONStorage(() => localStorage),
+      merge: (persisted, current) => ({
+        ...current,
+        seen: {},
+        order: [],
+        ...(persisted as object)
+      }),
+      storage: createJSONStorage(() => ({
+        getItem: (key) => localStorage.getItem(hostStorageKey(localStorage, key)),
+        setItem: (key, value) => localStorage.setItem(hostStorageKey(localStorage, key), value),
+        removeItem: (key) => localStorage.removeItem(hostStorageKey(localStorage, key))
+      })),
       partialize: (state) => ({ seen: state.seen, order: state.order })
     }
   )
 )
+
+onHostChange(() => {
+  void useChangesSeenStore.persist.rehydrate()
+})

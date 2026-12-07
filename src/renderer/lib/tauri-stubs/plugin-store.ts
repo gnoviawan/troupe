@@ -1,3 +1,5 @@
+import { hostKey, hostStorageKey } from '../host-context'
+
 /**
  * Browser stub for `@tauri-apps/plugin-store`.
  *
@@ -29,7 +31,7 @@ function escapeNamespace(namespace: string): string {
 }
 
 function storageKey(namespace: string, key: string): string {
-  return `${STORAGE_PREFIX}${escapeNamespace(namespace)}::${key}`
+  return hostStorageKey(localStorage, `${STORAGE_PREFIX}${escapeNamespace(namespace)}::${key}`)
 }
 
 function hasLocalStorage(): boolean {
@@ -102,7 +104,7 @@ export class Store {
   async clear(): Promise<void> {
     if (!hasLocalStorage()) return
     try {
-      const prefix = `${STORAGE_PREFIX}${escapeNamespace(this.namespace)}::`
+      const prefix = hostKey(`${STORAGE_PREFIX}${escapeNamespace(this.namespace)}::`)
       // Collect first, then remove — mutating `localStorage` while iterating by
       // index would shift indices and skip entries.
       const toRemove: string[] = []
@@ -131,7 +133,7 @@ export class Store {
   async keys(): Promise<string[]> {
     if (!hasLocalStorage()) return []
     try {
-      const prefix = `${STORAGE_PREFIX}${escapeNamespace(this.namespace)}::`
+      const prefix = hostKey(`${STORAGE_PREFIX}${escapeNamespace(this.namespace)}::`)
       const keys: string[] = []
       for (let i = 0; i < localStorage.length; i++) {
         const stored = localStorage.key(i) ?? ''

@@ -1,3 +1,4 @@
+import { setActiveHostId } from '../host-context'
 /**
  * Web/server ACP transport (Story 1.6): the multiplexed `/ws` client —
  * request/reply by `id`, events with `seq` dedup + gap-fill, cursor
@@ -3290,6 +3291,7 @@ export class WsAcpTransport implements AcpTransport {
     ) {
       return
     }
+    setActiveHostId(host.id)
     const routes = Array.isArray(reply.routes) ? (reply.routes as Route[]) : []
     void savedHostsStore()
       .upsertHost(

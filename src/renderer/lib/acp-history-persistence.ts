@@ -1,3 +1,4 @@
+import { getActiveHostId, hostStorageKey, onHostChange } from './host-context'
 /** Desktop ACP history persistence boundary. */
 
 import { UNASSIGNED_PROJECT_ID } from '@shared/types/web-projects.types'
@@ -802,12 +803,26 @@ export async function saveSessionIndex(_entries: SessionIndexEntry[]): Promise<v
   // Index ownership moved to Rust; every payload save atomically updates it.
 }
 
-const payloadCache = new Map<string, SessionPayload>()
-const pinnedPayloads = new Set<string>()
+let payloadCache = new Map<string, SessionPayload>()
+let pinnedPayloads = new Set<string>()
 
 function touchPayload(id: string, payload: SessionPayload): void {
   payloadCache.delete(id)
   payloadCache.set(id, payload)
+  if (getActiveHostId() !== 'local') {
+    try {
+      localStorage.setItem(
+        hostStorageKey(localStorage, sessionPayloadKey(id)),
+        JSON.stringify(payload)
+      )
+    } catch {
+      void logFrontendError({
+        level: 'warn',
+        source: 'acp.historyPersistence',
+        message: 'Offline host chat cache write failed'
+      })
+    }
+  }
   evictInactivePayloads()
 }
 
@@ -858,7 +873,18 @@ export function unpinSessionPayload(id: string): void {
 }
 
 export function getCachedSessionPayload(id: string): SessionPayload | undefined {
-  const payload = payloadCache.get(id)
+  let payload = payloadCache.get(id)
+  if (!payload && getActiveHostId() !== 'local') {
+    try {
+      const raw = localStorage.getItem(hostStorageKey(localStorage, sessionPayloadKey(id)))
+      if (raw) {
+        const parsed = JSON.parse(raw) as SessionPayload
+        if (parsed.metadata?.id === id && Array.isArray(parsed.messages)) payload = parsed
+      }
+    } catch {
+      /* Corrupt or unavailable offline cache falls back to the host. */
+    }
+  }
   if (payload) touchPayload(id, payload)
   return payload
 }
@@ -868,6 +894,8 @@ export function setCachedSessionPayload(id: string, payload: SessionPayload): vo
 }
 
 export async function loadSessionPayload(id: string): Promise<SessionPayload | null> {
+  const offline = getCachedSessionPayload(id)
+  if (getActiveHostId() !== 'local' && offline) return offline
   const transport = getAcpTransport()
   const mode = transport.historyMode?.()
   if (mode === 'server' && transport.getSessionPayload) {
@@ -979,7 +1007,7 @@ const isPlanFenceBlock = (block: ContentBlock): boolean =>
  * the fence on the cached payload only (the host never stores it), so when a
  * host re-read drops that copy the fences are kept here and merged back.
  */
-const planFences = new Map<string, Map<string, ContentBlock>>()
+let planFences = new Map<string, Map<string, ContentBlock>>()
 
 function rememberPlanFences(id: string, payload: SessionPayload): void {
   for (const message of payload.messages) {
@@ -1199,3 +1227,22 @@ export async function runHistoryWipeMigration(): Promise<void> {
     throw error
   }
 }
+
+const hostPayloadCaches = new Map<
+  string,
+  { payloads: typeof payloadCache; pins: typeof pinnedPayloads; fences: typeof planFences }
+>()
+let cacheHost = getActiveHostId()
+onHostChange(() => {
+  hostPayloadCaches.set(cacheHost, {
+    payloads: payloadCache,
+    pins: pinnedPayloads,
+    fences: planFences
+  })
+  const next = getActiveHostId()
+  const existing = hostPayloadCaches.get(next)
+  payloadCache = existing?.payloads ?? new Map()
+  pinnedPayloads = existing?.pins ?? new Set()
+  planFences = existing?.fences ?? new Map()
+  cacheHost = next
+})

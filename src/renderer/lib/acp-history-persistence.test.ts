@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, type Mock, vi } from 'vitest'
+import { setActiveHostId } from './host-context'
 
 const { mockTransport, mockHistoryApi } = vi.hoisted(() => {
   // `deleteSession` is optional on the transport interface (WS-only) — the
@@ -1526,5 +1527,29 @@ describe('serialized save/delete/close barriers', () => {
       expect.any(Error)
     )
     consoleError.mockRestore()
+  })
+})
+
+describe('host payload namespaces', () => {
+  it('keeps c1 messages and cursors readable offline after switching back', async () => {
+    setActiveHostId('A')
+    const a = payload('c1', [msg('assistant', 'A message')])
+    a.metadata.lastSeq = 11
+    setCachedSessionPayload('c1', a)
+    setActiveHostId('B')
+    expect(getCachedSessionPayload('c1')).toBeUndefined()
+    const b = payload('c1', [msg('assistant', 'B message')])
+    b.metadata.lastSeq = 22
+    setCachedSessionPayload('c1', b)
+    expect(getCachedSessionPayload('c1')?.metadata.lastSeq).toBe(22)
+    expect(getCachedSessionPayload('c1')?.messages[0].blocks).toEqual([
+      { type: 'text', text: 'B message' }
+    ])
+    setActiveHostId('A')
+    expect(getCachedSessionPayload('c1')?.metadata.lastSeq).toBe(11)
+    expect(getCachedSessionPayload('c1')?.messages[0].blocks).toEqual([
+      { type: 'text', text: 'A message' }
+    ])
+    setActiveHostId('local')
   })
 })
