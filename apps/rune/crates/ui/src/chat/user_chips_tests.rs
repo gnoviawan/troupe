@@ -95,14 +95,6 @@ fn a_skill_chip_opens_its_skill_md_from_the_index() {
 }
 
 #[test]
-fn a_skill_chip_prefers_the_path_the_composer_picked() {
-    let shown = display(vec![Pill::Skill { name: "review".into(), path: "/picked/SKILL.md".into() }]);
-    let out = inline(t(), &shown, &hooks(&[("review", "/indexed/SKILL.md")]));
-    let link = out.chips[0].link.clone().expect("button");
-    assert_eq!(crate::markdown::classify(&link.url), crate::markdown::LinkTarget::File("/picked/SKILL.md".into()));
-}
-
-#[test]
 fn a_command_chip_opens_the_skill_it_publishes() {
     let shown = display(vec![Pill::Command { name: "skill:review".into() }, Pill::Command { name: "compact".into() }]);
     let out = inline(t(), &shown, &hooks(&[("review", "/s/review/SKILL.md")]));

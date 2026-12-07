@@ -135,8 +135,10 @@ fn view_fullscreen_opens_the_diagram_full_window() {
 
 #[test]
 fn without_diagram_hooks_the_card_stays_still() {
-    let t = theme::tokens("termul", true);
-    let rt = &mut Runtime::new((), move |_: &(), _cx: &mut Cx<()>| prose(t, "reply", REPLY, false, &Hooks::<()>::default()), (760.0, 1200.0), Env::new(true, 1.0));
+    fn still(_: &(), _cx: &mut Cx<()>) -> El {
+        prose(theme::tokens("termul", true), "reply", REPLY, false, &Hooks::<()>::default())
+    }
+    let rt = &mut Runtime::new((), still, (760.0, 1200.0), Env::new(true, 1.0));
     for _ in 0..30 {
         rt.frame(1.0 / 30.0);
     }
