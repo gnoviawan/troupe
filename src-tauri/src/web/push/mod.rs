@@ -2,6 +2,7 @@
 pub mod events;
 pub mod payload;
 pub mod dispatcher;
+pub mod lifecycle;
 pub mod crypto;
 pub mod sender;
 pub mod vapid;
@@ -14,6 +15,8 @@ mod events_tests;
 mod payload_tests;
 #[cfg(test)]
 mod dispatcher_tests;
+#[cfg(test)]
+mod lifecycle_tests;
 #[cfg(test)]
 mod sender_tests;
 #[cfg(test)]
