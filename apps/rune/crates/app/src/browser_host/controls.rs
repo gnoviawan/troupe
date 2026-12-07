@@ -666,14 +666,10 @@ impl State {
         Some((browser_tab_id.clone(), ticket))
     }
 
-    /// Whether the strip's or the in-chat card's answers for `request_id` accept presses yet.
-    pub(crate) fn browser_consent_armed(&self, request_id: &str) -> bool {
-        self.consent_armed(request_id)
-    }
-
-    /// An answer pressed on the strip or the in-chat card: ignored until the buttons arm.
-    pub(crate) fn browser_consent_answer(&mut self, request_id: String, option_id: String) {
-        if !self.browser_consent_armed(&request_id) {
+    /// An answer pressed on the strip or the in-chat card: ignored until that surface's
+    /// buttons arm.
+    pub(crate) fn browser_consent_answer(&mut self, surface: crate::consent_host::Surface, request_id: String, option_id: String) {
+        if !self.consent_armed(surface, &request_id) {
             log::info!("[browser] consent answer before the card armed; ignored");
             return;
         }

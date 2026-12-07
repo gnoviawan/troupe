@@ -553,7 +553,9 @@ fn question_dock(s: &State, t: &'static Tokens, q: &model::acp::approvals::Pendi
 fn consent_card(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> Option<El> {
     let closed = s.chat.acp.sessions.get(session_id).is_none_or(|x| x.status == model::acp::types::SessionStatus::Closed);
     let request_of = |v: &serde_json::Value| v.get("requestId").and_then(serde_json::Value::as_str).map(str::to_owned);
-    let hosted = s.browser_consent_host().and_then(|(_, v)| request_of(v));
+    // The strip the last view drew hosts its ticket (`useConsentStripHost`); a strip not on
+    // screen (another route, an SSH workspace, the quick chat) hosts nothing.
+    let hosted = s.strips.strip_last.borrow().clone();
     let ticket = s
         .chat
         .acp
@@ -563,8 +565,10 @@ fn consent_card(s: &State, t: &'static Tokens, session_id: &str, phone: bool) ->
         .find(|v| v.get("sessionId").and_then(serde_json::Value::as_str) == Some(session_id))
         .filter(|_| !closed)?;
     let agent = s.shown_agent_name(&crate::composer::Host::Chat(session_id.to_owned()));
-    let armed = request_of(ticket).is_some_and(|id| s.consent_drawn(&id));
-    let card = ui::chat::consent::card(t, ticket, agent.as_deref().unwrap_or("The agent"), phone, armed, |s: &mut State, request, option| s.browser_consent_answer(request, option));
+    let armed = request_of(ticket).is_some_and(|id| s.consent_drawn(crate::consent_host::Surface::Chat, &id));
+    let card = ui::chat::consent::card(t, ticket, agent.as_deref().unwrap_or("The agent"), phone, armed, |s: &mut State, request, option| {
+        s.browser_consent_answer(crate::consent_host::Surface::Chat, request, option)
+    });
     Some(
         col()
             .key(format!("browser-consent-dock-{session_id}"))

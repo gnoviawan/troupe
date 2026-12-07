@@ -39,6 +39,7 @@ pub mod toast;
 #[cfg(test)]
 mod tests;
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use rune::{Color, El, el};
@@ -60,6 +61,35 @@ use crate::paint::shadows;
 /// Mounts `layer` above `base`, in paint and hit order: what is pushed last draws on top.
 pub fn root(base: El, layer: Vec<El>) -> El {
     el().key("overlay-root").w_full().h_full().child(base.w_full().h_full()).children(layer)
+}
+
+thread_local! {
+    static MODAL_BUILT: Cell<bool> = const { Cell::new(false) };
+}
+
+/// [`El::modal`] for every modal surface the views build, noted for [`take_modal_built`]. Rune
+/// has no query for an open modal, and a surface that must stay pressable above one (the
+/// Computer Use consent corner host) has to become the top modal itself.
+pub fn modal<S: 'static>(e: El, click_outside: bool, dismiss: impl Fn(&mut S) + 'static) -> El {
+    MODAL_BUILT.with(|m| m.set(true));
+    e.modal(click_outside, dismiss)
+}
+
+/// [`modal`] as a method, for a surface built in one chain.
+pub trait ModalSurface {
+    fn modal_surface<S: 'static>(self, click_outside: bool, dismiss: impl Fn(&mut S) + 'static) -> El;
+}
+
+impl ModalSurface for El {
+    fn modal_surface<S: 'static>(self, click_outside: bool, dismiss: impl Fn(&mut S) + 'static) -> El {
+        modal(self, click_outside, dismiss)
+    }
+}
+
+/// Whether a modal surface was built (with [`modal`]) since the last call; the call starts the
+/// count again. The view calls it once before it builds, and again where it needs the answer.
+pub fn take_modal_built() -> bool {
+    MODAL_BUILT.with(|m| m.replace(false))
 }
 
 /// The full-window wash under a modal (`bg-overlay/{alpha}`); presses on it reach the modal's
@@ -85,7 +115,7 @@ impl Close {
     pub(crate) fn new<S: 'static>(f: impl Fn(&mut S) + Clone + 'static) -> Close {
         let dismiss = f.clone();
         Close {
-            modal: Rc::new(move |e: El| e.modal(true, dismiss.clone())),
+            modal: Rc::new(move |e: El| modal(e, true, dismiss.clone())),
             press: Rc::new(move |e: El| e.on_press(f.clone())),
         }
     }

@@ -44,6 +44,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let t = s.tokens();
     // Each build records afresh the chats it draws (`chat_view::tab_body`).
     s.chat.drawn.borrow_mut().clear();
+    // And the consent cards it draws; the modal surfaces it builds are counted afresh.
+    s.consent_view_start();
+    ui::overlay::take_modal_built();
     let caption = Caption::of(cx.chrome_insets());
     if caption.titlebar {
         // Rune takes the height in window points and the top row lays out in zoomed ones.
@@ -138,7 +141,8 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     s.sync_canvas_slots(cx, phone, overlay);
     s.sync_browser_panes(cx, phone);
     // Above every overlay, under the toasts (`ComuConsentCardHost`, z-60).
-    crate::consent_host::corner(s, t, phone, window, overlay, layer);
+    let modal = ui::overlay::take_modal_built();
+    crate::consent_host::corner(s, t, phone, window, overlay, modal, layer);
     layer.push(
         row()
             .key("toaster-layer")

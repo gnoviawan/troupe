@@ -17,6 +17,7 @@ use ui::chat::strips::Strip;
 
 use crate::State;
 use crate::composer::Host;
+use crate::consent_host::Surface;
 use crate::sync::{CLOSED, Pending};
 
 const SUGGESTIONS: &str = "/api/automation-suggestions";
@@ -54,8 +55,13 @@ pub struct StripsUi {
     /// When each consent card on screen (browser and Computer Use) first showed; its answers
     /// arm a moment later (`useConsentArmed`).
     pub(crate) arming: model::consent_arm::Arming,
-    /// The Computer Use tickets the corner host drew in the last view.
-    pub(crate) corner_drawn: std::cell::RefCell<Vec<String>>,
+    /// The consent cards (`Surface` keys) the view drew: each surface notes itself as it
+    /// draws, and the view clears the set before it builds, so after a frame it holds exactly
+    /// the cards on screen (as React's mounted cards).
+    pub(crate) consent_shown: std::cell::RefCell<BTreeSet<String>>,
+    /// The request the browser consent strip drew in the last view (React's
+    /// `browser-consent-strip-store`): a chat leaves that ticket to the strip.
+    pub(crate) strip_last: std::cell::RefCell<Option<String>>,
     /// Whether an overlay covered the workspace in the last view (`useInterfaceOverlayOpen`).
     pub(crate) overlay_drawn: std::cell::Cell<bool>,
     /// `overlay_drawn` as the last arming poll saw it: a flip redraws the chats' cards.
@@ -136,8 +142,10 @@ pub(crate) fn cards(s: &State, t: &'static Tokens, session_id: &str, phone: bool
     let comu = s.chat.acp.pending_comu_consents.values().find(|v| v.get("sessionId").and_then(Value::as_str) == Some(session_id));
     if let Some(ticket) = comu.filter(|_| !s.strips.overlay_drawn.get()) {
         let agent = s.shown_agent_name(&Host::Chat(session_id.to_owned()));
-        let armed = ticket.get("requestId").and_then(Value::as_str).is_some_and(|id| s.consent_drawn(id));
-        let card = ui::chat::comu_consent::card(t, ticket, agent.as_deref(), phone, Place::Chat, armed, |s: &mut State, request, option| s.comu_consent_answer(request, option));
+        let armed = ticket.get("requestId").and_then(Value::as_str).is_some_and(|id| s.consent_drawn(Surface::Chat, id));
+        let card = ui::chat::comu_consent::card(t, ticket, agent.as_deref(), phone, Place::Chat, armed, |s: &mut State, request, option| {
+            s.comu_consent_answer(Surface::Chat, request, option)
+        });
         out.push(gutter(format!("comu-consent-dock-{session_id}"), phone, 12.0, 8.0, card));
     }
     if let Some(shown) = s.shown_suggestion(session_id) {
