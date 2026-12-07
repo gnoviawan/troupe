@@ -489,13 +489,24 @@ impl State {
     /// The launch's send again, after the launcher's images were linked by path: None where
     /// nothing changed (the web), Err when a temp file could not be written.
     fn relink_launch_images(&mut self, launch: &Launch) -> Result<Option<Send>, ()> {
-        // An empty chat starting again relinks its own draft's images, never the launcher's,
-        // and composes as its Send did: notes, skills and mentioned chats ride along.
+        // An empty chat starting again relinks its own draft's images, never the launcher's. Its
+        // send stays the one captured at Send (notes, skills and mentioned chats as they were):
+        // only each image block becomes its link.
         if let Some(old) = &launch.replaces {
-            if !self.link_launcher_images(&Host::Chat(old.clone()))? {
+            let host = Host::Chat(old.clone());
+            let blocks = |s: &Self| s.draft(&host).map(|d| d.attachments.iter().map(ui::composer::Attachment::block).collect::<Vec<_>>()).unwrap_or_default();
+            let before = blocks(self);
+            if !self.link_launcher_images(&host)? {
                 return Ok(None);
             }
-            return Ok(self.compose_chat_send(old, self.composer.launch_chats.as_ref()).ok().flatten());
+            let after = blocks(self);
+            let swap = |list: &[Value]| -> Vec<Value> {
+                list.iter().map(|b| before.iter().position(|x| x == b).and_then(|i| after.get(i)).unwrap_or(b).clone()).collect()
+            };
+            return Ok(match &launch.send {
+                Send::Blocks { wire, display } => Some(Send::Blocks { wire: swap(wire), display: display.as_deref().map(swap) }),
+                Send::Text { .. } => None,
+            });
         }
         let host = Host::Launcher(launch.project_id.clone());
         if !self.link_launcher_images(&host)? {

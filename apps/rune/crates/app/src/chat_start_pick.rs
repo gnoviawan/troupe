@@ -288,7 +288,7 @@ impl State {
     }
 
     /// `sendFromChatStart`: apply an empty chat's pick on its first send.
-    pub(crate) fn send_from_chat_start(&mut self, session: &str, send: Send, chats: Option<ui::composer::ChatContexts>) -> StartSend {
+    pub(crate) fn send_from_chat_start(&mut self, session: &str, send: Send) -> StartSend {
         if self.restart_pending(session) {
             // The chat is about to be replaced and deleted: nothing may go to it meanwhile.
             self.toasts.push(self.now, ui::overlay::ToastKind::Info, crate::launch::STILL_STARTING, Some("Send again once it opens."));
@@ -313,7 +313,13 @@ impl State {
             Target::NewWorktree { root, base } => (root.clone(), None, Some((root, base))),
         };
         let Some(project) = self.project_of(&crate::composer::Host::Chat(session.to_owned())) else { return StartSend::Normal(send) };
-        if new_base.is_some() && !self.branches_read(&project) && self.worktrees.start_resuming.as_deref() != Some(session) {
+        if new_base.is_some() && !self.branches_read(&project) && self.worktrees.start_resuming.as_deref() == Some(session) {
+            // The list could not be read: a saved base cannot be checked, so nothing is made.
+            log::warn!("[chat-start] the branch list could not be read; the first send was kept");
+            self.toast_error("Couldn't read the branches", "Pick a base branch, then send again.");
+            return StartSend::Blocked;
+        }
+        if new_base.is_some() && !self.branches_read(&project) {
             // A restored base may be gone: read the branch list first, then send again.
             let text = self.draft(&crate::composer::Host::Chat(session.to_owned())).map(|d| d.edit.text.clone()).unwrap_or_default();
             log::info!("[chat-start] an empty chat's new worktree waits for the branch list");
@@ -337,9 +343,6 @@ impl State {
             if new_base.is_some() { "new worktree" } else { "moved to the picked folder" }
         );
         self.composer.launching = Some(launch);
-        // The mentioned chats' contexts stay for a relink of the draft's images, as a
-        // launcher's do (`relink_launch_images`).
-        self.composer.launch_chats = chats;
         self.composer.launch_seq += 1;
         match new_base {
             Some((root, base)) => self.begin_launch_worktree(&root, &base, None),
@@ -358,6 +361,7 @@ impl State {
         self.register_sent_temps(new, &sent);
         self.workspace.step(model::workspace::Event::RemapAgentChatSession(old.to_owned(), new.to_owned(), None));
         self.worktrees.start_picks.remove(old);
+        self.composer.replaced.insert(old.to_owned(), new.to_owned());
         log::info!("[chat-start] the new chat took the empty chat's tab");
         self.acp_step(model::acp::Event::CloseSession(old.to_owned()));
         self.acp_step(model::acp::Event::DeleteHistorySession(old.to_owned()));

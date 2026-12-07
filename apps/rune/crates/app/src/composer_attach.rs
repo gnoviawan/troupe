@@ -169,9 +169,22 @@ impl State {
         }
     }
 
+    /// The composer a late file read or pick for `host` belongs in: an empty chat that started
+    /// again elsewhere hands its composer to its replacement.
+    fn live_host(&self, host: &Host) -> Host {
+        let mut host = host.clone();
+        while let Host::Chat(session) = &host
+            && let Some(next) = self.composer.replaced.get(session)
+        {
+            host = Host::Chat(next.clone());
+        }
+        host
+    }
+
     /// `handlePaste`'s clipboard image: inline when the agent takes images (10 MB at most),
     /// else a temp file linked by path on the desktop; the web refuses it.
     pub(crate) fn attach_pasted(&mut self, host: &Host, bytes: &[u8]) {
+        let host = &self.live_host(host);
         if self.composer_locked(host) {
             return;
         }
@@ -192,6 +205,7 @@ impl State {
 
     /// `addFiles`: files read by bytes (the web's input and drops, pastes).
     pub(crate) fn attach_files(&mut self, host: &Host, files: Vec<ReadFile>) {
+        let host = &self.live_host(host);
         if self.composer_locked(host) || files.is_empty() {
             return;
         }
@@ -251,6 +265,7 @@ impl State {
     /// agent takes images, else linked with a thumbnail.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn attach_paths(&mut self, host: &Host, paths: &[PathBuf]) {
+        let host = &self.live_host(host);
         if self.composer_locked(host) {
             return;
         }

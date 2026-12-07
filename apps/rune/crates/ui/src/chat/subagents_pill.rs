@@ -80,6 +80,18 @@ pub struct Pill<'a> {
 /// background ones of older turns that still run (`withRunningBackground`). Each row's turn is
 /// `Superseded` before the boundary, else `Active` while the chat's turn runs and `Ended` after
 /// (`subagentParentTurn`).
+/// `subagentParentTurn` for one tool call, as the pill judges its rows: `Superseded` before
+/// the last user message, else `Active` while the chat's turn runs and `Ended` after.
+pub fn parent_turn_of(state: &model::acp::State, session_id: &str, tool: &Object) -> ParentTurn {
+    let messages = state.messages.get(session_id).map_or(&[][..], Vec::as_slice);
+    let latest = last_user_boundary(messages).is_none_or(|b| after(tool, b));
+    match (latest, super::turn_active(state, session_id)) {
+        (false, _) => ParentTurn::Superseded,
+        (true, true) => ParentTurn::Active,
+        (true, false) => ParentTurn::Ended,
+    }
+}
+
 pub fn pill<'a>(state: &'a model::acp::State, session_id: &str) -> Pill<'a> {
     let messages = state.messages.get(session_id).map_or(&[][..], Vec::as_slice);
     let tools = state.tool_calls.get(session_id).map_or(&[][..], Vec::as_slice);

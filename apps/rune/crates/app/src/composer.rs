@@ -173,6 +173,9 @@ pub struct ComposerUi {
     pub namespaces: BTreeMap<String, String>,
     /// The project and folder of each chat the launcher started, until the chat list names it.
     pub launched: BTreeMap<String, Launched>,
+    /// Empty chats started again elsewhere: the old session to its replacement, so a late
+    /// file read or pick for the old composer lands in the new one.
+    pub replaced: BTreeMap<String, String>,
     /// A new chat's first prompt held until the launcher's picks are applied, by request.
     pub(crate) launch_holds: BTreeMap<u64, crate::launch::LaunchHold>,
     /// The last request id a launch hold took.
@@ -741,7 +744,7 @@ impl State {
             }
         };
         // An empty chat's first send applies its working-copy pick (`sendFromChatStart`).
-        let send = match self.send_from_chat_start(session, send, chats) {
+        let send = match self.send_from_chat_start(session, send) {
             crate::chat_start_pick::StartSend::Normal(send) => send,
             crate::chat_start_pick::StartSend::Restarted | crate::chat_start_pick::StartSend::Blocked => return,
         };

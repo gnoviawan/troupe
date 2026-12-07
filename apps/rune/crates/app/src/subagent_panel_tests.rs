@@ -267,3 +267,22 @@ fn a_sibling_the_chat_no_longer_holds_is_skipped() {
     assert!(present(&rt, &format!("subagent-panel-{SECOND}")));
     assert!(!has_text(&rt, " of 2"), "the dropped sibling is not counted: {:?}", texts(&rt));
 }
+
+/// Trimming dropped the root dispatch but kept a plain tool between it and a nested subagent:
+/// opened from the status pill, the nested panel still shows, on the turn the pill gives it.
+#[test]
+fn a_nested_subagent_whose_ancestors_were_trimmed_still_shows() {
+    let mut rt = working_first();
+    let nested = "termul-subagent:child-nested";
+    step(&mut rt, dispatch(nested, "Read the tests", json!({ "parent": "mid" }), 25));
+    rt.update_if(|s, _| {
+        let calls = s.chat.acp.tool_calls.get_mut("chat-1").expect("calls");
+        calls.retain(|c| c.get("toolCallId").and_then(Value::as_str) != Some(FIRST));
+        let mid = json!({ "toolCallId": "mid", "title": "Read", "status": "completed", "parentToolCallId": FIRST });
+        calls.insert(0, serde_json::from_value(mid).expect("a call"));
+        s.chat.reader.open_subagent("chat-1", nested, &[nested.to_owned()]);
+        true
+    });
+    rt.frame(0.1);
+    assert!(present(&rt, &format!("subagent-panel-{nested}")), "the nested subagent's panel shows");
+}

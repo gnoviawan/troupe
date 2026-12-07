@@ -14,7 +14,8 @@ pub(crate) fn subagent_panel(s: &State, t: &'static Tokens, session_id: &str, ph
     let tools = s.chat.acp.tool_calls.get(session_id).map_or(&[][..], Vec::as_slice);
     let find = |id: &str| tools.iter().find(|t| t.get("toolCallId").and_then(serde_json::Value::as_str) == Some(id));
     // A nested subagent is no row of the transcript (it opened over its parent's panel, or from
-    // the status pill): it takes the turn of the transcript dispatch it runs under.
+    // the status pill): it takes the turn of the transcript dispatch it runs under, else of the
+    // panel it opened over, else (its ancestors trimmed away) the turn the status pill gives it.
     let (tool, parent) = match at(open) {
         Some(index) => (dispatches[index].tool, dispatches[index].parent),
         None => {
@@ -29,8 +30,12 @@ pub(crate) fn subagent_panel(s: &State, t: &'static Tokens, session_id: &str, ph
                 }
                 up = find(id).and_then(|t| t.get("parentToolCallId")).and_then(serde_json::Value::as_str);
             }
-            let root = root.or_else(|| s.chat.reader.subagent_stack(session_id).first().and_then(|id| at(id)))?;
-            (tool, dispatches[root].parent)
+            let root = root.or_else(|| s.chat.reader.subagent_stack(session_id).first().and_then(|id| at(id)));
+            let parent = match root {
+                Some(root) => dispatches[root].parent,
+                None => ui::chat::subagents_pill::parent_turn_of(&s.chat.acp, session_id, tool),
+            };
+            (tool, parent)
         }
     };
     let status = ui::chat::subagents::status(tool, parent);

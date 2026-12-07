@@ -222,7 +222,7 @@ fn a_pending_restart_takes_no_attachments() {
 }
 
 /// The replacement agent takes no images: the chat's image is linked by path, and the send
-/// keeps the note's body block the chat's Send added.
+/// keeps what the chat's Send captured, even a note deleted while the agent starts.
 #[test]
 fn a_relinked_restart_keeps_the_notes_the_send_carried() {
     let mut s = empty_chat("/w/alpha");
@@ -238,6 +238,8 @@ fn a_relinked_restart_keeps_the_notes_the_send_carried() {
     s.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::Existing));
     s.draft_mut(&host()).edit = TextEdit::new(format!("see {}", ui::composer::doc::note_token("Keep", "n1")));
     s.composer_send(&host());
+    // The note is deleted while the agent starts: the captured send still carries it.
+    s.chat.notes.by_chat.insert("chat-1".into(), Vec::new());
     s.launch_spawned(Ok(Some(json!({ "agentId": "agent-2", "capabilities": { "promptCapabilities": { "image": false } }, "authMethods": [], "hostAuthReady": false }))));
     let launch = s.composer.launching.clone().expect("the restart goes on");
     let ui::composer::Send::Blocks { wire, .. } = &launch.send else { panic!("blocks") };
@@ -247,4 +249,42 @@ fn a_relinked_restart_keeps_the_notes_the_send_carried() {
     if let Some(ui::composer::Attachment::FileRef { path, .. }) = s.draft(&host()).and_then(|d| d.attachments.first().cloned()) {
         let _ = std::fs::remove_file(path);
     }
+}
+
+/// The base info or the branch list cannot be read: a saved base cannot be checked, so the
+/// first send makes nothing, says so and keeps the draft.
+#[test]
+fn a_failed_branch_read_keeps_the_send_and_says_so() {
+    let failed = |s: &mut State, fetch: WorktreeFetch| s.worktree_replied(fetch, Err(client::http::HttpError::Network("offline".into())));
+    for base_info_fails in [true, false] {
+        let mut s = empty_chat("/w/alpha");
+        saved_new(&mut s, "gone");
+        send(&mut s);
+        if base_info_fails {
+            failed(&mut s, WorktreeFetch::BaseInfo { project: "p-a".into() });
+        } else {
+            base_info(&mut s);
+            failed(&mut s, WorktreeFetch::LaunchBranches { project: "p-a".into() });
+        }
+        assert!(s.worktrees.launch.is_none() && s.composer.launching.is_none(), "nothing is made ({base_info_fails})");
+        assert_eq!(s.draft(&host()).map(|d| d.edit.text.as_str()), Some("go"), "the draft stays");
+        let titles: Vec<String> = s.toasts.visible().iter().map(|t| t.title.clone()).collect();
+        assert!(titles.contains(&"Couldn't read the branches".to_owned()), "{titles:?}");
+    }
+}
+
+/// A file read that started before Send and lands after the replacement opened goes to the
+/// new chat's composer, not the gone chat's hidden draft.
+#[test]
+fn a_late_file_read_lands_in_the_replacement() {
+    let mut s = empty_chat("/w/alpha");
+    s.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::Existing));
+    send(&mut s);
+    s.launch_spawned(Ok(Some(json!({ "agentId": "agent-2" }))));
+    s.launch_created("agent-2".into(), Ok(Some(json!({ "sessionId": "chat-9" }))));
+    assert!(!s.composer_locked(&host()), "the restart is over");
+    s.attach_files(&host(), vec![crate::composer_attach::ReadFile { name: "a.md".into(), mime: None, size: 2, bytes: b"hi".to_vec() }]);
+    assert!(s.draft(&host()).is_none_or(|d| d.attachments.is_empty()), "nothing in the gone chat's draft");
+    let new = Host::Chat("chat-9".into());
+    assert_eq!(s.draft(&new).map(|d| d.attachments.len()), Some(1), "the file is in the new chat's composer");
 }
