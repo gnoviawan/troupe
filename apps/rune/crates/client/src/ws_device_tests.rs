@@ -169,6 +169,19 @@ fn waits_two_seconds_then_falls_back_to_a_legacy_payload_without_version() {
 }
 
 #[test]
+fn a_challenge_after_legacy_fallback_does_not_send_a_second_authenticate() {
+    let mut host = Host::new();
+    host.open();
+    host.frame(auth_required());
+    host.now = 2.0;
+    host.step(Event::Tick);
+    assert_eq!(host.requests("authenticate").len(), 1);
+    assert_eq!(host.request("authenticate")["payload"]["token"], json!("shared-token"));
+    host.frame(challenge());
+    assert_eq!(host.requests("authenticate").len(), 1, "the fallback decision is final");
+}
+
+#[test]
 fn a_challenge_that_cannot_be_signed_never_falls_back_to_legacy() {
     let store = Arc::new(MemoryDeviceStore::new());
     let auth = DeviceAuth::new(store.clone());

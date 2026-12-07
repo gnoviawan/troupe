@@ -1202,13 +1202,9 @@ impl WsClient {
                 log::warn!("[client] unreadable authChallenge frame");
                 return;
             };
-            let socket = match &self.auth {
-                AuthState::WaitingChallenge { socket, .. } => Some(*socket),
-                _ => self.link.socket(),
-            };
-            if let (Some(socket), Some(_)) = (socket, self.config.device.clone())
+            if let AuthState::WaitingChallenge { socket, .. } = self.auth
                 && self.link.socket() == Some(socket)
-                && !matches!(self.auth, AuthState::Device { .. } | AuthState::WaitingApproval { .. })
+                && self.config.device.is_some()
             {
                 self.send_device_authenticate(socket, challenge, now, fx);
             }
