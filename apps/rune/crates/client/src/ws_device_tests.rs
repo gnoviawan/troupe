@@ -136,6 +136,7 @@ fn paired_host() -> Host {
         now: 0.0,
         socket: None,
         sent: Vec::new(),
+        closed: Vec::new(),
     }
 }
 
