@@ -91,6 +91,14 @@ pub struct ChatSelection {
     pub laid_out: RefCell<Option<String>>,
     /// The last frame laid out the phone shell, which has no Notes panel to open.
     pub phone: Cell<bool>,
+    /// The message the phone actions sheet is open on.
+    pub sheet: Option<ui::chat::MessageSheet>,
+    /// The sheet Copy row's tick and the close it leads to (`SHEET_COPY_TICK_MS`).
+    pub sheet_copy: Option<crate::chat_select::SheetCopy>,
+    /// Where the visible chat's Notes list and cards were last laid out, for a drop.
+    pub note_zone: RefCell<Option<crate::chat_select::NoteZone>>,
+    /// The Save to Notes chip being dragged toward the Notes panel.
+    pub note_drag: Option<crate::chat_select::NoteDrag>,
 }
 
 impl ChatSelection {
@@ -393,7 +401,8 @@ impl State {
     /// The pointer entered or left "Add to context".
     pub(crate) fn selection_button_hover(&mut self, on: bool) {
         self.chat.selection.hover = on;
-        if !on && self.chat.selection.held.as_ref().is_some_and(|h| h.cleared) {
+        // A drag of Save to Notes leaves the chip with the selection in hand.
+        if !on && self.chat.selection.note_drag.is_none() && self.chat.selection.held.as_ref().is_some_and(|h| h.cleared) {
             self.chat.selection.drop_held();
         }
     }
@@ -401,9 +410,14 @@ impl State {
     /// The held selection's chat is the visible one, its transcript was laid out last frame
     /// and its composer shows.
     pub(crate) fn selection_shown(&self, held: &Held) -> bool {
+        self.selection_visible(held) && crate::chat_view::composer_shown(self, &held.session)
+    }
+
+    /// Whether the held selection's chat is the one on screen and laid out. Save to Notes
+    /// needs only this: a question card in the composer's place does not stop it.
+    pub(crate) fn selection_visible(&self, held: &Held) -> bool {
         crate::view::active_chat_session(self).as_deref() == Some(held.session.as_str())
             && self.chat.selection.laid_out.borrow().as_deref() == Some(held.session.as_str())
-            && crate::chat_view::composer_shown(self, &held.session)
     }
 
     /// Whether Cmd/Ctrl+L, arriving with `focused` focused, has a selection to add.

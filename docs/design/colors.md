@@ -28,18 +28,20 @@ The default dark theme (`termul`) paints neutrals from an explicit ramp. Other t
 | `ring` | Theme ink (keycap highlight, not focus) | Bone |
 | `focus-ring` | Keyboard focus edge | A tint of `ring` lifted until it reaches 4:1 on card, background and popover |
 
-The default light theme (`termul-light`) uses Interfere neutrals. The page is `#fcfcfc`, and cards and popovers are white `#ffffff`, so raised panes separate by elevation (`--elevation-*`, Interfere s-default / s-large / s-extra-large) as well as `border-border`. Brand is the same blue family as Troupe dark: fill `#0d74ce` with white text, hover `#0e6abe`, pressed `#0e60ae`. `--primary` text resolves to `#026ec6`: the AA solver darkens `#0d74ce` so it also clears 4.5:1 on the `secondary` wash (`#0d74ce` on `#f0f0f0` is about 4.3:1). `--accent` is the brand fill, not maroon. Status hues stay. Other families keep derived surfaces.
+The default light theme (`termul-light`) uses pure neutral grays (chroma 0, no blue cast). The main panel, cards and popovers are white `#ffffff`, and the rail sits one step down on `#f5f5f5`, split by a 0.5px hairline. Raised items stay white and take their edge from a tactile shadow ring drawn in the ink `#171717` (`--keycap-shadow`, `--shadow-control`, `--elevation-*`), not from a fill change. Brand is the same blue family as Troupe dark: fill `#0d74ce` with white text, hover `#0e6abe`, pressed `#0e60ae`. `--primary` text resolves to `#026ec6`: the AA solver darkens `#0d74ce` so it also clears 4.5:1 on the `secondary` wash (`#0d74ce` on `#f0f0f0` is about 4.3:1). `--accent` is the brand fill, not maroon. Status hues stay. Other families keep derived surfaces.
 
 | Token | Role | Source |
 | --- | --- | --- |
-| `background`, `terminal-bg` | Page canvas | Interfere page `#fcfcfc` |
+| `background`, `terminal-bg` | Main panel and terminal | White `#ffffff` |
 | `card`, `popover` | Raised panels | Container `#ffffff` |
-| `sidebar-background` | Sidebar and shell | `#f6f6f6` |
+| `--rail-ground` (component token) | Rail and tool strip | `#f5f5f5` |
+| `sidebar-background` | Settings and other sidebars | `#f5f5f5` |
 | `secondary` | Hover wash | `#f0f0f0` |
-| `muted` | Quiet well | `#f2f2f2` |
-| `border` / `input` | Hairline / input edge | `#ededed` / `#d9d9d9` |
-| `foreground` | Primary copy | gray-12 `#202020` |
-| `secondary-foreground`, `muted-foreground` | Secondary and muted copy | gray-11 `#646464` (5.5:1 on the shell) |
+| `muted` | Quiet well, composer tray | `#f3f3f3` |
+| `border` / `input` | 0.5px hairline / input edge | `#e3e3e3` / `#e0e0e0` |
+| `foreground` | Primary copy | `#171717` (17.9:1 on white) |
+| `secondary-foreground` | Row labels, tab titles | `#4d4d4d` (7.8:1 on the rail) |
+| `muted-foreground` | Meta, timestamps, icons | `#6b6b6b` (4.9:1 on the rail) |
 
 `--primary`, `--success`, `--warning`, and `--destructive` are text-on-card tokens (AA-shifted). Solid primary / success / destructive buttons use `bg-primary-fill` / `bg-success-fill` / `bg-destructive-fill` with matching `*-foreground`. Solid warning buttons use `bg-warning text-warning-foreground`. Do not use `--accent` for new state. In Troupe themes it is the solid brand fill. Selection, hover and focus are neutral (see State). Washes stay on the text token (`bg-primary/10 text-primary`).
 
@@ -58,6 +60,7 @@ Full CSS values (not `"L C H"`), set per theme through `ThemeChrome.tokens`. Eve
 | `--control-fill`, `--control-fill-hover`, `--shadow-control` | The raised secondary control: `secondary` / `outline` buttons (`bg-control-fill shadow-control hover:bg-control-fill-hover`). Dark: a 0.5px `popover-edge` outline and a black 1px drop. Light: a 1px ink ring at 8% and a 1px drop at 12%. |
 | `--popover-edge` | The 0.5px edge of popovers and panels: `popover` mixed with 19.5% `foreground` (`outline-popover-edge`). |
 | `--rail-hover-panel-shadow` | `shadow-rail-hover-panel`: the drop of the V2 panel surface (model picker, mode menu, rail hover panels). |
+| `--rail-ground` | The Rail and tool strip ground (`bg-rail-ground`). Defaults to the page; Troupe Light sets it one step below the white panel. Cutouts on the Rail use it too, and `--rail-row-hover-solid` is the row wash flattened on it. |
 | `--keycap-fill`, `--keycap-shadow`, `--rail-keycap-fill`, `--rail-keycap-shadow` | The `.keycap` surface, and its Rail variant inside `[data-rail-surface]`. |
 
 Terminal ANSI colors and selection do not follow `--primary`. Troupe pins them in `termul-terminal.ts` (`palette.terminal`), so a brand change never alters terminal output.
@@ -79,7 +82,7 @@ Terminal ANSI colors and selection do not follow `--primary`. Troupe pins them i
 
 Picked (10%) is always stronger than hover (6%), so the two never look alike. A tick belongs only to a checkbox item, where several rows can be on at once (`DropdownMenuCheckboxItem`, `ContextMenuCheckboxItem`, `Select`). A pick-one row never shows a tick: the fill says it.
 
-The Rail paints `bg-background`, like the main area, the right panel and the tool strip (Sidebar V2, Paper 2.2); 0.5px `border` hairlines split the columns. Keycaps inside it (`[data-rail-surface]`) fill with `--rail-keycap`: `muted` in dark themes, `muted` plus 6% `foreground` in light themes. `--row-hover-solid` is flattened over `--background`. The open project row is plain; only the open chat row under it takes the keycap.
+The Rail and the tool strip paint `bg-rail-ground` (`--rail-ground`): the page in most themes, one step below the white panel in Troupe Light. The main area and the right panel paint `bg-background` (Sidebar V2, Paper 2.2); 0.5px `border` hairlines split the columns. Keycaps inside it (`[data-rail-surface]`) fill with `--rail-keycap`: `muted` in dark themes, `muted` plus 6% `foreground` in light themes. `--row-hover-solid` is flattened over `--background`, and `--rail-row-hover-solid` over the Rail ground. Rail hover panels re-point both at the popover fill (`RAIL_HOVER_PANEL_GROUND_CLASS`), so cutouts match the panel. The open project row is plain; only the open chat row under it takes the keycap.
 
 Blue (`primary`, `primary-fill`) has three jobs only: live work (a running agent, a working spinner, a drop target), the one primary button in a view, and count badges that ask for attention (`CountBadge` in `components/ui/count-badge.tsx`: the Git change count on the tool strip Changes button and the Git Changes tab, `bg-primary-fill text-primary-foreground`). Focus, selection and hover stay neutral.
 

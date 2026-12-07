@@ -8,6 +8,7 @@ use rune::{El, col, row, text};
 use theme::Tokens;
 use ui::chat::{Lenses, Reader};
 use ui::overlay::dialog::{Dialog, DialogKind};
+use ui::overlay::{Menu, MenuItem};
 use ui::{Button, ButtonSize, ButtonVariant};
 use model::link_previews::{self, Peek};
 use ui::markdown::{Hooks, LinkChipView, LinkTarget, TABLE_ZOOM};
@@ -39,13 +40,28 @@ pub(crate) fn lenses() -> Lenses<State> {
         worktree_card: |s: &State, t, session_id| s.session_worktree_card(t, session_id),
         select: |s: &mut State, session_id, selected| s.transcript_selected(session_id, selected),
         note_flash: |s: &State, _| s.chat.notes.flash.clone(),
+        message_sheet: |s: &mut State, _, sheet| s.open_message_sheet(sheet),
+        keeps_notes: |s: &State, session_id| s.keeps_notes(session_id),
+        has_selection: |s: &State, session_id| s.chat.selection.held.as_ref().is_some_and(|h| h.session == session_id && !h.dragging && !h.cleared && s.selection_visible(h)),
+        save_selection: |s: &mut State, tx| s.save_selection_note_written(tx),
+        exit_select: |s: &mut State| s.close(crate::chat_select::MESSAGE_SELECT),
     }
+}
+
+/// The transcript row key an inline table Download trigger belongs to, or None for the
+/// full-window table's trigger. Reply prose keys are `md-{message id}` and table keys append
+/// `-table-{segment}`; the Download trigger then appends `-download`.
+pub(crate) fn table_menu_row_key(key: &str) -> Option<&str> {
+    let key = key.strip_prefix("md-")?;
+    let (id, suffix) = key.rsplit_once("-table-")?;
+    let segment = suffix.strip_suffix("-download")?;
+    (!segment.is_empty() && segment.bytes().all(|b| b.is_ascii_digit())).then_some(id)
 }
 
 /// The transcript's Markdown hooks; `session` is the chat whose folder relative file links
 /// resolve against.
-fn hooks(s: &State, session: Option<&str>) -> Hooks<State> {
-    let (link_session, zoom_session) = (session.map(str::to_owned), session.map(str::to_owned));
+pub(crate) fn hooks(s: &State, session: Option<&str>) -> Hooks<State> {
+    let (link_session, zoom_session, download_session) = (session.map(str::to_owned), session.map(str::to_owned), session.map(str::to_owned));
     let images = s.chat.images.clone();
     let chip_images = s.chat.images.clone();
     let previews = s.chat.previews.clone();
@@ -53,7 +69,30 @@ fn hooks(s: &State, session: Option<&str>) -> Hooks<State> {
     let scan = s.chat.link_scan.clone();
     let wake = s.waker.clone();
     let has_host = s.host.is_some();
+    let cwd = s.file_link_roots(session).0;
+    let copy_ticks = s.chat.copy_ticks.clone();
+    let copy_now = s.now;
     Hooks {
+        chat_media: Some(ui::markdown::ChatMedia { open: crate::chat_lightbox::opener(), cwd }),
+        on_download: Some(Rc::new(State::download_markdown_text)),
+        copied: Some(Rc::new(move |key: &str| copy_ticks.get(key).is_some_and(|until| *until > copy_now))),
+        on_table_download_menu: Some(Rc::new(move |s: &mut State, menu| {
+            if s.chat.table_download.as_ref().is_some_and(|open| open.table.key == menu.key) {
+                s.chat.table_download = None;
+            } else {
+                s.chat.table_download = Some(crate::chat::TableDownloadMenu { table: menu, session: download_session.clone() });
+            }
+        })),
+        on_copy: Some(Rc::new(|s: &mut State, key: &str, text: String, tx: &mut rune::Tx| {
+            if text.is_empty() {
+                return;
+            }
+            tx.copy(text);
+            let now = s.now;
+            s.chat.copy_ticks.retain(|_, until| *until > now);
+            s.chat.copy_ticks.insert(key.to_owned(), now + 1.5);
+            tx.wake_after(std::time::Duration::from_secs_f64(1.5));
+        })),
         on_link: Rc::new(move |s: &mut State, target: LinkTarget, _tx: &mut rune::Tx| match target {
             LinkTarget::File(path) => s.open_file_link(link_session.as_deref(), &path),
             LinkTarget::Url(url) => s.request_link_open(&url),
@@ -62,6 +101,9 @@ fn hooks(s: &State, session: Option<&str>) -> Hooks<State> {
         on_table_zoom: Rc::new(move |s: &mut State, table: ui::markdown::ZoomedTable| {
             s.chat.zoomed_table = Some(table);
             s.chat.zoomed_session = zoom_session.clone();
+            // Every full-window table shares one Copy key: a tick from the last one must not
+            // read Copied on this one.
+            s.chat.copy_ticks.remove(ui::markdown::TABLE_ZOOM_COPY);
             s.overlays.open(TABLE_ZOOM);
         }),
         images: Rc::new(move |src: &str| images.as_ref().and_then(|store| store.get(src))),
@@ -82,6 +124,18 @@ fn hooks(s: &State, session: Option<&str>) -> Hooks<State> {
             if needs_fetch && let Some(wake) = &wake {
                 wake();
             }
+        })),
+        visible_rows: Some(Rc::new(move |s: &mut State, session: &str, keys: Vec<String>| {
+            let row = s.chat.table_download.as_ref().and_then(|menu| {
+                (menu.session.as_deref() == Some(session)).then_some(menu.table.key.as_str()).and_then(table_menu_row_key).map(str::to_owned)
+            });
+            if let Some(row) = row
+                && !keys.iter().any(|key| key == &row)
+            {
+                s.chat.table_download = None;
+                return true;
+            }
+            false
         })),
         link_chips: Some(Rc::new(move |url: &str, resolve: bool| {
             let (label, icon) = {
@@ -116,7 +170,7 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
     let c = &t.colors;
     let phone = place == ui::composer::view::Place::Phone;
     let body = if s.chat.loaded.contains(session_id) {
-        ui::chat::transcript(t, s, session_id, lenses(), hooks(s, Some(session_id)))
+        ui::chat::transcript_on(t, s, session_id, lenses(), hooks(s, Some(session_id)), place == ui::composer::view::Place::Phone)
     } else {
         crate::chat_restore::unloaded_body(s, t, session_id, phone)
     };
@@ -194,43 +248,6 @@ pub(crate) fn composer_shown(s: &State, session_id: &str) -> bool {
         && pending_question(s, session_id).is_none()
 }
 
-/// "Add to context" over the chat's text selection, once the press making it lets go.
-pub(crate) fn selection_layer(s: &State, t: &'static Tokens, cx: &rune::Cx<State>, phone: bool, layer: &mut Vec<El>) {
-    let Some(held) = s.chat.selection.held.as_ref() else { return };
-    let transcript = cx.layout(&format!("chat-transcript-{}", held.session));
-    s.chat.selection.laid_out.replace(transcript.map(|_| held.session.clone()));
-    s.chat.selection.phone.set(phone);
-    // Shown once the press making the selection lets go; after a clear only for the press
-    // on the button that cleared it.
-    if held.dragging || (held.cleared && !s.chat.selection.hover) || !composer_shown(s, &held.session) {
-        return;
-    }
-    let Some(transcript) = transcript else { return };
-    let height = if phone { 44.0 } else { ui::chat::selection::BUTTON_HEIGHT };
-    let at = if held.cleared {
-        s.chat.selection.anchor.get()
-    } else {
-        let at = ui::chat::selection::anchor(&cx.selection_rects(), transcript, height);
-        s.chat.selection.anchor.set(at);
-        at
-    };
-    let Some(at) = at else { return };
-    let mac = s.shortcuts.platform.mac;
-    layer.push(ui::chat::selection::button(
-        t,
-        at,
-        phone,
-        mac,
-        |s: &mut State, tx: &mut rune::Tx| {
-            s.add_selection_context(tx);
-        },
-        |s: &mut State, tx: &mut rune::Tx| {
-            s.save_selection_note(tx);
-        },
-        |s: &mut State, on| s.selection_button_hover(on),
-    ));
-}
-
 /// The open subagent's panel (`SubagentSurface`), docked beside the chat.
 fn subagent_panel(s: &State, t: &'static Tokens, session_id: &str) -> Option<El> {
     let open = s.chat.reader.subagent_panel(session_id)?;
@@ -266,6 +283,7 @@ fn subagent_panel(s: &State, t: &'static Tokens, session_id: &str) -> Option<El>
 fn plan_panel(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> Option<El> {
     let entries = s.chat.acp.plans.get(session_id).filter(|e| !e.is_empty())?;
     let reader = &s.chat.reader;
+    s.chat.motion.observe_phone(phone);
     let collapsed = reader.plan_collapsed(session_id, ui::chat::plan::is_settled(entries), phone);
     let opened = |n: usize| reader.is_plan_entry_open(session_id, n);
     Some(ui::chat::plan::panel(t, session_id, entries, collapsed, &opened, phone, lenses()))
@@ -708,15 +726,54 @@ impl State {
     }
 }
 
+/// The table Download format menu (`TableDownloadDropdown`), anchored to the table button that
+/// opened it. CSV and Markdown both download the table as rendered.
+fn table_download_menu(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
+    let Some(open) = s.chat.table_download.clone() else { return };
+    let csv_drawn = open.table.drawn.clone();
+    let md_drawn = open.table.drawn.clone();
+    Menu::new("chat-table-download")
+        .name("Download table")
+        .open(true)
+        .placement(ui::overlay::Placement::BottomEnd)
+        .min_width(120.0)
+        .item(MenuItem::new("CSV").help("Download table as CSV").on_select_tx(move |s: &mut State, tx: &mut rune::Tx| {
+            s.chat.table_download = None;
+            let file = ui::markdown::Download {
+                filename: "table.csv".to_owned(),
+                contents: ui::markdown::table_csv(&csv_drawn),
+                mime: "text/csv".to_owned(),
+                title: "Save table".to_owned(),
+                error: "Failed to download table".to_owned(),
+            };
+            s.download_markdown_text(file, tx);
+        }))
+        .item(MenuItem::new("Markdown").help("Download table as Markdown").on_select_tx(move |s: &mut State, tx: &mut rune::Tx| {
+            s.chat.table_download = None;
+            let file = ui::markdown::Download {
+                filename: "table.md".to_owned(),
+                contents: ui::markdown::table_markdown(&md_drawn),
+                mime: "text/markdown".to_owned(),
+                title: "Save table".to_owned(),
+                error: "Failed to download table".to_owned(),
+            };
+            s.download_markdown_text(file, tx);
+        }))
+        .on_close(|s: &mut State| s.chat.table_download = None)
+        .overlay(t, layer, &open.table.key);
+}
+
 /// The full-window table, when one is open, and the external link confirm.
 pub fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
+    // Bottom to top: the full-window table, the image viewer (opened from it too), then the
+    // confirms either of them can ask for (Download of a web image asks to open the link).
+    if let Some(table) = s.chat.zoomed_table.as_ref().filter(|_| s.overlays.is_open(TABLE_ZOOM)) {
+        ui::markdown::table_zoom(t, table, true, &hooks(s, s.chat.zoomed_session.as_deref()), State::close_table_zoom, layer);
+    }
+    crate::chat_lightbox::layer(s, t, layer);
+    table_download_menu(s, t, layer);
     link_confirm(s, t, layer);
     reload_confirm(s, t, layer);
     mcp_install_menus(s, t, layer);
     elicitation_menus(s, t, phone, layer);
-    let open = s.overlays.is_open(TABLE_ZOOM);
-    let Some(table) = s.chat.zoomed_table.as_ref().filter(|_| open) else {
-        return;
-    };
-    ui::markdown::table_zoom(t, table, true, &hooks(s, s.chat.zoomed_session.as_deref()), State::close_table_zoom, layer);
 }

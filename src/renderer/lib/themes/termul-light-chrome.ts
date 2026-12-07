@@ -2,36 +2,43 @@ import { TERMUL_BLUE, TERMUL_LIGHT_BRAND_TOKENS } from './termul-brand'
 import type { ThemeChrome } from './types'
 
 /*
- * Interfere neutrals (Radix gray, alpha steps flattened onto the page so the
- * AA solver can read them as hex). Elevation comes from shadow, not border.
+ * Troupe Light: pure neutral grays (chroma 0, no blue cast). The main panel is
+ * white and the rail sits one step down, split by a 0.5px hairline. Raised
+ * surfaces stay white and take their edge from a shadow ring (tactile), not a
+ * fill change. Every shadow is drawn in INK, never pure black.
  */
 
-/** Interfere gray-1. Page and terminal; a step off white to cut glare. */
-const PAGE = '#fcfcfc'
+/** Main panel, chat and terminal. */
+const PAGE = '#ffffff'
 /** Raised panels, menus and dialogs. Their shadow ring separates them. */
 export const CONTAINER = '#ffffff'
-/** Interfere shell, oklch(0.973 0 0). Sidebar and title bar. */
-const SHELL = '#f6f6f6'
-/** gray-a3 on the page. Hover wash. */
+/** Rail and title bar, one step below the white main panel. */
+const SHELL = '#f5f5f5'
+/** Hover wash, chips, inline code. */
 const COMPONENT = '#f0f0f0'
-/** Recessed wells and code blocks. */
-const RECESSED = '#f2f2f2'
-/** gray-a3, black 6% on the page. Hairline. */
-const BORDER = '#ededed'
-/** gray-a6. Input outlines. */
-const BORDER_STRONG = '#d9d9d9'
-/** gray-a12. Primary copy. */
-const INK = '#202020'
-/** gray-a11. Secondary and muted copy: 5.92:1 on white, 5.48:1 on the shell. */
-const SECONDARY_INK = '#646464'
+/** Recessed wells: fields, code blocks, the composer tray. */
+const RECESSED = '#f3f3f3'
+/** Hairline, always drawn at 0.5px. */
+const BORDER = '#e3e3e3'
+/** Input outlines. */
+const BORDER_STRONG = '#e0e0e0'
+/** Primary copy: 17.9:1 on white, 16.4:1 on the rail. */
+const INK = '#171717'
+/** Secondary copy (row labels, tab titles): 8.5:1 on white, 7.8:1 on the rail. */
+const SECONDARY_INK = '#4d4d4d'
+/** Muted copy (meta, icons): 5.3:1 on white, 4.9:1 on the rail. */
+const MUTED_INK = '#6b6b6b'
 
-/** Interfere s-default: 0.5px ring plus a short drop. Cards and raised controls. */
-export const S_DEFAULT = '0 0 0 0.5px #0000000f, 0 1px 1px -1px #0000001a, 0 1px 2px 0 #0000000d'
-/** Interfere s-large. Popovers, menus, tooltips. */
-const S_LARGE =
-  '0 0 0 0.5px color-mix(in oklab, #0000000f, #f0f0f0 25%), 0 2px 3px -2px #0000000f, 0 3px 12px -4px #0000001a, 0 4px 16px -8px #0000000d'
-/** Interfere s-extra-large. Dialogs, sheets, the command palette. */
-const S_EXTRA_LARGE = '0 0 0 0.5px #0000000f, 0 8px 40px 0 #0000000d, 0 12px 32px -16px #00000026'
+/** Tactile control: a 1px ink ring at 8% and a 12% drop. Keycaps, tabs, chips. */
+export const S_CONTROL = `0 0 0 1px ${INK}14, 0 1px 2px ${INK}1f`
+/** Tactile card: the control ring at 7% plus one short drop. Cards, composer. */
+export const S_CARD = `0 0 0 1px ${INK}12, 0 1px 2px ${INK}1a, 0 3px 4px -2px ${INK}0f`
+/** Small raised items: a 0.5px ring and a short drop. */
+export const S_DEFAULT = `0 0 0 0.5px ${INK}0f, 0 1px 1px -1px ${INK}1a, 0 1px 2px 0 ${INK}0d`
+/** Popovers, menus, tooltips. */
+const S_LARGE = `0 0 0 0.5px ${INK}0f, 0 2px 3px -2px ${INK}0f, 0 3px 12px -4px ${INK}1a, 0 4px 16px -8px ${INK}0d`
+/** Dialogs, sheets, the command palette. */
+const S_EXTRA_LARGE = `0 0 0 0.5px ${INK}0f, 0 8px 40px 0 ${INK}0d, 0 12px 32px -16px ${INK}26`
 
 function termulLightChrome(): ThemeChrome {
   return {
@@ -45,12 +52,12 @@ function termulLightChrome(): ThemeChrome {
     input: BORDER_STRONG,
     foreground: INK,
     secondaryForeground: SECONDARY_INK,
-    mutedForeground: SECONDARY_INK,
+    mutedForeground: MUTED_INK,
     brandFill: TERMUL_BLUE.fill,
     tokens: {
       ...TERMUL_LIGHT_BRAND_TOKENS,
-      /** gray-a4: one step above a3 because animate-pulse dips to 50%. */
-      '--skeleton': '#00000017',
+      /** One step above the hover wash because animate-pulse dips to 50%. */
+      '--skeleton': `${INK}17`,
       '--elevation-2xs': S_DEFAULT,
       '--elevation-xs': S_DEFAULT,
       '--elevation-sm': S_DEFAULT,
@@ -61,27 +68,29 @@ function termulLightChrome(): ThemeChrome {
       '--elevation-pill': S_LARGE,
       '--elevation-panel': S_EXTRA_LARGE,
       '--elevation-menu': S_EXTRA_LARGE,
-      /** The composer is white on the white chat card: lift it with s-default. */
-      '--composer-shadow': S_DEFAULT,
+      /** The composer is white on the white chat panel: lift it as a tactile card. */
+      '--composer-shadow': S_CARD,
       /** Prompt panels replace the composer, so they take the same lift. */
-      '--prompt-panel-shadow': S_DEFAULT,
+      '--prompt-panel-shadow': S_CARD,
       /** Secondary and outline buttons: white, a 1px ink ring at 8% and a 12% drop. */
       '--control-fill': CONTAINER,
       '--control-fill-hover': `color-mix(in oklab, ${CONTAINER}, ${INK} 4%)`,
-      '--shadow-control': `0 0 0 1px ${INK}14, 0 1px 2px ${INK}1f`,
-      /** Status rail: white, a 1px ink ring at 8% and a 12% drop (same recipe as the secondary button). */
+      '--shadow-control': S_CONTROL,
+      /** Rail and tool strip sit one step below the white main panel. */
+      '--rail-ground': SHELL,
+      /** Status rail floats over the chat: the control ring plus one menu-level drop. */
       '--rail-fill': CONTAINER,
       '--rail-edge': `${INK}14`,
-      '--shadow-rail': `0 0 0 1px ${INK}14, 0 1px 2px ${INK}1f`,
-      /** Tabs and other raised items: a white container with s-default, as in Interfere. */
+      '--shadow-rail': `${S_CONTROL}, 0 4px 8px -4px ${INK}1a`,
+      /** Active tab, segmented control, keycaps: white with the tactile control ring. */
       '--keycap-fill': CONTAINER,
-      '--keycap-shadow': S_DEFAULT,
-      /** Active Rail row: a white container raised off the shell, as in Interfere. */
+      '--keycap-shadow': S_CONTROL,
+      /** Active Rail row: white, raised off the gray rail with the same ring. */
       '--rail-keycap-fill': CONTAINER,
-      '--rail-keycap-shadow': S_DEFAULT
+      '--rail-keycap-shadow': S_CONTROL
     }
   }
 }
 
-/** Interfere ramp for the default Troupe light theme. */
+/** Neutral ramp for the default Troupe light theme. */
 export const TERMUL_LIGHT_CHROME: ThemeChrome = termulLightChrome()

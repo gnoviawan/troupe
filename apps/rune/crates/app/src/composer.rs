@@ -17,6 +17,7 @@ use ui::composer::menu::{self, ChatRef, Item, Listing, NoteRef, Panel, Row, Skil
 use ui::composer::view::{Hooks, MenuView, QueueAct, QueueRow};
 use ui::composer::{Attachment, Pill, Send};
 
+use crate::composer_mention_contexts::MentionContexts;
 use crate::composer_mentions::{MentionRecents, MentionSearch};
 
 use crate::State;
@@ -81,6 +82,10 @@ pub struct Draft {
     pub(crate) quiet_focus: bool,
     /// The debounced project file-name search a mention query runs.
     pub(crate) mention_search: MentionSearch,
+    /// The ArrowUp and ArrowDown prompt recall running in this draft.
+    pub(crate) history: crate::composer_keys::Browse,
+    /// The queue panel's last reorder words ("Moved to place 2 of 3").
+    pub(crate) queue_announcement: String,
 }
 
 impl Draft {
@@ -118,6 +123,8 @@ impl Default for Draft {
             opened: false,
             quiet_focus: false,
             mention_search: MentionSearch::default(),
+            history: crate::composer_keys::Browse::default(),
+            queue_announcement: String::new(),
         }
     }
 }
@@ -148,6 +155,11 @@ pub struct ComposerUi {
     pub listings: BTreeMap<String, Listing>,
     /// Mention recents by the raw `(project, cwd)` partition React stores under.
     pub(crate) mention_recents: BTreeMap<String, MentionRecents>,
+    /// Transcript reads a Send of `@conversation` pills waits on, by composer.
+    pub(crate) mention_reads: BTreeMap<Host, crate::composer_mention_contexts::MentionRead>,
+    pub(crate) mention_read_seq: u64,
+    /// The running launch's mentioned-chat contexts, for its image relink.
+    pub(crate) launch_chats: Option<ui::composer::ChatContexts>,
     pub agents: Vec<AgentConfig>,
     /// The `acp/agents` read came back (even empty): the selector shows, with its setup list.
     pub agents_read: bool,
@@ -367,6 +379,7 @@ impl State {
     /// The field changed: reset the highlight, and leave a drilled panel when the trigger goes.
     pub(crate) fn composer_changed(&mut self, host: &Host) {
         self.composer.attach.last_host = Some(host.clone());
+        self.end_stale_history(host);
         let trigger = self.draft(host).and_then(|d| field::trigger(&d.edit));
         let draft = self.draft_mut(host);
         draft.highlight = 0;
@@ -427,10 +440,11 @@ impl State {
         }
     }
 
-    /// The menu's keys: move, pick, back out and close. False when no menu is open.
+    /// The menu's keys: move, pick, back out and close. With no menu open, Escape stops a
+    /// running turn.
     pub(crate) fn composer_key(&mut self, host: &Host, key: &KeyEvent, tx: &mut Tx) -> bool {
         let Some(view) = self.menu_view(host) else {
-            return false;
+            return self.composer_stop_key(host, key);
         };
         let items: Vec<Item> = menu::flat(&view.sections).into_iter().cloned().collect();
         let plain = !key.mods.shift && !key.mods.cmd && !key.mods.ctrl && !key.mods.alt;
@@ -520,6 +534,8 @@ impl State {
         log::info!("[composer] pill {:?} into {}", pill_kind(&pill), host.key());
         let draft = self.draft_mut(host);
         field::put_pill(&mut draft.edit, trigger.range, &pill);
+        // A pick edits a recalled prompt: the browse ends, so an undo cannot bring it back.
+        draft.history = Default::default();
         draft.reset_panels();
         draft.highlight = 0;
         tx.focus(format!("{}-field", host.key()), true);
@@ -651,6 +667,10 @@ impl State {
         if !self.notes_ready_for(session, &token_text) {
             return;
         }
+        let chats = match self.mention_contexts(host, &token_text) {
+            MentionContexts::Ready(chats) => chats,
+            MentionContexts::Waiting => return,
+        };
         let Some(draft) = self.draft(host) else { return };
         let mut doc = field::doc_of(&draft.edit);
         let notes = self.notes_of(session).to_vec();
@@ -661,7 +681,7 @@ impl State {
         });
         let note_blocks = ui::composer::send::resolve_note_contexts(&doc.display_text(), &notes);
         let skills = self.skill_paths(host);
-        let send = match ui::composer::compose(&doc, &skills, None, &draft.attachments) {
+        let send = match ui::composer::compose(&doc, &skills, chats.as_ref(), &draft.attachments) {
             Ok(Some(send)) => send,
             Ok(None) => return,
             Err(e) => {
@@ -720,8 +740,11 @@ impl State {
             let draft = self.draft_mut(host);
             (draft.edit, draft.attachments) = kept;
         } else {
-            // `foldAfterSend`: back to one line; focus stays in the field.
-            self.draft_mut(host).opened = false;
+            // `foldAfterSend`: back to one line; focus stays in the field. A sent recalled
+            // prompt ends its browse.
+            let draft = self.draft_mut(host);
+            draft.opened = false;
+            draft.history = Default::default();
             // The agent reads them during the turn: they go when the session closes.
             self.register_sent_temps(session, &kept.1);
         }
@@ -801,6 +824,10 @@ impl State {
                 s.composer_changed(host);
             }),
             key: Rc::new(move |s: &mut State, k: &KeyEvent, tx: &mut Tx| s.composer_key(&key_host, k, tx)),
+            history: {
+                let host = host.clone();
+                Rc::new(move |s: &mut State, k: &KeyEvent, tx: &mut Tx| s.composer_history_key(&host, k, tx))
+            },
             paste: Rc::new(move |s: &mut State, c: &ClipboardContent, _: &mut Tx| {
                 s.draft_started(&paste_host, true);
                 s.composer_paste(&paste_host, c)
@@ -860,7 +887,7 @@ impl State {
 
     /// A press in the queue panel: Steer, Remove and Clear go to the model; Edit takes a
     /// text-only prompt back under the draft (`editQueued`).
-    fn composer_queue(&mut self, host: &Host, act: QueueAct, tx: &mut Tx) {
+    pub(crate) fn composer_queue(&mut self, host: &Host, act: QueueAct, tx: &mut Tx) {
         let Host::Chat(session) = host else { return };
         let session = session.clone();
         match act {
@@ -871,6 +898,7 @@ impl State {
             QueueAct::Clear => self.acp_step(Event::ClearQueuedPrompts(session)),
             QueueAct::Steer(id) => self.acp_step(Event::SendQueuedPromptNow(session, Value::String(id))),
             QueueAct::Remove(id) => self.acp_step(Event::RemoveQueuedPrompt(session, Value::String(id))),
+            QueueAct::Move(id, to) => self.move_queued(&session, id, to),
             QueueAct::Edit(id) => {
                 let Some((text, true)) = self
                     .chat
@@ -890,6 +918,7 @@ impl State {
                     format!("{}\n{text}", current.trim_end_matches(ui::composer::is_js_space))
                 };
                 draft.edit = field::edit_of(&ui::composer::parse_display(&next));
+                draft.history = Default::default();
                 let end = draft.edit.text.len();
                 draft.edit.set_caret(end);
                 self.acp_step(Event::RemoveQueuedPrompt(session, Value::String(id)));

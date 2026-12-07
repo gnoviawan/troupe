@@ -36,7 +36,8 @@ export const TERMUL_DARK_SYNTAX: ThemeSyntaxOverrides = {
 /**
  * Same hues as the dark palette at Geist's 900 step, for paper.
  * Each role clears WCAG AA on `#ffffff`, on the `muted` well and on the
- * red and green diff tints.
+ * red and green diff tints. A name being read is not set here: it falls
+ * back to the theme ink (#171717).
  */
 export const TERMUL_LIGHT_SYNTAX: ThemeSyntaxOverrides = {
   'syntax-comment': '#6b6b6b',
@@ -45,7 +46,6 @@ export const TERMUL_LIGHT_SYNTAX: ThemeSyntaxOverrides = {
   'syntax-type': '#7820bc',
   'syntax-constant': '#007198',
   'syntax-primitive': '#007198',
-  'syntax-variable': '#171717',
   'syntax-definition': '#414fd2',
   'syntax-function': '#7820bc',
   'syntax-property': '#a84e00',

@@ -1,34 +1,124 @@
-//! Pictures for images in replies. A `data:image/...;base64,` source decodes in process;
-//! a file path or a web address shows the broken-image glyph and its alt text until the
-//! client can read media over HTTP (a follow-up: `/fs/raw` needs the bearer header).
+//! Pictures for chat images (`ChatMedia.tsx`'s `useChatMediaState`), by source key
+//! (`model::chat_media::ImageSource`): a `data:` URL decodes in process; a file path is read
+//! once through the host's file route (`GET /fs/raw`, which also caps an image at 25 MiB)
+//! and decoded off the UI thread; an `https:` address is fetched as a browser loads an
+//! `<img>` (on web by the browser itself, on desktop by the app with no credentials). A read
+//! the host refuses, a failed fetch or bytes that do not decode show the file card or the
+//! broken-image glyph and the alt text.
+//!
+//! The bytes of reads and fetches stay with their picture so Download saves them as shown.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
+use std::sync::Arc;
 
+use model::chat_media::ImageSource;
 use rune::{Image, ImageCache, Waker};
+
+/// What the app reads next for the chat's pictures.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Wanted {
+    /// Absolute paths, read through the host.
+    pub files: Vec<String>,
+    /// `https:` addresses the app fetches itself (desktop only; the browser fetches its own).
+    pub web: Vec<String>,
+}
 
 pub struct ChatImages {
     cache: ImageCache,
+    /// Pictures by source key; None for a source with no picture (a refused read).
     seen: RefCell<HashMap<String, Option<Image>>>,
+    /// The bytes read or fetched for a key, for Download.
+    bytes: RefCell<HashMap<String, Arc<[u8]>>>,
+    /// Keys asked for this frame that nobody reads yet.
+    wanted: RefCell<BTreeSet<String>>,
+    /// Keys whose read or fetch is on its way.
+    reading: RefCell<BTreeSet<String>>,
 }
 
 impl ChatImages {
     pub fn new(wake: Waker) -> Rc<Self> {
-        Rc::new(ChatImages { cache: ImageCache::new(wake), seen: RefCell::new(HashMap::new()) })
+        Rc::new(ChatImages {
+            cache: ImageCache::new(wake),
+            seen: RefCell::default(),
+            bytes: RefCell::default(),
+            wanted: RefCell::default(),
+            reading: RefCell::default(),
+        })
     }
 
-    /// The picture for `src`, decoded once per source.
+    /// The picture for the source key `src`, decoded once per source; None while a read is on
+    /// its way and for a source that has none.
     pub fn get(&self, src: &str) -> Option<Image> {
         if let Some(found) = self.seen.borrow().get(src) {
             return found.clone();
         }
-        let image = data_url_bytes(src).map(|bytes| self.cache.load(bytes));
-        if image.is_none() && !src.starts_with("data:") {
-            log::info!("[chat] no picture for an image source that is not a data URL");
-        }
+        let image = match ImageSource::from_key(src) {
+            Some(ImageSource::Data(url)) => data_url_bytes(&url).map(|bytes| self.cache.load(bytes)),
+            Some(ImageSource::File(_)) => return self.want(src),
+            #[cfg(target_arch = "wasm32")]
+            Some(ImageSource::Web(url)) => Some(self.cache.url(&url, 1024.0, 1.0)),
+            #[cfg(not(target_arch = "wasm32"))]
+            Some(ImageSource::Web(_)) => return self.want(src),
+            None => {
+                log::info!("[chat] no picture for an image source the chat cannot read");
+                None
+            }
+        };
         self.seen.borrow_mut().insert(src.to_owned(), image.clone());
         image
+    }
+
+    fn want(&self, key: &str) -> Option<Image> {
+        if !self.reading.borrow().contains(key) {
+            self.wanted.borrow_mut().insert(key.to_owned());
+        }
+        None
+    }
+
+    /// Moves the keys asked for into reading and returns them by where they come from.
+    pub fn take_wanted(&self) -> Wanted {
+        let wanted = std::mem::take(&mut *self.wanted.borrow_mut());
+        let mut reading = self.reading.borrow_mut();
+        let mut out = Wanted::default();
+        for key in wanted.into_iter().filter(|k| reading.insert(k.clone())) {
+            match ImageSource::from_key(&key) {
+                Some(ImageSource::Web(_)) => out.web.push(key),
+                _ => out.files.push(key),
+            }
+        }
+        out
+    }
+
+    /// The answer to a read or fetch of `key`: true when it was this store's.
+    pub fn loaded(&self, key: &str, bytes: Option<Vec<u8>>) -> bool {
+        if !self.reading.borrow_mut().remove(key) {
+            return false;
+        }
+        let image = bytes.map(|b| {
+            let shared: Arc<[u8]> = b.into();
+            self.bytes.borrow_mut().insert(key.to_owned(), shared.clone());
+            self.cache.load(shared)
+        });
+        self.seen.borrow_mut().insert(key.to_owned(), image);
+        true
+    }
+
+    /// Whether a read or fetch of `key` is on its way.
+    pub fn is_reading(&self, key: &str) -> bool {
+        self.reading.borrow().contains(key)
+    }
+
+    /// The bytes of the picture for `key`, as read or decoded from its `data:` URL.
+    pub fn bytes_for(&self, key: &str) -> Option<Vec<u8>> {
+        if let Some(bytes) = self.bytes.borrow().get(key) {
+            return Some(bytes.to_vec());
+        }
+        match ImageSource::from_key(key) {
+            Some(ImageSource::Data(url)) => data_url_bytes(&url),
+            _ => None,
+        }
     }
 }
 
