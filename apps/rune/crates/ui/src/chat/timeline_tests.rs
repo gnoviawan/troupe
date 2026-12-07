@@ -117,3 +117,24 @@ fn a_turn_tail_copies_every_agent_message_of_its_turn() {
     assert_eq!(turn_text(&messages, turn).as_deref(), Some("Checking files\n\nDone"));
     assert_eq!(turn_text(&messages, &[]), None);
 }
+
+#[test]
+fn the_agents_subagent_start_call_folds_into_the_host_card_for_its_run() {
+    let start = |id: &str, seq: f64, run: &str, status: &str| {
+        let mut call = tool(id, seq, seq * 1_000.0, status);
+        call.insert("title".into(), json!("mcp__troupe__subagent_start"));
+        call.insert("rawOutput".into(), json!([{ "type": "text", "text": json!({ "subagentId": run, "state": "running" }).to_string() }]));
+        call
+    };
+    let tools = [
+        start("start-a", 2.0, "run-a", "completed"),
+        tool("termul-subagent:run-a", 3.0, 3_000.0, "completed"),
+        // No card for run-b in this chat (trimmed or another chat's): the call stays.
+        start("start-b", 4.0, "run-b", "completed"),
+        start("start-c", 5.0, "run-c", "failed"),
+        tool("termul-subagent:run-c", 6.0, 6_000.0, "completed"),
+    ];
+    let out = rows(&[message("u1", "user", "Go", 1.0, 1_000.0)], &tools, &[], false);
+    let RowKind::Activity(a) = &out[1].kind else { panic!("{:?}", out[1]) };
+    assert_eq!(a.items, [Item::Tool(1), Item::Tool(2), Item::Tool(3), Item::Tool(4)]);
+}

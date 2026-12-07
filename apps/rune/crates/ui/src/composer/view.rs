@@ -28,7 +28,7 @@ type OnPick<S> = Rc<dyn Fn(&mut S, &Item, &mut Tx)>;
 type OnIndex<S> = Rc<dyn Fn(&mut S, usize)>;
 type OnFlag<S> = Rc<dyn Fn(&mut S, bool)>;
 type OnAdd<S> = Rc<dyn Fn(&mut S, &str, &mut Tx)>;
-type OnQueue<S> = Rc<dyn Fn(&mut S, QueueAct, &mut Tx)>;
+use super::queue::OnQueue;
 type OnAttachment<S> = Rc<dyn Fn(&mut S, AttachAct)>;
 
 /// A staged attachment's chip, or a file drag over the composer (`AttachmentPreviewGroup`,
@@ -46,25 +46,7 @@ pub enum AttachAct {
     DropHover(bool),
 }
 
-/// A press in the queued-prompts panel (`PromptQueuePanel`), by queue id.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum QueueAct {
-    /// Collapse or expand the list.
-    Toggle,
-    Clear,
-    /// Stop the turn and send this one now.
-    Steer(String),
-    /// Take a text-only prompt back into the draft.
-    Edit(String),
-    Remove(String),
-}
-
-/// One queued prompt's row.
-pub struct QueueRow {
-    pub id: String,
-    pub summary: String,
-    pub editable: bool,
-}
+pub use super::queue::{QueueAct, QueueRow};
 
 /// What the composer's presses and keys do. `edit` reaches the field's model.
 pub struct Hooks<S> {
@@ -76,8 +58,11 @@ pub struct Hooks<S> {
     pub cancel: Act<S>,
     /// The field changed: the host reads the trigger again.
     pub changed: Act<S>,
-    /// A key while the field has focus, before the editor (the open menu's keys).
+    /// A key while the field has focus, before the editor (the open menu's keys, Escape).
     pub key: OnKey<S>,
+    /// ArrowUp and ArrowDown prompt recall, before `key` (`useComposerPromptHistory`); the view
+    /// skips it on the phone and while the field is disabled.
+    pub history: OnKey<S>,
     pub paste: OnPaste<S>,
     pub pick: OnPick<S>,
     pub hover: OnIndex<S>,
@@ -117,6 +102,7 @@ impl<S> Clone for Hooks<S> {
             cancel: self.cancel.clone(),
             changed: self.changed.clone(),
             key: self.key.clone(),
+            history: self.history.clone(),
             paste: self.paste.clone(),
             pick: self.pick.clone(),
             hover: self.hover.clone(),
@@ -219,6 +205,10 @@ pub struct Spec<'a> {
     /// The chat's queued prompts, sent top to bottom after the running turn.
     pub queue: Vec<QueueRow>,
     pub queue_open: bool,
+    /// The queue's last reorder, said through its polite live region ("Moved to place 2 of 3").
+    pub queue_announcement: String,
+    /// The recalled prompt's place and the history's length, while one shows ("History 2/6").
+    pub history: Option<(usize, usize)>,
     /// The approval the chat waits on (`PermissionPrompt`), drawn under the queue.
     pub prompt: Option<El>,
     /// A chat's modes, for the chip right of `+`.
@@ -277,7 +267,7 @@ fn field<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>) -> El {
     let (edit, change, key, paste, submit) = (
         hooks.edit.clone(),
         hooks.changed.clone(),
-        hooks.key.clone(),
+        field_keys(spec, hooks),
         hooks.paste.clone(),
         hooks.send.clone(),
     );
@@ -295,6 +285,43 @@ fn field<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>) -> El {
         .on_submit(move |s: &mut S, tx| submit(s, tx))
         .disabled(spec.disabled);
     rune::auto_grow(input, 1, 8).min_h(min_h).max_h(max_h)
+}
+
+/// The field's keys before the editor, in `ChatInputBar.handleKeyDown`'s order: prompt recall
+/// (off on the phone), the host's keys (the open menu, Escape), then on a phone chat a plain
+/// Return adds a new line, as a soft keyboard has no Shift+Return; only Send sends there.
+fn field_keys<S: 'static>(spec: &Spec, hooks: &Hooks<S>) -> OnKey<S> {
+    let recall = spec.place != Place::Phone && !spec.disabled;
+    let phone_chat = spec.place == Place::Phone && matches!(spec.foot, Foot::Chat { .. });
+    let (history, key, edit, change) = (hooks.history.clone(), hooks.key.clone(), hooks.edit.clone(), hooks.changed.clone());
+    Rc::new(move |s: &mut S, k: &KeyEvent, tx: &mut Tx| {
+        if recall && history(s, k, tx) {
+            return true;
+        }
+        if key(s, k, tx) {
+            return true;
+        }
+        if phone_chat && phone_newline(k) {
+            let shifted = KeyEvent { key: rune::Key::Enter, mods: rune::Mods { shift: true, ..k.mods } };
+            edit(s).key_in(&shifted, None);
+            change(s, tx);
+            return true;
+        }
+        false
+    })
+}
+
+/// A Return the phone turns into a new line: no Shift (already one), Cmd or Ctrl (they send).
+pub fn phone_newline(k: &KeyEvent) -> bool {
+    k.key == rune::Key::Enter && !k.mods.shift && !k.mods.cmd && !k.mods.ctrl
+}
+
+/// `ComposerHistoryHint`: "History 2/6" over the field while a recalled prompt shows, a 12/16
+/// muted caption.
+fn history_hint(t: &Tokens, key: &str, (index, total): (usize, usize)) -> El {
+    pad(row().key(format!("{key}-history")).w_full(), [10.0, 18.0, 0.0, 18.0])
+        .live_region(rune::LiveRegion::Polite)
+        .child(text(format!("History {index}/{total}")).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground))
 }
 
 fn send_button<S: 'static>(t: &'static Tokens, spec: &Spec, can_send: bool, hooks: &Hooks<S>) -> El {
@@ -384,118 +411,6 @@ fn add_button<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>, lay
         .open(spec.add_open)
         .on_close(move |s: &mut S| close(s, false))
         .build(t, layer, trigger)
-}
-
-/// A 22-point icon action of a queue row.
-fn queue_icon<S: 'static>(t: &Tokens, key: String, glyph: &'static rune::Icon, label: &str, act: QueueAct, hooks: &Hooks<S>) -> El {
-    let c = &t.colors;
-    let on = hooks.queue.clone();
-    row()
-        .key(key)
-        .w(22.0)
-        .h(22.0)
-        .center()
-        .radius(6.0)
-        .role("button")
-        .label(label.to_owned())
-        .hover(c.foreground.alpha(0.08))
-        .child(icon(glyph, 14.0).color(c.muted_foreground))
-        .on_press_tx(move |s: &mut S, tx| on(s, act.clone(), tx))
-}
-
-/// `PromptQueuePanel`: "N queued" (it collapses the list) and Clear, then a row per prompt
-/// with Steer, Edit and Remove, shown on hover. A hairline closes it off from the field.
-fn queue_panel<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>) -> Option<El> {
-    if spec.queue.is_empty() {
-        return None;
-    }
-    let c = &t.colors;
-    let key = &spec.key;
-    let toggle = hooks.queue.clone();
-    let header = row()
-        .key(format!("{key}-queue-head"))
-        .w_full()
-        .min_h(28.0)
-        .pr(3.0)
-        .gap(6.0)
-        .items_center()
-        .child(
-            row()
-                .key(format!("{key}-queue-toggle"))
-                .grow(1.0)
-                .min_w(0.0)
-                .h(28.0)
-                .pl(8.0)
-                .gap(6.0)
-                .items_center()
-                .role("button")
-                .label(format!("{} queued", spec.queue.len()))
-                .child(
-                    row().w(16.0).h(16.0).center().child(
-                        icon(if spec.queue_open { &i::CHEVRON_DOWN } else { &i::CHEVRON_RIGHT }, 14.0)
-                            .color(c.muted_foreground),
-                    ),
-                )
-                .child(
-                    text(format!("{} queued", spec.queue.len()))
-                        .font(sans(12.0, 500.0, 16.0))
-                        .color(c.muted_foreground),
-                )
-                .on_press_tx(move |s: &mut S, tx| toggle(s, QueueAct::Toggle, tx)),
-        )
-        .child(queue_icon(t, format!("{key}-queue-clear"), &i::X, "Clear queue", QueueAct::Clear, hooks));
-    let mut panel = crate::paint::pad(col().key(format!("{key}-queue")).w_full().gap(2.0), [6.0; 4]).child(header);
-    if spec.queue_open {
-        for (n, item) in spec.queue.iter().enumerate() {
-            let steer = hooks.queue.clone();
-            let id = item.id.clone();
-            let mut actions = row()
-                .gap(2.0)
-                .items_center()
-                .child(
-                    row()
-                        .key(format!("{key}-queue-steer-{n}"))
-                        .h(22.0)
-                        .px(8.0)
-                        .center()
-                        .radius(6.0)
-                        .fill(c.muted)
-                        .border(0.5, c.border)
-                        .role("button")
-                        .label("Steer")
-                        .child(text("Steer").font(sans(12.0, 500.0, 16.0)).color(c.foreground))
-                        .on_press_tx(move |s: &mut S, tx| steer(s, QueueAct::Steer(id.clone()), tx)),
-                );
-            if item.editable {
-                actions = actions.child(queue_icon(t, format!("{key}-queue-edit-{n}"), &i::EDIT, "Edit", QueueAct::Edit(item.id.clone()), hooks));
-            }
-            actions = actions.child(queue_icon(t, format!("{key}-queue-remove-{n}"), &i::TRASH2, "Remove", QueueAct::Remove(item.id.clone()), hooks));
-            panel = panel.child(
-                row()
-                    .key(format!("{key}-queue-row-{n}"))
-                    .w_full()
-                    .min_h(28.0)
-                    .pl(8.0)
-                    .pr(3.0)
-                    .gap(6.0)
-                    .items_center()
-                    .radius(8.0)
-                    .hover(c.foreground.alpha(0.06))
-                    .hover_group()
-                    .child(el().w(16.0).h(16.0))
-                    .child(
-                        text(item.summary.clone())
-                            .font(sans(12.0, 400.0, 20.0))
-                            .color(c.muted_foreground)
-                            .truncate()
-                            .shrink()
-                            .grow(1.0),
-                    )
-                    .child(actions.group_opacity(0.0, 1.0)),
-            );
-        }
-    }
-    Some(col().w_full().child(panel).child(el().w_full().h(0.5).fill(c.border)))
 }
 
 /// A picture `w` by `h` points at most, its aspect kept; a muted box until it decodes.
@@ -874,7 +789,8 @@ pub fn composer<S: 'static>(t: &'static Tokens, mut spec: Spec, hooks: &Hooks<S>
     if spec.busy && spec.place == Place::Phone {
         card = card.child(super::beam::beam(t, &spec.key, 20.0, c.popover));
     }
-    if let Some(queue) = queue_panel(t, &spec, hooks) {
+    let queue = super::queue::QueueSpec { key: &spec.key, rows: &spec.queue, open: spec.queue_open, phone: spec.place == Place::Phone, announcement: &spec.queue_announcement };
+    if let Some(queue) = super::queue::queue_panel(t, &queue, &hooks.queue) {
         card = card.child(queue);
     }
     if let Some(prompt) = spec.prompt.take() {
@@ -883,7 +799,7 @@ pub fn composer<S: 'static>(t: &'static Tokens, mut spec: Spec, hooks: &Hooks<S>
     if let Some(row) = attachments(t, &spec, hooks, layer) {
         card = card.child(row);
     }
-    card = card.children(input_row).child(toolbar);
+    card = card.children(spec.history.map(|h| history_hint(t, &spec.key, h))).children(input_row).child(toolbar);
     let tray = if spec.place == Place::Phone {
         let card = shadows(card.radius(20.0).fill(c.popover), &t.shadows.shadow_control);
         match &spec.foot {

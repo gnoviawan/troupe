@@ -25,7 +25,7 @@ fn describes_each_kind_as_the_renderer_does() {
     let search = obj(json!({ "toolCallId": "s", "kind": "search", "status": "pending", "rawInput": { "pattern": "/c/" } }));
     assert_eq!(describe(&search), summary("Searching", "/c/", None, None));
     let other = obj(json!({ "toolCallId": "o", "status": "completed", "title": "mcp__x__y" }));
-    assert_eq!(describe(&other), summary("", "mcp__x__y", None, None));
+    assert_eq!(describe(&other), summary("", "Y", Some("x"), None));
     let dispatch = obj(json!({ "toolCallId": "d", "kind": "think", "subagent": { "title": "Explore" } }));
     assert_eq!(describe(&dispatch), summary("", "Explore", None, None));
 }
@@ -190,5 +190,19 @@ mod drawn {
         assert_eq!(seen.borrow().as_slice(), ["data:image/png;base64,QUJD"]);
         let tile = rt.elements().into_iter().find(|e| e.label.as_deref() == Some("Image")).expect("an image tile");
         assert_eq!((tile.rect[2], tile.rect[3]), (96.0, 96.0));
+    }
+
+    #[test]
+    fn an_answered_ask_user_keeps_its_question_and_answers_on_the_row() {
+        let ask = |status: &str, output: Value| json!({ "toolCallId": "x", "kind": "other", "title": "mcp__troupe__ask_user", "status": status, "rawInput": { "question": "Which branch?" }, "rawOutput": output });
+        let answered = json!([{ "type": "text", "text": "{\"answers\":[\"main\"],\"free_text\":\"and dev\",\"cancelled\":false}" }]);
+        let (rt, _) = draw(ask("completed", answered), None, None, false);
+        let shown = texts(&rt);
+        assert!(shown.contains(&"Asked Which branch?".to_owned()), "{shown:?}");
+        assert!(shown.contains(&"Answered main, and dev".to_owned()), "{shown:?}");
+        let (rt, _) = draw(ask("in_progress", Value::Null), None, None, false);
+        assert!(!texts(&rt).iter().any(|t| t.starts_with("Answered") || t == "Dismissed"), "{:?}", texts(&rt));
+        let (rt, _) = draw(ask("completed", json!("{\"answers\":[],\"free_text\":null,\"cancelled\":true}")), None, None, false);
+        assert!(texts(&rt).contains(&"Dismissed".to_owned()), "{:?}", texts(&rt));
     }
 }

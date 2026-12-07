@@ -117,7 +117,7 @@ describe('public/manifest.webmanifest', () => {
       '<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#08090a" />'
     )
     expect(html).toContain(
-      '<meta name="theme-color" media="(prefers-color-scheme: light)" content="#fcfcfc" />'
+      '<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />'
     )
   })
 })

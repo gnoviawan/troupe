@@ -4,7 +4,8 @@
 //! terminal's output, a picture, or a diff it carries beside other content. The row shows how
 //! long the call took once it was seen to settle, or "Running in background" and the elapsed
 //! time of a command the agent left running; its label is the row's hover text.
-//! `describeToolCall` and `readableOutput` are ported from `tool-call-summary.ts`.
+//! `describeToolCall` and `readableOutput` are ported from `tool-call-summary.ts`; a call with no
+//! kind of its own reads its tool name as words (`tool_names`), and a JSON result prints indented.
 
 use rune::{El, col, el, icon, row, text};
 use serde_json::Value;
@@ -152,7 +153,12 @@ pub fn describe(tool: &Object) -> Summary {
         "search" => plain(v, first_string(input, &QUERY_KEYS).or(title).unwrap_or("")),
         "fetch" => plain(v, first_string(input, &URL_KEYS).or(title).unwrap_or("")),
         "think" => plain(v, first_string(input, &["thought", "text", "message"]).or(title).unwrap_or("Thinking")),
-        _ => plain(v, title.unwrap_or(if k.is_empty() { "Tool call" } else { k })),
+        // A mode switch keeps its kind's verb ("Switched mode"), whatever its tool name.
+        "switch_mode" => plain(v, title.unwrap_or(k)),
+        _ => match super::tool_names::human_title(tool, is_running(tool)) {
+            Some(human) => Summary { verb: human.verb, primary: human.primary, detail: human.detail, diff_stat: None },
+            None => plain(v, title.unwrap_or(if k.is_empty() { "Tool call" } else { k })),
+        },
     }
 }
 
@@ -181,12 +187,30 @@ fn item_text(item: &Value) -> Option<&str> {
     first_string(Some(item), &TEXT_KEYS).or_else(|| TEXT_KEYS.iter().find_map(|k| item.get(*k).filter(|v| v.is_object()).and_then(|v| first_string(Some(v), &TEXT_KEYS))))
 }
 
-/// `ICONS[toolIconName]`.
-pub fn glyph(tool: &Object) -> &'static rune::Icon {
+/// `toolIconName`: the robot for a sub-agent call, else the kind's icon, else the icon of the
+/// call's recognized tool name, else the wrench (`tool`).
+pub fn icon_name(tool: &Object) -> &'static str {
     if is_subagent(tool) || is_subagent_control(tool) {
-        return &i::BOT;
+        return "agent";
     }
     match kind(tool) {
+        "read" => "read",
+        "edit" => "edit",
+        "delete" => "delete",
+        "move" => "move",
+        "search" => "search",
+        "execute" => "execute",
+        "think" => "think",
+        "fetch" => "fetch",
+        "switch_mode" => "switch",
+        _ => super::tool_names::human_title(tool, false).map_or("tool", |h| h.icon),
+    }
+}
+
+/// `ICONS[toolIconName]`.
+pub fn glyph(tool: &Object) -> &'static rune::Icon {
+    match icon_name(tool) {
+        "agent" => &i::BOT,
         "read" => &i::FILE_TEXT,
         "edit" => &i::FILE_EDIT,
         "delete" => &i::TRASH2,
@@ -195,9 +219,136 @@ pub fn glyph(tool: &Object) -> &'static rune::Icon {
         "execute" => &i::TERMINAL_SQUARE,
         "think" => &i::BRAIN,
         "fetch" => &i::GLOBE,
-        "switch_mode" => &i::SHUFFLE,
+        "switch" => &i::SHUFFLE,
+        "question" => &i::HELP_CIRCLE,
+        "chat" => &i::MESSAGE_SQUARE,
+        "mcp" => &i::PLUG,
+        "skill" => &i::SPARKLES,
         _ => &i::WRENCH,
     }
+}
+
+/// `prettyPrintsJson`: a JSON text result prints indented, save a file read's contents and a
+/// command's output, which show as the agent produced them.
+pub fn pretty_prints_json(tool: &Object) -> bool {
+    !matches!(kind(tool), "read" | "execute")
+}
+
+/// `PRETTY_JSON_MAX_DEPTH`: a result nested deeper than this keeps its own layout.
+pub const PRETTY_JSON_MAX_DEPTH: usize = 32;
+
+/// `PRETTY_JSON_MAX_ADDED`: the most whitespace indenting may add before a result keeps its own
+/// layout. Counting only the added (ASCII) whitespace makes both clients agree whatever the text's
+/// encoding, and bounds the output at the input plus this much.
+pub const PRETTY_JSON_MAX_ADDED: usize = 256 * 1024;
+
+/// `prettyJsonResult`: a text result holding a JSON object or array, re-indented two spaces per
+/// level with its own tokens kept verbatim, or None when it is not one, or when it nests past
+/// `PRETTY_JSON_MAX_DEPTH` or indenting it would add more than `PRETTY_JSON_MAX_ADDED`.
+pub fn pretty_json(text: &str) -> Option<String> {
+    let json = model::js_trim(text).as_bytes();
+    if !matches!(json.first(), Some(b'{' | b'[')) {
+        return None;
+    }
+    // Depth first: serde_json refuses past 128 levels where JSON.parse does not, and the cap
+    // keeps both clients on the same answer.
+    if nesting_exceeds(json, PRETTY_JSON_MAX_DEPTH) {
+        log::debug!("tool result JSON nests past {PRETTY_JSON_MAX_DEPTH} levels; shown as sent");
+        return None;
+    }
+    serde_json::from_slice::<serde::de::IgnoredAny>(json).ok()?;
+    let space = |b: u8| matches!(b, b' ' | b'\t' | b'\n' | b'\r');
+    let mut out: Vec<u8> = Vec::with_capacity(json.len() * 2);
+    let (mut depth, mut in_string, mut escaped) = (0usize, false, false);
+    let mut added = 0usize;
+    let newline = |out: &mut Vec<u8>, depth: usize, added: &mut usize| {
+        out.push(b'\n');
+        out.extend(std::iter::repeat_n(b' ', depth * 2));
+        *added += 1 + depth * 2;
+    };
+    let mut at = 0;
+    while at < json.len() {
+        let b = json[at];
+        at += 1;
+        if in_string {
+            out.push(b);
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match b {
+            b'"' => {
+                in_string = true;
+                out.push(b);
+            }
+            b'{' | b'[' => {
+                let close = if b == b'{' { b'}' } else { b']' };
+                let next = at + json[at..].iter().take_while(|c| space(**c)).count();
+                if json.get(next) == Some(&close) {
+                    out.extend([b, close]);
+                    at = next + 1;
+                } else {
+                    depth += 1;
+                    out.push(b);
+                    newline(&mut out, depth, &mut added);
+                }
+            }
+            b'}' | b']' => {
+                depth = depth.saturating_sub(1);
+                newline(&mut out, depth, &mut added);
+                out.push(b);
+            }
+            b',' => {
+                out.push(b);
+                newline(&mut out, depth, &mut added);
+            }
+            b':' => {
+                out.extend(*b": ");
+                added += 1;
+            }
+            _ if space(b) => {}
+            _ => out.push(b),
+        }
+        if added > PRETTY_JSON_MAX_ADDED {
+            log::debug!("tool result JSON would grow past {PRETTY_JSON_MAX_ADDED} added bytes; shown as sent");
+            return None;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// Whether the brackets outside strings nest deeper than `max`.
+pub(crate) fn nesting_exceeds(json: &[u8], max: usize) -> bool {
+    let (mut depth, mut in_string, mut escaped) = (0usize, false, false);
+    for &b in json {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match b {
+            b'"' => in_string = true,
+            b'{' | b'[' => {
+                depth += 1;
+                if depth > max {
+                    return true;
+                }
+            }
+            b'}' | b']' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    false
 }
 
 /// `RESULT_BLOCK_CLASS`: monospace output in a bordered box that scrolls past 288 points.
@@ -260,7 +411,7 @@ impl<S> Clone for Media<'_, S> {
 impl<S> Copy for Media<'_, S> {}
 
 /// `renderContentItem`; `key` names the item within its card.
-fn item<S: 'static>(t: &'static Tokens, key: &str, it: &Value, lang: Option<&str>, terminal: (&str, Option<i64>), media: Media<'_, S>) -> Option<El> {
+fn item<S: 'static>(t: &'static Tokens, key: &str, it: &Value, lang: Option<&str>, json: bool, terminal: (&str, Option<i64>), media: Media<'_, S>) -> Option<El> {
     match it.get("type").and_then(Value::as_str) {
         Some("diff") => {
             let path = it.get("path").and_then(Value::as_str).unwrap_or("");
@@ -271,9 +422,12 @@ fn item<S: 'static>(t: &'static Tokens, key: &str, it: &Value, lang: Option<&str
             match block.get("type").and_then(Value::as_str) {
                 Some("text") => {
                     let words = block.get("text").and_then(Value::as_str).unwrap_or("");
-                    Some(match lang {
-                        Some(_) => result_block(t, words, lang),
-                        None => plain_text(t, words),
+                    // A JSON result (an MCP tool's response) reads as indented code, not prose.
+                    let pretty = if json && lang.is_none() { pretty_json(words) } else { None };
+                    Some(match (lang, pretty) {
+                        (Some(_), _) => result_block(t, words, lang),
+                        (None, Some(pretty)) => result_block(t, &pretty, None),
+                        (None, None) => plain_text(t, words),
                     })
                 }
                 // `MediaBlocks blocks={[block]}`: an image tile with its own viewer, a file
@@ -346,6 +500,7 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
     let detail_items: Vec<&Value> = items.iter().filter(|it| !(has_diff && is_diff(it))).collect();
     let has_detail = !detail_items.is_empty() || (!has_diff && !result.is_empty()) || !terminal_output.is_empty();
     let lang = (kind(tool) == "read").then(|| path(tool).and_then(rune_kit::syntax::lang_for_path)).flatten();
+    let json = pretty_prints_json(tool);
 
     let diffs = items.iter().enumerate().filter(|(_, it)| is_diff(it)).map(|(n, it)| {
         let expand = actions.expand_diff.clone();
@@ -440,12 +595,18 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
         head = head.child(IconActionButton::new(&i::EXTERNAL_LINK, "Open file").size(IconActionSize::Sm).build(t).key(format!("{key}-open")).on_press(move |s: &mut S| open(s, file.clone(), None)));
     }
     let mut body = col().key(key.to_owned()).w_full().child(head);
+    // An answered `ask_user` keeps what the user chose under its question.
+    let answer = super::tool_results::ask_user_answer(tool);
+    if let Some(words) = super::tool_results::ask_user_answer_line(answer.as_ref()) {
+        body = body.child(answer_line(t, key, &words, answer.is_some_and(|a| a.cancelled)));
+    }
     if has_detail && shown.open {
         let blocks: Vec<El> = if !detail_items.is_empty() {
             let media = Media { images: shown.images, open: actions.open_image.as_ref() };
-            detail_items.iter().enumerate().filter_map(|(n, it)| item(t, &format!("{key}-item{n}"), it, lang, (terminal_output, exit), media)).collect()
+            detail_items.iter().enumerate().filter_map(|(n, it)| item(t, &format!("{key}-item{n}"), it, lang, json, (terminal_output, exit), media)).collect()
         } else if !result.is_empty() {
-            vec![result_block(t, &result, lang)]
+            let pretty = if json && lang.is_none() { pretty_json(&result) } else { None };
+            vec![result_block(t, pretty.as_deref().unwrap_or(&result), lang)]
         } else {
             let words = match exit {
                 Some(code) => format!("{terminal_output}\nexit {code}"),
@@ -471,6 +632,21 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
         Some(inline) => col().w_full().child(inline).child(body),
         None => body,
     }
+}
+
+/// The `ask-user-answer` line: "Answered <choices>" (the choices medium weight), or a muted
+/// "Dismissed", on the result's left rule.
+fn answer_line(t: &Tokens, key: &str, words: &str, dismissed: bool) -> El {
+    let c = &t.colors;
+    let font = sans(12.0, 400.0, 16.0);
+    let line = if dismissed {
+        text(words.to_owned()).font(font).color(c.muted_foreground).wrap()
+    } else {
+        let shown = format!("Answered {words}");
+        let spans = vec![rune::Span::new(shown.len() - words.len(), shown.len()).color(c.foreground).weight(500.0)];
+        text(shown).font(font).color(c.muted_foreground).spans(spans).wrap()
+    };
+    col().key(format!("{key}-answer")).w_full().ml(16.0).px(8.0).pb(6.0).border_sides([0.0, 0.0, 0.0, 1.0], c.border.alpha(0.5)).child(line)
 }
 
 /// `ACTIVITY_PHRASES`: the one and many forms of each category, in `ACTIVITY_CATEGORY_RULES`
