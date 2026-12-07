@@ -74,7 +74,7 @@
 		"longDescription": "Troupe is a desktop application built with Tauri for enhanced productivity. Organize terminals by project with persistent sessions and snapshots.",
 		"macOS": {
 			"entitlements": "Entitlements.plist",
-			"minimumSystemVersion": "14.0"
+			"minimumSystemVersion": "13.3"
 		},
 		"windows": {
 			"nsis": {

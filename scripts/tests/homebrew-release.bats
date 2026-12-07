@@ -258,7 +258,7 @@ NAMES
   [[ "$output" == *"No binary release assets"* ]]
 }
 
-@test "generated cask declares macOS Sonoma or later requirement and matches tauri.conf.json" {
+@test "generated cask declares macOS Ventura or later requirement and matches tauri.conf.json" {
   local cask="$TERMUL_TEST_TMP_DIR/troupe-0.6.0.rb"
   local arm_sha="6be298c2c2c8562b340b069357e8b5d6c3838791ac77c089114004db6a663e69"
   local intel_sha="72b1d5ab617dcc72c021ec4524ec90a8607870d2011fa83686c4ccda185854c8"
@@ -267,9 +267,9 @@ NAMES
 
   run grep -E '^[[:space:]]*depends_on[[:space:]]' "$cask"
   [ "$status" -eq 0 ]
-  [ "$output" = '  depends_on macos: ">= :sonoma"' ]
+  [ "$output" = '  depends_on macos: ">= :ventura"' ]
 
-  grep -Fq '"minimumSystemVersion": "14.0"' "$TERMUL_TEST_REPO_ROOT/src-tauri/tauri.conf.json"
+  grep -Fq '"minimumSystemVersion": "13.3"' "$TERMUL_TEST_REPO_ROOT/src-tauri/tauri.conf.json"
 }
 
 @test "update_homebrew_tap moves a termul tap to the troupe cask with a rename from 0.5.0" {
@@ -298,7 +298,7 @@ NAMES
   homepage "https://github.com/gnoviawan/troupe"
 
   auto_updates true
-  depends_on macos: ">= :sonoma"
+  depends_on macos: ">= :ventura"
 
   app "Troupe.app"
 
@@ -333,7 +333,7 @@ end' ]
   url "https://github.com/gnoviawan/troupe/releases/download/v#{version}/Termul.Manager_#{version}_#{arch}.dmg"
   name "Termul Manager"
   desc "Terminal-native workspace and CLI agent manager"
-  depends_on macos: ">= :sonoma"
+  depends_on macos: ">= :ventura"
   app "Termul Manager.app"' ]
 }
 

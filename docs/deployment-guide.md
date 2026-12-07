@@ -142,7 +142,7 @@ Windows releases target `x86_64-pc-windows-msvc` and collect both MSI and NSIS u
 
 ### macOS Portability, Signing, and Notarization
 
-Both `aarch64-apple-darwin` and `x86_64-apple-darwin` are built, targeting macOS 14.0 (Sonoma) or later via `bundle.macOS.minimumSystemVersion` in `src-tauri/tauri.conf.json` (matched by `depends_on macos: ">= :sonoma"` in the generated Homebrew cask). For these targets, the SSH dependency vendors OpenSSL so the packaged app does not require Homebrew OpenSSL on user systems.
+Both `aarch64-apple-darwin` and `x86_64-apple-darwin` are built, targeting macOS 13.3 (Ventura) or later via `bundle.macOS.minimumSystemVersion` in `src-tauri/tauri.conf.json` (matched by `depends_on macos: ">= :ventura"` in the generated Homebrew cask; named browser-automation profiles require macOS 14+ and fall back to ephemeral tabs on macOS 13). For these targets, the SSH dependency vendors OpenSSL so the packaged app does not require Homebrew OpenSSL on user systems.
 
 The macOS collection gate requires exactly one `.app` and one DMG, resolves the app's declared `CFBundleExecutable`, and inspects that executable with `otool -L` and `otool -l`. It permits system libraries and relocatable `@rpath`, `@loader_path`, and `@executable_path` dependencies, but rejects Homebrew/local prefixes, runner-local absolute paths, unexpected relative load paths, and non-portable `LC_RPATH` entries. It then runs:
 
