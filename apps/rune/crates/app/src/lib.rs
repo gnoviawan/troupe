@@ -820,6 +820,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.workspace.sync_rename_focus(focused.as_deref());
     state.workspace.reveal_active_tabs(tx);
     state.persist_workspace();
+    // Last: the route the app moved to this poll, after the store effects wrote theirs.
+    state.chat_route_sync();
     changed
 }
 

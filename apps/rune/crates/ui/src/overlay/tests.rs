@@ -140,6 +140,19 @@ fn history_sentinels_follow_the_stack_and_tell_back_presses_from_our_own() {
 }
 
 #[test]
+fn history_sentinels_mark_their_own_back_step_so_a_router_ignores_its_stale_url() {
+    let mut h = HistorySentinels::default();
+    assert_eq!(h.reconcile(1), Some(HistoryStep::Push(1..2)));
+    // A palette pick closes the palette: our back step lands under the sentinel.
+    assert_eq!(h.reconcile(0), Some(HistoryStep::Back(1)));
+    h.popstate(0);
+    assert!(h.last_pop_was_own(), "our own step: the URL it lands on predates the pick");
+    // The user's Back is not ours.
+    h.popstate(0);
+    assert!(!h.last_pop_was_own());
+}
+
+#[test]
 fn history_sentinels_close_one_overlay_per_entry_and_undo_a_forward() {
     let mut h = HistorySentinels::default();
     assert_eq!(h.reconcile(3), Some(HistoryStep::Push(1..4)));
