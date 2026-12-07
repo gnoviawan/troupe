@@ -87,6 +87,9 @@ mod chat_status_rail;
 mod chat_strips;
 #[cfg(test)]
 mod chat_strips_tests;
+mod consent_host;
+#[cfg(test)]
+mod consent_host_tests;
 mod chat_route;
 #[cfg(test)]
 mod chat_route_tests;
@@ -724,6 +727,9 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let (waited, next_wait) = state.fire_readvertise_waits(now);
     let (gave_up, next_arm) = state.expire_pending_arms(now);
     changed |= retried | waited | gave_up;
+    // After `pump`, so a ticket that came in this poll starts its wait now.
+    let (consent_armed, next_consent) = state.consent_arm_tick(now);
+    changed |= consent_armed;
     state.editors.now = editor_host::epoch_ms();
     state.sync_drafts(now);
     state.sync_editors();
@@ -784,6 +790,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_retry,
         next_wait,
         next_arm,
+        next_consent,
         state.next_blink(),
         state.next_find_refresh(),
         state.next_draft_sync(),

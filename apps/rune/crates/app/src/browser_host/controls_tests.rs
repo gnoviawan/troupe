@@ -266,9 +266,8 @@ fn consent_strip_hosts_the_ticket_in_the_pane_and_arms_before_answers_count() {
     let (host, _) = s.browser_consent_host().expect("the focused browser tab hosts the strip");
     assert_eq!(host, tab);
 
-    let mut tx = rune::Tx::default();
     s.now = 10.0;
-    s.pump_browsers(&mut tx);
+    s.consent_arm_tick(10.0);
     s.browser_consent_answer("host:ticket-1".into(), "deny".into());
     assert!(s.chat.acp.pending_browser_consents.contains_key("host:ticket-1"), "too early: ignored");
 

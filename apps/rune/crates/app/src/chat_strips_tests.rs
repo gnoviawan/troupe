@@ -9,7 +9,7 @@ use troupe_protocol::ws::{WsError, WsRequestType};
 use crate::State;
 use crate::chat_strips::{SnoozeRead, StripFetch};
 use crate::composer::Host;
-use crate::tests::{present, tap};
+use crate::tests::{arm_consents, present, tap};
 
 fn chat() -> Runtime<State> {
     let mut rt = unread_chat();
@@ -117,6 +117,7 @@ fn a_comu_consent_card_answers_with_the_option_pressed_and_comes_back_when_refus
     });
     assert!(present(&rt, "comu-consent-host:comu-1"), "the card shows over the composer");
     assert!(rt.state.chat.acp.pending_permissions.is_empty(), "not an agent approval");
+    arm_consents(&mut rt);
     tap(&mut rt, "comu-consent-allow_project");
     assert_eq!(
         sent(&rt.state, WsRequestType::RespondPermission),
@@ -260,6 +261,7 @@ fn a_ticket_the_host_closed_stays_gone_when_its_answer_fails_late() {
         }, 9] });
         s.acp_step(serde_json::from_value::<Event>(event).expect("an event"));
     });
+    arm_consents(&mut rt);
     tap(&mut rt, "comu-consent-allow_session");
     let call = rt.state.sync.last_call();
     set(&mut rt, |s| {
@@ -387,4 +389,69 @@ fn not_now_is_saved_and_a_reload_keeps_the_card_hidden_until_the_day_ends() {
     let expired = json!({ "p-a:fp1": crate::ids::now_ms() - 1.0 });
     let rt = reloaded_with(expired);
     assert!(present(&rt, "automation-suggestion-card-chat-1"), "the card is back once the day is over");
+}
+
+fn comu_ticket(rt: &mut Runtime<State>, session: &str, request: &str) {
+    let event = json!({ "_onPermissionRequest": [{
+        "agentId": "agent-1", "sessionId": session, "requestId": request,
+        "options": [{ "optionId": "allow_session" }, { "optionId": "deny" }],
+        "_meta": { "termul": { "origin_kind": "comu", "comu": { "appName": "Notes", "appId": "com.apple.Notes", "toolName": "comu_click" } } },
+    }, 9] });
+    set(rt, |s| s.acp_step(serde_json::from_value::<Event>(event).expect("an event")));
+}
+
+#[test]
+fn a_comu_ticket_whose_chat_is_not_on_screen_shows_in_the_corner_host() {
+    let mut rt = chat();
+    set(&mut rt, |s| s.install_chat("chat-2", json!({ "agentId": "agent-1", "turnActive": false, "projectId": "p-a", "cwd": "/w/alpha" })));
+    comu_ticket(&mut rt, "chat-2", "host:comu-7");
+    assert!(present(&rt, "comu-consent-card-host"), "no chat draws chat-2: the corner hosts its card");
+    assert!(present(&rt, "comu-consent-corner-host:comu-7"));
+    assert!(!present(&rt, "comu-consent-host:comu-7"), "no in-chat copy");
+    arm_consents(&mut rt);
+    tap(&mut rt, "comu-consent-corner-allow_session");
+    assert_eq!(
+        sent(&rt.state, WsRequestType::RespondPermission),
+        [json!({ "agentId": "agent-1", "requestId": "host:comu-7", "optionId": "allow_session" })]
+    );
+    assert!(!present(&rt, "comu-consent-card-host"), "answered: the host leaves");
+}
+
+#[test]
+fn the_chat_on_screen_hosts_its_comu_card_until_an_overlay_covers_it() {
+    let mut rt = chat();
+    comu_ticket(&mut rt, "chat-1", "host:comu-8");
+    assert!(present(&rt, "comu-consent-host:comu-8"), "the open chat hosts the card");
+    assert!(!present(&rt, "comu-consent-card-host"), "no corner copy while the chat shows it");
+    set(&mut rt, |s| s.overlays.open(crate::rail::NEW_PROJECT));
+    assert!(present(&rt, "comu-consent-corner-host:comu-8"), "an overlay covers the chat: the corner shows the card above it");
+    set(&mut rt, |s| {
+        s.close(crate::rail::NEW_PROJECT);
+    });
+    assert!(!present(&rt, "comu-consent-card-host"), "the overlay closed: the chat hosts it again");
+}
+
+#[test]
+fn a_comu_answer_pressed_before_the_card_armed_sends_nothing() {
+    let mut rt = chat();
+    comu_ticket(&mut rt, "chat-1", "host:comu-9");
+    rt.update_if(|s, _| {
+        s.consent_arm_tick(s.now);
+        true
+    });
+    rt.frame(0.016);
+    tap(&mut rt, "comu-consent-allow_session");
+    assert!(sent(&rt.state, WsRequestType::RespondPermission).is_empty(), "too early: nothing sent");
+    rt.update_if(|s, _| {
+        s.comu_consent_answer("host:comu-9".into(), "allow_session".into());
+        true
+    });
+    assert!(sent(&rt.state, WsRequestType::RespondPermission).is_empty(), "the answer path checks the arming too");
+    assert!(present(&rt, "comu-consent-host:comu-9"));
+    arm_consents(&mut rt);
+    tap(&mut rt, "comu-consent-allow_session");
+    assert_eq!(
+        sent(&rt.state, WsRequestType::RespondPermission),
+        [json!({ "agentId": "agent-1", "requestId": "host:comu-9", "optionId": "allow_session" })]
+    );
 }

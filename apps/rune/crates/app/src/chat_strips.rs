@@ -12,6 +12,7 @@ use rune::{El, col};
 use serde_json::{Value, json};
 use theme::Tokens;
 use troupe_protocol::ws::{WsError, WsRequestType};
+use ui::chat::comu_consent::Place;
 use ui::chat::strips::Strip;
 
 use crate::State;
@@ -50,6 +51,9 @@ pub struct StripsUi {
     /// A Create automation whose chat is still starting: the card's chat, project and
     /// fingerprint. The accept waits for the launch to finish (`finalizeChatLaunch`).
     pub(crate) launching: Option<(String, String, String)>,
+    /// When each consent card on screen (browser and Computer Use) first showed; its answers
+    /// arm a moment later (`useConsentArmed`).
+    pub(crate) arming: model::consent_arm::Arming,
     /// Every HTTP call sent, for the tests.
     #[cfg(test)]
     pub(crate) sent: Vec<(String, Option<Value>)>,
@@ -88,7 +92,7 @@ fn gutter(key: String, phone: bool, pt: f32, pb: f32, child: El) -> El {
     col().key(key).w_full().items_center().px(if phone { 16.0 } else { 20.0 }).pt(pt).pb(pb).child(col().w_full().max_w(ui::chat::COLUMN_MAX_W).child(child))
 }
 
-fn closed(s: &State, session_id: &str) -> bool {
+pub(crate) fn closed(s: &State, session_id: &str) -> bool {
     s.chat.acp.sessions.get(session_id).is_none_or(|x| x.status == model::acp::types::SessionStatus::Closed)
 }
 
@@ -122,7 +126,8 @@ pub(crate) fn cards(s: &State, t: &'static Tokens, session_id: &str, phone: bool
     let mut out = Vec::new();
     if let Some(ticket) = s.chat.acp.pending_comu_consents.values().find(|v| v.get("sessionId").and_then(Value::as_str) == Some(session_id)) {
         let agent = s.shown_agent_name(&Host::Chat(session_id.to_owned()));
-        let card = ui::chat::comu_consent::card(t, ticket, agent.as_deref(), phone, |s: &mut State, request, option| s.respond_comu_consent(request, option));
+        let armed = ticket.get("requestId").and_then(Value::as_str).is_some_and(|id| s.consent_armed(id));
+        let card = ui::chat::comu_consent::card(t, ticket, agent.as_deref(), phone, Place::Chat, armed, |s: &mut State, request, option| s.comu_consent_answer(request, option));
         out.push(gutter(format!("comu-consent-dock-{session_id}"), phone, 12.0, 8.0, card));
     }
     if let Some(shown) = s.shown_suggestion(session_id) {

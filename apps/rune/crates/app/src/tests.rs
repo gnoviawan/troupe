@@ -126,6 +126,18 @@ pub(crate) fn tap(rt: &mut Runtime<State>, key: &str) {
     rt.frame(0.032);
 }
 
+/// Runs the consent arming poll for the cards on screen, then again past the arming delay, as
+/// the app's poll does: the test runtime has no poll of its own.
+pub(crate) fn arm_consents(rt: &mut Runtime<State>) {
+    rt.update_if(|s, _| {
+        s.consent_arm_tick(s.now);
+        s.now += model::consent_arm::ARM_DELAY;
+        s.consent_arm_tick(s.now);
+        true
+    });
+    rt.frame(0.016);
+}
+
 pub(crate) fn present(rt: &Runtime<State>, key: &str) -> bool {
     rt.elements()
         .iter()

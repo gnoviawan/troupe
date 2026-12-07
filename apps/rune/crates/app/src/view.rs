@@ -133,8 +133,12 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     crate::whats_new::build(s, t, layer);
     s.browser_layer(t, layer);
     ui::canvas::view::unmount_confirms(s, |s: &State| &s.canvases, |s: &mut State| &mut s.canvases, t, layer);
-    s.sync_canvas_slots(cx, phone, !layer.is_empty());
+    // An overlay on the layer covers the workspace (`useInterfaceOverlayOpen`).
+    let overlay = !layer.is_empty();
+    s.sync_canvas_slots(cx, phone, overlay);
     s.sync_browser_panes(cx, phone);
+    // Above every overlay, under the toasts (`ComuConsentCardHost`, z-60).
+    crate::consent_host::corner(s, t, phone, window, overlay, layer);
     layer.push(
         row()
             .key("toaster-layer")

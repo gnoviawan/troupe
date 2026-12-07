@@ -1,6 +1,7 @@
 //! `ComuConsentCard` (`comu/ComuConsentCardHost.tsx`): the in-chat card for a host Computer Use
 //! consent ticket, which asks before the agent operates an app on this machine, brings one to
-//! the foreground, or reads the clipboard. Each option sends exactly the option pressed.
+//! the foreground, or reads the clipboard. Each option sends exactly the option pressed, once
+//! the card armed (`useConsentArmed`).
 
 use rune::{El, col, icon, row, text};
 use serde_json::Value;
@@ -46,8 +47,21 @@ pub fn option_label(option: &str, action: &str) -> &'static str {
     }
 }
 
-/// The card for `ticket`, from `agent`; `answer` sends the pressed option.
-pub fn card<S: 'static>(t: &'static Tokens, ticket: &Value, agent: Option<&str>, phone: bool, answer: fn(&mut S, String, String)) -> El {
+/// Where a card is drawn: its chat, or the root corner host (`ComuConsentCardHost`). The keys
+/// differ so a chat's card and the corner's copy of it never share one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    Chat,
+    Corner,
+}
+
+/// The card for `ticket`, from `agent`; `answer` sends the pressed option. Until `armed` the
+/// answers are disabled and take no press.
+pub fn card<S: 'static>(t: &'static Tokens, ticket: &Value, agent: Option<&str>, phone: bool, place: Place, armed: bool, answer: fn(&mut S, String, String)) -> El {
+    let prefix = match place {
+        Place::Chat => "comu-consent",
+        Place::Corner => "comu-consent-corner",
+    };
     let c = &t.colors;
     let request = s(ticket, "requestId").to_owned();
     let action = s(ticket, "action");
@@ -92,11 +106,15 @@ pub fn card<S: 'static>(t: &'static Tokens, ticket: &Value, agent: Option<&str>,
         } else {
             b.variant(ButtonVariant::Outline)
         };
+        let button = b.disabled(!armed).build(t).key(format!("{prefix}-{option}")).radius(8.0).px(12.0);
+        if !armed {
+            return button;
+        }
         let (request, option) = (request.clone(), option.clone());
-        b.build(t).key(format!("comu-consent-{option}")).radius(8.0).px(12.0).on_press(move |s: &mut S| answer(s, request.clone(), option.clone()))
+        button.on_press(move |s: &mut S| answer(s, request.clone(), option.clone()))
     });
     let card = col()
-        .key(format!("comu-consent-{request}"))
+        .key(format!("{prefix}-{request}"))
         .role("region")
         .label(heading)
         .w_full()
