@@ -894,12 +894,15 @@ export function setCachedSessionPayload(id: string, payload: SessionPayload): vo
 }
 
 export async function loadSessionPayload(id: string): Promise<SessionPayload | null> {
+  const requestHost = getActiveHostId()
   const offline = getCachedSessionPayload(id)
   if (getActiveHostId() !== 'local' && offline) return offline
   const transport = getAcpTransport()
   const mode = transport.historyMode?.()
   if (mode === 'server' && transport.getSessionPayload) {
-    const payload = withPlanFences(id, await transport.getSessionPayload(id))
+    const fetched = await transport.getSessionPayload(id)
+    if (getActiveHostId() !== requestHost) return null
+    const payload = withPlanFences(id, fetched)
     if (payload) touchPayload(id, payload)
     return payload
   }
@@ -1053,6 +1056,13 @@ export async function saveSessionPayload(id: string, payload: SessionPayload): P
 }
 
 export async function deleteSessionPayload(id: string): Promise<void> {
+  if (getActiveHostId() !== 'local') {
+    try {
+      localStorage.removeItem(hostStorageKey(localStorage, sessionPayloadKey(id)))
+    } catch {
+      /* Best effort offline eviction. */
+    }
+  }
   payloadCache.delete(id)
   pinnedPayloads.delete(id)
   planFences.delete(id)
