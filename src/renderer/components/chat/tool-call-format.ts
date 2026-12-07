@@ -92,7 +92,7 @@ export const PRETTY_JSON_MAX_DEPTH = 32
 export const PRETTY_JSON_MAX_ADDED = 256 * 1024
 
 /** Whether the brackets outside strings nest deeper than `max`. */
-function nestingExceeds(json: string, max: number): boolean {
+export function nestingExceeds(json: string, max: number): boolean {
   let depth = 0
   let inString = false
   let escaped = false

@@ -1,7 +1,8 @@
 /**
  * Tool call row vectors: what `describeToolCall` and `toolIconName` make of a
  * call, whether its JSON results print indented, and what `prettyJsonResult`
- * prints. `apps/rune/crates/ui/src/chat/tool_names_tests.rs` replays them.
+ * prints, and what Troupe's `ask_user` and `subagent_start` returned
+ * (`askUserAnswer`, `subagentStartRunId`). `apps/rune/crates/ui/src/chat/tool_names_tests.rs` replays them.
  */
 
 import {
@@ -9,12 +10,18 @@ import {
   prettyPrintsJson,
   toolIconName
 } from '../../../src/renderer/components/chat/tool-call-format'
+import {
+  askUserAnswer,
+  askUserAnswerLine,
+  subagentStartRunId
+} from '../../../src/renderer/components/chat/tool-call-results'
 import { describeToolCall } from '../../../src/renderer/components/chat/tool-call-summary'
 import type { ToolCall } from '../../../src/renderer/lib/acp-api'
 
 export const toolCallSources = [
   'src/renderer/components/chat/tool-call-format.ts',
   'src/renderer/components/chat/tool-call-names.ts',
+  'src/renderer/components/chat/tool-call-results.ts',
   'src/renderer/components/chat/tool-call-summary.ts'
 ]
 
@@ -137,6 +144,124 @@ export const toolCallCases: ToolCallCase[] = [
   {
     name: 'colon name with a BOM separator',
     call: done({ title: 'github:\ufeffcreate_issue' })
+  },
+  {
+    name: 'ask_user answered, claude raw output blocks',
+    call: done({
+      title: 'mcp__troupe__ask_user',
+      rawInput: { question: 'Which branch?', options: [{ label: 'main' }, { label: 'dev' }] },
+      rawOutput: [
+        {
+          type: 'text',
+          text: '{"answers":["main"," dev "," "],"free_text":null,"cancelled":false}'
+        }
+      ]
+    })
+  },
+  {
+    name: 'ask_user answered, text content with free text',
+    call: done({
+      title: 'troupe: ask_user',
+      rawInput: { question: 'Why?' },
+      content: [
+        {
+          type: 'content',
+          content: {
+            type: 'text',
+            text: '{"answers":[],"free_text":"  because\\nit is ","cancelled":false}'
+          }
+        }
+      ]
+    })
+  },
+  {
+    name: 'ask_user dismissed, codex envelope',
+    call: done({
+      title: 'ask_user (troupe MCP Server)',
+      rawInput: { question: 'Go?' },
+      rawOutput: {
+        Ok: {
+          content: [{ type: 'text', text: '{"answers":[],"free_text":null,"cancelled":true}' }]
+        }
+      }
+    })
+  },
+  {
+    name: 'ask_user structured content',
+    call: done({
+      title: 'mcp__troupe__ask_user',
+      rawInput: { question: 'Pick' },
+      rawOutput: { structuredContent: { answers: ['a', 7, 'b'], free_text: 'c' } }
+    })
+  },
+  {
+    name: 'ask_user with no answer at all',
+    call: done({
+      title: 'mcp__troupe__ask_user',
+      rawInput: { question: 'Pick' },
+      rawOutput: '{"answers":[],"free_text":"   ","cancelled":false}'
+    })
+  },
+  {
+    name: 'ask_user still running',
+    call: done({
+      title: 'mcp__troupe__ask_user',
+      status: 'in_progress',
+      rawInput: { question: 'Pick' },
+      rawOutput: '{"answers":["a"],"cancelled":false}'
+    })
+  },
+  {
+    name: 'ask_user failed',
+    call: done({
+      title: 'mcp__troupe__ask_user',
+      status: 'failed',
+      rawInput: { question: 'Pick' },
+      rawOutput: 'question must not be empty'
+    })
+  },
+  {
+    name: 'ask_user result nested too deep',
+    call: done({
+      title: 'mcp__troupe__ask_user',
+      rawInput: { question: 'Pick' },
+      rawOutput: `{"answers":["a"],"z":${'['.repeat(40)}${']'.repeat(40)}}`
+    })
+  },
+  {
+    name: 'another server ask_user is not troupe',
+    call: done({
+      title: 'mcp__other__ask_user',
+      rawOutput: '{"answers":["a"],"cancelled":false}'
+    })
+  },
+  {
+    name: 'subagent_start launched a run',
+    call: done({
+      title: 'mcp__troupe__subagent_start',
+      rawInput: { agent: 'codex', task: 'x', title: 'Review PR' },
+      rawOutput: [
+        {
+          type: 'text',
+          text: '{"subagentId":" run-7 ","state":"running","title":"Review PR","workspace":"/w"}'
+        }
+      ]
+    })
+  },
+  {
+    name: 'subagent_start refused',
+    call: done({
+      title: 'mcp__troupe__subagent_start',
+      status: 'failed',
+      rawOutput: '{"error":"too many running subagents (max 4)"}'
+    })
+  },
+  {
+    name: 'subagent_send names a run but is not a launch',
+    call: done({
+      title: 'mcp__troupe__subagent_send',
+      rawOutput: '{"subagentId":"run-7","state":"running","queued":true}'
+    })
   }
 ]
 
@@ -167,7 +292,10 @@ export function recordToolCall({ name, call }: ToolCallCase): Record<string, unk
     call,
     summary: describeToolCall(call),
     icon: toolIconName(call),
-    prettyJson: prettyPrintsJson(call)
+    prettyJson: prettyPrintsJson(call),
+    answer: askUserAnswer(call),
+    answerLine: askUserAnswerLine(askUserAnswer(call)),
+    subagentRun: subagentStartRunId(call)
   }
 }
 

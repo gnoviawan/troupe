@@ -150,6 +150,13 @@ pub fn tool_call_name(tool: &Object) -> Option<ToolName> {
     [meta, tool.get("title").and_then(Value::as_str)].into_iter().flatten().find_map(parse_name)
 }
 
+/// `troupeToolName`: the Troupe MCP tool a call ran (`ask_user`, `subagent_start`, ...).
+pub fn troupe_tool_name(tool: &Object) -> Option<String> {
+    let name = tool_call_name(tool)?;
+    let server = name.server?.to_lowercase();
+    TROUPE_SERVERS.contains(&server.as_str()).then_some(name.tool)
+}
+
 /// `sentence`: `create_issue` becomes "Create issue".
 fn sentence(tool: &str) -> String {
     let words = tool.split(['_', '-']).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ").to_lowercase();

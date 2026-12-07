@@ -42,6 +42,7 @@ on:
       - 'src/renderer/components/chat/use-chat-composer.ts'
       - 'src/renderer/components/chat/tool-call-format.ts'
       - 'src/renderer/components/chat/tool-call-names.ts'
+      - 'src/renderer/components/chat/tool-call-results.ts'
       - 'src/renderer/components/chat/tool-call-summary.ts'
       - 'src/renderer/lib/composer/**'
       - 'src/renderer/lib/conversation-envelope.ts'
