@@ -1,4 +1,4 @@
-import { getActiveHostId, hostKey, hostStorageKey, migrateHostStorage } from '../host-context'
+import { getActiveHostId, hostKey, hostStorageKey } from '../host-context'
 
 /**
  * Browser stub for `@tauri-apps/plugin-store`.
@@ -32,16 +32,6 @@ function escapeNamespace(namespace: string): string {
 
 function storageKey(namespace: string, key: string): string {
   return hostStorageKey(localStorage, `${STORAGE_PREFIX}${escapeNamespace(namespace)}::${key}`)
-}
-
-async function migrateNamespace(namespace: string): Promise<void> {
-  const prefix = `${STORAGE_PREFIX}${escapeNamespace(namespace)}::`
-  const legacy: string[] = []
-  for (let i = 0; i < localStorage.length; i++) {
-    const key = localStorage.key(i)
-    if (key?.startsWith(prefix)) legacy.push(key)
-  }
-  for (const key of legacy) await migrateHostStorage(localStorage, key).catch(() => {})
 }
 
 function hasLocalStorage(): boolean {
@@ -158,9 +148,6 @@ export class Store {
   async keys(): Promise<string[]> {
     if (!hasLocalStorage()) return []
     try {
-      const host = getActiveHostId()
-      await migrateNamespace(this.namespace)
-      if (host !== getActiveHostId()) return []
       const prefix = hostKey(`${STORAGE_PREFIX}${escapeNamespace(this.namespace)}::`)
       const keys = new Set<string>()
       for (let i = 0; i < localStorage.length; i++) {

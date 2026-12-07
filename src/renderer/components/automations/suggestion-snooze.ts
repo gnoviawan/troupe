@@ -1,53 +1,19 @@
 import { create } from 'zustand'
-import {
-  getActiveHostId,
-  hostKey,
-  hostStorageKey,
-  migrateHostStorage,
-  onHostChange
-} from '@/lib/host-context'
+import { hostStorageKey } from '@/lib/host-context'
 
 /** "Not now" hides a suggestion of one project on this device for a day. */
 export const SNOOZE_MS = 24 * 60 * 60 * 1000
 const STORAGE_KEY = 'termul.automation-suggestion-snoozes'
 
 type Snoozes = Record<string, number>
-const memoryFallbacks = new Map<string, Snoozes>()
-const pendingMigrations = new Map<string, Promise<void>>()
-const attemptedMigrations = new Set<string>()
-
-function prepareMigration(): void {
-  const host = getActiveHostId()
-  if (host === 'local' || attemptedMigrations.has(host)) return
-  try {
-    const storage = globalThis.localStorage
-    if (
-      !navigator.locks ||
-      storage.getItem(hostKey(STORAGE_KEY)) !== null ||
-      storage.getItem('troupe-legacy-host') !== null ||
-      storage.getItem(STORAGE_KEY) === null
-    )
-      return
-    attemptedMigrations.add(host)
-    const pending = migrateHostStorage(storage, STORAGE_KEY, host)
-      .catch(() => {})
-      .then(() => {
-        if (getActiveHostId() === host) useSuggestionSnoozes.setState({ until: load() })
-      })
-      .finally(() => pendingMigrations.delete(host))
-    pendingMigrations.set(host, pending)
-  } catch {
-    // Unavailable storage already has a memory fallback.
-  }
-}
+let memoryFallback: Snoozes | undefined
 
 function snoozeKey(projectId: string, fingerprint: string): string {
   return `${projectId}:${fingerprint}`
 }
 
 function load(): Snoozes {
-  prepareMigration()
-  const fallback = memoryFallbacks.get(getActiveHostId())
+  const fallback = memoryFallback
   if (fallback) return unexpired(fallback, Date.now())
   try {
     const raw = globalThis.localStorage?.getItem(
@@ -78,15 +44,6 @@ interface SnoozeState {
 export const useSuggestionSnoozes = create<SnoozeState>((set) => ({
   until: load(),
   snooze: (projectId, fingerprint, now = Date.now()) => {
-    const host = getActiveHostId()
-    const pending = pendingMigrations.get(host)
-    if (pending) {
-      void pending.then(() => {
-        if (getActiveHostId() === host)
-          useSuggestionSnoozes.getState().snooze(projectId, fingerprint, now)
-      })
-      return
-    }
     set((state) => {
       const until = unexpired(state.until, now)
       until[snoozeKey(projectId, fingerprint)] = now + SNOOZE_MS
@@ -95,10 +52,10 @@ export const useSuggestionSnoozes = create<SnoozeState>((set) => ({
           hostStorageKey(globalThis.localStorage, STORAGE_KEY),
           JSON.stringify(until)
         )
-        memoryFallbacks.delete(getActiveHostId())
+        memoryFallback = undefined
       } catch {
-        // Retain the failed write when another host becomes active.
-        memoryFallbacks.set(getActiveHostId(), until)
+        // Retain the failed write for this page.
+        memoryFallback = until
       }
       return { until }
     })
@@ -137,5 +94,3 @@ function scheduleExpiry(until: Snoozes): void {
 }
 scheduleExpiry(useSuggestionSnoozes.getState().until)
 useSuggestionSnoozes.subscribe((state) => scheduleExpiry(state.until))
-
-onHostChange(() => useSuggestionSnoozes.setState({ until: load() }))

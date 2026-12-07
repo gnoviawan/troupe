@@ -42,7 +42,6 @@ export function __resetHostAuthenticationForTesting(): void {
   })
   setActiveHostId('local')
 }
-const listeners = new Set<() => void>()
 
 export function getActiveHostId(): string {
   return activeHostId
@@ -60,14 +59,6 @@ export function setActiveHostId(id: string): void {
     else window.sessionStorage.setItem('troupe.activeHostId', id)
   } catch {
     /* Offline namespace selection still works for this page. */
-  }
-  for (const listener of listeners) listener()
-}
-
-export function onHostChange(listener: () => void): () => void {
-  listeners.add(listener)
-  return () => {
-    listeners.delete(listener)
   }
 }
 
@@ -93,28 +84,29 @@ export async function migrateHostStorage(
   })
 }
 
-export function hostStorageKey(storage: Storage, key: string): string {
-  const target = hostKey(key)
-  if (target !== key) {
-    void migrateHostStorage(storage, key).catch(() => {
-      void import('./log-api').then(({ logFrontendError }) =>
-        logFrontendError({
-          level: 'warn',
-          source: 'host-context',
-          message: 'Host cache migration failed; legacy data retained for retry'
-        })
+export function hostStorageKey(_storage: Storage, key: string): string {
+  return hostKey(key)
+}
+
+/** Complete the cache inventory before importing modules that initialize stores. */
+export async function hostStorageReady(): Promise<void> {
+  if (activeHostId === 'local' || typeof navigator === 'undefined' || !navigator.locks) return
+  for (const storage of [window.localStorage, window.sessionStorage]) {
+    const keys = Array.from({ length: storage.length }, (_, i) => storage.key(i))
+    for (const key of keys) {
+      if (
+        key &&
+        (key.startsWith('termul-store:') ||
+          key.startsWith('acp/sessions/') ||
+          [
+            'termul.commandJournal',
+            'termul.web.focusedSessionId',
+            'termul.changes-seen',
+            'termul.automation-suggestion-snoozes',
+            'termul.favoriteModels.v1'
+          ].includes(key))
       )
-    })
+        await migrateHostStorage(storage, key)
+    }
   }
-  try {
-    if (
-      storage.getItem(target) === null &&
-      storage.getItem('troupe-legacy-host') === activeHostId &&
-      storage.getItem(key) !== null
-    )
-      return key
-  } catch {
-    // Callers retain their memory fallback when storage cannot be read.
-  }
-  return target
 }

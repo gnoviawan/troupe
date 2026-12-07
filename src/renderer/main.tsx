@@ -31,7 +31,7 @@
 
 import { createRoot } from 'react-dom/client'
 import { isTauriContext } from '@/lib/tauri-runtime'
-import App from './App'
+import { hostStorageReady } from './lib/host-context'
 import { installGlobalErrorForwarding } from './lib/log-api'
 // Import fontsource CSS as Vite CSS modules so its relative .woff2 URLs are
 // resolved and emitted as local build assets.
@@ -58,21 +58,34 @@ const root = createRoot(document.getElementById('root')!)
 // `installGlobalErrorForwarding` is idempotent and a no-op outside a browser.
 installGlobalErrorForwarding()
 
-if (isTauriContext()) {
-  void import('./TauriApp')
-    .then(({ default: TauriApp }) => {
-      root.render(<TauriApp />)
-    })
-    .catch((err) => {
-      console.error('Failed to load TauriApp; falling back to App', err)
-      root.render(<App />)
-    })
-} else {
-  root.render(<App />)
-  // PWA: gated SW registration (secure-context web client only). Deferred to
-  // window load internally and never blocks or throws — see pwa-register.ts.
-  registerServiceWorker()
+async function mount(): Promise<void> {
+  if (!isTauriContext()) {
+    const { getAcpTransport } = await import('./lib/acp-transport')
+    try {
+      await getAcpTransport().connect()
+    } catch {
+      // A restored host can still open its offline cache.
+    }
+    await hostStorageReady()
+  }
+  const { default: App } = await import('./App')
+  if (isTauriContext()) {
+    void import('./TauriApp')
+      .then(({ default: TauriApp }) => {
+        root.render(<TauriApp />)
+      })
+      .catch((err) => {
+        console.error('Failed to load TauriApp; falling back to App', err)
+        root.render(<App />)
+      })
+  } else {
+    root.render(<App />)
+    // PWA: gated SW registration (secure-context web client only). Deferred to
+    // window load internally and never blocks or throws — see pwa-register.ts.
+    registerServiceWorker()
+  }
 }
+void mount()
 
 // Prime CodeMirror language caches (js/ts/json) so the first open of these
 // common file types doesn't pay the dynamic-import latency. Fire-and-forget;

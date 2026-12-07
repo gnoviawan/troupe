@@ -1,5 +1,5 @@
 import { createContext, useContext, useSyncExternalStore } from 'react'
-import { hostStorageKey, onHostChange } from '@/lib/host-context'
+import { hostStorageKey } from '@/lib/host-context'
 
 /**
  * Starred models.
@@ -191,9 +191,7 @@ export function localStorageAdapter(
             onChange()
           }
           events.addEventListener('storage', onStorage)
-          const stop = onHostChange(onChange)
           return () => {
-            stop()
             events.removeEventListener('storage', onStorage)
           }
         }

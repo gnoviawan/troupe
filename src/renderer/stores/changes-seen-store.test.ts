@@ -49,62 +49,21 @@ describe('changes-seen store', () => {
   })
 })
 
-it('keeps literal host keys and restores colliding chat fingerprints', () => {
+it('writes fingerprints under the literal active host key', () => {
   setActiveHostId('A')
   useChangesSeenStore.getState().markSeen('c1', 'A-seen')
-  setActiveHostId('B')
-  expect(useChangesSeenStore.getState().seen).toEqual({})
-  useChangesSeenStore.getState().markSeen('c1', 'B-seen')
   expect(
     JSON.parse(localStorage.getItem('troupe-host:A:termul.changes-seen') ?? '{}').state.seen
   ).toEqual({ c1: 'A-seen' })
-  expect(
-    JSON.parse(localStorage.getItem('troupe-host:B:termul.changes-seen') ?? '{}').state.seen
-  ).toEqual({ c1: 'B-seen' })
-  setActiveHostId('A')
-  expect(useChangesSeenStore.getState().seen).toEqual({ c1: 'A-seen' })
+  expect(localStorage.getItem('troupe-host:B:termul.changes-seen')).toBeNull()
   setActiveHostId('local')
 })
 
-it('keeps denied-storage updates in the owning host memory', () => {
-  setActiveHostId('seen-memory-A')
+it('keeps updates on this page when storage is denied', () => {
   const denied = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
     throw new DOMException('denied', 'SecurityError')
   })
-  expect(() => useChangesSeenStore.getState().markSeen('c1', 'only-A')).not.toThrow()
-  setActiveHostId('seen-memory-B')
-  expect(useChangesSeenStore.getState().seen).toEqual({})
-  useChangesSeenStore.getState().markSeen('c1', 'only-B')
-  setActiveHostId('seen-memory-A')
-  expect(useChangesSeenStore.getState().seen).toEqual({ c1: 'only-A' })
+  expect(() => useChangesSeenStore.getState().markSeen('c1', 'seen')).not.toThrow()
+  expect(useChangesSeenStore.getState().seen).toEqual({ c1: 'seen' })
   denied.mockRestore()
-  setActiveHostId('local')
-})
-
-it('clears the previous host when the new host persisted JSON is corrupt', () => {
-  setActiveHostId('seen-corrupt-A')
-  useChangesSeenStore.getState().markSeen('c1', 'only-A')
-  localStorage.setItem('troupe-host:seen-corrupt-B:termul.changes-seen', '{bad')
-  setActiveHostId('seen-corrupt-B')
-  expect(useChangesSeenStore.getState().seen).toEqual({})
-  expect(useChangesSeenStore.getState().order).toEqual([])
-  useChangesSeenStore.getState().markSeen('c2', 'only-B')
-  expect(
-    JSON.parse(localStorage.getItem('troupe-host:seen-corrupt-B:termul.changes-seen') ?? '{}').state
-      .seen
-  ).toEqual({ c2: 'only-B' })
-  setActiveHostId('local')
-})
-
-it('clears the previous host when the new host storage read throws', () => {
-  setActiveHostId('seen-read-A')
-  useChangesSeenStore.getState().markSeen('c1', 'only-A')
-  const denied = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
-    throw new DOMException('denied', 'SecurityError')
-  })
-  setActiveHostId('seen-read-B')
-  expect(useChangesSeenStore.getState().seen).toEqual({})
-  expect(useChangesSeenStore.getState().order).toEqual([])
-  denied.mockRestore()
-  setActiveHostId('local')
 })

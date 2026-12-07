@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { setActiveHostId } from '@/lib/host-context'
+import { hostStorageReady, setActiveHostId } from '@/lib/host-context'
 import { Store } from '@/lib/tauri-stubs/plugin-store'
 
 describe('plugin-store localStorage stub', () => {
@@ -168,11 +168,20 @@ it('clears owned legacy entries without copying and preserves another owner', as
   localStorage.clear()
 })
 
-it('enumerates owned legacy fallback values and deletes both forms', async () => {
+it('enumerates migrated legacy values and deletes the host entry', async () => {
+  const locks = navigator.locks
+  Object.defineProperty(navigator, 'locks', {
+    configurable: true,
+    value: {
+      request: async (_name: string, callback: () => void) => callback()
+    }
+  })
   localStorage.clear()
   setActiveHostId('A')
   localStorage.setItem('troupe-legacy-host', 'A')
   localStorage.setItem('termul-store:chat.json::c1', '"legacy"')
+  await hostStorageReady()
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: locks })
   const store = await Store.load('chat.json')
   expect(await store.keys()).toEqual(['c1'])
   expect(await store.entries()).toEqual([['c1', 'legacy']])

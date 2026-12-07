@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { findUnresolvedCommand, openCommand } from '../command-journal'
-import { hostKey, hostStorageKey, migrateHostStorage, setActiveHostId } from '../host-context'
+import {
+  hostKey,
+  hostStorageKey,
+  hostStorageReady,
+  migrateHostStorage,
+  setActiveHostId
+} from '../host-context'
 import { getTabFocusedSessionId, setTabFocusedSessionId } from '../web-tab-session'
 
 vi.mock('../log-api', () => ({ logFrontendError: vi.fn() }))
@@ -89,17 +95,47 @@ it('skips migration without Web Locks', async () => {
   }
 })
 
-it('keeps an owning host legacy journal readable while copying fails', async () => {
+it('waits for the deferred migration lock before consumers run', async () => {
   setActiveHostId('A')
-  sessionStorage.setItem('troupe-legacy-host', 'A')
-  sessionStorage.setItem('journal', 'pending-id-1')
-  const write = sessionStorage.setItem.bind(sessionStorage)
-  const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation((key, value) => {
-    if (key === 'troupe-host:A:journal') throw new Error('quota')
-    write(key, value)
+  localStorage.clear()
+  sessionStorage.setItem('termul.commandJournal', 'pending-id-1')
+  const locks = navigator.locks
+  let release!: () => void
+  const deferred = new Promise<void>((resolve) => {
+    release = resolve
   })
-  expect(hostStorageKey(sessionStorage, 'journal')).toBe('journal')
-  await migrateHostStorage(sessionStorage, 'journal').catch(() => {})
-  expect(sessionStorage.getItem(hostStorageKey(sessionStorage, 'journal'))).toBe('pending-id-1')
-  spy.mockRestore()
+  Object.defineProperty(navigator, 'locks', {
+    configurable: true,
+    value: {
+      request: async (_name: string, callback: () => void) => {
+        await deferred
+        callback()
+      }
+    }
+  })
+  let consumed = false
+  const mounting = hostStorageReady().then(() => {
+    expect(sessionStorage.getItem(hostStorageKey(sessionStorage, 'termul.commandJournal'))).toBe(
+      'pending-id-1'
+    )
+    consumed = true
+  })
+  await Promise.resolve()
+  expect(consumed).toBe(false)
+  expect(sessionStorage.getItem('troupe-host:A:termul.commandJournal')).toBeNull()
+  release()
+  await mounting
+  expect(consumed).toBe(true)
+  expect(sessionStorage.getItem('termul.commandJournal')).toBeNull()
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: locks })
+})
+
+it('key lookup never starts a lazy migration', () => {
+  setActiveHostId('A')
+  sessionStorage.setItem('termul.commandJournal', 'pending-id-1')
+  expect(hostStorageKey(sessionStorage, 'termul.commandJournal')).toBe(
+    'troupe-host:A:termul.commandJournal'
+  )
+  expect(sessionStorage.getItem('termul.commandJournal')).toBe('pending-id-1')
+  expect(sessionStorage.getItem('troupe-host:A:termul.commandJournal')).toBeNull()
 })
