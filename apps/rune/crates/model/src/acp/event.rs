@@ -10,7 +10,7 @@ use super::agents::{
 use super::answer::Answer;
 use super::approvals::{
     BrowserTicketClosedEvent, ElicitationRequestEvent, PermissionRequestEvent,
-    QuestionCancelledEvent, QuestionRequestEvent,
+    PermissionResolvedEvent, QuestionCancelledEvent, QuestionRequestEvent,
 };
 use super::controls::{ConfigOptionsUpdateEvent, ModeUpdateEvent, ModelsUpdateEvent};
 use super::mcp::McpError;
@@ -49,6 +49,8 @@ pub enum Event {
     UsageUpdate(UsageUpdateEvent),
     #[serde(rename = "_onPermissionRequest")]
     PermissionRequest(PermissionRequestEvent, #[serde(default)] Option<f64>),
+    #[serde(rename = "_onPermissionResolved")]
+    PermissionResolved(PermissionResolvedEvent),
     #[serde(rename = "_onQuestionRequest")]
     QuestionRequest(QuestionRequestEvent, #[serde(default)] Option<f64>),
     #[serde(rename = "_onQuestionCancelled")]

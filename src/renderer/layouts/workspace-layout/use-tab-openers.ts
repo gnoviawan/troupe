@@ -16,6 +16,7 @@ import { openTerminalFromProfile, spawnTerminalInPane } from '@/lib/terminal-spa
 import { getDefaultCwdForProject } from '@/lib/worktree-context'
 import { useDefaultShell } from '@/stores/app-settings-store'
 import { useBrowserSessionStore } from '@/stores/browser-session-store'
+import { leaveSshWorkspaceIfOpen } from '@/stores/ssh-store'
 import { useWorkspaceStore } from '@/stores/workspace-store'
 import type { Project } from '@/types/project'
 import type { TerminalProfile } from '@/types/settings'
@@ -73,6 +74,9 @@ export function useTabOpeners({
   const handleOpenCanvas = useCallback(() => {
     setIsCommandPaletteOpen(false)
     if (!activeProjectId) return
+    // The SSH workspace owns the main area while open; the canvas tab needs
+    // the project tree on screen.
+    leaveSshWorkspaceIfOpen()
     leaveQuickChatView(SOURCE)
     const projectPath = activeProject?.path
     if (!projectPath) {

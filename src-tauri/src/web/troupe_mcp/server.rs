@@ -326,6 +326,7 @@ impl TroupeMcpServer {
         &self,
         Parameters(input): Parameters<RespondApprovalInput>,
         Extension(parts): Extension<Parts>,
+        context: RequestContext<RoleServer>,
     ) -> Result<String, String> {
         if !super::settings::approvals_allowed() {
             log::info!("[troupe-mcp] respond_approval refused: approvals are off");
@@ -338,8 +339,12 @@ impl TroupeMcpServer {
         if let Some(refusal) = self.write_refusal("respond_approval", &parts) {
             return Err(refusal);
         }
+        let answered_by = context
+            .client_info()
+            .map(|info| info.name.trim().to_string())
+            .filter(|name| !name.is_empty());
         self.control
-            .respond_approval(input.request_id.clone(), input.option_id)
+            .respond_approval_by(input.request_id.clone(), input.option_id, answered_by)
             .await
             .map(|()| json(&serde_json::json!({ "requestId": input.request_id, "answered": true })))
             .map_err(|error| refusal("respond_approval", &error))
