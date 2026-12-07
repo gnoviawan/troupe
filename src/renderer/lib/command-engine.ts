@@ -42,6 +42,7 @@ import {
   openCommand,
   resolveCommand
 } from './command-journal'
+import { getActiveHostId, onHostChange } from './host-context'
 import { logFrontendError } from './log-api'
 
 export type CommandPhase = 'pending' | 'accepted' | 'rejected' | 'pending-reconcile'
@@ -80,9 +81,9 @@ export const AWAITED_RESEND_DELAYS_MS: readonly number[] = [1_000, 2_000, 4_000]
 /** Resolved states kept for observation; unresolved ones are never evicted. */
 const MAX_RESOLVED_STATES = 100
 
-const commandStates = new Map<string, CommandState>()
+let commandStates = new Map<string, CommandState>()
 /** Ids an awaiting `runCommand` is currently using: a concurrent try is a different command. */
-const activeRuns = new Set<string>()
+let activeRuns = new Set<string>()
 
 function setState(state: CommandState): CommandState {
   commandStates.delete(state.commandId)
@@ -213,6 +214,8 @@ function dropSuperseded(kind: string, entityKey: string, keep: string): void {
  * the command (the next try mints a new id).
  */
 export async function runCommand<T>(options: RunCommandOptions<T>): Promise<CommandRun<T>> {
+  const runHost = getActiveHostId()
+  const runSet = activeRuns
   const { commandId, reused } = claimCommandId(
     options.kind,
     options.entityKey,
@@ -220,16 +223,17 @@ export async function runCommand<T>(options: RunCommandOptions<T>): Promise<Comm
   )
   activeRuns.add(commandId)
   try {
-    return await runClaimed(options, commandId, reused)
+    return await runClaimed(options, commandId, reused, runHost)
   } finally {
-    activeRuns.delete(commandId)
+    runSet.delete(commandId)
   }
 }
 
 async function runClaimed<T>(
   options: RunCommandOptions<T>,
   commandId: string,
-  reused: boolean
+  reused: boolean,
+  runHost: string
 ): Promise<CommandRun<T>> {
   const { kind, entityKey } = options
   const delays = options.delaysMs ?? AWAITED_RESEND_DELAYS_MS
@@ -243,6 +247,7 @@ async function runClaimed<T>(
   })
   let visibleAt: number | undefined
   for (let attempt = 0; ; attempt++) {
+    if (getActiveHostId() !== runHost) await waitForHost(runHost)
     state = setState({ ...state, phase: 'pending', attempts: state.attempts + 1 })
     try {
       const result = await options.send({
@@ -251,6 +256,7 @@ async function runClaimed<T>(
           visibleAt = value
         }
       })
+      if (getActiveHostId() !== runHost) await waitForHost(runHost)
       resolveState({ ...state, ...(visibleAt !== undefined ? { visibleAt } : {}) }, 'accepted')
       dropSuperseded(kind, entityKey, commandId)
       return {
@@ -260,6 +266,7 @@ async function runClaimed<T>(
         ...(visibleAt !== undefined ? { visibleAt } : {})
       }
     } catch (error) {
+      if (getActiveHostId() !== runHost) await waitForHost(runHost)
       if (errorCode(error) === COMMAND_ACCEPTED_CODE) {
         resolveState(state, 'accepted')
         if (options.acceptedWithoutResult) {
@@ -313,6 +320,7 @@ export interface DetachedCommandHandlers<T> {
 }
 
 interface DetachedCommand<T = unknown> extends DetachedCommandHandlers<T> {
+  hostId: string
   state: CommandState
   /** Timer-driven resends already spent: picks the backoff delay, not a limit. */
   attempts: number
@@ -324,7 +332,41 @@ interface DetachedCommand<T = unknown> extends DetachedCommandHandlers<T> {
   afterCancelSettled?: () => void
 }
 
-const detached = new Map<string, DetachedCommand>()
+let detached = new Map<string, DetachedCommand>()
+
+const hostCommands = new Map<
+  string,
+  {
+    states: Map<string, CommandState>
+    runs: Set<string>
+    detached: Map<string, DetachedCommand>
+  }
+>()
+let commandHost = getActiveHostId()
+onHostChange(() => {
+  for (const cmd of detached.values()) {
+    clearTimeout(cmd.timer)
+    cmd.timer = undefined
+  }
+  hostCommands.set(commandHost, { states: commandStates, runs: activeRuns, detached })
+  commandHost = getActiveHostId()
+  const saved = hostCommands.get(commandHost)
+  commandStates = saved?.states ?? new Map()
+  activeRuns = saved?.runs ?? new Set()
+  detached = saved?.detached ?? new Map()
+  queueMicrotask(() => resendDetached())
+})
+
+function waitForHost(host: string): Promise<void> {
+  if (getActiveHostId() === host) return Promise.resolve()
+  return new Promise((resolve) => {
+    const unsubscribe = onHostChange(() => {
+      if (getActiveHostId() !== host) return
+      unsubscribe()
+      resolve()
+    })
+  })
+}
 
 function publish(cmd: DetachedCommand, state: CommandState | null): void {
   cmd.onChange?.(state)
@@ -359,7 +401,7 @@ function settleCancelled(cmd: DetachedCommand): boolean {
 }
 
 function runResend(cmd: DetachedCommand, manual: boolean): void {
-  if (cmd.inFlight || cmd.cancelled) return
+  if (cmd.hostId !== getActiveHostId() || cmd.inFlight || cmd.cancelled) return
   // `outcome_unknown` is final for automatic resends — the host will not
   // answer differently; only a manual re-check asks again.
   if (cmd.state.outcomeUnknown && !manual) return
@@ -385,14 +427,16 @@ function runResend(cmd: DetachedCommand, manual: boolean): void {
     resending = Promise.reject(error)
   }
   void resending.then(
-    (result) => {
+    async (result) => {
+      if (getActiveHostId() !== cmd.hostId) await waitForHost(cmd.hostId)
       cmd.inFlight = false
       if (settleCancelled(cmd)) return
       if (detached.get(cmd.scope) !== cmd) return
       dropDetached(cmd.scope, 'accepted')
       cmd.onResult(result)
     },
-    (error: unknown) => {
+    async (error: unknown) => {
+      if (getActiveHostId() !== cmd.hostId) await waitForHost(cmd.hostId)
       cmd.inFlight = false
       if (settleCancelled(cmd)) return
       if (detached.get(cmd.scope) !== cmd) return
@@ -440,6 +484,7 @@ export function beginDetachedCommand<T>(handlers: DetachedCommandHandlers<T>): C
   const existing = commandStates.get(handlers.commandId)
   const cmd: DetachedCommand<T> = {
     ...handlers,
+    hostId: getActiveHostId(),
     state: setState({
       commandId: handlers.commandId,
       kind: handlers.kind,
@@ -520,6 +565,10 @@ export function recheckDetached(scope: string): boolean {
 /** Test-only: forget every command and cancel every timer. */
 export function __resetCommandEngineForTesting(): void {
   for (const cmd of detached.values()) clearTimeout(cmd.timer)
+  for (const saved of hostCommands.values()) {
+    for (const cmd of saved.detached.values()) clearTimeout(cmd.timer)
+  }
+  hostCommands.clear()
   detached.clear()
   commandStates.clear()
   activeRuns.clear()

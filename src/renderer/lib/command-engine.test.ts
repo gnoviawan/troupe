@@ -19,6 +19,7 @@ import {
   listUnresolvedCommands,
   openCommand
 } from './command-journal'
+import { getActiveHostId, setActiveHostId } from './host-context'
 
 vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn() }))
 
@@ -490,4 +491,59 @@ describe('command engine: detached commands (prompt turn waiting to confirm)', (
     await vi.advanceTimersByTimeAsync(COMMAND_RESEND_DELAYS_MS[0])
     expect(resendFirst).not.toHaveBeenCalled()
   })
+})
+
+it('parks host A resends while B is active and resumes exactly once on A', async () => {
+  vi.useFakeTimers()
+  setActiveHostId('hostA')
+  const frames: string[] = []
+  beginDetachedCommand({
+    scope: 'c1',
+    commandId: 'turnA',
+    kind: 'send_prompt',
+    entityKey: 'c1',
+    resend: async () => {
+      frames.push(getActiveHostId())
+    },
+    onResult: () => {},
+    onDefiniteFailure: () => {}
+  })
+  setActiveHostId('hostB')
+  await vi.advanceTimersByTimeAsync(60000)
+  resendDetached()
+  expect(frames).toEqual([])
+  expect(getDetachedState('c1')).toBeUndefined()
+  setActiveHostId('hostA')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(frames).toEqual(['hostA'])
+  __resetCommandEngineForTesting()
+  setActiveHostId('local')
+  vi.useRealTimers()
+})
+
+it('parks an awaited retry until its original host is active', async () => {
+  vi.useFakeTimers()
+  setActiveHostId('hostA')
+  const frames: string[] = []
+  const pending = runCommand({
+    kind: 'close_session',
+    entityKey: 'c1',
+    delaysMs: [1000],
+    send: async () => {
+      frames.push(getActiveHostId())
+      if (frames.length === 1) throw drop()
+      return 'closed-A'
+    }
+  })
+  await vi.advanceTimersByTimeAsync(0)
+  setActiveHostId('hostB')
+  await vi.advanceTimersByTimeAsync(10000)
+  expect(frames).toEqual(['hostA'])
+  setActiveHostId('hostA')
+  await vi.advanceTimersByTimeAsync(0)
+  expect((await pending).result).toBe('closed-A')
+  expect(frames).toEqual(['hostA', 'hostA'])
+  __resetCommandEngineForTesting()
+  setActiveHostId('local')
+  vi.useRealTimers()
 })
