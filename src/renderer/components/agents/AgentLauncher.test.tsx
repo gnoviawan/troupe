@@ -1564,7 +1564,7 @@ describe('AgentLauncher ACP new thread', () => {
         projectId: 'p1',
         cwd: '/work',
         program: 'npx',
-        args: ['-y', '@agentclientprotocol/codex-acp@1.12.0', '--login'],
+        args: ['-y', '@agentclientprotocol/codex-acp@2.13.0', '--login'],
         kind: 'shell',
         env: { DEVIN_AUTH: '1' }
       })

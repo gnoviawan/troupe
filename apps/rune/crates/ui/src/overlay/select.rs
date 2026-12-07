@@ -25,6 +25,7 @@ pub struct Select {
     label: String,
     group: Option<String>,
     width: f32,
+    wrap_options: bool,
     disabled: bool,
     touch: bool,
     open: bool,
@@ -43,6 +44,7 @@ impl Select {
             label: String::new(),
             group: None,
             width: 224.0,
+            wrap_options: false,
             disabled: false,
             touch: false,
             open: false,
@@ -71,6 +73,12 @@ impl Select {
     }
     pub fn width(mut self, w: f32) -> Self {
         self.width = w;
+        self
+    }
+    /// Bound the listbox to the trigger (and window) width and wrap long option text instead of
+    /// truncating to a single line.
+    pub fn wrap_options(mut self, wrap: bool) -> Self {
+        self.wrap_options = wrap;
         self
     }
     /// The phone form: a full-width 44 px trigger and 44 px options with 15 px text;
@@ -120,6 +128,7 @@ impl Select {
             .label(self.label.clone())
             .expanded(self.open);
         let trigger = if self.touch { trigger.w_full() } else { trigger.w(self.width) };
+        let trigger = if self.wrap_options { trigger.min_w(0.0).gap(8.0) } else { trigger };
         let font = if self.touch { 15.0 } else { 14.0 };
         let mut trigger = trigger
             .h(if self.touch { 44.0 } else { 40.0 })
@@ -145,38 +154,75 @@ impl Select {
             .role("listbox")
             .label(self.label)
             .focus_group()
-            .min_w(self.width + 2.0)
             .padding(5.0)
             .items_stretch();
+        list = if self.wrap_options {
+            // Match the trigger's laid-out width (Radix's `--radix-select-trigger-width`),
+            // clamped inside the overlay viewport's 8 px window margins.
+            let trigger_w = rune::memo::layout_size(&trigger_key).map(|[w, _]| w).filter(|w| *w > 0.0);
+            let avail_w = rune::memo::layout_size("overlay-root").map(|[w, _]| (w - 16.0).max(0.0)).filter(|w| *w > 0.0);
+            let mut list_w = trigger_w.unwrap_or(self.width);
+            if let Some(avail) = avail_w {
+                list_w = list_w.min(avail);
+            }
+            list.w(list_w).min_w(0.0).max_h(384.0).min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false })
+        } else {
+            list.min_w(self.width + 2.0)
+        };
         if let Some(g) = self.group {
-            list = list.child(crate::paint::pad(row(), [8.0, 8.0, 4.0, 32.0]).key("group").child(text(g).font(sans(12.0, 500.0, 16.8)).color(c.muted_foreground)));
+            let mut group_text = text(g).font(sans(12.0, 500.0, 16.8)).color(c.muted_foreground);
+            if self.wrap_options {
+                group_text = group_text.wrap_anywhere().grow(1.0).min_w(0.0);
+            }
+            list = list.child(crate::paint::pad(row(), [8.0, 8.0, 4.0, 32.0]).key("group").child(group_text));
         }
         for (i, option) in self.options.into_iter().enumerate() {
             let picked = self.value == Some(i);
+            let opt_font = if self.touch { sans(15.0, 400.0, 20.0) } else { sans(12.0, 400.0, 16.0) };
             let mut row_el = row()
                 .key(format!("option{i}"))
                 .role("option")
                 .label(option.clone())
                 .min_h(if self.touch { 44.0 } else { 32.0 })
-                .pt(6.0)
-                .pb(6.0)
                 .pr(8.0)
                 .pl(32.0)
-                .items_center()
                 .radius(8.0)
                 .focus_highlight(c.foreground.alpha(0.06))
                 .focusable(true)
-                .focus_selected(picked)
-                .child(
-                    el().key("indicator")
-                        .absolute(8.0, 0.0)
-                        .h_full()
-                        .w(14.0)
-                        .center()
-                        .a11y_hidden()
-                        .child(icon(tick, 14.0).color(c.foreground).opacity(if picked { 1.0 } else { 0.0 })),
-                )
-                .child(text(option).font(if self.touch { sans(15.0, 400.0, 20.0) } else { sans(12.0, 400.0, 16.0) }).color(c.foreground).truncate().shrink());
+                .focus_selected(picked);
+            row_el = if self.wrap_options {
+                let pad_y = if self.touch { 12.0 } else { 8.0 };
+                let indicator_top = if self.touch { 15.0 } else { 9.0 };
+                row_el
+                    .w_full()
+                    .pt(pad_y)
+                    .pb(pad_y)
+                    .items_start()
+                    .child(
+                        el().key("indicator")
+                            .absolute(8.0, indicator_top)
+                            .size(14.0, 14.0)
+                            .center()
+                            .a11y_hidden()
+                            .child(icon(tick, 14.0).color(c.foreground).opacity(if picked { 1.0 } else { 0.0 })),
+                    )
+                    .child(text(option).font(opt_font).color(c.foreground).wrap_anywhere().grow(1.0).min_w(0.0))
+            } else {
+                row_el
+                    .pt(6.0)
+                    .pb(6.0)
+                    .items_center()
+                    .child(
+                        el().key("indicator")
+                            .absolute(8.0, 0.0)
+                            .h_full()
+                            .w(14.0)
+                            .center()
+                            .a11y_hidden()
+                            .child(icon(tick, 14.0).color(c.foreground).opacity(if picked { 1.0 } else { 0.0 })),
+                    )
+                    .child(text(option).font(opt_font).color(c.foreground).truncate().shrink())
+            };
             if let Some(pick) = &self.pick {
                 row_el = pick(row_el, i);
             }

@@ -587,3 +587,136 @@ fn a_device_code_prompt_accepts_once_and_hides_after_opening() {
     );
     assert!(!rt.state.chat.acp.pending_sign_in.contains_key("login-agent-5"));
 }
+
+#[test]
+fn making_an_account_default_restarts_follower_project_chats_only() {
+    let mut rt = opened();
+    edit(&mut rt, |s| {
+        s.agents_loaded(Some(json!([
+            { "id": "acp-registry:claude-acp", "name": "Claude Code", "command": "claude-acp" }
+        ])));
+        let launch_in = |project_id: &str, cwd: &str| crate::launch::Launch {
+            project_id: project_id.into(),
+            pane: None,
+            spawn: Value::Null,
+            worktree_progress: None,
+            worktree: None,
+            handoff: None,
+            config_id: "acp-registry:claude-acp".into(),
+            cwd: cwd.into(),
+            send: ui::composer::Send::Text { text: String::new() },
+        };
+        // p-a is pinned to "work" in claude(); p-b and p-c follow the global default.
+        s.install_launched_chat("chat-pinned-project", "agent-a", &launch_in("p-a", "/w/alpha"));
+        s.install_launched_chat("chat-follower", "agent-b", &launch_in("p-b", "/w/beta"));
+        s.install_launched_chat("chat-own-account", "agent-b-own", &launch_in("p-b", "/w/beta"));
+        s.install_launched_chat("chat-busy", "agent-c", &launch_in("p-c", "/w/gamma"));
+        for id in ["chat-pinned-project", "chat-follower", "chat-own-account", "chat-busy"] {
+            s.workspace.step(model::workspace::Event::AddAgentChatTab(id.into(), None));
+        }
+        s.sync_chats();
+        // Pin chat-own-account to its own account; mark chat-busy as running a turn.
+        s.acp_step(model::acp::Event::SetOwnAccountChats(vec!["chat-own-account".into()]));
+        if let Some(session) = s.chat.acp.sessions.get_mut("chat-busy") {
+            session.active_turn = true;
+        }
+    });
+
+    let target = super::Target {
+        provider: model::settings::accounts::Provider::Claude,
+        id: "work".into(),
+        name: "Work".into(),
+    };
+    edit(&mut rt, |s| s.accounts_make_default(target));
+    let (call, payload) = last(&rt, WsRequestType::SetDefaultClaudeAccount);
+    assert_eq!(payload, json!({ "accountId": "work" }));
+
+    // Before the host replies, follower projects already bumped their credential epoch,
+    // while the pinned project did not.
+    assert!(
+        rt.state.chat.acp.credential_epoch("acp-registry:claude-acp", "p-b") >= 1,
+        "follower project p-b renews credentials before the write"
+    );
+    assert!(
+        rt.state.chat.acp.credential_epoch("acp-registry:claude-acp", "p-c") >= 1,
+        "follower project p-c renews credentials before the write"
+    );
+    assert_eq!(
+        rt.state.chat.acp.credential_epoch("acp-registry:claude-acp", "p-a"),
+        0,
+        "pinned project p-a does not renew credentials"
+    );
+
+    reply(&mut rt, call, Ok(json!({})));
+    edit(&mut rt, |s| {
+        s.account_chips_tick(s.now);
+        s.flush_chat();
+    });
+
+    // Idle follower chat restarted immediately (its old agent was killed); busy follower chat
+    // is queued for restart (WaitIdle) without killing its agent mid-turn; pinned project
+    // chat and own-account chat are untouched.
+    let killed: Vec<String> = calls(&rt, WsRequestType::KillAgent)
+        .into_iter()
+        .filter_map(|(_, p)| p["agentId"].as_str().map(str::to_owned))
+        .collect();
+    assert!(killed.contains(&"agent-b".to_owned()), "idle follower chat restarts on new default");
+    assert!(!killed.contains(&"agent-a".to_owned()), "pinned project chat is not restarted");
+    assert!(!killed.contains(&"agent-b-own".to_owned()), "chat with its own account is not restarted");
+    assert!(!killed.contains(&"agent-c".to_owned()), "busy follower chat waits for its turn to finish");
+    assert!(
+        rt.state.composer.account_chips.restarts.contains_key("chat-busy"),
+        "busy follower chat is deferred for restart after its turn"
+    );
+    assert!(
+        !rt.state.composer.account_chips.restarts.contains_key("chat-pinned-project"),
+        "pinned project chat has no restart scheduled"
+    );
+    assert!(
+        !rt.state.composer.account_chips.restarts.contains_key("chat-own-account"),
+        "own-account chat has no restart scheduled"
+    );
+}
+
+#[test]
+fn a_failed_make_default_does_not_restart_follower_chats() {
+    let mut rt = opened();
+    edit(&mut rt, |s| {
+        s.agents_loaded(Some(json!([
+            { "id": "acp-registry:claude-acp", "name": "Claude Code", "command": "claude-acp" }
+        ])));
+        let launch = crate::launch::Launch {
+            project_id: "p-b".into(),
+            pane: None,
+            spawn: Value::Null,
+            worktree_progress: None,
+            worktree: None,
+            handoff: None,
+            config_id: "acp-registry:claude-acp".into(),
+            cwd: "/w/beta".into(),
+            send: ui::composer::Send::Text { text: String::new() },
+        };
+        s.install_launched_chat("chat-follower", "agent-b", &launch);
+        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-follower".into(), None));
+        s.sync_chats();
+    });
+
+    let target = super::Target {
+        provider: model::settings::accounts::Provider::Claude,
+        id: "work".into(),
+        name: "Work".into(),
+    };
+    edit(&mut rt, |s| s.accounts_make_default(target));
+    let (call, _) = last(&rt, WsRequestType::SetDefaultClaudeAccount);
+    reply(&mut rt, call, Err(refused("signed out")));
+    edit(&mut rt, |s| {
+        s.account_chips_tick(s.now);
+        s.flush_chat();
+    });
+
+    assert!(
+        !rt.state.composer.account_chips.restarts.contains_key("chat-follower"),
+        "a refused default change never restarts open chats"
+    );
+    assert!(calls(&rt, WsRequestType::KillAgent).is_empty());
+}

@@ -6,11 +6,17 @@ import { Monitor, Plus, RotateCcw, WifiOff } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { useClaudeAccounts } from '@/hooks/use-claude-accounts'
 import { useServerAdmitsRemoteWrites } from '@/hooks/use-server-admits-remote-writes'
+import { CLAUDE_AGENT_CONFIG_ID } from '@/lib/agents/registry-config-id'
 import { claudeAccountsApi, isClaudeLoginCancelled } from '@/lib/claude-accounts-api'
 import { getColorClasses } from '@/lib/colors'
+import { logFrontendError } from '@/lib/log-api'
 import { cn } from '@/lib/utils'
 import { READ_ONLY_SERVER_REASON } from '@/lib/write-gate'
-import { applyRemovedClaudeAccount } from '@/stores/claude-account-switch'
+import { renewAgentCredentials } from '@/stores/acp-store'
+import {
+  applyProjectClaudeAccount,
+  applyRemovedClaudeAccount
+} from '@/stores/claude-account-switch'
 import { useProjectStore } from '@/stores/project-store'
 import type { ProjectColor } from '@/types/project'
 import { SETTINGS_CARD_CLASS } from '../SettingsGroup'
@@ -100,12 +106,36 @@ export function ProviderSettings(): React.JSX.Element {
     }
   }
 
+  const setDefaultAccount = async (accountId: string): Promise<void> => {
+    const followers =
+      snapshot && accountId !== snapshot.defaultAccountId
+        ? projects.filter((p) => !snapshot.projectAccounts[p.id]).map((p) => p.id)
+        : []
+    // Before the host write, as Project Settings does: a chat started while
+    // setDefault runs must not land on an agent of the old default Account.
+    for (const projectId of followers) renewAgentCredentials(CLAUDE_AGENT_CONFIG_ID, projectId)
+    await claudeAccountsApi.setDefault(accountId)
+    void logFrontendError({
+      level: 'info',
+      source: 'ProviderSettings.makeDefault',
+      message: `Default Claude account changed; restarting chats of ${followers.length} follower project${followers.length === 1 ? '' : 's'}`
+    })
+    for (const projectId of followers) {
+      void applyProjectClaudeAccount(projectId, { credentialsRenewed: true })
+    }
+  }
+
   const makeDefault = async (account: ClaudeAccountView): Promise<void> => {
     try {
-      await claudeAccountsApi.setDefault(account.id)
+      await setDefaultAccount(account.id)
       await reload()
       toast.success(`${account.name} is now the default account`)
     } catch (err) {
+      void logFrontendError({
+        level: 'warn',
+        source: 'ProviderSettings.makeDefault',
+        message: `Could not change the default Claude account: ${errorText(err)}`
+      })
       toastAccountChoiceError(err, 'Could not change the default account')
       await reload()
     }
@@ -271,6 +301,7 @@ export function ProviderSettings(): React.JSX.Element {
             usage={usage}
             onChanged={reload}
             onSignedIn={() => refreshUsage(true)}
+            onSetDefault={setDefaultAccount}
           />
           <LinkSignInDialog
             account={linkSignIn}

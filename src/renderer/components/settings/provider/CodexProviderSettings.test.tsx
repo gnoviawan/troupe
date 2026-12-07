@@ -11,11 +11,13 @@ const {
   admits,
   applyProjectCodexAccount,
   applyRemovedCodexAccount,
+  renewAgentCredentials,
   signInCodexAccount
 } = vi.hoisted(() => ({
   admits: { value: true },
   applyProjectCodexAccount: vi.fn(),
   applyRemovedCodexAccount: vi.fn(),
+  renewAgentCredentials: vi.fn(),
   signInCodexAccount: vi.fn(),
   api: {
     list: vi.fn(),
@@ -41,6 +43,7 @@ vi.mock('@/lib/codex-account-sign-in', () => ({
   signInCodexAccount
 }))
 vi.mock('sonner', () => ({ toast }))
+vi.mock('@/stores/acp-store', () => ({ renewAgentCredentials }))
 vi.mock('@/stores/codex-account-switch', () => ({
   applyProjectCodexAccount,
   applyRemovedCodexAccount
@@ -250,6 +253,49 @@ describe('CodexProviderSettings', () => {
       { movedProjectIds: ['office'], movedChatIds: [] },
       []
     )
+    expect(applyProjectCodexAccount).not.toHaveBeenCalled()
+  })
+
+  it('restarts follower projects only when making a Codex account default', async () => {
+    useProjectStore.setState({
+      projects: [
+        { id: 'office', name: 'm-pos', color: 'blue', path: '/code/m-pos' } as Project,
+        { id: 'side', name: 'blog', color: 'green', path: '/code/blog' } as Project
+      ]
+    })
+    api.list.mockResolvedValue({
+      ...SNAPSHOT,
+      accounts: [SNAPSHOT.accounts[0], { ...SNAPSHOT.accounts[1], signedIn: true }]
+    })
+    render(<CodexProviderSettings />)
+    await screen.findByTestId('codex-account-ab12')
+    openMenu('Work')
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Make default' }))
+    await waitFor(() => expect(api.setDefault).toHaveBeenCalledWith('ab12'))
+    await waitFor(() =>
+      expect(applyProjectCodexAccount).toHaveBeenCalledWith('side', { credentialsRenewed: true })
+    )
+    expect(applyProjectCodexAccount).toHaveBeenCalledTimes(1)
+    expect(renewAgentCredentials).toHaveBeenCalledWith('acp-registry:codex-acp', 'side')
+  })
+
+  it('does not restart follower projects when making a Codex account default fails', async () => {
+    useProjectStore.setState({
+      projects: [
+        { id: 'office', name: 'm-pos', color: 'blue', path: '/code/m-pos' } as Project,
+        { id: 'side', name: 'blog', color: 'green', path: '/code/blog' } as Project
+      ]
+    })
+    api.list.mockResolvedValue({
+      ...SNAPSHOT,
+      accounts: [SNAPSHOT.accounts[0], { ...SNAPSHOT.accounts[1], signedIn: true }]
+    })
+    api.setDefault.mockRejectedValueOnce(new Error('disk full'))
+    render(<CodexProviderSettings />)
+    await screen.findByTestId('codex-account-ab12')
+    openMenu('Work')
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Make default' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalled())
     expect(applyProjectCodexAccount).not.toHaveBeenCalled()
   })
 

@@ -310,6 +310,17 @@ describe('openNewQuickChat', () => {
       main.remove()
     }
   })
+
+  it('leaves an open SSH workspace when opening or focusing the quick chat launcher', () => {
+    useSSHStore.setState({ workspaceOpen: true, selectedProfileId: 'host-1' })
+    expect(openNewQuickChat('quick-chats-header')).toEqual({ kind: 'launcher' })
+    expect(useSSHStore.getState().workspaceOpen).toBe(false)
+
+    // When the launcher was already open before switching to SSH, clicking + again still leaves SSH.
+    useSSHStore.setState({ workspaceOpen: true, selectedProfileId: 'host-1' })
+    expect(openNewQuickChat('command-palette-quick')).toEqual({ kind: 'launcher' })
+    expect(useSSHStore.getState().workspaceOpen).toBe(false)
+  })
 })
 
 describe('newChatPlaceholderOptions (the effort a new chat shows before it starts)', () => {
