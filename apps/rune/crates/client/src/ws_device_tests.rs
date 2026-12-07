@@ -20,6 +20,7 @@ struct Host {
     now: f64,
     socket: Option<Attempt>,
     sent: Vec<Value>,
+    closed: Vec<Attempt>,
 }
 
 fn challenge() -> Value {
@@ -66,7 +67,8 @@ impl Host {
                 Effect::Open { socket, .. } => self.socket = Some(socket),
                 Effect::Send { text, .. } => self.sent.push(serde_json::from_str(&text).unwrap()),
                 Effect::Output(output) => out.push(output),
-                Effect::Close { .. } | Effect::WakeAt(_) => {}
+                Effect::Close { socket } => self.closed.push(socket),
+                Effect::WakeAt(_) => {}
             }
         }
         out
@@ -194,7 +196,7 @@ fn a_challenge_that_cannot_be_signed_never_falls_back_to_legacy() {
         host_local: None,
         device: Some(auth),
     };
-    let mut host = Host { client: WsClient::new(config), store, now: 0.0, socket: None, sent: vec![] };
+    let mut host = Host { client: WsClient::new(config), store, now: 0.0, socket: None, sent: vec![], closed: vec![] };
     host.open();
     host.frame(auth_required());
     let out = host.frame(challenge());
@@ -266,7 +268,7 @@ fn pairing_enrollment_sends_the_pairing_code_and_stores_the_reply() {
         host_local: None,
         device: Some(auth),
     };
-    let mut host = Host { client: WsClient::new(config), store, now: 0.0, socket: None, sent: vec![] };
+    let mut host = Host { client: WsClient::new(config), store, now: 0.0, socket: None, sent: vec![], closed: vec![] };
     signed_connect(&mut host, false);
     let payload = &host.request("authenticate")["payload"];
     assert_eq!(payload["pairingCode"], json!("pair-secret"));
@@ -290,9 +292,24 @@ fn pending_enrollment_polls_status_then_closes_for_a_fresh_credential_auth() {
     host.now = 2.0;
     host.step(Event::Tick);
     host.reply("get_auth_status", json!({"deviceId":"registry-device","approval":"approved","access":"full-control"}));
-    // The machine closes this socket; only the fresh credential authenticate may go live.
-    assert!(host.store.load("host").is_some());
+    assert_eq!(host.closed, vec![host.socket.unwrap()]);
+    host.close();
+    host.now += 10.0;
+    host.step(Event::Tick);
+    let socket = host.socket.unwrap();
+    let out = host.step(Event::Socket(SocketEvent::Opened(socket)));
+    assert!(!out.contains(&Output::Status(Status::Live)));
+    let out = host.frame(challenge());
+    assert!(!out.contains(&Output::Status(Status::Live)));
+    let payload = &host.request("authenticate")["payload"];
+    assert_eq!(payload["deviceId"], json!("registry-device"));
+    assert_eq!(payload["credential"], json!("device-credential"));
+    assert!(payload.get("token").is_none());
     assert!(!host.sent.iter().any(|request| request["type"] == "subscribe"));
+    let out = host.reply("authenticate", success("approved"));
+    assert!(out.contains(&Output::Status(Status::Live)));
+
+    assert!(host.store.load("host").is_some());
 }
 
 #[test]
