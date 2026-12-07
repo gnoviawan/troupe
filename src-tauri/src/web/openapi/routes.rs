@@ -570,6 +570,25 @@ pub static ROUTES: &[ApiRoute] = &[
         .json::<BugReportSubmitRequest>()
         .ipc::<BugReportSubmitResult>(),
     // Server admin
+    ApiRoute::get("/server/devices", Tag::ServerAdmin, "List paired remote devices")
+        .ipc::<Vec<troupe_protocol::ws::DevicePublic>>()
+        .host_local()
+        .describe("Standalone only. Requires the owner-only host-local credential from a direct loopback connection; the bearer token alone is refused."),
+    ApiRoute::post("/server/devices/approve", Tag::ServerAdmin, "Approve a pending remote device")
+        .json::<crate::server_devices_control::ServerDeviceApproveBody>()
+        .ipc::<troupe_protocol::ws::DevicePublic>()
+        .host_local()
+        .describe("Standalone only, host-local loopback proof required. No pairing approval code is needed on this owner-only control route; omitted access keeps the access requested while pairing."),
+    ApiRoute::post("/server/devices/reject", Tag::ServerAdmin, "Reject a pending remote device")
+        .json::<crate::server_devices_control::ServerDeviceIdBody>()
+        .ipc::<crate::server_devices_control::ServerDeviceRejectedReply>()
+        .host_local()
+        .describe("Standalone only, host-local loopback proof required."),
+    ApiRoute::post("/server/devices/revoke", Tag::ServerAdmin, "Revoke a remote device")
+        .json::<crate::server_devices_control::ServerDeviceIdBody>()
+        .ipc::<crate::server_devices_control::ServerDeviceRevokedReply>()
+        .host_local()
+        .describe("Standalone only, host-local loopback proof required. Live sockets of the device are closed after the registry mutation commits."),
     ApiRoute::post("/server/tunnel", Tag::ServerAdmin, "Save and start the public tunnel")
         .json::<crate::remote::TunnelMode>()
         .ipc::<crate::web::listeners_api::ListenersStatus>()

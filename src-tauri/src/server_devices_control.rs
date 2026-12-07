@@ -1,0 +1,271 @@
+//! Standalone-only `/server/devices` loopback control routes.
+//!
+//! These handlers are the running-server transport used by
+//! `troupe-server devices`. The bearer gate is not sufficient for device
+//! trust administration: every handler independently requires the owner-only
+//! host-local credential from a direct loopback peer.
+
+use std::net::SocketAddr;
+use std::time::Duration;
+
+use axum::extract::{ConnectInfo, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use troupe_protocol::ws::{DeviceAccess, DeviceApprovedEvent, DeviceRevokedEvent};
+
+use crate::web::auth::devices::{
+    approve_device_as_operator, list_devices, reject_device, revoke_device, ManagementError,
+};
+use crate::web::auth::principal::RemoteAuth;
+use crate::web::auth::registry::Access;
+use crate::web::auth::WebAuthToken;
+use crate::web::capabilities;
+use crate::web::fs_api::IpcBody;
+use crate::web::ws::AppState;
+
+/// Exact HTTP control paths. The outer bearer gate deliberately lets these
+/// four routes through so the handlers can apply the stronger owner-only
+/// host-local proof themselves; unknown `/server/devices/*` paths stay behind
+/// the ordinary gate and fall through to the static 404/fallback only after
+/// authentication.
+pub(crate) const CONTROL_PATHS: &[&str] = &[
+    "/server/devices",
+    "/server/devices/approve",
+    "/server/devices/reject",
+    "/server/devices/revoke",
+];
+
+pub(crate) fn is_control_path(path: &str) -> bool {
+    CONTROL_PATHS.contains(&path)
+}
+
+const HOST_LOCAL_REQUIRED_CODE: &str = "HOST_LOCAL_REQUIRED";
+const HOST_LOCAL_REQUIRED_MESSAGE: &str =
+    "device management requires the owner-only host-local credential from a direct loopback connection";
+
+fn ipc_ok<T: Serialize>(data: T) -> IpcBody<Value> {
+    IpcBody {
+        success: true,
+        data: serde_json::to_value(data).ok(),
+        error: None,
+        code: None,
+        receipt: None,
+    }
+}
+
+fn ipc_err(error: &str, code: &str) -> IpcBody<Value> {
+    IpcBody {
+        success: false,
+        data: None,
+        error: Some(error.to_string()),
+        code: Some(code.to_string()),
+        receipt: None,
+    }
+}
+
+fn management_refusal(error: ManagementError) -> Response {
+    Json(ipc_err(error.message, error.code)).into_response()
+}
+
+fn unavailable() -> Response {
+    Json(ipc_err(
+        crate::web::auth::devices::DEVICE_MANAGEMENT_UNAVAILABLE_MESSAGE,
+        crate::web::auth::devices::DEVICE_MANAGEMENT_UNAVAILABLE_CODE,
+    ))
+    .into_response()
+}
+
+fn host_local_operator_proof(peer: SocketAddr, headers: &HeaderMap, state: &AppState) -> bool {
+    if !peer.ip().is_loopback()
+        || state.shared_live_writes_denied
+        || capabilities::names_a_proxy(headers)
+    {
+        return false;
+    }
+    let Some(admin) = &state.server_admin else {
+        return false;
+    };
+    let Some(credential) = &admin.host_local_credential else {
+        return false;
+    };
+    headers
+        .get(troupe_protocol::HOST_LOCAL_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(WebAuthToken::new)
+        .is_some_and(|presented| presented == *credential)
+}
+
+fn control_admission(
+    peer: SocketAddr,
+    headers: &HeaderMap,
+    state: &AppState,
+) -> Result<std::sync::Arc<RemoteAuth>, Response> {
+    if !host_local_operator_proof(peer, headers, state) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(ipc_err(HOST_LOCAL_REQUIRED_MESSAGE, HOST_LOCAL_REQUIRED_CODE)),
+        )
+            .into_response());
+    }
+    state.connections.remote_auth().ok_or_else(unavailable)
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ServerDeviceIdBody {
+    device_id: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ServerDeviceApproveBody {
+    device_id: String,
+    /// Omitted access keeps the access requested while pairing.
+    #[serde(default)]
+    access: Option<DeviceAccess>,
+}
+
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ServerDeviceRejectedReply {
+    device_id: String,
+    rejected: bool,
+}
+
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ServerDeviceRevokedReply {
+    device_id: String,
+    revoked: bool,
+}
+
+fn registry_access(access: DeviceAccess) -> Access {
+    match access {
+        DeviceAccess::ViewOnly => Access::ViewOnly,
+        DeviceAccess::FullControl => Access::FullControl,
+    }
+}
+
+/// `GET /server/devices`: owner-only local device list. Registered only on
+/// standalone servers, and independently host-local-authenticated because the
+/// `/server/` bearer gate alone must never be enough to manage device trust.
+pub(crate) async fn control_devices_list(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    let auth = match control_admission(peer, &headers, &state) {
+        Ok(auth) => auth,
+        Err(response) => return response,
+    };
+    Json(ipc_ok(list_devices(&auth))).into_response()
+}
+
+/// `POST /server/devices/approve`: host-operator approval. No pairing approval
+/// code is requested here because the owner-only host-local credential is the
+/// stronger proof; a missing access keeps the access requested during pairing.
+pub(crate) async fn control_devices_approve(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<ServerDeviceApproveBody>,
+) -> Response {
+    let auth = match control_admission(peer, &headers, &state) {
+        Ok(auth) => auth,
+        Err(response) => return response,
+    };
+    match approve_device_as_operator(
+        &auth,
+        &body.device_id,
+        body.access.map(registry_access),
+    ) {
+        Ok(device) => {
+            auth.emit_device_management_event(
+                "device.approved",
+                serde_json::to_value(DeviceApprovedEvent {
+                    device_id: device.id.clone(),
+                    access: device.access,
+                })
+                .expect("device approved event serializes"),
+            );
+            Json(ipc_ok(device)).into_response()
+        }
+        Err(error) => management_refusal(error),
+    }
+}
+
+/// `POST /server/devices/reject`: owner-only rejection of a pending device.
+pub(crate) async fn control_devices_reject(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<ServerDeviceIdBody>,
+) -> Response {
+    let auth = match control_admission(peer, &headers, &state) {
+        Ok(auth) => auth,
+        Err(response) => return response,
+    };
+    match reject_device(&auth, &body.device_id) {
+        Ok(()) => Json(ipc_ok(ServerDeviceRejectedReply {
+            device_id: body.device_id,
+            rejected: true,
+        }))
+        .into_response(),
+        Err(error) => management_refusal(error),
+    }
+}
+
+async fn wait_for_device_teardowns(teardowns: Vec<tokio::sync::watch::Receiver<bool>>) {
+    if teardowns.is_empty() {
+        return;
+    }
+    let wait = async move {
+        for mut teardown in teardowns {
+            let _ = teardown.wait_for(|complete| *complete).await;
+        }
+    };
+    if tokio::time::timeout(Duration::from_secs(2), wait).await.is_err() {
+        tracing::warn!("Remote device revocation teardown did not finish before acknowledgement");
+    }
+}
+
+/// `POST /server/devices/revoke`: owner-only revocation. This uses the same
+/// registry mutation as `devices.revoke` and then performs the same socket,
+/// HTTP-session, and terminal cancellation sequence, so a revoked live device
+/// drops rather than merely failing its next registry read.
+pub(crate) async fn control_devices_revoke(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<ServerDeviceIdBody>,
+) -> Response {
+    let auth = match control_admission(peer, &headers, &state) {
+        Ok(auth) => auth,
+        Err(response) => return response,
+    };
+    if let Err(error) = revoke_device(&auth, &body.device_id) {
+        return management_refusal(error);
+    }
+    auth.close_device_ws_sockets_except(&body.device_id, None).await;
+    if let Some(web_auth) = state.web_auth.as_ref() {
+        web_auth.sessions.drop_device(&body.device_id);
+    }
+    let teardowns = auth.cancel_device_sockets_except(&body.device_id, None);
+    auth.emit_device_management_event(
+        "device.revoked",
+        serde_json::to_value(DeviceRevokedEvent {
+            device_id: body.device_id.clone(),
+        })
+        .expect("device revoked event serializes"),
+    );
+    wait_for_device_teardowns(teardowns).await;
+    Json(ipc_ok(ServerDeviceRevokedReply {
+        device_id: body.device_id,
+        revoked: true,
+    }))
+    .into_response()
+}
+

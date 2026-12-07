@@ -1,0 +1,450 @@
+use super::*;
+
+use std::net::SocketAddr;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+
+use serde_json::json;
+use tempfile::TempDir;
+
+use crate::web::auth::identity::HostIdentity;
+use crate::web::auth::registry::{Credential, Device, DeviceOrigin};
+use crate::web::server_config_file::{ServerAdminContext, ServerSetupAnswers};
+use crate::web::ws::harness::wire::Wire;
+use crate::web::ws::AppState;
+
+const PUBLIC_KEY_SECRET: &str = "fixture-public-key-secret";
+const CREDENTIAL_HASH_SECRET: &str = "fixture-credential-hash-secret";
+const APPROVAL_HASH_SECRET: &str = "fixture-approval-code-hash-secret";
+const CONTROL_CREDENTIAL: &str = "server-devices-control-credential";
+
+fn args(words: &[&str]) -> Vec<String> {
+    words.iter().map(|word| (*word).to_string()).collect()
+}
+
+fn fixture_device() -> Device {
+    Device {
+        id: "dev-one".into(),
+        name: "Alice phone".into(),
+        platform: "ios".into(),
+        first_seen: 1_700_000_001,
+        last_seen: 1_700_000_002,
+        access: Access::ViewOnly,
+        approval: Approval::Pending,
+        public_spki: PUBLIC_KEY_SECRET.into(),
+        credential_hash: CREDENTIAL_HASH_SECRET.into(),
+        revoked: false,
+        approval_code_hash: Some(APPROVAL_HASH_SECRET.into()),
+        origin: DeviceOrigin::Paired,
+    }
+}
+
+fn fixture_dir() -> TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let mut registry = DeviceRegistry::load(dir.path()).unwrap();
+    registry.devices = vec![fixture_device()];
+    registry.save(dir.path()).unwrap();
+    dir
+}
+
+fn run_cli(words: &[&str]) -> (ExitCode, String, String) {
+    let argv = args(words);
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let code = run_with_io(&argv, &mut out, &mut err);
+    (
+        code,
+        String::from_utf8(out).unwrap(),
+        String::from_utf8(err).unwrap(),
+    )
+}
+
+fn assert_no_secret_material(output: &str) {
+    for secret in [
+        PUBLIC_KEY_SECRET,
+        CREDENTIAL_HASH_SECRET,
+        APPROVAL_HASH_SECRET,
+        CONTROL_CREDENTIAL,
+        "publicSpki",
+        "credentialHash",
+        "approvalCodeHash",
+        "123456",
+    ] {
+        assert!(!output.contains(secret), "output leaked {secret}: {output}");
+    }
+}
+
+#[test]
+fn offline_list_text_output_for_fixture_registry_is_literal() {
+    let dir = fixture_dir();
+    let state = dir.path().to_string_lossy().to_string();
+    let (code, out, err) = run_cli(&["list", "--state-dir", &state]);
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    assert_eq!(err, "");
+    assert_eq!(
+        out,
+        "ID                                   NAME                     PLATFORM   ACCESS        APPROVAL   ORIGIN           REVOKED  LAST SEEN\n\
+         dev-one                              Alice phone              ios        view-only     pending    paired           false    1700000002\n"
+    );
+    assert_no_secret_material(&out);
+}
+
+#[test]
+fn offline_list_json_output_for_fixture_registry_is_literal() {
+    let dir = fixture_dir();
+    let state = dir.path().to_string_lossy().to_string();
+    let (code, out, err) = run_cli(&["list", "--json", "--state-dir", &state]);
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    assert_eq!(err, "");
+    assert_eq!(
+        out,
+        r#"[
+  {
+    "id": "dev-one",
+    "name": "Alice phone",
+    "platform": "ios",
+    "access": "view-only",
+    "approval": "pending",
+    "origin": "paired",
+    "revoked": false,
+    "lastSeen": 1700000002
+  }
+]
+"#
+    );
+    assert_no_secret_material(&out);
+}
+
+#[test]
+fn offline_mutation_with_lock_held_fails_with_literal_message() {
+    let dir = fixture_dir();
+    let mut held = DataLocks::new();
+    held.lock_dir(dir.path()).unwrap();
+    let state = dir.path().to_string_lossy().to_string();
+    let (code, out, err) = run_cli(&["approve", "dev-one", "--state-dir", &state]);
+    assert_eq!(code, ExitCode::from(1));
+    assert_eq!(out, "");
+    assert_eq!(err, format!("{OFFLINE_LOCK_BUSY_MESSAGE}\n"));
+    assert_no_secret_material(&err);
+}
+
+#[test]
+fn reset_without_confirmation_refuses_with_exit_two() {
+    let dir = fixture_dir();
+    let state = dir.path().to_string_lossy().to_string();
+    let (code, out, err) = run_cli(&["reset", "--state-dir", &state]);
+    assert_eq!(code, ExitCode::from(2));
+    assert_eq!(out, "");
+    assert_eq!(
+        err,
+        format!("refusing to destroy all devices without {CONFIRM_RESET_FLAG}\n")
+    );
+    assert!(err.contains(CONFIRM_RESET_FLAG));
+}
+
+#[test]
+fn reset_with_confirmation_clears_devices_and_bumps_generation() {
+    let dir = fixture_dir();
+    let before = HostIdentity::load_existing(dir.path()).unwrap();
+    let state = dir.path().to_string_lossy().to_string();
+    let (code, out, err) = run_cli(&[
+        "reset",
+        CONFIRM_RESET_FLAG,
+        "--state-dir",
+        &state,
+    ]);
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    assert_eq!(err, "");
+    assert_eq!(out, "reset all devices; host identity generation advanced\n");
+    let after = HostIdentity::load_existing(dir.path()).unwrap();
+    assert_eq!(after.generation, before.generation + 1);
+    let registry = DeviceRegistry::load_existing(dir.path()).unwrap();
+    assert!(registry.devices.is_empty());
+    assert_eq!(registry.identity_generation, after.generation);
+    assert_no_secret_material(&out);
+}
+
+#[test]
+fn offline_list_is_read_only_for_an_absent_registry() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().to_string_lossy().to_string();
+    let (code, out, err) = run_cli(&["list", "--state-dir", &state]);
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    assert_eq!(out, "no devices registered\n");
+    assert_eq!(err, "");
+    assert!(
+        !dir.path().join("remote").exists(),
+        "read-only list must not create remote state"
+    );
+}
+
+#[test]
+fn control_discovery_is_the_only_running_server_port_source() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(control_ports(dir.path()).unwrap(), Vec::<u16>::new());
+}
+
+#[test]
+fn parse_rejects_unknown_access_before_touching_state() {
+    assert_eq!(
+        parse_devices_args(&args(&["approve", "dev-one", "--access", "owner"])),
+        Err(DevicesCliParseError::Message(
+            "invalid --access 'owner': expected view-only or full-control".to_string()
+        ))
+    );
+}
+
+fn admin_context(state_dir: &Path, credential: WebAuthToken) -> ServerAdminContext {
+    ServerAdminContext {
+        state_dir: state_dir.to_path_buf(),
+        apply_in_flight: Arc::new(AtomicBool::new(false)),
+        host_local_credential: Some(credential),
+        current: ServerSetupAnswers {
+            host: "127.0.0.1".to_string(),
+            port: 8080,
+            sessions_dir: state_dir.join("sessions"),
+            projects_file: state_dir.join("projects.json"),
+            allow_remote_writes: false,
+            update_channel: None,
+            update_interval_secs: 21600,
+        },
+    }
+}
+
+fn install_control_credential(state_dir: &Path) -> WebAuthToken {
+    let credential = WebAuthToken::new(CONTROL_CREDENTIAL).unwrap();
+    crate::web::auth::persist_token(
+        &state_dir.join(crate::web::host_local::HOST_LOCAL_TOKEN_FILE),
+        &credential,
+    )
+    .unwrap();
+    credential
+}
+
+async fn start_control_server(state: AppState) -> (u16, tokio::task::JoinHandle<()>) {
+    let app = axum::Router::new()
+        .route("/server/devices", axum::routing::get(control_devices_list))
+        .route("/server/devices/approve", axum::routing::post(control_devices_approve))
+        .route("/server/devices/reject", axum::routing::post(control_devices_reject))
+        .route("/server/devices/revoke", axum::routing::post(control_devices_revoke))
+        .with_state(state);
+    let listener = tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
+        .await
+        .unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let task = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    (port, task)
+}
+
+fn control_host(dir: &TempDir) -> crate::web::ws::harness::Host {
+    let mut host = crate::web::ws::harness::Host::new(|_, _| {});
+    host.state.connections = crate::web::connection_runtime::ConnectionRuntime::default()
+        .with_remote_auth_dir(dir.path().to_path_buf());
+    let credential = install_control_credential(dir.path());
+    host.state.server_admin = Some(admin_context(dir.path(), credential));
+    host
+}
+
+async fn execute_with_state(state_dir: &Path, command: DevicesCommand) -> Result<CommandOutcome, String> {
+    execute(&DevicesCli {
+        state_dir: Some(state_dir.to_path_buf()),
+        command,
+    })
+    .await
+}
+
+#[tokio::test]
+async fn running_server_list_approve_and_reject_use_loopback_control() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = control_host(&dir);
+    crate::web::auth::challenge::register_signed_test_device_with_access(
+        dir.path(),
+        "approve-target",
+        "approve-credential",
+        Approval::Pending,
+        Access::ViewOnly,
+    );
+    crate::web::auth::challenge::register_signed_test_device_with_access(
+        dir.path(),
+        "reject-target",
+        "reject-credential",
+        Approval::Pending,
+        Access::FullControl,
+    );
+    assert!(host.state.connections.remote_auth().is_some());
+    let (port, server) = start_control_server(host.state.clone()).await;
+    write_control_discovery(dir.path(), port).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(dir.path().join(CONTROL_DISCOVERY_FILE))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+    }
+
+    // The in-memory RemoteAuth is the only copy of the registry now. If the
+    // CLI silently fell back to the offline path it would see an empty new
+    // registry and fail, so success below proves the loopback control path.
+    std::fs::remove_file(dir.path().join("remote/devices.json")).unwrap();
+
+    let listed = execute_with_state(dir.path(), DevicesCommand::List { json: false })
+        .await
+        .unwrap();
+    let CommandOutcome::Devices(devices) = listed else {
+        panic!("list returned the wrong outcome");
+    };
+    assert_eq!(
+        devices.iter().map(|device| device.id.as_str()).collect::<Vec<_>>(),
+        vec!["approve-target", "reject-target"]
+    );
+
+    let approved = execute_with_state(
+        dir.path(),
+        DevicesCommand::Approve {
+            device_id: "approve-target".into(),
+            access: None,
+        },
+    )
+    .await
+    .unwrap();
+    let CommandOutcome::Approved(device) = approved else {
+        panic!("approve returned the wrong outcome");
+    };
+    assert_eq!(device.approval, troupe_protocol::ws::DeviceApproval::Approved);
+    assert_eq!(device.access, DeviceAccess::ViewOnly);
+
+    let rejected = execute_with_state(
+        dir.path(),
+        DevicesCommand::Reject {
+            device_id: "reject-target".into(),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(matches!(rejected, CommandOutcome::Rejected(id) if id == "reject-target"));
+
+    let registry = DeviceRegistry::load(dir.path()).unwrap();
+    assert_eq!(
+        registry.devices.iter().find(|device| device.id == "approve-target").unwrap().approval.clone(),
+        Approval::Approved
+    );
+    assert_eq!(
+        registry.devices.iter().find(|device| device.id == "reject-target").unwrap().approval.clone(),
+        Approval::Rejected
+    );
+    server.abort();
+}
+
+#[tokio::test]
+async fn running_server_revoke_drops_the_devices_socket() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = control_host(&dir);
+    let device = crate::web::auth::challenge::register_signed_test_device_with_access(
+        dir.path(),
+        "revoke-target",
+        "revoke-credential",
+        Approval::Approved,
+        Access::FullControl,
+    );
+    let mut peer = crate::web::ws::harness::carrier::Peer::open(&host);
+    let challenge = peer.wait_event("authChallenge").await;
+    peer.send_json(&json!({
+        "id": "auth",
+        "type": "authenticate",
+        "payload": device.payload(&challenge["payload"]),
+    }));
+    let reply = peer.wait_reply("auth").await;
+    assert_eq!(reply["ok"], true, "{reply}");
+
+    let (port, server) = start_control_server(host.state.clone()).await;
+    write_control_discovery(dir.path(), port).unwrap();
+    // Same proof as the list/approve test: the offline path cannot know this
+    // device once the durable file is absent, so the successful mutation must
+    // have gone through the running server's RemoteAuth.
+    std::fs::remove_file(dir.path().join("remote/devices.json")).unwrap();
+
+    let revoked = execute_with_state(
+        dir.path(),
+        DevicesCommand::Revoke {
+            device_id: "revoke-target".into(),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(matches!(revoked, CommandOutcome::Revoked(id) if id == "revoke-target"));
+    let close = tokio::time::timeout(Duration::from_secs(2), peer.wait_close())
+        .await
+        .expect("revoked device socket did not close within two seconds");
+    assert_eq!(close, Some((4001, "DEVICE_REVOKED".to_string())));
+    let registry = DeviceRegistry::load(dir.path()).unwrap();
+    assert!(registry
+        .devices
+        .iter()
+        .find(|device| device.id == "revoke-target")
+        .unwrap()
+        .revoked);
+    server.abort();
+}
+
+#[test]
+fn offline_mutation_success_output_is_literal_and_secret_free() {
+    let dir = fixture_dir();
+    let state = dir.path().to_string_lossy().to_string();
+    let (code, out, err) = run_cli(&["approve", "dev-one", "--state-dir", &state]);
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    assert_eq!(out, "approved device dev-one (view-only)
+");
+    assert_no_secret_material(&out);
+
+    let dir = fixture_dir();
+    let state = dir.path().to_string_lossy().to_string();
+    let (code, out, err) = run_cli(&["reject", "dev-one", "--state-dir", &state]);
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    assert_eq!(out, "rejected device dev-one
+");
+    assert_no_secret_material(&out);
+
+    let dir = fixture_dir();
+    let state = dir.path().to_string_lossy().to_string();
+    let (code, out, err) = run_cli(&["revoke", "dev-one", "--state-dir", &state]);
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    assert_eq!(out, "revoked device dev-one
+");
+    assert_no_secret_material(&out);
+}
+
+#[test]
+fn cli_output_never_contains_fixture_secret_material() {
+    let dir = fixture_dir();
+    let state = dir.path().to_string_lossy().to_string();
+    let mut combined = String::new();
+    for words in [
+        vec!["list", "--state-dir", state.as_str()],
+        vec!["list", "--json", "--state-dir", state.as_str()],
+    ] {
+        let (_, out, err) = run_cli(&words);
+        combined.push_str(&out);
+        combined.push_str(&err);
+    }
+    assert_no_secret_material(&combined);
+}
+
+#[test]
+fn credential_generator_is_not_needed_for_fixture_output() {
+    // Keep the production secret type in scope here rather than in fixture
+    // output: this assertion guards against accidentally formatting it.
+    let credential = Credential::generate().unwrap();
+    assert!(!format!("{credential:?}").contains(credential.expose()));
+}

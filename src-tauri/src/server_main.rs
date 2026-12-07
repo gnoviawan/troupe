@@ -97,6 +97,12 @@ fn main() -> ExitCode {
         init_tracing();
         return termul_manager_lib::server_qr::run(&raw_args[1..]);
     }
+    // `devices`: owner-only local trust administration. Like `qr`, this is a
+    // pre-bind control path and must not be parsed as server startup flags.
+    if raw_args.first().is_some_and(|arg| arg == "devices") {
+        init_tracing();
+        return termul_manager_lib::server_devices::run(&raw_args[1..]);
+    }
     // `--internal-mcp-plan-server`: self-spawned child of the host-injected
     // `plan` MCP tool. The agent spawns `current_exe()` with this flag
     // (the injected `McpServer::Stdio`); the child runs an rmcp MCP server over
@@ -326,9 +332,6 @@ fn main() -> ExitCode {
                     );
                     warn_plaintext_transport();
                 }
-            }
-            if launch.desktop {
-                issue_host_local_credential(&auth, &data_paths.state_dir);
             }
             Some(auth)
         }
@@ -760,24 +763,6 @@ fn main() -> ExitCode {
     })
 }
 
-/// The Rune desktop app proves it runs on this host, as this user, by
-/// reading the owner-only credential file `web::host_local` writes here.
-fn issue_host_local_credential(
-    auth: &termul_manager_lib::web::auth::WebAuth,
-    state_dir: &Path,
-) {
-    match termul_manager_lib::web::host_local::issue(state_dir) {
-        Ok((credential, path)) => {
-            auth.set_host_local_credential(credential);
-            info!(
-                "troupe-server: host-local credential written to {}",
-                path.display()
-            );
-        }
-        Err(error) => warn!("troupe-server: no host-local clients this run: {error}"),
-    }
-}
-
 /// Durable plaintext-transport warning for gated public binds (AGENTS.md
 /// durable-log policy): the web auth bearer token — and every HTTP/WebSocket
 /// frame — crosses the network unencrypted, so any on-path observer can read
@@ -1149,6 +1134,7 @@ USAGE:
     troupe-server [OPTIONS]
     troupe-server onboard          Guided setup + background launch
     troupe-server qr [OPTIONS]     Show a scannable QR code for connecting a phone
+    troupe-server devices <cmd>    List, approve, reject, revoke, or reset devices
     troupe-server openapi          Print the OpenAPI spec to stdout
     troupe-server --check-update   One-shot self-update
 
@@ -1346,6 +1332,9 @@ OPTIONS:
                                   Embeds #token=... when auth is active (TTY
                                   only; pass --no-token for non-TTY output).
                                   Run `troupe-server qr --help` for options.
+    devices <cmd>                 Manage paired remote devices through
+                                  owner-only local control. Run
+                                  `troupe-server devices --help` for options.
     openapi [OPTIONS]             Print the OpenAPI 3.1 spec to stdout.
                                   Default yaml; `--format json` for JSON.
                                   Needs no running server.

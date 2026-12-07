@@ -126,6 +126,12 @@ pub fn document() -> Value {
                     "scheme": "bearer",
                     "description": "The host's web auth token. Enforced only when the host has one configured.",
                 },
+                "hostLocalAuth": {
+                    "type": "apiKey",
+                    "in": "header",
+                    "name": troupe_protocol::HOST_LOCAL_HEADER,
+                    "description": "The owner-only host-local credential, accepted only from a direct loopback peer. Never sufficient as a remote credential.",
+                },
             },
             "responses": {
                 "IpcError": {
@@ -339,10 +345,10 @@ fn envelope_schema() -> Value {
 }
 
 fn security(route: &ApiRoute) -> Value {
-    if route.requires_token() {
-        json!([{ "bearerAuth": [] }])
-    } else {
-        json!([])
+    match route.security {
+        super::Security::HostLocal => json!([{ "hostLocalAuth": [] }]),
+        super::Security::Automatic if route.requires_token() => json!([{ "bearerAuth": [] }]),
+        super::Security::Automatic => json!([]),
     }
 }
 

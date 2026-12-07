@@ -82,6 +82,18 @@ pub enum Reply {
     Upgrade,
 }
 
+/// How an operation is authenticated when the default gate classification is
+/// not the whole story.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Security {
+    /// Bearer-gated when `requires_token` says the route is gated, otherwise
+    /// public/self-authenticated exactly as the router classifies it.
+    Automatic,
+    /// The owner-only host-local header, independently verified by the
+    /// operation from a direct loopback peer.
+    HostLocal,
+}
+
 /// One documented operation: one method on one path.
 #[derive(Clone, Copy)]
 pub struct ApiRoute {
@@ -99,6 +111,7 @@ pub struct ApiRoute {
     /// `(status, description)` of refusals answered with a bare `{ error }`
     /// body instead of the envelope.
     pub errors: &'static [(&'static str, &'static str)],
+    pub security: Security,
 }
 
 fn reference<T: JsonSchema>(generator: &mut SchemaGenerator) -> Schema {
@@ -121,6 +134,7 @@ impl ApiRoute {
             body: None,
             reply: Reply::IpcEmpty,
             errors: &[],
+            security: Security::Automatic,
         }
     }
 
@@ -172,6 +186,13 @@ impl ApiRoute {
 
     pub const fn describe(mut self, description: &'static str) -> Self {
         self.description = Some(description);
+        self
+    }
+
+    /// Mark an operation that independently requires the owner-only
+    /// host-local credential instead of the remote bearer.
+    pub const fn host_local(mut self) -> Self {
+        self.security = Security::HostLocal;
         self
     }
 
