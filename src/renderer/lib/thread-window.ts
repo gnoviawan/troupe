@@ -29,8 +29,9 @@ export const THREAD_WINDOW_BOUNDS_KEY = 'termul.threadWindow.bounds'
 
 export const THREAD_WINDOW_DEFAULT_WIDTH = 720
 export const THREAD_WINDOW_DEFAULT_HEIGHT = 860
-const MIN_WIDTH = 420
-const MIN_HEIGHT = 480
+/** Smallest saved size: a small phone (320 wide) or a landscape phone (360 tall). */
+const MIN_WIDTH = 320
+const MIN_HEIGHT = 360
 /** A new window without saved bounds sits this far in from its opener's corner. */
 const CASCADE_PX = 48
 

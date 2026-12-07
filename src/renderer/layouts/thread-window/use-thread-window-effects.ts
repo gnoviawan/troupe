@@ -18,6 +18,7 @@ import { checkWebAuthGate } from '@/lib/web-auth-gate'
 import { ensureClientIdentity } from '@/lib/web-client-identity'
 import { setTabFocusedSessionId } from '@/lib/web-tab-session'
 import { useAcpStore } from '@/stores/acp-store'
+import { useKeepComposerFocusAcrossLayouts } from './use-keep-composer-focus'
 import { useThreadWindowProjects } from './use-thread-window-projects'
 
 /** Resizes and moves are saved this long after the last one. */
@@ -32,7 +33,8 @@ const BOUNDS_SAVE_DEBOUNCE_MS = 300
  * settings and shortcuts, the read-only project list, the ACP event wiring,
  * agent configs (a browser client never prewarms), the chat-history index
  * and the MCP registry (no probe pass), plus the page guards (file drop,
- * native menu, smooth wheel).
+ * native menu, smooth wheel), and composer focus across a resize that
+ * switches between the desktop and phone layouts.
  *
  * Left to the main window: terminal restore, auto-save and crash recovery,
  * git watchers, layout hydration, project-prefs saves, chat resume on boot,
@@ -88,6 +90,7 @@ export function useThreadWindowEffects(
   usePreventFileDropNavigation()
   usePreventNativeContextMenu()
   useSmoothWheelScroll()
+  useKeepComposerFocusAcrossLayouts()
 
   // The next thread window opens where and as large as this one was.
   useEffect(() => {

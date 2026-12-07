@@ -170,3 +170,70 @@ test('a thread window for a chat that is gone says so and offers to close', asyn
   await expect(page.getByRole('button', { name: 'Close window' })).toBeVisible()
   await expect(page.getByTestId('shell-rail')).toHaveCount(0)
 })
+
+/** Desktop, tablet, the phone breakpoint (767 / 768), phones and a landscape phone. */
+const WINDOW_SIZES: ReadonlyArray<readonly [number, number]> = [
+  [1280, 800],
+  [768, 760],
+  [767, 760],
+  [480, 760],
+  [390, 844],
+  [320, 568],
+  [740, 380]
+]
+
+test('a thread window stays usable from desktop size down to a small phone', async ({ page }) => {
+  const id = randomUUID().slice(0, 6)
+  // Long enough that the chat's title is shortened, with a link that cannot wrap.
+  const prompt = `[DURATION:30] Responsive ${id} with a long link https://example.com/a/really/long/path/that/never/breaks`
+  await launchChat(page, prompt)
+  await railChat(page, `[DURATION:30] Responsive ${id}`).hover()
+  const [popup] = await Promise.all([
+    page.waitForEvent('popup'),
+    page
+      .getByRole('button', {
+        name: new RegExp(`^Open \\[DURATION:30\\] Responsive ${id}.* in new window$`)
+      })
+      .click()
+  ])
+  await expect(popup.locator('[data-testid="thread-window"] > [data-revealed]')).toBeVisible()
+  await expect.poll(() => visibleChunkCount(popup), { timeout: 30_000 }).toBeGreaterThan(2)
+
+  // A half-typed draft, with typing focus in the composer.
+  const editor = popup.locator('[data-composer-editor="true"]').first()
+  await editor.click()
+  await popup.keyboard.type('half typed draft')
+
+  for (const [width, height] of WINDOW_SIZES) {
+    await popup.setViewportSize({ width, height })
+    const size = `${width}x${height}`
+    // Nothing scrolls sideways or spills off the window.
+    await expect
+      .poll(
+        () =>
+          popup.evaluate(() => {
+            const doc = document.scrollingElement as HTMLElement
+            return doc.scrollWidth - window.innerWidth + (doc.scrollHeight - window.innerHeight)
+          }),
+        { message: `no page overflow at ${size}` }
+      )
+      .toBe(0)
+    const composer = popup.locator('[data-composer-editor="true"]').first()
+    await expect(composer, `composer visible at ${size}`).toBeInViewport()
+    await expect(popup.getByRole('button', { name: /^(Send|Stop)/ }).first()).toBeInViewport()
+    const bar = await popup.getByTestId('thread-window-title-bar').boundingBox()
+    expect(bar?.width, `title bar fits at ${size}`).toBeLessThanOrEqual(width)
+    // The draft and typing focus survive the switch between the desktop and
+    // phone layouts.
+    await expect(composer, `draft kept at ${size}`).toContainText('half typed draft')
+    await expect
+      .poll(
+        () =>
+          popup.evaluate(() =>
+            Boolean(document.activeElement?.closest('[data-composer-editor="true"]'))
+          ),
+        { message: `composer keeps focus at ${size}` }
+      )
+      .toBe(true)
+  }
+})

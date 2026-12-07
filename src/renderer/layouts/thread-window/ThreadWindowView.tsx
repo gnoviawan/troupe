@@ -79,20 +79,25 @@ export function ThreadWindowTitleBar({
     projectId ? (s.projects.find((p) => p.id === projectId) ?? null) : null
   )
   return (
+    // Notch-safe on a phone; a little tighter below 640px. On a narrow window
+    // the project name gives way first, so the chat's title stays readable.
     <header
       data-testid="thread-window-title-bar"
-      className="flex h-10 shrink-0 items-center px-4 text-xs"
+      className="flex h-[calc(2.5rem+env(safe-area-inset-top,0px))] shrink-0 items-center pt-[env(safe-area-inset-top,0px)] pr-[max(0.75rem,env(safe-area-inset-right,0px))] pl-[max(0.75rem,env(safe-area-inset-left,0px))] text-xs sm:pr-[max(1rem,env(safe-area-inset-right,0px))] sm:pl-[max(1rem,env(safe-area-inset-left,0px))]"
     >
-      <nav aria-label="Breadcrumb" className="min-w-0">
+      <nav aria-label="Breadcrumb" className="min-w-0 flex-1">
         <ol className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
-          <li className="flex shrink-0 items-center gap-1.5 text-muted-foreground">
+          <li
+            data-testid="thread-window-project-crumb"
+            className="flex min-w-0 max-w-[40%] shrink items-center gap-1.5 text-muted-foreground"
+          >
             {project && <ProjectIcon project={project} size={14} />}
-            <span>{project?.name ?? NO_PROJECT}</span>
+            <span className="truncate">{project?.name ?? NO_PROJECT}</span>
           </li>
           <li aria-hidden="true" className="shrink-0 text-muted-foreground">
             /
           </li>
-          <li aria-current="page" className="min-w-0 truncate font-medium text-foreground">
+          <li aria-current="page" className="min-w-0 flex-1 truncate font-medium text-foreground">
             {title}
           </li>
         </ol>

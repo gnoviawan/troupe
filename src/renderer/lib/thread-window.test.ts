@@ -97,7 +97,7 @@ describe('threadWindowFeatures', () => {
   it('never asks for more than the screen or less than the minimum', () => {
     expect(
       threadWindowFeatures({ width: 5000, height: 100 }, { screenX: 0, screenY: 0 }, screenArea)
-    ).toBe('popup=yes,width=1920,height=480,left=0,top=48')
+    ).toBe('popup=yes,width=1920,height=360,left=0,top=48')
   })
 })
 
@@ -112,6 +112,20 @@ describe('thread window bounds', () => {
     } as unknown as Window
     rememberThreadWindowBounds(win)
     expect(readThreadWindowBounds()).toEqual({ width: 700, height: 820, left: 30, top: 40 })
+  })
+
+  it('remembers a phone-sized window, so it reopens that small', () => {
+    rememberThreadWindowBounds({
+      outerWidth: 360,
+      outerHeight: 640,
+      screenX: 10,
+      screenY: 20,
+      localStorage: window.localStorage
+    } as unknown as Window)
+    expect(readThreadWindowBounds()).toEqual({ width: 360, height: 640, left: 10, top: 20 })
+    expect(
+      threadWindowFeatures(readThreadWindowBounds(), { screenX: 0, screenY: 0 }, screenArea)
+    ).toBe('popup=yes,width=360,height=640,left=10,top=20')
   })
 
   it('ignores a window below the minimum and a corrupt record', () => {

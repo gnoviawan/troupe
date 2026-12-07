@@ -63,6 +63,17 @@ describe('ThreadWindowView', () => {
     expect(document.title).toBe('Fix login')
   })
 
+  it('lets the project name give way before the chat title on a narrow window', () => {
+    seed({ live: true })
+    render(<ThreadWindowView sessionId="s1" historyLoaded />)
+    const project = screen.getByTestId('thread-window-project-crumb')
+    // Shrinks and truncates, and never takes more than 40% of the bar.
+    expect(project).toHaveClass('min-w-0', 'shrink', 'max-w-[40%]')
+    expect(screen.getByText('Alpha')).toHaveClass('truncate')
+    // The title takes the rest, and truncates last.
+    expect(screen.getByText('Fix login')).toHaveClass('min-w-0', 'flex-1', 'truncate')
+  })
+
   it('reads "No project" for a quick chat', () => {
     seed({ live: true, projectId: '__unassigned__' })
     render(<ThreadWindowView sessionId="s1" historyLoaded />)
