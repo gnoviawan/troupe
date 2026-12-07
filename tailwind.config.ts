@@ -68,6 +68,7 @@ export default {
         'popover-edge': 'var(--popover-edge)',
         'control-fill': 'var(--control-fill)',
         'control-fill-hover': 'var(--control-fill-hover)',
+        'rail-ground': 'var(--rail-ground)',
         'rail-fill': 'var(--rail-fill)',
         'rail-edge': 'var(--rail-edge)',
         'rail-segment-hover': 'var(--rail-segment-hover)',

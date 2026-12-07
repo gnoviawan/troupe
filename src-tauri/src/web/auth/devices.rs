@@ -3,10 +3,10 @@
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
-use troupe_protocol::ws::{DeviceAccess, DeviceApproval, DevicePublic};
+use troupe_protocol::ws::{DeviceAccess, DeviceApproval, DeviceOrigin as WireDeviceOrigin, DevicePublic};
 
 use super::principal::{state_refusal, DevicePrincipal, LiveDeviceState, RemoteAuth};
-use super::registry::{Access, Approval, Device};
+use super::registry::{Access, Approval, Device, DeviceOrigin};
 
 pub const DEVICE_MANAGEMENT_FORBIDDEN_CODE: &str = "DEVICE_MANAGEMENT_FORBIDDEN";
 pub const DEVICE_MANAGEMENT_FORBIDDEN_MESSAGE: &str =
@@ -48,6 +48,13 @@ pub(crate) fn public_device(device: &Device) -> DevicePublic {
             Approval::Rejected => DeviceApproval::Rejected,
         },
         revoked: device.revoked,
+        origin: match device.origin {
+            DeviceOrigin::Paired => WireDeviceOrigin::Paired,
+            DeviceOrigin::LegacyEnrolled => WireDeviceOrigin::LegacyEnrolled,
+            DeviceOrigin::Compat => WireDeviceOrigin::Compat,
+        },
+        compat: matches!(device.origin, DeviceOrigin::Compat),
+        requires_token_rotation: matches!(device.origin, DeviceOrigin::Compat),
     }
 }
 

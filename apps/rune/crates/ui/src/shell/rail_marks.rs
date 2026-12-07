@@ -110,7 +110,7 @@ pub fn chat_status_dot(t: &Tokens, state: LiveState, still: bool) -> Option<El> 
                 .size(10.0, 10.0)
                 .radius(5.0)
                 .center()
-                .fill(c.background)
+                .fill(c.rail_ground)
                 .a11y_hidden()
                 .child(Spinner::new().size(8.0).decorative().build(c.primary, still)),
         );
@@ -124,7 +124,7 @@ pub fn chat_status_dot(t: &Tokens, state: LiveState, still: bool) -> Option<El> 
             .size(9.0, 9.0)
             .radius(4.5)
             .fill(fill)
-            .border(1.5, c.background)
+            .border(1.5, c.rail_ground)
             .a11y_hidden(),
     )
 }

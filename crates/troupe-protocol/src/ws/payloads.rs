@@ -38,7 +38,7 @@ pub struct AcpAuthenticatePayload {
 }
 
 /// `authenticate` reply payload.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AcpAuthenticateReply {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -48,6 +48,23 @@ pub struct AcpAuthenticateReply {
     /// The protocol version the host speaks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub protocol_version: Option<u32>,
+    /// One freshly minted per-device credential for a legacy token client.
+    /// Compat enrollments rotate this value on every reconnect because the
+    /// host only stores its SHA-256 digest; a legacy-enrolled signed device
+    /// receives one exactly once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential: Option<String>,
+}
+
+impl std::fmt::Debug for AcpAuthenticateReply {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AcpAuthenticateReply")
+            .field("history_mode", &self.history_mode)
+            .field("runtime_policy", &self.runtime_policy)
+            .field("protocol_version", &self.protocol_version)
+            .field("credential", &self.credential.as_ref().map(|_| "[REDACTED]"))
+            .finish()
+    }
 }
 
 /// Turn and keepalive budgets the host hands out at `authenticate`, in ms.
@@ -486,6 +503,45 @@ wire_enum! {
     }
 }
 
+/// How a device entered the host trust registry. `paired` is the default
+/// and is omitted on the wire so older clients can read new projections.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord,
+    Serialize, Deserialize, JsonSchema,
+)]
+pub enum DeviceOrigin {
+    #[default]
+    #[serde(rename = "paired")]
+    Paired,
+    #[serde(rename = "legacy-enrolled")]
+    LegacyEnrolled,
+    #[serde(rename = "compat")]
+    Compat,
+}
+
+impl DeviceOrigin {
+    /// Every value, in declaration order.
+    pub const ALL: &'static [Self] = &[Self::Paired, Self::LegacyEnrolled, Self::Compat];
+
+    /// The wire string.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Paired => "paired",
+            Self::LegacyEnrolled => "legacy-enrolled",
+            Self::Compat => "compat",
+        }
+    }
+}
+
+fn device_origin_is_paired(origin: &DeviceOrigin) -> bool {
+    matches!(origin, DeviceOrigin::Paired)
+}
+
+fn bool_is_false(value: &bool) -> bool {
+    !*value
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AuthDevice {
@@ -548,6 +604,12 @@ pub struct DevicePublic {
     pub access: DeviceAccess,
     pub approval: DeviceApproval,
     pub revoked: bool,
+    #[serde(default, skip_serializing_if = "device_origin_is_paired")]
+    pub origin: DeviceOrigin,
+    #[serde(default, skip_serializing_if = "bool_is_false")]
+    pub compat: bool,
+    #[serde(default, skip_serializing_if = "bool_is_false")]
+    pub requires_token_rotation: bool,
 }
 
 /// `device.paired` event payload. The six-digit approval code is for human
@@ -558,6 +620,8 @@ pub struct DevicePairedEvent {
     pub device: DevicePublic,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval_code: Option<String>,
+    #[serde(default, skip_serializing_if = "bool_is_false")]
+    pub legacy: bool,
 }
 
 /// `devices.list` request payload: no fields.

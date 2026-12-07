@@ -30,6 +30,10 @@
     "AcpAuthenticateReply": {
       "description": "`authenticate` reply payload.",
       "properties": {
+        "credential": {
+          "description": "One freshly minted per-device credential for a legacy token client.\nCompat enrollments rotate this value on every reconnect because the\nhost only stores its SHA-256 digest; a legacy-enrolled signed device\nreceives one exactly once.",
+          "type": "string"
+        },
         "historyMode": {
           "$ref": "#/$defs/HistoryMode"
         },
@@ -646,6 +650,11 @@
       "required": ["version", "host", "device", "capabilities"],
       "type": "object"
     },
+    "DeviceOrigin": {
+      "description": "How a device entered the host trust registry. `paired` is the default\nand is omitted on the wire so older clients can read new projections.",
+      "enum": ["paired", "legacy-enrolled", "compat"],
+      "type": "string"
+    },
     "DevicePairedEvent": {
       "description": "`device.paired` event payload. The six-digit approval code is for human\ncomparison only; it is not an authentication secret.",
       "properties": {
@@ -654,6 +663,9 @@
         },
         "device": {
           "$ref": "#/$defs/DevicePublic"
+        },
+        "legacy": {
+          "type": "boolean"
         }
       },
       "required": ["device"],
@@ -667,6 +679,9 @@
         },
         "approval": {
           "$ref": "#/$defs/DeviceApproval"
+        },
+        "compat": {
+          "type": "boolean"
         },
         "firstSeen": {
           "format": "uint64",
@@ -684,8 +699,14 @@
         "name": {
           "type": "string"
         },
+        "origin": {
+          "$ref": "#/$defs/DeviceOrigin"
+        },
         "platform": {
           "type": "string"
+        },
+        "requiresTokenRotation": {
+          "type": "boolean"
         },
         "revoked": {
           "type": "boolean"

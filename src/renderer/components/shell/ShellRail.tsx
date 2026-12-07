@@ -95,7 +95,7 @@ export function ShellRail({
         data-rail-motion={phase}
         data-rail-surface
         className={cn(
-          'group/rail relative h-full shrink-0 overflow-hidden bg-background',
+          'group/rail relative h-full shrink-0 overflow-hidden bg-rail-ground',
           animating && RAIL_WIDTH_TRANSITION_CLASS
         )}
         style={{ width: targetWidth }}

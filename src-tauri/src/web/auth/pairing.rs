@@ -17,7 +17,7 @@ use crate::web::ws::{Outbound, OutboundSender, SequencedEvent};
 
 use super::principal::{DevicePrincipal, RemoteAuth};
 use super::registry::{Access, Approval, Device, DeviceRegistry};
-use troupe_protocol::ws::{DeviceAccess, DeviceApproval, DevicePairedEvent, DevicePublic};
+use troupe_protocol::ws::DevicePairedEvent;
 
 pub const PAIRING_TTL_MS: u64 = 120_000;
 pub const MAX_PENDING_DEVICES: usize = 32;
@@ -335,7 +335,7 @@ fn hidden_unicode_control(c: char) -> bool {
     )
 }
 
-fn validate_device_field(value: Option<&str>, limit: usize) -> Result<String, Error> {
+pub(crate) fn validate_device_field(value: Option<&str>, limit: usize) -> Result<String, Error> {
     let value = value.ok_or(Error::InvalidDeviceField)?;
     if value.is_empty()
         || value.chars().count() > limit
@@ -344,26 +344,6 @@ fn validate_device_field(value: Option<&str>, limit: usize) -> Result<String, Er
         return Err(Error::InvalidDeviceField);
     }
     Ok(value.to_string())
-}
-
-fn public_device(device: &Device) -> DevicePublic {
-    DevicePublic {
-        id: device.id.clone(),
-        name: device.name.clone(),
-        platform: device.platform.clone(),
-        first_seen: device.first_seen,
-        last_seen: device.last_seen,
-        access: match &device.access {
-            Access::ViewOnly => DeviceAccess::ViewOnly,
-            Access::FullControl => DeviceAccess::FullControl,
-        },
-        approval: match &device.approval {
-            Approval::Pending => DeviceApproval::Pending,
-            Approval::Approved => DeviceApproval::Approved,
-            Approval::Rejected => DeviceApproval::Rejected,
-        },
-        revoked: device.revoked,
-    }
 }
 
 fn persisted_redemption(registry: &DeviceRegistry, device: &Device) -> Option<Device> {
@@ -544,6 +524,7 @@ impl RemoteAuth {
             credential_hash: credential.hash(),
             revoked: false,
             approval_code_hash,
+            origin: super::registry::DeviceOrigin::Paired,
         };
         let mut next = registry.clone();
         next.devices.push(device.clone());
@@ -684,10 +665,11 @@ impl RemoteAuth {
     /// Send `device.paired` to live approved full-control and host-local
     /// sockets only. The payload never carries the credential, pairing code,
     /// public key, or credential digest.
-    pub fn emit_device_paired(&self, device: &Device, approval_code: Option<String>) {
+    pub fn emit_device_paired(&self, device: &Device, approval_code: Option<String>, legacy: bool) {
         let payload = serde_json::to_value(DevicePairedEvent {
-            device: public_device(device),
+            device: super::devices::public_device(device),
             approval_code,
+            legacy,
         })
         .expect("device paired event serializes");
         let event = SequencedEvent::new(None, 0, "device.paired", payload);

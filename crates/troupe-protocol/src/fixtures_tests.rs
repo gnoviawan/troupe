@@ -504,3 +504,16 @@ fn device_authenticate_reply_debug_redacts_enrollment_secrets() {
     assert!(rendered.contains("<redacted>"), "{rendered}");
     assert!(rendered.contains("device-id"), "{rendered}");
 }
+
+#[test]
+fn authenticate_reply_debug_redacts_credential() {
+    let reply = crate::ws::AcpAuthenticateReply {
+        history_mode: None,
+        runtime_policy: None,
+        protocol_version: None,
+        credential: Some("literal-private-enrollment-credential".into()),
+    };
+    let debug = format!("{reply:?}");
+    assert!(!debug.contains("literal-private-enrollment-credential"));
+    assert!(debug.contains("[REDACTED]"));
+}

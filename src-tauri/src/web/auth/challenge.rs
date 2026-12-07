@@ -3,7 +3,8 @@ use ring::signature::{UnparsedPublicKey, ECDSA_P256_SHA256_FIXED};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
-use super::{identity::HostIdentity, registry::{Access, Approval, Credential, Device, DeviceRegistry}, principal::RemoteAuth};
+use subtle::ConstantTimeEq;
+use super::{identity::HostIdentity, registry::{Access, Approval, Credential, Device, DeviceOrigin, DeviceRegistry}, principal::RemoteAuth, WebAuthToken};
 use troupe_protocol::ws::{AuthDevice, AuthHost, DeviceAccess, DeviceApproval, DeviceAuthCapabilities, DeviceAuthenticateReply};
 
 const SPKI_PREFIX: &[u8] = &[48,89,48,19,6,7,42,134,72,206,61,2,1,6,8,42,134,72,206,61,3,1,7,3,66,0];
@@ -79,6 +80,18 @@ impl Challenge {
     }
 
     pub fn authenticate(&mut self, payload: &Value) -> Result<(Device, DeviceAuthenticateReply), Error> {
+        self.authenticate_with_legacy_token(payload, None, Access::ViewOnly)
+    }
+
+    /// Authenticate one v2 payload. When its single secret is the legacy
+    /// bearer token, `legacy_token` is the host's current token and
+    /// `legacy_access` is the ceiling that token grants on this connection.
+    pub fn authenticate_with_legacy_token(
+        &mut self,
+        payload: &Value,
+        legacy_token: Option<&WebAuthToken>,
+        legacy_access: Access,
+    ) -> Result<(Device, DeviceAuthenticateReply), Error> {
         self.auth.refresh().map_err(|_| Error::Unavailable)?;
         if !self.auth.with_registry(|registry| {
             registry.identity_generation == self.host.generation && registry.host_id == self.host.id
@@ -91,9 +104,15 @@ impl Challenge {
         let (device, credential, approval_code) = if payload.get("pairingCode").is_some() {
             let (device, credential, approval_code, recovered) = self.verify_pairing(payload, now())?;
             if !recovered {
-                self.auth.emit_device_paired(&device, approval_code.clone());
+                self.auth.emit_device_paired(&device, approval_code.clone(), false);
             }
             (device, Some(credential), approval_code)
+        } else if payload.get("token").is_some() {
+            let (device, credential, created) = self.verify_legacy_token(payload, now(), legacy_token, legacy_access)?;
+            if created {
+                self.auth.emit_device_paired(&device, None, true);
+            }
+            (device, credential, None)
         } else {
             let auth = std::sync::Arc::clone(&self.auth);
             let device = auth.with_registry(|registry| self.verify(payload, registry, now()))?;
@@ -132,7 +151,11 @@ impl Challenge {
     fn verify(&mut self, p: &Value, registry: &DeviceRegistry, time: u64) -> Result<Device, Error> {
         self.check_open(time)?;
         let secret = p["credential"].as_str().filter(|s| !s.is_empty()).ok_or(Error::UnknownCredential)?;
-        let device = registry.devices.iter().find(|d| Credential::verify(secret, &d.credential_hash)).ok_or(Error::UnknownCredential)?;
+        let device = registry
+            .devices
+            .iter()
+            .find(|d| d.origin != DeviceOrigin::Compat && Credential::verify(secret, &d.credential_hash))
+            .ok_or(Error::UnknownCredential)?;
         if device.revoked { return Err(Error::Revoked); }
         if matches!(device.approval, Approval::Rejected) { return Err(Error::NotApproved); }
         let key = p["publicSpki"].as_str().ok_or(Error::InvalidKey)?;
@@ -143,6 +166,36 @@ impl Challenge {
         verify_signature(&public_key, &transcript(&self.host.id, &self.carrier, &self.nonce, secret, key), &sig)?;
         log::info!("Remote signed device challenge accepted");
         Ok(device.clone())
+    }
+
+    fn verify_legacy_token(
+        &mut self,
+        p: &Value,
+        time: u64,
+        expected_token: Option<&WebAuthToken>,
+        access: Access,
+    ) -> Result<(Device, Option<String>, bool), Error> {
+        self.check_open(time)?;
+        let token = p["token"].as_str().filter(|s| !s.is_empty()).ok_or(Error::InvalidSecret)?;
+        let expected = expected_token.ok_or(Error::InvalidSecret)?;
+        if !bool::from(expected.as_str().as_bytes().ct_eq(token.as_bytes())) {
+            return Err(Error::InvalidSecret);
+        }
+        let key = p["publicSpki"].as_str().ok_or(Error::InvalidKey)?;
+        let public_key = valid_spki(key)?;
+        let sig = valid_signature(p)?;
+        self.consumed = true;
+        verify_signature(&public_key, &transcript(&self.host.id, &self.carrier, &self.nonce, token, key), &sig)?;
+        let enrollment = self.auth.enroll_legacy_device(
+            key,
+            p["name"].as_str(),
+            p["platform"].as_str(),
+            access,
+            time,
+            self.policy_override.unwrap_or_else(crate::web::host_policy::current),
+        )?;
+        log::info!("Remote legacy token challenge accepted");
+        Ok((enrollment.device, enrollment.credential, enrollment.created))
     }
 
     fn verify_pairing(&mut self, p: &Value, time: u64) -> Result<(Device, String, Option<String>, bool), Error> {
@@ -208,4 +261,4 @@ mod tests;
 #[path = "challenge_test_support.rs"]
 mod test_support;
 #[cfg(test)]
-pub(crate) use test_support::{register_signed_test_device, register_signed_test_device_with_access, signed_test_payload, signed_test_payload_for};
+pub(crate) use test_support::{register_signed_test_device, register_signed_test_device_with_access, signed_test_payload, signed_test_payload_for, TestClientKey};

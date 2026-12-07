@@ -86,8 +86,9 @@ pub fn dispatch_turns(rows: &[Row], tools: &[Object]) -> Vec<(usize, ParentTurn,
 pub enum RowKind {
     User(usize),
     Activity(Activity),
-    /// A visible agent reply; `tail` ends the turn and carries its copy action.
-    Reply { index: usize, tail: bool },
+    /// A visible agent reply; `tail` ends the turn and carries its copy action. `turn` lists
+    /// the turn's agent messages (only on the tail), whose text its Copy joins (`turnText`).
+    Reply { index: usize, tail: bool, turn: Vec<usize> },
     /// An agent switch marker, by its index in the session's switches: a row of its own
     /// between turns.
     Switch(usize),
@@ -111,6 +112,19 @@ pub fn message_text(message: &ChatMessage) -> String {
         .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
         .filter_map(|b| b.get("text").and_then(Value::as_str))
         .collect()
+}
+
+/// `joinedTurnText`: the turn's agent text, plan fences stripped, the non-empty parts joined
+/// by a blank line; None when the turn has no text (Copy then takes the row's own text).
+#[must_use]
+pub fn turn_text(messages: &[ChatMessage], turn: &[usize]) -> Option<String> {
+    let parts: Vec<String> = turn
+        .iter()
+        .filter_map(|&i| messages.get(i))
+        .map(|m| strip_plan_fences(&message_text(m)))
+        .filter(|part| !part.is_empty())
+        .collect();
+    (!parts.is_empty()).then(|| parts.join("\n\n"))
 }
 
 fn has_substantive_text(message: &ChatMessage) -> bool {
@@ -170,6 +184,11 @@ fn build(messages: &[ChatMessage], tools: &[Object], switches: &[Value]) -> Vec<
             continue;
         }
         if str_field(tool, "parentToolCallId").is_some_and(|p| ids.contains(p)) {
+            continue;
+        }
+        // The agent's `subagent_start` call and the host's card for the run it launched are one
+        // sub-agent: the card stands for both.
+        if super::tool_results::subagent_start_run_id(tool).is_some_and(|run| ids.contains(super::tool_results::subagent_dispatch_id(&run).as_str())) {
             continue;
         }
         stamped.push(Stamped {
@@ -359,9 +378,15 @@ impl Grouper<'_> {
             .iter()
             .rposition(|&i| self.agent(&turn[i]).is_some_and(has_substantive_text))
             .or(visible.len().checked_sub(1));
+        let agents: Vec<usize> = turn.iter().filter_map(|item| match item {
+            Item::Message(i) if self.messages[*i].role == Role::Agent => Some(*i),
+            _ => None,
+        }).collect();
         for (n, &i) in visible.iter().enumerate() {
             let Item::Message(index) = turn[i] else { continue };
-            self.out.push(Row { key: self.messages[index].id.clone(), kind: RowKind::Reply { index, tail: Some(n) == tail } });
+            let is_tail = Some(n) == tail;
+            let turn_agents = if is_tail { agents.clone() } else { Vec::new() };
+            self.out.push(Row { key: self.messages[index].id.clone(), kind: RowKind::Reply { index, tail: is_tail, turn: turn_agents } });
         }
         turn.clear();
         *turn_index += 1;

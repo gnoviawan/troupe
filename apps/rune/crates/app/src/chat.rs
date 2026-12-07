@@ -3,7 +3,7 @@
 //! each session event the link delivers becomes a `model::acp` event. A chat the launcher
 //! started is installed here from the launch.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use client::cursor::Cursor;
 use client::ws::Command;
@@ -27,6 +27,14 @@ fn is_turn_in_progress(e: &WsError) -> bool {
     e.code == "rate_limited" || e.message.contains("ACP_TURN_IN_PROGRESS")
 }
 
+/// The table Download menu the app has open: the table payload plus the chat whose button
+/// opened it, so a chat switch lets it go.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TableDownloadMenu {
+    pub table: ui::markdown::TableDownload,
+    pub session: Option<String>,
+}
+
 /// The chat side of the app state.
 #[derive(Default)]
 pub struct ChatUi {
@@ -36,10 +44,16 @@ pub struct ChatUi {
     pub(crate) requested: BTreeSet<String>,
     /// Sessions whose payload is in.
     pub loaded: BTreeSet<String>,
+    /// Copy buttons showing their tick, by copy key, until this frame-clock second.
+    pub copy_ticks: BTreeMap<String, f64>,
     /// A chat to open once its project's workspace is showing.
     pub(crate) open_when_shown: Option<(String, String)>,
     /// The Markdown of the table the full-window view shows.
     pub zoomed_table: Option<ui::markdown::ZoomedTable>,
+    /// The table whose Download format menu is open.
+    pub table_download: Option<TableDownloadMenu>,
+    /// The image viewer, while it is open (`ImageGalleryLightbox`).
+    pub lightbox: Option<model::chat_media::Lightbox>,
     /// The chat the zoomed table came from.
     pub zoomed_session: Option<String>,
     /// The link waiting for the user's "Open" (`ExternalLinkConfirm`); only one at a time.
@@ -95,6 +109,8 @@ pub struct ChatUi {
     pub(crate) link_scan: std::rc::Rc<std::cell::RefCell<crate::link_previews::LinkScan>>,
     /// Whether this poll's commit animates the chat updates the host brought.
     pub motion: crate::host_motion::HostMotion,
+    /// Restored tabs' opens, their failures and the stopped chats' automatic resumes.
+    pub restore: crate::chat_restore::ChatRestore,
 }
 
 /// `ACP_EVENTS` to store action, for the session events the model handles.
@@ -187,27 +203,14 @@ impl State {
             self.add_chat_tab(&session);
         }
         self.open_deferred_terminal();
-        let tabs: Vec<String> = model::workspace::leaves(self.workspace.root())
-            .into_iter()
-            .flat_map(|leaf| leaf.tabs.iter())
-            .filter_map(|tab| match tab {
-                Tab::AgentChat { session_id, .. } => Some(session_id.clone()),
-                _ => None,
-            })
-            // The quick chat view's chat is open as a tab is.
-            .chain(self.quick_chat_tab().and_then(|tab| match tab {
-                Tab::AgentChat { session_id, .. } => Some(session_id),
-                _ => None,
-            }))
-            .collect();
+        let tabs = self.open_chat_tabs();
         // The model remaps a switched chat's tab only when it knows the tab is open.
         self.chat.acp.book.open_chat_tabs = tabs.iter().cloned().collect();
+        self.forget_closed_restores();
         // A closed chat's cancel-then-switch has no composer left to arm.
         self.chat.pending_arm.retain(|session, _| tabs.contains(session));
-        for session in tabs {
-            if self.host.is_some() && self.chat.requested.insert(session.clone()) {
-                self.reopen_chat(&session);
-            }
+        if self.host.is_some() {
+            self.restore_shown_chats(&tabs);
         }
     }
 
@@ -283,6 +286,7 @@ impl State {
                 0.0
             }
         };
+        self.note_plan(&session_id);
         self.chat.loaded.insert(session_id.clone());
         let cursor = Cursor { last_seq: watermark as u64, head_seq: watermark as u64, ..Cursor::default() };
         self.send(Command::Subscribe { session_id, cursor });
@@ -378,7 +382,20 @@ impl State {
         match to_event(&event) {
             Some(Ok(e)) => {
                 self.chat.motion.note();
+                // Only these carry a plan (ACP `plan`, plan tools); a streamed chunk can't.
+                let plan = matches!(event.kind, WsEventType::PlanUpdate | WsEventType::ToolCall | WsEventType::ToolCallUpdate);
+                let before = if plan { self.plan_fold(session) } else { None };
                 self.acp_step(e);
+                if plan {
+                    self.note_plan(session);
+                    // The plan finished (it folds) or a new one opened it: the card's height
+                    // moves on the accordion tween (`CollapseExpandMotion`).
+                    if let (Some(was), Some(now)) = (before, self.plan_fold(session))
+                        && was != now
+                    {
+                        self.chat.motion.fold(!now);
+                    }
+                }
             }
             Some(Err(e)) => log::warn!("[chat] unreadable {:?} event for {session}: {e}", event.kind),
             None => {}
@@ -414,6 +431,11 @@ impl State {
                     if crate::import_chats::is_import_request(request) =>
                 {
                     self.run_import_effect(effect);
+                }
+                effect @ (Effect::ActionResolved { request, .. } | Effect::ActionRejected { request: Some(request), .. })
+                    if crate::chat_restore::is_request(request) =>
+                {
+                    self.run_restore_effect(effect);
                 }
                 Effect::ActionResolved { request, value } if self.is_generation(request) => self.git_generation_resolved(&value),
                 Effect::ActionRejected { message, request: Some(request) } if self.is_generation(request) => {
@@ -518,8 +540,10 @@ impl State {
             self.acp_step(Event::OneShotTimerDue(timer));
         }
         self.sweep_oneshot_sessions();
+        let (restore_fired, next_restore) = self.restore_tick(now);
         let next_retry = self.chat.retries.iter().map(|r| r.0);
-        (fired, next_retry.chain(self.chat.oneshot_timers.iter().map(|t| t.0)).reduce(f64::min))
+        let next = next_retry.chain(self.chat.oneshot_timers.iter().map(|t| t.0)).chain(next_restore).reduce(f64::min);
+        (fired || restore_fired, next)
     }
 
     /// A temporary one-shot session about to get its prompt: follow its events, as the web
@@ -551,6 +575,18 @@ impl State {
         }
     }
 
+    /// Lets the reader see `session`'s plan as it stands, so a new plan opens (`PlanPanel`).
+    fn note_plan(&mut self, session: &str) {
+        let plan = self.chat.acp.plans.get(session).map(Vec::as_slice);
+        self.chat.reader.note_plan(session, plan);
+    }
+
+    /// Whether `session`'s plan card shows folded, as the view draws it; `None` with no plan.
+    fn plan_fold(&self, session: &str) -> Option<bool> {
+        let entries = self.chat.acp.plans.get(session).filter(|e| !e.is_empty())?;
+        Some(self.chat.reader.plan_collapsed(session, ui::chat::plan::is_settled(entries), self.chat.motion.phone()))
+    }
+
     /// Runs the turn ends the events of this pump asked for.
     pub(crate) fn flush_chat(&mut self) -> bool {
         let deferred = std::mem::take(&mut self.chat.deferred);
@@ -565,7 +601,8 @@ impl State {
     /// brought live chat updates (`host_motion`).
     pub(crate) fn chat_tick(&mut self, tx: &mut rune::Tx) -> bool {
         let changed = self.flush_chat();
-        self.chat.motion.commit(tx);
+        let t = self.tokens();
+        self.chat.motion.commit(tx, |opening| ui::chat::plan::disclosure_curve(t, opening));
         changed
     }
 }
@@ -583,16 +620,25 @@ impl State {
     pub(crate) fn table_zoom_closed(&mut self) {
         self.chat.zoomed_table = None;
         self.chat.zoomed_session = None;
+        if self.chat.table_download.as_ref().is_some_and(|menu| menu.table.key == "table-zoom-download") {
+            self.chat.table_download = None;
+        }
+    }
+
+    /// Each frame: drop Copy ticks whose 1.5 seconds are up, so the wake that reaches their
+    /// deadline commits the frame that turns them back to Copy (`useMessageCopy`).
+    pub(crate) fn copy_ticks_tick(&mut self, now: f64) -> bool {
+        let before = self.chat.copy_ticks.len();
+        self.chat.copy_ticks.retain(|_, until| *until > now);
+        self.chat.copy_ticks.len() != before
     }
 
     /// Each frame: the full-window table belongs to its chat's message, as React's does, so it
     /// closes when that chat is no longer the one shown, and a table whose overlay went some
     /// other way is let go.
     pub(crate) fn table_zoom_tick(&mut self) {
-        if !self.overlays.is_open(ui::markdown::TABLE_ZOOM) {
-            if self.chat.zoomed_table.is_some() || self.chat.zoomed_session.is_some() {
-                self.table_zoom_closed();
-            }
+        let zoom_open = self.overlays.is_open(ui::markdown::TABLE_ZOOM);
+        if !zoom_open && self.chat.zoomed_table.is_none() && self.chat.zoomed_session.is_none() && self.chat.table_download.is_none() {
             return;
         }
         // A quick chat, while one is open, is the main view; otherwise the active pane's chat.
@@ -603,12 +649,25 @@ impl State {
             },
             None => crate::view::active_chat_session(self),
         };
+        if self.chat.table_download.as_ref().is_some_and(|menu| menu.session.as_ref() != shown.as_ref()) {
+            self.chat.table_download = None;
+        }
+        if !zoom_open {
+            if self.chat.zoomed_table.is_some() || self.chat.zoomed_session.is_some() {
+                self.table_zoom_closed();
+            }
+            return;
+        }
         if self.chat.zoomed_session.as_ref().is_some_and(|z| Some(z) != shown.as_ref()) {
             log::info!("[chat] full-window table closed: its chat is no longer shown");
             self.close_table_zoom();
         }
     }
 }
+
+#[cfg(test)]
+#[path = "chat_copy_tests.rs"]
+mod chat_copy_tests;
 
 #[cfg(test)]
 #[path = "table_zoom_tests.rs"]

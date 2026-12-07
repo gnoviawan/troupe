@@ -1,6 +1,6 @@
 use super::*;
 use crate::web::auth::principal::DevicePrincipal;
-use crate::web::auth::registry::{Access, Approval, Credential, Device, DeviceRegistry};
+use crate::web::auth::registry::{Access, Approval, Credential, Device, DeviceOrigin, DeviceRegistry};
 
 fn device(id: &str, access: Access, approval: Approval, code: Option<&str>) -> Device {
     Device {
@@ -15,6 +15,7 @@ fn device(id: &str, access: Access, approval: Approval, code: Option<&str>) -> D
         credential_hash: Credential::generate().unwrap().hash(),
         revoked: false,
         approval_code_hash: code.map(approval_code_hash),
+        origin: DeviceOrigin::Paired,
     }
 }
 
@@ -79,17 +80,27 @@ fn reject_post_rename_sync_failure_reconciles_memory_and_disk() {
 }
 
 #[test]
-fn public_projection_contains_no_key_or_hash_literals() {
-    let (_dir, auth) = auth_with(vec![device(
-        "device-public",
-        Access::FullControl,
+fn public_projection_contains_origin_flags_and_no_key_or_hash_literals() {
+    let mut compat = device(
+        "device-compat",
+        Access::ViewOnly,
         Approval::Approved,
-        Some("123456"),
-    )]);
+        None,
+    );
+    compat.origin = DeviceOrigin::Compat;
+    let (_dir, auth) = auth_with(vec![
+        device(
+            "device-public",
+            Access::FullControl,
+            Approval::Approved,
+            Some("123456"),
+        ),
+        compat,
+    ]);
     let json = serde_json::to_string(&list_devices(&auth)).unwrap();
     assert_eq!(
         json,
-        r#"[{"id":"device-public","name":"Device device-public","platform":"test","firstSeen":1,"lastSeen":2,"access":"full-control","approval":"approved","revoked":false}]"#
+        r#"[{"id":"device-public","name":"Device device-public","platform":"test","firstSeen":1,"lastSeen":2,"access":"full-control","approval":"approved","revoked":false},{"id":"device-compat","name":"Device device-compat","platform":"test","firstSeen":1,"lastSeen":2,"access":"view-only","approval":"approved","revoked":false,"origin":"compat","compat":true,"requiresTokenRotation":true}]"#
     );
     for secret in ["publicSpki", "credentialHash", "approvalCodeHash", "device-public-key"] {
         assert!(!json.contains(secret), "{json}");

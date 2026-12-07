@@ -34,6 +34,39 @@ pub struct AgentAuthUi {
     /// True only while the model settles a failed sign-in response; its refusal
     /// is already named by the prompt's own toast.
     pub response_rejection: bool,
+    /// The browser URL each agent's prompt already opened by itself, so a
+    /// prompt auto-opens once, as React's `useEffect([autoOpen, url])` does.
+    pub auto_opened: BTreeMap<String, String>,
+}
+
+/// How one browser prompt behaves (`BrowserAuthDialogHost`'s props).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct BrowserFlags {
+    /// Open the URL without a click.
+    pub auto_open: bool,
+    /// The agent opened the URL on this machine: no paste-back.
+    pub agent_opened: bool,
+}
+
+/// `agentOpened` holds only on desktop: a remote client's browser cannot
+/// reach the host's localhost callback, so it keeps the paste-back. The
+/// auto-open grant runs on desktop, or on the web for Factory Droid.
+pub(crate) fn browser_flags(prompt: &Value, auto_url: Option<&Value>, desktop: bool, name: &str) -> BrowserFlags {
+    let url = prompt.get("url").and_then(Value::as_str);
+    let granted = url.is_some() && auto_url.and_then(Value::as_str) == url;
+    BrowserFlags {
+        auto_open: granted && (desktop || name == "Factory Droid"),
+        agent_opened: desktop && prompt.get("agentOpened") == Some(&Value::Bool(true)),
+    }
+}
+
+/// The browser prompt's description, by whether the browser opens here.
+pub(crate) fn browser_description(name: &str, flags: BrowserFlags) -> String {
+    if flags.auto_open || flags.agent_opened {
+        "Waiting for sign-in in your browser. If the page did not open, use Open or Copy below. Troupe will continue when sign-in finishes.".to_owned()
+    } else {
+        format!("{name} tried to open a sign-in page, but this machine cannot open a browser. Open the link on your own device and sign in, then paste the failed localhost address your browser lands on back here.")
+    }
 }
 
 fn prompt_key(agent_id: &str, request_id: &str) -> String {
@@ -154,7 +187,54 @@ impl State {
         if let Some(name) = self.selector_sign_in_name(agent_id) {
             return name;
         }
+        if let Some(name) = self.chat.acp.agent_display_name(agent_id) {
+            return name;
+        }
+        // The host's own name for the agent, carried on its browser capture.
+        if let Some(name) = self.chat.acp.pending_sign_in.get(agent_id).and_then(|prompt| prompt.get("agentName")).and_then(Value::as_str).filter(|name| !name.is_empty()) {
+            return name.to_owned();
+        }
         "Agent".to_owned()
+    }
+
+    fn agent_auth_browser_flags(&self, agent_id: &str, prompt: &Value) -> BrowserFlags {
+        let desktop = !crate::settings_about::is_web(self);
+        browser_flags(prompt, self.chat.acp.auto_open_browser_url.get(agent_id), desktop, &self.agent_auth_name(agent_id))
+    }
+
+    /// The browser prompts that should open by themselves and have not yet,
+    /// marked opened. A new URL for the same agent opens again.
+    pub(crate) fn agent_auth_due_opens(&mut self) -> Vec<String> {
+        // Only a browser prompt keeps its mark: any other prompt kind lets a later browser
+        // prompt for the same URL open again.
+        self.agent_auth.auto_opened.retain(|agent_id, _| {
+            self.chat.acp.pending_sign_in.get(agent_id).and_then(|prompt| prompt.get("kind")).and_then(Value::as_str) == Some("browser")
+        });
+        let mut due = Vec::new();
+        for (agent_id, prompt) in &self.chat.acp.pending_sign_in {
+            if prompt.get("kind").and_then(Value::as_str) != Some("browser") || !self.agent_auth_browser_flags(agent_id, prompt).auto_open {
+                continue;
+            }
+            let url = prompt.get("url").and_then(Value::as_str).unwrap_or_default();
+            if self.agent_auth.auto_opened.get(agent_id).map(String::as_str) != Some(url) {
+                due.push((agent_id.clone(), url.to_owned()));
+            }
+        }
+        for (agent_id, url) in &due {
+            self.agent_auth.auto_opened.insert(agent_id.clone(), url.clone());
+        }
+        due.into_iter().map(|(_, url)| url).collect()
+    }
+
+    /// React's auto-open effect: a failed open keeps the visible Open and
+    /// Copy as the fallback. Never logs the URL.
+    pub(crate) fn agent_auth_tick(&mut self, tx: &mut Tx) {
+        for url in self.agent_auth_due_opens() {
+            if tx.open_url(&url).is_err() {
+                log::warn!("[agent-auth] the sign-in page did not auto-open");
+                self.toasts.push(self.now, ui::overlay::ToastKind::Error, "The sign-in page did not open. Use Open or Copy below.", None);
+            }
+        }
     }
 
     pub(crate) fn agent_auth_dismiss(&mut self, agent_id: String) {
@@ -287,23 +367,24 @@ fn browser_dialog(s: &State, t: &'static Tokens, agent_id: &str, prompt: &Value,
                 }
             }
         });
-    let body = col()
-        .key("browser-body")
-        .w_full()
-        .gap(16.0)
-        .items_stretch()
-        .child(link_row(t, url, "Copy", "Sign-in URL copied", true))
-        .child(col().key("redirect-field").gap(8.0).items_stretch().child(text("Paste the redirect address").font(sans(12.0, 500.0, 16.0)).color(c.foreground)).child(input).child(text("After signing in, your browser fails to load a localhost address — copy it from the address bar and paste it here. Only localhost/127.0.0.1 addresses are accepted.").font(sans(11.0, 400.0, 17.0)).color(c.muted_foreground).wrap()));
+    let flags = s.agent_auth_browser_flags(agent_id, prompt);
+    let mut body = col().key("browser-body").w_full().gap(16.0).items_stretch().child(link_row(t, url, "Copy", "Sign-in URL copied", true));
+    if !flags.agent_opened {
+        body = body.child(col().key("redirect-field").gap(8.0).items_stretch().child(text("Paste the redirect address").font(sans(12.0, 500.0, 16.0)).color(c.foreground)).child(input).child(text("After signing in, your browser fails to load a localhost address — copy it from the address bar and paste it here. Only localhost/127.0.0.1 addresses are accepted.").font(sans(12.0, 400.0, 17.0)).color(c.muted_foreground).wrap()));
+    }
     let id = agent_id.to_owned();
     let id_complete = agent_id.to_owned();
     let id_close = agent_id.to_owned();
     let can = !browser.delivering && !browser.redirect.text.trim().is_empty();
-    Dialog::new(format!("agent-auth-browser-{agent_id}"), format!("Finish signing in to {name}"))
-        .description(format!("{name} tried to open a sign-in page, but this machine cannot open a browser. Open the link on your own device and sign in, then paste the failed localhost address your browser lands on back here."))
+    let mut dialog = Dialog::new(format!("agent-auth-browser-{agent_id}"), format!("Finish signing in to {name}"))
+        .description(browser_description(&name, flags))
         .width(520.0)
         .child(body)
-        .footer(Button::new("Dismiss").variant(ButtonVariant::Outline).size(ButtonSize::Sm).disabled(browser.delivering).build(t).key("dismiss").on_press(move |s: &mut State| s.agent_auth_dismiss(id.clone())))
-        .footer(Button::new(if browser.delivering { "Delivering…" } else { "Complete sign-in" }).size(ButtonSize::Sm).disabled(!can).build(t).key("complete").on_press(move |s: &mut State| s.agent_auth_complete(id_complete.clone())))
+        .footer(Button::new("Dismiss").variant(ButtonVariant::Outline).size(ButtonSize::Sm).disabled(browser.delivering).build(t).key("dismiss").on_press(move |s: &mut State| s.agent_auth_dismiss(id.clone())));
+    if !flags.agent_opened {
+        dialog = dialog.footer(Button::new(if browser.delivering { "Delivering…" } else { "Complete sign-in" }).size(ButtonSize::Sm).disabled(!can).build(t).key("complete").on_press(move |s: &mut State| s.agent_auth_complete(id_complete.clone())));
+    }
+    dialog
         .open(true)
         .on_close(move |s: &mut State| s.agent_auth_dismiss(id_close.clone()))
         .build(t, layer);
