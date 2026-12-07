@@ -182,7 +182,7 @@ impl State {
                 pick.base = Some(base);
             }
         }
-        log::info!("[chat-start] chat {session} picked {:?}", pick.mode);
+        log::info!("[chat-start] an empty chat picked {:?}", pick.mode);
         let worktree = pick.mode == Mode::New;
         let patch = json!({ "isolationMode": if worktree { "worktree" } else { "current" }, "baseBranch": pick.base.clone().filter(|_| worktree) });
         self.worktrees.start_picks.insert(session.to_owned(), pick);
@@ -236,7 +236,7 @@ impl State {
                 return StartSend::Normal(send);
             }
             Target::Blocked(why) => {
-                log::warn!("[chat-start] empty chat {session}: the pick cannot apply");
+                log::warn!("[chat-start] an empty chat's pick cannot apply");
                 self.toast_error(why, "");
                 return StartSend::Blocked;
             }
@@ -246,7 +246,7 @@ impl State {
         let Some(project) = self.project_of(&crate::composer::Host::Chat(session.to_owned())) else { return StartSend::Normal(send) };
         let config = self.chat_config_id(session);
         let Some((config_id, stored)) = config.and_then(|id| self.composer.agents.iter().find(|a| a.id == id).map(|a| (a.id.clone(), a.raw.clone()))) else {
-            log::warn!("[chat-start] empty chat {session}: no agent config; sent in place");
+            log::warn!("[chat-start] an empty chat has no agent config; sent in place");
             return StartSend::Normal(send);
         };
         if self.composer.launching.is_some() {
@@ -256,7 +256,7 @@ impl State {
         let spawn = json!({ "config": crate::launch::spawn_config(&stored), "projectId": project });
         let launch = Launch { project_id: project, config_id, cwd, send, pane: None, spawn, worktree_progress: None, worktree, handoff: None, replaces: Some(session.to_owned()) };
         log::info!(
-            "[chat-start] empty chat {session} starts again ({})",
+            "[chat-start] an empty chat starts again ({})",
             if new_base.is_some() { "new worktree" } else { "moved to the picked folder" }
         );
         self.composer.launching = Some(launch);
@@ -278,7 +278,7 @@ impl State {
         self.register_sent_temps(new, &sent);
         self.workspace.step(model::workspace::Event::RemapAgentChatSession(old.to_owned(), new.to_owned(), None));
         self.worktrees.start_picks.remove(old);
-        log::info!("[chat-start] chat {new} took the tab of empty chat {old}");
+        log::info!("[chat-start] the new chat took the empty chat's tab");
         self.acp_step(model::acp::Event::CloseSession(old.to_owned()));
         self.acp_step(model::acp::Event::DeleteHistorySession(old.to_owned()));
     }

@@ -213,7 +213,7 @@ impl Reader {
                 self.subagent_stacks.remove(session_id);
             }
         }
-        log::info!("Showing subagent {} in chat {session_id}", model::acp::js::head(tool_call_id, 128));
+        log::info!("[subagents] showing subagent {}", model::acp::js::head(tool_call_id, 128));
         self.subagent_panels.insert(session_id.to_owned(), tool_call_id.to_owned());
         self.subagent_siblings.insert(session_id.to_owned(), siblings.to_vec());
     }
@@ -251,7 +251,7 @@ impl Reader {
 
     pub fn close_subagent(&mut self, session_id: &str) {
         if self.subagent_panels.remove(session_id).is_some() {
-            log::info!("Closed the subagent panel in chat {session_id}");
+            log::info!("[subagents] closed the subagent panel");
         }
         self.subagent_stacks.remove(session_id);
         self.subagent_siblings.remove(session_id);
