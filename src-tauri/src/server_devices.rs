@@ -450,6 +450,7 @@ struct ControlReply {
 
 enum ControlAttempt {
     Unavailable,
+    InvalidProof,
     Reply(ControlReply),
 }
 
@@ -461,10 +462,25 @@ async fn control_call(
     path: &str,
     body: Option<Value>,
 ) -> ControlAttempt {
+    use crate::server_devices_proof as proof;
+    let Ok(client_nonce) = proof::nonce() else { return ControlAttempt::InvalidProof; };
+    let response = match client.get(format!("http://127.0.0.1:{port}/server/devices"))
+        .header(proof::CLIENT_NONCE, &client_nonce).send().await {
+        Ok(response) => response,
+        Err(_) => return ControlAttempt::Unavailable,
+    };
+    let Ok(challenge) = response.json::<Value>().await else { return ControlAttempt::InvalidProof; };
+    let server = challenge.get("serverNonce").and_then(Value::as_str).unwrap_or_default();
+    let server_mac = challenge.get("serverProof").and_then(Value::as_str).unwrap_or_default();
+    if !proof::valid_nonce(server) || !proof::verify(credential.as_str(), "troupe-control-server", &client_nonce, server, server_mac) {
+        return ControlAttempt::InvalidProof;
+    }
+    let client_mac = proof::proof(credential.as_str(), "troupe-control-client", server, &client_nonce);
     let url = format!("http://127.0.0.1:{port}{path}");
-    let mut request = client
-        .request(method, url)
-        .header(troupe_protocol::HOST_LOCAL_HEADER, credential.as_str());
+    let mut request = client.request(method, url)
+        .header(proof::CLIENT_NONCE, &client_nonce)
+        .header(proof::SERVER_NONCE, server)
+        .header(proof::CLIENT_PROOF, client_mac);
     if let Some(body) = body {
         request = request.json(&body);
     }
@@ -552,6 +568,7 @@ async fn running_command(
         };
         match control_call(&client, port, &credential, method, path, body).await {
             ControlAttempt::Unavailable => continue,
+            ControlAttempt::InvalidProof => return Err("running server failed host-local authentication".into()),
             ControlAttempt::Reply(reply) if !reply.success => {
                 return Err(control_error(reply));
             }

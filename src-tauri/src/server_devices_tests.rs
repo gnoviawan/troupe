@@ -448,3 +448,56 @@ fn credential_generator_is_not_needed_for_fixture_output() {
     let credential = Credential::generate().unwrap();
     assert!(!format!("{credential:?}").contains(credential.expose()));
 }
+
+#[tokio::test]
+async fn squatted_listener_never_receives_credential_or_client_mac() {
+    use axum::{routing::get, Router};
+    use axum::http::HeaderMap;
+    let dir = fixture_dir();
+    install_control_credential(dir.path());
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let captured = seen.clone();
+    let app = Router::new().route("/server/devices", get(move |headers: HeaderMap| {
+        let captured = captured.clone();
+        async move {
+            captured.lock().unwrap().push(headers);
+            axum::Json(json!({"serverNonce": "ab".repeat(32), "serverProof": "00".repeat(32)}))
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    write_control_discovery(dir.path(), listener.local_addr().unwrap().port()).unwrap();
+    let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap(); });
+    let error = execute_with_state(dir.path(), DevicesCommand::List { json: true }).await.unwrap_err();
+    assert_eq!(error, "running server failed host-local authentication");
+    let requests = seen.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert!(!format!("{:?}", requests[0]).contains("server-devices-control-credential"));
+    assert!(!requests[0].contains_key("x-troupe-control-client-proof"));
+    assert!(!requests[0].contains_key(troupe_protocol::HOST_LOCAL_HEADER));
+    task.abort();
+}
+
+#[tokio::test]
+async fn control_client_mac_is_single_use() {
+    use crate::server_devices_proof as proof;
+    let dir = fixture_dir();
+    let host = control_host(&dir);
+    let (port, task) = start_control_server(host.state.clone()).await;
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let nonce = "cd".repeat(32);
+    let url = format!("http://127.0.0.1:{port}/server/devices");
+    let challenge: Value = client.get(&url).header(proof::CLIENT_NONCE, &nonce).send().await.unwrap().json().await.unwrap();
+    let server = challenge["serverNonce"].as_str().unwrap();
+    assert!(proof::verify(CONTROL_CREDENTIAL, "troupe-control-server", &nonce, server, challenge["serverProof"].as_str().unwrap()));
+    let mac = proof::proof(CONTROL_CREDENTIAL, "troupe-control-client", server, &nonce);
+    for expected in [200, 403] {
+        let response = client.get(&url).header(proof::CLIENT_NONCE, &nonce)
+            .header(proof::SERVER_NONCE, server).header(proof::CLIENT_PROOF, &mac).send().await.unwrap();
+        assert_eq!(response.status().as_u16(), expected);
+        if expected == 403 {
+            let reply: Value = response.json().await.unwrap();
+            assert_eq!(reply["code"], "HOST_LOCAL_REQUIRED");
+        }
+    }
+    task.abort();
+}

@@ -84,6 +84,7 @@ pub mod server_qr;
 // the standalone CLI dispatch in `server_main.rs` is feature-gated.
 pub mod server_devices;
 pub(crate) mod server_devices_control;
+pub(crate) mod server_devices_proof;
 mod shell_paths;
 mod skills;
 mod ssh;

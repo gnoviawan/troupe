@@ -21,7 +21,6 @@ use crate::web::auth::devices::{
 };
 use crate::web::auth::principal::RemoteAuth;
 use crate::web::auth::registry::Access;
-use crate::web::auth::WebAuthToken;
 use crate::web::capabilities;
 use crate::web::fs_api::IpcBody;
 use crate::web::ws::AppState;
@@ -91,11 +90,13 @@ fn host_local_operator_proof(peer: SocketAddr, headers: &HeaderMap, state: &AppS
     let Some(credential) = &admin.host_local_credential else {
         return false;
     };
-    headers
-        .get(troupe_protocol::HOST_LOCAL_HEADER)
-        .and_then(|value| value.to_str().ok())
-        .and_then(WebAuthToken::new)
-        .is_some_and(|presented| presented == *credential)
+    use crate::server_devices_proof as proof;
+    let value = |name| headers.get(name).and_then(|v| v.to_str().ok());
+    let (Some(client), Some(server), Some(mac)) = (
+        value(proof::CLIENT_NONCE), value(proof::SERVER_NONCE), value(proof::CLIENT_PROOF),
+    ) else { return false; };
+    proof::consume(server, client)
+        && proof::verify(credential.as_str(), "troupe-control-client", server, client, mac)
 }
 
 fn control_admission(
@@ -157,6 +158,21 @@ pub(crate) async fn control_devices_list(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
 ) -> Response {
+    use crate::server_devices_proof as proof;
+    if headers.contains_key(proof::CLIENT_NONCE) && !headers.contains_key(proof::CLIENT_PROOF) {
+        if !peer.ip().is_loopback() || state.shared_live_writes_denied || capabilities::names_a_proxy(&headers) {
+            return (StatusCode::FORBIDDEN, Json(ipc_err(HOST_LOCAL_REQUIRED_MESSAGE, HOST_LOCAL_REQUIRED_CODE))).into_response();
+        }
+        let credential = state.server_admin.as_ref().and_then(|a| a.host_local_credential.as_ref());
+        let client = headers.get(proof::CLIENT_NONCE).and_then(|v| v.to_str().ok()).filter(|v| proof::valid_nonce(v));
+        if let (Some(key), Some(client)) = (credential, client) {
+            if let Ok(server) = proof::challenge(client) {
+                let mac = proof::proof(key.as_str(), "troupe-control-server", client, &server);
+                return Json(serde_json::json!({"serverNonce": server, "serverProof": mac})).into_response();
+            }
+        }
+        return (StatusCode::FORBIDDEN, Json(ipc_err(HOST_LOCAL_REQUIRED_MESSAGE, HOST_LOCAL_REQUIRED_CODE))).into_response();
+    }
     let auth = match control_admission(peer, &headers, &state) {
         Ok(auth) => auth,
         Err(response) => return response,

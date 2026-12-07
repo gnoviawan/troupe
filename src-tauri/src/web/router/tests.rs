@@ -1516,15 +1516,18 @@ async fn devices_control_passes_the_bearer_gate_only_with_host_local_proof() {
     // the handler, which then reports that this reduced router fixture has no
     // remote-device registry; a generic gate refusal would instead be the
     // literal 401 UNAUTHORIZED shape.
+    use crate::server_devices_proof as proof;
+    let client = "ab".repeat(32);
+    let server = proof::challenge(&client).unwrap();
+    let mac = proof::proof("devices-control-test-credential", "troupe-control-client", &server, &client);
     let admitted = app
         .clone()
         .oneshot(
             Request::builder()
                 .uri("/server/devices")
-                .header(
-                    troupe_protocol::HOST_LOCAL_HEADER,
-                    "devices-control-test-credential",
-                )
+                .header(proof::CLIENT_NONCE, &client)
+                .header(proof::SERVER_NONCE, &server)
+                .header(proof::CLIENT_PROOF, &mac)
                 .extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 48181))))
                 .body(Body::empty())
                 .expect("build admitted request"),
