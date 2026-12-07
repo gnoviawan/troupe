@@ -638,6 +638,16 @@ pub(crate) fn visible_row_keys(rows: &[Row], range: std::ops::Range<usize>, mess
     keys
 }
 
+/// `useChatTimelineEmpty`: the session's transcript has nothing to show yet and no turn runs,
+/// so the chat shows its start screen (`ChatEmptyState`).
+pub fn timeline_empty(acp_state: &acp::State, session_id: &str) -> bool {
+    let messages = acp_state.messages.get(session_id).map_or(&[][..], Vec::as_slice);
+    let tools = acp_state.tool_calls.get(session_id).map_or(&[][..], Vec::as_slice);
+    let switches = acp_state.agent_switches.get(session_id).map_or(&[][..], Vec::as_slice);
+    let active = turn_active(acp_state, session_id);
+    !active && rows(messages, tools, switches, active).is_empty()
+}
+
 /// [`transcript`], on the phone shell when `phone`.
 pub fn transcript_on<S: 'static>(
     t: &'static Tokens,

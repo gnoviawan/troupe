@@ -435,3 +435,11 @@ fn an_untitled_chat_tab_falls_back_to_its_agent_name() {
     s.chat.acp.sessions.get_mut("chat-1").expect("the live session").title = Some("Named chat".into());
     assert_eq!(crate::chat_view::tab_title(&s, &tab).as_deref(), Some("Named chat"), "a live title still wins");
 }
+
+/// Gives `session` a settled reply from earlier, so the chat shows its transcript with the
+/// composer docked under it rather than its start screen.
+pub(crate) fn with_history(s: &mut State, session: &str) {
+    let message = json!({ "id": "earlier", "role": "agent", "blocks": [{ "type": "text", "text": "Earlier." }], "streaming": false, "timestamp": 1.0 });
+    let message = serde_json::from_value(message).expect("a message");
+    s.chat.acp.messages.entry(session.to_owned()).or_default().push(message);
+}

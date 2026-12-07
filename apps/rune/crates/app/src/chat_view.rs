@@ -187,7 +187,10 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
     }
     let c = &t.colors;
     let phone = place == ui::composer::view::Place::Phone;
-    let body = if s.chat.loaded.contains(session_id) {
+    let start = crate::chat_start::shown(s, t, session_id);
+    let body = if start {
+        if phone { crate::chat_start::phone_body(s, t, session_id) } else { crate::chat_start::desktop_body(s, t, session_id) }
+    } else if s.chat.loaded.contains(session_id) {
         ui::chat::transcript_on(t, s, session_id, lenses(), hooks(s, Some(session_id)), place == ui::composer::view::Place::Phone)
     } else {
         crate::chat_restore::unloaded_body(s, t, session_id, phone)
@@ -245,7 +248,8 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
     if let Some(consent) = consent_card(s, t, session_id, phone) {
         chat = chat.child(consent);
     }
-    let chat = chat.child(composer);
+    // The desktop start block holds the composer itself.
+    let chat = if start && !phone { chat } else { chat.child(composer) };
     let frame = row().key(format!("tab-body-{}", tab.id())).w_full().grow(1.0).min_h(0.0);
     Some(match crate::subagent_panel_view::subagent_panel(s, t, session_id, phone) {
         Some(panel) if phone => frame.child(panel.w_full()),

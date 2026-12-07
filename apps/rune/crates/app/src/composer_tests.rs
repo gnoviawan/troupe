@@ -746,6 +746,8 @@ fn the_launcher_composer_flies_down_into_the_new_chat() {
     let (launcher, _) = rt.presented("composer-launcher-p-a-tray").expect("the launcher's composer shows");
     rt.update_if(|s, _| {
         s.install_new_chat("chat-1", "agent-1");
+        // A launched chat carries its first prompt, so it opens on its transcript.
+        crate::tests::with_history(s, "chat-1");
         s.composer.morphed.insert("chat-1".into(), "p-a".into());
         s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
         true

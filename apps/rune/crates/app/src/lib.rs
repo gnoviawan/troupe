@@ -82,6 +82,9 @@ mod chat_restore;
 mod chat_restore_tests;
 #[cfg(test)]
 mod chat_lifecycle_tests;
+mod chat_start;
+#[cfg(test)]
+mod chat_start_tests;
 mod chat_view;
 mod subagent_panel_view;
 #[cfg(test)]

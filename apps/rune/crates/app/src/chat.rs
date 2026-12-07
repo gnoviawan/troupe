@@ -268,7 +268,7 @@ impl State {
             last_error_code: None,
             last_error_data: None,
             background_commands: None,
-            rest: ["cwd", "projectId"]
+            rest: ["cwd", "projectId", "kind"]
                 .into_iter()
                 .filter_map(|k| Some((k.to_owned(), meta.get(k).filter(|v| !v.is_null())?.clone())))
                 .collect(),
@@ -365,7 +365,7 @@ impl State {
         self.follow_session(session_id);
     }
 
-    fn install_chat(&mut self, session_id: &str, meta: Value) {
+    pub(crate) fn install_chat(&mut self, session_id: &str, meta: Value) {
         self.chat.requested.insert(session_id.to_owned());
         let payload = json!({ "messages": [], "toolCalls": [], "metadata": meta });
         self.chat_payload(session_id.to_owned(), Ok(Some(payload)));
