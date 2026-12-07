@@ -196,9 +196,25 @@ fn a_nested_subagent_opens_over_its_parent_and_back_returns() {
     assert!(present(&rt, &format!("subagent-row-{nested}")), "the nested subagent shows as a row in its parent's work");
     tap(&mut rt, &format!("subagent-row-{nested}"));
     assert!(present(&rt, &format!("subagent-panel-{nested}")), "its panel opens over the parent's");
-    assert_eq!(rt.state.chat.reader.subagent_stack("chat-1"), [FIRST.to_owned()]);
+    assert_eq!(rt.state.chat.reader.subagent_stack("chat-1"), [FIRST]);
     tap(&mut rt, &format!("subagent-back-{nested}"));
     assert_eq!(panel_open(&rt).as_deref(), Some(FIRST), "Back returns to the parent");
     tap(&mut rt, &format!("subagent-back-{FIRST}"));
     assert_eq!(panel_open(&rt), None, "Back from the first closes the panel");
+}
+
+#[test]
+fn previous_and_next_walk_only_the_group_the_row_sat_in() {
+    let mut rt = working_first();
+    step(&mut rt, dispatch(SECOND, "Review the router", json!({}), 30));
+    // The agent's own narration ends the group (`TurnSteps` splits at narration).
+    step(&mut rt, json!({ "_onMessageChunk": [{ "agentId": "agent-1", "sessionId": "chat-1", "role": "agent", "content": { "type": "text", "text": "Now the docs." } }, 40] }));
+    let later = "termul-subagent:child-docs";
+    step(&mut rt, dispatch(later, "Read the docs", json!({}), 41));
+    tap(&mut rt, &format!("subagent-row-{SECOND}"));
+    assert!(has_text(&rt, "Subagent of this chat · 2 of 2"), "a subagent past the narration is not a sibling: {:?}", texts(&rt));
+    tap(&mut rt, &format!("subagent-row-{later}"));
+    assert!(has_text(&rt, "Subagent of this chat") && !has_text(&rt, " of 2"), "a lone row has no place to step: {:?}", texts(&rt));
+    key(&mut rt, Key::Up);
+    assert_eq!(panel_open(&rt).as_deref(), Some(later), "nothing to step to");
 }

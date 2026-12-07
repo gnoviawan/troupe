@@ -440,15 +440,25 @@ pub fn detail(tool: &model::acp::types::Object, status: Status, children: &[&mod
 
 /// `SubagentRow`: avatar, title with its chips over one detail line, status, elapsed time, and
 /// the chevron that opens the panel.
-fn subagent_row<S: 'static>(t: &'static Tokens, state: &S, session: &str, tool: &model::acp::types::Object, parent: ParentTurn, lenses: Lenses<S>, now: f64) -> El {
-    row_view(t, state, session, tool, status(tool, parent), lenses, now, None)
+#[allow(clippy::too_many_arguments)]
+fn subagent_row<S: 'static>(t: &'static Tokens, state: &S, session: &str, tool: &model::acp::types::Object, parent: ParentTurn, lenses: Lenses<S>, now: f64, siblings: std::rc::Rc<[String]>) -> El {
+    row_view(t, state, session, tool, status(tool, parent), lenses, now, Opens { siblings, before: None, popover: false })
 }
 
 /// What a row opening the panel runs first: the status pill closes its popover
-/// (`SubagentRow`'s `onOpen`), and its rows take the popover's stronger hover wash.
+/// (`SubagentRow`'s `onOpen`); a row inside a panel stacks that panel.
 pub(crate) type BeforeOpen<S> = std::rc::Rc<dyn Fn(&mut S)>;
 
-/// `SubagentRow` at status `st`; `before_open` marks the row as the pill's (`surface="popover"`).
+/// How a row opens its panel (`SubagentRow`'s `siblings` and `onOpen`): the list it sits in,
+/// which the panel's Previous and Next walk, what runs first, and whether it is the pill's row
+/// (`surface="popover"`, the stronger hover wash).
+pub(crate) struct Opens<S> {
+    pub siblings: std::rc::Rc<[String]>,
+    pub before: Option<BeforeOpen<S>>,
+    pub popover: bool,
+}
+
+/// `SubagentRow` at status `st`, opening as `opens` says.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn row_view<S: 'static>(
     t: &'static Tokens,
@@ -458,7 +468,7 @@ pub(crate) fn row_view<S: 'static>(
     st: Status,
     lenses: Lenses<S>,
     now: f64,
-    before_open: Option<BeforeOpen<S>>,
+    opens: Opens<S>,
 ) -> El {
     let c = &t.colors;
     let wait = waiting(tool, st);
@@ -491,7 +501,7 @@ pub(crate) fn row_view<S: 'static>(
         .py(8.0)
         .items_center()
         .radius(8.0)
-        .hover(c.foreground.alpha(if before_open.is_some() { 0.06 } else { 0.03 }))
+        .hover(c.foreground.alpha(if opens.popover { 0.06 } else { 0.03 }))
         .focusable(true)
         .child(avatar(t, state, session, tool, lenses, st, false))
         .child(middle)
@@ -501,10 +511,10 @@ pub(crate) fn row_view<S: 'static>(
     }
     out.child(icon(&i::CHEVRON_RIGHT, 14.0).color(c.muted_foreground))
         .on_press(move |s: &mut S| {
-            if let Some(before) = &before_open {
+            if let Some(before) = &opens.before {
                 before(s);
             }
-            (lenses.reader_mut)(s).open_subagent(&session_id, &id)
+            (lenses.reader_mut)(s).open_subagent(&session_id, &id, &opens.siblings)
         })
 }
 
@@ -533,7 +543,9 @@ pub fn count_summary(statuses: &[Status]) -> String {
 pub fn group<S: 'static>(t: &'static Tokens, state: &S, session: &str, tools: &[&model::acp::types::Object], parent: ParentTurn, lenses: Lenses<S>) -> El {
     let c = &t.colors;
     let now = now_ms();
-    let rows: Vec<El> = tools.iter().map(|tool| subagent_row(t, state, session, tool, parent, lenses, now)).collect();
+    // The group's rows step among themselves (`SubagentGroup`'s `siblings`).
+    let siblings: std::rc::Rc<[String]> = tools.iter().map(|tool| tool_id(tool)).collect();
+    let rows: Vec<El> = tools.iter().map(|tool| subagent_row(t, state, session, tool, parent, lenses, now, siblings.clone())).collect();
     let card = col().w_full().gap(2.0).padding(4.0).radius(12.0).border(1.0, c.border).fill(c.card).children(rows);
     if tools.len() < 2 {
         return col().w_full().my(6.0).child(card);

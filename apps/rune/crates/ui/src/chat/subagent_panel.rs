@@ -233,13 +233,16 @@ fn steps<S: 'static>(ctx: &Ctx<S>, s: &S, tool: &Object, parent_turn: ParentTurn
             (m.seq, body)
         })
         .collect();
+    // Nested subagents step among themselves.
+    let nested: std::rc::Rc<[String]> = children.iter().filter(|c| record(c).is_some()).map(|c| tool_id(c)).collect();
     for child in children {
         let seq = child.get("seq").and_then(Value::as_f64).unwrap_or(f64::MAX);
         let step = if record(child).is_some() {
             // A nested subagent: its row opens its own panel over this one (`nested`).
             let (session, parent) = (ctx.session.clone(), id.clone());
             let nest: super::subagents::BeforeOpen<S> = std::rc::Rc::new(move |s: &mut S| (lenses.reader_mut)(s).nest_subagent(&session, &parent));
-            super::subagents::row_view(ctx.t, s, &ctx.session, child, status(child, parent_turn), ctx.lenses, now_ms(), Some(nest))
+            let opens = super::subagents::Opens { siblings: nested.clone(), before: Some(nest), popover: false };
+            super::subagents::row_view(ctx.t, s, &ctx.session, child, status(child, parent_turn), ctx.lenses, now_ms(), opens)
         } else {
             super::rows::tool_card(ctx, s, child)
         };
