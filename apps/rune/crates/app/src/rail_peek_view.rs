@@ -81,7 +81,14 @@ fn chat_icon_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, still: 
     let c = &t.colors;
     let facts = crate::rail_live_view::chat_facts(s, chat);
     let hovered = s.rail.hovered_chat.as_deref() == Some(chat.session_id.as_str());
-    let surface = if open || hovered { c.rail_row_hover_solid } else { c.rail_ground };
+    // An open chat sits on the Rail keycap (`RailChatRow` `open`), and its cutouts take it.
+    let surface = if open {
+        c.rail_keycap_fill
+    } else if hovered {
+        c.rail_row_hover_solid
+    } else {
+        c.rail_ground
+    };
     let mut boxed = el()
         .size(14.0, 14.0)
         .child(crate::rail_live_view::chat_icon_in(s, t, chat, surface, 12.0, false, true));
@@ -92,7 +99,8 @@ fn chat_icon_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, still: 
     let icon_row = square(t)
         .key(format!("rail-chat-{}", chat.session_id))
         .label(crate::rail_live_view::chat_label(chat, &facts))
-        .fill(if open { c.row_hover } else { rune::Color::TRANSPARENT })
+        .fill(if open { c.rail_keycap_fill } else { rune::Color::TRANSPARENT })
+        .hover(if open { c.rail_keycap_fill } else { c.row_hover })
         .child(boxed)
         .on_hover_change(move |s: &mut State, on: bool, _tx: &mut Tx| {
             if on {
@@ -107,6 +115,7 @@ fn chat_icon_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, still: 
             s.rail.peek.close();
         })
         .on_secondary_press(move |s: &mut State, at: PointerPress, _tx: &mut Tx| s.open_chat_menu(&menu_id, at));
+    let icon_row = if open { ui::paint::shadows(icon_row, &t.shadows.rail_keycap_shadow) } else { icon_row };
     crate::rail_drag::draggable(s, chat, false, icon_row)
 }
 

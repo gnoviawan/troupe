@@ -679,16 +679,28 @@ fn chat_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, peek: bool) 
     };
     // The stack's cutouts take the row's surface: the keycap, the hover wash, or the rail. The
     // peek sits on the popover (`RAIL_HOVER_PANEL_GROUND_CLASS`), so it keeps the page colours.
-    let surface = match (peek, open || hovered) {
-        (false, true) => c.rail_row_hover_solid,
-        (false, false) => c.rail_ground,
-        (true, true) => c.row_hover_solid,
-        (true, false) => c.background,
+    // An open chat's cutouts take its keycap (`CUTOUT_CLASS`).
+    let surface = match (peek, open, hovered) {
+        (false, true, _) => c.rail_keycap_fill,
+        (true, true, _) => c.keycap_fill,
+        (false, false, true) => c.rail_row_hover_solid,
+        (false, false, false) => c.rail_ground,
+        (true, false, true) => c.row_hover_solid,
+        (true, false, false) => c.background,
     };
-    // The open chat sits on the keycap surface (`RailChatRow` `open`); in the peek, the chat
-    // whose rail icon the pointer is on takes the hover fill too.
+    // The open chat sits on the keycap (`RailChatRow` `open`): the Rail keycap on the Rail,
+    // the plain one in the peek. In the peek, the chat whose rail icon the pointer is on takes
+    // the hover fill too.
+    let (keycap_fill, keycap_shadow) =
+        if peek { (c.keycap_fill, &t.shadows.keycap_shadow) } else { (c.rail_keycap_fill, &t.shadows.rail_keycap_shadow) };
     let e = row()
-        .fill(if open || (peek && hovered) { c.row_hover } else { rune::Color::TRANSPARENT })
+        .fill(if open {
+            keycap_fill
+        } else if peek && hovered {
+            c.row_hover
+        } else {
+            rune::Color::TRANSPARENT
+        })
         .key(format!("rail-{}chat-{}", if peek { "peek-" } else { "" }, chat.session_id))
         .role("button")
         .label(crate::rail_live_view::chat_label(chat, &facts))
@@ -700,7 +712,7 @@ fn chat_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, peek: bool) 
         .gap(8.0)
         .items_center()
         .radius(8.0)
-        .hover(c.row_hover)
+        .hover(if open { keycap_fill } else { c.row_hover })
         // Focusable, so Shift+F10 and the Menu key open its menu.
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
@@ -732,6 +744,7 @@ fn chat_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, peek: bool) 
         .on_secondary_press(move |s: &mut State, at: PointerPress, _tx: &mut Tx| {
             s.open_chat_menu(&menu_id, at)
         });
+    let e = if open { ui::paint::shadows(e, keycap_shadow) } else { e };
     let e = crate::rail_drag::draggable(s, chat, peek, e);
     crate::rail_live_view::with_tooltip(e, chat, &facts)
 }
