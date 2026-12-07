@@ -336,6 +336,42 @@ pub(crate) fn remove_control_discovery(state_dir: &Path) {
     let _ = std::fs::remove_file(control_discovery_path(state_dir));
 }
 
+
+#[cfg(unix)]
+fn discovery_process_exists(pid: u32) -> bool {
+    if pid > i32::MAX as u32 {
+        return false;
+    }
+    // Signal zero probes existence/permission without delivering a signal.
+    // EPERM means the pid exists for a different user, which is not this
+    // owner-only server and therefore is not a usable control endpoint.
+    unsafe { libc::kill(pid as i32, 0) == 0 }
+}
+
+#[cfg(windows)]
+fn discovery_process_exists(pid: u32) -> bool {
+    use winapi::um::handleapi::CloseHandle;
+    use winapi::um::processthreadsapi::OpenProcess;
+    use winapi::um::winnt::PROCESS_QUERY_LIMITED_INFORMATION;
+
+    // SAFETY: OpenProcess is a pure query handle creation call. A non-null
+    // handle is owned and immediately closed; CloseHandle is never called on
+    // null here.
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if handle.is_null() {
+        return false;
+    }
+    unsafe {
+        CloseHandle(handle);
+    }
+    true
+}
+
+#[cfg(not(any(unix, windows)))]
+fn discovery_process_exists(pid: u32) -> bool {
+    pid != 0
+}
+
 fn read_control_discovery(state_dir: &Path) -> Result<Option<ControlDiscovery>, String> {
     let path = control_discovery_path(state_dir);
     match std::fs::symlink_metadata(&path) {
@@ -379,6 +415,9 @@ fn read_control_discovery(state_dir: &Path) -> Result<Option<ControlDiscovery>, 
             "server control discovery at {} is corrupt",
             path.display()
         ));
+    }
+    if !discovery_process_exists(discovery.pid) {
+        return Ok(None);
     }
     Ok(Some(discovery))
 }
