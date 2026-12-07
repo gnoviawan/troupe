@@ -257,7 +257,10 @@ onHostChange(() => {
   const claimLocal = journalHost === 'local' && nextHost !== 'local' && !legacyMemoryClaimed
   if (nextHost !== 'local') legacyMemoryClaimed = true
   if (claimLocal && !hostFallbacks.has(nextHost)) {
-    hostFallbacks.set(nextHost, { entries: memoryEntries, authoritative: memoryAuthoritative })
+    hostFallbacks.set(nextHost, {
+      entries: memoryEntries,
+      authoritative: memoryAuthoritative || memoryEntries.length > 0
+    })
     memoryEntries = []
     memoryAuthoritative = false
   }

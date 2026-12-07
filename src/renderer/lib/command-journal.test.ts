@@ -163,3 +163,25 @@ it('claims a denied-storage local journal once for the first identified host', (
   setActiveHostId('local')
   __clearCommandJournalForTesting()
 })
+
+it('keeps the first-host pending id while the storage migration lock is delayed', () => {
+  setActiveHostId('local')
+  __clearCommandJournalForTesting()
+  const pending = openCommand('close_session', 'delayed-c1')
+  const originalLocks = Object.getOwnPropertyDescriptor(navigator, 'locks')
+  Object.defineProperty(navigator, 'locks', {
+    configurable: true,
+    value: {
+      request: vi.fn(() => new Promise(() => {}))
+    }
+  })
+  setActiveHostId('journal-lock-A')
+  expect(sessionStorage.getItem('troupe-host:journal-lock-A:termul.commandJournal')).toBeNull()
+  expect(findUnresolvedCommand('close_session', 'delayed-c1')?.commandId).toBe(pending.commandId)
+  setActiveHostId('journal-lock-B')
+  expect(findUnresolvedCommand('close_session', 'delayed-c1')).toBeNull()
+  if (originalLocks) Object.defineProperty(navigator, 'locks', originalLocks)
+  else Reflect.deleteProperty(navigator, 'locks')
+  setActiveHostId('local')
+  __clearCommandJournalForTesting()
+})
