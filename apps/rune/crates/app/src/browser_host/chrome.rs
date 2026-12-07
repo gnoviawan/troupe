@@ -517,7 +517,7 @@ impl State {
                     .truncate(),
             );
         }
-        let armed = self.browser_consent_armed(&request);
+        let armed = self.consent_drawn(&request);
         let options: Vec<String> = ticket
             .get("options")
             .and_then(Value::as_array)

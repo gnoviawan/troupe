@@ -516,7 +516,7 @@ fn consent_card(s: &State, t: &'static Tokens, session_id: &str, phone: bool) ->
         .find(|v| v.get("sessionId").and_then(serde_json::Value::as_str) == Some(session_id))
         .filter(|_| !closed)?;
     let agent = s.shown_agent_name(&crate::composer::Host::Chat(session_id.to_owned()));
-    let armed = request_of(ticket).is_some_and(|id| s.consent_armed(&id));
+    let armed = request_of(ticket).is_some_and(|id| s.consent_drawn(&id));
     let card = ui::chat::consent::card(t, ticket, agent.as_deref().unwrap_or("The agent"), phone, armed, |s: &mut State, request, option| s.browser_consent_answer(request, option));
     Some(
         col()

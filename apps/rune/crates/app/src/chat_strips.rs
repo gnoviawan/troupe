@@ -54,6 +54,12 @@ pub struct StripsUi {
     /// When each consent card on screen (browser and Computer Use) first showed; its answers
     /// arm a moment later (`useConsentArmed`).
     pub(crate) arming: model::consent_arm::Arming,
+    /// The Computer Use tickets the corner host drew in the last view.
+    pub(crate) corner_drawn: std::cell::RefCell<Vec<String>>,
+    /// Whether an overlay covered the workspace in the last view (`useInterfaceOverlayOpen`).
+    pub(crate) overlay_drawn: std::cell::Cell<bool>,
+    /// Consent cards drawn before the arming poll saw them, which woke the window once.
+    pub(crate) consent_woke: std::cell::RefCell<BTreeSet<String>>,
     /// Every HTTP call sent, for the tests.
     #[cfg(test)]
     pub(crate) sent: Vec<(String, Option<Value>)>,
@@ -124,9 +130,11 @@ pub(crate) fn cards(s: &State, t: &'static Tokens, session_id: &str, phone: bool
         return Vec::new();
     }
     let mut out = Vec::new();
-    if let Some(ticket) = s.chat.acp.pending_comu_consents.values().find(|v| v.get("sessionId").and_then(Value::as_str) == Some(session_id)) {
+    // An overlay covering the workspace hands the card to the corner host (`showComuConsentCard`).
+    let comu = s.chat.acp.pending_comu_consents.values().find(|v| v.get("sessionId").and_then(Value::as_str) == Some(session_id));
+    if let Some(ticket) = comu.filter(|_| !s.strips.overlay_drawn.get()) {
         let agent = s.shown_agent_name(&Host::Chat(session_id.to_owned()));
-        let armed = ticket.get("requestId").and_then(Value::as_str).is_some_and(|id| s.consent_armed(id));
+        let armed = ticket.get("requestId").and_then(Value::as_str).is_some_and(|id| s.consent_drawn(id));
         let card = ui::chat::comu_consent::card(t, ticket, agent.as_deref(), phone, Place::Chat, armed, |s: &mut State, request, option| s.comu_consent_answer(request, option));
         out.push(gutter(format!("comu-consent-dock-{session_id}"), phone, 12.0, 8.0, card));
     }

@@ -49,6 +49,12 @@ impl Arming {
         (armed_now, next)
     }
 
+    /// Whether a card keyed `request_id` is being tracked (it showed at the last call).
+    #[must_use]
+    pub fn tracked(&self, request_id: &str) -> bool {
+        self.shown.contains_key(request_id)
+    }
+
     /// Whether `request_id`'s card takes answers at `now`: false for a card not seen yet.
     #[must_use]
     pub fn armed(&self, request_id: &str, now: f64) -> bool {
