@@ -235,7 +235,14 @@ pub(super) async fn run_relay<S>(
         .or_else(|| state.web_auth.as_ref().and_then(|auth| auth.challenge_dir.get().cloned()));
     if carrier != Carrier::Ipc {
         if let Some(dir) = challenge_dir {
-            match crate::web::auth::challenge::Challenge::new_for_peer(dir.clone(), "ws", rate_peer) {
+            match crate::web::auth::challenge::Challenge::new_for_peer(
+                dir.clone(),
+                "ws",
+                rate_peer,
+                peer,
+                crate::web::capabilities::WriteFlags::from_state(&state),
+                access.remote_policy(),
+            ) {
                 Ok(challenge) => {
                     let event = SequencedEvent::new(None, 0, "authChallenge", challenge.payload());
                     if out_tx.enqueue(Outbound::Event(event)).await != EnqueueOutcome::Enqueued { return; }

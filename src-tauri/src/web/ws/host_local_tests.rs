@@ -112,7 +112,7 @@ async fn authenticate(
                     let reply: Value = serde_json::from_slice(&body).unwrap();
                     if reply["id"] != "write-probe" { continue; }
                     assert_eq!(reply["ok"], false, "{reply}");
-                    assert_eq!(reply["err"]["code"], "FORBIDDEN", "{reply}");
+                    assert_eq!(reply["err"]["code"], "forbidden", "{reply}");
                     break;
                 }
             }

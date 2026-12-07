@@ -150,6 +150,7 @@ async fn web_auth_gate_with_policy(
     if matches!(request.uri().path(), "/api/auth/session/challenge" | "/api/auth/session") {
         let peer = request.extensions().get::<ConnectInfo<SocketAddr>>().map(|p| p.0)
             .unwrap_or_else(|| SocketAddr::from(([127,0,0,1],0)));
+        let peer = capabilities::effective_peer(peer, request.headers());
         let result = if let Err(code) = session_admission(peer, capabilities::names_a_proxy(request.headers()), policy) {
             Err(code)
         } else if request.method() != axum::http::Method::POST {
@@ -162,7 +163,7 @@ async fn web_auth_gate_with_policy(
         } else {
             match tokio::time::timeout(std::time::Duration::from_secs(5), axum::body::to_bytes(request.into_body(), 16_384)).await {
                 Ok(Ok(bytes)) => match serde_json::from_slice(&bytes) {
-                    Ok(payload) => auth.sessions.issue(&payload),
+                    Ok(payload) => auth.sessions.issue_for(&payload, peer, flags, policy),
                     _ => Err("AUTH_INVALID_REQUEST"),
                 },
                 _ => Err("AUTH_INVALID_REQUEST"),
