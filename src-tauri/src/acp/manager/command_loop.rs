@@ -897,7 +897,7 @@ pub(super) async fn run_command_loop(
                     let outcome: Result<StopReason, events::AcpErrorDetail> = race_turn(
                         async {
                             let (retry_delay, retry_budget) = oauth_lock_retry_policy();
-                            let deadline = tokio::time::Instant::now() + retry_budget;
+                            let started = tokio::time::Instant::now();
                             let mut attempt: u32 = 0;
                             loop {
                                 attempt += 1;
@@ -940,7 +940,7 @@ pub(super) async fn run_command_loop(
                                     );
                                     return Ok(StopReason::Cancelled);
                                 }
-                                if tokio::time::Instant::now() + retry_delay > deadline {
+                                if started.elapsed().saturating_add(retry_delay) >= retry_budget {
                                     log::warn!(
                                         "[acp] session {} prompt kept failing on the OAuth \
                                          refresh lock past {retry_budget:?} ({attempt} attempts); \
@@ -965,6 +965,15 @@ pub(super) async fn run_command_loop(
                                         return Ok(StopReason::Cancelled);
                                     }
                                     () = tokio::time::sleep(retry_delay) => {}
+                                }
+                                if started.elapsed() >= retry_budget {
+                                    log::warn!(
+                                        "[acp] session {} prompt kept failing on the OAuth \
+                                         refresh lock past {retry_budget:?} after backoff \
+                                         ({attempt} attempts); failing the turn",
+                                        crate::logging::redact_session_id(&log_session.0)
+                                    );
+                                    return result;
                                 }
                             }
                         },

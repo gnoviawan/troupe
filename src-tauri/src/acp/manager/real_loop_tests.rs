@@ -440,9 +440,10 @@ struct Harness {
     dir: PathBuf,
     /// Durable store shared by relay and manager (`start_with_persistence`).
     persistence: Option<Arc<SessionPersistence>>,
-    // Field order matters: the override is cleared and the env restored before
+    // Field order matters: overrides are cleared and the env restored before
     // the serialization lock is released.
     _idle_timeout: Option<IdleTimeoutGuard>,
+    _oauth_lock_retry: Option<OauthLockRetryGuard>,
     _env: TurnTimeoutEnvGuard,
     _serial: tokio::sync::MutexGuard<'static, ()>,
 }
@@ -541,6 +542,7 @@ impl Harness {
             dir,
             persistence,
             _idle_timeout: None,
+            _oauth_lock_retry: None,
             _env: env,
             _serial: serial,
         })
@@ -549,6 +551,13 @@ impl Harness {
     /// Bound the next turns' idle window (cleared when the harness drops).
     fn set_idle_timeout(&mut self, secs: u64) {
         self._idle_timeout = Some(IdleTimeoutGuard::set(secs));
+    }
+
+    /// Shrink the OAuth refresh lock retry cadence and budget for the harness
+    /// lifetime (cleared before `TIMEOUT_TEST_LOCK` is released on drop).
+    fn set_oauth_lock_retry(&mut self, delay: Duration, budget: Duration) {
+        self._oauth_lock_retry = None;
+        self._oauth_lock_retry = Some(OauthLockRetryGuard::set(delay, budget));
     }
 
     fn request(&self, text: &str, turn_id: &str) -> PromptTurnRequest {
@@ -774,7 +783,7 @@ async fn oauth_lock_failure_is_retried_and_the_turn_completes() {
     let Some(mut h) = Harness::start().await else {
         return;
     };
-    let _retry = OauthLockRetryGuard::set(Duration::from_millis(50), Duration::from_secs(5));
+    h.set_oauth_lock_retry(Duration::from_millis(50), Duration::from_secs(5));
     assert_eq!(h.run("oauthlock", "t1").await.unwrap(), StopReason::EndTurn);
     let events = h.events_through_terminator().await;
     assert_eq!(
@@ -796,7 +805,7 @@ async fn persistent_oauth_lock_failure_fails_the_turn_after_the_budget() {
     let Some(mut h) = Harness::start().await else {
         return;
     };
-    let _retry = OauthLockRetryGuard::set(Duration::from_millis(25), Duration::from_millis(75));
+    h.set_oauth_lock_retry(Duration::from_millis(25), Duration::from_millis(75));
     let error = h.run("oauthlock-always", "t1").await.unwrap_err();
     assert!(
         error.contains("Claude Code process is refreshing it"),
@@ -835,7 +844,7 @@ async fn cancel_during_oauth_lock_retry_backoff_ends_promptly_without_resending(
     };
     // 600 ms is shorter than `CANCEL_GRACE` (5 s), so a retry sleep that
     // ignored cancellation would fire during cancel grace and resend.
-    let _retry = OauthLockRetryGuard::set(Duration::from_millis(600), Duration::from_secs(90));
+    h.set_oauth_lock_retry(Duration::from_millis(600), Duration::from_secs(90));
     let waiter = spawn_turn(&h, "oauthlock-cancel", "t1").await;
 
     let marker = h.dir.join("oauthlock_cancel.count");
