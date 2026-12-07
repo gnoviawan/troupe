@@ -612,6 +612,7 @@ pub fn fan_out<P: Serialize>(
             return;
         }
     };
+    crate::web::push::events::agent(sid, type_, &payload);
     let event = AcpEvent {
         sid: sid.map(str::to_string),
         type_,

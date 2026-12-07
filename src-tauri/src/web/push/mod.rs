@@ -1,4 +1,5 @@
-//! Host-side Web Push primitives. Event delivery is wired by a later unit.
+//! Host-side Web Push delivery.
+pub mod events;
 pub mod crypto;
 pub mod sender;
 pub mod vapid;

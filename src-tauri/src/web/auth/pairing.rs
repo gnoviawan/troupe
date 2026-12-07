@@ -666,6 +666,11 @@ impl RemoteAuth {
     /// sockets only. The payload never carries the credential, pairing code,
     /// public key, or credential digest.
     pub fn emit_device_paired(&self, device: &Device, approval_code: Option<String>, legacy: bool) {
+        crate::web::push::events::publish(crate::web::push::events::Event {
+            id: uuid::Uuid::new_v4().to_string(), chat: None,
+            kind: crate::web::push::events::Kind::DevicePaired,
+            created: crate::web::push::events::now(), excluded_device: Some(device.id.clone()),
+        });
         let payload = serde_json::to_value(DevicePairedEvent {
             device: super::devices::public_device(device),
             approval_code,
