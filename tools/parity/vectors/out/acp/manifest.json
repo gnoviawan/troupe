@@ -4,7 +4,7 @@
       "sources": {
         "src/renderer/stores/acp-store/slices/transcript.ts": "edb0782f553c41ff5c7c54039ec23fbfe07dcdb8",
         "src/renderer/stores/acp-store/helpers.ts": "8d498e937eb09688d31f4e9211e34677ae2cb495",
-        "src/renderer/stores/acp-store/shared-state.ts": "9b60a0d9608a025c078043f1af8ce8577e0b6d52",
+        "src/renderer/stores/acp-store/shared-state.ts": "1d235b78a289e36dd62974f3ee69ecc8b1d1f471",
         "src/renderer/stores/acp-store/rate-limit.ts": "29fce98761782e12f4d2ac499bb3788453d50124",
         "src/renderer/stores/prompt-queue-orchestration.ts": "d186f309a8c1bcb68d89f21c4cd2ebb6fd296e3d",
         "src/renderer/lib/plan-session.ts": "dfb90b25a7e8e3003da4775afec16f84293619f6",
