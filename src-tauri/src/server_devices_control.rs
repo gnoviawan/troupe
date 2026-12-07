@@ -103,15 +103,15 @@ fn control_admission(
     peer: SocketAddr,
     headers: &HeaderMap,
     state: &AppState,
-) -> Result<std::sync::Arc<RemoteAuth>, Response> {
+) -> Result<std::sync::Arc<RemoteAuth>, Box<Response>> {
     if !host_local_operator_proof(peer, headers, state) {
-        return Err((
+        return Err(Box::new((
             StatusCode::FORBIDDEN,
             Json(ipc_err(HOST_LOCAL_REQUIRED_MESSAGE, HOST_LOCAL_REQUIRED_CODE)),
         )
-            .into_response());
+            .into_response()));
     }
-    state.connections.remote_auth().ok_or_else(unavailable)
+    state.connections.remote_auth().ok_or_else(|| Box::new(unavailable()))
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -175,7 +175,7 @@ pub(crate) async fn control_devices_list(
     }
     let auth = match control_admission(peer, &headers, &state) {
         Ok(auth) => auth,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     Json(ipc_ok(list_devices(&auth))).into_response()
 }
@@ -191,7 +191,7 @@ pub(crate) async fn control_devices_approve(
 ) -> Response {
     let auth = match control_admission(peer, &headers, &state) {
         Ok(auth) => auth,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     match approve_device_as_operator(
         &auth,
@@ -222,7 +222,7 @@ pub(crate) async fn control_devices_reject(
 ) -> Response {
     let auth = match control_admission(peer, &headers, &state) {
         Ok(auth) => auth,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     match reject_device(&auth, &body.device_id) {
         Ok(()) => Json(ipc_ok(ServerDeviceRejectedReply {
@@ -260,7 +260,7 @@ pub(crate) async fn control_devices_revoke(
 ) -> Response {
     let auth = match control_admission(peer, &headers, &state) {
         Ok(auth) => auth,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     if let Err(error) = revoke_device(&auth, &body.device_id) {
         return management_refusal(error);
