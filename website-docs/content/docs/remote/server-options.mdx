@@ -61,6 +61,8 @@ Prefer the file or the `TROUPE_WEB_AUTH_TOKEN` variable over `--web-auth-token`.
 
 ## Allow changes from other devices
 
+Tunnelled and reverse-proxied browsers count as other devices, even when the proxy connects over loopback.
+
 By default, a browser on another device is view-only. It can watch chats and terminals, and read files and git history. It can't do any of these:
 
 - Send prompts, stop agents, or answer approvals and questions.
@@ -79,7 +81,7 @@ troupe-server --host 0.0.0.0 --allow-remote-writes
 
 With this flag, other devices can do everything. File changes from other devices stay inside your registered projects. The token is still required.
 
-The default is view-only because changes from another device run with your user's permissions on the server. Turn the flag on only when you trust the network, or when the server is behind HTTPS. The flag has no effect when the server listens on `127.0.0.1`.
+The default is view-only because changes from another device run with your user's permissions on the server. Turn the flag on only when you trust the network, or when the server is behind HTTPS. Direct same-machine browsers keep write access without the flag.
 
 ## Put a reverse proxy in front
 
