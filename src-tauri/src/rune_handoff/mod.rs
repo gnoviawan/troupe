@@ -158,8 +158,8 @@ impl Fallback {
 
     pub fn message(self) -> &'static str {
         match self {
-            Fallback::Failed => "It stopped twice as it opened, so Troupe opened the classic app. Try Rune again in Settings, About.",
-            Fallback::Missing => "Its files are gone from this computer, so Troupe opened the classic app. Install it again in Settings, About.",
+            Fallback::Failed => "It stopped twice as it opened, so Troupe opened the classic app. Try Rune again in Settings, Experimental.",
+            Fallback::Missing => "Its files are gone from this computer, so Troupe opened the classic app. Install it again in Settings, Experimental.",
         }
     }
 }
@@ -457,7 +457,7 @@ fn data_dir() -> Result<PathBuf, String> {
         .ok_or_else(|| "the data folder is unknown".to_owned())
 }
 
-/// Nightly builds (the `rune-web` feature) offer Rune; `TROUPE_RUNE_HANDOFF=1` does too, for
+/// Nightly and stable builds (the `rune-web` feature) offer Rune; `TROUPE_RUNE_HANDOFF=1` does too, for
 /// local builds.
 pub fn available() -> bool {
     install::platform_key().is_some()
@@ -535,7 +535,7 @@ pub fn rune_handoff_take_notice() -> Option<HandoffNotice> {
 #[tauri::command]
 pub async fn rune_handoff_install() -> Result<String, String> {
     if !available() {
-        return Err("Rune is offered on nightly builds only".into());
+        return Err("Rune is not offered on this build".into());
     }
     let root = rune_root(&data_dir()?);
     let (version, installed) = install::fetch_and_install(&root, &install::Source::from_env())
