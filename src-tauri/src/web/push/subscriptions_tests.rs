@@ -113,3 +113,24 @@ fn p1b_storage_capacity_failure_preserves_restartable_file() {
     assert_eq!(stored.save(dir.path()), Err("PUSH_STORAGE"));
     assert_eq!(Stored::load(dir.path(), auth.host().generation).unwrap().subscriptions.len(), 1);
 }
+#[test]
+fn p1b_endpoint_canonicalization_dedupes_and_trailing_slash_is_distinct() {
+    let (dir, auth, principal) = fixture();
+    let mut service = Subscriptions::default();
+    let first = service.subscribe(&auth, &principal, valid("https://PUSH.EXAMPLE:443/push/%7E")).unwrap();
+    for endpoint in ["https://push.example./push/%7e", "https://push.example/push/~", "https://PUSH.EXAMPLE./push/%7E"] {
+        assert_eq!(service.subscribe(&auth, &principal, valid(endpoint)), Ok(first.clone()));
+    }
+    let stored = Stored::load(dir.path(), auth.host().generation).unwrap();
+    assert_eq!(stored.subscriptions.len(), 1);
+    assert_eq!(stored.subscriptions[0].endpoint, "https://push.example/push/~");
+    service.subscribe(&auth, &principal, valid("https://push.example/Case?x=%7E")).unwrap();
+    service.subscribe(&auth, &principal, valid("https://push.example/a")).unwrap();
+    service.subscribe(&auth, &principal, valid("https://push.example/a/")).unwrap();
+    let stored = Stored::load(dir.path(), auth.host().generation).unwrap();
+    assert_eq!(stored.subscriptions.len(), 4);
+    assert!(stored.subscriptions.iter().any(|s| s.endpoint == "https://push.example/Case?x=~"));
+    assert!(stored.subscriptions.iter().any(|s| s.endpoint == "https://push.example/a"));
+    assert!(stored.subscriptions.iter().any(|s| s.endpoint == "https://push.example/a/"));
+    assert_eq!(service.subscribe(&auth, &principal, valid("https://push.example/five")), Err("PUSH_LIMIT"));
+}

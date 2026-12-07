@@ -30,10 +30,10 @@ impl Stored {
             }
         };
         let mut ids = std::collections::HashSet::new();
-        for record in &stored.subscriptions {
+        for record in &mut stored.subscriptions {
             if record.id.is_empty() || record.device_id.is_empty() || !ids.insert(&record.id) { return Err("PUSH_STORAGE"); }
             let payload = troupe_protocol::ws::PushSubscribePayload { subscription: troupe_protocol::ws::PushSubscription { endpoint: record.endpoint.clone(), keys: troupe_protocol::ws::PushKeys { p256dh: record.p256dh.clone(), auth: record.auth.clone() }, expiration_time: None }, origin: record.origin.clone(), hide_content: record.hide_content };
-            validate(&payload).map_err(|_| "PUSH_STORAGE")?;
+            record.endpoint = validate_canonical(&payload).map_err(|_| "PUSH_STORAGE")?;
         }
         if stored.generation != generation { stored.subscriptions.clear(); stored.generation = generation; }
         Ok(stored)
@@ -54,9 +54,12 @@ pub fn authorize(auth: &RemoteAuth, principal: &DevicePrincipal) -> Result<Strin
     Ok(device_id.into())
 }
 pub fn validate(payload: &troupe_protocol::ws::PushSubscribePayload) -> Result<()> {
+    validate_canonical(payload).map(|_| ())
+}
+fn validate_canonical(payload: &troupe_protocol::ws::PushSubscribePayload) -> Result<String> {
     let subscription = &payload.subscription;
     if serde_json::to_vec(payload).map_err(|_| "PUSH_INVALID")?.len() > 8192 { return Err("PUSH_TOO_LARGE"); }
-    super::sender::validate_endpoint(&subscription.endpoint).map_err(|_| "PUSH_INVALID_ENDPOINT")?;
+    let endpoint = canonical_endpoint(&subscription.endpoint)?;
     let key = B64.decode(&subscription.keys.p256dh).map_err(|_| "PUSH_INVALID_P256DH")?;
     if key.len() != 65 || key[0] != 4 || p256::PublicKey::from_sec1_bytes(&key).is_err() { return Err("PUSH_INVALID_P256DH"); }
     if B64.decode(&subscription.keys.auth).map_err(|_| "PUSH_INVALID_AUTH")?.len() != 16 { return Err("PUSH_INVALID_AUTH"); }
@@ -67,7 +70,44 @@ pub fn validate(payload: &troupe_protocol::ws::PushSubscribePayload) -> Result<(
         return Err("PUSH_INVALID_ORIGIN");
     }
     if subscription.expiration_time.is_some_and(|time| time <= now()) { return Err("PUSH_INVALID_EXPIRATION"); }
-    Ok(())
+    Ok(endpoint)
+}
+fn canonical_endpoint(endpoint: &str) -> Result<String> {
+    let url = super::sender::validate_endpoint(endpoint).map_err(|_| "PUSH_INVALID_ENDPOINT")?;
+    let host = url.host_str().ok_or("PUSH_INVALID_ENDPOINT")?.trim_end_matches('.').to_ascii_lowercase();
+    if host.is_empty() { return Err("PUSH_INVALID_ENDPOINT"); }
+    let host = if host.parse::<std::net::Ipv6Addr>().is_ok() { format!("[{host}]") } else { host };
+    let mut tail = url.path().to_string();
+    if let Some(query) = url.query() { tail.push('?'); tail.push_str(query); }
+    Ok(format!("{}://{}{}", url.scheme().to_ascii_lowercase(), host, decode_unreserved(&tail)))
+}
+fn decode_unreserved(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut decoded = String::with_capacity(input.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            if let (Some(high), Some(low)) = (hex_value(bytes[index + 1]), hex_value(bytes[index + 2])) {
+                let byte = high * 16 + low;
+                if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+                    decoded.push(byte as char);
+                    index += 3;
+                    continue;
+                }
+            }
+        }
+        decoded.push(bytes[index] as char);
+        index += 1;
+    }
+    decoded
+}
+fn hex_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
 }
 fn now() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis().min(u64::MAX as u128) as u64 }
 impl Subscriptions {
@@ -77,16 +117,16 @@ impl Subscriptions {
         attempts.retain(|at| at.elapsed().as_secs() < 60);
         if attempts.len() >= 10 { return Err("PUSH_RATE_LIMITED"); }
         attempts.push(Instant::now());
-        validate(&payload)?;
+        let endpoint = validate_canonical(&payload)?;
         let registry = auth.registry.read();
         if !registry.devices.iter().any(|d| d.id == device_id && !d.revoked && d.approval == Approval::Approved) { return Err("DEVICE_REVOKED"); }
         let mut stored = Stored::load(&auth.storage_dir, registry.identity_generation)?;
         stored.subscriptions = stored.active(&registry);
-        let existing = stored.subscriptions.iter().position(|s| s.device_id == device_id && s.endpoint == payload.subscription.endpoint);
+        let existing = stored.subscriptions.iter().position(|s| s.device_id == device_id && s.endpoint == endpoint);
         if existing.is_none() && stored.subscriptions.iter().filter(|s| s.device_id == device_id).count() >= 4 { return Err("PUSH_LIMIT"); }
         let id = existing.map(|i| stored.subscriptions[i].id.clone()).unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         let created_at = existing.map(|i| stored.subscriptions[i].created_at).unwrap_or_else(now);
-        let record = Subscription { id: id.clone(), device_id, endpoint: payload.subscription.endpoint, p256dh: payload.subscription.keys.p256dh, auth: payload.subscription.keys.auth, origin: payload.origin, hide_content: payload.hide_content, created_at, expires_at: payload.subscription.expiration_time };
+        let record = Subscription { id: id.clone(), device_id, endpoint, p256dh: payload.subscription.keys.p256dh, auth: payload.subscription.keys.auth, origin: payload.origin, hide_content: payload.hide_content, created_at, expires_at: payload.subscription.expiration_time };
         if let Some(i) = existing { stored.subscriptions[i] = record; } else { stored.subscriptions.push(record); }
         stored.save(&auth.storage_dir)?;
         log::info!("Remote push subscription stored");
