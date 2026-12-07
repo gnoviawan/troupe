@@ -1,10 +1,4 @@
-import {
-  getActiveHostId,
-  hostKey,
-  hostStorageKey,
-  migrateHostStorage,
-  onHostChange
-} from './host-context'
+import { hostStorageKey } from './host-context'
 /**
  * Command journal (AD-5/AD-6): the client-side record of mutating commands
  * that were SENT but have not resolved yet.
@@ -110,40 +104,12 @@ function isEntry(value: unknown): value is CommandJournalEntry {
   )
 }
 
-function needsMigration(storage: Storage): boolean {
-  try {
-    return (
-      getActiveHostId() !== 'local' &&
-      !!navigator.locks &&
-      storage.getItem('troupe-legacy-host') === null &&
-      storage.getItem(hostKey(COMMAND_JOURNAL_STORAGE_KEY)) === null &&
-      storage.getItem(COMMAND_JOURNAL_STORAGE_KEY) !== null
-    )
-  } catch {
-    return false
-  }
-}
-
-/** Await ownership before a retry decides whether it needs a fresh command id. */
-export function prepareCommandJournal(): Promise<void> | undefined {
-  const storage = safeStorage()
-  if (!storage || memoryAuthoritative || !needsMigration(storage)) return
-  return migrateHostStorage(storage, COMMAND_JOURNAL_STORAGE_KEY).catch(() => {
-    warnFallback('read')
-    if (needsMigration(storage)) throw new Error('Command journal migration is still pending')
-  })
-}
-
 function load(): CommandJournalEntry[] {
   if (memoryAuthoritative) return memoryEntries
   const storage = safeStorage()
   if (!storage) {
     warnFallback('read')
     return memoryEntries
-  }
-  if (needsMigration(storage)) {
-    void prepareCommandJournal()?.catch(() => {})
-    throw new Error('Command journal migration must complete before access')
   }
   try {
     const raw = storage.getItem(hostStorageKey(storage, COMMAND_JOURNAL_STORAGE_KEY))
@@ -256,8 +222,6 @@ export function listUnresolvedCommands(now = Date.now()): CommandJournalEntry[] 
 /** Test seam: forget everything, storage included (a fresh page with no history). */
 export function __clearCommandJournalForTesting(): void {
   __resetCommandJournalForTesting()
-  hostFallbacks.clear()
-  legacyMemoryClaimed = getActiveHostId() !== 'local'
   try {
     if (typeof window !== 'undefined') {
       const storage = window.sessionStorage
@@ -282,25 +246,3 @@ export function __resetCommandJournalForTesting(): void {
   memoryAuthoritative = false
   warnedFallback = false
 }
-
-const hostFallbacks = new Map<string, { entries: CommandJournalEntry[]; authoritative: boolean }>()
-let journalHost = getActiveHostId()
-let legacyMemoryClaimed = journalHost !== 'local'
-onHostChange(() => {
-  const nextHost = getActiveHostId()
-  const claimLocal = journalHost === 'local' && nextHost !== 'local' && !legacyMemoryClaimed
-  if (nextHost !== 'local') legacyMemoryClaimed = true
-  if (claimLocal && !hostFallbacks.has(nextHost)) {
-    hostFallbacks.set(nextHost, {
-      entries: memoryEntries,
-      authoritative: memoryAuthoritative || memoryEntries.length > 0
-    })
-    memoryEntries = []
-    memoryAuthoritative = false
-  }
-  hostFallbacks.set(journalHost, { entries: memoryEntries, authoritative: memoryAuthoritative })
-  journalHost = getActiveHostId()
-  const fallback = hostFallbacks.get(journalHost)
-  memoryEntries = fallback?.entries ?? []
-  memoryAuthoritative = fallback?.authoritative ?? false
-})

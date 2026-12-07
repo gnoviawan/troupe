@@ -1,3 +1,4 @@
+import { __resetHostAuthenticationForTesting } from '../host-context'
 /**
  * Tests for the web-mode persistence API (issue #613).
  *
@@ -113,7 +114,7 @@ class FakeStoreSocket {
       }
       this.deviceId = req.payload.deviceId as string
       this.clientInstanceId = req.payload.clientInstanceId as string
-      this.emit({ id: req.id, ok: true, payload: {} })
+      this.emit({ id: req.id, ok: true, payload: { host: { id: 'store-test-host' } } })
       return
     }
     if (this.failCode) {
@@ -244,6 +245,7 @@ describe('createWebPersistenceApi', () => {
   }
 
   beforeEach(() => {
+    __resetHostAuthenticationForTesting()
     sockets = []
     host.clear()
     hostLog.length = 0

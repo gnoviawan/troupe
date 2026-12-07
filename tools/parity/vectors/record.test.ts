@@ -124,6 +124,14 @@ function writePrefs({ updatedAt: _stamp, ...record }: Record<string, unknown>) {
   return { success: true, data: undefined }
 }
 
+vi.mock(`${lib}/host-context`, async (original) => ({
+  ...(await original<object>()),
+  authenticatedHostReady: async () => {}
+}))
+vi.mock(`${lib}/acp-transport`, async (original) => ({
+  ...(await original<object>()),
+  getAcpTransport: () => ({ connect: async () => {} })
+}))
 vi.mock(`${lib}/tauri-runtime`, async (importOriginal) => ({
   ...(await importOriginal<object>()),
   isTauriContext: () => false

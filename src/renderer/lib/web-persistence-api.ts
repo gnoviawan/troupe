@@ -1,3 +1,5 @@
+import { activateAuthenticatedHost, authenticatedHostReady, switchHost } from './host-context'
+import { isTauriContext } from './tauri-runtime'
 /**
  * Persistence facade over the host store (issue #613, scoped in #1073).
  *
@@ -269,7 +271,26 @@ export class WebStoreSocket {
         payload: buildAuthenticatePayload(this.authToken(), this.deviceId)
       }
       this.pending.set(id, {
-        resolve: () => resolve(),
+        resolve: (reply) => {
+          const host = (reply as { host?: { id?: string } } | undefined)?.host
+          if (!isTauriContext() && host?.id && !activateAuthenticatedHost(host.id)) {
+            const err = { code: 'closed', message: 'Host changed; reloading client' }
+            this.halted = err
+            void logFrontendError({
+              level: 'warn',
+              source: 'WebStoreSocket.handshake',
+              message: 'Authenticated host changed; stopping persistence transport before reload'
+            })
+            this.authed = false
+            this.stopKeepAlive()
+            this.socket?.close()
+            this.rejectAll(err)
+            switchHost(host.id)
+            reject(err)
+            return
+          }
+          resolve()
+        },
         reject: (err) => {
           if (
             err.code === WS_ERROR_CODES.PROTOCOL_VERSION_MISMATCH ||
@@ -605,6 +626,8 @@ export function createWebPersistenceApi(opts?: {
         kind = 'store_cas_write'
         intent = `${hostKey}|${JSON.stringify(expected)}|${JSON.stringify(wrapped)}`
         payload.expected = expected
+        await socket.connect()
+        if (!isTauriContext()) await authenticatedHostReady()
         payload.commandId = casCommandId(kind, intent, writeOpts?.commandId)
       }
       watchTracker.sendStarted(hostKey, { exists: true, data })
@@ -650,6 +673,8 @@ export function createWebPersistenceApi(opts?: {
         kind = 'store_cas_delete'
         intent = `${hostKey}|${JSON.stringify(expected)}`
         payload.expected = expected
+        await socket.connect()
+        if (!isTauriContext()) await authenticatedHostReady()
         payload.commandId = casCommandId(kind, intent, undefined)
       }
       watchTracker.sendStarted(hostKey, { exists: false })

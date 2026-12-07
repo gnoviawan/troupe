@@ -1,3 +1,5 @@
+import { authenticatedHostReady } from './host-context'
+import { isTauriContext } from './tauri-runtime'
 /**
  * Client command state machine (AD-5/AD-6), shared by every ledgered mutating
  * command.
@@ -213,6 +215,11 @@ function dropSuperseded(kind: string, entityKey: string, keep: string): void {
  * the command (the next try mints a new id).
  */
 export async function runCommand<T>(options: RunCommandOptions<T>): Promise<CommandRun<T>> {
+  if (!isTauriContext()) {
+    const { getAcpTransport } = await import('./acp-transport')
+    await getAcpTransport().connect()
+    await authenticatedHostReady()
+  }
   const { commandId, reused } = claimCommandId(
     options.kind,
     options.entityKey,
