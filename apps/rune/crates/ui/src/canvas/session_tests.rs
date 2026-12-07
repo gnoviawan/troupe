@@ -247,3 +247,25 @@ fn doc_path_helpers_match_react_rules() {
         json!({"name": "sample", "path": "sub/sample.figcraft", "location": "Alpha"})
     );
 }
+
+/// `callCanvas` from this window: the composer's `@` menu reads its own editor.
+#[test]
+fn a_local_call_is_answered_under_its_tag() {
+    let mut c = Canvases::default();
+    let closed = c.local_call("p1", "document.inspect", "{}", 9);
+    assert!(matches!(closed, Some(super::bridge::Reply::Err { code: Code::Closed, .. })), "no canvas open: answered at once");
+    open_to_ready(&mut c, "p1", "/proj/design.figcraft", 3);
+    assert!(c.is_ready("p1"));
+    assert_eq!(c.local_call("p1", "document.inspect", r#"{"depth":1}"#, 9), None, "the editor answers later");
+    let id = c
+        .take_effects()
+        .iter()
+        .find_map(|e| match e {
+            Effect::ToEditor { messages, .. } => messages.iter().find(|m| m["method"] == "document.inspect").and_then(|m| m["id"].as_u64()),
+            _ => None,
+        })
+        .expect("the call reaches the editor");
+    c.editor_messages("p1", &[json!({"id": id, "ok": true, "result": r#"{"pages":[]}"#, "mountSeq": 3})], 2_000.0);
+    assert_eq!(c.take_local_answers(), vec![("p1".to_owned(), 9, super::bridge::Reply::Ok(r#"{"pages":[]}"#.to_owned()))]);
+    assert!(c.take_effects().iter().all(|e| !matches!(e, Effect::Ws { kind: "canvas_reply", .. })), "a local reply never goes to the gateway");
+}

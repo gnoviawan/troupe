@@ -158,6 +158,8 @@ pub struct ComposerUi {
     /// Transcript reads a Send of `@conversation` pills waits on, by composer.
     pub(crate) mention_reads: BTreeMap<Host, crate::composer_mention_contexts::MentionRead>,
     pub(crate) mention_read_seq: u64,
+    /// The `@` menu's canvas listing and the canvas layers a Send waits on.
+    pub(crate) canvas: crate::composer_canvas::CanvasMentions,
     /// The running launch's mentioned-chat contexts, for its image relink.
     pub(crate) launch_chats: Option<ui::composer::ChatContexts>,
     pub agents: Vec<AgentConfig>,
@@ -334,7 +336,8 @@ impl State {
                 };
                 let searching = self.draft(host).map(|d| d.mention_search.matches.as_slice()).unwrap_or(&[]);
                 let recents = self.mention_recents(host);
-                menu::mention_sections(&panel, root.as_deref(), &chats, &notes, &trigger.query, listing, searching, recents)
+                let canvas = self.canvas_menu(host);
+                menu::mention_sections(&panel, root.as_deref(), &chats, &notes, &trigger.query, listing, searching, recents, canvas)
             }
         }
     }
@@ -356,6 +359,10 @@ impl State {
             }
             (TriggerKind::Mention, Panel::Notes) => {
                 (Some("Notes".to_owned()), String::new(), "No notes match. Try another title.")
+            }
+            (TriggerKind::Mention, Panel::Canvas) => {
+                let empty = if trigger.query.trim().is_empty() { menu::CANVAS_EMPTY } else { menu::CANVAS_NO_MATCH };
+                (Some("Canvas".to_owned()), String::new(), empty)
             }
             (TriggerKind::Mention, Panel::Explorer(dir)) => {
                 let empty = if file_searching { mention_empty } else { "Nothing matches. Try another name." };
@@ -473,7 +480,7 @@ impl State {
             Key::Left | Key::Backspace if plain && query_empty && can_back => self.panel_back(host),
             Key::Right if plain => match items.get(view.highlight) {
                 Some(item)
-                    if matches!(item.row, Row::Conversations | Row::Notes | Row::Explorer | Row::Dir(_)) =>
+                    if matches!(item.row, Row::Conversations | Row::Notes | Row::Explorer | Row::Canvas | Row::Dir(_)) =>
                 {
                     self.composer_pick(host, item, tx)
                 }
@@ -521,6 +528,11 @@ impl State {
                 title: note.title.clone(),
                 note_id: note.id.clone(),
             },
+            Row::CanvasLayer(pick) => {
+                log::info!("[composer] mention picked canvas {} ({} id(s))", if pick.selection { "selection" } else { "layer" }, pick.ids.len());
+                Pill::Canvas { label: pick.label.clone(), ids: pick.ids.clone() }
+            }
+            Row::Canvas => return self.drill(host, Panel::Canvas, tx),
             Row::Conversations => return self.drill(host, Panel::Conversations, tx),
             Row::Notes => return self.drill(host, Panel::Notes, tx),
             Row::Explorer => {
@@ -546,6 +558,9 @@ impl State {
     fn drill(&mut self, host: &Host, panel: Panel, tx: &mut Tx) {
         if let Panel::Explorer(dir) = &panel {
             self.read_listing(host, dir.clone());
+        }
+        if crate::composer_canvas::is_canvas(&panel) {
+            self.read_canvas_listing(host);
         }
         let draft = self.draft_mut(host);
         if let Some(t) = field::trigger(&draft.edit).filter(|t| !t.query.is_empty()) {
@@ -671,6 +686,7 @@ impl State {
             MentionContexts::Ready(chats) => chats,
             MentionContexts::Waiting => return,
         };
+        let Some(chats) = self.with_canvas_contexts(host, &token_text, chats) else { return };
         let Some(draft) = self.draft(host) else { return };
         let mut doc = field::doc_of(&draft.edit);
         let notes = self.notes_of(session).to_vec();
@@ -955,6 +971,7 @@ fn pill_kind(pill: &Pill) -> &'static str {
         Pill::Conversation { .. } => "conversation",
         Pill::Tool { .. } => "tool",
         Pill::Note { .. } => "note",
+        Pill::Canvas { .. } => "canvas",
     }
 }
 

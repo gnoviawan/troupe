@@ -243,8 +243,13 @@ fn pill_look(t: &Tokens, id: &str) -> PillStyle {
         Some(Pill::Context { .. } | Pill::Conversation { .. }) => &i::MESSAGE_SQUARE,
         Some(Pill::Tool { id }) => tool_icon(&id),
         Some(Pill::Note { .. }) => &i::NOTE,
+        Some(Pill::Canvas { .. }) => &i::LAYERS,
         None => &i::FILE_TEXT,
     };
+    // `CanvasChip`: primary ink on a primary/10 tint.
+    if matches!(pill_of(id), Some(Pill::Canvas { .. })) {
+        return PillStyle::default().bg(c.primary.alpha(0.1)).fg(c.primary).icon(glyph);
+    }
     let ink = if matches!(pill_of(id), Some(Pill::Skill { .. })) {
         c.primary
     } else {
@@ -559,13 +564,15 @@ fn menu_row<S: 'static>(t: &'static Tokens, key: &str, n: usize, item: &Item, li
             matches!(item.row, Row::Conversations),
         ),
         Row::Explorer => (Some(&i::FOLDER), c.muted_foreground, true),
+        Row::Canvas => (Some(&i::CANVAS), c.muted_foreground, true),
+        Row::CanvasLayer(_) => (Some(&i::LAYERS), c.muted_foreground, false),
         Row::Dir(_) => (Some(&i::FOLDER), c.muted_foreground, true),
         Row::UseFolder(_) => (Some(&i::FOLDER), c.muted_foreground, false),
         Row::File(_) => (Some(&i::FILE), c.muted_foreground, false),
         Row::Config { .. } | Row::Mode { .. } => (Some(&i::SLIDERS), c.muted_foreground, false),
     };
     let dimmed = matches!(&item.row, Row::Dir(e) | Row::File(e) if e.ignored);
-    let tile = matches!(item.row, Row::Conversations | Row::Notes | Row::Explorer);
+    let tile = matches!(item.row, Row::Conversations | Row::Notes | Row::Explorer | Row::Canvas);
     let mut e = row()
         .key(format!("{key}-row-{n}"))
         .w_full()

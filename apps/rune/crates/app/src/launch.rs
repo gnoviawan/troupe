@@ -90,6 +90,7 @@ impl State {
             crate::composer_mention_contexts::MentionContexts::Ready(chats) => chats,
             crate::composer_mention_contexts::MentionContexts::Waiting => return,
         };
+        let Some(chats) = self.with_canvas_contexts(host, &token_text, chats) else { return };
         let Some(draft) = self.draft(host) else { return };
         let doc = field::doc_of(&draft.edit);
         let send = match ui::composer::compose(&doc, &[], chats.as_ref(), &draft.attachments) {

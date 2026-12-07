@@ -83,6 +83,9 @@ mod chat_restore_tests;
 #[cfg(test)]
 mod chat_lifecycle_tests;
 mod chat_view;
+mod composer_canvas;
+#[cfg(test)]
+mod composer_canvas_tests;
 mod chat_status_rail;
 mod subagent_tick;
 #[cfg(test)]

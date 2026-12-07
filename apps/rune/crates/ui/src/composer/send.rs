@@ -76,6 +76,10 @@ impl Attachment {
 pub struct ChatContexts {
     pub gaps: BTreeMap<String, Gap>,
     pub blocks: Vec<Value>,
+    /// Why mentioned canvas layers have no details (`canvasGaps`), when they were read; their
+    /// `<troupe-canvas>` envelopes ride in `blocks`.
+    #[serde(skip)]
+    pub canvas_gaps: Option<BTreeMap<String, model::canvas_mention::Gap>>,
 }
 
 /// What Send dispatches (`ComposerSend`).
@@ -125,12 +129,12 @@ pub fn compose(
             .ok_or_else(|| MissingSkillPath(name.clone()))?;
         framed.push((name, path));
     }
-    let wire_text = wire::wire_text(&value, &framed, chats.map(|c| &c.gaps));
+    let wire_text = wire::wire_text(&value, &framed, chats.map(|c| &c.gaps), chats.and_then(|c| c.canvas_gaps.as_ref()));
     let file_blocks = file_mention_blocks(&value);
     let context_blocks = chats.map(|c| c.blocks.clone()).unwrap_or_default();
     let has_command = !wire::command_names(&value).is_empty();
     let has_contexts = wire::has_contexts(&value);
-    let has_chats = !wire::conversation_refs(&value).is_empty();
+    let has_chats = !wire::conversation_refs(&value).is_empty() || !wire::canvas_refs(&value).is_empty();
     let has_tools = wire::has_tools(&value);
     let wire_trimmed = js_trim(&wire_text);
     let display_trimmed = js_trim(&value);
@@ -228,7 +232,7 @@ pub fn retry_wire_blocks(display: &[Value], skills: &[(String, String)]) -> Vec<
         return display.to_vec();
     }
     let token_text = display_token_text(display);
-    let wire_text = wire::wire_text(&token_text, skills, None);
+    let wire_text = wire::wire_text(&token_text, skills, None, None);
     let mut blocks = Vec::new();
     if !js_trim(&wire_text).is_empty() {
         blocks.push(json!({ "type": "text", "text": wire_text }));

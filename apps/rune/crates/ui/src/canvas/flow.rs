@@ -58,6 +58,8 @@ pub struct Canvases {
     generation: u64,
     /// Projects reported to the gateway as held here, with the mount.
     reported: BTreeMap<String, u64>,
+    /// Replies to this window's own calls, for `take_local_answers`.
+    pub(super) local_answers: Vec<(String, u64, Reply)>,
 }
 
 impl Canvases {
@@ -569,6 +571,7 @@ impl Canvases {
                     Some(Waiter::Describe) => self.described(project_id, reply),
                     Some(Waiter::FallbackFonts) => self.fallback_fonts_done(project_id, mount_seq, reply),
                     Some(Waiter::OpenDocument { reload }) => self.document_opened(project_id, mount_seq, reply, reload),
+                    Some(Waiter::Local { tag }) => self.local_answers.push((project_id.to_owned(), tag, reply)),
                     Some(Waiter::Snapshot) => self.snapshot_taken(project_id, mount_seq, reply),
                     Some(Waiter::CopySnapshot) => self.copy_snapshot(project_id, mount_seq, reply),
                     Some(Waiter::MarkSaved) | Some(Waiter::Fire(_)) => {
