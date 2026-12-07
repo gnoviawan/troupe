@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  __clearCommandJournalForTesting,
   __resetCommandJournalForTesting,
   COMMAND_JOURNAL_MAX_AGE_MS,
   COMMAND_JOURNAL_MAX_ENTRIES,
@@ -9,6 +10,7 @@ import {
   openCommand,
   resolveCommand
 } from './command-journal'
+import { setActiveHostId } from './host-context'
 import { logFrontendError } from './log-api'
 
 vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn() }))
@@ -126,4 +128,19 @@ describe('command-journal', () => {
     expect(findUnresolvedCommand('close_session', 'a|s1')).toBeNull()
     expect(() => openCommand('close_session', 'a|s1')).not.toThrow()
   })
+})
+
+it('clears every host journal while retaining unrelated session storage', () => {
+  setActiveHostId('A')
+  openCommand('close_session', 'c1')
+  setActiveHostId('B')
+  openCommand('close_session', 'c1')
+  sessionStorage.setItem('unrelated', 'keep')
+  __clearCommandJournalForTesting()
+  expect(sessionStorage.getItem('troupe-host:A:termul.commandJournal')).toBeNull()
+  expect(sessionStorage.getItem('troupe-host:B:termul.commandJournal')).toBeNull()
+  expect(sessionStorage.getItem('unrelated')).toBe('keep')
+  setActiveHostId('A')
+  expect(listUnresolvedCommands()).toEqual([])
+  setActiveHostId('local')
 })

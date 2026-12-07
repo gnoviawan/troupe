@@ -223,7 +223,19 @@ export function listUnresolvedCommands(now = Date.now()): CommandJournalEntry[] 
 export function __clearCommandJournalForTesting(): void {
   __resetCommandJournalForTesting()
   try {
-    if (typeof window !== 'undefined') window.sessionStorage.removeItem(COMMAND_JOURNAL_STORAGE_KEY)
+    if (typeof window !== 'undefined') {
+      const storage = window.sessionStorage
+      const keys = Array.from({ length: storage.length }, (_, i) => storage.key(i))
+      for (const key of keys) {
+        if (
+          key === COMMAND_JOURNAL_STORAGE_KEY ||
+          (key?.startsWith('troupe-host:') && key.endsWith(`:${COMMAND_JOURNAL_STORAGE_KEY}`))
+        ) {
+          storage.removeItem(key)
+        }
+      }
+    }
+    hostFallbacks.clear()
   } catch {
     // Storage unavailable: nothing persisted to clear.
   }

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { setActiveHostId } from '@/lib/host-context'
 import { Store } from '@/lib/tauri-stubs/plugin-store'
 
 describe('plugin-store localStorage stub', () => {
@@ -133,4 +134,20 @@ describe('plugin-store localStorage stub', () => {
     expect(await ab.get<string>('k')).toBe('from-ab')
     expect(await ab.keys()).toEqual(['k'])
   })
+})
+
+it('uses literal host keys even for a store retained across switches', async () => {
+  localStorage.clear()
+  const store = await Store.load('chat.json')
+  setActiveHostId('A')
+  await store.set('c1', 'A transcript')
+  setActiveHostId('B')
+  expect(await store.get('c1')).toBeUndefined()
+  await store.set('c1', 'B transcript')
+  expect(localStorage.getItem('troupe-host:A:termul-store:chat.json::c1')).toBe('"A transcript"')
+  expect(localStorage.getItem('troupe-host:B:termul-store:chat.json::c1')).toBe('"B transcript"')
+  setActiveHostId('A')
+  expect(await store.get('c1')).toBe('A transcript')
+  setActiveHostId('local')
+  localStorage.clear()
 })

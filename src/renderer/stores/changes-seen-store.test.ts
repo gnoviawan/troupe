@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
+import { setActiveHostId } from '@/lib/host-context'
 import {
   CHANGES_SEEN_STORAGE_KEY,
   MAX_SEEN_SESSIONS,
@@ -46,4 +47,21 @@ describe('changes-seen store', () => {
     const stored = JSON.parse(localStorage.getItem(CHANGES_SEEN_STORAGE_KEY) ?? '{}')
     expect(stored.state.seen).toEqual({ s1: 'a:1:0:modified' })
   })
+})
+
+it('keeps literal host keys and restores colliding chat fingerprints', () => {
+  setActiveHostId('A')
+  useChangesSeenStore.getState().markSeen('c1', 'A-seen')
+  setActiveHostId('B')
+  expect(useChangesSeenStore.getState().seen).toEqual({})
+  useChangesSeenStore.getState().markSeen('c1', 'B-seen')
+  expect(
+    JSON.parse(localStorage.getItem('troupe-host:A:termul.changes-seen') ?? '{}').state.seen
+  ).toEqual({ c1: 'A-seen' })
+  expect(
+    JSON.parse(localStorage.getItem('troupe-host:B:termul.changes-seen') ?? '{}').state.seen
+  ).toEqual({ c1: 'B-seen' })
+  setActiveHostId('A')
+  expect(useChangesSeenStore.getState().seen).toEqual({ c1: 'A-seen' })
+  setActiveHostId('local')
 })
