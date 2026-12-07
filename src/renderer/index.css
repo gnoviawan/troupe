@@ -878,44 +878,6 @@
       transform: none;
     }
   }
-
-  /* The same open/close for the UI SDK tooltip (`ui/sdk-tooltip`). UI SDK
-     marks the frames around a transition with data-starting-style /
-     data-ending-style and holds the element until the leave ends; the delay
-     is its own `delay` option. data-instant: opened right after another
-     tooltip, so it shows at once. */
-  .sdk-tooltip-content {
-    transform-origin: var(--transform-origin);
-    transition:
-      opacity var(--tt-in-dur) var(--tt-in-ease),
-      transform var(--tt-in-dur) var(--tt-in-ease);
-  }
-
-  .sdk-tooltip-content[data-starting-style],
-  .sdk-tooltip-content[data-ending-style] {
-    opacity: 0;
-    transform: scale(var(--tt-scale));
-  }
-
-  .sdk-tooltip-content[data-ending-style] {
-    transition-duration: var(--tt-out-dur);
-    transition-timing-function: var(--tt-out-ease);
-  }
-
-  .sdk-tooltip-content[data-instant] {
-    transition: none;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .sdk-tooltip-content {
-      transition: none;
-    }
-
-    .sdk-tooltip-content[data-starting-style],
-    .sdk-tooltip-content[data-ending-style] {
-      transform: none;
-    }
-  }
 }
 
 /* Anchored menus: reduced motion is a fade, not a zoom or a slide.

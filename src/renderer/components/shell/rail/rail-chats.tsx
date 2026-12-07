@@ -15,9 +15,8 @@ import {
   RAIL_STATUS_DOT_CLASS
 } from '@/components/sidebar/project-chat-row'
 import { FOCUS_RING_CLASS } from '@/components/ui/panel-styles'
-import { SdkTooltip, SdkTooltipContent, SdkTooltipTrigger } from '@/components/ui/sdk-tooltip'
 import { Spinner } from '@/components/ui/spinner'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { Tooltip, TooltipContent, TooltipPortal, TooltipTrigger } from '@/components/ui/tooltip'
 import { isThreadWindowSupported, popOutThread } from '@/lib/thread-window'
 import { cn } from '@/lib/utils'
 import { useRailCollapsed } from './rail-density'
@@ -333,28 +332,30 @@ export function RailChatRowPopout({
   const collapsed = useRailCollapsed()
   if (collapsed || !isThreadWindowSupported()) return null
   return (
-    <SdkTooltip>
-      <SdkTooltipTrigger
-        render={
-          <button
-            type="button"
-            data-rail-chat-popout=""
-            aria-label={`Open ${title} in new window`}
-            className={cn(RAIL_CHAT_ACTION_CLASS, 'right-9')}
-            onClick={(event) => {
-              // The row's click opens the chat here; this one must not.
-              event.stopPropagation()
-              popOutThread(sessionId, source)
-            }}
-          >
-            <PopOut size={12} aria-hidden="true" />
-          </button>
-        }
-      />
-      <SdkTooltipContent side="right" className="px-2.5 py-1.5 text-xs">
-        Open in new window
-      </SdkTooltipContent>
-    </SdkTooltip>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          data-rail-chat-popout=""
+          aria-label={`Open ${title} in new window`}
+          className={cn(RAIL_CHAT_ACTION_CLASS, 'right-9')}
+          onClick={(event) => {
+            // The row's click opens the chat here; this one must not.
+            event.stopPropagation()
+            popOutThread(sessionId, source)
+          }}
+        >
+          <PopOut size={12} aria-hidden="true" />
+        </button>
+      </TooltipTrigger>
+      {/* At the body, so the Rail's scroll area cannot clip it; above the
+          button, so it never covers the "…" button beside it. */}
+      <TooltipPortal>
+        <TooltipContent side="top" className="px-2.5 py-1.5 text-xs">
+          Open in new window
+        </TooltipContent>
+      </TooltipPortal>
+    </Tooltip>
   )
 }
 

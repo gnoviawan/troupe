@@ -83,7 +83,8 @@ async function launchChat(page: Page, prompt: string): Promise<{ name: string }>
 }
 
 test('pop out: the chat opens alone in its own window and streams live there', async ({ page }) => {
-  const prompt = '[DURATION:40] popout thread'
+  // Unique: earlier runs' chats stay in the Rail on the shared server.
+  const prompt = `[DURATION:40] popout ${randomUUID().slice(0, 6)}`
   const project = await launchChat(page, prompt)
   await expect(page.locator('main')).toContainText('chunk-1 ')
 
@@ -91,6 +92,28 @@ test('pop out: the chat opens alone in its own window and streams live there', a
   await row.hover()
   const popoutButton = page.getByRole('button', { name: `Open ${prompt} in new window` })
   await expect(popoutButton).toBeVisible()
+
+  // Its tooltip opens above it (clear of the "…" button) and moves nothing:
+  // the button stays put, so the click lands with the tooltip open.
+  const buttonBefore = await popoutButton.boundingBox()
+  if (!buttonBefore) throw new Error('pop out button has no box')
+  await popoutButton.hover()
+  const tooltip = page
+    .locator('[data-radix-popper-content-wrapper]')
+    .getByText('Open in new window', { exact: true })
+  await expect(tooltip).toBeVisible()
+  const tooltipBox = await tooltip.boundingBox()
+  if (!tooltipBox) throw new Error('tooltip has no box')
+  expect(await popoutButton.boundingBox()).toEqual(buttonBefore)
+  expect(tooltipBox.y + tooltipBox.height).toBeLessThanOrEqual(buttonBefore.y)
+  // Not cut off at the Rail's edge: it is portaled to the body, in view.
+  expect(
+    await tooltip.evaluate(
+      (el) => el.closest('[data-radix-popper-content-wrapper]')?.parentElement === document.body
+    )
+  ).toBe(true)
+  expect(tooltipBox.x).toBeGreaterThanOrEqual(0)
+  expect(tooltipBox.y).toBeGreaterThanOrEqual(0)
 
   const clickedAt = Date.now()
   const [popup] = await Promise.all([page.waitForEvent('popup'), popoutButton.click()])
