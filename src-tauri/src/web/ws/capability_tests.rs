@@ -225,14 +225,18 @@ async fn signed_authentication_with_policy(
     (reply, conn.access)
 }
 
-async fn legacy_token_authentication_with_policy(
+async fn legacy_token_authentication(
+    dir: &std::path::Path,
+    key: &crate::web::auth::challenge::TestClientKey,
+    peer: [u8; 4],
+    allow_remote_writes: bool,
+    shared_live_writes_denied: bool,
     remote_policy: crate::web::host_policy::RemotePolicy,
-) -> (WsReply, ConnectionAccess, tempfile::TempDir) {
-    let dir = tempfile::tempdir().unwrap();
-    let challenge = crate::web::auth::challenge::Challenge::new(dir.path().to_path_buf(), "ws")
-        .unwrap();
+) -> (WsReply, ConnectionAccess) {
+    let challenge = crate::web::auth::challenge::Challenge::new(dir.to_path_buf(), "ws")
+        .unwrap()
+        .with_policy_for_test(remote_policy);
     let challenge_payload = challenge.payload();
-    let key = crate::web::auth::challenge::TestClientKey::new();
     let payload = key.payload(&challenge_payload, "token", "legacy-token", None);
 
     let relay = Arc::new(WsRelaySink::new());
@@ -240,7 +244,7 @@ async fn legacy_token_authentication_with_policy(
     let registry = Arc::new(ProjectRegistry::new());
     let (tx, mut rx) = test_outbound();
     let subscriptions = Arc::new(Subscriptions::default());
-    let mut policy = test_policy([192, 168, 1, 50], true, false);
+    let mut policy = test_policy(peer, allow_remote_writes, shared_live_writes_denied);
     policy.token_gated = true;
     policy.remote_policy = remote_policy;
     let mut conn = ConnState::new(ConnectionAccess::new(policy), Arc::clone(&subscriptions));
@@ -259,7 +263,112 @@ async fn legacy_token_authentication_with_policy(
     let Some(Outbound::Reply(reply)) = rx.recv().await else {
         panic!("expected a reply frame");
     };
-    (reply, conn.access, dir)
+    (reply, conn.access)
+}
+
+async fn compat_token_authentication(
+    dir: &std::path::Path,
+    device_id: &str,
+    peer: [u8; 4],
+    allow_remote_writes: bool,
+    shared_live_writes_denied: bool,
+    remote_policy: crate::web::host_policy::RemotePolicy,
+) -> (WsReply, ConnectionAccess) {
+    let challenge = crate::web::auth::challenge::Challenge::new(dir.to_path_buf(), "ws")
+        .unwrap()
+        .with_policy_for_test(remote_policy);
+    let relay = Arc::new(WsRelaySink::new());
+    let acp = Arc::new(AcpManager::new(vec![]));
+    let registry = Arc::new(ProjectRegistry::new());
+    let (tx, mut rx) = test_outbound();
+    let subscriptions = Arc::new(Subscriptions::default());
+    let mut policy = test_policy(peer, allow_remote_writes, shared_live_writes_denied);
+    policy.token_gated = true;
+    policy.remote_policy = remote_policy;
+    let mut conn = ConnState::new(ConnectionAccess::new(policy), Arc::clone(&subscriptions));
+    conn.set_challenge(challenge);
+    let gate = Arc::new(crate::web::auth::WebAuth::new(
+        crate::web::auth::WebAuthToken::new("legacy-token").unwrap(),
+    ));
+    let env = HandlerEnv {
+        web_auth: Some(gate),
+        identity: Arc::clone(&conn.identity),
+        ..test_env(&acp, &relay, &registry, &tx, &subscriptions)
+    };
+    let exec = KeyedExecutor::new(CancellationToken::new());
+    let payload = json!({
+        "protocolVersion": WS_PROTOCOL_VERSION,
+        "deviceId": device_id,
+        "clientInstanceId": "compat-tab",
+        "token": "legacy-token",
+    });
+    let frame = json!({"id":"compat-token","type":"authenticate","payload":payload}).to_string();
+    assert!(dispatch_connection_text(&frame, &mut conn, &env, &exec).await);
+    let Some(Outbound::Reply(reply)) = rx.recv().await else {
+        panic!("expected a reply frame");
+    };
+    (reply, conn.access)
+}
+
+async fn ws_compat_enrolled_access(
+    peer: [u8; 4],
+    allow_remote_writes: bool,
+    shared_live_writes_denied: bool,
+) -> crate::web::auth::registry::Access {
+    let dir = tempfile::tempdir().unwrap();
+    let (reply, _) = compat_token_authentication(
+        dir.path(),
+        "compat-device",
+        peer,
+        allow_remote_writes,
+        shared_live_writes_denied,
+        crate::web::host_policy::RemotePolicy::Unrestricted,
+    )
+    .await;
+    assert!(reply.ok, "{reply:?}");
+    let registry = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
+    assert_eq!(registry.devices.len(), 1);
+    assert_eq!(registry.devices[0].origin, crate::web::auth::registry::DeviceOrigin::Compat);
+    registry.devices[0].access.clone()
+}
+
+async fn legacy_token_authentication_with_policy(
+    remote_policy: crate::web::host_policy::RemotePolicy,
+) -> (WsReply, ConnectionAccess, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let key = crate::web::auth::challenge::TestClientKey::new();
+    let (reply, access) = legacy_token_authentication(
+        dir.path(),
+        &key,
+        [192, 168, 1, 50],
+        true,
+        false,
+        remote_policy,
+    )
+    .await;
+    (reply, access, dir)
+}
+
+async fn ws_legacy_enrolled_access(
+    peer: [u8; 4],
+    allow_remote_writes: bool,
+    shared_live_writes_denied: bool,
+) -> crate::web::auth::registry::Access {
+    let dir = tempfile::tempdir().unwrap();
+    let key = crate::web::auth::challenge::TestClientKey::new();
+    let (reply, _) = legacy_token_authentication(
+        dir.path(),
+        &key,
+        peer,
+        allow_remote_writes,
+        shared_live_writes_denied,
+        crate::web::host_policy::RemotePolicy::Unrestricted,
+    )
+    .await;
+    assert!(reply.ok, "{reply:?}");
+    let registry = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
+    assert_eq!(registry.devices.len(), 1);
+    registry.devices[0].access.clone()
 }
 
 #[tokio::test]
@@ -288,6 +397,199 @@ async fn legacy_token_enrollment_view_only_policy_caps_the_device_access() {
     assert_eq!(registry.devices.len(), 1);
     assert_eq!(registry.devices[0].access, crate::web::auth::registry::Access::ViewOnly);
     assert_eq!(registry.devices[0].origin, crate::web::auth::registry::DeviceOrigin::LegacyEnrolled);
+}
+
+#[tokio::test]
+async fn legacy_token_enrollment_matches_the_write_predicate_on_ws() {
+    use crate::web::auth::registry::Access;
+    let cases = [
+        ("loopback peer without opt-in", [127, 0, 0, 1], false, false, Access::FullControl),
+        ("non-loopback peer without opt-in", [192, 168, 1, 50], false, false, Access::ViewOnly),
+        ("non-loopback peer with opt-in", [192, 168, 1, 50], true, false, Access::FullControl),
+        ("loopback peer on shared-live", [127, 0, 0, 1], false, true, Access::ViewOnly),
+        ("non-loopback peer on shared-live with opt-in", [192, 168, 1, 50], true, true, Access::ViewOnly),
+    ];
+    for (label, peer, allow_remote_writes, shared_live_writes_denied, expected) in cases {
+        assert_eq!(
+            ws_legacy_enrolled_access(peer, allow_remote_writes, shared_live_writes_denied).await,
+            expected,
+            "signed legacy enrollment: {label}"
+        );
+        assert_eq!(
+            ws_compat_enrolled_access(peer, allow_remote_writes, shared_live_writes_denied).await,
+            expected,
+            "compat enrollment: {label}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn legacy_token_enrollment_view_only_policy_caps_loopback_ws() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = crate::web::auth::challenge::TestClientKey::new();
+    let (reply, access) = legacy_token_authentication(
+        dir.path(),
+        &key,
+        [127, 0, 0, 1],
+        false,
+        false,
+        crate::web::host_policy::RemotePolicy::ViewOnly,
+    )
+    .await;
+    assert!(reply.ok, "{reply:?}");
+    let payload = reply.payload.as_ref().expect("legacy enrollment payload");
+    assert_eq!(payload["device"]["access"], json!("view-only"));
+    assert!(!access.capabilities().write);
+    let registry = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
+    assert_eq!(registry.devices.len(), 1);
+    assert_eq!(registry.devices[0].access, crate::web::auth::registry::Access::ViewOnly);
+}
+
+#[tokio::test]
+async fn legacy_view_only_device_reenrolling_from_loopback_stays_view_only_on_ws() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = crate::web::auth::challenge::TestClientKey::new();
+    let unrestricted = crate::web::host_policy::RemotePolicy::Unrestricted;
+    let (first, _) = legacy_token_authentication(
+        dir.path(),
+        &key,
+        [192, 168, 1, 50],
+        false,
+        false,
+        unrestricted,
+    )
+    .await;
+    assert!(first.ok, "{first:?}");
+    assert_eq!(first.payload.as_ref().unwrap()["device"]["access"], json!("view-only"));
+
+    let (second, _) = legacy_token_authentication(
+        dir.path(),
+        &key,
+        [127, 0, 0, 1],
+        false,
+        false,
+        unrestricted,
+    )
+    .await;
+    assert!(second.ok, "{second:?}");
+    let payload = second.payload.as_ref().expect("legacy reuse payload");
+    assert_eq!(payload["device"]["access"], json!("view-only"));
+    assert!(payload.get("credential").is_none(), "credential minted twice: {payload}");
+    let registry = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
+    assert_eq!(registry.devices.len(), 1);
+    assert_eq!(registry.devices[0].access, crate::web::auth::registry::Access::ViewOnly);
+}
+
+#[tokio::test]
+async fn legacy_full_control_device_reenrolling_as_view_only_downgrades_on_ws() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = crate::web::auth::challenge::TestClientKey::new();
+    let unrestricted = crate::web::host_policy::RemotePolicy::Unrestricted;
+    let (first, _) = legacy_token_authentication(
+        dir.path(),
+        &key,
+        [127, 0, 0, 1],
+        false,
+        false,
+        unrestricted,
+    )
+    .await;
+    assert!(first.ok, "{first:?}");
+    assert_eq!(first.payload.as_ref().unwrap()["device"]["access"], json!("full-control"));
+
+    let (second, _) = legacy_token_authentication(
+        dir.path(),
+        &key,
+        [192, 168, 1, 50],
+        false,
+        false,
+        unrestricted,
+    )
+    .await;
+    assert!(second.ok, "{second:?}");
+    assert_eq!(second.payload.as_ref().unwrap()["device"]["access"], json!("view-only"));
+    let registry = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
+    assert_eq!(registry.devices.len(), 1);
+    assert_eq!(registry.devices[0].access, crate::web::auth::registry::Access::ViewOnly);
+}
+
+#[tokio::test]
+async fn compat_full_control_device_reenrolling_as_view_only_downgrades_on_ws() {
+    let dir = tempfile::tempdir().unwrap();
+    let unrestricted = crate::web::host_policy::RemotePolicy::Unrestricted;
+    let (first, _) = compat_token_authentication(
+        dir.path(),
+        "compat-downgrade",
+        [127, 0, 0, 1],
+        false,
+        false,
+        unrestricted,
+    )
+    .await;
+    assert!(first.ok, "{first:?}");
+
+    let (second, _) = compat_token_authentication(
+        dir.path(),
+        "compat-downgrade",
+        [192, 168, 1, 50],
+        false,
+        false,
+        unrestricted,
+    )
+    .await;
+    assert!(second.ok, "{second:?}");
+    let registry = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
+    assert_eq!(registry.devices.len(), 1);
+    assert_eq!(registry.devices[0].access, crate::web::auth::registry::Access::ViewOnly);
+}
+
+#[tokio::test]
+async fn compat_enrollment_view_only_policy_caps_loopback_ws() {
+    let dir = tempfile::tempdir().unwrap();
+    let (reply, access) = compat_token_authentication(
+        dir.path(),
+        "compat-admin-view",
+        [127, 0, 0, 1],
+        false,
+        false,
+        crate::web::host_policy::RemotePolicy::ViewOnly,
+    )
+    .await;
+    assert!(reply.ok, "{reply:?}");
+    assert!(!access.capabilities().write);
+    let registry = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
+    assert_eq!(registry.devices.len(), 1);
+    assert_eq!(registry.devices[0].access, crate::web::auth::registry::Access::ViewOnly);
+}
+
+#[tokio::test]
+async fn compat_view_only_device_reenrolling_from_loopback_stays_view_only_on_ws() {
+    let dir = tempfile::tempdir().unwrap();
+    let unrestricted = crate::web::host_policy::RemotePolicy::Unrestricted;
+    let (first, _) = compat_token_authentication(
+        dir.path(),
+        "compat-reuse",
+        [192, 168, 1, 50],
+        false,
+        false,
+        unrestricted,
+    )
+    .await;
+    assert!(first.ok, "{first:?}");
+
+    let (second, _) = compat_token_authentication(
+        dir.path(),
+        "compat-reuse",
+        [127, 0, 0, 1],
+        false,
+        false,
+        unrestricted,
+    )
+    .await;
+    assert!(second.ok, "{second:?}");
+    let registry = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
+    assert_eq!(registry.devices.len(), 1);
+    assert_eq!(registry.devices[0].access, crate::web::auth::registry::Access::ViewOnly);
 }
 
 #[tokio::test]

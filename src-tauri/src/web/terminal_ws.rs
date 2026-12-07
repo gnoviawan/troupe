@@ -638,6 +638,7 @@ async fn handle(
             let signed = if v2 {
                 let legacy_token = state.web_auth.as_deref().map(crate::web::auth::WebAuth::token);
                 let legacy_access = crate::web::auth::legacy::token_access(
+                    ctx.capability_policy.peer,
                     ctx.capability_policy.flags,
                     ctx.capability_policy.remote_policy,
                 );
@@ -686,6 +687,7 @@ async fn handle(
                     match auth.enroll_compat_device(
                         &identity.device_id,
                         crate::web::auth::legacy::token_access(
+                            ctx.capability_policy.peer,
                             ctx.capability_policy.flags,
                             ctx.capability_policy.remote_policy,
                         ),

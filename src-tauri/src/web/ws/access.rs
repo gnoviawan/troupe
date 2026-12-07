@@ -55,7 +55,11 @@ impl ConnectionAccess {
 
     /// The device ceiling a legacy bearer token may enroll on this connection.
     pub(super) fn legacy_token_access(&self) -> crate::web::auth::registry::Access {
-        crate::web::auth::legacy::token_access(self.policy.flags, self.policy.remote_policy)
+        crate::web::auth::legacy::token_access(
+            self.policy.peer,
+            self.policy.flags,
+            self.policy.remote_policy,
+        )
     }
 
     /// The administrator policy pinned for this connection.

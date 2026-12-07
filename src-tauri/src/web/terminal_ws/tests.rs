@@ -1933,6 +1933,311 @@ async fn signed_terminal_authentication_with_policy(
     (outcome, ctx)
 }
 
+async fn legacy_terminal_token_authentication(
+    dir: &std::path::Path,
+    key: &crate::web::auth::challenge::TestClientKey,
+    peer: [u8; 4],
+    allow_remote_writes: bool,
+    shared_live_writes_denied: bool,
+    remote_policy: crate::web::host_policy::RemotePolicy,
+) -> (Result<Value, (&'static str, String)>, ConnectionContext) {
+    let state = gate_test_state(Some("legacy-token"));
+    let challenge = crate::web::auth::challenge::Challenge::new(
+        dir.to_path_buf(),
+        "terminal/ws",
+    )
+    .unwrap()
+    .with_policy_for_test(remote_policy);
+    let challenge_payload = challenge.payload();
+    let payload = key.payload(&challenge_payload, "token", "legacy-token", None);
+    let (tx, _rx) = mpsc::channel(8);
+    let mut ctx = gate_test_ctx(false);
+    ctx.challenge = Some(challenge);
+    ctx.capability_policy = capability_policy(peer, allow_remote_writes, shared_live_writes_denied);
+    ctx.capability_policy.token_gated = true;
+    ctx.capability_policy.remote_policy = remote_policy;
+    let outcome = handle(
+        gate_request("legacy-token", "authenticate", payload),
+        &state,
+        &tx,
+        &mut ctx,
+    )
+    .await;
+    (outcome, ctx)
+}
+
+async fn compat_terminal_token_authentication(
+    dir: &std::path::Path,
+    device_id: &str,
+    peer: [u8; 4],
+    allow_remote_writes: bool,
+    shared_live_writes_denied: bool,
+    remote_policy: crate::web::host_policy::RemotePolicy,
+) -> (Result<Value, (&'static str, String)>, ConnectionContext) {
+    let state = gate_test_state(Some("legacy-token"));
+    let challenge = crate::web::auth::challenge::Challenge::new(
+        dir.to_path_buf(),
+        "terminal/ws",
+    )
+    .unwrap()
+    .with_policy_for_test(remote_policy);
+    let payload = json!({
+        "protocolVersion": crate::web::ws::WS_PROTOCOL_VERSION,
+        "deviceId": device_id,
+        "clientInstanceId": "compat-tab",
+        "token": "legacy-token",
+    });
+    let (tx, _rx) = mpsc::channel(8);
+    let mut ctx = gate_test_ctx(false);
+    ctx.challenge = Some(challenge);
+    ctx.capability_policy = capability_policy(peer, allow_remote_writes, shared_live_writes_denied);
+    ctx.capability_policy.token_gated = true;
+    ctx.capability_policy.remote_policy = remote_policy;
+    let outcome = handle(
+        gate_request("compat-token", "authenticate", payload),
+        &state,
+        &tx,
+        &mut ctx,
+    )
+    .await;
+    (outcome, ctx)
+}
+
+async fn terminal_compat_enrolled_access(
+    peer: [u8; 4],
+    allow_remote_writes: bool,
+    shared_live_writes_denied: bool,
+) -> crate::web::auth::registry::Access {
+    let dir = tempfile::tempdir().unwrap();
+    let (outcome, _) = compat_terminal_token_authentication(
+        dir.path(),
+        "compat-device",
+        peer,
+        allow_remote_writes,
+        shared_live_writes_denied,
+        crate::web::host_policy::RemotePolicy::Unrestricted,
+    )
+    .await;
+    assert!(outcome.is_ok(), "{outcome:?}");
+    let registry = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
+    assert_eq!(registry.devices.len(), 1);
+    assert_eq!(registry.devices[0].origin, crate::web::auth::registry::DeviceOrigin::Compat);
+    registry.devices[0].access.clone()
+}
+
+async fn terminal_legacy_enrolled_access(
+    peer: [u8; 4],
+    allow_remote_writes: bool,
+    shared_live_writes_denied: bool,
+) -> crate::web::auth::registry::Access {
+    let dir = tempfile::tempdir().unwrap();
+    let key = crate::web::auth::challenge::TestClientKey::new();
+    let (outcome, _) = legacy_terminal_token_authentication(
+        dir.path(),
+        &key,
+        peer,
+        allow_remote_writes,
+        shared_live_writes_denied,
+        crate::web::host_policy::RemotePolicy::Unrestricted,
+    )
+    .await;
+    assert!(outcome.is_ok(), "{outcome:?}");
+    let registry = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
+    assert_eq!(registry.devices.len(), 1);
+    registry.devices[0].access.clone()
+}
+
+#[tokio::test]
+async fn legacy_token_enrollment_matches_the_write_predicate_on_terminal_ws() {
+    use crate::web::auth::registry::Access;
+    let cases = [
+        ("loopback peer without opt-in", [127, 0, 0, 1], false, false, Access::FullControl),
+        ("non-loopback peer without opt-in", [192, 168, 1, 50], false, false, Access::ViewOnly),
+        ("non-loopback peer with opt-in", [192, 168, 1, 50], true, false, Access::FullControl),
+        ("loopback peer on shared-live", [127, 0, 0, 1], false, true, Access::ViewOnly),
+        ("non-loopback peer on shared-live with opt-in", [192, 168, 1, 50], true, true, Access::ViewOnly),
+    ];
+    for (label, peer, allow_remote_writes, shared_live_writes_denied, expected) in cases {
+        assert_eq!(
+            terminal_legacy_enrolled_access(peer, allow_remote_writes, shared_live_writes_denied).await,
+            expected,
+            "signed legacy enrollment: {label}"
+        );
+        assert_eq!(
+            terminal_compat_enrolled_access(peer, allow_remote_writes, shared_live_writes_denied).await,
+            expected,
+            "compat enrollment: {label}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn legacy_token_enrollment_view_only_policy_caps_loopback_terminal_ws() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = crate::web::auth::challenge::TestClientKey::new();
+    let (outcome, ctx) = legacy_terminal_token_authentication(
+        dir.path(),
+        &key,
+        [127, 0, 0, 1],
+        false,
+        false,
+        crate::web::host_policy::RemotePolicy::ViewOnly,
+    )
+    .await;
+    let reply = outcome.expect("view-only administrator policy still authenticates");
+    assert_eq!(reply["device"]["access"], json!("view-only"));
+    assert!(!ctx.capabilities.write);
+    let registry = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
+    assert_eq!(registry.devices.len(), 1);
+    assert_eq!(registry.devices[0].access, crate::web::auth::registry::Access::ViewOnly);
+}
+
+#[tokio::test]
+async fn legacy_view_only_device_reenrolling_from_loopback_stays_view_only_on_terminal_ws() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = crate::web::auth::challenge::TestClientKey::new();
+    let unrestricted = crate::web::host_policy::RemotePolicy::Unrestricted;
+    let (first, _) = legacy_terminal_token_authentication(
+        dir.path(),
+        &key,
+        [192, 168, 1, 50],
+        false,
+        false,
+        unrestricted,
+    )
+    .await;
+    let first = first.expect("initial remote enrollment");
+    assert_eq!(first["device"]["access"], json!("view-only"));
+
+    let (second, _) = legacy_terminal_token_authentication(
+        dir.path(),
+        &key,
+        [127, 0, 0, 1],
+        false,
+        false,
+        unrestricted,
+    )
+    .await;
+    let second = second.expect("loopback re-enrollment");
+    assert_eq!(second["device"]["access"], json!("view-only"));
+    assert!(second.get("credential").is_none(), "credential minted twice: {second}");
+    let registry = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
+    assert_eq!(registry.devices.len(), 1);
+    assert_eq!(registry.devices[0].access, crate::web::auth::registry::Access::ViewOnly);
+}
+
+#[tokio::test]
+async fn legacy_full_control_device_reenrolling_as_view_only_downgrades_on_terminal_ws() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = crate::web::auth::challenge::TestClientKey::new();
+    let unrestricted = crate::web::host_policy::RemotePolicy::Unrestricted;
+    let (first, _) = legacy_terminal_token_authentication(
+        dir.path(),
+        &key,
+        [127, 0, 0, 1],
+        false,
+        false,
+        unrestricted,
+    )
+    .await;
+    let first = first.expect("initial loopback enrollment");
+    assert_eq!(first["device"]["access"], json!("full-control"));
+
+    let (second, _) = legacy_terminal_token_authentication(
+        dir.path(),
+        &key,
+        [192, 168, 1, 50],
+        false,
+        false,
+        unrestricted,
+    )
+    .await;
+    let second = second.expect("remote re-enrollment");
+    assert_eq!(second["device"]["access"], json!("view-only"));
+    let registry = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
+    assert_eq!(registry.devices.len(), 1);
+    assert_eq!(registry.devices[0].access, crate::web::auth::registry::Access::ViewOnly);
+}
+
+#[tokio::test]
+async fn compat_full_control_device_reenrolling_as_view_only_downgrades_on_terminal_ws() {
+    let dir = tempfile::tempdir().unwrap();
+    let unrestricted = crate::web::host_policy::RemotePolicy::Unrestricted;
+    let (first, _) = compat_terminal_token_authentication(
+        dir.path(),
+        "compat-downgrade",
+        [127, 0, 0, 1],
+        false,
+        false,
+        unrestricted,
+    )
+    .await;
+    first.expect("initial loopback compat enrollment");
+
+    let (second, _) = compat_terminal_token_authentication(
+        dir.path(),
+        "compat-downgrade",
+        [192, 168, 1, 50],
+        false,
+        false,
+        unrestricted,
+    )
+    .await;
+    second.expect("remote compat re-enrollment");
+    let registry = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
+    assert_eq!(registry.devices.len(), 1);
+    assert_eq!(registry.devices[0].access, crate::web::auth::registry::Access::ViewOnly);
+}
+
+#[tokio::test]
+async fn compat_enrollment_view_only_policy_caps_loopback_terminal_ws() {
+    let dir = tempfile::tempdir().unwrap();
+    let (outcome, ctx) = compat_terminal_token_authentication(
+        dir.path(),
+        "compat-admin-view",
+        [127, 0, 0, 1],
+        false,
+        false,
+        crate::web::host_policy::RemotePolicy::ViewOnly,
+    )
+    .await;
+    outcome.expect("view-only administrator policy still authenticates");
+    assert!(!ctx.capabilities.write);
+    let registry = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
+    assert_eq!(registry.devices.len(), 1);
+    assert_eq!(registry.devices[0].access, crate::web::auth::registry::Access::ViewOnly);
+}
+
+#[tokio::test]
+async fn compat_view_only_device_reenrolling_from_loopback_stays_view_only_on_terminal_ws() {
+    let dir = tempfile::tempdir().unwrap();
+    let unrestricted = crate::web::host_policy::RemotePolicy::Unrestricted;
+    let (first, _) = compat_terminal_token_authentication(
+        dir.path(),
+        "compat-reuse",
+        [192, 168, 1, 50],
+        false,
+        false,
+        unrestricted,
+    )
+    .await;
+    first.expect("initial remote compat enrollment");
+
+    let (second, _) = compat_terminal_token_authentication(
+        dir.path(),
+        "compat-reuse",
+        [127, 0, 0, 1],
+        false,
+        false,
+        unrestricted,
+    )
+    .await;
+    second.expect("loopback compat re-enrollment");
+    let registry = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
+    assert_eq!(registry.devices.len(), 1);
+    assert_eq!(registry.devices[0].access, crate::web::auth::registry::Access::ViewOnly);
+}
+
 #[tokio::test]
 async fn signed_v2_off_policy_refuses_remote_terminal_authentication() {
     let (off, off_ctx) = signed_terminal_authentication_with_policy(
