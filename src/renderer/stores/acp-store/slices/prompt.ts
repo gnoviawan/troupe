@@ -152,7 +152,7 @@ export function flushNextQueuedPrompt(set: TurnEndSetter, sessionId: SessionId):
  * ends without any event here, so nothing else would flush the queue. Delays
  * follow the command resend ladder; the last one repeats until a send goes out.
  */
-function scheduleBusyQueueRetry(set: TurnEndSetter, sessionId: SessionId): void {
+export function scheduleBusyQueueRetry(set: TurnEndSetter, sessionId: SessionId): void {
   const retry = busyQueueRetries.get(sessionId) ?? { attempts: 0, timer: null }
   if (retry.timer) return
   const delayMs =

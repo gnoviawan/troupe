@@ -210,6 +210,36 @@ describe('acp-store', () => {
     expect(useAcpStore.getState().sessionIndex.map((e) => e.id)).toEqual(['s-new'])
   })
 
+  it('does not join or install a previous host c1 history completion', async () => {
+    const { setActiveHostId } = await import('@/lib/host-context')
+    const { loadSessionPayloadTail } = await import('@/lib/acp-history-persistence')
+    const first = deferred<never>()
+    const second = deferred<never>()
+    vi.mocked(loadSessionPayloadTail)
+      .mockImplementationOnce(() => first.promise)
+      .mockImplementationOnce(() => second.promise)
+    setActiveHostId('history-host-A')
+    const openA = useAcpStore.getState().openHistorySession('c1')
+    setActiveHostId('history-host-B')
+    const openB = useAcpStore.getState().openHistorySession('c1')
+    expect(loadSessionPayloadTail).toHaveBeenCalledTimes(2)
+    first.resolve({
+      metadata: { id: 'c1' },
+      messages: [{ id: 'A', blocks: [{ type: 'text', text: 'foreign A' }] }]
+    } as never)
+    await openA
+    expect(useAcpStore.getState().messages.c1).toBeUndefined()
+    setActiveHostId('history-host-A')
+    second.resolve({
+      metadata: { id: 'c1' },
+      messages: [{ id: 'B', blocks: [{ type: 'text', text: 'foreign B' }] }]
+    } as never)
+    await openB
+    expect(useAcpStore.getState().messages.c1).toBeUndefined()
+    expect(useAcpStore.getState().openingHistoryIds).toEqual({})
+    setActiveHostId('local')
+  })
+
   it('openHistorySession loads the local transcript when no agent is connected (P5)', async () => {
     const { loadSessionPayload } = await import('@/lib/acp-history-persistence')
     ;(loadSessionPayload as ReturnType<typeof vi.fn>).mockResolvedValueOnce({

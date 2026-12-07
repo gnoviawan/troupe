@@ -11,6 +11,10 @@ it('parks literal c1 transcripts and queues when switching A -> B -> A', () => {
   vi.useFakeTimers()
   setActiveHostId('A')
   const flush = vi.fn()
+  const resumeBusyRetry = vi.fn((id: string) => {
+    const retry = busyQueueRetries.get(id)
+    if (retry) retry.timer = setTimeout(flush, 1000)
+  })
   const store = createStore(() => ({
     messages: {},
     promptQueues: {},
@@ -22,7 +26,8 @@ it('parks literal c1 transcripts and queues when switching A -> B -> A', () => {
     flush
   }))
   const unsubscribe = isolateAcpHostState(
-    store as unknown as Parameters<typeof isolateAcpHostState>[0]
+    store as unknown as Parameters<typeof isolateAcpHostState>[0],
+    { resumeBusyRetry }
   )
   const a = {
     messages: {
@@ -46,6 +51,9 @@ it('parks literal c1 transcripts and queues when switching A -> B -> A', () => {
   })
   setActiveHostId('A')
   expect(activeWirePromptTurns.get('c1')).toBe('turn-A')
+  expect(resumeBusyRetry).toHaveBeenCalledWith('c1')
+  vi.advanceTimersByTime(1000)
+  expect(flush).toHaveBeenCalledTimes(1)
   expect(store.getState().messages).toEqual(a.messages)
   expect(store.getState().promptQueues).toEqual(a.promptQueues)
   setActiveHostId('B')

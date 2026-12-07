@@ -15,6 +15,7 @@ import {
   normalizeAuthMethodMemory
 } from '@/lib/acp-auth-method-memory'
 import { migrateRetiredCodexConfig } from '@/lib/agents/supported-acp-agents'
+import { getActiveHostId } from '@/lib/host-context'
 import { logFrontendError } from '@/lib/log-api'
 import { syncSharedKey } from '@/lib/shared-key-sync'
 import { configIdFromReuseKey, parseReuseKey } from '../../acp-reuse-keys'
@@ -114,8 +115,10 @@ export const createConfigSlice: StateCreator<AcpState, [], [], ConfigSliceState>
   selectedAgentConfigId: null,
 
   loadAgentConfigs: async () => {
+    const host = getActiveHostId()
     try {
       const loaded = await loadAgentConfigsFromDisk()
+      if (host !== getActiveHostId()) return
       let changed = false
       const configs = loaded.map((config) => {
         const migrated = migrateRetiredCodexConfig(config)
@@ -127,6 +130,7 @@ export const createConfigSlice: StateCreator<AcpState, [], [], ConfigSliceState>
       if (changed) {
         try {
           const fresh = await loadAgentConfigsFromDisk()
+          if (host !== getActiveHostId()) return
           const migratedById = new Map(
             configs.flatMap((config, index) =>
               config !== loaded[index] ? [[config.id, config] as const] : []
@@ -190,7 +194,11 @@ export const createConfigSlice: StateCreator<AcpState, [], [], ConfigSliceState>
   },
 
   saveAgentConfig: async (config) => {
-    const list = get().agentConfigs
+    const host = getActiveHostId()
+    // A newly selected host has no loaded configs in its live snapshot yet.
+    // Read its authoritative list before merging so saving cannot erase it.
+    const list = host === 'local' ? get().agentConfigs : await loadAgentConfigsFromDisk()
+    if (host !== getActiveHostId()) throw new Error('Host changed while loading agent configs')
     const idx = list.findIndex((c) => c.id === config.id)
     const prev = idx === -1 ? undefined : list[idx]
     const next = idx === -1 ? [...list, config] : list.map((c) => (c.id === config.id ? config : c))
@@ -199,9 +207,10 @@ export const createConfigSlice: StateCreator<AcpState, [], [], ConfigSliceState>
       await saveAgentConfigsToDisk(next)
     } catch (err) {
       // roll back the in-memory change on persistence failure
-      set({ agentConfigs: list })
+      if (host === getActiveHostId()) set({ agentConfigs: list })
       throw err
     }
+    if (host !== getActiveHostId()) return
     // Invalidate options cache only on identity-changing fields (cmd/args/env).
     // Do not kill warm agents here — that remains deleteAgentConfig's job.
     if (agentConfigIdentityChanged(prev, config)) {

@@ -653,14 +653,18 @@ export function _resetPromptReconcileForTesting(): void {
  */
 export const cancelledChatLaunches = new Set<SessionId>()
 
+// Process-wide unique incarnations prevent a restored host map from accepting
+// an async completion started for the same session id on another host.
+let nextReopenGeneration = 0
+
 export function beginSessionReopen(sessionId: SessionId): number {
-  const generation = (sessionReopenGenerations.get(sessionId) ?? 0) + 1
+  const generation = ++nextReopenGeneration
   sessionReopenGenerations.set(sessionId, generation)
   return generation
 }
 
 export function invalidateSessionReopen(sessionId: SessionId): void {
-  sessionReopenGenerations.set(sessionId, (sessionReopenGenerations.get(sessionId) ?? 0) + 1)
+  sessionReopenGenerations.set(sessionId, ++nextReopenGeneration)
 }
 
 export function isCurrentSessionReopen(sessionId: SessionId, generation: number): boolean {

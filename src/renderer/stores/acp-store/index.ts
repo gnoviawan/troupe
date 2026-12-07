@@ -130,11 +130,12 @@ import { createImportSlice } from './slices/import-sessions'
 import { createLaunchSlice } from './slices/launch'
 import { createMcpSlice } from './slices/mcp'
 import { createMiscSlice } from './slices/misc'
-import { createPromptSlice } from './slices/prompt'
+import { createPromptSlice, scheduleBusyQueueRetry } from './slices/prompt'
 import { reconcilePromptAfterRecovery, resendPendingPrompts } from './slices/prompt-reconcile'
 import {
   createSessionSlice,
   evictClosedSessionTranscript,
+  invalidatePendingHistoryOpens,
   recoverNotedLaunchChats
 } from './slices/session'
 import { createSwitchSlice } from './slices/switch'
@@ -205,7 +206,13 @@ export const useAcpStore = create<AcpState>()((...a) => ({
   ...createImportSlice(...a)
 }))
 
-isolateAcpHostState(useAcpStore)
+isolateAcpHostState(useAcpStore, {
+  suspendHistory: () => {
+    invalidatePendingHistoryOpens()
+    useAcpStore.setState({ openingHistoryIds: {}, restoringChatIds: {} })
+  },
+  resumeBusyRetry: (id) => scheduleBusyQueueRetry(useAcpStore.setState, id)
+})
 
 setLiveLaunchSessionLookup((sessionId) => {
   const state = useAcpStore.getState()
