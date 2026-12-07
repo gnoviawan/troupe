@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
-import { hostStorageKey, onHostChange } from '@/lib/host-context'
+import { hostKey, hostStorageKey, onHostChange } from '@/lib/host-context'
 
 /** Most chats kept; the one seen longest ago drops first. */
 export const MAX_SEEN_SESSIONS = 200
@@ -13,6 +13,40 @@ interface ChangesSeenState {
   /** Chat ids, oldest first. Object key order is not reliable for numeric-like ids. */
   order: string[]
   markSeen: (sessionId: string, fingerprint: string) => void
+}
+
+const memoryFallbacks = new Map<string, string>()
+const hostStorage = {
+  getItem(key: string): string | null {
+    const scoped = hostKey(key)
+    const fallback = memoryFallbacks.get(scoped)
+    if (fallback !== undefined) return fallback
+    try {
+      const raw = localStorage.getItem(hostStorageKey(localStorage, key))
+      if (raw !== null) JSON.parse(raw)
+      return raw
+    } catch {
+      // Returning no persisted state lets merge clear the previous host's maps.
+      return null
+    }
+  },
+  setItem(key: string, value: string): void {
+    const scoped = hostKey(key)
+    try {
+      localStorage.setItem(hostStorageKey(localStorage, key), value)
+      memoryFallbacks.delete(scoped)
+    } catch {
+      memoryFallbacks.set(scoped, value)
+    }
+  },
+  removeItem(key: string): void {
+    memoryFallbacks.delete(hostKey(key))
+    try {
+      localStorage.removeItem(hostStorageKey(localStorage, key))
+    } catch {
+      // Storage denial must not prevent in-memory updates.
+    }
+  }
 }
 
 /**
@@ -47,11 +81,7 @@ export const useChangesSeenStore = create<ChangesSeenState>()(
         order: [],
         ...(persisted as object)
       }),
-      storage: createJSONStorage(() => ({
-        getItem: (key) => localStorage.getItem(hostStorageKey(localStorage, key)),
-        setItem: (key, value) => localStorage.setItem(hostStorageKey(localStorage, key), value),
-        removeItem: (key) => localStorage.removeItem(hostStorageKey(localStorage, key))
-      })),
+      storage: createJSONStorage(() => hostStorage),
       partialize: (state) => ({ seen: state.seen, order: state.order })
     }
   )

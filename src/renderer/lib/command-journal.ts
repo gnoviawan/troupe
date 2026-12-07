@@ -222,6 +222,8 @@ export function listUnresolvedCommands(now = Date.now()): CommandJournalEntry[] 
 /** Test seam: forget everything, storage included (a fresh page with no history). */
 export function __clearCommandJournalForTesting(): void {
   __resetCommandJournalForTesting()
+  hostFallbacks.clear()
+  legacyMemoryClaimed = getActiveHostId() !== 'local'
   try {
     if (typeof window !== 'undefined') {
       const storage = window.sessionStorage
@@ -235,7 +237,6 @@ export function __clearCommandJournalForTesting(): void {
         }
       }
     }
-    hostFallbacks.clear()
   } catch {
     // Storage unavailable: nothing persisted to clear.
   }
@@ -250,7 +251,16 @@ export function __resetCommandJournalForTesting(): void {
 
 const hostFallbacks = new Map<string, { entries: CommandJournalEntry[]; authoritative: boolean }>()
 let journalHost = getActiveHostId()
+let legacyMemoryClaimed = journalHost !== 'local'
 onHostChange(() => {
+  const nextHost = getActiveHostId()
+  const claimLocal = journalHost === 'local' && nextHost !== 'local' && !legacyMemoryClaimed
+  if (nextHost !== 'local') legacyMemoryClaimed = true
+  if (claimLocal && !hostFallbacks.has(nextHost)) {
+    hostFallbacks.set(nextHost, { entries: memoryEntries, authoritative: memoryAuthoritative })
+    memoryEntries = []
+    memoryAuthoritative = false
+  }
   hostFallbacks.set(journalHost, { entries: memoryEntries, authoritative: memoryAuthoritative })
   journalHost = getActiveHostId()
   const fallback = hostFallbacks.get(journalHost)

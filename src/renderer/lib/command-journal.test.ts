@@ -144,3 +144,22 @@ it('clears every host journal while retaining unrelated session storage', () => 
   expect(listUnresolvedCommands()).toEqual([])
   setActiveHostId('local')
 })
+
+it('claims a denied-storage local journal once for the first identified host', () => {
+  setActiveHostId('local')
+  __clearCommandJournalForTesting()
+  const denied = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new DOMException('denied', 'SecurityError')
+  })
+  const pending = openCommand('close_session', 'c1')
+  setActiveHostId('journal-first-A')
+  expect(findUnresolvedCommand('close_session', 'c1')?.commandId).toBe(pending.commandId)
+  setActiveHostId('journal-next-B')
+  expect(findUnresolvedCommand('close_session', 'c1')).toBeNull()
+  setActiveHostId('local')
+  setActiveHostId('journal-first-A')
+  expect(findUnresolvedCommand('close_session', 'c1')?.commandId).toBe(pending.commandId)
+  denied.mockRestore()
+  setActiveHostId('local')
+  __clearCommandJournalForTesting()
+})

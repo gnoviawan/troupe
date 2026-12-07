@@ -1,17 +1,20 @@
 import { create } from 'zustand'
-import { hostStorageKey, onHostChange } from '@/lib/host-context'
+import { getActiveHostId, hostStorageKey, onHostChange } from '@/lib/host-context'
 
 /** "Not now" hides a suggestion of one project on this device for a day. */
 export const SNOOZE_MS = 24 * 60 * 60 * 1000
 const STORAGE_KEY = 'termul.automation-suggestion-snoozes'
 
 type Snoozes = Record<string, number>
+const memoryFallbacks = new Map<string, Snoozes>()
 
 function snoozeKey(projectId: string, fingerprint: string): string {
   return `${projectId}:${fingerprint}`
 }
 
 function load(): Snoozes {
+  const fallback = memoryFallbacks.get(getActiveHostId())
+  if (fallback) return unexpired(fallback, Date.now())
   try {
     const raw = globalThis.localStorage?.getItem(
       hostStorageKey(globalThis.localStorage, STORAGE_KEY)
@@ -45,12 +48,14 @@ export const useSuggestionSnoozes = create<SnoozeState>((set) => ({
       const until = unexpired(state.until, now)
       until[snoozeKey(projectId, fingerprint)] = now + SNOOZE_MS
       try {
-        globalThis.localStorage?.setItem(
+        globalThis.localStorage.setItem(
           hostStorageKey(globalThis.localStorage, STORAGE_KEY),
           JSON.stringify(until)
         )
+        memoryFallbacks.delete(getActiveHostId())
       } catch {
-        // Storage full or blocked: the snooze still holds for this session.
+        // Retain the failed write when another host becomes active.
+        memoryFallbacks.set(getActiveHostId(), until)
       }
       return { until }
     })

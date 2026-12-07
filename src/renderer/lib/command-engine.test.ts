@@ -547,3 +547,57 @@ it('parks an awaited retry until its original host is active', async () => {
   setActiveHostId('local')
   vi.useRealTimers()
 })
+
+it('adopts commands opening the first authenticated connection exactly once', async () => {
+  setActiveHostId('local')
+  __resetCommandEngineForTesting()
+  const frames: string[] = []
+  const result = await runCommand({
+    kind: 'close_session',
+    entityKey: 'first-c1',
+    delaysMs: [0],
+    send: async () => {
+      if (frames.length === 0) {
+        setActiveHostId('first-auth-A')
+        frames.push(getActiveHostId())
+        throw drop()
+      }
+      frames.push(getActiveHostId())
+      return 'closed-A'
+    }
+  })
+  expect(result.result).toBe('closed-A')
+  expect(frames).toEqual(['first-auth-A', 'first-auth-A'])
+  expect(getCommandState(result.commandId)?.phase).toBe('accepted')
+  setActiveHostId('first-auth-B')
+  expect(getCommandState(result.commandId)).toBeUndefined()
+  setActiveHostId('local')
+  __resetCommandEngineForTesting()
+})
+
+it('adopts a detached command when the first handshake identifies its host', async () => {
+  vi.useFakeTimers()
+  setActiveHostId('local')
+  __resetCommandEngineForTesting()
+  const frames: string[] = []
+  beginDetachedCommand({
+    scope: 'c1',
+    commandId: 'initial-turn',
+    kind: 'send_prompt',
+    entityKey: 'c1',
+    resend: async () => {
+      frames.push(getActiveHostId())
+    },
+    onResult: () => {},
+    onDefiniteFailure: () => {}
+  })
+  setActiveHostId('detached-first-A')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(frames).toEqual(['detached-first-A'])
+  setActiveHostId('detached-next-B')
+  resendDetached()
+  expect(frames).toEqual(['detached-first-A'])
+  setActiveHostId('local')
+  __resetCommandEngineForTesting()
+  vi.useRealTimers()
+})

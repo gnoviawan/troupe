@@ -214,7 +214,8 @@ function dropSuperseded(kind: string, entityKey: string, keep: string): void {
  * the command (the next try mints a new id).
  */
 export async function runCommand<T>(options: RunCommandOptions<T>): Promise<CommandRun<T>> {
-  const runHost = getActiveHostId()
+  const runHost = { id: getActiveHostId() }
+  activeRunOrigins.add(runHost)
   const runSet = activeRuns
   const { commandId, reused } = claimCommandId(
     options.kind,
@@ -226,6 +227,7 @@ export async function runCommand<T>(options: RunCommandOptions<T>): Promise<Comm
     return await runClaimed(options, commandId, reused, runHost)
   } finally {
     runSet.delete(commandId)
+    activeRunOrigins.delete(runHost)
   }
 }
 
@@ -233,7 +235,7 @@ async function runClaimed<T>(
   options: RunCommandOptions<T>,
   commandId: string,
   reused: boolean,
-  runHost: string
+  runHost: { id: string }
 ): Promise<CommandRun<T>> {
   const { kind, entityKey } = options
   const delays = options.delaysMs ?? AWAITED_RESEND_DELAYS_MS
@@ -247,7 +249,7 @@ async function runClaimed<T>(
   })
   let visibleAt: number | undefined
   for (let attempt = 0; ; attempt++) {
-    if (getActiveHostId() !== runHost) await waitForHost(runHost)
+    if (getActiveHostId() !== runHost.id) await waitForHost(runHost.id)
     state = setState({ ...state, phase: 'pending', attempts: state.attempts + 1 })
     try {
       const result = await options.send({
@@ -256,7 +258,7 @@ async function runClaimed<T>(
           visibleAt = value
         }
       })
-      if (getActiveHostId() !== runHost) await waitForHost(runHost)
+      if (getActiveHostId() !== runHost.id) await waitForHost(runHost.id)
       resolveState({ ...state, ...(visibleAt !== undefined ? { visibleAt } : {}) }, 'accepted')
       dropSuperseded(kind, entityKey, commandId)
       return {
@@ -266,7 +268,7 @@ async function runClaimed<T>(
         ...(visibleAt !== undefined ? { visibleAt } : {})
       }
     } catch (error) {
-      if (getActiveHostId() !== runHost) await waitForHost(runHost)
+      if (getActiveHostId() !== runHost.id) await waitForHost(runHost.id)
       if (errorCode(error) === COMMAND_ACCEPTED_CODE) {
         resolveState(state, 'accepted')
         if (options.acceptedWithoutResult) {
@@ -343,13 +345,28 @@ const hostCommands = new Map<
   }
 >()
 let commandHost = getActiveHostId()
+let initialHostClaimed = commandHost !== 'local'
+const activeRunOrigins = new Set<{ id: string }>()
 onHostChange(() => {
   for (const cmd of detached.values()) {
     clearTimeout(cmd.timer)
     cmd.timer = undefined
   }
   hostCommands.set(commandHost, { states: commandStates, runs: activeRuns, detached })
-  commandHost = getActiveHostId()
+  const nextHost = getActiveHostId()
+  if (commandHost === 'local' && nextHost !== 'local' && !initialHostClaimed) {
+    // Authentication identifies the host of commands already opening the connection.
+    if (!hostCommands.has(nextHost)) {
+      hostCommands.set(nextHost, { states: commandStates, runs: activeRuns, detached })
+      hostCommands.delete('local')
+      for (const cmd of detached.values()) cmd.hostId = nextHost
+      for (const origin of activeRunOrigins) {
+        if (origin.id === 'local') origin.id = nextHost
+      }
+    }
+  }
+  if (nextHost !== 'local') initialHostClaimed = true
+  commandHost = nextHost
   const saved = hostCommands.get(commandHost)
   commandStates = saved?.states ?? new Map()
   activeRuns = saved?.runs ?? new Set()
@@ -564,6 +581,7 @@ export function recheckDetached(scope: string): boolean {
 
 /** Test-only: forget every command and cancel every timer. */
 export function __resetCommandEngineForTesting(): void {
+  initialHostClaimed = getActiveHostId() !== 'local'
   for (const cmd of detached.values()) clearTimeout(cmd.timer)
   for (const saved of hostCommands.values()) {
     for (const cmd of saved.detached.values()) clearTimeout(cmd.timer)
