@@ -239,8 +239,6 @@ fn secrets_are_redacted_from_debug_output() {
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
-    use std::os::unix::fs::PermissionsExt;
-
     use super::super::native_file::{self, FileDeviceStore};
     use super::*;
 
@@ -251,8 +249,12 @@ mod native {
         let record = generate_device_key().unwrap();
         store.save("host", &record);
         assert_eq!(store.load("host"), Some(record));
-        let mode = std::fs::metadata(store.file()).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o600);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(store.file()).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
         store.clear("host");
         assert_eq!(store.load("host"), None);
     }
