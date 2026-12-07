@@ -5,7 +5,7 @@
 //   bun run test src/a.test.ts           only the given files
 //   bun run test --seed=123              reproduce a run's test order
 import { existsSync, mkdirSync, mkdtempSync, renameSync } from 'node:fs'
-import { availableParallelism, tmpdir } from 'node:os'
+import { availableParallelism, homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { listTestFiles } from './ci/test-files'
 
@@ -24,18 +24,18 @@ const INTEGRITY: Record<string, string> = {
     'sha512-tekkM05MRHeosfwWD26hKJ1c9HB4qmQqQkjPfBQhFAljPoA1hj5N5YqPSNYtgRWn69tPJv7mnnzyDJLE3gLOyQ=='
 }
 
+function canaryCacheRoot(): string {
+  const globalBunCache =
+    process.env.BUN_INSTALL_CACHE_DIR ?? join(homedir(), '.bun', 'install', 'cache')
+  if (existsSync(globalBunCache)) return join(globalBunCache, 'bun-canary')
+  return join(import.meta.dir, '..', 'node_modules', '.cache', 'bun-canary')
+}
+
 export async function canaryBun(): Promise<string> {
   const platform = `${process.platform === 'win32' ? 'windows' : process.platform}-${process.arch === 'arm64' ? 'aarch64' : process.arch}`
   const integrity = INTEGRITY[platform]
   if (!integrity) throw new Error(`no pinned Bun canary for ${platform}`)
-  const dir = join(
-    import.meta.dir,
-    '..',
-    'node_modules',
-    '.cache',
-    'bun-canary',
-    `${VERSION}-${platform}`
-  )
+  const dir = join(canaryCacheRoot(), `${VERSION}-${platform}`)
   const bin = join(dir, 'package', 'bin', process.platform === 'win32' ? 'bun.exe' : 'bun')
   if (existsSync(bin)) return bin
 
