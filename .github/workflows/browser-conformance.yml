@@ -33,7 +33,7 @@ concurrency:
 
 jobs:
   conformance-linux:
-    name: Clippy, tests and conformance (Linux)
+    name: Clippy and conformance (Linux)
     uses: ./.github/workflows/browser-conformance-run.yml
     permissions:
       contents: read
@@ -42,7 +42,7 @@ jobs:
       os_name: Linux
 
   conformance-macos:
-    name: Clippy, tests and conformance (macOS)
+    name: Clippy and conformance (macOS)
     # workflow_call has no draft flag, so a caller still runs this job.
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     uses: ./.github/workflows/browser-conformance-run.yml
@@ -53,7 +53,7 @@ jobs:
       os_name: macOS
 
   conformance-windows:
-    name: Clippy, tests and conformance (Windows)
+    name: Clippy and conformance (Windows)
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     uses: ./.github/workflows/browser-conformance-run.yml
     permissions:

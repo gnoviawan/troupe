@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Installs the wasm-bindgen CLI matching the version pinned in Cargo.lock.
-# Reuses an existing binary in PATH, downloads the SHA-256-verified Linux x64
-# musl release tarball when available, and falls back to cargo install.
 set -euo pipefail
 
 lockfile="${1:-Cargo.lock}"
@@ -32,7 +29,11 @@ if [ -n "$expected_sha" ]; then
   tmp="$(mktemp -d)"
   trap 'rm -rf "$tmp"' EXIT
   slug="wasm-bindgen-${version}-x86_64-unknown-linux-musl"
-  url="${WASM_BINDGEN_RELEASE_BASE:-https://github.com/wasm-bindgen/wasm-bindgen/releases/download}/${version}/${slug}.tar.gz"
+  release_base="${WASM_BINDGEN_RELEASE_BASE:-https://github.com/wasm-bindgen/wasm-bindgen/releases/download}"
+  case "$release_base" in
+    file://*) expected_sha="${WASM_BINDGEN_TEST_SHA256:-$expected_sha}" ;;
+  esac
+  url="${release_base}/${version}/${slug}.tar.gz"
   if curl -fsSL "$url" -o "$tmp/wb.tar.gz" &&
      echo "${expected_sha}  $tmp/wb.tar.gz" | sha256sum -c - >/dev/null 2>&1; then
     tar -xzf "$tmp/wb.tar.gz" -C "$tmp"

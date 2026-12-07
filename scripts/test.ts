@@ -1,6 +1,6 @@
 // Runs the frontend tests on a pinned Bun canary. Stable Bun lacks the jsdom
-// environment, --parallel and --files-from. The canary is downloaded once into
-// node_modules/.cache and checked against its npm sha512 integrity.
+// environment, --parallel and --files-from. The canary is cached once and
+// checked against its npm sha512 integrity.
 //   bun run test                         every test file (scripts/ci/test-files.ts)
 //   bun run test src/a.test.ts           only the given files
 //   bun run test --seed=123              reproduce a run's test order

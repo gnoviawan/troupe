@@ -1,4 +1,3 @@
-# Maintainer-only tooling and test suites are not part of the shipped app.
 name: termul-codeql
 paths-ignore:
   - landing/scripts/sync-contributors.ts

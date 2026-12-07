@@ -25,7 +25,7 @@ env:
 
 jobs:
   conformance:
-    name: Clippy, tests and conformance (${{ inputs.os_name }})
+    name: Clippy and conformance (${{ inputs.os_name }})
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 60
     steps:
@@ -69,7 +69,6 @@ jobs:
           workspaces: src-tauri
           shared-key: ${{ runner.os == 'Windows' && 'rust-windows-check' || 'rust-checks' }}
           cache-on-failure: true
-          # Linux and Windows restore the dev cache saved by pr-validation.yml.
           save-if: ${{ github.ref == 'refs/heads/dev' && runner.os == 'macOS' }}
 
       - name: Cargo clippy

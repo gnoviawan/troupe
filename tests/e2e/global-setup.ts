@@ -32,10 +32,10 @@ export default async function globalSetup(_config: FullConfig): Promise<() => Pr
   const serverBinary = resolveServerBinary(repoRoot, serverBinaryName())
 
   if (!existsSync(serverBinary)) {
-    throw new Error(
-      `troupe-server binary missing at ${serverBinary}.\n` +
-        'Build it first: cargo build --release --bin troupe-server --features standalone-server'
-    )
+    const buildCmd = process.env.TROUPE_SERVER_BIN?.trim()
+      ? 'cargo build --bin troupe-server --features standalone-server'
+      : 'cargo build --release --bin troupe-server --features standalone-server'
+    throw new Error(`troupe-server binary missing at ${serverBinary}.\nBuild it first: ${buildCmd}`)
   }
   const distWeb = join(repoRoot, 'dist-web', 'index.html')
   if (!existsSync(distWeb)) {

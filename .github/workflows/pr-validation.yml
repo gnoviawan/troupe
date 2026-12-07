@@ -80,6 +80,7 @@ jobs:
 
           is_web_windows_relevant() {
             case "$1" in
+              src|src/*|public|public/*) return 0 ;;
               package.json|bun.lock) return 0 ;;
               vite.config.ts|vite.config.web.ts|vite.config.tauri.ts) return 0 ;;
               tsconfig.json|tsconfig.*.json) return 0 ;;
@@ -148,10 +149,6 @@ jobs:
       - name: Run checks
         run: bun scripts/ci/checks.ts
 
-  # bun test on a pinned canary (scripts/test.ts), split into 4 balanced shards
-  # so a push does not claim 12 of the account's 20 concurrent runner slots.
-  # Every shard computes the same partition, checks that it covers each test
-  # file once, and checks that its junit report has exactly its own files.
   test:
     name: Test (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
@@ -370,8 +367,6 @@ jobs:
         with:
           workspaces: src-tauri
           shared-key: rust-checks
-          # Restores the dev cache saved by rust-checks instead of storing a
-          # duplicate 1.75 GB Linux dependency entry against the 10 GB repo cap.
           save-if: false
 
       - name: Setup Bun
@@ -400,8 +395,6 @@ jobs:
         working-directory: src-tauri
         run: cargo build --bin troupe-server --features standalone-server,rune-web
 
-      # `--lib --tests` checks `#[cfg(feature = "rune-web")]` unit tests too,
-      # without linking a second 6,100-test executable when no wasm bundle is on disk.
       - name: Clippy troupe-server and rune-web tests
         working-directory: src-tauri
         run: cargo clippy --lib --bin troupe-server --tests --features standalone-server,rune-web -- -D warnings

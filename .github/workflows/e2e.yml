@@ -84,7 +84,6 @@ jobs:
         with:
           workspaces: src-tauri
           shared-key: rust-checks
-          # Restores the dev cache saved by pr-validation.yml's rust-checks job.
           save-if: false
 
       - name: Setup Bun
@@ -95,8 +94,6 @@ jobs:
       - name: Install Bun dependencies
         run: bun install --frozen-lockfile
 
-      # `troupe-server` serves dist-web/ from disk via ServeDir, and
-      # tests/e2e/global-setup.ts refuses to start without it.
       - name: Build web client (dist-web/)
         run: bun run build:web
 
