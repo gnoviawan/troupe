@@ -1157,20 +1157,34 @@ impl AcpManager {
             Err(err) => err,
         };
 
-        if !first_err.shutdown_refused
-            && npx_selfheal::heal_npx_cache(&config, &first_err.diagnostic).is_some()
-        {
-            return match self
-                .spawn_attempt(config, host_auth_ready, sinks, command_id)
-                .await
+        if !first_err.shutdown_refused && npx_selfheal::is_npx_command(&config.command) {
+            let heal_config = config.clone();
+            let heal_diagnostic = first_err.diagnostic;
+            let healed = match tokio::task::spawn_blocking(move || {
+                npx_selfheal::heal_npx_cache(&heal_config, &heal_diagnostic)
+            })
+            .await
             {
-                Ok(outcome) => Ok(outcome),
-                Err(retry_err) => Err(npx_selfheal::preserve_first_stderr_tail(
-                    retry_err.message,
-                    &retry_err.stderr_tail,
-                    &first_err.stderr_tail,
-                )),
+                Ok(outcome) => outcome,
+                Err(error) => {
+                    log::warn!("[acp] npx self-heal task failed: {error}");
+                    None
+                }
             };
+
+            if healed.is_some() {
+                return match self
+                    .spawn_attempt(config, host_auth_ready, sinks, command_id)
+                    .await
+                {
+                    Ok(outcome) => Ok(outcome),
+                    Err(retry_err) => Err(npx_selfheal::preserve_first_stderr_tail(
+                        retry_err.message,
+                        &retry_err.stderr_tail,
+                        &first_err.stderr_tail,
+                    )),
+                };
+            }
         }
 
         Err(first_err.message)
