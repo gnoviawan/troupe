@@ -127,7 +127,7 @@ fn offline_mutation_with_lock_held_fails_with_literal_message() {
     let (code, out, err) = run_cli(&["approve", "dev-one", "--state-dir", &state]);
     assert_eq!(code, ExitCode::from(1));
     assert_eq!(out, "");
-    assert_eq!(err, format!("{OFFLINE_LOCK_BUSY_MESSAGE}\n"));
+    assert_eq!(err, "cannot mutate devices offline: another process holds the device registry lock; stop the other Troupe host and retry\n");
     assert_no_secret_material(&err);
 }
 
