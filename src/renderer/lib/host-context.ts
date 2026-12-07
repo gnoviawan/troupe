@@ -48,8 +48,9 @@ export async function migrateHostStorage(
     const owner = storage.getItem(claim)
     if (owner !== null && owner !== hostId) return
     const legacy = storage.getItem(key)
-    if (legacy === null || storage.getItem(target) !== null) return
+    if (legacy === null) return
     storage.setItem(claim, hostId)
+    if (storage.getItem(target) !== null) return
     storage.setItem(target, legacy)
     if (storage.getItem(target) === legacy && storage.getItem(key) === legacy)
       storage.removeItem(key)
