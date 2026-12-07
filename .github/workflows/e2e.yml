@@ -1,7 +1,7 @@
 name: E2E
 
-# Runs the Playwright suite in tests/e2e. It drives a release `troupe-server`
-# and the built web client against a fake ACP agent (tests/e2e/fake-longrun-agent.ts),
+# Runs the Playwright suite in tests/e2e. It drives `troupe-server` and the
+# built web client against a fake ACP agent (tests/e2e/fake-longrun-agent.ts),
 # so it covers spawn, prompt streaming, permissions, elicitations, crash
 # recovery and reconnect without a network LLM or credentials.
 #
@@ -14,7 +14,7 @@ name: E2E
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [main, develop, dev]
     paths:
       - '.github/workflows/e2e.yml'
@@ -47,6 +47,9 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -54,8 +57,9 @@ concurrency:
 jobs:
   e2e:
     name: Playwright e2e (troupe-server)
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-22.04
-    timeout-minutes: 75
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -79,9 +83,9 @@ jobs:
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
-          cache-on-failure: true
-          # PR-scoped caches are invisible to other PRs and crowd the 10 GB cap.
-          save-if: ${{ github.ref == 'refs/heads/dev' }}
+          shared-key: src-tauri
+          # Restores the dev cache saved by pr-validation.yml's rust-checks job.
+          save-if: false
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
@@ -91,32 +95,31 @@ jobs:
       - name: Install Bun dependencies
         run: bun install --frozen-lockfile
 
-      # The web bundle must exist before the release build so rust-embed
-      # embeds it, and tests/e2e/global-setup.ts refuses to start without it.
+      # `troupe-server` serves dist-web/ from disk via ServeDir, and
+      # tests/e2e/global-setup.ts refuses to start without it.
       - name: Build web client (dist-web/)
         run: bun run build:web
 
       - name: Assert dist-web/index.html exists
         run: test -f dist-web/index.html && test -s dist-web/index.html
 
-      # A release build without the figcraft canvas bundle fails to compile
-      # (canvas_bundle_missing in src-tauri/build.rs), so fetch it as
-      # release.yml does.
+      # rust-embed serves canvas/bundle/ from disk in debug builds.
       - name: Check figcraft pin
         run: bun scripts/canvas/check-figcraft-pin.mjs
 
       - name: Fetch and verify figcraft bundle (canvas/bundle/)
         run: bun scripts/canvas/fetch-figcraft-bundle.mjs
 
-      - name: Build troupe-server (release)
+      - name: Build troupe-server
         working-directory: src-tauri
-        run: cargo build --release --bin troupe-server --features standalone-server
+        run: cargo build --bin troupe-server --features standalone-server
 
       - name: Install Playwright Chromium
         run: bun run playwright install --with-deps chromium
 
       - name: Run e2e suite
         env:
+          TROUPE_SERVER_BIN: src-tauri/target/debug/troupe-server
           E2E_SPECS: ${{ inputs.specs || 'agent-survival crash-recovery elicitation switch-responsiveness web-reopen-live-turn-tool-cards composer-at-menu subagent-history automation-canvas-edit automation-run-overlay' }}
           # These seven tests fail on dev for reasons outside the harness. In four of
           # them a project switch opens the Project Settings dialog, which then
