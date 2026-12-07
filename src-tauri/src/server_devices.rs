@@ -374,6 +374,12 @@ fn read_control_discovery(state_dir: &Path) -> Result<Option<ControlDiscovery>, 
             path.display()
         ));
     }
+    if discovery.pid == 0 {
+        return Err(format!(
+            "server control discovery at {} is corrupt",
+            path.display()
+        ));
+    }
     Ok(Some(discovery))
 }
 
@@ -432,7 +438,16 @@ async fn control_call(
         Err(_) => return ControlAttempt::Unavailable,
     };
     match serde_json::from_slice::<ControlReply>(&bytes) {
-        Ok(reply) if reply.code.as_deref() == Some(HOST_LOCAL_REQUIRED_CODE) => {
+        Ok(reply)
+            if matches!(
+                reply.code.as_deref(),
+                Some(HOST_LOCAL_REQUIRED_CODE) | Some("UNAUTHORIZED")
+            ) =>
+        {
+            // A host-local refusal (or an older server's outer bearer-gate
+            // refusal) is not a device-management answer. Keep probing, then
+            // use the locked offline path rather than mistaking transport
+            // admission for a registry refusal.
             ControlAttempt::Unavailable
         }
         Ok(reply) => ControlAttempt::Reply(reply),

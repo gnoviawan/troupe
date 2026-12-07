@@ -119,7 +119,7 @@ fn offline_list_json_output_for_fixture_registry_is_literal() {
 fn offline_mutation_with_lock_held_fails_with_literal_message() {
     let dir = fixture_dir();
     let mut held = DataLocks::new();
-    held.lock_dir(dir.path()).unwrap();
+    held.lock_dir(&dir.path().join("remote")).unwrap();
     let state = dir.path().to_string_lossy().to_string();
     let (code, out, err) = run_cli(&["approve", "dev-one", "--state-dir", &state]);
     assert_eq!(code, ExitCode::from(1));

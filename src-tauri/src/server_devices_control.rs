@@ -42,7 +42,7 @@ pub(crate) fn is_control_path(path: &str) -> bool {
     CONTROL_PATHS.contains(&path)
 }
 
-const HOST_LOCAL_REQUIRED_CODE: &str = "HOST_LOCAL_REQUIRED";
+pub(crate) const HOST_LOCAL_REQUIRED_CODE: &str = "HOST_LOCAL_REQUIRED";
 const HOST_LOCAL_REQUIRED_MESSAGE: &str =
     "device management requires the owner-only host-local credential from a direct loopback connection";
 
