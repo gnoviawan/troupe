@@ -470,3 +470,15 @@ fn forwarded_peer_write_and_enrollment_matrix() {
         assert_eq!(token_access(peer, flags, RemotePolicy::Unrestricted), access);
     }
 }
+
+#[test]
+fn desktop_access_controls_proxied_write_admission() {
+    use crate::remote::RemoteAccess;
+    let mut headers = HeaderMap::new();
+    headers.insert("cf-connecting-ip", "127.0.0.1".parse().unwrap());
+    let peer = effective_peer("127.0.0.1:1234".parse().unwrap(), &headers);
+    for (access, expected) in [(RemoteAccess::FullControl, true), (RemoteAccess::ViewOnly, false)] {
+        let flags = flags(access.allows_writes(), !access.allows_writes());
+        assert_eq!(write_decision_with_policy(peer, flags, RemotePolicy::Unrestricted, false).is_allowed(), expected);
+    }
+}
