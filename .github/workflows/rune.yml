@@ -808,6 +808,10 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: bash scripts/rune/package-nightly.sh desktop "$VERSION" "$TARGET" part/troupe-rune part/troupe-server out
 
+      - name: Check troupe-rune.exe (GUI subsystem, icon resource)
+        if: runner.os == 'Windows'
+        run: node scripts/rune/check-windows-exe.mjs part/troupe-rune.exe
+
       - name: Pack (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
