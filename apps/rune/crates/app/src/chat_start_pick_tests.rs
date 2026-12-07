@@ -210,7 +210,7 @@ fn a_restored_pick_stored_by_its_base_menu_is_checked_once_the_branches_load() {
 }
 
 /// While the chat starts again elsewhere, a drop or a late picker result adds nothing the
-/// replacement would then clear unsent.
+/// replacement would then clear unsent, and says so.
 #[test]
 fn a_pending_restart_takes_no_attachments() {
     let mut s = empty_chat("/w/alpha");
@@ -219,6 +219,8 @@ fn a_pending_restart_takes_no_attachments() {
     assert!(s.composer_locked(&host()));
     s.attach_files(&host(), vec![crate::composer_attach::ReadFile { name: "a.md".into(), mime: None, size: 2, bytes: b"hi".to_vec() }]);
     assert!(s.draft(&host()).is_some_and(|d| d.attachments.is_empty()));
+    let toasts: Vec<(String, Option<String>)> = s.toasts.visible().iter().map(|t| (t.title.clone(), t.description.clone())).collect();
+    assert!(toasts.iter().any(|(_, d)| d.as_deref() == Some("Add the file again once it opens.")), "the refusal is visible: {toasts:?}");
 }
 
 /// The replacement agent takes no images: the chat's image is linked by path, and the send

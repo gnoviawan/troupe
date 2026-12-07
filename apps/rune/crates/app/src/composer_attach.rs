@@ -169,6 +169,18 @@ impl State {
         }
     }
 
+    /// A file read or pick that lands while its empty chat starts again elsewhere: the send it
+    /// would join already went, so say so rather than drop it unseen.
+    fn refused_while_restarting(&mut self, host: &Host) -> bool {
+        let Host::Chat(session) = host else { return false };
+        if !self.restart_pending(session) {
+            return false;
+        }
+        log::info!("[composer] a file arrived while its chat starts again; refused");
+        self.toasts.push(self.now, ui::overlay::ToastKind::Info, crate::launch::STILL_STARTING, Some("Add the file again once it opens."));
+        true
+    }
+
     /// The composer a late file read or pick for `host` belongs in: an empty chat that started
     /// again elsewhere hands its composer to its replacement.
     fn live_host(&self, host: &Host) -> Host {
@@ -185,6 +197,9 @@ impl State {
     /// else a temp file linked by path on the desktop; the web refuses it.
     pub(crate) fn attach_pasted(&mut self, host: &Host, bytes: &[u8]) {
         let host = &self.live_host(host);
+        if self.refused_while_restarting(host) {
+            return;
+        }
         if self.composer_locked(host) {
             return;
         }
@@ -206,6 +221,9 @@ impl State {
     /// `addFiles`: files read by bytes (the web's input and drops, pastes).
     pub(crate) fn attach_files(&mut self, host: &Host, files: Vec<ReadFile>) {
         let host = &self.live_host(host);
+        if self.refused_while_restarting(host) {
+            return;
+        }
         if self.composer_locked(host) || files.is_empty() {
             return;
         }
@@ -266,6 +284,9 @@ impl State {
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn attach_paths(&mut self, host: &Host, paths: &[PathBuf]) {
         let host = &self.live_host(host);
+        if self.refused_while_restarting(host) {
+            return;
+        }
         if self.composer_locked(host) {
             return;
         }
