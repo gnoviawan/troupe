@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { hostStorageReady, setActiveHostId } from '@/lib/host-context'
 import { Store } from '@/lib/tauri-stubs/plugin-store'
 
 describe('plugin-store localStorage stub', () => {
@@ -133,4 +134,61 @@ describe('plugin-store localStorage stub', () => {
     expect(await ab.get<string>('k')).toBe('from-ab')
     expect(await ab.keys()).toEqual(['k'])
   })
+})
+
+it('uses literal host keys even for a store retained across switches', async () => {
+  localStorage.clear()
+  const store = await Store.load('chat.json')
+  setActiveHostId('A')
+  await store.set('c1', 'A transcript')
+  setActiveHostId('B')
+  expect(await store.get('c1')).toBeUndefined()
+  await store.set('c1', 'B transcript')
+  expect(localStorage.getItem('troupe-host:A:termul-store:chat.json::c1')).toBe('"A transcript"')
+  expect(localStorage.getItem('troupe-host:B:termul-store:chat.json::c1')).toBe('"B transcript"')
+  setActiveHostId('A')
+  expect(await store.get('c1')).toBe('A transcript')
+  setActiveHostId('local')
+  localStorage.clear()
+})
+
+it('clears owned legacy entries without copying and preserves another owner', async () => {
+  localStorage.clear()
+  setActiveHostId('A')
+  localStorage.setItem('troupe-legacy-host', 'A')
+  localStorage.setItem('termul-store:chat.json::c1', '"old"')
+  const store = await Store.load('chat.json')
+  await store.clear()
+  expect(localStorage.getItem('termul-store:chat.json::c1')).toBeNull()
+  localStorage.setItem('termul-store:chat.json::c1', '"other"')
+  setActiveHostId('B')
+  await store.clear()
+  expect(localStorage.getItem('termul-store:chat.json::c1')).toBe('"other"')
+  setActiveHostId('local')
+  localStorage.clear()
+})
+
+it('enumerates migrated legacy values and deletes the host entry', async () => {
+  const locks = navigator.locks
+  Object.defineProperty(navigator, 'locks', {
+    configurable: true,
+    value: {
+      request: async (_name: string, callback: () => void) => callback()
+    }
+  })
+  localStorage.clear()
+  setActiveHostId('A')
+  localStorage.setItem('troupe-legacy-host', 'A')
+  localStorage.setItem('termul-store:chat.json::c1', '"legacy"')
+  await hostStorageReady()
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: locks })
+  const store = await Store.load('chat.json')
+  expect(await store.keys()).toEqual(['c1'])
+  expect(await store.entries()).toEqual([['c1', 'legacy']])
+  localStorage.setItem('troupe-host:A:termul-store:chat.json::c1', '"newer"')
+  await store.delete('c1')
+  expect(await store.get('c1')).toBeUndefined()
+  expect(localStorage.getItem('termul-store:chat.json::c1')).toBeNull()
+  setActiveHostId('local')
+  localStorage.clear()
 })

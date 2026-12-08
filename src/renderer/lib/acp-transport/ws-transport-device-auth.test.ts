@@ -15,6 +15,7 @@ vi.mock('../device-credential-store', () => ({
 vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn() }))
 vi.mock('@/lib/web-auth-gate', () => ({
   flagDeviceAuthenticated: vi.fn(),
+  flagDeviceRejected: vi.fn(),
   flagDeviceWaiting: vi.fn(),
   flagWebAuthUnauthorized: vi.fn(),
   getWebAuthGateState: () => ({ status: 'ok', submitting: false })
@@ -431,5 +432,73 @@ describe('WsAcpTransport device challenge wire order', () => {
     expect((transport as unknown as { tokenHalted: boolean }).tokenHalted).toBe(true)
     expect(socket().sent).toEqual([])
     transport.dispose()
+  })
+
+  it('cancelPendingDevice invalidates the in-flight approval poll so a new connection is never polled or disrupted', async () => {
+    deviceApproval = 'pending'
+    ScriptSocket.openScript = [{ type: 'events', events: [authRequiredFrame, authChallengeFrame] }]
+    const transport = new WsAcpTransport({
+      url: 'ws://test/ws',
+      WebSocketImpl: ScriptSocket as unknown as typeof WebSocket,
+      savedHost: null
+    })
+    const initialConnect = transport.connect().catch((error: unknown) => error)
+    try {
+      await until(() => vi.mocked(flagDeviceWaiting).mock.calls.length > 0)
+      await until(() => socket(0).sent.some((frame) => frame.type === 'get_auth_status'))
+
+      await transport.cancelPendingDevice()
+      await initialConnect
+      expect(credentialRecords.has('host-a')).toBe(false)
+
+      // Open a replacement approved connection on the SAME singleton transport.
+      deviceApproval = 'approved'
+      ScriptSocket.statusApprovals = ['approved']
+      await transport.connect()
+      expect(ScriptSocket.instances).toHaveLength(2)
+      expect(socket(1).readyState).toBe(1)
+      expect(transport.getConnectionState()).toBe('connected')
+
+      // Wait past the 1s poll interval; the cancelled poller must do nothing on the replacement socket.
+      await new Promise((resolve) => setTimeout(resolve, 1250))
+
+      expect(socket(1).sent.filter((frame) => frame.type === 'get_auth_status')).toEqual([])
+      expect(socket(1).readyState).toBe(1)
+      expect(transport.getConnectionState()).toBe('connected')
+    } finally {
+      transport.dispose()
+      await initialConnect
+    }
+  })
+
+  it('cancelPendingDevice forgets only the current host pending credential and preserves other hosts', async () => {
+    const otherHostRecord = {
+      deviceId: 'other-device',
+      credential: 'other-cred',
+      publicSpki: 'other-pk'
+    }
+    credentialRecords.set('host-b', otherHostRecord)
+
+    deviceApproval = 'pending'
+    ScriptSocket.openScript = [{ type: 'events', events: [authRequiredFrame, authChallengeFrame] }]
+    const transport = new WsAcpTransport({
+      url: 'ws://test/ws',
+      WebSocketImpl: ScriptSocket as unknown as typeof WebSocket,
+      savedHost: null
+    })
+    const initialConnect = transport.connect().catch((error: unknown) => error)
+    try {
+      await until(() => vi.mocked(flagDeviceWaiting).mock.calls.length > 0)
+      expect(credentialRecords.has('host-a')).toBe(true)
+
+      await transport.cancelPendingDevice()
+      await initialConnect
+
+      expect(credentialRecords.has('host-a')).toBe(false)
+      expect(credentialRecords.get('host-b')).toEqual(otherHostRecord)
+    } finally {
+      transport.dispose()
+      await initialConnect
+    }
   })
 })
