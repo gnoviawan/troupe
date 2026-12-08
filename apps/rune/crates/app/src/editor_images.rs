@@ -27,12 +27,22 @@ pub struct EditorImages {
     stale: RefCell<BTreeSet<String>>,
     /// The active project's folder; local images must sit inside it.
     root: RefCell<Option<String>>,
+    /// The SVG drawing in flight. The web decoder drops a request whose handle died
+    /// before the task runs, so the preview keeps this one until the text changes.
+    svg: RefCell<Option<(String, Image)>>,
 }
 
 impl EditorImages {
     /// The SVG buffer as a drawing (`SvgPreview`'s blob image).
     pub fn raster_svg(&self, text: &str) -> Image {
-        self.cache.svg(text.as_bytes(), 512.0, 2.0)
+        if let Some((held, image)) = &*self.svg.borrow()
+            && held == text
+        {
+            return image.clone();
+        }
+        let image = self.cache.svg(text.as_bytes(), 512.0, 2.0);
+        *self.svg.borrow_mut() = Some((text.to_owned(), image.clone()));
+        image
     }
 
     pub fn new(wake: Waker) -> Rc<Self> {
@@ -43,6 +53,7 @@ impl EditorImages {
             reading: RefCell::default(),
             stale: RefCell::default(),
             root: RefCell::default(),
+            svg: RefCell::default(),
         })
     }
 
