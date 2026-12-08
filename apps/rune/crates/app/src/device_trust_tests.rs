@@ -933,15 +933,34 @@ fn list_error_puts_try_again_inside_the_alert_at_its_right() {
     assert!(retry[0] > alert[0] + alert[2] / 2.0, "{retry:?} right half of {alert:?}");
 }
 
+fn health(rt: &mut Runtime<State>, body: Value) {
+    rt.update_if(move |s, _| {
+        s.about_fetched(crate::settings_server::AboutFetch::TunnelHealth, Ok(body));
+        true
+    });
+    settle(rt);
+}
+
+fn host_remote_writes(rt: &mut Runtime<State>, allow: bool) {
+    rt.update_if(move |s, _| {
+        s.about_fetched(crate::settings_server::AboutFetch::TunnelShare, Ok(json!({ "tunnelRunning": false, "remoteWrites": allow })));
+        true
+    });
+    settle(rt);
+}
+
 #[test]
-fn desktop_full_control_needs_the_host_to_admit_remote_writes() {
+fn desktop_full_control_follows_the_host_remote_writes_setting_not_loopback_admission() {
     let mut s = loaded();
     s.device_trust.now_ms_override = Some(1_700_000_000_000);
     s.first_run.remote_policy = Some("unrestricted".into());
     let mut rt = open_about_runtime(s);
-    assert!(!rt.state.about.host_allows_writes, "fails closed until /health admits writes");
+    assert!(!rt.state.about.host_allows_writes, "fails closed until the host setting is known");
 
-    // Unrestricted policy, remote writes off: pairing works, but only as View only.
+    // Loopback: /health admits this peer's writes, but the host's remote-writes setting is off.
+    health(&mut rt, json!({ "status": "ok", "remotePolicy": "unrestricted", "allowRemoteWrites": true }));
+    host_remote_writes(&mut rt, false);
+    assert!(!rt.state.about.host_allows_writes);
     tap(&mut rt, "device-trust-pair-toggle");
     let (_, payload) = last_call_of(&rt, WsRequestType::PairingCreate).expect("pairing.create sent");
     assert_eq!(payload, json!({ "access": "view-only" }));
@@ -949,30 +968,35 @@ fn desktop_full_control_needs_the_host_to_admit_remote_writes() {
     tap(&mut rt, "device-trust-access-full-control");
     assert_eq!(calls_of(&rt, WsRequestType::PairingCreate).len(), before, "Full control is not offered");
 
-    // /health admits remote writes: Full control becomes a choice.
-    rt.update_if(|s, _| {
-        s.about_fetched(
-            crate::settings_server::AboutFetch::TunnelHealth,
-            Ok(json!({ "status": "ok", "remotePolicy": "unrestricted", "allowRemoteWrites": true })),
-        );
-        true
-    });
-    settle(&mut rt);
+    // A later /health that still admits loopback writes does not unlock Full control.
+    health(&mut rt, json!({ "status": "ok", "remotePolicy": "unrestricted", "allowRemoteWrites": true }));
+    tap(&mut rt, "device-trust-access-full-control");
+    assert_eq!(calls_of(&rt, WsRequestType::PairingCreate).len(), before, "still View only");
+
+    // The host turns remote writes on: Full control becomes a choice.
+    host_remote_writes(&mut rt, true);
     tap(&mut rt, "device-trust-access-full-control");
     let (_, payload) = last_call_of(&rt, WsRequestType::PairingCreate).unwrap();
     assert_eq!(payload, json!({ "access": "full-control" }));
 
     // Remote writes turned off again: the Full control code is replaced with View only.
+    host_remote_writes(&mut rt, false);
+    let (_, payload) = last_call_of(&rt, WsRequestType::PairingCreate).unwrap();
+    assert_eq!(payload, json!({ "access": "view-only" }));
+}
+
+#[test]
+fn desktop_full_control_fails_closed_when_the_host_setting_read_fails() {
+    let mut rt = desktop_about();
     rt.update_if(|s, _| {
         s.about_fetched(
-            crate::settings_server::AboutFetch::TunnelHealth,
-            Ok(json!({ "status": "ok", "remotePolicy": "unrestricted", "allowRemoteWrites": false })),
+            crate::settings_server::AboutFetch::TunnelShare,
+            Err(client::http::HttpError::Refused { status: 403, code: "FORBIDDEN".into(), message: "forbidden".into() }),
         );
         true
     });
     settle(&mut rt);
-    let (_, payload) = last_call_of(&rt, WsRequestType::PairingCreate).unwrap();
-    assert_eq!(payload, json!({ "access": "view-only" }));
+    assert!(!rt.state.about.host_allows_writes);
 }
 
 fn standalone_server_config(allow_remote_writes: bool) -> Value {
@@ -1061,4 +1085,52 @@ fn web_connect_card_offers_full_control_only_when_the_share_link_admits_writes()
     let before = calls_of(&rt, WsRequestType::PairingCreate).len();
     tap(&mut rt, "device-trust-access-full-control");
     assert_eq!(calls_of(&rt, WsRequestType::PairingCreate).len(), before);
+}
+
+#[test]
+fn ready_full_control_code_is_reminted_view_only_when_policy_turns_view_only() {
+    let clipboard = rune::clipboard::memory();
+    let mut rt = standalone_web_about(true);
+    rt.use_clipboard(&clipboard);
+    let (call, payload) = last_call_of(&rt, WsRequestType::PairingCreate).unwrap();
+    assert_eq!(payload, json!({ "access": "full-control" }));
+    reply_ok(
+        &mut rt,
+        call,
+        json!({
+            "url": "https://troupe.example/#pair=full-secret&host=host-1&key=fp-1",
+            "expiresAt": 1_700_000_000_000_u64 + 120_000,
+        }),
+    );
+    assert!(present(&rt, "device-trust-pairing-qr"));
+    let before = calls_of(&rt, WsRequestType::PairingCreate).len();
+
+    // Policy flips to view-only; this client's write admission is unchanged.
+    health(&mut rt, json!({ "status": "ok", "remotePolicy": "view-only", "allowRemoteWrites": true }));
+    assert_eq!(rt.state.first_run.writes, Writes::Admitted);
+    assert_eq!(calls_of(&rt, WsRequestType::PairingCreate).len(), before + 1, "a fresh code is minted");
+    let (call, payload) = last_call_of(&rt, WsRequestType::PairingCreate).unwrap();
+    assert_eq!(payload, json!({ "access": "view-only" }));
+    assert!(!present(&rt, "device-trust-pairing-qr"), "the Full control QR is gone at once");
+    tap(&mut rt, "device-trust-pairing-copy");
+    let copied = clipboard.text().map(|t| t.to_string()).unwrap_or_default();
+    assert!(!copied.contains("full-secret"), "Copy link never hands out the Full control code");
+
+    reply_ok(
+        &mut rt,
+        call,
+        json!({
+            "url": "https://troupe.example/#pair=view-secret&host=host-1&key=fp-1",
+            "expiresAt": 1_700_000_000_000_u64 + 120_000,
+        }),
+    );
+    assert!(present(&rt, "device-trust-pairing-qr"));
+    tap(&mut rt, "device-trust-pairing-copy");
+    let copied = clipboard.text().map(|t| t.to_string()).unwrap_or_default();
+    assert!(copied.contains("#pair=view-secret"), "QR and Copy link match View only");
+
+    // The same view-only /health again does not churn codes.
+    let settled = calls_of(&rt, WsRequestType::PairingCreate).len();
+    health(&mut rt, json!({ "status": "ok", "remotePolicy": "view-only", "allowRemoteWrites": true }));
+    assert_eq!(calls_of(&rt, WsRequestType::PairingCreate).len(), settled);
 }

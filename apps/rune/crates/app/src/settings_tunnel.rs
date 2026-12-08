@@ -103,13 +103,13 @@ impl State {
     }
     pub(crate) fn tunnel_fetched(&mut self, tag: AboutFetch, result: Result<Value, HttpError>) {
         if tag == AboutFetch::TunnelHealth {
+            // `/health` `allowRemoteWrites` is write admission for THIS peer (always true over
+            // loopback), not the host's remote-writes setting, so it never feeds Full control.
             self.about.tunnel.health_received = result.is_ok();
-            let host_writes = result.as_ref().is_ok_and(|data| data["status"] == json!("ok") && data["allowRemoteWrites"] == json!(true));
             self.first_run.remote_policy = result.ok().and_then(|data| data["remotePolicy"].as_str().map(str::to_owned));
             self.refresh_connect_link();
             self.request_tunnel_share();
             self.device_trust_policy_updated();
-            self.device_trust_host_writes_updated(host_writes);
             return;
         }
         let saving = tag == AboutFetch::TunnelSave;
@@ -118,6 +118,10 @@ impl State {
         if tag == AboutFetch::TunnelShare {
             self.about.tunnel.share_pending = false;
             if self.about.tunnel.share_generation != self.about.tunnel.generation { self.about.tunnel.share_requested = false; return; }
+            // The host's remote-writes setting (`ListenersStatus.remoteWrites`, React
+            // `remoteStatus.allowWrites`); a failed or missing read fails closed to View only.
+            let host_writes = result.as_ref().is_ok_and(|data| data["remoteWrites"] == json!(true));
+            self.device_trust_host_writes_updated(host_writes);
             if result.is_err() { log::warn!("[TunnelAddress] share read failed"); return; }
         }
         let data = match result {

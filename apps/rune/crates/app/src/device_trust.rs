@@ -134,17 +134,18 @@ impl State {
         self.start_device_pairing();
     }
 
-    /// The host's remote-write admission (`/health` `allowRemoteWrites`) changed.
+    /// The host's remote-writes setting arrived (`/server/tunnel/share` `remoteWrites`, React
+    /// `remoteStatus.allowWrites`). Not `/health` `allowRemoteWrites`, which is this peer's own
+    /// write admission and is always true over loopback.
     pub(crate) fn device_trust_host_writes_updated(&mut self, allows: bool) {
-        if self.about.host_allows_writes != allows {
-            self.about.host_allows_writes = allows;
-            self.device_trust_access_inputs_changed();
-        }
+        self.about.host_allows_writes = allows;
+        self.device_trust_access_inputs_changed();
     }
 
-    /// An input to the Full control choice changed: a live pairing panel whose code no longer
-    /// matches the access it may offer mints a fresh one (React re-derives `effectiveAccess`,
-    /// which re-runs `pairing.create`).
+    /// An input to the Full control choice may have changed: a live pairing panel whose code no
+    /// longer matches the effective permitted access mints a fresh one (React re-derives
+    /// `effectiveAccess`, which re-runs `pairing.create`). Keyed off the resolved access, not
+    /// any single flag, so callers invoke it after every policy, write-setting or config update.
     pub(crate) fn device_trust_access_inputs_changed(&mut self) {
         let pairing = &self.device_trust.pairing;
         if !self.device_trust.pairing_open || pairing.status == PairingStatus::Idle {
@@ -225,6 +226,9 @@ impl State {
                         self.start_device_pairing();
                     }
                 }
+                // A ready code minted under the old policy (e.g. Full control before a switch
+                // to view-only) is replaced so the QR and Copy link match the selector.
+                self.device_trust_access_inputs_changed();
             }
         }
     }
