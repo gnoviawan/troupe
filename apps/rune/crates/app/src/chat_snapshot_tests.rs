@@ -268,3 +268,25 @@ fn the_link_coming_back_resends_a_prompt_still_waiting() {
     let again = prompt_turns(&s);
     assert!(again.iter().filter(|id| *id == &turn).count() >= 2, "reconnect did not resend {turn}: {again:?}");
 }
+
+#[test]
+fn a_host_offline_return_resends_a_prompt_still_waiting() {
+    let (mut s, host) = prompt_chat();
+    s.draft_mut(&host).edit.insert("hello");
+    s.composer_send(&host);
+    let turn = prompt_turns(&s).pop().expect("a turn id");
+    s.prompt_settled(
+        CHAT.into(),
+        turn.clone(),
+        Err(WsError { code: "closed".into(), message: "host going away".into(), details: None }),
+    );
+    s.apply(Output::Status(Status::HostOffline));
+    let (fired, _) = s.fire_retries(s.now + 2.0);
+    assert!(fired, "the timer still runs while the host is offline");
+    let held = prompt_turns(&s);
+    assert_eq!(held.iter().filter(|id| *id == &turn).count(), 1, "a resend went out while the host was offline: {held:?}");
+    s.apply(Output::Status(Status::Connecting));
+    s.apply(Output::Status(Status::Live));
+    let again = prompt_turns(&s);
+    assert!(again.iter().filter(|id| *id == &turn).count() >= 2, "the host coming back did not resend {turn}: {again:?}");
+}
