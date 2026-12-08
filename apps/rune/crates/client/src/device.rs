@@ -158,6 +158,7 @@ pub enum DeviceAuthError {
 struct Inner {
     store: Arc<dyn DeviceCredentialStore>,
     pairing: Mutex<Option<Pairing>>,
+    connect_grants: Mutex<BTreeMap<String, String>>,
     records: Mutex<BTreeMap<String, DeviceKeyRecord>>,
 }
 
@@ -190,6 +191,7 @@ impl DeviceAuth {
             inner: Arc::new(Inner {
                 store,
                 pairing: Mutex::new(None),
+                connect_grants: Mutex::new(BTreeMap::new()),
                 records: Mutex::new(BTreeMap::new()),
             }),
         }
@@ -201,6 +203,55 @@ impl DeviceAuth {
         *auth.inner.pairing.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
             Some(pairing);
         auth
+    }
+
+    /// Stashes or clears a short-lived Troupe Connect account enrollment grant for `host_id`.
+    pub fn set_connect_grant(&self, host_id: &str, grant: Option<String>) {
+        let mut grants = self
+            .inner
+            .connect_grants
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match grant {
+            Some(token) if !token.is_empty() => {
+                grants.insert(host_id.to_owned(), token);
+            }
+            _ => {
+                grants.remove(host_id);
+            }
+        }
+    }
+
+    /// Ensures a persisted P-256 `DeviceKeyRecord` exists for `host_id` so the
+    /// caller can bind a DPoP proof (`POST /v1/grants`) to the exact device key.
+    pub fn ensure_key_record(
+        &self,
+        host_id: &str,
+        pinned_host_spki: Option<&str>,
+    ) -> Result<DeviceKeyRecord, DeviceAuthError> {
+        let _ = self.restore(host_id);
+        if let Some(mut existing) = self.record(host_id) {
+            if let Some(spki) = pinned_host_spki {
+                if existing
+                    .host_public_spki
+                    .as_deref()
+                    .is_some_and(|saved| saved != spki)
+                {
+                    return Err(DeviceAuthError::HostKeyChanged);
+                }
+                if existing.host_public_spki.is_none() {
+                    existing.host_public_spki = Some(spki.to_owned());
+                    self.inner.store.save(host_id, &existing);
+                    self.cache(host_id, existing.clone());
+                }
+            }
+            return Ok(existing);
+        }
+        let mut record = self.generate_key()?;
+        record.host_public_spki = pinned_host_spki.map(str::to_owned);
+        self.inner.store.save(host_id, &record);
+        self.cache(host_id, record.clone());
+        Ok(record)
     }
 
     /// Load a host record into memory. True means it carries an enrolled credential.
@@ -251,6 +302,13 @@ impl DeviceAuth {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone();
+        let connect_grant = self
+            .inner
+            .connect_grants
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&challenge.host_id)
+            .cloned();
         if let Some(pairing) = &pairing {
             let fingerprint = host_fingerprint(&challenge.public_spki)
                 .map_err(|_| DeviceAuthError::CryptoUnavailable)?;
@@ -261,7 +319,7 @@ impl DeviceAuth {
         let mut record = match self.record(&challenge.host_id) {
             Some(record) => record,
             None => {
-                if alternate {
+                if alternate && connect_grant.is_none() {
                     return Err(DeviceAuthError::CredentialRequired);
                 }
                 let mut record = self.generate_key()?;
@@ -287,6 +345,7 @@ impl DeviceAuth {
             .credential
             .clone()
             .or_else(|| pairing.as_ref().map(|p| p.code.clone()))
+            .or_else(|| connect_grant.clone())
             .or_else(|| (!alternate).then(|| token.map(str::to_owned)).flatten());
         let Some(secret) = secret else {
             return Err(DeviceAuthError::CredentialRequired);
@@ -308,6 +367,8 @@ impl DeviceAuth {
             payload["credential"] = Value::String(secret);
         } else if pairing.is_some() {
             payload["pairingCode"] = Value::String(secret);
+        } else if connect_grant.is_some() {
+            payload["connectGrant"] = Value::String(secret);
         } else {
             payload["token"] = Value::String(secret);
         }
@@ -341,6 +402,11 @@ impl DeviceAuth {
                 .pairing
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+            self.inner
+                .connect_grants
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .remove(host_id);
             changed = true;
         }
         if changed {

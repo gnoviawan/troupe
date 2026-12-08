@@ -12,6 +12,7 @@
 
 pub mod cursor;
 pub mod device;
+pub mod e2ee;
 pub mod http;
 pub mod ledger;
 pub mod link;

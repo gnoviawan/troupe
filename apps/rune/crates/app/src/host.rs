@@ -55,6 +55,8 @@ pub enum Fetch {
     ComuPermissions(crate::settings_comu::PermissionsFetch),
     /// A chat strip's call: Computer Use Stop or an automation suggestion route.
     Strip(crate::chat_strips::StripFetch),
+    /// A Settings → Troupe Connect or Composer auto-clone call.
+    TroupeConnect(crate::settings_troupe_connect::ConnectFetch),
     /// A Settings → Troupe MCP read or change.
     TroupeMcp(crate::settings_troupe_mcp::McpFetch),
     /// `/shells`: the shells the host found.

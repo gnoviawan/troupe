@@ -85,6 +85,7 @@ pub enum Command {
 #[derive(Clone, Debug, PartialEq)]
 enum State {
     Idle,
+    WaitingE2eeHello { socket: Attempt },
     WaitingChallenge { socket: Attempt },
     WaitingReply { socket: Attempt, request: String },
     Done,
@@ -94,6 +95,8 @@ enum State {
 /// open; the caller owns closing or adopting it. Every failure closes it.
 pub struct RouteProbe {
     config: ProbeConfig,
+    relay_e2ee: bool,
+    e2ee: Option<crate::e2ee::E2eeSessionHandle>,
     state: State,
     seq: Seq,
 }
@@ -101,7 +104,30 @@ pub struct RouteProbe {
 impl RouteProbe {
     #[must_use]
     pub fn new(config: ProbeConfig) -> Self {
-        Self { config, state: State::Idle, seq: Seq::default() }
+        Self {
+            config,
+            relay_e2ee: false,
+            e2ee: None,
+            state: State::Idle,
+            seq: Seq::default(),
+        }
+    }
+
+    /// One pinned route probe over a blind E2EE relay (`RouteKind::Relay`).
+    #[must_use]
+    pub fn new_relay(config: ProbeConfig) -> Self {
+        Self {
+            config,
+            relay_e2ee: true,
+            e2ee: None,
+            state: State::Idle,
+            seq: Seq::default(),
+        }
+    }
+
+    /// Extracts the active E2EE session handle after a successful relay probe.
+    pub fn take_e2ee_session(&mut self) -> Option<crate::e2ee::E2eeSessionHandle> {
+        self.e2ee.take()
     }
 
     /// The multiplexed socket URL of a normalized saved route base URL.
@@ -148,8 +174,16 @@ impl RouteProbe {
             payload,
             command_id: None,
         };
-        let Ok(text) = serde_json::to_string(&request) else {
+        let Ok(plain) = serde_json::to_string(&request) else {
             return self.fail(socket, ProbeFailure::new("route authenticate payload could not be encoded"));
+        };
+        let text = if let Some(e2ee) = &self.e2ee {
+            match e2ee.seal_text(&plain) {
+                Ok(sealed) => sealed,
+                Err(message) => return self.fail(socket, ProbeFailure::new(message)),
+            }
+        } else {
+            plain
         };
         self.state = State::WaitingReply { socket, request: request.id };
         Effects::one(Effect::Send { socket, text })
@@ -200,7 +234,45 @@ impl RouteProbe {
         })))
     }
 
-    fn text(&mut self, socket: Attempt, text: &str) -> Effects<Effect<Output>> {
+    fn text(&mut self, socket: Attempt, raw_text: &str) -> Effects<Effect<Output>> {
+        if let State::WaitingE2eeHello { socket: current } = self.state
+            && current == socket
+        {
+            let Ok(hello) = serde_json::from_str::<crate::e2ee::E2eeHelloFrame>(raw_text) else {
+                return self.fail(socket, ProbeFailure::new("invalid relay E2EE hello frame"));
+            };
+            if hello.host_id != self.config.expected_host_id {
+                return self.fail(
+                    socket,
+                    ProbeFailure::new("relay E2EE hello did not match the pinned host id"),
+                );
+            }
+            let (session, reply) =
+                match crate::e2ee::accept_e2ee_hello(&hello, &self.config.expected_public_spki) {
+                    Ok(pair) => pair,
+                    Err(message) => return self.fail(socket, ProbeFailure::new(message)),
+                };
+            let Ok(reply_json) = serde_json::to_string(&reply) else {
+                return self.fail(socket, ProbeFailure::new("failed to encode E2EE client reply"));
+            };
+            self.e2ee = Some(crate::e2ee::E2eeSessionHandle::new(session));
+            self.state = State::WaitingChallenge { socket };
+            return Effects::one(Effect::Send { socket, text: reply_json });
+        }
+
+        let decrypted;
+        let text = if let Some(e2ee) = &self.e2ee {
+            match e2ee.open_text(raw_text) {
+                Ok(plain) => {
+                    decrypted = plain;
+                    decrypted.as_str()
+                }
+                Err(message) => return self.fail(socket, ProbeFailure::new(message)),
+            }
+        } else {
+            raw_text
+        };
+
         match self.state.clone() {
             State::WaitingChallenge { socket: current } if current == socket => {
                 // Pre-auth frames may arrive singly or inside one `events` batch. Only
@@ -268,13 +340,19 @@ impl Machine for RouteProbe {
                     return Effects::one(Effect::Output(Output::Failed(ProbeFailure::new("invalid route URL"))));
                 };
                 let socket = self.seq.next();
-                self.state = State::WaitingChallenge { socket };
+                self.state = if self.relay_e2ee {
+                    State::WaitingE2eeHello { socket }
+                } else {
+                    State::WaitingChallenge { socket }
+                };
                 Effects::one(Effect::Open { socket, url })
             }
             Event::Stop | Event::Command(Command::Abort) => {
                 let mut fx = Effects::none();
                 let socket = match &self.state {
-                    State::WaitingChallenge { socket } | State::WaitingReply { socket, .. } => Some(*socket),
+                    State::WaitingE2eeHello { socket }
+                    | State::WaitingChallenge { socket }
+                    | State::WaitingReply { socket, .. } => Some(*socket),
                     _ => None,
                 };
                 if let Some(socket) = socket {
@@ -286,7 +364,9 @@ impl Machine for RouteProbe {
             Event::Socket(SocketEvent::Opened(_)) => Effects::none(),
             Event::Socket(SocketEvent::Text(socket, text)) => self.text(socket, &text),
             Event::Socket(SocketEvent::Closed { socket, .. }) => match self.state {
-                State::WaitingChallenge { socket: current } | State::WaitingReply { socket: current, .. }
+                State::WaitingE2eeHello { socket: current }
+                | State::WaitingChallenge { socket: current }
+                | State::WaitingReply { socket: current, .. }
                     if current == socket =>
                 {
                     self.state = State::Done;

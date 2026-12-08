@@ -123,16 +123,72 @@ impl State {
         }
     }
 
-    /// The strip a git project's launcher shows; None for a folder that is not a git repo.
+    /// The strip a project's launcher shows; None for a non-git folder unless Troupe Connect has pickers.
     pub(crate) fn launch_workspace(&self, project: &str, branch: Option<&str>) -> Option<Workspace> {
-        let p = self.project_by_id(project)?;
-        if p.client.is_git_repo != Some(true) {
-            return None;
-        }
+        let cm = &self.troupe_connect.model;
+        let is_http = crate::remote_hosts::page_protocol().as_deref() == Some("http:");
+        let computers: Vec<ui::composer::view::ComputerChoice> = cm
+            .fleet_hosts
+            .iter()
+            .map(|h| ui::composer::view::ComputerChoice {
+                id: h.host_id.clone(),
+                label: h.display_name.clone(),
+                status: model::connect::human_fleet_status(h, is_http).to_owned(),
+                online: h.online,
+            })
+            .collect();
+        let project_paths: Vec<Option<String>> = self
+            .projects
+            .store
+            .projects
+            .iter()
+            .map(|p| p.path.clone())
+            .collect();
+        let repos: Vec<ui::composer::view::RepoChoice> = cm
+            .github_repos
+            .iter()
+            .map(|r| ui::composer::view::RepoChoice {
+                full_name: r.full_name.clone(),
+                cloned: model::connect::is_repo_registered(&r.full_name, &project_paths),
+            })
+            .collect();
+        let current_computer_label = cm
+            .host_status
+            .as_ref()
+            .map_or_else(|| "This computer".to_owned(), |h| h.display_name.clone());
         let saved = self.worktrees.picks.get(project).cloned().unwrap_or_default();
+        let p = self.project_by_id(project);
+        let current_project_label = p.map(|proj| proj.name.clone());
+        let is_git = p.is_some_and(|proj| proj.client.is_git_repo == Some(true));
+
+        if !is_git {
+            if !cm.has_composer_pickers() {
+                return None;
+            }
+            return Some(Workspace {
+                is_git_repo: false,
+                computers,
+                computer: cm.composer_target_host_id.clone(),
+                current_computer_label,
+                repos,
+                repo: cm.composer_target_repo.as_ref().map(|r| r.full_name.clone()),
+                current_project_label,
+                open: saved.open,
+                ..Workspace::default()
+            });
+        }
+
+        let p = p.expect("checked is_git");
         let (mode, existing) = self.effective_pick(project);
         let worktrees = p.client.worktrees.clone().unwrap_or_default();
         Some(Workspace {
+            is_git_repo: true,
+            computers,
+            computer: cm.composer_target_host_id.clone(),
+            current_computer_label,
+            repos,
+            repo: cm.composer_target_repo.as_ref().map(|r| r.full_name.clone()),
+            current_project_label,
             mode,
             existing,
             existing_reason: wt::existing_reason(&worktrees).map(str::to_owned),
@@ -166,6 +222,23 @@ impl State {
         match act {
             // Opening or closing a menu changes no choice: nothing to save.
             WorkspaceAct::Open(menu) => return pick.open = menu,
+            WorkspaceAct::Computer(host_id) => {
+                pick.open = None;
+                self.troupe_connect.model.composer_target_host_id = host_id;
+                return;
+            }
+            WorkspaceAct::Repo(slug) => {
+                pick.open = None;
+                self.troupe_connect.model.composer_target_repo = slug.and_then(|s| {
+                    self.troupe_connect
+                        .model
+                        .github_repos
+                        .iter()
+                        .find(|r| r.full_name == s)
+                        .cloned()
+                });
+                return;
+            }
             WorkspaceAct::Mode(Mode::New) if !admitted => return,
             WorkspaceAct::Mode(next) => {
                 pick.touched = true;
