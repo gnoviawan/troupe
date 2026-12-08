@@ -14,6 +14,7 @@ use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
 use crate::git_history::*;
+use crate::git_history_keys::{FILTER, list_key};
 
 /// The section at the bottom of the Changes panel.
 pub fn history_section(s: &State, t: &'static Tokens, cwd: &str) -> El {
@@ -170,7 +171,7 @@ fn history_tab(s: &State, t: &'static Tokens, id: &str, cwd: &str, layer: &mut V
     let filters = s.history_filters(cwd);
     let filtering = !filters.query.text.trim().is_empty() || filters.author.is_some();
     let count = if filtering { format!("{} of {all}", visible.len()) } else { format!("{all} {}", if all == 1 { "commit" } else { "commits" }) };
-    let toolbar = toolbar(s, t, cwd, count, layer);
+    let toolbar = toolbar(s, t, id, cwd, count, layer);
     let body = match s.history.log.get(cwd) {
         None | Some(Read::Loading) => center_note(t, "Loading history..."),
         Some(Read::Failed(_)) | Some(Read::Ready(_)) if all == 0 => center_note(t, "No commit history"),
@@ -195,7 +196,16 @@ fn history_tab(s: &State, t: &'static Tokens, id: &str, cwd: &str, layer: &mut V
                 .child(head_cell(t, "Hash").w(80.0).pl(16.0));
             let selected = s.history.selected.get(cwd).cloned();
             let now = now_ms();
-            let mut rows = col().key(format!("git-history-rows-{id}")).w_full().role("listbox").label("Commits");
+            // The list owns its keys (`aria-activedescendant` in React): the rows take no
+            // focus, and a click on one focuses the list.
+            let keys_cwd = cwd.to_owned();
+            let mut rows = col()
+                .key(list_key(id))
+                .w_full()
+                .role("listbox")
+                .label("Commits")
+                .focusable(true)
+                .on_key(move |s: &mut State, key, tx| s.history_list_key(&keys_cwd, key, tx));
             if filtering && visible.is_empty() {
                 rows = rows.child(center_note(t, "No commits match this filter.").py(32.0));
             }
@@ -289,6 +299,7 @@ fn lane_graph(t: &Tokens, tab_id: &str, layout: &GraphLayout, geometry: &Geometr
 fn commit_row(t: &Tokens, cwd: &str, commit: &Commit, selected: bool, graph_w: f32, height: f32, now: f64) -> El {
     let c = &t.colors;
     let (cwd_owned, hash) = (cwd.to_owned(), commit.hash.clone());
+    let (open_cwd, open_hash) = (cwd.to_owned(), commit.hash.clone());
     let subject = if commit.subject.is_empty() { "(no message)".to_owned() } else { commit.subject.clone() };
     let mut message = row().grow(1.0).min_w(0.0).gap(6.0).items_center();
     for raw in commit.refs.iter().take(3) {
@@ -296,7 +307,7 @@ fn commit_row(t: &Tokens, cwd: &str, commit: &Commit, selected: bool, graph_w: f
     }
     message = message.child(text(subject.clone()).font(sans(12.0, 400.0, 16.0)).color(c.foreground).single_line().truncate().min_w(0.0));
     let r = row()
-        .key(format!("git-commit-{}", commit.hash))
+        .key(crate::git_history_keys::row_key(&commit.hash))
         .role("option")
         .label(subject)
         .checked(selected)
@@ -309,12 +320,14 @@ fn commit_row(t: &Tokens, cwd: &str, commit: &Commit, selected: bool, graph_w: f
         .child(text(commit.author.clone()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().w(160.0).pl(12.0))
         .child(row().w(80.0).justify_end().help(commit.date.clone()).child(text(relative_time(&commit.date, now)).font(sans(MICRO, 400.0, 16.0)).color(c.muted_foreground)))
         .child(text(commit.short_hash.clone()).font(mono(MICRO, 400.0, 16.0)).color(c.muted_foreground).w(80.0).pl(16.0))
-        .on_press(move |s: &mut State| s.select_commit(&cwd_owned, &hash));
+        .focusable(false)
+        .on_press(move |s: &mut State| s.select_commit(&cwd_owned, &hash))
+        .on_double_press(move |s: &mut State| s.history_open_first_file(&open_cwd, &open_hash));
     if selected { r.radius(6.0).fill(c.row_hover_solid) } else { r.hover(c.foreground.alpha(0.03)) }
 }
 
 /// `HistoryToolbar`: the scope menu, the filter, the author menu, the count and refresh.
-fn toolbar(s: &State, t: &'static Tokens, cwd: &str, count: String, layer: &mut Vec<El>) -> El {
+fn toolbar(s: &State, t: &'static Tokens, tab_id: &str, cwd: &str, count: String, layer: &mut Vec<El>) -> El {
     let c = &t.colors;
     let scope = s.history.scope.get(cwd).copied().unwrap_or_default();
     // The pill shows its value as plain text, so the page's text reads it; a transparent
@@ -348,12 +361,13 @@ fn toolbar(s: &State, t: &'static Tokens, cwd: &str, count: String, layer: &mut 
         .item(MenuItem::new("All branches").checked(scope == Scope::All).on_select(move |s: &mut State| s.set_history_scope(&all_cwd, Scope::All)))
         .item(MenuItem::new("Current branch").checked(scope == Scope::Head).on_select(move |s: &mut State| s.set_history_scope(&head_cwd, Scope::Head)))
         .build(t, layer, scope_trigger);
-    let edit_cwd = cwd.to_owned();
+    let (edit_cwd, key_cwd, key_tab) = (cwd.to_owned(), cwd.to_owned(), tab_id.to_owned());
     let filter = ui::base::panel_styles::panel_field(t, &s.history_filters(cwd).query, "Filter by message, author or hash", false)
-        .key("git-history-filter")
+        .key(FILTER)
         .w(260.0)
         .h(28.0)
-        .on_edit(move |s: &mut State| &mut s.history.filters.entry(edit_cwd.clone()).or_default().query);
+        .on_edit(move |s: &mut State| &mut s.history.filters.entry(edit_cwd.clone()).or_default().query)
+        .on_input_key(move |s: &mut State, key, tx| s.history_filter_key(&key_cwd, &key_tab, key, tx));
     let mut authors: Vec<String> = match s.history.log.get(cwd) {
         Some(Read::Ready(commits)) => commits.iter().map(|c| c.author.clone()).collect(),
         _ => Vec::new(),
@@ -429,8 +443,16 @@ fn detail_pane(s: &State, t: &'static Tokens, cwd: &str, commit: &Commit) -> El 
         .on_press(move |s: &mut State| s.history.filters.entry(close_cwd.clone()).or_default().detail_hidden = true);
     let first_file = detail.and_then(|d| d.files.first().cloned());
     let (open_cwd, open_hash) = (cwd.to_owned(), commit.hash.clone());
+    let copy_hash = commit.hash.clone();
+    let copy = Button::new("Copy hash")
+        .variant(ButtonVariant::Secondary)
+        .size(ButtonSize::Sm)
+        .icon(glyph("Copy"))
+        .build(t)
+        .key("git-copy-hash")
+        .on_press_tx(move |s: &mut State, tx| s.history_copy_hash(&copy_hash, tx));
     let open = Button::new("Open diff")
-        .variant(ButtonVariant::Outline)
+        .variant(ButtonVariant::Secondary)
         .size(ButtonSize::Sm)
         .icon(glyph("FileDiff"))
         .disabled(first_file.is_none())
@@ -453,12 +475,11 @@ fn detail_pane(s: &State, t: &'static Tokens, cwd: &str, commit: &Commit) -> El 
     top = top
         .child(meta("Author", "User", author, false))
         .child(meta("Date", "Clock", commit.date.clone(), false))
-        .child(meta("Hash", "GitCommit", commit.hash.clone(), true));
+        .child(hash_row(t, commit, meta("Hash", "GitCommit", commit.hash.clone(), true)));
     if !commit.parents.is_empty() {
-        let parents = commit.parents.iter().map(|p| p[..p.len().min(7)].to_owned()).collect::<Vec<_>>().join(" ");
-        top = top.child(meta(if commit.parents.len() > 1 { "Parents" } else { "Parent" }, "GitMerge", parents, true));
+        top = top.child(parents_row(t, cwd, commit));
     }
-    top = top.child(row().gap(8.0).child(open));
+    top = top.child(row().gap(8.0).child(copy).child(open));
     let files_label = match detail {
         Some(d) => format!("{}{} {} changed", d.files.len(), if d.files_truncated { "+" } else { "" }, if d.files.len() == 1 { "file" } else { "files" }),
         None => "Files".to_owned(),
@@ -509,6 +530,45 @@ fn detail_pane(s: &State, t: &'static Tokens, cwd: &str, commit: &Commit) -> El 
         .h_full()
         .border_sides([0.0, 0.0, 0.0, 1.0], c.border)
         .child(ui::base::scroll_area::scroll_area(t, "git-commit-detail-scroll", content).grow(1.0).min_h(0.0))
+}
+
+/// The Hash row's full hash and its Copy full hash button.
+fn hash_row(t: &Tokens, commit: &Commit, hash: El) -> El {
+    let full = commit.hash.clone();
+    let copy = ui::base::panel_styles::quiet_icon_button(t, glyph("Copy"), "Copy full hash", 24.0, 12.0)
+        .key("git-copy-full-hash")
+        .help("Copy full hash")
+        .on_press_tx(move |s: &mut State, tx| s.history_copy_hash(&full, tx));
+    row().w_full().gap(6.0).items_center().child(hash.min_w(0.0)).child(copy)
+}
+
+/// The Parent(s) row: the label, then each parent's short hash, which selects that parent.
+fn parents_row(t: &Tokens, cwd: &str, commit: &Commit) -> El {
+    let c = &t.colors;
+    let label = if commit.parents.len() > 1 { "Parents" } else { "Parent" };
+    let mut r = row()
+        .gap(8.0)
+        .items_center()
+        .min_w(0.0)
+        .help(label)
+        .child(icon(glyph("GitMerge"), 14.0).color(c.muted_foreground))
+        .child(text(label).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line());
+    for parent in &commit.parents {
+        let (pick_cwd, pick) = (cwd.to_owned(), parent.clone());
+        r = r.child(
+            row()
+                .key(format!("git-parent-{parent}"))
+                .role("button")
+                .label(format!("Select {parent}"))
+                .help(format!("Select {parent}"))
+                .radius(4.0)
+                .focus_ring(2.0, 0.0, c.focus_ring)
+                .hover_group()
+                .child(text(parent[..parent.len().min(7)].to_owned()).font(mono(12.0, 400.0, 16.0)).color(c.foreground.alpha(0.8)).group_color(c.foreground))
+                .on_press_tx(move |s: &mut State, tx| s.history_pick_commit(&pick_cwd, &pick, tx)),
+        );
+    }
+    r
 }
 
 thread_local! {

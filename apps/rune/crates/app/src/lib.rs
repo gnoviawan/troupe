@@ -140,12 +140,18 @@ mod explorer_host_tests;
 #[cfg(test)]
 mod editor_host_tests;
 mod git;
+mod git_change_list;
+#[cfg(test)]
+mod git_change_list_tests;
 mod git_diff;
 #[cfg(test)]
 mod git_diff_tests;
 mod git_generate;
 mod git_history;
 mod git_history_view;
+mod git_history_keys;
+#[cfg(test)]
+mod git_history_keys_tests;
 #[cfg(test)]
 mod git_history_tests;
 #[cfg(test)]

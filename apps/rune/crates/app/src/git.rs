@@ -48,6 +48,9 @@ enum Then {
     Commit { amend: bool, cwd: String },
     Push,
     Discard { paths: Vec<String> },
+    /// A stage or unstage of files (`runStage`, `runUnstage`): on success the selection
+    /// clears, as `use-git-actions` does after the write lands.
+    Index { fail: &'static str },
     /// A chat's Changes panel's Discard all.
     ChatDiscard { session: String, cwd: String, root: String },
     /// The diff read for this key ended.
@@ -137,6 +140,8 @@ pub struct GitUi {
     pub stash_untracked: bool,
     /// Whether the selected file's staged side is the one shown.
     pub selected_staged: bool,
+    /// The Changes list's multi-selection (`use-git-selection.ts`).
+    pub selection: model::git::selection::Selection,
     /// The working copy the poll last refreshed, and when (seconds).
     read: Option<(String, f64)>,
     /// Per diff tab: the diff text its view was built from, the view, and its hunk actions.
@@ -441,6 +446,13 @@ impl State {
                     }
                 }
             }
+            Then::Index { fail } => {
+                self.git.mutating = false;
+                match failed {
+                    Some(error) => self.toast_error(&format!("{fail}: {error}"), ""),
+                    None => self.git.selection.clear(),
+                }
+            }
             Then::Push => {
                 self.git.pushing = false;
                 match failed {
@@ -458,6 +470,7 @@ impl State {
                         if self.git.cache.selected_file.as_ref().is_some_and(|f| paths.contains(f)) {
                             self.git_step(Event::SetSelectedFile(None));
                         }
+                        self.git.selection.clear();
                     }
                 }
             }
@@ -591,6 +604,7 @@ impl State {
         self.git.stash_message = TextEdit::default();
         self.git.selected_staged = false;
         self.git.selected_cwd = None;
+        self.git.selection.clear();
         self.git.dialog_cwd = None;
         self.git.amend_cwd = None;
         let menus = [BRANCH_MENU, STASH_MENU, TAB_BRANCH_MENU, TAB_STASH_MENU, PUSH_MENU];
@@ -716,7 +730,7 @@ impl State {
             return;
         }
         self.git.mutating = true;
-        self.git_action(Event::StageFiles(cwd, paths), Then::Toast { ok: None, fail: "Failed to stage" });
+        self.git_action(Event::StageFiles(cwd, paths), Then::Index { fail: "Failed to stage" });
     }
 
     pub(crate) fn git_unstage(&mut self, cwd: String, paths: Vec<String>) {
@@ -724,7 +738,7 @@ impl State {
             return;
         }
         self.git.mutating = true;
-        self.git_action(Event::UnstageFiles(cwd, paths), Then::Toast { ok: None, fail: "Failed to unstage" });
+        self.git_action(Event::UnstageFiles(cwd, paths), Then::Index { fail: "Failed to unstage" });
     }
 
     /// `runStageHunk`: apply the single-hunk patch captured when the diff was drawn.

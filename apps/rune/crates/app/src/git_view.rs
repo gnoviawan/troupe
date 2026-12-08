@@ -3,11 +3,10 @@
 //! the git dialogs (`GitPanelDialogs.tsx`): discard, amend, create branch, the branch switch
 //! with uncommitted changes, and stash.
 
-use model::git::StatusDetail;
 use model::workspace::Tab;
 use rune::{El, Tx, col, icon, row, text};
 use theme::Tokens;
-use ui::git::{self as parts, RowState, glyph};
+use ui::git::{self as parts, glyph};
 use ui::overlay::{ConfirmDialog, ConfirmVariant, Dialog, Menu, MenuItem};
 use ui::type_::{MICRO, sans};
 use ui::{Button, ButtonSize, ButtonVariant};
@@ -28,7 +27,7 @@ pub fn changes_panel(s: &State, t: &'static Tokens, touch: bool) -> El {
                 .key("git-filter")
                 .on_edit(|s: &mut State| &mut s.git.filter),
         ))
-        .child(change_list(s, t, &cwd, touch, None));
+        .child(crate::git_change_list::change_list(s, t, &cwd, touch, None));
     col()
         .key("side-panel-changes")
         .w_full()
@@ -51,121 +50,6 @@ pub fn header_actions(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Vec
 /// twice and each menu anchors to, and returns focus to, the trigger pressed.
 fn surface_actions(s: &State, t: &'static Tokens, layer: &mut Vec<El>, cwd: &str, in_tab: bool) -> Vec<El> {
     vec![branch_button(s, t, cwd, layer, in_tab), stash_menu(s, t, cwd, layer, in_tab)]
-}
-
-/// `filteredStatuses` split into staged and unstaged rows.
-fn lists<'a>(s: &'a State, cwd: &str) -> (Vec<&'a StatusDetail>, Vec<&'a StatusDetail>) {
-    let query = s.git.filter.text.to_lowercase();
-    s.git
-        .cache
-        .statuses(cwd)
-        .iter()
-        .filter(|f| query.is_empty() || f.path.to_lowercase().contains(&query))
-        .partition(|f| f.staged)
-}
-
-/// What a file row's press does: open the diff tab (the side panel), show the diff in the
-/// phone sheet, or show it in the Git tab `Some(id)`.
-fn open_row(tab: Option<&str>, cwd: &str, path: String, staged: bool) -> impl Fn(&mut State) + 'static {
-    let tab = tab.map(str::to_owned);
-    let cwd = cwd.to_owned();
-    move |s: &mut State| match &tab {
-        Some(id) => s.git_select_in_tab(id, cwd.clone(), path.clone(), staged),
-        None => s.git_open_diff(path.clone(), staged),
-    }
-}
-
-/// A file row's look: active when its file, side and working copy are the ones shown. A
-/// partly staged file has a row on each side, and only the side shown is lit.
-pub(crate) fn row_state(s: &State, cwd: &str, path: &str, staged: bool) -> RowState {
-    let shown = s.git.selected_cwd.as_deref() == Some(cwd)
-        && s.git.selected_staged == staged
-        && s.git.cache.selected_file.as_deref() == Some(path);
-    if shown { RowState::Active } else { RowState::Idle }
-}
-
-fn change_list(s: &State, t: &'static Tokens, cwd: &str, touch: bool, tab: Option<&str>) -> El {
-    let (staged, unstaged) = lists(s, cwd);
-    let busy = s.git.busy();
-    let active = |path: &str, staged: bool| row_state(s, cwd, path, staged);
-    let size = if touch { 16.0 } else { 13.0 };
-    // The Git tab's rows keep keys of their own beside the side panel's.
-    let kp = if tab.is_some() { "git-tab-" } else { "git-" };
-    let mut list = col().key(format!("{kp}change-list")).w_full().px(8.0).pb(8.0).gap(8.0);
-    if !staged.is_empty() {
-        let all: Vec<String> = staged.iter().map(|f| f.path.clone()).collect();
-        let unstage_all = parts::action(t, "Minus", "Unstage all changes", 13.0, busy, false)
-            .key(format!("{kp}unstage-all"))
-            .on_press({
-                let cwd = cwd.to_owned();
-                move |s: &mut State| s.git_unstage(cwd.clone(), all.clone())
-            });
-        let mut section = col().w_full().child(parts::section_header(t, "Staged", staged.len(), 0, vec![unstage_all]));
-        for file in &staged {
-            let path = file.path.clone();
-            let unstage = parts::action(t, "Minus", "Unstage changes", size, busy, false)
-                .key(format!("{kp}unstage-{path}"))
-                .on_press({
-                    let (cwd, path) = (cwd.to_owned(), path.clone());
-                    move |s: &mut State| s.git_unstage(cwd.clone(), vec![path.clone()])
-                });
-            let state = active(&path, true);
-            section = section.child(
-                parts::file_row(t, &file.path, &file.status, state, touch, vec![unstage])
-                    .key(format!("{kp}staged-{path}"))
-                    .on_press(open_row(tab, cwd, path, true)),
-            );
-        }
-        list = list.child(section);
-    }
-    let mut actions = Vec::new();
-    if !unstaged.is_empty() {
-        let all: Vec<String> = unstaged.iter().map(|f| f.path.clone()).collect();
-        let discard = all.clone();
-        actions.push(
-            parts::action(t, "RotateCcw", "Discard all changes", 13.0, busy, true)
-                .key(format!("{kp}discard-all"))
-                .on_press({
-                    let cwd = cwd.to_owned();
-                    move |s: &mut State| s.git_request_discard(cwd.clone(), discard.clone())
-                }),
-        );
-        actions.push(
-            parts::action(t, "Plus", "Stage all changes", 13.0, busy, false)
-                .key(format!("{kp}stage-all"))
-                .on_press({
-                    let cwd = cwd.to_owned();
-                    move |s: &mut State| s.git_stage(cwd.clone(), all.clone())
-                }),
-        );
-    }
-    let mut section = col().w_full().child(parts::section_header(t, "Changes", unstaged.len(), 0, actions));
-    if unstaged.is_empty() {
-        let error = s.git.cache.errors(cwd).status;
-        section = section.child(parts::empty_changes(t, error.as_deref()));
-    }
-    for file in &unstaged {
-        let path = file.path.clone();
-        let discard = parts::action(t, "RotateCcw", "Discard changes", size, busy, true)
-            .key(format!("{kp}discard-{path}"))
-            .on_press({
-                let (cwd, path) = (cwd.to_owned(), path.clone());
-                move |s: &mut State| s.git_request_discard(cwd.clone(), vec![path.clone()])
-            });
-        let stage = parts::action(t, "Plus", "Stage changes", size, busy, false)
-            .key(format!("{kp}stage-{path}"))
-            .on_press({
-                let (cwd, path) = (cwd.to_owned(), path.clone());
-                move |s: &mut State| s.git_stage(cwd.clone(), vec![path.clone()])
-            });
-        let state = active(&path, false);
-        section = section.child(
-            parts::file_row(t, &file.path, &file.status, state, touch, vec![discard, stage])
-                .key(format!("{kp}unstaged-{path}"))
-                .on_press(open_row(tab, cwd, path, false)),
-        );
-    }
-    list.child(section)
 }
 
 /// The commit button's label.
@@ -781,7 +665,7 @@ pub fn phone_panel(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mu
         .child(col().w_full().px(8.0).pb(8.0).child(
             parts::filter_field(t, &s.git.filter, true).key("git-filter").on_edit(|s: &mut State| &mut s.git.filter),
         ))
-        .child(change_list(s, t, &cwd, true, None));
+        .child(crate::git_change_list::change_list(s, t, &cwd, true, None));
     col()
         .key("git-sheet-body")
         .w_full()
@@ -820,7 +704,7 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, layer: &mut Vec<El>) -
     let filter = col().w_full().px(8.0).pb(8.0).child(
         parts::filter_field(t, &s.git.filter, false).key("git-tab-filter").on_edit(|s: &mut State| &mut s.git.filter),
     );
-    let list = ui::base::scroll_area::scroll_area(t, "git-tab-scroll", change_list(s, t, cwd, false, Some(id))).grow(1.0).min_h(0.0);
+    let list = ui::base::scroll_area::scroll_area(t, "git-tab-scroll", crate::git_change_list::change_list(s, t, cwd, false, Some(id))).grow(1.0).min_h(0.0);
     let side = col()
         .key("git-tab-changes")
         .w(320.0)

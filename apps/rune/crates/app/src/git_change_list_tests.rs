@@ -1,0 +1,179 @@
+//! The Changes list's multi-selection (`use-git-selection.ts`) through the headless runtime:
+//! Shift and Cmd/Ctrl clicks, the selected rows' look, the section header's count, and the
+//! row actions acting on the whole selection.
+
+use rune::{Mods, PhysicalInput, Runtime};
+use serde_json::{Value, json};
+
+use crate::State;
+use crate::git_tests::host;
+use crate::tests::{present, read_reply, tap};
+
+fn status(path: &str) -> Value {
+    match path {
+        "/git/status" => json!([
+            { "path": "a.rs", "status": "modified", "staged": false },
+            { "path": "b.rs", "status": "modified", "staged": false },
+            { "path": "c.rs", "status": "modified", "staged": false },
+            { "path": "d.rs", "status": "untracked", "staged": false },
+            { "path": "s.rs", "status": "added", "staged": true },
+            { "path": "t.rs", "status": "added", "staged": true }
+        ]),
+        p => host(p),
+    }
+}
+
+/// The side panel's Changes list on `/w/alpha`, answered with four unstaged and two staged files.
+fn changes() -> Runtime<State> {
+    let mut rt = crate::tests::runtime_at((1280.0, 800.0));
+    for call in 7..=10 {
+        rt.state.apply(read_reply(call, Value::Null));
+    }
+    rt.state.now = 1.0;
+    rt.state.git_tick();
+    crate::git_tests::answer_all(&mut rt.state, status);
+    rt.invalidate();
+    rt.frame(0.05);
+    tap(&mut rt, "tool-strip-changes");
+    assert!(present(&rt, "git-unstaged-a.rs"));
+    rt
+}
+
+fn frames(rt: &mut Runtime<State>) {
+    rt.invalidate();
+    rt.frame(0.016);
+    rt.frame(0.032);
+}
+
+fn hold(rt: &mut Runtime<State>, mods: Mods) {
+    rt.physical_input(PhysicalInput::Modifiers(mods));
+}
+
+fn click(rt: &mut Runtime<State>, key: &str, mods: Mods) {
+    hold(rt, mods);
+    tap(rt, key);
+    hold(rt, Mods::default());
+}
+
+fn shift() -> Mods {
+    Mods { shift: true, ..Mods::default() }
+}
+
+fn cmd() -> Mods {
+    Mods { cmd: true, ctrl: !cfg!(target_os = "macos"), ..Mods::default() }
+}
+
+fn header_text(rt: &Runtime<State>, needle: &str) -> bool {
+    rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|t| t.contains(needle)))
+}
+
+/// The paths of the writes to `route` in flight, answering each until none is left.
+fn written(rt: &mut Runtime<State>, route: &str) -> Vec<String> {
+    let mut paths = Vec::new();
+    while !rt.state.git.unsent.is_empty() {
+        let calls = std::mem::take(&mut rt.state.git.unsent);
+        for (task, request) in calls {
+            if request.path == route {
+                paths.push(request.body.as_ref().and_then(|b| b["path"].as_str()).unwrap_or_default().to_owned());
+            }
+            let reply = status(&request.path);
+            rt.state.git_replied(task, Ok(reply));
+        }
+    }
+    paths.sort();
+    paths
+}
+
+#[test]
+fn shift_click_selects_a_range_and_the_header_counts_it() {
+    let mut rt = changes();
+    tap(&mut rt, "git-unstaged-a.rs");
+    click(&mut rt, "git-unstaged-c.rs", shift());
+    assert!(header_text(&rt, "\u{b7} 3 selected"), "the Changes header counts the selection");
+    assert_eq!(rt.state.git.cache.selected_file.as_deref(), Some("c.rs"), "the diff follows the last row clicked");
+}
+
+#[test]
+fn cmd_click_toggles_rows() {
+    let mut rt = changes();
+    tap(&mut rt, "git-unstaged-a.rs");
+    click(&mut rt, "git-unstaged-c.rs", cmd());
+    click(&mut rt, "git-unstaged-d.rs", cmd());
+    assert!(header_text(&rt, "\u{b7} 3 selected"));
+    click(&mut rt, "git-unstaged-c.rs", cmd());
+    assert!(header_text(&rt, "\u{b7} 2 selected"), "a second Cmd-click takes the row out");
+    tap(&mut rt, "git-stage-a.rs");
+    assert_eq!(written(&mut rt, "/git/stage"), ["a.rs", "d.rs"]);
+}
+
+#[test]
+fn a_plain_click_selects_one_row_again() {
+    let mut rt = changes();
+    tap(&mut rt, "git-unstaged-a.rs");
+    click(&mut rt, "git-unstaged-c.rs", shift());
+    assert!(header_text(&rt, "\u{b7} 3 selected"));
+    tap(&mut rt, "git-unstaged-b.rs");
+    assert!(!header_text(&rt, "selected"), "one selected row shows no count");
+    tap(&mut rt, "git-stage-a.rs");
+    assert_eq!(written(&mut rt, "/git/stage"), ["a.rs"]);
+}
+
+#[test]
+fn a_selected_rows_stage_stages_the_selection_then_clears_it() {
+    let mut rt = changes();
+    tap(&mut rt, "git-unstaged-a.rs");
+    click(&mut rt, "git-unstaged-c.rs", shift());
+    tap(&mut rt, "git-stage-b.rs");
+    assert_eq!(written(&mut rt, "/git/stage"), ["a.rs", "b.rs", "c.rs"]);
+    frames(&mut rt);
+    assert!(!header_text(&rt, "selected"), "a landed stage clears the selection");
+}
+
+#[test]
+fn a_row_outside_the_selection_stages_alone() {
+    let mut rt = changes();
+    tap(&mut rt, "git-unstaged-a.rs");
+    click(&mut rt, "git-unstaged-b.rs", shift());
+    tap(&mut rt, "git-stage-d.rs");
+    assert_eq!(written(&mut rt, "/git/stage"), ["d.rs"]);
+}
+
+#[test]
+fn the_staged_section_unstages_its_selection() {
+    let mut rt = changes();
+    tap(&mut rt, "git-staged-s.rs");
+    click(&mut rt, "git-staged-t.rs", shift());
+    let counts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).filter(|t| t.contains("selected")).collect();
+    assert_eq!(counts, ["\u{b7} 2 selected"], "only the Staged header counts the selection");
+    tap(&mut rt, "git-unstage-s.rs");
+    assert_eq!(written(&mut rt, "/git/unstage"), ["s.rs", "t.rs"]);
+}
+
+#[test]
+fn a_selected_rows_discard_names_the_whole_selection() {
+    let mut rt = changes();
+    tap(&mut rt, "git-unstaged-b.rs");
+    click(&mut rt, "git-unstaged-d.rs", cmd());
+    tap(&mut rt, "git-discard-d.rs");
+    assert_eq!(rt.state.git.discard, ["b.rs", "d.rs"], "the confirm names the selection");
+    rt.state.git_confirm_discard();
+    assert_eq!(written(&mut rt, "/git/discard"), ["b.rs", "d.rs"]);
+    frames(&mut rt);
+    assert!(!header_text(&rt, "selected"), "a landed discard clears the selection");
+}
+
+#[test]
+fn a_failed_stage_keeps_the_selection() {
+    let mut rt = changes();
+    tap(&mut rt, "git-unstaged-a.rs");
+    click(&mut rt, "git-unstaged-b.rs", shift());
+    tap(&mut rt, "git-stage-a.rs");
+    let calls = std::mem::take(&mut rt.state.git.unsent);
+    for (task, request) in calls {
+        let reply = if request.path == "/git/stage" { Err(client::http::HttpError::Network("lost".into())) } else { Ok(status(&request.path)) };
+        rt.state.git_replied(task, reply);
+    }
+    crate::git_tests::answer_all(&mut rt.state, status);
+    frames(&mut rt);
+    assert!(header_text(&rt, "\u{b7} 2 selected"), "the selection stays for a retry");
+}
