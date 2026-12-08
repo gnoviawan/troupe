@@ -4,7 +4,7 @@ use rune::Runtime;
 use serde_json::{Value, json};
 
 use crate::State;
-use crate::tests::{present, read_reply, runtime_with, showing_alpha};
+use crate::tests::{present, read_reply, runtime_with, showing_alpha, tap};
 
 fn texts(rt: &Runtime<State>) -> Vec<String> {
     rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect()
@@ -69,4 +69,35 @@ fn an_author_filter_hides_the_phone_lane_graph() {
     let lines = texts(&rt);
     assert!(lines.iter().any(|line| line == "No commits match this filter."), "{lines:?}");
     assert!(!present(&rt, graph));
+}
+
+#[test]
+fn a_refresh_keeps_the_rows_and_ignores_a_second_press() {
+    let mut rt = phone_with_log();
+    assert!(!present(&rt, "git-history-phone-refresh-busy"));
+    tap(&mut rt, "git-history-phone-refresh");
+    assert!(present(&rt, "git-history-phone-refresh-busy"), "the button shows it is working");
+    assert!(texts(&rt).iter().any(|line| line == "link the guide"), "the cached rows stay");
+    assert_eq!(rt.state.history.unsent.iter().filter(|(path, _)| path == "/git/log").count(), 1);
+    tap(&mut rt, "git-history-phone-refresh");
+    assert_eq!(rt.state.history.unsent.iter().filter(|(path, _)| path == "/git/log").count(), 1, "a second press does not send again");
+    let tag = rt
+        .state
+        .history
+        .unsent
+        .iter()
+        .find(|(path, _)| path == "/git/log")
+        .map(|(_, tag)| tag.clone())
+        .expect("the log read");
+    rt.update_if(|s, _| {
+        let at = s.history.unsent.iter().position(|(path, _)| path == "/git/log").expect("the log read");
+        s.history.unsent.remove(at);
+        s.history_replied(tag, Ok(json!([
+            { "hash": "aaaaaaa1", "shortHash": "aaaaaaa", "parents": ["bbbbbbb2"], "refs": ["HEAD -> refs/heads/main"], "author": "Ada", "date": "2026-11-25T10:00:00Z", "subject": "link the guide" },
+        ])));
+        true
+    });
+    rt.frame(0.016);
+    assert!(!present(&rt, "git-history-phone-refresh-busy"));
+    assert!(texts(&rt).iter().any(|line| line == "link the guide"));
 }

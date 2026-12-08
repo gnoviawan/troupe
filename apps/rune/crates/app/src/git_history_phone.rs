@@ -5,6 +5,7 @@
 use model::git::graph::MOBILE_GEOMETRY;
 use rune::{El, col, el, icon, row, text, text_input};
 use theme::Tokens;
+use ui::Spinner;
 use ui::git::glyph;
 use ui::type_::{mono, sans};
 
@@ -15,7 +16,10 @@ use crate::git_history_view::{lane_graph, layout_of, ref_chip};
 /// The phone history tab for working copy `cwd`.
 pub fn body(s: &State, t: &'static Tokens, id: &str, cwd: &str) -> El {
     let c = &t.colors;
-    let loading = !matches!(s.history.log.get(cwd), Some(Read::Ready(_)) | Some(Read::Failed(_)));
+    // A refresh of a loaded list keeps `Read::Ready`, so the in-flight set is what disables
+    // the button. The first load has no rows yet and is busy too.
+    let refreshing = s.history.log_pending.contains(cwd);
+    let loading = refreshing || !matches!(s.history.log.get(cwd), Some(Read::Ready(_)) | Some(Read::Failed(_)));
     let refresh_cwd = cwd.to_owned();
     let mut refresh = row()
         .key("git-history-phone-refresh")
@@ -31,7 +35,12 @@ pub fn body(s: &State, t: &'static Tokens, id: &str, cwd: &str) -> El {
     } else {
         refresh.on_press(move |s: &mut State| s.refresh_log(&refresh_cwd))
     };
-    refresh = refresh.child(icon(glyph("RefreshCw"), 16.0).color(c.foreground));
+    let mark = if loading {
+        el().key("git-history-phone-refresh-busy").child(Spinner::new().size(16.0).decorative().build(c.foreground, false))
+    } else {
+        icon(glyph("RefreshCw"), 16.0).color(c.foreground)
+    };
+    refresh = refresh.child(mark);
     let edit_cwd = cwd.to_owned();
     let filter = text_input(&s.history_filters(cwd).query, sans(16.0, 400.0, 24.0))
         .single_line()
@@ -159,7 +168,17 @@ fn row_view(t: &Tokens, commit: &git_history::Commit, inset: f32, height: f32, n
     let subject = if commit.subject.is_empty() { "(no message)".to_owned() } else { commit.subject.clone() };
     let mut meta = row().w_full().gap(8.0).items_center().min_w(0.0);
     if !commit.refs.is_empty() {
-        meta = meta.child(row().gap(6.0).items_center().max_w(160.0).children(commit.refs.iter().map(|raw| ref_chip(t, raw))));
+        // `max-w` and `overflow-hidden` on the refs group (`GitHistoryPanel`): chips stay
+        // inside it, and the group yields so the author, age and hash stay visible.
+        meta = meta.child(
+            row()
+                .gap(6.0)
+                .items_center()
+                .max_w(160.0)
+                .shrink()
+                .clip_rounded(0.0)
+                .children(commit.refs.iter().map(|raw| ref_chip(t, raw))),
+        );
     }
     meta = meta
         .child(text(commit.author.clone()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0).grow(1.0))
