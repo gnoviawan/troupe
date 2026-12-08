@@ -26,7 +26,13 @@ const openDrawer = click(label('Open menu'))
 const openMore = click(label('More'))
 const openProjectSheet = click(label('alpha · main, switch project'))
 const openPhoneChat = [openDrawer, click(txt(CHAT_TITLE, false)), wait(1500)]
-const DRAWER = step('b-drawer', [openDrawer], see('Recents', 'Search chats', 'Import chats'))
+const DRAWER = step('b-drawer', [openDrawer], see('Recents', 'Search chats…', 'Import chats'))
+/** A drawer search that matches no chat: the empty line and Clear search. */
+const DRAWER_NO_MATCH = step(
+  'c-no-match',
+  [click(label('Search chats')), type('zzz')],
+  see('No chats match this search.')
+)
 const MORE = step('b-more', [openMore], see('Git changes', 'Command palette', 'Project settings'))
 const CHAT = step('b-chat', openPhoneChat, CHAT_SETTLED)
 const TERMINAL = step('c-terminal', [click(txt('New terminal')), wait(2500)], see('Paste'))
@@ -90,7 +96,7 @@ const PHONE_OVERLAYS: Surface[] = [
     'rail',
     'Shell drawer',
     { overlay: ['components/mobile/MobileShellDrawer.tsx'] },
-    [DRAWER]
+    [DRAWER, DRAWER_NO_MATCH]
   ),
   phone(
     'header-more',

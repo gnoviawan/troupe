@@ -119,6 +119,37 @@ pub fn menu_label(count: usize, folded: bool) -> String {
     format!("Open menu, {needs}")
 }
 
+/// The drawer's Chats tab name (`MobileShellDrawer`'s section nav): with chats that need the
+/// user it carries their count, as its badge shows it.
+#[must_use]
+pub fn chats_tab_label(attention: usize) -> String {
+    match attention {
+        0 => "Chats".to_owned(),
+        1 => "Chats, 1 needs you".to_owned(),
+        n => format!("Chats, {n} need you"),
+    }
+}
+
+/// `MobileRecentsList` with no chat at all.
+pub const NO_CHATS: &str = "No chats yet. Start one with the New chat button.";
+/// `MobileRecentsList` when the search hides every chat.
+pub const NO_MATCHES: &str = "No chats match this search.";
+/// `ProjectSwitcherDrawer` with no project.
+pub const NO_PROJECTS: &str = "No projects available. Add one to get started.";
+
+/// What the drawer's Recents say instead of rows: nothing while a chat shows, else that there
+/// is no chat at all (`total`), else that the search matched none.
+#[must_use]
+pub fn recents_empty(total: usize, matched: usize) -> Option<&'static str> {
+    if total == 0 {
+        Some(NO_CHATS)
+    } else if matched == 0 {
+        Some(NO_MATCHES)
+    } else {
+        None
+    }
+}
+
 /// Below this width (`(max-width: 360px)`) the pill folds into a dot on the menu button.
 pub const NARROW_WIDTH: f32 = 360.0;
 

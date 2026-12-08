@@ -23,6 +23,8 @@ pub const MORE: &str = "phone-more";
 pub const PROJECTS: &str = "phone-projects";
 /// A recents row's ⋯ sheet.
 pub const RECENTS: &str = "phone-recents";
+/// The drawer's chat search placeholder.
+pub const SEARCH_PLACEHOLDER: &str = "Search chats...";
 
 #[derive(Default)]
 pub struct PhoneUi {
@@ -338,9 +340,10 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
         .mt(12.0)
         .child(
             text_input(&s.phone.query, sans(16.0, 400.0, 24.0))
+                .key("drawer-search-field")
                 .single_line()
                 .label("Search chats")
-                .placeholder("Search chats...".to_owned(), c.muted_foreground)
+                .placeholder(SEARCH_PLACEHOLDER.to_owned(), c.muted_foreground)
                 .color(c.foreground)
                 .w_full()
                 .py(10.0)
@@ -751,3 +754,7 @@ fn projects_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut
         )
         .build(t, window, layer);
 }
+
+#[cfg(test)]
+#[path = "phone_tests.rs"]
+mod tests;

@@ -100,3 +100,17 @@ fn the_created_time_reads_clock_yesterday_or_date() {
     assert_eq!(created_label(TODAY - 3.0 * DAY, DAYS, "1:00 AM", "Dec 29"), "Dec 29");
     assert_eq!(created_label(0.0, DAYS, "x", "y"), "");
 }
+
+#[test]
+fn the_chats_tab_names_how_many_chats_need_you() {
+    assert_eq!(chats_tab_label(0), "Chats");
+    assert_eq!(chats_tab_label(1), "Chats, 1 needs you");
+    assert_eq!(chats_tab_label(12), "Chats, 12 need you");
+}
+
+#[test]
+fn recents_say_no_chats_before_no_matches() {
+    assert_eq!(recents_empty(0, 0), Some(NO_CHATS));
+    assert_eq!(recents_empty(3, 0), Some(NO_MATCHES));
+    assert_eq!(recents_empty(3, 1), None);
+}
