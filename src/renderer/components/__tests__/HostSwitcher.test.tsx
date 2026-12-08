@@ -12,13 +12,19 @@ import { createSavedHostStore, type SavedHost, type SavedHostsBackend } from '@/
 import { useConnectionStatusStore, useShownConnectionStore } from '@/stores/connection-status-store'
 import { HostSwitcher, type HostSwitcherProps } from '../HostSwitcher'
 
-const { mockSwitchHost, mockRetryHostOffline, mockLog } = vi.hoisted(() => ({
+const { mockSwitchHost, mockRetryHostOffline, mockLog, mockOpenExternal } = vi.hoisted(() => ({
   mockSwitchHost: vi.fn(),
   mockRetryHostOffline: vi.fn(),
-  mockLog: vi.fn(() => Promise.resolve())
+  mockLog: vi.fn(() => Promise.resolve()),
+  mockOpenExternal: vi.fn(async () => ({ success: true, data: undefined }))
 }))
 
 vi.mock('@/lib/log-api', () => ({ logFrontendError: mockLog }))
+vi.mock('@/lib/tauri-opener-api', () => ({
+  openerApi: {
+    openUrlWithSystemBrowser: mockOpenExternal
+  }
+}))
 vi.mock('@/lib/host-context', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/host-context')>()
   return {
@@ -205,6 +211,13 @@ describe('HostSwitcher', () => {
 
     expect(within(items[1]).getByText('Home Studio')).toBeInTheDocument()
     expect(within(items[2]).getByText('Cloud Box')).toBeInTheDocument()
+
+    // Selecting a saved remote host on desktop opens its route URL in the browser
+    // rather than calling switchHost (which would reload Tauri back onto 'local').
+    fireEvent.click(within(items[2]).getByRole('button', { name: /^Cloud Box/ }))
+    expect(mockOpenExternal).toHaveBeenCalledTimes(1)
+    expect(mockOpenExternal).toHaveBeenCalledWith('https://beta.example.com')
+    expect(mockSwitchHost).not.toHaveBeenCalled()
   })
 
   it('shows the literal offline label, reconnect control, and cached chats for an unreachable host', async () => {

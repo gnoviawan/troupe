@@ -33,6 +33,7 @@ import {
   savedHostLastSeenAt,
   savedHostsStore
 } from '@/lib/saved-hosts'
+import { openerApi } from '@/lib/tauri-opener-api'
 import { isTauriContext } from '@/lib/tauri-runtime'
 import { cn } from '@/lib/utils'
 import {
@@ -324,9 +325,22 @@ export function HostSwitcher({
       if (host.status !== 'offline') setOpen(false)
       return
     }
+    if (onSwitchHost) {
+      setOpen(false)
+      onSwitchHost(host.id)
+      return
+    }
+    if (desktop && !host.isLocal) {
+      // Desktop Tauri windows stay bound to local IPC ('local'); open saved
+      // remote hosts in the system browser instead of reloading back to local.
+      const routeUrl = hosts.find((entry) => entry.id === host.id)?.routes[0]?.url
+      if (!routeUrl) return
+      setOpen(false)
+      void openerApi.openUrlWithSystemBrowser(routeUrl)
+      return
+    }
     setOpen(false)
-    if (onSwitchHost) onSwitchHost(host.id)
-    else switchHost(host.id)
+    switchHost(host.id)
   }
 
   const handleStartRename = (host: DisplayHost): void => {
@@ -407,7 +421,9 @@ export function HostSwitcher({
     }
     setConnectError(null)
     setOpen(false)
-    if (typeof window !== 'undefined') {
+    if (desktop) {
+      void openerApi.openUrlWithSystemBrowser(parsed)
+    } else if (typeof window !== 'undefined') {
       window.location.assign(parsed)
     }
   }
@@ -523,8 +539,9 @@ export function HostSwitcher({
         <button
           type="button"
           aria-current={isActive ? 'true' : undefined}
+          disabled={desktop && !host.isLocal && !onSwitchHost && !savedRecord?.routes[0]?.url}
           onClick={() => handleSelectHost(host)}
-          className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+          className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1 text-left disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
         >
           {host.isLocal ? (
             <Monitor size={14} aria-hidden className="shrink-0 text-muted-foreground" />
