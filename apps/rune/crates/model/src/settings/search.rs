@@ -19,13 +19,16 @@ pub struct Entry {
 }
 
 /// Which runtimes draw a row (`DESKTOP_ONLY_ANCHORS`, `WEB_ONLY_ANCHORS`, the translucent rail).
+/// An entry whose row this client does not draw yet is `Unported`, so search never offers a
+/// result that leads nowhere.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Runtime {
     Any,
     Desktop,
     Web,
-    /// The macOS translucent sidebar, which this client does not draw.
-    Translucent,
+    /// A row this client does not draw yet: the macOS translucent sidebar, "Open links in" and
+    /// automatic update checks. React's entry stays here, word for word, for when it lands.
+    Unported,
 }
 
 /// A matching entry and its score; higher is better (`SettingsSearchResult`).

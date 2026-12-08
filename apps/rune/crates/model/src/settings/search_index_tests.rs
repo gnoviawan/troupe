@@ -53,14 +53,17 @@ fn each_runtime_lists_only_the_rows_it_draws() {
     let labels = |web| app(web).into_iter().map(|e| e.label).collect::<Vec<_>>();
     let desktop = labels(false);
     let web = labels(true);
-    for only_desktop in ["Open links in", "Check for updates", "Release channel", "Check for updates automatically"] {
+    for only_desktop in ["Check for updates", "Release channel"] {
         assert!(desktop.contains(&only_desktop) && !web.contains(&only_desktop), "{only_desktop}");
     }
     for only_web in ["Connect another device", "Tunnel address", "Server", "Server version"] {
         assert!(web.contains(&only_web) && !desktop.contains(&only_web), "{only_web}");
     }
-    assert!(!desktop.contains(&"Translucent sidebar") && !web.contains(&"Translucent sidebar"));
-    assert_eq!(APP.iter().filter(|e| e.runtime == Runtime::Any).count() + 4, desktop.len());
+    // Rows this client does not draw yet never show as a result that leads nowhere.
+    for unported in ["Translucent sidebar", "Open links in", "Check for updates automatically"] {
+        assert!(!desktop.contains(&unported) && !web.contains(&unported), "{unported}");
+    }
+    assert_eq!(APP.iter().filter(|e| e.runtime == Runtime::Any).count() + 2, desktop.len());
     assert_eq!(project().len(), PROJECT.len());
 }
 

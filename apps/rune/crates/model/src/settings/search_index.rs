@@ -67,14 +67,14 @@ pub const APP: [Entry; 57] = [
             &["translucent", "transparent", "vibrancy", "glass", "blur", "sidebar", "appearance"],
             None,
         ),
-        Runtime::Translucent,
+        Runtime::Unported,
     ),
     e("preferences", "Notify when a terminal agent finishes", "Notify when a long-running terminal tab goes quiet.", &["notification", "terminal", "idle", "agent"], Some("notify-terminal-idle")),
     e("preferences", "Notify when an agent chat turn finishes", "Notify when an agent chat turn ends and nothing is queued.", &["notification", "chat", "finished", "agent"], Some("notify-turn-finished")),
     e("preferences", "Notify when an agent chat needs you", "Notify when an agent waits for your approval or an answer.", &["notification", "approval", "permission", "question"], Some("notify-needs-you")),
     on(
-        e("preferences", "Open links in", "Where links in chats, terminals, Markdown and files open.", &["url", "links", "browser", "open", "default browser"], Some("link-open-mode")),
-        Runtime::Desktop,
+        e("preferences", "Open links in", "Where links in chats, terminals, Markdown and files open.", &["url", "links", "browser", "open", "default browser"], None),
+        Runtime::Unported,
     ),
     e("preferences", "Auto save", "Save editor files after you stop typing, and how soon.", &["editor", "autosave", "auto save", "save", "delay", "timeout"], Some("editor-auto-save")),
     e("preferences", "Default project color", "New projects start with this color.", &["theme", "appearance", "color", "new project"], Some("default-project-color")),
@@ -217,8 +217,8 @@ pub const APP: [Entry; 57] = [
         Runtime::Desktop,
     ),
     on(
-        e("about", "Check for updates automatically", "Automatically check for updates.", &["automatic", "version", "auto-update"], Some("auto-update")),
-        Runtime::Desktop,
+        e("about", "Check for updates automatically", "Automatically check for updates.", &["automatic", "version", "auto-update"], None),
+        Runtime::Unported,
     ),
     on(
         e(
@@ -304,15 +304,15 @@ pub const PROJECT: [Entry; 11] = [
 ];
 
 /// `appPrefSearchIndex()`: the entries whose rows this runtime draws. The web client has no
-/// updater and no links choice; the desktop app has no server form; no client here draws the
-/// translucent sidebar.
+/// updater; the desktop app has no server form; no client here draws the translucent sidebar,
+/// "Open links in" or automatic update checks yet.
 pub fn app(web: bool) -> Vec<&'static Entry> {
     APP.iter()
         .filter(|entry| match entry.runtime {
             Runtime::Any => true,
             Runtime::Desktop => !web,
             Runtime::Web => web,
-            Runtime::Translucent => false,
+            Runtime::Unported => false,
         })
         .collect()
 }
