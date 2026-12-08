@@ -5,17 +5,16 @@
 //! drawer is one key on the back stack, so system back closes one per press.
 
 use ui::overlay::ModalSurface;
-use model::chats::Chat;
 use model::phone_shell::{self, Isolation};
 use serde_json::Value;
-use rune::{El, TextEdit, col, el, icon, row, text, text_input};
+use rune::{El, TextEdit, col, el, icon, row, text};
 use theme::Tokens;
 use ui::mobile::{self, TOUCH};
 use ui::overlay::{MobileSheet, SheetDrag};
 use ui::type_::sans;
 
 use crate::phone_terminals::Section;
-use crate::{DRAWER, State, rail};
+use crate::{DRAWER, State};
 
 /// The header's ⋯ sheet.
 pub const MORE: &str = "phone-more";
@@ -24,7 +23,7 @@ pub const PROJECTS: &str = "phone-projects";
 /// A recents row's ⋯ sheet.
 pub const RECENTS: &str = "phone-recents";
 /// The drawer's chat search placeholder.
-pub const SEARCH_PLACEHOLDER: &str = "Search chats...";
+pub const SEARCH_PLACEHOLDER: &str = "Search chats…";
 
 #[derive(Default)]
 pub struct PhoneUi {
@@ -302,114 +301,8 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
                 .on_press(|s: &mut State| s.close(DRAWER)),
         );
     let section = s.phone.section;
-    let terminals = section == Section::Terminals;
-    let editors = section == Section::Editors;
-    let tab = |name: &str, label: &str, on: bool| {
-        let mut e = row()
-            .role("tab")
-            .label(label.to_owned())
-            .focus_selected(on)
-            .grow(1.0)
-            .h(44.0)
-            .center()
-            .radius(22.0)
-            .child(icon(glyph(name), 16.0).color(c.foreground));
-        if on {
-            e = e.fill(c.background);
-        }
-        e
-    };
-    let tabs = row()
-        .key("drawer-tabs")
-        .role("tablist")
-        .label("Views")
-        .mx(8.0)
-        .padding(4.0)
-        .radius(26.0)
-        .fill(c.secondary)
-        .child(tab("MessageSquare", "Chats", section == Section::Chats).key("drawer-tab-chats").on_press(|s: &mut State| s.drawer_section(Section::Chats)))
-        .child(tab("TerminalSquare", "Terminals", terminals).key("drawer-tab-terminals").on_press(|s: &mut State| s.drawer_section(Section::Terminals)))
-        .child(tab("FileCode", "Editors", editors).key("drawer-tab-editors").on_press(|s: &mut State| s.drawer_section(Section::Editors)))
-        .child(tab("Github", "GitHub", false).on_press(|s: &mut State| {
-            s.close(DRAWER);
-            s.overlays.open(crate::github::GITHUB_SHEET);
-        }));
-    let search = el()
-        .key("drawer-search")
-        .mx(8.0)
-        .mt(12.0)
-        .child(
-            text_input(&s.phone.query, sans(16.0, 400.0, 24.0))
-                .key("drawer-search-field")
-                .single_line()
-                .label("Search chats")
-                .placeholder(SEARCH_PLACEHOLDER.to_owned(), c.muted_foreground)
-                .color(c.foreground)
-                .w_full()
-                .py(10.0)
-                .pl(32.0)
-                .pr(12.0)
-                .radius(22.0)
-                .fill(c.secondary)
-                .on_edit(|s: &mut State| &mut s.phone.query),
-        )
-        .child(
-            el().absolute(12.0, 15.0)
-                .a11y_hidden()
-                .child(icon(glyph("Search"), 14.0).color(c.muted_foreground)),
-        );
-    let query = s.phone.query.text.trim().to_lowercase();
-    let hit = |chat: &&Chat| query.is_empty() || chat.label().to_lowercase().contains(&query);
-    let mut list = col()
-        .key("drawer-list")
-        .role("list")
-        .label("Recents")
-        .w_full()
-        .pt(8.0);
-    let recents: Vec<&Chat> = project
-        .map(|p| s.chats.of_project(&p.id).filter(hit).collect())
-        .unwrap_or_default();
-    let spaced = !recents.is_empty();
-    list = list.children(crate::phone_recents::project_groups(s, t, recents));
-    let new_quick = mobile::icon_button(t, glyph("Plus"), "New quick chat")
-        .key("drawer-new-quick")
-        .on_press(|s: &mut State| s.open_new_quick_chat("mobile-drawer-quick"));
-    list = list.child(
-        mobile::section(t, "Quick chats", Some(new_quick)).mt(if spaced { 12.0 } else { 0.0 }),
-    );
-    // Newest created first, as the project Recents (`timeKey: 'createdAt'`): reopening a
-    // quick chat never moves it.
-    let mut quick: Vec<&Chat> = s.chats.quick().filter(hit).collect();
-    quick.sort_by(|a, b| b.created_at.total_cmp(&a.created_at));
-    for chat in quick {
-        list = list.child(crate::phone_recents::row_view(s, t, chat, false));
-    }
-    // `ImportChatsButton`: none without a working copy; a read-only server shows it off,
-    // with the reason.
-    if s.import_target().is_some() {
-        let admitted = s.writes_admitted();
-        let button = row()
-            .key("drawer-import")
-            .role("button")
-            .label("Import chats")
-            .w_full()
-            .h(TOUCH + 8.0)
-            .px(28.0)
-            .gap(16.0)
-            .items_center()
-            .child(icon(glyph("Download"), 16.0).color(c.foreground).a11y_hidden())
-            .child(text("Import chats").font(sans(16.0, 500.0, 24.0)).color(c.foreground));
-        let button = if admitted {
-            // The drawer goes first, so the dialog never sits over it.
-            button.on_press(|s: &mut State| {
-                s.close(crate::DRAWER);
-                s.open_import_chats();
-            })
-        } else {
-            button.disabled(true).opacity(0.5)
-        };
-        list = list.child(ui::write_gate(t, !admitted, button).w_full());
-    }
+    let tabs = crate::phone_chats::tabs(s, t, attention_count(s));
+    let search = crate::phone_chats::search(s, t);
     let foot = |name: &str, label: &str, what: &'static str| {
         mobile::icon_button(t, glyph(name), label)
             .on_press(move |s: &mut State| s.toast_later(what))
@@ -453,7 +346,7 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
     let list = match section {
         Section::Terminals => crate::phone_terminals::list(s, t),
         Section::Editors => crate::phone_editors::list(s, t),
-        Section::Chats => list,
+        Section::Chats => crate::phone_chats::list(s, t),
     };
     let footer = row()
         .key("drawer-footer")
@@ -503,7 +396,7 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
 }
 
 /// A sheet's rows, flush (the sheet body spaces its children 8 px apart).
-fn stack(rows: Vec<El>, gap: f32) -> El {
+pub(crate) fn stack(rows: Vec<El>, gap: f32) -> El {
     col().w_full().gap(gap).items_stretch().children(rows)
 }
 
@@ -512,7 +405,7 @@ pub fn sheets(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut Vec
     for key in s.overlays.keys().iter().map(String::as_str) {
         match key {
             MORE => more_sheet(s, t, window, layer),
-            PROJECTS => projects_sheet(s, t, window, layer),
+            PROJECTS => crate::phone_projects::projects_sheet(s, t, window, layer),
             RECENTS => crate::phone_recents::actions_sheet(s, t, window, layer),
             crate::phone_terminal_sheet::TERMINAL_SHEET => crate::phone_terminal_sheet::actions_sheet(s, t, window, layer),
             crate::composer_sheet::ADD_SHEET => crate::composer_sheet::add_sheet(s, t, window, layer),
@@ -652,107 +545,6 @@ fn close_row(s: &State, t: &'static Tokens) -> Option<El> {
         s.close(MORE);
         s.workspace.close(&id);
     }))
-}
-
-fn projects_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut Vec<El>) {
-    let c = &t.colors;
-    let active = s.active_project().map(|p| p.id.clone());
-    let mut rows = Vec::new();
-    for project in s
-        .projects
-        .store
-        .projects
-        .iter()
-        .filter(|p| p.is_archived != Some(true))
-    {
-        let current = active.as_deref() == Some(project.id.as_str());
-        let default = project.is_default == Some(true);
-        let mut line = row()
-            .key(format!("sheet-project-{}", project.id))
-            .role("button")
-            .label(project.name.clone())
-            .grow(1.0)
-            .min_w(0.0)
-            .min_h(TOUCH)
-            .px(12.0)
-            .gap(10.0)
-            .items_center()
-            .radius(10.0)
-            .child(crate::project_icons::view(s, t, project, 16.0))
-            .child(
-                text(project.name.clone())
-                    .font(sans(16.0, 400.0, 24.0))
-                    .color(c.foreground)
-                    .grow(1.0)
-                    .truncate(),
-            );
-        if default {
-            line = line
-                .child(
-                    icon(glyph("Home"), 14.0)
-                        .color(c.muted_foreground)
-                        .a11y_hidden(),
-                )
-                .child(
-                    text("Default")
-                        .font(sans(16.0, 400.0, 24.0))
-                        .color(c.muted_foreground),
-                );
-        }
-        if current {
-            line = line.fill(c.muted).child(
-                text("Current")
-                    .font(sans(16.0, 400.0, 24.0))
-                    .color(c.muted_foreground),
-            );
-        }
-        let id = project.id.clone();
-        line = line.on_press(move |s: &mut State| {
-            s.close(PROJECTS);
-            s.select_project(&id);
-        });
-        let mut actions = row().gap(4.0).items_center();
-        // Project settings act on the active project only, so the gear sits on its row.
-        if current {
-            let target = project.id.clone();
-            actions = actions.child(
-                mobile::icon_button(t, glyph("Settings"), &format!("\"{}\" project settings", project.name)).on_press(move |s: &mut State| {
-                    s.close(PROJECTS);
-                    s.open_project_settings(Some(&target), None);
-                }),
-            );
-        }
-        // Set as host default: hidden on the default and on a project with no folder (the
-        // host would refuse it).
-        if !default && project.path.as_deref().is_some_and(|p| !p.is_empty()) {
-            let target = project.id.clone();
-            let busy = s.sync.defaulting.is_some();
-            let setting = s.sync.defaulting.as_deref() == Some(project.id.as_str());
-            let mut button = mobile::icon_button(t, glyph("Home"), &format!("Set \"{}\" as host default", project.name));
-            if setting {
-                button = button.disabled(true).description("Setting as host default…");
-            } else if busy {
-                button = button.disabled(true).opacity(0.5);
-            } else {
-                button = button.on_press(move |s: &mut State| s.set_default_project(&target));
-            }
-            actions = actions.child(button);
-        }
-        rows.push(row().w_full().gap(4.0).items_center().child(line).child(actions));
-    }
-    sheet(PROJECTS, "Projects".to_owned(), s)
-        .child(stack(rows, 2.0))
-        .child(el().w_full().h(0.5).fill(c.border).my(4.0))
-        .child(
-            mobile::sheet_row(t, glyph("Plus"), "Add project", false)
-                .key("sheet-add-project")
-                .on_press(|s: &mut State| {
-                    s.close(PROJECTS);
-                    s.close(DRAWER);
-                    s.overlays.open(rail::NEW_PROJECT);
-                }),
-        )
-        .build(t, window, layer);
 }
 
 #[cfg(test)]

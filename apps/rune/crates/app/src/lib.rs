@@ -144,8 +144,10 @@ mod first_run;
 mod first_run_view;
 #[cfg(test)]
 mod first_run_tests;
+mod phone_chats;
 mod phone_editors;
 mod phone_files;
+mod phone_projects;
 mod phone_recents;
 mod phone_terminal_sheet;
 mod phone_terminals;
