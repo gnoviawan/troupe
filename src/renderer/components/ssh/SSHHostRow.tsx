@@ -1,5 +1,5 @@
 import type { SSHProfile } from '@shared/types/ssh.types'
-import { Copy, Edit, MoreHorizontal, Pin, Terminal, Trash2 } from '@/components/icons'
+import { Copy, Edit, MoreHorizontal, Pin, Plus, Terminal, Trash2 } from '@/components/icons'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -188,6 +188,17 @@ export function SSHHostRow({
           >
             <Edit size={13} />
           </button>
+          {canConnect && (
+            <button
+              type="button"
+              className={cn(QUIET_ICON_BUTTON_CLASS, 'size-7 shrink-0')}
+              onClick={() => actions.connect(profile)}
+              aria-label={`${sessionCount > 0 ? 'Open another session for' : 'Connect to'} ${profile.name}`}
+              title={sessionCount > 0 ? 'Open another session' : 'Connect'}
+            >
+              <Plus size={13} />
+            </button>
+          )}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button

@@ -136,7 +136,7 @@ describe('SSHHostsView', () => {
 
   it('connects on click and moves between hosts with the arrow keys', () => {
     const props = renderView()
-    const buttons = screen.getAllByRole('button', { name: /^Connect to / })
+    const buttons = screen.getAllByRole('button', { name: /^Connect to .*,/ })
     fireEvent.click(buttons[0])
     expect(props.actions.connect).toHaveBeenCalledWith(profiles[3])
     buttons[0].focus()
@@ -159,7 +159,7 @@ describe('SSHHostsView', () => {
     expect(toggle).toHaveAttribute('aria-pressed', 'false')
     expect(screen.queryByText('deploy@web.example')).toBeNull()
     expect(
-      screen.getByRole('button', { name: /^Connect to web/ }).getAttribute('aria-label')
+      screen.getByRole('button', { name: /^Connect to web,/ }).getAttribute('aria-label')
     ).not.toContain('web.example')
 
     fireEvent.click(toggle)
@@ -175,6 +175,31 @@ describe('SSHHostsView', () => {
     const props = renderView()
     fireEvent.click(screen.getByRole('button', { name: 'Edit lab' }))
     expect(props.actions.edit).toHaveBeenCalledWith(profiles[2])
+  })
+
+  it('offers a one-click new-session button next to Edit on desktop', () => {
+    const session = { id: 's1', profileId: 'lab', status: 'connected' } as SSHSession
+    const props = renderView({ profiles: [profiles[2]], sessions: [session] })
+    const button = screen.getByRole('button', { name: 'Open another session for lab' })
+    expect(button).toHaveAttribute('title', 'Open another session')
+    fireEvent.click(button)
+    expect(props.actions.connect).toHaveBeenCalledWith(profiles[2])
+  })
+
+  it('labels the row button "Connect" for a host with no sessions', () => {
+    const props = renderView({ profiles: [profiles[2]] })
+    const button = screen.getByRole('button', { name: 'Connect to lab' })
+    expect(button).toHaveAttribute('title', 'Connect')
+    fireEvent.click(button)
+    expect(props.actions.connect).toHaveBeenCalledWith(profiles[2])
+  })
+
+  it('omits the row connect button on the web client', () => {
+    tauriRef.current = false
+    renderView()
+    expect(screen.queryByRole('button', { name: 'Connect to web' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Open another session for web' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Edit web' })).toBeInTheDocument()
   })
 
   it('opens the editor instead of connecting on the web client', () => {

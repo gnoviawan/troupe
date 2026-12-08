@@ -221,6 +221,9 @@ fn host_row(s: &State, t: &'static Tokens, profile: &Profile) -> El {
         names = names.child(text(messages::auth_method_label(&profile.auth_method).to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
     }
     let (connect, edit, copy, star, delete) = (id.clone(), id.clone(), id.clone(), id.clone(), id.clone());
+    // Same wording as the classic client's row button: a host that already
+    // has a session advertises the follow-up session, not the first one.
+    let connect_label = if s.ssh.model.sessions_of(&profile.id).next().is_none() { "Connect" } else { "Open another session" };
     let mut line = row()
         .key(format!("ssh-host-{id}"))
         .role("listitem")
@@ -242,7 +245,7 @@ fn host_row(s: &State, t: &'static Tokens, profile: &Profile) -> El {
         .child(action(t, "Edit", "Edit host", format!("ssh-edit-{id}")).on_press(move |s: &mut State| s.ssh_edit_host(Some(&edit))))
         .child(action(t, "Copy", "Duplicate host", format!("ssh-dup-{id}")).on_press(move |s: &mut State| s.ssh_duplicate(&copy)))
         .child(action(t, "Trash2", "Delete host", format!("ssh-delete-{id}")).on_press(move |s: &mut State| s.ssh_request_delete(&delete)))
-        .child(Button::new("Connect").size(ButtonSize::Sm).build(t).key(format!("ssh-connect-{id}")).on_press(move |s: &mut State| s.ssh_connect(&connect)))
+        .child(Button::new(connect_label).size(ButtonSize::Sm).build(t).key(format!("ssh-connect-{id}")).on_press(move |s: &mut State| s.ssh_connect(&connect)))
 }
 
 /// A session tab: the connection panel until the shell runs, then the shell (with the
