@@ -190,6 +190,7 @@ mod notify;
 #[cfg(test)]
 mod notify_tests;
 mod push;
+mod push_platform;
 mod push_view;
 #[cfg(test)]
 mod push_tests;
@@ -310,6 +311,7 @@ use ui::workspace::{Uuids, Workspace};
 pub use host::Host;
 pub use model::notify as notifications;
 pub use notify::{Notifier, set_notifier};
+pub use push::{DeepLink, ValidatedPush, build_deep_link, parse_deep_link, parse_push_payload};
 pub use explorer_host::{Openers as ExplorerOpeners, set_openers as set_explorer_openers};
 pub use settings_about::{LogActions, set_build_version, set_log_actions, set_switch_back};
 pub use updater::{UpdaterHooks, set_updater};
