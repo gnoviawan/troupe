@@ -75,7 +75,10 @@ fn at_the_limit_the_chat_switches_and_continues_with_the_switch_notice() {
         text,
         json!("You moved this chat from Claude account Personal to Work because Personal reached its 5-hour limit. Continue the task you were working on. Subagents and background commands that were running before the switch were stopped; restart the ones that are still needed.")
     );
-    assert_eq!(rt.state.chat.acp.session_usage[CHAT].rate_limit, None, "the limit clears once the chat runs again");
+    assert!(
+        rt.state.chat.acp.session_usage.get(CHAT).and_then(|usage| usage.rate_limit.as_ref()).is_none(),
+        "the limit clears once the chat runs again"
+    );
     assert!(rt.state.composer.limits.switching.is_empty());
     assert!(!present(&rt, DOCK));
 }

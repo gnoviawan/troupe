@@ -17,6 +17,8 @@ pub enum Fetch {
     Skills(String),
     /// `/acp/catalog`: the agents the host can run or install (the selector's tabs).
     AcpCatalog,
+    /// `GET /acp/factory-key`: whether the host stores a Factory API key.
+    FactoryKey,
     /// `POST /link/preview` for one bare chat URL.
     LinkPreview(String),
     /// `/fs/ls` of a folder the mention menu's Explorer shows, under a project root.

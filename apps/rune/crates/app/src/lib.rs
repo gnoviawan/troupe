@@ -81,12 +81,15 @@ mod chat_lightbox;
 mod chat_lifecycle;
 mod chat_restore;
 mod chat_snapshot;
+mod session_effects;
 #[cfg(test)]
 mod chat_restore_tests;
 #[cfg(test)]
 mod chat_lifecycle_tests;
 #[cfg(test)]
 mod chat_snapshot_tests;
+#[cfg(test)]
+mod chat_effects_tests;
 mod chat_start;
 mod chat_start_pick;
 #[cfg(test)]
@@ -522,7 +525,7 @@ pub enum Edge {
 impl Default for State {
     fn default() -> Self {
         let launch = LAUNCH.get().cloned().unwrap_or_default();
-        State {
+        let mut state = State {
             remote_hosts: remote_hosts::load(),
             device_security: launch.device_security,
             device_trust: device_trust::DeviceTrustUi::default(),
@@ -608,7 +611,11 @@ impl Default for State {
             whats_new: whats_new::WhatsNewUi::default(),
             updater: model::updater::Updater::default(),
             waker: None,
-        }
+        };
+        // The Rune client draws the server's browser pane on desktop and on the
+        // web, so an agent tab opens here the way the desktop store opens it.
+        state.chat.acp.book.desktop = true;
+        state
     }
 }
 
@@ -828,7 +835,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_first_run = state.first_run_tick(now);
     let next_device_trust = state.device_trust_tick(now, tx);
     state.bug_report_tick(tx);
-    state.about_tick(tx);
+    changed |= state.about_tick(tx);
     if state.route == Route::Snapshots {
         state.load_snapshots();
     }

@@ -151,6 +151,7 @@ fn web_about_loads_the_server_settings_and_draws_the_connect_qr() {
     assert!(shows(&rt, "Nightly"), "the release channel");
     assert_eq!(pairing_creates(&rt).len(), 1, "the card mints a single-use pairing code");
     assert!(rt.state.about.share.is_none(), "no reusable share link");
+    assert!(!shows(&rt, "This server is bound to localhost only"), "the loopback share sentence stays off this card");
 }
 
 fn token_web_about_with_policy(writes: Writes, policy: Option<&str>) -> Runtime<State> {
@@ -214,6 +215,7 @@ fn view_only_policy_pairs_view_only_from_the_connect_card() {
     reply(&mut rt, AboutFetch::ServerConfig, Ok(config("0.0.0.0")));
     assert_connect(&rt);
     assert_eq!(pairing_creates(&rt), vec![json!({ "access": "view-only" })]);
+    assert!(!rt.state.about.allow_writes);
 }
 
 #[test]
@@ -236,6 +238,8 @@ fn unresolved_policy_defers_pairing_in_the_connect_card() {
     assert!(rt.state.about.share.is_none());
     assert!(pairing_creates(&rt).is_empty(), "no pairing.create until the policy resolves");
     assert!(present(&rt, "device-trust-pairing-unresolved"));
+    assert!(!shows(&rt, "Turned off by your administrator"));
+    assert!(!shows(&rt, "This server is bound to localhost only"));
     assert!(present(&rt, "server-card"), "the client keeps the server form");
 }
 

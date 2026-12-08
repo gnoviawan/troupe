@@ -280,13 +280,16 @@ impl State {
         }
     }
 
-    /// Puts a read log on the clipboard.
-    pub(crate) fn about_tick(&mut self, tx: &mut Tx) {
+    /// Puts a read log on the clipboard. Device trust owns the pairing countdown
+    /// (`State::device_trust_tick`).
+    pub(crate) fn about_tick(&mut self, tx: &mut Tx) -> bool {
         self.tunnel_tick(|due| tx.wake_at(due));
         if let Some(log) = self.about.copy_text.take() {
             tx.copy(log);
             self.toasts.push(self.now, ToastKind::Success, "Log contents copied", None);
+            return true;
         }
+        false
     }
 }
 
