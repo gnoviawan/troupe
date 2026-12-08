@@ -28,6 +28,11 @@ fn config() -> Option<client::Config> {
         client_instance_id: format!("troupe-dev-{pid}-{nanos:x}"),
         seed: (u64::from(pid) << 32) | u64::from(nanos),
         host_local: None,
+        device: std::env::var("TROUPE_RUNE_DATA_DIR").ok().map(|dir| {
+            client::DeviceAuth::new(std::sync::Arc::new(
+                client::device::native_file::FileDeviceStore::new(std::path::Path::new(&dir)),
+            ))
+        }),
     })
 }
 
@@ -37,6 +42,7 @@ fn main() {
         config: config(),
         route: Route::from_hash(&hash),
         hash,
+        device_security: Default::default(),
     };
     automation::install_with(troupe_app::app(launch), troupe_canvas::CanvasCompositor::new()).run();
 }

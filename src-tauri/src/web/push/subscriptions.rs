@@ -44,8 +44,23 @@ impl Stored {
         persistence::write(&path, self, false).map_err(|_| "PUSH_STORAGE")
     }
     pub fn active(&self, registry: &DeviceRegistry) -> Vec<Subscription> {
+        self.active_at(registry, now())
+    }
+    pub fn active_at(&self, registry: &DeviceRegistry, now_ms: u64) -> Vec<Subscription> {
         if self.generation != registry.identity_generation { return vec![]; }
-        self.subscriptions.iter().filter(|s| s.expires_at.is_none_or(|expires| expires > now())).filter(|s| registry.devices.iter().any(|d| d.id == s.device_id && !d.revoked && d.approval == Approval::Approved)).cloned().collect()
+        self.subscriptions
+            .iter()
+            .filter(|s| s.expires_at.is_none_or(|expires| expires > now_ms))
+            .filter(|s| {
+                registry.devices.iter().any(|d| {
+                    d.id == s.device_id
+                        && !d.revoked
+                        && d.approval == Approval::Approved
+                        && d.origin != crate::web::auth::registry::DeviceOrigin::Compat
+                })
+            })
+            .cloned()
+            .collect()
     }
 }
 pub fn authorize(auth: &RemoteAuth, principal: &DevicePrincipal) -> Result<String> {
@@ -149,5 +164,17 @@ impl Subscriptions {
         let mut stored = Stored::load(&auth.storage_dir, registry.identity_generation)?;
         stored.subscriptions.retain(|s| s.device_id != device);
         stored.save(&auth.storage_dir)
+    }
+    pub fn remove_gone(&mut self, auth: &RemoteAuth, id: &str) -> Result<bool> {
+        let registry = auth.registry.read();
+        let mut stored = Stored::load(&auth.storage_dir, registry.identity_generation)?;
+        let before = stored.subscriptions.len();
+        stored.subscriptions.retain(|s| s.id != id);
+        if stored.subscriptions.len() == before {
+            return Ok(false);
+        }
+        stored.save(&auth.storage_dir)?;
+        log::info!("Remote push subscription removed after 404/410");
+        Ok(true)
     }
 }

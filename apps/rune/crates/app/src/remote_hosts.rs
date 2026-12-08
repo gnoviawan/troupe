@@ -13,8 +13,6 @@ const STORAGE_KEY: &str = "troupe.remoteHosts.v1";
 
 #[cfg(not(target_arch = "wasm32"))]
 mod store {
-    use std::fs::{self, OpenOptions};
-    use std::io::Write;
     use std::path::{Path, PathBuf};
     use std::sync::{Mutex, OnceLock};
 
@@ -46,68 +44,11 @@ mod store {
 
     pub fn load() -> SavedHosts {
         let Some(file) = file() else { return SavedHosts::default() };
-        if fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_symlink()) {
-            log::warn!("[remote] refusing symlinked saved-host file {}", file.display());
-            return SavedHosts::default();
-        }
-        let data = match fs::read(&file) {
-            Ok(data) => data,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return SavedHosts::default(),
-            Err(e) => {
-                log::warn!("[remote] could not read {}: {e}", file.display());
-                return SavedHosts::default();
-            }
-        };
-        match serde_json::from_slice(&data) {
-            Ok(hosts) => hosts,
-            Err(e) => {
-                log::warn!("[remote] ignoring unreadable saved hosts in {}: {e}", file.display());
-                SavedHosts::default()
-            }
-        }
+        client::device::native_file::load_hosts(&file)
     }
-
     pub fn save(hosts: &SavedHosts) {
         let Some(file) = file() else { return };
-        let Some(dir) = file.parent() else { return };
-        if let Err(e) = fs::create_dir_all(dir) {
-            log::warn!("[remote] could not create {}: {e}", dir.display());
-            return;
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            if let Err(e) = fs::set_permissions(dir, fs::Permissions::from_mode(0o700)) {
-                log::warn!("[remote] could not protect {}: {e}", dir.display());
-            }
-        }
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let tmp = dir.join(format!(".client-{}-{}.tmp", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-        let mut created = false;
-        let write = (|| -> std::io::Result<()> {
-            if fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_symlink()) {
-                return Err(std::io::Error::other("saved-host target is a symlink"));
-            }
-            let mut options = OpenOptions::new();
-            options.create_new(true).write(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                options.mode(0o600);
-            }
-            let mut out = options.open(&tmp)?;
-            created = true;
-            out.write_all(&serde_json::to_vec(hosts).map_err(|e| std::io::Error::other(e.to_string()))?)?;
-            out.sync_all()?;
-            fs::rename(&tmp, &file)?;
-            #[cfg(unix)]
-            fs::File::open(dir)?.sync_all()?;
-            Ok(())
-        })();
-        if let Err(e) = write {
-            log::warn!("[remote] could not write {}: {e}", file.display());
-            if created { let _ = fs::remove_file(&tmp); }
-        }
+        client::device::native_file::save_hosts(&file, hosts);
     }
 }
 
@@ -154,7 +95,6 @@ pub(crate) fn save(hosts: &SavedHosts) {
 }
 
 /// The page protocol React's mixed-content rule keys on (`https:`), when there is one.
-#[cfg(target_arch = "wasm32")]
 pub fn page_protocol() -> Option<String> {
     #[cfg(target_arch = "wasm32")]
     {
@@ -207,11 +147,26 @@ impl State {
         }
     }
 
-    /// Route racing stays off while the link's only credential is the shared bearer token.
-    /// Unit d5b owns device-credential route auth; this seam deliberately returns no race
-    /// rather than copying that token onto an alternate address.
-    pub(crate) fn route_race_config(&self, _config: &client::Config) -> Option<client::raced_ws::RouteRaceConfig> {
-        None
+    /// Route racing turns on only for a saved host this device has already enrolled with.
+    /// The probe factory captures the device-credential layer, never the shared bearer token.
+    pub(crate) fn route_race_config(&self, config: &client::Config) -> Option<client::raced_ws::RouteRaceConfig> {
+        let device = config.device.as_ref()?;
+        let now = crate::ids::now_ms() as u64;
+        let host = self.remote_hosts.find_by_url(&config.base_url, now)?;
+        if host.archived || host.routes.len() < 2 || !device.restore(&host.id) {
+            return None;
+        }
+        Some(client::raced_ws::RouteRaceConfig {
+            host_id: host.id.clone(),
+            public_spki: host.public_spki.clone(),
+            routes: host.routes.clone(),
+            page_protocol: page_protocol(),
+            last_successful_url: model::remote::last_successful_route_url(&host, self.remote_epoch.current()),
+            authenticate_payload: std::sync::Arc::new(device.route_payload_factory(
+                config.client_instance_id.clone(),
+                config.device_id.clone(),
+            )),
+        })
     }
 }
 

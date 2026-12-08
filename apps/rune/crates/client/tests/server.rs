@@ -17,6 +17,7 @@ fn projects_against_local_test_server() {
         client_instance_id: "test".into(),
         seed: 1,
         host_local: None,
+        device: None,
     };
     let data =
         client::native::http_send(&config, &client::http::HttpRequest::get("/projects")).unwrap();

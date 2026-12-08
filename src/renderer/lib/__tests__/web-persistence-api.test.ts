@@ -1,3 +1,4 @@
+import { __resetHostAuthenticationForTesting, setActiveHostId } from '../host-context'
 /**
  * Tests for the web-mode persistence API (issue #613).
  *
@@ -10,7 +11,7 @@ import { MAX_CLIENT_ID_LEN, WS_PROTOCOL_VERSION } from '@shared/types/web-protoc
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { __resetCommandJournalForTesting } from '../command-journal'
 import { __resetClientIdentityForTesting } from '../web-client-identity'
-import { createWebPersistenceApi } from '../web-persistence-api'
+import { createWebPersistenceApi, WebStoreSocket } from '../web-persistence-api'
 
 const mockHandleProtocolVersionMismatch = vi.hoisted(() => vi.fn())
 vi.mock('../web-protocol-reload', () => ({
@@ -72,6 +73,8 @@ class FakeStoreSocket {
   sent: string[] = []
   closed = false
   /** Handshake stall injection: 'upgrade' never opens; 'authenticate' never answers. */
+  static authHost: string | null = 'store-test-host'
+  static authChallengeHost: string | null = null
   static stall: 'none' | 'upgrade' | 'authenticate' = 'none'
   /** When set, every non-auth request replies with this error. */
   failCode: string | null = null
@@ -113,7 +116,32 @@ class FakeStoreSocket {
       }
       this.deviceId = req.payload.deviceId as string
       this.clientInstanceId = req.payload.clientInstanceId as string
-      this.emit({ id: req.id, ok: true, payload: {} })
+      if (FakeStoreSocket.authChallengeHost) {
+        this.emit({
+          type: 'events',
+          events: [
+            { sid: null, seq: 0, type: 'auth_required', payload: {} },
+            {
+              sid: null,
+              seq: 0,
+              type: 'authChallenge',
+              payload: {
+                version: 2,
+                hostId: FakeStoreSocket.authChallengeHost,
+                publicSpki: 'spki-test',
+                nonce: 'nonce-test',
+                carrier: 'ws',
+                expiresAt: Date.now() + 30_000
+              }
+            }
+          ]
+        })
+      }
+      this.emit({
+        id: req.id,
+        ok: true,
+        payload: FakeStoreSocket.authHost ? { host: { id: FakeStoreSocket.authHost } } : {}
+      })
       return
     }
     if (this.failCode) {
@@ -244,6 +272,9 @@ describe('createWebPersistenceApi', () => {
   }
 
   beforeEach(() => {
+    __resetHostAuthenticationForTesting()
+    FakeStoreSocket.authHost = 'store-test-host'
+    FakeStoreSocket.authChallengeHost = null
     sockets = []
     host.clear()
     hostLog.length = 0
@@ -258,6 +289,108 @@ describe('createWebPersistenceApi', () => {
     vi.restoreAllMocks()
     forcedAuthRefusal = null
     mockHandleProtocolVersionMismatch.mockClear()
+  })
+
+  it('keeps ordinary hostless authentication local and permits CAS writes', async () => {
+    FakeStoreSocket.authHost = null
+    await api.read('ssh/profiles')
+    const result = await api.write('ssh/profiles', [], { expected: null })
+    expect(result.success).toBe(true)
+    expect(hostLog.filter((entry) => entry.type === 'store_write')).toHaveLength(1)
+    expect(sessionStorage.getItem('troupe.activeHostId')).toBeNull()
+  })
+
+  it('rejects hostless authentication for a restored remote host without a mutation', async () => {
+    FakeStoreSocket.authHost = null
+    setActiveHostId('remote-A')
+    const result = await api.read('ssh/profiles')
+    expect(result).toMatchObject({ success: false, code: 'HOST_ID_REQUIRED' })
+    expect(hostLog).toEqual([])
+    expect(sessionStorage.getItem('troupe-host:remote-A:termul.commandJournal')).toBeNull()
+  })
+
+  it('uses hostId from pre-auth authChallenge when legacy authenticate reply omits host', async () => {
+    FakeStoreSocket.authHost = null
+    FakeStoreSocket.authChallengeHost = 'remote-A'
+    setActiveHostId('remote-A')
+    await api.read('ssh/profiles')
+    const write = await api.write('ssh/profiles', ['p1'], { expected: null })
+    expect(write.success).toBe(true)
+    const read = await api.read('ssh/profiles')
+    expect(read).toMatchObject({ success: true, data: ['p1'] })
+  })
+
+  it('ignores authChallenge frames that arrive after authentication', async () => {
+    FakeStoreSocket.authHost = null
+    FakeStoreSocket.authChallengeHost = 'remote-A'
+    setActiveHostId('remote-A')
+
+    const tracked: FakeStoreSocket[] = []
+    class TrackedSocket extends FakeStoreSocket {
+      constructor(url: string) {
+        super(url)
+        tracked.push(this)
+      }
+    }
+    const storeSocket = new WebStoreSocket({
+      WebSocketImpl: TrackedSocket as unknown as typeof WebSocket,
+      deviceId: DEVICE
+    })
+    await storeSocket.connect()
+    const internals = storeSocket as unknown as { challengeHostId: string | null }
+    expect(internals.challengeHostId).toBe('remote-A')
+
+    // Post-auth standalone and batched authChallenge frames must not overwrite challengeHostId.
+    tracked[0].emit({
+      sid: null,
+      seq: 0,
+      type: 'authChallenge',
+      payload: {
+        version: 2,
+        hostId: 'spoofed-B',
+        publicSpki: 'spki',
+        nonce: 'n',
+        carrier: 'ws',
+        expiresAt: 1
+      }
+    })
+    tracked[0].emit({
+      type: 'events',
+      events: [
+        {
+          sid: null,
+          seq: 0,
+          type: 'authChallenge',
+          payload: {
+            version: 2,
+            hostId: 'spoofed-C',
+            publicSpki: 'spki',
+            nonce: 'n',
+            carrier: 'ws',
+            expiresAt: 1
+          }
+        }
+      ]
+    })
+    expect(internals.challengeHostId).toBe('remote-A')
+    tracked[0].close()
+  })
+
+  it('returns IpcResult for CAS authentication failures, including debounced writes', async () => {
+    await api.read('ssh/profiles')
+    vi.spyOn(WebStoreSocket.prototype, 'connect').mockRejectedValue({
+      code: 'UNAUTHORIZED',
+      message: 'refused'
+    })
+    const write = await api.write('ssh/profiles', [], { expected: null })
+    expect(write).toMatchObject({ success: false, code: 'UNAUTHORIZED' })
+    const deleted = await api.delete('ssh/profiles')
+    expect(deleted).toMatchObject({ success: false, code: 'UNAUTHORIZED' })
+    const debounced = await api.writeDebounced('ssh/profiles', [])
+    expect(debounced).toMatchObject({ success: false, code: 'UNAUTHORIZED' })
+    expect(
+      hostLog.filter((entry) => entry.type === 'store_write' || entry.type === 'store_delete')
+    ).toEqual([])
   })
 
   it('read returns KEY_NOT_FOUND for a missing key', async () => {
