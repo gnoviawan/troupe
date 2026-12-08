@@ -96,3 +96,32 @@ fn a_scalar_commits_when_the_field_loses_focus() {
     rt.frame(0.016);
     assert!(rt.state.docs.docs[path].editor.text().contains("title: Readable Doc"));
 }
+
+#[test]
+fn a_buffer_change_replaces_an_unfocused_draft() {
+    let path = "/p/docs/meta.md";
+    let mut rt = open(DOC);
+    rt.update(|e, _| {
+        let text = e.docs.docs[path].editor.text();
+        let start = text.find("title: Doc").expect("title");
+        let from = text[..start].chars().count();
+        let to = from + "title: Doc".chars().count();
+        e.apply(path, troupe_editor::Command::Select(troupe_editor::Selection { anchor: from, head: to }));
+        e.apply(path, troupe_editor::Command::Insert("title: Next".into()));
+        e.frontmatter_blur(None);
+    });
+    let text = rt.state.docs.docs[path].editor.text();
+    assert!(text.contains("title: Next"), "{text}");
+    assert!(!text.contains("title: Doc"), "{text}");
+}
+
+#[test]
+fn an_edit_keeps_a_comment_and_a_block_scalar() {
+    let block = "---\n# note\ndescription: |\n  hello\n  world\ntitle: Doc\n---\n";
+    let next = frontmatter::apply_edit(block, frontmatter::Edit::Set { key: "title".into(), text: "New".into() });
+    assert!(next.contains("# note"), "{next}");
+    assert!(next.contains("description: |"), "{next}");
+    assert!(next.contains("hello"), "{next}");
+    assert!(next.contains("world"), "{next}");
+    assert!(next.contains("title: New"), "{next}");
+}

@@ -23,6 +23,9 @@ pub struct File {
     pub key: TextEdit,
     pub error: Option<String>,
     pub drafts: BTreeMap<String, TextEdit>,
+    /// The buffer value last loaded into each draft. A blur writes the draft only when
+    /// the user changed it from this value.
+    origins: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,6 +34,8 @@ pub enum Value {
     List(Vec<String>),
     /// Shown as text. `raw` is the original lines, written back unchanged.
     Nested { display: String, raw: String },
+    /// A comment, a blank line, or another line the panel does not edit.
+    Kept(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,6 +63,7 @@ pub fn parse(block: &str) -> Vec<Entry> {
             continue;
         }
         let Some((key, rest)) = key_line(lines[i]) else {
+            out.push(Entry { key: String::new(), value: Value::Kept(lines[i].to_owned()) });
             i += 1;
             continue;
         };
@@ -74,20 +80,17 @@ pub fn parse(block: &str) -> Vec<Entry> {
                 continue;
             }
             if lines.get(j).is_some_and(|l| l.starts_with([' ', '\t'])) {
-                let mut raw = vec![lines[i].to_owned()];
-                let mut display = Vec::new();
-                while lines.get(j).is_some_and(|l| l.starts_with([' ', '\t'])) {
-                    display.push(lines[j].trim().to_owned());
-                    raw.push(lines[j].to_owned());
-                    j += 1;
-                }
-                out.push(Entry {
-                    key: key.to_owned(),
-                    value: Value::Nested { display: display.join(" "), raw: raw.join("\n") },
-                });
-                i = j;
+                let (display, raw, next) = indented_block(&lines, i);
+                out.push(Entry { key: key.to_owned(), value: Value::Nested { display, raw } });
+                i = next;
                 continue;
             }
+        }
+        if is_block_scalar(rest) {
+            let (display, raw, next) = indented_block(&lines, i);
+            out.push(Entry { key: key.to_owned(), value: Value::Nested { display, raw } });
+            i = next;
+            continue;
         }
         if let Some(items) = flow_list(rest) {
             out.push(Entry { key: key.to_owned(), value: Value::List(items) });
@@ -135,6 +138,26 @@ pub fn parse_scalar(text: &str) -> String {
         return trimmed.to_owned();
     }
     text.to_owned()
+}
+
+/// `|`, `>`, and the chomping marks. The indented lines under it are kept raw.
+fn is_block_scalar(rest: &str) -> bool {
+    let rest = rest.trim();
+    let mut chars = rest.chars();
+    matches!(chars.next(), Some('|' | '>')) && chars.all(|c| c.is_ascii_digit() || c == '-' || c == '+')
+}
+
+/// The key line at `i` plus the indented lines under it.
+fn indented_block(lines: &[&str], i: usize) -> (String, String, usize) {
+    let mut raw = vec![lines[i].to_owned()];
+    let mut display = Vec::new();
+    let mut j = i + 1;
+    while lines.get(j).is_some_and(|l| l.starts_with([' ', '\t'])) {
+        display.push(lines[j].trim().to_owned());
+        raw.push(lines[j].to_owned());
+        j += 1;
+    }
+    (display.join(" "), raw.join("\n"), j)
 }
 
 fn key_line(line: &str) -> Option<(&str, &str)> {
@@ -231,7 +254,7 @@ fn serialize(entries: &[Entry]) -> String {
                     body.push('\n');
                 }
             }
-            Value::Nested { raw, .. } => {
+            Value::Nested { raw, .. } | Value::Kept(raw) => {
                 body.push_str(raw);
                 if !raw.ends_with('\n') {
                     body.push('\n');
@@ -268,10 +291,20 @@ impl Editors {
             let file = self.fm.entry(path).or_default();
             let keys: BTreeSet<String> = entries.iter().filter(|e| matches!(e.value, Value::Scalar(_))).map(|e| e.key.clone()).collect();
             file.drafts.retain(|key, _| keys.contains(key));
+            file.origins.retain(|key, _| keys.contains(key));
+            let mut refresh = Vec::new();
             for entry in entries {
                 if let Value::Scalar(value) = entry.value {
-                    file.drafts.entry(entry.key).or_insert_with(|| TextEdit::new(value));
+                    let origin = file.origins.get(&entry.key).map(String::as_str).unwrap_or("");
+                    let untouched = file.drafts.get(&entry.key).is_none_or(|draft| draft.text == origin);
+                    if untouched && file.drafts.get(&entry.key).is_none_or(|draft| draft.text != value) {
+                        refresh.push((entry.key, value));
+                    }
                 }
+            }
+            for (key, value) in refresh {
+                file.drafts.insert(key.clone(), TextEdit::new(value.clone()));
+                file.origins.insert(key, value);
             }
         }
         self.fm.retain(|path, _| live.contains(path));
@@ -296,7 +329,17 @@ impl Editors {
                     _ => None,
                 })
             });
-            if current.as_deref() != Some(text.as_str()) {
+            let origin = self.fm.get(&path).and_then(|f| f.origins.get(&key)).cloned().unwrap_or_default();
+            if current.as_deref() != Some(origin.as_str()) {
+                // The buffer changed under an unfocused field. Take that text. Do not write the draft back.
+                if let Some(file) = self.fm.get_mut(&path) {
+                    let next = current.clone().unwrap_or_default();
+                    file.drafts.insert(key.clone(), TextEdit::new(next.clone()));
+                    file.origins.insert(key, next);
+                }
+                continue;
+            }
+            if text != origin {
                 pending.push((path, key, text));
             }
         }
@@ -364,6 +407,7 @@ impl Editors {
         self.apply(path, Command::Insert(next));
         if let Some(file) = self.fm.get_mut(path) {
             file.drafts.clear();
+            file.origins.clear();
         }
         self.sync_frontmatter();
     }
@@ -387,6 +431,9 @@ pub fn panel<S: 'static>(editors: &Editors, t: &'static Tokens, lens: Lens<S>, p
     let file = editors.fm.get(path);
     let mut list = col().w_full().gap(4.0);
     for entry in &entries {
+        if matches!(entry.value, Value::Kept(_)) {
+            continue;
+        }
         list = list.child(row_for(editors, t, lens, path, entry));
     }
     let mut body = col()
@@ -453,6 +500,7 @@ fn value_el<S: 'static>(editors: &Editors, t: &'static Tokens, lens: Lens<S>, pa
             .min_w(0.0),
         Value::List(items) => list_value(t, lens, path, &entry.key, items),
         Value::Scalar(_) => scalar_field(editors, t, lens, path, &entry.key),
+        Value::Kept(_) => el(),
     }
 }
 
