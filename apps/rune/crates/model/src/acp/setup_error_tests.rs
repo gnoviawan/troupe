@@ -125,6 +125,12 @@ fn classify_setup_error_matches_the_typescript_classifier() {
             r#"{"category": "spawn", "label": "Agent unavailable", "detail": "npm could not read package.json in its npx cache entry for this agent. The npx cache may be incomplete. Run `npm config get cache`, rename the `_npx` directory there as a backup, then retry."}"#,
         ),
         (
+            "npm error code ENOENT\nnpm error path /home/u/.npm/_npx/1a2b3c/package.json.bak",
+            None,
+            Some("npx"),
+            r#"{"category": "spawn", "label": "Agent unavailable", "detail": "Could not run npx. Install Node.js and ensure npx is on your PATH, then try again."}"#,
+        ),
+        (
             "Error: missing optional dependency @openai/codex-linux-x64 (stack)",
             None,
             Some("npx"),

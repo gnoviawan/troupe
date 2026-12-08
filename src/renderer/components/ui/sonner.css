@@ -2,6 +2,19 @@
    load after sonner/dist/styles.css and paint every toast with Troupe
    tokens. One Carbon card. Status lives on the icon. Info stays neutral. */
 
+/* sonner 1.7.4 measures toast height once on mount and locks it to
+   --initial-height while expanded. A hidden or minimized desktop window
+   matches @media (max-width: 600px) and collapses toast width near 0px,
+   caching an oversized height. Keep a readable floor and size expanded
+   toasts to their content. */
+[data-sonner-toaster] [data-sonner-toast] {
+  min-width: 280px;
+}
+
+[data-sonner-toaster] [data-sonner-toast][data-mounted="true"][data-expanded="true"] {
+  height: auto;
+}
+
 [data-sonner-toaster] [data-sonner-toast][data-styled="true"] {
   background: oklch(var(--card));
   border-color: oklch(var(--border));

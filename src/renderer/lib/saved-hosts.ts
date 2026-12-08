@@ -8,9 +8,9 @@
  */
 import type { AuthHost, Route } from '@shared/types/generated/protocol'
 import { logFrontendError } from './log-api'
-import { openRemoteCacheDatabase } from './remote-cache-db'
+import { openRemoteDb, REMOTE_DB_NAME } from './remote-db'
 
-export const SAVED_HOSTS_DB_NAME = 'troupe-remote-v1'
+export const SAVED_HOSTS_DB_NAME = REMOTE_DB_NAME
 export const SAVED_HOSTS_STORE_NAME = 'hosts'
 export const ADVERTISED_ROUTE_TTL_MS = 7 * 24 * 60 * 60 * 1000
 export const NETWORK_HINT_TTL_MS = 30 * 24 * 60 * 60 * 1000
@@ -212,24 +212,27 @@ function transactionDone(transaction: IDBTransaction): Promise<void> {
 }
 
 async function indexedBackend(): Promise<SavedHostsBackend> {
-  const db = await openRemoteCacheDatabase()
-  const transaction = (mode: IDBTransactionMode) => db.transaction(SAVED_HOSTS_STORE_NAME, mode)
+  await openRemoteDb()
+  const transaction = async (mode: IDBTransactionMode) =>
+    (await openRemoteDb()).transaction(SAVED_HOSTS_STORE_NAME, mode)
   return {
     async getAll() {
-      return requestDone(transaction('readonly').objectStore(SAVED_HOSTS_STORE_NAME).getAll())
+      return requestDone(
+        (await transaction('readonly')).objectStore(SAVED_HOSTS_STORE_NAME).getAll()
+      )
     },
     async put(host) {
-      const tx = transaction('readwrite')
+      const tx = await transaction('readwrite')
       tx.objectStore(SAVED_HOSTS_STORE_NAME).put(host)
       await transactionDone(tx)
     },
     async delete(id) {
-      const tx = transaction('readwrite')
+      const tx = await transaction('readwrite')
       tx.objectStore(SAVED_HOSTS_STORE_NAME).delete(id)
       await transactionDone(tx)
     },
     async clear() {
-      const tx = transaction('readwrite')
+      const tx = await transaction('readwrite')
       tx.objectStore(SAVED_HOSTS_STORE_NAME).clear()
       await transactionDone(tx)
     }

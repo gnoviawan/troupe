@@ -262,12 +262,26 @@ struct OptionRow<'a> {
 fn option_row<S: 'static>(t: &Tokens, o: OptionRow, press: impl Fn(&mut S) + 'static) -> El {
     let OptionRow { key, label, description, on, multi, phone } = o;
     let c = &t.colors;
-    let mark = row().size(16.0, 16.0).center().radius(if multi { 4.0 } else { 8.0 }).border(1.5, if on { c.primary_fill } else { c.foreground.alpha(0.25) });
+    let mark = row()
+        .mt(2.0)
+        .size(16.0, 16.0)
+        .center()
+        .radius(if multi { 4.0 } else { 8.0 })
+        .border(1.5, if on { c.primary_fill } else { c.foreground.alpha(0.25) });
     let mark = if on { mark.fill(c.primary_fill).child(icon(&i::CHECK, 10.0).color(c.primary_foreground)) } else { mark };
-    let mut words = row().gap(4.0).min_w(0.0).grow(1.0).child(text(label.clone()).font(sans(14.0, 400.0, 20.0)).color(c.foreground));
-    if let Some(d) = description {
-        words = words.child(text(format!("\u{2014} {d}")).font(sans(14.0, 400.0, 20.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0));
-    }
+    let words = match description {
+        Some(d) => {
+            let body = format!("{label} \u{2014} {d}");
+            text(body)
+                .font(sans(14.0, 400.0, 20.0))
+                .color(c.muted_foreground)
+                .spans(vec![rune::Span::new(0, label.len()).color(c.foreground)])
+                .wrap_anywhere()
+                .min_w(0.0)
+                .grow(1.0)
+        }
+        None => text(label.clone()).font(sans(14.0, 400.0, 20.0)).color(c.foreground).wrap_anywhere().min_w(0.0).grow(1.0),
+    };
     row()
         .key(key)
         .role(if multi { "checkbox" } else { "radio" })
@@ -275,8 +289,9 @@ fn option_row<S: 'static>(t: &Tokens, o: OptionRow, press: impl Fn(&mut S) + 'st
         .checked(on)
         .w_full()
         .min_h(if phone { 44.0 } else { 28.0 })
+        .py(if phone { 12.0 } else { 4.0 })
         .gap(8.0)
-        .items_center()
+        .items_start()
         .focusable(true)
         .child(mark)
         .child(words)
@@ -364,6 +379,7 @@ pub fn prompt<S: 'static>(t: &'static Tokens, p: &PendingElicitation, form: &For
                         .value(Some(at.unwrap_or(0)))
                         .label(f.label().to_owned())
                         .touch(phone)
+                        .wrap_options(true)
                         .open(form.select_open.as_deref() == Some(f.name.as_str()))
                         .on_open(move |s: &mut S| (hooks.form)(s, &oid).select_open = Some(oname.clone()))
                         .on_pick(move |s: &mut S, n: usize| {

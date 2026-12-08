@@ -4,6 +4,7 @@ import { leaveQuickChatView } from '@/lib/no-project-chat'
 import { isTauriContext } from '@/lib/tauri-runtime'
 import { sanitizeTerminalUrlToken } from '@/lib/terminal-url-links'
 import { useBrowserSessionStore } from '@/stores/browser-session-store'
+import { leaveSshWorkspaceIfOpen } from '@/stores/ssh-store'
 import { useWorkspaceStore } from '@/stores/workspace-store'
 
 const LOG_SOURCE = 'open-in-troupe-browser'
@@ -91,7 +92,8 @@ export function openUrlInTroupeBrowser(url: string): boolean {
     })
     return false
   }
-  // A quick chat covers the workspace; the new tab must be on screen.
+  // SSH workspace or a quick chat covers the workspace; the new tab must be on screen.
+  leaveSshWorkspaceIfOpen()
   leaveQuickChatView(LOG_SOURCE)
   const browserTabId = newUserBrowserTabId()
   useBrowserSessionStore.getState().createTab(browserTabId, url)

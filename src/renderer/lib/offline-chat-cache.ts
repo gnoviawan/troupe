@@ -26,8 +26,10 @@ let cachedDatabase: Promise<IDBDatabase> | undefined
 async function cacheDatabase(): Promise<IDBDatabase> {
   cachedDatabase ??= openRemoteCacheDatabase()
     .then((db) => {
-      db.onversionchange = () => {
-        db.close()
+      const previous = db.onversionchange
+      db.onversionchange = (event) => {
+        if (previous) previous.call(db, event)
+        else db.close()
         cachedDatabase = undefined
       }
       return db

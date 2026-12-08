@@ -111,6 +111,18 @@ impl DeviceRegistry {
             Err(e) => Err(e),
         }
     }
+    /// Read the durable registry without creating missing identity/registry
+    /// files and without writing back an identity-generation invalidation.
+    /// The generation projection still clears devices in memory, exactly as
+    /// [`Self::load`], so callers never trust devices from a prior host
+    /// identity generation.
+    pub fn load_existing(dir: &Path) -> Result<Self> {
+        let identity = super::identity::HostIdentity::load_existing(dir)?;
+        let path = persistence::remote_existing(dir)?.join("devices.json");
+        let registry = persistence::read::<Self>(&path)?;
+        Ok(registry.for_identity_generation(identity.generation, identity.id.as_str()))
+    }
+
     pub fn save(&self, dir: &Path) -> Result<()> { persistence::write(&persistence::remote(dir)?.join("devices.json"), self, false) }
     fn change(&mut self, dir: &Path, edit: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
         let mut next = self.clone();

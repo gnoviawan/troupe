@@ -136,6 +136,12 @@ describe('formatAcpSpawnError', () => {
     expect(formatAcpSpawnError(raw, { command: 'npx' })).toMatch(/Install Node\.js/)
   })
 
+  it('does not falsely match package.json.bak inside an _npx entry', () => {
+    const raw =
+      'npm error code ENOENT\nnpm error path /Users/dev/.npm/_npx/2226a678236ff29a/package.json.bak'
+    expect(formatAcpSpawnError(raw, { command: 'npx' })).toMatch(/Install Node\.js/)
+  })
+
   it('explains an npx package missing an optional/platform dependency', () => {
     // @agentclientprotocol/codex-acp spawns `codex app-server` via
     // @openai/codex; a partial ~/.npm/_npx tree lacks the platform package and

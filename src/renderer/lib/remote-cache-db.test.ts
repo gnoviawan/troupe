@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { openRemoteCacheDatabase } from './remote-cache-db'
+import { __resetRemoteDbForTesting } from './remote-db'
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  __resetRemoteDbForTesting()
+  vi.unstubAllGlobals()
+})
+
 describe('remote cache schema upgrades', () => {
   for (const existing of [['hosts'], ['hosts', 'keys'], ['hosts', 'chats', 'keys']]) {
     it(`preserves existing ${existing.join(', ')} stores`, async () => {
@@ -26,11 +31,15 @@ describe('remote cache schema upgrades', () => {
       })
       vi.stubGlobal('indexedDB', { open })
       await openRemoteCacheDatabase()
-      expect(open).toHaveBeenCalledWith('troupe-remote-v1', 2)
+      expect(open).toHaveBeenCalledWith('troupe-remote-v1', 3)
       expect(stores).toContain('hosts')
+      expect(stores).toContain('keys')
       expect(stores).toContain('chats')
-      if (existing.includes('keys')) expect(stores).toContain('keys')
-      expect(createObjectStore).not.toHaveBeenCalledWith('keys')
+      for (const name of existing) {
+        expect(createObjectStore).not.toHaveBeenCalledWith(name)
+        expect(createObjectStore).not.toHaveBeenCalledWith(name, expect.anything())
+      }
+      if (!existing.includes('keys')) expect(createObjectStore).toHaveBeenCalledWith('keys')
       if (!existing.includes('chats'))
         expect(createObjectStore).toHaveBeenCalledWith('chats', { keyPath: ['hostId', 'chatId'] })
     })

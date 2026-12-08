@@ -260,21 +260,50 @@ fn with_consent(s: &mut State) {
 
 #[test]
 fn consent_strip_hosts_the_ticket_in_the_pane_and_arms_before_answers_count() {
+    use crate::consent_host::Surface;
     let mut s = state_with_agent_tab();
     with_consent(&mut s);
     let tab = "agent-tab-9";
     let (host, _) = s.browser_consent_host().expect("the focused browser tab hosts the strip");
     assert_eq!(host, tab);
-
-    let mut tx = rune::Tx::default();
     s.now = 10.0;
-    s.pump_browsers(&mut tx);
-    s.browser_consent_answer("host:ticket-1".into(), "deny".into());
-    assert!(s.chat.acp.pending_browser_consents.contains_key("host:ticket-1"), "too early: ignored");
+    let mut rt = render(s, (1280.0, 800.0));
+    rt.update_if(|s, _| {
+        s.consent_arm_tick(10.0);
+        s.browser_consent_answer(Surface::Strip, "host:ticket-1".into(), "deny".into());
+        false
+    });
+    assert!(rt.state.chat.acp.pending_browser_consents.contains_key("host:ticket-1"), "too early: ignored");
+    rt.update_if(|s, _| {
+        s.now = 11.0;
+        s.browser_consent_answer(Surface::Chat, "host:ticket-1".into(), "deny".into());
+        false
+    });
+    assert!(rt.state.chat.acp.pending_browser_consents.contains_key("host:ticket-1"), "no chat card drew it: its arming is not the strip's");
+    rt.update_if(|s, _| {
+        s.browser_consent_answer(Surface::Strip, "host:ticket-1".into(), "deny".into());
+        true
+    });
+    assert!(!rt.state.chat.acp.pending_browser_consents.contains_key("host:ticket-1"), "armed: answered");
+}
 
-    s.now = 11.0;
-    s.browser_consent_answer("host:ticket-1".into(), "deny".into());
-    assert!(!s.chat.acp.pending_browser_consents.contains_key("host:ticket-1"), "armed: answered");
+#[test]
+fn a_strip_on_a_route_not_drawn_is_not_shown_and_never_arms() {
+    use crate::consent_host::Surface;
+    let mut s = state_with_agent_tab();
+    with_consent(&mut s);
+    s.route = crate::Route::Snapshots;
+    s.now = 10.0;
+    let mut rt = render(s, (1280.0, 800.0));
+    assert!(!present(&rt, "browser-consent-strip-agent-tab-9"), "another route: no strip on screen");
+    rt.update_if(|s, _| {
+        s.consent_arm_tick(10.0);
+        s.now = 11.0;
+        s.consent_arm_tick(11.0);
+        false
+    });
+    assert!(rt.state.browser_consent_host().is_some(), "the workspace still holds the browser tab");
+    assert!(!rt.state.consent_armed(Surface::Strip, "host:ticket-1"), "a strip not drawn counts as not shown");
 }
 
 #[test]
