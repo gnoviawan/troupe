@@ -465,7 +465,23 @@ pub(crate) fn inspector(
             body,
         )
     };
-    if !issues.is_empty() {
+    if issues.is_empty() {
+        let issue_name = if id == TRIGGER {
+            "Trigger".to_owned()
+        } else {
+            ed.draft
+                .doc
+                .graph
+                .node(id)
+                .map(|node| node.label.clone())
+                .unwrap_or_default()
+        };
+        body = body.child(
+            text(format!("No issues on {issue_name}."))
+                .font(TEXT_XS)
+                .color(c.muted_foreground),
+        );
+    } else {
         body = body.children(
             issues
                 .into_iter()
