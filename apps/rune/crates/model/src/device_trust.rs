@@ -495,6 +495,9 @@ pub struct DeviceListModel {
     pub busy_device_ids: BTreeSet<String>,
     pub action_error: Option<(String, &'static str)>,
     pub current_device_id: Option<String>,
+    /// This device's access as the host reported it at sign-in, for when its row
+    /// is not in the loaded list.
+    pub current_device_access: Option<DeviceAccess>,
     /// Six-digit human comparison codes received via `device.paired` events.
     pub pending_approval_codes: BTreeMap<String, String>,
 }

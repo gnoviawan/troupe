@@ -16,6 +16,7 @@ use troupe_protocol::ws::{DeviceAccess, DevicePublic};
 use ui::overlay::{ConfirmDialog, ConfirmVariant};
 use ui::settings::{
     StatusTone, Tone, card, described, empty_state, segmented, status_word, toned_notice,
+    toned_notice_with,
 };
 use ui::type_::{mono, sans};
 use ui::{Button, ButtonSize, ButtonVariant, Spinner};
@@ -556,7 +557,7 @@ pub(crate) fn devices_group(s: &State, t: &'static Tokens, phone: bool) -> El {
         policy == RemotePolicy::Off || list.error_kind == Some(DeviceTrustErrorKind::PolicyOff);
 
     let mut actions = Vec::new();
-    if !policy_unresolved && !policy_off {
+    if !policy_unresolved && !policy_off && s.device_trust_can_pair_from_section() {
         actions.push(
             Button::new(if s.device_trust.pairing_open {
                 "Hide pairing QR"
@@ -570,19 +571,19 @@ pub(crate) fn devices_group(s: &State, t: &'static Tokens, phone: bool) -> El {
             .key("device-trust-pair-toggle")
             .on_press(|s: &mut State| s.toggle_device_pairing()),
         );
-        if !list.loading {
-            actions.push(
-                Button::new(if list.refreshing { "Refreshing…" } else { "Refresh" })
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::Xs)
-                    .icon(glyph("RefreshCw"))
-                    .disabled(list.refreshing)
-                    .build(t)
-                    .key("device-trust-refresh")
-                    .label("Refresh devices")
-                    .on_press(|s: &mut State| s.refresh_devices()),
-            );
-        }
+    }
+    if !policy_unresolved && !policy_off && !list.loading {
+        actions.push(
+            Button::new(if list.refreshing { "Refreshing…" } else { "Refresh" })
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Xs)
+                .icon(glyph("RefreshCw"))
+                .disabled(list.refreshing)
+                .build(t)
+                .key("device-trust-refresh")
+                .label("Refresh devices")
+                .on_press(|s: &mut State| s.refresh_devices()),
+        );
     }
 
     let mut content = Vec::new();
@@ -601,7 +602,7 @@ pub(crate) fn devices_group(s: &State, t: &'static Tokens, phone: bool) -> El {
             );
         content.push(card(t, "device-trust-policy-unresolved-card", vec![spinner_row]));
     } else {
-        if s.device_trust.pairing_open {
+        if s.device_trust.pairing_open && s.device_trust_can_pair_from_section() {
             let panel = col()
                 .key("device-trust-pairing-body")
                 .w_full()
@@ -633,23 +634,21 @@ pub(crate) fn devices_group(s: &State, t: &'static Tokens, phone: bool) -> El {
                 copy::ADMIN_OFF,
             ));
         } else if let Some(err_msg) = list.error_message {
-            let mut err_block = col()
-                .key("device-trust-error")
-                .w_full()
-                .gap(8.0)
-                .child(toned_notice(t, "device-trust-error-notice", Tone::Danger, err_msg));
-            if list.error_kind != Some(DeviceTrustErrorKind::NotAllowed) {
-                err_block = err_block.child(
-                    Button::new("Try again")
-                        .variant(ButtonVariant::Secondary)
-                        .size(ButtonSize::Xs)
-                        .build(t)
-                        .key("device-trust-retry")
-                        .self_start()
-                        .on_press(|s: &mut State| s.refresh_devices()),
-                );
-            }
-            content.push(err_block);
+            let retry = (list.error_kind != Some(DeviceTrustErrorKind::NotAllowed)).then(|| {
+                Button::new("Try again")
+                    .variant(ButtonVariant::Secondary)
+                    .size(ButtonSize::Xs)
+                    .build(t)
+                    .key("device-trust-retry")
+                    .on_press(|s: &mut State| s.refresh_devices())
+            });
+            content.push(col().key("device-trust-error").w_full().child(toned_notice_with(
+                t,
+                "device-trust-error-notice",
+                Tone::Danger,
+                err_msg,
+                retry,
+            )));
         } else {
             let sorted = list.sorted_devices();
             if sorted.is_empty() {

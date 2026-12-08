@@ -865,3 +865,61 @@ fn terminal_non_rejection_halt_clears_stale_waiting_gate_to_reveal_recovery() {
         );
     }
 }
+
+fn web_about(standalone: bool, access: DeviceAccess) -> Runtime<State> {
+    let mut s = loaded();
+    s.device_trust.now_ms_override = Some(1_700_000_000_000);
+    s.first_run.gate = Gate::Ok;
+    s.first_run.auth = AuthGate::Ok;
+    s.first_run.writes = Writes::Admitted;
+    s.first_run.remote_policy = Some("unrestricted".into());
+    s.first_run.standalone_server = standalone;
+    s.apply(Output::Authenticated(AuthenticatedReply {
+        device: Some(AuthDevice {
+            id: "dev-self".into(),
+            approval: DeviceApproval::Approved,
+            access,
+        }),
+        ..Default::default()
+    }));
+    open_about_runtime(s)
+}
+
+#[test]
+fn web_client_pairs_from_paired_devices_only_off_a_standalone_server_as_a_full_control_device() {
+    let standalone = web_about(true, DeviceAccess::FullControl);
+    assert!(!present(&standalone, "device-trust-pair-toggle"));
+    assert!(present(&standalone, "device-trust-refresh"));
+
+    let view_only = web_about(false, DeviceAccess::ViewOnly);
+    assert!(!present(&view_only, "device-trust-pair-toggle"));
+    assert!(present(&view_only, "device-trust-refresh"));
+
+    let mut shared = web_about(false, DeviceAccess::FullControl);
+    assert!(present(&shared, "device-trust-pair-toggle"));
+    assert!(shows(&shared, "Pair a device"));
+    tap(&mut shared, "device-trust-pair-toggle");
+    assert_eq!(calls_of(&shared, WsRequestType::PairingCreate).len(), 1);
+}
+
+fn rect_of(rt: &Runtime<State>, key: &str) -> [f32; 4] {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+        .map(|e| e.rect)
+        .unwrap_or_else(|| panic!("no element {key}"))
+}
+
+#[test]
+fn list_error_puts_try_again_inside_the_alert_at_its_right() {
+    let mut rt = desktop_about();
+    let (call, _) = last_call_of(&rt, WsRequestType::DevicesList).unwrap();
+    reply_err(&mut rt, call, "INTERNAL", "boom");
+    let alert = rect_of(&rt, "device-trust-error-notice");
+    let retry = rect_of(&rt, "device-trust-retry");
+    assert!(
+        retry[1] >= alert[1] && retry[1] + retry[3] <= alert[1] + alert[3],
+        "{retry:?} in {alert:?}"
+    );
+    assert!(retry[0] > alert[0] + alert[2] / 2.0, "{retry:?} right half of {alert:?}");
+}

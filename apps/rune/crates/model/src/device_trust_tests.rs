@@ -303,3 +303,20 @@ fn this_device_gate_clear_waiting_and_recovery_transitions() {
     gate.clear_on_authenticated();
     assert_eq!(gate, ThisDeviceGate::None);
 }
+
+#[test]
+fn pairing_reply_that_lands_after_reset_is_dropped() {
+    let mut pairing = PairingModel::default();
+    let generation = pairing.begin_create(DeviceAccess::FullControl);
+    pairing.reset();
+    assert!(!pairing.apply_reply(
+        generation,
+        PairingCreateReply {
+            url: "https://late.example/#pair=old".into(),
+            expires_at: 100_000,
+        },
+        10_000,
+    ));
+    assert_eq!(pairing.url, None);
+    assert_eq!(pairing.status, PairingStatus::Idle);
+}

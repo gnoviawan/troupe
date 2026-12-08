@@ -86,6 +86,9 @@ pub struct FirstRun {
     pub wizard: Wizard,
     pub writes: Writes,
     pub remote_policy: Option<String>,
+    /// `/health` says this is a standalone troupe-server, whose Connect another device
+    /// card already offers pairing on the web client.
+    pub standalone_server: bool,
     /// The onboarding decision once it stopped being pending (`useOnboardingGate`'s latch).
     pub latched: Option<Decision>,
     pub step: usize,
@@ -292,6 +295,8 @@ impl State {
                 } else {
                     self.first_run.remote_policy = None;
                 }
+                self.first_run.standalone_server =
+                    body["status"] == json!("ok") && body["standaloneServer"] == json!(true);
                 self.coerce_remote_policy_answers();
                 self.device_trust_policy_updated();
                 let writes = if body["status"] == json!("ok") && body["allowRemoteWrites"] == json!(true) {

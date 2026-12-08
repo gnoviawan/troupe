@@ -22,7 +22,7 @@ use model::device_trust::{
 use model::setup::{AuthGate, Writes, share};
 use rune::{TextEdit, Tx};
 use serde_json::Value;
-use troupe_protocol::ws::{DeviceAccess, DevicePublic, WsError, WsEvent};
+use troupe_protocol::ws::{DeviceAccess, DeviceApproval, DevicePublic, WsError, WsEvent};
 use ui::overlay::ToastKind;
 
 use crate::State;
@@ -108,6 +108,33 @@ impl State {
         self.about.allow_writes || self.first_run.writes == Writes::Admitted
     }
 
+    /// Whether Paired devices offers its own `Pair a device` toggle (React `canPairFromSection`).
+    /// The desktop host always may once policy allows; a web client only when it is not a
+    /// standalone server (whose Connect another device card pairs) and this device is an
+    /// approved full-control device under an unrestricted policy.
+    pub(crate) fn device_trust_can_pair_from_section(&self) -> bool {
+        let policy = self.device_trust_policy();
+        if !crate::settings_about::is_web(self) {
+            return policy.allows_device_trust();
+        }
+        if self.first_run.standalone_server || !self.device_trust_can_full_control() {
+            return false;
+        }
+        let list = &self.device_trust.list;
+        let current = list
+            .current_device_id
+            .as_deref()
+            .and_then(|id| list.devices.iter().find(|d| d.id == id));
+        match current {
+            Some(d) => {
+                d.approval == DeviceApproval::Approved
+                    && !d.revoked
+                    && d.access == DeviceAccess::FullControl
+            }
+            None => list.current_device_access == Some(DeviceAccess::FullControl),
+        }
+    }
+
     fn send_device_trust(&mut self, call_tag: DeviceTrustCall, build: impl FnOnce(client::CallId) -> Command) {
         let call = self.next_ws_call_id(Pending::DeviceTrust(call_tag));
         self.send(build(call));
@@ -187,7 +214,7 @@ impl State {
             self.device_trust.pairing.reset();
             self.device_trust.qr = None;
             self.device_trust.copied_until = None;
-        } else if self.device_trust_policy().allows_device_trust() {
+        } else if self.device_trust_can_pair_from_section() {
             self.device_trust.pairing_open = true;
             self.start_device_pairing();
         }
@@ -474,6 +501,7 @@ impl State {
     pub(crate) fn device_trust_authenticated(&mut self, reply: &AuthenticatedReply) {
         if let Some(device) = &reply.device {
             self.device_trust.list.current_device_id = Some(device.id.clone());
+            self.device_trust.list.current_device_access = Some(device.access);
         }
         self.device_trust.gate.clear_on_authenticated();
     }
