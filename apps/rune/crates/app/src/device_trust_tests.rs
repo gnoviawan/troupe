@@ -1112,9 +1112,8 @@ fn ready_full_control_code_is_reminted_view_only_when_policy_turns_view_only() {
     let (call, payload) = last_call_of(&rt, WsRequestType::PairingCreate).unwrap();
     assert_eq!(payload, json!({ "access": "view-only" }));
     assert!(!present(&rt, "device-trust-pairing-qr"), "the Full control QR is gone at once");
-    tap(&mut rt, "device-trust-pairing-copy");
-    let copied = clipboard.text().map(|t| t.to_string()).unwrap_or_default();
-    assert!(!copied.contains("full-secret"), "Copy link never hands out the Full control code");
+    assert!(!present(&rt, "device-trust-pairing-copy"), "Copy link cannot hand out the Full control code");
+    assert!(rt.state.device_trust.pairing.url.is_none());
 
     reply_ok(
         &mut rt,
