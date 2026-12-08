@@ -1,0 +1,67 @@
+use std::collections::BTreeSet;
+
+use super::{Rope, fold};
+
+fn spans(text: &str) -> Vec<fold::Span> {
+    fold::spans(&Rope::from_str(text))
+}
+
+fn lines(spans: &[fold::Span]) -> Vec<(usize, usize)> {
+    spans.iter().map(|s| (s.start, s.end)).collect()
+}
+
+#[test]
+fn a_brace_block_folds_and_a_pair_on_one_line_does_not() {
+    let text = "export function greet(name: string): string {\n  return `Hello, ${name}!`\n}\n";
+    assert_eq!(lines(&spans(text)), vec![(0, 3)]);
+    assert_eq!(fold::opening(&spans(text), 0).map(|s| s.end), Some(3));
+    assert!(spans("const x = { a: 1 }\n").is_empty());
+}
+
+#[test]
+fn braces_inside_strings_templates_and_comments_are_not_folds() {
+    let text = "const a = \"{ not a block\"\nconst b = '{'\nconst c = `Hello ${\n  name\n}`\n// {\n/*\n{\n*/\nconst ok = {\n  n: 1\n}\n";
+    let found = lines(&spans(text));
+    assert_eq!(
+        found,
+        vec![(2, 5), (6, 9), (9, 12)],
+        "interpolation, the comment, then the real block"
+    );
+}
+
+#[test]
+fn nested_blocks_fold_separately() {
+    let text = "function f() {\n  if (ok) {\n    return 1\n  }\n}\n";
+    assert_eq!(lines(&spans(text)), vec![(0, 5), (1, 4)]);
+    assert_eq!(
+        fold::opening(&spans(text), 0).map(|s| (s.start, s.end)),
+        Some((0, 5))
+    );
+    assert_eq!(
+        fold::opening(&spans(text), 1).map(|s| (s.start, s.end)),
+        Some((1, 4))
+    );
+}
+
+#[test]
+fn a_block_comment_and_a_colon_block_fold() {
+    let comment = "/*\n  note\n*/\nlet x = 1\n";
+    assert_eq!(lines(&spans(comment)), vec![(0, 3)]);
+    let python = "def f():\n    return 1\n    return 2\n\nx = 1\n";
+    assert_eq!(lines(&spans(python)), vec![(0, 3)]);
+    let yaml = "title: Doc\nitems:\n  - one\n  - two\nstatus: draft\n";
+    assert_eq!(lines(&spans(yaml)), vec![(1, 4)]);
+}
+
+#[test]
+fn a_closed_span_hides_the_lines_after_its_start() {
+    let text = "fn main() {\n    let x = 1;\n}\n";
+    let found = spans(text);
+    let mut closed = BTreeSet::new();
+    assert!(!fold::hidden(&found, &closed, 1));
+    closed.insert(0);
+    assert!(!fold::hidden(&found, &closed, 0));
+    assert!(fold::hidden(&found, &closed, 1));
+    assert!(fold::hidden(&found, &closed, 2));
+    assert!(!fold::hidden(&found, &closed, 3));
+}

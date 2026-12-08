@@ -125,8 +125,9 @@ pub fn view_with<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Toke
     let preview = pane.preview;
     let lines = doc.editor.len_lines();
     let gutter = gutter_width(lines);
+    let fold_gen = pane.fold_gen;
     let (keyed, measured, dragged_path) = (path.to_owned(), path.to_owned(), path.to_owned());
-    let viewport = if preview { super::markdown::preview(s, get, lens, t, path) } else { code_viewport(get, lens, t, path, lines, gutter) };
+    let viewport = if preview { super::markdown::preview(s, get, lens, t, path) } else { code_viewport(get, lens, t, path, lines, gutter, fold_gen) };
     let mut surface = col()
         .key(surface_key(path))
         .role("textbox")
@@ -203,7 +204,7 @@ fn html_pane<S: 'static>(s: &S, t: &'static Tokens, path: &str, host: &PreviewHo
 }
 
 /// The code view's scroll viewport: the text in 32-line virtual rows beside the gutter.
-fn code_viewport<S: 'static>(get: Get<S>, lens: Lens<S>, t: &'static Tokens, path: &str, lines: usize, gutter: f32) -> El {
+fn code_viewport<S: 'static>(get: Get<S>, lens: Lens<S>, t: &'static Tokens, path: &str, lines: usize, gutter: f32, fold_gen: u64) -> El {
     let chunks = lines.div_ceil(CHUNK);
     let rows_path = path.to_owned();
     let text_rows = col()
@@ -212,11 +213,11 @@ fn code_viewport<S: 'static>(get: Get<S>, lens: Lens<S>, t: &'static Tokens, pat
         .pt(PAD_TOP)
         .pb(PAD_TOP)
         .growth(GrowthSpec::default())
-        .virtual_rows_version(0u8)
+        .virtual_rows_version(fold_gen)
         .virtual_rows(
             chunks,
             CHUNK as f32 * LINE,
-            |_s: &S, i| i.to_string().into(),
+            move |_s: &S, i| format!("{fold_gen}:{i}").into(),
             move |s: &S, i| chunk(s, get, lens, t, &rows_path, i, gutter),
         );
     col()
@@ -318,6 +319,7 @@ pub(super) struct Lines<'a> {
     matches: Vec<Range<usize>>,
     brackets: Vec<(Range<usize>, bool)>,
     copies: Vec<Range<usize>>,
+    fold_spans: Vec<troupe_editor::fold::Span>,
 }
 
 impl<'a> Lines<'a> {
@@ -331,7 +333,8 @@ impl<'a> Lines<'a> {
         // The grammar name collapses SCSS into CSS. Bracket comments follow the file name.
         let lang = troupe_editor::highlight::bracket_language(path);
         let (brackets, copies) = cached_washes(pane, doc, lang, rope, range.clone());
-        Some(Self { editors, pane, doc, range, spans, matches, brackets, copies })
+        let fold_spans = pane.fold_spans(doc);
+        Some(Self { editors, pane, doc, range, spans, matches, brackets, copies, fold_spans })
     }
 }
 
@@ -417,6 +420,9 @@ fn all_copies(rope: &troupe_editor::Rope, sel: troupe_editor::Selection) -> Vec<
 /// One line's wrapped rows, beside its gutter number when `gutter` is set: the match and
 /// selection washes, the coloured text, the caret and the input method's composition.
 pub(super) fn line_row<S: 'static>(lines: &Lines, lens: Lens<S>, t: &'static Tokens, path: &str, line: usize, gutter: Option<f32>) -> El {
+    if gutter.is_some() && troupe_editor::fold::hidden(&lines.fold_spans, &lines.pane.closed, line) {
+        return row().key(caret_key(path, line)).w_full().h(0.0);
+    }
     let (doc, pane) = (lines.doc, lines.pane);
     let rope = doc.editor.rope();
     let sel = doc.editor.selection();
@@ -514,6 +520,25 @@ pub(super) fn line_row<S: 'static>(lines: &Lines, lens: Lens<S>, t: &'static Tok
             );
         }
     }
+    if gutter.is_some()
+        && let Some(span) = troupe_editor::fold::opening(&lines.fold_spans, line)
+        && lines.pane.closed.contains(&span.start)
+    {
+        let last = starts.len().saturating_sub(1);
+        let mark = path.to_owned();
+        body = body.child(
+            text("…")
+                .font(FONT)
+                .color(c.muted_foreground)
+                .key(format!("editor-folded-{path}-{line}"))
+                .role("button")
+                .label("folded code")
+                .help("unfold")
+                .cursor(Cursor::Pointer)
+                .absolute(x_of(len, last) + 4.0, last as f32 * LINE)
+                .on_press(move |s: &mut S| lens(s).toggle_fold(&mark, line)),
+        );
+    }
     let pressed = path.to_owned();
     let rows = starts.clone();
     body = body.on_drag(move |s: &mut S, d: &mut Drag, _tx| press(s, lens, &pressed, line, &rows, d));
@@ -522,15 +547,34 @@ pub(super) fn line_row<S: 'static>(lines: &Lines, lens: Lens<S>, t: &'static Tok
         let number = text((line + 1).to_string())
             .font(FONT)
             .color(if active { c.foreground } else { c.muted_foreground });
-        out = out.child(
-            row()
-                .w(gutter)
-                .h(height)
-                .fill(c.card)
-                .border_sides([0.0, 1.0, 0.0, 0.0], c.border)
-                .items_start()
-                .child(row().w(gutter - 14.0 - 3.0).justify_end().child(number)),
-        );
+        let mut slot = row()
+            .w(gutter)
+            .h(height)
+            .fill(c.card)
+            .border_sides([0.0, 1.0, 0.0, 0.0], c.border)
+            .items_start()
+            .child(row().w(gutter - 14.0 - 3.0).justify_end().child(number));
+        if let Some(span) = troupe_editor::fold::opening(&lines.fold_spans, line) {
+            let closed = lines.pane.closed.contains(&span.start);
+            let phrase = if closed { "Unfold line" } else { "Fold line" };
+            let mark = path.to_owned();
+            slot = slot.child(
+                row()
+                    .key(format!("editor-fold-{path}-{line}"))
+                    .role("button")
+                    .label(phrase)
+                    .help(phrase)
+                    .w(14.0)
+                    .h(LINE)
+                    .center()
+                    .cursor(Cursor::Pointer)
+                    .child(text(if closed { "›" } else { "⌄" }).font(FONT).color(c.muted_foreground))
+                    .on_press(move |s: &mut S| lens(s).toggle_fold(&mark, line)),
+            );
+        } else {
+            slot = slot.child(el().w(14.0).h(LINE));
+        }
+        out = out.child(slot);
     }
     out.child(body)
 }

@@ -13,6 +13,8 @@ mod view;
 mod view_find;
 
 #[cfg(test)]
+mod fold_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod markdown_tests;
@@ -149,6 +151,12 @@ pub struct Pane {
     pub toc: Toc,
     /// The last measured editor width, for the narrow-pane outline.
     pub width: f32,
+    /// Opening lines the user folded (`foldState`).
+    pub closed: BTreeSet<usize>,
+    /// Bumped when `closed` changes, so the virtual rows measure their new height.
+    pub fold_gen: u64,
+    /// Fold ranges for the buffer version they were read at.
+    fold_cache: RefCell<Option<(Version, Vec<troupe_editor::fold::Span>)>>,
 }
 
 impl Pane {
@@ -169,6 +177,45 @@ impl Pane {
             washes: RefCell::new(None),
             toc: Toc::default(),
             width: 0.0,
+            closed: BTreeSet::new(),
+            fold_gen: 0,
+            fold_cache: RefCell::new(None),
+        }
+    }
+
+    /// Fold ranges of `doc`, read again only when the text changed.
+    pub fn fold_spans(&self, doc: &store::Doc) -> Vec<troupe_editor::fold::Span> {
+        let revision = doc.version();
+        let mut cache = self.fold_cache.borrow_mut();
+        if let Some((v, spans)) = cache.as_ref()
+            && *v == revision
+        {
+            return spans.clone();
+        }
+        let spans = troupe_editor::fold::spans(doc.editor.rope());
+        *cache = Some((revision, spans.clone()));
+        spans
+    }
+
+    /// An edit of `delta` lines at `edit_line` moves folds that start below it.
+    fn shift_closed(&mut self, edit_line: usize, delta: isize) {
+        if delta == 0 {
+            return;
+        }
+        let next: BTreeSet<usize> = self
+            .closed
+            .iter()
+            .filter_map(|start| {
+                if *start > edit_line {
+                    start.checked_add_signed(delta).filter(|n| *n > edit_line)
+                } else {
+                    Some(*start)
+                }
+            })
+            .collect();
+        if next != self.closed {
+            self.closed = next;
+            self.fold_gen = self.fold_gen.wrapping_add(1);
         }
     }
 
@@ -318,19 +365,55 @@ impl Editors {
     /// Runs `command` on `path`'s buffer, unless the buffer is read-only. Returns whether
     /// anything changed.
     pub fn apply(&mut self, path: &str, command: Command) -> bool {
+        let has_folds = self.panes.get(path).is_some_and(|p| !p.closed.is_empty());
         let now = self.now / 1000.0;
-        let Some(doc) = self.docs.docs.get_mut(path) else {
-            return false;
+        let (changed, fold_touch) = {
+            let Some(doc) = self.docs.docs.get_mut(path) else {
+                return false;
+            };
+            let edits = !matches!(command, Command::Move { .. } | Command::Select(_) | Command::SelectAll);
+            if edits && doc.read_only() {
+                return false;
+            }
+            let edit_line = doc.editor.rope().char_to_line(doc.editor.selection().range().start);
+            let before_lines = doc.editor.len_lines();
+            let changed = doc.editor.apply(command, now);
+            let fold_touch = if changed && has_folds {
+                let delta = doc.editor.len_lines() as isize - before_lines as isize;
+                let caret = doc.editor.rope().char_to_line(doc.editor.selection().head);
+                let spans = troupe_editor::fold::spans(doc.editor.rope());
+                Some((edit_line, delta, caret, spans))
+            } else {
+                None
+            };
+            (changed, fold_touch)
         };
-        let edits = !matches!(command, Command::Move { .. } | Command::Select(_) | Command::SelectAll);
-        if edits && doc.read_only() {
-            return false;
-        }
-        let changed = doc.editor.apply(command, now);
         if changed && let Some(pane) = self.panes.get_mut(path) {
             pane.reveal = true;
+            if let Some((edit_line, delta, caret, spans)) = fold_touch {
+                pane.shift_closed(edit_line, delta);
+                let before = pane.closed.len();
+                pane.closed.retain(|start| spans.iter().find(|s| s.start == *start).is_some_and(|s| caret <= s.start || caret >= s.end));
+                if pane.closed.len() != before {
+                    pane.fold_gen = pane.fold_gen.wrapping_add(1);
+                }
+            }
         }
         changed
+    }
+
+    /// The gutter click on `line` (`foldGutter`): fold its region, or open it.
+    pub fn toggle_fold(&mut self, path: &str, line: usize) {
+        let spans = {
+            let Some(doc) = self.docs.docs.get(path) else { return };
+            troupe_editor::fold::spans(doc.editor.rope())
+        };
+        let Some(span) = troupe_editor::fold::opening(&spans, line) else { return };
+        let Some(pane) = self.panes.get_mut(path) else { return };
+        if !pane.closed.remove(&span.start) {
+            pane.closed.insert(span.start);
+        }
+        pane.fold_gen = pane.fold_gen.wrapping_add(1);
     }
 
     /// A press at char offset `at`; with `extend`, the selection grows to it.
