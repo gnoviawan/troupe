@@ -45,8 +45,8 @@ const DOC: &str = "---\ntitle: Doc\nstatus: draft\ncontext:\n  - alpha\n  - beta
 fn parse_keeps_scalars_lists_and_nested_values() {
     let entries = frontmatter::parse(DOC);
     assert_eq!(entries[0].key, "title");
-    assert_eq!(entries[0].value, Value::Scalar("Doc".into()));
-    assert_eq!(entries[2].value, Value::List(vec!["alpha".into(), "beta".into()]));
+    assert!(matches!(&entries[0].value, Value::Scalar { text, .. } if text == "Doc"));
+    assert!(matches!(&entries[2].value, Value::List { items, .. } if items == &["alpha".to_owned(), "beta".to_owned()]));
     assert!(matches!(entries[3].value, Value::Nested { .. }));
     assert_eq!(frontmatter::parse_scalar("007"), "007");
     assert_eq!(frontmatter::parse_scalar(" true "), "true");
@@ -123,5 +123,17 @@ fn an_edit_keeps_a_comment_and_a_block_scalar() {
     assert!(next.contains("description: |"), "{next}");
     assert!(next.contains("hello"), "{next}");
     assert!(next.contains("world"), "{next}");
+    assert!(next.contains("title: New"), "{next}");
+}
+
+#[test]
+fn editing_one_key_keeps_the_other_lines() {
+    let block = "---\npath: \"C:\\\\x\"\nitems:\n  - name: x\ntitle: Doc\n---\n";
+    let entries = frontmatter::parse(block);
+    assert!(matches!(&entries[0].value, Value::Scalar { text, .. } if text == "C:\\x"));
+    let next = frontmatter::apply_edit(block, frontmatter::Edit::Set { key: "title".into(), text: "New".into() });
+    assert!(next.contains("path: \"C:\\\\x\""), "{next}");
+    assert!(next.contains("  - name: x"), "{next}");
+    assert!(!next.contains("\"name: x\""), "{next}");
     assert!(next.contains("title: New"), "{next}");
 }

@@ -30,8 +30,10 @@ pub struct File {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Value {
-    Scalar(String),
-    List(Vec<String>),
+    /// `raw` is the original line. `None` after this field is the one that was edited.
+    Scalar { text: String, raw: Option<String> },
+    /// `raw` is the original lines. `None` after an item in this list is removed.
+    List { items: Vec<String>, raw: Option<String> },
     /// Shown as text. `raw` is the original lines, written back unchanged.
     Nested { display: String, raw: String },
     /// A comment, a blank line, or another line the panel does not edit.
@@ -75,7 +77,8 @@ pub fn parse(block: &str) -> Vec<Entry> {
                     items.push(unquote(lines[j].trim().trim_start_matches('-').trim()));
                     j += 1;
                 }
-                out.push(Entry { key: key.to_owned(), value: Value::List(items) });
+                let raw = lines[i..j].join("\n");
+                out.push(Entry { key: key.to_owned(), value: Value::List { items, raw: Some(raw) } });
                 i = j;
                 continue;
             }
@@ -92,10 +95,14 @@ pub fn parse(block: &str) -> Vec<Entry> {
             i = next;
             continue;
         }
+        let line = lines[i].to_owned();
         if let Some(items) = flow_list(rest) {
-            out.push(Entry { key: key.to_owned(), value: Value::List(items) });
+            out.push(Entry { key: key.to_owned(), value: Value::List { items, raw: Some(line) } });
         } else {
-            out.push(Entry { key: key.to_owned(), value: Value::Scalar(unquote(rest)) });
+            out.push(Entry {
+                key: key.to_owned(),
+                value: Value::Scalar { text: unquote(rest), raw: Some(line) },
+            });
         }
         i += 1;
     }
@@ -109,20 +116,21 @@ pub fn apply_edit(block: &str, edit: Edit) -> String {
     let mut entries = parse(block);
     match edit {
         Edit::Set { key, text } => {
-            let value = Value::Scalar(parse_scalar(&text));
+            let value = Value::Scalar { text: parse_scalar(&text), raw: None };
             if let Some(entry) = entries.iter_mut().find(|e| e.key == key) {
                 entry.value = value;
             }
         }
         Edit::Remove { key } => entries.retain(|e| e.key != key),
         Edit::RemoveItem { key, index } => {
-            if let Some(Entry { value: Value::List(items), .. }) = entries.iter_mut().find(|e| e.key == key) {
+            if let Some(Entry { value: Value::List { items, raw }, .. }) = entries.iter_mut().find(|e| e.key == key) {
                 if index < items.len() {
                     items.remove(index);
+                    *raw = None;
                 }
             }
         }
-        Edit::Add { key } => entries.push(Entry { key, value: Value::Scalar(String::new()) }),
+        Edit::Add { key } => entries.push(Entry { key, value: Value::Scalar { text: String::new(), raw: None } }),
     }
     serialize(&entries)
 }
@@ -194,9 +202,36 @@ fn flow_list(rest: &str) -> Option<Vec<String>> {
 fn unquote(value: &str) -> String {
     let bytes = value.as_bytes();
     if bytes.len() >= 2 && (bytes[0] == b'"' || bytes[0] == b'\'') && bytes[0] == bytes[bytes.len() - 1] {
-        return value[1..value.len() - 1].replace("\\\"", "\"").replace("\\'", "'");
+        let inner = &value[1..value.len() - 1];
+        return if bytes[0] == b'"' { decode_double(inner) } else { inner.replace("''", "'") };
     }
     value.to_owned()
+}
+
+/// YAML double-quoted escapes. `\\` is one backslash, so a later write does not double it.
+fn decode_double(value: &str) -> String {
+    let mut out = String::new();
+    let mut chars = value.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '\\' {
+            out.push(ch);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some('r') => out.push('\r'),
+            Some('\\') => out.push('\\'),
+            Some('"') => out.push('"'),
+            Some('\'') => out.push('\''),
+            Some(other) => {
+                out.push('\\');
+                out.push(other);
+            }
+            None => out.push('\\'),
+        }
+    }
+    out
 }
 
 fn is_number(text: &str) -> bool {
@@ -236,13 +271,19 @@ fn serialize(entries: &[Entry]) -> String {
     let mut body = String::from("---\n");
     for entry in entries {
         match &entry.value {
-            Value::Scalar(value) => {
+            Value::Scalar { raw: Some(raw), .. } | Value::List { raw: Some(raw), .. } => {
+                body.push_str(raw);
+                if !raw.ends_with('\n') {
+                    body.push('\n');
+                }
+            }
+            Value::Scalar { text, raw: None } => {
                 body.push_str(&entry.key);
                 body.push_str(": ");
-                body.push_str(&write_scalar(value));
+                body.push_str(&write_scalar(text));
                 body.push('\n');
             }
-            Value::List(items) => {
+            Value::List { items, raw: None } => {
                 body.push_str(&entry.key);
                 body.push_str(":\n");
                 if items.is_empty() {
@@ -289,12 +330,12 @@ impl Editors {
             live.insert(path.clone());
             let entries = parse(&src);
             let file = self.fm.entry(path).or_default();
-            let keys: BTreeSet<String> = entries.iter().filter(|e| matches!(e.value, Value::Scalar(_))).map(|e| e.key.clone()).collect();
+            let keys: BTreeSet<String> = entries.iter().filter(|e| matches!(e.value, Value::Scalar { .. })).map(|e| e.key.clone()).collect();
             file.drafts.retain(|key, _| keys.contains(key));
             file.origins.retain(|key, _| keys.contains(key));
             let mut refresh = Vec::new();
             for entry in entries {
-                if let Value::Scalar(value) = entry.value {
+                if let Value::Scalar { text: value, .. } = entry.value {
                     let origin = file.origins.get(&entry.key).map(String::as_str).unwrap_or("");
                     let untouched = file.drafts.get(&entry.key).is_none_or(|draft| draft.text == origin);
                     if untouched && file.drafts.get(&entry.key).is_none_or(|draft| draft.text != value) {
@@ -325,7 +366,7 @@ impl Editors {
             }
             let current = self.docs.docs.get(&path).and_then(block_source).and_then(|src| {
                 parse(&src).into_iter().find(|e| e.key == key).and_then(|e| match e.value {
-                    Value::Scalar(v) => Some(v),
+                    Value::Scalar { text: v, .. } => Some(v),
                     _ => None,
                 })
             });
@@ -498,8 +539,8 @@ fn value_el<S: 'static>(editors: &Editors, t: &'static Tokens, lens: Lens<S>, pa
             .help("Nested value (read-only)")
             .grow(1.0)
             .min_w(0.0),
-        Value::List(items) => list_value(t, lens, path, &entry.key, items),
-        Value::Scalar(_) => scalar_field(editors, t, lens, path, &entry.key),
+        Value::List { items, .. } => list_value(t, lens, path, &entry.key, items),
+        Value::Scalar { .. } => scalar_field(editors, t, lens, path, &entry.key),
         Value::Kept(_) => el(),
     }
 }
