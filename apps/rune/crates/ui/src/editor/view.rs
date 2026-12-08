@@ -328,12 +328,55 @@ impl<'a> Lines<'a> {
         let range = range.start..range.end.min(rope.len_lines());
         let spans = pane.highlights.borrow_mut().chunk(rope, range.clone()).to_vec();
         let matches = pane.find.as_ref().map(|bar| bar.matches(doc).ranges).unwrap_or_default();
-        let sel = doc.editor.selection();
         let lang = pane.highlights.borrow().language();
-        let brackets = if sel.is_empty() { bracket_washes(rope, sel.head, lang) } else { Vec::new() };
-        let copies = copy_washes(rope, sel, range.clone());
+        let (brackets, copies) = cached_washes(pane, doc, lang, rope, range.clone());
         Some(Self { editors, pane, doc, range, spans, matches, brackets, copies })
     }
+}
+
+/// Bracket and copy ranges for one buffer version and one caret. Shared by every chunk
+/// and every Markdown code block, so a large file is scanned once per change.
+pub(super) struct WashCache {
+    revision: (u64, u64),
+    anchor: usize,
+    head: usize,
+    brackets: Vec<(Range<usize>, bool)>,
+    copies: Vec<Range<usize>>,
+}
+
+/// The washes that overlap `lines`, using the pane's cache when the text and caret are unchanged.
+fn cached_washes(
+    pane: &super::Pane,
+    doc: &model::editor::Doc,
+    lang: Option<&str>,
+    rope: &troupe_editor::Rope,
+    lines: Range<usize>,
+) -> (Vec<(Range<usize>, bool)>, Vec<Range<usize>>) {
+    let sel = doc.editor.selection();
+    let revision = doc.version();
+    let cached = pane.washes.borrow().as_ref().and_then(|cache| {
+        (cache.revision == revision && cache.anchor == sel.anchor && cache.head == sel.head)
+            .then(|| (cache.brackets.clone(), cache.copies.clone()))
+    });
+    let (brackets, copies) = if let Some(hit) = cached {
+        hit
+    } else {
+        let brackets = if sel.is_empty() { bracket_washes(rope, sel.head, lang) } else { Vec::new() };
+        let copies = all_copies(rope, sel);
+        *pane.washes.borrow_mut() = Some(WashCache {
+            revision,
+            anchor: sel.anchor,
+            head: sel.head,
+            brackets: brackets.clone(),
+            copies: copies.clone(),
+        });
+        (brackets, copies)
+    };
+    let len = rope.len_chars();
+    let from = rope.line_to_char(lines.start.min(rope.len_lines()));
+    let to = if lines.end >= rope.len_lines() { len } else { rope.line_to_char(lines.end) };
+    let copies = copies.into_iter().filter(|found| found.end > from && found.start < to).collect();
+    (brackets, copies)
 }
 
 /// The bracket next to an empty caret, and its mate, as char offsets into the file.
@@ -358,25 +401,16 @@ fn bracket_washes(rope: &troupe_editor::Rope, head: usize, lang: Option<&str>) -
     out
 }
 
-/// Other copies of the selection that fall in `lines`, as char offsets into the file.
-fn copy_washes(rope: &troupe_editor::Rope, sel: troupe_editor::Selection, lines: Range<usize>) -> Vec<Range<usize>> {
+/// Every other copy of the selection in the file. More than 100 copies is none.
+fn all_copies(rope: &troupe_editor::Rope, sel: troupe_editor::Selection) -> Vec<Range<usize>> {
     let range = sel.range();
     let qlen = range.end.saturating_sub(range.start);
     if sel.is_empty() || qlen == 0 || qlen > 200 {
         return Vec::new();
     }
-    let len = rope.len_chars();
-    let from = rope.line_to_char(lines.start.min(rope.len_lines()));
-    let to = if lines.end >= rope.len_lines() { len } else { rope.line_to_char(lines.end) };
-    // One search of the whole file. More than 100 copies highlights none, including
-    // when those copies sit in different chunks. A copy that crosses `to` is kept
-    // so the next chunk paints the rest of it.
     let query = rope.slice(range.clone()).to_string();
     let full = rope.slice(..).to_string();
     troupe_editor::matching::copies_in(&full, &query, Some(range))
-        .into_iter()
-        .filter(|found| found.end > from && found.start < to)
-        .collect()
 }
 
 /// One line's wrapped rows, beside its gutter number when `gutter` is set: the match and

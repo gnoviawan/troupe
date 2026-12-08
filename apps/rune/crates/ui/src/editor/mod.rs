@@ -143,6 +143,8 @@ pub struct Pane {
     pub html_mode: HtmlMode,
     /// The Markdown blocks, and the buffer version they were split at.
     blocks: BlockCache,
+    /// Bracket and selection-copy ranges, read again only when the text or the caret changed.
+    washes: RefCell<Option<view::WashCache>>,
     /// The outline/table of contents.
     pub toc: Toc,
     /// The last measured editor width, for the narrow-pane outline.
@@ -164,6 +166,7 @@ impl Pane {
             html: model::editor::html_preview::is_html(path),
             html_mode: HtmlMode::default(),
             blocks: RefCell::new(None),
+            washes: RefCell::new(None),
             toc: Toc::default(),
             width: 0.0,
         }
