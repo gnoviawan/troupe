@@ -425,7 +425,8 @@ impl Workspace {
         let id = store::editor_tab_id(path);
         match self.tab_in(pane, &id) {
             Some(tab) => self.close_now(pane, &tab),
-            None => self.files.close(path),
+            None if self.tab(&id).is_none() => self.files.close(path),
+            None => {}
         }
     }
 
