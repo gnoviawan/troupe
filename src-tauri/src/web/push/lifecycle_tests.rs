@@ -116,7 +116,16 @@ async fn symlinked_parent_with_nonexistent_state_dir_reuses_same_dispatcher_afte
     let auth_via_symlink = linked_parent.join("auth-nested").join("state");
     let auth_via_real = real_parent.join("auth-nested").join("state");
     assert!(!auth_via_symlink.exists());
+    assert!(RemoteAuth::shared_open(&auth_via_symlink).is_none());
     let auth_key_before = normalized_state_dir(&auth_via_symlink);
+    std::fs::create_dir_all(&auth_via_symlink).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&auth_via_symlink, std::fs::Permissions::from_mode(0o700))
+            .unwrap();
+    }
+    assert_eq!(normalized_state_dir(&auth_via_symlink), auth_key_before);
     let auth_first = RemoteAuth::shared(auth_via_symlink.clone()).unwrap();
     assert_eq!(auth_first.dir(), auth_key_before.as_path());
     let auth_second = RemoteAuth::shared(auth_via_symlink.clone()).unwrap();
