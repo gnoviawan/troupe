@@ -208,6 +208,8 @@ pub struct Editors {
     pub toc: TocSettings,
     /// The app's Save file binding, which saves the buffer before any editor key sees it.
     pub save_shortcut: Option<SaveShortcut>,
+    /// A save that landed: the tab shows its check until this epoch millisecond.
+    pub saved_until: BTreeMap<String, f64>,
 }
 
 /// A Save file binding as the app's shortcuts hold it, and whether a key fires it (the
@@ -219,17 +221,67 @@ pub struct SaveShortcut {
     pub matches: std::rc::Rc<dyn Fn(&rune::KeyEvent) -> bool>,
 }
 
+/// What an editor tab's close slot shows (`operationStatus` on `EditorTab`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EditorSlot {
+    #[default]
+    Idle,
+    Saving,
+    Reloading,
+    Saved,
+}
+
 /// The app's picture for an image `src` of the Markdown file `path`, if it has one yet.
 pub type Images = std::rc::Rc<dyn Fn(&str, &str) -> Option<rune::Image>>;
 
 impl Editors {
     pub fn step(&mut self, event: Event) {
+        let saving: Vec<String> = self.docs.docs.iter().filter(|(_, doc)| doc.saving.is_some()).map(|(path, _)| path.clone()).collect();
         let fx = store::step(&mut self.docs, event, self.now);
+        for effect in &fx {
+            if let Effect::Saved { path, .. } = effect
+                && saving.iter().any(|saved| saved == path)
+            {
+                self.saved_until.insert(path.clone(), self.now + 1500.0);
+            }
+        }
         self.effects.extend(fx);
         let waiting: Vec<String> = self.lines.keys().cloned().collect();
         for path in waiting {
             self.settle_line(&path);
         }
+    }
+
+    /// The close slot for `path` (`EditorTab`'s saving, reloading and saved check).
+    #[must_use]
+    pub fn editor_slot(&self, path: &str) -> EditorSlot {
+        let Some(doc) = self.docs.docs.get(path) else {
+            return EditorSlot::Idle;
+        };
+        if doc.saving.is_some() {
+            return EditorSlot::Saving;
+        }
+        if doc.load == store::Load::Loading && doc.modified_at > 0.0 {
+            return EditorSlot::Reloading;
+        }
+        if self.saved_until.get(path).is_some_and(|until| *until > self.now) {
+            return EditorSlot::Saved;
+        }
+        EditorSlot::Idle
+    }
+
+    /// Drop checks whose 1500 ms have passed. True when one left the screen.
+    pub fn expire_saved_flash(&mut self) -> bool {
+        let now = self.now;
+        let before = self.saved_until.len();
+        self.saved_until.retain(|_, until| *until > now);
+        before != self.saved_until.len()
+    }
+
+    /// Seconds until the next saved check should leave, on the editor clock.
+    #[must_use]
+    pub fn saved_flash_wait(&self) -> Option<f64> {
+        self.saved_until.values().map(|until| (until - self.now) / 1000.0).filter(|wait| *wait > 0.0).reduce(f64::min)
     }
 
     /// Puts the caret at the start of `line` (1-based) and scrolls to it, now or once the file

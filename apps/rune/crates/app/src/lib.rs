@@ -881,6 +881,10 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let (consent_armed, next_consent) = state.consent_arm_tick(now);
     changed |= consent_armed;
     state.editors.now = editor_host::epoch_ms();
+    changed |= state.editors.expire_saved_flash();
+    if let Some(wait) = state.editors.saved_flash_wait() {
+        tx.wake_at(now + wait);
+    }
     state.sync_drafts(now);
     state.drop_unshown_launcher_reads();
     let next_saved_draft = state.composer_drafts_tick();

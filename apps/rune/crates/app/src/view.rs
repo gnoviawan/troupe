@@ -419,6 +419,7 @@ fn main_area(
             editor_busy: &|path: &str| {
                 s.editors.docs.docs.get(path).is_some_and(|doc| doc.saving.is_some() || doc.load == model::editor::Load::Loading)
             },
+            editor_slot: &|path: &str| s.editors.editor_slot(path),
             // Rune removes a terminal tab before its kill goes on the wire, so it has no
             // close-in-flight row to guard yet.
             terminal_closing: &|_| false,
