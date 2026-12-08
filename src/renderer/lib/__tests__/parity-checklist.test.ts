@@ -4109,3 +4109,77 @@ describe('Saved host switcher parity (desktop, web, mobile)', () => {
     )
   })
 })
+
+describe('Device trust parity (desktop, web, shared-live, standalone server)', () => {
+  const SRC_TAURI = join(LIB_DIR, '..', '..', '..', 'src-tauri', 'src')
+
+  it('protocol and transport declare pairing.create, devices.* requests, and device.* events', () => {
+    const protocol = readWsProtocol()
+    for (const name of [
+      'pairing.create',
+      'devices.list',
+      'devices.approve',
+      'devices.reject',
+      'devices.revoke',
+      'device.paired',
+      'device.approved',
+      'device.revoked'
+    ]) {
+      expect(protocol, name).toContain(`'${name}'`)
+    }
+    const transport = readTsModule(join(LIB_DIR, 'acp-transport'))
+    for (const method of [
+      'createPairing',
+      'listDevices',
+      'approveDevice',
+      'rejectDevice',
+      'revokeDevice',
+      'getAuthenticatedDeviceId',
+      'cancelPendingDevice'
+    ]) {
+      expect(transport, method).toMatch(new RegExp(`\\b${method}\\b`))
+    }
+    expect(readFileSync(join(SRC_TAURI, 'web', 'ws', 'pairing.rs'), 'utf-8')).toContain(
+      'handle_pairing_create'
+    )
+    expect(readFileSync(join(SRC_TAURI, 'web', 'ws', 'devices.rs'), 'utf-8')).toContain(
+      'handle_devices_list'
+    )
+  })
+
+  it('mounts device trust listeners in both renderer roots and pending screen in WorkspaceLayout', () => {
+    expect(readFileSync(join(LIB_DIR, '..', 'App.tsx'), 'utf-8')).toContain(
+      'useDeviceTrustEvents()'
+    )
+    expect(readFileSync(join(LIB_DIR, '..', 'TauriApp.tsx'), 'utf-8')).toContain(
+      'useDeviceTrustEvents()'
+    )
+    const layout = readFileSync(join(LIB_DIR, '..', 'layouts', 'WorkspaceLayout.tsx'), 'utf-8')
+    expect(layout).toContain('<DevicePendingScreen />')
+    expect(layout).toContain(
+      "webAuthGate.status === 'waiting' || webAuthGate.status === 'rejected'"
+    )
+  })
+
+  it('mounts DevicesSection in AboutSection for both desktop and web and uses pairing.create across all QR surfaces', () => {
+    const about = readFileSync(
+      join(LIB_DIR, '..', 'pages', 'app-preferences', 'about-section.tsx'),
+      'utf-8'
+    )
+    expect(about).toContain('<DevicesSection />')
+    const qrPanel = readFileSync(join(LIB_DIR, '..', 'components', 'ServerQrPanel.tsx'), 'utf-8')
+    expect(qrPanel).toContain('useDevicePairing')
+    const remotePopover = readFileSync(
+      join(LIB_DIR, '..', 'components', 'RemoteAccessPopover.tsx'),
+      'utf-8'
+    )
+    expect(remotePopover).toContain('<ServerQrPanel')
+    expect(remotePopover).not.toContain('QRCodeSVG')
+    const devicesSection = readFileSync(
+      join(LIB_DIR, '..', 'pages', 'app-preferences', 'devices-section.tsx'),
+      'utf-8'
+    )
+    expect(devicesSection).toContain('<ServerQrPanel')
+    expect(devicesSection).toContain('isApprovedFullControlDevice')
+  })
+})

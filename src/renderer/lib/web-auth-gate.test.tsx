@@ -19,10 +19,12 @@ import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WebTokenGateScreen } from '@/components/WebTokenGateScreen'
 import { useProjectRegistry } from '@/hooks/use-project-registry'
+import { _setInitialDevicePairingForTesting, getInitialDevicePairing } from '@/lib/device-pairing'
 import {
   _resetWebAuthGateForTesting,
   checkWebAuthGate,
   flagDeviceAuthenticated,
+  flagDeviceRejected,
   flagDeviceWaiting,
   flagWebAuthUnauthorized,
   getWebAuthGateState,
@@ -224,6 +226,58 @@ describe('web auth gate (lib)', () => {
     expect(getWebAuthGateState().status).toBe('ok')
     expect(getWebAuthGateState().submitting).toBe(false)
     expect(fetchMock.mock.calls.length).toBe(fetchCount)
+  })
+
+  it('stale initialDevicePairing does not reset waiting, rejected, or unauthorized gate state after a workspace remount', () => {
+    _setInitialDevicePairingForTesting({
+      code: 'pair-secret-1',
+      hostId: 'host-1',
+      fingerprint: 'fp-1'
+    })
+
+    // First QR boot uses the shortcut once to let WS connect and redeem the code.
+    checkWebAuthGate()
+    expect(getWebAuthGateState().status).toBe('ok')
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    // Device becomes pending approval; a workspace remount calling checkWebAuthGate
+    // must keep `waiting` and its comparison code intact.
+    flagDeviceWaiting('482910')
+    expect(getWebAuthGateState()).toMatchObject({ status: 'waiting', approvalCode: '482910' })
+    checkWebAuthGate()
+    expect(getWebAuthGateState()).toMatchObject({ status: 'waiting', approvalCode: '482910' })
+
+    // Operator rejects the device; a subsequent remount must keep `rejected` and
+    // clear the consumed initial pairing object.
+    flagDeviceRejected('DeviceApproval')
+    expect(getWebAuthGateState().status).toBe('rejected')
+    expect(getInitialDevicePairing()).toBeNull()
+    checkWebAuthGate()
+    expect(getWebAuthGateState().status).toBe('rejected')
+
+    // Even if initialDevicePairing were still set before waiting/rejected/cancel
+    // (without an earlier checkWebAuthGate call), active trust state wins.
+    _resetWebAuthGateForTesting()
+    _setInitialDevicePairingForTesting({
+      code: 'pair-secret-2',
+      hostId: 'host-1',
+      fingerprint: 'fp-1'
+    })
+    flagDeviceRejected('DeviceApproval')
+    checkWebAuthGate()
+    expect(getWebAuthGateState().status).toBe('rejected')
+    expect(getInitialDevicePairing()).toBeNull()
+
+    _resetWebAuthGateForTesting()
+    _setInitialDevicePairingForTesting({
+      code: 'pair-secret-3',
+      hostId: 'host-1',
+      fingerprint: 'fp-1'
+    })
+    flagWebAuthUnauthorized('DevicePendingCancelled')
+    checkWebAuthGate()
+    expect(getWebAuthGateState().status).toBe('unauthorized')
+    expect(getInitialDevicePairing()).toBeNull()
   })
 
   it('flagWebAuthUnauthorized does not stack REST probes via checkWebAuthGate while unauthorized', async () => {

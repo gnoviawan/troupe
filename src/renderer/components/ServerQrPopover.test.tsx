@@ -1,34 +1,28 @@
+import type { DeviceAccess, PairingCreateReply } from '@shared/types/generated/protocol'
 import type { ServerSetupAnswers } from '@shared/types/server-setup.types'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@/components/ui/tooltip'
+import { AcpTransportError } from '@/lib/acp-transport/types'
 
 const {
   tauriRef,
   standaloneRef,
   getServerConfigMock,
-  mockToken,
-  tunnelRef,
+  createPairingMock,
   remotePolicyRef,
   retryServerRemotePolicyMock
 } = vi.hoisted(() => ({
-  tunnelRef: {
-    shareUrl: null as string | null,
-    loading: false,
-    error: null as string | null,
-    retry: vi.fn()
-  },
   tauriRef: { current: false },
   standaloneRef: { current: true },
   getServerConfigMock: vi.fn(),
-  mockToken: vi.fn((): string | null => 'tok-abc'),
-  remotePolicyRef: { current: 'unrestricted' as 'unrestricted' | 'view-only' | 'off' },
+  createPairingMock: vi.fn<(access: DeviceAccess) => Promise<PairingCreateReply>>(),
+  remotePolicyRef: {
+    current: 'unrestricted' as 'unrestricted' | 'view-only' | 'off' | 'unresolved'
+  },
   retryServerRemotePolicyMock: vi.fn()
 }))
 
-vi.mock('@/hooks/use-tunnel-address', () => ({
-  useTunnelAddress: () => tunnelRef
-}))
 vi.mock('@/lib/tauri-runtime', () => ({
   isTauriContext: () => tauriRef.current,
   retryServerRemotePolicy: () => retryServerRemotePolicyMock()
@@ -51,8 +45,11 @@ vi.mock('@/lib/web-setup-api', () => ({
     getServerConfig: () => getServerConfigMock()
   }
 }))
-vi.mock('@/lib/web-auth-token', () => ({
-  getWebAuthToken: () => mockToken()
+vi.mock('@/lib/acp-transport', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/acp-transport')>()),
+  getAcpTransport: () => ({
+    createPairing: (access: DeviceAccess) => createPairingMock(access)
+  })
 }))
 vi.mock('@/lib/log-api', () => ({
   logFrontendError: vi.fn(() => Promise.resolve())
@@ -84,15 +81,16 @@ function renderPopover(): ReturnType<typeof render> {
 describe('ServerQrPopover', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    tunnelRef.shareUrl = null
-    tunnelRef.error = null
     tauriRef.current = false
     standaloneRef.current = true
     remotePolicyRef.current = 'unrestricted'
-    mockToken.mockReturnValue('tok-abc')
     getServerConfigMock.mockResolvedValue({
       success: true,
       data: { config: CONFIG, lanHost: '192.168.1.42' }
+    })
+    createPairingMock.mockResolvedValue({
+      url: 'http://192.168.1.42:8080/#pair=code-abc&host=host-1&key=fp-1',
+      expiresAt: Date.now() + 120_000
     })
   })
 
@@ -101,6 +99,7 @@ describe('ServerQrPopover', () => {
     const { container } = renderPopover()
     expect(container).toBeEmptyDOMElement()
     expect(getServerConfigMock).not.toHaveBeenCalled()
+    expect(createPairingMock).not.toHaveBeenCalled()
   })
 
   it('renders nothing on desktop shared-live remote (non-standalone web)', () => {
@@ -108,42 +107,73 @@ describe('ServerQrPopover', () => {
     const { container } = renderPopover()
     expect(container).toBeEmptyDOMElement()
     expect(getServerConfigMock).not.toHaveBeenCalled()
+    expect(createPairingMock).not.toHaveBeenCalled()
   })
 
-  it('lazy-fetches /server/config on open and renders the QR code', async () => {
+  it('lazy-fetches /server/config and calls pairing.create on open', async () => {
     renderPopover()
     expect(getServerConfigMock).not.toHaveBeenCalled()
+    expect(createPairingMock).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole('button', { name: 'Show server QR code' }))
 
     await waitFor(() => expect(screen.getByTestId('server-qr')).toBeInTheDocument())
     expect(getServerConfigMock).toHaveBeenCalledTimes(1)
+    expect(createPairingMock).toHaveBeenCalledWith('full-control')
     expect(screen.getByTestId('server-qr').getAttribute('data-value')).toBe(
-      'http://192.168.1.42:8080/#token=tok-abc'
+      'http://192.168.1.42:8080/#pair=code-abc&host=host-1&key=fp-1'
     )
   })
 
-  it('uses the saved stable address in the popover QR', async () => {
-    tunnelRef.shareUrl = 'https://troupe.example.com#token=private'
+  it('renders the pairing URL returned by the host (including stable tunnel routes)', async () => {
+    createPairingMock.mockResolvedValue({
+      url: 'https://troupe.example.com/#pair=stable-code&host=host-1&key=fp-1',
+      expiresAt: Date.now() + 120_000
+    })
     renderPopover()
     fireEvent.click(screen.getByRole('button', { name: 'Show server QR code' }))
     await waitFor(() =>
       expect(screen.getByTestId('server-qr').getAttribute('data-value')).toBe(
-        'https://troupe.example.com#token=private'
+        'https://troupe.example.com/#pair=stable-code&host=host-1&key=fp-1'
       )
     )
   })
 
-  it('shows tunnel status errors and retries instead of showing a fallback QR', async () => {
-    tunnelRef.error = 'Could not load the tunnel address.'
+  it('calls pairing.create even when /server/config fails and renders the server pairing URL', async () => {
+    getServerConfigMock.mockResolvedValueOnce({ success: false, error: 'nope', code: 'HTTP 503' })
     renderPopover()
     fireEvent.click(screen.getByRole('button', { name: 'Show server QR code' }))
+
     await waitFor(() =>
-      expect(screen.getByText('Could not load the tunnel address.')).toBeInTheDocument()
+      expect(screen.getByTestId('server-qr').getAttribute('data-value')).toBe(
+        'http://192.168.1.42:8080/#pair=code-abc&host=host-1&key=fp-1'
+      )
     )
+    expect(createPairingMock).toHaveBeenCalledWith('view-only')
+  })
+
+  it('shows PAIRING_UNAVAILABLE with clear copy and retries policy + pairing on Try again', async () => {
+    createPairingMock.mockRejectedValue(new AcpTransportError('PAIRING_UNAVAILABLE', 'no listener'))
+    renderPopover()
+    fireEvent.click(screen.getByRole('button', { name: 'Show server QR code' }))
+
+    expect(
+      await screen.findByText('Pairing is unavailable until a LAN listener or tunnel is running.')
+    ).toBeInTheDocument()
     expect(screen.queryByTestId('server-qr')).toBeNull()
+
+    createPairingMock.mockResolvedValueOnce({
+      url: 'http://192.168.1.42:8080/#pair=recovered&host=host-1&key=fp-1',
+      expiresAt: Date.now() + 120_000
+    })
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
-    expect(tunnelRef.retry).toHaveBeenCalledOnce()
+
+    expect(retryServerRemotePolicyMock).toHaveBeenCalledTimes(1)
+    await waitFor(() =>
+      expect(screen.getByTestId('server-qr').getAttribute('data-value')).toBe(
+        'http://192.168.1.42:8080/#pair=recovered&host=host-1&key=fp-1'
+      )
+    )
   })
 
   it('shows the exact view-only administrator text while keeping view pairing available', async () => {
@@ -154,6 +184,7 @@ describe('ServerQrPopover', () => {
     await waitFor(() =>
       expect(screen.getByText('Limited to view-only by your administrator')).toBeInTheDocument()
     )
+    expect(createPairingMock).toHaveBeenCalledWith('view-only')
     expect(screen.getByTestId('server-qr')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Copy server link' })).toBeEnabled()
   })
@@ -166,32 +197,12 @@ describe('ServerQrPopover', () => {
     await waitFor(() =>
       expect(screen.getByText('Turned off by your administrator')).toBeInTheDocument()
     )
+    expect(createPairingMock).not.toHaveBeenCalled()
     expect(screen.queryByTestId('server-qr')).toBeNull()
     expect(screen.getByRole('button', { name: 'Copy server link' })).toBeDisabled()
   })
 
-  it('retrying a config load also retries the unresolved remote policy probe', async () => {
-    getServerConfigMock
-      .mockReset()
-      .mockResolvedValueOnce({ success: false, error: 'nope', code: 'HTTP 503' })
-      .mockResolvedValueOnce({
-        success: true,
-        data: { config: CONFIG, lanHost: '192.168.1.42' }
-      })
-    renderPopover()
-    fireEvent.click(screen.getByRole('button', { name: 'Show server QR code' }))
-
-    await waitFor(() =>
-      expect(screen.getByText('Could not load the server address.')).toBeInTheDocument()
-    )
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
-
-    expect(retryServerRemotePolicyMock).toHaveBeenCalledTimes(1)
-    await waitFor(() => expect(screen.getByTestId('server-qr')).toBeInTheDocument())
-    expect(getServerConfigMock).toHaveBeenCalledTimes(2)
-  })
-
-  it('warns for view access when a loopback browser substitutes a LAN host', async () => {
+  it('warns for view access when remote writes are disabled', async () => {
     getServerConfigMock.mockResolvedValue({
       success: true,
       data: { config: { ...CONFIG, allowRemoteWrites: false }, lanHost: '192.168.1.42' }
@@ -200,8 +211,9 @@ describe('ServerQrPopover', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Show server QR code' }))
 
     await waitFor(() =>
-      expect(screen.getByText(/view sessions on this server/)).toBeInTheDocument()
+      expect(screen.getByText(/view-only access to live sessions/)).toBeInTheDocument()
     )
+    expect(createPairingMock).toHaveBeenCalledWith('view-only')
     expect(screen.queryByText(/prompt agents, run commands, and edit files/)).toBeNull()
   })
 })
