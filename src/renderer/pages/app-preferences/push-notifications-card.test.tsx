@@ -204,4 +204,33 @@ describe('PushNotificationsCard', () => {
     expect(screen.getByRole('switch', { name: 'Push notifications on this device' })).toBeDisabled()
     expect(screen.getByRole('checkbox', { name: 'Hide message content' })).toBeDisabled()
   })
+
+  it('keeps the push toggle ON and shows alert when disabling push fails on the host', async () => {
+    statusRef.current = {
+      state: 'on',
+      hideContent: true,
+      subscriptionId: 'sub-1'
+    }
+    unsubscribeFromPushMock.mockResolvedValueOnce({
+      state: 'error',
+      hideContent: true,
+      subscriptionId: 'sub-1',
+      errorCode: 'PUSH_STORAGE',
+      message: 'Could not update push notifications.'
+    })
+
+    render(<PushNotificationsCard />)
+
+    const toggle = await screen.findByRole('switch', {
+      name: 'Push notifications on this device'
+    })
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'true'))
+
+    fireEvent.click(toggle)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not update push notifications.'
+    )
+    expect(toggle).toHaveAttribute('aria-checked', 'true')
+  })
 })

@@ -25,6 +25,7 @@ export function usePushDeepLink(): void {
     if (isTauriContext()) return
     let cancelled = false
     let unsubscribeHost: (() => void) | null = null
+    let dispatchSeq = 0
 
     const deps = createBrowserPushDeepLinkDeps((chatId) =>
       Boolean(useAcpStore.getState().sessions[chatId])
@@ -37,9 +38,10 @@ export function usePushDeepLink(): void {
       }
     }
 
-    const dispatch = async (target: PushDeepLinkTarget): Promise<void> => {
+    const dispatch = async (target: PushDeepLinkTarget, fromInitialUrl = false): Promise<void> => {
+      const seq = ++dispatchSeq
       const outcome = await handlePushDeepLink(target, deps)
-      if (cancelled) return
+      if (cancelled || seq !== dispatchSeq) return
       if (outcome === 'pending-host') {
         pendingTargetRef.current = target
         if (!unsubscribeHost) {
@@ -52,7 +54,7 @@ export function usePushDeepLink(): void {
               const queued = pendingTargetRef.current
               pendingTargetRef.current = null
               clearHostListener()
-              void dispatch(queued)
+              void dispatch(queued, fromInitialUrl)
             })
           }
         }
@@ -63,9 +65,10 @@ export function usePushDeepLink(): void {
           const queued = pendingTargetRef.current
           pendingTargetRef.current = null
           clearHostListener()
-          void dispatch(queued)
+          void dispatch(queued, fromInitialUrl)
         }
       } else {
+        if (fromInitialUrl) stripPushDeepLinkParamsFromUrl()
         const liveHostId = deps.getAuthenticatedHostId()
         if (liveHostId) rememberLastHostId(liveHostId)
         pendingTargetRef.current = null
@@ -75,8 +78,7 @@ export function usePushDeepLink(): void {
 
     const initialTarget = parsePushDeepLinkFromSearch(window.location.search)
     if (initialTarget) {
-      stripPushDeepLinkParamsFromUrl()
-      void dispatch(initialTarget)
+      void dispatch(initialTarget, true)
     }
 
     const sw = typeof navigator !== 'undefined' ? navigator.serviceWorker : undefined

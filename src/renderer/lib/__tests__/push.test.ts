@@ -313,6 +313,26 @@ describe('renderer push module', () => {
     })
   })
 
+  it('does not persist unconfirmed hideContent when host update rejects', async () => {
+    const fixture = createFixture()
+    await subscribeToPush({ hideContent: false, env: fixture.env })
+    fixture.transport.pushSubscribe.mockRejectedValueOnce(
+      new AcpTransportError('PUSH_STORAGE', 'host unavailable')
+    )
+
+    const failed = await updatePushHideContent(true, { env: fixture.env })
+
+    expect(failed.state).toBe('error')
+    expect(failed.hideContent).toBe(false)
+    expect(failed.subscriptionId).toBe('sub-host-1')
+    const statusAfter = await getPushStatus(fixture.env)
+    expect(statusAfter).toEqual({
+      state: 'on',
+      hideContent: false,
+      subscriptionId: 'sub-host-1'
+    })
+  })
+
   it('surfaces DEVICE_PENDING refusal cleanly as an error state', async () => {
     const fixture = createFixture()
     fixture.transport.pushConfig.mockRejectedValueOnce(

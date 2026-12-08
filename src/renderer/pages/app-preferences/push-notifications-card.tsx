@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { rowId } from '@/components/settings/row-id'
 import { SettingsCard } from '@/components/settings/SettingsGroup'
 import { SettingsNotice } from '@/components/settings/SettingsNotice'
@@ -52,11 +52,13 @@ function PushNotificationsCardInner(): React.JSX.Element {
   const authGate = useWebAuthGate()
   const [status, setStatus] = useState<PushStatus>(initialPushStatus)
   const [busy, setBusy] = useState(false)
+  const interactionGenRef = useRef(0)
 
   useEffect(() => {
     let cancelled = false
+    const startGen = interactionGenRef.current
     void getPushStatus().then((next) => {
-      if (!cancelled) setStatus(next)
+      if (!cancelled && interactionGenRef.current === startGen) setStatus(next)
     })
     return () => {
       cancelled = true
@@ -91,6 +93,7 @@ function PushNotificationsCardInner(): React.JSX.Element {
 
   const handleToggle = async (enabled: boolean): Promise<void> => {
     if (toggleDisabled) return
+    interactionGenRef.current += 1
     setBusy(true)
     try {
       const next = enabled
@@ -104,6 +107,7 @@ function PushNotificationsCardInner(): React.JSX.Element {
 
   const handleHideContentChange = async (hideContent: boolean): Promise<void> => {
     if (hideContentDisabled) return
+    interactionGenRef.current += 1
     setBusy(true)
     try {
       const next = await updatePushHideContent(hideContent)
@@ -113,6 +117,9 @@ function PushNotificationsCardInner(): React.JSX.Element {
     }
   }
 
+  const isEnabled =
+    status.state === 'on' || (status.state === 'error' && status.subscriptionId !== null)
+
   return (
     <>
       <SettingsCard>
@@ -120,7 +127,7 @@ function PushNotificationsCardInner(): React.JSX.Element {
           id="push-notifications"
           label="Push notifications on this device"
           description="Receive alerts when an agent finishes or needs you, even when Troupe is in the background or your phone is locked."
-          checked={status.state === 'on'}
+          checked={isEnabled}
           disabled={toggleDisabled}
           onToggle={(enabled) => void handleToggle(enabled)}
         />

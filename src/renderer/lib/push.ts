@@ -651,10 +651,10 @@ export async function updatePushHideContent(
 ): Promise<PushStatus> {
   const env = options?.env
   const resolved = resolveEnv(env)
-  writePushHideContent(hideContent, env)
 
   const current = await getPushStatus(env)
   if (current.state !== 'on') {
+    writePushHideContent(hideContent, env)
     return { ...current, hideContent }
   }
 
@@ -663,6 +663,7 @@ export async function updatePushHideContent(
     const browserSub = await registration?.pushManager?.getSubscription()
     if (!browserSub) {
       clearStoredSubscription(resolved.storage)
+      writePushHideContent(hideContent, env)
       return { state: 'off', hideContent, subscriptionId: null }
     }
     const transport = resolved.transport ?? defaultTransport()
@@ -672,6 +673,7 @@ export async function updatePushHideContent(
       origin: resolved.origin,
       hideContent
     })
+    writePushHideContent(hideContent, env)
     writeStoredSubscription(resolved.storage, {
       id: reply.id,
       endpoint: subscription.endpoint,
@@ -691,7 +693,7 @@ export async function updatePushHideContent(
     })
     return {
       state: 'error',
-      hideContent,
+      hideContent: current.hideContent,
       subscriptionId: current.subscriptionId,
       errorCode: code,
       message: pushErrorMessage(code, error instanceof Error ? error.message : undefined)

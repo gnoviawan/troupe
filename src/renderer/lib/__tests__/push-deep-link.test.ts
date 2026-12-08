@@ -158,8 +158,8 @@ describe('usePushDeepLink hook', () => {
 
     renderHook(() => usePushDeepLink())
 
-    // Query params are stripped so reload does not replay them.
-    expect(window.location.search).toBe('')
+    // Query params stay intact until host authentication settles so a reload cannot lose them.
+    expect(window.location.search).toBe('?host=host-1&chat=chat-boot')
     expect(navigateToChatMock).not.toHaveBeenCalled()
 
     await waitFor(() => {
@@ -171,6 +171,7 @@ describe('usePushDeepLink hook', () => {
 
     await waitFor(() => {
       expect(navigateToChatMock).toHaveBeenCalledWith('chat-boot')
+      expect(window.location.search).toBe('')
     })
   })
 
