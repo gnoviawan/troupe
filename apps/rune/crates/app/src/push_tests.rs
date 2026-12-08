@@ -2,10 +2,13 @@
 //! settings UI, and deep-link handling.
 
 use client::ws::{AuthenticatedReply, Command, Output};
-use serde_json::json;
+use model::notify::{Notice, Target};
+use model::workspace::Tab;
+use serde_json::{Value, json};
 use troupe_protocol::ws::{AuthHost, PushKeys, PushSubscription, WsError, WsRequestType};
 
 use crate::State;
+use crate::tests::{read_reply, showing_alpha};
 use crate::push::{
     DeviceApproval, HIDDEN_BODY_FINISHED, HIDDEN_BODY_NEEDS_YOU, HIDDEN_TITLE, MSG_DENIED,
     MSG_INSECURE, MSG_IOS_NOT_INSTALLED, MSG_NOT_APPROVED, MSG_POLICY_OFF, MSG_REJECTED,
@@ -301,4 +304,114 @@ fn authenticated_reply_sets_approval_and_resolves_matching_host_deep_link() {
     assert_eq!(HIDDEN_TITLE, "Troupe");
     assert_eq!(HIDDEN_BODY_NEEDS_YOU, "An agent needs you");
     assert_eq!(HIDDEN_BODY_FINISHED, "An agent finished");
+}
+
+fn native_chat_state() -> State {
+    let mut s = showing_alpha();
+    s.apply(read_reply(7, Value::Null));
+    s.apply(read_reply(8, Value::Null));
+    assert!(s.workspace.ready, "alpha workspace ready");
+    let session = json!({
+        "id": "s1",
+        "agentId": "a1",
+        "status": "active",
+        "title": "Secret production credentials",
+        "activeTurn": true,
+        "openTurnId": null,
+        "projectId": "p-a"
+    });
+    s.chat
+        .acp
+        .sessions
+        .insert("s1".into(), serde_json::from_value(session).expect("a session"));
+    s.notify_tick(0.0, true);
+    s
+}
+
+#[test]
+fn native_notifications_hide_content_by_default_and_click_opens_chat() {
+    let mut s = native_chat_state();
+    assert_eq!(s.push_status(), PushStatus::Native);
+    assert!(s.push.hide_content, "hideContent defaults to true on native");
+
+    // 1. Turn finished
+    s.chat.acp.turn_end_notices.insert("s1".into(), json!({ "seq": 1, "stopReason": "end_turn" }));
+    s.chat.acp.sessions.get_mut("s1").expect("s1").active_turn = false;
+    s.notify_tick(1.0, true);
+
+    // 2. Permission needed
+    let permission = json!({
+        "requestId": "perm-1",
+        "agentId": "a1",
+        "sessionId": "s1",
+        "options": [],
+        "toolCall": null
+    });
+    s.chat
+        .acp
+        .pending_permissions
+        .insert("perm-1".into(), serde_json::from_value(permission).expect("permission"));
+    s.notify_tick(2.0, true);
+
+    // 3. Question waiting
+    let question = json!({
+        "questionId": "q-1",
+        "agentId": "a1",
+        "sessionId": "s1",
+        "question": "Continue deployment?",
+        "options": []
+    });
+    s.chat
+        .acp
+        .pending_questions
+        .insert("q-1".into(), serde_json::from_value(question).expect("question"));
+    s.notify_tick(3.0, true);
+
+    assert_eq!(
+        s.notify.sent,
+        vec![
+            Notice {
+                title: "Troupe".into(),
+                body: "An agent finished".into(),
+                target: Some(Target::Chat("s1".into())),
+            },
+            Notice {
+                title: "Troupe".into(),
+                body: "An agent needs you".into(),
+                target: Some(Target::Chat("s1".into())),
+            },
+            Notice {
+                title: "Troupe".into(),
+                body: "An agent needs you".into(),
+                target: Some(Target::Chat("s1".into())),
+            },
+        ]
+    );
+
+    // Clicking the notification opens chat s1.
+    let target = s.notify.sent[0].target.as_ref().expect("chat target").encode();
+    s.notification_clicked(&target);
+    let opened = model::workspace::leaves(s.workspace.root())
+        .into_iter()
+        .flat_map(|leaf| leaf.tabs.iter())
+        .any(|tab| matches!(tab, Tab::AgentChat { session_id, .. } if session_id == "s1"));
+    assert!(opened, "clicking the native notification opens its chat");
+}
+
+#[test]
+fn native_notifications_show_details_when_hide_content_is_off() {
+    let mut s = native_chat_state();
+    s.push_set_hide_content(false);
+    s.chat.acp.turn_end_notices.insert("s1".into(), json!({ "seq": 1, "stopReason": "end_turn" }));
+    s.chat.acp.sessions.get_mut("s1").expect("s1").active_turn = false;
+    s.notify_tick(1.0, true);
+
+    assert_eq!(
+        s.notify.sent,
+        vec![Notice {
+            title: "alpha".into(),
+            body: "Secret production credentials — finished".into(),
+            target: Some(Target::Chat("s1".into())),
+        }]
+    );
 }

@@ -26,6 +26,10 @@ mod store {
         let _ = DIR.set(dir.to_path_buf());
     }
 
+    pub(crate) fn push_prefs_file() -> Option<PathBuf> {
+        DIR.get().map(|dir| dir.join("remote").join("push-prefs.json"))
+    }
+
     fn file() -> Option<PathBuf> {
         if let Some(file) = TEST_FILE
             .lock()
@@ -85,6 +89,8 @@ mod store {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use store::install_dir;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use store::push_prefs_file;
 
 pub fn load() -> SavedHosts {
     store::load()

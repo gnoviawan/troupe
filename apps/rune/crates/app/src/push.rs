@@ -177,6 +177,7 @@ pub struct ActiveSubscription {
     pub origin: String,
 }
 
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub(crate) enum BridgeEvent {
     Permission(PermissionState),
     Existing(Option<ActiveSubscription>),
@@ -755,11 +756,33 @@ mod storage {
 
 #[cfg(not(target_arch = "wasm32"))]
 mod storage {
-    pub fn load_hide_content() -> Option<bool> {
-        None
+    use serde::{Deserialize, Serialize};
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Prefs {
+        hide_content: bool,
     }
 
-    pub fn save_hide_content(_hide: bool) {}
+    pub fn load_hide_content() -> Option<bool> {
+        let path = crate::remote_hosts::push_prefs_file()?;
+        let text = std::fs::read_to_string(path).ok()?;
+        serde_json::from_str::<Prefs>(&text).ok().map(|p| p.hide_content)
+    }
+
+    pub fn save_hide_content(hide: bool) {
+        let Some(path) = crate::remote_hosts::push_prefs_file() else {
+            return;
+        };
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(text) = serde_json::to_string(&Prefs { hide_content: hide })
+            && let Err(error) = std::fs::write(&path, text)
+        {
+            log::warn!("[push] could not save notification privacy preference: {error}");
+        }
+    }
 
     pub fn load_subscription_id() -> Option<String> {
         None
