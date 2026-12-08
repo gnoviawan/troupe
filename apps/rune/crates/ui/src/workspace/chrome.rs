@@ -447,31 +447,35 @@ fn tab_context_menu<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, chrome
     let plural = plural(tab);
 
     let targets = others_same.clone();
+    let bulk_pane = leaf.id.clone();
     menu = menu.item(
         MenuItem::new(format!("Close Other {plural}"))
             .icon(&i::COPY_X)
             .disabled(others_same.is_empty())
-            .on_select(move |s: &mut S| lens(s).close_many(targets.clone())),
+            .on_select(move |s: &mut S| lens(s).close_many_in_pane(&bulk_pane, targets.clone())),
     );
     let targets = same.clone();
+    let bulk_pane = leaf.id.clone();
     menu = menu.item(
         MenuItem::new(format!("Close All {plural}"))
             .icon(&i::XCIRCLE)
-            .on_select(move |s: &mut S| lens(s).close_many(targets.clone())),
+            .on_select(move |s: &mut S| lens(s).close_many_in_pane(&bulk_pane, targets.clone())),
     );
     menu = menu.separator();
     let targets = other_ids.clone();
+    let bulk_pane = leaf.id.clone();
     menu = menu.item(
         MenuItem::new("Close Other Tabs")
             .icon(&i::COPY_X)
             .disabled(all_ids.len().saturating_sub(self_count) == 0)
-            .on_select(move |s: &mut S| lens(s).close_many(targets.clone())),
+            .on_select(move |s: &mut S| lens(s).close_many_in_pane(&bulk_pane, targets.clone())),
     );
     let targets = all_ids.clone();
+    let bulk_pane = leaf.id.clone();
     menu = menu.item(
         MenuItem::new("Close All Tabs")
             .icon(&i::XCIRCLE)
-            .on_select(move |s: &mut S| lens(s).close_many(targets.clone())),
+            .on_select(move |s: &mut S| lens(s).close_many_in_pane(&bulk_pane, targets.clone())),
     );
 
     let mut extras = false;

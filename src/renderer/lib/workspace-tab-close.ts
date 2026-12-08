@@ -22,7 +22,7 @@ type TabCloser<K extends WorkspaceTabKind> = (
   paneId?: string
 ) => OpenedConfirm
 
-function removeTab(tab: WorkspaceTab, paneId?: string): OpenedConfirm {
+function removeTab(tab: WorkspaceTab, _guarded?: GuardedTabClose, paneId?: string): OpenedConfirm {
   const workspace = useWorkspaceStore.getState()
   if (paneId && typeof workspace.closeTab === 'function') {
     workspace.closeTab(paneId, tab.id)
@@ -35,25 +35,25 @@ function removeTab(tab: WorkspaceTab, paneId?: string): OpenedConfirm {
 const TAB_CLOSE: { [K in WorkspaceTabKind]: TabCloser<K> } = {
   terminal: (tab, guarded) => guarded.terminal(tab),
   editor: (tab, guarded) => guarded.editor(tab),
-  browser: (tab, _guarded, paneId) => {
+  browser: (tab, guarded, paneId) => {
     useBrowserSessionStore.getState().removeTab(tab.browserTabId)
-    return removeTab(tab, paneId)
+    return removeTab(tab, guarded, paneId)
   },
-  git: (tab, _guarded, paneId) => removeTab(tab, paneId),
-  'git-history': (tab, _guarded, paneId) => removeTab(tab, paneId),
-  'github-item': (tab, _guarded, paneId) => removeTab(tab, paneId),
-  diff: (tab, _guarded, paneId) => removeTab(tab, paneId),
-  'commit-diff': (tab, _guarded, paneId) => removeTab(tab, paneId),
-  automations: (tab, _guarded, paneId) => removeTab(tab, paneId),
-  'agent-chat': (tab, _guarded, paneId) => {
+  git: removeTab,
+  'git-history': removeTab,
+  'github-item': removeTab,
+  diff: removeTab,
+  'commit-diff': removeTab,
+  automations: removeTab,
+  'agent-chat': (tab, guarded, paneId) => {
     closeAgentChat(tab.sessionId, () => {
-      removeTab(tab, paneId)
+      removeTab(tab, guarded, paneId)
     })
     return false
   },
   // Closing the tab hides the canvas; the mount stays until the project
   // closes (AD-19), so agents keep working in it and reopening is instant.
-  canvas: (tab, _guarded, paneId) => removeTab(tab, paneId)
+  canvas: removeTab
 }
 
 export function closeWorkspaceTab(
@@ -64,7 +64,7 @@ export function closeWorkspaceTab(
 ): OpenedConfirm {
   if (!isWorkspaceTabKind(tab.type)) {
     reportUnknownTabKind(tab as never, logSource, 'closed without teardown')
-    return removeTab(tab, paneId)
+    return removeTab(tab, guarded, paneId)
   }
   const close = TAB_CLOSE[tab.type] as TabCloser<WorkspaceTabKind>
   return close(tab, guarded, paneId)

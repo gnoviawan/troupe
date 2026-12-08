@@ -279,5 +279,14 @@ fn closing_a_duplicate_tab_in_the_second_pane_keeps_the_first_pane_and_buffer() 
     assert_eq!(panes[1].id, "right");
     assert_eq!(panes[1].tabs.iter().map(|t| t.id()).collect::<Vec<_>>(), vec![other_tab.as_str()]);
     assert!(rt.state.ws.files.get(&dup).is_some(), "shared file buffer stays open for left pane");
+
+    rt.update(|s, _| {
+        s.ws.step(model::workspace::Event::AddEditorTab(dup.clone(), Some("right".to_owned())));
+        s.ws.close_many_in_pane("right", vec![dup_tab.clone()]);
+    });
+    let panes = model::workspace::leaves(rt.state.ws.root());
+    assert_eq!(panes[0].tabs.iter().map(|t| t.id()).collect::<Vec<_>>(), vec![dup_tab.as_str()]);
+    assert_eq!(panes[1].tabs.iter().map(|t| t.id()).collect::<Vec<_>>(), vec![other_tab.as_str()]);
+    assert!(rt.state.ws.files.get(&dup).is_some(), "bulk close in right pane keeps shared file buffer for left pane");
 }
 

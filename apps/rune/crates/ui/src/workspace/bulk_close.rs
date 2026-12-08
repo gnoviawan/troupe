@@ -12,6 +12,8 @@ pub struct BulkClose {
     /// The project these captured tabs belong to. A project switch must never let them
     /// resolve against the newly visible project's tree.
     pub project: String,
+    /// Target pane when initiated from a pane's tab bar menu, keeping duplicate tabs in other panes open.
+    pub pane: Option<String>,
     /// This operation's unique token, matched by the editor host when its saves finish.
     pub token: u64,
     pub tabs: Vec<Tab>,
@@ -27,8 +29,19 @@ impl Workspace {
     /// `Close Other …` / `Close All …`: close these targets through one aggregate
     /// confirmation when any terminal or dirty editor needs one; otherwise close them now.
     pub fn close_many(&mut self, tab_ids: Vec<String>) {
+        self.close_many_with_pane(None, tab_ids);
+    }
+
+    pub fn close_many_in_pane(&mut self, pane: &str, tab_ids: Vec<String>) {
+        self.close_many_with_pane(Some(pane.to_owned()), tab_ids);
+    }
+
+    fn close_many_with_pane(&mut self, pane: Option<String>, tab_ids: Vec<String>) {
         self.tab_menu = None;
-        let tabs: Vec<Tab> = tab_ids.iter().filter_map(|id| self.tab(id)).collect();
+        let tabs: Vec<Tab> = tab_ids
+            .iter()
+            .filter_map(|id| self.tab_in(pane.as_deref(), id))
+            .collect();
         self.logs.push(Effect::Log {
             level: Level::Info,
             source: "WorkspaceTabBar.bulkClose".to_owned(),
@@ -52,6 +65,7 @@ impl Workspace {
             self.next_bulk_close_token += 1;
             self.bulk_close = Some(BulkClose {
                 project: self.store.active_project_id.clone(),
+                pane,
                 token,
                 tabs,
                 terminal_count,
@@ -61,7 +75,7 @@ impl Workspace {
             });
             return;
         }
-        self.close_bulk_tabs_now(&tabs, &BTreeSet::new());
+        self.close_bulk_tabs_now(pane.as_deref(), &tabs, &BTreeSet::new());
     }
 
     /// Currently dirty targeted editors, recomputed when a bulk action executes rather than
@@ -75,10 +89,10 @@ impl Workspace {
             .collect()
     }
 
-    fn close_bulk_tabs_now(&mut self, tabs: &[Tab], approved_dirty: &BTreeSet<String>) {
+    fn close_bulk_tabs_now(&mut self, pane: Option<&str>, tabs: &[Tab], approved_dirty: &BTreeSet<String>) {
         let mut skipped_dirty = false;
         for tab in tabs {
-            if let Some(current) = self.tab(tab.id()) {
+            if let Some(current) = self.tab_in(pane, tab.id()) {
                 if let Tab::Editor { file_path, .. } = &current
                     && self.files.get(file_path).is_some_and(|f| f.needs_attention())
                     && !approved_dirty.contains(file_path)
@@ -86,7 +100,7 @@ impl Workspace {
                     skipped_dirty = true;
                     continue;
                 }
-                self.close_now(None, &current);
+                self.close_now(pane, &current);
             }
         }
         if skipped_dirty {
@@ -127,7 +141,7 @@ impl Workspace {
             if let Some(bulk) = self.bulk_close.take() {
                 // Nothing dirty was confirmed here: an editor dirtied while this dialog was open
                 // keeps its tab, as React's empty NO_APPROVED_DIRTY set does.
-                self.close_bulk_tabs_now(&bulk.tabs, &BTreeSet::new());
+                self.close_bulk_tabs_now(bulk.pane.as_deref(), &bulk.tabs, &BTreeSet::new());
             }
             return;
         }
@@ -150,7 +164,7 @@ impl Workspace {
             }
         });
         if let (Some(bulk), Some(approved_dirty)) = (self.bulk_close.take(), approved_dirty) {
-            self.close_bulk_tabs_now(&bulk.tabs, &approved_dirty);
+            self.close_bulk_tabs_now(bulk.pane.as_deref(), &bulk.tabs, &approved_dirty);
         }
     }
 
@@ -174,7 +188,7 @@ impl Workspace {
         }
         if let Some(bulk) = self.bulk_close.take() {
             let approved_dirty = bulk.approved_dirty_paths.clone();
-            self.close_bulk_tabs_now(&bulk.tabs, &approved_dirty);
+            self.close_bulk_tabs_now(bulk.pane.as_deref(), &bulk.tabs, &approved_dirty);
         }
     }
 
