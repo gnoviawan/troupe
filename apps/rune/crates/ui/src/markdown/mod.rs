@@ -127,6 +127,9 @@ pub struct Hooks<S> {
     /// `chatMediaFromMarkdown` has them before `images` sees their key, and a shown image is
     /// a button that opens the viewer. Without it `images` gets each source as written.
     pub chat_media: Option<ChatMedia<S>>,
+    /// A configured MCP server's icon, by the name a tool call parsed.
+    /// None when that server has no resolved icon.
+    pub mcp_icon: std::rc::Rc<dyn Fn(&str) -> Option<rune::Image>>,
 }
 
 /// How a chat reply's images resolve and open.
@@ -160,6 +163,7 @@ impl<S> Clone for Hooks<S> {
             link_scan: self.link_scan.clone(),
             visible_rows: self.visible_rows.clone(),
             chat_media: self.chat_media.clone(),
+            mcp_icon: self.mcp_icon.clone(),
         }
     }
 }
@@ -178,6 +182,7 @@ impl<S> Default for Hooks<S> {
             link_scan: None,
             visible_rows: None,
             chat_media: None,
+            mcp_icon: Rc::new(|_| None),
         }
     }
 }

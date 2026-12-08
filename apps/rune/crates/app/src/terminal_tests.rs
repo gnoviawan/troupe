@@ -20,6 +20,10 @@ fn a_preserved_entry_needs_this_tab_id_and_a_claim() {
 #[test]
 fn the_screens_rows_reach_the_accessibility_tree_as_text_runs() {
     let mut rt = crate::term_select::tests::shown(b"hello rows\r\nsecond line");
+    rt.update_if(|s, _| {
+        s.terms.views.get_mut("pty-1").expect("the terminal").screen_reader = true;
+        true
+    });
     rt.frame(0.1);
     let tree = rt.accessibility_tree();
     let runs: Vec<String> = tree
@@ -30,6 +34,15 @@ fn the_screens_rows_reach_the_accessibility_tree_as_text_runs() {
         .collect();
     assert_eq!(runs.get(..3), Some(&["hello rows\n".to_owned(), "second line\n".to_owned(), "\n".to_owned()][..]), "{runs:?}");
     assert_eq!(runs.len(), 24, "one run per screen row");
+}
+
+#[test]
+fn a_terminal_without_screen_reader_mode_hides_its_rows() {
+    let mut rt = crate::term_select::tests::shown(b"hello rows\r\nsecond line");
+    rt.frame(0.1);
+    let tree = format!("{:?}", rt.accessibility_tree());
+    assert!(!tree.contains("hello rows"), "{tree}");
+    assert!(!tree.contains("second line"), "{tree}");
 }
 
 #[test]
@@ -482,4 +495,86 @@ fn the_hosts_exit_event_shows_the_exited_line_under_the_screen() {
     rt.frame(0.2);
     assert!(shows(&rt, "Process exited with code 0"));
     assert_eq!(rt.state.terms.sessions.get("pty-1").map(|s| &s.status), Some(&model::terminal::Status::Exited { code: Some(0) }));
+}
+
+/// The shell on the newest spawn, or None when that spawn leaves the shell to the host.
+fn spawn_shell(s: &crate::State) -> Option<String> {
+    let payload = s.terms.sent.iter().rev().find_map(|c| match c {
+        client::terminal::Command::Call { kind: troupe_protocol::terminal::WebTerminalRequestType::Spawn, payload, .. } => Some(payload),
+        _ => None,
+    });
+    payload.and_then(|payload| payload.get("shell").and_then(serde_json::Value::as_str).map(str::to_owned))
+}
+
+#[test]
+fn a_new_terminal_uses_the_project_shell_then_the_app_shell() {
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    s.set_setting("defaultShell", json!("/bin/zsh"));
+    s.spawn_terminal(None);
+    assert_eq!(spawn_shell(&s).as_deref(), Some("/bin/zsh"));
+    s.projects.store.projects.iter_mut().filter(|p| p.id == "p-a").for_each(|p| p.client.default_shell = Some("/bin/fish".into()));
+    s.spawn_terminal(None);
+    assert_eq!(spawn_shell(&s).as_deref(), Some("/bin/fish"), "the project shell wins");
+    s.spawn_terminal_with(None, None, Some("/bin/bash".into()));
+    assert_eq!(spawn_shell(&s).as_deref(), Some("/bin/bash"), "an explicit shell wins");
+    s.projects.store.projects.iter_mut().filter(|p| p.id == "p-a").for_each(|p| p.client.default_shell = None);
+    s.set_setting("defaultShell", json!(""));
+    let sent = s.terms.sent.len();
+    s.spawn_terminal(None);
+    assert!(s.terms.sent.len() > sent, "a terminal still opens");
+    assert_eq!(spawn_shell(&s), None, "an empty setting is the host's system shell");
+}
+
+#[test]
+fn scrollback_for_a_new_terminal_follows_the_setting() {
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    assert_eq!(super::terminal_scrollback(&s.settings), 10_000);
+    s.set_setting("terminalBufferSize", json!(5000));
+    assert_eq!(super::terminal_scrollback(&s.settings), 5000);
+    s.set_setting("terminalBufferSize", json!(1));
+    assert_eq!(super::terminal_scrollback(&s.settings), 1_000);
+    s.set_setting("terminalBufferSize", json!(9_000_000));
+    assert_eq!(super::terminal_scrollback(&s.settings), 50_000);
+}
+
+#[test]
+fn a_new_view_keeps_the_screen_reader_mode_it_opened_with() {
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    s.set_setting("terminalScreenReaderMode", json!(true));
+    let opened = s.terminal_view(std::sync::Arc::new(std::sync::Mutex::new(troupe_term::Term::new(4, 2))));
+    assert!(opened.screen_reader);
+    s.set_setting("terminalScreenReaderMode", json!(false));
+    assert!(opened.screen_reader, "an open terminal keeps the mode it was created with");
+    let later = s.terminal_view(std::sync::Arc::new(std::sync::Mutex::new(troupe_term::Term::new(4, 2))));
+    assert!(!later.screen_reader);
+}
+
+fn resize_payloads(s: &crate::State) -> Vec<serde_json::Value> {
+    s.terms
+        .sent
+        .iter()
+        .filter_map(|c| match c {
+            client::terminal::Command::Call { kind: troupe_protocol::terminal::WebTerminalRequestType::Resize, payload, .. } => Some(payload.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_font_size_change_refits_a_measured_live_terminal() {
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    spawned(&mut s, 41, "pty-1");
+    let mut view = crate::terminal::TermView::new(std::sync::Arc::new(std::sync::Mutex::new(troupe_term::Term::new(40, 20))));
+    view.content = Some((1200.0, 600.0));
+    s.terms.views.insert("pty-1".into(), view);
+    assert!(s.pump_terminals(0.0));
+    assert_eq!(resize_payloads(&s).len(), 1, "the first layout uses the default font");
+    s.set_setting("terminalFontSize", json!(22));
+    assert!(s.pump_terminals(1.0));
+    let resized = resize_payloads(&s);
+    assert_eq!(resized.len(), 2);
+    assert_ne!(resized[0]["cols"], resized[1]["cols"], "a larger font fits fewer columns");
+    assert!((s.terms.metrics().style.size - 22.0).abs() < 0.01);
+    s.pump_terminals(2.0);
+    assert_eq!(resize_payloads(&s).len(), 2, "the same size does not resize again");
 }

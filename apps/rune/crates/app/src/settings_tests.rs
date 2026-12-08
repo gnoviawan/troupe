@@ -230,6 +230,25 @@ fn a_narrow_window_keeps_groups_stacked() {
 }
 
 #[test]
+fn the_terminal_page_lists_detected_shells_and_hides_the_renderer_row() {
+    let mut rt = desktop();
+    open(&mut rt);
+    rt.update_if(|s, _| {
+        s.settings_ui.shells = Some(vec![model::settings::project::Shell {
+            name: "zsh".into(),
+            path: "/bin/zsh".into(),
+            display_name: "Zsh".into(),
+        }]);
+        true
+    });
+    tap(&mut rt, "page-terminal");
+    assert!(!present(&rt, "terminal-renderer"), "Rune draws one grid, so the renderer row is absent");
+    tap(&mut rt, "select-default-shell-trigger");
+    tap(&mut rt, "option1");
+    assert_eq!(written(&rt).last().expect("a write")["defaultShell"], json!("/bin/zsh"));
+}
+
+#[test]
 fn the_agents_page_keeps_the_suggest_switch_in_the_chats_card() {
     let mut rt = desktop();
     open(&mut rt);

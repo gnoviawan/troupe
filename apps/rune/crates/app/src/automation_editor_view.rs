@@ -195,7 +195,7 @@ pub fn editor(
             draft,
         ));
     }
-    let inspector = crate::automation_inspector::inspector(t, ed, phone, layer);
+    let inspector = crate::automation_inspector::inspector(s, t, ed, phone, layer);
     let mut page = col()
         .key("automation-editor")
         .role("group")

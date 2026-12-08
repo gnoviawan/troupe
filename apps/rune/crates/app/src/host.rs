@@ -95,6 +95,8 @@ pub enum Fetch {
     HtmlPreview(crate::html_preview_host::HtmlFetch),
     /// `POST /project/icon` for a project's logo, with the path it was asked for.
     ProjectIcon { project: String, path: String },
+    /// `POST /mcp-servers/icons`, tagged with the server-list fingerprint it was asked for.
+    McpIcons(String),
 }
 
 pub type Fetched = (Fetch, Result<Value, HttpError>);

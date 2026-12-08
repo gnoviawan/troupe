@@ -11,12 +11,13 @@ use super::{Metrics, Palette, RowCache, Screen, keys, screen, status_gutter, vis
 struct S {
     term: Term,
     cache: RefCell<RowCache>,
+    screen_reader: bool,
 }
 
 fn view(s: &S, _: &mut Cx<S>) -> El {
     let t = theme::tokens("termul", true);
     let m = Metrics::new(super::FONT_SIZE, super::LINE_HEIGHT);
-    let shown = Screen { term: &s.term, scrolled: 0, focused: true, blink_on: true, marks: &[], compact: false };
+    let shown = Screen { term: &s.term, scrolled: 0, focused: true, blink_on: true, marks: &[], compact: false, screen_reader: s.screen_reader };
     let palette = Palette::new(t);
     rune::row()
         .child(status_gutter("term", &shown, &palette, &m, super::PAD[0]))
@@ -26,7 +27,7 @@ fn view(s: &S, _: &mut Cx<S>) -> El {
 fn runtime(bytes: &[u8]) -> Runtime<S> {
     let mut term = Term::new(40, 6);
     term.advance(bytes);
-    let mut rt = Runtime::new(S { term, cache: RefCell::default() }, view, (400.0, 200.0), Env::new(true, 1.0));
+    let mut rt = Runtime::new(S { term, cache: RefCell::default(), screen_reader: true }, view, (400.0, 200.0), Env::new(true, 1.0));
     rt.frame(0.0);
     rt
 }
@@ -41,7 +42,18 @@ fn rows_read_as_text_with_wide_cells_in_place() {
 }
 
 fn live(term: &Term) -> Screen<'_> {
-    Screen { term, scrolled: 0, focused: true, blink_on: true, marks: &[], compact: false }
+    Screen { term, scrolled: 0, focused: true, blink_on: true, marks: &[], compact: false, screen_reader: true }
+}
+
+#[test]
+fn screen_reader_mode_off_hides_the_buffer_text() {
+    let mut term = Term::new(40, 6);
+    term.advance(b"red plain\r\nsecond");
+    let mut rt = Runtime::new(S { term, cache: RefCell::default(), screen_reader: false }, view, (400.0, 200.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let tree = format!("{:?}", rt.accessibility_tree());
+    assert!(!tree.contains("red plain"), "{tree}");
+    assert!(!tree.contains("second"), "{tree}");
 }
 
 #[test]

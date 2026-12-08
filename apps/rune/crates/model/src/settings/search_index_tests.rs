@@ -59,8 +59,9 @@ fn each_runtime_lists_only_the_rows_it_draws() {
     for only_web in ["Connect another device", "Tunnel address", "Server", "Server version"] {
         assert!(web.contains(&only_web) && !desktop.contains(&only_web), "{only_web}");
     }
-    // Paired devices are still not drawn. The translucent sidebar is macOS desktop only.
+    // Paired devices and the terminal renderer are still not drawn. The translucent sidebar is macOS desktop only.
     assert!(!desktop.contains(&"Paired devices") && !web.contains(&"Paired devices"));
+    assert!(!desktop.contains(&"Renderer") && !web.contains(&"Renderer"));
     assert!(!web.contains(&"Translucent sidebar"));
     assert!(super::listed(false, true).iter().any(|e| e.label == "Translucent sidebar"));
     assert!(!super::listed(false, false).iter().any(|e| e.label == "Translucent sidebar"));
