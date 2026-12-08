@@ -2,6 +2,7 @@
 //! in a scroll viewport as `codemirror-theme.ts` styles it: a card-coloured gutter of line
 //! numbers with the active line's number in the text colour, the active line washed, the
 //! selection a neutral wash, the caret a 2 pt primary bar, find matches in the warning hue.
+//! A bracket next to the caret and the other copies of a selection get their own washes.
 //!
 //! The text is virtualised over 32-line chunks (`docs/rune/decisions.md`, "Code editor"):
 //! a chunk is one virtual row, so typing inside a chunk never changes the row count.
@@ -315,6 +316,8 @@ pub(super) struct Lines<'a> {
     range: Range<usize>,
     spans: Vec<troupe_editor::highlight::LineSpans>,
     matches: Vec<Range<usize>>,
+    brackets: Vec<(Range<usize>, bool)>,
+    copies: Vec<Range<usize>>,
 }
 
 impl<'a> Lines<'a> {
@@ -325,8 +328,53 @@ impl<'a> Lines<'a> {
         let range = range.start..range.end.min(rope.len_lines());
         let spans = pane.highlights.borrow_mut().chunk(rope, range.clone()).to_vec();
         let matches = pane.find.as_ref().map(|bar| bar.matches(doc).ranges).unwrap_or_default();
-        Some(Self { editors, pane, doc, range, spans, matches })
+        let sel = doc.editor.selection();
+        let brackets = if sel.is_empty() { bracket_washes(rope, sel.head) } else { Vec::new() };
+        let copies = copy_washes(rope, sel, range.clone());
+        Some(Self { editors, pane, doc, range, spans, matches, brackets, copies })
     }
+}
+
+/// The bracket next to an empty caret, and its mate, as char offsets into the file.
+fn bracket_washes(rope: &troupe_editor::Rope, head: usize) -> Vec<(Range<usize>, bool)> {
+    let len = rope.len_chars();
+    if len == 0 {
+        return Vec::new();
+    }
+    let head = head.min(len);
+    let start = head.saturating_sub(10_000);
+    let end = (head + 10_000).min(len);
+    let window = rope.slice(start..end).to_string();
+    let Some(hit) = troupe_editor::matching::bracket(&window, head - start) else {
+        return Vec::new();
+    };
+    let shift = |range: Range<usize>| range.start + start..range.end + start;
+    let mut out = vec![(shift(hit.at), hit.matched)];
+    if let Some(mate) = hit.mate {
+        out.push((shift(mate), hit.matched));
+    }
+    out
+}
+
+/// Other copies of the selection that fall in `lines`, as char offsets into the file.
+fn copy_washes(rope: &troupe_editor::Rope, sel: troupe_editor::Selection, lines: Range<usize>) -> Vec<Range<usize>> {
+    let range = sel.range();
+    let qlen = range.end.saturating_sub(range.start);
+    if sel.is_empty() || qlen == 0 || qlen > 200 {
+        return Vec::new();
+    }
+    let len = rope.len_chars();
+    let from = rope.line_to_char(lines.start.min(rope.len_lines()));
+    let to = if lines.end >= rope.len_lines() { len } else { rope.line_to_char(lines.end) };
+    let pad = from.saturating_sub(qlen);
+    let window = rope.slice(pad..to).to_string();
+    let query = rope.slice(range.clone()).to_string();
+    let skip = (range.start >= pad && range.end <= to).then(|| range.start - pad..range.end - pad);
+    troupe_editor::matching::copies_in(&window, &query, skip)
+        .into_iter()
+        .map(|found| found.start + pad..found.end + pad)
+        .filter(|found| found.end > from && found.start < to)
+        .collect()
 }
 
 /// One line's wrapped rows, beside its gutter number when `gutter` is set: the match and
@@ -354,6 +402,13 @@ pub(super) fn line_row<S: 'static>(lines: &Lines, lens: Lens<S>, t: &'static Tok
     // Match washes, then the selection, then the text, then the caret.
     let char_range = line_start..line_start + len;
     let mut washes: Vec<(Range<usize>, Color)> = Vec::new();
+    for (range, matched) in &lines.brackets {
+        let colour = if *matched { c.primary.alpha(0.28) } else { c.destructive.alpha(0.28) };
+        washes.push((range.clone(), colour));
+    }
+    for range in &lines.copies {
+        washes.push((range.clone(), c.success.alpha(0.22)));
+    }
     for m in &lines.matches {
         let selected = m.start == sel.range().start && m.end == sel.range().end;
         washes.push((m.clone(), if selected { c.warning.alpha(0.4) } else { c.warning.alpha(0.15) }));
