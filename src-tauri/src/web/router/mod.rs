@@ -438,13 +438,13 @@ pub fn router(
             },
         ))
         .merge(crate::web::project_secrets_api::router(
-            crate::web::project_secrets_api::RouteState {
-                store: crate::secrets::os_store(),
-                write_flags: crate::web::capabilities::WriteFlags {
+            crate::web::project_secrets_api::RouteState::new(
+                crate::secrets::os_store(),
+                crate::web::capabilities::WriteFlags {
                     allow_remote_writes,
                     shared_live_writes_denied,
                 },
-            },
+            ),
         ))
         // HTML preview: open/update/close are bearer-gated ("/html-preview/");
         // /preview/<token>/* is authorized by the session token in the path.
@@ -749,13 +749,13 @@ pub fn router_with_static(
             },
         ))
         .merge(crate::web::project_secrets_api::router(
-            crate::web::project_secrets_api::RouteState {
-                store: crate::secrets::os_store(),
-                write_flags: crate::web::capabilities::WriteFlags {
+            crate::web::project_secrets_api::RouteState::new(
+                crate::secrets::os_store(),
+                crate::web::capabilities::WriteFlags {
                     allow_remote_writes,
                     shared_live_writes_denied,
                 },
-            },
+            ),
         ))
         .merge(crate::web::canvas_api::canvas_router(
             crate::web::canvas_api::CanvasState {

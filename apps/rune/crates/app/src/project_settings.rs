@@ -175,6 +175,13 @@ impl State {
         self.project_ui.env = env.iter().map(EnvRow::of).collect();
         self.project_ui.dirs = dirs.iter().map(TextEdit::new).collect();
         let draft = self.project_draft();
+        if self.unloaded_secret_was_renamed(&id, &env) {
+            self.toast_error(
+                "Could not save project settings",
+                "A secret is still loading. Wait for it, then save again.",
+            );
+            return;
+        }
         self.projects_step(ProjectEvent::UpdateProject(id.clone(), updates));
         self.projects_step(ProjectEvent::PersistProjectPrefs);
         self.note_settings_save(&id, draft);
@@ -185,12 +192,6 @@ impl State {
     /// keeps other edits and fills only rows that are still the placeholder.
     pub(crate) fn merge_loaded_secret(&mut self, project_id: &str, key: &str, value: &str) {
         if self.project_ui.inited.as_deref() != Some(project_id) {
-            return;
-        }
-        if !self.project_dirty() {
-            if let Some(project) = self.projects.store.projects.iter().find(|p| p.id == project_id).cloned() {
-                self.reset_project_form(&project);
-            }
             return;
         }
         for row in &mut self.project_ui.env {

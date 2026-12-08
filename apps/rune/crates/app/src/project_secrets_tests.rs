@@ -173,6 +173,68 @@ fn an_edit_to_the_placeholder_text_is_stored() {
 }
 
 #[test]
+fn a_queued_save_restores_a_value_the_older_put_replaced() {
+    let mut s = crate::State::default();
+    held(&mut s);
+    s.projects.store.projects[0]
+        .client
+        .env_vars
+        .as_mut()
+        .unwrap()[0]
+        .value = "B".into();
+    s.projects_step(ProjectEvent::PersistProjectPrefs);
+    assert_eq!(put_calls(&s).len(), 1, "the first value is stored");
+    s.projects.store.projects[0]
+        .client
+        .env_vars
+        .as_mut()
+        .unwrap()[0]
+        .value = "raw-secret".into();
+    s.projects_step(ProjectEvent::PersistProjectPrefs);
+    assert_eq!(put_calls(&s).len(), 1, "the second save waits");
+    let call = put_calls(&s).remove(0);
+    s.project_secret_replied(call, Ok(json!(null)));
+    let body = s
+        .secrets
+        .sent
+        .iter()
+        .rev()
+        .find_map(|(call, request)| match call {
+            SecretCall::Put { .. } => request.body.as_ref(),
+            _ => None,
+        });
+    assert_eq!(
+        body.and_then(|body| body["value"].as_str()),
+        Some("raw-secret"),
+        "the queued save stores the value the older put replaced"
+    );
+}
+
+#[test]
+fn a_readded_secret_is_not_removed_by_a_failed_cleanup() {
+    let mut s = crate::State::default();
+    s.secrets.hold = true;
+    s.projects.store.projects = vec![project_with("raw-secret")];
+    s.projects_step(ProjectEvent::PersistProjectPrefs);
+    let call = put_calls(&s).remove(0);
+    s.project_secret_replied(call, Ok(json!(null)));
+    s.secrets.eager_drops.push(SecretName {
+        project_id: "p-1".into(),
+        key: "TOKEN".into(),
+    });
+    s.secrets.retry_eager = true;
+    s.secrets.sent.clear();
+    s.flush_secret_queue();
+    assert!(
+        s.secrets
+            .sent
+            .iter()
+            .all(|(call, _)| !matches!(call, SecretCall::Drop { .. })),
+        "a secret that is in the project again is not deleted"
+    );
+}
+
+#[test]
 fn a_failed_project_delete_is_retried_on_the_next_save() {
     let mut s = crate::State::default();
     s.secrets.hold = true;

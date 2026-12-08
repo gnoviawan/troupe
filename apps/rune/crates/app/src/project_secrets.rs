@@ -110,7 +110,8 @@ impl State {
             &self.projects.prefs.known,
             &self.secrets.held,
         ));
-        let puts = unchanged_secrets(dedupe(puts), &self.secrets.held);
+        // Filter against `held` when the save starts, after older calls settle.
+        let puts = dedupe(puts);
         let kept: Vec<SecretName> = self
             .secrets
             .pending_drops
@@ -219,6 +220,7 @@ impl State {
             })
             .unwrap_or_default();
         self.projects_step(ProjectEvent::ForgetProjectPrefs(project_id.to_owned()));
+        self.omit_project_from_secret_saves(project_id);
         if keys.is_empty() {
             return;
         }
@@ -356,7 +358,7 @@ impl State {
                 self.projects_step(ProjectEvent::PrefsWriteFailed(batch.signature));
                 self.toast_error(
                     "Could not save project settings",
-                    "A secret could not be stored, so nothing was written.",
+                    "Project preferences were not saved.",
                 );
             }
             return;
@@ -374,6 +376,7 @@ impl State {
             puts,
             drops,
         } = queued;
+        let puts = unchanged_secrets(puts, &self.secrets.held);
         if puts.is_empty() {
             log::info!("[project-prefs] writing project prefs");
             self.write_prefs_record(record, signature, drops);
@@ -388,7 +391,7 @@ impl State {
             self.projects_step(ProjectEvent::PrefsWriteFailed(signature));
             self.toast_error(
                 "Could not save project settings",
-                "A secret could not be stored, so nothing was written.",
+                "Project preferences were not saved.",
             );
             return;
         }
@@ -431,7 +434,57 @@ impl State {
             return;
         }
         let drops = std::mem::take(&mut self.secrets.eager_drops);
+        let drops: Vec<SecretName> = drops
+            .into_iter()
+            .filter(|name| !self.known_has_secret(name))
+            .collect();
         self.send_drops(drops);
+    }
+
+    fn omit_project_from_secret_saves(&mut self, project_id: &str) {
+        if let Some(batch) = &mut self.secrets.batch {
+            batch.record.projects.remove(project_id);
+            batch.puts.retain(|put| put.project_id != project_id);
+            batch.drops.retain(|name| name.project_id != project_id);
+        }
+        if let Some(queued) = &mut self.secrets.queued {
+            queued.record.projects.remove(project_id);
+            queued.puts.retain(|put| put.project_id != project_id);
+            queued.drops.retain(|name| name.project_id != project_id);
+        }
+        self.secrets
+            .pending_drops
+            .retain(|name| name.project_id != project_id);
+    }
+
+    /// A renamed secret still shows the placeholder, so its value is not known yet.
+    pub(crate) fn unloaded_secret_was_renamed(
+        &self,
+        project_id: &str,
+        vars: &[model::prefs::EnvVar],
+    ) -> bool {
+        let previous = self
+            .projects
+            .prefs
+            .get(project_id)
+            .and_then(|fields| fields.env_vars.as_ref())
+            .map(|vars| {
+                vars.iter()
+                    .filter(|var| var.is_secret == Some(true))
+                    .map(|var| var.key.clone())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        vars.iter().any(|var| {
+            var.is_secret == Some(true)
+                && var.value == REDACTED
+                && !previous.iter().any(|key| key == &var.key)
+                && !self
+                    .secrets
+                    .held
+                    .iter()
+                    .any(|slot| slot.project_id == project_id && slot.key == var.key)
+        })
     }
 
     fn apply_saved_form(&mut self) {

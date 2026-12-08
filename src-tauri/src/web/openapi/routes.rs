@@ -220,7 +220,7 @@ pub static ROUTES: &[ApiRoute] = &[
         .describe("The raw value from the OS keychain. The record stores `[REDACTED]` instead. A view-only peer is refused."),
     ApiRoute::put("/host/project-secrets", Tag::Host, "Store one project environment secret")
         .json::<crate::web::project_secrets_api::ProjectSecretPut>()
-        .describe("Writes the OS keychain and reads the value back. `KEYRING_ERROR` means the read-back did not match. The keychain may already hold the new value."),
+        .describe("Writes the OS keychain and reads the value back. `KEYRING_ERROR` means the value could not be stored or verified. A failed verification may leave the new value in the keychain."),
     ApiRoute::delete("/host/project-secrets", Tag::Host, "Delete one project environment secret")
         .query::<crate::web::project_secrets_api::ProjectSecretQuery>()
         .describe("The names are query parameters. Deleting a missing entry succeeds."),

@@ -35,6 +35,19 @@ const PATH: &str = "/host/project-secrets";
 pub struct RouteState {
     pub store: Arc<dyn ProjectSecretStore>,
     pub write_flags: WriteFlags,
+    /// PUT and DELETE acquire this before the keychain call, so an older write
+    /// finishes before a later one for any account.
+    order: Arc<tokio::sync::Mutex<()>>,
+}
+
+impl RouteState {
+    pub fn new(store: Arc<dyn ProjectSecretStore>, write_flags: WriteFlags) -> Self {
+        Self {
+            store,
+            write_flags,
+            order: Arc::new(tokio::sync::Mutex::new(())),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
@@ -184,6 +197,10 @@ impl<'a> JsonObject<'a> {
             fields.insert(name, value);
             self.skip();
             if self.eat(b',').is_some() {
+                self.skip();
+                if self.text.as_bytes().get(self.at) == Some(&b'}') {
+                    return None;
+                }
                 continue;
             }
             self.eat(b'}')?;
@@ -339,6 +356,7 @@ pub async fn put_secret(
     let value = request.value.clone();
     let project_id = request.project_id.clone();
     let key = request.key.clone();
+    let _order = state.order.lock().await;
     let result = match tokio::task::spawn_blocking(move || store.set(&account, &value)).await {
         Ok(result) => result,
         Err(_) => return unavailable(),
@@ -372,6 +390,7 @@ pub async fn delete_secret(
     let store = state.store.clone();
     let project_id = query.project_id.clone();
     let key = query.key.clone();
+    let _order = state.order.lock().await;
     let result = match tokio::task::spawn_blocking(move || store.delete(&account)).await {
         Ok(result) => result,
         Err(_) => return unavailable(),

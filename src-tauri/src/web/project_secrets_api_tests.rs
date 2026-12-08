@@ -54,10 +54,7 @@ impl ProjectSecretStore for Memory {
 
 fn app(store: Arc<Memory>, flags: WriteFlags, peer: &str) -> axum::Router {
     let peer: SocketAddr = peer.parse().unwrap();
-    router::<()>(RouteState {
-        store,
-        write_flags: flags,
-    })
+    router::<()>(RouteState::new(store, flags))
     .layer(MockConnectInfo(peer))
 }
 
@@ -213,6 +210,23 @@ async fn an_escaped_secret_is_stored_and_a_huge_body_is_refused() {
         Some("a\"b"),
         "an oversized body does not replace the stored secret"
     );
+}
+
+#[tokio::test]
+async fn a_trailing_comma_is_refused() {
+    let store = Arc::new(Memory::default());
+    let app = app(store.clone(), open(), LOOPBACK);
+    let request = Request::builder()
+        .method(Method::PUT)
+        .uri("/host/project-secrets")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            r#"{"projectId":"p-1","key":"TOKEN","value":"x",}"#,
+        ))
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status().as_u16(), 400);
+    assert!(store.map.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
