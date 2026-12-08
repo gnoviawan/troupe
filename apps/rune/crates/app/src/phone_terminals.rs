@@ -230,6 +230,26 @@ impl State {
         self.route = crate::Route::Workspace;
         self.new_terminal(None);
     }
+
+    /// The drawer's Git history button: the project's Git History tab, the same one a repeat
+    /// press activates again. The main project folder, not the worktree the switcher picked.
+    /// A quick chat or Snapshots would hide the tab, so both get out of the way.
+    pub(crate) fn drawer_open_git_history(&mut self) {
+        let Some(cwd) = self.active_project().and_then(|p| p.path.clone()).filter(|path| !path.trim().is_empty()) else {
+            return;
+        };
+        self.drawer_end_rename(true);
+        self.close(DRAWER);
+        self.leave_ssh_workspace_if_open();
+        self.leave_quick_view("drawer-git-history");
+        // A fullscreen pane would keep the active pane on itself, as a terminal row avoids.
+        if self.workspace.tree().fullscreen_pane_id.is_some() {
+            self.workspace.step(model::workspace::Event::ClearFullscreenPane);
+        }
+        log::info!("[phone] opening git history");
+        self.workspace.step(model::workspace::Event::AddGitHistoryTab(cwd, None));
+        self.route = crate::Route::Workspace;
+    }
 }
 
 #[cfg(test)]

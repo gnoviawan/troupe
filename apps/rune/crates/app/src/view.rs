@@ -10,7 +10,7 @@
 use client::link::Status;
 use model::shell_layout::{self, Event as LayoutEvent, Tab};
 use rune::{Cx, Drag, El, Phase, Tx, col, el, row, text};
-use serde_json::json;
+use serde_json::{Value, json};
 use theme::Tokens;
 use theme::icons as i;
 use ui::shell::{self, COLLAPSED_RAIL, PHONE_MAX_WIDTH, TOOL_STRIP, TOP_ROW};
@@ -92,7 +92,7 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     ui::base::shimmer_text::sync_reduced_motion(cx.is_reduced_motion());
     s.chat.motion.observe(cx.is_reduced_motion());
     s.rail.drag.desktop.set(!phone);
-    let root = row().key(ROOT).w_full().h_full().fill(t.colors.background);
+    let mut root = row().key(ROOT).w_full().h_full().fill(t.colors.background);
     if let Some(screen) = crate::first_run_view::screen(s, t, phone, layer) {
         // Onboarding's project step opens the new project modal over its screen.
         crate::rail_forms::build(s, t, phone, window.1, layer);
@@ -102,11 +102,16 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     if let Route::NotFound(path) = &s.route {
         return root.child(banded(not_found(t, path), caption));
     }
+    let glass = !phone && glass_rail(s);
+    if glass {
+        // The root fill would hide the desktop behind the sidebar. The shell row paints it.
+        root = row().key(ROOT).w_full().h_full();
+    }
     let root = if phone {
         let main = if s.route == Route::Snapshots { crate::snapshots_view::page(s, t, true, 0.0) } else { workspace_main(s, t, layer) };
         root.child(banded(crate::phone::frame(s, t, main, window.0), caption))
     } else {
-        root.children(desktop_frame(s, t, cx, caption.width, layer))
+        root.children(desktop_frame(s, t, cx, caption.width, glass, layer))
     };
     crate::rail_menus::build(s, t, layer);
     crate::import_chats_view::build(s, t, phone, layer);
@@ -194,22 +199,32 @@ fn editor_body(s: &State, t: &'static Tokens, tab: &model::workspace::Tab, phone
 
 /// The desktop shell. `caption` is the caption buttons' width: the side panel's header ends
 /// clear of them while it shows, else the main area's top row (`selectTopRowRoles`).
+/// The macOS translucent sidebar is on. The window is transparent; only this rail lets the
+/// desktop through.
+fn glass_rail(s: &State) -> bool {
+    cfg!(target_os = "macos") && s.settings.get("translucentRail") == &Value::Bool(true)
+}
+
 fn desktop_frame(
     s: &State,
     t: &'static Tokens,
     cx: &Cx<State>,
     caption: f32,
+    glass: bool,
     layer: &mut Vec<El>,
 ) -> Vec<El> {
     let expanded = s.layout.record.rail_expanded;
     let side = s.layout.record.side_panel_visible && s.active_project().is_some();
-    let mut parts = vec![rail(s, t, !expanded, cx.is_reduced_motion(), s.width(Edge::Rail) as f32, layer)];
+    let mut parts = vec![rail(s, t, !expanded, cx.is_reduced_motion(), s.width(Edge::Rail) as f32, glass, layer)];
     let mut shell_row = row()
         .key("shell-row")
         .grow(1.0)
         .h_full()
         .min_w(0.0)
         .child(main_area(s, t, !expanded, cx, if side { 0.0 } else { caption }, layer));
+    if glass {
+        shell_row = shell_row.fill(t.colors.background);
+    }
     if side {
         shell_row = shell_row.child(side_panel(s, t, caption, layer));
     }
@@ -256,17 +271,19 @@ fn resize(edge: Edge, sign: f32) -> impl Fn(&mut State, &mut Drag, &mut Tx) + 's
     }
 }
 
-fn rail(s: &State, t: &'static Tokens, collapsed: bool, still: bool, width: f32, layer: &mut Vec<El>) -> El {
+fn rail(s: &State, t: &'static Tokens, collapsed: bool, still: bool, width: f32, glass: bool, layer: &mut Vec<El>) -> El {
     let width = if collapsed { COLLAPSED_RAIL } else { width };
-    let mut nav = col()
-        .key("shell-rail")
-        .role("navigation")
-        .label("Projects")
-        .w(width)
-        .h_full()
-        .clip_rounded(0.0)
-        .fill(t.colors.rail_ground)
-        .child(crate::rail_view::body(s, t, collapsed, still, (!collapsed).then(|| rail_toggle(t, true)), layer));
+    let mut nav = col().key("shell-rail").role("navigation").label("Projects").w(width).h_full().clip_rounded(0.0);
+    // Popover is the behind-window material this Rune pin draws. A 60% background tint keeps
+    // the rows readable, the same wash the classic sidebar uses over its material.
+    nav = if glass {
+        nav.system_material(rune::SystemMaterial::Popover).child(
+            el().key("rail-tint").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(t.colors.background.alpha(0.6)).a11y_hidden(),
+        )
+    } else {
+        nav.fill(t.colors.rail_ground)
+    };
+    let mut nav = nav.child(crate::rail_view::body(s, t, collapsed, still, (!collapsed).then(|| rail_toggle(t, true)), layer));
     if !collapsed {
         nav = nav.child(
             shell::resize_handle(t, "Resize projects rail")
@@ -354,7 +371,7 @@ fn main_area(
                 .or_else(|| crate::git_view::tab_body(s, t, tab, &mut menus.borrow_mut()))
                 .or_else(|| crate::github_item_view::tab_body(s, t, tab, false, &mut menus.borrow_mut()))
                 .or_else(|| editor_body(s, t, tab, false))
-                .or_else(|| crate::automations_view::tab_body(s, t, tab, false))
+                .or_else(|| crate::automations_view::tab_body(s, t, tab, false, &mut menus.borrow_mut()))
                 .or_else(|| s.canvas_tab_body(t, tab, false))
                 .or_else(|| s.browser_tab_body(t, tab, false, &mut menus.borrow_mut()))
         };
@@ -699,7 +716,7 @@ fn workspace_main(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
         return col().key("workspace-main").grow(1.0).w_full().min_h(0.0).child(body);
     }
     if let Some(tab @ model::workspace::Tab::Automations { .. }) = active_phone_tab(s)
-        && let Some(body) = crate::automations_view::tab_body(s, t, tab, true)
+        && let Some(body) = crate::automations_view::tab_body(s, t, tab, true, layer)
     {
         return col().key("workspace-main").grow(1.0).w_full().min_h(0.0).child(body);
     }
@@ -710,6 +727,19 @@ fn workspace_main(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
     }
     if let Some(tab @ model::workspace::Tab::Browser { .. }) = active_phone_tab(s)
         && let Some(body) = s.browser_tab_body(t, tab, true, layer)
+    {
+        return col().key("workspace-main").grow(1.0).w_full().min_h(0.0).child(body);
+    }
+    // The drawer's Git history button opens the phone list. A file opened from a
+    // desktop history tab is the commit diff.
+    if let Some((id, cwd)) = active_phone_tab(s).and_then(|tab| match tab {
+        model::workspace::Tab::GitHistory { id, cwd } => Some((id.clone(), cwd.clone())),
+        _ => None,
+    }) {
+        return col().key("workspace-main").grow(1.0).w_full().min_h(0.0).child(crate::git_history_phone::body(s, t, &id, &cwd));
+    }
+    if let Some(tab @ model::workspace::Tab::CommitDiff { .. }) = active_phone_tab(s)
+        && let Some(body) = crate::git_history_view::tab_body(s, t, tab, layer)
     {
         return col().key("workspace-main").grow(1.0).w_full().min_h(0.0).child(body);
     }

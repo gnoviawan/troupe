@@ -37,6 +37,11 @@ pub(super) fn now_u64() -> u64 {
     epoch_ms().max(0.0) as u64
 }
 
+fn is_web_page(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
+}
+
 impl State {
     /// Opens a new browser tab in `pane` (or the active pane), optionally navigating to `url`.
     pub fn open_browser_tab(&mut self, pane: Option<String>, url: Option<String>) {
@@ -68,6 +73,30 @@ impl State {
         } else {
             self.browser_refresh_local_servers();
         }
+    }
+
+    /// A link the user confirmed, or a terminal link, opened where "Open links in" says.
+    /// An http(s) link can open a Troupe browser tab. Anything else, and a link the browser
+    /// cannot take, goes to the system browser.
+    pub(crate) fn open_user_link(&mut self, url: &str, tx: &mut rune::Tx) {
+        if self.settings.str("linkOpenMode") == "troupe" && is_web_page(url) && self.open_in_troupe_browser(url) {
+            return;
+        }
+        log::info!("[links] opening a link in the system browser");
+        if let Err(e) = tx.open_url(url) {
+            log::warn!("[links] could not open the link: {e}");
+        }
+    }
+
+    /// Opens `url` in a new browser tab. False when this is the web client, or no project is open.
+    fn open_in_troupe_browser(&mut self, url: &str) -> bool {
+        if crate::settings_about::is_web(self) || self.active_project().is_none() {
+            log::info!("[links] the Troupe browser cannot take this link; using the system browser");
+            return false;
+        }
+        log::info!("[links] opening a link in the Troupe browser");
+        self.open_browser_tab(None, Some(url.to_owned()));
+        true
     }
 
     /// A browser pane `tab_id` that another view draws (see [`PaneRuntime::embedded`]),

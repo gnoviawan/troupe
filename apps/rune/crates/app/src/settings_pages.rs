@@ -133,26 +133,40 @@ fn preferences(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) 
     } else {
         "Ctrl+=, Ctrl+- and Ctrl+0"
     };
+    let mut appearance_rows = vec![
+        setting(t, "color-theme", "Theme", &theme_name, Some(change)),
+        setting(
+            t,
+            "ui-zoom-row",
+            "Interface zoom",
+            &format!("Make everything larger or smaller, from 50% to 300%. {zoom_keys} also work."),
+            Some(zoom_stepper),
+        ),
+    ];
+    if cfg!(target_os = "macos") {
+        let on = s.settings.get("translucentRail") == &Value::Bool(true);
+        appearance_rows.push(switch_row(
+            t,
+            "translucent-rail",
+            "Translucent sidebar",
+            "Show the desktop through the project sidebar, like Finder. Chats, terminals and editors stay solid.",
+            on,
+            move |e| {
+                e.on_press(move |s: &mut State| {
+                    let enabled = !on;
+                    log::info!("[settings] translucent sidebar {}", if enabled { "enabled" } else { "disabled" });
+                    s.set_setting("translucentRail", json!(enabled));
+                })
+            },
+        ));
+    }
     let appearance = described(
         t,
         "appearance",
         "Appearance",
         "Theme, interface zoom, and window chrome.",
         vec![],
-        vec![card(
-            t,
-            "appearance-card",
-            vec![
-                setting(t, "color-theme", "Theme", &theme_name, Some(change)),
-                setting(
-                    t,
-                    "ui-zoom-row",
-                    "Interface zoom",
-                    &format!("Make everything larger or smaller, from 50% to 300%. {zoom_keys} also work."),
-                    Some(zoom_stepper),
-                ),
-            ],
-        )],
+        vec![card(t, "appearance-card", appearance_rows)],
     );
     let notifications = described(
         t,
@@ -236,6 +250,7 @@ fn preferences(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) 
             )],
         )],
     );
+    let links = links_group(s, t, layer);
     let colours = swatches(t, "Default project color", s.settings.str("defaultProjectColor"), phone, |s, colour| s.set_setting("defaultProjectColor", json!(colour)));
     let new_projects = described(
         t,
@@ -255,7 +270,48 @@ fn preferences(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) 
             )],
         )],
     );
-    vec![appearance, notifications, editor, new_projects]
+    let mut page = vec![appearance, notifications];
+    page.extend(links);
+    page.push(editor);
+    page.push(new_projects);
+    page
+}
+
+/// `LinksGroup`. The Troupe browser is the desktop app's, so the web client has no row.
+fn links_group(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Option<El> {
+    if crate::settings_about::is_web(s) {
+        return None;
+    }
+    let mode = s.settings.str("linkOpenMode");
+    let picked = Some(usize::from(mode == "troupe"));
+    let click_key = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" };
+    let control = select(
+        s,
+        t,
+        layer,
+        ("link-open-mode", "Open links in"),
+        &["Default browser", "Troupe browser"],
+        picked,
+        |s, i| s.set_setting("linkOpenMode", json!(if i == 1 { "troupe" } else { "system" })),
+    );
+    Some(described(
+        t,
+        "links",
+        "Links",
+        "Control where links from chats and terminals open.",
+        vec![],
+        vec![card(
+            t,
+            "links-card",
+            vec![setting(
+                t,
+                "link-open-mode",
+                "Open links in",
+                &format!("For links in chats, terminals, Markdown and files. In a terminal, {click_key}\u{2011}click a link."),
+                Some(control),
+            )],
+        )],
+    ))
 }
 
 pub(crate) const COLOURS: [&str; 9] = ["blue", "purple", "pink", "red", "orange", "yellow", "green", "cyan", "gray"];

@@ -53,6 +53,8 @@ mod automation_editor_view;
 mod automation_fields;
 mod automation_inspector;
 mod automation_policy;
+mod automation_schedule;
+mod automation_step_fields;
 mod automation_run_inspector;
 mod automation_run_view;
 mod automation_secrets;
@@ -177,6 +179,7 @@ mod git_diff;
 mod git_diff_tests;
 mod git_generate;
 mod git_history;
+mod git_history_phone;
 mod git_history_view;
 mod git_history_keys;
 #[cfg(test)]
@@ -829,6 +832,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_suggestion = state.suggestions_tick(now);
     changed |= state.chat_route_tick();
     let next_preview = state.automation_editor_tick(now);
+    let next_runs_preview = state.schedule_preview_tick(now);
     changed |= state.terminal_sheet_tick();
     let (canvas_changed, next_canvas) = state.pump_canvases(tx);
     changed |= canvas_changed;
@@ -886,6 +890,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_automation,
         next_suggestion,
         next_preview,
+        next_runs_preview,
         next_canvas,
         next_picker,
         next_notify,
