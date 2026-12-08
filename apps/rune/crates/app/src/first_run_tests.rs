@@ -295,6 +295,7 @@ fn health_recovery_keeps_the_startup_connection() {
             client_instance_id: "client".into(),
             seed: 0,
             host_local: None,
+            device: None,
         },
         std::sync::Arc::new(|| {}),
     );
@@ -325,6 +326,7 @@ fn failed_health_retries_preserve_the_live_startup_connection() {
             client_instance_id: "client".into(),
             seed: 0,
             host_local: None,
+            device: None,
         },
         std::sync::Arc::new(|| {}),
     );

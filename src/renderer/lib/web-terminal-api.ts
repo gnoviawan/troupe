@@ -36,8 +36,15 @@ import {
   type WebSessionRequestContext
 } from './command-editor-transport'
 import { forwardSessionExit, forwardSessionLifecycle } from './command-lifecycle/session-adapter'
+import {
+  activateAuthenticatedHost,
+  authenticatedHostReady,
+  getActiveHostId,
+  switchHost
+} from './host-context'
 import { entityKeyOf, runIpcCommand } from './ipc/http'
 import { logFrontendError } from './log-api'
+import { isTauriContext } from './tauri-runtime'
 import { recoverLostRotation } from './terminal-claim-recovery'
 import { terminalCursorEpoch } from './terminal-cursor'
 import { trackTerminalKill } from './terminal-kill-requests'
@@ -121,6 +128,8 @@ interface TerminalTracker {
 
 export class WebTerminalClient {
   private socket: WebSocket | null = null
+  private authed = false
+  private challengeHostId: string | null = null
   private connecting: Promise<void> | null = null
   /** Reject fn for the in-flight `connect()` promise (executor pattern), so
    * `forceReconnect` can settle it when tearing down a CONNECTING socket —
@@ -412,6 +421,8 @@ export class WebTerminalClient {
     this.connecting = new Promise<void>((resolve, reject) => {
       const socket = new this.WebSocketImpl(this.url)
       this.socket = socket
+      this.authed = false
+      this.challengeHostId = null
       this.connectingReject = reject
       // Story 10 (F1): a fresh connect (initial or manual). Reconnect-cycle
       // attempts run with reconnectAttempt >= 1 and were already signalled
@@ -444,7 +455,11 @@ export class WebTerminalClient {
         } catch {
           // ignore — already closed
         }
-        if (this.socket === socket) this.socket = null
+        if (this.socket === socket) {
+          this.socket = null
+          this.authed = false
+          this.challengeHostId = null
+        }
         this.connecting = null
         this.connectingReject = null
         this.rejectPending('Terminal websocket connect timed out')
@@ -471,6 +486,55 @@ export class WebTerminalClient {
           timer: authTimer,
           resolve: (reply) => {
             if (reply.success) {
+              if (!isTauriContext()) {
+                const host = (reply.data as { host?: { id?: unknown } } | undefined)?.host
+                const hostId =
+                  (typeof host?.id === 'string' && host.id ? host.id : null) ??
+                  (this.socket === socket ? this.challengeHostId : null)
+                if (!hostId && getActiveHostId() !== 'local') {
+                  void logFrontendError({
+                    level: 'warn',
+                    source: 'WebTerminalClient.handshake',
+                    message:
+                      'Host identity missing from terminal authentication reply; remote namespace refused'
+                  })
+                  const error = new Error('Host identity missing from authentication reply')
+                  this.connecting = null
+                  this.connectingReject = null
+                  this.dispose()
+                  if (this.socket !== socket) {
+                    try {
+                      socket.close()
+                    } catch {
+                      // already closed
+                    }
+                  }
+                  reject(error)
+                  return
+                }
+                const targetHostId = hostId ?? 'local'
+                if (!activateAuthenticatedHost(targetHostId)) {
+                  void logFrontendError({
+                    level: 'warn',
+                    source: 'WebTerminalClient.handshake',
+                    message: 'Authenticated host changed; stopping terminal transport before reload'
+                  })
+                  const error = new Error('Host changed; reloading client')
+                  this.connecting = null
+                  this.connectingReject = null
+                  this.dispose()
+                  if (this.socket !== socket) {
+                    try {
+                      socket.close()
+                    } catch {
+                      // already closed
+                    }
+                  }
+                  reject(error)
+                  switchHost(targetHostId)
+                  return
+                }
+              }
               this.finishConnect(socket, resolve)
               return
             }
@@ -499,9 +563,14 @@ export class WebTerminalClient {
           })
         )
       }
-      socket.onmessage = (event) => this.handleFrame(String(event.data))
+      socket.onmessage = (event) =>
+        this.handleFrame(String(event.data), (hostId) => {
+          if (this.socket === socket && !this.authed) this.challengeHostId = hostId
+        })
       socket.onerror = () => {
         this.clearConnectTimer()
+        this.authed = false
+        this.challengeHostId = null
         this.connecting = null
         this.connectingReject = null
         reject(new Error('Terminal websocket connection failed'))
@@ -509,6 +578,8 @@ export class WebTerminalClient {
       socket.onclose = (event?: { code?: number }) => {
         this.clearConnectTimer()
         this.clearStableTimer()
+        this.authed = false
+        this.challengeHostId = null
         this.connecting = null
         this.connectingReject = null
         this.socket = null
@@ -526,6 +597,7 @@ export class WebTerminalClient {
    * connect().
    */
   private finishConnect(socket: WebSocket, resolve: () => void): void {
+    this.authed = true
     // The reconnect retry budget clears ONLY after the connection has stayed up
     // `RECONNECT_STABLE_MS` (socket open AND the web auth handshake complete
     // AND stable). Resetting on open or on handshake completion would let a
@@ -877,7 +949,7 @@ export class WebTerminalClient {
       socketOpen &&
       (!tracker || tracker.exited || (tracker.attachedSocket === this.socket && !waiting))
     ) {
-      return this.request('write', { terminalId, data }, randomUUID())
+      return this.sendWrite(terminalId, data)
     }
     // Buffer ONLY a live, claim-held tracker — `replayHeld` alone must never
     // select this branch, or a write to a terminal that died mid-flush
@@ -905,6 +977,22 @@ export class WebTerminalClient {
       // keystroke is the user-present signal that re-arms a fresh cycle.
       this.ensureReconnectArmed()
       return { success: true, data: undefined }
+    }
+    return this.sendWrite(terminalId, data)
+  }
+
+  /** Mint a write commandId only after connection auth and the host barrier resolve. */
+  private async sendWrite(terminalId: string, data: string): Promise<IpcResult<void>> {
+    try {
+      await this.connect()
+    } catch (error) {
+      return failure('NETWORK_ERROR', error)
+    }
+    if (!isTauriContext()) {
+      await authenticatedHostReady()
+    }
+    if (this.disposed) {
+      return failure('NETWORK_ERROR', 'Terminal client disposed')
     }
     return this.request('write', { terminalId, data }, randomUUID())
   }
@@ -961,8 +1049,8 @@ export class WebTerminalClient {
     // Chunk 1: the unconfirmed one (same id) if its text still leads the
     // buffer; chunk 2: whatever was buffered after it (a new id).
     const prior = this.unconfirmedChunks.get(terminalId)
-    const first =
-      prior && buffered.startsWith(prior.data) ? prior : { commandId: randomUUID(), data: buffered }
+    const first: { commandId?: string; data: string } =
+      prior && buffered.startsWith(prior.data) ? prior : { data: buffered }
     const rest = buffered.slice(first.data.length)
     void this.sendBufferedChunks(terminalId, first, rest).catch(() => {
       // No hold release here: `sendBufferedChunks` releases in its `finally`,
@@ -978,22 +1066,32 @@ export class WebTerminalClient {
 
   private async sendBufferedChunks(
     terminalId: string,
-    first: { commandId: string; data: string },
+    first: { commandId?: string; data: string },
     rest: string
   ): Promise<void> {
     try {
       // Inside the `try` so the `finally` release covers everything after the
       // acquire in `flushInputBuffer` — with hold counts there is no catch-path
       // backstop, so nothing between acquire and `finally` may be able to throw.
-      const pending = rest ? [first, { commandId: randomUUID(), data: rest }] : [first]
+      const pending: Array<{ commandId?: string; data: string }> = rest
+        ? [first, { data: rest }]
+        : [first]
       while (pending.length > 0 || this.inputBuffers.has(terminalId)) {
         const extra = this.inputBuffers.get(terminalId)
         if (extra) {
           this.inputBuffers.delete(terminalId)
-          pending.push({ commandId: randomUUID(), data: extra })
+          pending.push({ data: extra })
         }
-        const chunk = pending.shift()
-        if (!chunk) break
+        const rawChunk = pending.shift()
+        if (!rawChunk) break
+        if (!isTauriContext()) {
+          await authenticatedHostReady()
+        }
+        if (this.disposed) return
+        const chunk = {
+          commandId: rawChunk.commandId ?? randomUUID(),
+          data: rawChunk.data
+        }
         const result = await this.request<void>(
           'write',
           { terminalId, data: chunk.data },
@@ -1136,7 +1234,7 @@ export class WebTerminalClient {
     this.socket?.close()
   }
 
-  private handleFrame(text: string): void {
+  private handleFrame(text: string, noteServerHost?: (hostId: string) => void): void {
     let frame: WebTerminalFrame
     try {
       frame = JSON.parse(text) as WebTerminalFrame
@@ -1149,6 +1247,13 @@ export class WebTerminalClient {
       clearTimeout(pending.timer)
       this.pending.delete(frame.id)
       pending.resolve(frame as WebTerminalReply<unknown>)
+      return
+    }
+    if (frame.type === 'authChallenge') {
+      if (!this.authed) {
+        const id = frame.payload?.hostId
+        if (typeof id === 'string' && id.length > 0) noteServerHost?.(id)
+      }
       return
     }
     if (frame.type === 'data') {
@@ -1490,6 +1595,8 @@ export class WebTerminalClient {
     // without rejecting the in-flight promise.
     const inflightReject = this.connectingReject
     this.socket = null
+    this.authed = false
+    this.challengeHostId = null
     this.connecting = null
     this.connectingReject = null
     this.clearConnectTimer()

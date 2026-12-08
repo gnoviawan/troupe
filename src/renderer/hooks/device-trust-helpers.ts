@@ -1,0 +1,169 @@
+import type { DeviceAccess, DevicePublic } from '@shared/types/generated/protocol'
+
+/**
+ * Shared copy for device-trust UI (pairing QR, paired devices list, and the
+ * pending/rejected approval screens) so React and Rune keep 1:1 parity.
+ */
+export const DEVICE_TRUST_COPY = {
+  adminOff: 'Turned off by your administrator',
+  adminViewOnly: 'Limited to view-only by your administrator',
+  pairingNotAllowed: "This device isn't allowed to pair new devices.",
+  pairingUnavailable: 'Pairing is unavailable until a LAN listener or tunnel is running.',
+  pairingNetworkError: 'Could not reach the server to create a pairing code.',
+  devicesNotAllowed: "This device isn't allowed to manage paired devices.",
+  devicesLoadError: 'Could not load paired devices.',
+  devicesActionError: 'Could not update device trust. Try again.',
+  approvalCodeInvalid: 'Approval code does not match.',
+  cancelPendingError: 'Could not clear the pending device credential. Try again.',
+  emptyTitle: 'No paired devices',
+  emptyDescription: 'Devices that scan a pairing QR code appear here.',
+  waitingTitle: 'Waiting for approval',
+  waitingDescription: 'Confirm this code matches on a trusted device, then approve access.',
+  rejectedTitle: 'This device was not approved',
+  rejectedDescription:
+    'This pairing request was rejected. Ask a trusted device for a new pairing code to try again.',
+  fullControlLabel: 'Full control',
+  viewOnlyLabel: 'View only',
+  thisDeviceBadge: 'This device',
+  statePending: 'Pending approval',
+  stateApproved: 'Approved',
+  stateRevoked: 'Revoked',
+  stateRejected: 'Rejected',
+  fullControlWarning:
+    'This single-use link grants full control: prompt agents, run commands, and edit files. Share it only with devices you trust.',
+  viewOnlyWarning:
+    'This single-use link grants view-only access to live sessions on this server. Share it only with devices you trust.'
+} as const
+
+export type DeviceTrustErrorKind =
+  | 'policy-off'
+  | 'not-allowed'
+  | 'unavailable'
+  | 'invalid-code'
+  | 'network'
+
+export interface ClassifiedDeviceTrustError {
+  kind: DeviceTrustErrorKind
+  message: string
+  code: string | null
+}
+
+function readErrorCode(error: unknown): string | null {
+  if (typeof error === 'object' && error !== null && 'code' in error) {
+    const code = (error as { code?: unknown }).code
+    if (typeof code === 'string' && code.length > 0) return code
+  }
+  return null
+}
+
+export function classifyDeviceTrustError(
+  error: unknown,
+  scope: 'pairing' | 'devices' | 'action'
+): ClassifiedDeviceTrustError {
+  const code = readErrorCode(error)
+  if (code === 'REMOTE_POLICY_OFF') {
+    return { kind: 'policy-off', message: DEVICE_TRUST_COPY.adminOff, code }
+  }
+  if (
+    code === 'PAIRING_NOT_AUTHORIZED' ||
+    code === 'DEVICE_MANAGEMENT_FORBIDDEN' ||
+    code === 'forbidden' ||
+    code === 'permission_denied'
+  ) {
+    return {
+      kind: 'not-allowed',
+      message:
+        scope === 'pairing'
+          ? DEVICE_TRUST_COPY.pairingNotAllowed
+          : DEVICE_TRUST_COPY.devicesNotAllowed,
+      code
+    }
+  }
+  if (code === 'PAIRING_UNAVAILABLE') {
+    return { kind: 'unavailable', message: DEVICE_TRUST_COPY.pairingUnavailable, code }
+  }
+  if (code === 'DEVICE_APPROVAL_CODE_INVALID') {
+    return { kind: 'invalid-code', message: DEVICE_TRUST_COPY.approvalCodeInvalid, code }
+  }
+  return {
+    kind: 'network',
+    message:
+      scope === 'pairing'
+        ? DEVICE_TRUST_COPY.pairingNetworkError
+        : scope === 'devices'
+          ? DEVICE_TRUST_COPY.devicesLoadError
+          : DEVICE_TRUST_COPY.devicesActionError,
+    code
+  }
+}
+
+export function formatPairingCountdown(remainingMs: number): string {
+  const totalSeconds = Math.max(0, Math.ceil(remainingMs / 1000))
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  return `Expires in ${minutes}:${String(seconds).padStart(2, '0')}`
+}
+
+export type DeviceDisplayState = 'pending' | 'approved' | 'rejected' | 'revoked'
+
+export function deviceDisplayState(device: DevicePublic): DeviceDisplayState {
+  if (device.revoked) return 'revoked'
+  if (device.approval === 'pending') return 'pending'
+  if (device.approval === 'rejected') return 'rejected'
+  return 'approved'
+}
+
+export function formatDeviceAccess(access: DeviceAccess): string {
+  return access === 'full-control'
+    ? DEVICE_TRUST_COPY.fullControlLabel
+    : DEVICE_TRUST_COPY.viewOnlyLabel
+}
+
+export function formatDeviceState(state: DeviceDisplayState): string {
+  switch (state) {
+    case 'pending':
+      return DEVICE_TRUST_COPY.statePending
+    case 'approved':
+      return DEVICE_TRUST_COPY.stateApproved
+    case 'revoked':
+      return DEVICE_TRUST_COPY.stateRevoked
+    case 'rejected':
+      return DEVICE_TRUST_COPY.stateRejected
+  }
+}
+
+export function formatDeviceLastSeen(timestampMs: number, now = Date.now()): string {
+  if (!Number.isFinite(timestampMs) || timestampMs <= 0) return 'Unknown'
+  const diff = Math.max(0, now - timestampMs)
+  if (diff < 60_000) return 'Just now'
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`
+  return new Date(timestampMs).toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric'
+  })
+}
+
+const STATE_SORT_ORDER: Record<DeviceDisplayState, number> = {
+  pending: 0,
+  approved: 1,
+  rejected: 2,
+  revoked: 3
+}
+
+export function sortDevices(
+  devices: readonly DevicePublic[],
+  currentDeviceId: string | null
+): DevicePublic[] {
+  return [...devices].sort((a, b) => {
+    const rankDiff =
+      STATE_SORT_ORDER[deviceDisplayState(a)] - STATE_SORT_ORDER[deviceDisplayState(b)]
+    if (rankDiff !== 0) return rankDiff
+    if (currentDeviceId) {
+      if (a.id === currentDeviceId && b.id !== currentDeviceId) return -1
+      if (b.id === currentDeviceId && a.id !== currentDeviceId) return 1
+    }
+    return b.lastSeen - a.lastSeen
+  })
+}
