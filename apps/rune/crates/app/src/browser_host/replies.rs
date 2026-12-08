@@ -70,13 +70,7 @@ impl State {
                             // A newer loopback navigation that is already showing the
                             // offline page must keep its url. Applying the open's page
                             // would replace it with the url the open started on.
-                            let keep_offline = self
-                                .browser
-                                .session
-                                .tabs
-                                .get(&tab_id)
-                                .is_some_and(|t| t.load_error.is_some() && t.url != view.url);
-                            if !keep_offline {
+                            if !self.offline_keeps_url(&tab_id, &view.url) {
                                 step_session(
                                     &mut self.browser.session,
                                     SessionEvent::ApplyView(view),

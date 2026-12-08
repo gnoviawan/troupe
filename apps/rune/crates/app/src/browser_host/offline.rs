@@ -39,6 +39,17 @@ fn host_is_local(host: &str) -> bool {
 }
 
 impl State {
+    /// The offline page is waiting on `tab_id`'s own address, and `host_url`
+    /// is a different page the host still holds. Applying that view would
+    /// put the old address back, and the next probe would load it.
+    pub(super) fn offline_keeps_url(&self, tab_id: &str, host_url: &str) -> bool {
+        self.browser
+            .session
+            .tabs
+            .get(tab_id)
+            .is_some_and(|tab| tab.load_error.is_some() && tab.url != host_url)
+    }
+
     /// Probes `port` before opening or reloading `url` on `tab_id`.
     pub(super) fn start_port_probe(
         &mut self,

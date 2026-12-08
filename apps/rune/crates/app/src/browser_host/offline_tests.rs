@@ -203,3 +203,81 @@ fn an_older_probe_cannot_mark_a_newer_url_offline() {
     assert_eq!(s.browser.session.tabs[&tab].url, "https://example.com/ok");
     assert_eq!(open_calls(&s), 1, "the public navigation opened a tab");
 }
+
+#[test]
+fn a_host_update_for_the_old_page_does_not_replace_the_offline_url() {
+    let mut s = state_with_project();
+    s.now = 1.0;
+    s.open_browser_tab(None, Some("https://example.com".into()));
+    let tab = s.browser.focused.clone().expect("tab");
+    let open = s
+        .sync
+        .sent
+        .iter()
+        .find_map(|c| match c {
+            Command::RawCall { call, kind, .. } if kind == "browser_tab_open" => Some(*call),
+            _ => None,
+        })
+        .expect("open");
+    s.apply(Output::Reply {
+        call: open,
+        result: Ok(Some(json!({
+            "tabId": "host-tab-1",
+            "tab": {
+                "tabId": "host-tab-1",
+                "url": "https://example.com",
+                "title": "Example",
+                "loading": false,
+                "agentControlled": false,
+                "epoch": 1
+            }
+        }))),
+    });
+    s.sync.sent.clear();
+    s.browser_navigate(&tab, "localhost:9");
+    accept_local_probe(&mut s, false);
+    assert_eq!(s.browser.session.tabs[&tab].url, "http://localhost:9");
+
+    let push = |s: &mut State, loading: bool| {
+        s.apply(Output::WatchDelta {
+            watch: troupe_protocol::ws::WsWatchName::BrowserScreencast,
+            scope: "host-tab-1".into(),
+            delta: json!({
+                "event": "tab_updated",
+                "tab": {
+                    "tabId": "host-tab-1",
+                    "url": "https://example.com",
+                    "title": "Example",
+                    "loading": loading,
+                    "agentControlled": false,
+                    "epoch": 2
+                }
+            }),
+        });
+    };
+    push(&mut s, false);
+    push(&mut s, true);
+    assert_eq!(
+        s.browser.session.tabs[&tab].url, "http://localhost:9",
+        "the host's previous page must not replace the offline address"
+    );
+    assert!(s.browser.session.tabs[&tab].load_error.is_some());
+    assert_eq!(
+        s.browser.panes[&tab].url_edit.text, "http://localhost:9",
+        "the address bar keeps the typed port"
+    );
+
+    s.sync.sent.clear();
+    s.browser.visible_now.borrow_mut().insert(tab.clone());
+    s.now = 10.0;
+    let mut tx = rune::Tx::default();
+    s.pump_browsers(&mut tx);
+    accept_local_probe(&mut s, true);
+    let nav = s.sync.sent.iter().find_map(|c| match c {
+        Command::RawCall { kind, payload, .. } if kind == "browser_tab_navigate" => {
+            Some(payload["url"].as_str().unwrap_or("").to_owned())
+        }
+        _ => None,
+    });
+    assert_eq!(nav.as_deref(), Some("http://localhost:9"));
+}

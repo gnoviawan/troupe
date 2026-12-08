@@ -439,6 +439,10 @@ impl State {
             return;
         };
         view.tab_id = tab_id.to_owned();
+        if self.offline_keeps_url(tab_id, &view.url) {
+            log::info!("[browser] keeping the offline page; the host view is another address");
+            return;
+        }
         let updated_url = view.url.clone();
         let view_epoch = view.epoch;
         let was_loading = self
