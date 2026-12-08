@@ -55,6 +55,9 @@ mod page {
 
     const DEVICE_KEY: &str = "termul.deviceId";
     const TOKEN_KEY: &str = "termul.webAuthToken";
+    /// Same key the React client uses, so this tab keeps the credential after
+    /// the fragment is removed. Never log the value.
+    const HOST_LOCAL_KEY: &str = "troupe.hostLocalToken";
 
     fn random_hex(words: usize) -> String {
         (0..words)
@@ -97,7 +100,16 @@ mod page {
         let location = window.location();
         let origin = location.origin().unwrap_or_default();
         let hash = location.hash().unwrap_or_default();
-        let host_token = super::host_local_token(&hash);
+        let session = window.session_storage().ok().flatten();
+        let from_fragment = super::host_local_token(&hash);
+        if let Some(token) = &from_fragment {
+            if let Some(storage) = &session
+                && storage.set_item(HOST_LOCAL_KEY, token).is_err()
+            {
+                log::warn!("[web] could not keep the host-local credential for this tab");
+            }
+        }
+        let host_token = from_fragment.or_else(|| read(session.as_ref(), HOST_LOCAL_KEY));
         let route_hash = super::hash_without_host_local(&hash);
         let pairing = client::device::pairing_from_fragment(&route_hash).ok().flatten();
         if pairing.is_some() {
@@ -105,6 +117,14 @@ mod page {
             // route sync or copy/paste can replay it, as the React client does.
             if let Ok(history) = window.history() {
                 let _ = history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(&location.pathname().unwrap_or_default()));
+            }
+        } else if route_hash != hash {
+            // Drop hostLocalToken from the address bar. The value stays in this tab only.
+            let path = location.pathname().unwrap_or_default();
+            let search = location.search().unwrap_or_default();
+            let url = format!("{path}{search}{route_hash}");
+            if let Ok(history) = window.history() {
+                let _ = history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(&url));
             }
         }
         let route = if pairing.is_some() { Route::default() } else { Route::from_hash(&route_hash) };

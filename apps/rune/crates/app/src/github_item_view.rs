@@ -213,7 +213,7 @@ fn header(s: &State, t: &'static Tokens, at: &ItemRef, data: &ItemDetail, refres
         )
         .child({
             let now = crate::git_history::now_ms();
-            row().w_full().gap(6.0).items_center().wrap()
+            row().w_full().gap(6.0).items_center().flex_wrap()
                 .child(ui::github::avatar(t, &item.author, true))
                 .child(text(item.author.clone()).font(sans(12.0, 500.0, 16.0)).color(c.foreground))
                 .child(small(t, format!("opened {} \u{b7} updated {}", logic::relative_ago(&data.created_at, now), logic::relative_ago(&item.updated_at, now))))
@@ -222,7 +222,7 @@ fn header(s: &State, t: &'static Tokens, at: &ItemRef, data: &ItemDetail, refres
         let code = |line: &str| el().px(4.0).radius(4.0).fill(c.muted).child(text(line.to_owned()).font(mono(11.0, 400.0, 16.0)).color(c.foreground).single_line().truncate());
         let files = format!("{} {} changed", pr.changed_files, if pr.changed_files == 1 { "file" } else { "files" });
         head = head.child(
-            row().w_full().gap(12.0).items_center().wrap()
+            row().w_full().gap(12.0).items_center().flex_wrap()
                 .child(row().gap(4.0).items_center().min_w(0.0)
                     .child(icon(glyph("GitBranch"), 14.0).color(c.muted_foreground))
                     .child(code(&pr.head_ref_name))
@@ -360,7 +360,7 @@ fn meta(s: &State, t: &'static Tokens, at: &ItemRef, data: &ItemDetail, ui_state
     let label_body = if item.labels.is_empty() {
         small(t, "None yet")
     } else {
-        row().w_full().gap(6.0).wrap().children(item.labels.iter().map(|l| ui::github::label_chip(t, l, true)))
+        row().w_full().gap(6.0).flex_wrap().children(item.labels.iter().map(|l| ui::github::label_chip(t, l, true)))
     };
     let assignee_body = if item.assignees.is_empty() {
         let mut none = row().gap(6.0).items_center().child(small(t, "No one"));
@@ -462,7 +462,7 @@ fn timeline(t: &'static Tokens, key: &str, data: &ItemDetail, ui_state: &crate::
                 let (glyph_name, verb) = logic::event_words(event);
                 let own = event.assignee.as_deref() == Some(event.actor.as_str());
                 let actor = if event.actor.is_empty() { "Someone".to_owned() } else { event.actor.clone() };
-                let mut line = row().gap(6.0).items_center().wrap()
+                let mut line = row().gap(6.0).items_center().flex_wrap()
                     .child(text(actor).font(sans(12.0, 500.0, 16.0)).color(c.foreground))
                     .child(small(t, verb));
                 if let Some(label) = &event.label {
@@ -541,7 +541,7 @@ fn merge_box(s: &State, t: &'static Tokens, at: &ItemRef, data: &ItemDetail, pr:
             let at = at.clone();
             move |s: &mut State| s.github_open_for(MERGE_CONFIRM, &at)
         });
-    let mut controls = row().gap(8.0).items_center().wrap().child(methods.build(t, layer, trigger)).child(merge);
+    let mut controls = row().gap(8.0).items_center().flex_wrap().child(methods.build(t, layer, trigger)).child(merge);
     if let Some(action) = rules.auto_merge {
         let label = if action == MergeAction::DisableAutoMerge { "Disable auto-merge" } else { "Enable auto-merge" };
         let at = at.clone();

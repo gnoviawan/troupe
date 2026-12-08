@@ -66,10 +66,10 @@ impl State {
         }
     }
 
-    /// ArrowUp on the field's first line recalls the chat's earlier prompts; ArrowDown on its
-    /// last line walks back and finally restores the unsent draft. An open menu keeps the arrows
-    /// unless a browse runs. The line check is by paragraph: a soft-wrapped prompt's inner lines
-    /// count as its first and last.
+    /// ArrowUp on the field's first visual line recalls the chat's earlier prompts; ArrowDown
+    /// on its last visual line walks back and finally restores the unsent draft. A soft-wrapped
+    /// line moves the caret first, the same way React's `endOfTextblock` does. An open menu
+    /// keeps the arrows unless a browse runs.
     pub(crate) fn composer_history_key(&mut self, host: &Host, key: &KeyEvent, tx: &mut Tx) -> bool {
         let Host::Chat(session) = host else { return false };
         let plain = !key.mods.shift && !key.mods.cmd && !key.mods.ctrl && !key.mods.alt;
@@ -81,7 +81,8 @@ impl State {
         // A chat no one typed in yet has no draft: its composer is an empty one.
         self.draft_mut(host);
         let Some(draft) = self.draft(host) else { return false };
-        if draft.edit.preedit().is_some() || !caret_on_edge_line(&draft.edit, direction) {
+        let width = draft.wrap_width;
+        if draft.edit.preedit().is_some() || !caret_on_edge_line(&draft.edit, width, direction) {
             return false;
         }
         let browsing = self.browsing(host);
@@ -98,7 +99,7 @@ impl State {
         let Some(step) = prompt_history::step(&nav, &entries, direction, &current) else {
             return false;
         };
-        let Some(text) = step.text else { return true };
+        let Some(text) = step.text else { return self.history_took(host) };
         if !browsing {
             log::info!("[composer-prompt-history] browse started ({} prompts)", entries.len());
         } else if step.nav.index.is_none() {
@@ -117,6 +118,18 @@ impl State {
         self.composer_changed(host);
         // The field holds a new edit now: keep the caret in it, as Edit on a queued prompt does.
         tx.focus(format!("{}-field", host.key()), true);
+        self.history_took(host)
+    }
+
+    /// The history hook took the key. Tests count these. The live key path does not return
+    /// the hook's bool to the test.
+    fn history_took(&mut self, host: &Host) -> bool {
+        #[cfg(test)]
+        {
+            self.draft_mut(host).history_hits += 1;
+        }
+        #[cfg(not(test))]
+        let _ = (self, host);
         true
     }
 
@@ -145,17 +158,72 @@ impl State {
     }
 }
 
-/// `caretOnEdgeLine`, by paragraph: the caret is collapsed with no line break before it
-/// (ArrowUp) or after it (ArrowDown).
-fn caret_on_edge_line(edit: &rune::TextEdit, direction: Direction) -> bool {
+/// The caret is collapsed on the first visual line (ArrowUp) or the last (ArrowDown).
+/// `width` is the field's laid-out width in points. Zero means the field has no layout yet:
+/// a hard line break is the line, as React does when it cannot measure.
+fn caret_on_edge_line(edit: &rune::TextEdit, width: f32, direction: Direction) -> bool {
     let (a, b) = edit.range();
     if a != b {
         return false;
+    }
+    let down = direction == Direction::Newer;
+    if width > 1.0 && edit.pills().next().is_none() {
+        let (text, _) = edit.display();
+        let at = edit.display_index(a).min(text.len());
+        return on_visual_edge(&text, at, width, ui::composer::view::chat_field_style(), down);
     }
     match direction {
         Direction::Older => !edit.text[..a].contains('\n'),
         Direction::Newer => !edit.text[a..].contains('\n'),
     }
+}
+
+const LINE_SLOP: f32 = 1.0;
+
+/// `at` sits on the first visual line (`!down`) or the last (`down`) of `text` wrapped at
+/// `width` points. This is the wrapped-line query. `TextEdit` stores no layout, so the query
+/// measures with the same `rune::text::measure` the field uses.
+fn on_visual_edge(text: &str, at: usize, width: f32, style: rune::TextStyle, down: bool) -> bool {
+    if text.is_empty() {
+        return true;
+    }
+    let one = text_height("M", width, style);
+    let full = text_height(text, width, style);
+    if !down {
+        let second = line_start_past(text, width, style, one + LINE_SLOP).unwrap_or(usize::MAX);
+        return at < second;
+    }
+    let last = line_start_past(text, width, style, (full - LINE_SLOP).max(0.0)).unwrap_or(0);
+    at >= last
+}
+
+fn text_height(text: &str, width: f32, style: rune::TextStyle) -> f32 {
+    if text.is_empty() {
+        return 0.0;
+    }
+    let spans: &[rune::Span] = &[];
+    rune::text::measure(text, spans, style, Some(width)).1
+}
+
+/// The byte where a prefix first grows taller than `limit`. `None` when the whole text stays
+/// at or under `limit`. The byte is the start of the character that crosses the limit, so a
+/// caret on that character is on the new line.
+fn line_start_past(text: &str, width: f32, style: rune::TextStyle, limit: f32) -> Option<usize> {
+    if text_height(text, width, style) <= limit {
+        return None;
+    }
+    let ends: Vec<usize> = std::iter::once(0).chain(text.char_indices().map(|(i, c)| i + c.len_utf8())).collect();
+    let mut lo = 0usize;
+    let mut hi = ends.len() - 1;
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2;
+        if text_height(&text[..ends[mid]], width, style) > limit {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    Some(ends[lo])
 }
 
 #[cfg(test)]

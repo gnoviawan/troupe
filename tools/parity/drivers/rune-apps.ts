@@ -90,6 +90,7 @@ export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'theme.picker',
   'shortcuts.menu',
   'phone.drawer',
+  'phone.journey-mobile-git-history-layout',
   'phone.header-more',
   'phone.project-sheet',
   'phone.recents-actions',

@@ -70,6 +70,11 @@ impl State {
         }
     }
 
+    /// A link the user confirmed, opened where "Open links in" says.
+    pub(crate) fn open_user_link(&mut self, url: &str, tx: &mut rune::Tx) {
+        self.open_confirmed_link(url, tx);
+    }
+
     /// A browser pane `tab_id` that another view draws (see [`PaneRuntime::embedded`]),
     /// for the active project; false without one.
     pub(crate) fn open_embedded_browser(&mut self, tab_id: &str) -> bool {
