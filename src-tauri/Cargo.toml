@@ -105,6 +105,9 @@ chrono = { version = "0.4", features = ["serde"] }
 cron = "0.17"
 chrono-tz = "0.10"
 url = "2"
+# MCP server icons: the registrable ("main") domain of a server host, from the
+# embedded Public Suffix List (no network lookup).
+psl = "2"
 
 # ADR-004.6: opt-in, read-only fetch of the ACP Registry (identity/discovery
 # only). rustls-tls matches the backend already pulled in by the updater plugin.
