@@ -4,6 +4,8 @@ use std::sync::Arc;
 
 use rune_core::machine::{Attempt, Effects};
 
+use crate::device::DeviceAuth;
+
 /// Reads the host-local credential each time the `/ws` socket authenticates:
 /// the Rune desktop app reads `<state dir>/host-local.token`, which a
 /// `troupe-server --desktop` host writes fresh at every start. Never logged.
@@ -54,6 +56,8 @@ pub struct Config {
     pub seed: u64,
     /// The host-local credential, for the desktop app's own server only.
     pub host_local: Option<HostLocalCredential>,
+    /// The signed-device credential layer. `None` keeps legacy bearer-token behaviour.
+    pub device: Option<DeviceAuth>,
 }
 
 impl Config {

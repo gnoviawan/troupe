@@ -7,6 +7,7 @@ const gateStatusRef = vi.hoisted(() => ({ current: 'ok' as string }))
 vi.unmock('@/lib/acp-transport/desktop-transport')
 vi.mock('@/lib/web-auth-gate', () => ({
   flagDeviceAuthenticated: vi.fn(),
+  flagDeviceRejected: vi.fn(),
   flagDeviceWaiting: vi.fn(),
   flagWebAuthUnauthorized: vi.fn(),
   getWebAuthGateState: () => ({ status: gateStatusRef.current, submitting: false })
