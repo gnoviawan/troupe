@@ -24,15 +24,24 @@ fn lists<'a>(s: &'a State, cwd: &str) -> (Vec<&'a StatusDetail>, Vec<&'a StatusD
 
 /// What a file row's press does: update the selection with the press's modifiers, then open
 /// the diff tab (the side panel), show the diff in the phone sheet, or show it in the Git tab
-/// `Some(id)`. The diff always follows the row pressed last, as React's does.
+/// `Some(id)`. The selected file always follows the row pressed last, as React's does; in
+/// the side panel only a plain click opens the Diff tab.
 fn press_row(tab: Option<&str>, cwd: &str, path: String, staged: bool, section: Vec<String>) -> impl Fn(&mut State, &mut Tx) + 'static {
     let tab = tab.map(str::to_owned);
     let cwd = cwd.to_owned();
     move |s: &mut State, tx: &mut Tx| {
         let mods = tx.mods();
-        s.git_click_row(&cwd, &path, staged, &section, ClickMods { shift: mods.shift, toggle: mods.cmd || mods.ctrl });
+        let click = ClickMods { shift: mods.shift, toggle: mods.cmd || mods.ctrl };
+        s.git_click_row(&cwd, &path, staged, &section, click);
         match &tab {
             Some(id) => s.git_select_in_tab(id, cwd.clone(), path.clone(), staged),
+            // `ChangesPanel`'s `onFileClick`: a Shift or Cmd/Ctrl click is a selection
+            // gesture, so the file is selected without opening its Diff tab.
+            None if (click.shift || click.toggle) && !s.overlays.is_open(crate::git::GIT_SHEET) => {
+                s.git_step(model::git::Event::SetSelectedFile(Some(path.clone())));
+                s.git.selected_staged = staged;
+                s.git.selected_cwd = Some(cwd.clone());
+            }
             None => s.git_open_diff(path.clone(), staged),
         }
     }

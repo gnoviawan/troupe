@@ -90,7 +90,16 @@ fn shift_click_selects_a_range_and_the_header_counts_it() {
     tap(&mut rt, "git-unstaged-a.rs");
     click(&mut rt, "git-unstaged-c.rs", shift());
     assert!(header_text(&rt, "\u{b7} 3 selected"), "the Changes header counts the selection");
-    assert_eq!(rt.state.git.cache.selected_file.as_deref(), Some("c.rs"), "the diff follows the last row clicked");
+    assert_eq!(rt.state.git.cache.selected_file.as_deref(), Some("c.rs"), "the selected file follows the last row clicked");
+    let diff_tabs: Vec<String> = model::workspace::leaves(rt.state.workspace.root())
+        .into_iter()
+        .flat_map(|l| l.tabs.iter())
+        .filter_map(|t| match t {
+            model::workspace::Tab::Diff { path, .. } => Some(path.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(diff_tabs, ["a.rs"], "only the plain click opened a Diff tab");
 }
 
 #[test]
