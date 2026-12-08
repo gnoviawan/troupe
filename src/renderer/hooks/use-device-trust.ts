@@ -161,6 +161,7 @@ export function useDevicePairing({
 }: UseDevicePairingOptions): DevicePairingState {
   const effectiveAccess: DeviceAccess = remotePolicy === 'view-only' ? 'view-only' : access
   const [url, setUrl] = useState<string | null>(null)
+  const [urlAccess, setUrlAccess] = useState<DeviceAccess | null>(null)
   const [expiresAt, setExpiresAt] = useState<number | null>(null)
   const [remainingMs, setRemainingMs] = useState(0)
   const [loading, setLoading] = useState(false)
@@ -171,8 +172,8 @@ export function useDevicePairing({
 
   const createFnRef = useRef(createPairing ?? defaultCreatePairing)
   createFnRef.current = createPairing ?? defaultCreatePairing
-  const hasUrlRef = useRef(false)
-  hasUrlRef.current = url !== null
+  const urlAccessRef = useRef<DeviceAccess | null>(null)
+  urlAccessRef.current = url !== null ? urlAccess : null
 
   const regenerate = useCallback(() => {
     setGeneration((n) => n + 1)
@@ -182,6 +183,7 @@ export function useDevicePairing({
   useEffect(() => {
     if (!enabled) {
       setUrl(null)
+      setUrlAccess(null)
       setExpiresAt(null)
       setRemainingMs(0)
       setLoading(false)
@@ -192,6 +194,7 @@ export function useDevicePairing({
     }
     if (remotePolicy === 'off') {
       setUrl(null)
+      setUrlAccess(null)
       setExpiresAt(null)
       setRemainingMs(0)
       setLoading(false)
@@ -202,11 +205,16 @@ export function useDevicePairing({
     }
 
     let cancelled = false
-    const isRefresh = hasUrlRef.current
-    if (isRefresh) {
+    const isSameAccessRefresh = urlAccessRef.current === effectiveAccess
+    if (isSameAccessRefresh) {
       setRegenerating(true)
     } else {
+      setUrl(null)
+      setUrlAccess(null)
+      setExpiresAt(null)
+      setRemainingMs(0)
       setLoading(true)
+      setRegenerating(false)
     }
     setErrorKind(null)
     setErrorMessage(null)
@@ -216,6 +224,7 @@ export function useDevicePairing({
       .then((reply) => {
         if (cancelled) return
         setUrl(reply.url)
+        setUrlAccess(effectiveAccess)
         setExpiresAt(reply.expiresAt)
         setRemainingMs(Math.max(0, reply.expiresAt - Date.now()))
         setLoading(false)
@@ -230,6 +239,7 @@ export function useDevicePairing({
         if (cancelled) return
         const classified = classifyDeviceTrustError(error, 'pairing')
         setUrl(null)
+        setUrlAccess(null)
         setExpiresAt(null)
         setRemainingMs(0)
         setLoading(false)
@@ -255,6 +265,9 @@ export function useDevicePairing({
       setRemainingMs(next)
       if (next <= 0) {
         window.clearInterval(timer)
+        setUrl(null)
+        setUrlAccess(null)
+        setExpiresAt(null)
         setGeneration((n) => n + 1)
       }
     }
@@ -262,22 +275,23 @@ export function useDevicePairing({
     return () => window.clearInterval(timer)
   }, [enabled, remotePolicy, expiresAt, url])
 
+  const activeUrl = url && urlAccess === effectiveAccess ? url : null
   const status: DevicePairingState['status'] = !enabled
     ? 'idle'
     : remotePolicy === 'off' || errorKind === 'policy-off'
       ? 'policy-off'
       : errorKind !== null
         ? 'error'
-        : loading || !url
+        : loading || !activeUrl
           ? 'loading'
           : 'ready'
 
   return {
     status,
-    url,
-    displayOrigin: url ? (url.split('#')[0] ?? url) : null,
-    expiresAt,
-    remainingMs,
+    url: activeUrl,
+    displayOrigin: activeUrl ? (activeUrl.split('#')[0] ?? activeUrl) : null,
+    expiresAt: activeUrl ? expiresAt : null,
+    remainingMs: activeUrl ? remainingMs : 0,
     regenerating,
     errorKind,
     errorMessage,
@@ -531,6 +545,7 @@ export function useDeviceList({
   const [busyDeviceId, setBusyDeviceId] = useState<string | null>(null)
   const [actionError, setActionError] = useState<{ deviceId: string; message: string } | null>(null)
   const hasLoadedRef = useRef(false)
+  const loadSeqRef = useRef(0)
   const mountedRef = useRef(true)
   const transportRef = useRef(transportOverride)
   transportRef.current = transportOverride
@@ -574,6 +589,7 @@ export function useDeviceList({
       return
     }
 
+    const seq = ++loadSeqRef.current
     if (hasLoadedRef.current) {
       setRefreshing(true)
     } else {
@@ -581,13 +597,13 @@ export function useDeviceList({
     }
     try {
       const list = await transport.listDevices()
-      if (!mountedRef.current) return
+      if (!mountedRef.current || seq !== loadSeqRef.current) return
       hasLoadedRef.current = true
       setRawDevices(Array.isArray(list) ? list : [])
       setErrorKind(null)
       setErrorMessage(null)
     } catch (error: unknown) {
-      if (!mountedRef.current) return
+      if (!mountedRef.current || seq !== loadSeqRef.current) return
       const classified = classifyDeviceTrustError(error, 'devices')
       setErrorKind(classified.kind)
       setErrorMessage(classified.message)
@@ -597,7 +613,7 @@ export function useDeviceList({
         message: `devices.list failed (kind=${classified.kind}, code=${classified.code ?? 'none'})`
       })
     } finally {
-      if (mountedRef.current) {
+      if (mountedRef.current && seq === loadSeqRef.current) {
         setLoading(false)
         setRefreshing(false)
       }

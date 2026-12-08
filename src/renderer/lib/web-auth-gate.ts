@@ -95,6 +95,39 @@ export function isUnauthorizedResult(result: IpcResult<unknown>): boolean {
  * `ok` there). Never throws; logs a warn boundary entry (source only —
  * never the token itself).
  */
+const PENDING_APPROVAL_CODE_STORAGE_PREFIX = 'troupe.pendingApprovalCode:'
+
+function pendingApprovalStorageKey(): string | null {
+  if (typeof window === 'undefined') return null
+  const origin = window.location?.origin
+  return origin ? `${PENDING_APPROVAL_CODE_STORAGE_PREFIX}${origin}` : null
+}
+
+function readPersistedApprovalCode(): string | null {
+  try {
+    const key = pendingApprovalStorageKey()
+    if (!key || typeof sessionStorage === 'undefined') return null
+    const stored = sessionStorage.getItem(key)
+    return stored && stored.length > 0 ? stored : null
+  } catch {
+    return null
+  }
+}
+
+function writePersistedApprovalCode(code: string | null): void {
+  try {
+    const key = pendingApprovalStorageKey()
+    if (!key || typeof sessionStorage === 'undefined') return
+    if (code && code.length > 0) {
+      sessionStorage.setItem(key, code)
+    } else {
+      sessionStorage.removeItem(key)
+    }
+  } catch {
+    // Storage may be unavailable in restricted contexts; keep in-memory state.
+  }
+}
+
 export function flagWebAuthUnauthorized(source: string): void {
   if (isTauriContext()) return
   void logFrontendError({
@@ -102,6 +135,7 @@ export function flagWebAuthUnauthorized(source: string): void {
     source: 'web-auth-gate',
     message: `web auth gate flagged unauthorized by ${source}; showing the token-entry screen`
   })
+  writePersistedApprovalCode(null)
   setState({ status: 'unauthorized', submitting: false, approvalCode: null })
   // `checkWebAuthGate` early-returns while the status is `ok`/`unauthorized`,
   // so no extra REST probe fires on this WS refusal path; the user's next
@@ -128,7 +162,14 @@ export function checkWebAuthGate(): void {
     setState({ status: 'ok' })
     return
   }
-  if (gateState.status === 'ok' || gateState.status === 'unauthorized') return
+  if (
+    gateState.status === 'ok' ||
+    gateState.status === 'unauthorized' ||
+    gateState.status === 'waiting' ||
+    gateState.status === 'rejected'
+  ) {
+    return
+  }
   if (probeInFlight) return
   probeInFlight = true
   const generation = ++probeGeneration
@@ -224,6 +265,7 @@ export async function submitWebAuthToken(token: string): Promise<'ok' | 'invalid
 
 /** @internal Reset for tests. */
 export function _resetWebAuthGateForTesting(): void {
+  writePersistedApprovalCode(null)
   gateState = { status: 'checking', submitting: false, approvalCode: null }
   probeInFlight = false
   probeGeneration = 0
@@ -252,10 +294,15 @@ export function useWebAuthGateOk(): boolean {
 export function flagDeviceWaiting(approvalCode?: string | null): void {
   const nextCode =
     approvalCode === undefined
-      ? gateState.approvalCode
+      ? (gateState.approvalCode ?? readPersistedApprovalCode())
       : approvalCode && approvalCode.length > 0
         ? approvalCode
         : null
+  if (approvalCode !== undefined) {
+    writePersistedApprovalCode(nextCode)
+  }
+  probeInFlight = false
+  probeGeneration += 1
   setState({ status: 'waiting', submitting: false, approvalCode: nextCode })
 }
 
@@ -271,6 +318,7 @@ export function flagDeviceRejected(source = 'DeviceApproval'): void {
     source: 'web-auth-gate',
     message: `device pairing rejected by ${source}; showing the rejected screen`
   })
+  writePersistedApprovalCode(null)
   probeInFlight = false
   probeGeneration += 1
   setState({ status: 'rejected', submitting: false, approvalCode: null })
@@ -283,6 +331,7 @@ export function flagDeviceRejected(source = 'DeviceApproval'): void {
  */
 export function flagDeviceAuthenticated(): void {
   if (gateState.status !== 'waiting') return
+  writePersistedApprovalCode(null)
   probeInFlight = false
   probeGeneration += 1
   setState({ status: 'ok', submitting: false, approvalCode: null })

@@ -101,11 +101,13 @@ export function DevicesSection({ transport }: DevicesSectionProps = {}): React.J
     const targetId = revokeTarget.id
     const ok = await revoke(targetId)
     if (ok) {
-      setRevokeTarget(null)
+      setRevokeTarget((current) => (current?.id === targetId ? null : current))
     }
   }
 
   const revokeTargetIsCurrent = revokeTarget !== null && revokeTarget.id === currentDeviceId
+  const revokeDialogError =
+    revokeTarget !== null && actionError?.deviceId === revokeTarget.id ? actionError.message : null
 
   const groupAction = (
     <div className="flex items-center gap-1.5">
@@ -147,7 +149,7 @@ export function DevicesSection({ transport }: DevicesSectionProps = {}): React.J
           {isDesktop && showDesktopPairQr ? (
             <div className={cn('px-4 py-3', SETTINGS_CARD_CLASS)}>
               <ServerQrPanel
-                enabled={showDesktopPairQr}
+                enabled={sectionVisible && showDesktopPairQr}
                 allowWrites={effectivePolicy === 'unrestricted'}
                 remotePolicy={effectivePolicy}
                 createPairing={transport?.createPairing}
@@ -328,8 +330,17 @@ export function DevicesSection({ transport }: DevicesSectionProps = {}): React.J
         variant="danger"
         isLoading={revokeTarget !== null && busyDeviceId === revokeTarget.id}
         onConfirm={() => void handleConfirmRevoke()}
-        onCancel={() => setRevokeTarget(null)}
-      />
+        onCancel={() => {
+          if (revokeTarget && busyDeviceId === revokeTarget.id) return
+          setRevokeTarget(null)
+        }}
+      >
+        {revokeDialogError ? (
+          <p role="alert" className="text-xs text-destructive">
+            {revokeDialogError}
+          </p>
+        ) : null}
+      </ConfirmDialog>
     </>
   )
 }
