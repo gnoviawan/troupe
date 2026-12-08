@@ -45,3 +45,28 @@ fn the_phone_history_is_a_two_line_list() {
     let filter = rt.elements().into_iter().find(|e| !e.exiting && e.label.as_deref() == Some("Filter commits"));
     assert!(filter.is_some(), "the phone filter is named Filter commits");
 }
+
+#[test]
+fn an_author_filter_hides_the_phone_lane_graph() {
+    let mut rt = phone_with_log();
+    let graph = "git-lane-graph-git-history-/w/alpha";
+    assert!(present(&rt, graph), "the full list draws the lane graph");
+    rt.update_if(|s, _| {
+        s.history.filters.entry("/w/alpha".into()).or_default().author = Some("Ada".into());
+        true
+    });
+    rt.frame(0.016);
+    let lines = texts(&rt);
+    assert!(lines.iter().any(|line| line == "link the guide"));
+    assert!(!lines.iter().any(|line| line == "add utils"), "Bo's commit is not Ada's");
+    assert!(!present(&rt, graph), "the graph is the full list, so it stays off a filtered list");
+
+    rt.update_if(|s, _| {
+        s.history.filters.get_mut("/w/alpha").expect("filters").author = Some("Nobody".into());
+        true
+    });
+    rt.frame(0.016);
+    let lines = texts(&rt);
+    assert!(lines.iter().any(|line| line == "No commits match this filter."), "{lines:?}");
+    assert!(!present(&rt, graph));
+}

@@ -75,8 +75,11 @@ pub fn body(s: &State, t: &'static Tokens, id: &str, cwd: &str) -> El {
 }
 
 fn list(s: &State, t: &'static Tokens, id: &str, cwd: &str) -> El {
-    let query = s.history_filters(cwd).query.text.trim().to_owned();
-    let filtering = !query.is_empty();
+    let filters = s.history_filters(cwd);
+    let query = filters.query.text.trim().to_owned();
+    // The author pick is on the desktop toolbar and is stored for this folder. It shortens
+    // the rows, so the full-list graph stays hidden, as `history_tab` does.
+    let filtering = !query.is_empty() || filters.author.is_some();
     match s.history.log.get(cwd) {
         None | Some(Read::Loading) => note(t, "Loading history..."),
         Some(Read::Failed(_)) => empty(t, true),
@@ -89,8 +92,13 @@ fn list(s: &State, t: &'static Tokens, id: &str, cwd: &str) -> El {
             let now = now_ms();
             let mut rows = col().key(format!("git-history-phone-rows-{id}")).w_full();
             if filtering && visible.is_empty() {
+                let line = if query.is_empty() {
+                    "No commits match this filter.".to_owned()
+                } else {
+                    format!("No commits match \"{query}\"")
+                };
                 rows = rows.child(
-                    text(format!("No commits match \"{query}\""))
+                    text(line)
                         .font(sans(14.0, 400.0, 20.0))
                         .color(t.colors.muted_foreground)
                         .align(rune::Align::Center)
