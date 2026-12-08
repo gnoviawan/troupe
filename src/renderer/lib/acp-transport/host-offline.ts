@@ -22,12 +22,14 @@ export const HOST_OFFLINE_PROBE_INTERVAL_MS = 15_000
 export const HOST_OFFLINE_PROBE_TIMEOUT_MS = 5_000
 
 /** Ask the host `GET /health`. True when it answers with a 2xx status. */
-export async function probeHostHealth(): Promise<boolean> {
-  if (typeof window === 'undefined' || typeof fetch !== 'function') return false
+export async function probeHostHealth(baseUrl?: string | null): Promise<boolean> {
+  if (typeof fetch !== 'function') return false
+  const origin = baseUrl ?? (typeof window === 'undefined' ? '' : window.location.origin)
+  if (!origin) return false
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), HOST_OFFLINE_PROBE_TIMEOUT_MS)
   try {
-    const res = await fetch(`${window.location.origin}/health`, {
+    const res = await fetch(`${origin}/health`, {
       method: 'GET',
       headers: authHeader(),
       cache: 'no-store',
@@ -55,7 +57,8 @@ export class HostOfflineMonitor {
 
   constructor(
     private readonly onOnline: () => void,
-    private readonly intervalMs = HOST_OFFLINE_PROBE_INTERVAL_MS
+    private readonly intervalMs = HOST_OFFLINE_PROBE_INTERVAL_MS,
+    private readonly probeHealth: () => Promise<boolean> = () => probeHostHealth()
   ) {}
 
   get active(): boolean {
@@ -99,7 +102,7 @@ export class HostOfflineMonitor {
     if (!this.running || this.inFlight) return
     this.inFlight = true
     const generation = this.generation
-    const online = await probeHostHealth()
+    const online = await this.probeHealth()
     if (generation !== this.generation) return
     this.inFlight = false
     if (!this.running) return

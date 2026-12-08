@@ -213,20 +213,23 @@ export function createOfflineChatCache(
         }
       })
     },
-    /** Delete every cached chat belonging to `hostId`, leaving other hosts intact. */
+    /**
+     * Delete every cached chat belonging to `hostId`, leaving other hosts intact.
+     * Durable backend failures propagate so callers never report removal as complete
+     * while cached chats remain on disk.
+     */
     deleteHost(hostId: string): Promise<void> {
       return enqueue(async () => {
-        for (const [k, row] of memory.entries()) {
-          if (row.hostId === hostId) memory.delete(k)
-        }
-        try {
+        const useDefaultWithoutIdb = backend === indexedBackend && typeof indexedDB === 'undefined'
+        if (!memoryOnly && !useDefaultWithoutIdb) {
           const db = await backend()
           const rows = (await db.all()).filter((row) => row.hostId === hostId)
           for (const row of rows) {
             await db.delete(row.hostId, row.chatId)
           }
-        } catch {
-          fallback()
+        }
+        for (const [k, row] of memory.entries()) {
+          if (row.hostId === hostId) memory.delete(k)
         }
       })
     },

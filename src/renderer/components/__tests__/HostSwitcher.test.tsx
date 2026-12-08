@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { hostKey } from '@/lib/host-context'
-import { OFFLINE_SAVED_CHATS_LABEL } from '@/lib/host-management'
+import { DESKTOP_LOCAL_ONLY_NOTE, OFFLINE_SAVED_CHATS_LABEL } from '@/lib/host-management'
 import {
   createOfflineChatCache,
   type OfflineChat,
@@ -188,17 +188,28 @@ describe('HostSwitcher', () => {
     expect(mockSwitchHost).toHaveBeenCalledWith('host-beta')
   })
 
-  it('shows "This computer" as the first entry on desktop before saved remote hosts', async () => {
+  it('shows "This computer" first on desktop, explains browser scope, and uses route racing before opening in browser', async () => {
     const { hostsStore, chatCache } = await seedTwoHosts()
+    await hostsStore.mergeRoutes(
+      'host-beta',
+      [
+        { url: 'http://192.168.1.99:8080', kind: 'lan', source: 'advertised' },
+        { url: 'https://beta.example.com', kind: 'tunnel', source: 'advertised' }
+      ],
+      NOW - 10_000
+    )
+    const selectDesktopRoute = vi.fn(async () => 'https://beta.example.com')
 
     renderSwitcher({
       hostsStore,
       chatCache,
+      selectDesktopRoute,
       activeHostId: 'local',
       isDesktop: true
     })
 
     const list = await openPopover()
+    expect(screen.getByText(DESKTOP_LOCAL_ONLY_NOTE)).toBeInTheDocument()
     const items = within(list).getAllByRole('listitem')
     expect(items).toHaveLength(3)
 
@@ -212,26 +223,99 @@ describe('HostSwitcher', () => {
     expect(within(items[1]).getByText('Home Studio')).toBeInTheDocument()
     expect(within(items[2]).getByText('Cloud Box')).toBeInTheDocument()
 
-    // Selecting a saved remote host on desktop opens its route URL in the browser
-    // rather than calling switchHost (which would reload Tauri back onto 'local').
+    // Selecting a saved remote host on desktop races routes and opens the winning URL in browser.
     fireEvent.click(within(items[2]).getByRole('button', { name: /^Cloud Box/ }))
-    expect(mockOpenExternal).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(mockOpenExternal).toHaveBeenCalledTimes(1))
+    expect(selectDesktopRoute).toHaveBeenCalledTimes(1)
     expect(mockOpenExternal).toHaveBeenCalledWith('https://beta.example.com')
     expect(mockSwitchHost).not.toHaveBeenCalled()
+  })
+
+  it('shows cached chats inline on desktop when route racing finds no reachable route', async () => {
+    const { hostsStore, chatCache } = await seedTwoHosts()
+    await chatCache.put('host-beta', 'chat-b1', {
+      metadata: {
+        id: 'chat-b1',
+        projectId: 'p1',
+        agentId: 'claude',
+        title: 'Cloud Box incident notes',
+        createdAt: NOW - 120_000,
+        lastActivityAt: NOW - 60_000
+      },
+      messages: [
+        {
+          id: 'm1',
+          role: 'agent',
+          blocks: [{ type: 'text', text: 'Captured logs before shutdown' }],
+          streaming: false,
+          timestamp: NOW - 60_000
+        }
+      ]
+    })
+    const selectDesktopRoute = vi.fn(async () => null)
+
+    renderSwitcher({
+      hostsStore,
+      chatCache,
+      selectDesktopRoute,
+      activeHostId: 'local',
+      isDesktop: true
+    })
+
+    const list = await openPopover()
+    fireEvent.click(within(list).getByRole('button', { name: /^Cloud Box/ }))
+
+    expect(await screen.findByText('Offline - showing saved chats')).toBeInTheDocument()
+    expect(await screen.findByText('Cloud Box incident notes')).toBeInTheDocument()
+    expect(mockOpenExternal).not.toHaveBeenCalled()
   })
 
   it('shows the literal offline label, reconnect control, and cached chats for an unreachable host', async () => {
     const { hostsStore, chatCache } = await seedTwoHosts()
     await chatCache.put('host-alpha', 'chat-1', {
-      metadata: { id: 'chat-1', title: 'Deploy pipeline review', lastActivityAt: NOW - 60_000 },
+      metadata: {
+        id: 'chat-1',
+        projectId: 'p1',
+        agentId: 'claude',
+        title: 'Deploy pipeline review',
+        createdAt: NOW - 120_000,
+        lastActivityAt: NOW - 60_000
+      },
       messages: [
-        { role: 'user', content: 'Check the release script' },
-        { role: 'assistant', content: 'All checks passed on staging.' }
+        {
+          id: 'm1',
+          role: 'user',
+          blocks: [{ type: 'text', text: 'Check the release script' }],
+          streaming: false,
+          timestamp: NOW - 90_000
+        },
+        {
+          id: 'm2',
+          role: 'agent',
+          blocks: [{ type: 'text', text: 'All checks passed on staging.' }],
+          streaming: false,
+          timestamp: NOW - 60_000
+        }
       ]
     })
     await chatCache.put('host-beta', 'chat-other', {
-      metadata: { id: 'chat-other', title: 'Beta private chat', lastActivityAt: NOW - 60_000 },
-      messages: [{ role: 'user', content: 'Belongs to beta only' }]
+      metadata: {
+        id: 'chat-other',
+        projectId: 'p1',
+        agentId: 'claude',
+        title: 'Beta private chat',
+        createdAt: NOW - 120_000,
+        lastActivityAt: NOW - 60_000
+      },
+      messages: [
+        {
+          id: 'm3',
+          role: 'user',
+          blocks: [{ type: 'text', text: 'Belongs to beta only' }],
+          streaming: false,
+          timestamp: NOW - 60_000
+        }
+      ]
     })
 
     useShownConnectionStore.setState({ controlChannel: 'host-offline' })
@@ -477,5 +561,60 @@ describe('HostSwitcher', () => {
     expect(mockSwitchHost).toHaveBeenCalledWith('host-beta')
     expect(await hostsStore.getHost('host-alpha', NOW)).toBeNull()
     expect((await hostsStore.getHost('host-beta', NOW))?.displayName).toBe('Cloud Box')
+  })
+
+  it('surfaces deletion errors in the remove dialog and keeps the host record when cleanup fails', async () => {
+    const { hostsStore, chatCache } = await seedTwoHosts()
+    const clearCredential = vi.fn(async () => {
+      throw new Error('IndexedDB key store blocked')
+    })
+
+    renderSwitcher({
+      hostsStore,
+      chatCache,
+      clearCredential,
+      activeHostId: 'host-alpha',
+      isDesktop: false
+    })
+
+    await openPopover()
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Cloud Box' }))
+
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Remove' }))
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'Could not remove the device credential for this host. The host was kept so you can try again.'
+    )
+    // Dialog stays open and host record was NOT deleted.
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
+    expect((await hostsStore.getHost('host-beta', NOW))?.displayName).toBe('Cloud Box')
+  })
+
+  it('surfaces inline errors when rename or archive store calls fail', async () => {
+    const { hostsStore, chatCache } = await seedTwoHosts()
+    vi.spyOn(hostsStore, 'renameHost').mockRejectedValueOnce(new Error('idb locked'))
+    vi.spyOn(hostsStore, 'setArchived').mockRejectedValueOnce(new Error('idb locked'))
+
+    renderSwitcher({
+      hostsStore,
+      chatCache,
+      activeHostId: 'host-alpha',
+      isDesktop: false
+    })
+
+    await openPopover()
+    fireEvent.click(screen.getByRole('button', { name: 'Rename Cloud Box' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Host name' }), {
+      target: { value: 'New Name' }
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not rename this host.')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Archive Cloud Box' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not update archive state for this host.'
+    )
   })
 })

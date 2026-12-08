@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { hostKey } from '../host-context'
+import { type SessionPayload, setCachedSessionPayload } from '../acp-history-persistence'
+import { __resetHostAuthenticationForTesting, hostKey, setActiveHostId } from '../host-context'
 import {
   clearHostNamespacedStorage,
   extractOfflineChatSummary,
+  HostRemovalError,
   LOCAL_HOST_ID,
   loadOfflineHostChats,
   parseConnectHostUrl,
@@ -11,7 +13,8 @@ import {
 import {
   createOfflineChatCache,
   type OfflineChat,
-  type OfflineChatBackend
+  type OfflineChatBackend,
+  offlineChatCache
 } from '../offline-chat-cache'
 import { createSavedHostStore, type SavedHost, type SavedHostsBackend } from '../saved-hosts'
 
@@ -48,14 +51,64 @@ function memoryChats(): OfflineChatBackend {
   }
 }
 
+function makeRealSessionPayload(id: string, title: string, lastActivityAt: number): SessionPayload {
+  return {
+    metadata: {
+      id,
+      projectId: 'proj-1',
+      agentId: 'claude',
+      title,
+      createdAt: lastActivityAt - 60_000,
+      lastActivityAt
+    },
+    messages: [
+      {
+        id: 'm-1',
+        role: 'user',
+        blocks: [{ type: 'text', text: 'Run vitest on the host switcher' }],
+        streaming: false,
+        timestamp: lastActivityAt - 30_000
+      },
+      {
+        id: 'm-thought',
+        role: 'thought',
+        blocks: [{ type: 'text', text: 'Internal reasoning should stay hidden' }],
+        streaming: false,
+        timestamp: lastActivityAt - 20_000
+      },
+      {
+        id: 'm-handoff',
+        role: 'user',
+        blocks: [{ type: 'text', text: 'Handoff summary' }],
+        streaming: false,
+        timestamp: lastActivityAt - 15_000,
+        handoffBoundary: true
+      },
+      {
+        id: 'm-2',
+        role: 'agent',
+        blocks: [
+          { type: 'text', text: 'All 12 tests passed.' },
+          { type: 'resource_link', name: 'HostSwitcher.test.tsx' }
+        ],
+        streaming: false,
+        timestamp: lastActivityAt
+      }
+    ]
+  }
+}
+
 beforeEach(() => {
   localStorage.clear()
   sessionStorage.clear()
+  __resetHostAuthenticationForTesting()
 })
 
-afterEach(() => {
+afterEach(async () => {
   localStorage.clear()
   sessionStorage.clear()
+  __resetHostAuthenticationForTesting()
+  await offlineChatCache.deleteHost('host-real-cache').catch(() => {})
 })
 
 describe('host-management', () => {
@@ -77,8 +130,8 @@ describe('host-management', () => {
       [],
       1_000
     )
-    await chatCache.put('host-1', 'c1', { metadata: { id: 'c1', title: 'Chat 1' }, messages: [] })
-    await chatCache.put('host-2', 'c1', { metadata: { id: 'c1', title: 'Chat 2' }, messages: [] })
+    await chatCache.put('host-1', 'c1', makeRealSessionPayload('c1', 'Chat 1', 1_000))
+    await chatCache.put('host-2', 'c1', makeRealSessionPayload('c1', 'Chat 2', 1_000))
 
     localStorage.setItem('unscoped-local-key', 'keep-local')
     localStorage.setItem(hostKey('termul-store:prefs', 'host-1'), 'h1-prefs')
@@ -113,6 +166,71 @@ describe('host-management', () => {
     expect(sessionStorage.getItem(hostKey('termul.commandJournal', 'host-2'))).toBe('h2-journal')
   })
 
+  it('keeps the host record and throws HostRemovalError when cache, credential, or storage deletion fails', async () => {
+    const hostsStore = createSavedHostStore(memoryHosts())
+    await hostsStore.upsertHost(
+      { id: 'host-1', displayName: 'One', publicSpki: 'spki-1', generation: 1 },
+      [],
+      1_000
+    )
+
+    // 1. Failing chat cache deletion preserves the host record and credential.
+    const failingBackend = memoryChats()
+    const failingCache = createOfflineChatCache(async () => ({
+      ...failingBackend,
+      delete: async () => {
+        throw new Error('IDB transaction blocked')
+      }
+    }))
+    await failingCache.put('host-1', 'c1', makeRealSessionPayload('c1', 'Saved', 1_000))
+    const clearCred = vi.fn(async () => {})
+
+    await expect(
+      removeSavedHostData('host-1', {
+        hostsStore,
+        chatCache: failingCache,
+        clearCredential: clearCred
+      })
+    ).rejects.toMatchObject({ name: 'HostRemovalError', step: 'chats' })
+    expect(clearCred).not.toHaveBeenCalled()
+    expect((await hostsStore.getHost('host-1', 1_000))?.displayName).toBe('One')
+
+    // 2. Failing credential deletion preserves the host record.
+    const workingCache = createOfflineChatCache(async () => memoryChats())
+    await expect(
+      removeSavedHostData('host-1', {
+        hostsStore,
+        chatCache: workingCache,
+        clearCredential: async () => {
+          throw new Error('key store locked')
+        }
+      })
+    ).rejects.toMatchObject({ name: 'HostRemovalError', step: 'credential' })
+    expect((await hostsStore.getHost('host-1', 1_000))?.displayName).toBe('One')
+
+    // 3. Failing storage deletion preserves the host record.
+    const throwingStorage: Storage = {
+      length: 1,
+      clear: () => {},
+      getItem: () => 'v',
+      key: () => hostKey('termul-store:prefs', 'host-1'),
+      setItem: () => {},
+      removeItem: () => {
+        throw new Error('storage locked')
+      }
+    }
+    await expect(
+      removeSavedHostData('host-1', {
+        hostsStore,
+        chatCache: workingCache,
+        clearCredential: async () => {},
+        localStorageRef: throwingStorage,
+        sessionStorageRef: null
+      })
+    ).rejects.toBeInstanceOf(HostRemovalError)
+    expect((await hostsStore.getHost('host-1', 1_000))?.displayName).toBe('One')
+  })
+
   it('never removes local host data', async () => {
     const hostsStore = createSavedHostStore(memoryHosts())
     const chatCache = createOfflineChatCache(async () => memoryChats())
@@ -136,27 +254,29 @@ describe('host-management', () => {
     expect(parseConnectHostUrl('   ')).toBeNull()
   })
 
-  it('extracts chat titles, messages, and fallbacks from cached payloads', () => {
-    const summary = extractOfflineChatSummary(
-      'chat-9',
-      {
-        metadata: { id: 'chat-9', title: 'Fix tests', lastActivityAt: 5_000 },
-        messages: [
-          { role: 'user', content: 'Run vitest' },
-          { role: 'assistant', content: [{ text: 'All 12 tests passed.' }] }
-        ]
-      },
-      1_000
-    )
-    expect(summary).toEqual({
+  it('decodes real SessionPayload messages written by setCachedSessionPayload (role agent + blocks)', async () => {
+    setActiveHostId('host-real-cache')
+    const realPayload = makeRealSessionPayload('chat-9', 'Fix tests', 5_000)
+
+    // Write through the real persistence cache writer, not a synthetic shape.
+    setCachedSessionPayload('chat-9', realPayload)
+
+    // Wait for the queued write to land in offlineChatCache, then read back via loadOfflineHostChats.
+    const chats = await vi.waitFor(async () => {
+      const list = await loadOfflineHostChats('host-real-cache', offlineChatCache)
+      expect(list).toHaveLength(1)
+      return list
+    })
+
+    expect(chats[0]).toEqual({
       chatId: 'chat-9',
       title: 'Fix tests',
       updatedAt: 5_000,
       messageCount: 2,
-      preview: 'All 12 tests passed.',
+      preview: 'All 12 tests passed.\nHostSwitcher.test.tsx',
       messages: [
-        { role: 'user', content: 'Run vitest' },
-        { role: 'assistant', content: 'All 12 tests passed.' }
+        { role: 'user', content: 'Run vitest on the host switcher' },
+        { role: 'agent', content: 'All 12 tests passed.\nHostSwitcher.test.tsx' }
       ]
     })
 

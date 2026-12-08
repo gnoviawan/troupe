@@ -1,15 +1,11 @@
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from 'react'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import {
-  Archive,
-  ArchiveRestore,
-  ChevronDown,
-  Edit,
-  Monitor,
-  Plus,
-  Server,
-  Trash2
-} from '@/components/icons'
+  type DisplayHost,
+  type HostReachability,
+  HostSwitcherRow
+} from '@/components/HostSwitcherRow'
+import { ChevronDown, Monitor, Plus, Server } from '@/components/icons'
 import { OfflineHostChats } from '@/components/OfflineHostChats'
 import { ToolStrip } from '@/components/shell/tool-strip/ToolStrip'
 import { Button } from '@/components/ui/button'
@@ -17,16 +13,17 @@ import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { getActiveHostId, switchHost } from '@/lib/host-context'
 import {
+  DESKTOP_LOCAL_ONLY_NOTE,
   LOCAL_HOST_ID,
   LOCAL_HOST_LABEL,
   loadOfflineHostChats,
   type OfflineCachedChatSummary,
   parseConnectHostUrl,
-  removeSavedHostData
+  removeSavedHostData,
+  selectBestRouteForDesktopBrowser
 } from '@/lib/host-management'
 import { logFrontendError } from '@/lib/log-api'
 import { offlineChatCache } from '@/lib/offline-chat-cache'
-import { formatRelativeTimeFromMs } from '@/lib/relative-time'
 import {
   type SavedHost,
   type SavedHostsStore,
@@ -43,7 +40,7 @@ import {
 } from '@/stores/connection-status-store'
 import { useSettingsModalStore } from '@/stores/settings-modal-store'
 
-export type HostReachability = 'online' | 'reconnecting' | 'offline' | 'unknown'
+export type { HostReachability }
 
 export interface HostSwitcherProps {
   /** Trigger layout: right tool strip icon (default) or labeled row (drawer / offline header). */
@@ -55,6 +52,7 @@ export interface HostSwitcherProps {
   hostsStore?: SavedHostsStore
   chatCache?: Pick<typeof offlineChatCache, 'listHost' | 'deleteHost'>
   clearCredential?: (hostId: string) => Promise<void>
+  selectDesktopRoute?: (host: SavedHost) => Promise<string | null>
   activeHostId?: string
   isDesktop?: boolean
   hostStatuses?: Readonly<Record<string, HostReachability>>
@@ -64,15 +62,6 @@ export interface HostSwitcherProps {
   onOpenCachedChat?: (hostId: string, chat: OfflineCachedChatSummary) => void
   now?: number
   className?: string
-}
-
-interface DisplayHost {
-  id: string
-  displayName: string
-  isLocal: boolean
-  archived: boolean
-  lastSeenAt: number | null
-  status: HostReachability
 }
 
 function channelToReachability(channel: ConnectionChannelState): HostReachability {
@@ -85,30 +74,6 @@ function channelToReachability(channel: ConnectionChannelState): HostReachabilit
     case 'host-offline':
     case 'disconnected':
       return 'offline'
-  }
-}
-
-function statusMeta(
-  status: HostReachability,
-  lastSeenAt: number | null,
-  now?: number
-): { dotClass: string; label: string } {
-  const seen = lastSeenAt !== null ? formatRelativeTimeFromMs(lastSeenAt, now) : ''
-  switch (status) {
-    case 'online':
-      return { dotClass: 'bg-connection', label: 'Online' }
-    case 'reconnecting':
-      return { dotClass: 'bg-warning', label: 'Reconnecting…' }
-    case 'offline':
-      return {
-        dotClass: 'bg-muted-foreground',
-        label: seen ? `Offline · Last seen ${seen}` : 'Offline'
-      }
-    case 'unknown':
-      return {
-        dotClass: 'bg-muted-foreground/60',
-        label: seen ? `Last seen ${seen}` : 'Saved'
-      }
   }
 }
 
@@ -135,6 +100,7 @@ export function HostSwitcher({
   hostsStore: injectedHostsStore,
   chatCache: injectedChatCache,
   clearCredential,
+  selectDesktopRoute,
   activeHostId: injectedActiveHostId,
   isDesktop: injectedIsDesktop,
   hostStatuses,
@@ -165,8 +131,12 @@ export function HostSwitcher({
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameValue, setRenameValue] = useState('')
   const [renameError, setRenameError] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
   const [pendingRemove, setPendingRemove] = useState<SavedHost | null>(null)
+  const [removeError, setRemoveError] = useState<string | null>(null)
   const [removing, setRemoving] = useState(false)
+  const [openingDesktopHostId, setOpeningDesktopHostId] = useState<string | null>(null)
+  const [inspectedOfflineHostId, setInspectedOfflineHostId] = useState<string | null>(null)
 
   const [addOpen, setAddOpen] = useState(false)
   const [connectUrl, setConnectUrl] = useState('')
@@ -217,8 +187,10 @@ export function HostSwitcher({
     if (!open) {
       setRenamingId(null)
       setRenameError(null)
+      setActionError(null)
       setAddOpen(false)
       setConnectError(null)
+      setInspectedOfflineHostId(null)
     }
   }, [open])
 
@@ -286,18 +258,27 @@ export function HostSwitcher({
 
   const activeHostLabel =
     activeHost?.displayName ?? (desktop ? LOCAL_HOST_LABEL : currentOriginLabel())
-  const showActiveOfflineChats =
-    open && activeHost !== null && !activeHost.isLocal && activeHost.status === 'offline'
+
+  const offlinePanelHost = useMemo(() => {
+    if (!open) return null
+    if (inspectedOfflineHostId) {
+      return allDisplayHosts.find((host) => host.id === inspectedOfflineHostId) ?? null
+    }
+    if (activeHost && !activeHost.isLocal && activeHost.status === 'offline') {
+      return activeHost
+    }
+    return null
+  }, [open, inspectedOfflineHostId, allDisplayHosts, activeHost])
 
   useEffect(() => {
-    if (!showActiveOfflineChats || !activeHost) {
+    if (!offlinePanelHost) {
       setOfflineChats([])
       setOfflineChatsLoading(false)
       return
     }
     let cancelled = false
     setOfflineChatsLoading(true)
-    void loadOfflineHostChats(activeHost.id, cache)
+    void loadOfflineHostChats(offlinePanelHost.id, cache)
       .then((chats) => {
         if (cancelled) return
         setOfflineChats(chats)
@@ -318,9 +299,10 @@ export function HostSwitcher({
     return () => {
       cancelled = true
     }
-  }, [showActiveOfflineChats, activeHost, cache])
+  }, [offlinePanelHost, cache])
 
-  const handleSelectHost = (host: DisplayHost): void => {
+  const handleSelectHost = async (host: DisplayHost): Promise<void> => {
+    setActionError(null)
     if (host.id === activeId) {
       if (host.status !== 'offline') setOpen(false)
       return
@@ -331,12 +313,37 @@ export function HostSwitcher({
       return
     }
     if (desktop && !host.isLocal) {
-      // Desktop Tauri windows stay bound to local IPC ('local'); open saved
-      // remote hosts in the system browser instead of reloading back to local.
-      const routeUrl = hosts.find((entry) => entry.id === host.id)?.routes[0]?.url
-      if (!routeUrl) return
-      setOpen(false)
-      void openerApi.openUrlWithSystemBrowser(routeUrl)
+      const savedRecord = hosts.find((entry) => entry.id === host.id)
+      if (!savedRecord || savedRecord.routes.length === 0) return
+      if (openingDesktopHostId) return
+      setOpeningDesktopHostId(host.id)
+      try {
+        const pickRoute =
+          selectDesktopRoute ??
+          ((record: SavedHost) => selectBestRouteForDesktopBrowser(record, { hostsStore: store }))
+        const bestUrl = await pickRoute(savedRecord)
+        if (!bestUrl) {
+          setInspectedOfflineHostId(host.id)
+          return
+        }
+        const opened = await openerApi.openUrlWithSystemBrowser(bestUrl)
+        if (!opened.success) {
+          setActionError(opened.error || 'Could not open this host in your browser.')
+          return
+        }
+        setOpen(false)
+      } catch (error) {
+        void logFrontendError({
+          level: 'warn',
+          source: 'HostSwitcher',
+          message: `Failed to select route for desktop browser open: ${
+            error instanceof Error ? error.message : String(error)
+          }`
+        })
+        setActionError('Could not reach a saved address for this host.')
+      } finally {
+        setOpeningDesktopHostId(null)
+      }
       return
     }
     setOpen(false)
@@ -344,6 +351,7 @@ export function HostSwitcher({
   }
 
   const handleStartRename = (host: DisplayHost): void => {
+    setActionError(null)
     setRenamingId(host.id)
     setRenameValue(host.displayName)
     setRenameError(null)
@@ -356,25 +364,51 @@ export function HostSwitcher({
       setRenameError('Enter a host name.')
       return
     }
-    const updated = await store.renameHost(hostId, trimmed)
-    if (!updated) {
+    try {
+      const updated = await store.renameHost(hostId, trimmed)
+      if (!updated) {
+        setRenameError('Could not rename this host.')
+        return
+      }
+      setRenamingId(null)
+      setRenameError(null)
+      await refreshHosts()
+    } catch (error) {
+      void logFrontendError({
+        level: 'warn',
+        source: 'HostSwitcher',
+        message: `Failed to rename host: ${error instanceof Error ? error.message : String(error)}`
+      })
       setRenameError('Could not rename this host.')
-      return
     }
-    setRenamingId(null)
-    setRenameError(null)
-    await refreshHosts()
   }
 
   const handleToggleArchive = async (hostId: string, currentlyArchived: boolean): Promise<void> => {
-    await store.setArchived(hostId, !currentlyArchived)
-    await refreshHosts()
+    setActionError(null)
+    try {
+      const updated = await store.setArchived(hostId, !currentlyArchived)
+      if (!updated) {
+        setActionError('Could not update archive state for this host.')
+        return
+      }
+      await refreshHosts()
+    } catch (error) {
+      void logFrontendError({
+        level: 'warn',
+        source: 'HostSwitcher',
+        message: `Failed to update host archive state: ${
+          error instanceof Error ? error.message : String(error)
+        }`
+      })
+      setActionError('Could not update archive state for this host.')
+    }
   }
 
   const handleConfirmRemove = async (): Promise<void> => {
     if (!pendingRemove) return
     const target = pendingRemove
     setRemoving(true)
+    setRemoveError(null)
     try {
       await removeSavedHostData(target.id, {
         hostsStore: store,
@@ -382,6 +416,7 @@ export function HostSwitcher({
         clearCredential
       })
       setPendingRemove(null)
+      setRemoveError(null)
       await refreshHosts()
       if (target.id === activeId) {
         const remaining = await store.listHosts(now)
@@ -397,12 +432,19 @@ export function HostSwitcher({
           error instanceof Error ? error.message : String(error)
         }`
       })
+      setRemoveError(
+        error instanceof Error
+          ? error.message
+          : 'Could not remove this host. The host was kept so you can try again.'
+      )
+      await refreshHosts()
     } finally {
       setRemoving(false)
     }
   }
 
   const handleAddHostClick = (): void => {
+    setActionError(null)
     if (onAddHost) {
       setOpen(false)
       onAddHost()
@@ -473,134 +515,33 @@ export function HostSwitcher({
     )
 
   const renderHostRow = (host: DisplayHost): React.JSX.Element => {
-    const isActive = host.id === activeId
-    const isRenaming = renamingId === host.id
-    const meta = statusMeta(host.status, host.lastSeenAt, now)
     const savedRecord = hosts.find((entry) => entry.id === host.id) ?? null
-
-    if (isRenaming) {
-      return (
-        <li key={host.id} className="rounded-lg bg-foreground/[0.06] p-2">
-          <form
-            onSubmit={(event) => void handleSaveRename(event, host.id)}
-            className="space-y-1.5"
-            aria-label={`Rename ${host.displayName}`}
-          >
-            <Input
-              value={renameValue}
-              onChange={(event) => setRenameValue(event.target.value)}
-              aria-label="Host name"
-              autoFocus
-              className="h-8 text-xs"
-              onKeyDown={(event) => {
-                if (event.key === 'Escape') {
-                  event.stopPropagation()
-                  setRenamingId(null)
-                  setRenameError(null)
-                }
-              }}
-            />
-            {renameError && (
-              <p role="alert" className="text-xs text-destructive">
-                {renameError}
-              </p>
-            )}
-            <div className="flex justify-end gap-1.5">
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                onClick={() => {
-                  setRenamingId(null)
-                  setRenameError(null)
-                }}
-              >
-                Cancel
-              </Button>
-              <Button type="submit" size="xs">
-                Save
-              </Button>
-            </div>
-          </form>
-        </li>
-      )
-    }
-
     return (
-      <li
+      <HostSwitcherRow
         key={host.id}
-        data-host-id={host.id}
-        data-active={isActive ? 'true' : undefined}
-        className={cn(
-          'group flex items-center gap-1 rounded-lg px-1.5 py-1 transition-colors',
-          isActive ? 'bg-foreground/10' : 'hover:bg-foreground/[0.06]'
-        )}
-      >
-        <button
-          type="button"
-          aria-current={isActive ? 'true' : undefined}
-          disabled={desktop && !host.isLocal && !onSwitchHost && !savedRecord?.routes[0]?.url}
-          onClick={() => handleSelectHost(host)}
-          className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1 text-left disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
-        >
-          {host.isLocal ? (
-            <Monitor size={14} aria-hidden className="shrink-0 text-muted-foreground" />
-          ) : (
-            <Server size={14} aria-hidden className="shrink-0 text-muted-foreground" />
-          )}
-          <span className="min-w-0 flex-1">
-            <span className="flex items-center gap-1.5">
-              <span className="truncate text-xs font-medium text-foreground">
-                {host.displayName}
-              </span>
-              {isActive && (
-                <span className="shrink-0 rounded bg-foreground/10 px-1 py-0.5 text-4xs font-medium text-foreground">
-                  Active
-                </span>
-              )}
-            </span>
-            <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
-              <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', meta.dotClass)} />
-              <span className="truncate">{meta.label}</span>
-            </span>
-          </span>
-        </button>
-
-        {!host.isLocal && savedRecord && (
-          <div className="flex shrink-0 items-center gap-0.5">
-            <button
-              type="button"
-              aria-label={`Rename ${host.displayName}`}
-              onClick={() => handleStartRename(host)}
-              className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
-            >
-              <Edit size={12} aria-hidden />
-            </button>
-            <button
-              type="button"
-              aria-label={
-                host.archived ? `Unarchive ${host.displayName}` : `Archive ${host.displayName}`
-              }
-              onClick={() => void handleToggleArchive(host.id, host.archived)}
-              className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
-            >
-              {host.archived ? (
-                <ArchiveRestore size={12} aria-hidden />
-              ) : (
-                <Archive size={12} aria-hidden />
-              )}
-            </button>
-            <button
-              type="button"
-              aria-label={`Remove ${host.displayName}`}
-              onClick={() => setPendingRemove(savedRecord)}
-              className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-destructive/10 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
-            >
-              <Trash2 size={12} aria-hidden />
-            </button>
-          </div>
-        )}
-      </li>
+        host={host}
+        savedRecord={savedRecord}
+        isActive={host.id === activeId}
+        isRenaming={renamingId === host.id}
+        isOpening={openingDesktopHostId === host.id}
+        desktopRemoteBrowserAction={desktop && !host.isLocal && !onSwitchHost}
+        renameValue={renameValue}
+        renameError={renameError}
+        now={now}
+        onRenameValueChange={setRenameValue}
+        onSaveRename={(event, hostId) => void handleSaveRename(event, hostId)}
+        onCancelRename={() => {
+          setRenamingId(null)
+          setRenameError(null)
+        }}
+        onSelect={(selected) => void handleSelectHost(selected)}
+        onStartRename={handleStartRename}
+        onToggleArchive={(hostId, archived) => void handleToggleArchive(hostId, archived)}
+        onRequestRemove={(record) => {
+          setRemoveError(null)
+          setPendingRemove(record)
+        }}
+      />
     )
   }
 
@@ -619,23 +560,44 @@ export function HostSwitcher({
               <span className="truncate text-xs text-muted-foreground">{activeHostLabel}</span>
             </div>
 
+            {desktop && hosts.length > 0 && (
+              <p className="px-1.5 text-xs text-muted-foreground">{DESKTOP_LOCAL_ONLY_NOTE}</p>
+            )}
+
+            {actionError && (
+              <p
+                role="alert"
+                className="rounded-md border border-destructive/30 bg-destructive/10 px-2 py-1.5 text-xs text-destructive"
+              >
+                {actionError}
+              </p>
+            )}
+
             <ul aria-label="Saved hosts" className="space-y-0.5">
               {visibleHosts.map(renderHostRow)}
             </ul>
 
-            {showActiveOfflineChats && activeHost && (
+            {offlinePanelHost && (
               <div className="border-t-[0.5px] border-border pt-2">
                 <OfflineHostChats
-                  hostName={activeHost.displayName}
+                  hostName={offlinePanelHost.displayName}
                   chats={offlineChats}
                   loading={offlineChatsLoading}
-                  archived={activeHost.archived}
-                  onReconnect={() => handleReconnect(activeHost.id)}
+                  archived={offlinePanelHost.archived}
+                  onReconnect={() => {
+                    if (desktop && !offlinePanelHost.isLocal) {
+                      void handleSelectHost(offlinePanelHost)
+                    } else {
+                      handleReconnect(offlinePanelHost.id)
+                    }
+                  }}
                   onToggleArchive={() =>
-                    void handleToggleArchive(activeHost.id, activeHost.archived)
+                    void handleToggleArchive(offlinePanelHost.id, offlinePanelHost.archived)
                   }
                   onSelectChat={
-                    onOpenCachedChat ? (chat) => onOpenCachedChat(activeHost.id, chat) : undefined
+                    onOpenCachedChat
+                      ? (chat) => onOpenCachedChat(offlinePanelHost.id, chat)
+                      : undefined
                   }
                   now={now}
                 />
@@ -722,9 +684,21 @@ export function HostSwitcher({
         isLoading={removing}
         onConfirm={() => void handleConfirmRemove()}
         onCancel={() => {
-          if (!removing) setPendingRemove(null)
+          if (!removing) {
+            setPendingRemove(null)
+            setRemoveError(null)
+          }
         }}
-      />
+      >
+        {removeError && (
+          <p
+            role="alert"
+            className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+          >
+            {removeError}
+          </p>
+        )}
+      </ConfirmDialog>
     </>
   )
 }

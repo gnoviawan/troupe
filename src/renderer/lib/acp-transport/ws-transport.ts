@@ -110,6 +110,8 @@ import { logFrontendError } from '@/lib/log-api'
 import {
   ConnectivityEpoch,
   lastSuccessfulRouteUrl,
+  planRouteRace,
+  ROUTE_MAX_CONCURRENT_PROBES,
   ROUTE_PROBE_TIMEOUT_MS,
   ROUTE_STANDBY_HEALTH_MS,
   type RouteProbe,
@@ -128,10 +130,15 @@ import {
   handleProtocolVersionMismatch
 } from '@/lib/web-protocol-reload'
 import { webServerMcpProbe } from '@/lib/web-server-api'
+import {
+  resolveSelectedSavedHost,
+  setActiveHostBaseUrl,
+  wsUrlForBaseUrl
+} from '../active-host-route'
 import { CanvasGatewayClient } from './canvas-gateway-client'
 import { judgeEvent, SyncGate } from './cursor'
 import { toWsEventType } from './event-names'
-import { HOST_GOING_AWAY_CLOSE_CODE, HostOfflineMonitor } from './host-offline'
+import { HOST_GOING_AWAY_CLOSE_CODE, HostOfflineMonitor, probeHostHealth } from './host-offline'
 import { HOST_SILENCE_LIMIT_MS, HostLiveness } from './liveness'
 import {
   PendingPromptCoverage,
@@ -287,18 +294,10 @@ export interface WsAcpTransportOptions {
   connectivityEpoch?: ConnectivityEpoch
 }
 
-async function savedHostForPageOrigin(): Promise<SavedHost | null> {
-  if (typeof window === 'undefined') return null
-  const origin = normalizeRouteUrl(window.location.origin)
-  if (!origin) return null
-  const hosts = await savedHostsStore().listHosts()
-  return (
-    hosts.find(
-      (host) =>
-        !host.archived && host.routes.some((route) => normalizeRouteUrl(route.url) === origin)
-    ) ?? null
-  )
-}
+/** Maximum elapsed time before an unreachable selected host enters `host-offline` at boot. */
+export const INITIAL_UNREACHABLE_BUDGET_MS = 10_000
+/** Maximum failed boot attempts before an unreachable selected host enters `host-offline`. */
+export const INITIAL_UNREACHABLE_ATTEMPTS = 2
 
 /**
  * Multiplexed ACP WS client.
@@ -457,7 +456,15 @@ export class WsAcpTransport implements AcpTransport {
    * health probe (or a user retry) clears it once the host answers.
    */
   private hostOffline = false
-  private readonly hostProbe = new HostOfflineMonitor(() => this.onHostAnswered())
+  private hasAuthenticatedOnce = false
+  private firstUnreachableAt: number | null = null
+  private offlineTargetHost: SavedHost | null = null
+  private readonly explicitUrl: boolean
+  private readonly hostProbe = new HostOfflineMonitor(
+    () => this.onHostAnswered(),
+    undefined,
+    () => this.probeOfflineTargetHealth()
+  )
   private readonly savedHostProvider: SavedHostProvider
   private readonly routeProbe?: RouteProbe<WebSocket>
   private readonly deviceAuth = new DeviceAuth()
@@ -480,6 +487,7 @@ export class WsAcpTransport implements AcpTransport {
   private standbyRetryTimer: ReturnType<typeof setTimeout> | null = null
 
   constructor(opts?: WsAcpTransportOptions) {
+    this.explicitUrl = opts?.url !== undefined
     this.wsUrl =
       opts?.url ?? (typeof window !== 'undefined' ? resolveWsUrl() : 'ws://127.0.0.1:8080/ws')
     this.webSocketCtor = opts?.WebSocketImpl ?? WebSocket
@@ -488,7 +496,7 @@ export class WsAcpTransport implements AcpTransport {
       savedHostOption === undefined
         ? opts?.url
           ? () => null
-          : savedHostForPageOrigin
+          : resolveSelectedSavedHost
         : typeof savedHostOption === 'function'
           ? (savedHostOption as SavedHostProvider)
           : () => savedHostOption
@@ -2157,6 +2165,8 @@ export class WsAcpTransport implements AcpTransport {
     this.adoptAuthenticatedSocket(winner)
     this.activeSavedHost = host
     this.activeRoute = winner.route
+    this.offlineTargetHost = null
+    setActiveHostBaseUrl(host.id, winner.route.url)
     this.noteWinningRoute(host, winner)
     this.startStandbyMonitor()
   }
@@ -2440,8 +2450,12 @@ export class WsAcpTransport implements AcpTransport {
       this.resync.clear()
       this.rejectAllPending('closed', 'WebSocket closed')
       if (!this.disposed) {
-        if (ev?.code === HOST_GOING_AWAY_CLOSE_CODE) this.enterHostOffline()
-        else this.scheduleReconnect()
+        if (ev?.code === HOST_GOING_AWAY_CLOSE_CODE) {
+          this.offlineTargetHost = this.activeSavedHost
+          this.enterHostOffline()
+        } else {
+          this.scheduleReconnect()
+        }
       }
     }
 
@@ -2540,7 +2554,22 @@ export class WsAcpTransport implements AcpTransport {
           }
           throw refusal
         }
-        if (!this.disposed) this.scheduleReconnect()
+        if (!this.disposed) {
+          this.offlineTargetHost = savedHost
+          this.firstUnreachableAt ??= Date.now()
+          const zeroUsableRoutes = error instanceof RouteRaceError && error.failures.length === 0
+          const elapsed = Date.now() - this.firstUnreachableAt
+          const exhaustedBootBudget =
+            !this.hasAuthenticatedOnce &&
+            (zeroUsableRoutes ||
+              this.reconnectAttempt >= INITIAL_UNREACHABLE_ATTEMPTS ||
+              elapsed >= INITIAL_UNREACHABLE_BUDGET_MS)
+          if (exhaustedBootBudget) {
+            this.enterHostOffline('selected saved host is unreachable; probing routes slowly')
+          } else {
+            this.scheduleReconnect()
+          }
+        }
         throw error
       }
       return
@@ -2548,6 +2577,29 @@ export class WsAcpTransport implements AcpTransport {
     this.activeSavedHost = null
     this.activeRoute = null
     this.clearStandbyMonitor()
+    let directSocketUrl = this.wsUrl
+    if (savedHost && !this.explicitUrl && getActiveHostId() !== 'local') {
+      this.offlineTargetHost = savedHost
+      const origin =
+        typeof window === 'undefined' ? null : normalizeRouteUrl(window.location.origin)
+      const matchesOrigin =
+        origin !== null && savedHost.routes.some((route) => normalizeRouteUrl(route.url) === origin)
+      if (!matchesOrigin) {
+        const plan = planRouteRace(savedHost.routes, {
+          pageProtocol: typeof window === 'undefined' ? undefined : window.location.protocol,
+          lastSuccessfulUrl: lastSuccessfulRouteUrl(savedHost, this.connectivityEpoch.current)
+        })
+        const target = plan.candidates[0]?.route
+        const targetWsUrl = target ? wsUrlForBaseUrl(target.url, '/ws') : null
+        if (!targetWsUrl) {
+          this.offlineTargetHost = savedHost
+          this.enterHostOffline('selected saved host has no usable route from this page')
+          throw new AcpTransportError('closed', 'Selected host has no usable route from this page')
+        }
+        directSocketUrl = targetWsUrl
+        setActiveHostBaseUrl(savedHost.id, target.url)
+      }
+    }
     await new Promise<void>((resolve, reject) => {
       let settled = false
       let authTimer: ReturnType<typeof setTimeout> | null = null
@@ -2564,7 +2616,7 @@ export class WsAcpTransport implements AcpTransport {
         reject(err)
       }
 
-      const ws = new this.webSocketCtor(this.wsUrl)
+      const ws = new this.webSocketCtor(directSocketUrl)
       this.socket = ws
       this.authed = false
 
@@ -2927,13 +2979,30 @@ export class WsAcpTransport implements AcpTransport {
     this.resumeValidation = validation
   }
 
+  private async probeOfflineTargetHealth(): Promise<boolean> {
+    const target = this.offlineTargetHost
+    if (!target) return probeHostHealth()
+    const plan = planRouteRace(target.routes, {
+      pageProtocol: typeof window === 'undefined' ? undefined : window.location.protocol,
+      lastSuccessfulUrl: lastSuccessfulRouteUrl(target, this.connectivityEpoch.current)
+    })
+    const candidates = plan.candidates.slice(0, ROUTE_MAX_CONCURRENT_PROBES)
+    if (candidates.length === 0) return false
+    const results = await Promise.all(
+      candidates.map((candidate) => probeHostHealth(candidate.route.url))
+    )
+    return results.some(Boolean)
+  }
+
   /**
    * The host closed the socket with `1001`: it stopped on purpose, so a backoff
    * loop would only churn. Hold the reconnect cycle open (chat keeps its
    * "waiting" state and held prompts), report `host-offline`, and ask `/health`
    * at a slow cadence until the host answers.
    */
-  private enterHostOffline(): void {
+  private enterHostOffline(
+    reason = 'host closed the WebSocket with 1001 (host stopping); probing /health slowly'
+  ): void {
     this.hostOffline = true
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer)
@@ -2948,7 +3017,7 @@ export class WsAcpTransport implements AcpTransport {
     void logFrontendError({
       level: 'warn',
       source: 'WsAcpTransport.hostOffline',
-      message: 'host closed the WebSocket with 1001 (host stopping); probing /health slowly'
+      message: reason
     })
     this.hostProbe.start()
   }
@@ -2969,6 +3038,17 @@ export class WsAcpTransport implements AcpTransport {
     // authenticate, after which normal reconnect behavior resumes.
     if (this.tokenHalted || this.protocolHalted || this.hostOffline) return
     if (this.disposed || this.reconnectTimer) return
+    if (!this.hasAuthenticatedOnce && getActiveHostId() !== 'local') {
+      this.firstUnreachableAt ??= Date.now()
+      const elapsed = Date.now() - this.firstUnreachableAt
+      if (
+        this.reconnectAttempt >= INITIAL_UNREACHABLE_ATTEMPTS ||
+        elapsed >= INITIAL_UNREACHABLE_BUDGET_MS
+      ) {
+        this.enterHostOffline('selected host stayed unreachable during boot; probing slowly')
+        return
+      }
+    }
     // Exponential backoff with ±25 % jitter. The attempt counter is reset only
     // by `stableTimer` (`RECONNECT_STABLE_MS` of stable connection), never merely on connect.
     const delay = jitteredBackoffMs(this.reconnectAttempt)
@@ -3523,6 +3603,9 @@ export class WsAcpTransport implements AcpTransport {
     this.negotiatedHistoryMode = auth?.historyMode ?? 'live_only'
     this.runtimePolicy = auth?.runtimePolicy ?? null
     this.authed = true
+    this.hasAuthenticatedOnce = true
+    this.firstUnreachableAt = null
+    this.offlineTargetHost = null
     // Issue #907 (F3): the handshake succeeded — any prior token-class
     // halt is over; normal reconnect semantics resume from here.
     this.tokenHalted = false

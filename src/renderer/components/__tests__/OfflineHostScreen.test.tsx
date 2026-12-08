@@ -66,12 +66,49 @@ describe('OfflineHostScreen', () => {
 
     const chatCache = createOfflineChatCache(async () => memoryChatBackend())
     await chatCache.put('host-off', 'chat-a', {
-      metadata: { id: 'chat-a', title: 'Refactor router', lastActivityAt: NOW - 120_000 },
-      messages: [{ role: 'assistant', content: 'Updated all route handlers.' }]
+      metadata: {
+        id: 'chat-a',
+        projectId: 'p1',
+        agentId: 'claude',
+        title: 'Refactor router',
+        createdAt: NOW - 240_000,
+        lastActivityAt: NOW - 120_000
+      },
+      messages: [
+        {
+          id: 'm1',
+          role: 'user',
+          blocks: [{ type: 'text', text: 'Update all route handlers' }],
+          streaming: false,
+          timestamp: NOW - 180_000
+        },
+        {
+          id: 'm2',
+          role: 'agent',
+          blocks: [{ type: 'text', text: 'Updated all route handlers.' }],
+          streaming: false,
+          timestamp: NOW - 120_000
+        }
+      ]
     })
     await chatCache.put('host-up', 'chat-b', {
-      metadata: { id: 'chat-b', title: 'Other host chat', lastActivityAt: NOW - 120_000 },
-      messages: [{ role: 'user', content: 'Must not leak into host-off.' }]
+      metadata: {
+        id: 'chat-b',
+        projectId: 'p1',
+        agentId: 'claude',
+        title: 'Other host chat',
+        createdAt: NOW - 240_000,
+        lastActivityAt: NOW - 120_000
+      },
+      messages: [
+        {
+          id: 'm3',
+          role: 'user',
+          blocks: [{ type: 'text', text: 'Must not leak into host-off.' }],
+          streaming: false,
+          timestamp: NOW - 120_000
+        }
+      ]
     })
 
     const onReconnect = vi.fn()

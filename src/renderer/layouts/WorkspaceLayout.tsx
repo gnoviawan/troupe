@@ -75,6 +75,7 @@ export default function WorkspaceLayout(): React.JSX.Element {
 
   const webAuthGate = useWebAuthGate()
   const controlChannel = useShownConnectionStore((state) => state.controlChannel)
+  const [offlineScreenLatched, setOfflineScreenLatched] = useState(false)
   const onboarding = useOnboardingGate()
 
   const projects = useProjects()
@@ -213,6 +214,25 @@ export default function WorkspaceLayout(): React.JSX.Element {
     closeTerminalTabByTabId: terminalClose.closeTerminalTabByTabId
   })
 
+  const activeHostId = getActiveHostId()
+  const hostUnreachable =
+    !isTauriContext() &&
+    activeHostId !== LOCAL_HOST_ID &&
+    (webAuthGate.status === 'network-error' ||
+      controlChannel === 'host-offline' ||
+      controlChannel === 'disconnected')
+
+  // Latch OfflineHostScreen while !isLoaded so background/manual reconnect
+  // retries keep showing the offline screen with its Reconnecting state
+  // instead of flashing back to WorkspaceLoadingScreen.
+  useEffect(() => {
+    if (isLoaded) {
+      setOfflineScreenLatched(false)
+    } else if (hostUnreachable) {
+      setOfflineScreenLatched(true)
+    }
+  }, [isLoaded, hostUnreachable])
+
   // Show loading state while projects are loading.
   if (!isLoaded) {
     // #854: a token-gated server refusing our (absent/rotated) token shows
@@ -221,12 +241,10 @@ export default function WorkspaceLayout(): React.JSX.Element {
     if (webAuthGate.status === 'unauthorized') {
       return <WebTokenGateScreen />
     }
-    const activeHostId = getActiveHostId()
-    const hostUnreachable =
-      webAuthGate.status === 'network-error' ||
-      controlChannel === 'host-offline' ||
-      controlChannel === 'disconnected'
-    if (!isTauriContext() && activeHostId !== LOCAL_HOST_ID && hostUnreachable) {
+    if (
+      hostUnreachable ||
+      (offlineScreenLatched && !isTauriContext() && activeHostId !== LOCAL_HOST_ID)
+    ) {
       return <OfflineHostScreen hostId={activeHostId} />
     }
     return <WorkspaceLoadingScreen isMobileWebShell={isMobileWebShell} />

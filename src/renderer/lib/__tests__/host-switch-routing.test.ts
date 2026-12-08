@@ -1,0 +1,301 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { HOST_OFFLINE_PROBE_INTERVAL_MS } from '../acp-transport/host-offline'
+import {
+  type AcpConnectionState,
+  INITIAL_UNREACHABLE_BUDGET_MS,
+  WsAcpTransport
+} from '../acp-transport/ws-transport'
+import { __resetActiveHostRouteForTesting } from '../active-host-route'
+import {
+  __resetHostAuthenticationForTesting,
+  getActiveHostId,
+  setActiveHostId
+} from '../host-context'
+import { selectBestRouteForDesktopBrowser } from '../host-management'
+import { serverBase } from '../ipc/http'
+import { ROUTE_FALLBACK_DELAY_MS } from '../route-racer'
+import {
+  __resetSavedHostsForTesting,
+  createSavedHostStore,
+  type SavedHost,
+  savedHostsStore
+} from '../saved-hosts'
+import { WebStoreSocket } from '../web-persistence-api'
+import { WebTerminalClient } from '../web-terminal-api'
+
+vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn(() => Promise.resolve()) }))
+vi.mock('@/lib/web-auth-gate', () => ({
+  flagDeviceAuthenticated: vi.fn(),
+  flagDeviceWaiting: vi.fn(),
+  flagWebAuthUnauthorized: vi.fn(),
+  getWebAuthGateState: () => ({ status: 'ok', submitting: false })
+}))
+vi.mock('@/lib/web-protocol-reload', () => ({
+  handleProtocolVersionMismatch: vi.fn(),
+  clearProtocolMismatchLatch: vi.fn()
+}))
+
+const originalLocation = window.location
+
+function stubOrigin(href: string): void {
+  const url = new URL(href)
+  Object.defineProperty(window, 'location', {
+    configurable: true,
+    value: {
+      href: url.href,
+      origin: url.origin,
+      protocol: url.protocol,
+      host: url.host,
+      hostname: url.hostname,
+      pathname: url.pathname,
+      search: url.search,
+      hash: url.hash,
+      assign: vi.fn(),
+      reload: vi.fn()
+    }
+  })
+}
+
+class RecordingWebSocket {
+  static readonly CONNECTING = 0
+  static readonly OPEN = 1
+  static readonly CLOSING = 2
+  static readonly CLOSED = 3
+  static openedUrls: string[] = []
+  static instances: RecordingWebSocket[] = []
+
+  readyState = RecordingWebSocket.OPEN
+  onopen: ((ev?: unknown) => void) | null = null
+  onmessage: ((ev: { data: string }) => void) | null = null
+  onerror: ((ev?: unknown) => void) | null = null
+  onclose: ((ev?: { code?: number; reason?: string }) => void) | null = null
+  sent: string[] = []
+
+  constructor(readonly url: string) {
+    RecordingWebSocket.openedUrls.push(url)
+    RecordingWebSocket.instances.push(this)
+  }
+
+  send(data: string): void {
+    this.sent.push(data)
+  }
+
+  close(): void {
+    this.readyState = RecordingWebSocket.CLOSED
+  }
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  RecordingWebSocket.openedUrls = []
+  RecordingWebSocket.instances = []
+  __resetActiveHostRouteForTesting()
+  __resetHostAuthenticationForTesting()
+  __resetSavedHostsForTesting()
+  stubOrigin('https://host-a.example.com/')
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  __resetActiveHostRouteForTesting()
+  __resetHostAuthenticationForTesting()
+  __resetSavedHostsForTesting()
+  Object.defineProperty(window, 'location', { configurable: true, value: originalLocation })
+})
+
+describe('saved-host transport routing after switchHost reload', () => {
+  it('routes ws-transport, store socket, terminal socket, and serverBase to host B instead of page origin A', async () => {
+    const store = savedHostsStore()
+    await store.upsertHost(
+      { id: 'host-a', displayName: 'Host A', publicSpki: 'spki-a', generation: 1 },
+      [{ url: 'https://host-a.example.com', kind: 'tunnel', source: 'advertised' }]
+    )
+    await store.upsertHost(
+      { id: 'host-b', displayName: 'Host B', publicSpki: 'spki-b', generation: 1 },
+      [{ url: 'https://host-b.example.com', kind: 'tunnel', source: 'advertised' }]
+    )
+
+    // Simulate reload after switchHost('host-b') on a page served by Host A.
+    setActiveHostId('host-b')
+
+    const probedRoutes: string[] = []
+    const transport = new WsAcpTransport({
+      WebSocketImpl: RecordingWebSocket as unknown as typeof WebSocket,
+      routeProbe: async (route, _signal, host) => {
+        probedRoutes.push(route.url)
+        const ws = new RecordingWebSocket(`${route.url.replace('https:', 'wss:')}/ws`)
+        return {
+          hostId: host.id,
+          connection: ws as unknown as WebSocket,
+          historyMode: 'server'
+        }
+      }
+    })
+
+    await transport.connect()
+
+    expect(probedRoutes).toEqual(['https://host-b.example.com'])
+    expect(getActiveHostId()).toBe('host-b')
+    expect(window.location.reload).not.toHaveBeenCalled()
+    expect(serverBase()).toBe('https://host-b.example.com')
+
+    // Store socket (no explicit URL) connects to Host B's /ws, not Host A's origin.
+    const countBeforeStore = RecordingWebSocket.instances.length
+    const storeSocket = new WebStoreSocket({
+      WebSocketImpl: RecordingWebSocket as unknown as typeof WebSocket
+    })
+    const storeConnect = storeSocket.connect()
+    await vi.waitFor(() =>
+      expect(RecordingWebSocket.instances.length).toBeGreaterThan(countBeforeStore)
+    )
+    const storeWs = RecordingWebSocket.instances.at(-1)!
+    expect(storeWs.url).toBe('wss://host-b.example.com/ws')
+    storeWs.onopen?.()
+    await vi.waitFor(() => expect(storeWs.sent.length).toBeGreaterThan(0))
+    const authFrame = JSON.parse(storeWs.sent[0]) as { id: string }
+    storeWs.onmessage?.({
+      data: JSON.stringify({ id: authFrame.id, ok: true, payload: { host: { id: 'host-b' } } })
+    })
+    await storeConnect
+    storeWs.close()
+
+    // Terminal socket (no explicit URL) connects to Host B's /terminal/ws, not Host A's origin.
+    const countBeforeTerm = RecordingWebSocket.instances.length
+    const terminalClient = new WebTerminalClient(
+      undefined,
+      RecordingWebSocket as unknown as typeof WebSocket
+    )
+    const termConnect = terminalClient.connect()
+    await vi.waitFor(() =>
+      expect(RecordingWebSocket.instances.length).toBeGreaterThan(countBeforeTerm)
+    )
+    const termWs = RecordingWebSocket.instances.at(-1)!
+    expect(termWs.url).toBe('wss://host-b.example.com/terminal/ws')
+    termWs.onopen?.()
+    await vi.waitFor(() => expect(termWs.sent.length).toBeGreaterThan(0))
+    const termAuth = JSON.parse(termWs.sent[0]) as { id: string }
+    termWs.onmessage?.({
+      data: JSON.stringify({
+        id: termAuth.id,
+        success: true,
+        data: { host: { id: 'host-b' } }
+      })
+    })
+    await termConnect
+    terminalClient.dispose()
+    transport.dispose()
+
+    expect(
+      RecordingWebSocket.openedUrls.every((u) => u.startsWith('wss://host-b.example.com/'))
+    ).toBe(true)
+  })
+
+  it('transitions an unreachable selected host to host-offline within bounded time and probes its routes in the background', async () => {
+    vi.useFakeTimers()
+    const store = savedHostsStore()
+    await store.upsertHost(
+      { id: 'host-a', displayName: 'Host A', publicSpki: 'spki-a', generation: 1 },
+      [{ url: 'https://host-a.example.com', kind: 'tunnel', source: 'advertised' }]
+    )
+    await store.upsertHost(
+      { id: 'host-b', displayName: 'Host B', publicSpki: 'spki-b', generation: 1 },
+      [{ url: 'https://host-b.example.com', kind: 'tunnel', source: 'advertised' }]
+    )
+
+    setActiveHostId('host-b')
+
+    let hostBOnline = false
+    const probedHealthUrls: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        probedHealthUrls.push(url)
+        if (url.startsWith('https://host-a.example.com/')) {
+          return { ok: true, status: 200 } as Response
+        }
+        if (hostBOnline && url.startsWith('https://host-b.example.com/')) {
+          return { ok: true, status: 200 } as Response
+        }
+        throw new Error('ECONNREFUSED')
+      })
+    )
+
+    const states: AcpConnectionState[] = []
+    let probeCalls = 0
+    const transport = new WsAcpTransport({
+      WebSocketImpl: RecordingWebSocket as unknown as typeof WebSocket,
+      routeProbe: async (route, _signal, host) => {
+        probeCalls += 1
+        if (!hostBOnline) throw new Error('host unreachable')
+        const ws = new RecordingWebSocket(`${route.url.replace('https:', 'wss:')}/ws`)
+        return { hostId: host.id, connection: ws as unknown as WebSocket }
+      }
+    })
+    transport.setConnectionStateListener((state) => states.push(state))
+
+    const initialConnect = transport.connect().catch(() => {})
+    await vi.advanceTimersByTimeAsync(INITIAL_UNREACHABLE_BUDGET_MS + 5_000)
+    await initialConnect
+
+    expect(probeCalls).toBeGreaterThanOrEqual(2)
+    expect(transport.getConnectionState()).toBe('host-offline')
+    expect(states).toContain('host-offline')
+
+    // Background monitor probes Host B's /health (never Host A's page origin).
+    await vi.advanceTimersByTimeAsync(HOST_OFFLINE_PROBE_INTERVAL_MS)
+    expect(probedHealthUrls).toContain('https://host-b.example.com/health')
+    expect(probedHealthUrls.some((u) => u.startsWith('https://host-a.example.com/'))).toBe(false)
+    expect(transport.getConnectionState()).toBe('host-offline')
+
+    // When Host B comes back, the background probe transitions to reconnecting -> connected.
+    hostBOnline = true
+    await vi.advanceTimersByTimeAsync(
+      HOST_OFFLINE_PROBE_INTERVAL_MS + ROUTE_FALLBACK_DELAY_MS + 500
+    )
+    expect(transport.getConnectionState()).toBe('connected')
+
+    transport.dispose()
+  })
+
+  it('desktop route racing picks the healthy fallback route when routes[0] is unreachable and returns null when all fail', async () => {
+    vi.useFakeTimers()
+    const hostsStore = createSavedHostStore()
+    const host: SavedHost = await hostsStore.upsertHost(
+      { id: 'host-b', displayName: 'Cloud Box', publicSpki: 'spki-b', generation: 1 },
+      [
+        { url: 'http://192.168.1.50:8080', kind: 'lan', source: 'advertised' },
+        { url: 'https://beta.example.com', kind: 'tunnel', source: 'advertised' }
+      ]
+    )
+
+    const probed: string[] = []
+    const promise = selectBestRouteForDesktopBrowser(host, {
+      epoch: 7,
+      hostsStore,
+      probe: async (route, _signal, identity) => {
+        probed.push(route.url)
+        if (route.url === 'http://192.168.1.50:8080') throw new Error('LAN unreachable')
+        return { hostId: identity.id, connection: route.url }
+      }
+    })
+
+    await vi.advanceTimersByTimeAsync(ROUTE_FALLBACK_DELAY_MS + 50)
+    const winner = await promise
+
+    expect(probed).toEqual(['http://192.168.1.50:8080', 'https://beta.example.com'])
+    expect(winner).toBe('https://beta.example.com')
+
+    // When every route fails, returns null rather than opening a dead routes[0] URL.
+    const deadPromise = selectBestRouteForDesktopBrowser(host, {
+      epoch: 7,
+      hostsStore,
+      probe: async () => {
+        throw new Error('offline')
+      }
+    })
+    await vi.advanceTimersByTimeAsync(ROUTE_FALLBACK_DELAY_MS + 50)
+    expect(await deadPromise).toBeNull()
+  })
+})

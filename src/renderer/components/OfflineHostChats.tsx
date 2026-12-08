@@ -110,7 +110,7 @@ export function OfflineHostChats({
                   )}
                 >
                   <div className="mb-0.5 text-2xs font-medium text-muted-foreground">
-                    {message.role === 'user' ? 'You' : 'Assistant'}
+                    {message.role === 'user' ? 'You' : 'Agent'}
                   </div>
                   <p className="whitespace-pre-wrap break-words">{message.content}</p>
                 </li>

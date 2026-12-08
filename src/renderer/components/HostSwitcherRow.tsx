@@ -1,0 +1,214 @@
+import type { FormEvent } from 'react'
+import {
+  Archive,
+  ArchiveRestore,
+  Edit,
+  ExternalLink,
+  Monitor,
+  Server,
+  Trash2
+} from '@/components/icons'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { formatRelativeTimeFromMs } from '@/lib/relative-time'
+import type { SavedHost } from '@/lib/saved-hosts'
+import { cn } from '@/lib/utils'
+
+export type HostReachability = 'online' | 'reconnecting' | 'offline' | 'unknown'
+
+export interface DisplayHost {
+  id: string
+  displayName: string
+  isLocal: boolean
+  archived: boolean
+  lastSeenAt: number | null
+  status: HostReachability
+}
+
+export function statusMeta(
+  status: HostReachability,
+  lastSeenAt: number | null,
+  now?: number
+): { dotClass: string; label: string } {
+  const seen = lastSeenAt !== null ? formatRelativeTimeFromMs(lastSeenAt, now) : ''
+  switch (status) {
+    case 'online':
+      return { dotClass: 'bg-connection', label: 'Online' }
+    case 'reconnecting':
+      return { dotClass: 'bg-warning', label: 'Reconnecting…' }
+    case 'offline':
+      return {
+        dotClass: 'bg-muted-foreground',
+        label: seen ? `Offline · Last seen ${seen}` : 'Offline'
+      }
+    case 'unknown':
+      return {
+        dotClass: 'bg-muted-foreground/60',
+        label: seen ? `Last seen ${seen}` : 'Saved'
+      }
+  }
+}
+
+export interface HostSwitcherRowProps {
+  host: DisplayHost
+  savedRecord: SavedHost | null
+  isActive: boolean
+  isRenaming: boolean
+  isOpening: boolean
+  desktopRemoteBrowserAction: boolean
+  renameValue: string
+  renameError: string | null
+  now?: number
+  onRenameValueChange: (value: string) => void
+  onSaveRename: (event: FormEvent, hostId: string) => void
+  onCancelRename: () => void
+  onSelect: (host: DisplayHost) => void
+  onStartRename: (host: DisplayHost) => void
+  onToggleArchive: (hostId: string, archived: boolean) => void
+  onRequestRemove: (host: SavedHost) => void
+}
+
+export function HostSwitcherRow({
+  host,
+  savedRecord,
+  isActive,
+  isRenaming,
+  isOpening,
+  desktopRemoteBrowserAction,
+  renameValue,
+  renameError,
+  now,
+  onRenameValueChange,
+  onSaveRename,
+  onCancelRename,
+  onSelect,
+  onStartRename,
+  onToggleArchive,
+  onRequestRemove
+}: HostSwitcherRowProps): React.JSX.Element {
+  const meta = statusMeta(host.status, host.lastSeenAt, now)
+
+  if (isRenaming) {
+    return (
+      <li className="rounded-lg bg-foreground/[0.06] p-2">
+        <form
+          onSubmit={(event) => onSaveRename(event, host.id)}
+          className="space-y-1.5"
+          aria-label={`Rename ${host.displayName}`}
+        >
+          <Input
+            value={renameValue}
+            onChange={(event) => onRenameValueChange(event.target.value)}
+            aria-label="Host name"
+            autoFocus
+            className="h-8 text-xs"
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                event.stopPropagation()
+                onCancelRename()
+              }
+            }}
+          />
+          {renameError && (
+            <p role="alert" className="text-xs text-destructive">
+              {renameError}
+            </p>
+          )}
+          <div className="flex justify-end gap-1.5">
+            <Button type="button" variant="ghost" size="xs" onClick={onCancelRename}>
+              Cancel
+            </Button>
+            <Button type="submit" size="xs">
+              Save
+            </Button>
+          </div>
+        </form>
+      </li>
+    )
+  }
+
+  return (
+    <li
+      data-host-id={host.id}
+      data-active={isActive ? 'true' : undefined}
+      className={cn(
+        'group flex items-center gap-1 rounded-lg px-1.5 py-1 transition-colors',
+        isActive ? 'bg-foreground/10' : 'hover:bg-foreground/[0.06]'
+      )}
+    >
+      <button
+        type="button"
+        aria-current={isActive ? 'true' : undefined}
+        disabled={
+          isOpening || (desktopRemoteBrowserAction && (savedRecord?.routes.length ?? 0) === 0)
+        }
+        onClick={() => onSelect(host)}
+        className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1 text-left disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+      >
+        {host.isLocal ? (
+          <Monitor size={14} aria-hidden className="shrink-0 text-muted-foreground" />
+        ) : (
+          <Server size={14} aria-hidden className="shrink-0 text-muted-foreground" />
+        )}
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-1.5">
+            <span className="truncate text-xs font-medium text-foreground">{host.displayName}</span>
+            {isActive && (
+              <span className="shrink-0 rounded bg-foreground/10 px-1 py-0.5 text-4xs font-medium text-foreground">
+                Active
+              </span>
+            )}
+            {desktopRemoteBrowserAction && (
+              <ExternalLink size={10} aria-hidden className="shrink-0 text-muted-foreground" />
+            )}
+          </span>
+          <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+            <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', meta.dotClass)} />
+            <span className="truncate">
+              {isOpening
+                ? 'Checking routes…'
+                : desktopRemoteBrowserAction
+                  ? `${meta.label} · Open in browser`
+                  : meta.label}
+            </span>
+          </span>
+        </span>
+      </button>
+
+      {!host.isLocal && savedRecord && (
+        <div className="flex shrink-0 items-center gap-0.5">
+          <button
+            type="button"
+            aria-label={`Rename ${host.displayName}`}
+            onClick={() => onStartRename(host)}
+            className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+          >
+            <Edit size={12} aria-hidden />
+          </button>
+          <button
+            type="button"
+            aria-label={
+              host.archived ? `Unarchive ${host.displayName}` : `Archive ${host.displayName}`
+            }
+            onClick={() => onToggleArchive(host.id, host.archived)}
+            className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+          >
+            {host.archived ? (
+              <ArchiveRestore size={12} aria-hidden />
+            ) : (
+              <Archive size={12} aria-hidden />
+            )}
+          </button>
+          <button
+            type="button"
+            aria-label={`Remove ${host.displayName}`}
+            onClick={() => onRequestRemove(savedRecord)}
+            className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-destructive/10 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+          >
+            <Trash2 size={12} aria-hidden />
+          </button>
+        </div>
+      )}
+    </li>
+  )
+}
