@@ -6,6 +6,21 @@ export const MAX_COMMAND_ID_LEN = 128
 export const WS_PROTOCOL_VERSION = 7
 
 /**
+ * Signed claims inside a compact `<base64url(claims)>.<base64url(sig)>`
+ * `connectGrant` presented during `/ws` or `/terminal/ws` v2 challenge auth.
+ */
+export type AccountEnrollmentGrantClaims = {
+  devicePublicSpki: string
+  expiresAtMs: number
+  githubLogin: string
+  githubUserId: number
+  hostId: string
+  issuedAtMs: number
+  issuerUrl: string
+  version: number
+}
+
+/**
  * `authenticate` request payload. `token` is absent only when the host has
  * no web auth token. Neither id is a credential.
  */
@@ -246,6 +261,24 @@ export type ChatTurnEnd = {
   seq: number
 }
 
+/** Host-side Troupe Connect link status (`GET /connect/status`). */
+export type ConnectLinkStatus = {
+  activeHosts?: number
+  connectUrl: string
+  displayName: string
+  e2eeOnly: boolean
+  githubLogin?: string
+  githubUserId?: number
+  hostId: string
+  lastError?: string
+  linked: boolean
+  managedHostname?: string
+  maxHosts?: number
+  plan?: string
+  relayConnected: boolean
+  workspaceRoot: string
+}
+
 /**
  * `delete_session` request payload. The reply is `true` when the record was
  * deleted and `false` when it was already absent.
@@ -285,6 +318,7 @@ export type DeviceAuthStatus = {
 
 export type DeviceAuthenticatePayload = {
   clientInstanceId: string
+  connectGrant?: string
   credential?: string
   cursor?: number
   deviceId?: string
@@ -320,9 +354,9 @@ export type DeviceAuthenticateReply = {
  * How a device entered the host trust registry. `paired` is the default
  * and is omitted on the wire so older clients can read new projections.
  */
-export type DeviceOrigin = 'paired' | 'legacy-enrolled' | 'compat'
+export type DeviceOrigin = 'paired' | 'legacy-enrolled' | 'connect' | 'compat'
 
-export const DeviceOriginValues = ['paired', 'legacy-enrolled', 'compat'] as const
+export const DeviceOriginValues = ['paired', 'legacy-enrolled', 'connect', 'compat'] as const
 
 /**
  * `device.paired` event payload. The six-digit approval code is for human
@@ -392,6 +426,41 @@ export type DevicesRevokeReply = {
   revoked: true
 }
 
+/** `POST /projects/ensure-repo` response payload. */
+export type EnsureGithubRepoReply = {
+  cloned: boolean
+  defaultBranch?: string
+  projectId: string
+  projectName: string
+  projectPath: string
+  worktreeBranch?: string
+  worktreeId?: string
+  worktreePath?: string
+}
+
+/**
+ * `POST /projects/ensure-repo` request body: ensure `owner/repo` is cloned
+ * under the host workspace folder, registered in `ProjectRegistry`, and
+ * optionally prepared with an isolated worktree.
+ */
+export type EnsureGithubRepoRequest = {
+  baseBranch?: string
+  /** Optional git host override for self-hosted GitHub Enterprise or local test fixtures. */
+  cloneBaseUrl?: string
+  createWorktree: boolean
+  ephemeralCloneToken?: EphemeralGithubCloneToken
+  repoFullName: string
+}
+
+/**
+ * Short-lived single-repository GitHub App installation token forwarded in
+ * memory for automatic repository download without `gh auth login`.
+ */
+export type EphemeralGithubCloneToken = {
+  expiresAtMs: number
+  token: string
+}
+
 /** One debounced batch of changed paths under the project root. */
 export type FsWatchChangeDelta = {
   paths: Array<string>
@@ -420,6 +489,24 @@ export type GitStatus = {
   modified: number
   staged: number
   untracked: number
+}
+
+/** One GitHub repository accessible to the user or already cloned on a host. */
+export type GithubAccessibleRepo = {
+  defaultBranch: string
+  description?: string
+  fullName: string
+  isPrivate: boolean
+  localPath?: string
+  localProjectId?: string
+  name: string
+  owner: string
+}
+
+/** `POST /github/repos` response payload. */
+export type GithubReposReply = {
+  login?: string
+  repos: Array<GithubAccessibleRepo>
 }
 
 /** Whether the host keeps session history. */
@@ -577,9 +664,9 @@ export type Route = {
 }
 
 /** Address transport advertised by the host. */
-export type RouteKind = 'lan' | 'tailnet' | 'tunnel' | 'custom'
+export type RouteKind = 'lan' | 'tailnet' | 'tunnel' | 'relay' | 'custom'
 
-export const RouteKindValues = ['lan', 'tailnet', 'tunnel', 'custom'] as const
+export const RouteKindValues = ['lan', 'tailnet', 'tunnel', 'relay', 'custom'] as const
 
 /** Origin of a host route. */
 export type RouteSource = 'advertised'

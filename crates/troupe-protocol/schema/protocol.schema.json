@@ -1,5 +1,53 @@
 {
   "$defs": {
+    "AccountEnrollmentGrantClaims": {
+      "description": "Signed claims inside a compact `<base64url(claims)>.<base64url(sig)>`\n`connectGrant` presented during `/ws` or `/terminal/ws` v2 challenge auth.",
+      "properties": {
+        "devicePublicSpki": {
+          "type": "string"
+        },
+        "expiresAtMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "githubLogin": {
+          "type": "string"
+        },
+        "githubUserId": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "hostId": {
+          "type": "string"
+        },
+        "issuedAtMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "issuerUrl": {
+          "type": "string"
+        },
+        "version": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "issuerUrl",
+        "githubUserId",
+        "githubLogin",
+        "hostId",
+        "devicePublicSpki",
+        "issuedAtMs",
+        "expiresAtMs"
+      ],
+      "type": "object"
+    },
     "AcpAuthenticatePayload": {
       "description": "`authenticate` request payload. `token` is absent only when the host has\nno web auth token. Neither id is a credential.",
       "properties": {
@@ -494,6 +542,69 @@
       "required": ["seq", "logEpoch"],
       "type": "object"
     },
+    "ConnectLinkStatus": {
+      "description": "Host-side Troupe Connect link status (`GET /connect/status`).",
+      "properties": {
+        "activeHosts": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "connectUrl": {
+          "type": "string"
+        },
+        "displayName": {
+          "type": "string"
+        },
+        "e2eeOnly": {
+          "type": "boolean"
+        },
+        "githubLogin": {
+          "type": "string"
+        },
+        "githubUserId": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "hostId": {
+          "type": "string"
+        },
+        "lastError": {
+          "type": "string"
+        },
+        "linked": {
+          "type": "boolean"
+        },
+        "managedHostname": {
+          "type": "string"
+        },
+        "maxHosts": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "plan": {
+          "type": "string"
+        },
+        "relayConnected": {
+          "type": "boolean"
+        },
+        "workspaceRoot": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "linked",
+        "connectUrl",
+        "hostId",
+        "displayName",
+        "e2eeOnly",
+        "workspaceRoot",
+        "relayConnected"
+      ],
+      "type": "object"
+    },
     "DeleteSessionPayload": {
       "additionalProperties": false,
       "description": "`delete_session` request payload. The reply is `true` when the record was\ndeleted and `false` when it was already absent.",
@@ -560,6 +671,9 @@
     "DeviceAuthenticatePayload": {
       "properties": {
         "clientInstanceId": {
+          "type": "string"
+        },
+        "connectGrant": {
           "type": "string"
         },
         "credential": {
@@ -652,7 +766,7 @@
     },
     "DeviceOrigin": {
       "description": "How a device entered the host trust registry. `paired` is the default\nand is omitted on the wire so older clients can read new projections.",
-      "enum": ["paired", "legacy-enrolled", "compat"],
+      "enum": ["paired", "legacy-enrolled", "connect", "compat"],
       "type": "string"
     },
     "DevicePairedEvent": {
@@ -813,6 +927,76 @@
       "required": ["deviceId", "revoked"],
       "type": "object"
     },
+    "EnsureGithubRepoReply": {
+      "description": "`POST /projects/ensure-repo` response payload.",
+      "properties": {
+        "cloned": {
+          "type": "boolean"
+        },
+        "defaultBranch": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "projectName": {
+          "type": "string"
+        },
+        "projectPath": {
+          "type": "string"
+        },
+        "worktreeBranch": {
+          "type": "string"
+        },
+        "worktreeId": {
+          "type": "string"
+        },
+        "worktreePath": {
+          "type": "string"
+        }
+      },
+      "required": ["projectId", "projectName", "projectPath", "cloned"],
+      "type": "object"
+    },
+    "EnsureGithubRepoRequest": {
+      "description": "`POST /projects/ensure-repo` request body: ensure `owner/repo` is cloned\nunder the host workspace folder, registered in `ProjectRegistry`, and\noptionally prepared with an isolated worktree.",
+      "properties": {
+        "baseBranch": {
+          "type": "string"
+        },
+        "cloneBaseUrl": {
+          "description": "Optional git host override for self-hosted GitHub Enterprise or local test fixtures.",
+          "type": "string"
+        },
+        "createWorktree": {
+          "default": false,
+          "type": "boolean"
+        },
+        "ephemeralCloneToken": {
+          "$ref": "#/$defs/EphemeralGithubCloneToken"
+        },
+        "repoFullName": {
+          "type": "string"
+        }
+      },
+      "required": ["repoFullName", "createWorktree"],
+      "type": "object"
+    },
+    "EphemeralGithubCloneToken": {
+      "description": "Short-lived single-repository GitHub App installation token forwarded in\nmemory for automatic repository download without `gh auth login`.",
+      "properties": {
+        "expiresAtMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "token": {
+          "type": "string"
+        }
+      },
+      "required": ["token", "expiresAtMs"],
+      "type": "object"
+    },
     "FsWatchChangeDelta": {
       "description": "One debounced batch of changed paths under the project root.",
       "properties": {
@@ -897,6 +1081,53 @@
         }
       },
       "required": ["modified", "staged", "untracked", "ahead", "behind", "hasChanges"],
+      "type": "object"
+    },
+    "GithubAccessibleRepo": {
+      "description": "One GitHub repository accessible to the user or already cloned on a host.",
+      "properties": {
+        "defaultBranch": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "fullName": {
+          "type": "string"
+        },
+        "isPrivate": {
+          "type": "boolean"
+        },
+        "localPath": {
+          "type": "string"
+        },
+        "localProjectId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        }
+      },
+      "required": ["fullName", "owner", "name", "defaultBranch", "isPrivate"],
+      "type": "object"
+    },
+    "GithubReposReply": {
+      "description": "`POST /github/repos` response payload.",
+      "properties": {
+        "login": {
+          "type": "string"
+        },
+        "repos": {
+          "items": {
+            "$ref": "#/$defs/GithubAccessibleRepo"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["repos"],
       "type": "object"
     },
     "HistoryMode": {
@@ -1252,7 +1483,7 @@
     },
     "RouteKind": {
       "description": "Address transport advertised by the host.",
-      "enum": ["lan", "tailnet", "tunnel", "custom"],
+      "enum": ["lan", "tailnet", "tunnel", "relay", "custom"],
       "type": "string"
     },
     "RouteSource": {
