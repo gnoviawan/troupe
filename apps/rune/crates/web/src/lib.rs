@@ -64,12 +64,22 @@ mod page {
             }
         }
         let route = if pairing.is_some() { Route::default() } else { Route::from_hash(&hash) };
+        let protocol = location.protocol().ok();
+        let now_ms = js_sys::Date::now().max(0.0) as u64;
+        let base_url = if pairing.is_some() {
+            origin.clone()
+        } else {
+            troupe_app::resolve_web_launch_base_url(&origin, protocol.as_deref(), now_ms)
+        };
+        // Only send the local origin's legacy bearer token to that same origin;
+        // switched remote hosts authenticate with their own enrolled device credential.
+        let token = if base_url == origin { read(storage.as_ref(), TOKEN_KEY) } else { None };
         let seed = u64::from_str_radix(&random_hex(2), 16).unwrap_or(1);
         let secure = window.is_secure_context() && client::browser_device::available();
         Launch {
             config: Some(client::Config {
-                base_url: origin,
-                token: read(storage.as_ref(), TOKEN_KEY),
+                base_url,
+                token,
                 device_id: device_id(storage.as_ref()),
                 client_instance_id: format!("rune-web-{}", random_hex(2)),
                 seed,

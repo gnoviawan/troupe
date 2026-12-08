@@ -147,16 +147,15 @@ fn build_popover(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
         .gap(2.0)
         .children(visible.iter().map(|host| host_row(s, t, host, active_id, now_ms)));
 
-    let mut body = col().w_full().gap(8.0).child(header).child(visible_list);
+    let mut scroll_content = col().w_full().gap(8.0).child(visible_list);
 
     if let Some(active) = active_host.as_ref()
         && !active.is_local
-        && (active.status == HostReachability::Offline
-            || (active.status == HostReachability::Reconnecting && s.host_switcher.offline_reconnecting))
+        && s.active_host_offline_readable()
     {
         let chats = s.offline_chats.list_host(&active.id);
         let reconnecting = s.offline_host_reconnecting();
-        body = body.child(
+        scroll_content = scroll_content.child(
             col()
                 .w_full()
                 .pt(8.0)
@@ -175,7 +174,7 @@ fn build_popover(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
     }
 
     if !archived.is_empty() {
-        body = body.child(
+        scroll_content = scroll_content.child(
             col()
                 .w_full()
                 .gap(4.0)
@@ -199,7 +198,19 @@ fn build_popover(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
         );
     }
 
-    body = body.child(add_host_section(s, t));
+    let body = col()
+        .w_full()
+        .gap(8.0)
+        .child(header)
+        .child(
+            col()
+                .key("host-switcher-scroll")
+                .w_full()
+                .max_h(360.0)
+                .scroll(rune::ScrollSpec { stick_bottom: false })
+                .child(scroll_content),
+        )
+        .child(add_host_section(s, t));
 
     let width = if phone { 304.0 } else { 320.0 };
     let anchor_key = s.host_switcher.anchor.as_str();

@@ -237,17 +237,27 @@ impl State {
             })
     }
 
-    /// True when the full-page offline fallback screen should replace the workspace.
+    /// True when the active saved remote host is offline or retrying after a failed connect,
+    /// so its cached chats should be offered for offline reading.
     #[must_use]
-    pub fn is_offline_host_screen(&self) -> bool {
+    pub(crate) fn active_host_offline_readable(&self) -> bool {
         let active_id = self.host_switcher.active_host_id.as_str();
-        if active_id == LOCAL_HOST_ID || self.projects.store.is_loaded || self.status == Status::Live {
+        if active_id == LOCAL_HOST_ID || self.status == Status::Live {
             return false;
         }
         let reachability = self.resolve_host_reachability(active_id, false);
         reachability == HostReachability::Offline
-            || (reachability == HostReachability::Reconnecting && self.host_switcher.offline_reconnecting)
+            || (reachability == HostReachability::Reconnecting
+                && (self.host_switcher.offline_reconnecting
+                    || (!self.projects.store.is_loaded
+                        && matches!(self.status, Status::Reconnecting { .. }))))
             || self.first_run.auth == AuthGate::NetworkError
+    }
+
+    /// True when the full-page offline fallback screen should replace the workspace.
+    #[must_use]
+    pub fn is_offline_host_screen(&self) -> bool {
+        !self.projects.store.is_loaded && self.active_host_offline_readable()
     }
 
     #[must_use]
@@ -466,7 +476,7 @@ impl State {
         remote_hosts::save(&self.remote_hosts);
 
         self.offline_chats.delete_host(&target.id);
-        remote_hosts::save_offline_chats(&self.offline_chats);
+        remote_hosts::persist_offline_host_delete(&target.id);
 
         if let Some(device_auth) = &self.host_switcher.device_auth {
             device_auth.clear(&target.id);
@@ -556,6 +566,14 @@ impl State {
                 .host_statuses
                 .remove(&self.host_switcher.active_host_id);
         }
+        // When leaving the offline page, close a switcher still anchored to the offline trigger
+        // so Rune does not keep an invisible modal input scope for an unmounted anchor.
+        if matches!(status, Status::Live)
+            && self.overlays.is_open(KEY)
+            && self.host_switcher.anchor == OFFLINE_TRIGGER_KEY
+        {
+            self.close(KEY);
+        }
     }
 
     pub fn reconnect_host(&mut self, host_id: &str) {
@@ -576,8 +594,11 @@ impl State {
             self.connect(crate::Host::connect_with_race(config, wake, race));
         }
         #[cfg(target_arch = "wasm32")]
-        if let (Some(config), Some(wake)) = (self.first_run.config.clone(), self.waker.clone()) {
-            self.first_run_start(config, wake);
+        {
+            // Reconnect the socket directly without reopening the boot splash gate,
+            // keeping the offline screen visible while the retry runs.
+            self.first_run.connected_config = None;
+            self.first_run_connect();
         }
     }
 

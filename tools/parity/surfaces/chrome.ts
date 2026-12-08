@@ -114,6 +114,8 @@ export const CHROME: Surface[] = [
     area: 'remote',
     title: 'Saved host switcher popover',
     source: { journey: 'remote.host-switcher' },
+    blocked:
+      'waits for React HostSwitcher (#2531) to land on dev before the React reference has the Switch host button',
     steps: [DASHBOARD, step('b-switcher', [click(label('Switch host'))], see('Hosts', 'Add host'))]
   },
   {

@@ -255,12 +255,11 @@ mod store {
             }
         });
         let location = window.location();
-        if !saved {
-            if let Ok(href) = location.href()
-                && let Ok(mut parsed) = url::Url::parse(&href)
-            {
-                parsed.query_pairs_mut().append_pair("troupeHostId", host_id);
-                let _ = location.assign(parsed.as_str());
+        if let Ok(href) = location.href()
+            && let Some(next) = super::build_switch_url(&href, host_id, !saved)
+        {
+            if !saved || next != href {
+                let _ = location.assign(&next);
                 return;
             }
         }
@@ -287,6 +286,98 @@ pub(crate) fn save(hosts: &SavedHosts) {
 
 pub fn load_offline_chats() -> OfflineChatCache {
     store::load_offline_chats()
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn build_switch_url(href: &str, host_id: &str, fallback_query: bool) -> Option<String> {
+    let mut parsed = url::Url::parse(href).ok()?;
+    let mut pairs: Vec<(String, String)> = parsed
+        .query_pairs()
+        .filter(|(k, _)| k != "troupeHostId")
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
+    if fallback_query && host_id != LOCAL_HOST_ID {
+        pairs.push(("troupeHostId".to_owned(), host_id.to_owned()));
+    }
+    if pairs.is_empty() {
+        parsed.set_query(None);
+    } else {
+        let mut serializer = parsed.query_pairs_mut();
+        serializer.clear();
+        for (k, v) in pairs {
+            serializer.append_pair(&k, &v);
+        }
+    }
+    Some(parsed.to_string())
+}
+
+pub(crate) fn resolve_web_base_url(
+    origin: &str,
+    active_host_id: &str,
+    hosts: &SavedHosts,
+    page_protocol: Option<&str>,
+    now_ms: u64,
+) -> String {
+    if active_host_id.is_empty() || active_host_id == LOCAL_HOST_ID {
+        return origin.to_owned();
+    }
+    let Some(host) = hosts.get(active_host_id, now_ms) else {
+        return origin.to_owned();
+    };
+    let https_page = page_protocol == Some("https:");
+    let hint_url = host
+        .network_hints
+        .iter()
+        .filter(|hint| !https_page || hint.route_url.starts_with("https://"))
+        .max_by_key(|hint| hint.last_success_at)
+        .map(|hint| hint.route_url.trim_end_matches('/').to_owned())
+        .filter(|url| !url.is_empty());
+    if let Some(url) = hint_url {
+        return url;
+    }
+    let pick = host
+        .routes
+        .iter()
+        .filter(|route| !https_page || route.url.starts_with("https://"))
+        .max_by_key(|route| route.last_seen_at)
+        .or_else(|| host.routes.first());
+    pick.map(|route| route.url.trim_end_matches('/').to_owned())
+        .filter(|url| !url.is_empty())
+        .unwrap_or_else(|| origin.to_owned())
+}
+
+/// Resolve the base URL the web client should connect to at boot: the restored saved host
+/// selected via the host switcher, or the page's own origin when no remote host is active.
+pub fn resolve_web_launch_base_url(origin: &str, page_protocol: Option<&str>, now_ms: u64) -> String {
+    let active_host_id = restored_active_host_id();
+    let hosts = load();
+    resolve_web_base_url(origin, &active_host_id, &hosts, page_protocol, now_ms)
+}
+
+pub(crate) fn persist_offline_host_upserts(host_id: &str, chats: &[OfflineCachedChat]) {
+    if host_id.is_empty() || host_id == LOCAL_HOST_ID || chats.is_empty() {
+        return;
+    }
+    let mut disk = load_offline_chats();
+    let mut changed = false;
+    for chat in chats {
+        if disk.upsert(host_id, chat.clone()) {
+            changed = true;
+        }
+    }
+    if changed {
+        save_offline_chats(&disk);
+    }
+}
+
+pub(crate) fn persist_offline_host_delete(host_id: &str) {
+    if host_id.is_empty() || host_id == LOCAL_HOST_ID {
+        return;
+    }
+    let mut disk = load_offline_chats();
+    if disk.delete_host(host_id) {
+        save_offline_chats(&disk);
+    }
 }
 
 pub(crate) fn save_offline_chats(cache: &OfflineChatCache) {
@@ -396,24 +487,23 @@ impl State {
         if host_id == LOCAL_HOST_ID || self.host_switcher.is_local_supervised {
             return;
         }
-        let mut changed = false;
+        let mut updates = Vec::new();
         for chat in &self.chats.list {
             let updated_at = (chat.last_activity_at.is_finite() && chat.last_activity_at > 0.0)
                 .then_some(chat.last_activity_at as u64);
-            self.offline_chats.upsert(
-                &host_id,
-                OfflineCachedChat {
-                    chat_id: chat.session_id.clone(),
-                    title: chat.label().to_owned(),
-                    updated_at,
-                    preview: String::new(),
-                    messages: Vec::new(),
-                },
-            );
-            changed = true;
+            let entry = OfflineCachedChat {
+                chat_id: chat.session_id.clone(),
+                title: chat.label().to_owned(),
+                updated_at,
+                preview: String::new(),
+                messages: Vec::new(),
+            };
+            if self.offline_chats.upsert(&host_id, entry.clone()) {
+                updates.push(entry);
+            }
         }
-        if changed {
-            save_offline_chats(&self.offline_chats);
+        if !updates.is_empty() {
+            persist_offline_host_upserts(&host_id, &updates);
         }
     }
 
@@ -427,8 +517,9 @@ impl State {
         }
         let now = crate::ids::now_ms() as u64;
         let cached = extract_offline_chat(session_id, payload, now);
-        self.offline_chats.upsert(&host_id, cached);
-        save_offline_chats(&self.offline_chats);
+        if self.offline_chats.upsert(&host_id, cached.clone()) {
+            persist_offline_host_upserts(&host_id, &[cached]);
+        }
     }
 
     /// Route racing turns on only for a saved host this device has already enrolled with.

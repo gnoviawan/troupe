@@ -51,12 +51,14 @@ pub struct OfflineChatCache {
 
 impl OfflineChatCache {
     /// Insert or update a cached chat under `host_id`. Local host chats are not stored here.
-    pub fn upsert(&mut self, host_id: &str, chat: OfflineCachedChat) {
+    /// Returns `true` when the cache actually changed.
+    pub fn upsert(&mut self, host_id: &str, chat: OfflineCachedChat) -> bool {
         if host_id.is_empty() || host_id == LOCAL_HOST_ID || chat.chat_id.is_empty() {
-            return;
+            return false;
         }
         let entry = self.hosts.entry(host_id.to_owned()).or_default();
         if let Some(existing) = entry.get_mut(&chat.chat_id) {
+            let before = existing.clone();
             if !chat.title.is_empty() {
                 existing.title = chat.title;
             }
@@ -69,9 +71,10 @@ impl OfflineChatCache {
             } else if !chat.preview.is_empty() {
                 existing.preview = chat.preview;
             }
-            return;
+            return *existing != before;
         }
         entry.insert(chat.chat_id.clone(), chat);
+        true
     }
 
     /// Cached chats for `host_id`, newest `updated_at` first (ties broken by `chat_id`).
@@ -116,6 +119,10 @@ fn extract_message_text(value: &Value) -> String {
     };
     let mut texts = Vec::new();
     for part in parts {
+        let block_type = part.get("type").and_then(Value::as_str);
+        if block_type.is_some_and(|kind| kind != "text") {
+            continue;
+        }
         if let Some(text) = part.get("text").and_then(Value::as_str) {
             texts.push(text);
         }
@@ -143,10 +150,15 @@ pub fn extract_offline_chat(chat_id: &str, payload: &Value, accessed: u64) -> Of
         for item in items {
             let role = match item.get("role").and_then(Value::as_str) {
                 Some("user") => CachedMessageRole::User,
-                Some("assistant") => CachedMessageRole::Assistant,
+                Some("agent" | "assistant") => CachedMessageRole::Assistant,
                 _ => continue,
             };
-            let Some(content) = item.get("content").map(extract_message_text).filter(|s| !s.is_empty()) else {
+            let Some(content) = item
+                .get("blocks")
+                .or_else(|| item.get("content"))
+                .map(extract_message_text)
+                .filter(|s| !s.is_empty())
+            else {
                 continue;
             };
             messages.push(CachedChatMessage { role, content });

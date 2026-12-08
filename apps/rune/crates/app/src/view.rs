@@ -100,6 +100,7 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
         return root.child(banded(screen, caption));
     }
     if let Some(screen) = crate::offline_host_view::offline_screen(s, t, phone, layer) {
+        crate::settings_view::build(s, t, phone, window, caption.titlebar, layer);
         return root.child(banded(screen, caption));
     }
     if let Route::NotFound(path) = &s.route {

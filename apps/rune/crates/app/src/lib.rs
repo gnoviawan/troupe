@@ -141,6 +141,7 @@ mod offline_host_view;
 #[cfg(test)]
 mod host_switcher_tests;
 mod remote_hosts;
+pub use remote_hosts::resolve_web_launch_base_url;
 mod remote_policy;
 mod first_run;
 mod first_run_view;

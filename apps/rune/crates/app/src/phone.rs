@@ -468,12 +468,11 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
                 }),
         )
         .child(new_chat);
-    let host_row = (!s.host_switcher.is_desktop).then(|| {
-        el().w_full()
-            .px(8.0)
-            .pb(4.0)
-            .child(crate::host_switcher_view::row_trigger(s, t, crate::host_switcher::DRAWER_TRIGGER_KEY))
-    });
+    let host_row = el()
+        .w_full()
+        .px(8.0)
+        .pb(4.0)
+        .child(crate::host_switcher_view::row_trigger(s, t, crate::host_switcher::DRAWER_TRIGGER_KEY));
     col()
         .key(DRAWER)
         .role("dialog")
@@ -481,7 +480,7 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .fill(c.background)
         .child(head)
-        .children(host_row)
+        .child(host_row)
         .child(tabs)
         .child(if terminals { el() } else { search })
         .child(

@@ -226,8 +226,23 @@ fn offline_host_shows_literal_banner_reconnect_state_and_cached_chats() {
     assert!(!rt.state.offline_host_reconnecting());
     assert!(texts(&rt).iter().any(|t| t == "Reconnect"));
 
-    // Successful reconnect clears the offline reconnect latch and reports Online even if
-    // the boot probe earlier reported NetworkError.
+    // Native pre-hydration automatic retry also exposes the offline screen with cached chats.
+    rt.update_if(|s, _| {
+        s.host_switcher.offline_reconnecting = false;
+        s.apply(client::ws::Output::Status(Status::Reconnecting { tries: 1, delay_s: 1.0 }));
+        true
+    });
+    rt.frame(0.016);
+    assert!(rt.state.is_offline_host_screen());
+    assert!(present(&rt, "offline-host-screen"));
+    assert!(texts(&rt).iter().any(|t| t == "Deploy pipeline"));
+
+    // Opening the switcher on the offline page then becoming Live closes the offline-anchored popover.
+    tap(&mut rt, crate::host_switcher::OFFLINE_TRIGGER_KEY);
+    assert!(present(&rt, "host-switcher-content"));
+
+    // Successful reconnect clears the offline reconnect latch, closes the offline-anchored
+    // switcher, and reports Online even if the boot probe earlier reported NetworkError.
     rt.update_if(|s, _| {
         s.first_run.auth = model::setup::AuthGate::NetworkError;
         s.apply(client::ws::Output::Status(Status::Live));
@@ -236,6 +251,7 @@ fn offline_host_shows_literal_banner_reconnect_state_and_cached_chats() {
     rt.frame(0.016);
     assert!(!rt.state.offline_host_reconnecting());
     assert!(!rt.state.is_offline_host_screen());
+    assert!(!present(&rt, "host-switcher-content"));
     assert_eq!(
         rt.state.resolve_host_reachability("host-alpha", false),
         HostReachability::Online

@@ -179,3 +179,68 @@ fn route_racing_turns_on_only_with_an_enrolled_device_credential() {
     assert_eq!(payload["clientInstanceId"], serde_json::json!("tab"));
     assert!(payload.get("token").is_none(), "the shared bearer token is never in a route payload");
 }
+
+#[test]
+fn build_switch_url_replaces_or_clears_troupe_host_id() {
+    assert_eq!(
+        super::build_switch_url("https://a.example/?foo=1&troupeHostId=host-a#chat", "host-b", true).as_deref(),
+        Some("https://a.example/?foo=1&troupeHostId=host-b#chat")
+    );
+    assert_eq!(
+        super::build_switch_url("https://a.example/?foo=1&troupeHostId=host-a#chat", "host-b", false).as_deref(),
+        Some("https://a.example/?foo=1#chat")
+    );
+    assert_eq!(
+        super::build_switch_url("https://a.example/?troupeHostId=host-a", "local", true).as_deref(),
+        Some("https://a.example/")
+    );
+}
+
+#[test]
+fn resolve_web_base_url_selects_saved_host_route_and_falls_back_to_origin() {
+    let mut hosts = model::remote::SavedHosts::default();
+    hosts
+        .upsert_host(
+            &auth_host(),
+            &[
+                lan(),
+                Route {
+                    url: "https://host-1.trycloudflare.com".into(),
+                    kind: RouteKind::Tunnel,
+                    source: RouteSource::Advertised,
+                },
+            ],
+            1_700_000_000_000,
+        )
+        .unwrap();
+    assert_eq!(
+        super::resolve_web_base_url(
+            "https://origin-a.example",
+            "host-1",
+            &hosts,
+            Some("https:"),
+            1_700_000_000_000,
+        ),
+        "https://host-1.trycloudflare.com"
+    );
+    assert_eq!(
+        super::resolve_web_base_url(
+            "https://origin-a.example",
+            "local",
+            &hosts,
+            Some("https:"),
+            1_700_000_000_000,
+        ),
+        "https://origin-a.example"
+    );
+    assert_eq!(
+        super::resolve_web_base_url(
+            "https://origin-a.example",
+            "missing-host",
+            &hosts,
+            Some("https:"),
+            1_700_000_000_000,
+        ),
+        "https://origin-a.example"
+    );
+}

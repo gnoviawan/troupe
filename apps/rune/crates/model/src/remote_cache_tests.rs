@@ -46,9 +46,15 @@ fn extract_offline_chat_reads_title_timestamp_and_messages() {
     let payload = json!({
         "metadata": { "title": "Deploy pipeline", "lastActivityAt": 1_700_000_000_000.0 },
         "messages": [
-            { "role": "user", "content": "Ship it" },
-            { "role": "assistant", "content": [{ "text": "Done." }] },
-            { "role": "system", "content": "ignored" }
+            { "role": "user", "blocks": [{ "type": "text", "text": "Ship it" }] },
+            {
+                "role": "agent",
+                "blocks": [
+                    { "type": "thought", "text": "internal scratchpad" },
+                    { "type": "text", "text": "Done." }
+                ]
+            },
+            { "role": "system", "blocks": [{ "type": "text", "text": "ignored" }] }
         ]
     });
     let chat = extract_offline_chat("chat-9", &payload, 1_000);
@@ -58,7 +64,13 @@ fn extract_offline_chat_reads_title_timestamp_and_messages() {
     assert_eq!(chat.preview, "Done.");
     assert_eq!(chat.messages.len(), 2);
     assert_eq!(chat.messages[0].role, CachedMessageRole::User);
+    assert_eq!(chat.messages[0].content, "Ship it");
     assert_eq!(chat.messages[1].role, CachedMessageRole::Assistant);
+    assert_eq!(chat.messages[1].content, "Done.");
+
+    let mut cache = OfflineChatCache::default();
+    assert!(cache.upsert("host-a", chat.clone()));
+    assert!(!cache.upsert("host-a", chat));
 }
 
 #[test]
