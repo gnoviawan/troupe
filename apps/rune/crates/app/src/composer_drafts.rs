@@ -159,6 +159,24 @@ impl State {
     /// Returns when the next write is due.
     pub(crate) fn composer_drafts_tick(&mut self) -> Option<f64> {
         let shown: Vec<Host> = self.composer.attach.shown.borrow().clone();
+        let mut mounted_now: std::collections::BTreeSet<Host> = self
+            .chats_open_anywhere()
+            .into_iter()
+            .map(Host::Chat)
+            .collect();
+        for host in &shown {
+            if matches!(host, Host::Chat(_)) {
+                mounted_now.insert(host.clone());
+            }
+        }
+        let prev_mounted = std::mem::replace(&mut self.composer.saved.mounted, mounted_now);
+        let unmounted: Vec<Host> = prev_mounted
+            .difference(&self.composer.saved.mounted)
+            .cloned()
+            .collect();
+        for host in &unmounted {
+            self.composer_unmount_seeded(host);
+        }
         let now = self.now;
         let mut next: Option<f64> = None;
         for host in shown {
@@ -322,11 +340,35 @@ impl State {
         }
     }
 
-    /// A message Edit seeded `host`: its draft is no longer saved (`seedNonce` set).
+    /// A message Edit seeded `host`: its draft is no longer saved (`seedNonce` set) for the
+    /// lifetime of this chat mount.
     pub(crate) fn composer_draft_seeded(&mut self, host: &Host) {
         let saved = self.composer.saved.by_host.entry(host.clone()).or_default();
         saved.seeded = true;
         saved.waiting = None;
+        if matches!(host, Host::Chat(_)) {
+            self.composer.saved.mounted.insert(host.clone());
+        }
+    }
+
+    /// Unmounting a chat panel (`AgentChatPanel` in React) drops its per-mount `seedNonce`
+    /// suppression and any unsent edit seed in memory so reopening the chat saves new drafts
+    /// again without leaking the edited message into storage.
+    pub(crate) fn composer_unmount_seeded(&mut self, host: &Host) {
+        if self
+            .composer
+            .saved
+            .by_host
+            .get(host)
+            .is_some_and(|s| s.seeded)
+        {
+            log::debug!(
+                "[composer] seeded chat unmounted; resetting draft suppression for {}",
+                host.key()
+            );
+            self.composer.saved.by_host.remove(host);
+            self.composer.drafts.remove(host);
+        }
     }
 
     /// A send with a skill pill whose path is unknown (a restored draft keeps only the name)

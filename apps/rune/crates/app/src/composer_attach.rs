@@ -64,6 +64,8 @@ pub struct AttachUi {
     pub last_host: Option<Host>,
     /// The composer whose field has focus now: a paste of files on the web lands only here.
     pub focused: Option<Host>,
+    /// Shared mirror of `focused` read synchronously at `paste` event time before async reads.
+    pub paste_target: Rc<RefCell<Option<Host>>>,
     /// The composers the last frame drew, in drawing order: a page drop only lands in one.
     pub shown: RefCell<Vec<Host>>,
     /// The temp files each chat's sent prompts link (`registerSessionTempFiles`): the agent
@@ -72,6 +74,12 @@ pub struct AttachUi {
     pub inbox: Rc<RefCell<Vec<Arrival>>>,
     /// Tests stage as the web does: no temp files.
     pub no_temp_files: bool,
+}
+
+/// Captures the composer focused when a web `paste` event fires, before async file reads run.
+#[cfg_attr(not(any(test, target_arch = "wasm32")), allow(dead_code))]
+pub fn capture_paste_host(target: &Rc<RefCell<Option<Host>>>) -> Option<Host> {
+    target.borrow().clone()
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -394,15 +402,24 @@ impl State {
         any
     }
 
-    /// Files pasted on the web go to the composer whose field has focus (the paste's own
-    /// target); a paste into any other field attaches nothing.
+    /// Files pasted on the web go to the composer whose field had focus when the paste fired
+    /// (`arrival.host`, captured before async `File.array_buffer()` reads); a paste into any
+    /// other field attaches nothing.
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     pub(crate) fn pasted_arrivals(&mut self, pasted: Vec<Arrival>) -> Vec<Arrival> {
         let mut out = Vec::new();
         for mut arrival in pasted {
-            match self.composer.attach.focused.clone() {
+            match arrival
+                .host
+                .take()
+                .or_else(|| self.composer.attach.focused.clone())
+            {
                 Some(host) => {
-                    log::info!("[composer] pasted {} file(s)", arrival.files.len());
+                    log::info!(
+                        "[composer] pasted {} file(s) into {}",
+                        arrival.files.len(),
+                        host.key()
+                    );
                     arrival.host = Some(host);
                     out.push(arrival);
                 }
@@ -430,13 +447,20 @@ impl State {
         shown.iter().find(|h| matches!(h, Host::Launcher(_))).or_else(|| shown.first()).cloned()
     }
 
-    /// The composer whose field has focus becomes the one last used (`tx.focused()`).
-    pub(crate) fn note_composer_focus(&mut self, focused: Option<&str>) {
-        let hit = focused.and_then(|focused| self.composer.attach.shown.borrow().iter().find(|h| focused == format!("{}-field", h.key())).cloned());
+    pub(crate) fn set_focused_composer(&mut self, hit: Option<Host>) {
         self.composer.attach.focused = hit.clone();
+        *self.composer.attach.paste_target.borrow_mut() = hit.clone();
+        #[cfg(target_arch = "wasm32")]
+        crate::composer_attach_web::set_focused(hit.clone());
         if let Some(host) = hit {
             self.composer.attach.last_host = Some(host);
         }
+    }
+
+    /// The composer whose field has focus becomes the one last used (`tx.focused()`).
+    pub(crate) fn note_composer_focus(&mut self, focused: Option<&str>) {
+        let hit = focused.and_then(|focused| self.composer.attach.shown.borrow().iter().find(|h| focused == format!("{}-field", h.key())).cloned());
+        self.set_focused_composer(hit);
     }
 
     /// A frame's bookkeeping: a locked composer shows no drop target, and the viewer closes
