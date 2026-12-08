@@ -10,6 +10,7 @@ import {
   SettingsCard,
   SettingsGroup
 } from '@/components/settings/SettingsGroup'
+import { useSettingsSectionVisible } from '@/components/settings/SettingsLayout'
 import { SettingsNotice } from '@/components/settings/SettingsNotice'
 import { type StatusTone, StatusWord } from '@/components/settings/StatusWord'
 import { Button } from '@/components/ui/button'
@@ -54,6 +55,7 @@ export interface DevicesSectionProps {
  */
 export function DevicesSection({ transport }: DevicesSectionProps = {}): React.JSX.Element {
   const isDesktop = isTauriContext()
+  const sectionVisible = useSettingsSectionVisible()
   const remotePolicy = useServerRemotePolicy()
   const effectivePolicy = remotePolicy === 'unresolved' ? 'unrestricted' : remotePolicy
   const {
@@ -71,6 +73,7 @@ export function DevicesSection({ transport }: DevicesSectionProps = {}): React.J
     reject,
     revoke
   } = useDeviceList({
+    enabled: sectionVisible,
     remotePolicy: effectivePolicy,
     transport
   })

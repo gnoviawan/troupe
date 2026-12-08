@@ -34,6 +34,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ServerQrPanel } from '@/components/ServerQrPanel'
 import { rowId } from '@/components/settings/row-id'
 import { SETTINGS_CARD_CLASS, SettingsGroup } from '@/components/settings/SettingsGroup'
+import { useSettingsSectionVisible } from '@/components/settings/SettingsLayout'
 import { SettingsNotice } from '@/components/settings/SettingsNotice'
 import { ServerSetupWizard } from '@/components/setup/ServerSetupWizard'
 import { Button } from '@/components/ui/button'
@@ -54,6 +55,7 @@ export function ServerSection(): React.JSX.Element | null {
 }
 
 function ServerSectionInner(): React.JSX.Element {
+  const sectionVisible = useSettingsSectionVisible()
   const [config, setConfig] = useState<ServerSetupAnswers | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -130,6 +132,7 @@ function ServerSectionInner(): React.JSX.Element {
           </p>
           <div id={rowId('server-qr')} className={cn('scroll-mt-4 px-4 py-3', SETTINGS_CARD_CLASS)}>
             <ServerQrPanel
+              enabled={sectionVisible}
               allowWrites={allowWrites}
               remotePolicy={remotePolicy === 'unresolved' ? 'off' : remotePolicy}
             />

@@ -254,6 +254,7 @@ export function useDevicePairing({
       const next = Math.max(0, expiresAt - Date.now())
       setRemainingMs(next)
       if (next <= 0) {
+        window.clearInterval(timer)
         setGeneration((n) => n + 1)
       }
     }
