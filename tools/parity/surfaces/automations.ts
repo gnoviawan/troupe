@@ -61,9 +61,8 @@ export const AUTOMATIONS: Surface[] = [
         [click(css('[data-testid="rf__node-trigger"]'))],
         see('Trigger', 'Runs', 'When you run it')
       ),
-      // React keeps the other run mode inside the Runs select. Clicking the
-      // current value opens it. Rune shows that value as a pill, and clicking
-      // it again leaves the trigger manual.
+      // Both clients keep the other run mode inside the Runs select. Clicking
+      // the current value opens it.
       step(
         'f-schedule',
         [click(txt('When you run it')), click(txt('On a schedule'))],

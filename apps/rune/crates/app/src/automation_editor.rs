@@ -79,6 +79,8 @@ pub struct EditorUi {
     pub step: crate::automation_step_fields::StepFields,
     /// The trigger inspector's Next runs preview.
     pub runs_preview: crate::automation_schedule::Preview,
+    /// The open Runs select, Schedule select, or Run at picker.
+    pub menu: Option<&'static str>,
     /// The open add menu's request (`adding`).
     pub adding: Option<AddRequest>,
     /// The add menu's "Search steps".
@@ -100,6 +102,7 @@ impl EditorUi {
             fields: Fields::default(),
             step: crate::automation_step_fields::StepFields::default(),
             runs_preview: crate::automation_schedule::Preview::default(),
+            menu: None,
             adding: None,
             add_query: rune::TextEdit::default(),
             dock_open: false,
@@ -273,6 +276,9 @@ impl State {
         let Some(editor) = self.automations.editor.as_mut() else {
             return;
         };
+        if editor.inspected != card {
+            editor.menu = None;
+        }
         let id = card.as_deref().unwrap_or("");
         editor.step = crate::automation_step_fields::load(&editor.draft, id);
         editor.fields = if id.is_empty() {
@@ -377,6 +383,23 @@ impl State {
                 }],
                 LayoutPatch::new(),
             );
+        }
+    }
+
+    pub fn automation_toggle_menu(&mut self, id: &'static str) {
+        let Some(editor) = self.automations.editor.as_mut() else {
+            return;
+        };
+        editor.menu = if editor.menu == Some(id) {
+            None
+        } else {
+            Some(id)
+        };
+    }
+
+    pub fn automation_close_menu(&mut self) {
+        if let Some(editor) = self.automations.editor.as_mut() {
+            editor.menu = None;
         }
     }
 

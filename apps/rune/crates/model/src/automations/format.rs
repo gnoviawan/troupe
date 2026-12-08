@@ -240,6 +240,41 @@ fn civil(days: i64) -> (i64, usize, i64) {
     (yoe + era * 400 + i64::from(m <= 2), m as usize, d)
 }
 
+/// A local wall-clock minute (`datetime-local` has no seconds).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LocalMinute {
+    pub year: i64,
+    pub month: u8,
+    pub day: u8,
+    pub hour: u8,
+    pub minute: u8,
+}
+
+/// The local minute of `ms` in the zone `offset_min` minutes from UTC.
+pub fn local_minute(ms: i64, offset_min: i64) -> LocalMinute {
+    let minutes = ms.div_euclid(60_000) + offset_min;
+    let days = minutes.div_euclid(1440);
+    let (year, month, day) = civil(days);
+    let of_day = minutes.rem_euclid(1440);
+    LocalMinute {
+        year,
+        month: month as u8,
+        day: day as u8,
+        hour: (of_day / 60) as u8,
+        minute: (of_day % 60) as u8,
+    }
+}
+
+/// The epoch milliseconds of a local minute, or `None` when that day is not in `month`.
+pub fn local_minute_ms(part: LocalMinute, offset_min: i64) -> Option<i64> {
+    if part.hour > 23 || part.minute > 59 {
+        return None;
+    }
+    let days = days_from_civil(part.year, part.month as usize, part.day as i64)?;
+    let utc = days * 1440 + part.hour as i64 * 60 + part.minute as i64 - offset_min;
+    Some(utc * 60_000)
+}
+
 /// `YYYY-MM-DDTHH:MM` in the zone `offset_min` minutes from UTC (`localInput` in
 /// `TriggerInspector.tsx`). Seconds are dropped, the same way a `datetime-local` field does.
 pub fn local_input(ms: i64, offset_min: i64) -> String {

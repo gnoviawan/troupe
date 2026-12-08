@@ -10,6 +10,7 @@ use rune::{El, Tx, col, row, text, text_input};
 use theme::Tokens;
 use troupe_flow::canvas::Selection;
 use ui::automations::glyph;
+use ui::overlay::Select;
 use ui::type_::{TEXT_SM, TEXT_XS, sans};
 use ui::{Button, ButtonSize, ButtonVariant, Input};
 
@@ -93,6 +94,44 @@ fn lens_c(s: &mut State) -> &mut rune::TextEdit {
     &mut fields(s).c
 }
 
+/// A labeled select (`ChoiceField`). `key` is also the open-menu id.
+fn kind_select(
+    t: &'static Tokens,
+    layer: &mut Vec<El>,
+    ed: &EditorUi,
+    phone: bool,
+    key: &'static str,
+    label: &str,
+    options: &[&str],
+    value: usize,
+    pick: impl Fn(&mut State, usize) + Clone + 'static,
+) -> El {
+    let c = &t.colors;
+    let select = Select::new(key, options)
+        .value(Some(value))
+        .label(label)
+        .width(if phone { 280.0 } else { 296.0 })
+        .wrap_options(true)
+        .touch(phone)
+        .open(ed.menu == Some(key))
+        .on_open(move |s: &mut State| s.automation_toggle_menu(key))
+        .on_pick(move |s: &mut State, index| {
+            s.automation_close_menu();
+            pick(s, index);
+        })
+        .on_close(|s: &mut State| s.automation_close_menu())
+        .build(t, layer);
+    col()
+        .w_full()
+        .gap(4.0)
+        .child(
+            text(label.to_owned())
+                .font(sans(12.0, 500.0, 16.0))
+                .color(c.muted_foreground),
+        )
+        .child(select)
+}
+
 /// A row of choices; the chosen one is the keycap.
 fn choices<T: Copy + PartialEq + 'static>(
     t: &Tokens,
@@ -135,7 +174,12 @@ fn inspected_id(s: &State) -> String {
         .unwrap_or_default()
 }
 
-pub(crate) fn inspector(t: &'static Tokens, ed: &EditorUi, phone: bool) -> Option<El> {
+pub(crate) fn inspector(
+    t: &'static Tokens,
+    ed: &EditorUi,
+    phone: bool,
+    layer: &mut Vec<El>,
+) -> Option<El> {
     let c = &t.colors;
     let id = ed.inspected.as_deref()?;
     let f = &ed.fields;
@@ -163,58 +207,54 @@ pub(crate) fn inspector(t: &'static Tokens, ed: &EditorUi, phone: bool) -> Optio
         } else {
             "schedule"
         };
-        let mut body = col()
-            .w_full()
-            .gap(12.0)
-            .child(
-                text("Runs".to_owned())
-                    .font(sans(12.0, 500.0, 16.0))
-                    .color(c.muted_foreground),
-            )
-            .child(choices(
-                t,
-                "automation-runs",
-                &[("manual", "When you run it"), ("schedule", "On a schedule")],
-                runs,
-                |s, picked| {
-                    let current = crate::automation_schedule::open_kind(s);
-                    if picked == "manual" {
-                        if current != "manual" {
-                            s.automation_set_trigger(Trigger::Manual);
-                        }
-                    } else if current == "manual" {
-                        s.automation_set_trigger(trigger_of("cron"));
+        let mut body = col().w_full().gap(12.0).child(kind_select(
+            t,
+            layer,
+            ed,
+            phone,
+            "automation-runs",
+            "Runs",
+            &["When you run it", "On a schedule"],
+            if runs == "manual" { 0 } else { 1 },
+            |s, index| {
+                let current = crate::automation_schedule::open_kind(s);
+                if index == 0 {
+                    if current != "manual" {
+                        s.automation_set_trigger(Trigger::Manual);
                     }
+                } else if current == "manual" {
+                    s.automation_set_trigger(trigger_of("cron"));
+                }
+            },
+        ));
+        if kind != "manual" {
+            let schedule_index = match kind {
+                "every" => 1,
+                "at" => 2,
+                _ => 0,
+            };
+            body = body.child(kind_select(
+                t,
+                layer,
+                ed,
+                phone,
+                "automation-schedule",
+                "Schedule",
+                &["Cron", "Every interval", "Once"],
+                schedule_index,
+                |s, index| {
+                    let picked = ["cron", "every", "at"][index];
+                    if crate::automation_schedule::open_kind(s) == picked {
+                        return;
+                    }
+                    let trigger = if picked == "at" {
+                        crate::automation_fields::trigger_at(crate::editor_host::epoch_ms())
+                    } else {
+                        trigger_of(picked)
+                    };
+                    s.automation_set_trigger(trigger);
                 },
             ));
-        if kind != "manual" {
-            body = body
-                .child(
-                    text("Schedule".to_owned())
-                        .font(sans(12.0, 500.0, 16.0))
-                        .color(c.muted_foreground),
-                )
-                .child(choices(
-                    t,
-                    "automation-schedule",
-                    &[
-                        ("cron", "Cron"),
-                        ("every", "Every interval"),
-                        ("at", "Once"),
-                    ],
-                    kind,
-                    |s, picked| {
-                        if crate::automation_schedule::open_kind(s) == picked {
-                            return;
-                        }
-                        let trigger = if picked == "at" {
-                            crate::automation_fields::trigger_at(crate::editor_host::epoch_ms())
-                        } else {
-                            trigger_of(picked)
-                        };
-                        s.automation_set_trigger(trigger);
-                    },
-                ));
         }
         match kind {
             "every" => {
@@ -251,14 +291,20 @@ pub(crate) fn inspector(t: &'static Tokens, ed: &EditorUi, phone: bool) -> Optio
                     ))
             }
             "at" => {
-                body = body.child(crate::automation_schedule::run_at(t, f)).child(
-                    crate::automation_schedule::next_runs(
+                body = body
+                    .child(crate::automation_schedule::run_at(
+                        t,
+                        &ed.draft.doc.trigger,
+                        ed.menu == Some("automation-run-at"),
+                        phone,
+                        layer,
+                    ))
+                    .child(crate::automation_schedule::next_runs(
                         t,
                         &ed.draft.doc.trigger,
                         f,
                         &ed.runs_preview,
-                    ),
-                )
+                    ))
             }
             _ => {
                 body = body.child(

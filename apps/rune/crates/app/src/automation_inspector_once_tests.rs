@@ -83,17 +83,17 @@ fn the_trigger_offers_once_and_previews_the_next_runs() {
     let mut rt = inspecting("trigger");
     for label in [
         "Runs",
-        "When you run it",
         "On a schedule",
         "Schedule",
         "Cron",
-        "Every interval",
-        "Once",
         "Next runs",
         "Checking…",
     ] {
         assert!(has(&rt, label), "missing {label}");
     }
+    tap(&mut rt, "automation-runs-trigger");
+    assert!(has(&rt, "When you run it"));
+    tap(&mut rt, "option1");
     let before = trigger_of(&rt);
 
     rt.update_if(|s, _| {
@@ -157,11 +157,14 @@ fn the_trigger_offers_once_and_previews_the_next_runs() {
     rt.frame(0.05);
     assert!(has(&rt, "unknown IANA timezone \"Nope\""));
 
-    tap(&mut rt, "automation-runs-On a schedule");
+    tap(&mut rt, "automation-runs-trigger");
+    tap(&mut rt, "option1");
     assert_eq!(trigger_of(&rt), before, "the current schedule stays");
 
     let at_before = crate::editor_host::epoch_ms();
-    tap(&mut rt, "automation-schedule-Once");
+    tap(&mut rt, "automation-schedule-trigger");
+    assert!(has(&rt, "Once"));
+    tap(&mut rt, "option2");
     let at_after = crate::editor_host::epoch_ms();
     match trigger_of(&rt) {
         Trigger::Schedule {
@@ -177,12 +180,14 @@ fn the_trigger_offers_once_and_previews_the_next_runs() {
     assert!(has(&rt, "Run at"));
     assert!(has(&rt, "Next runs"));
 
-    tap(&mut rt, "automation-runs-When you run it");
+    tap(&mut rt, "automation-runs-trigger");
+    tap(&mut rt, "option0");
     assert_eq!(trigger_of(&rt), Trigger::Manual);
     assert!(has(&rt, "Runs when you press Run now."));
     assert!(!has(&rt, "Once"));
 
-    tap(&mut rt, "automation-runs-On a schedule");
+    tap(&mut rt, "automation-runs-trigger");
+    tap(&mut rt, "option1");
     assert_eq!(
         trigger_of(&rt),
         Trigger::Schedule {

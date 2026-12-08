@@ -5,11 +5,11 @@ use client::http::HttpError;
 use model::automations::format::{self, format_date_time};
 use model::automations::routes::Call;
 use model::automations::{Schedule, TRIGGER, Trigger};
-use rune::{El, Tx, col, text};
+use rune::{El, col, text};
 use serde::Deserialize;
 use serde_json::Value;
 use theme::Tokens;
-use ui::Input;
+use ui::overlay::{DateTimeField, Minute};
 use ui::type_::{TEXT_XS, sans};
 
 use crate::State;
@@ -108,14 +108,30 @@ fn caption(t: &Tokens, label: &str) -> El {
         .color(t.colors.foreground)
 }
 
-/// The Run at field. Rune's input is text; the value is `localInput`'s `YYYY-MM-DDTHH:MM`.
-pub fn run_at(t: &'static Tokens, fields: &Fields) -> El {
+/// The Run at control: the same `datetime-local` field React uses, as a picker.
+pub fn run_at(
+    t: &'static Tokens,
+    trigger: &Trigger,
+    open: bool,
+    phone: bool,
+    layer: &mut Vec<El>,
+) -> El {
     let c = &t.colors;
-    let problem =
-        format::parse_local_input(fields.a.text.trim(), crate::automations_view::offset_min())
-            .is_none()
-            .then_some("Enter a date and time");
-    let mut field = col()
+    let at = match trigger {
+        Trigger::Schedule {
+            schedule: Schedule::At { at },
+        } => *at,
+        _ => 0,
+    };
+    let part = format::local_minute(at, crate::automations_view::offset_min());
+    let value = Minute {
+        year: part.year,
+        month: part.month,
+        day: part.day,
+        hour: part.hour,
+        minute: part.minute,
+    };
+    col()
         .w_full()
         .gap(4.0)
         .child(
@@ -124,27 +140,33 @@ pub fn run_at(t: &'static Tokens, fields: &Fields) -> El {
                 .color(c.muted_foreground),
         )
         .child(
-            Input::new(&fields.a)
+            DateTimeField::new("automation-run-at")
+                .value(value)
                 .label("Run at")
-                .placeholder("YYYY-MM-DDTHH:MM")
-                .invalid(problem.is_some())
-                .build(t)
-                .key("automation-run-at")
-                .on_edit(|s: &mut State| {
-                    &mut s
-                        .automations
-                        .editor
-                        .as_mut()
-                        .expect("the editor is open")
-                        .fields
-                        .a
+                .touch(phone)
+                .open(open)
+                .on_open(|s: &mut State| s.automation_toggle_menu("automation-run-at"))
+                .on_change(|s: &mut State, next: Minute| {
+                    let offset = crate::automations_view::offset_min();
+                    let Some(ms) = format::local_minute_ms(
+                        format::LocalMinute {
+                            year: next.year,
+                            month: next.month,
+                            day: next.day,
+                            hour: next.hour,
+                            minute: next.minute,
+                        },
+                        offset,
+                    ) else {
+                        return;
+                    };
+                    s.automation_set_trigger(Trigger::Schedule {
+                        schedule: Schedule::At { at: ms },
+                    });
                 })
-                .on_submit(|s: &mut State, _tx: &mut Tx| s.automation_commit_fields()),
-        );
-    if let Some(problem) = problem {
-        field = field.child(text(problem.to_owned()).font(TEXT_XS).color(c.destructive));
-    }
-    field
+                .on_close(|s: &mut State| s.automation_close_menu())
+                .build(t, layer),
+        )
 }
 
 /// Next runs for the schedule currently typed. A result for an older schedule stays up,
