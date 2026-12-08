@@ -138,12 +138,16 @@ export function consumeConnectSessionFragment(
   const params = new URLSearchParams(location.hash.slice(1))
   const token = params.get('connect_session')
   if (!token) return null
+  const fragmentUrl = params.get('connect_url')
   params.delete('connect_session')
+  params.delete('connect_url')
   const rest = params.toString()
   history.replaceState(null, '', `${location.pathname}${location.search}${rest ? `#${rest}` : ''}`)
   const existing = loadPersistedConnectSession()
   const next: ConnectPersistedSession = {
-    connectUrl: normalizeConnectServerUrl(connectUrlOverride ?? existing?.connectUrl),
+    connectUrl: normalizeConnectServerUrl(
+      connectUrlOverride ?? fragmentUrl ?? existing?.connectUrl
+    ),
     sessionToken: token,
     issuerPublicSpki: existing?.issuerPublicSpki ?? '',
     user: existing?.user ?? null
@@ -250,12 +254,53 @@ export async function fetchConnectMeta(connectUrl: string): Promise<ConnectMetaR
   return connectFetchJson<ConnectMetaReply>(connectUrl, '/v1/meta', { method: 'GET' })
 }
 
-export function buildGithubOAuthStartUrl(connectUrl: string, redirectUri?: string): string {
+export function buildGithubOAuthStartUrl(
+  connectUrl: string,
+  redirectUri?: string,
+  browserPollId?: string
+): string {
   const base = normalizeConnectServerUrl(connectUrl)
   const back = redirectUri ?? (typeof location !== 'undefined' ? location.href : '')
   const url = new URL(`${base}/v1/auth/github/start`)
   if (back) url.searchParams.set('redirect_uri', back)
+  if (browserPollId) url.searchParams.set('browser_poll', browserPollId)
   return url.toString()
+}
+
+export async function pollDesktopGithubSignIn(
+  connectUrl: string,
+  pollId: string,
+  timeoutMs = 240_000
+): Promise<{
+  session: ConnectPersistedSession
+  entitlement: ConnectEntitlement
+}> {
+  const normalizedUrl = normalizeConnectServerUrl(connectUrl)
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+    const data = await connectFetchJson<
+      | { status: 'pending' }
+      | {
+          status: 'authenticated'
+          sessionToken: string
+          issuerPublicSpki: string
+          user: ConnectUserSummary
+          entitlement: ConnectEntitlement
+        }
+    >(normalizedUrl, `/v1/auth/poll/${encodeURIComponent(pollId)}`, { method: 'GET' })
+    if (data.status === 'authenticated') {
+      const session: ConnectPersistedSession = {
+        connectUrl: normalizedUrl,
+        sessionToken: data.sessionToken,
+        issuerPublicSpki: data.issuerPublicSpki,
+        user: data.user
+      }
+      savePersistedConnectSession(session)
+      return { session, entitlement: data.entitlement }
+    }
+  }
+  throw new ConnectApiError('GitHub sign-in timed out in browser.', 'OAUTH_TIMEOUT')
 }
 
 export async function signInWithTokenOrDev(

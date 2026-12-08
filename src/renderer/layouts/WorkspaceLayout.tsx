@@ -4,6 +4,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { CanvasMountLayer } from '@/components/canvas/CanvasMountLayer'
 import { Onboarding } from '@/components/onboarding/Onboarding'
 import { useOnboardingGate } from '@/components/onboarding/onboarding-gate'
+import { HostedFleetLobby } from '@/components/settings/troupe-connect/HostedFleetLobby'
 import { ShellFrame } from '@/components/shell/ShellFrame'
 import { WebTokenGateScreen } from '@/components/WebTokenGateScreen'
 import { type NewTabActions, NewTabActionsProvider } from '@/components/workspace/new-tab-actions'
@@ -34,6 +35,7 @@ import { WorkspaceLoadingScreen } from '@/layouts/workspace-layout/WorkspaceLoad
 import { WorkspaceMain } from '@/layouts/workspace-layout/WorkspaceMain'
 import { WorkspaceModals } from '@/layouts/workspace-layout/WorkspaceModals'
 import { startCanvasGateway } from '@/lib/canvas-gateway'
+import { isHostedFleetLobbyActive } from '@/lib/troupe-connect/hosted-mode'
 import { useWebAuthGate } from '@/lib/web-auth-gate'
 import { isWorkspaceRoutePath } from '@/lib/workspace-route'
 import { useGitSheetStore } from '@/stores/git-sheet-store'
@@ -206,6 +208,13 @@ export default function WorkspaceLayout(): React.JSX.Element {
     closingTerminalIds: terminalClose.closingTerminalIds,
     closeTerminalTabByTabId: terminalClose.closeTerminalTabByTabId
   })
+
+  if (isHostedFleetLobbyActive()) {
+    if (webAuthGate.status === 'unauthorized') {
+      return <WebTokenGateScreen />
+    }
+    return <HostedFleetLobby />
+  }
 
   // Show loading state while projects are loading.
   if (!isLoaded) {

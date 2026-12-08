@@ -15,6 +15,7 @@ import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { logFrontendError } from '@/lib/log-api'
 import { buildGithubOAuthStartUrl, fetchConnectMeta } from '@/lib/troupe-connect/client'
+import { isHostedWebClient } from '@/lib/troupe-connect/hosted-mode'
 import { useTroupeConnectStore } from '@/lib/troupe-connect/store'
 import { satisfyWebAuthWithConnect, submitWebAuthToken, useWebAuthGate } from '@/lib/web-auth-gate'
 
@@ -103,57 +104,68 @@ export function WebTokenGateScreen(): React.JSX.Element {
             {connectBusy ? <Spinner size={16} decorative className="mr-2" /> : null}
             {connectBusy ? 'Signing in…' : 'Sign in with GitHub'}
           </Button>
-        </div>
-
-        <div className="flex items-center gap-3" aria-hidden="true">
-          <div className="h-[0.5px] flex-1 bg-border" />
-          <span className="text-xs text-muted-foreground">or</span>
-          <div className="h-[0.5px] flex-1 bg-border" />
-        </div>
-
-        <form
-          className="flex w-full flex-col gap-4"
-          onSubmit={(event) => {
-            void handleSubmit(event)
-          }}
-          aria-label="Server access token"
-        >
-          <div className="flex flex-col gap-1.5 text-center">
-            <h1 className="text-lg font-semibold text-foreground">Server access token required</h1>
-            <p className="text-sm text-muted-foreground">
-              This Troupe server requires a token. Paste the token from your bootstrap link or
-              server console.
-            </p>
-          </div>
-          <Input
-            type="password"
-            name="access-token"
-            value={token}
-            autoComplete="off"
-            autoCapitalize="off"
-            autoCorrect="off"
-            spellCheck={false}
-            enterKeyHint="go"
-            aria-label="Access token"
-            placeholder="Paste token"
-            onChange={(e) => setToken(e.target.value)}
-            disabled={gate.submitting || connectBusy}
-          />
-          {error ? (
-            <p role="alert" className="text-sm text-destructive">
+          {isHostedWebClient() && error ? (
+            <p role="alert" className="text-xs text-destructive">
               {error}
             </p>
           ) : null}
-          <Button
-            type="submit"
-            variant="secondary"
-            disabled={gate.submitting || connectBusy || gate.status === 'checking'}
-            className="pointer-coarse:h-11"
-          >
-            {gate.submitting ? <Spinner size={16} decorative className="mr-2" /> : null}
-            {gate.submitting ? 'Verifying…' : 'Continue'}
-          </Button>
-        </form>
+        </div>
+
+        {!isHostedWebClient() && (
+          <>
+            <div className="flex items-center gap-3" aria-hidden="true">
+              <div className="h-[0.5px] flex-1 bg-border" />
+              <span className="text-xs text-muted-foreground">or</span>
+              <div className="h-[0.5px] flex-1 bg-border" />
+            </div>
+
+            <form
+              className="flex w-full flex-col gap-4"
+              onSubmit={(event) => {
+                void handleSubmit(event)
+              }}
+              aria-label="Server access token"
+            >
+              <div className="flex flex-col gap-1.5 text-center">
+                <h1 className="text-lg font-semibold text-foreground">
+                  Server access token required
+                </h1>
+                <p className="text-sm text-muted-foreground">
+                  This Troupe server requires a token. Paste the token from your bootstrap link or
+                  server console.
+                </p>
+              </div>
+              <Input
+                type="password"
+                name="access-token"
+                value={token}
+                autoComplete="off"
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                enterKeyHint="go"
+                aria-label="Access token"
+                placeholder="Paste token"
+                onChange={(e) => setToken(e.target.value)}
+                disabled={gate.submitting || connectBusy}
+              />
+              {error ? (
+                <p role="alert" className="text-sm text-destructive">
+                  {error}
+                </p>
+              ) : null}
+              <Button
+                type="submit"
+                variant="secondary"
+                disabled={gate.submitting || connectBusy || gate.status === 'checking'}
+                className="pointer-coarse:h-11"
+              >
+                {gate.submitting ? <Spinner size={16} decorative className="mr-2" /> : null}
+                {gate.submitting ? 'Verifying…' : 'Continue'}
+              </Button>
+            </form>
+          </>
+        )}
       </div>
     </div>
   )

@@ -9,6 +9,7 @@ import { type DeviceChallenge, deviceSecurityState } from '../device-credential'
 import { activateAuthenticatedHost, getActiveHostId, switchHost } from '../host-context'
 import { isTauriContext } from '../tauri-runtime'
 import { hasConnectSession } from '../troupe-connect/client'
+import { isHostedFleetLobbyActive } from '../troupe-connect/hosted-mode'
 import { flagDeviceAuthenticated, flagDeviceWaiting } from '../web-auth-gate'
 /**
  * Web/server ACP transport (Story 1.6): the multiplexed `/ws` client —
@@ -708,6 +709,9 @@ export class WsAcpTransport implements AcpTransport {
     // Disposed first: a torn-down transport is a silent no-op, never a
     // rejection (matches the pre-halt contract for late callers).
     if (this.disposed) return
+    if (isHostedFleetLobbyActive()) {
+      throw new AcpTransportError('closed', 'no host selected')
+    }
     // Issue #907 (F3): while a token-class refusal is outstanding, the
     // channel is deliberately down — the token-entry screen is up and the
     // user has not yet submitted a (possibly new) token. Stay dormant: the

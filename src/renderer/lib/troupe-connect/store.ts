@@ -13,8 +13,11 @@
 import type { ConnectLinkStatus } from '@shared/types/generated/protocol'
 import { create } from 'zustand'
 import { savedHostsStore } from '@/lib/saved-hosts'
+import { openerApi } from '@/lib/tauri-opener-api'
+import { randomUUID } from '@/lib/uuid'
 import {
   approveHeadlessHostRequest,
+  buildGithubOAuthStartUrl,
   type ConnectApiError,
   type ConnectEntitlement,
   type ConnectMetaReply,
@@ -33,6 +36,7 @@ import {
   loadPersistedConnectSession,
   normalizeConnectServerUrl,
   type PendingHeadlessHostRequest,
+  pollDesktopGithubSignIn,
   savePersistedConnectSession,
   signInWithTokenOrDev,
   signOutFromConnect,
@@ -100,6 +104,7 @@ export interface TroupeConnectState {
   initialize: () => Promise<void>
   refresh: () => Promise<void>
   signInDevOrToken: (input: { githubToken?: string; devLogin?: string }) => Promise<boolean>
+  signInViaSystemBrowser: () => Promise<boolean>
   signOut: () => Promise<void>
   linkCurrentHost: (options?: {
     displayName?: string
@@ -288,6 +293,26 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
     set({ loading: true, error: null, quotaExceeded: null })
     try {
       const { session, entitlement } = await signInWithTokenOrDev(get().connectUrl, input)
+      set({ session, entitlement, loading: false })
+      await get().refresh()
+      return true
+    } catch (err) {
+      set({ loading: false, ...extractErrorState(err) })
+      return false
+    }
+  },
+
+  signInViaSystemBrowser: async () => {
+    set({ loading: true, error: null, quotaExceeded: null })
+    try {
+      const pollId = `${randomUUID()}-${randomUUID()}`
+      const startUrl = buildGithubOAuthStartUrl(get().connectUrl, undefined, pollId)
+      const opened = await openerApi.openUrlWithSystemBrowser(startUrl)
+      if (!opened.success) {
+        set({ loading: false, error: opened.error })
+        return false
+      }
+      const { session, entitlement } = await pollDesktopGithubSignIn(get().connectUrl, pollId)
       set({ session, entitlement, loading: false })
       await get().refresh()
       return true

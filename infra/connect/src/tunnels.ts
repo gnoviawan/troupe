@@ -1,5 +1,5 @@
 import { randomToken, sha256B64Url } from './crypto'
-import type { SqliteConnectStore } from './store'
+import type { ConnectStore } from './store-core'
 import { type ConnectConfig, IDLE_TUNNEL_REAP_MS, type ManagedTunnelAllocation } from './types'
 
 export interface TunnelProvider {
@@ -157,7 +157,7 @@ export function createTunnelProvider(config: ConnectConfig): TunnelProvider {
 }
 
 export async function reapIdleTunnels(
-  store: SqliteConnectStore,
+  store: ConnectStore,
   tunnels: TunnelProvider,
   nowMs: number,
   idleThresholdMs = IDLE_TUNNEL_REAP_MS

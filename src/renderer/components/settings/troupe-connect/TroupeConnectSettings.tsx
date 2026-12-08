@@ -3,6 +3,7 @@ import { ChevronRight, Monitor, RefreshCw } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { getActiveHostId, switchHost } from '@/lib/host-context'
+import { isTauriContext } from '@/lib/tauri-runtime'
 import { buildGithubOAuthStartUrl } from '@/lib/troupe-connect/client'
 import { useTroupeConnectStore } from '@/lib/troupe-connect/store'
 import { cn } from '@/lib/utils'
@@ -30,6 +31,7 @@ export function TroupeConnectSettings(): React.JSX.Element {
     refresh,
     setConnectUrl,
     signInDevOrToken,
+    signInViaSystemBrowser,
     signOut,
     linkCurrentHost,
     unlinkCurrentHost,
@@ -71,6 +73,10 @@ export function TroupeConnectSettings(): React.JSX.Element {
   const handlePrimarySignIn = (): void => {
     if (meta?.devAuthEnabled) {
       void signInDevOrToken({ devLogin: devLoginDraft.trim() || 'gnoviawan' })
+      return
+    }
+    if (isTauriContext()) {
+      void signInViaSystemBrowser()
       return
     }
     if (typeof window !== 'undefined') {

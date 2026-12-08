@@ -11,8 +11,9 @@ import {
   verifyP256Transcript
 } from './crypto'
 import { listUserGithubRepos, mintEphemeralRepoCloneToken } from './github'
+import { handleBrowserPollClaim, handleGithubOAuthCallback, handleGithubOAuthStart } from './oauth'
 import type { RelayRoomHub } from './relay-room'
-import { HostLimitExceededError, type SqliteConnectStore } from './store'
+import { type ConnectStore, HostLimitExceededError } from './store-core'
 import type { TunnelProvider } from './tunnels'
 import {
   type AdvertisedRouteRecord,
@@ -28,29 +29,35 @@ import {
 
 export interface ConnectRuntime {
   config: ConnectConfig
-  store: SqliteConnectStore
+  store: ConnectStore
   tunnels: TunnelProvider
   relayHub: RelayRoomHub
   issuerPrivatePkcs8: string
   issuerPublicSpki: string
+  isHostRelayOnline?: (hostId: string) => Promise<boolean> | boolean
   now?: () => number
   fetchImpl?: typeof fetch
 }
 
 export async function createConnectRuntime(input: {
   config: ConnectConfig
-  store: SqliteConnectStore
+  store: ConnectStore
   tunnels: TunnelProvider
   relayHub: RelayRoomHub
+  isHostRelayOnline?: (hostId: string) => Promise<boolean> | boolean
   now?: () => number
   fetchImpl?: typeof fetch
 }): Promise<ConnectRuntime> {
-  let issuerPrivatePkcs8 = input.config.issuerPrivateKeyPkcs8
-  let issuerPublicSpki = input.config.issuerPublicKeySpki
+  let issuerPrivatePkcs8 =
+    input.config.issuerPrivateKeyPkcs8 || input.store.getMeta('issuer_private_pkcs8') || undefined
+  let issuerPublicSpki =
+    input.config.issuerPublicKeySpki || input.store.getMeta('issuer_public_spki') || undefined
   if (!issuerPrivatePkcs8 || !issuerPublicSpki) {
     const generated = await generateP256KeyPair()
     issuerPrivatePkcs8 = generated.privatePkcs8
     issuerPublicSpki = generated.publicSpki
+    input.store.setMeta('issuer_private_pkcs8', issuerPrivatePkcs8)
+    input.store.setMeta('issuer_public_spki', issuerPublicSpki)
   }
   return {
     ...input,
@@ -135,77 +142,22 @@ export async function handleConnectHttp(rt: ConnectRuntime, request: Request): P
 
   // GitHub OAuth browser redirect start
   if (request.method === 'GET' && path === '/v1/auth/github/start') {
-    if (!rt.config.githubClientId) {
-      return jsonResponse(request, 400, {
-        error: 'GitHub OAuth client ID not configured on this Connect server',
-        code: 'GITHUB_OAUTH_NOT_CONFIGURED'
-      })
-    }
-    const redirectBack = url.searchParams.get('redirect_uri') || rt.config.appPublicUrl
-    const state = btoa(JSON.stringify({ redirectBack, nonce: randomToken(12) }))
-    const ghUrl = new URL('https://github.com/login/oauth/authorize')
-    ghUrl.searchParams.set('client_id', rt.config.githubClientId)
-    ghUrl.searchParams.set('scope', 'read:user repo')
-    ghUrl.searchParams.set('state', state)
-    ghUrl.searchParams.set('redirect_uri', `${rt.config.connectPublicUrl}/v1/auth/github/callback`)
-    return Response.redirect(ghUrl.toString(), 302)
+    return handleGithubOAuthStart(rt, url, (status, body) => jsonResponse(request, status, body))
   }
 
   // GitHub OAuth callback
   if (request.method === 'GET' && path === '/v1/auth/github/callback') {
-    const code = url.searchParams.get('code')
-    const stateRaw = url.searchParams.get('state')
-    if (!code || !rt.config.githubClientId || !rt.config.githubClientSecret) {
-      return jsonResponse(request, 400, { error: 'Missing OAuth code', code: 'OAUTH_FAILED' })
-    }
-    const fetcher = rt.fetchImpl ?? fetch
-    const tokRes = await fetcher('https://github.com/login/oauth/access_token', {
-      method: 'POST',
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        client_id: rt.config.githubClientId,
-        client_secret: rt.config.githubClientSecret,
-        code
-      })
-    })
-    const tokData = (await tokRes.json()) as { access_token?: string }
-    if (!tokData.access_token) {
-      return jsonResponse(request, 401, {
-        error: 'GitHub token exchange failed',
-        code: 'OAUTH_FAILED'
-      })
-    }
-    const userRes = await fetcher('https://api.github.com/user', {
-      headers: {
-        Authorization: `Bearer ${tokData.access_token}`,
-        Accept: 'application/vnd.github+json',
-        'User-Agent': 'Troupe-Connect/0.1'
-      }
-    })
-    const ghUser = (await userRes.json()) as { id: number; login: string; avatar_url?: string }
-    rt.store.upsertUser({
-      githubUserId: ghUser.id,
-      githubLogin: ghUser.login,
-      avatarUrl: ghUser.avatar_url ?? null,
-      githubAccessToken: tokData.access_token,
-      nowMs,
-      defaultMaxHosts: rt.config.defaultMaxHosts
-    })
-    const sessionToken = `tcs_${randomToken(32)}`
-    rt.store.createSession(sessionToken, ghUser.id, nowMs, SESSION_TTL_MS)
+    return handleGithubOAuthCallback(rt, url, nowMs, (status, body) =>
+      jsonResponse(request, status, body)
+    )
+  }
 
-    let redirectBack = rt.config.appPublicUrl
-    if (stateRaw) {
-      try {
-        const parsed = JSON.parse(atob(stateRaw)) as { redirectBack?: string }
-        if (parsed.redirectBack) redirectBack = parsed.redirectBack
-      } catch {
-        // ignore
-      }
-    }
-    const dest = new URL(redirectBack)
-    dest.hash = `connect_session=${encodeURIComponent(sessionToken)}`
-    return Response.redirect(dest.toString(), 302)
+  // Desktop system-browser OAuth poll claim
+  if (request.method === 'GET' && path.startsWith('/v1/auth/poll/')) {
+    const pollId = decodeURIComponent(path.slice('/v1/auth/poll/'.length))
+    return handleBrowserPollClaim(rt, pollId, nowMs, (status, body) =>
+      jsonResponse(request, status, body)
+    )
   }
 
   // Exchange an existing GitHub token (or 1-click dev sign-in when enableDevAuth=true)
@@ -308,42 +260,47 @@ export async function handleConnectHttp(rt: ConnectRuntime, request: Request): P
     const user = requireSessionUser(rt, request, nowMs)
     if (!user) return jsonResponse(request, 401, { error: 'Unauthorized', code: 'UNAUTHORIZED' })
     const entitlement = rt.store.getEntitlement(user.githubUserId, rt.config.defaultMaxHosts)
-    const hosts = rt.store.listHostsForUser(user.githubUserId).map((h) => {
-      const relayOnline = rt.relayHub.isHostConnected(h.hostId)
-      const online = relayOnline || nowMs - h.lastSeenAtMs <= HOST_ONLINE_WINDOW_MS
-      const routes: AdvertisedRouteRecord[] = []
-      if (!h.e2eeOnly) {
-        for (const r of h.routes) routes.push(r)
-        if (h.managedHostname) {
-          routes.push({
-            url: `https://${h.managedHostname}`,
-            kind: 'tunnel',
-            source: 'advertised'
-          })
+    const rawHosts = rt.store.listHostsForUser(user.githubUserId)
+    const hosts = await Promise.all(
+      rawHosts.map(async (h) => {
+        const relayOnline = rt.isHostRelayOnline
+          ? await rt.isHostRelayOnline(h.hostId)
+          : rt.relayHub.isHostConnected(h.hostId)
+        const online = relayOnline || nowMs - h.lastSeenAtMs <= HOST_ONLINE_WINDOW_MS
+        const routes: AdvertisedRouteRecord[] = []
+        if (!h.e2eeOnly) {
+          for (const r of h.routes) routes.push(r)
+          if (h.managedHostname) {
+            routes.push({
+              url: `https://${h.managedHostname}`,
+              kind: 'tunnel',
+              source: 'advertised'
+            })
+          }
+        } else {
+          for (const r of h.routes) {
+            if (r.kind === 'lan' || r.kind === 'tailnet') routes.push(r)
+          }
         }
-      } else {
-        for (const r of h.routes) {
-          if (r.kind === 'lan' || r.kind === 'tailnet') routes.push(r)
+        routes.push({
+          url: rt.config.connectPublicUrl,
+          kind: 'relay',
+          source: 'advertised'
+        })
+        return {
+          hostId: h.hostId,
+          displayName: h.displayName,
+          publicSpki: h.publicSpki,
+          e2eeOnly: h.e2eeOnly,
+          online,
+          relayConnected: relayOnline,
+          lastSeenAtMs: h.lastSeenAtMs,
+          managedHostname: h.e2eeOnly ? null : h.managedHostname,
+          routes,
+          repos: h.repos
         }
-      }
-      routes.push({
-        url: rt.config.connectPublicUrl,
-        kind: 'relay',
-        source: 'advertised'
       })
-      return {
-        hostId: h.hostId,
-        displayName: h.displayName,
-        publicSpki: h.publicSpki,
-        e2eeOnly: h.e2eeOnly,
-        online,
-        relayConnected: relayOnline,
-        lastSeenAtMs: h.lastSeenAtMs,
-        managedHostname: h.e2eeOnly ? null : h.managedHostname,
-        routes,
-        repos: h.repos
-      }
-    })
+    )
     const pendingRequests = rt.store
       .listPendingRequestsForLogin(user.githubLogin, nowMs)
       .map((req) => ({

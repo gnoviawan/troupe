@@ -33,6 +33,7 @@ import { useSyncExternalStore } from 'react'
 import { getJson } from './ipc/http'
 import { logFrontendError } from './log-api'
 import { isTauriContext } from './tauri-runtime'
+import { isHostedFleetLobbyActive } from './troupe-connect/hosted-mode'
 import { setWebAuthToken } from './web-auth-token'
 
 function hasStoredConnectSession(): boolean {
@@ -125,6 +126,10 @@ export function flagWebAuthUnauthorized(source: string): void {
 export function checkWebAuthGate(): void {
   if (initialDevicePairing || hasStoredConnectSession()) {
     setState({ status: 'ok' })
+    return
+  }
+  if (isHostedFleetLobbyActive()) {
+    setState({ status: 'unauthorized' })
     return
   }
   if (isTauriContext()) {
