@@ -1,0 +1,79 @@
+//! The Rust indexes hold React's entries, in React's order, with React's words.
+
+use super::{APP, PROJECT, app, project};
+use crate::settings::search::{Entry, Runtime, search};
+
+/// `(categoryId, label, description, keywords)` of each entry in the TS array after `marker`.
+fn react_entries(file: &str, marker: &str) -> Vec<(String, String, String, Vec<String>)> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../src/renderer/pages").join(file);
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let list = text.split(marker).nth(1).expect("the index");
+    let list = list.split("\n]").next().expect("its end");
+    let quoted = |s: &str| -> Vec<String> { s.split('\'').skip(1).step_by(2).map(str::to_owned).collect() };
+    let field = |block: &str, name: &str| -> String {
+        block
+            .lines()
+            .find_map(|l| l.trim().strip_prefix(name))
+            .map(|rest| quoted(rest).into_iter().next().unwrap_or_default())
+            .unwrap_or_default()
+    };
+    list.split("categoryId:")
+        .skip(1)
+        .map(|block| {
+            let block = format!("categoryId:{block}");
+            let keywords = block
+                .split("keywords: [")
+                .nth(1)
+                .map(|k| quoted(k.split(']').next().unwrap_or_default()))
+                .unwrap_or_default();
+            (field(&block, "categoryId:"), field(&block, "label:"), field(&block, "description:"), keywords)
+        })
+        .collect()
+}
+
+fn ours(index: &[Entry]) -> Vec<(String, String, String, Vec<String>)> {
+    index
+        .iter()
+        .map(|e| (e.page.to_owned(), e.label.to_owned(), e.description.to_owned(), e.keywords.iter().map(|k| (*k).to_owned()).collect()))
+        .collect()
+}
+
+#[test]
+fn the_app_index_is_reacts() {
+    assert_eq!(ours(&APP), react_entries("app-preferences/search-index.ts", "APP_PREF_SEARCH_INDEX: SettingsSearchEntry[] = ["));
+}
+
+#[test]
+fn the_project_index_is_reacts() {
+    assert_eq!(ours(&PROJECT), react_entries("project-settings/categories.tsx", "PROJECT_SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = ["));
+}
+
+#[test]
+fn each_runtime_lists_only_the_rows_it_draws() {
+    let labels = |web| app(web).into_iter().map(|e| e.label).collect::<Vec<_>>();
+    let desktop = labels(false);
+    let web = labels(true);
+    for only_desktop in ["Open links in", "Check for updates", "Release channel", "Check for updates automatically"] {
+        assert!(desktop.contains(&only_desktop) && !web.contains(&only_desktop), "{only_desktop}");
+    }
+    for only_web in ["Connect another device", "Tunnel address", "Server", "Server version"] {
+        assert!(web.contains(&only_web) && !desktop.contains(&only_web), "{only_web}");
+    }
+    assert!(!desktop.contains(&"Translucent sidebar") && !web.contains(&"Translucent sidebar"));
+    assert_eq!(APP.iter().filter(|e| e.runtime == Runtime::Any).count() + 4, desktop.len());
+    assert_eq!(project().len(), PROJECT.len());
+}
+
+#[test]
+fn rows_inside_a_closed_disclosure_name_it() {
+    let reveal = |label: &str| APP.iter().find(|e| e.label == label).and_then(|e| e.reveal);
+    assert_eq!(reveal("Scrollback"), Some("terminal-advanced"));
+    assert_eq!(reveal("Longest one answer"), Some("agents-limits"));
+    assert_eq!(reveal("Font size"), None);
+}
+
+#[test]
+fn font_finds_the_terminal_font_size_first() {
+    let hits = search("font size", &app(true));
+    assert_eq!((hits[0].entry.page, hits[0].entry.label), ("terminal", "Font size"));
+}

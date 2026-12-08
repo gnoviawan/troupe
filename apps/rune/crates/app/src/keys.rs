@@ -182,7 +182,7 @@ impl State {
         self.save_shortcuts();
     }
 
-    fn reset_shortcut(&mut self, id: &str) {
+    pub(crate) fn reset_shortcut(&mut self, id: &str) {
         shortcuts::step(&mut self.shortcuts, Event::ResetShortcut(id.to_owned()));
         self.save_shortcuts();
     }

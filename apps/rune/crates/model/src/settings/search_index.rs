@@ -1,0 +1,326 @@
+//! The Settings search indexes: App Preferences (`pages/app-preferences/search-index.ts`) and a
+//! project's settings (`PROJECT_SETTINGS_SEARCH_INDEX` in `pages/project-settings/categories.tsx`).
+//! Labels, descriptions and keywords are React's, in its order (`search_index_tests.rs` checks);
+//! each anchor is the key of the row this client draws for that setting.
+
+use super::search::{Entry, Runtime};
+
+const fn e(page: &'static str, label: &'static str, description: &'static str, keywords: &'static [&'static str], anchor: Option<&'static str>) -> Entry {
+    Entry {
+        page,
+        label,
+        description,
+        keywords,
+        anchor,
+        reveal: None,
+        runtime: Runtime::Any,
+    }
+}
+
+const fn on(entry: Entry, runtime: Runtime) -> Entry {
+    Entry { runtime, ..entry }
+}
+
+/// The row sits in the closed disclosure `id`.
+const fn inside(entry: Entry, id: &'static str) -> Entry {
+    Entry { reveal: Some(id), ..entry }
+}
+
+pub const APP: [Entry; 57] = [
+    // Troupe MCP
+    e(
+        "troupe-mcp",
+        "Let other AI apps use Troupe",
+        "Turn Troupe MCP on so Claude Code, Cursor or ChatGPT can start and watch chats.",
+        &["troupe mcp", "mcp", "connector", "claude code", "cursor", "chatgpt", "codex", "external ai", "remote control"],
+        Some("setting-troupe-mcp-enabled"),
+    ),
+    e(
+        "troupe-mcp",
+        "Let connected AI answer permission requests",
+        "A connected AI can approve edits and commands for you.",
+        &["troupe mcp", "approval", "permission", "approve", "external ai"],
+        Some("setting-troupe-mcp-approvals"),
+    ),
+    e(
+        "troupe-mcp",
+        "Connected AI",
+        "Which AI apps used Troupe MCP, and what they did.",
+        &["troupe mcp", "connected", "clients", "activity", "who is connected"],
+        Some("troupe-mcp-clients"),
+    ),
+    e(
+        "troupe-mcp",
+        "Connect your AI",
+        "One prompt that connects any AI app to Troupe.",
+        &["troupe mcp", "connect", "prompt", "setup", "helper", "url"],
+        Some("troupe-mcp-connect"),
+    ),
+    // Preferences
+    e("preferences", "Theme", "Pick the colors for the whole app.", &["theme", "color theme", "dark", "light", "appearance", "colors"], Some("color-theme")),
+    e("preferences", "Interface zoom", "Make everything larger or smaller (50–300%).", &["ui zoom", "zoom", "interface scale", "window zoom", "magnify"], Some("ui-zoom-row")),
+    on(
+        e(
+            "preferences",
+            "Translucent sidebar",
+            "Show the desktop through the project sidebar (macOS).",
+            &["translucent", "transparent", "vibrancy", "glass", "blur", "sidebar", "appearance"],
+            None,
+        ),
+        Runtime::Translucent,
+    ),
+    e("preferences", "Notify when a terminal agent finishes", "Notify when a long-running terminal tab goes quiet.", &["notification", "terminal", "idle", "agent"], Some("notify-terminal-idle")),
+    e("preferences", "Notify when an agent chat turn finishes", "Notify when an agent chat turn ends and nothing is queued.", &["notification", "chat", "finished", "agent"], Some("notify-turn-finished")),
+    e("preferences", "Notify when an agent chat needs you", "Notify when an agent waits for your approval or an answer.", &["notification", "approval", "permission", "question"], Some("notify-needs-you")),
+    on(
+        e("preferences", "Open links in", "Where links in chats, terminals, Markdown and files open.", &["url", "links", "browser", "open", "default browser"], Some("link-open-mode")),
+        Runtime::Desktop,
+    ),
+    e("preferences", "Auto save", "Save editor files after you stop typing, and how soon.", &["editor", "autosave", "auto save", "save", "delay", "timeout"], Some("editor-auto-save")),
+    e("preferences", "Default project color", "New projects start with this color.", &["theme", "appearance", "color", "new project"], Some("default-project-color")),
+    // Terminal
+    e("terminal", "Font size", "Terminal text size.", &["text size", "zoom"], Some("terminal-font-size-row")),
+    e("terminal", "Default shell", "Set the default shell for new terminals.", &["bash", "zsh", "powershell", "fish"], Some("default-shell")),
+    e("terminal", "Screen reader mode", "Make terminal output readable by screen readers.", &["accessibility", "a11y", "talkback", "voiceover", "nvda"], Some("terminal-screen-reader-mode")),
+    inside(e("terminal", "Renderer", "GPU-accelerated rendering for terminal output.", &["webgl", "dom", "gpu"], Some("terminal-renderer")), "terminal-advanced"),
+    inside(e("terminal", "Scrollback", "Number of lines to keep in terminal history.", &["history", "lines", "memory", "buffer"], Some("terminal-scrollback")), "terminal-advanced"),
+    inside(
+        e("terminal", "Automatic completion refresh", "Updates command suggestions while you type.", &["completion", "suggestions", "tab", "autocomplete"], Some("terminal-automatic-completion-refresh")),
+        "terminal-advanced",
+    ),
+    e(
+        "terminal-profiles",
+        "Terminal profiles",
+        "Save a shell with arguments, start folder and environment variables.",
+        &["profile", "preset", "shell", "env", "environment", "cwd", "folder", "arguments"],
+        None,
+    ),
+    // Agents
+    e(
+        "provider",
+        "Accounts",
+        "Add accounts, sign in, and choose the default account for each agent.",
+        &["provider", "account", "claude", "codex", "antigravity", "login", "sign in", "subscription", "switch"],
+        None,
+    ),
+    e("provider", "Usage and limits", "See how much of each limit every account has used.", &["usage", "limit", "rate limit", "quota", "reset"], None),
+    e("ai-agents", "Available agents", "View ACP agent availability and warm/auth status.", &["acp", "agent", "coding assistant"], Some("settings-available-agents")),
+    e("ai-agents", "Close idle chats after", "How long a chat stays open after you leave it.", &["timeout", "session closed", "idle", "keep idle chats", "leave chat"], Some("agent-idle-window")),
+    e("ai-agents", "Suggest automations from repeated chats", "Offer to schedule something you ask on several days.", &["automation", "schedule", "repeat", "suggestion", "recurring"], Some("suggest-automations")),
+    inside(e("ai-agents", "If an answer goes quiet", "Cancel an answer that stops sending updates.", &["timeout", "idle", "silent", "turn"], Some("acpTurnIdleTimeoutSecs")), "agents-limits"),
+    inside(e("ai-agents", "Longest one answer", "Stop an answer that is still writing.", &["timeout", "turn", "long answer"], Some("acpTurnTimeoutSecs")), "agents-limits"),
+    inside(e("ai-agents", "Start a new chat", "How long to wait for an agent to start.", &["timeout", "new chat", "start"], Some("acpSessionNewTimeoutSecs")), "agents-limits"),
+    inside(e("ai-agents", "Open a saved chat", "How long to wait to open a saved chat.", &["timeout", "resume", "reopen", "history"], Some("acpSessionReopenTimeoutSecs")), "agents-limits"),
+    e(
+        "subagents",
+        "Let agents start other agents",
+        "An agent chat can hand parts of a task to your other installed agents.",
+        &["subagent", "sub-agent", "delegate", "orchestrator", "codex", "gemini", "child agent"],
+        Some("subagent-enabled"),
+    ),
+    e("subagents", "Max running sub-agents", "Per chat. Extra starts are refused until one finishes.", &["subagent", "sub-agent", "limit", "parallel", "capacity"], Some("subagent-max-running")),
+    e("subagents", "Max depth", "How many levels of sub-agents can start their own sub-agents.", &["subagent", "sub-agent", "depth", "nesting", "levels"], Some("subagent-max-depth")),
+    e(
+        "subagents",
+        "Sub-agent profiles",
+        "Each profile runs one agent with its own model, thinking level, mode and note.",
+        &["subagent", "sub-agent", "profile", "model", "thinking", "effort", "mode", "note"],
+        Some("subagent-profiles"),
+    ),
+    e(
+        "subagents",
+        "Sub-agent approvals",
+        "Answer permission prompts in the chat, or let Troupe allow them.",
+        &["subagent", "sub-agent", "approvals", "allow", "bypass", "permissions", "auto"],
+        Some("subagent-profiles"),
+    ),
+    e("skills", "Skills", "See skills installed for every project and for the open project.", &["skill", "agents", "SKILL.md", "slash"], None),
+    e(
+        "mcp-servers",
+        "MCP servers",
+        "Manage global stdio, HTTP, and SSE servers, or browse the MCP catalog.",
+        &["mcp", "model context protocol", "stdio", "http", "sse", "catalog", "registry", "browse", "discover", "marketplace", "connector"],
+        None,
+    ),
+    e(
+        "browser",
+        "Shared agent profile",
+        "Keep agent logins between chats, in every project.",
+        &["browser", "profile", "cookies", "login", "sign in", "incognito", "logged out"],
+        Some("browser-shared-profile"),
+    ),
+    e(
+        "browser",
+        "Ask before opening new sites",
+        "Off: agents open public sites and devices on your local network without asking.",
+        &["browser", "site", "website", "open", "navigate", "prompt", "ask", "allow", "local network", "lan", "device", "automation"],
+        Some("browser-site-prompt"),
+    ),
+    e(
+        "browser",
+        "Ask before an agent submits a password",
+        "Have agents ask you before they sign in to a site.",
+        &["browser", "password", "sign in", "login", "prompt", "ask", "automation"],
+        Some("browser-password-prompt"),
+    ),
+    e("browser", "Clear agent profile", "Delete the shared agent profile logins and site data.", &["browser", "cookies", "sign out", "logins", "wipe", "reset"], Some("browser-clear")),
+    e(
+        "browser",
+        "Pre-approved actions in every project",
+        "Actions agents may take on the shared agent profile without asking.",
+        &["browser", "upload", "download", "approve", "automation"],
+        Some("browser-app-preapprovals"),
+    ),
+    e(
+        "comu",
+        "Enable Computer Use (Troupe Comu)",
+        "Let agents inspect and operate native desktop apps on this machine.",
+        &["comu", "computer use", "desktop", "native apps", "automation", "os permissions", "screen recording"],
+        Some("settings-comu-enabled"),
+    ),
+    e(
+        "comu",
+        "Show virtual agent cursor",
+        "Draw a click-through agent cursor badge while an agent drives desktop apps.",
+        &["comu", "computer use", "cursor", "overlay", "badge", "pointer"],
+        Some("settings-comu-cursor"),
+    ),
+    e(
+        "comu",
+        "Show screen-edge indicator",
+        "Glow around the screen edges while an agent uses this computer.",
+        &["comu", "computer use", "screen", "edge", "glow", "border", "remote", "indicator"],
+        Some("settings-comu-screen-indicator"),
+    ),
+    e(
+        "comu",
+        "Allowed apps in every project",
+        "Desktop apps agents may operate across all projects without asking.",
+        &["comu", "computer use", "allowed apps", "allowlist", "bundle id"],
+        Some("comu-app-allowed-apps"),
+    ),
+    // App
+    e("shortcuts", "Keyboard shortcuts", "Customize keyboard shortcuts to match your workflow.", &["hotkeys", "bindings", "keybindings"], None),
+    e(
+        "experimental",
+        "Experimental",
+        "Early clients and features to try on this device, such as the Rune client.",
+        &["rune", "experimental", "beta", "preview", "new client", "classic"],
+        None,
+    ),
+    on(
+        e("about", "Check for updates", "Your Troupe version, and a check for a newer one.", &["version", "upgrade", "update", "about"], Some("check-updates")),
+        Runtime::Desktop,
+    ),
+    on(
+        e("about", "Release channel", "Choose the Stable or Nightly update track.", &["nightly", "stable", "prerelease", "beta", "channel"], Some("release-channel-row")),
+        Runtime::Desktop,
+    ),
+    on(
+        e("about", "Check for updates automatically", "Automatically check for updates.", &["automatic", "version", "auto-update"], Some("auto-update")),
+        Runtime::Desktop,
+    ),
+    on(
+        e(
+            "about",
+            "Connect another device",
+            "Scan a QR code to open this Troupe server on a phone or tablet.",
+            &["qr", "qrcode", "barcode", "phone", "mobile", "tablet", "scan", "connect", "link"],
+            Some("server-qr-card"),
+        ),
+        Runtime::Web,
+    ),
+    on(
+        e(
+            "about",
+            "Tunnel address",
+            "Choose a quick tunnel, named Cloudflare tunnel or your own HTTPS URL.",
+            &["remote", "stable", "hostname", "cloudflare", "tunnel", "url"],
+            Some("tunnel-address"),
+        ),
+        Runtime::Web,
+    ),
+    on(
+        e(
+            "about",
+            "Server",
+            "Address, port and update channel for this Troupe server.",
+            &["server", "address", "port", "host", "bind", "remote", "restart"],
+            Some("server"),
+        ),
+        Runtime::Web,
+    ),
+    on(
+        e("about", "Server version", "The web client updates together with the termul-server.", &["version", "upgrade", "server"], Some("server-version")),
+        Runtime::Web,
+    ),
+    e("about", "Report a bug", "File an issue with a redacted diagnostics bundle.", &["bug", "issue", "report", "feedback"], Some("report-bug")),
+    e("about", "Logs", "Export or copy application logs to troubleshoot issues.", &["logs", "export", "troubleshoot", "debug", "diagnostics"], Some("application-log")),
+    e("about", "Reset all settings", "Restore all settings to their default values.", &["restore", "defaults", "clear"], Some("reset-settings")),
+];
+
+pub const PROJECT: [Entry; 11] = [
+    e(
+        "provider",
+        "Claude account",
+        "Choose the Claude account that chats in this project use.",
+        &["provider", "account", "claude", "work", "personal", "switch"],
+        None,
+    ),
+    e(
+        "browser",
+        "Browse logged out in this project",
+        "Agents start logged out and keep nothing after the chat ends.",
+        &["ephemeral", "incognito", "private", "profile", "cookies", "login", "browser"],
+        Some("browser-project-ephemeral"),
+    ),
+    e(
+        "browser",
+        "Allowed sites",
+        "Sites agents open in this project without asking.",
+        &["browser", "allow list", "allowlist", "origin", "domain", "website", "automation"],
+        Some("browser-project-allow-list"),
+    ),
+    e(
+        "browser",
+        "Pre-approved actions",
+        "Actions agents may take on a site in this project without asking.",
+        &["browser", "password", "payment", "upload", "download", "approve"],
+        Some("browser-project-preapprovals"),
+    ),
+    e(
+        "comu",
+        "Allowed apps in this project",
+        "Desktop apps agents operate in this project without asking.",
+        &["comu", "computer use", "allowed apps", "allowlist", "desktop", "native"],
+        Some("comu-project-allowed-apps"),
+    ),
+    e("general", "Project name", "Basic project identification.", &["rename", "title"], Some("project-name-row")),
+    e("general", "Root directory", "Project location on disk.", &["path", "folder", "location"], Some("project-root-row")),
+    e("general", "Project color", "Project color and appearance.", &["theme", "color", "appearance"], Some("project-color-row")),
+    e("env-vars", "Environment variables", "Secrets and config injected into your shell session.", &["env", "secrets", "config", "dotenv"], None),
+    e("shell", "Default shell", "The shell new terminals in this project open with.", &["bash", "zsh", "powershell", "terminal"], Some("project-default-shell-row")),
+    e("symlinks", "Worktree symlinks", "Directories to symlink from the project root into worktrees.", &["node_modules", "gitignore", "shared dependencies"], None),
+];
+
+/// `appPrefSearchIndex()`: the entries whose rows this runtime draws. The web client has no
+/// updater and no links choice; the desktop app has no server form; no client here draws the
+/// translucent sidebar.
+pub fn app(web: bool) -> Vec<&'static Entry> {
+    APP.iter()
+        .filter(|entry| match entry.runtime {
+            Runtime::Any => true,
+            Runtime::Desktop => !web,
+            Runtime::Web => web,
+            Runtime::Translucent => false,
+        })
+        .collect()
+}
+
+pub fn project() -> Vec<&'static Entry> {
+    PROJECT.iter().collect()
+}
+
+#[cfg(test)]
+#[path = "search_index_tests.rs"]
+mod tests;

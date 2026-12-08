@@ -244,6 +244,7 @@ mod settings_about;
 #[cfg(test)]
 mod settings_about_tests;
 mod settings_server;
+mod settings_search;
 mod settings_tunnel;
 mod settings_shortcuts;
 mod updater;
@@ -738,6 +739,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_accounts = state.accounts_tick(now);
     let next_chips = state.account_chips_tick(now);
     let next_limits = state.limits_tick(now);
+    let (target_ended, next_target) = state.settings_target_tick(now);
+    changed |= target_ended;
     let (clock_changed, next_clock) = state.subagent_clock_tick(now, tx.window_visible());
     changed |= clock_changed;
     let next_compact = state.compact_tick(now);
@@ -797,6 +800,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_accounts,
         next_chips,
         next_limits,
+        next_target,
         next_clock,
         next_compact,
         next_launch_hold,
