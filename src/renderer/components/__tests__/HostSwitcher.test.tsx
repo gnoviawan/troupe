@@ -398,4 +398,71 @@ describe('HostSwitcher', () => {
       screen.getByRole('textbox', { name: 'Host pairing link or address' })
     ).toBeInTheDocument()
   })
+
+  it('cancelling remove confirmation leaves host records and credentials untouched', async () => {
+    const { hostsStore, chatCache } = await seedTwoHosts()
+    const clearCredential = vi.fn(async () => {})
+
+    renderSwitcher({
+      hostsStore,
+      chatCache,
+      clearCredential,
+      activeHostId: 'host-alpha',
+      isDesktop: false
+    })
+
+    await openPopover()
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Cloud Box' }))
+
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(clearCredential).not.toHaveBeenCalled()
+    expect((await hostsStore.getHost('host-beta', NOW))?.displayName).toBe('Cloud Box')
+  })
+
+  it('rejects an empty rename without changing the persisted display name', async () => {
+    const { hostsStore, chatCache } = await seedTwoHosts()
+
+    renderSwitcher({
+      hostsStore,
+      chatCache,
+      activeHostId: 'host-alpha',
+      isDesktop: false
+    })
+
+    await openPopover()
+    fireEvent.click(screen.getByRole('button', { name: 'Rename Cloud Box' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Host name' }), {
+      target: { value: '   ' }
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Enter a host name.')
+    expect((await hostsStore.getHost('host-beta', NOW))?.displayName).toBe('Cloud Box')
+  })
+
+  it('switches to the remaining host when the active host is removed', async () => {
+    const { hostsStore, chatCache } = await seedTwoHosts()
+    const clearCredential = vi.fn(async () => {})
+
+    renderSwitcher({
+      hostsStore,
+      chatCache,
+      clearCredential,
+      activeHostId: 'host-alpha',
+      isDesktop: false
+    })
+
+    await openPopover()
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Home Studio' }))
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Remove' }))
+
+    await waitFor(() => expect(mockSwitchHost).toHaveBeenCalledTimes(1))
+    expect(mockSwitchHost).toHaveBeenCalledWith('host-beta')
+    expect(await hostsStore.getHost('host-alpha', NOW)).toBeNull()
+    expect((await hostsStore.getHost('host-beta', NOW))?.displayName).toBe('Cloud Box')
+  })
 })
