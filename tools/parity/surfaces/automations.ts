@@ -93,7 +93,12 @@ export const AUTOMATIONS: Surface[] = [
     'add-node',
     'Add a step menu',
     { overlay: ['components/automations/canvas/palette/AddNodeMenu.tsx'] },
-    [DETAIL, EDITOR, step('e-menu', [click(label('Add a step'))], see('Actions', 'Logic', 'Data'))]
+    [
+      DETAIL,
+      EDITOR,
+      step('e-menu', [click(label('Add a step'))], see('Actions', 'Logic', 'Data')),
+      step('f-search', [type('zzz')], see('No step matches.'))
+    ]
   ),
   {
     id: 'automations.add-node-sheet',

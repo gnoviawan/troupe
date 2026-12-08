@@ -5,6 +5,7 @@ use super::*;
 #[derive(Default)]
 struct S {
     flow: FlowState,
+    marquee: bool,
     events: Vec<FlowEvent>,
 }
 
@@ -21,6 +22,7 @@ const LOOK: Look = Look {
     handle: Color::WHITE,
     handle_border: Color::WHITE,
     preview: Color::WHITE,
+    stub: Color::WHITE,
 };
 
 fn card(id: &str, at: [f32; 2], input: bool) -> Card {
@@ -35,6 +37,7 @@ fn card(id: &str, at: [f32; 2], input: bool) -> Card {
             y: 31.0,
             color: Color::WHITE,
             label: None,
+            add: Some(el().key(format!("add-{id}")).size(18.0, 18.0)),
         }],
     }
 }
@@ -49,10 +52,12 @@ fn view(s: &S, _: &mut Cx<S>) -> El {
         width: 1.5,
         dash: None,
         label: None,
+        insert: Some(Box::new(|_| el().key("insert-a").size(20.0, 20.0))),
     };
     let canvas = Canvas::new("c", lens, record, LOOK)
         .editable(true)
         .wheel_pans(true)
+        .marquee(s.marquee)
         .cards(vec![
             card("trigger", [0.0, 0.0], false),
             card("a", [300.0, 0.0], true),
@@ -202,4 +207,63 @@ fn a_drag_from_a_port_onto_nothing_draws_nothing() {
     drag(&mut rt, (x, y), (200.0, -150.0));
     assert!(rt.state.events.is_empty(), "{:?}", rt.state.events);
     assert!(rt.state.flow.connecting().is_none());
+}
+
+fn marquee_runtime(tool: Tool) -> Runtime<S> {
+    let mut s = S {
+        marquee: true,
+        ..S::default()
+    };
+    s.flow.tool = tool;
+    let mut rt = Runtime::new(s, view, (1000.0, 600.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.frame(0.016);
+    rt
+}
+
+#[test]
+fn the_select_tool_drags_a_box_that_selects_the_cards_inside_it() {
+    let mut rt = marquee_runtime(Tool::Select);
+    let pan = rt.state.flow.camera.pan.get();
+    // From above-left of card a to below-right of card b, both whole inside.
+    let from = (pan[0] + 280.0, pan[1] - 10.0);
+    drag(&mut rt, from, (230.0, 290.0));
+    assert_eq!(rt.state.flow.camera.pan.get(), pan, "the select tool does not pan");
+    let picked = Some(Selection::Cards(vec!["a".to_owned(), "b".to_owned()]));
+    assert_eq!(rt.state.flow.selection, picked);
+    assert_eq!(rt.state.events, [FlowEvent::Select(picked)]);
+    assert!(rt.state.flow.marquee().is_none(), "the box goes once the drag ends");
+}
+
+#[test]
+fn the_pan_tool_drags_the_camera_even_where_a_box_could_start() {
+    let mut rt = marquee_runtime(Tool::Pan);
+    let before = rt.state.flow.camera.pan.get();
+    drag(&mut rt, (20.0, 20.0), (100.0, 40.0));
+    let after = rt.state.flow.camera.pan.get();
+    assert_eq!([after[0] - before[0], after[1] - before[1]], [100.0, 40.0]);
+    assert!(rt.state.events.is_empty(), "{:?}", rt.state.events);
+}
+
+#[test]
+fn an_open_port_draws_its_add_button_right_of_the_handle() {
+    let rt = runtime();
+    let (px, py) = rt.find("c-port-b-out").expect("port");
+    let (ax, ay) = rt.find("add-b").expect("the port's add button");
+    assert!(ax > px + 12.0, "{ax} right of {px}");
+    assert!((ay - py).abs() < 0.5, "{ay} level with {py}");
+}
+
+#[test]
+fn an_edges_insert_button_shows_once_the_edge_is_selected() {
+    let mut rt = runtime();
+    assert!(rt.find("insert-a").is_none(), "hidden until hovered or selected");
+    tap(&mut rt, "c-wire-trigger:out->a");
+    assert!(rt.find("insert-a").is_some());
+}
+
+#[test]
+fn the_layout_keeps_the_content_box_for_fit_to_view() {
+    let rt = runtime();
+    assert_eq!(rt.state.flow.content, Some([0.0, 0.0, 492.0, 264.0]));
 }
