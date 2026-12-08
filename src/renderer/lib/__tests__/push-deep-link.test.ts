@@ -58,6 +58,8 @@ function makeDeps(overrides: Partial<PushDeepLinkDeps> = {}): PushDeepLinkDeps {
     getAuthenticatedHostId: () => 'host-1',
     getStoredHostId: () => null,
     findSavedHostIdForOrigin: async () => null,
+    hasSavedHost: async () => false,
+    switchToSavedHost: vi.fn(),
     origin: 'https://troupe.example',
     isOnline: () => true,
     hasCachedSession: () => false,
@@ -125,12 +127,27 @@ describe('push deep link helpers', () => {
     expect(deps.navigateToChat).toHaveBeenCalledWith('chat-cached')
   })
 
-  it('does not open the chat when host does not match the current host', async () => {
+  it('does not open the chat when host does not match an unknown host', async () => {
     const deps = makeDeps({ getAuthenticatedHostId: () => 'host-local' })
 
     const outcome = await handlePushDeepLink({ hostId: 'host-other', chatId: 'chat-9' }, deps)
 
     expect(outcome).toBe('host-mismatch')
+    expect(deps.switchToSavedHost).not.toHaveBeenCalled()
+    expect(deps.openCachedChat).not.toHaveBeenCalled()
+    expect(deps.navigateToChat).not.toHaveBeenCalled()
+  })
+
+  it('switches to a matching saved host when deep link targets another saved host', async () => {
+    const deps = makeDeps({
+      getAuthenticatedHostId: () => 'host-local',
+      hasSavedHost: async (id) => id === 'host-saved'
+    })
+
+    const outcome = await handlePushDeepLink({ hostId: 'host-saved', chatId: 'chat-9' }, deps)
+
+    expect(outcome).toBe('switched-host')
+    expect(deps.switchToSavedHost).toHaveBeenCalledWith('host-saved', 'chat-9')
     expect(deps.openCachedChat).not.toHaveBeenCalled()
     expect(deps.navigateToChat).not.toHaveBeenCalled()
   })

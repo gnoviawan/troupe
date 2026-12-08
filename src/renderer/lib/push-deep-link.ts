@@ -1,4 +1,5 @@
 import { getAcpTransport } from './acp-transport'
+import { getActiveHostId, switchHost } from './host-context'
 import { logFrontendError } from './log-api'
 import { openAgentChatInOwnProject } from './open-agent-chat'
 import { navigateToChatSession } from './router-navigate'
@@ -25,6 +26,7 @@ export type PushDeepLinkOutcome =
   | 'opened-cached'
   | 'navigated'
   | 'offline-missing'
+  | 'switched-host'
   | 'host-mismatch'
   | 'pending-host'
   | 'no-chat'
@@ -33,6 +35,8 @@ export interface PushDeepLinkDeps {
   getAuthenticatedHostId: () => string | null
   getStoredHostId: () => string | null
   findSavedHostIdForOrigin: (origin: string) => Promise<string | null>
+  hasSavedHost: (hostId: string) => Promise<boolean>
+  switchToSavedHost: (hostId: string, chatId: string) => void
   origin: string
   isOnline: () => boolean
   hasCachedSession: (chatId: string) => boolean
@@ -123,10 +127,9 @@ export async function resolveCurrentHostId(
 }
 
 /**
- * Open the target chat when the deep link belongs to the current host.
- *
- * Cross-host switching (`r3/#2498`) is not yet on `dev`, so a deep link for a
- * different host is not opened here and logs a boundary entry instead.
+ * Open the target chat when the deep link belongs to the current host, or
+ * switch to the matching saved host (reloading onto that host with the deep
+ * link params intact) when `target.hostId` is a known saved host.
  * Offline: opens the cached session immediately if present in memory.
  */
 export async function handlePushDeepLink(
@@ -139,11 +142,19 @@ export async function handlePushDeepLink(
     const currentHostId = await resolveCurrentHostId(deps)
     if (!currentHostId) return 'pending-host'
     if (currentHostId !== target.hostId) {
+      if (await deps.hasSavedHost(target.hostId)) {
+        void logFrontendError({
+          level: 'info',
+          source: 'push-deep-link',
+          message: `Push deep link targets saved host ${target.hostId}; switching host`
+        })
+        deps.switchToSavedHost(target.hostId, target.chatId)
+        return 'switched-host'
+      }
       void logFrontendError({
         level: 'info',
         source: 'push-deep-link',
-        message:
-          'Push deep link targets a different host; cross-host switching is not yet available'
+        message: 'Push deep link targets an unknown host; refusing to open chat'
       })
       return 'host-mismatch'
     }
@@ -175,6 +186,8 @@ export function createBrowserPushDeepLinkDeps(
   return {
     getAuthenticatedHostId: () => getAcpTransport().getAuthenticatedHostId?.() ?? null,
     getStoredHostId: () => {
+      const active = getActiveHostId()
+      if (active && active !== 'local') return active
       if (typeof window === 'undefined') return null
       try {
         return window.localStorage.getItem(LAST_HOST_ID_STORAGE_KEY)
@@ -190,6 +203,27 @@ export function createBrowserPushDeepLinkDeps(
         (host) => !host.archived && host.routes.some((route) => route.url === normalized)
       )
       return matched?.id ?? null
+    },
+    hasSavedHost: async (hostId: string) => {
+      try {
+        const host = await savedHostsStore().getHost(hostId)
+        return Boolean(host && !host.archived)
+      } catch {
+        return false
+      }
+    },
+    switchToSavedHost: (hostId: string, chatId: string) => {
+      if (typeof window !== 'undefined') {
+        try {
+          const url = new URL(window.location.href)
+          url.searchParams.set('host', hostId)
+          url.searchParams.set('chat', chatId)
+          window.history.replaceState(window.history.state, '', url.href)
+        } catch {
+          // Proceed with host switch even if history replacement is restricted.
+        }
+      }
+      switchHost(hostId)
     },
     origin: typeof window !== 'undefined' ? window.location.origin : '',
     isOnline: () => (typeof navigator === 'undefined' ? true : navigator.onLine !== false),

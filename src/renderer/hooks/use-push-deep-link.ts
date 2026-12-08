@@ -68,7 +68,7 @@ export function usePushDeepLink(): void {
           void dispatch(queued, fromInitialUrl)
         }
       } else {
-        if (fromInitialUrl) stripPushDeepLinkParamsFromUrl()
+        if (fromInitialUrl && outcome !== 'switched-host') stripPushDeepLinkParamsFromUrl()
         const liveHostId = deps.getAuthenticatedHostId()
         if (liveHostId) rememberLastHostId(liveHostId)
         pendingTargetRef.current = null
