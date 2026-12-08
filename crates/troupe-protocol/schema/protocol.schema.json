@@ -1310,6 +1310,9 @@
     "SessionSnapshotEvent": {
       "description": "Atomic stale-recovery payload: the next cursor is `(logEpoch, watermark)`.",
       "properties": {
+        "comuState": {
+          "description": "The session's Computer Use activity and Stop latch: `{ active, stopped, seq }`."
+        },
         "events": {
           "items": {
             "$ref": "#/$defs/WsEvent"
@@ -1356,6 +1359,9 @@
     "SessionSubscribeReply": {
       "description": "`subscribe` reply. The `pending*` lists hold the original request payloads\nstill waiting for an answer, in queue order.",
       "properties": {
+        "comuState": {
+          "description": "The session's Computer Use activity and Stop latch: `{ active, stopped, seq }`."
+        },
         "headSeq": {
           "format": "uint64",
           "minimum": 0,

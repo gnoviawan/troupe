@@ -4,6 +4,7 @@
 //! `ColorPickerPopover`, `AddProjectMenu`, `GroupContextMenuContent`, `RailChatMenu`,
 //! `ProjectSidebar`'s `ConfirmDialog`s, `ChatDeleteConfirmDialog`).
 
+use ui::overlay::ModalSurface;
 use model::prefs::ClientFields;
 use model::projects::{Event as ProjectEvent, GroupUpdates, ProjectUpdates};
 use rune::{El, Tx, col, el, row, text};
@@ -554,7 +555,7 @@ fn colour_picker(s: &State, t: &Tokens, layer: &mut Vec<El>) {
                 .mb(8.0),
         )
         .child(row().gap(8.0).children(swatches))
-        .modal(true, |s: &mut State| s.close(COLOUR));
+        .modal_surface(true, |s: &mut State| s.close(COLOUR));
     let panel = ui::paint::shadows(panel, &t.shadows.elevation_lg);
     match s.rail.at {
         Some(at) => at_point(COLOUR, at, panel, layer),

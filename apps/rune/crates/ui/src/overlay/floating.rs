@@ -150,7 +150,7 @@ impl Popover {
         if let Some(l) = self.label {
             surface = surface.label(l);
         }
-        let surface = close.modal(popover_surface(t, surface, 6.0));
+        let surface = close.surface(popover_surface(t, surface, 6.0));
         layer.push(anchor(surface, &anchor_key, self.placement, 4.0));
         trigger
     }
