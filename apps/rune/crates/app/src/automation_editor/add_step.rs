@@ -36,7 +36,9 @@ impl State {
         if editor.saving {
             return;
         }
+        // `autoFocus`: the menu opens on purpose, so typing filters at once.
         editor.add_query = rune::TextEdit::default();
+        editor.add_query.focused = true;
         editor.adding = Some(AddRequest {
             placement,
             anchor,
@@ -53,6 +55,10 @@ impl State {
             .and_then(|e| e.adding.as_mut())
         {
             request.phone = phone;
+            // The phone's sheet leaves the keyboard down until its search is tapped.
+            if let Some(editor) = self.automations.editor.as_mut() {
+                editor.add_query.focused = !phone;
+            }
         }
     }
 

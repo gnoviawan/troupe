@@ -154,6 +154,14 @@ fn the_menu_draws_its_search_and_the_empty_state() {
     assert!(present(&rt, "automation-add-menu"));
     assert!(present(&rt, "automation-add-search"), "Search steps");
     assert!(present(&rt, "automation-add-wait"));
+    // The rows show under the search band, `max-h-80` of them, inside the menu.
+    let menu = rt.presented("automation-add-menu").expect("menu").0;
+    assert!(menu[3] >= 40.0 + 320.0, "the menu is {}px tall", menu[3]);
+    let http = rt.presented("automation-add-http").expect("HTTP row").0;
+    assert!(
+        http[1] >= menu[1] + 40.0 && http[1] + http[3] <= menu[1] + menu[3],
+        "the first row {http:?} shows inside the menu {menu:?}"
+    );
     rt.state.automations.editor.as_mut().unwrap().add_query = rune::TextEdit::new("zzz");
     redraw(&mut rt);
     assert!(present(&rt, "automation-add-empty"), "No step matches.");
@@ -183,4 +191,22 @@ fn open_outputs_and_a_selected_edge_draw_their_plus() {
     );
     redraw(&mut rt);
     assert!(present(&rt, "automation-add-menu"));
+}
+
+#[test]
+fn typing_right_after_the_menu_opens_goes_to_the_search() {
+    // `autoFocus`: the menu opens on purpose, so typing filters at once.
+    let mut rt = runtime(editing());
+    tap(&mut rt, "automation-add-step");
+    redraw(&mut rt);
+    for ch in "zzz".chars() {
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Text(ch.to_string()),
+            mods: rune::Mods::default(),
+        });
+    }
+    redraw(&mut rt);
+    let ed = rt.state.automations.editor.as_ref().unwrap();
+    assert_eq!(ed.add_query.text, "zzz");
+    assert!(present(&rt, "automation-add-empty"));
 }

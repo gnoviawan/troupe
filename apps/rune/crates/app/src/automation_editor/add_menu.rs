@@ -15,17 +15,35 @@ use crate::automation_editor::EditorUi;
 
 /// `w-60`.
 const MENU_W: f32 = 240.0;
-/// `max-h-80` of rows under the 40 px search band, in a 4 px shell.
-const MENU_MAX_H: f32 = 40.0 + 320.0 + 8.0;
+/// The 40 px search band over `max-h-80` of rows.
+const BAND_H: f32 = 40.0;
+const LIST_MAX_H: f32 = 320.0;
+/// A group label (`label-panel px-2 pb-1 pt-2`), a row (`min-h-8`, 44 on the phone) and the
+/// empty state (`py-3` of `text-xs`).
+const LABEL_H: f32 = 8.0 + 16.8 + 4.0;
+const ROW_H: [f32; 2] = [32.0, 44.0];
+const EMPTY_H: f32 = 12.0 + 16.0 + 12.0;
 /// Radix's `sideOffset` and collision padding.
 const GAP: f32 = 4.0;
 const EDGE: f32 = 8.0;
-/// The editor toolbar's width on a desktop: nine 28 px buttons in four groups (`FlowToolbar`).
-const TOOLBAR_W: f32 = 9.0 * 28.0 + 5.0 * 2.0 + 3.0 * 5.0 + 8.0 + 2.0;
-/// The toolbar's "+" top-left, from its own top-left.
-const PLUS_AT: [f32; 2] = [5.0, 5.0];
+/// The Issues dock under the canvas, which a menu opened low on the canvas may cover.
+const DOCK_H: f32 = 48.0;
+/// The editor toolbar's width on a desktop, as it lays out: nine 28 px buttons in four groups.
+const TOOLBAR_W: f32 = 316.0;
+/// The toolbar's "+" left edge, from the toolbar's.
+const PLUS_LEFT: f32 = 5.0;
 /// From the stage's bottom to the toolbar's top (`bottom-3`, 28 px buttons in a 4 px shell).
 const TOOLBAR_TOP: f32 = 12.0 + 28.0 + 8.0 + 2.0;
+
+/// The rows' height for `groups`, capped at `max-h-80` (beyond it they scroll).
+fn list_height(groups: &[(Group, Vec<NodeKind>)], phone: bool) -> f32 {
+    if groups.is_empty() {
+        return EMPTY_H + 8.0;
+    }
+    let rows: usize = groups.iter().map(|(_, k)| k.len()).sum();
+    let h = 8.0 + groups.len() as f32 * LABEL_H + rows as f32 * ROW_H[usize::from(phone)];
+    if phone { h } else { h.min(LIST_MAX_H) }
+}
 
 fn search_lens(s: &mut State) -> &mut rune::TextEdit {
     &mut s
@@ -55,7 +73,7 @@ fn rows(t: &Tokens, groups: &[(Group, Vec<NodeKind>)], phone: bool) -> Vec<El> {
                     .role("menuitem")
                     .label(kinds::label(kind))
                     .w_full()
-                    .min_h(if phone { 44.0 } else { 32.0 })
+                    .min_h(ROW_H[usize::from(phone)])
                     .px(8.0)
                     .py(6.0)
                     .gap(8.0)
@@ -85,12 +103,19 @@ fn search(t: &Tokens, ed: &EditorUi) -> El {
         .color(c.foreground)
         .grow(1.0)
         .min_w(0.0)
-        .autofocus()
         .on_submit(|s: &mut State, _tx: &mut rune::Tx| s.automation_add_top())
+        // The popover closes on Escape from its search too.
+        .on_input_key(|s: &mut State, key: &rune::KeyEvent, _tx: &mut rune::Tx| {
+            if key.key != rune::Key::Escape {
+                return false;
+            }
+            s.automation_close_add();
+            true
+        })
         .on_edit(search_lens);
     row()
         .w_full()
-        .h(40.0)
+        .h(BAND_H)
         .px(12.0)
         .gap(8.0)
         .items_center()
@@ -148,8 +173,7 @@ pub(crate) fn add_menu(s: &State, t: &Tokens, ed: &EditorUi) -> Option<El> {
             )
             .child(
                 el().w_full()
-                    .grow(1.0)
-                    .min_h(0.0)
+                    .h(list_height(&groups, true).min(LIST_MAX_H))
                     .scroll(rune::ScrollSpec {
                         stick_bottom: false,
                     })
@@ -158,37 +182,37 @@ pub(crate) fn add_menu(s: &State, t: &Tokens, ed: &EditorUi) -> Option<El> {
         return Some(ui::paint::shadows(sheet, &t.shadows.elevation_lg));
     }
     let [w, h] = ed.flow.size;
-    let (left, top) = match request.anchor {
+    let list_h = list_height(&groups, false);
+    let menu_h = BAND_H + list_h + 2.0;
+    let menu = menu.w(MENU_W).radius(12.0).child(search(t, ed)).child(
+        el().w_full()
+            .h(list_h)
+            .scroll(rune::ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(list),
+    );
+    let menu = match request.anchor {
         // Below the "+", flipped above it and shifted inside when the canvas has no room.
         Some([x, y]) => {
-            let top = if y + GAP + MENU_MAX_H <= h - EDGE {
+            // Radix measures room against the window, so the menu may overhang the dock.
+            let top = if y + GAP + menu_h <= h + DOCK_H - EDGE {
                 y + GAP
             } else {
-                (y - GAP - MENU_MAX_H).max(EDGE)
+                (y - GAP - menu_h).max(EDGE)
             };
-            (x.min(w - MENU_W - EDGE).max(EDGE), top)
+            menu.pin(
+                Some(x.min(w - MENU_W - EDGE).max(EDGE)),
+                Some(top),
+                None,
+                None,
+            )
         }
+        // Opened from the toolbar's "+": above it, its left edge on the button's.
         None => {
-            let x = (w - TOOLBAR_W) / 2.0 + PLUS_AT[0];
-            let y = h - TOOLBAR_TOP + PLUS_AT[1];
-            (x.max(EDGE), (y - GAP - MENU_MAX_H).max(EDGE))
+            let x = (w - TOOLBAR_W) / 2.0 + PLUS_LEFT;
+            menu.pin(Some(x.max(EDGE)), None, None, Some(TOOLBAR_TOP - 1.0))
         }
     };
-    let menu = menu
-        .pin(Some(left), Some(top), None, None)
-        .w(MENU_W)
-        .max_h(MENU_MAX_H)
-        .radius(12.0)
-        .child(search(t, ed))
-        .child(
-            el().w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .max_h(320.0)
-                .scroll(rune::ScrollSpec {
-                    stick_bottom: false,
-                })
-                .child(list),
-        );
     Some(ui::paint::shadows(menu, &t.shadows.elevation_md))
 }
