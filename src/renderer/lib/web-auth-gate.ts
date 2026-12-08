@@ -1,3 +1,4 @@
+import { deviceRefusalKind } from './device-auth'
 import { initialDevicePairing } from './device-pairing'
 /**
  * Web auth bootstrap gate (issue #854): missing or wrong token hangs the web
@@ -35,12 +36,22 @@ import { logFrontendError } from './log-api'
 import { isTauriContext } from './tauri-runtime'
 import { setWebAuthToken } from './web-auth-token'
 
-export type WebAuthGateStatus = 'checking' | 'ok' | 'unauthorized' | 'network-error' | 'waiting'
+export type WebAuthGateStatus =
+  | 'checking'
+  | 'ok'
+  | 'unauthorized'
+  | 'network-error'
+  | 'waiting'
+  | 'policy-off'
+
+export type DeviceTrustReason = 'revoked' | 'rejected' | 're-pair' | 'pending' | 'policy-off'
 
 interface WebAuthGateState {
   status: WebAuthGateStatus
   /** True while a user-submitted token is being verified by the server. */
   submitting: boolean
+  /** Typed device-trust refusal reason when known. */
+  reason?: DeviceTrustReason
 }
 
 let gateState: WebAuthGateState = { status: 'checking', submitting: false }
@@ -120,7 +131,14 @@ export function checkWebAuthGate(): void {
     setState({ status: 'ok' })
     return
   }
-  if (gateState.status === 'ok' || gateState.status === 'unauthorized') return
+  if (
+    gateState.status === 'ok' ||
+    gateState.status === 'unauthorized' ||
+    gateState.status === 'waiting' ||
+    gateState.status === 'policy-off'
+  ) {
+    return
+  }
   if (probeInFlight) return
   probeInFlight = true
   const generation = ++probeGeneration
@@ -198,7 +216,7 @@ export async function submitWebAuthToken(token: string): Promise<'ok' | 'invalid
     // stay up until one is. The pre-submit status (typically
     // `unauthorized`) is preserved on a refusal or a transport failure.
     const status: WebAuthGateStatus = accepted ? 'ok' : 'unauthorized'
-    setState({ status, submitting: false })
+    setState({ status, submitting: false, reason: accepted ? undefined : gateState.reason })
     // Durable boundary log (AGENTS.md): the outcome of the user-submitted
     // token verification — outcome only, never the token itself.
     void logFrontendError({
@@ -242,7 +260,54 @@ export function useWebAuthGateOk(): boolean {
 }
 
 export function flagDeviceWaiting(): void {
-  setState({ status: 'waiting' })
+  probeInFlight = false
+  probeGeneration += 1
+  setState({ status: 'waiting', submitting: false, reason: 'pending' })
+}
+
+/**
+ * Administrator policy turned remote access off (`REMOTE_POLICY_OFF`). Web-only:
+ * transitions the gate out of `ok` so remote calls stop and UI does not treat it
+ * as a generic error or a bad token.
+ */
+export function flagRemotePolicyOff(source: string): void {
+  if (isTauriContext()) return
+  void logFrontendError({
+    level: 'warn',
+    source: 'web-auth-gate',
+    message: `remote access turned off by administrator policy (${source})`
+  })
+  probeInFlight = false
+  probeGeneration += 1
+  setState({ status: 'policy-off', submitting: false, reason: 'policy-off' })
+}
+
+/**
+ * Route typed device-trust and administrator policy refusals from HTTP or WS
+ * carriers to the dedicated gate state instead of generic errors. Returns true
+ * when `code` matched a typed refusal.
+ */
+export function flagDeviceTrustRefusal(code: string, source: string): boolean {
+  if (code === 'REMOTE_POLICY_OFF') {
+    flagRemotePolicyOff(source)
+    return true
+  }
+  const kind = deviceRefusalKind(code)
+  if (!kind) return false
+  if (kind === 'pending') {
+    flagDeviceWaiting()
+    return true
+  }
+  if (isTauriContext()) return true
+  void logFrontendError({
+    level: 'warn',
+    source: 'web-auth-gate',
+    message: `device trust refused (${code}) by ${source}; clearing session`
+  })
+  probeInFlight = false
+  probeGeneration += 1
+  setState({ status: 'unauthorized', submitting: false, reason: kind })
+  return true
 }
 
 /**
@@ -254,5 +319,5 @@ export function flagDeviceAuthenticated(): void {
   if (gateState.status !== 'waiting') return
   probeInFlight = false
   probeGeneration += 1
-  setState({ status: 'ok', submitting: false })
+  setState({ status: 'ok', submitting: false, reason: undefined })
 }

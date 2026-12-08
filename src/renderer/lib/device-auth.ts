@@ -16,6 +16,46 @@ import { buildAuthenticatePayload } from './web-client-identity'
 
 export type DeviceRefusalKind = 'revoked' | 'rejected' | 're-pair' | 'pending'
 
+/** Bounded wait for the server's pre-auth `authChallenge` frame on v2 sockets. */
+export const DEVICE_CHALLENGE_WAIT_MS = 2_000
+
+/** Validate a wire `authChallenge` payload before trusting any field. */
+export function validDeviceChallenge(payload: unknown): DeviceChallenge | null {
+  if (!payload || typeof payload !== 'object') return null
+  const challenge = payload as Partial<DeviceChallenge>
+  if (
+    challenge.version !== 2 ||
+    typeof challenge.hostId !== 'string' ||
+    typeof challenge.publicSpki !== 'string' ||
+    typeof challenge.carrier !== 'string' ||
+    typeof challenge.nonce !== 'string' ||
+    typeof challenge.expiresAt !== 'number'
+  ) {
+    return null
+  }
+  return challenge as DeviceChallenge
+}
+
+/**
+ * Build a signed v2 `authenticate` payload using an already-enrolled device
+ * credential for `challenge.hostId`, reusing the shared WebCrypto signer.
+ * Returns `null` when this browser holds no enrolled credential for the host.
+ */
+export async function buildDeviceCredentialPayload(
+  challenge: DeviceChallenge
+): Promise<Record<string, unknown> | null> {
+  if (deviceSecurityState() !== 'ready' || typeof indexedDB === 'undefined') return null
+  const record = await loadDeviceCredential(challenge.hostId)
+  if (!record?.credential || !record?.deviceId) return null
+  return {
+    ...buildAuthenticatePayload(undefined, record.deviceId),
+    version: 2,
+    publicSpki: record.publicSpki,
+    signature: await signDeviceChallenge(record, challenge, record.credential),
+    credential: record.credential
+  }
+}
+
 /** Classify device trust refusals without trusting their human message text. */
 export function deviceRefusalKind(code: string): DeviceRefusalKind | null {
   switch (code) {

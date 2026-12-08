@@ -1,0 +1,436 @@
+import { webcrypto } from 'node:crypto'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const credentialRecords = vi.hoisted(() => new Map<string, unknown>())
+
+vi.mock('./device-credential-store', () => ({
+  loadDeviceCredential: vi.fn(async (hostId: string) => credentialRecords.get(hostId)),
+  saveDeviceCredential: vi.fn(async (hostId: string, record: unknown) => {
+    credentialRecords.set(hostId, record)
+  }),
+  clearDeviceCredential: vi.fn(async (hostId: string) => {
+    credentialRecords.delete(hostId)
+  }),
+  listDeviceCredentialHostIds: vi.fn(async () => Array.from(credentialRecords.keys()))
+}))
+
+vi.mock('./log-api', () => ({
+  logFrontendError: vi.fn(() => Promise.resolve())
+}))
+
+vi.mock('./tauri-runtime', () => ({
+  isTauriContext: () => false
+}))
+
+import { type DeviceCredential, deviceDigest } from './device-credential'
+import {
+  __resetDeviceSessionsForTesting,
+  authorizedFetch,
+  getDeviceSession
+} from './device-session'
+import { __resetHostAuthenticationForTesting, setActiveHostId } from './host-context'
+import { _resetWebAuthGateForTesting, getWebAuthGateState } from './web-auth-gate'
+import { clearWebAuthToken, setWebAuthToken } from './web-auth-token'
+
+function b64urlToBytes(value: string): Uint8Array {
+  return Uint8Array.from(Buffer.from(value, 'base64url'))
+}
+
+function bytesToB64url(bytes: ArrayBuffer): string {
+  return Buffer.from(new Uint8Array(bytes)).toString('base64url')
+}
+
+async function seedCredential(
+  hostId: string,
+  deviceId: string,
+  credential: string,
+  hostPublicSpki = 'aG9zdC1zcGtp'
+): Promise<DeviceCredential & { publicKey: CryptoKey }> {
+  const pair = await webcrypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, [
+    'sign',
+    'verify'
+  ])
+  const publicSpki = bytesToB64url(await webcrypto.subtle.exportKey('spki', pair.publicKey))
+  const record: DeviceCredential = {
+    privateKey: pair.privateKey,
+    publicSpki,
+    hostPublicSpki,
+    credential,
+    deviceId
+  }
+  credentialRecords.set(hostId, record)
+  return { ...record, publicKey: pair.publicKey }
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' }
+  })
+}
+
+describe('device-session', () => {
+  const fetchMock = vi.fn()
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    fetchMock.mockReset()
+    vi.stubGlobal('crypto', webcrypto)
+    vi.stubGlobal('indexedDB', { open: vi.fn() })
+    vi.stubGlobal('fetch', fetchMock)
+    credentialRecords.clear()
+    __resetDeviceSessionsForTesting()
+    __resetHostAuthenticationForTesting()
+    _resetWebAuthGateForTesting()
+    clearWebAuthToken()
+    window.localStorage.clear()
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+    __resetDeviceSessionsForTesting()
+    __resetHostAuthenticationForTesting()
+    _resetWebAuthGateForTesting()
+    clearWebAuthToken()
+  })
+
+  it('returns null without fetching when no device credential exists', async () => {
+    setActiveHostId('host-a')
+    expect(await getDeviceSession()).toBeNull()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('returns null without fetching when activeHostId is local and credential store is empty', async () => {
+    expect(await getDeviceSession()).toBeNull()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('exchanges a signed troupe-http-auth-v1 challenge for a session and verifies the ECDSA signature', async () => {
+    const seeded = await seedCredential('host-a', 'dev-1', 'cred-secret-1')
+    setActiveHostId('host-a')
+    const now = Date.now()
+
+    fetchMock
+      .mockResolvedValueOnce(
+        jsonResponse({ hostId: 'host-a', nonce: 'http-nonce-1', expiresAt: now + 30_000 })
+      )
+      .mockImplementationOnce(async (_url: string, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body)) as {
+          deviceId: string
+          credential: string
+          publicSpki: string
+          signature: string
+          nonce: string
+        }
+        expect(body.deviceId).toBe('dev-1')
+        expect(body.credential).toBe('cred-secret-1')
+        expect(body.publicSpki).toBe(seeded.publicSpki)
+        expect(body.nonce).toBe('http-nonce-1')
+        const expectedTranscript = [
+          'troupe-http-auth-v1',
+          'host-a',
+          'http',
+          'http-nonce-1',
+          await deviceDigest('cred-secret-1'),
+          await deviceDigest(seeded.publicSpki)
+        ].join('\n')
+        const sigBytes = b64urlToBytes(body.signature)
+        expect(sigBytes).toHaveLength(64)
+        const verified = await webcrypto.subtle.verify(
+          { name: 'ECDSA', hash: 'SHA-256' },
+          seeded.publicKey,
+          sigBytes,
+          new TextEncoder().encode(expectedTranscript)
+        )
+        expect(verified).toBe(true)
+        return jsonResponse({ session: 'session-bearer-1', expiresAt: now + 300_000 })
+      })
+
+    expect(await getDeviceSession()).toBe('session-bearer-1')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock.mock.calls[0][0]).toBe(`${window.location.origin}/api/auth/session/challenge`)
+    expect(fetchMock.mock.calls[1][0]).toBe(`${window.location.origin}/api/auth/session`)
+  })
+
+  it('reuses a cached session within expiry and refreshes proactively before expiry', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(1_000_000)
+    await seedCredential('host-a', 'dev-1', 'cred-1')
+    setActiveHostId('host-a')
+
+    let counter = 0
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.endsWith('/api/auth/session/challenge')) {
+        counter += 1
+        return jsonResponse({
+          hostId: 'host-a',
+          nonce: `nonce-${counter}`,
+          expiresAt: Date.now() + 30_000
+        })
+      }
+      return jsonResponse({
+        session: `session-${counter}`,
+        expiresAt: Date.now() + 300_000
+      })
+    })
+
+    expect(await getDeviceSession()).toBe('session-1')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+
+    // Still well within 5-minute TTL (260s elapsed; 30s lead margin is at 270s)
+    vi.advanceTimersByTime(260_000)
+    expect(await getDeviceSession()).toBe('session-1')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+
+    // Inside the 30s pre-expiry refresh window (270s elapsed) -> refreshes
+    vi.advanceTimersByTime(10_000)
+    expect(await getDeviceSession()).toBe('session-2')
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+
+    // After full expiry -> refreshes again
+    vi.advanceTimersByTime(301_000)
+    expect(await getDeviceSession()).toBe('session-3')
+    expect(fetchMock).toHaveBeenCalledTimes(6)
+  })
+
+  it('dedupes concurrent session refreshes into a single exchange', async () => {
+    await seedCredential('host-a', 'dev-1', 'cred-1')
+    setActiveHostId('host-a')
+    const now = Date.now()
+
+    let releaseChallenge: ((res: Response) => void) | null = null
+    fetchMock
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            releaseChallenge = resolve
+          })
+      )
+      .mockResolvedValueOnce(jsonResponse({ session: 'shared-session', expiresAt: now + 300_000 }))
+
+    const [p1, p2, p3] = [getDeviceSession(), getDeviceSession(), getDeviceSession()]
+    await vi.waitFor(() => expect(releaseChallenge).not.toBeNull())
+    releaseChallenge?.(
+      jsonResponse({ hostId: 'host-a', nonce: 'deduped-nonce', expiresAt: now + 30_000 })
+    )
+
+    expect(await Promise.all([p1, p2, p3])).toEqual([
+      'shared-session',
+      'shared-session',
+      'shared-session'
+    ])
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('caches sessions independently per host', async () => {
+    await seedCredential('host-a', 'dev-a', 'cred-a')
+    await seedCredential('host-b', 'dev-b', 'cred-b')
+    const now = Date.now()
+
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/api/auth/session/challenge')) {
+        const hostId = fetchMock.mock.calls.length <= 2 ? 'host-a' : 'host-b'
+        return jsonResponse({ hostId, nonce: `nonce-${hostId}`, expiresAt: now + 30_000 })
+      }
+      const body = JSON.parse(String(init?.body)) as { deviceId: string }
+      return jsonResponse({ session: `sess-${body.deviceId}`, expiresAt: now + 300_000 })
+    })
+
+    setActiveHostId('host-a')
+    expect(await getDeviceSession()).toBe('sess-dev-a')
+    setActiveHostId('host-b')
+    expect(await getDeviceSession()).toBe('sess-dev-b')
+    setActiveHostId('host-a')
+    expect(await getDeviceSession()).toBe('sess-dev-a')
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+  })
+
+  it('sends Bearer <session> and never the shared token when a device credential exists, refreshing once on 401', async () => {
+    await seedCredential('host-a', 'dev-1', 'cred-1')
+    setActiveHostId('host-a')
+    setWebAuthToken('legacy-shared-token')
+    const now = Date.now()
+    let sessionNum = 0
+    const apiAuthHeaders: Array<string | undefined> = []
+
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/api/auth/session/challenge')) {
+        sessionNum += 1
+        return jsonResponse({ hostId: 'host-a', nonce: `n-${sessionNum}`, expiresAt: now + 30_000 })
+      }
+      if (url.endsWith('/api/auth/session')) {
+        return jsonResponse({ session: `device-sess-${sessionNum}`, expiresAt: now + 300_000 })
+      }
+      const auth = (init?.headers as Record<string, string> | undefined)?.Authorization
+      apiAuthHeaders.push(auth)
+      if (auth === 'Bearer device-sess-1') {
+        return jsonResponse({ success: false, code: 'AUTH_EXPIRED', error: 'AUTH_EXPIRED' }, 401)
+      }
+      return jsonResponse({ success: true, data: { ok: true } })
+    })
+
+    const res = await authorizedFetch(`${window.location.origin}/projects`, (auth) => ({
+      method: 'GET',
+      headers: auth
+    }))
+    expect(res.ok).toBe(true)
+    expect(apiAuthHeaders).toEqual(['Bearer device-sess-1', 'Bearer device-sess-2'])
+    for (const [, init] of fetchMock.mock.calls) {
+      const headers = (init as RequestInit | undefined)?.headers as
+        | Record<string, string>
+        | undefined
+      expect(headers?.Authorization).not.toBe('Bearer legacy-shared-token')
+    }
+  })
+
+  it('refreshes at most once on repeated 401 responses', async () => {
+    await seedCredential('host-a', 'dev-1', 'cred-1')
+    setActiveHostId('host-a')
+    const now = Date.now()
+    let sessionNum = 0
+    let apiCalls = 0
+
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.endsWith('/api/auth/session/challenge')) {
+        sessionNum += 1
+        return jsonResponse({ hostId: 'host-a', nonce: `n-${sessionNum}`, expiresAt: now + 30_000 })
+      }
+      if (url.endsWith('/api/auth/session')) {
+        return jsonResponse({ session: `device-sess-${sessionNum}`, expiresAt: now + 300_000 })
+      }
+      apiCalls += 1
+      return jsonResponse({ success: false, code: 'UNAUTHORIZED', error: 'Unauthorized' }, 401)
+    })
+
+    const res = await authorizedFetch(`${window.location.origin}/projects`, (auth) => ({
+      method: 'GET',
+      headers: auth
+    }))
+    expect(res.status).toBe(401)
+    expect(apiCalls).toBe(2)
+    expect(sessionNum).toBe(2)
+  })
+
+  it('falls back to the shared token when no device credential exists', async () => {
+    setWebAuthToken('legacy-shared-token')
+    fetchMock.mockResolvedValueOnce(jsonResponse({ success: true, data: [] }))
+
+    const res = await authorizedFetch(`${window.location.origin}/projects`, (auth) => ({
+      method: 'GET',
+      headers: auth
+    }))
+    expect(res.ok).toBe(true)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock).toHaveBeenCalledWith(`${window.location.origin}/projects`, {
+      method: 'GET',
+      headers: { Authorization: 'Bearer legacy-shared-token' }
+    })
+  })
+
+  it('flips device-trust state and clears credential on DEVICE_REVOKED from REST without retrying or falling back', async () => {
+    await seedCredential('host-a', 'dev-1', 'cred-1')
+    setActiveHostId('host-a')
+    setWebAuthToken('legacy-shared-token')
+    const now = Date.now()
+
+    fetchMock
+      .mockResolvedValueOnce(
+        jsonResponse({ hostId: 'host-a', nonce: 'n1', expiresAt: now + 30_000 })
+      )
+      .mockResolvedValueOnce(jsonResponse({ session: 'sess-1', expiresAt: now + 300_000 }))
+      .mockResolvedValueOnce(
+        jsonResponse({ success: false, code: 'DEVICE_REVOKED', error: 'DEVICE_REVOKED' }, 401)
+      )
+
+    const res = await authorizedFetch(`${window.location.origin}/projects`, (auth) => ({
+      method: 'GET',
+      headers: auth
+    }))
+    expect(res.status).toBe(401)
+    expect(await res.json()).toEqual({
+      success: false,
+      code: 'DEVICE_REVOKED',
+      error: 'DEVICE_REVOKED'
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(credentialRecords.has('host-a')).toBe(false)
+    expect(getWebAuthGateState()).toMatchObject({ status: 'unauthorized', reason: 'revoked' })
+  })
+
+  it('flips gate to waiting and keeps credential on DEVICE_PENDING from session exchange', async () => {
+    await seedCredential('host-a', 'dev-1', 'cred-1')
+    setActiveHostId('host-a')
+    setWebAuthToken('legacy-shared-token')
+    const now = Date.now()
+
+    fetchMock
+      .mockResolvedValueOnce(
+        jsonResponse({ hostId: 'host-a', nonce: 'n1', expiresAt: now + 30_000 })
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ success: false, code: 'DEVICE_PENDING', error: 'DEVICE_PENDING' }, 401)
+      )
+
+    const res = await authorizedFetch(`${window.location.origin}/projects`, (auth) => ({
+      method: 'GET',
+      headers: auth
+    }))
+    expect(res.status).toBe(401)
+    expect(await res.json()).toEqual({
+      success: false,
+      code: 'DEVICE_PENDING',
+      error: 'DEVICE_PENDING'
+    })
+    // Did NOT fall back to shared token or call /projects.
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(credentialRecords.has('host-a')).toBe(true)
+    expect(getWebAuthGateState()).toMatchObject({ status: 'waiting', reason: 'pending' })
+  })
+
+  it('flips gate to policy-off on REMOTE_POLICY_OFF from REST or session exchange', async () => {
+    await seedCredential('host-a', 'dev-1', 'cred-1')
+    setActiveHostId('host-a')
+    setWebAuthToken('legacy-shared-token')
+
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(
+        {
+          success: false,
+          code: 'REMOTE_POLICY_OFF',
+          error: 'Turned off by your administrator'
+        },
+        403
+      )
+    )
+
+    const res = await authorizedFetch(`${window.location.origin}/projects`, (auth) => ({
+      method: 'GET',
+      headers: auth
+    }))
+    expect(res.status).toBe(403)
+    expect(await res.json()).toEqual({
+      success: false,
+      code: 'REMOTE_POLICY_OFF',
+      error: 'Turned off by your administrator'
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(credentialRecords.has('host-a')).toBe(true)
+    expect(getWebAuthGateState()).toMatchObject({ status: 'policy-off', reason: 'policy-off' })
+  })
+
+  it('discovers the active origin hostId from the challenge when activeHostId is local', async () => {
+    await seedCredential('host-a', 'dev-1', 'cred-1')
+    const now = Date.now()
+
+    fetchMock
+      .mockResolvedValueOnce(
+        jsonResponse({ hostId: 'host-a', nonce: 'n1', expiresAt: now + 30_000 })
+      )
+      .mockResolvedValueOnce(jsonResponse({ session: 'discovered-sess', expiresAt: now + 300_000 }))
+
+    expect(await getDeviceSession()).toBe('discovered-sess')
+    expect(await getDeviceSession()).toBe('discovered-sess')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+})
