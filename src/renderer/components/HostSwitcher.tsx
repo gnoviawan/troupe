@@ -190,8 +190,27 @@ export function HostSwitcher({
   }, [store, now])
 
   useEffect(() => {
-    void refreshHosts()
-  }, [refreshHosts])
+    if (!open && activeId === LOCAL_HOST_ID) return
+    let cancelled = false
+    void store
+      .listHosts(now)
+      .then((list) => {
+        if (!cancelled) setHosts(list)
+      })
+      .catch((error) => {
+        if (cancelled) return
+        void logFrontendError({
+          level: 'warn',
+          source: 'HostSwitcher',
+          message: `Failed to load saved hosts: ${
+            error instanceof Error ? error.message : String(error)
+          }`
+        })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open, activeId, store, now])
 
   useEffect(() => {
     if (!open) {
@@ -199,10 +218,8 @@ export function HostSwitcher({
       setRenameError(null)
       setAddOpen(false)
       setConnectError(null)
-      return
     }
-    void refreshHosts()
-  }, [open, refreshHosts])
+  }, [open])
 
   const resolveStatus = useCallback(
     (hostId: string, isLocal: boolean): HostReachability => {

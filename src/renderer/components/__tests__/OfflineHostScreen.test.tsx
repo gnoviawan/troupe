@@ -1,0 +1,152 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { TooltipProvider } from '@/components/ui/tooltip'
+import {
+  createOfflineChatCache,
+  type OfflineChat,
+  type OfflineChatBackend
+} from '@/lib/offline-chat-cache'
+import { createSavedHostStore, type SavedHost, type SavedHostsBackend } from '@/lib/saved-hosts'
+import { useShownConnectionStore } from '@/stores/connection-status-store'
+import { OfflineHostScreen } from '../OfflineHostScreen'
+
+vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn(() => Promise.resolve()) }))
+
+const NOW = 1_700_000_000_000
+
+function memoryHostsBackend(): SavedHostsBackend {
+  const map = new Map<string, SavedHost>()
+  return {
+    async getAll() {
+      return [...map.values()].map((h) => JSON.parse(JSON.stringify(h)) as SavedHost)
+    },
+    async put(host) {
+      map.set(host.id, JSON.parse(JSON.stringify(host)) as SavedHost)
+    },
+    async delete(id) {
+      map.delete(id)
+    },
+    async clear() {
+      map.clear()
+    }
+  }
+}
+
+function memoryChatBackend(): OfflineChatBackend {
+  const rows = new Map<string, OfflineChat>()
+  return {
+    all: async () => [...rows.values()],
+    put: async (row) => {
+      rows.set(`${row.hostId}/${row.chatId}`, row)
+    },
+    delete: async (hostId, chatId) => {
+      rows.delete(`${hostId}/${chatId}`)
+    }
+  }
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  useShownConnectionStore.setState({ controlChannel: 'host-offline', terminalChannel: 'connected' })
+})
+
+describe('OfflineHostScreen', () => {
+  it('opens an unreachable host with the literal offline label, cached chats, reconnect state, and local-only archive', async () => {
+    const hostsStore = createSavedHostStore(memoryHostsBackend())
+    await hostsStore.upsertHost(
+      { id: 'host-off', displayName: 'Office Mini', publicSpki: 'spki-off', generation: 1 },
+      [{ url: 'https://office.example.com', kind: 'tunnel', source: 'advertised' }],
+      NOW - 600_000
+    )
+    await hostsStore.upsertHost(
+      { id: 'host-up', displayName: 'Home Server', publicSpki: 'spki-up', generation: 1 },
+      [{ url: 'https://home.example.com', kind: 'tunnel', source: 'advertised' }],
+      NOW - 30_000
+    )
+
+    const chatCache = createOfflineChatCache(async () => memoryChatBackend())
+    await chatCache.put('host-off', 'chat-a', {
+      metadata: { id: 'chat-a', title: 'Refactor router', lastActivityAt: NOW - 120_000 },
+      messages: [{ role: 'assistant', content: 'Updated all route handlers.' }]
+    })
+    await chatCache.put('host-up', 'chat-b', {
+      metadata: { id: 'chat-b', title: 'Other host chat', lastActivityAt: NOW - 120_000 },
+      messages: [{ role: 'user', content: 'Must not leak into host-off.' }]
+    })
+
+    const onReconnect = vi.fn()
+    const onSwitchHost = vi.fn()
+
+    render(
+      <TooltipProvider>
+        <OfflineHostScreen
+          hostId="host-off"
+          hostsStore={hostsStore}
+          chatCache={chatCache}
+          onReconnect={onReconnect}
+          onSwitchHost={onSwitchHost}
+          now={NOW}
+        />
+      </TooltipProvider>
+    )
+
+    const root = screen.getByTestId('offline-host-screen')
+    expect(await within(root).findByRole('heading', { name: 'Office Mini' })).toBeInTheDocument()
+    expect(within(root).getByText('Offline - showing saved chats')).toBeInTheDocument()
+    expect(await within(root).findByText('Refactor router')).toBeInTheDocument()
+    expect(within(root).queryByText('Other host chat')).toBeNull()
+
+    // Open cached chat read-only.
+    fireEvent.click(within(root).getByRole('button', { name: /Refactor router/ }))
+    expect(within(root).getByText('Updated all route handlers.')).toBeInTheDocument()
+
+    // Trigger reconnect.
+    fireEvent.click(within(root).getByRole('button', { name: 'Reconnect' }))
+    expect(onReconnect).toHaveBeenCalledTimes(1)
+
+    // Archive locally only.
+    expect(within(root).getByText('Archive is local to this device only.')).toBeInTheDocument()
+    fireEvent.click(within(root).getByRole('button', { name: 'Archive' }))
+    await waitFor(async () => {
+      expect((await hostsStore.getHost('host-off', NOW))?.archived).toBe(true)
+    })
+    expect((await hostsStore.getHost('host-up', NOW))?.archived).toBe(false)
+
+    // Switch to another saved host from the offline screen.
+    fireEvent.click(within(root).getByRole('button', { name: 'Switch host: Office Mini' }))
+    const list = await screen.findByRole('list', { name: 'Saved hosts' })
+    fireEvent.click(within(list).getByRole('button', { name: /^Home Server/ }))
+    expect(onSwitchHost).toHaveBeenCalledTimes(1)
+    expect(onSwitchHost).toHaveBeenCalledWith('host-up')
+  })
+
+  it('shows reconnecting state when the control channel is reconnecting', async () => {
+    const hostsStore = createSavedHostStore(memoryHostsBackend())
+    await hostsStore.upsertHost(
+      { id: 'host-off', displayName: 'Office Mini', publicSpki: 'spki-off', generation: 1 },
+      [],
+      NOW
+    )
+    const chatCache = createOfflineChatCache(async () => memoryChatBackend())
+    useShownConnectionStore.setState({
+      controlChannel: 'reconnecting',
+      terminalChannel: 'connected'
+    })
+
+    render(
+      <TooltipProvider>
+        <OfflineHostScreen
+          hostId="host-off"
+          hostsStore={hostsStore}
+          chatCache={chatCache}
+          onReconnect={vi.fn()}
+          now={NOW}
+        />
+      </TooltipProvider>
+    )
+
+    expect(await screen.findByText('Offline - showing saved chats')).toBeInTheDocument()
+    const reconnectButton = screen.getByRole('button', { name: 'Reconnecting…' })
+    expect(reconnectButton).toBeDisabled()
+  })
+})
