@@ -224,11 +224,82 @@ fn the_repeat_check_waits_between_twelve_and_fourteen_hours() {
     assert!(top >= twelve && top < twelve + std::time::Duration::from_secs(2 * 60 * 60));
 }
 
+fn with_updater(f: impl FnOnce()) {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    f();
+}
+
+fn fake_install(root: &std::path::Path, version: &str) {
+    let dir = root.join(version);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join(troupe_update::rune_exe_name()), b"rune").unwrap();
+    fs::write(dir.join(troupe_update::INSTALLED_MARKER), version).unwrap();
+}
+
 #[test]
 fn abandon_forgets_a_ready_install_and_invalidates_an_in_flight_check() {
-    let started = epoch();
-    *lock(&READY) = Some(Ready::Standalone { staging: PathBuf::from("/tmp/troupe-rune-update-test") });
-    abandon();
-    assert!(lock(&READY).is_none());
-    assert!(!still_current(started), "a check that started before the channel change is dropped");
+    with_updater(|| {
+        let started = epoch();
+        *lock(&READY) = Some(Ready::Standalone { staging: PathBuf::from("/tmp/troupe-rune-update-test") });
+        abandon();
+        assert!(lock(&READY).is_none());
+        assert!(!still_current(started), "a check that started before the channel change is dropped");
+        assert!(!PathBuf::from("/tmp/troupe-rune-update-test").exists());
+    });
+}
+
+#[test]
+fn abandon_removes_the_classic_install_this_download_unpacked() {
+    with_updater(|| {
+        let root = tempfile::tempdir().unwrap();
+        fake_install(root.path(), "9.9.1");
+        fake_install(root.path(), "1.0.0");
+        *lock(&READY) = Some(Ready::Classic { root: root.path().to_path_buf(), version: "9.9.1".to_owned(), remove: true });
+        abandon();
+        assert!(!root.path().join("9.9.1").exists(), "the dropped install is removed");
+        assert!(troupe_update::is_installed(root.path(), "1.0.0"), "an older install stays");
+    });
+}
+
+#[test]
+fn abandon_leaves_an_install_that_was_already_there() {
+    with_updater(|| {
+        let root = tempfile::tempdir().unwrap();
+        fake_install(root.path(), "9.9.1");
+        *lock(&READY) = Some(Ready::Classic { root: root.path().to_path_buf(), version: "9.9.1".to_owned(), remove: false });
+        abandon();
+        assert!(troupe_update::is_installed(root.path(), "9.9.1"));
+    });
+}
+
+#[test]
+fn abandon_removes_a_standalone_staging_folder_and_leaves_a_users_folder() {
+    with_updater(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let staging = dir.path().join(".update-9.9.1");
+        fs::create_dir(&staging).unwrap();
+        fs::write(staging.join(".troupe-rune-update"), b"").unwrap();
+        let users = dir.path().join(".update-1.2.3");
+        fs::create_dir(&users).unwrap();
+        fs::write(users.join("todo.txt"), b"mine").unwrap();
+        *lock(&READY) = Some(Ready::Standalone { staging: staging.clone() });
+        abandon();
+        assert!(!staging.exists());
+        assert_eq!(fs::read(users.join("todo.txt")).unwrap(), b"mine");
+    });
+}
+
+#[test]
+fn a_download_that_lands_after_the_channel_change_is_removed() {
+    with_updater(|| {
+        let root = tempfile::tempdir().unwrap();
+        fake_install(root.path(), "9.9.1");
+        let started = epoch();
+        abandon();
+        let ready = Ready::Classic { root: root.path().to_path_buf(), version: "9.9.1".to_owned(), remove: true };
+        assert!(!keep_ready(started, ready));
+        assert!(!root.path().join("9.9.1").exists());
+        assert!(lock(&READY).is_none());
+    });
 }

@@ -67,10 +67,11 @@ impl Source {
     }
 }
 
-/// What a finished download left to switch to.
+/// What a finished download left to switch to. `remove` is true only when this download
+/// unpacked the version. A version that was already installed stays on disk.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Ready {
-    Classic,
+    Classic { root: PathBuf, version: String, remove: bool },
     Standalone { staging: PathBuf },
 }
 
@@ -159,14 +160,36 @@ fn still_current(started: u64) -> bool {
     started == epoch()
 }
 
-/// Forgets a download from the channel the user left.
+/// Forgets a download from the channel the user left, and removes the folder it unpacked.
+/// The classic handoff starts the newest install, so a folder left behind would run anyway.
 pub fn abandon() {
     EPOCH.fetch_add(1, Ordering::Relaxed);
     let found = lock(&FOUND).take();
     let ready = lock(&READY).take();
+    if let Some(ready) = ready.as_ref() {
+        remove_placed(ready);
+    }
     if found.is_some() || ready.is_some() {
         log::info!("[updater] dropped a download from the previous channel");
     }
+}
+
+/// Keeps `ready` only while `started` is still the current channel. A channel change removes
+/// the folder this download unpacked.
+fn keep_ready(started: u64, ready: Ready) -> bool {
+    if !still_current(started) {
+        remove_placed(&ready);
+        return false;
+    }
+    *lock(&READY) = Some(ready.clone());
+    if still_current(started) {
+        return true;
+    }
+    if lock(&READY).as_ref() == Some(&ready) {
+        lock(&READY).take();
+    }
+    remove_placed(&ready);
+    false
 }
 
 fn jitter_ms() -> u64 {
@@ -299,17 +322,24 @@ fn download() {
             return;
         }
         let result = bytes.and_then(|bytes| place(&mode, &found.version, &found.asset, &bytes, &public_key()?));
-        if !still_current(started) {
-            log::info!("[updater] download dropped; the channel changed");
-            return;
-        }
         match result {
             Ok(ready) => {
+                if !keep_ready(started, ready) {
+                    log::info!("[updater] download dropped; the channel changed");
+                    return;
+                }
                 log::info!("[updater] Rune {} is ready to install", found.version);
-                *lock(&READY) = Some(ready);
                 report(Phase::Ready { version: found.version.clone() });
             }
-            Err(e) => fail(Step::Download, &e),
+            Err(e) => {
+                if still_current(started) {
+                    fail(Step::Download, &e);
+                } else {
+                    log::info!("[updater] download dropped; the channel changed");
+                }
+                *lock(&FOUND) = Some(found);
+                return;
+            }
         }
         *lock(&FOUND) = Some(found);
     });
@@ -323,7 +353,7 @@ fn place(mode: &Mode, version: &str, asset: &Asset, bytes: &[u8], key: &minisign
             if installed == Installed::Already {
                 log::info!("[updater] Rune {version} was already installed");
             }
-            Ok(Ready::Classic)
+            Ok(Ready::Classic { root: root.clone(), version: version.to_owned(), remove: installed == Installed::New })
         }
         Mode::Standalone { exe } => Ok(Ready::Standalone { staging: stage(exe, version, asset, bytes, key)? }),
     }
@@ -403,7 +433,7 @@ fn install_now(s: &mut State, tx: &mut Tx) {
     let relaunch = match (mode, ready) {
         // The classic exe (or its AppImage) the switch back would start; its handoff opens the
         // newest install.
-        (Mode::Classic { classic, .. }, Ready::Classic) => classic
+        (Mode::Classic { classic, .. }, Ready::Classic { .. }) => classic
             .target()
             .map(|exe| Relaunch::Classic(Pending { exe, stale: classic.stale.clone() }))
             .map_err(|why| anyhow::anyhow!("{why}")),
@@ -448,6 +478,47 @@ pub fn wait_for_previous() {
     if std::env::var_os(UPDATE_WAIT_ENV).is_some() {
         std::thread::sleep(Duration::from_secs(2));
     }
+}
+
+/// Removes the folder a dropped download unpacked. An install that was already there, the
+/// running copy, and a folder the updater did not make are left alone.
+fn remove_placed(ready: &Ready) {
+    match ready {
+        Ready::Classic { remove: true, root, version } => remove_classic_install(root, version),
+        Ready::Standalone { staging } => remove_staging(staging),
+        Ready::Classic { remove: false, .. } => {}
+    }
+}
+
+fn remove_classic_install(root: &Path, version: &str) {
+    if !troupe_update::is_version(version) || !troupe_update::is_installed(root, version) {
+        return;
+    }
+    let dir = root.join(version);
+    if exe_is_inside(&dir) {
+        log::warn!("[updater] left the running install in place");
+        return;
+    }
+    match std::fs::remove_dir_all(&dir) {
+        Ok(()) => log::info!("[updater] removed the dropped install"),
+        Err(e) => log::warn!("[updater] cannot remove the dropped install: {}", e.kind()),
+    }
+}
+
+fn remove_staging(staging: &Path) {
+    if !is_staging(staging) {
+        return;
+    }
+    if let Err(e) = std::fs::remove_dir_all(staging) {
+        log::warn!("[updater] cannot remove the dropped download: {}", e.kind());
+    }
+}
+
+fn exe_is_inside(dir: &Path) -> bool {
+    let Ok(exe) = std::env::current_exe() else { return false };
+    let Ok(exe) = exe.canonicalize() else { return false };
+    let Ok(dir) = dir.canonicalize() else { return false };
+    exe.starts_with(dir)
 }
 
 /// A folder `stage` made: named `.update-<semver>` and holding the marker.
