@@ -73,6 +73,8 @@ pub enum Fetch {
     BugReport(crate::bug_report::Step),
     /// A Settings → About read or save (`/server/config`, the log row's `/log/diagnostics`).
     About(crate::settings_server::AboutFetch),
+    /// About's `GET /server/config`, by request generation so a superseded reply is ignored.
+    AboutServerConfig(u64),
     /// A catalog read on the MCP servers page.
     Catalog(crate::mcp_catalog::CatalogFetch),
     /// An `/api/automations` route.

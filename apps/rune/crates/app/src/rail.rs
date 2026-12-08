@@ -209,7 +209,13 @@ impl State {
                 }
             }
             crate::theme_picker::KEY => self.picker_closed(),
-            crate::keys::MENU | crate::settings_view::APP => self.keys.recording = None,
+            crate::keys::MENU => self.keys.recording = None,
+            // Every way Settings closes (Escape, Back, the generic overlay close) unmounts the
+            // pairing panel, so a hidden QR never re-mints on expiry.
+            crate::settings_view::APP => {
+                self.keys.recording = None;
+                self.device_trust_close_settings();
+            }
             crate::settings_view::SELECT => self.settings_ui.select = None,
             crate::project_settings::PROJECT => self.project_ui.import_request += 1,
             crate::snapshots::CREATE | crate::snapshots::RESTORE | crate::snapshots::DELETE => self.snapshot_dialog_closed(key),

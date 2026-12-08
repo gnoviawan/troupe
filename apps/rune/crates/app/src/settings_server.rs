@@ -64,6 +64,9 @@ pub struct AboutUi {
     pub host_allows_writes: bool,
     pub qr: Option<rune::Pixels>,
     pub copying_log: bool,
+    /// Bumped by every `/server/config` request; a reply from an older request is ignored, so a
+    /// remounted About only acts on its own visit's config.
+    pub(crate) config_generation: u64,
     /// A log tail waiting for the next frame's clipboard.
     copy_text: Option<String>,
     /// Every request sent, for the tests.
@@ -101,8 +104,13 @@ impl State {
     pub(crate) fn about_send(&mut self, tag: AboutFetch, request: HttpRequest) {
         #[cfg(test)]
         self.about.sent.push((tag.clone(), request.clone()));
+        let fetch = if tag == AboutFetch::ServerConfig {
+            crate::host::Fetch::AboutServerConfig(self.about.config_generation)
+        } else {
+            crate::host::Fetch::About(tag)
+        };
         if let Some(host) = &mut self.host {
-            host.request(request, crate::host::Fetch::About(tag));
+            host.request(request, fetch);
         }
     }
 
@@ -120,16 +128,28 @@ impl State {
             self.about.clear_connect_link();
         }
         self.device_trust_about_opened();
-        if !reload || matches!(self.about.load, Load::Loading) {
+        if !reload {
             return;
         }
+        // A request still in flight from the previous visit is superseded, not reused: its
+        // reply may predate a change made elsewhere (React's remount fetches again).
         self.load_server_config();
     }
 
     /// The Server group's load and its Try again.
     pub(crate) fn load_server_config(&mut self) {
         self.about.load = Load::Loading;
+        self.about.config_generation += 1;
         self.about_send(AboutFetch::ServerConfig, HttpRequest::get("/server/config"));
+    }
+
+    /// A `/server/config` reply by the request generation it answers; superseded replies drop.
+    pub(crate) fn about_server_config_fetched(&mut self, generation: u64, result: Result<Value, HttpError>) {
+        if generation != self.about.config_generation {
+            log::info!("[ServerSection] ignoring a superseded /server/config reply");
+            return;
+        }
+        self.about_fetched(AboutFetch::ServerConfig, result);
     }
 
     pub(crate) fn about_fetched(&mut self, tag: AboutFetch, result: Result<Value, HttpError>) {

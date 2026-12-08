@@ -1530,3 +1530,202 @@ fn server_policy_off_refusal_is_not_retried_until_a_resolved_input_changes() {
     let (_, payload) = last_call_of(&rt, WsRequestType::PairingCreate).unwrap();
     assert_eq!(payload, json!({ "access": "view-only" }));
 }
+
+/// Drive a real multi-route `RacingWsClient` (the reload path for a saved host) to its
+/// adopted winner and return the authenticated reply the app receives.
+fn raced_reload_authenticated_reply() -> AuthenticatedReply {
+    use std::sync::Arc;
+
+    use client::device::{DeviceCredentialStore, MemoryDeviceStore, generate_device_key};
+    use client::raced_ws::{RacingWsClient, RouteRaceConfig};
+    use client::ws::WsClient;
+    use client::{Effect, Event, Machine, SocketEvent};
+    use model::remote::{SavedHostRoute, SavedRouteSource};
+    use troupe_protocol::ws::RouteKind;
+
+    let route = |url: &str, kind| SavedHostRoute {
+        url: url.into(),
+        kind,
+        source: SavedRouteSource::Advertised,
+        first_seen_at: 1,
+        last_seen_at: 1,
+    };
+    let store = Arc::new(MemoryDeviceStore::new());
+    let mut record = generate_device_key().unwrap();
+    record.host_public_spki = Some("spki-1".into());
+    record.credential = Some("device-credential".into());
+    record.device_id = Some("dev-self".into());
+    store.save("host-1", &record);
+    let device = client::DeviceAuth::new(store);
+    assert!(device.restore("host-1"));
+    let inner = WsClient::new(client::Config {
+        base_url: "http://127.0.0.1:1".into(),
+        token: None,
+        device_id: "d".into(),
+        client_instance_id: "i".into(),
+        seed: 0,
+        host_local: None,
+        device: Some(device),
+    });
+    let mut racer = RacingWsClient::new(
+        inner,
+        Some(RouteRaceConfig {
+            host_id: "host-1".into(),
+            public_spki: "spki-1".into(),
+            routes: vec![
+                route("http://192.168.1.20:8080", RouteKind::Lan),
+                route("https://tunnel.example.com", RouteKind::Tunnel),
+            ],
+            page_protocol: None,
+            last_successful_url: None,
+            authenticate_payload: Arc::new(|_| Ok(json!({ "version": 2, "credential": "c", "signature": "s" }))),
+        }),
+    );
+    let mut probe = None;
+    let mut outputs = Vec::new();
+    let mut run = |racer: &mut RacingWsClient, event, now, probe: &mut Option<client::Attempt>| {
+        for effect in racer.step(event, now) {
+            match effect {
+                Effect::Open { socket, .. } => *probe = Some(socket),
+                Effect::Output(output) => outputs.push(output),
+                _ => {}
+            }
+        }
+    };
+    run(&mut racer, Event::Start, 0.0, &mut probe);
+    run(&mut racer, Event::Tick, 0.25, &mut probe);
+    let socket = probe.expect("the second route opens a probe");
+    let challenge = json!({
+        "sid": null, "seq": 0, "type": "authChallenge",
+        "payload": { "version": 2, "hostId": "host-1", "publicSpki": "spki-1", "nonce": "n", "expiresAt": 30_000, "carrier": "ws" }
+    });
+    run(&mut racer, Event::Socket(SocketEvent::Text(socket, challenge.to_string())), 0.3, &mut probe);
+    let reply = json!({
+        "id": "route-probe-authenticate", "ok": true,
+        "payload": {
+            "version": 2,
+            "host": { "id": "host-1", "displayName": "Host", "publicSpki": "spki-1", "generation": 1 },
+            "device": { "id": "dev-self", "approval": "approved", "access": "full-control" },
+            "capabilities": { "write": true, "hostLocal": false }
+        }
+    });
+    run(&mut racer, Event::Socket(SocketEvent::Text(socket, reply.to_string())), 0.35, &mut probe);
+    drop(run);
+    outputs
+        .into_iter()
+        .find_map(|output| match output {
+            Output::Authenticated(reply) => Some(reply),
+            _ => None,
+        })
+        .expect("the adopted route authenticates")
+}
+
+#[test]
+fn own_row_after_a_raced_reload_shows_this_device_and_the_self_revoke_dialog() {
+    let reply = raced_reload_authenticated_reply();
+    let mut s = loaded();
+    s.device_trust.now_ms_override = Some(1_700_000_000_000);
+    s.first_run.gate = Gate::Ok;
+    s.first_run.auth = AuthGate::Ok;
+    s.first_run.writes = Writes::Admitted;
+    s.first_run.remote_policy = Some("unrestricted".into());
+    s.apply(Output::Authenticated(reply));
+    let mut rt = open_about_runtime(s);
+
+    let (list_call, _) = last_call_of(&rt, WsRequestType::DevicesList).expect("the list loads");
+    let mut own = device_row("dev-self");
+    own["name"] = json!("This Browser");
+    own["access"] = json!("full-control");
+    reply_ok(&mut rt, list_call, json!([own, device_row("dev-other")]));
+    settle(&mut rt);
+    assert!(shows(&rt, "This device"), "the browser's own row is badged after a raced reload");
+
+    tap(&mut rt, "device-revoke-dev-self");
+    assert!(rt.state.overlays.is_open(REVOKE_CONFIRM));
+    assert!(shows(&rt, "Revoke this device?"));
+    assert!(shows(
+        &rt,
+        "Warning: This Browser is this device. Revoking it will disconnect your session immediately and require pairing again from another trusted device."
+    ));
+}
+
+fn server_config_requests(rt: &Runtime<State>) -> usize {
+    rt.state
+        .about
+        .sent
+        .iter()
+        .filter(|(tag, _)| matches!(tag, crate::settings_server::AboutFetch::ServerConfig))
+        .count()
+}
+
+#[test]
+fn reopening_about_with_the_previous_server_config_in_flight_requests_afresh_and_ignores_the_old_reply() {
+    let mut rt = open_about_runtime(standalone_web_state());
+    assert_eq!(server_config_requests(&rt), 1);
+    let first = rt.state.about.config_generation;
+    rt.update_if(|s, _| {
+        s.close_settings();
+        true
+    });
+    settle(&mut rt);
+    rt.update_if(|s, _| {
+        s.open_settings(Some("about"));
+        true
+    });
+    settle(&mut rt);
+    assert_eq!(server_config_requests(&rt), 2, "the reopened page starts its own /server/config request");
+    let second = rt.state.about.config_generation;
+    assert_ne!(first, second);
+
+    // The previous visit's reply (remote writes still on) lands first: it mints nothing.
+    rt.update_if(move |s, _| {
+        s.about_server_config_fetched(first, Ok(standalone_server_config(true)));
+        true
+    });
+    settle(&mut rt);
+    assert!(rt.state.about.config.is_none(), "a superseded reply is ignored");
+    assert!(calls_of(&rt, WsRequestType::PairingCreate).is_empty(), "nothing mints from the old request");
+
+    // This visit's reply (writes turned off elsewhere) mints the first code, View only.
+    rt.update_if(move |s, _| {
+        s.about_server_config_fetched(second, Ok(standalone_server_config(false)));
+        true
+    });
+    settle(&mut rt);
+    let creates = calls_of(&rt, WsRequestType::PairingCreate);
+    assert_eq!(creates.len(), 1, "one code, minted from this visit's reply");
+    assert_eq!(creates[0].1, json!({ "access": "view-only" }));
+}
+
+fn assert_closing_settings_stops_the_remint(close: impl Fn(&mut State) + 'static, how: &str) {
+    let mut rt = standalone_web_about(true);
+    pairing_ready(&mut rt, "about-secret");
+    assert!(rt.state.device_trust.pairing_open);
+    rt.update_if(move |s, _| {
+        close(s);
+        true
+    });
+    settle(&mut rt);
+    assert!(!rt.state.overlays.is_open(crate::settings_view::APP), "{how} closes Settings");
+    assert!(!rt.state.device_trust.pairing_open, "{how} unmounts the pairing panel");
+    assert!(rt.state.device_trust.qr.is_none(), "{how} drops the QR");
+    let pairs = calls_of(&rt, WsRequestType::PairingCreate).len();
+    rt.update_if(|s, tx| {
+        s.device_trust.now_ms_override = Some(1_700_000_000_000 + 130_000);
+        s.device_trust_tick(130.0, tx);
+        true
+    });
+    settle(&mut rt);
+    assert_eq!(calls_of(&rt, WsRequestType::PairingCreate).len(), pairs, "no hidden re-mint after {how}");
+}
+
+#[test]
+fn closing_settings_by_escape_back_or_overlay_close_stops_the_pairing_expiry_remint() {
+    assert_closing_settings_stops_the_remint(
+        |s| {
+            while s.overlays.is_open(crate::settings_view::APP) && s.close_top() {}
+        },
+        "Escape / Back",
+    );
+    assert_closing_settings_stops_the_remint(|s| s.close(crate::settings_view::APP), "the generic overlay close");
+}

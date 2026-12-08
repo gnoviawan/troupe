@@ -488,6 +488,7 @@ impl State {
                 crate::host::Fetch::McpPoll(url) => self.mcp_polled(&url, result),
                 crate::host::Fetch::BugReport(step) => self.bug_report_fetched(step, result),
                 crate::host::Fetch::About(tag) => self.about_fetched(tag, result),
+                crate::host::Fetch::AboutServerConfig(generation) => self.about_server_config_fetched(generation, result),
                 crate::host::Fetch::Catalog(tag) => self.catalog_fetched(tag, result),
                 crate::host::Fetch::Automation(tag) => self.automation_replied(tag, result),
                 crate::host::Fetch::Canvas(tag) => self.canvas_fetched(tag, result),
