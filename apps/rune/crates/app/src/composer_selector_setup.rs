@@ -151,7 +151,7 @@ impl State {
             command_id: None,
         };
         match &mut self.host {
-            Some(link) => link.request(request, crate::host::Fetch::FactoryKey { host: host.clone(), config_id: config_id.to_owned() }),
+            Some(link) => link.request(request, crate::host::Fetch::FactoryKeySave { host: host.clone(), config_id: config_id.to_owned() }),
             None => {
                 self.draft_mut(host).factory_key_saving = false;
                 self.toast_error("Factory API key could not be stored.", "");

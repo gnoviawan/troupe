@@ -70,7 +70,8 @@ pub enum Fetch {
     /// A Report a Bug collect or submit (`/log/*`).
     BugReport(crate::bug_report::Step),
     /// `POST /acp/factory-key` for the composer's inline Factory key form.
-    FactoryKey { host: crate::composer::Host, config_id: String },
+    /// Distinct from `FactoryKey`, which is the status read on `dev`.
+    FactoryKeySave { host: crate::composer::Host, config_id: String },
     /// A Settings → About read or save (`/server/config`, the log row's `/log/diagnostics`).
     About(crate::settings_server::AboutFetch),
     /// A catalog read on the MCP servers page.

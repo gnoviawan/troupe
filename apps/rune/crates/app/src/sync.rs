@@ -482,7 +482,7 @@ impl State {
                 crate::host::Fetch::Mcp(effect) => self.mcp_fetched(*effect, result),
                 crate::host::Fetch::McpPoll(url) => self.mcp_polled(&url, result),
                 crate::host::Fetch::BugReport(step) => self.bug_report_fetched(step, result),
-                crate::host::Fetch::FactoryKey { host, config_id } => self.factory_key_saved(host, config_id, result),
+                crate::host::Fetch::FactoryKeySave { host, config_id } => self.factory_key_saved(host, config_id, result),
                 crate::host::Fetch::About(tag) => self.about_fetched(tag, result),
                 crate::host::Fetch::Catalog(tag) => self.catalog_fetched(tag, result),
                 crate::host::Fetch::Automation(tag) => self.automation_replied(tag, result),

@@ -21,18 +21,17 @@ pub(crate) fn account_name(snapshot: Option<&Value>, id: &str) -> String {
         .to_owned()
 }
 
-/// `formatAntigravityChecked`: "Checked HH:MM", or with the day when it is not today.
+/// `formatAntigravityChecked`: today's clock time, or the short date and the time.
+/// Uses the same local clock as the phone Recents, so the web build does not need `chrono`.
 fn format_antigravity_checked(checked_at_ms: f64, now_ms: f64) -> String {
-    use chrono::{Datelike, Local, TimeZone};
-    let Some(at) = Local.timestamp_millis_opt(checked_at_ms as i64).single() else {
+    let time = crate::ids::clock_time(checked_at_ms);
+    if time.is_empty() {
         return "Checked".into();
-    };
-    let time = at.format("%H:%M");
-    let same_day = Local.timestamp_millis_opt(now_ms as i64).single().is_some_and(|now| now.date_naive() == at.date_naive());
-    if same_day {
+    }
+    if crate::ids::day_start(checked_at_ms) == crate::ids::day_start(now_ms) {
         format!("Checked {time}")
     } else {
-        format!("Checked {} {}, {time}", at.format("%b"), at.day())
+        format!("Checked {}, {time}", crate::ids::short_date(checked_at_ms, now_ms))
     }
 }
 
