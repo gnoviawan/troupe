@@ -175,12 +175,9 @@ pub fn editor(s: &State, t: &'static Tokens, ed: &EditorUi, phone: bool) -> El {
         .wires(wires)
         .build(&ed.flow);
 
-    let mut stage = el()
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .child(canvas)
-        .child(crate::automation_editor::toolbar::editor_toolbar(t, ed, phone));
+    let mut stage = el().w_full().grow(1.0).min_h(0.0).child(canvas).child(
+        crate::automation_editor::toolbar::editor_toolbar(t, ed, phone),
+    );
     if let Some(menu) = crate::automation_editor::add_menu(s, t, ed) {
         stage = stage.child(menu);
     }

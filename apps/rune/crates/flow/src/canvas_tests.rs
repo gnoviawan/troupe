@@ -228,11 +228,18 @@ fn the_select_tool_drags_a_box_that_selects_the_cards_inside_it() {
     // From above-left of card a to below-right of card b, both whole inside.
     let from = (pan[0] + 280.0, pan[1] - 10.0);
     drag(&mut rt, from, (230.0, 290.0));
-    assert_eq!(rt.state.flow.camera.pan.get(), pan, "the select tool does not pan");
+    assert_eq!(
+        rt.state.flow.camera.pan.get(),
+        pan,
+        "the select tool does not pan"
+    );
     let picked = Some(Selection::Cards(vec!["a".to_owned(), "b".to_owned()]));
     assert_eq!(rt.state.flow.selection, picked);
     assert_eq!(rt.state.events, [FlowEvent::Select(picked)]);
-    assert!(rt.state.flow.marquee().is_none(), "the box goes once the drag ends");
+    assert!(
+        rt.state.flow.marquee().is_none(),
+        "the box goes once the drag ends"
+    );
 }
 
 #[test]
@@ -257,7 +264,10 @@ fn an_open_port_draws_its_add_button_right_of_the_handle() {
 #[test]
 fn an_edges_insert_button_shows_once_the_edge_is_selected() {
     let mut rt = runtime();
-    assert!(rt.find("insert-a").is_none(), "hidden until hovered or selected");
+    assert!(
+        rt.find("insert-a").is_none(),
+        "hidden until hovered or selected"
+    );
     tap(&mut rt, "c-wire-trigger:out->a");
     assert!(rt.find("insert-a").is_some());
 }

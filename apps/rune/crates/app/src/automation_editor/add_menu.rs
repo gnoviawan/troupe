@@ -3,8 +3,8 @@
 //! menu at the "+" that asked (above the toolbar's "+"); the phone opens a bottom sheet titled
 //! "Add a step".
 
-use model::automations::kinds::{self, Group};
 use model::automations::NodeKind;
+use model::automations::kinds::{self, Group};
 use rune::{El, col, el, icon, row, text, text_input};
 use theme::Tokens;
 use ui::automations::{glyph, kind_icon};
@@ -62,7 +62,10 @@ fn rows(t: &Tokens, groups: &[(Group, Vec<NodeKind>)], phone: bool) -> Vec<El> {
                     .radius(8.0)
                     .items_center()
                     .hover(c.foreground.alpha(0.06))
-                    .child(icon(kind_icon(kind), if phone { 18.0 } else { 16.0 }).color(c.muted_foreground))
+                    .child(
+                        icon(kind_icon(kind), if phone { 18.0 } else { 16.0 })
+                            .color(c.muted_foreground),
+                    )
                     .child(text(kinds::label(kind)).font(TEXT_SM).color(c.foreground))
                     .on_press(move |s: &mut State| s.automation_add(kind)),
             );
@@ -92,7 +95,11 @@ fn search(t: &Tokens, ed: &EditorUi) -> El {
         .gap(8.0)
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
-        .child(icon(glyph("Search"), 13.0).color(c.muted_foreground).a11y_hidden())
+        .child(
+            icon(glyph("Search"), 13.0)
+                .color(c.muted_foreground)
+                .a11y_hidden(),
+        )
         .child(field)
 }
 
@@ -139,7 +146,15 @@ pub(crate) fn add_menu(s: &State, t: &Tokens, ed: &EditorUi) -> Option<El> {
                     .fill(c.background)
                     .child(search(t, ed)),
             )
-            .child(el().w_full().grow(1.0).min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(list));
+            .child(
+                el().w_full()
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .scroll(rune::ScrollSpec {
+                        stick_bottom: false,
+                    })
+                    .child(list),
+            );
         return Some(ui::paint::shadows(sheet, &t.shadows.elevation_lg));
     }
     let [w, h] = ed.flow.size;
@@ -165,6 +180,15 @@ pub(crate) fn add_menu(s: &State, t: &Tokens, ed: &EditorUi) -> Option<El> {
         .max_h(MENU_MAX_H)
         .radius(12.0)
         .child(search(t, ed))
-        .child(el().w_full().grow(1.0).min_h(0.0).max_h(320.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(list));
+        .child(
+            el().w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .max_h(320.0)
+                .scroll(rune::ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(list),
+        );
     Some(ui::paint::shadows(menu, &t.shadows.elevation_md))
 }

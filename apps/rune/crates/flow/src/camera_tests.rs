@@ -79,7 +79,10 @@ fn zoom_in_and_out_step_by_a_fifth_about_the_middle() {
     cam.zoom_in([800.0, 600.0]);
     assert!((cam.zoom.get() - 1.2).abs() < 1e-5);
     let [x, y] = cam.to_view(middle);
-    assert!((x - 400.0).abs() < 1e-3 && (y - 300.0).abs() < 1e-3, "{x} {y}");
+    assert!(
+        (x - 400.0).abs() < 1e-3 && (y - 300.0).abs() < 1e-3,
+        "{x} {y}"
+    );
     cam.zoom_out([800.0, 600.0]);
     assert!((cam.zoom.get() - 1.0).abs() < 1e-5);
 }

@@ -201,7 +201,10 @@ pub fn cards_and_wires(
                 let y = output_port_y(i, list.len()) as f32;
                 let add = open(id, *port).then(|| {
                     let (from, port) = (id.to_owned(), *port);
-                    let corner = [card_at[0] + CARD_W + PLUS_REACH + size, card_at[1] + y - size / 2.0];
+                    let corner = [
+                        card_at[0] + CARD_W + PLUS_REACH + size,
+                        card_at[1] + y - size / 2.0,
+                    ];
                     let phone = marks.phone;
                     let suffix = if port == Port::Out {
                         String::new()

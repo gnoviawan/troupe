@@ -6,9 +6,7 @@
 
 use std::rc::Rc;
 
-use rune::{
-    Color, Drag, El, LineCap, MagnifyEvent, Phase, Shape, Tx, WheelEvent, canvas, el, row,
-};
+use rune::{Color, Drag, El, LineCap, MagnifyEvent, Phase, Shape, Tx, WheelEvent, canvas, el, row};
 
 use crate::camera::Camera;
 use crate::edge;
@@ -644,7 +642,9 @@ fn select_box<S>(
             let [x, y, w, h] = span(start, end);
             let held: Vec<String> = rects
                 .iter()
-                .filter(|(_, r)| r[0] >= x && r[1] >= y && r[0] + r[2] <= x + w && r[1] + r[3] <= y + h)
+                .filter(|(_, r)| {
+                    r[0] >= x && r[1] >= y && r[0] + r[2] <= x + w && r[1] + r[3] <= y + h
+                })
                 .map(|(id, _)| id.clone())
                 .collect();
             let selection = match held.len() {

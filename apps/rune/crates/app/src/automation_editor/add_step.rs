@@ -187,7 +187,8 @@ impl State {
         let (graph, layout) = (editor.draft.doc.graph.clone(), editor.draft.layout.clone());
         let node = new_node(kind, &graph);
         let id = node.id.clone();
-        let (ops, patch) = add_gesture(&graph, &layout, &node, chain_port(kind), &request.placement);
+        let (ops, patch) =
+            add_gesture(&graph, &layout, &node, chain_port(kind), &request.placement);
         if !self.edit_apply(ops, patch) {
             return;
         }
@@ -201,7 +202,12 @@ impl State {
         let inset = if request.phone { 0.0 } else { INSPECTOR_INSET };
         let zoom = editor.flow.camera.zoom.get().max(FOCUS_ZOOM);
         editor.flow.camera.centre_on(
-            [at.x as f32, at.y as f32, CARD_WIDTH as f32, CARD_HEIGHT as f32],
+            [
+                at.x as f32,
+                at.y as f32,
+                CARD_WIDTH as f32,
+                CARD_HEIGHT as f32,
+            ],
             zoom,
             editor.flow.size,
             inset,

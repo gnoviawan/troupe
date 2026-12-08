@@ -16,7 +16,13 @@ fn editing() -> State {
 }
 
 fn graph(s: &State) -> &model::automations::Graph {
-    &s.automations.editor.as_ref().expect("editor").draft.doc.graph
+    &s.automations
+        .editor
+        .as_ref()
+        .expect("editor")
+        .draft
+        .doc
+        .graph
 }
 
 fn has(s: &State, from: &str, port: Port, to: &str) -> bool {
@@ -55,11 +61,20 @@ fn the_toolbar_plus_adds_an_unconnected_step_at_the_canvas_centre() {
     ed.flow.size = [800.0, 600.0];
     ed.flow.camera.set([0.0, 0.0], 1.0);
     s.automation_request_add_at_centre();
-    assert!(s.automations.editor.as_ref().unwrap().adding.is_some(), "the menu opens");
-    s.automation_add(NodeKind::Wait);
-    assert!(s.automations.editor.as_ref().unwrap().adding.is_none(), "a pick closes it");
     assert!(
-        !graph(&s).edges.iter().any(|e| e.from == "wait" || e.to == "wait"),
+        s.automations.editor.as_ref().unwrap().adding.is_some(),
+        "the menu opens"
+    );
+    s.automation_add(NodeKind::Wait);
+    assert!(
+        s.automations.editor.as_ref().unwrap().adding.is_none(),
+        "a pick closes it"
+    );
+    assert!(
+        !graph(&s)
+            .edges
+            .iter()
+            .any(|e| e.from == "wait" || e.to == "wait"),
         "{:?}",
         graph(&s).edges
     );
@@ -78,7 +93,11 @@ fn a_cards_plus_adds_a_step_chained_after_that_port() {
     let at = drawn(&s, "fail");
     assert_eq!(at.x, post.x + 192.0 + 80.0, "CHAIN_GAP right of the source");
     let ed = s.automations.editor.as_ref().unwrap();
-    assert_eq!(ed.inspected.as_deref(), Some("fail"), "the desktop inspects the new step");
+    assert_eq!(
+        ed.inspected.as_deref(),
+        Some("fail"),
+        "the desktop inspects the new step"
+    );
 }
 
 #[test]
@@ -87,7 +106,9 @@ fn an_edges_plus_splits_it_around_the_new_step_and_offers_no_dead_end() {
     s.automation_request_insert("shape:out->post", [100.0, 100.0], [0.0, 0.0]);
     let groups = s.automation_add_groups();
     assert!(
-        !groups.iter().any(|(_, kinds)| kinds.contains(&NodeKind::Fail)),
+        !groups
+            .iter()
+            .any(|(_, kinds)| kinds.contains(&NodeKind::Fail)),
         "a split step must pass the run on"
     );
     s.automation_add(NodeKind::Wait);
@@ -96,7 +117,13 @@ fn an_edges_plus_splits_it_around_the_new_step_and_offers_no_dead_end() {
     assert!(!has(&s, "shape", Port::Out, "post"));
     // `insertOn` puts the card's input port on the edge's middle.
     let at = drawn(&s, "wait");
-    assert_eq!((at.x, at.y), ((100.0f32 - 96.0).into(), (100.0 - model::automations::layout::INPUT_PORT_Y).round()));
+    assert_eq!(
+        (at.x, at.y),
+        (
+            (100.0f32 - 96.0).into(),
+            (100.0 - model::automations::layout::INPUT_PORT_Y).round()
+        )
+    );
 }
 
 #[test]
@@ -106,12 +133,18 @@ fn enter_in_the_search_takes_the_top_match_and_nothing_matching_says_so() {
     s.automations.editor.as_mut().unwrap().add_query = rune::TextEdit::new("zzz");
     assert!(s.automation_add_groups().is_empty());
     s.automation_add_top();
-    assert!(s.automations.editor.as_ref().unwrap().adding.is_some(), "nothing to take");
+    assert!(
+        s.automations.editor.as_ref().unwrap().adding.is_some(),
+        "nothing to take"
+    );
     s.automations.editor.as_mut().unwrap().add_query = rune::TextEdit::new(" WAI");
     s.automation_add_top();
     assert!(graph(&s).node("wait").is_some());
     let ed = s.automations.editor.as_ref().unwrap();
-    assert!(ed.adding.is_none() && ed.add_query.text.is_empty(), "a pick clears the search");
+    assert!(
+        ed.adding.is_none() && ed.add_query.text.is_empty(),
+        "a pick clears the search"
+    );
 }
 
 #[test]
@@ -139,7 +172,15 @@ fn open_outputs_and_a_selected_edge_draw_their_plus() {
     tap(&mut rt, "automation-editor-canvas-wire-shape:out->post");
     assert!(present(&rt, "automation-insert-shape:out->post"));
     tap(&mut rt, "automation-insert-shape:out->post");
-    assert!(rt.state.automations.editor.as_ref().unwrap().adding.is_some());
+    assert!(
+        rt.state
+            .automations
+            .editor
+            .as_ref()
+            .unwrap()
+            .adding
+            .is_some()
+    );
     redraw(&mut rt);
     assert!(present(&rt, "automation-add-menu"));
 }

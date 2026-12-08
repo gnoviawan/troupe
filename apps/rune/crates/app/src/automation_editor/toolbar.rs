@@ -172,12 +172,26 @@ pub(crate) fn editor_toolbar(t: &Tokens, ed: &EditorUi, phone: bool) -> El {
     if !phone {
         let tool = ed.flow.tool;
         first.push(
-            pressed(t, phone, "MousePointer2", "Select", "automation-tool-select".into(), tool == Tool::Select)
-                .on_press(|s: &mut State| editor_lens(s).tool = Tool::Select),
+            pressed(
+                t,
+                phone,
+                "MousePointer2",
+                "Select",
+                "automation-tool-select".into(),
+                tool == Tool::Select,
+            )
+            .on_press(|s: &mut State| editor_lens(s).tool = Tool::Select),
         );
         first.push(
-            pressed(t, phone, "Hand", "Pan", "automation-tool-pan".into(), tool == Tool::Pan)
-                .on_press(|s: &mut State| editor_lens(s).tool = Tool::Pan),
+            pressed(
+                t,
+                phone,
+                "Hand",
+                "Pan",
+                "automation-tool-pan".into(),
+                tool == Tool::Pan,
+            )
+            .on_press(|s: &mut State| editor_lens(s).tool = Tool::Pan),
         );
     }
     let history = vec![

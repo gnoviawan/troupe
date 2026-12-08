@@ -11,7 +11,10 @@ fn names(groups: &[(Group, Vec<NodeKind>)]) -> Vec<(&'static str, Vec<&'static s
 fn an_empty_search_lists_every_kind_by_group() {
     let all = groups_matching("  ", &[]);
     assert_eq!(all.len(), 3);
-    assert_eq!(all.iter().map(|(_, k)| k.len()).sum::<usize>(), NodeKind::ALL.len());
+    assert_eq!(
+        all.iter().map(|(_, k)| k.len()).sum::<usize>(),
+        NodeKind::ALL.len()
+    );
 }
 
 #[test]

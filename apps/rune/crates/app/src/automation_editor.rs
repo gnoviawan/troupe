@@ -11,8 +11,8 @@ mod add_step;
 mod canvas_keys;
 pub(crate) mod toolbar;
 
-pub use add_step::AddRequest;
 pub(crate) use add_menu::add_menu;
+pub use add_step::AddRequest;
 
 use client::http::HttpError;
 use model::automations::draft::{self, Action, Draft, LayoutPatch};
@@ -20,8 +20,8 @@ use model::automations::gestures::{move_patch, remove_gesture};
 use model::automations::ops::refuse_connect;
 use model::automations::routes::Call;
 use model::automations::{
-    ApplyOpsResult, Automation, Detail, Edge, NodePosition, NodeSpec, Op, Port, Schedule,
-    TRIGGER, Trigger,
+    ApplyOpsResult, Automation, Detail, Edge, NodePosition, NodeSpec, Op, Port, Schedule, TRIGGER,
+    Trigger,
 };
 use serde_json::Value;
 use troupe_flow::canvas::{FlowEvent, FlowState, Selection};

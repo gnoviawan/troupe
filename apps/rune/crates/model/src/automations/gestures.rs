@@ -123,7 +123,8 @@ pub fn add_gesture(
 pub fn free_spot(at: NodePosition, cards: &BTreeMap<String, NodePosition>) -> NodePosition {
     let covers = |y: f64| {
         cards.values().any(|card| {
-            (card.x - at.x).abs() < CARD_WIDTH + 16.0 && (card.y - y).abs() < CARD_HEIGHT + SLOT_DEPTH
+            (card.x - at.x).abs() < CARD_WIDTH + 16.0
+                && (card.y - y).abs() < CARD_HEIGHT + SLOT_DEPTH
         })
     };
     let mut y = at.y;

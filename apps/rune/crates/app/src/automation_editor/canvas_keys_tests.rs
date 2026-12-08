@@ -47,7 +47,14 @@ fn cmd(shift: bool) -> Mods {
 }
 
 fn pending(rt: &Runtime<State>) -> usize {
-    rt.state.automations.editor.as_ref().unwrap().draft.pending.len()
+    rt.state
+        .automations
+        .editor
+        .as_ref()
+        .unwrap()
+        .draft
+        .pending
+        .len()
 }
 
 #[test]
@@ -67,7 +74,10 @@ fn mod_z_undoes_and_shift_mod_z_or_mod_y_redo() {
     press(&mut rt, Key::Command('z'), cmd(false));
     press(&mut rt, Key::Command('y'), cmd(false));
     assert_eq!(pending(&rt), 1, "Mod+Y redoes");
-    let alt = Mods { alt: true, ..cmd(false) };
+    let alt = Mods {
+        alt: true,
+        ..cmd(false)
+    };
     press(&mut rt, Key::Command('z'), alt);
     assert_eq!(pending(&rt), 1, "Alt turns the chord into someone else's");
 }
@@ -78,12 +88,27 @@ fn delete_and_backspace_remove_the_selection() {
     rt.state.automations.editor.as_mut().unwrap().flow.selection =
         Some(Selection::Card("post".into()));
     press(&mut rt, Key::Delete, Mods::default());
-    let graph = |rt: &Runtime<State>| rt.state.automations.editor.as_ref().unwrap().draft.doc.graph.clone();
+    let graph = |rt: &Runtime<State>| {
+        rt.state
+            .automations
+            .editor
+            .as_ref()
+            .unwrap()
+            .draft
+            .doc
+            .graph
+            .clone()
+    };
     assert!(graph(&rt).node("post").is_none());
     rt.state.automations.editor.as_mut().unwrap().flow.selection =
         Some(Selection::Wire("check:true->shape".into()));
     press(&mut rt, Key::Backspace, Mods::default());
-    assert!(!graph(&rt).edges.iter().any(|e| e.key() == "check:true->shape"));
+    assert!(
+        !graph(&rt)
+            .edges
+            .iter()
+            .any(|e| e.key() == "check:true->shape")
+    );
     // A box of cards goes at once; the trigger never does.
     rt.state.automations.editor.as_mut().unwrap().flow.selection = Some(Selection::Cards(vec![
         "trigger".into(),
@@ -106,7 +131,16 @@ fn keys_typed_into_an_inspector_field_stay_the_fields() {
     tap(&mut rt, "automation-field-label");
     press(&mut rt, Key::Backspace, Mods::default());
     assert!(
-        rt.state.automations.editor.as_ref().unwrap().draft.doc.graph.node("wait").is_some(),
+        rt.state
+            .automations
+            .editor
+            .as_ref()
+            .unwrap()
+            .draft
+            .doc
+            .graph
+            .node("wait")
+            .is_some(),
         "Backspace edits the name, not the canvas"
     );
 }
@@ -117,7 +151,15 @@ fn escape_closes_the_add_menu() {
     tap(&mut rt, "automation-add-step");
     assert!(present(&rt, "automation-add-menu"));
     press(&mut rt, Key::Escape, Mods::default());
-    assert!(rt.state.automations.editor.as_ref().unwrap().adding.is_none());
+    assert!(
+        rt.state
+            .automations
+            .editor
+            .as_ref()
+            .unwrap()
+            .adding
+            .is_none()
+    );
 }
 
 #[test]
@@ -136,7 +178,17 @@ fn the_toolbar_fits_zooms_and_switches_tools() {
     ] {
         assert!(present(&rt, key), "{key}");
     }
-    let zoom = |rt: &Runtime<State>| rt.state.automations.editor.as_ref().unwrap().flow.camera.zoom.get();
+    let zoom = |rt: &Runtime<State>| {
+        rt.state
+            .automations
+            .editor
+            .as_ref()
+            .unwrap()
+            .flow
+            .camera
+            .zoom
+            .get()
+    };
     let before = zoom(&rt);
     tap(&mut rt, "automation-zoom-in");
     assert!((zoom(&rt) - (before * 1.2).min(2.0)).abs() < 1e-4);
@@ -145,9 +197,15 @@ fn the_toolbar_fits_zooms_and_switches_tools() {
     tap(&mut rt, "automation-fit");
     assert!(zoom(&rt) <= 1.0);
     tap(&mut rt, "automation-tool-pan");
-    assert_eq!(rt.state.automations.editor.as_ref().unwrap().flow.tool, Tool::Pan);
+    assert_eq!(
+        rt.state.automations.editor.as_ref().unwrap().flow.tool,
+        Tool::Pan
+    );
     tap(&mut rt, "automation-tool-select");
-    assert_eq!(rt.state.automations.editor.as_ref().unwrap().flow.tool, Tool::Select);
+    assert_eq!(
+        rt.state.automations.editor.as_ref().unwrap().flow.tool,
+        Tool::Select
+    );
 }
 
 #[test]
@@ -171,7 +229,10 @@ fn the_view_only_diagram_has_the_diagram_view_toolbar() {
     let before = rt.state.automations.diagram.camera.zoom.get();
     tap(&mut rt, "automation-diagram-zoom-out");
     let after = rt.state.automations.diagram.camera.zoom.get();
-    assert!((after - (before / 1.2).max(0.2)).abs() < 1e-4, "{before} -> {after}");
+    assert!(
+        (after - (before / 1.2).max(0.2)).abs() < 1e-4,
+        "{before} -> {after}"
+    );
 }
 
 #[test]
