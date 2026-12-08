@@ -222,8 +222,8 @@ pub static ROUTES: &[ApiRoute] = &[
         .json::<crate::web::project_secrets_api::ProjectSecretPut>()
         .describe("Writes the OS keychain and reads the value back. A failure is `KEYRING_ERROR` and stores nothing new."),
     ApiRoute::delete("/host/project-secrets", Tag::Host, "Delete one project environment secret")
-        .json::<crate::web::project_secrets_api::ProjectSecretQuery>()
-        .describe("Deleting a missing entry succeeds."),
+        .query::<crate::web::project_secrets_api::ProjectSecretQuery>()
+        .describe("The names are query parameters. Deleting a missing entry succeeds."),
     ApiRoute::post("/project/icon", Tag::Projects, "Resolve a project's icon")
         .json::<ProjectIconRequest>()
         .ipc::<Option<ProjectIcon>>(),

@@ -165,14 +165,38 @@ async fn a_bad_name_is_refused_and_a_remote_peer_cannot_read() {
 }
 
 #[tokio::test]
-async fn deleting_a_missing_secret_succeeds() {
+async fn deleting_uses_the_query_and_a_missing_secret_succeeds() {
     let store = Arc::new(Memory::default());
-    let app = app(store, open(), LOOPBACK);
+    let app = app(store.clone(), open(), LOOPBACK);
+    assert_eq!(
+        send(
+            app.clone(),
+            Method::PUT,
+            "/host/project-secrets",
+            Some(json!({ "projectId": "p-1", "key": "TOKEN", "value": "raw-secret" })),
+        )
+        .await
+        .0,
+        200
+    );
+    let (status, body) = send(
+        app.clone(),
+        Method::DELETE,
+        "/host/project-secrets?projectId=p-1&key=TOKEN",
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(body["success"], true);
+    assert!(
+        store.map.lock().unwrap().is_empty(),
+        "the query names the keychain entry that is removed"
+    );
     let (status, body) = send(
         app,
         Method::DELETE,
-        "/host/project-secrets",
-        Some(json!({ "projectId": "p-1", "key": "GONE" })),
+        "/host/project-secrets?projectId=p-1&key=GONE",
+        None,
     )
     .await;
     assert_eq!(status, 200);

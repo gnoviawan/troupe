@@ -369,10 +369,16 @@ fn put_request(put: &SecretPut) -> HttpRequest {
 }
 
 fn delete_request(project_id: &str, key: &str) -> HttpRequest {
+    // Both HTTP transports drop a DELETE body, so the names travel in the query.
+    let path = format!(
+        "/host/project-secrets?projectId={}&key={}",
+        query_component(project_id),
+        query_component(key)
+    );
     HttpRequest {
         method: Method::Delete,
-        path: "/host/project-secrets".into(),
-        body: Some(json!({ "projectId": project_id, "key": key })),
+        path,
+        body: None,
         command_id: None,
     }
 }
@@ -394,5 +400,21 @@ fn code_of(error: &HttpError) -> String {
         HttpError::Refused { code, .. } => code.clone(),
         HttpError::Network(_) => "NETWORK".to_owned(),
         HttpError::InProgress => "IN_PROGRESS".to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_delete_names_the_secret_in_the_query() {
+        let request = delete_request("p-1", "TOKEN");
+        assert_eq!(request.method, Method::Delete);
+        assert!(request.body.is_none(), "a DELETE body is never sent");
+        assert_eq!(
+            request.path,
+            "/host/project-secrets?projectId=p-1&key=TOKEN"
+        );
     }
 }

@@ -189,25 +189,23 @@ pub async fn put_secret(
     }
 }
 
-/// `DELETE /host/project-secrets` — remove one secret. A missing entry succeeds.
+/// `DELETE /host/project-secrets?projectId=&key=` — remove one secret. A missing
+/// entry succeeds. The names are in the query because the Rune HTTP transports
+/// do not send a DELETE body.
 pub async fn delete_secret(
     State(state): State<RouteState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    body: Bytes,
+    Query(query): Query<ProjectSecretQuery>,
 ) -> Response {
     if let Some(response) = refused(peer, state.write_flags) {
         return response;
     }
-    let request: ProjectSecretQuery = match serde_json::from_slice(&body) {
-        Ok(request) => request,
-        Err(_) => return bad_json(),
-    };
-    let Some(account) = secrets::account(&request.project_id, &request.key) else {
+    let Some(account) = secrets::account(&query.project_id, &query.key) else {
         return invalid_name();
     };
     let store = state.store.clone();
-    let project_id = request.project_id.clone();
-    let key = request.key.clone();
+    let project_id = query.project_id.clone();
+    let key = query.key.clone();
     let result = match tokio::task::spawn_blocking(move || store.delete(&account)).await {
         Ok(result) => result,
         Err(_) => return unavailable(),
