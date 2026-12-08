@@ -350,6 +350,39 @@ fn token_gate(s: &State, t: &'static Tokens, phone: bool) -> El {
         .autofocus()
         .on_edit(|s: &mut State| &mut s.first_run.token)
         .on_submit(|s: &mut State, _tx: &mut Tx| s.submit_token());
+    let connect_card = col()
+        .key("token-connect-card")
+        .w_full()
+        .px(16.0)
+        .py(16.0)
+        .gap(12.0)
+        .radius(8.0)
+        .fill(c.card)
+        .border(1.0, c.border)
+        .child(
+            col()
+                .gap(4.0)
+                .child(
+                    text("Sign in to Troupe Connect")
+                        .font(sans(14.0, 500.0, 20.0))
+                        .color(c.foreground),
+                )
+                .child(
+                    text("Open your linked computers and GitHub repositories without pasting a server token.")
+                        .font(sans(12.0, 400.0, 16.0))
+                        .color(c.muted_foreground)
+                        .wrap(),
+                ),
+        )
+        .child(
+            Button::new("Sign in with GitHub")
+                .disabled(f.submitting)
+                .build(t)
+                .key("token-connect-signin")
+                .w_full()
+                .h(if phone { 44.0 } else { 36.0 })
+                .on_press(|s: &mut State| s.troupe_connect_sign_in_oauth()),
+        );
     let mut form = col()
         .key("token-form")
         .role("form")
@@ -357,6 +390,7 @@ fn token_gate(s: &State, t: &'static Tokens, phone: bool) -> El {
         .w_full()
         .max_w(384.0)
         .gap(16.0)
+        .child(connect_card)
         .child(
             col()
                 .gap(6.0)
@@ -377,6 +411,7 @@ fn token_gate(s: &State, t: &'static Tokens, phone: bool) -> El {
     let _ = Submit::Empty;
     form = form.child(
         Button::new(if f.submitting { "Verifying…" } else { "Continue" })
+            .variant(ButtonVariant::Secondary)
             .disabled(f.submitting)
             .build(t)
             .key("token-continue")
