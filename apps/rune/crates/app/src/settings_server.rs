@@ -59,6 +59,7 @@ pub struct AboutUi {
     /// The LAN address `/server/config` detected, kept so a policy retry can build the link.
     pub lan_host: Option<String>,
     pub allow_writes: bool,
+    pub(crate) pairing: crate::settings_pairing::PairingUi,
     pub qr: Option<rune::Pixels>,
     pub copying_log: bool,
     /// A log tail waiting for the next frame's clipboard.
@@ -109,9 +110,11 @@ impl State {
         // A save in flight keeps its form: a reload would reset the guard against a second save.
         let w = &self.first_run.wizard;
         if !crate::settings_about::is_web(self) || w.applied.is_some() || w.submitting || matches!(self.about.load, Load::Loading) {
+            self.ensure_pairing();
             return;
         }
         self.load_server_config();
+        self.ensure_pairing();
     }
 
     /// The Server group's load and its Try again.
@@ -165,6 +168,7 @@ impl State {
         self.about.config = Some(config);
         self.refresh_connect_link();
         self.about.load = Load::Ready;
+        self.ensure_pairing();
     }
 
     /// Builds the share link when the confirmed policy allows remote access. This client's own
@@ -176,6 +180,12 @@ impl State {
         let (origin, hostname) = page_location();
         let admits = self.first_run.writes == model::setup::Writes::Admitted;
         self.about.allow_writes = self.remote_writes_allowed() && share::link_allows_writes(&origin, &hostname, admits, config.allow_remote_writes);
+        // Admission can change the access a live code is allowed to grant.
+        self.ensure_pairing();
+        // The web card asks `pairing.create` for the route. It does not keep a `#token=` share URL.
+        if crate::settings_about::is_web(self) {
+            return;
+        }
         if !connect_link_allowed(self) {
             return;
         }
@@ -239,13 +249,16 @@ impl State {
         }
     }
 
-    /// Puts a read log on the clipboard.
-    pub(crate) fn about_tick(&mut self, tx: &mut Tx) {
+    /// Puts a read log on the clipboard and advances the pairing countdown.
+    pub(crate) fn about_tick(&mut self, tx: &mut Tx) -> bool {
         self.tunnel_tick(|due| tx.wake_at(due));
+        let pairing_changed = self.pairing_tick(tx);
         if let Some(log) = self.about.copy_text.take() {
             tx.copy(log);
             self.toasts.push(self.now, ToastKind::Success, "Log contents copied", None);
+            return true;
         }
+        pairing_changed
     }
 }
 
@@ -502,7 +515,7 @@ pub(crate) fn groups(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec
     let c = &t.colors;
     let mut out = vec![crate::settings_tunnel::view(s, t, phone, layer)];
     if s.about.config.is_some() {
-        let panel = col().key("server-qr").w_full().px(16.0).py(12.0).child(qr_panel(s, t, phone));
+        let panel = col().key("server-qr").w_full().px(16.0).py(12.0).child(crate::settings_pairing::panel(s, t, phone));
         out.push(described(
             t,
             "connect",

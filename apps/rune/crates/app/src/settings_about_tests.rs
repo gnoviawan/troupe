@@ -1,8 +1,10 @@
 use client::http::{HttpError, Method};
+use client::ws::Command;
 use client::Config;
 use model::setup::Writes;
 use rune::Runtime;
 use serde_json::json;
+use troupe_protocol::ws::WsRequestType;
 
 use crate::State;
 use crate::first_run::{Ask, Gate};
@@ -131,12 +133,24 @@ fn web_about_loads_the_server_settings_and_draws_the_connect_qr() {
     assert!(present(&rt, "server-restart-notice"));
     reply(&mut rt, AboutFetch::ServerConfig, Ok(config("0.0.0.0")));
     assert_eq!(rt.state.about.load, Load::Ready);
-    for key in ["server-host-row", "server-port-row", "server-remote-writes-row", "server-channel-row", "server-save", "server-qr", "server-copy-link"] {
+    for key in ["server-host-row", "server-port-row", "server-remote-writes-row", "server-channel-row", "server-save", "server-qr", "server-qr-access-row"] {
         assert!(present(&rt, key), "{key}");
     }
-    assert!(shows(&rt, "http://192.168.1.4:8195"), "the LAN address a phone can reach");
+    assert_eq!(pairing_payloads(&rt), vec![json!({ "access": "view-only" })]);
+    assert!(rt.state.about.share.is_none(), "the card does not build a share URL");
+    assert!(!shows(&rt, "This server is bound to localhost only"), "the loopback share sentence stays off this card");
     assert!(shows(&rt, "Nightly"), "the release channel");
-    assert!(rt.state.about.qr.is_some());
+    assert!(rt.state.about.qr.is_none());
+}
+
+fn pairing_payloads(rt: &Runtime<State>) -> Vec<serde_json::Value> {
+    rt.state.sync.sent.iter().filter_map(|cmd| match cmd {
+        Command::Call { kind: WsRequestType::PairingCreate, payload, ledgered, .. } => {
+            assert!(*ledgered, "pairing.create carries a command id");
+            Some(payload.clone())
+        }
+        _ => None,
+    }).collect()
 }
 
 fn token_web_about_with_policy(writes: Writes, policy: Option<&str>) -> Runtime<State> {
@@ -169,13 +183,14 @@ fn token_web_about(writes: Writes) -> Runtime<State> {
 fn assert_connect(rt: &Runtime<State>) {
     assert_eq!(rt.state.about.load, Load::Ready);
     assert!(rt.state.about.config.is_some(), "the server form still loads");
-    assert!(rt.state.about.share.is_some(), "the share URL is built");
-    assert!(rt.state.about.qr.is_some(), "the pairing QR bitmap is built");
-    for key in ["server-qr", "server-qr-card", "server-copy-link"] {
+    assert!(rt.state.about.share.is_none(), "the card does not build a share URL");
+    assert!(rt.state.about.qr.is_none(), "the card does not draw a token QR");
+    assert!(!pairing_payloads(rt).is_empty(), "the card calls pairing.create");
+    for key in ["server-qr", "server-qr-card", "server-qr-access-row"] {
         assert!(present(rt, key), "{key}");
     }
     assert!(shows(rt, "Connect another device"));
-    assert!(shows(rt, "Copy link"));
+    assert!(shows(rt, "Access"));
     assert!(!shows(rt, "stored-test-token"), "the token is never visible text");
     assert!(present(rt, "server-card"), "the client keeps the server form");
 }
@@ -213,7 +228,7 @@ fn view_only_policy_shows_the_connect_qr_with_the_administrator_notice() {
     let mut rt = token_web_about_with_policy(Writes::Refused, Some("view-only"));
     reply(&mut rt, AboutFetch::ServerConfig, Ok(config("0.0.0.0")));
     assert_connect(&rt);
-    assert!(shows(&rt, "Limited to view-only by your administrator"));
+    assert_eq!(pairing_payloads(&rt), vec![json!({ "access": "view-only" })]);
     assert!(!rt.state.about.allow_writes);
 }
 
@@ -222,27 +237,34 @@ fn off_policy_shows_the_disabled_connect_panel() {
     let mut rt = token_web_about_with_policy(Writes::Refused, Some("off"));
     reply(&mut rt, AboutFetch::ServerConfig, Ok(config("0.0.0.0")));
     assert_disabled_connect(&rt);
+    assert!(pairing_payloads(&rt).is_empty(), "an off policy does not call pairing.create");
 }
 
 #[test]
 fn unresolved_policy_shows_the_same_disabled_connect_panel() {
     let mut rt = token_web_about_with_policy(Writes::TimedOut, None);
     reply(&mut rt, AboutFetch::ServerConfig, Ok(config("0.0.0.0")));
-    assert_disabled_connect(&rt);
+    assert_eq!(rt.state.about.load, Load::Ready);
+    assert!(rt.state.about.share.is_none());
+    assert!(pairing_payloads(&rt).is_empty(), "pairing waits until the policy is known");
+    assert!(present(&rt, "server-qr-checking"));
+    let named = rt.elements().iter().any(|e| !e.exiting && e.label.as_deref() == Some("Checking remote access policy"));
+    assert!(named, "the wait names the policy check");
+    assert!(!shows(&rt, "Turned off by your administrator"));
+    assert!(!shows(&rt, "This server is bound to localhost only"));
 }
 
 fn admitted_about_with_connect_link() -> Runtime<State> {
     let mut rt = token_web_about(Writes::Admitted);
     reply(&mut rt, AboutFetch::ServerConfig, Ok(config("0.0.0.0")));
-    assert!(rt.state.about.share.is_some(), "the admitted client has a share URL before admission changes");
-    assert!(rt.state.about.qr.is_some(), "the admitted client has a QR bitmap before admission changes");
+    assert!(!pairing_payloads(&rt).is_empty(), "the admitted client asks for a pairing code");
     rt
 }
 
 fn assert_connect_link_kept(rt: &Runtime<State>, writes: Writes) {
     assert_eq!(rt.state.first_run.writes, writes);
-    assert!(rt.state.about.share.is_some(), "write admission does not remove the share URL");
-    assert!(rt.state.about.qr.is_some(), "write admission does not remove the pairing QR bitmap");
+    assert!(!pairing_payloads(rt).is_empty(), "write admission does not drop the pairing request");
+    assert!(rt.state.about.share.is_none(), "write admission does not build a share URL");
 }
 
 #[test]
@@ -297,7 +319,9 @@ fn a_second_about_open_while_server_settings_load_sends_no_second_load() {
 fn a_loopback_server_explains_why_there_is_no_qr() {
     let mut rt = about((390.0, 844.0), true);
     reply(&mut rt, AboutFetch::ServerConfig, Ok(config("127.0.0.1")));
-    assert!(present(&rt, "server-qr-unavailable"));
+    assert!(!present(&rt, "server-qr-unavailable"));
+    assert!(!shows(&rt, "This server is bound to localhost only"));
+    assert_eq!(pairing_payloads(&rt).len(), 1, "loopback still calls pairing.create");
     assert!(!present(&rt, "server-remote-writes-row"), "remote writes are asked only off loopback");
     assert!(rt.state.about.qr.is_none());
 }

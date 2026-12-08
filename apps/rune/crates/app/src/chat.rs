@@ -101,6 +101,8 @@ pub struct ChatUi {
     retries: Vec<(f64, String, u64)>,
     /// Prompt resends the model asked for: (due on the frame clock, session, generation).
     prompt_resends: Vec<(f64, String, u64)>,
+    /// Factory key reads in flight (`ReadFactoryKeyStatus`). One HTTP reply answers every one.
+    pub(crate) factory_key: Vec<model::acp::Effect>,
     /// One-shot timers the model started (`StartOneShotTimer`): (due on the frame clock, the
     /// effect `OneShotTimerDue` hands back).
     pub(crate) oneshot_timers: Vec<(f64, Effect)>,
@@ -508,7 +510,8 @@ impl State {
                 Effect::ActionResolved { request, .. } if self.is_resume(request) => self.resume_settled(request),
                 other => {
                     if let Some(other) = self
-                        .run_control(other)
+                        .run_session_effect(other)
+                        .and_then(|other| self.run_control(other))
                         .and_then(|other| self.run_agent_command(other))
                         .and_then(|other| self.run_history_effect(other))
                         .and_then(|other| self.run_mcp_effect(other))

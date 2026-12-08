@@ -186,6 +186,109 @@ fn reconnect_reattaches_live_tabs_and_raw_events_track_agent_control() {
 }
 
 #[test]
+fn an_agent_tab_uses_the_event_project_and_falls_back_to_the_active_one() {
+    let mut s = state_with_project();
+    s.apply(Output::RawEvent {
+        sid: Some("sess-1".into()),
+        seq: 1,
+        kind: "browser_agent_tab".into(),
+        payload: json!({
+            "action": "opened",
+            "tabId": "agent-tab-other",
+            "sessionId": "sess-1",
+            "projectId": "proj-2",
+            "url": "https://example.com"
+        }),
+    });
+    assert_eq!(
+        s.browser.panes.get("agent-tab-other").map(|pane| pane.project_id.as_str()),
+        Some("proj-2"),
+        "the pane used the project on screen"
+    );
+    assert!(s.sync.sent.iter().any(|c| matches!(
+        c,
+        Command::RawCall { kind, payload, .. }
+            if kind == "browser_tab_attach"
+                && payload["tabId"] == "agent-tab-other"
+                && payload["projectId"] == "proj-2"
+    )));
+
+    s.sync.sent.clear();
+    s.apply(Output::RawEvent {
+        sid: Some("sess-1".into()),
+        seq: 2,
+        kind: "browser_agent_tab".into(),
+        payload: json!({
+            "action": "opened",
+            "tabId": "agent-tab-here",
+            "sessionId": "sess-1",
+            "url": "https://example.com/here"
+        }),
+    });
+    assert_eq!(
+        s.browser.panes.get("agent-tab-here").map(|pane| pane.project_id.as_str()),
+        Some("proj-1"),
+        "a missing project id did not use the project on screen"
+    );
+    assert!(s.sync.sent.iter().any(|c| matches!(
+        c,
+        Command::RawCall { kind, payload, .. }
+            if kind == "browser_tab_attach"
+                && payload["tabId"] == "agent-tab-here"
+                && payload["projectId"] == "proj-1"
+    )));
+}
+
+#[test]
+fn a_failed_agent_tab_attach_is_sent_again_on_the_next_open() {
+    let mut s = state_with_project();
+    let open = json!({
+        "action": "opened",
+        "tabId": "agent-tab-9",
+        "sessionId": "sess-1",
+        "projectId": "proj-1",
+        "url": "https://example.com"
+    });
+    s.apply(Output::RawEvent {
+        sid: Some("sess-1".into()),
+        seq: 1,
+        kind: "browser_agent_tab".into(),
+        payload: open.clone(),
+    });
+    let call = s.sync.sent.iter().find_map(|command| match command {
+        Command::RawCall { call, kind, .. } if kind == "browser_tab_attach" => Some(*call),
+        _ => None,
+    });
+    s.apply(Output::Reply {
+        call: call.expect("the first attach was not sent"),
+        result: Err(troupe_protocol::ws::WsError {
+            code: "closed".into(),
+            message: "gone".into(),
+            details: None,
+        }),
+    });
+    assert_eq!(s.browser.panes.get("agent-tab-9").and_then(|pane| pane.host_tab_id.clone()), None);
+    assert!(s.browser.session.tabs.get("agent-tab-9").is_some_and(|tab| tab.crashed));
+    s.sync.sent.clear();
+    s.apply(Output::RawEvent {
+        sid: Some("sess-1".into()),
+        seq: 2,
+        kind: "browser_agent_tab".into(),
+        payload: open,
+    });
+    assert_eq!(
+        s.browser.panes.get("agent-tab-9").and_then(|pane| pane.host_tab_id.clone()).as_deref(),
+        Some("agent-tab-9")
+    );
+    assert!(s.browser.session.tabs.get("agent-tab-9").is_some_and(|tab| !tab.crashed));
+    assert!(s.sync.sent.iter().any(|command| matches!(
+        command,
+        Command::RawCall { kind, payload, .. }
+            if kind == "browser_tab_attach" && payload["tabId"] == "agent-tab-9"
+    )));
+}
+
+#[test]
 fn palette_shortcut_bubbles_while_plain_keys_forward_on_browser_pane() {
     let mut s = state_with_project();
     s.open_browser_tab(None, Some("https://example.com".into()));
