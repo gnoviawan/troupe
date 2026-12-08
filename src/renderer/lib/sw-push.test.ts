@@ -1,0 +1,278 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { runInNewContext } from 'node:vm'
+import { describe, expect, it, vi } from 'vitest'
+
+const SW_PATH = resolve(__dirname, '../../../public/sw.js')
+const SW_SOURCE = readFileSync(SW_PATH, 'utf8')
+const ORIGIN = 'https://troupe.example'
+
+type SwHandler = (event: Record<string, unknown>) => void
+
+interface FakeClient {
+  url: string
+  focused?: boolean
+  visibilityState?: string
+  focus: ReturnType<typeof vi.fn>
+  postMessage: ReturnType<typeof vi.fn>
+  navigate: ReturnType<typeof vi.fn>
+}
+
+function loadPushWorker(windowClients: FakeClient[] = []) {
+  const handlers = new Map<string, SwHandler[]>()
+  const showNotification = vi.fn(async () => undefined)
+  const matchAll = vi.fn(async () => windowClients)
+  const openWindow = vi.fn(async () => null)
+
+  const selfStub = {
+    addEventListener: (type: string, handler: SwHandler) => {
+      const list = handlers.get(type) ?? []
+      list.push(handler)
+      handlers.set(type, list)
+    },
+    location: { origin: ORIGIN },
+    registration: { showNotification },
+    clients: {
+      claim: vi.fn(async () => undefined),
+      matchAll,
+      openWindow
+    },
+    skipWaiting: vi.fn()
+  }
+
+  runInNewContext(SW_SOURCE, {
+    self: selfStub,
+    caches: {
+      open: vi.fn(),
+      keys: vi.fn(async () => []),
+      delete: vi.fn(async () => true)
+    },
+    fetch: vi.fn(),
+    URL,
+    Response,
+    Promise,
+    AbortSignal
+  })
+
+  const firePush = async (rawPayload: unknown) => {
+    const waits: Promise<unknown>[] = []
+    const event = {
+      data:
+        rawPayload === undefined
+          ? undefined
+          : {
+              json: () => {
+                if (typeof rawPayload === 'string') return JSON.parse(rawPayload)
+                return rawPayload
+              },
+              text: () => (typeof rawPayload === 'string' ? rawPayload : JSON.stringify(rawPayload))
+            },
+      waitUntil: (p: Promise<unknown>) => {
+        waits.push(p)
+      }
+    }
+    for (const handler of handlers.get('push') ?? []) {
+      handler(event)
+    }
+    await Promise.all(waits)
+  }
+
+  const fireNotificationClick = async (data: unknown) => {
+    const waits: Promise<unknown>[] = []
+    const close = vi.fn()
+    const event = {
+      notification: { data, close },
+      waitUntil: (p: Promise<unknown>) => {
+        waits.push(p)
+      }
+    }
+    for (const handler of handlers.get('notificationclick') ?? []) {
+      handler(event)
+    }
+    await Promise.all(waits)
+    return { close }
+  }
+
+  return { showNotification, matchAll, openWindow, firePush, fireNotificationClick }
+}
+
+function makeClient(url: string, extra: Partial<FakeClient> = {}): FakeClient {
+  return {
+    url,
+    focused: false,
+    visibilityState: 'hidden',
+    focus: vi.fn(async () => undefined),
+    postMessage: vi.fn(),
+    navigate: vi.fn(async () => null),
+    ...extra
+  }
+}
+
+describe('public/sw.js Web Push handlers', () => {
+  it('rejects push payloads with v !== 1 or non-string ids without showing a notification', async () => {
+    const worker = loadPushWorker()
+
+    await worker.firePush({
+      v: 2,
+      eventId: 'evt-1',
+      hostId: 'host-1',
+      chatId: 'chat-1',
+      title: 'Troupe',
+      body: 'An agent needs you'
+    })
+    await worker.firePush({
+      v: 1,
+      eventId: 123,
+      hostId: 'host-1',
+      chatId: 'chat-1',
+      title: 'Troupe',
+      body: 'An agent needs you'
+    })
+    await worker.firePush({
+      v: 1,
+      eventId: 'evt-2',
+      hostId: null,
+      chatId: 'chat-1',
+      title: 'Troupe',
+      body: 'An agent needs you'
+    })
+    await worker.firePush({
+      v: 1,
+      eventId: 'evt-3',
+      hostId: 'host-1',
+      chatId: 99,
+      title: 'Troupe',
+      body: 'An agent needs you'
+    })
+    await worker.firePush({
+      v: 1,
+      eventId: '',
+      hostId: 'host-1',
+      title: 'Troupe',
+      body: 'An agent needs you'
+    })
+    await worker.firePush('{not-json')
+    await worker.firePush(undefined)
+
+    expect(worker.showNotification).not.toHaveBeenCalled()
+  })
+
+  it('ignores payload.url and builds a same-origin relative deep link from encoded ids', async () => {
+    const worker = loadPushWorker()
+
+    await worker.firePush({
+      v: 1,
+      eventId: 'req-42',
+      hostId: 'host/1&a',
+      chatId: 'chat 7?x',
+      kind: 'permission-needed',
+      url: 'https://evil.example/x',
+      title: 'Troupe',
+      body: 'An agent needs you'
+    })
+
+    expect(worker.showNotification).toHaveBeenCalledTimes(1)
+    expect(worker.showNotification).toHaveBeenCalledWith('Troupe', {
+      body: 'An agent needs you',
+      tag: 'req-42',
+      data: {
+        hostId: 'host/1&a',
+        chatId: 'chat 7?x',
+        url: '/?host=host%2F1%26a&chat=chat%207%3Fx'
+      }
+    })
+  })
+
+  it('builds a host-only relative deep link when chatId is omitted (device-paired)', async () => {
+    const worker = loadPushWorker()
+
+    await worker.firePush({
+      v: 1,
+      eventId: 'pair-9',
+      hostId: 'host-main',
+      kind: 'device-paired',
+      url: 'https://evil.example/phish',
+      title: 'Troupe',
+      body: 'New device paired'
+    })
+
+    expect(worker.showNotification).toHaveBeenCalledTimes(1)
+    expect(worker.showNotification).toHaveBeenCalledWith('Troupe', {
+      body: 'New device paired',
+      tag: 'pair-9',
+      data: {
+        hostId: 'host-main',
+        chatId: null,
+        url: '/?host=host-main'
+      }
+    })
+  })
+
+  it('broadcasts push-received eventId only to same-origin window clients for dedupe', async () => {
+    const sameOriginClient = makeClient(`${ORIGIN}/#/c/chat-1`)
+    const foreignClient = makeClient('https://other.example/')
+    const worker = loadPushWorker([foreignClient, sameOriginClient])
+
+    await worker.firePush({
+      v: 1,
+      eventId: 'turn-77',
+      hostId: 'host-1',
+      chatId: 'chat-1',
+      kind: 'turn-finished',
+      title: 'Troupe',
+      body: 'An agent finished'
+    })
+
+    expect(sameOriginClient.postMessage).toHaveBeenCalledWith({
+      type: 'troupe:push-received',
+      eventId: 'turn-77'
+    })
+    expect(foreignClient.postMessage).not.toHaveBeenCalled()
+  })
+
+  it('notificationclick closes the notification and focuses an existing same-origin client instead of opening a new window', async () => {
+    const foreignClient = makeClient('https://other.example/')
+    const existingClient = makeClient(`${ORIGIN}/#/`, { visibilityState: 'visible' })
+    const worker = loadPushWorker([foreignClient, existingClient])
+
+    const { close } = await worker.fireNotificationClick({
+      hostId: 'host-1',
+      chatId: 'chat-9',
+      url: 'https://evil.example/hijack'
+    })
+
+    expect(close).toHaveBeenCalledTimes(1)
+    expect(existingClient.focus).toHaveBeenCalledTimes(1)
+    expect(existingClient.postMessage).toHaveBeenCalledWith({
+      type: 'troupe:push-navigate',
+      hostId: 'host-1',
+      chatId: 'chat-9',
+      url: '/?host=host-1&chat=chat-9'
+    })
+    expect(foreignClient.focus).not.toHaveBeenCalled()
+    expect(worker.openWindow).not.toHaveBeenCalled()
+  })
+
+  it('notificationclick opens a new window with the relative deep link when no same-origin client exists', async () => {
+    const foreignClient = makeClient('https://other.example/')
+    const worker = loadPushWorker([foreignClient])
+
+    const { close } = await worker.fireNotificationClick({
+      hostId: 'host-1',
+      chatId: 'chat-9',
+      url: '/?host=host-1&chat=chat-9'
+    })
+
+    expect(close).toHaveBeenCalledTimes(1)
+    expect(worker.openWindow).toHaveBeenCalledTimes(1)
+    expect(worker.openWindow).toHaveBeenCalledWith('/?host=host-1&chat=chat-9')
+  })
+
+  it('notificationclick falls back to / when notification data has only an external URL', async () => {
+    const worker = loadPushWorker([])
+
+    await worker.fireNotificationClick({ url: 'https://evil.example/x' })
+
+    expect(worker.openWindow).toHaveBeenCalledWith('/')
+  })
+})
