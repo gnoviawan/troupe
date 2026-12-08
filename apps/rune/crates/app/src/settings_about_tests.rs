@@ -141,6 +141,7 @@ fn token_web_about_with_policy(writes: Writes, policy: Option<&str>) -> Runtime<
         client_instance_id: "client".into(),
         seed: 0,
         host_local: None,
+        device: None,
     });
     let mut rt = runtime_with(s, (1280.0, 800.0));
     rt.update_if(|s, _| {

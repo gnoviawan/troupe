@@ -1,0 +1,291 @@
+//! Literal device-credential vectors and native store behavior. These values are
+//! copied from the server's `challenge_tests.rs`; byte equality is the contract.
+
+use std::sync::Arc;
+
+use ring::signature::{ECDSA_P256_SHA256_FIXED, UnparsedPublicKey};
+use serde_json::json;
+use troupe_protocol::ws::AuthChallenge;
+
+use super::*;
+
+const PUBLIC_SPKI: &str =
+    "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li_hp_m47n60p8D54WK84zV2sxXs7LtkBoN79R9Q";
+const WS_SIGNATURE: &str =
+    "-FT-MZbHoou16DqxTQXNjlAzM5erWKxZnFtFN_AqfHm1iHMQZ7r01psIRV0PCn6nVkP3YfWC97amguJQo2Al5w";
+const HTTP_SIGNATURE: &str =
+    "IxyR7kYxos3So-C8FIgOr3pjIbMg5Biwgas-lCdvygPDWpSCU1yOQdyYQxifnQZi1S5RiaGYkFef5K8e-CIekA";
+
+fn challenge() -> AuthChallenge {
+    AuthChallenge {
+        version: 2,
+        host_id: "host".into(),
+        public_spki: PUBLIC_SPKI.into(),
+        nonce: "nonce".into(),
+        expires_at: 30_000,
+        carrier: "ws".into(),
+    }
+}
+
+#[test]
+fn transcript_is_byte_identical_to_the_server_vector() {
+    assert_eq!(
+        transcript(&challenge(), "credential", PUBLIC_SPKI),
+        concat!(
+            "troupe-auth-v2\n",
+            "host\n",
+            "ws\n",
+            "nonce\n",
+            "4mW29WRgGh_o3EJ4XNGKhovYAT61iZVg55JIdnpoPms\n",
+            "jtGgpsXmNltbDDu3r4f2zAk81T_u2KUHNAlgL27EoSo"
+        )
+    );
+    let mut http = challenge();
+    http.carrier = "http".into();
+    assert_eq!(
+        transcript(&http, "credential", PUBLIC_SPKI),
+        concat!(
+            "troupe-http-auth-v1\n",
+            "host\n",
+            "http\n",
+            "nonce\n",
+            "4mW29WRgGh_o3EJ4XNGKhovYAT61iZVg55JIdnpoPms\n",
+            "jtGgpsXmNltbDDu3r4f2zAk81T_u2KUHNAlgL27EoSo"
+        )
+    );
+}
+
+#[test]
+fn the_literal_fixed_width_signature_verifies() {
+    let der = B64.decode(PUBLIC_SPKI).unwrap();
+    assert_eq!(der.len(), 91);
+    let signature = B64.decode(WS_SIGNATURE).unwrap();
+    assert_eq!(signature.len(), 64);
+    let text = transcript(&challenge(), "credential", PUBLIC_SPKI);
+    let key = UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, &der[26..]);
+    key.verify(text.as_bytes(), &signature).unwrap();
+
+    let mut http = challenge();
+    http.carrier = "http".into();
+    let http_text = transcript(&http, "credential", PUBLIC_SPKI);
+    let http_signature = B64.decode(HTTP_SIGNATURE).unwrap();
+    assert_eq!(http_signature.len(), 64);
+    key.verify(http_text.as_bytes(), &http_signature).unwrap();
+}
+
+#[test]
+fn generated_keys_sign_sixty_four_bytes_that_verify() {
+    let record = generate_device_key().unwrap();
+    let signature = sign_device_challenge(&record, &challenge(), "credential").unwrap();
+    let raw = B64.decode(&signature).unwrap();
+    assert_eq!(raw.len(), 64);
+    let spki = B64.decode(&record.public_spki).unwrap();
+    assert_eq!(spki.len(), 91);
+    let text = transcript(&challenge(), "credential", &record.public_spki);
+    UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, &spki[26..])
+        .verify(text.as_bytes(), &raw)
+        .unwrap();
+}
+
+#[test]
+fn pairing_enrollment_uses_the_code_then_stores_credential_and_device_id() {
+    let store = Arc::new(MemoryDeviceStore::new());
+    let pairing = Pairing {
+        code: "pair-secret".into(),
+        host_id: "host".into(),
+        fingerprint: host_fingerprint(PUBLIC_SPKI).unwrap(),
+    };
+    let auth = DeviceAuth::with_pairing(store.clone(), pairing);
+    let payload = auth.payload(&challenge(), Some("shared-token"), false).unwrap();
+    assert_eq!(payload["pairingCode"], json!("pair-secret"));
+    assert!(payload.get("credential").is_none());
+    assert!(payload.get("token").is_none());
+    assert_eq!(payload["version"], json!(2));
+    assert_eq!(payload["publicSpki"].as_str().unwrap().len(), 122);
+
+    auth.enrolled(
+        "host",
+        &json!({"credential":"device-credential","device":{"id":"registry-device"}}),
+    );
+    let record = store.load("host").unwrap();
+    assert_eq!(record.credential.as_deref(), Some("device-credential"));
+    assert_eq!(record.device_id.as_deref(), Some("registry-device"));
+
+    let second = auth.payload(&challenge(), Some("shared-token"), false).unwrap();
+    assert_eq!(second["credential"], json!("device-credential"));
+    assert_eq!(second["deviceId"], json!("registry-device"));
+    assert!(second.get("pairingCode").is_none());
+    assert!(second.get("token").is_none());
+}
+
+#[test]
+fn a_mismatched_pairing_fingerprint_is_refused_before_signing() {
+    let store = Arc::new(MemoryDeviceStore::new());
+    let pairing = Pairing {
+        code: "pair-secret".into(),
+        host_id: "host".into(),
+        fingerprint: "wrong".into(),
+    };
+    let auth = DeviceAuth::with_pairing(store, pairing);
+    assert_eq!(
+        auth.payload(&challenge(), Some("token"), false),
+        Err(DeviceAuthError::HostKeyChanged)
+    );
+}
+
+#[test]
+fn a_legacy_token_enrolls_once_then_the_credential_is_the_secret() {
+    let store = Arc::new(MemoryDeviceStore::new());
+    let auth = DeviceAuth::new(store.clone());
+    let first = auth.payload(&challenge(), Some("legacy-token"), false).unwrap();
+    assert_eq!(first["token"], json!("legacy-token"));
+    assert!(first.get("credential").is_none());
+    auth.enrolled(
+        "host",
+        &json!({"credential":"rotated-credential","device":{"id":"d1"}}),
+    );
+    let second = auth.payload(&challenge(), Some("legacy-token"), false).unwrap();
+    assert_eq!(second["credential"], json!("rotated-credential"));
+    assert!(second.get("token").is_none());
+}
+
+#[test]
+fn alternate_routes_never_receive_the_shared_token() {
+    let store = Arc::new(MemoryDeviceStore::new());
+    let auth = DeviceAuth::new(store);
+    assert_eq!(
+        auth.payload(&challenge(), Some("shared-token"), true),
+        Err(DeviceAuthError::CredentialRequired)
+    );
+}
+
+#[test]
+fn an_enrolled_alternate_route_signs_with_its_credential_not_the_token() {
+    let store = Arc::new(MemoryDeviceStore::new());
+    let auth = DeviceAuth::new(store.clone());
+    auth.payload(&challenge(), Some("shared-token"), false).unwrap();
+    auth.enrolled("host", &json!({"credential":"credential","device":{"id":"d1"}}));
+    let payload = auth.payload(&challenge(), Some("shared-token"), true).unwrap();
+    assert_eq!(payload["credential"], json!("credential"));
+    assert!(payload.get("token").is_none());
+}
+
+#[test]
+fn a_changed_pinned_host_key_is_refused() {
+    let store = Arc::new(MemoryDeviceStore::new());
+    let auth = DeviceAuth::new(store);
+    auth.payload(&challenge(), Some("token"), false).unwrap();
+    let mut changed = challenge();
+    changed.public_spki = generate_device_key().unwrap().public_spki;
+    assert_eq!(
+        auth.payload(&changed, Some("token"), false),
+        Err(DeviceAuthError::HostKeyChanged)
+    );
+}
+
+#[test]
+fn pairing_fragment_parsing_consumes_complete_pairing_urls_only() {
+    let parsed = pairing_from_fragment("pair=code%20one&host=host&key=finger print")
+        .unwrap()
+        .unwrap();
+    assert_eq!(parsed.code, "code one");
+    assert_eq!(parsed.host_id, "host");
+    assert_eq!(parsed.fingerprint, "finger print");
+    assert!(pairing_from_fragment("token=abc").unwrap().is_none());
+    assert!(pairing_from_fragment("pair=code&host=host").is_err());
+}
+
+#[test]
+fn terminal_refusals_clear_the_credential_but_transport_states_do_not() {
+    for code in [
+        "DEVICE_REVOKED",
+        "AUTH_REVOKED",
+        "DEVICE_REJECTED",
+        "AUTH_NOT_APPROVED",
+        "AUTH_WRONG_KEY",
+        "AUTH_UNKNOWN_CREDENTIAL",
+    ] {
+        let store = Arc::new(MemoryDeviceStore::new());
+        let auth = DeviceAuth::new(store.clone());
+        auth.payload(&challenge(), Some("token"), false).unwrap();
+        auth.enrolled("host", &json!({"credential":"credential","device":{"id":"d1"}}));
+        assert!(store.load("host").is_some());
+        auth.refused("host", code);
+        assert!(store.load("host").is_none(), "{code} clears trust");
+    }
+
+    let store = Arc::new(MemoryDeviceStore::new());
+    let auth = DeviceAuth::new(store.clone());
+    auth.payload(&challenge(), Some("token"), false).unwrap();
+    auth.enrolled("host", &json!({"credential":"credential","device":{"id":"d1"}}));
+    auth.refused("host", "DEVICE_PENDING");
+    assert!(store.load("host").is_some());
+}
+
+#[test]
+fn secrets_are_redacted_from_debug_output() {
+    let record = DeviceKeyRecord {
+        private_pkcs8: "private-value".into(),
+        public_spki: "public".into(),
+        host_public_spki: None,
+        credential: Some("credential".into()),
+        device_id: Some("device".into()),
+    };
+    let debug = format!("{record:?}");
+    assert!(!debug.contains("private-value"));
+    assert!(!debug.contains("credential\""));
+    assert!(debug.contains("<redacted>"));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+mod native {
+    use super::super::native_file::{self, FileDeviceStore};
+    use super::*;
+
+    #[test]
+    fn native_records_live_in_an_owner_only_file_and_can_be_cleared() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = FileDeviceStore::new(dir.path());
+        let record = generate_device_key().unwrap();
+        store.save("host", &record);
+        assert_eq!(store.load("host"), Some(record));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(store.file()).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        store.clear("host");
+        assert_eq!(store.load("host"), None);
+    }
+
+    #[test]
+    fn saved_hosts_and_credentials_share_client_json_without_losing_each_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("remote").join("client.json");
+        let record = generate_device_key().unwrap();
+        native_file::save_credential(&file, "host", &record);
+        let mut hosts = model::remote::SavedHosts::default();
+        hosts
+            .upsert_host(
+                &troupe_protocol::ws::AuthHost {
+                    id: "host".into(),
+                    display_name: "Host".into(),
+                    public_spki: "spki".into(),
+                    generation: 1,
+                },
+                &[troupe_protocol::ws::Route {
+                    url: "http://192.168.1.20:8080".into(),
+                    kind: troupe_protocol::ws::RouteKind::Lan,
+                    source: troupe_protocol::ws::RouteSource::Advertised,
+                }],
+                1_000,
+            )
+            .unwrap();
+        native_file::save_hosts(&file, &hosts);
+        assert_eq!(native_file::load_credential(&file, "host"), Some(record.clone()));
+        assert_eq!(native_file::load_hosts(&file), hosts);
+        native_file::save_credential(&file, "host", &record);
+        assert_eq!(native_file::load_hosts(&file), hosts);
+    }
+}

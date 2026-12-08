@@ -235,10 +235,7 @@ impl RacingWsClient {
                         history_mode: success.history_mode,
                         runtime_policy: success.runtime_policy.clone(),
                     });
-                    self.adopted.insert(socket, external);
-                    self.adopted_auth.insert(socket, success);
-                    let inner = self.inner.step(Event::Socket(SocketEvent::Opened(socket)), now);
-                    self.inner_effects(inner, now, fx);
+                    self.adopt_success(socket, external, success, now, fx);
                 } else {
                     self.inner_socket_closed(socket, now, fx);
                 }
@@ -499,6 +496,46 @@ impl RacingWsClient {
         self.standby = Some(race);
     }
 
+    /// Adopt an already-authenticated probe socket as the inner machine's socket.
+    /// A signed-device inner machine otherwise waits two seconds for a challenge
+    /// that will never arrive on this socket. Give it the pinned host challenge
+    /// shape locally; its signed authenticate is still intercepted and answered
+    /// locally, so no authentication material is transmitted twice.
+    fn adopt_success(
+        &mut self,
+        socket: Attempt,
+        external: Attempt,
+        success: ProbeSuccess,
+        now: f64,
+        fx: &mut Effects<Effect<Output>>,
+    ) {
+        self.adopted.insert(socket, external);
+        self.adopted_auth.insert(socket, success.clone());
+        let inner = self.inner.step(Event::Socket(SocketEvent::Opened(socket)), now);
+        self.inner_effects(inner, now, fx);
+        if !self.adopted_auth.contains_key(&socket) {
+            return;
+        }
+        let challenge = serde_json::json!({
+            "sid": null,
+            "seq": 0,
+            "type": "authChallenge",
+            "payload": {
+                "version": 2,
+                "hostId": success.host_id,
+                "publicSpki": success.host.public_spki,
+                "nonce": "route-adoption",
+                "expiresAt": 4_000_000_000_u64,
+                "carrier": "ws",
+            }
+        });
+        let inner = self.inner.step(
+            Event::Socket(SocketEvent::Text(socket, challenge.to_string())),
+            now,
+        );
+        self.inner_effects(inner, now, fx);
+    }
+
     fn inner_effects(
         &mut self,
         effects: Effects<Effect<Output>>,
@@ -511,10 +548,7 @@ impl RacingWsClient {
                     log::info!("[client] racing saved-host routes instead of opening {url}");
                     if let Some((route, success, external)) = self.standby_ready.take() {
                         self.winner = Some(RaceWinner { route, host_id: success.host_id.clone(), public_spki: success.public_spki.clone(), advertised_routes: success.advertised_routes.clone(), history_mode: success.history_mode, runtime_policy: success.runtime_policy.clone() });
-                        self.adopted.insert(socket, external);
-                        self.adopted_auth.insert(socket, success);
-                        let effects = self.inner.step(Event::Socket(SocketEvent::Opened(socket)), now);
-                        self.inner_effects(effects, now, fx);
+                        self.adopt_success(socket, external, success, now, fx);
                     } else { self.start_race(socket, now, fx); }
                 }
                 Effect::Send { socket, text } => {

@@ -124,3 +124,62 @@ fn persistence_refuses_target_symlink_and_ignores_old_temp_symlink() {
     super::store::override_file(None);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn route_racing_turns_on_only_with_an_enrolled_device_credential() {
+    use client::device::{DeviceAuth, DeviceCredentialStore, MemoryDeviceStore};
+
+    let mut state = State::default();
+    let mut hosts = model::remote::SavedHosts::default();
+    hosts
+        .upsert_host(
+            &auth_host(),
+            &[
+                lan(),
+                Route {
+                    url: "https://tunnel.example.com".into(),
+                    kind: RouteKind::Tunnel,
+                    source: RouteSource::Advertised,
+                },
+            ],
+            crate::ids::now_ms() as u64,
+        )
+        .unwrap();
+    state.remote_hosts = hosts;
+
+    let store = std::sync::Arc::new(MemoryDeviceStore::new());
+    let auth = DeviceAuth::new(store.clone());
+    let config = client::Config {
+        base_url: "http://192.168.1.20:8080".into(),
+        token: Some("shared-token".into()),
+        device_id: "install-device".into(),
+        client_instance_id: "tab".into(),
+        seed: 1,
+        host_local: None,
+        device: Some(auth.clone()),
+    };
+    assert!(state.route_race_config(&config).is_none(), "no credential means no race");
+
+    let mut record = client::device::generate_device_key().unwrap();
+    record.host_public_spki = Some("spki-1".into());
+    record.credential = Some("credential".into());
+    record.device_id = Some("registry-device".into());
+    store.save("host-1", &record);
+    let race = state.route_race_config(&config).expect("credential enables the race");
+    assert_eq!(race.host_id, "host-1");
+    assert_eq!(race.public_spki, "spki-1");
+    assert_eq!(race.routes.len(), 2);
+    let challenge = troupe_protocol::ws::AuthChallenge {
+        version: 2,
+        host_id: "host-1".into(),
+        public_spki: "spki-1".into(),
+        nonce: "nonce".into(),
+        expires_at: 1,
+        carrier: "ws".into(),
+    };
+    let payload = (race.authenticate_payload)(&challenge).unwrap();
+    assert_eq!(payload["credential"], serde_json::json!("credential"));
+    assert_eq!(payload["deviceId"], serde_json::json!("registry-device"));
+    assert_eq!(payload["clientInstanceId"], serde_json::json!("tab"));
+    assert!(payload.get("token").is_none(), "the shared bearer token is never in a route payload");
+}
