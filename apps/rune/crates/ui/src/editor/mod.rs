@@ -6,6 +6,7 @@
 //! tab's view state. Its methods are the user's actions; [`Editors::effects`] collects what
 //! needs the server (reads and writes), which the app drains. [`view`] draws one file.
 
+mod frontmatter;
 mod keys;
 mod markdown;
 mod outline;
@@ -14,6 +15,8 @@ mod view_find;
 
 #[cfg(test)]
 mod fold_tests;
+#[cfg(test)]
+mod frontmatter_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -280,6 +283,8 @@ pub struct Editors {
     pub save_shortcut: Option<SaveShortcut>,
     /// A save that landed: the tab shows its check until this epoch millisecond.
     pub saved_until: BTreeMap<String, f64>,
+    /// In-progress front matter fields, by file path (`FrontmatterProperties`).
+    pub fm: BTreeMap<String, frontmatter::File>,
 }
 
 /// A Save file binding as the app's shortcuts hold it, and whether a key fires it (the
@@ -361,6 +366,7 @@ impl Editors {
         if let Some(path) = replaced {
             self.drop_folds(&path);
         }
+        self.sync_frontmatter();
         let waiting: Vec<String> = self.lines.keys().cloned().collect();
         for path in waiting {
             self.settle_line(&path);
@@ -517,6 +523,9 @@ impl Editors {
             if let Some((edit_line, delta, move_line, caret, spans)) = fold_touch {
                 pane.retarget_closed(edit_line, delta, move_line, caret, &spans);
             }
+        }
+        if changed {
+            self.sync_frontmatter();
         }
         changed
     }

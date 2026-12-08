@@ -145,7 +145,8 @@ export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'explorer.inline-name',
   'explorer.create-during-search',
   'editor.fold',
-  'editor.svg'
+  'editor.svg',
+  'editor.frontmatter'
 ])
 
 const RUNE_UNIT_BY_AREA: Record<AreaId, string> = {
