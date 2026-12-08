@@ -42,7 +42,13 @@ fn flow_event(s: &mut State, event: FlowEvent, _: &mut Tx) {
     s.automation_flow_event(event);
 }
 
-pub fn editor(s: &State, t: &'static Tokens, ed: &EditorUi, phone: bool) -> El {
+pub fn editor(
+    s: &State,
+    t: &'static Tokens,
+    ed: &EditorUi,
+    phone: bool,
+    layer: &mut Vec<El>,
+) -> El {
     let c = &t.colors;
     let draft = &ed.draft;
     let a = &draft.base;
@@ -189,7 +195,7 @@ pub fn editor(s: &State, t: &'static Tokens, ed: &EditorUi, phone: bool) -> El {
             draft,
         ));
     }
-    let inspector = crate::automation_inspector::inspector(t, ed, phone);
+    let inspector = crate::automation_inspector::inspector(t, ed, phone, layer);
     let mut page = col()
         .key("automation-editor")
         .role("group")

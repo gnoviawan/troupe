@@ -440,6 +440,11 @@ impl WsClient {
             payload["deviceId"] = json!(self.config.device_id);
         }
         self.pending_device_host = Some(challenge.host_id.clone());
+        // Not part of the signed transcript. The server compares it in
+        // constant time and grants host-local only to a direct loopback peer.
+        if let Some(token) = self.config.host_local.as_ref().and_then(HostLocalCredential::read) {
+            payload["hostLocalToken"] = json!(token);
+        }
         self.auth = AuthState::Device {
             socket,
             challenge,

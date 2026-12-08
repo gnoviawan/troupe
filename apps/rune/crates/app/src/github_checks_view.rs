@@ -21,7 +21,7 @@ pub fn checks_list(t: &'static Tokens, at: &ItemRef, checks: &Resource<ChecksRes
     let rows = logic::sorted_checks(&all);
     let mut out = col().key("github-checks").role("region").label("Checks").w_full().gap(8.0);
     if !rows.is_empty() {
-        let mut tally = row().gap(12.0).wrap();
+        let mut tally = row().gap(12.0).flex_wrap();
         for (status, n) in logic::counts(&rows) {
             let (word, name, tone) = ui::github::check_look(status);
             tally = tally.child(row().gap(4.0).items_center().child(icon(glyph(name), 14.0).color(tone.ink(t))).child(text(format!("{n} {}", word.to_lowercase())).font(sans(12.0, 400.0, 16.0)).color(tone.ink(t))));

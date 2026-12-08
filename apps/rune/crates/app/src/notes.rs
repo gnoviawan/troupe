@@ -425,6 +425,9 @@ impl State {
         let pill = ui::composer::Pill::Note { title: notes::note_title(note), note_id: note.id.clone() };
         let host = crate::composer::Host::Chat(chat.to_owned());
         ui::composer::field::insert_pill_at_caret(&mut self.draft_mut(&host).edit, &pill);
+        // A pill is an edit. Skip this and a history browse stays armed, so Undo
+        // back to the recalled prompt brings the browse back (#2471).
+        self.composer_changed(&host);
         tx.focus(format!("{}-field", host.key()), true);
     }
 

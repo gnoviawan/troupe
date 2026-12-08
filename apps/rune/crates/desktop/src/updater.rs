@@ -143,7 +143,7 @@ pub fn attach(handle: AppHandle<State>) {
     *lock(&HANDLE) = Some(handle);
     std::thread::spawn(|| {
         std::thread::sleep(START_CHECK_DELAY);
-        post(|s| s.updater_check(false));
+        post(|s| s.updater_auto_check());
     });
 }
 

@@ -35,6 +35,7 @@ async fn host() -> Host {
         .with_desktop_legacy(legacy.clone());
     let gate = WebAuth::new(WebAuthToken::new(BEARER).unwrap());
     gate.set_host_local_credential(WebAuthToken::new(CREDENTIAL).unwrap());
+    gate.challenge_dir.set(dir.path().to_path_buf()).unwrap();
     let mut state = ws_test_app_state();
     state.store = Some(Arc::new(store));
     state.web_auth = Some(Arc::new(gate));
@@ -139,6 +140,87 @@ async fn a_proxied_peer_with_the_credential_never_becomes_host_local() {
         !host.legacy.exists(),
         "the same credential without a proxy header is host-local"
     );
+    host.server.abort();
+}
+
+/// Read frames until `authChallenge` (alone or inside an `events` batch),
+/// then authenticate with a signed v2 payload that also carries
+/// `hostLocalToken` when `credential` is set.
+async fn authenticate_signed(port: u16, extra_header: Option<&str>, credential: Option<&str>) -> Value {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let extra = extra_header.map_or_else(String::new, |name| format!("{name}: 203.0.113.7\r\n"));
+    let request = format!(
+        "GET /ws HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n{extra}\r\n"
+    );
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut headers = Vec::new();
+    let mut byte = [0u8; 1];
+    while !headers.ends_with(b"\r\n\r\n") {
+        stream.read_exact(&mut byte).await.unwrap();
+        headers.push(byte[0]);
+    }
+    assert!(String::from_utf8_lossy(&headers).contains("101"));
+    let key = crate::web::auth::challenge::TestClientKey::new();
+    let challenge = loop {
+        let (opcode, body) = ws_read_frame(&mut stream).await;
+        if opcode != 0x1 { continue; }
+        let value: Value = serde_json::from_slice(&body).unwrap();
+        let found = if value["type"] == "authChallenge" {
+            Some(value["payload"].clone())
+        } else if value["type"] == "events" {
+            value["events"].as_array().and_then(|events| {
+                events.iter().find_map(|event| (event["type"] == "authChallenge").then(|| event["payload"].clone()))
+            })
+        } else {
+            None
+        };
+        if let Some(payload) = found { break payload; }
+    };
+    let mut payload = key.payload(&challenge, "token", BEARER, None);
+    if let Some(credential) = credential {
+        payload["hostLocalToken"] = json!(credential);
+    }
+    let frame = json!({ "id": "auth", "type": "authenticate", "payload": payload });
+    ws_write_frame(&mut stream, 0x1, frame.to_string().as_bytes()).await;
+    loop {
+        let (opcode, body) = ws_read_frame(&mut stream).await;
+        if opcode != 0x1 { continue; }
+        let value: Value = serde_json::from_slice(&body).unwrap();
+        if value.get("ok").is_some() { return value; }
+    }
+}
+
+#[tokio::test]
+async fn a_signed_loopback_client_with_the_credential_is_host_local() {
+    let host = host().await;
+    let reply = authenticate_signed(host.port, None, Some(CREDENTIAL)).await;
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(reply["payload"]["version"], 2, "{reply}");
+    assert_eq!(reply["payload"]["capabilities"]["hostLocal"], true, "{reply}");
+    assert!(!host.legacy.exists(), "a signed direct loopback client with the credential is host-local");
+    host.server.abort();
+}
+
+#[tokio::test]
+async fn a_signed_client_with_a_wrong_or_proxied_credential_is_not_host_local() {
+    let host = host().await;
+    let wrong = authenticate_signed(host.port, None, Some("guess")).await;
+    assert_eq!(wrong["ok"], true, "the device signature still authenticates: {wrong}");
+    assert_eq!(wrong["payload"]["capabilities"]["hostLocal"], false, "{wrong}");
+    assert!(host.legacy.exists(), "a wrong credential is not host-local");
+
+    let missing = authenticate_signed(host.port, None, None).await;
+    assert_eq!(missing["ok"], true, "{missing}");
+    assert_eq!(missing["payload"]["capabilities"]["hostLocal"], false, "{missing}");
+    assert!(host.legacy.exists(), "a signed authenticate without the credential is not host-local");
+
+    for name in PROXY_HEADERS {
+        let reply = authenticate_signed(host.port, Some(name), Some(CREDENTIAL)).await;
+        assert_eq!(reply["ok"], true, "the device signature still authenticates: {reply}");
+        assert_eq!(reply["payload"]["capabilities"]["hostLocal"], false, "{name}: {reply}");
+        assert!(host.legacy.exists(), "an upgrade carrying {name} must not be host-local");
+    }
     host.server.abort();
 }
 

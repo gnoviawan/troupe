@@ -11,7 +11,7 @@ use crate::device::{
     host_fingerprint,
 };
 use crate::link::Status;
-use crate::machine::{Config, Effect, Event, Machine, SocketEvent};
+use crate::machine::{Config, Effect, Event, HostLocalCredential, Machine, SocketEvent};
 use crate::ws::{Command, Output, WsClient};
 
 const HOST_KEY: &str =
@@ -222,6 +222,50 @@ fn separate_challenge_frames_authenticate_with_a_signed_v2_payload() {
     assert_eq!(payload["clientInstanceId"], json!("tab"));
     assert!(payload["signature"].as_str().is_some_and(|s| !s.is_empty()));
     assert!(payload["publicSpki"].as_str().is_some_and(|s| !s.is_empty()));
+    assert!(payload.get("hostLocalToken").is_none());
+}
+
+#[test]
+fn signed_and_legacy_authenticate_both_carry_the_host_local_credential() {
+    let secret = "host-local-secret";
+    let mut signed = host_with_credential(|| Some(secret.to_owned()));
+    signed_connect(&mut signed, false);
+    let payload = &signed.request("authenticate")["payload"];
+    assert_eq!(payload["version"], json!(2));
+    assert_eq!(payload["token"], json!("shared-token"));
+    assert_eq!(payload["hostLocalToken"], json!(secret));
+
+    let mut legacy = host_with_credential(|| Some(secret.to_owned()));
+    legacy.open();
+    legacy.frame(auth_required());
+    legacy.now = 2.0;
+    legacy.step(Event::Tick);
+    let payload = &legacy.request("authenticate")["payload"];
+    assert!(payload.get("version").is_none());
+    assert_eq!(payload["token"], json!("shared-token"));
+    assert_eq!(payload["hostLocalToken"], json!(secret));
+}
+
+fn host_with_credential(read: impl Fn() -> Option<String> + Send + Sync + 'static) -> Host {
+    let store = Arc::new(MemoryDeviceStore::new());
+    let auth = DeviceAuth::new(store.clone());
+    let config = Config {
+        base_url: "http://127.0.0.1:8080".into(),
+        token: Some("shared-token".into()),
+        device_id: "install-device".into(),
+        client_instance_id: "tab".into(),
+        seed: 7,
+        host_local: Some(HostLocalCredential::new(read)),
+        device: Some(auth),
+    };
+    Host {
+        client: WsClient::new(config),
+        store,
+        now: 0.0,
+        socket: None,
+        sent: Vec::new(),
+        closed: Vec::new(),
+    }
 }
 
 #[test]

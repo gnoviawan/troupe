@@ -209,6 +209,12 @@ impl State {
         let Some(launch) = self.composer.launching.take() else {
             return;
         };
+        // `launch_ended` drops these only while `launching` is still set. A cancel has already
+        // taken it, so the on-screen picks would stay and a later restart with none would
+        // apply them.
+        if let Some(old) = &launch.replaces {
+            self.composer.restart_shown.remove(old);
+        }
         if let Some(c) = self.worktrees.launch.take() {
             self.worktrees.ops.remove(&c.progress);
             match c.path {
@@ -261,6 +267,9 @@ impl State {
     /// A launch that did not start a chat: a quick chat's placeholder goes back to its
     /// launcher, where the draft still is (`rollbackLaunchPlaceholder`).
     pub(crate) fn launch_ended(&mut self) {
+        if let Some(old) = self.composer.launching.as_ref().and_then(|launch| launch.replaces.clone()) {
+            self.composer.restart_shown.remove(&old);
+        }
         self.composer.launching = None;
         self.composer.launch_chats = None;
         if self.new_chat.quick == Some(QuickView::Starting) {
@@ -402,6 +411,18 @@ impl State {
                 self.select_project(&launch.project_id);
             }
             self.chat_start_replaced(&old, &session_id);
+            if let Some(picks) = self.composer.restart_shown.remove(&old) {
+                match serde_json::from_value(picks) {
+                    Ok(picks) => {
+                        let ui = &mut self.composer;
+                        ui.launch_hold_seq += 1;
+                        let request = LAUNCH_HOLD_BASE + ui.launch_hold_seq;
+                        ui.launch_holds.insert(request, LaunchHold { session_id: session_id.clone(), send: None, since: self.now });
+                        self.acp_step(Event::ApplyPendingLauncherOptions(session_id.clone(), Some(picks), request));
+                    }
+                    Err(e) => log::warn!("[chat-start] unreadable on-screen picks: {e}"),
+                }
+            }
             return self.send_launch(session_id, launch.send);
         }
         // The model and options the launcher's selector picked (`applyPendingLauncherOptions`).

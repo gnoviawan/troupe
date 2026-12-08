@@ -74,8 +74,18 @@ fn desktop_about_names_the_build_version_not_the_crate_placeholder() {
     let label = label_of(&rt, "check-updates").expect("the version card");
     assert_eq!(label, "Troupe v9.8.7");
     assert!(!shows(&rt, "0.0.1"), "the troupe-app crate placeholder is never shown");
+    assert!(shows(&rt, "Check for updates automatically"));
+    assert!(present(&rt, "auto-update"));
     assert!(!rt.state.about.sent.iter().any(|(tag, _)| *tag == AboutFetch::ServerConfig), "the desktop reads no server settings");
     assert!(!present(&rt, "server-card"));
+}
+
+#[test]
+fn the_automatic_check_switch_writes_the_setting() {
+    let mut rt = about((1280.0, 800.0), false);
+    tap(&mut rt, "auto-update-switch");
+    assert_eq!(rt.state.settings.get("autoUpdateEnabled"), &json!(false));
+    assert!(!rt.state.automatic_checks_on());
 }
 
 #[test]
