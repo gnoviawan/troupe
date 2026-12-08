@@ -75,6 +75,10 @@ pub struct EditorUi {
     pub flow: FlowState,
     pub inspected: Option<String>,
     pub fields: Fields,
+    /// Agent timeout and attempts, and MCP argument rows.
+    pub step: crate::automation_step_fields::StepFields,
+    /// The trigger inspector's Next runs preview.
+    pub runs_preview: crate::automation_schedule::Preview,
     /// The open add menu's request (`adding`).
     pub adding: Option<AddRequest>,
     /// The add menu's "Search steps".
@@ -94,6 +98,8 @@ impl EditorUi {
             flow: FlowState::default(),
             inspected: None,
             fields: Fields::default(),
+            step: crate::automation_step_fields::StepFields::default(),
+            runs_preview: crate::automation_schedule::Preview::default(),
             adding: None,
             add_query: rune::TextEdit::default(),
             dock_open: false,
@@ -267,10 +273,13 @@ impl State {
         let Some(editor) = self.automations.editor.as_mut() else {
             return;
         };
-        editor.fields = card
-            .as_deref()
-            .map(|id| fields_of(&editor.draft, id))
-            .unwrap_or_default();
+        let id = card.as_deref().unwrap_or("");
+        editor.step = crate::automation_step_fields::load(&editor.draft, id);
+        editor.fields = if id.is_empty() {
+            Fields::default()
+        } else {
+            fields_of(&editor.draft, id)
+        };
         editor.inspected = card;
     }
 
@@ -307,6 +316,24 @@ impl State {
                             timezone: editor.fields.b.text.clone(),
                         },
                     },
+                    Trigger::Schedule {
+                        schedule: Schedule::At { at },
+                    } => {
+                        let offset = crate::automations_view::offset_min();
+                        let shown = model::automations::format::local_input(*at, offset);
+                        let next = if editor.fields.a.text.trim() == shown {
+                            *at
+                        } else {
+                            model::automations::format::parse_local_input(
+                                editor.fields.a.text.trim(),
+                                offset,
+                            )
+                            .unwrap_or(*at)
+                        };
+                        Trigger::Schedule {
+                            schedule: Schedule::At { at: next },
+                        }
+                    }
                     other => other.clone(),
                 };
                 if trigger != editor.draft.doc.trigger {
@@ -318,7 +345,8 @@ impl State {
         let Some(node) = editor.draft.doc.graph.node(&id) else {
             return;
         };
-        let spec = spec_from(&node.spec, &editor.fields);
+        let mut spec = spec_from(&node.spec, &editor.fields);
+        crate::automation_step_fields::apply(&mut spec, &editor.step);
         let label = editor.fields.label.text.trim().to_owned();
         let label = (!label.is_empty() && label != node.label).then_some(label);
         let spec = (spec != node.spec).then_some(spec);

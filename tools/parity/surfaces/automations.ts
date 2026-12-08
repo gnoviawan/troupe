@@ -50,6 +50,39 @@ export const AUTOMATIONS: Surface[] = [
     INSPECTOR
   ]),
   automation(
+    'inspector-fields',
+    'Trigger Once, next runs, agent limits and MCP arguments',
+    { journey: 'starter' },
+    [
+      DETAIL,
+      EDITOR,
+      step(
+        'e-trigger',
+        [click(css('[data-testid="rf__node-trigger"]'))],
+        see('Trigger', 'Runs', 'When you run it')
+      ),
+      // React keeps the other run mode inside the Runs select. Clicking the
+      // current value opens it. Rune shows that value as a pill, and clicking
+      // it again leaves the trigger manual.
+      step(
+        'f-schedule',
+        [click(txt('When you run it')), click(txt('On a schedule'))],
+        see('Cron', 'Next runs')
+      ),
+      step('g-once', [click(txt('Cron')), click(txt('Once'))], see('Run at')),
+      step(
+        'h-agent',
+        [click(label('Add a step')), click(txt('Agent'))],
+        see('Timeout', 'Max attempts')
+      ),
+      step(
+        'i-mcp',
+        [click(label('Add a step')), click(txt('MCP tool'))],
+        see('Arguments', 'Add argument')
+      )
+    ]
+  ),
+  automation(
     'discard',
     'Discard unsaved automation changes confirm',
     { overlay: ['components/automations/canvas/AutomationEditor.tsx'] },

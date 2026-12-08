@@ -21,6 +21,20 @@ fn durations_read_like_the_web_client() {
 }
 
 #[test]
+fn a_local_minute_round_trips_through_the_datetime_field() {
+    // 2026-10-30T09:00:00Z, and one second later still shows that minute.
+    let at = 1_793_350_800_000;
+    assert_eq!(local_input(at, 0), "2026-10-30T09:00");
+    assert_eq!(local_input(at + 1_000, 0), "2026-10-30T09:00");
+    assert_eq!(parse_local_input("2026-10-30T09:00", 0), Some(at));
+    assert_eq!(local_input(at, 7 * 60), "2026-10-30T16:00");
+    assert_eq!(parse_local_input("2026-10-30T16:00", 7 * 60), Some(at));
+    assert_eq!(parse_local_input("2026-02-31T09:00", 0), None);
+    assert_eq!(parse_local_input("tomorrow", 0), None);
+    assert_eq!(local_input(0, 0), "1970-01-01T00:00");
+}
+
+#[test]
 fn wall_clock_times_use_the_short_en_us_form() {
     // 2026-10-30T09:00:00Z is a Friday.
     let at = 1_793_350_800_000.0;

@@ -240,6 +240,55 @@ fn civil(days: i64) -> (i64, usize, i64) {
     (yoe + era * 400 + i64::from(m <= 2), m as usize, d)
 }
 
+/// `YYYY-MM-DDTHH:MM` in the zone `offset_min` minutes from UTC (`localInput` in
+/// `TriggerInspector.tsx`). Seconds are dropped, the same way a `datetime-local` field does.
+pub fn local_input(ms: i64, offset_min: i64) -> String {
+    let minutes = ms.div_euclid(60_000) + offset_min;
+    let days = minutes.div_euclid(1440);
+    let (year, month, day) = civil(days);
+    let of_day = minutes.rem_euclid(1440);
+    let (hour, minute) = (of_day / 60, of_day % 60);
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}")
+}
+
+/// The epoch milliseconds of a `local_input` value, or `None` when it is not a real local
+/// minute (`Enter a date and time`).
+pub fn parse_local_input(text: &str, offset_min: i64) -> Option<i64> {
+    let (date, time) = text.split_once('T')?;
+    let mut date = date.split('-');
+    let year: i64 = date.next()?.parse().ok()?;
+    let month: usize = date.next()?.parse().ok()?;
+    let day: i64 = date.next()?.parse().ok()?;
+    if date.next().is_some() || !(1..=31).contains(&day) {
+        return None;
+    }
+    let mut time = time.split(':');
+    let hour: i64 = time.next()?.parse().ok()?;
+    let minute: i64 = time.next()?.parse().ok()?;
+    if time.next().is_some() || !(0..=23).contains(&hour) || !(0..=59).contains(&minute) {
+        return None;
+    }
+    let days = days_from_civil(year, month, day)?;
+    let utc_minutes = days * 1440 + hour * 60 + minute - offset_min;
+    Some(utc_minutes * 60_000)
+}
+
+/// Howard Hinnant's `days_from_civil`. `None` when that day is not in `month`.
+fn days_from_civil(year: i64, month: usize, day: i64) -> Option<i64> {
+    if !(1..=12).contains(&month) || day < 1 {
+        return None;
+    }
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400) as u64;
+    let mp = if month > 2 { month - 3 } else { month + 9 };
+    let doy = (153 * mp + 2) / 5 + day as usize - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy as u64;
+    let days = era * 146_097 + doe as i64 - 719_468;
+    let (got_year, got_month, got_day) = civil(days);
+    (got_year == year && got_month == month && got_day == day).then_some(days)
+}
+
 /// Local wall-clock time in the en-US short form, "Mon, Oct 30, 9:00 AM", with the year when
 /// it is not the current one ("Mon, Jan 4, 2027, 9:00 AM").
 pub fn format_date_time(ms: f64, now_ms: f64, offset_min: i64) -> String {

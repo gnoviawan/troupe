@@ -2,7 +2,6 @@
 //! `node-forms.tsx`, `AgentForm.tsx`, `McpToolForm.tsx`): a card's name and its kind's fields,
 //! the choices that change a spec at once, Apply, Delete step and Close.
 
-use model::automations::format;
 use model::automations::kinds;
 use model::automations::{
     ConditionOp, HttpMethod, MergeMode, NodeSpec, Schedule, TRIGGER, Trigger,
@@ -159,22 +158,80 @@ pub(crate) fn inspector(t: &'static Tokens, ed: &EditorUi, phone: bool) -> Optio
                 schedule: Schedule::At { .. },
             } => "at",
         };
-        let mut body = col().w_full().gap(12.0).child(choices(
-            t,
-            "automation-trigger",
-            &[("manual", "Manual"), ("every", "Every"), ("cron", "Cron")],
-            kind,
-            |s, k| s.automation_set_trigger(trigger_of(k)),
-        ));
+        let runs = if kind == "manual" {
+            "manual"
+        } else {
+            "schedule"
+        };
+        let mut body = col()
+            .w_full()
+            .gap(12.0)
+            .child(
+                text("Runs".to_owned())
+                    .font(sans(12.0, 500.0, 16.0))
+                    .color(c.muted_foreground),
+            )
+            .child(choices(
+                t,
+                "automation-runs",
+                &[("manual", "When you run it"), ("schedule", "On a schedule")],
+                runs,
+                |s, picked| {
+                    let current = crate::automation_schedule::open_kind(s);
+                    if picked == "manual" {
+                        if current != "manual" {
+                            s.automation_set_trigger(Trigger::Manual);
+                        }
+                    } else if current == "manual" {
+                        s.automation_set_trigger(trigger_of("cron"));
+                    }
+                },
+            ));
+        if kind != "manual" {
+            body = body
+                .child(
+                    text("Schedule".to_owned())
+                        .font(sans(12.0, 500.0, 16.0))
+                        .color(c.muted_foreground),
+                )
+                .child(choices(
+                    t,
+                    "automation-schedule",
+                    &[
+                        ("cron", "Cron"),
+                        ("every", "Every interval"),
+                        ("at", "Once"),
+                    ],
+                    kind,
+                    |s, picked| {
+                        if crate::automation_schedule::open_kind(s) == picked {
+                            return;
+                        }
+                        let trigger = if picked == "at" {
+                            crate::automation_fields::trigger_at(crate::editor_host::epoch_ms())
+                        } else {
+                            trigger_of(picked)
+                        };
+                        s.automation_set_trigger(trigger);
+                    },
+                ));
+        }
         match kind {
             "every" => {
-                body = body.child(field(
-                    t,
-                    "Every (minutes)",
-                    &f.a,
-                    "automation-field-a",
-                    lens_a,
-                ))
+                body = body
+                    .child(field(
+                        t,
+                        "Every (minutes)",
+                        &f.a,
+                        "automation-field-a",
+                        lens_a,
+                    ))
+                    .child(crate::automation_schedule::next_runs(
+                        t,
+                        &ed.draft.doc.trigger,
+                        f,
+                        &ed.runs_preview,
+                    ))
             }
             "cron" => {
                 body = body
@@ -186,16 +243,21 @@ pub(crate) fn inspector(t: &'static Tokens, ed: &EditorUi, phone: bool) -> Optio
                         lens_a,
                     ))
                     .child(field(t, "Time zone", &f.b, "automation-field-b", lens_b))
+                    .child(crate::automation_schedule::next_runs(
+                        t,
+                        &ed.draft.doc.trigger,
+                        f,
+                        &ed.runs_preview,
+                    ))
             }
             "at" => {
-                body = body.child(
-                    text(format::trigger_summary(
+                body = body.child(crate::automation_schedule::run_at(t, f)).child(
+                    crate::automation_schedule::next_runs(
+                        t,
                         &ed.draft.doc.trigger,
-                        crate::editor_host::epoch_ms(),
-                        crate::automations_view::offset_min(),
-                    ))
-                    .font(TEXT_SM)
-                    .color(c.foreground),
+                        f,
+                        &ed.runs_preview,
+                    ),
                 )
             }
             _ => {
@@ -307,6 +369,7 @@ pub(crate) fn inspector(t: &'static Tokens, ed: &EditorUi, phone: bool) -> Optio
                 .color(c.muted_foreground),
             ),
         };
+        body = crate::automation_step_fields::after_kind(t, &ed.step, ed.saving, &node.spec, body);
         body = body.child(
             Button::new("Apply")
                 .variant(ButtonVariant::Outline)
