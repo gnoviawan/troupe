@@ -10,7 +10,7 @@ use model::device_trust::{
     format_device_access, format_device_last_seen_with, format_device_state,
     format_pairing_countdown,
 };
-use rune::{El, col, el, icon, row, text, text_input};
+use rune::{El, Tx, col, el, icon, row, text, text_input};
 use theme::Tokens;
 use troupe_protocol::ws::{DeviceAccess, DevicePublic};
 use ui::overlay::{ConfirmDialog, ConfirmVariant};
@@ -336,7 +336,7 @@ pub(crate) fn pairing_panel(s: &State, t: &'static Tokens, phone: bool) -> El {
             .label("Copy server link")
             .w_full()
             .h(if phone { 44.0 } else { 32.0 })
-            .on_press(|s: &mut State| s.copy_pairing_link()),
+            .on_press_tx(|s: &mut State, tx: &mut Tx| s.copy_pairing_link(tx)),
     )
 }
 

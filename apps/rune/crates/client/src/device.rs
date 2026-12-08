@@ -303,12 +303,17 @@ impl DeviceAuth {
             return Err(DeviceAuthError::CredentialRequired);
         };
         let signature = sign_device_challenge(&record, challenge, &secret)?;
+        let platform = if cfg!(target_arch = "wasm32") || std::env::consts::OS.is_empty() {
+            "web"
+        } else {
+            std::env::consts::OS
+        };
         let mut payload = serde_json::json!({
             "version": 2,
             "publicSpki": record.public_spki,
             "signature": signature,
             "name": "Rune",
-            "platform": std::env::consts::OS,
+            "platform": platform,
         });
         if record.credential.is_some()
             && let Some(device_id) = &record.device_id

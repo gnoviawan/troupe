@@ -597,10 +597,10 @@ fn switching_pairing_access_clears_old_qr_and_blocks_copying_stale_link() {
 
     // Attempting to copy while the View-only code is in flight must never copy the stale link.
     rt.update_if(|s, tx| {
-        s.copy_pairing_link();
-        s.device_trust_tick(1.0, tx);
+        s.copy_pairing_link(tx);
         true
     });
+    settle(&mut rt);
     assert!(clipboard.text().is_none(), "stale full-control URL must never be copied");
 
     // Once View-only reply lands, QR and Copy link appear for the new view-only URL.
@@ -614,10 +614,6 @@ fn switching_pairing_access_clears_old_qr_and_blocks_copying_stale_link() {
     );
     assert!(present(&rt, "device-trust-pairing-qr"));
     tap(&mut rt, "device-trust-pairing-copy");
-    rt.update_if(|s, tx| {
-        s.device_trust_tick(2.0, tx);
-        true
-    });
     assert_eq!(
         clipboard.text().as_deref().map(String::as_str),
         Some("https://troupe.example/#pair=view-only-secret&host=host-1&key=fp-1")

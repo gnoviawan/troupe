@@ -49,7 +49,6 @@ pub struct DeviceTrustUi {
     pub pairing_open: bool,
     pub qr: Option<rune::Pixels>,
     pub copied_until: Option<f64>,
-    copy_url: Option<String>,
     pub list: DeviceListModel,
     /// Per-device manual 6-digit approval code input when no live `device.paired`
     /// event delivered the short code.
@@ -132,7 +131,6 @@ impl State {
         self.device_trust.pairing.reset();
         self.device_trust.qr = None;
         self.device_trust.copied_until = None;
-        self.device_trust.copy_url = None;
         self.device_trust.revoke_target = None;
         self.close(REVOKE_CONFIRM);
     }
@@ -156,7 +154,6 @@ impl State {
         self.device_trust.pairing.requested_access = access;
         if changed {
             self.device_trust.qr = None;
-            self.device_trust.copy_url = None;
             self.device_trust.copied_until = None;
         }
         if self.device_trust.pairing_open {
@@ -169,7 +166,6 @@ impl State {
         if self.device_trust_secure_context_required() {
             self.device_trust.pairing.reset();
             self.device_trust.qr = None;
-            self.device_trust.copy_url = None;
             self.device_trust.copied_until = None;
             log::info!("[device-trust] pairing blocked: secure context required");
             return;
@@ -178,7 +174,6 @@ impl State {
         if policy.as_deref() == Some("off") {
             self.device_trust.pairing.set_policy_off();
             self.device_trust.qr = None;
-            self.device_trust.copy_url = None;
             self.device_trust.copied_until = None;
             return;
         }
@@ -190,7 +185,6 @@ impl State {
         let generation = self.device_trust.pairing.begin_create(access);
         if self.device_trust.pairing.url.is_none() {
             self.device_trust.qr = None;
-            self.device_trust.copy_url = None;
             self.device_trust.copied_until = None;
         }
         self.send_device_trust(DeviceTrustCall::PairingCreate { generation }, move |call| {
@@ -198,8 +192,8 @@ impl State {
         });
     }
 
-    /// Queue the active pairing URL for clipboard copy on the next tick.
-    pub(crate) fn copy_pairing_link(&mut self) {
+    /// Copy the active pairing URL to the clipboard directly inside the click gesture.
+    pub(crate) fn copy_pairing_link(&mut self, tx: &mut Tx) {
         if self.device_trust.pairing.status != PairingStatus::Ready
             || self.device_trust.pairing.url_access != Some(self.device_trust.pairing.effective_access)
         {
@@ -208,9 +202,11 @@ impl State {
         let Some(url) = self.device_trust.pairing.url.clone() else {
             return;
         };
-        self.device_trust.copy_url = Some(url);
+        tx.copy(url);
+        self.device_trust.copied_until = Some(self.now + 1.5);
+        self.toasts.push(self.now, ToastKind::Success, "Link copied", None);
         log::info!(
-            "[device-trust] queued pairing link copy (access={:?})",
+            "[device-trust] copied pairing link (access={:?})",
             self.device_trust.pairing.effective_access
         );
     }
@@ -460,13 +456,8 @@ impl State {
         }
     }
 
-    /// Advance the pairing expiry countdown, auto-regenerate on expiry, and flush clipboard copies.
-    pub(crate) fn device_trust_tick(&mut self, now: f64, tx: &mut Tx) -> Option<f64> {
-        if let Some(url) = self.device_trust.copy_url.take() {
-            tx.copy(url);
-            self.device_trust.copied_until = Some(now + 1.5);
-            self.toasts.push(now, ToastKind::Success, "Link copied", None);
-        }
+    /// Advance the pairing expiry countdown and auto-regenerate on expiry.
+    pub(crate) fn device_trust_tick(&mut self, now: f64, _tx: &mut Tx) -> Option<f64> {
         if self.device_trust.copied_until.is_some_and(|until| now >= until) {
             self.device_trust.copied_until = None;
         }
