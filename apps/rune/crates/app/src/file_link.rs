@@ -39,8 +39,17 @@ impl State {
     /// A file link in a reply of `session`: check its candidates on the host, then open the
     /// first that is a file.
     pub fn open_file_link(&mut self, session: Option<&str>, path: &str) {
+        self.open_file_link_in(session, None, path);
+    }
+
+    /// [`State::open_file_link`], resolved in `workspace` when it is set: a sub-agent that ran
+    /// in its own checkout links its own files (`useRecordFilePathContext`).
+    pub(crate) fn open_file_link_in(&mut self, session: Option<&str>, workspace: Option<&str>, path: &str) {
         log::info!("[chat] open file link");
-        let (cwd, root) = self.file_link_roots(session);
+        let (cwd, root) = match workspace {
+            Some(dir) => (Some(dir.to_owned()), Some(dir.to_owned())),
+            None => self.file_link_roots(session),
+        };
         let paths = match file_links::candidates(path, cwd.as_deref(), root.as_deref()) {
             Ok(paths) => paths,
             Err(failure) => return self.file_link_failed(path, failure),

@@ -119,11 +119,30 @@ fn section(t: &Tokens, title: &str, body: Vec<El>) -> El {
     col().w_full().min_w(0.0).gap(8.0).child(text(title).font(sans(12.0, 500.0, 16.0)).color(t.colors.muted_foreground)).children(body)
 }
 
+/// The bubble's side padding: its text wraps this much narrower than the prompt column.
+const PROMPT_PAD_X: f32 = 32.0;
+
+/// Whether `prompt` takes more than three lines (`line-clamp-3` overflows). Once the panel has
+/// laid out, its wrapped lines are counted at the bubble's width; before, a long or
+/// many-line source stands in.
+fn prompt_overflows(prompt: &str, width: Option<f32>) -> bool {
+    match width.map(|w| w - PROMPT_PAD_X).filter(|w| *w > 0.0) {
+        Some(w) => {
+            let style = crate::base::bubble::BUBBLE_TEXT;
+            let (_, line) = rune::text::measure("X", &[], style, None);
+            let (_, tall) = rune::text::measure(prompt, &[], style, Some(w));
+            line > 0.0 && tall > line * PROMPT_LINES as f32 + 0.5
+        }
+        None => prompt.lines().count() > PROMPT_LINES || prompt.chars().count() > PROMPT_CHARS,
+    }
+}
+
 /// `PromptTurn`: a prompt sent to the subagent, clamped to three lines until expanded, with
 /// who sent it over a follow-up.
-fn prompt_turn<S: 'static>(t: &'static Tokens, session: &str, key: String, prompt: &str, sender: Option<&str>, open: bool, lenses: Lenses<S>) -> El {
+#[allow(clippy::too_many_arguments)]
+fn prompt_turn<S: 'static>(t: &'static Tokens, session: &str, key: String, prompt: &str, sender: Option<&str>, open: bool, width: Option<f32>, lenses: Lenses<S>) -> El {
     let c = &t.colors;
-    let long = prompt.lines().count() > PROMPT_LINES || prompt.chars().count() > PROMPT_CHARS;
+    let long = prompt_overflows(prompt, width);
     let mut body = text(prompt.to_owned()).font(crate::base::bubble::BUBBLE_TEXT).color(c.foreground).wrap();
     if long && !open {
         body = body.max_lines(PROMPT_LINES);
@@ -229,7 +248,7 @@ fn steps<S: 'static>(ctx: &Ctx<S>, s: &S, tool: &Object, parent_turn: ParentTurn
             // one's expansion; a message without a seq falls back to its place.
             let key = if m.seq < f64::MAX { format!("subagent-step-{id}-s{}", m.seq) } else { format!("subagent-step-{id}-n{n}") };
             let body = match m.sender {
-                Some(_) => prompt_turn(ctx.t, &ctx.session, key.clone(), m.text, m.sender.or(Some(agent_name)), reader.is_subagent_prompt_open(&ctx.session, &key), ctx.lenses),
+                Some(_) => prompt_turn(ctx.t, &ctx.session, key.clone(), m.text, m.sender.or(Some(agent_name)), reader.is_subagent_prompt_open(&ctx.session, &key), reader.subagent_prompt_width(), ctx.lenses),
                 None => markdown::prose(ctx.t, &key, m.text, running && Some(n) == last_agent, &ctx.hooks),
             };
             (m.seq, body)
@@ -400,10 +419,21 @@ pub fn panel<S: 'static>(t: &'static Tokens, state: &S, p: PanelSpec, hooks: Hoo
     let prompt = record_str(p.tool, &["prompt"]).filter(|s| !s.trim().is_empty());
     let task_key = format!("subagent-prompt-{id}");
     let task = match prompt {
-        Some(prompt) => prompt_turn(t, p.session, task_key.clone(), prompt, None, (lenses.reader)(state).is_subagent_prompt_open(p.session, &task_key), lenses),
+        Some(prompt) => {
+            let reader = (lenses.reader)(state);
+            prompt_turn(t, p.session, task_key.clone(), prompt, None, reader.is_subagent_prompt_open(p.session, &task_key), reader.subagent_prompt_width(), lenses)
+        }
         None => small(t, format!("{} did not share the task it gave this subagent.", p.agent_name)),
     };
-    let work = col().w_full().min_w(0.0).child(task).children(steps(&ctx, state, p.tool, p.parent, p.agent_name));
+    let work = col()
+        .w_full()
+        .min_w(0.0)
+        .child(task)
+        .children(steps(&ctx, state, p.tool, p.parent, p.agent_name))
+        // The column's width is the prompts' room: the clamp counts their wrapped lines in it.
+        .on_layout(move |s: &mut S, [_, _, w, _]: [f32; 4]| {
+            (lenses.reader_mut)(s).set_subagent_prompt_width(w);
+        });
     body.push(work);
     body.extend(outcome(&ctx, p.tool, st, p.agent_name));
     let scroll = col()

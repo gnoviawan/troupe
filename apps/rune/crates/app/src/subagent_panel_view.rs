@@ -6,6 +6,10 @@ use theme::Tokens;
 
 use crate::State;
 
+/// The back-stack key of the phone's subagent panel (`useOverlayRegistration`): system Back
+/// and the browser's back button close it as they close any sheet.
+pub(crate) const SUBAGENT_SHEET: &str = "subagent-panel";
+
 /// The open subagent's panel (`SubagentSurface`), docked beside the chat.
 pub(crate) fn subagent_panel(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> Option<El> {
     let open = s.chat.reader.subagent_panel(session_id)?;
@@ -66,7 +70,18 @@ pub(crate) fn subagent_panel(s: &State, t: &'static Tokens, session_id: &str, ph
         glyph,
         phone,
     };
-    Some(ui::chat::subagent_panel::panel(t, s, spec, crate::chat_view::hooks(s, Some(session_id)), crate::chat_view::lenses()))
+    // A run with its own checkout resolves its links there (`useRecordFilePathContext`).
+    let workspace = subagent_workspace(tool);
+    Some(ui::chat::subagent_panel::panel(t, s, spec, crate::chat_view::hooks_in(s, Some(session_id), workspace), crate::chat_view::lenses()))
+}
+
+/// The folder a subagent ran in, when its record names one (`record.workspace.path`).
+pub(crate) fn subagent_workspace(tool: &model::acp::types::Object) -> Option<&str> {
+    tool.get("subagent")
+        .and_then(|r| r.get("workspace"))
+        .and_then(|w| w.get("path"))
+        .and_then(serde_json::Value::as_str)
+        .filter(|p| !p.trim().is_empty())
 }
 
 /// `open`'s place in the list its row sat in (`SubagentSurface`'s `siblings`): its index, the
@@ -84,18 +99,42 @@ impl State {
         if focused.is_some() || key.mods != rune::Mods::default() || !matches!(key.key, rune::Key::Escape) {
             return false;
         }
-        // The chat on screen: a shown quick chat covers the workspace, and any other quick view
-        // hides it, so the workspace's tab only counts while the workspace shows.
-        let on_screen = match &self.new_chat.quick {
-            Some(crate::new_chat::QuickView::Chat(session_id)) => Some(session_id.clone()),
-            Some(_) => None,
-            None => crate::view::active_chat_session(self),
-        };
-        let Some(session_id) = on_screen else { return false };
+        let Some(session_id) = self.chat_on_screen() else { return false };
         if self.chat.reader.subagent_panel(&session_id).is_none() {
             return false;
         }
         self.chat.reader.close_subagent(&session_id);
         true
+    }
+
+    /// The chat on screen: a shown quick chat covers the workspace, and any other quick view
+    /// hides it, so the workspace's tab only counts while the workspace shows.
+    fn chat_on_screen(&self) -> Option<String> {
+        match &self.new_chat.quick {
+            Some(crate::new_chat::QuickView::Chat(session_id)) => Some(session_id.clone()),
+            Some(_) => None,
+            None => crate::view::active_chat_session(self),
+        }
+    }
+
+    /// Keeps the phone panel on the back stack while it shows; the docked desktop panel never
+    /// joins it.
+    pub(crate) fn sync_subagent_sheet(&mut self) {
+        let shown = self.chat.motion.phone() && self.chat_on_screen().is_some_and(|id| self.chat.reader.subagent_panel(&id).is_some());
+        match (shown, self.overlays.is_open(SUBAGENT_SHEET)) {
+            (true, false) => self.overlays.open(SUBAGENT_SHEET),
+            (false, true) => {
+                self.overlays.close(SUBAGENT_SHEET);
+            }
+            _ => {}
+        }
+    }
+
+    /// Back closed the phone panel's sheet: the panel closes (`close_subagent`).
+    pub(crate) fn close_subagent_sheet(&mut self) {
+        if let Some(session_id) = self.chat_on_screen() {
+            log::info!("[subagents] Back closed the subagent panel");
+            self.chat.reader.close_subagent(&session_id);
+        }
     }
 }

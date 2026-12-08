@@ -137,6 +137,9 @@ pub struct Reader {
     /// Subagent prompts (the task and follow-ups) the reader expanded, by session and turn key:
     /// tool-call ids are only unique within their session.
     subagent_prompts: BTreeSet<(String, String)>,
+    /// The width the subagent panel's prompts last laid out in: a prompt is clamped when it
+    /// wraps past three lines there (`PromptTurn` measures its rendered lines).
+    subagent_prompt_width: Option<f32>,
     /// Subagents a stop was sent for, until their record leaves running.
     stopping: BTreeSet<String>,
     /// Tool call cards whose result the reader opened, by card key.
@@ -266,6 +269,20 @@ impl Reader {
     }
 
     /// Whether the panel's prompt turn `key` shows in full (`PromptTurn`'s Show full prompt).
+    /// The panel's prompt column width, once it has laid out.
+    pub fn subagent_prompt_width(&self) -> Option<f32> {
+        self.subagent_prompt_width
+    }
+
+    /// Records the prompt column's width; true when it changed (by half a point or more).
+    pub fn set_subagent_prompt_width(&mut self, width: f32) -> bool {
+        if self.subagent_prompt_width.is_some_and(|w| (w - width).abs() < 0.5) {
+            return false;
+        }
+        self.subagent_prompt_width = Some(width);
+        true
+    }
+
     pub fn is_subagent_prompt_open(&self, session_id: &str, key: &str) -> bool {
         self.subagent_prompts.contains(&(session_id.to_owned(), key.to_owned()))
     }

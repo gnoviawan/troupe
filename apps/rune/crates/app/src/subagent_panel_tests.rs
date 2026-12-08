@@ -334,3 +334,44 @@ fn escape_closes_the_panel_of_the_chat_on_screen() {
     assert!(!s.subagent_key(&escape, None), "the quick launcher hides the workspace too");
     assert_eq!(s.chat.reader.subagent_panel("chat-1"), Some("a"));
 }
+
+/// On the phone the panel joins the back stack, so system Back (the browser's back button
+/// pops the top overlay) closes it; the docked desktop panel stays off the stack.
+#[test]
+fn back_closes_the_phone_panel() {
+    for phone in [true, false] {
+        let mut s = crate::tests::showing_alpha();
+        s.apply(Output::Reply { call: 7, result: Ok(None) });
+        s.apply(Output::Reply { call: 8, result: Ok(None) });
+        s.install_new_chat("chat-1", "agent-1");
+        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+        s.chat.motion.observe_phone(phone);
+        s.chat.reader.open_subagent("chat-1", "a", &[]);
+        s.sync_subagent_sheet();
+        assert_eq!(s.overlays.is_open(crate::subagent_panel_view::SUBAGENT_SHEET), phone, "on the back stack only on the phone ({phone})");
+        if phone {
+            assert!(s.close_top(), "Back pops the top overlay");
+            assert_eq!(s.chat.reader.subagent_panel("chat-1"), None, "and the panel closes");
+            s.chat.reader.open_subagent("chat-1", "a", &[]);
+            s.sync_subagent_sheet();
+            s.chat.reader.close_subagent("chat-1");
+            s.sync_subagent_sheet();
+            assert!(!s.overlays.is_open(crate::subagent_panel_view::SUBAGENT_SHEET), "closed by its own button: off the stack");
+        }
+    }
+}
+
+/// A prompt clamps by the lines it wraps to in the panel, not by its length: one that is short
+/// in characters but wraps past three lines at the panel's width offers Show full prompt.
+#[test]
+fn a_prompt_that_wraps_past_three_lines_clamps() {
+    let mut rt = chat();
+    let prompt = "Map every route in the router, list each handler with its file and line, note which ones read the session, and flag any that skip the auth guard so we can fix them.";
+    assert!(prompt.chars().count() < 240 && prompt.lines().count() == 1, "short by the old heuristic");
+    step(&mut rt, dispatch(FIRST, "Map the routes", json!({ "prompt": prompt }), 20));
+    tap(&mut rt, &format!("subagent-row-{FIRST}"));
+    rt.frame(0.4);
+    rt.frame(0.5);
+    assert!(rt.state.chat.reader.subagent_prompt_width().is_some(), "the panel reported its width");
+    assert!(has_text(&rt, "Show full prompt"), "the wrapped prompt clamps: {:?}", texts(&rt));
+}

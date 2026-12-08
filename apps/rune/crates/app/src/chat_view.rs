@@ -61,6 +61,13 @@ pub(crate) fn table_menu_row_key(key: &str) -> Option<&str> {
 /// The transcript's Markdown hooks; `session` is the chat whose folder relative file links
 /// resolve against.
 pub(crate) fn hooks(s: &State, session: Option<&str>) -> Hooks<State> {
+    hooks_in(s, session, None)
+}
+
+/// [`hooks`] whose file links and relative media resolve in `workspace` when it is set (a
+/// sub-agent's own checkout), else in the chat's folders.
+pub(crate) fn hooks_in(s: &State, session: Option<&str>, workspace: Option<&str>) -> Hooks<State> {
+    let link_workspace = workspace.map(str::to_owned);
     let (link_session, zoom_session, download_session) = (session.map(str::to_owned), session.map(str::to_owned), session.map(str::to_owned));
     let images = s.chat.images.clone();
     let chip_images = s.chat.images.clone();
@@ -69,7 +76,7 @@ pub(crate) fn hooks(s: &State, session: Option<&str>) -> Hooks<State> {
     let scan = s.chat.link_scan.clone();
     let wake = s.waker.clone();
     let has_host = s.host.is_some();
-    let cwd = s.file_link_roots(session).0;
+    let cwd = workspace.map(str::to_owned).or_else(|| s.file_link_roots(session).0);
     let copy_ticks = s.chat.copy_ticks.clone();
     let copy_now = s.now;
     Hooks {
@@ -94,7 +101,7 @@ pub(crate) fn hooks(s: &State, session: Option<&str>) -> Hooks<State> {
             tx.wake_after(std::time::Duration::from_secs_f64(1.5));
         })),
         on_link: Rc::new(move |s: &mut State, target: LinkTarget, _tx: &mut rune::Tx| match target {
-            LinkTarget::File(path) => s.open_file_link(link_session.as_deref(), &path),
+            LinkTarget::File(path) => s.open_file_link_in(link_session.as_deref(), link_workspace.as_deref(), &path),
             LinkTarget::Url(url) => s.request_link_open(&url),
             LinkTarget::Fragment(_) => {}
         }),

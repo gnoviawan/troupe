@@ -138,3 +138,21 @@ fn a_refused_info_leaves_the_link_waiting_on_a_read() {
     assert!(editor_tabs(&s).is_empty());
     assert_eq!(toasts(&s), ["Failed to open file from chat."]);
 }
+
+/// A sub-agent that ran in its own checkout resolves its links there
+/// (`useRecordFilePathContext`): a path in that checkout is looked up, while the parent chat's
+/// folders would refuse it as outside.
+#[test]
+fn a_subagent_link_resolves_in_its_own_checkout() {
+    let mut s = state();
+    s.open_file_link(Some("chat-a"), "/w/troupe-sub/src/router.rs");
+    assert_eq!(toasts(&s), ["File not found: /w/troupe-sub/src/router.rs"], "outside the chat's folders: refused");
+    s.toasts = Default::default();
+    s.open_file_link_in(Some("chat-a"), Some("/w/troupe-sub"), "/w/troupe-sub/src/router.rs");
+    // The test has no server: a link that got as far as asking the host says so.
+    assert_eq!(toasts(&s), ["Failed to open file from chat."], "inside the subagent's checkout: asked of the host");
+    let tool: model::acp::types::Object = serde_json::from_value(json!({ "subagent": { "workspace": { "mode": "worktree", "path": "/w/troupe-sub" } } })).expect("a tool");
+    assert_eq!(crate::subagent_panel_view::subagent_workspace(&tool), Some("/w/troupe-sub"));
+    let none: model::acp::types::Object = serde_json::from_value(json!({ "subagent": { "workspace": { "mode": "shared" } } })).expect("a tool");
+    assert_eq!(crate::subagent_panel_view::subagent_workspace(&none), None, "no path: the chat's folders");
+}

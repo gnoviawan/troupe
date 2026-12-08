@@ -169,6 +169,7 @@ impl State {
         match key {
             // A rename still open when the drawer goes is kept, as React's field does on blur.
             crate::DRAWER => self.drawer_end_rename(true),
+            crate::subagent_panel_view::SUBAGENT_SHEET => self.close_subagent_sheet(),
             // Back, or the stack closing under it, cancels "Close Terminal".
             crate::term_close::KEY => {
                 self.terms.close_remember = false;
