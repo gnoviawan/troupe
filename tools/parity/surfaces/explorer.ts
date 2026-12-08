@@ -67,8 +67,10 @@ export const EXPLORER: Surface[] = [
     steps: [
       DASHBOARD,
       TREE,
-      step('c-field', [click(label('New File'))], see('File name...')),
-      step('d-blur', [click(txt('README.md')), wait(400)], [gone('File name...')])
+      // The name is a text field. Rune's web mirror skips inputs, so the placeholder
+      // is not a check; the frames show the field. The row's name includes its git mark.
+      step('c-field', [click(label('New File'))]),
+      step('d-blur', [click(txt('README.md', false)), wait(400)], [gone('File name...')])
     ]
   },
   {
@@ -84,7 +86,8 @@ export const EXPLORER: Surface[] = [
         [click(css('input[aria-label="Search files and content"]')), type('zzqq'), wait(1500)],
         [gone('README.md')]
       ),
-      step('d-create', [click(label('New File'))], [...see('File name...'), gone('README.md')])
+      // Same input-mirror limit as explorer.inline-name: the frame shows the field.
+      step('d-create', [click(label('New File'))], [gone('README.md')])
     ]
   }
 ]
