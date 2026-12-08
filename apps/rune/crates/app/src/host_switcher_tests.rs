@@ -226,13 +226,16 @@ fn offline_host_shows_literal_banner_reconnect_state_and_cached_chats() {
     assert!(!rt.state.offline_host_reconnecting());
     assert!(texts(&rt).iter().any(|t| t == "Reconnect"));
 
-    // Successful reconnect clears the offline reconnect latch and reports Online.
+    // Successful reconnect clears the offline reconnect latch and reports Online even if
+    // the boot probe earlier reported NetworkError.
     rt.update_if(|s, _| {
+        s.first_run.auth = model::setup::AuthGate::NetworkError;
         s.apply(client::ws::Output::Status(Status::Live));
         true
     });
     rt.frame(0.016);
     assert!(!rt.state.offline_host_reconnecting());
+    assert!(!rt.state.is_offline_host_screen());
     assert_eq!(
         rt.state.resolve_host_reachability("host-alpha", false),
         HostReachability::Online

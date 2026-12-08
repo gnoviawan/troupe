@@ -147,6 +147,9 @@ impl State {
             return HostReachability::Online;
         }
         if host_id == self.host_switcher.active_host_id {
+            if self.status == Status::Live {
+                return HostReachability::Online;
+            }
             if self.first_run.auth == AuthGate::NetworkError && !self.host_switcher.offline_reconnecting {
                 return HostReachability::Offline;
             }
@@ -238,7 +241,7 @@ impl State {
     #[must_use]
     pub fn is_offline_host_screen(&self) -> bool {
         let active_id = self.host_switcher.active_host_id.as_str();
-        if active_id == LOCAL_HOST_ID || self.projects.store.is_loaded {
+        if active_id == LOCAL_HOST_ID || self.projects.store.is_loaded || self.status == Status::Live {
             return false;
         }
         let reachability = self.resolve_host_reachability(active_id, false);
