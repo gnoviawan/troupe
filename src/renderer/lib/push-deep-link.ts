@@ -1,0 +1,194 @@
+import { getAcpTransport } from './acp-transport'
+import { logFrontendError } from './log-api'
+import { openAgentChatInOwnProject } from './open-agent-chat'
+import { navigateToChatSession } from './router-navigate'
+import { normalizeRouteUrl, savedHostsStore } from './saved-hosts'
+
+export const LAST_HOST_ID_STORAGE_KEY = 'troupe.lastHostId'
+
+export interface PushDeepLinkTarget {
+  hostId: string | null
+  chatId: string | null
+}
+
+export type PushDeepLinkOutcome =
+  | 'opened-cached'
+  | 'navigated'
+  | 'offline-missing'
+  | 'host-mismatch'
+  | 'pending-host'
+  | 'no-chat'
+
+export interface PushDeepLinkDeps {
+  getAuthenticatedHostId: () => string | null
+  getStoredHostId: () => string | null
+  findSavedHostIdForOrigin: (origin: string) => Promise<string | null>
+  origin: string
+  isOnline: () => boolean
+  hasCachedSession: (chatId: string) => boolean
+  openCachedChat: (chatId: string) => void
+  navigateToChat: (chatId: string) => void
+}
+
+/** Parse `?host=<hostId>&chat=<chatId>` from a location search string. */
+export function parsePushDeepLinkFromSearch(search: string): PushDeepLinkTarget | null {
+  if (!search) return null
+  const params = new URLSearchParams(search)
+  const hostId = params.get('host')?.trim() || null
+  const chatId = params.get('chat')?.trim() || null
+  if (!hostId && !chatId) return null
+  return { hostId, chatId }
+}
+
+/**
+ * Parse a `troupe:push-navigate` postMessage from `public/sw.js`.
+ * Never trusts any absolute URL — only structured ids or a same-origin relative path.
+ */
+export function parsePushDeepLinkMessage(data: unknown): PushDeepLinkTarget | null {
+  if (!data || typeof data !== 'object') return null
+  const record = data as Record<string, unknown>
+  if (record.type !== 'troupe:push-navigate') return null
+
+  let hostId =
+    typeof record.hostId === 'string' && record.hostId.trim().length > 0
+      ? record.hostId.trim()
+      : null
+  let chatId =
+    typeof record.chatId === 'string' && record.chatId.trim().length > 0
+      ? record.chatId.trim()
+      : null
+
+  if ((!hostId || !chatId) && typeof record.url === 'string') {
+    if (record.url.startsWith('/') && !record.url.startsWith('//')) {
+      const queryIndex = record.url.indexOf('?')
+      if (queryIndex >= 0) {
+        const parsed = parsePushDeepLinkFromSearch(record.url.slice(queryIndex))
+        hostId = hostId ?? parsed?.hostId ?? null
+        chatId = chatId ?? parsed?.chatId ?? null
+      }
+    }
+  }
+
+  if (!hostId && !chatId) return null
+  return { hostId, chatId }
+}
+
+/** Remove consumed `host`/`chat` deep-link params from `window.location.search`. */
+export function stripPushDeepLinkParamsFromUrl(): void {
+  if (typeof window === 'undefined' || !window.location.search) return
+  const params = new URLSearchParams(window.location.search)
+  if (!params.has('host') && !params.has('chat')) return
+  params.delete('host')
+  params.delete('chat')
+  const nextSearch = params.toString()
+  const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`
+  try {
+    window.history.replaceState(window.history.state, '', nextUrl)
+  } catch {
+    // History API may be restricted in sandboxed contexts.
+  }
+}
+
+export async function resolveCurrentHostId(
+  deps: Pick<
+    PushDeepLinkDeps,
+    'getAuthenticatedHostId' | 'getStoredHostId' | 'findSavedHostIdForOrigin' | 'origin'
+  >
+): Promise<string | null> {
+  const live = deps.getAuthenticatedHostId()
+  if (live) return live
+
+  const stored = deps.getStoredHostId()
+  if (stored) return stored
+
+  if (deps.origin) {
+    try {
+      const matched = await deps.findSavedHostIdForOrigin(deps.origin)
+      if (matched) return matched
+    } catch {
+      // Saved-hosts store unavailable; fall through to pending host state.
+    }
+  }
+  return null
+}
+
+/**
+ * Open the target chat when the deep link belongs to the current host.
+ *
+ * Cross-host switching (`r3/#2498`) is not yet on `dev`, so a deep link for a
+ * different host is not opened here and logs a boundary entry instead.
+ * Offline: opens the cached session immediately if present in memory.
+ */
+export async function handlePushDeepLink(
+  target: PushDeepLinkTarget,
+  deps: PushDeepLinkDeps
+): Promise<PushDeepLinkOutcome> {
+  if (!target.chatId) return 'no-chat'
+
+  if (target.hostId) {
+    const currentHostId = await resolveCurrentHostId(deps)
+    if (!currentHostId) return 'pending-host'
+    if (currentHostId !== target.hostId) {
+      void logFrontendError({
+        level: 'info',
+        source: 'push-deep-link',
+        message:
+          'Push deep link targets a different host; cross-host switching is not yet available'
+      })
+      return 'host-mismatch'
+    }
+  }
+
+  if (deps.hasCachedSession(target.chatId)) {
+    deps.openCachedChat(target.chatId)
+    deps.navigateToChat(target.chatId)
+    return 'opened-cached'
+  }
+
+  if (!deps.isOnline()) {
+    void logFrontendError({
+      level: 'info',
+      source: 'push-deep-link',
+      message: `Push deep link for chat ${target.chatId} arrived offline and no cached session is loaded`
+    })
+    deps.navigateToChat(target.chatId)
+    return 'offline-missing'
+  }
+
+  deps.navigateToChat(target.chatId)
+  return 'navigated'
+}
+
+export function createBrowserPushDeepLinkDeps(
+  hasCachedSession: (chatId: string) => boolean
+): PushDeepLinkDeps {
+  return {
+    getAuthenticatedHostId: () => getAcpTransport().getAuthenticatedHostId?.() ?? null,
+    getStoredHostId: () => {
+      if (typeof window === 'undefined') return null
+      try {
+        return window.localStorage.getItem(LAST_HOST_ID_STORAGE_KEY)
+      } catch {
+        return null
+      }
+    },
+    findSavedHostIdForOrigin: async (origin: string) => {
+      const normalized = normalizeRouteUrl(origin)
+      if (!normalized) return null
+      const hosts = await savedHostsStore().listHosts()
+      const matched = hosts.find(
+        (host) => !host.archived && host.routes.some((route) => route.url === normalized)
+      )
+      return matched?.id ?? null
+    },
+    origin: typeof window !== 'undefined' ? window.location.origin : '',
+    isOnline: () => (typeof navigator === 'undefined' ? true : navigator.onLine !== false),
+    hasCachedSession,
+    openCachedChat: (chatId: string) => {
+      openAgentChatInOwnProject(chatId, 'push-deep-link')
+    },
+    navigateToChat: (chatId: string) => {
+      navigateToChatSession(chatId)
+    }
+  }
+}

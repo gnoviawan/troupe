@@ -1,0 +1,90 @@
+import { useEffect, useRef } from 'react'
+import { getAcpTransport } from '@/lib/acp-transport'
+import {
+  createBrowserPushDeepLinkDeps,
+  handlePushDeepLink,
+  type PushDeepLinkTarget,
+  parsePushDeepLinkFromSearch,
+  parsePushDeepLinkMessage,
+  stripPushDeepLinkParamsFromUrl
+} from '@/lib/push-deep-link'
+import { isTauriContext } from '@/lib/tauri-runtime'
+import { useAcpStore } from '@/stores/acp-store'
+
+/**
+ * Handle Web Push deep links (`?host=<hostId>&chat=<chatId>`) on initial page
+ * load and on service-worker `troupe:push-navigate` postMessage events.
+ * Web-only: Tauri desktop uses native local notifications.
+ */
+export function usePushDeepLink(): void {
+  const pendingTargetRef = useRef<PushDeepLinkTarget | null>(null)
+
+  useEffect(() => {
+    if (isTauriContext()) return
+    let cancelled = false
+    let unsubscribeHost: (() => void) | null = null
+
+    const deps = createBrowserPushDeepLinkDeps((chatId) =>
+      Boolean(useAcpStore.getState().sessions[chatId])
+    )
+
+    const clearHostListener = (): void => {
+      if (unsubscribeHost) {
+        unsubscribeHost()
+        unsubscribeHost = null
+      }
+    }
+
+    const dispatch = async (target: PushDeepLinkTarget): Promise<void> => {
+      const outcome = await handlePushDeepLink(target, deps)
+      if (cancelled) return
+      if (outcome === 'pending-host') {
+        pendingTargetRef.current = target
+        if (!unsubscribeHost) {
+          const transport = getAcpTransport()
+          if (transport.onAuthenticatedHostChange) {
+            unsubscribeHost = transport.onAuthenticatedHostChange((hostId) => {
+              if (!hostId || !pendingTargetRef.current) return
+              const queued = pendingTargetRef.current
+              pendingTargetRef.current = null
+              clearHostListener()
+              void dispatch(queued)
+            })
+          }
+        }
+        // Re-check in case authentication completed while checking saved hosts.
+        if (deps.getAuthenticatedHostId() && pendingTargetRef.current) {
+          const queued = pendingTargetRef.current
+          pendingTargetRef.current = null
+          clearHostListener()
+          void dispatch(queued)
+        }
+      } else {
+        pendingTargetRef.current = null
+        clearHostListener()
+      }
+    }
+
+    const initialTarget = parsePushDeepLinkFromSearch(window.location.search)
+    if (initialTarget) {
+      stripPushDeepLinkParamsFromUrl()
+      void dispatch(initialTarget)
+    }
+
+    const sw = typeof navigator !== 'undefined' ? navigator.serviceWorker : undefined
+    const handleSwMessage = (event: MessageEvent): void => {
+      const target = parsePushDeepLinkMessage(event.data)
+      if (target) {
+        void dispatch(target)
+      }
+    }
+    sw?.addEventListener?.('message', handleSwMessage)
+
+    return () => {
+      cancelled = true
+      pendingTargetRef.current = null
+      clearHostListener()
+      sw?.removeEventListener?.('message', handleSwMessage)
+    }
+  }, [])
+}
