@@ -147,7 +147,7 @@ impl State {
             return HostReachability::Online;
         }
         if host_id == self.host_switcher.active_host_id {
-            if self.first_run.auth == AuthGate::NetworkError {
+            if self.first_run.auth == AuthGate::NetworkError && !self.host_switcher.offline_reconnecting {
                 return HostReachability::Offline;
             }
             return match self.status {
@@ -546,14 +546,23 @@ impl State {
         }
     }
 
+    pub(crate) fn host_switcher_status_changed(&mut self, status: &Status) {
+        if matches!(status, Status::Live | Status::Stopped | Status::Halted { .. }) {
+            self.host_switcher.offline_reconnecting = false;
+            self.host_switcher
+                .host_statuses
+                .remove(&self.host_switcher.active_host_id);
+        }
+    }
+
     pub fn reconnect_host(&mut self, host_id: &str) {
         log::info!("[host-switcher] retrying connection for host {host_id}");
         #[cfg(test)]
         self.host_switcher.reconnect_requests.push(host_id.to_owned());
         self.host_switcher.offline_reconnecting = true;
-        self.host_switcher
-            .host_statuses
-            .insert(host_id.to_owned(), HostReachability::Reconnecting);
+        // Derive active host state from `self.status` instead of pinning an override
+        // so terminal failures re-enable retry and a live link returns to Online.
+        self.host_switcher.host_statuses.remove(host_id);
         self.status = Status::Reconnecting { tries: 1, delay_s: 0.0 };
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(wake) = self.waker.clone()

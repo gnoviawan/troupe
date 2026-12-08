@@ -343,6 +343,7 @@ impl State {
             _ => {
                 if verdict == AuthGate::NetworkError {
                     log::info!("[first-run] the boot probe failed; connecting anyway");
+                    self.host_switcher.offline_reconnecting = false;
                 }
                 self.first_run_connect();
             }

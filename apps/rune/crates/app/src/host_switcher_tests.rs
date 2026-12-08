@@ -216,6 +216,27 @@ fn offline_host_shows_literal_banner_reconnect_state_and_cached_chats() {
     tap(&mut rt, "offline-reconnect");
     assert_eq!(rt.state.host_switcher.reconnect_requests, vec!["host-alpha"]);
     assert!(texts(&rt).iter().any(|t| t == "Reconnecting…"));
+
+    // Failed retry returns to Offline so the user can retry again.
+    rt.update_if(|s, _| {
+        s.apply(client::ws::Output::Status(Status::Stopped));
+        true
+    });
+    rt.frame(0.016);
+    assert!(!rt.state.offline_host_reconnecting());
+    assert!(texts(&rt).iter().any(|t| t == "Reconnect"));
+
+    // Successful reconnect clears the offline reconnect latch and reports Online.
+    rt.update_if(|s, _| {
+        s.apply(client::ws::Output::Status(Status::Live));
+        true
+    });
+    rt.frame(0.016);
+    assert!(!rt.state.offline_host_reconnecting());
+    assert_eq!(
+        rt.state.resolve_host_reachability("host-alpha", false),
+        HostReachability::Online
+    );
 }
 
 #[test]

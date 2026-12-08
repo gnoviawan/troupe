@@ -506,6 +506,7 @@ impl State {
                 }
                 let became_live = status == Status::Live && self.status != Status::Live;
                 self.status = status;
+                self.host_switcher_status_changed(&self.status.clone());
                 if became_live {
                     self.selector_reconnected();
                     self.agents_link_live();
