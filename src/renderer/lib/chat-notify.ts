@@ -58,3 +58,58 @@ export function sanitizeNotificationText(text: string, maxLength = 64): string {
   if (sanitized.length <= maxLength) return sanitized
   return `${sanitized.slice(0, maxLength - 1)}…`
 }
+
+/** Matches the host push dispatcher's 5-minute event TTL. */
+export const NOTIFICATION_DEDUPE_TTL_MS = 5 * 60 * 1000
+const NOTIFICATION_DEDUPE_MAX_ENTRIES = 256
+
+const seenNotificationEventIds = new Map<string, number>()
+
+function pruneSeenNotificationEventIds(now: number): void {
+  for (const [id, seenAt] of seenNotificationEventIds) {
+    if (now - seenAt > NOTIFICATION_DEDUPE_TTL_MS) {
+      seenNotificationEventIds.delete(id)
+    }
+  }
+}
+
+/**
+ * Claim `eventId` for notification display. Returns `true` the first time
+ * `eventId` is seen within the TTL window and `false` on duplicates so a local
+ * notification and a Web Push for the same event do not both show.
+ */
+export function claimNotificationEventId(
+  eventId: string | null | undefined,
+  now = Date.now()
+): boolean {
+  if (!eventId) return true
+  pruneSeenNotificationEventIds(now)
+  if (seenNotificationEventIds.has(eventId)) return false
+  seenNotificationEventIds.set(eventId, now)
+  while (seenNotificationEventIds.size > NOTIFICATION_DEDUPE_MAX_ENTRIES) {
+    const oldest = seenNotificationEventIds.keys().next().value
+    if (oldest === undefined) break
+    seenNotificationEventIds.delete(oldest)
+  }
+  return true
+}
+
+/** Record an eventId already delivered by a service-worker Web Push. */
+export function recordPushNotificationEventId(
+  eventId: string | null | undefined,
+  now = Date.now()
+): void {
+  void claimNotificationEventId(eventId, now)
+}
+
+/** Check whether `eventId` was already shown within the TTL window. */
+export function hasNotifiedEventId(eventId: string | null | undefined, now = Date.now()): boolean {
+  if (!eventId) return false
+  pruneSeenNotificationEventIds(now)
+  return seenNotificationEventIds.has(eventId)
+}
+
+/** @internal Testing only — clear the shared notification dedupe cache. */
+export function _resetNotificationEventDedupeForTesting(): void {
+  seenNotificationEventIds.clear()
+}

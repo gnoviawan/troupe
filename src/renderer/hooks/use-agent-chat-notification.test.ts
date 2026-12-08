@@ -1,5 +1,6 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { _resetNotificationEventDedupeForTesting } from '@/lib/chat-notify'
 import { openAgentChatInOwnProject } from '@/lib/open-agent-chat'
 import { sendDesktopNotification } from '@/lib/tauri-notification-api'
 import { mockProject, seedAppSettingsStore, seedProjectStore } from '@/lib/test-utils/store'
@@ -34,6 +35,7 @@ function session(overrides: Partial<AcpSession> = {}): AcpSession {
 describe('useAgentChatNotification', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    _resetNotificationEventDedupeForTesting()
     vi.spyOn(document, 'hasFocus').mockReturnValue(false)
     seedAppSettingsStore({
       notifyOnAgentChatTurnFinished: true,
@@ -86,6 +88,7 @@ describe('useAgentChatNotification', () => {
 
     expect(sendDesktopNotification).toHaveBeenCalledTimes(1)
     expect(sendDesktopNotification).toHaveBeenCalledWith('My Project', 'Deploy — needs approval', {
+      tag: 'req-1',
       onClick: expect.any(Function)
     })
   })

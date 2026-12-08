@@ -5,6 +5,7 @@ import {
   decideAgentChatNotifications,
   isNotifiableStopReason
 } from '@/lib/agent-chat-notify'
+import { claimNotificationEventId } from '@/lib/chat-notify'
 import { logFrontendError } from '@/lib/log-api'
 import { openAgentChatInOwnProject } from '@/lib/open-agent-chat'
 import { sendDesktopNotification } from '@/lib/tauri-notification-api'
@@ -95,9 +96,17 @@ export function useAgentChatNotification(): void {
     const settleTimers = new Map<string, ReturnType<typeof setTimeout>>()
 
     const send = (event: AgentChatNotifyEvent): void => {
+      const eventId =
+        event.kind === 'needs-approval'
+          ? event.requestId
+          : event.kind === 'has-question'
+            ? event.questionId
+            : undefined
+      if (!claimNotificationEventId(eventId)) return
       const copy = notificationCopy(event)
       // Click opens the chat in its own project (switching if needed).
       void sendDesktopNotification(copy.title, copy.body, {
+        ...(eventId ? { tag: eventId } : {}),
         onClick: () => openAgentChatInOwnProject(event.sessionId, 'useAgentChatNotification')
       })
     }

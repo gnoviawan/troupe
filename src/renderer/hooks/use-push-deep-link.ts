@@ -1,11 +1,13 @@
 import { useEffect, useRef } from 'react'
 import { getAcpTransport } from '@/lib/acp-transport'
+import { recordPushNotificationEventId } from '@/lib/chat-notify'
 import {
   createBrowserPushDeepLinkDeps,
   handlePushDeepLink,
   type PushDeepLinkTarget,
   parsePushDeepLinkFromSearch,
   parsePushDeepLinkMessage,
+  rememberLastHostId,
   stripPushDeepLinkParamsFromUrl
 } from '@/lib/push-deep-link'
 import { isTauriContext } from '@/lib/tauri-runtime'
@@ -44,7 +46,9 @@ export function usePushDeepLink(): void {
           const transport = getAcpTransport()
           if (transport.onAuthenticatedHostChange) {
             unsubscribeHost = transport.onAuthenticatedHostChange((hostId) => {
-              if (!hostId || !pendingTargetRef.current) return
+              if (!hostId) return
+              rememberLastHostId(hostId)
+              if (!pendingTargetRef.current) return
               const queued = pendingTargetRef.current
               pendingTargetRef.current = null
               clearHostListener()
@@ -53,13 +57,17 @@ export function usePushDeepLink(): void {
           }
         }
         // Re-check in case authentication completed while checking saved hosts.
-        if (deps.getAuthenticatedHostId() && pendingTargetRef.current) {
+        const liveHostId = deps.getAuthenticatedHostId()
+        if (liveHostId && pendingTargetRef.current) {
+          rememberLastHostId(liveHostId)
           const queued = pendingTargetRef.current
           pendingTargetRef.current = null
           clearHostListener()
           void dispatch(queued)
         }
       } else {
+        const liveHostId = deps.getAuthenticatedHostId()
+        if (liveHostId) rememberLastHostId(liveHostId)
         pendingTargetRef.current = null
         clearHostListener()
       }
@@ -73,6 +81,11 @@ export function usePushDeepLink(): void {
 
     const sw = typeof navigator !== 'undefined' ? navigator.serviceWorker : undefined
     const handleSwMessage = (event: MessageEvent): void => {
+      const data = event.data as { type?: unknown; eventId?: unknown } | null
+      if (data?.type === 'troupe:push-received' && typeof data.eventId === 'string') {
+        recordPushNotificationEventId(data.eventId)
+        return
+      }
       const target = parsePushDeepLinkMessage(event.data)
       if (target) {
         void dispatch(target)

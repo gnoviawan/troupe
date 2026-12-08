@@ -3468,11 +3468,6 @@ export class WsAcpTransport implements AcpTransport {
     }
     if (this.authenticatedHostId !== host.id) {
       this.authenticatedHostId = host.id
-      try {
-        window.localStorage.setItem('troupe.lastHostId', host.id)
-      } catch {
-        // Storage unavailable (private mode, quota); live host id still works.
-      }
       for (const listener of this.hostIdListeners) listener(host.id)
     }
     const routes = Array.isArray(reply.routes) ? (reply.routes as Route[]) : []

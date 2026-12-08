@@ -6,6 +6,16 @@ import { normalizeRouteUrl, savedHostsStore } from './saved-hosts'
 
 export const LAST_HOST_ID_STORAGE_KEY = 'troupe.lastHostId'
 
+/** Persist the last authenticated host id for this origin so offline deep links can match it. */
+export function rememberLastHostId(hostId: string): void {
+  if (!hostId || typeof window === 'undefined') return
+  try {
+    window.localStorage.setItem(LAST_HOST_ID_STORAGE_KEY, hostId)
+  } catch {
+    // Storage unavailable (private mode, quota); live host id still works.
+  }
+}
+
 export interface PushDeepLinkTarget {
   hostId: string | null
   chatId: string | null
