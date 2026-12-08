@@ -35,10 +35,11 @@ fn phone_with_log() -> Runtime<State> {
 fn the_phone_history_is_a_two_line_list() {
     let rt = phone_with_log();
     let lines = texts(&rt);
-    assert!(lines.iter().any(|line| line == "Git History"), "{lines:?}");
+    assert_eq!(lines.iter().filter(|line| line.as_str() == "Git History").count(), 2, "the header and the panel both read Git History: {lines:?}");
     assert!(lines.iter().any(|line| line == "link the guide"));
     assert!(lines.iter().any(|line| line == "add utils"));
     assert!(lines.iter().any(|line| line == "main"), "the HEAD ref is a chip");
+    assert!(lines.iter().any(|line| line == "feature/login"), "a branch ref is a chip");
     assert!(!lines.iter().any(|line| line == "Graph"), "the desktop table columns stay off the phone");
     assert!(present(&rt, "git-history-phone-refresh"));
     let filter = rt.elements().into_iter().find(|e| !e.exiting && e.label.as_deref() == Some("Filter commits"));

@@ -118,10 +118,25 @@ fn dot(t: &Tokens, head: bool, above: bool, below: bool, height: f32) -> El {
 
 pub(crate) fn ref_chip(t: &Tokens, raw: &str) -> El {
     let c = &t.colors;
-    let (label, head) = describe_ref(raw);
-    let chip = row().h(16.0).max_w(96.0).px(5.0).items_center().radius(8.0);
-    let chip = if head { chip.fill(c.primary.alpha(0.16)) } else { chip.border(0.5, c.border) };
-    chip.child(text(label).font(sans(10.0, 500.0, 12.0)).color(if head { c.primary } else { c.muted_foreground }).single_line().truncate())
+    let (label, kind) = describe_ref(raw);
+    // `RefChip`: a 16 px chip, primary for HEAD, success for a branch, warning for a tag,
+    // muted for a remote, with the branch or tag icon.
+    let (ink, mark) = match kind {
+        RefKind::Head => (c.primary, "GitBranch"),
+        RefKind::Tag => (c.warning, "Tag"),
+        RefKind::Remote => (c.muted_foreground, "GitBranch"),
+        RefKind::Branch => (c.success, "GitBranch"),
+    };
+    row()
+        .h(16.0)
+        .max_w(160.0)
+        .px(6.0)
+        .gap(4.0)
+        .items_center()
+        .radius(4.0)
+        .fill(ink.alpha(0.15))
+        .child(icon(glyph(mark), 9.0).color(ink))
+        .child(text(label).font(sans(10.0, 500.0, 12.0)).color(ink).single_line().truncate())
 }
 
 fn recent_row(t: &Tokens, commit: &Commit, head: bool, above: bool, below: bool, now: f64) -> El {

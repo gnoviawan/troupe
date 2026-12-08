@@ -209,7 +209,8 @@ fn new_button(s: &State, t: &'static Tokens) -> El {
 }
 
 /// `MobileChatShell`'s `headerTitle`: a chat shows its own title ("Agent Chat" before it has
-/// one), a file its name; everything else still reads "Troupe".
+/// one), a file its name, and a Git History tab reads "Git History". Everything else still
+/// reads "Troupe".
 fn header_title(s: &State) -> String {
     if let Some(tab) = s.quick_chat_tab() {
         return crate::chat_view::tab_title(s, &tab).unwrap_or_else(|| "Agent Chat".to_owned());
@@ -231,6 +232,7 @@ fn header_title(s: &State) -> String {
         model::workspace::Reply::Tab(Some(model::workspace::Tab::Canvas { doc_path, .. })) => {
             doc_path.rsplit(['/', '\\']).next().unwrap_or(&doc_path).to_owned()
         }
+        model::workspace::Reply::Tab(Some(model::workspace::Tab::GitHistory { .. })) => "Git History".to_owned(),
         _ => "Troupe".to_owned(),
     }
 }

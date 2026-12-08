@@ -343,16 +343,37 @@ impl State {
 }
 
 /// `describeRef`: a ref's label and whether it is HEAD's.
-pub fn describe_ref(raw: &str) -> (String, bool) {
+/// The chip kind of one `%D` decoration (`git-ref.ts` `GitRefKind`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RefKind {
+    Head,
+    Tag,
+    Remote,
+    Branch,
+}
+
+/// One `%D` decoration as a label and a chip kind (`describeRef`).
+pub fn describe_ref(raw: &str) -> (String, RefKind) {
     let raw = raw.trim();
     if let Some(target) = raw.strip_prefix("HEAD -> ") {
-        return (strip_ref(target.trim()).to_owned(), true);
+        return (strip_ref(target.trim()).to_owned(), RefKind::Head);
     }
     if raw == "HEAD" {
-        return ("HEAD".to_owned(), true);
+        return ("HEAD".to_owned(), RefKind::Head);
     }
-    let label = raw.strip_prefix("tag: ").unwrap_or(raw);
-    (strip_ref(label.trim()).to_owned(), false)
+    if let Some(target) = raw.strip_prefix("tag: ") {
+        return (strip_ref(target.trim()).to_owned(), RefKind::Tag);
+    }
+    if let Some(name) = raw.strip_prefix("refs/tags/") {
+        return (name.to_owned(), RefKind::Tag);
+    }
+    if let Some(name) = raw.strip_prefix("refs/remotes/") {
+        return (name.to_owned(), RefKind::Remote);
+    }
+    if let Some(name) = raw.strip_prefix("refs/heads/") {
+        return (name.to_owned(), RefKind::Branch);
+    }
+    (strip_ref(raw).to_owned(), RefKind::Branch)
 }
 
 fn strip_ref(r: &str) -> &str {
