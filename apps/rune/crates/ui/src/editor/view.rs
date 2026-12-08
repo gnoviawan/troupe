@@ -557,18 +557,19 @@ pub(super) fn line_row<S: 'static>(lines: &Lines, lens: Lens<S>, t: &'static Tok
         if let Some(span) = troupe_editor::fold::opening(&lines.fold_spans, line) {
             let closed = lines.pane.closed.contains(&span.start);
             let phrase = if closed { "Unfold line" } else { "Fold line" };
+            let glyph = if closed { "›" } else { "⌄" };
             let mark = path.to_owned();
             slot = slot.child(
                 row()
                     .key(format!("editor-fold-{path}-{line}"))
                     .role("button")
-                    .label(phrase)
+                    .label(glyph)
                     .help(phrase)
                     .w(14.0)
                     .h(LINE)
                     .center()
                     .cursor(Cursor::Pointer)
-                    .child(text(if closed { "›" } else { "⌄" }).font(FONT).color(c.muted_foreground))
+                    .child(text(glyph).font(FONT).color(c.muted_foreground).label(glyph))
                     .on_press(move |s: &mut S| lens(s).toggle_fold(&mark, line)),
             );
         } else {

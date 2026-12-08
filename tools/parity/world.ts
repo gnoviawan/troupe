@@ -154,6 +154,11 @@ Review the router changes.
 function seedAlphaRepo(dir: string): string {
   write(dir, 'README.md', '# alpha\n\nThe matrix project.\n')
   write(dir, 'src/app.ts', APP_TS)
+  write(
+    dir,
+    'fold.ts',
+    'export function greet(name: string): string {\n  return `Hello, ${name}!`\n}\n'
+  )
   write(dir, 'docs/guide.md', GUIDE_MD)
   git(dir, 'init', '-q', '-b', 'main')
   git(dir, 'add', '.')
