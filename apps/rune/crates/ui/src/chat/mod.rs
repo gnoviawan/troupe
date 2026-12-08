@@ -11,6 +11,9 @@
 
 pub mod approvals;
 pub mod attachments;
+pub mod audio;
+pub mod page;
+pub mod playable;
 pub mod background;
 pub mod changes;
 pub mod comu_consent;

@@ -165,7 +165,8 @@ fn select_hint<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, has_actions: bool) -> 
 fn media<S: 'static>(ctx: &Ctx<S>, id: &str, blocks: &[serde_json::Value]) -> Option<El> {
     let items = model::chat_media::attachments(blocks);
     let open = ctx.hooks.chat_media.as_ref().map(|m| &m.open);
-    super::attachments::media_blocks(ctx.t, &format!("media-{id}"), &items, Some(&ctx.hooks.images), open)
+    let clips = ctx.hooks.chat_media.as_ref().and_then(|media| media.clips.as_ref());
+    super::attachments::media_blocks(ctx.t, &format!("media-{id}"), &items, Some(&ctx.hooks.images), open, clips)
 }
 
 /// The user's turn: its attachments, then a tinted bubble at the end of the row,
@@ -632,6 +633,7 @@ pub(super) fn tool_card<S: 'static>(ctx: &Ctx<S>, s: &S, tool: &model::acp::type
     let background = commands.iter().find(|c| c.tool_call_id == id);
     let mcp_server = super::tool_names::external_mcp_server(tool);
     let mcp_image = mcp_server.as_deref().and_then(|name| (ctx.hooks.mcp_icon)(name));
+    let clips = ctx.hooks.chat_media.as_ref().and_then(|media| media.clips.as_ref());
     let shown = tool_call::Shown {
         open: reader.is_tool_open(&key),
         expanded: &expanded,
@@ -641,6 +643,7 @@ pub(super) fn tool_card<S: 'static>(ctx: &Ctx<S>, s: &S, tool: &model::acp::type
         images: Some(&ctx.hooks.images),
         mcp_server,
         mcp_image,
+        clips,
     };
     tool_call::card(ctx.t, &key, tool, shown, actions)
 }

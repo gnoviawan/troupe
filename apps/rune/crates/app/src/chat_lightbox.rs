@@ -71,6 +71,18 @@ impl State {
 
     /// Starts the reads and fetches the chat's pictures asked for since the last poll.
     pub(crate) fn pump_chat_images(&mut self) {
+        let (files, web) = self.chat.clips.pump();
+        if let Some(host) = &mut self.host {
+            for path in files {
+                host.fetch_bytes(path);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            for url in web {
+                host.fetch_web_video(url);
+            }
+            #[cfg(target_arch = "wasm32")]
+            let _ = web;
+        }
         let Some(store) = self.chat.images.clone() else { return };
         let wanted = store.take_wanted();
         if wanted.files.is_empty() && wanted.web.is_empty() {
@@ -82,7 +94,6 @@ impl State {
                 for path in wanted.files {
                     host.fetch_bytes(path);
                 }
-                #[cfg(not(target_arch = "wasm32"))]
                 for url in wanted.web {
                     host.fetch_web_image(url);
                 }
@@ -97,6 +108,9 @@ impl State {
 
     /// Hands a raw read or fetch to the chat's pictures; true when it was theirs.
     pub(crate) fn chat_image_read(&mut self, key: &str, result: &Result<Vec<u8>, (String, String)>) -> bool {
+        if self.chat.clips.deliver(key, result) {
+            return true;
+        }
         let Some(store) = &self.chat.images else { return false };
         if let Err((code, _)) = result
             && store.is_reading(key)

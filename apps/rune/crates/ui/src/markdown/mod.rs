@@ -12,6 +12,7 @@
 
 mod chips;
 mod fences;
+mod gallery;
 mod highlight;
 mod links;
 mod rendered;
@@ -145,11 +146,13 @@ pub struct ChatMedia<S> {
     /// A subagent's own checkout, while its panel shows: its file links resolve there
     /// (`useRecordFilePathContext`).
     pub workspace: Option<String>,
+    /// Inline video and audio. Without it a clip shows its alt text.
+    pub clips: Option<crate::chat::playable::Clips<S>>,
 }
 
 impl<S> Clone for ChatMedia<S> {
     fn clone(&self) -> Self {
-        ChatMedia { open: self.open.clone(), cwd: self.cwd.clone(), workspace: self.workspace.clone() }
+        ChatMedia { open: self.open.clone(), cwd: self.cwd.clone(), workspace: self.workspace.clone(), clips: self.clips.clone() }
     }
 }
 
@@ -293,9 +296,18 @@ pub(crate) fn markdown<S: 'static>(t: &'static Tokens, src: String, streaming: b
     if let Some(media) = hooks.chat_media.clone() {
         let images = hooks.images.clone();
         let cwd = media.cwd.clone();
+        let clip_cwd = media.cwd.clone();
         md = md
-            .images(move |src| model::chat_media::markdown_image(chips::image_source(src), cwd.as_deref()).and_then(|source| images(source.key())))
-            .image_frame(image_button(media.open, media.cwd));
+            .images(move |src| {
+                let raw = chips::image_source(src);
+                // A video or audio image has to resolve to a picture or rune-kit draws the broken
+                // glyph instead of letting `image_frame` swap in the player.
+                if model::chat_media::markdown_clip(raw, "", clip_cwd.as_deref()).is_some() {
+                    return clip_placeholder();
+                }
+                model::chat_media::markdown_image(raw, cwd.as_deref()).and_then(|source| images(source.key()))
+            })
+            .image_frame(image_button(t, media.open, media.cwd, media.clips));
     }
     if let Some(chips) = &hooks.link_chips {
         let chips = chips.clone();
@@ -314,12 +326,39 @@ pub(crate) fn markdown<S: 'static>(t: &'static Tokens, src: String, streaming: b
     md
 }
 
+/// A 1×1 picture so a video or audio image counts as shown and `image_frame` can replace it.
+fn clip_placeholder() -> Option<Image> {
+    const PNG: [u8; 70] = [
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 218, 99, 100, 248, 207, 80, 15, 0, 3, 134, 1, 128, 90, 52, 125, 107, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+    ];
+    thread_local! {
+        static IMAGE: Option<Image> = {
+            let cache = rune::ImageCache::new(std::sync::Arc::new(|| {}));
+            let image = cache.load(PNG.to_vec());
+            image.wait().ok().map(|_| image)
+        };
+    }
+    IMAGE.with(Clone::clone)
+}
+
 /// `ImageLightbox`'s trigger around a shown reply image: a button named "Open image: alt"
-/// that opens the viewer on that one image (`ChatImage`).
-fn image_button<S: 'static>(open: crate::chat::attachments::OnImageOpen<S>, cwd: Option<String>) -> impl Fn(El, &rune_kit::markdown::ImageFrame<'_>) -> El + 'static {
+/// that opens the viewer on that one image (`ChatImage`). A video or audio image is the
+/// inline player instead.
+fn image_button<S: 'static>(
+    t: &'static Tokens,
+    open: crate::chat::attachments::OnImageOpen<S>,
+    cwd: Option<String>,
+    clips: Option<crate::chat::playable::Clips<S>>,
+) -> impl Fn(El, &rune_kit::markdown::ImageFrame<'_>) -> El + 'static {
     move |shown: El, frame: &rune_kit::markdown::ImageFrame<'_>| {
+        let raw = chips::image_source(frame.src);
+        if let Some(clip) = model::chat_media::markdown_clip(raw, frame.alt, cwd.as_deref()) {
+            let Some(clips) = &clips else { return shown };
+            let face = (clips.face)(&clip);
+            return crate::chat::playable::view(t, clip.source.key(), &clip, face, &clips.play, false).unwrap_or(shown);
+        }
         // Only an image showing its picture is framed, so its source resolved.
-        let Some(source) = model::chat_media::markdown_image(chips::image_source(frame.src), cwd.as_deref()) else { return shown };
+        let Some(source) = model::chat_media::markdown_image(raw, cwd.as_deref()) else { return shown };
         let image = model::chat_media::ChatImage { name: frame.alt.to_owned(), source };
         let open = open.clone();
         let alt = if frame.alt.is_empty() { "Image preview" } else { frame.alt };
@@ -328,6 +367,13 @@ fn image_button<S: 'static>(open: crate::chat::attachments::OnImageOpen<S>, cwd:
 }
 
 fn prose_run<S: 'static>(t: &'static Tokens, key: &str, src: String, live: Live, streaming: bool, hooks: &Hooks<S>) -> El {
+    if hooks.chat_media.is_some() && gallery::has_strip(&src) {
+        return gallery::view(t, key, &src, live, streaming, hooks);
+    }
+    render_markdown(t, key, src, live, streaming, hooks)
+}
+
+pub(super) fn render_markdown<S: 'static>(t: &'static Tokens, key: &str, src: String, live: Live, streaming: bool, hooks: &Hooks<S>) -> El {
     let mut style = markdown_style(t);
     if hooks.link_chips.is_some() {
         style = style.link_icons(14.0, 4.0);

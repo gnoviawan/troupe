@@ -80,7 +80,18 @@ pub(crate) fn hooks_in(s: &State, session: Option<&str>, workspace: Option<&str>
     let copy_ticks = s.chat.copy_ticks.clone();
     let copy_now = s.now;
     Hooks {
-        chat_media: Some(ui::markdown::ChatMedia { open: crate::chat_lightbox::opener(), cwd, workspace: workspace.map(str::to_owned) }),
+        chat_media: Some(ui::markdown::ChatMedia {
+            open: crate::chat_lightbox::opener(),
+            cwd,
+            workspace: workspace.map(str::to_owned),
+            clips: Some(ui::chat::playable::Clips {
+                face: {
+                    let clips = s.chat.clips.clone();
+                    std::rc::Rc::new(move |clip| clips.face(clip))
+                },
+                play: std::rc::Rc::new(|s: &mut State, key: &str| s.chat.clips.play(key)),
+            }),
+        }),
         on_download: Some(Rc::new(State::download_markdown_text)),
         copied: Some(Rc::new(move |key: &str| copy_ticks.get(key).is_some_and(|until| *until > copy_now))),
         on_table_download_menu: Some(Rc::new(move |s: &mut State, menu| {

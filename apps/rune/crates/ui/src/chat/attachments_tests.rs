@@ -57,11 +57,11 @@ fn view(s: &S, _cx: &mut Cx<S>) -> El {
     });
     let open = opener();
     let mut root = col().key("root").w_full().h_full();
-    if let Some(block) = media_blocks(t, "m1", &s.attachments, Some(&images), Some(&open)) {
+        if let Some(block) = media_blocks(t, "m1", &s.attachments, Some(&images), Some(&open), None) {
         root = root.child(block);
     }
     if let Some(reply) = &s.reply {
-        let hooks = Hooks::<S> { images: images.clone(), chat_media: Some(ChatMedia { open: open.clone(), cwd: Some("/w".into()), workspace: None }), ..Hooks::default() };
+        let hooks = Hooks::<S> { images: images.clone(), chat_media: Some(ChatMedia { open: open.clone(), cwd: Some("/w".into()), workspace: None, clips: None }), ..Hooks::default() };
         root = root.child(prose(t, "reply", reply, false, &hooks));
     }
     let mut layer = Vec::new();

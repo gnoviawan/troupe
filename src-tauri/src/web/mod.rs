@@ -59,6 +59,7 @@ pub mod mcp_catalog_api;
 #[cfg(test)]
 pub(crate) mod log_capture;
 pub mod mcp_oauth_api;
+pub mod chat_image_api;
 pub mod link_preview_api;
 pub mod mcp_server_icon_api;
 pub mod listeners_api;

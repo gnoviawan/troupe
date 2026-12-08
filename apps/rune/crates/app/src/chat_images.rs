@@ -2,7 +2,8 @@
 //! (`model::chat_media::ImageSource`): a `data:` URL decodes in process; a file path is read
 //! once through the host's file route (`GET /fs/raw`, which also caps an image at 25 MiB)
 //! and decoded off the UI thread; an `https:` address is fetched as a browser loads an
-//! `<img>` (on web by the browser itself, on desktop by the app with no credentials). A read
+//! `<img>` (on the desktop by the app, on the web by the server so a host without CORS
+//! headers still shows). A read
 //! the host refuses, a failed fetch or bytes that do not decode show the file card or the
 //! broken-image glyph and the alt text.
 //!
@@ -21,7 +22,8 @@ use rune::{Image, ImageCache, Waker};
 pub struct Wanted {
     /// Absolute paths, read through the host.
     pub files: Vec<String>,
-    /// `https:` addresses the app fetches itself (desktop only; the browser fetches its own).
+    /// `https:` addresses. The desktop fetches them itself. The web client asks the server
+    /// (`GET /chat/image`), so a host that sends no CORS headers still shows.
     pub web: Vec<String>,
 }
 
@@ -57,9 +59,8 @@ impl ChatImages {
         let image = match ImageSource::from_key(src) {
             Some(ImageSource::Data(url)) => data_url_bytes(&url).map(|bytes| self.cache.load(bytes)),
             Some(ImageSource::File(_)) => return self.want(src),
-            #[cfg(target_arch = "wasm32")]
-            Some(ImageSource::Web(url)) => Some(self.cache.url(&url, 1024.0, 1.0)),
-            #[cfg(not(target_arch = "wasm32"))]
+            // On the web the host fetches through `/chat/image`, not the browser's `fetch`:
+            // `fetch` needs CORS headers and an `<img>` does not (#2468).
             Some(ImageSource::Web(_)) => return self.want(src),
             None => {
                 log::info!("[chat] no picture for an image source the chat cannot read");
@@ -124,12 +125,32 @@ impl ChatImages {
 
 /// The bytes of a base64 `data:image/*` URL.
 pub fn data_url_bytes(src: &str) -> Option<Vec<u8>> {
-    let rest = src.strip_prefix("data:image/")?;
+    let (mime, bytes) = data_payload(src)?;
+    mime.starts_with("image/").then_some(bytes)
+}
+
+/// The MIME type and bytes of a base64 `data:` URL.
+pub(crate) fn data_payload(src: &str) -> Option<(String, Vec<u8>)> {
+    let rest = src.get(5..).filter(|_| src.len() >= 5 && src[..5].eq_ignore_ascii_case("data:"))?;
     let (meta, payload) = rest.split_once(',')?;
     if !meta.split(';').any(|p| p == "base64") {
         return None;
     }
-    base64(payload)
+    let mime = meta.split(';').next().unwrap_or("").to_owned();
+    base64(payload).map(|bytes| (mime, bytes))
+}
+
+/// `GET /chat/image?url=` for a web picture. The browser fetches this same-origin route,
+/// so an image host that sends no CORS headers still shows (#2468).
+pub(crate) fn image_proxy_path(url: &str) -> String {
+    let mut out = String::from("/chat/image?url=");
+    for byte in url.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(byte as char),
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
 }
 
 fn base64(text: &str) -> Option<Vec<u8>> {
