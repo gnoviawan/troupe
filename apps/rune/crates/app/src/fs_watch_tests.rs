@@ -218,6 +218,29 @@ fn a_clean_editor_reloads_and_a_dirty_one_toasts_reload() {
 }
 
 #[test]
+fn a_closed_reload_toast_does_not_block_the_next_change() {
+    let mut s = State::default();
+    activate(&mut s, "p-a", "/w/alpha");
+    s.sync_fs_watch();
+    open_clean(&mut s, "/w/alpha/a.rs", "disk", 1.0);
+    s.editors.key(
+        "/w/alpha/a.rs",
+        &KeyEvent {
+            key: Key::Text("x".into()),
+            mods: Mods::default(),
+        },
+    );
+    s.now = 20.0;
+    s.apply(delta(&["/w/alpha/a.rs"]));
+    let id = s.toasts.visible().iter().find(|t| t.title == "File changed externally").expect("toast").id;
+    s.toasts.dismiss(id);
+    s.sweep_fs_reloads();
+    s.now = 30.0;
+    s.apply(delta(&["/w/alpha/a.rs"]));
+    assert!(s.toasts.visible().iter().any(|t| t.title == "File changed externally"), "a later change toasts again");
+}
+
+#[test]
 fn our_own_save_and_a_just_written_text_file_do_not_reload() {
     let mut s = State::default();
     activate(&mut s, "p-a", "/w/alpha");

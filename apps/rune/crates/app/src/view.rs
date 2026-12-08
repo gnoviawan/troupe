@@ -150,7 +150,12 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
             .pin(None, None, Some(16.0), Some(16.0))
             .child(s.toasts.build_with_action(
                 t,
-                |id| Box::new(move |s: &mut State| s.toasts.dismiss(id)),
+                |id| {
+                    Box::new(move |s: &mut State| {
+                        s.forget_fs_reload(id);
+                        s.toasts.dismiss(id);
+                    })
+                },
                 |id| {
                     Some(Box::new(move |s: &mut State| {
                         s.run_undo(id);

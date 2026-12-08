@@ -73,6 +73,16 @@ impl State {
         self.fs_watch.saved.insert(path.to_owned(), self.now);
     }
 
+    /// Drops reload toasts that the user closed or that expired, so the next change can toast.
+    pub(crate) fn sweep_fs_reloads(&mut self) {
+        self.fs_watch.reloads.retain(|id, _| self.toasts.contains(*id));
+    }
+
+    /// The close button on a reload toast: forget it without reloading the file.
+    pub(crate) fn forget_fs_reload(&mut self, id: u64) {
+        self.fs_watch.reloads.remove(&id);
+    }
+
     /// The Reload button on a "File changed externally" toast.
     pub(crate) fn fs_watch_action(&mut self, toast: u64) {
         let Some(path) = self.fs_watch.reloads.remove(&toast) else {
@@ -368,6 +378,7 @@ impl State {
             self.refresh_editor(path);
             return;
         }
+        self.sweep_fs_reloads();
         if self.fs_watch.reloads.values().any(|saved| saved == path) {
             return;
         }

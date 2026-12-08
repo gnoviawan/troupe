@@ -728,6 +728,7 @@ fn setup(state: &mut State, wake: Waker) {
 fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.now = now;
     let mut changed = state.toasts.expire(now);
+    state.sweep_fs_reloads();
     for _ in 0..ui::overlay::history::take_back_presses() {
         changed |= state.close_top();
     }
