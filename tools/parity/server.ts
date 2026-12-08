@@ -78,7 +78,10 @@ export async function startTestServer(opts: {
   const home = path.join(opts.stateDir, 'home')
   await mkdir(home, { recursive: true })
   const child = Bun.spawn(
-    [binary, ...seededServerArgs({ port: opts.port, stateDir: opts.stateDir, desktop: opts.desktop })],
+    [
+      binary,
+      ...seededServerArgs({ port: opts.port, stateDir: opts.stateDir, desktop: opts.desktop })
+    ],
     {
       env: {
         ...process.env,
