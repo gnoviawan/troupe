@@ -166,8 +166,9 @@ pub fn find_paths(text: &str) -> Vec<std::ops::Range<usize>> {
         let cut = cut_at_colon(run);
         // A colon that ends the candidate (not a drive's, not a line suffix) does not end the
         // scan: `error:src/main.rs:12:4` goes on after it, as React's pattern never spans a `:`.
+        // The cut ends on ASCII, so it is a char boundary; only a colon there is skipped.
         if cut.len() < run.len() {
-            i = start + cut.len() + 1;
+            i = start + cut.len() + usize::from(run.as_bytes()[cut.len()] == b':');
         }
         let (mut from, mut cand) = (start, cut);
         while let Some(c) = cand.chars().next().filter(|&c| matches!(c, '(' | '[' | '\'' | '"')) {

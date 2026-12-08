@@ -49,3 +49,11 @@ fn a_path_after_a_diagnostic_prefix_links() {
     assert_eq!(found("warn:a:./lib/x.ts"), ["./lib/x.ts"]);
     assert_eq!(found("see src/a.rs:12:4 ok"), ["src/a.rs:12:4"], "a line suffix stays on the path");
 }
+
+/// A run that goes on past a line suffix resumes at the next character, not the next byte
+/// (CodeRabbit on #2539: `src/a.rs:12中` panicked).
+#[test]
+fn a_wide_character_right_after_a_line_suffix_does_not_panic() {
+    assert_eq!(found("src/a.rs:12中 ok"), ["src/a.rs:12"]);
+    assert_eq!(found("src/a.rs:12x/b.rs"), ["src/a.rs:12", "x/b.rs"], "as React's pattern matches again after the suffix");
+}
