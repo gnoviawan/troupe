@@ -290,6 +290,41 @@ fn abandon_removes_a_standalone_staging_folder_and_leaves_a_users_folder() {
     });
 }
 
+fn found(version: &str) -> Found {
+    Found {
+        version: version.to_owned(),
+        asset: Asset {
+            file: format!("{version}.tar.gz"),
+            url: "https://example.invalid/archive".to_owned(),
+            sha256: "ab".to_owned(),
+            size: 1,
+            signature: String::new(),
+        },
+        source: Source::Release("https://example.invalid/manifest".to_owned()),
+    }
+}
+
+#[test]
+fn a_failed_download_keeps_its_build_while_the_channel_is_current() {
+    with_updater(|| {
+        let started = epoch();
+        *lock(&FOUND) = None;
+        restore_found(started, found("9.9.1"));
+        assert_eq!(lock(&FOUND).as_ref().map(|f| f.version.as_str()), Some("9.9.1"));
+    });
+}
+
+#[test]
+fn a_failed_download_from_the_old_channel_does_not_replace_the_new_build() {
+    with_updater(|| {
+        let started = epoch();
+        abandon();
+        *lock(&FOUND) = Some(found("9.9.2"));
+        restore_found(started, found("9.9.1"));
+        assert_eq!(lock(&FOUND).as_ref().map(|f| f.version.as_str()), Some("9.9.2"));
+    });
+}
+
 #[test]
 fn a_download_that_lands_after_the_channel_change_is_removed() {
     with_updater(|| {

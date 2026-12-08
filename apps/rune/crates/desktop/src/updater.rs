@@ -99,6 +99,15 @@ static FOUND: Mutex<Option<Found>> = Mutex::new(None);
 static READY: Mutex<Option<Ready>> = Mutex::new(None);
 static PENDING: Mutex<Option<Relaunch>> = Mutex::new(None);
 
+/// Puts `found` back so a retry can download it. A channel change, or a newer check that
+/// already stored its own build, keeps what is there.
+fn restore_found(started: u64, found: Found) {
+    let mut slot = lock(&FOUND);
+    if still_current(started) && slot.is_none() {
+        *slot = Some(found);
+    }
+}
+
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -334,14 +343,14 @@ fn download() {
             Err(e) => {
                 if still_current(started) {
                     fail(Step::Download, &e);
+                    restore_found(started, found);
                 } else {
                     log::info!("[updater] download dropped; the channel changed");
                 }
-                *lock(&FOUND) = Some(found);
                 return;
             }
         }
-        *lock(&FOUND) = Some(found);
+        restore_found(started, found);
     });
 }
 
