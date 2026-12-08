@@ -40,9 +40,10 @@ const options: LaneOptions = {
   device: 'subagents-repaint'
 }
 
-/** How long `shot` waits before it captures (`kit.ts`), and the slack a frame may land late. */
+/** How long `shot` waits before it captures (`kit.ts`), and how late a frame may finish: the
+ * screenshot itself takes some 100 to 200 ms. */
 const SETTLE_MS = 700
-const LATE_MS = 1_000
+const LATE_MS = 500
 
 interface Box {
   x: number
@@ -105,8 +106,9 @@ async function run(client: Client): Promise<string[]> {
   await client.page.waitForTimeout(1500)
   if (!(await client.sees('What should we do in alpha?', 15_000))) failed.push('no start screen')
   const before = await frame('0-before')
-  const sent = Date.now()
   await client.send(MATRIX_PROMPTS.subagent)
+  // The clock starts once the prompt is typed and Enter pressed: that is Send.
+  const sent = Date.now()
   // Each frame lands at its deadline: `shot` settles for SETTLE_MS before it captures, and the
   // row wait never runs past the 5 s deadline, so a chat that paints late can't pass.
   const at = (ms: number) =>
@@ -123,15 +125,16 @@ async function run(client: Client): Promise<string[]> {
   await at(5_000)
   const at5 = await frame('1-5s')
   console.log(
-    `${client.name}: the 5 s frame was taken ${((Date.now() - sent) / 1000).toFixed(1)} s after Send`
+    `${client.name}: the 5 s frame was taken ${((Date.now() - sent) / 1000).toFixed(2)} s after Send`
   )
   if (Date.now() - sent > 5_000 + LATE_MS) failed.push('the 5 s frame was taken late')
   await painted('5 s', at5)
   await at(20_000)
   const at20 = await frame('2-20s')
   console.log(
-    `${client.name}: the 20 s frame was taken ${((Date.now() - sent) / 1000).toFixed(1)} s after Send`
+    `${client.name}: the 20 s frame was taken ${((Date.now() - sent) / 1000).toFixed(2)} s after Send`
   )
+  if (Date.now() - sent > 20_000 + LATE_MS) failed.push('the 20 s frame was taken late')
   await painted('20 s', at20)
   if (changed(at5, at20, { x: 0, y: 0, width: at5.width, height: at5.height }) === 0)
     failed.push('the 20 s frame is the 5 s frame')
