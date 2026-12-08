@@ -286,6 +286,16 @@ fn delete_on_a_focused_session_tab_asks_to_close_it() {
     press(&mut rt, Key::Delete);
     assert!(rt.state.overlays.is_open(CLOSE_SESSION), "a connected tab asks before it closes");
     assert_eq!(rt.state.ssh.model.pending_close.as_deref(), Some(tab.as_str()));
+
+    rt.update(|s, tx| {
+        s.close(CLOSE_SESSION);
+        s.ssh.model.pending_close = None;
+        tx.focus("ssh-tab-hosts", true);
+    });
+    rt.frame(0.016);
+    assert_eq!(focused(&mut rt).as_deref(), Some("ssh-tab-hosts"), "the Hosts tab stays in the tab order");
+    press(&mut rt, Key::Delete);
+    assert!(!rt.state.overlays.is_open(CLOSE_SESSION), "Delete on Hosts does not ask to close it");
 }
 
 #[test]

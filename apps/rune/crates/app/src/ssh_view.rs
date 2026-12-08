@@ -135,7 +135,8 @@ fn tab_chip(t: &Tokens, id: &str, label: &str, active: bool, status: Option<rune
         .items_center()
         .radius(6.0)
         .hover(c.row_hover)
-        .focusable(closable)
+        // Every tab stays in the tab order. Delete closes only a session tab.
+        .focusable(true)
         .on_press(move |s: &mut State| s.ssh.model.set_active_tab(&tab))
         .on_key(move |s: &mut State, key, _tx| {
             // React's session tab: Delete asks to close the focused tab.
