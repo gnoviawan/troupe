@@ -80,7 +80,7 @@ impl State {
             if action == Action::None {
                 continue;
             }
-            log::info!("[acp.codexCliAuth] Codex account {account_id} login changed to {next:?}; restarting the Codex agent");
+            log::info!("[acp.codexCliAuth] a Codex login changed to {next:?}; restarting the Codex agent");
             for agent_id in &group.agent_ids {
                 self.acp_step(Event::KillAgent(agent_id.clone()));
             }
