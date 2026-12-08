@@ -54,7 +54,7 @@ fn field(t: &Tokens, m: Metrics, edit: &TextEdit, placeholder: &str, label: &str
         .radius(4.0)
         .fill(c.secondary)
         .border(1.0, c.border)
-        .focus_within_ring(1.0, 0.0, c.focus_ring)
+        .focus_within_ring(1.0, -1.0, c.focus_ring)
 }
 
 fn caption(t: &Tokens, m: Metrics, label: &str) -> El {
@@ -200,7 +200,7 @@ fn branch_picker(_s: &State, t: &'static Tokens, m: Metrics, d: &Dialog) -> El {
         .radius(4.0)
         .fill(c.secondary)
         .border(1.0, c.border)
-        .focus_within_ring(1.0, 0.0, c.focus_ring)
+        .focus_within_ring(1.0, -1.0, c.focus_ring)
         .on_edit(|s: &mut State| &mut s.worktrees.dialog.get_or_insert_with(Dialog::default).search);
     picker = picker
         .child(

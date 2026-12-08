@@ -559,7 +559,7 @@ fn composer(t: &Tokens, at: &ItemRef, thread: Option<&str>, draft: &crate::githu
         .py(8.0)
         .radius(if pinned { 22.0 } else { 6.0 })
         .border(1.0, c.input)
-        .focus_within_ring(2.0, -1.0, c.focus_ring);
+        .focus_within_ring(1.0, -1.0, c.focus_ring);
     // Read-only while posting, as React's `readOnly={posting}`: text typed then would be
     // cleared with the sent text.
     let field = if draft.posting {

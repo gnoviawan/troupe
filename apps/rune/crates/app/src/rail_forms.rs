@@ -28,7 +28,7 @@ fn field(t: &Tokens, edit: &TextEdit, placeholder: &str, label: &str) -> El {
         .radius(4.0)
         .fill(c.secondary)
         .border(1.0, c.border)
-        .focus_within_ring(1.0, 0.0, c.focus_ring)
+        .focus_within_ring(1.0, -1.0, c.focus_ring)
 }
 
 /// A field's caption (`block text-xs font-medium text-muted-foreground mb-1`).
