@@ -40,6 +40,10 @@ const options: LaneOptions = {
   device: 'subagents-repaint'
 }
 
+/** How long `shot` waits before it captures (`kit.ts`), and the slack a frame may land late. */
+const SETTLE_MS = 700
+const LATE_MS = 1_000
+
 interface Box {
   x: number
   y: number
@@ -103,7 +107,12 @@ async function run(client: Client): Promise<string[]> {
   const before = await frame('0-before')
   const sent = Date.now()
   await client.send(MATRIX_PROMPTS.subagent)
-  if (!(await client.sees(title, 10_000))) failed.push('no running row')
+  // Each frame lands at its deadline: `shot` settles for SETTLE_MS before it captures, and the
+  // row wait never runs past the 5 s deadline, so a chat that paints late can't pass.
+  const at = (ms: number) =>
+    client.page.waitForTimeout(Math.max(0, sent + ms - SETTLE_MS - Date.now()))
+  if (!(await client.sees(title, Math.max(0, sent + 5_000 - SETTLE_MS - Date.now()))))
+    failed.push('no running row by 5 s')
   // The row's title painted where the client places it: the launcher shows nothing there.
   const painted = async (name: string, shown: Image) => {
     const box = await boxOf(client, title)
@@ -111,11 +120,18 @@ async function run(client: Client): Promise<string[]> {
     else if (changed(before, shown, box) < 20)
       failed.push(`the ${name} frame does not paint the running row`)
   }
-  await client.page.waitForTimeout(Math.max(0, sent + 5_000 - Date.now()))
+  await at(5_000)
   const at5 = await frame('1-5s')
+  console.log(
+    `${client.name}: the 5 s frame was taken ${((Date.now() - sent) / 1000).toFixed(1)} s after Send`
+  )
+  if (Date.now() - sent > 5_000 + LATE_MS) failed.push('the 5 s frame was taken late')
   await painted('5 s', at5)
-  await client.page.waitForTimeout(Math.max(0, sent + 20_000 - Date.now()))
+  await at(20_000)
   const at20 = await frame('2-20s')
+  console.log(
+    `${client.name}: the 20 s frame was taken ${((Date.now() - sent) / 1000).toFixed(1)} s after Send`
+  )
   await painted('20 s', at20)
   if (changed(at5, at20, { x: 0, y: 0, width: at5.width, height: at5.height }) === 0)
     failed.push('the 20 s frame is the 5 s frame')
