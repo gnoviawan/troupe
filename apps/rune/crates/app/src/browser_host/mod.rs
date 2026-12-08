@@ -541,101 +541,113 @@ impl State {
         }
     }
 
-    /// Handles raw server events relevant to browser tabs (`browser_agent_tab`, `browser_stop_changed`).
-    pub(crate) fn browser_raw_event(&mut self, _sid: Option<String>, kind: &str, payload: Value) {
-        match kind {
-            "browser_agent_tab" => {
-                let action = payload.get("action").and_then(Value::as_str).unwrap_or("");
-                let tab_id = payload.get("tabId").and_then(Value::as_str).unwrap_or("");
-                let session_id = payload
-                    .get("sessionId")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                if tab_id.is_empty() {
-                    return;
+    /// Handles raw server events relevant to browser tabs. The wire names are
+    /// `acp:browser_agent_tab`, `acp:browser_tab_closed` and
+    /// `acp:browser_stop_changed`. The model emits the effects the pane runs.
+    pub(crate) fn browser_raw_event(&mut self, _sid: Option<String>, seq: u64, kind: &str, mut payload: Value) {
+        let event = match kind {
+            "acp:browser_agent_tab" | "browser_agent_tab" => {
+                if payload.get("action").and_then(Value::as_str) == Some("opened") {
+                    payload["action"] = json!("open");
                 }
-                match action {
-                    "opened" => {
-                        if !session_id.is_empty() {
-                            step_control(
-                                &mut self.browser.control,
-                                ControlEvent::TrackAgentTab(
-                                    tab_id.to_owned(),
-                                    session_id.to_owned(),
-                                ),
-                            );
-                        }
-                        let project_id = payload
-                            .get("projectId")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned)
-                            .or_else(|| self.active_project().map(|p| p.id.clone()))
-                            .unwrap_or_default();
-                        let url = payload
-                            .get("url")
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .to_owned();
-                        step_session(
-                            &mut self.browser.session,
-                            SessionEvent::CreateTab(tab_id.to_owned(), url.clone()),
-                            now_u64(),
-                        );
-                        step_session(
-                            &mut self.browser.session,
-                            SessionEvent::SetAgentControlled(tab_id.to_owned(), true),
-                            now_u64(),
-                        );
-                        let mut rt = PaneRuntime::new(project_id.clone(), &url);
-                        rt.session_id = (!session_id.is_empty()).then(|| session_id.to_owned());
-                        rt.host_tab_id = Some(tab_id.to_owned());
-                        self.browser.panes.insert(tab_id.to_owned(), rt);
-                        let attach = self.browser_tab_payload(tab_id, tab_id, json!({}));
-                        self.raw_call(
-                            "browser_tab_attach",
-                            attach,
-                            Pending::Browser(BrowserWsPending::Attach {
-                                tab_id: tab_id.to_owned(),
-                                host_tab_id: tab_id.to_owned(),
-                            }),
-                        );
-                        self.workspace.step(WorkspaceEvent::OpenAgentBrowserTab(
-                            tab_id.to_owned(),
-                            (!project_id.is_empty()).then_some(project_id),
-                        ));
-                    }
-                    "closed" => {
-                        step_control(
-                            &mut self.browser.control,
-                            ControlEvent::UntrackAgentTab(tab_id.to_owned()),
-                        );
-                        self.sync_browser_watch(tab_id, false);
-                        self.browser.panes.remove(tab_id);
-                        step_session(
-                            &mut self.browser.session,
-                            SessionEvent::RemoveTab(tab_id.to_owned()),
-                            now_u64(),
-                        );
-                        self.workspace
-                            .step(WorkspaceEvent::RemoveTab(format!("browser-{tab_id}")));
-                    }
-                    _ => {}
+                if payload.get("action").and_then(Value::as_str) == Some("closed") {
+                    payload["action"] = json!("close");
                 }
+                json!({ "_onBrowserAgentTab": [payload, (seq > 0).then_some(seq)] })
             }
-            "browser_stop_changed" => {
-                if let Some(session_id) = payload.get("sessionId").and_then(Value::as_str) {
-                    let stopped = payload
-                        .get("stopped")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false);
-                    step_control(
-                        &mut self.browser.control,
-                        ControlEvent::SetStopped(session_id.to_owned(), stopped),
-                    );
-                }
-            }
-            _ => {}
+            "acp:browser_tab_closed" | "browser_tab_closed" => json!({ "_onBrowserTabClosed": payload }),
+            "acp:browser_stop_changed" | "browser_stop_changed" => json!({ "_onBrowserStopChanged": payload }),
+            _ => return,
+        };
+        match serde_json::from_value::<model::acp::Event>(event) {
+            Ok(event) => self.acp_step(event),
+            Err(error) => log::warn!("[browser] unreadable {kind} event: {error}"),
         }
+    }
+
+    pub(crate) fn track_agent_tab(&mut self, tab_id: &str, session_id: &str) {
+        if tab_id.is_empty() || session_id.is_empty() {
+            return;
+        }
+        step_control(
+            &mut self.browser.control,
+            ControlEvent::TrackAgentTab(tab_id.to_owned(), session_id.to_owned()),
+        );
+    }
+
+    pub(crate) fn untrack_agent_tab(&mut self, tab_id: &str) {
+        if tab_id.is_empty() {
+            return;
+        }
+        step_control(&mut self.browser.control, ControlEvent::UntrackAgentTab(tab_id.to_owned()));
+    }
+
+    pub(crate) fn set_browser_stopped(&mut self, session_id: &str, stopped: bool) {
+        if session_id.is_empty() {
+            return;
+        }
+        step_control(
+            &mut self.browser.control,
+            ControlEvent::SetStopped(session_id.to_owned(), stopped),
+        );
+    }
+
+    /// Show the agent's tab: a pane, an attach, and a workspace tab.
+    pub(crate) fn open_agent_browser_tab(&mut self, tab_id: &str, url: Option<&str>) {
+        if tab_id.is_empty() || self.browser.panes.contains_key(tab_id) {
+            if !tab_id.is_empty() {
+                let project = self.browser.panes.get(tab_id).map(|pane| pane.project_id.clone()).unwrap_or_default();
+                self.workspace.step(WorkspaceEvent::OpenAgentBrowserTab(
+                    tab_id.to_owned(),
+                    (!project.is_empty()).then_some(project),
+                ));
+            }
+            return;
+        }
+        let session_id = self.browser.control.agent_tab_session(tab_id).map(str::to_owned);
+        let project_id = self.active_project().map(|project| project.id.clone()).unwrap_or_default();
+        let url = url.unwrap_or("").to_owned();
+        step_session(
+            &mut self.browser.session,
+            SessionEvent::CreateTab(tab_id.to_owned(), url.clone()),
+            now_u64(),
+        );
+        step_session(
+            &mut self.browser.session,
+            SessionEvent::SetAgentControlled(tab_id.to_owned(), true),
+            now_u64(),
+        );
+        let mut rt = PaneRuntime::new(project_id.clone(), &url);
+        rt.session_id = session_id;
+        rt.host_tab_id = Some(tab_id.to_owned());
+        self.browser.panes.insert(tab_id.to_owned(), rt);
+        let attach = self.browser_tab_payload(tab_id, tab_id, json!({}));
+        self.raw_call(
+            "browser_tab_attach",
+            attach,
+            Pending::Browser(BrowserWsPending::Attach {
+                tab_id: tab_id.to_owned(),
+                host_tab_id: tab_id.to_owned(),
+            }),
+        );
+        self.workspace.step(WorkspaceEvent::OpenAgentBrowserTab(
+            tab_id.to_owned(),
+            (!project_id.is_empty()).then_some(project_id),
+        ));
+    }
+
+    pub(crate) fn close_agent_browser_tab(&mut self, tab_id: &str) {
+        if tab_id.is_empty() {
+            return;
+        }
+        self.sync_browser_watch(tab_id, false);
+        self.browser.panes.remove(tab_id);
+        step_session(
+            &mut self.browser.session,
+            SessionEvent::RemoveTab(tab_id.to_owned()),
+            now_u64(),
+        );
+        self.workspace.step(WorkspaceEvent::RemoveTab(format!("browser-{tab_id}")));
     }
 
     /// Re-attaches every open browser pane after `/ws` reconnects.

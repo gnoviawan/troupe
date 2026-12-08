@@ -37,6 +37,8 @@ pub enum Shared {
     PinnedCommands,
     /// `acp/agents`: the agent configs (the selector's setup saves one).
     AcpAgents,
+    /// `acp/auth-methods`: the sign-in method remembered per agent config.
+    AcpAuthMethods,
 }
 
 impl Shared {
@@ -46,6 +48,7 @@ impl Shared {
             Shared::Shortcuts => "shared/lww/settings/keyboard-shortcuts",
             Shared::PinnedCommands => "shared/lww/settings/pinned-commands",
             Shared::AcpAgents => "shared/lww/acp/agents",
+            Shared::AcpAuthMethods => "shared/lww/acp/auth-methods",
         }
     }
 }
@@ -346,6 +349,11 @@ impl State {
         }
         self.composer.agents_asked = true;
         self.call(WsRequestType::StoreRead, json!({ "key": Shared::AcpAgents.host_key() }), Pending::ReadAgents);
+        self.call(
+            WsRequestType::StoreRead,
+            json!({ "key": Shared::AcpAuthMethods.host_key() }),
+            Pending::ReadShared(Shared::AcpAuthMethods),
+        );
         self.call(WsRequestType::GetAcpAgentOverlay, json!({}), Pending::ReadAgentOverlay);
         let key = self.device_key("agents/last-selected");
         self.call(WsRequestType::StoreRead, json!({ "key": key }), Pending::ReadLastAgent);
@@ -459,6 +467,7 @@ impl State {
             match tag {
                 crate::host::Fetch::Skills(root) => self.skills_listed(root, result),
                 crate::host::Fetch::AcpCatalog => self.acp_catalog_fetched(result),
+                crate::host::Fetch::FactoryKey => self.factory_key_fetched(result),
                 crate::host::Fetch::ReleaseNotes => self.whats_new_fetched(result),
                 crate::host::Fetch::LinkPreview(url) => self.link_preview_fetched(url, result),
                 crate::host::Fetch::ProjectIcon { project, path } => self.project_icon_fetched(project, path, result),
@@ -590,11 +599,9 @@ impl State {
             Output::Snapshot(snapshot) => self.install_snapshot(snapshot),
             Output::Degraded { session_id } => self.session_degraded(&session_id),
             Output::SessionLost { session_id, error } => self.session_lost(&session_id, &error),
-            Output::RawEvent {
-                sid, kind, payload, ..
-            } => {
+            Output::RawEvent { sid, seq, kind, payload } => {
                 if !self.comu_raw_event(&kind, &payload) {
-                    self.browser_raw_event(sid, &kind, payload);
+                    self.browser_raw_event(sid, seq, &kind, payload);
                 }
             }
             Output::Unhandled(frame) => self.canvas_ws_frame(*frame),
@@ -676,7 +683,7 @@ impl State {
                     match shared {
                         Shared::AppSettings => self.settings_loaded(Err(e.code.clone())),
                         Shared::PinnedCommands => self.pinned_commands_unread(&e.code),
-                        Shared::Shortcuts | Shared::AcpAgents => {}
+                        Shared::Shortcuts | Shared::AcpAgents | Shared::AcpAuthMethods => {}
                     }
                 }
             },
@@ -719,7 +726,7 @@ impl State {
                         // The selector's setup screen shows the failure itself.
                         self.selector_agents_saved(Err(e.message.clone()));
                         self.agents_saved(Err(e.message.clone()));
-                    } else {
+                    } else if shared != Shared::AcpAuthMethods {
                         self.toast_error("Failed to save the setting", &e.message);
                     }
                 }
@@ -1123,6 +1130,12 @@ impl State {
 
     pub(crate) fn shared_read(&self, shared: Shared) -> bool {
         self.sync.revisions.contains_key(&shared)
+    }
+
+    /// Records that `shared` was read at `revision`, so a later write is allowed.
+    #[cfg(test)]
+    pub(crate) fn test_shared_read(&mut self, shared: Shared, revision: u64) {
+        self.sync.revisions.insert(shared, revision);
     }
 
     /// Writes a shared key over the revision this client read; a key never read stays
