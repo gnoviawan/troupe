@@ -178,3 +178,16 @@ fn a_phone_lists_results_in_the_strip_without_a_count() {
     assert!(!present(&rt, "settings-search-count"));
     assert!(!present(&rt, "page-terminal"));
 }
+
+#[test]
+fn return_opens_the_focused_result() {
+    let mut rt = desktop();
+    open_app(&mut rt);
+    query(&mut rt, "scrollback");
+    rt.update(|_, tx| tx.focus("settings-result-0", true));
+    rt.frame(0.048);
+    rt.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
+    rt.frame(0.064);
+    rt.frame(0.08);
+    assert_eq!(rt.state.settings_page().id, "terminal", "Return presses the result as a click does");
+}

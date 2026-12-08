@@ -101,7 +101,7 @@ impl State {
         match w {
             Window::App => {
                 self.settings_ui.page = Some(id);
-                self.keys.recording = None;
+                self.stop_recording();
                 self.settings_page_opened();
             }
             Window::Project => {
@@ -168,7 +168,7 @@ impl State {
     }
 
     pub fn close_settings(&mut self) {
-        self.keys.recording = None;
+        self.stop_recording();
         self.settings_ui.custom_agent = Default::default();
         self.close(crate::settings_agents_custom::ICON_PICKER);
         self.close(crate::settings_agents_custom::ADD_DIALOG);

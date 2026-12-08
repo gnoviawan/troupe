@@ -69,7 +69,8 @@ fn shortcut_row(s: &State, t: &Tokens, shortcut: &Shortcut) -> El {
     let platform = s.shortcuts.platform;
     let id = shortcut.id.clone();
     let recording = s.keys.recording.as_deref() == Some(id.as_str());
-    let conflict = s.keys.conflict.as_ref().filter(|(cid, _, _)| *cid == id);
+    // A conflict is pending only while its row still records.
+    let conflict = s.keys.conflict.as_ref().filter(|(cid, _, _)| recording && *cid == id);
     let pending = conflict.map(|(_, key, _)| key.as_str());
     let customized = shortcut.custom_key.is_some();
     let shown = match pending {
@@ -179,7 +180,7 @@ fn keycap(t: &Tokens, key: &str, part: &str, ink: rune::Color) -> El {
         .child(text(part.to_owned()).font(sans(12.0, 500.0, 16.0)).color(ink).single_line())
 }
 
-pub fn shortcuts(s: &State, t: &'static Tokens) -> Vec<El> {
+pub fn shortcuts(s: &State, t: &'static Tokens, coarse: bool) -> Vec<El> {
     let query = s.settings_ui.shortcut_filter.text.trim().to_lowercase();
     let visible: Vec<&Shortcut> = s
         .shortcuts
@@ -197,7 +198,7 @@ pub fn shortcuts(s: &State, t: &'static Tokens) -> Vec<El> {
         &s.settings_ui.shortcut_filter,
         "Filter shortcuts",
         "Filter shortcuts",
-        false,
+        coarse,
         |e| e.on_edit(|s: &mut State| &mut s.settings_ui.shortcut_filter),
         |e| e.on_press(|s: &mut State| s.settings_ui.shortcut_filter = rune::TextEdit::new("")),
     )

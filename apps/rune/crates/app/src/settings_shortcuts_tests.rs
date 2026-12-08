@@ -114,3 +114,72 @@ fn a_filter_with_no_match_offers_clear_filter() {
     assert_eq!(rt.state.settings_ui.shortcut_filter.text, "");
     assert!(present(&rt, "shortcut-sidebarToggle"));
 }
+
+#[test]
+fn leaving_the_page_drops_a_pending_conflict() {
+    let mut rt = page();
+    tap(&mut rt, "record-sidebarToggle");
+    press(&mut rt, Key::Function(2));
+    assert!(present(&rt, "use-anyway"));
+    tap(&mut rt, "page-terminal");
+    tap(&mut rt, "page-shortcuts");
+    assert_eq!((rt.state.keys.recording.as_deref(), rt.state.keys.conflict.as_ref()), (None, None));
+    assert!(!present(&rt, "use-anyway"), "no pending keys once recording stopped");
+}
+
+#[test]
+fn closing_preferences_drops_a_pending_conflict() {
+    let mut rt = page();
+    tap(&mut rt, "record-sidebarToggle");
+    press(&mut rt, Key::Function(2));
+    rt.update_if(|s, _| {
+        s.close_settings();
+        true
+    });
+    frame(&mut rt);
+    assert_eq!(rt.state.keys.conflict, None);
+    rt.update_if(|s, _| {
+        s.open_settings(Some("shortcuts"));
+        true
+    });
+    frame(&mut rt);
+    assert!(!present(&rt, "use-anyway"));
+}
+
+#[test]
+fn resetting_the_recording_row_ends_its_recording() {
+    let mut rt = page();
+    rt.update_if(|s, _| {
+        s.rebind("sidebarToggle", "f9".to_owned());
+        true
+    });
+    frame(&mut rt);
+    tap(&mut rt, "record-sidebarToggle");
+    press(&mut rt, Key::Function(2));
+    assert!(present(&rt, "use-anyway"));
+    rt.update_if(|s, _| {
+        s.reset_shortcut("sidebarToggle");
+        true
+    });
+    frame(&mut rt);
+    assert_eq!((rt.state.keys.recording.as_deref(), rt.state.keys.conflict.as_ref()), (None, None));
+    assert!(!present(&rt, "use-anyway"));
+    let default = rt.state.shortcuts.shortcuts.get("sidebarToggle").expect("the shortcut").default_key.clone();
+    assert_eq!(active(&rt, "sidebarToggle"), default);
+}
+
+#[test]
+fn a_phone_gets_the_touch_sized_filter() {
+    let mut rt = runtime_at((390.0, 844.0));
+    rt.update_if(|s, _| {
+        s.open_settings(Some("shortcuts"));
+        true
+    });
+    frame(&mut rt);
+    let field = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.path.contains("shortcut-filter") && e.key.as_deref() == Some("input"))
+        .expect("the filter field");
+    assert_eq!(field.rect[3], 44.0, "pointer-coarse:h-11");
+}
