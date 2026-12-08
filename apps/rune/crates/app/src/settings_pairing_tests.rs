@@ -9,7 +9,7 @@ use serde_json::json;
 use troupe_protocol::ws::{WsError, WsRequestType};
 
 use crate::State;
-use crate::first_run::{Ask, Gate};
+use crate::first_run::Gate;
 use crate::settings_server::AboutFetch;
 use crate::tests::{loaded, present, runtime_with, tap};
 
@@ -147,7 +147,12 @@ fn a_ready_code_shows_the_origin_and_hides_the_secret() {
     assert!(rt.state.about.share.is_none());
     let clipboard = rune::clipboard::memory();
     rt.use_clipboard(&clipboard);
-    tap(&mut rt, "device-trust-pairing-copy");
+    assert!(present(&rt, "device-trust-pairing-copy"));
+    rt.update_if(|s, tx| {
+        s.copy_pairing_link(tx);
+        true
+    });
+    settle(&mut rt);
     assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(url.as_str()));
     assert!(shows(&rt, "Copied"));
     assert!(!shows(&rt, secret));
@@ -258,6 +263,9 @@ fn leaving_about_drops_the_pairing_secret() {
     assert!(rt.state.device_trust.pairing.url.is_none());
 }
 
+/// #2591 cleared `about.allow_writes`; device trust reads the share link's write admission
+/// instead (React `shareLinkAllowsWrites`). Off a kept page origin that is the server's
+/// `allowRemoteWrites`, so the test drops write capability through a config reload.
 #[test]
 fn lost_write_admission_drops_the_full_control_code() {
     let mut rt = open_about();
@@ -267,12 +275,7 @@ fn lost_write_admission_drops_the_full_control_code() {
     assert_eq!(pairing_calls(&rt)[0].1, json!({ "access": "full-control" }));
     assert!(rt.state.device_trust.pairing.url.is_some());
     let before = pairing_calls(&rt).len();
-    rt.update_if(|s, _| {
-        s.first_run_replied(Ask::Health, Ok(json!({ "status": "ok", "remotePolicy": "unrestricted", "allowRemoteWrites": false })));
-        true
-    });
-    settle(&mut rt);
-    assert_eq!(rt.state.first_run.writes, Writes::Refused);
+    load(&mut rt, false);
     assert!(pairing_calls(&rt).len() > before);
     assert_eq!(pairing_calls(&rt).last().unwrap().1, json!({ "access": "view-only" }));
     assert!(rt.state.device_trust.pairing.url.is_none(), "the full-control code is no longer copyable");
