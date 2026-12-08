@@ -144,6 +144,12 @@ async function run(client: Client, world: World): Promise<{ seen: string[]; stat
   return { seen, state: repo(world, 'status', '--porcelain=v1', '-b') }
 }
 
+// An unknown client would skip both runs and pass with nothing checked.
+if (values.only !== undefined && values.only !== 'react' && values.only !== 'rune') {
+  console.error(`--only takes react or rune, not "${values.only}"`)
+  process.exit(2)
+}
+
 const world = await createWorld({
   port: Number(values.port),
   root: options.root,

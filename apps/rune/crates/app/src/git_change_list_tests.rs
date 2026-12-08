@@ -186,3 +186,55 @@ fn a_failed_stage_keeps_the_selection() {
     frames(&mut rt);
     assert!(header_text(&rt, "\u{b7} 2 selected"), "the selection stays for a retry");
 }
+
+#[test]
+fn the_side_panel_and_a_git_tab_keep_selections_of_their_own() {
+    let mut rt = changes();
+    tap(&mut rt, "git-unstaged-a.rs");
+    click(&mut rt, "git-unstaged-b.rs", shift());
+    rt.state.workspace.step(model::workspace::Event::AddGitTab("/w/alpha".into(), None));
+    frames(&mut rt);
+    // A plain click in the Git tab selects there, and leaves the panel's selection alone.
+    tap(&mut rt, "git-tab-unstaged-c.rs");
+    tap(&mut rt, "git-stage-a.rs");
+    assert_eq!(written(&mut rt, "/git/stage"), ["a.rs", "b.rs"], "the panel stages its own selection");
+}
+
+/// Answers `/git/unstage` of `fail` with an error and `/git/status` with `after`.
+fn settle_unstage(rt: &mut Runtime<State>, fail: &str, after: Value) -> Vec<String> {
+    let mut sent = Vec::new();
+    while !rt.state.git.unsent.is_empty() {
+        let calls = std::mem::take(&mut rt.state.git.unsent);
+        for (task, request) in calls {
+            let path = request.body.as_ref().and_then(|b| b["path"].as_str()).unwrap_or_default().to_owned();
+            let reply = match request.path.as_str() {
+                "/git/unstage" => {
+                    sent.push(path.clone());
+                    if path == fail { Err(client::http::HttpError::Network("lost".into())) } else { Ok(Value::Null) }
+                }
+                "/git/status" => Ok(after.clone()),
+                p => Ok(status(p)),
+            };
+            rt.state.git_replied(task, reply);
+        }
+    }
+    sent.sort();
+    sent
+}
+
+#[test]
+fn a_retry_after_a_partial_unstage_sends_only_the_rows_still_staged() {
+    let mut rt = changes();
+    tap(&mut rt, "git-staged-s.rs");
+    click(&mut rt, "git-staged-t.rs", shift());
+    tap(&mut rt, "git-unstage-s.rs");
+    // `s.rs` leaves the index, `t.rs` fails: the selection stays for the retry.
+    let after = json!([
+        { "path": "s.rs", "status": "untracked", "staged": false },
+        { "path": "t.rs", "status": "added", "staged": true }
+    ]);
+    assert_eq!(settle_unstage(&mut rt, "t.rs", after.clone()), ["s.rs", "t.rs"]);
+    frames(&mut rt);
+    tap(&mut rt, "git-unstage-t.rs");
+    assert_eq!(settle_unstage(&mut rt, "", after), ["t.rs"], "the row that already left the section is not sent again");
+}

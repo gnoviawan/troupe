@@ -127,7 +127,7 @@ fn the_poll_rereads_after_30_seconds_only() {
 fn staging_a_row_posts_the_stage_then_refreshes() {
     let mut s = on_alpha();
     answer_all(&mut s, host);
-    s.git_stage("/w/alpha".into(), vec!["src/a.rs".into()]);
+    s.git_index(true, "/w/alpha".into(), vec!["src/a.rs".into()], None);
     assert!(s.git.mutating);
     let paths = answer_all(&mut s, host);
     assert_eq!(paths[..2], ["/git/stage".to_owned(), "/git/status".to_owned()]);
@@ -384,27 +384,27 @@ fn a_partly_staged_file_lights_only_the_side_shown() {
         p => host(p),
     });
     s.git_open_diff("src/a.rs".into(), false);
-    use crate::git_change_list::row_state;
+    use crate::git_change_list::{PANEL, row_state};
     use ui::git::RowState;
-    assert_eq!(row_state(&s, "/w/alpha", "src/a.rs", false), RowState::Active);
-    assert_eq!(row_state(&s, "/w/alpha", "src/a.rs", true), RowState::Idle, "the staged row stays unlit");
-    assert_eq!(row_state(&s, "/w/other", "src/a.rs", false), RowState::Idle, "another working copy's row stays unlit");
+    assert_eq!(row_state(&s, PANEL, "/w/alpha", "src/a.rs", false), RowState::Active);
+    assert_eq!(row_state(&s, PANEL, "/w/alpha", "src/a.rs", true), RowState::Idle, "the staged row stays unlit");
+    assert_eq!(row_state(&s, PANEL, "/w/other", "src/a.rs", false), RowState::Idle, "another working copy's row stays unlit");
 }
 
 #[test]
 fn a_multi_selected_row_lights_as_selected_under_the_open_diffs_row() {
-    use crate::git_change_list::row_state;
+    use crate::git_change_list::{PANEL, row_state};
     use model::git::selection::ClickMods;
     use ui::git::RowState;
     let mut s = on_alpha();
     answer_all(&mut s, host);
     let rows = vec!["src/a.rs".to_owned(), "b.md".to_owned()];
-    s.git_click_row("/w/alpha", "src/a.rs", false, &rows, ClickMods::default());
-    s.git_click_row("/w/alpha", "b.md", false, &rows, ClickMods { shift: true, toggle: false });
+    s.git_click_row(PANEL, "/w/alpha", "src/a.rs", false, &rows, ClickMods::default());
+    s.git_click_row(PANEL, "/w/alpha", "b.md", false, &rows, ClickMods { shift: true, toggle: false });
     s.git_open_diff("b.md".into(), false);
-    assert_eq!(row_state(&s, "/w/alpha", "src/a.rs", false), RowState::Selected);
-    assert_eq!(row_state(&s, "/w/alpha", "b.md", false), RowState::Active, "the open diff's row keeps the solid fill");
-    assert_eq!(row_state(&s, "/w/alpha", "src/a.rs", true), RowState::Idle, "the other section is not selected");
+    assert_eq!(row_state(&s, PANEL, "/w/alpha", "src/a.rs", false), RowState::Selected);
+    assert_eq!(row_state(&s, PANEL, "/w/alpha", "b.md", false), RowState::Active, "the open diff's row keeps the solid fill");
+    assert_eq!(row_state(&s, PANEL, "/w/alpha", "src/a.rs", true), RowState::Idle, "the other section is not selected");
 }
 
 #[test]
@@ -438,7 +438,7 @@ fn a_git_tab_on_a_worktree_reads_and_writes_its_own_working_copy() {
         p => host(p),
     });
     assert!(s.git.cache.statuses("/w/alpha-wt").iter().any(|f| f.path == "wt.rs"));
-    s.git_stage("/w/alpha-wt".into(), vec!["wt.rs".into()]);
+    s.git_index(true, "/w/alpha-wt".into(), vec!["wt.rs".into()], None);
     let stage = s.git.unsent.iter().find(|(_, r)| r.path == "/git/stage").map(|(_, r)| format!("{:?}", r.body)).expect("a stage call");
     assert!(stage.contains("/w/alpha-wt"), "the stage goes to the tab's working copy");
 }

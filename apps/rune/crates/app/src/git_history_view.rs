@@ -224,8 +224,14 @@ fn history_tab(s: &State, t: &'static Tokens, id: &str, cwd: &str, layer: &mut V
                 .child(header)
                 .child(ui::base::scroll_area::scroll_area(t, &format!("git-history-scroll-{id}"), rows).grow(1.0).min_h(0.0));
             let mut split = row().w_full().grow(1.0).min_h(0.0).child(list);
+            // The selected commit comes from the whole log (`all.find`), so a parent the
+            // filter hides still shows its details.
+            let loaded = match s.history.log.get(cwd) {
+                Some(Read::Ready(commits)) => commits.as_slice(),
+                _ => &[],
+            };
             if let Some(hash) = selected.filter(|_| !filters.detail_hidden)
-                && let Some(commit) = visible.iter().find(|c| c.hash == hash)
+                && let Some(commit) = loaded.iter().find(|c| c.hash == hash)
             {
                 // React's narrow layout: the detail pane floats over the table's right edge,
                 // so the table keeps its columns.

@@ -28,11 +28,12 @@ icon and the Parent link now match. The remaining differences predate this chang
 History toolbar's title and detail toggle, the date format in the detail pane, the
 commit-file row's status letter and counts, and the diff view's layout.
 
-Reproduce (Rune web from the PR's `troupe-web` CI artifact, a release `troupe-server` built
-with `TERMUL_ALLOW_MISSING_CANVAS_BUNDLE=1 cargo build --release --bin troupe-server
---features standalone-server`, and `bun run build:web`):
+Reproduce from the repository root, with Rune web from the PR's `troupe-web` CI artifact:
 
 ```sh
+bun run build:web
+TERMUL_ALLOW_MISSING_CANVAS_BUNDLE=1 cargo build --release \
+  --manifest-path src-tauri/Cargo.toml --bin troupe-server --features standalone-server
 TROUPE_RUNE_TROUPE_WEB=/path/to/troupe-web \
   bun tools/parity/lanes/git-select.ts --root /tmp/git-select \
   --server-bin src-tauri/target/release/troupe-server --dist dist-web

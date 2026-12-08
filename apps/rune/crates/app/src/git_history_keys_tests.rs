@@ -239,3 +239,16 @@ fn a_parent_link_selects_a_loaded_parent_or_says_it_is_outside_the_history() {
     assert!(toasts(&rt).contains(&OUTSIDE_HISTORY.to_owned()), "{:?}", toasts(&rt));
     assert!(matches!(rt.state.history.log.get(CWD), Some(Read::Ready(_))));
 }
+
+#[test]
+fn a_parent_the_filter_hides_still_shows_its_details() {
+    let (mut rt, _) = history();
+    tap(&mut rt, &row_key(A));
+    press(&mut rt, Key::Text("/".into()));
+    press(&mut rt, Key::Text("link".into()));
+    assert_eq!(rt.state.visible_commits(CWD).len(), 1, "only `link the guide` matches");
+    tap(&mut rt, &format!("git-parent-{B}"));
+    assert_eq!(selected(&rt), Some(B));
+    assert!(crate::tests::present(&rt, "git-commit-detail"), "the parent's details show though the filter hides its row");
+    assert_eq!(rt.state.visible_commits(CWD).len(), 1, "the filtered list is unchanged");
+}
