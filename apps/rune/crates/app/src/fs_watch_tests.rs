@@ -1,0 +1,433 @@
+use client::ws::{Command, Output};
+use model::editor::{Event, Read};
+use model::explorer::{Entry, Event as Tree, Listing};
+use model::projects::Project;
+use rune::{Key, KeyEvent, Mods};
+use serde_json::json;
+use troupe_protocol::ws::{WsError, WsWatchName};
+
+use crate::State;
+
+fn project(id: &str, path: &str) -> Project {
+    serde_json::from_value(json!({ "id": id, "name": id, "color": "blue", "path": path })).unwrap()
+}
+
+fn activate(s: &mut State, id: &str, path: &str) {
+    s.projects.store.projects.retain(|p| p.id != id);
+    s.projects.store.projects.push(project(id, path));
+    s.projects.store.active_project_id = id.into();
+}
+
+fn file(path: &str, dir: bool) -> Entry {
+    Entry {
+        name: path.rsplit('/').next().unwrap().into(),
+        path: path.into(),
+        dir,
+        ignored: false,
+    }
+}
+
+/// Root `/w/alpha` with `src/` open.
+fn tree(s: &mut State) {
+    s.explorer.step(Tree::Root(Some("/w/alpha".into())));
+    s.explorer.step(Tree::Listed {
+        dir: "/w/alpha".into(),
+        result: Ok(vec![
+            file("/w/alpha/src", true),
+            file("/w/alpha/a.rs", false),
+        ]),
+    });
+    s.explorer.step(Tree::Press("/w/alpha/src".into()));
+    s.explorer.step(Tree::Listed {
+        dir: "/w/alpha/src".into(),
+        result: Ok(vec![file("/w/alpha/src/b.rs", false)]),
+    });
+    s.explorer.effects.clear();
+}
+
+fn open_clean(s: &mut State, path: &str, text: &str, modified_at: f64) {
+    s.editors.open(path, None);
+    s.editors.step(Event::Loaded {
+        path: path.into(),
+        result: Ok(Read {
+            content: text.into(),
+            modified_at,
+            content_hash: None,
+        }),
+    });
+    s.editors.effects.clear();
+}
+
+fn delta(paths: &[&str]) -> Output {
+    Output::WatchDelta {
+        watch: WsWatchName::Fs,
+        scope: "p-a".into(),
+        delta: json!({ "root": "/w/alpha", "paths": paths }),
+    }
+}
+
+fn watches(s: &State) -> Vec<(&WsWatchName, &str)> {
+    s.sync
+        .sent
+        .iter()
+        .filter_map(|c| match c {
+            Command::Watch { watch, scope } | Command::Unwatch { watch, scope } => {
+                Some((watch, scope.as_str()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_active_project_is_watched_and_a_switch_moves_the_watch() {
+    let mut s = State::default();
+    s.sync_fs_watch();
+    assert!(watches(&s).is_empty(), "no project, no watch");
+    activate(&mut s, "p-a", "/w/alpha");
+    s.sync_fs_watch();
+    assert_eq!(watches(&s), [(&WsWatchName::Fs, "p-a")]);
+    s.sync_fs_watch();
+    assert_eq!(
+        watches(&s).len(),
+        1,
+        "the same project is not watched twice"
+    );
+    activate(&mut s, "p-b", "/w/beta");
+    s.sync_fs_watch();
+    assert!(watches(&s).contains(&(&WsWatchName::Fs, "p-a")));
+    assert!(s.sync.sent.iter().any(
+        |c| matches!(c, Command::Unwatch { watch: WsWatchName::Fs, scope } if scope == "p-a")
+    ));
+    assert_eq!(watches(&s).last().copied(), Some((&WsWatchName::Fs, "p-b")));
+    s.projects.store.active_project_id.clear();
+    s.sync_fs_watch();
+    assert!(s.sync.sent.iter().any(
+        |c| matches!(c, Command::Unwatch { watch: WsWatchName::Fs, scope } if scope == "p-b")
+    ));
+}
+
+#[test]
+fn a_change_in_an_open_folder_relists_that_folder_after_300ms_and_git_after_1s() {
+    let mut s = State::default();
+    activate(&mut s, "p-a", "/w/alpha");
+    s.sync_fs_watch();
+    tree(&mut s);
+    s.now = 10.0;
+    s.apply(delta(&["/w/alpha/src/b.rs", "/tmp/other.txt"]));
+    assert!(matches!(
+        s.explorer.tree.listings.get("/w/alpha/src"),
+        Some(Listing::Ready(_))
+    ));
+    assert_eq!(s.sync_fs_watch(), Some(10.3));
+    assert!(s.git.unsent.is_empty(), "git waits out its own debounce");
+    s.now = 10.3;
+    s.sync_fs_watch();
+    assert!(
+        matches!(
+            s.explorer.tree.listings.get("/w/alpha/src"),
+            Some(Listing::Failed(_))
+        ),
+        "the open folder lists again"
+    );
+    assert!(
+        matches!(
+            s.explorer.tree.listings.get("/w/alpha"),
+            Some(Listing::Ready(_))
+        ),
+        "the root was not the changed folder"
+    );
+    assert!(s.git.unsent.is_empty());
+    s.now = 11.0;
+    s.sync_fs_watch();
+    let paths: Vec<&str> = s
+        .git
+        .unsent
+        .iter()
+        .map(|(_, req)| req.path.as_str())
+        .collect();
+    assert_eq!(paths, vec!["/git/status"], "{paths:?}");
+}
+
+#[test]
+fn a_collapsed_folder_is_not_relisted() {
+    let mut s = State::default();
+    activate(&mut s, "p-a", "/w/alpha");
+    s.sync_fs_watch();
+    s.explorer.step(Tree::Root(Some("/w/alpha".into())));
+    s.explorer.step(Tree::Listed {
+        dir: "/w/alpha".into(),
+        result: Ok(vec![file("/w/alpha/src", true)]),
+    });
+    s.explorer.effects.clear();
+    s.now = 10.0;
+    s.apply(delta(&["/w/alpha/src/b.rs"]));
+    s.now = 11.0;
+    s.sync_fs_watch();
+    assert!(matches!(
+        s.explorer.tree.listings.get("/w/alpha"),
+        Some(Listing::Ready(_))
+    ));
+    assert!(s.explorer.tree.listings.get("/w/alpha/src").is_none());
+}
+
+#[test]
+fn a_clean_editor_reloads_and_a_dirty_one_toasts_reload() {
+    let mut s = State::default();
+    activate(&mut s, "p-a", "/w/alpha");
+    s.sync_fs_watch();
+    tree(&mut s);
+    open_clean(&mut s, "/w/alpha/a.rs", "disk", 1.0);
+    open_clean(&mut s, "/w/alpha/src/b.rs", "disk", 1.0);
+    s.editors.key(
+        "/w/alpha/src/b.rs",
+        &KeyEvent {
+            key: Key::Text("x".into()),
+            mods: Mods::default(),
+        },
+    );
+    s.now = 20.0;
+    s.apply(delta(&["/w/alpha/a.rs", "/w/alpha/src/b.rs"]));
+    assert_eq!(s.fs_watch.reads, ["/w/alpha/a.rs".to_owned()]);
+    assert_eq!(s.editors.docs.docs["/w/alpha/a.rs"].editor.text(), "disk");
+    assert!(matches!(
+        s.editors.docs.docs["/w/alpha/a.rs"].load,
+        model::editor::Load::Ready
+    ));
+    let toast = s
+        .toasts
+        .visible()
+        .iter()
+        .find(|t| t.title == "File changed externally")
+        .expect("a toast");
+    assert_eq!(
+        (toast.description.as_deref(), toast.action.as_deref()),
+        (Some("b.rs"), Some("Reload"))
+    );
+    let id = toast.id;
+    assert_eq!(
+        s.editors.docs.docs["/w/alpha/src/b.rs"].editor.text(),
+        "xdisk"
+    );
+    s.fs_watch_action(id);
+    assert!(s.toasts.visible().iter().all(|t| t.id != id));
+    assert!(matches!(
+        s.editors.docs.docs["/w/alpha/src/b.rs"].load,
+        model::editor::Load::Unavailable(_)
+    ));
+}
+
+#[test]
+fn a_closed_reload_toast_does_not_block_the_next_change() {
+    let mut s = State::default();
+    activate(&mut s, "p-a", "/w/alpha");
+    s.sync_fs_watch();
+    open_clean(&mut s, "/w/alpha/a.rs", "disk", 1.0);
+    s.editors.key(
+        "/w/alpha/a.rs",
+        &KeyEvent {
+            key: Key::Text("x".into()),
+            mods: Mods::default(),
+        },
+    );
+    s.now = 20.0;
+    s.apply(delta(&["/w/alpha/a.rs"]));
+    let id = s.toasts.visible().iter().find(|t| t.title == "File changed externally").expect("toast").id;
+    s.toasts.dismiss(id);
+    s.sweep_fs_reloads();
+    s.now = 30.0;
+    s.apply(delta(&["/w/alpha/a.rs"]));
+    assert!(s.toasts.visible().iter().any(|t| t.title == "File changed externally"), "a later change toasts again");
+}
+
+#[test]
+fn our_own_save_and_a_just_written_text_file_do_not_reload() {
+    let mut s = State::default();
+    activate(&mut s, "p-a", "/w/alpha");
+    s.sync_fs_watch();
+    open_clean(&mut s, "/w/alpha/a.rs", "disk", 1.0);
+    s.now = 5.0;
+    s.note_self_save("/w/alpha/a.rs");
+    s.apply(delta(&["/w/alpha/a.rs"]));
+    assert!(s.fs_watch.reads.is_empty());
+    assert!(s.toasts.visible().is_empty());
+
+    let mut s = State::default();
+    activate(&mut s, "p-a", "/w/alpha");
+    s.sync_fs_watch();
+    open_clean(
+        &mut s,
+        "/w/alpha/a.rs",
+        "disk",
+        crate::editor_host::epoch_ms(),
+    );
+    s.now = 5.0;
+    s.apply(delta(&["/w/alpha/a.rs"]));
+    assert!(
+        s.fs_watch.reads.is_empty(),
+        "a text file modified in the last 2s stays"
+    );
+}
+
+#[test]
+fn the_first_state_does_not_refresh_and_a_later_one_does() {
+    let mut s = State::default();
+    activate(&mut s, "p-a", "/w/alpha");
+    s.sync_fs_watch();
+    tree(&mut s);
+    let state = || Output::WatchState {
+        watch: WsWatchName::Fs,
+        scope: "p-a".into(),
+        state: json!({ "root": "/w/alpha" }),
+    };
+    s.now = 1.0;
+    s.apply(state());
+    s.now = 5.0;
+    s.sync_fs_watch();
+    assert!(matches!(
+        s.explorer.tree.listings.get("/w/alpha"),
+        Some(Listing::Ready(_))
+    ));
+    s.apply(state());
+    s.now = 5.3;
+    s.sync_fs_watch();
+    assert!(matches!(
+        s.explorer.tree.listings.get("/w/alpha"),
+        Some(Listing::Failed(_))
+    ));
+    assert!(matches!(
+        s.explorer.tree.listings.get("/w/alpha/src"),
+        Some(Listing::Failed(_))
+    ));
+}
+
+#[test]
+fn an_ended_watch_rearms_and_a_refusal_does_too() {
+    let mut s = State::default();
+    activate(&mut s, "p-a", "/w/alpha");
+    s.now = 1.0;
+    s.sync_fs_watch();
+    s.apply(Output::WatchDelta {
+        watch: WsWatchName::Fs,
+        scope: "p-a".into(),
+        delta: json!({ "ended": true, "reason": "gone" }),
+    });
+    assert!(s.sync.sent.iter().any(
+        |c| matches!(c, Command::Unwatch { watch: WsWatchName::Fs, scope } if scope == "p-a")
+    ));
+    assert_eq!(s.sync_fs_watch(), Some(3.0));
+    s.now = 3.0;
+    s.sync_fs_watch();
+    let armed = s
+        .sync
+        .sent
+        .iter()
+        .filter(|c| matches!(c, Command::Watch { watch: WsWatchName::Fs, scope } if scope == "p-a"))
+        .count();
+    assert_eq!(armed, 2, "the watch is asked again after the delay");
+
+    s.apply(Output::WatchRefused {
+        watch: WsWatchName::Fs,
+        scope: "p-a".into(),
+        error: WsError {
+            code: "not_found".into(),
+            message: "missing".into(),
+            details: None,
+        },
+    });
+    assert!(
+        s.sync
+            .sent
+            .iter()
+            .filter(|c| matches!(
+                c,
+                Command::Unwatch {
+                    watch: WsWatchName::Fs,
+                    ..
+                }
+            ))
+            .count()
+            >= 2
+    );
+}
+
+#[test]
+fn a_watch_that_keeps_ending_stops_after_three_rearms() {
+    let mut s = State::default();
+    activate(&mut s, "p-a", "/w/alpha");
+    s.now = 0.0;
+    s.sync_fs_watch();
+    let ended = || Output::WatchDelta {
+        watch: WsWatchName::Fs,
+        scope: "p-a".into(),
+        delta: json!({ "ended": true, "reason": "gone" }),
+    };
+    for _ in 0..3 {
+        s.apply(ended());
+        let at = s.sync_fs_watch().expect("a re-arm time");
+        s.now = at;
+        s.sync_fs_watch();
+    }
+    s.apply(ended());
+    let count = |s: &State| {
+        s.sync.sent.iter().filter(|c| matches!(c, Command::Watch { watch: WsWatchName::Fs, scope } if scope == "p-a")).count()
+    };
+    let stopped = count(&s);
+    assert_eq!(stopped, 4, "the first watch plus three re-arms");
+    s.now += 120.0;
+    s.sync_fs_watch();
+    s.sync_fs_watch();
+    assert_eq!(count(&s), stopped, "giving up stays given up");
+    activate(&mut s, "p-b", "/w/beta");
+    s.sync_fs_watch();
+    assert!(s.sync.sent.iter().any(|c| matches!(c, Command::Watch { watch: WsWatchName::Fs, scope } if scope == "p-b")));
+}
+
+#[test]
+fn a_backslash_path_matches_the_open_folder_and_the_editor() {
+    let mut s = State::default();
+    activate(&mut s, "p-a", "/w/alpha");
+    s.sync_fs_watch();
+    tree(&mut s);
+    open_clean(&mut s, "/w/alpha/a.rs", "disk", 1.0);
+    s.now = 8.0;
+    s.apply(Output::WatchDelta {
+        watch: WsWatchName::Fs,
+        scope: "p-a".into(),
+        delta: json!({ "root": "\\w\\alpha", "paths": ["\\w\\alpha\\src\\b.rs", "\\w\\alpha\\a.rs"] }),
+    });
+    assert_eq!(s.fs_watch.reads, vec!["/w/alpha/a.rs".to_owned()]);
+    s.now = 8.3;
+    s.sync_fs_watch();
+    assert!(matches!(
+        s.explorer.tree.listings.get("/w/alpha/src"),
+        Some(Listing::Failed(_))
+    ));
+    assert!(
+        matches!(s.explorer.tree.listings.get("/w/alpha"), Some(Listing::Failed(_))),
+        "a.rs sits in the root"
+    );
+}
+
+#[test]
+fn a_delta_for_another_project_is_ignored() {
+    let mut s = State::default();
+    activate(&mut s, "p-a", "/w/alpha");
+    s.sync_fs_watch();
+    tree(&mut s);
+    open_clean(&mut s, "/w/alpha/a.rs", "disk", 1.0);
+    s.now = 4.0;
+    s.apply(Output::WatchDelta {
+        watch: WsWatchName::Fs,
+        scope: "p-other".into(),
+        delta: json!({ "root": "/w/alpha", "paths": ["/w/alpha/a.rs"] }),
+    });
+    s.now = 20.0;
+    s.sync_fs_watch();
+    assert!(s.fs_watch.reads.is_empty());
+    assert!(matches!(
+        s.explorer.tree.listings.get("/w/alpha"),
+        Some(Listing::Ready(_))
+    ));
+    assert!(s.git.unsent.is_empty());
+}

@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 
 use super::tool_call::{PRETTY_JSON_MAX_ADDED, PRETTY_JSON_MAX_DEPTH, Summary, describe, icon_name, pretty_json, pretty_prints_json};
-use super::tool_names::{ToolName, human_title, tool_call_name};
+use super::tool_names::{ToolName, external_mcp_server, human_title, tool_call_name};
 use super::tool_results::{AskUserAnswer, ask_user_answer, ask_user_answer_line, subagent_start_run_id};
 
 fn repo_root() -> PathBuf {
@@ -122,4 +122,18 @@ fn nesting_bombs_stay_bounded_and_fast() {
     let fits = format!("{}{}1{}", "[".repeat(20), "1,".repeat(3_000), "]".repeat(20));
     let out = pretty_json(&fits).expect("within both caps");
     assert!(out.len() <= fits.len() + PRETTY_JSON_MAX_ADDED);
+}
+
+#[test]
+fn an_external_mcp_call_names_its_server_and_troupe_does_not() {
+    let wonder = obj_tool(json!({ "toolCallId": "w", "title": "mcp__wonder__get_element_tree" }));
+    assert_eq!(external_mcp_server(&wonder).as_deref(), Some("wonder"));
+    let troupe = obj_tool(json!({ "toolCallId": "t", "title": "mcp__troupe__ask_user" }));
+    assert_eq!(external_mcp_server(&troupe), None);
+    let native = obj_tool(json!({ "toolCallId": "n", "kind": "read", "title": "Read file", "rawInput": { "path": "/a" } }));
+    assert_eq!(external_mcp_server(&native), None);
+}
+
+fn obj_tool(v: Value) -> model::acp::types::Object {
+    serde_json::from_value(v).unwrap()
 }

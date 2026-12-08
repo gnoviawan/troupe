@@ -44,14 +44,15 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, touch: bool) -> Option
     let blink_on = s.cursor_shown(terminal_id, term.cursor().blink.unwrap_or(true));
     // The command editor holds focus at a prompt, so xterm.js draws its cursor hollow.
     let editing = s.terms.editor.lines.contains_key(terminal_id);
-    let shown = Screen { term: &term, scrolled: view.scrolled, focused: !editing, blink_on, marks: &marks, compact: touch };
+    let shown = Screen { term: &term, scrolled: view.scrolled, focused: !editing, blink_on, marks: &marks, compact: touch, screen_reader: view.screen_reader };
     let id = terminal_id.clone();
     let screen = ui::terminal::screen(&format!("terminal-{terminal_id}"), &shown, &palette, &m, &view.cache)
         .cursor(if view.hover.is_some() { Cursor::Pointer } else { Cursor::Text })
         .on_drag({
             let id = id.clone();
-            move |s: &mut State, d, _tx| {
+            move |s: &mut State, d, tx| {
                 s.terminal_drag(&id, d);
+                s.terminal_path_click(&id, d, tx.mods());
             }
         })
         .on_pointer_move_local({
@@ -90,6 +91,12 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, touch: bool) -> Option
         Some(Status::Exited { code }) => {
             let code = code.map_or_else(|| "unknown".to_owned(), |c| c.to_string());
             body = body.child(note(format!("Process exited with code {code}")));
+            // React's `isCrashed` overlay: the pane is blurred under "Session Interrupted".
+            let restart = id.clone();
+            body = body.child(ui::terminal::interrupted::interrupted(t, &id, !touch, move |s: &mut State, _tx| {
+                log::info!("[term] reconnect asked from the interrupted overlay");
+                s.restart_terminal(&restart);
+            }));
         }
         Some(Status::Lost { reason }) => body = body.child(note(format!("Disconnected from this terminal: {reason}"))),
         _ => {}
@@ -163,3 +170,7 @@ fn find_bar(t: &'static Tokens, id: &str, find: &Find) -> El {
         .child(button("ChevronDown", "Next match", "next", Box::new(move |s, _| s.terminal_find_step(&next, true))))
         .child(button("X", "Close find", "close", Box::new(move |s, tx| s.close_terminal_find(&close, tx))))
 }
+
+#[cfg(test)]
+#[path = "terminal_view_tests.rs"]
+mod tests;

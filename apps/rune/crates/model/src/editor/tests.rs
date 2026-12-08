@@ -251,6 +251,23 @@ fn a_typed_byte_order_mark_in_a_file_without_one_saves_clean() {
 }
 
 #[test]
+fn a_disk_refresh_replaces_a_clean_buffer_and_leaves_a_dirty_or_failed_one() {
+    let mut docs = Docs::default();
+    open(&mut docs, None, read("a", 1.0));
+    step(&mut docs, Event::Refreshed { path: PATH.into(), result: Ok(read("b", 2.0)) }, 0.0);
+    assert_eq!((docs.docs[PATH].editor.text().as_str(), docs.docs[PATH].is_dirty()), ("b", false));
+    type_text(&mut docs, "!");
+    let text = docs.docs[PATH].editor.text();
+    step(&mut docs, Event::Refreshed { path: PATH.into(), result: Ok(read("c", 3.0)) }, 0.0);
+    assert_eq!(docs.docs[PATH].editor.text(), text, "a dirty buffer stays");
+    let mut clean = Docs::default();
+    open(&mut clean, None, read("a", 1.0));
+    step(&mut clean, Event::Refreshed { path: PATH.into(), result: Err(("NO_SERVER".into(), "gone".into())) }, 0.0);
+    assert_eq!(clean.docs[PATH].editor.text(), "a");
+    assert!(matches!(clean.docs[PATH].load, Load::Ready));
+}
+
+#[test]
 fn a_reload_changes_the_version_even_though_the_revision_restarts() {
     let mut docs = Docs::default();
     open(&mut docs, None, read("one\n", 1.0));

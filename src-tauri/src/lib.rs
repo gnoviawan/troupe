@@ -49,6 +49,7 @@ mod macos_bundle_name;
 #[cfg(test)]
 mod macos_bundle_name_tests;
 pub mod mcp_catalog;
+pub mod mcp_server_icon;
 mod media_bytes;
 mod migrations;
 // macOS: lift WKWebView's 60 fps pacing so the UI runs at the panel's rate.
@@ -1744,6 +1745,8 @@ pub fn run() {
                 .app_data_dir()
                 .map_err(|error| format!("failed to resolve app data directory: {error}"))?
                 .join("mcp-catalog");
+            // MCP server icons (gh-2533) persist next to the catalog's icons.
+            crate::mcp_server_icon::init(mcp_catalog_root.join("server-icons"));
             tauri::async_runtime::spawn(crate::mcp_catalog::McpCatalogService::run(
                 mcp_catalog_root,
             ));
@@ -2483,6 +2486,8 @@ pub fn run() {
             commands::project_icon_resolve,
             // Link preview (favicon + title) for links written in agent chat
             commands::link_preview_resolve,
+            // MCP server icons for the Connectors menu and tool-call rows
+            commands::mcp_server_icons_resolve,
             // Secure storage commands
             secure_storage::secure_storage_set,
             secure_storage::secure_storage_get,

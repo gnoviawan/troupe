@@ -39,14 +39,20 @@ pub(crate) fn now_ms() -> f64 {
     crate::editor_host::epoch_ms()
 }
 
-pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, phone: bool) -> Option<El> {
+pub fn tab_body(
+    s: &State,
+    t: &'static Tokens,
+    tab: &Tab,
+    phone: bool,
+    layer: &mut Vec<El>,
+) -> Option<El> {
     let Tab::Automations { project_id, .. } = tab else {
         return None;
     };
     if s.automations.project.as_deref() != Some(project_id) {
         return Some(message(t, "Loading…"));
     }
-    Some(panel(s, t, phone))
+    Some(panel(s, t, phone, layer))
 }
 
 fn message(t: &Tokens, words: &str) -> El {
@@ -56,7 +62,7 @@ fn message(t: &Tokens, words: &str) -> El {
         .child(text(words).font(TEXT_SM).color(t.colors.muted_foreground))
 }
 
-fn panel(s: &State, t: &'static Tokens, phone: bool) -> El {
+fn panel(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> El {
     let ui = &s.automations;
     let c = &t.colors;
     if let Some(editor) = ui
@@ -64,7 +70,7 @@ fn panel(s: &State, t: &'static Tokens, phone: bool) -> El {
         .as_ref()
         .filter(|e| ui.selected() == Some(e.draft.base.id.as_str()))
     {
-        return crate::automation_editor_view::editor(s, t, editor, phone);
+        return crate::automation_editor_view::editor(s, t, editor, phone, layer);
     }
     if let Some(run) = ui.open_run() {
         return crate::automation_run_view::run_view(s, t, run, phone);
@@ -226,7 +232,7 @@ fn list_row(t: &Tokens, a: &Automation, selected: bool) -> El {
     let mut meta = row()
         .w_full()
         .gap(12.0)
-        .wrap()
+        .flex_wrap()
         .child(text(next).font(TEXT_XS).color(c.muted_foreground));
     meta = meta.child(match &a.last_run {
         Some(last) => {
@@ -349,7 +355,7 @@ fn detail_body(s: &State, t: &'static Tokens, detail: &Detail, phone: bool) -> E
             row()
                 .w_full()
                 .gap(8.0)
-                .wrap()
+                .flex_wrap()
                 .items_center()
                 .child(
                     row()
@@ -497,7 +503,7 @@ fn issues(t: &Tokens, detail: &Detail) -> El {
                 .color(c.destructive),
         )
         .children(detail.issues.iter().map(|issue| {
-            let mut line = row().grow(1.0).min_w(0.0).wrap();
+            let mut line = row().grow(1.0).min_w(0.0).flex_wrap();
             if let Some(node) = &issue.node_id {
                 line = line.child(
                     text(format!("{}: ", label(node)))
@@ -517,7 +523,9 @@ fn issues(t: &Tokens, detail: &Detail) -> El {
                     line.child(
                         text(issue.message.clone())
                             .font(TEXT_XS)
-                            .color(c.destructive),
+                            .color(c.destructive)
+                            .wrap()
+                            .shrink(),
                     ),
                 )
         }))

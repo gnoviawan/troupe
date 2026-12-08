@@ -1,6 +1,6 @@
 import type { Surface } from '../types'
 import { HISTORY_COMMAND, seedCommandHistory } from '../world'
-import { click, css, DASHBOARD, id, label, rclick, see, step, txt, wait } from './dsl'
+import { click, css, DASHBOARD, id, label, press, rclick, see, step, txt, type, wait } from './dsl'
 
 const OPEN_TERMINAL = step(
   'b-open',
@@ -107,6 +107,36 @@ export const TERMINAL: Surface[] = [
       DASHBOARD,
       step('b-modal', [openPalette, click(txt('Command History'))], see(HISTORY_COMMAND)),
       step('c-confirm', [click(txt('Clear History'))], see('Clear Command History'))
+    ]
+  },
+  {
+    id: 'terminal.session-interrupted',
+    area: 'terminal',
+    title: 'Session Interrupted overlay after the shell exits',
+    source: { overlay: ['components/terminal/ConnectedTerminal.tsx'] },
+    steps: [
+      DASHBOARD,
+      OPEN_TERMINAL,
+      step(
+        'c-exit',
+        [type('exit'), press('Enter'), wait(2500)],
+        see('Session Interrupted', 'Reconnect Session')
+      )
+    ]
+  },
+  {
+    id: 'terminal.command-separators',
+    area: 'terminal',
+    title: 'Lines between commands in the scrollback',
+    source: { screen: 'pane', name: 'terminal' },
+    steps: [
+      DASHBOARD,
+      OPEN_TERMINAL,
+      step(
+        'c-commands',
+        // The frame is the check: xterm.js's WebGL renderer leaves no output text to read.
+        [type('echo one'), press('Enter'), wait(800), type('echo two'), press('Enter'), wait(1500)]
+      )
     ]
   }
 ]

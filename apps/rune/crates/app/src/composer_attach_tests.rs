@@ -15,6 +15,13 @@ use crate::State;
 use crate::composer::Host;
 use crate::tests::loaded;
 
+#[test]
+fn a_paste_of_files_does_not_also_type_the_text_beside_them() {
+    assert!(super::paste_swallows_text(1));
+    assert!(super::paste_swallows_text(2));
+    assert!(!super::paste_swallows_text(0), "text alone still types");
+}
+
 fn chat(image: bool, embed: bool) -> (State, Host) {
     let mut s = loaded();
     s.install_new_chat("chat-1", "agent-1");

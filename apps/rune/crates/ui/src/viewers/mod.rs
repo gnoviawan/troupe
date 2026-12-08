@@ -120,6 +120,21 @@ impl Viewers {
         self.effects.push(Effect::Read { path: path.to_owned() });
     }
 
+    /// Reads the file again (`reloadFile` for a media tab). Zoom stays.
+    pub fn reload(&mut self, path: &str) {
+        let Some(viewer) = self.files.get_mut(path) else { return };
+        if matches!(viewer.load, Load::Loading) {
+            return;
+        }
+        self.tickets += 1;
+        viewer.ticket = self.tickets;
+        let old = std::mem::replace(&mut viewer.load, Load::Loading);
+        if let Load::Ready { content: Content::Video(player), .. } = old {
+            player.stop();
+        }
+        self.effects.push(Effect::Read { path: path.to_owned() });
+    }
+
     pub fn close(&mut self, path: &str) {
         if let Some(viewer) = self.files.remove(path)
             && let Load::Ready { content: Content::Video(player), .. } = viewer.load
