@@ -202,6 +202,8 @@ mod github_view;
 mod controls_tests;
 mod history_host;
 mod host;
+#[cfg(test)]
+mod host_tests;
 mod ids;
 mod keys;
 mod link_previews;
