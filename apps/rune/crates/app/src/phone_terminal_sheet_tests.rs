@@ -202,3 +202,38 @@ fn close_terminal_goes_through_the_close_confirm() {
     rt.frame(0.5);
     assert!(crate::phone_terminal_sheet::shown_terminal(&rt.state).is_none(), "the tab closed");
 }
+
+/// The app's real poll, as a frame runs it after input.
+fn poll(rt: &mut Runtime<State>) {
+    let now = rt.state.now + 0.1;
+    rt.update_if(|s, tx| {
+        crate::poll(s, now, tx);
+        true
+    });
+    rt.frame(now);
+}
+
+#[test]
+fn the_exit_code_reads_at_the_phone_text_floor() {
+    let mut rt = sheet();
+    rt.update_if(|s, _| {
+        s.terms.sessions.exit_code_changed("pty-1", 1);
+        true
+    });
+    rt.frame(0.5);
+    let line = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("Last exit code 1") && !e.exiting).expect("the exit code");
+    assert!(line.rect[3] >= 24.0, "text-xs is 15/24 on a touch phone, got a {} pt line", line.rect[3]);
+}
+
+#[test]
+fn the_sheet_leaves_the_back_stack_once_no_terminal_shows() {
+    let mut rt = sheet();
+    assert!(rt.state.overlays.is_open(TERMINAL_SHEET));
+    // A notification opens a chat (or a file) over the terminal without closing the sheet.
+    rt.update_if(|s, _| {
+        s.workspace.step(model::workspace::Event::AddEditorTab("/w/alpha/a.md".into(), None));
+        true
+    });
+    poll(&mut rt);
+    assert!(!rt.state.overlays.is_open(TERMINAL_SHEET), "no invisible sheet stays for Back to close");
+}

@@ -57,7 +57,12 @@ pub(crate) fn actions_sheet(s: &State, t: &'static Tokens, window: (f32, f32), l
     let mut rows: Vec<El> = Vec::new();
     // Only once a command has exited: before that there is nothing to say.
     if let Some(code) = s.terms.sessions.get(&terminal).and_then(|x| x.last_exit_code) {
-        rows.push(mobile::sheet_subtitle(t, &format!("Last exit code {code}")).key("terminal-sheet-exit-code"));
+        // `SHEET_SUBTITLE_CLASS_NAME` (`text-xs`) is 15/24 on a touch phone (the phone text floor).
+        rows.push(
+            rune::row().key("terminal-sheet-exit-code").w_full().justify_center().pb(8.0).child(
+                rune::text(format!("Last exit code {code}")).font(sans(15.0, 400.0, 24.0)).color(c.muted_foreground).single_line().truncate(),
+            ),
+        );
     }
     rows.push(match s.phone.terminal_rename.as_ref().filter(|(id, _)| *id == terminal) {
         Some((_, edit)) => rename_field(t, edit, &name),
@@ -147,6 +152,18 @@ impl State {
     pub(crate) fn open_terminal_actions(&mut self) {
         self.phone.terminal_rename = None;
         self.overlays.open(TERMINAL_SHEET);
+    }
+
+    /// Each poll: the sheet leaves the back stack once no terminal shows (a notification opened
+    /// a chat over it), as React's overlay registration follows `terminalSheetOpen`. Closing
+    /// it keeps an open rename, as the field's blur would. True when it closed.
+    pub(crate) fn terminal_sheet_tick(&mut self) -> bool {
+        if !self.overlays.is_open(TERMINAL_SHEET) || shown_terminal(self).is_some() {
+            return false;
+        }
+        log::info!("[phone] terminal actions sheet closed: no terminal shows");
+        self.close(TERMINAL_SHEET);
+        true
     }
 
     /// Rename terminal: the field takes the row's place, holding the current name.
