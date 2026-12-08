@@ -72,9 +72,20 @@ fn key_starting(rt: &Runtime<State>, prefix: &str) -> String {
         .unwrap_or_else(|| panic!("an element keyed {prefix}…"))
 }
 
-fn turn_rotation(rt: &Runtime<State>) -> f32 {
+fn chevron(rt: &Runtime<State>) -> rune::Pose {
     let key = key_starting(rt, "activity-chevron-");
-    rt.presented_pose(&key).expect("the chevron is drawn").rotation()
+    rt.presented_pose(&key).expect("the chevron is drawn")
+}
+
+/// No keyed element turns a layer: a non-zero presented rotation is what opens one
+/// (`NeedsGpu::TurnedLayer`), and the web client's CPU canvas stops repainting at it. The
+/// chevron turns its glyph instead (`icon_rotation`), which every canvas draws.
+pub(crate) fn assert_no_turned_layer<S: 'static>(rt: &Runtime<S>) {
+    for key in rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.key) {
+        if let Some(pose) = rt.presented_pose(&key) {
+            assert!(pose.rotation().abs() < 1e-6, "{key} turns a layer by {}", pose.rotation());
+        }
+    }
 }
 
 fn header(rt: &Runtime<State>) -> String {
@@ -85,20 +96,19 @@ fn body_shown(rt: &Runtime<State>) -> bool {
     rt.elements().iter().any(|e| e.key.as_deref().is_some_and(|k| k.starts_with("activity-body-")) && !e.exiting)
 }
 
-const QUARTER: f32 = std::f32::consts::FRAC_PI_2;
-
 #[test]
 fn the_reader_folds_a_running_turn_and_its_chevron_turns_back_over_time() {
     let mut rt = chat(false);
     assert!(body_shown(&rt), "a running turn opens");
-    assert!((turn_rotation(&rt) - QUARTER).abs() < 1e-3, "its chevron points down");
+    assert!(!chevron(&rt).moving(), "its chevron rests pointing down");
+    assert_no_turned_layer(&rt);
     let toggle = header(&rt);
     tap(&mut rt, &toggle);
     rt.frame(0.06);
-    let turning = turn_rotation(&rt);
-    assert!(turning > 0.01 && turning < QUARTER - 0.01, "the chevron turns over time: {turning}");
+    assert!(chevron(&rt).moving(), "the chevron turns over time");
+    assert_no_turned_layer(&rt);
     settle(&mut rt);
-    assert!(turn_rotation(&rt).abs() < 1e-3, "and lands pointing right");
+    assert!(!chevron(&rt).moving(), "and lands pointing right");
     assert!(!body_shown(&rt), "the running turn stays folded");
     tool(&mut rt, "run-1");
     settle(&mut rt);
@@ -121,7 +131,7 @@ fn under_reduced_motion_the_chevron_turns_at_once() {
     let mut rt = chat(true);
     let toggle = header(&rt);
     tap(&mut rt, &toggle);
-    assert!(turn_rotation(&rt).abs() < 1e-3, "no turn under reduced motion");
+    assert!(!chevron(&rt).moving(), "no turn under reduced motion");
 }
 
 #[test]
