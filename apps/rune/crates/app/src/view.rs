@@ -707,9 +707,15 @@ fn workspace_main(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
     {
         return col().key("workspace-main").grow(1.0).w_full().min_h(0.0).child(body);
     }
-    // The drawer's Git history button opens this tab. A file opened from it is the commit diff.
-    if let Some(tab) = active_phone_tab(s)
-        && matches!(tab, model::workspace::Tab::GitHistory { .. } | model::workspace::Tab::CommitDiff { .. })
+    // The drawer's Git history button opens the phone list. A file opened from a
+    // desktop history tab is the commit diff.
+    if let Some((id, cwd)) = active_phone_tab(s).and_then(|tab| match tab {
+        model::workspace::Tab::GitHistory { id, cwd } => Some((id.clone(), cwd.clone())),
+        _ => None,
+    }) {
+        return col().key("workspace-main").grow(1.0).w_full().min_h(0.0).child(crate::git_history_phone::body(s, t, &id, &cwd));
+    }
+    if let Some(tab @ model::workspace::Tab::CommitDiff { .. }) = active_phone_tab(s)
         && let Some(body) = crate::git_history_view::tab_body(s, t, tab, layer)
     {
         return col().key("workspace-main").grow(1.0).w_full().min_h(0.0).child(body);

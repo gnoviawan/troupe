@@ -171,6 +171,7 @@ mod git_diff;
 mod git_diff_tests;
 mod git_generate;
 mod git_history;
+mod git_history_phone;
 mod git_history_view;
 mod git_history_keys;
 #[cfg(test)]
