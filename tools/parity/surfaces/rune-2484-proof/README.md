@@ -14,8 +14,8 @@ Run on 2026-12-08 against this branch:
 
 ```sh
 bun run build:web
-cd src-tauri && TERMUL_ALLOW_MISSING_CANVAS_BUNDLE=1 cargo build --release --bin troupe-server --features standalone-server
-cd apps/rune && bash <rune checkout>/scripts/web-build.sh troupe-web --out target/web-troupe --no-html
+(cd src-tauri && TERMUL_ALLOW_MISSING_CANVAS_BUNDLE=1 cargo build --release --bin troupe-server --features standalone-server)
+(cd apps/rune && bash <rune checkout>/scripts/web-build.sh troupe-web --out target/web-troupe --no-html)
 cp apps/rune/crates/web/index.html apps/rune/target/web-troupe/
 bun tools/parity/surfaces/rune-2484-proof/capture.ts
 ```

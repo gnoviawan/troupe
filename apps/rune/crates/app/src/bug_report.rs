@@ -45,8 +45,9 @@ pub struct BugReportUi {
     opened: u64,
     /// A fallback waiting for the next frame's clipboard and browser: the markdown and the URL.
     fallback: Option<(String, String, Cause, Option<String>)>,
-    /// The success toast and the issue its "Open issue" opens.
-    issue_toast: Option<(u64, String)>,
+    /// Each success toast's id with the issue its "Open issue" opens: one entry per filed
+    /// report, so a toast still up keeps its own issue when another report is filed.
+    issue_toasts: std::collections::BTreeMap<u64, String>,
     /// The filed issue "Open issue" asked for, opened on the next frame.
     pub(crate) open_issue: Option<String>,
     /// Every request sent, for the tests.
@@ -155,7 +156,7 @@ impl State {
                 log::info!("[bug-report-api.submitBugReport] submit_bug_report filed an issue");
                 let id = self.toasts.push(self.now, ToastKind::Success, "Bug report filed", Some("The GitHub issue was created."));
                 self.toasts.action(id, "Open issue");
-                self.bug.issue_toast = Some((id, issue_url));
+                self.bug.issue_toasts.insert(id, issue_url);
                 self.close(KEY);
                 return;
             }
@@ -198,8 +199,8 @@ impl State {
 impl State {
     /// The success toast's "Open issue" (`openerApi.openUrlWithSystemBrowser(issueUrl)`).
     pub(crate) fn run_bug_issue_toast(&mut self, toast: u64) {
-        let Some((id, url)) = self.bug.issue_toast.take_if(|(id, _)| *id == toast) else { return };
-        self.toasts.dismiss(id);
+        let Some(url) = self.bug.issue_toasts.remove(&toast) else { return };
+        self.toasts.dismiss(toast);
         self.bug.open_issue = Some(url);
     }
 }

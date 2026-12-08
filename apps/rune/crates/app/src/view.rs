@@ -97,6 +97,9 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
         // Onboarding's project step opens the new project modal over its screen.
         crate::rail_forms::build(s, t, phone, window.1, layer);
         crate::new_project_view::build_picker(s, t, phone, window.1, layer);
+        // A sign-in from the agents step can ask for a browser or device-code step; like
+        // React's `BrowserAuthDialogHost`, it draws above the accounts dialogs.
+        crate::agent_auth::dialog(s, t, layer);
         toaster(s, t, layer);
         return root.child(banded(screen, caption));
     }

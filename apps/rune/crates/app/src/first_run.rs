@@ -611,6 +611,7 @@ impl State {
             return;
         }
         self.first_run.landing = true;
+        self.onboarding_land_agent();
         self.set_setting("onboardingCompletedAt", json!(model::snapshots::iso(crate::editor_host::epoch_ms())));
         self.first_run.latched = Some(Decision::Skip);
         let landing = setup::landing(self.first_run.agent.as_deref(), project_id.as_deref());

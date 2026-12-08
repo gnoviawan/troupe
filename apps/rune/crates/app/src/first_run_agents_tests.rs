@@ -178,3 +178,91 @@ fn with_no_ready_agent_the_step_offers_set_up_later() {
     assert_eq!(rt.state.first_run.step, 2);
     assert_eq!(rt.state.first_run.agent, None);
 }
+
+/// The saved agent list read back empty, so the step may write it.
+fn agents_read_empty(s: &mut State) {
+    s.call(WsRequestType::StoreRead, json!({ "key": "shared/lww/acp/agents" }), crate::sync::Pending::ReadAgents);
+    let read = s
+        .sync
+        .sent
+        .iter()
+        .rev()
+        .find_map(|c| match c {
+            Command::Call { call, kind: WsRequestType::StoreRead, payload, .. } if payload["key"] == "shared/lww/acp/agents" => Some(*call),
+            _ => None,
+        })
+        .expect("the configs are read");
+    s.apply(client::ws::Output::Reply { call: read, result: Ok(Some(json!({ "revision": 1, "value": { "_version": 1, "data": [] } }))) });
+}
+
+fn agent_writes(s: &State) -> Vec<Value> {
+    s.sync
+        .sent
+        .iter()
+        .filter_map(|c| match c {
+            Command::Call { kind: WsRequestType::StoreWrite, payload, .. } if payload["key"] == "shared/lww/acp/agents" => Some(payload.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn codex_ready_catalog() -> Value {
+    json!({
+        "host": { "os": "linux", "arch": "x86_64", "runtimes": {} },
+        "agents": [{ "id": "codex-acp", "name": "Codex", "status": "ready",
+                     "distribution": { "npx": { "package": "@zed-industries/codex-acp" } } }],
+    })
+}
+
+/// `AgentSetupRow.tsx:152`: Codex and Antigravity sign in through their saved launch config,
+/// so a catalog-only Codex is saved before its sign-in dialog opens.
+#[test]
+fn sign_in_saves_a_catalog_only_codex_before_its_dialog_opens() {
+    let mut s = on_agents_step();
+    agents_read_empty(&mut s);
+    s.acp_catalog_fetched(Ok(codex_ready_catalog()));
+    s.account_group_mut(Provider::Codex).snapshot = Some(json!({ "defaultAccountId": "c1", "accounts": [{ "id": "c1", "name": "Home", "signedIn": false }] }));
+    let mut rt = runtime(s);
+    assert!(rt.state.composer.agents.is_empty());
+    tap(&mut rt, "onboarding-agent-action-codex-acp");
+    assert!(rt.state.composer.agents.iter().any(|a| a.id == "acp-registry:codex-acp"), "the config is saved first");
+    assert_eq!(agent_writes(&rt.state).len(), 1);
+    assert!(rt.state.accounts_ui.sign_in.is_some(), "then the Codex sign-in opens");
+}
+
+/// `land-onboarding.ts`: the chosen agent is saved and remembered before the launcher opens.
+#[test]
+fn landing_saves_and_remembers_a_catalog_only_pick() {
+    let mut s = on_agents_step();
+    agents_read_empty(&mut s);
+    s.acp_catalog_fetched(Ok(codex_ready_catalog()));
+    let codex = s.account_group_mut(Provider::Codex);
+    codex.loading = false;
+    codex.snapshot = Some(json!({ "defaultAccountId": "c1", "accounts": [{ "id": "c1", "name": "Home", "signedIn": true }] }));
+    let mut rt = runtime(s);
+    assert!(shows(&rt, "Continue with Codex"));
+    tap(&mut rt, "onboarding-continue");
+    assert_eq!(rt.state.first_run.step, 2);
+    rt.update_if(|s, _| {
+        s.finish_onboarding(None);
+        true
+    });
+    assert!(rt.state.composer.agents.iter().any(|a| a.id == "acp-registry:codex-acp"), "the pick is saved");
+    assert_eq!(rt.state.composer.picked.as_deref(), Some("acp-registry:codex-acp"), "and remembered for new chats");
+    let remembered = rt.state.sync.sent.iter().any(|c| {
+        matches!(c, Command::Call { kind: WsRequestType::StoreWrite, payload, .. }
+            if payload["key"].as_str().is_some_and(|k| k.ends_with("agents/last-selected")) && payload.to_string().contains("acp-registry:codex-acp"))
+    });
+    assert!(remembered, "agents/last-selected names the pick");
+}
+
+/// A Codex sign-in started from the agents step can ask for a browser or device-code step;
+/// that prompt draws over onboarding, as `BrowserAuthDialogHost` does outside the router.
+#[test]
+fn an_agent_sign_in_prompt_draws_over_onboarding() {
+    let mut s = on_agents_step();
+    s.chat.acp.pending_sign_in.insert("agent-1".into(), json!({ "kind": "browser", "url": "https://login.example/a" }));
+    let rt = runtime(s);
+    assert!(present(&rt, "onboarding-agents"));
+    assert!(present(&rt, "browser-body"), "the sign-in prompt shows over the step");
+}

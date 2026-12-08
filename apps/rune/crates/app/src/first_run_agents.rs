@@ -120,9 +120,13 @@ impl State {
                 self.command(WsRequestType::InstallAcpAgent, json!({ "agentId": agent_id }), Pending::Agents(AgentsCall::Onboarding(agent_id.to_owned())));
             }
             Action::SignIn => {
-                if let Some(target) = self.onboarding_account(agent_id) {
-                    self.accounts_sign_in(target);
+                let Some(target) = self.onboarding_account(agent_id) else { return };
+                // Codex and Antigravity sign in through their saved launch config
+                // (`saveSupportedAgentConfig` in `AgentSetupRow`); a failed save stops here.
+                if target.provider != Provider::Claude && !self.onboarding_save_config(agent_id, true) {
+                    return;
                 }
+                self.accounts_sign_in(target);
             }
             Action::GetRuntime(runtime) => {
                 if tx.open_url(runtime.help_url()).is_err() {
@@ -136,6 +140,33 @@ impl State {
                 }
             }
         }
+    }
+
+    /// `saveSupportedAgentConfig`: saves a ready entry's catalog-only config to `acp/agents`
+    /// (optimistic, rolled back if the write fails). True when the config is saved now.
+    fn onboarding_save_config(&mut self, agent_id: &str, sign_in: bool) -> bool {
+        let Some(entry) = self.onboarding_entries().into_iter().find(|e| e.id == agent_id) else { return false };
+        let Some(config) = entry.config else { return true };
+        if self.composer.agents.iter().any(|a| a.id == config.id) {
+            return true;
+        }
+        let next = crate::settings_agents::upsert_for_dialog(&self.raw_agents(), config.to_save_value());
+        self.agents_save(crate::settings_agents::Save::Onboarding { name: entry.agent_name, sign_in }, next);
+        self.composer.agents.iter().any(|a| a.id == config.id)
+    }
+
+    /// `landOnboarding`: the chosen agent is saved and remembered for new chats before the
+    /// launcher opens. A failed save is logged and does not hold the user in onboarding.
+    pub(crate) fn onboarding_land_agent(&mut self) {
+        let Some(picked) = self.first_run.agent.clone() else { return };
+        let Some(entry) = self.onboarding_entries().into_iter().find(|e| rules::serves(e, &picked)) else { return };
+        if !self.onboarding_save_config(&entry.id, false) {
+            return;
+        }
+        let id = entry.config.as_ref().map_or(entry.config_id.clone(), |c| c.id.clone());
+        self.composer.picked = Some(id.clone());
+        let key = "agents/last-selected";
+        self.write(key, json!({ "agentId": id, "mode": "acp" }), Pending::Write(key.to_owned()));
     }
 
     /// An install from a row answered: the catalog reads again, so the row turns ready.
