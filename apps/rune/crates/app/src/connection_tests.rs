@@ -60,6 +60,28 @@ fn a_short_reconnect_keeps_the_healthy_lamp() {
 }
 
 #[test]
+fn the_lamp_wakes_at_the_earlier_grace() {
+    let mut book = connection::Book::default();
+    book.note_control(&Status::Live, 0.0);
+    book.note_terminal(&Status::Live, 0.0);
+    book.note_terminal(
+        &Status::Reconnecting {
+            tries: 1,
+            delay_s: 1.0,
+        },
+        1.0,
+    );
+    book.note_control(
+        &Status::Reconnecting {
+            tries: 1,
+            delay_s: 1.0,
+        },
+        1.5,
+    );
+    assert_eq!(book.next_wake(1.6), Some(2.0), "the terminal grace ends first");
+}
+
+#[test]
 fn an_unknown_terminal_channel_counts_as_connected() {
     let book = connection::Book::default();
     assert_eq!(book.shown(0.0).1, Channel::Connected);

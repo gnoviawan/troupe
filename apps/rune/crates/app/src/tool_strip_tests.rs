@@ -78,6 +78,23 @@ fn the_web_strip_shows_the_lamp_and_hides_the_browser_button() {
 }
 
 #[test]
+fn a_pending_shell_list_keeps_the_saved_shell() {
+    let mut s = crate::tests::loaded();
+    s.settings
+        .settings
+        .insert("defaultShell".into(), serde_json::json!("/bin/zsh"));
+    s.settings_ui.shells_loading = true;
+    s.settings_ui.shells = None;
+    assert_eq!(tool_strip::preferred_shell(&s).as_deref(), Some("/bin/zsh"));
+    s.settings_ui.shells_loading = false;
+    s.settings_ui.shells_failed = true;
+    assert_eq!(tool_strip::preferred_shell(&s).as_deref(), Some("/bin/zsh"));
+    s.settings_ui.shells_failed = false;
+    s.settings_ui.shells = Some(vec![]);
+    assert_eq!(tool_strip::preferred_shell(&s), None);
+}
+
+#[test]
 fn the_shell_menu_says_default_where_a_reader_can_hear_it() {
     let mut rt = runtime_at((1280.0, 800.0));
     rt.update(|s, _| {

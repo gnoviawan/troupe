@@ -65,14 +65,7 @@ pub(crate) fn shell_rows(s: &State) -> ShellRows {
     if list.is_empty() {
         return ShellRows::Empty;
     }
-    let preferred = s
-        .active_project()
-        .and_then(|p| p.client.default_shell.clone())
-        .filter(|shell| !shell.is_empty())
-        .or_else(|| {
-            let stored = s.settings.get("defaultShell").as_str().unwrap_or("");
-            (!stored.is_empty()).then(|| stored.to_owned())
-        });
+    let preferred = saved_shell_path(s);
     let host_default = s.settings_ui.shells_default.clone();
     let default_path = list
         .iter()
@@ -102,6 +95,27 @@ fn display(shell: &Shell) -> String {
         shell.name.clone()
     } else {
         shell.display_name.clone()
+    }
+}
+
+/// The project shell, else the app shell. Empty strings count as unset.
+fn saved_shell_path(s: &State) -> Option<String> {
+    s.active_project()
+        .and_then(|p| p.client.default_shell.clone())
+        .filter(|shell| !shell.is_empty())
+        .or_else(|| {
+            let stored = s.settings.get("defaultShell").as_str().unwrap_or("");
+            (!stored.is_empty()).then(|| stored.to_owned())
+        })
+}
+
+/// The shell a new terminal uses. A pending or failed `/shells` read still
+/// keeps the saved preference. An empty detected list does not.
+pub(crate) fn preferred_shell(s: &State) -> Option<String> {
+    match shell_rows(s) {
+        ShellRows::Found { default_path, .. } => default_path,
+        ShellRows::Detecting | ShellRows::Failed => saved_shell_path(s),
+        ShellRows::Empty => None,
     }
 }
 
@@ -142,10 +156,7 @@ impl State {
     }
 
     fn strip_default_shell(&self) -> Option<String> {
-        match shell_rows(self) {
-            ShellRows::Found { default_path, .. } => default_path,
-            _ => None,
-        }
+        preferred_shell(self)
     }
 }
 

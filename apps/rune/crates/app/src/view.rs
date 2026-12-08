@@ -121,7 +121,6 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     crate::keys::build(s, t, window.1, layer);
     crate::term_menu::build(s, t, layer);
     crate::tool_strip::menu(s, t, layer);
-    crate::link_open::menu(s, t, layer);
     crate::term_close::build(s, t, phone, layer);
     crate::command_history::build(s, t, phone, window.1, layer);
     crate::git_view::dialogs(s, t, layer);
@@ -136,6 +135,8 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     crate::ssh_view::dialogs(s, t, layer);
     crate::bug_report::build(s, t, phone, layer);
     crate::whats_new::build(s, t, layer);
+    // After the What's New scrim, so a right-click on a release-note link is selectable.
+    crate::link_open::menu(s, t, layer);
     s.browser_layer(t, layer);
     ui::canvas::view::unmount_confirms(s, |s: &State| &s.canvases, |s: &mut State| &mut s.canvases, t, layer);
     // An overlay on the layer covers the workspace (`useInterfaceOverlayOpen`), and so does a

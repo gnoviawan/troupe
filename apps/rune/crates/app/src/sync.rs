@@ -244,6 +244,7 @@ impl State {
             self.new_project_link_replaced();
         }
         self.host = Some(host);
+        self.reset_host_probe();
         self.whats_new_start();
         self.begin();
         self.link_previews_tick();

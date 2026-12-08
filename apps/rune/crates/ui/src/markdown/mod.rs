@@ -281,7 +281,9 @@ pub(crate) fn markdown<S: 'static>(t: &'static Tokens, src: String, streaming: b
         .images(move |src| images(chips::image_source(src)))
         .highlighter(highlighter());
     if let Some(secondary) = hooks.on_link_secondary.clone() {
-        md = md.on_link_secondary(move |s: &mut S, url: &str, at, tx: &mut rune::Tx| secondary(s, url, at, tx));
+        md = md.on_link_secondary(move |s: &mut S, url: &str, at, tx: &mut rune::Tx| {
+            secondary(s, url.strip_prefix(EXPLICIT_SCHEME).unwrap_or(url), at, tx)
+        });
     }
     if let Some(media) = hooks.chat_media.clone() {
         let images = hooks.images.clone();

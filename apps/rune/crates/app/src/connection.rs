@@ -201,12 +201,13 @@ impl Book {
         worst(control, terminal) == Channel::HostOffline
     }
 
-    fn next_wake(&self, now: f64) -> Option<f64> {
+    pub(crate) fn next_wake(&self, now: f64) -> Option<f64> {
         let grace = [self.control.hold, self.terminal.hold]
             .into_iter()
             .flatten()
             .map(|(_, until)| until)
-            .find(|until| *until > now);
+            .filter(|until| *until > now)
+            .reduce(f64::min);
         match (grace, self.probe_due.filter(|due| *due > now)) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
@@ -238,15 +239,21 @@ impl State {
         (changed, self.connection.next_wake(now))
     }
 
-    /// The lamp's press while the host is offline: ask `/health` now.
+    /// The lamp's press while the host is offline. Starts the link again, which
+    /// races saved routes when this device has them. A press does not clear an
+    /// in-flight `/health` probe or start a second one.
     pub(crate) fn retry_host_offline(&mut self) {
         if !self.connection.host_offline(self.now) {
             return;
         }
         log::info!("[connection] retrying a host that is offline");
+        self.retry_offline_channels();
+    }
+
+    /// A replaced link drops the previous probe. The new link arms its own.
+    pub(crate) fn reset_host_probe(&mut self) {
         self.connection.probing = false;
-        self.connection.probe_due = Some(self.now);
-        self.probe_host();
+        self.connection.probe_due = None;
     }
 
     fn probe_host(&mut self) {

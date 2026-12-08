@@ -23,6 +23,14 @@ fn a_link_keeps_its_http_url_and_a_bare_local_host() {
     assert_eq!(browsable_url("package.json"), None);
     assert_eq!(browsable_url("mailto:hi@example.com"), None);
     assert_eq!(browsable_url("v1.2"), None);
+    assert_eq!(
+        browsable_url("https://example.com/wiki/Function_(mathematics)"),
+        Some("https://example.com/wiki/Function_(mathematics)".into())
+    );
+    assert_eq!(
+        browsable_url("https://example.com/a;"),
+        Some("https://example.com/a;".into())
+    );
 }
 
 #[test]
@@ -57,6 +65,16 @@ fn a_terminal_url_follows_open_links_in_and_does_not_ask() {
             .next()
             .map(|tab| tab.url.clone());
         assert_eq!(url.as_deref(), Some("https://example.com/b"));
+        troupe.update(|s, tx| s.open_terminal_url("https://example.com/a;", tx));
+        let kept = troupe
+            .state
+            .browser
+            .session
+            .tabs
+            .values()
+            .map(|tab| tab.url.clone())
+            .find(|url| url.contains(';'));
+        assert_eq!(kept.as_deref(), Some("https://example.com/a;"));
     } else {
         assert!(troupe.state.browser.session.tabs.is_empty(), "the web client has no Troupe browser");
         assert_eq!(troupe.take_url_requests(), vec!["https://example.com/b".to_owned()]);

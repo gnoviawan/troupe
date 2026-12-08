@@ -22,7 +22,9 @@ pub(crate) fn browsable_url(text: &str) -> Option<String> {
     if trimmed.is_empty() {
         return None;
     }
-    url_from(&sanitize(trimmed)).or_else(|| url_from(trimmed))
+    // A destination that already parses keeps path punctuation such as `)`.
+    // Sanitize only when the raw text does not parse (a wrapper or a sentence mark).
+    url_from(trimmed).or_else(|| url_from(&sanitize(trimmed)))
 }
 
 fn sanitize(value: &str) -> String {
