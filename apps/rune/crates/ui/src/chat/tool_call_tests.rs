@@ -205,4 +205,27 @@ mod drawn {
         let (rt, _) = draw(ask("completed", json!("{\"answers\":[],\"free_text\":null,\"cancelled\":true}")), None, None, false);
         assert!(texts(&rt).contains(&"Dismissed".to_owned()), "{:?}", texts(&rt));
     }
+
+    /// #2473: the card itself pretty-prints an MCP tool's JSON result once open (not only the
+    /// pure helper), from a text block and from the raw output; a command's JSON output stays
+    /// as printed.
+    #[test]
+    fn an_open_card_draws_its_json_result_pretty_printed() {
+        let pretty = "{\n  \"agents\": [\n    {\n      \"id\": \"codex\"\n    }\n  ]\n}";
+        let block = json!({ "toolCallId": "x", "kind": "other", "title": "troupe: subagent_list_agents", "status": "completed", "content": [
+            { "type": "content", "content": { "type": "text", "text": "{\"agents\":[{\"id\":\"codex\"}]}" } }
+        ] });
+        let (rt, _) = draw(block.clone(), None, None, true);
+        assert!(texts(&rt).iter().any(|t| t == pretty), "text block: {:?}", texts(&rt));
+        let (rt, _) = draw(block, None, None, false);
+        assert!(!texts(&rt).iter().any(|t| t.contains("codex")), "a closed card draws no result: {:?}", texts(&rt));
+        let raw = json!({ "toolCallId": "x", "kind": "other", "title": "troupe: subagent_list_agents", "status": "completed", "rawOutput": "{\"agents\":[{\"id\":\"codex\"}]}" });
+        let (rt, _) = draw(raw, None, None, true);
+        assert!(texts(&rt).iter().any(|t| t == pretty), "raw output: {:?}", texts(&rt));
+        let run = json!({ "toolCallId": "x", "kind": "execute", "title": "Run", "status": "completed", "content": [
+            { "type": "content", "content": { "type": "text", "text": "{\"a\":1}" } }
+        ] });
+        let (rt, _) = draw(run, None, None, true);
+        assert!(texts(&rt).iter().any(|t| t == "{\"a\":1}"), "command output: {:?}", texts(&rt));
+    }
 }

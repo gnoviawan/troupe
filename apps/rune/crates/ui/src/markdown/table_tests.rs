@@ -120,6 +120,15 @@ fn table_download_keeps_empty_single_column_rows() {
     assert_eq!(super::table::table_markdown(body), "| H |\n| --- |\n|  |\n| v |");
 }
 
+/// #2479: `&#10;` is a newline in the cell's text node, which Streamdown's `textContent` keeps
+/// inside its cell; it must not end the row and drop the cells after it.
+#[test]
+fn a_newline_entity_in_a_cell_stays_in_its_cell() {
+    let src = "| A | B | C |\n| --- | --- | --- |\n| one&#10;two | x | y |\n";
+    assert_eq!(super::table::table_csv(src), "\u{FEFF}A,B,C\n\"one\ntwo\",x,y");
+    assert_eq!(super::table::table_markdown(src), "| A | B | C |\n| --- | --- | --- |\n| one<br>two | x | y |");
+}
+
 #[test]
 fn a_tab_inside_a_cells_code_stays_in_its_cell() {
     let src = "| A | B |\n| --- | --- |\n| `x\ty` | z |\n";

@@ -16,6 +16,34 @@ use crate::type_::sans;
 /// The overlay key the viewer opens under.
 pub const LIGHTBOX: &str = "image-lightbox";
 
+/// From this width Previous and Next show (`NAV_BUTTON_CLASS`'s `hidden sm:flex`).
+const NAV_MIN_WIDTH: f32 = 640.0;
+
+/// How far a mostly horizontal drag travels before it pages, in points.
+const SWIPE_DISTANCE: f32 = 48.0;
+
+/// The page a finished drag turns to: -1, +1, or 0 for a short, mostly vertical or
+/// cancelled drag. A swipe left shows the next image, as React's scroll-snap track does.
+fn swipe_step(d: &rune::Drag) -> isize {
+    if d.phase != rune::Phase::Up || d.cancelled() || d.dx.abs() < SWIPE_DISTANCE || d.dx.abs() <= d.dy.abs() {
+        return 0;
+    }
+    if d.dx < 0.0 { 1 } else { -1 }
+}
+
+/// `e` paging on a horizontal swipe; a drag past the click slop is not a press, so a swipe
+/// that starts beside the image does not close the viewer.
+fn swipeable<S: 'static>(e: El, step: &Rc<dyn Fn(&mut S, isize)>) -> El {
+    let step = step.clone();
+    e.on_drag(move |s: &mut S, d: &mut rune::Drag, _tx: &mut rune::Tx| {
+        let delta = swipe_step(d);
+        if delta != 0 {
+            log::info!("[chat] image viewer swiped");
+            step(s, delta);
+        }
+    })
+}
+
 /// What the viewer's controls do.
 pub struct Actions<S> {
     pub close: Rc<dyn Fn(&mut S)>,
@@ -85,7 +113,7 @@ pub fn view<S: 'static>(t: &'static Tokens, lightbox: &Lightbox, picture: Option
         .child(round(t, "image-lightbox-download", &i::DOWNLOAD, format!("Download {}", media_file_name(current))).on_press_tx(move |s: &mut S, tx: &mut rune::Tx| download(s, tx)));
     let backdrop_close = actions.close.clone();
     // A press on the slide beside the image closes the viewer, as React's slide `onClick` does.
-    let mut slide = el().key("image-lightbox-slide").absolute(0.0, 0.0).w_full().h_full().on_press(move |s: &mut S| backdrop_close(s)).a11y_hidden();
+    let mut slide = swipeable(el().key("image-lightbox-slide").absolute(0.0, 0.0).w_full().h_full().on_press(move |s: &mut S| backdrop_close(s)).a11y_hidden(), &actions.step);
     slide = slide.role("presentation");
     let mut middle = el().key("image-lightbox-stage").w_full().grow(1.0).min_h(0.0).child(slide);
     if let Some(picture) = picture.filter(|p| p.is_ready() && p.error().is_none()) {
@@ -101,9 +129,13 @@ pub fn view<S: 'static>(t: &'static Tokens, lightbox: &Lightbox, picture: Option
             .aspect_fit(w.max(1) as f32 / h.max(1) as f32)
             .pixels_fit(picture.pixels(), SurfaceFit::Fill)
             .on_press(|_: &mut S| {});
+        let image = swipeable(image, &actions.step);
         middle = middle.child(col().absolute(0.0, 0.0).w_full().h_full().px(16.0).items_center().justify_center().child(image.role("image")));
     }
-    if lightbox.images.len() > 1 {
+    // Below 640 points the phone pages by swipe alone; the width is the dialog's last layout,
+    // hidden until it has one (React's mobile-first `hidden sm:flex`).
+    let wide = rune::memo::layout_with(&format!("{LIGHTBOX}-dialog"), |r| r[2] >= NAV_MIN_WIDTH).unwrap_or(false);
+    if lightbox.images.len() > 1 && wide {
         middle = middle.child(nav(t, false, lightbox.has_prev(), &actions)).child(nav(t, true, lightbox.has_next(), &actions));
     }
     let counter = lightbox.counter().unwrap_or_default();
@@ -139,3 +171,7 @@ pub fn view<S: 'static>(t: &'static Tokens, lightbox: &Lightbox, picture: Option
         .child(foot);
     layer.push(shut.surface(body));
 }
+
+#[cfg(test)]
+#[path = "lightbox_tests.rs"]
+mod tests;

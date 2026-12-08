@@ -210,6 +210,37 @@ describe('buildTimeline', () => {
       'termul-subagent:run-c'
     ])
   })
+
+  // #2473: the host's card can arrive before the agent's call settles with its run id, and a
+  // launch still in progress has no run id yet, so it stays beside an announced card.
+  it('folds a subagent_start whose host card arrived first, and keeps a running launch', () => {
+    const start = (
+      id: string,
+      ts: number,
+      seq: number,
+      run: string,
+      status: ToolCall['status']
+    ): ToolCall => ({
+      ...tool(id, ts, seq),
+      title: 'mcp__troupe__subagent_start',
+      status,
+      rawOutput:
+        status === 'completed'
+          ? [{ type: 'text', text: JSON.stringify({ subagentId: run, state: 'running' }) }]
+          : undefined
+    })
+    const tools = [
+      tool('termul-subagent:run-a', 10, 1),
+      start('start-a', 11, 2, 'run-a', 'completed'),
+      tool('termul-subagent:run-b', 12, 3),
+      start('start-b', 13, 4, 'run-b', 'in_progress')
+    ]
+    expect(buildTimeline([], tools).map(timelineItemId)).toEqual([
+      'termul-subagent:run-a',
+      'termul-subagent:run-b',
+      'start-b'
+    ])
+  })
 })
 
 describe('consolidateThoughtGroups', () => {

@@ -8,7 +8,7 @@
 //!
 //! The bytes of reads and fetches stay with their picture so Download saves them as shown.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -35,22 +35,96 @@ pub struct ChatImages {
     wanted: RefCell<BTreeSet<String>>,
     /// Keys whose read or fetch is on its way.
     reading: RefCell<BTreeSet<String>>,
+    /// The most the kept pictures may cost, in bytes.
+    budget: usize,
+    /// The frame each kept key was last drawn (or loaded) in, for least-recently-drawn trims.
+    used: RefCell<HashMap<String, u64>>,
+    /// The frame `trim` ends next.
+    frame: Cell<u64>,
+    /// Whether a picture was drawn since the last `trim`: a poll with no view in between
+    /// ends no frame, so what is on screen never reads as stale.
+    drawn: Cell<bool>,
 }
+
+/// How much the chat keeps of pictures it is not drawing: encoded bytes plus decoded RGBA.
+pub const IMAGE_CACHE_BUDGET: usize = 192 * 1024 * 1024;
 
 impl ChatImages {
     pub fn new(wake: Waker) -> Rc<Self> {
+        Self::with_budget(wake, IMAGE_CACHE_BUDGET)
+    }
+
+    /// A store that keeps pictures costing up to `budget` bytes.
+    pub fn with_budget(wake: Waker, budget: usize) -> Rc<Self> {
         Rc::new(ChatImages {
             cache: ImageCache::new(wake),
             seen: RefCell::default(),
             bytes: RefCell::default(),
             wanted: RefCell::default(),
             reading: RefCell::default(),
+            budget,
+            used: RefCell::default(),
+            frame: Cell::new(0),
+            drawn: Cell::new(false),
         })
+    }
+
+    fn touch(&self, key: &str) {
+        let frame = self.frame.get();
+        self.drawn.set(true);
+        let mut used = self.used.borrow_mut();
+        match used.get_mut(key) {
+            Some(at) => *at = frame,
+            None => {
+                used.insert(key.to_owned(), frame);
+            }
+        }
+    }
+
+    /// What `key`'s picture costs: its kept bytes (or its `data:` key) and its decoded RGBA.
+    fn cost(&self, key: &str) -> usize {
+        let encoded = self.bytes.borrow().get(key).map_or(key.len(), |b| b.len());
+        let decoded = self.seen.borrow().get(key).and_then(|i| i.as_ref().and_then(Image::size)).map_or(0, |[w, h]| w as usize * h as usize * 4);
+        encoded + decoded
+    }
+
+    /// Ends a frame: drops the least recently drawn pictures while the kept ones cost more
+    /// than the budget. A picture drawn this frame stays; a dropped one is read again when
+    /// it is next drawn (#2468).
+    pub fn trim(&self) {
+        if !self.drawn.replace(false) {
+            return;
+        }
+        let frame = self.frame.get();
+        self.frame.set(frame + 1);
+        let mut total: usize = self.seen.borrow().keys().map(|k| self.cost(k)).sum();
+        if total <= self.budget {
+            return;
+        }
+        let seen = self.seen.borrow();
+        let mut stale: Vec<(u64, String)> = self.used.borrow().iter().filter(|(k, at)| **at < frame && seen.contains_key(*k)).map(|(k, at)| (*at, k.clone())).collect();
+        drop(seen);
+        stale.sort();
+        let mut dropped = 0usize;
+        for (_, key) in stale {
+            if total <= self.budget {
+                break;
+            }
+            total = total.saturating_sub(self.cost(&key));
+            self.seen.borrow_mut().remove(&key);
+            self.bytes.borrow_mut().remove(&key);
+            self.used.borrow_mut().remove(&key);
+            dropped += 1;
+        }
+        if dropped > 0 {
+            log::info!("[chat] dropped {dropped} cached chat image(s) over the cache budget");
+        }
     }
 
     /// The picture for the source key `src`, decoded once per source; None while a read is on
     /// its way and for a source that has none.
     pub fn get(&self, src: &str) -> Option<Image> {
+        self.touch(src);
         if let Some(found) = self.seen.borrow().get(src) {
             return found.clone();
         }
@@ -102,6 +176,7 @@ impl ChatImages {
             self.cache.load(shared)
         });
         self.seen.borrow_mut().insert(key.to_owned(), image);
+        self.touch(key);
         true
     }
 

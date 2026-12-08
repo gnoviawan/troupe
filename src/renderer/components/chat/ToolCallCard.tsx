@@ -1,5 +1,5 @@
 import { motion, useReducedMotion } from 'framer-motion'
-import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import {
   AlertCircle,
@@ -202,6 +202,54 @@ function readLanguage(toolCall: ToolCall): string | undefined {
   const path = toolCallPath(toolCall)
   return path ? resolveDiffLanguage(path) : undefined
 }
+
+interface ToolCallDetailProps {
+  detailItems: ToolCallContent[]
+  resultText: string
+  terminalOutput: string
+  terminalExitCode: number | undefined
+  language?: string
+  stream: { terminalOutput?: string; terminalExitCode?: number | null }
+  jsonResults: boolean
+}
+
+/**
+ * The open card's result body. Its own component, so a collapsed card never renders it
+ * (`CollapseExpandMotion` mounts it only while open) and never pretty-prints a JSON result
+ * it is not showing; the formatted text is memoized across re-renders while open (#2473).
+ */
+const ToolCallDetail = memo(function ToolCallDetail({
+  detailItems,
+  resultText,
+  terminalOutput,
+  terminalExitCode,
+  language,
+  stream,
+  jsonResults
+}: ToolCallDetailProps): React.JSX.Element {
+  const resultBody = useMemo(
+    () => (resultText ? ((jsonResults ? prettyJsonResult(resultText) : null) ?? resultText) : null),
+    [resultText, jsonResults]
+  )
+  return (
+    <div className="ml-4 flex flex-col gap-1.5 border-l border-border/50 px-2 pb-2 pt-1.5">
+      {detailItems.length > 0 ? (
+        detailItems.map((item, i) => renderContentItem(item, i, language, stream, jsonResults))
+      ) : resultBody ? (
+        <ResultBlock text={resultBody} language={language} />
+      ) : terminalOutput ? (
+        <ResultBlock
+          text={
+            terminalExitCode === undefined
+              ? terminalOutput
+              : `${terminalOutput}\nexit ${terminalExitCode}`
+          }
+          language={language}
+        />
+      ) : null}
+    </div>
+  )
+})
 
 interface ToolCallCardProps {
   toolCall: ToolCall
@@ -481,27 +529,15 @@ function ToolCallCardComponent({
           )}
           {hasDetail && (
             <CollapseExpandMotion open={open} motion="chat">
-              <div className="ml-4 flex flex-col gap-1.5 border-l border-border/50 px-2 pb-2 pt-1.5">
-                {detailItems.length > 0 ? (
-                  detailItems.map((item, i) =>
-                    renderContentItem(item, i, language, stream, jsonResults)
-                  )
-                ) : resultText ? (
-                  <ResultBlock
-                    text={(jsonResults ? prettyJsonResult(resultText) : null) ?? resultText}
-                    language={language}
-                  />
-                ) : terminalOutput ? (
-                  <ResultBlock
-                    text={
-                      terminalExitCode === undefined
-                        ? terminalOutput
-                        : `${terminalOutput}\nexit ${terminalExitCode}`
-                    }
-                    language={language}
-                  />
-                ) : null}
-              </div>
+              <ToolCallDetail
+                detailItems={detailItems}
+                resultText={resultText}
+                terminalOutput={terminalOutput}
+                terminalExitCode={terminalExitCode}
+                language={language}
+                stream={stream}
+                jsonResults={jsonResults}
+              />
             </CollapseExpandMotion>
           )}
         </div>

@@ -111,3 +111,7 @@ pub fn subagent_start_run_id(tool: &Object) -> Option<String> {
 pub fn subagent_dispatch_id(run_id: &str) -> String {
     format!("termul-subagent:{run_id}")
 }
+
+#[cfg(test)]
+#[path = "tool_results_tests.rs"]
+mod tests;

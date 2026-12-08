@@ -72,6 +72,9 @@ impl State {
     /// Starts the reads and fetches the chat's pictures asked for since the last poll.
     pub(crate) fn pump_chat_images(&mut self) {
         let Some(store) = self.chat.images.clone() else { return };
+        // Each poll ends a frame of the chat's pictures: drop the least recently drawn over
+        // the cache budget (#2468).
+        store.trim();
         let wanted = store.take_wanted();
         if wanted.files.is_empty() && wanted.web.is_empty() {
             return;

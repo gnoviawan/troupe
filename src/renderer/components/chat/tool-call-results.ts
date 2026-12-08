@@ -66,9 +66,13 @@ function findIn<T>(value: unknown, accept: (obj: Json) => T | null, depth: numbe
 
 /** The tool's JSON result: its text content first, then its raw output. */
 function findResult<T>(toolCall: ToolCall, accept: (obj: Json) => T | null): T | null {
-  for (const item of toolCall.content ?? []) {
-    if (item.type !== 'content') continue
-    const block = (item as { content?: { type?: string; text?: unknown } }).content
+  // A malformed update can carry a non-array `content` or `null` items; skip them and fall
+  // back to `rawOutput`, as Rust `tool_results.rs` does.
+  const content: unknown[] = Array.isArray(toolCall.content) ? toolCall.content : []
+  for (const item of content) {
+    if (!item || typeof item !== 'object') continue
+    if ((item as { type?: unknown }).type !== 'content') continue
+    const block = (item as { content?: { type?: string; text?: unknown } | null }).content
     if (block?.type !== 'text' || typeof block.text !== 'string') continue
     const obj = parseObject(block.text)
     const found = obj ? accept(obj) : null
