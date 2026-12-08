@@ -54,6 +54,7 @@ const FORM = [
 
 describe('ElicitationPrompt', () => {
   beforeEach(() => {
+    Element.prototype.scrollIntoView ??= () => {}
     mobileRef.current = false
     respondElicitation.mockReset().mockResolvedValue(undefined)
     toastError.mockReset()
@@ -267,7 +268,8 @@ describe('ElicitationPrompt', () => {
       expect(screen.getByRole('combobox')).toHaveFocus()
       expect(respondElicitation).not.toHaveBeenCalled()
 
-      fireEvent.change(screen.getByRole('combobox'), { target: { value: 'eu' } })
+      fireEvent.keyDown(screen.getByRole('combobox'), { key: 'ArrowDown' })
+      fireEvent.click(screen.getByRole('option', { name: 'eu' }))
       fireEvent.click(screen.getByRole('button', { name: 'Submit' }))
 
       expect(screen.queryByRole('alert')).not.toBeInTheDocument()
@@ -327,7 +329,8 @@ describe('ElicitationPrompt', () => {
     it('submits a valid form once, with the entered content', () => {
       render(<ElicitationPrompt request={request(FORM)} />)
       fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Release' } })
-      fireEvent.change(screen.getByRole('combobox'), { target: { value: 'us' } })
+      fireEvent.keyDown(screen.getByRole('combobox'), { key: 'ArrowDown' })
+      fireEvent.click(screen.getByRole('option', { name: 'us' }))
       fireEvent.click(screen.getByRole('switch'))
       fireEvent.click(screen.getByRole('button', { name: 'Submit' }))
 
@@ -511,6 +514,132 @@ describe('ElicitationPrompt', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Submit' }))
 
       expect(respondElicitation).toHaveBeenCalledWith('el-1', 'accept', { q0: 'Blue' })
+    })
+  })
+
+  describe('long option wrapping (#1873)', () => {
+    const LONG_LABEL =
+      'Use the incremental workspace-scoped migration pipeline with automatic rollback checkpoints'
+    const LONG_DESC =
+      'Preserves live terminal sessions and validates every narrow viewport breakpoint before promoting changes'
+
+    it('renders enum fields with a bounded-width Radix Select whose options wrap instead of a native select', () => {
+      render(
+        <ElicitationPrompt
+          request={request([
+            field('strategy', 'enum', {
+              required: true,
+              options: [
+                { value: 'fast', label: 'Fast path' },
+                { value: 'safe', label: LONG_LABEL, description: LONG_DESC }
+              ]
+            })
+          ])}
+        />
+      )
+
+      const trigger = screen.getByRole('combobox')
+      expect(trigger.tagName).not.toBe('SELECT')
+
+      fireEvent.keyDown(trigger, { key: 'ArrowDown' })
+      const listbox = screen.getByRole('listbox')
+      const content = listbox.closest('[data-radix-popper-content-wrapper]')?.firstElementChild
+      expect(content).toHaveClass(
+        'w-[var(--radix-select-trigger-width)]',
+        'max-w-[var(--radix-select-content-available-width)]'
+      )
+
+      const longOption = screen.getByRole('option', {
+        name: `${LONG_LABEL} — ${LONG_DESC}`
+      })
+      expect(longOption).toHaveClass('h-auto', 'items-start', 'whitespace-normal', 'break-words')
+
+      fireEvent.click(longOption)
+      fireEvent.click(screen.getByRole('button', { name: 'Submit' }))
+      expect(respondElicitation).toHaveBeenCalledWith('el-1', 'accept', { strategy: 'safe' })
+    })
+
+    it('constrains the Radix ItemText last-child span on SelectItem so unbroken URLs wrap', () => {
+      const unbrokenUrl =
+        'https://artifacts.internal.example.com/deployments/2026/12/07/workspace-scoped-migration-checkpoint-bundle.tar.gz'
+
+      render(
+        <ElicitationPrompt
+          request={request([
+            field('artifact', 'enum', {
+              options: [{ value: 'bundle', label: unbrokenUrl }]
+            })
+          ])}
+        />
+      )
+
+      fireEvent.keyDown(screen.getByRole('combobox'), { key: 'ArrowDown' })
+      const option = screen.getByRole('option', { name: unbrokenUrl })
+
+      expect(option).toHaveClass(
+        'whitespace-normal',
+        'break-words',
+        '[&>span:last-child]:min-w-0',
+        '[&>span:last-child]:flex-1'
+      )
+
+      const itemTextSpan = option.lastElementChild
+      expect(itemTextSpan?.tagName).toBe('SPAN')
+      expect(itemTextSpan).toHaveTextContent(unbrokenUrl)
+      // Radix SelectItemText strips className, so shrink constraints must live on the Item.
+      expect(itemTextSpan).not.toHaveClass('min-w-0')
+      expect(itemTextSpan).not.toHaveClass('flex-1')
+    })
+
+    it('lets the user clear a Radix Select enum back to Select and re-triggers required validation', () => {
+      render(
+        <ElicitationPrompt
+          request={request([
+            field('region', 'enum', {
+              required: true,
+              options: [
+                { value: 'eu', label: 'eu' },
+                { value: 'us', label: 'us' }
+              ]
+            })
+          ])}
+        />
+      )
+
+      const trigger = screen.getByRole('combobox')
+      expect(trigger).toHaveTextContent(/^Select$/)
+
+      fireEvent.keyDown(trigger, { key: 'ArrowDown' })
+      fireEvent.click(screen.getByRole('option', { name: 'eu' }))
+      expect(trigger).toHaveTextContent(/^eu$/)
+
+      fireEvent.keyDown(trigger, { key: 'ArrowDown' })
+      fireEvent.click(screen.getByRole('option', { name: 'Select' }))
+      expect(trigger).toHaveTextContent(/^Select$/)
+
+      fireEvent.click(screen.getByRole('button', { name: 'Submit' }))
+      expect(toastError).toHaveBeenCalledWith('region is required.')
+      expect(respondElicitation).not.toHaveBeenCalled()
+    })
+
+    it('wraps long multi-enum option labels and descriptions with top-aligned checkboxes', () => {
+      render(
+        <ElicitationPrompt
+          request={request([
+            field('checks', 'multi-enum', {
+              options: [{ value: 'migrate', label: LONG_LABEL, description: LONG_DESC }]
+            })
+          ])}
+        />
+      )
+
+      const checkbox = screen.getByRole('checkbox')
+      const row = checkbox.closest('label')
+      expect(row).toHaveClass('items-start')
+      expect(row).not.toHaveClass('items-center')
+      expect(checkbox).toHaveClass('shrink-0')
+      const textSpan = checkbox.nextElementSibling
+      expect(textSpan).toHaveClass('min-w-0', 'flex-1', 'break-words')
     })
   })
 })

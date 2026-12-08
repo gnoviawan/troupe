@@ -178,39 +178,48 @@ export function probeWebSocketRoute(
       } catch {
         return
       }
-      const isAuthChallengeEvent =
-        frame.type === 'authChallenge' &&
-        (WsEventTypeValues as readonly string[]).includes(String(frame.type))
-      if (isAuthChallengeEvent && !authenticateSent) {
-        const payload = frame.payload as Record<string, unknown> | undefined
-        if (!isPinnedAuthChallenge(payload, options.expectedHostId, options.expectedPublicSpki)) {
-          fail(new Error('route auth challenge did not match the pinned host identity'))
-          return
+      const frames =
+        frame.type === 'events' && Array.isArray(frame.events)
+          ? (frame.events as unknown[])
+          : [frame]
+      for (const item of frames) {
+        if (settled) return
+        if (!item || typeof item !== 'object') continue
+        const inner = item as Record<string, unknown>
+        const isAuthChallengeEvent =
+          inner.type === 'authChallenge' &&
+          (WsEventTypeValues as readonly string[]).includes(String(inner.type))
+        if (isAuthChallengeEvent && !authenticateSent) {
+          const payload = inner.payload as Record<string, unknown> | undefined
+          if (!isPinnedAuthChallenge(payload, options.expectedHostId, options.expectedPublicSpki)) {
+            fail(new Error('route auth challenge did not match the pinned host identity'))
+            return
+          }
+          challenge = payload
+          // The relay emits legacy `auth_required` beside the v2 challenge. Only
+          // the registry-validated, pinned challenge can produce an authenticated
+          // reply carrying the host identity, so it is the probe's trigger.
+          sendAuthenticate()
+          continue
         }
-        challenge = payload
-        // The relay emits legacy `auth_required` beside the v2 challenge. Only
-        // the registry-validated, pinned challenge can produce an authenticated
-        // reply carrying the host identity, so it is the probe's trigger.
-        sendAuthenticate()
-        return
-      }
-      if (frame.type === 'auth_required') {
-        return
-      }
-      if (typeof frame.id === 'string' && frame.id === authRequestId) {
-        if (frame.ok === true) finish(frame.payload)
-        else {
-          const err = frame.err as { message?: unknown; code?: unknown } | undefined
-          fail(
-            new AcpTransportError(
-              typeof err?.code === 'string' ? err.code : 'unauthorized',
-              typeof err?.message === 'string'
-                ? err.message
-                : typeof err?.code === 'string'
-                  ? err.code
-                  : 'route authenticate failed'
+        if (inner.type === 'auth_required') {
+          continue
+        }
+        if (typeof inner.id === 'string' && inner.id === authRequestId) {
+          if (inner.ok === true) finish(inner.payload)
+          else {
+            const err = inner.err as { message?: unknown; code?: unknown } | undefined
+            fail(
+              new AcpTransportError(
+                typeof err?.code === 'string' ? err.code : 'unauthorized',
+                typeof err?.message === 'string'
+                  ? err.message
+                  : typeof err?.code === 'string'
+                    ? err.code
+                    : 'route authenticate failed'
+              )
             )
-          )
+          }
         }
       }
     }

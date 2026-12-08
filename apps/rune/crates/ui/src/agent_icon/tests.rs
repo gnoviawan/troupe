@@ -243,3 +243,20 @@ fn repeat_renders_do_not_parse_again() {
     icons.view(t, invalid, 16.0, 2.0, t.colors.foreground, true);
     assert_eq!(parses(), rejected, "an invalid icon caches its rejection instead of reparsing every frame");
 }
+
+#[test]
+fn bundled_icons_resolve_and_sanitize() {
+    let catalog = AgentIconCatalog::new(&bundled_overrides());
+    for (id, name, raw) in data::BUNDLED {
+        assert!(sanitize_svg(raw).is_some(), "bundled icon for {id} must sanitize");
+        let got = resolve(&catalog, AgentIconInput { template_id: Some(id), ..AgentIconInput::default() });
+        assert_eq!(got.display_name, *name);
+        assert!(got.svg.is_some(), "bundled icon for {id} must resolve");
+    }
+    for id in ["bob", "hermes", "kimi-code", "kiro", "muse-code"] {
+        assert!(
+            data::BUNDLED.iter().any(|(entry_id, _, _)| *entry_id == id),
+            "expected {id} in Rune bundled agent icon table"
+        );
+    }
+}

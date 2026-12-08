@@ -492,6 +492,8 @@ describe('ElicitationPrompt question mode (GH-935)', () => {
     render(<ElicitationPrompt request={generic} />)
     expect(screen.queryByTestId('elicitation-questions')).not.toBeInTheDocument()
     // Generic enum select still uses option value/label objects (GH-935).
+    Element.prototype.scrollIntoView ??= () => {}
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'ArrowDown' })
     expect(screen.getByRole('option', { name: 'Red' })).toBeInTheDocument()
     expect(screen.getByRole('option', { name: 'Blue' })).toBeInTheDocument()
   })

@@ -79,7 +79,7 @@ fn caller<T>(
     write_route: Option<&str>,
 ) -> Result<Arc<BrowserPolicyService>, Json<IpcBody<T>>> {
     let admitted = parts.extensions.get::<BearerVerified>().is_some()
-        || (!state.token_gated && peer.ip().is_loopback());
+        || (!state.token_gated && crate::web::capabilities::transport_peer(parts, peer).ip().is_loopback());
     if !admitted {
         tracing::warn!(
             target: "termul::web::browser_policy",

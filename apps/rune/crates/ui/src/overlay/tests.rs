@@ -140,6 +140,19 @@ fn history_sentinels_follow_the_stack_and_tell_back_presses_from_our_own() {
 }
 
 #[test]
+fn history_sentinels_mark_their_own_back_step_so_a_router_ignores_its_stale_url() {
+    let mut h = HistorySentinels::default();
+    assert_eq!(h.reconcile(1), Some(HistoryStep::Push(1..2)));
+    // A palette pick closes the palette: our back step lands under the sentinel.
+    assert_eq!(h.reconcile(0), Some(HistoryStep::Back(1)));
+    h.popstate(0);
+    assert!(h.last_pop_was_own(), "our own step: the URL it lands on predates the pick");
+    // The user's Back is not ours.
+    h.popstate(0);
+    assert!(!h.last_pop_was_own());
+}
+
+#[test]
 fn history_sentinels_close_one_overlay_per_entry_and_undo_a_forward() {
     let mut h = HistorySentinels::default();
     assert_eq!(h.reconcile(3), Some(HistoryStep::Push(1..4)));
@@ -262,4 +275,84 @@ fn a_toast_can_stay_longer_or_shorter_than_the_default() {
     assert!(!toasts.expire(toast::DURATION + 0.1), "the undo toast outlives the default");
     assert!(toasts.expire(5.1));
     assert!(toasts.visible().is_empty());
+}
+
+#[test]
+fn select_wrap_options_bounds_listbox_to_trigger_and_wraps_while_default_stays_single_line() {
+    const LONG: &str = "Use the incremental workspace-scoped migration pipeline with automatic rollback checkpoints and narrow viewport checks";
+
+    #[derive(Default)]
+    struct SelState {
+        wrap_open: bool,
+        compact_open: bool,
+        picked: Option<usize>,
+    }
+
+    fn sel_view(s: &SelState, _cx: &mut Cx<SelState>) -> El {
+        let t = theme::tokens("termul", true);
+        let mut layer = Vec::new();
+        let wrapped = Select::new("wrapped", &["Short", LONG])
+            .value(s.picked)
+            .label("Wrapped")
+            .wrap_options(true)
+            .open(s.wrap_open)
+            .on_open(|s: &mut SelState| s.wrap_open = !s.wrap_open)
+            .on_pick(|s: &mut SelState, i| {
+                s.picked = Some(i);
+                s.wrap_open = false;
+            })
+            .on_close(|s: &mut SelState| s.wrap_open = false)
+            .build(t, &mut layer)
+            .w_full();
+        let compact = Select::new("compact", &["Short", LONG])
+            .value(Some(0))
+            .label("Compact")
+            .width(224.0)
+            .open(s.compact_open)
+            .on_open(|s: &mut SelState| s.compact_open = !s.compact_open)
+            .on_pick(|s: &mut SelState, _| s.compact_open = false)
+            .on_close(|s: &mut SelState| s.compact_open = false)
+            .build(t, &mut layer);
+        root(col().w_full().padding(16.0).gap(12.0).child(wrapped).child(compact), layer)
+    }
+
+    let mut rt = Runtime::new(SelState::default(), sel_view, (360.0, 480.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+
+    let rect_of = |rt: &Runtime<SelState>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+            .unwrap_or_else(|| panic!("missing element {key}"))
+            .rect
+    };
+
+    // Open wrapping select: listbox matches trigger width (328px) and wraps LONG onto multiple lines.
+    let (x, y) = rt.find("wrapped-trigger").expect("wrapped trigger");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+
+    let trigger = rect_of(&rt, "wrapped-trigger");
+    let listbox = rect_of(&rt, "wrapped-listbox");
+    let wrapped_opt = rect_of(&rt, "option1");
+    assert!((listbox[2] - trigger[2]).abs() <= 2.0, "wrapped listbox ({listbox:?}) should match trigger ({trigger:?})");
+    assert!(listbox[0] >= 8.0 && listbox[0] + listbox[2] <= 352.0, "listbox must fit inside 360px window: {listbox:?}");
+    assert!(wrapped_opt[3] > 40.0, "wrapped option should grow past single-line 32px height: {wrapped_opt:?}");
+
+    // Clicking the wrapped option picks it and closes the listbox.
+    let (ox, oy) = rt.find("option1").expect("wrapped option");
+    rt.pointer_down(ox, oy);
+    rt.pointer_up(ox, oy);
+    rt.frame(0.016);
+    assert_eq!(rt.state.picked, Some(1));
+    assert!(!rt.state.wrap_open);
+
+    // Default compact Select keeps single-line 32px option rows.
+    let (cx, cy) = rt.find("compact-trigger").expect("compact trigger");
+    rt.pointer_down(cx, cy);
+    rt.pointer_up(cx, cy);
+    rt.frame(0.016);
+    let compact_opt = rect_of(&rt, "option1");
+    assert!(compact_opt[3] <= 33.0, "default compact option stays single-line (<=32px): {compact_opt:?}");
 }

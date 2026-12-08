@@ -173,6 +173,7 @@ export function newChatPlaceholderOptions(
  * project exists. A launcher already on screen keeps its draft and gets focus.
  */
 export function openNewQuickChat(reason: NewChatReason): OpenNewChatResult {
+  leaveSshWorkspaceIfOpen()
   if (useQuickChatStore.getState().view.mode === 'launcher') {
     log('info', `New chat (reason=${reason}) focused the quick chat launcher`)
   } else {

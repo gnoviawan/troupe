@@ -91,9 +91,121 @@ fn operations_carry_bearer_auth_exactly_where_the_gate_applies() {
     assert_eq!(doc["paths"]["/canvas/{id}/{rest}"]["get"]["security"], json!([]));
     assert_eq!(doc["paths"]["/preview/{token}/{rest}"]["get"]["security"], json!([]));
     assert_eq!(doc["paths"]["/html-preview/open"]["post"]["security"], bearer);
+    let host_local_get = json!([
+        {
+            "hostLocalClientNonce": [],
+        },
+        {
+            "hostLocalClientNonce": [],
+            "hostLocalServerNonce": [],
+            "hostLocalClientProof": [],
+        },
+    ]);
+    assert_eq!(doc["paths"]["/server/devices"]["get"]["security"], host_local_get);
+    let host_local_mutation = json!([{
+        "hostLocalClientNonce": [],
+        "hostLocalServerNonce": [],
+        "hostLocalClientProof": [],
+    }]);
+    for (path, method) in [
+        ("/server/devices/approve", "post"),
+        ("/server/devices/reject", "post"),
+        ("/server/devices/revoke", "post"),
+    ] {
+        assert_eq!(doc["paths"][path][method]["security"], host_local_mutation);
+    }
     assert_eq!(
         doc["paths"]["/projects"]["get"]["responses"]["401"]["$ref"],
         "#/components/responses/Unauthorized"
+    );
+}
+
+#[test]
+fn device_control_openapi_documents_mutual_hmac_headers_and_never_raw_credential() {
+    let doc = document();
+    let schemes = doc["components"]["securitySchemes"]
+        .as_object()
+        .expect("securitySchemes object");
+    assert!(
+        !schemes.contains_key("hostLocalAuth"),
+        "raw host-local apiKey scheme must not remain"
+    );
+    for (scheme_name, expected_header) in [
+        ("hostLocalClientNonce", "x-troupe-control-client-nonce"),
+        ("hostLocalServerNonce", "x-troupe-control-server-nonce"),
+        ("hostLocalClientProof", "x-troupe-control-client-proof"),
+    ] {
+        let scheme = &schemes[scheme_name];
+        assert_eq!(scheme["type"], "apiKey");
+        assert_eq!(scheme["in"], "header");
+        assert_eq!(scheme["name"], expected_header);
+    }
+    for (name, scheme) in schemes {
+        assert_ne!(
+            scheme["name"].as_str(),
+            Some("x-troupe-host-local"),
+            "security scheme {name} must not send raw host-local credential"
+        );
+    }
+    assert_eq!(
+        doc["paths"]["/server/devices"]["get"]["security"],
+        json!([
+            { "hostLocalClientNonce": [] },
+            {
+                "hostLocalClientNonce": [],
+                "hostLocalServerNonce": [],
+                "hostLocalClientProof": [],
+            },
+        ])
+    );
+    for path in [
+        "/server/devices/approve",
+        "/server/devices/reject",
+        "/server/devices/revoke",
+    ] {
+        assert_eq!(
+            doc["paths"][path]["post"]["security"],
+            json!([{
+                "hostLocalClientNonce": [],
+                "hostLocalServerNonce": [],
+                "hostLocalClientProof": [],
+            }])
+        );
+        let desc = doc["paths"][path]["post"]["description"]
+            .as_str()
+            .expect("mutation operation description");
+        assert!(
+            desc.contains("raw host-local credential is never transmitted"),
+            "{path} description must state raw credential is never transmitted"
+        );
+    }
+    let list_desc = doc["paths"]["/server/devices"]["get"]["description"]
+        .as_str()
+        .expect("list operation description");
+    assert!(
+        list_desc.contains("raw host-local credential is never transmitted"),
+        "/server/devices description must state raw credential is never transmitted"
+    );
+    let info_desc = doc["info"]["description"]
+        .as_str()
+        .expect("info description");
+    assert!(
+        info_desc.contains("raw host-local credential is never transmitted"),
+        "API description must state raw credential is never transmitted"
+    );
+    let nonce_desc = schemes["hostLocalClientNonce"]["description"]
+        .as_str()
+        .expect("client nonce description");
+    assert!(
+        nonce_desc.contains("raw host-local credential is never transmitted"),
+        "client nonce scheme must state raw credential is never transmitted"
+    );
+    let proof_desc = schemes["hostLocalClientProof"]["description"]
+        .as_str()
+        .expect("client proof description");
+    assert!(
+        proof_desc.contains("raw host-local credential is never transmitted"),
+        "client proof scheme must state raw credential is never transmitted"
     );
 }
 

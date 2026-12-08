@@ -18,7 +18,7 @@ default-run = "termul-manager"
 
 [lib]
 name = "termul_manager_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["rlib"]
 
 # Standalone headless server (Story 1.2). Gated so default `cargo build` / `tauri
 # build` do NOT build or bundle it (Tauri bundler copies every [[bin]] it
@@ -205,6 +205,7 @@ russh-sftp = "3.0"
 # HMAC-SHA1 for hashed `known_hosts` entries (`|1|salt|hash`); same versions
 # russh already uses.
 hmac = "0.13"
+hmac-sha256 = { package = "hmac", version = "0.12" }
 sha1 = "0.11"
 
 # Secure storage (OS keychain for secure credential storage).

@@ -103,6 +103,19 @@ async fn authenticate(
         }
         let value: Value = serde_json::from_slice(&body).unwrap();
         if value.get("ok").is_some() {
+            if extra_header.is_some() {
+                let probe = json!({"id":"write-probe", "type":"spawn_agent", "payload":{}});
+                ws_write_frame(&mut stream, 0x1, probe.to_string().as_bytes()).await;
+                loop {
+                    let (opcode, body) = ws_read_frame(&mut stream).await;
+                    if opcode != 0x1 { continue; }
+                    let reply: Value = serde_json::from_slice(&body).unwrap();
+                    if reply["id"] != "write-probe" { continue; }
+                    assert_eq!(reply["ok"], false, "{reply}");
+                    assert_eq!(reply["err"]["code"], "forbidden", "{reply}");
+                    break;
+                }
+            }
             return value;
         }
     }

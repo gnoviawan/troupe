@@ -296,11 +296,34 @@ pub async fn serve(
         host_allow::HostAllowList::from_origins(&cfg.allowed_origins)
     };
 
+    // Every standalone server mints the owner-only host-local credential,
+    // gated or not: the devices CLI uses it for loopback control even on an
+    // unauthenticated loopback deployment. When the legacy bearer gate exists
+    // it also accepts the credential for host-local socket carriers.
+    let host_local_credential = match host_local::issue(&cfg.service_account_state_dir()) {
+        Ok((credential, path)) => {
+            if let Some(auth) = web_auth.as_ref() {
+                auth.set_host_local_credential(credential.clone());
+            }
+            info!(
+                "troupe-server: host-local credential written to {}",
+                path.display()
+            );
+            Some(credential)
+        }
+        Err(error) => {
+            warn!("troupe-server: no host-local clients this run: {error}");
+            None
+        }
+    };
+
     // gh-1105: the standalone `termul-server` exposes the `/server/config`
     // reconfigure routes + the `/health` `setupRequired` flag — build the
     // admin context BEFORE `cfg` is moved into `serve_router`. The desktop
     // shared-live host calls `serve_router` directly and passes `None`.
-    let server_admin = Some(server_config_file::ServerAdminContext::from_config(&cfg));
+    let mut server_admin_context = server_config_file::ServerAdminContext::from_config(&cfg);
+    server_admin_context.host_local_credential = host_local_credential;
+    let server_admin = Some(server_admin_context);
     let (_addr, handle) = serve_router(
         acp.clone(),
         pty.clone(),
@@ -481,6 +504,22 @@ pub async fn serve_router(
 
     let listener = TcpListener::bind(bind_addr).await?;
     let addr = listener.local_addr()?;
+    let control_discovery_dir = server_admin.as_ref().map(|admin| admin.state_dir.clone());
+    if let Some(dir) = control_discovery_dir.as_ref() {
+        let control_available = server_admin
+            .as_ref()
+            .is_some_and(|admin| admin.host_local_credential.is_some());
+        if control_available {
+            if let Err(error) = crate::server_devices::write_control_discovery(dir, addr.port()) {
+                warn!("troupe-server: local device-control discovery unavailable: {error}");
+            }
+        } else {
+            // Without this boot's host-local credential the control routes are
+            // closed; never leave a stale discovery file pointing clients at
+            // a port where their credential can only fail.
+            crate::server_devices::remove_control_discovery(dir);
+        }
+    }
     let owned_port = crate::host_perimeter::OwnedPort::claim(addr.port());
     // The router serves `/preview/<token>/`; the browser host may load those
     // pages (and nothing else) from this own port (`perimeter::Policy`).
@@ -614,6 +653,9 @@ pub async fn serve_router(
         match serve_result {
             Ok(()) => info!("ACP web server stopped"),
             Err(e) => error!("ACP web server stopped with error: {}", e),
+        }
+        if let Some(dir) = control_discovery_dir.as_ref() {
+            crate::server_devices::remove_control_discovery(dir);
         }
     });
 

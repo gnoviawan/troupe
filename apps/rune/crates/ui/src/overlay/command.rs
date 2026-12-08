@@ -204,7 +204,7 @@ impl<'a> Command<'a> {
             .border(1.0, c.border)
             .clip_rounded(16.0)
             .child(self.shell(t, true));
-        let card = close.modal(shadows(card, &t.shadows.elevation_lg));
+        let card = close.surface(shadows(card, &t.shadows.elevation_lg));
         layer.push(scrim(format!("{key}-scrim"), c.overlay.alpha(0.9)));
         layer.push(col().key(format!("{key}-layer")).absolute(0.0, 0.0).w_full().h_full().padding(16.0).center().child(card));
     }

@@ -73,13 +73,13 @@ describe('deriveAgentConfig', () => {
     expect(icon?.svg).toContain('fill="currentColor"')
   })
 
-  it('starts Factory Droid with documented ACP output instead of the legacy daemon mode', () => {
+  it('starts Factory Droid with the registry ACP launch args', () => {
     const factory = REGISTRY_AGENTS.find((entry) => entry.id === 'factory-droid')
     expect(factory).toBeDefined()
     const result = deriveAgentConfig(factory!, 'darwin-aarch64')
     expect(result.kind).toBe('runnable')
     if (result.kind === 'runnable') {
-      expect(result.config.args.slice(-3)).toEqual(['exec', '--output-format', 'acp'])
+      expect(result.config.args.slice(-3)).toEqual(['exec', '--output-format', 'acp-daemon'])
     }
   })
   it('derives an npx distribution with -y prefix', () => {
@@ -300,10 +300,10 @@ describe('REGISTRY_AGENTS snapshot', () => {
     )
     expect(rows.map((agent) => agent.id)).toEqual(['opencode'])
     expect(rows[0]?.name).toBe('OpenCode')
-    expect(rows[0]?.version).toBe('2.3.2')
+    expect(rows[0]?.version).toBe('2.4.5')
     expect(rows[0]?.distribution.binary?.['linux-x86_64']?.cmd).toBe('./opencode')
     expect(rows[0]?.distribution.binary?.['linux-x86_64']?.archive).toContain(
-      'https://github.com/anomalyco/opencode/releases/download/v2.3.2/'
+      'https://github.com/anomalyco/opencode/releases/download/v2.4.5/'
     )
     expect(rows[0]?.distribution.binary?.['windows-x86_64']?.cmd).toBe('./opencode.exe')
   })

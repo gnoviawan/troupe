@@ -28,6 +28,7 @@ mod chain;
 mod chain_tests;
 mod clamp;
 mod close;
+mod comu_consent;
 #[cfg(test)]
 mod close_tests;
 pub mod controls;
@@ -168,6 +169,13 @@ pub struct State {
     pub pending_elicitations: BTreeMap<String, PendingElicitation>,
     /// The host's browser consent tickets, keyed by request id.
     pub pending_browser_consents: BTreeMap<String, Value>,
+    /// The host's Computer Use consent tickets, keyed by request id (`pendingConsents`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pending_comu_consents: BTreeMap<String, Value>,
+    /// Host tickets closed lately, newest last: an answer still out for one must not bring its
+    /// card back (`ticketGenerations`).
+    #[serde(skip)]
+    pub closed_consents: std::collections::VecDeque<String>,
     /// Per agent: `idle`, `spawning`, `connected` or `error`.
     pub agent_status: BTreeMap<String, Value>,
     /// Per session, the count and stop reason of the turns that closed.
