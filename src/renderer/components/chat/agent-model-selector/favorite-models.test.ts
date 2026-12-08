@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { setActiveHostId } from '@/lib/host-context'
 import {
   createFavoritesStore,
   FAVORITES_STORAGE_KEY,
@@ -383,4 +384,21 @@ describe('favorites with option snapshots', () => {
       expect(labels(favorites, () => [effort])).toEqual(['Hard · 1m', 'Hard · 200k'])
     })
   })
+})
+
+it('uses literal host A and B favorites keys', async () => {
+  localStorage.clear()
+  setActiveHostId('A')
+  await createFavoritesStore(localStorageAdapter(), clock()).set(OPUS, true)
+  setActiveHostId('B')
+  expect(createFavoritesStore(localStorageAdapter()).list()).toEqual([])
+  await createFavoritesStore(localStorageAdapter(), clock()).set(SONNET, true)
+  expect(
+    JSON.parse(localStorage.getItem('troupe-host:A:termul.favoriteModels.v1') ?? '[]')[0].modelId
+  ).toBe('opus')
+  expect(
+    JSON.parse(localStorage.getItem('troupe-host:B:termul.favoriteModels.v1') ?? '[]')[0].modelId
+  ).toBe('sonnet')
+  setActiveHostId('local')
+  localStorage.clear()
 })

@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
+import { hostStorageKey } from '@/lib/host-context'
 
 /** Most chats kept; the one seen longest ago drops first. */
 export const MAX_SEEN_SESSIONS = 200
@@ -12,6 +13,38 @@ interface ChangesSeenState {
   /** Chat ids, oldest first. Object key order is not reliable for numeric-like ids. */
   order: string[]
   markSeen: (sessionId: string, fingerprint: string) => void
+}
+
+let memoryFallback: string | undefined
+const hostStorage = {
+  getItem(key: string): string | null {
+    const fallback = memoryFallback
+    if (fallback !== undefined) return fallback
+    try {
+      const raw = localStorage.getItem(hostStorageKey(localStorage, key))
+      if (raw !== null) JSON.parse(raw)
+      return raw
+    } catch {
+      // Corrupt or denied storage starts with empty state.
+      return null
+    }
+  },
+  setItem(key: string, value: string): void {
+    try {
+      localStorage.setItem(hostStorageKey(localStorage, key), value)
+      memoryFallback = undefined
+    } catch {
+      memoryFallback = value
+    }
+  },
+  removeItem(key: string): void {
+    memoryFallback = undefined
+    try {
+      localStorage.removeItem(hostStorageKey(localStorage, key))
+    } catch {
+      // Storage denial must not prevent in-memory updates.
+    }
+  }
 }
 
 /**
@@ -40,7 +73,13 @@ export const useChangesSeenStore = create<ChangesSeenState>()(
     {
       name: CHANGES_SEEN_STORAGE_KEY,
       version: 1,
-      storage: createJSONStorage(() => localStorage),
+      merge: (persisted, current) => ({
+        ...current,
+        seen: {},
+        order: [],
+        ...(persisted as object)
+      }),
+      storage: createJSONStorage(() => hostStorage),
       partialize: (state) => ({ seen: state.seen, order: state.order })
     }
   )

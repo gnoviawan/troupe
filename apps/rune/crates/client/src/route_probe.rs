@@ -19,7 +19,7 @@ use crate::machine::{Effect, Event, Machine, SocketEvent};
 
 /// Authentication material for one pinned challenge. The credential unit owns
 /// the implementation; this transport never fills one in from the shared token.
-pub type AuthenticatePayload = Arc<dyn Fn(&AuthChallenge) -> Value + Send + Sync>;
+pub type AuthenticatePayload = Arc<dyn Fn(&AuthChallenge) -> Result<Value, String> + Send + Sync>;
 
 /// What one probe needs. `expected_public_spki` empty means the probe pins the
 /// host id alone, matching the credential layer's pre-key-pinning callers.
@@ -114,6 +114,7 @@ impl RouteProbe {
             client_instance_id: String::new(),
             seed: 1,
             host_local: None,
+            device: None,
         };
         let url = base.socket_url("/ws");
         (url.starts_with("ws://") || url.starts_with("wss://")).then_some(url)
@@ -137,7 +138,10 @@ impl RouteProbe {
                 ProbeFailure::new("route auth challenge did not match the pinned host identity"),
             );
         }
-        let payload = (self.config.authenticate_payload)(&challenge);
+        let payload = match (self.config.authenticate_payload)(&challenge) {
+            Ok(payload) => payload,
+            Err(message) => return self.fail(socket, ProbeFailure::new(message)),
+        };
         let request = WsRequest {
             id: "route-probe-authenticate".to_owned(),
             kind: WsRequestType::Authenticate,
@@ -199,17 +203,35 @@ impl RouteProbe {
     fn text(&mut self, socket: Attempt, text: &str) -> Effects<Effect<Output>> {
         match self.state.clone() {
             State::WaitingChallenge { socket: current } if current == socket => {
-                if let Ok(event) = serde_json::from_str::<WsEvent>(text) {
-                    if event.kind == WsEventType::AuthChallenge {
-                        return match serde_json::from_value::<AuthChallenge>(event.payload) {
-                            Ok(challenge) => self.challenge(socket, challenge),
-                            Err(_) => self.fail(
-                                socket,
-                                ProbeFailure::new("route auth challenge did not match the pinned host identity"),
-                            ),
-                        };
+                // Pre-auth frames may arrive singly or inside one `events` batch. Only
+                // `authChallenge` triggers authentication; `auth_required` never does.
+                let value: Value = match serde_json::from_str(text) {
+                    Ok(value) => value,
+                    Err(_) => return Effects::none(),
+                };
+                let events: Vec<Value> = if value.get("type").and_then(Value::as_str) == Some("events") {
+                    value
+                        .get("events")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default()
+                } else {
+                    vec![value]
+                };
+                for item in events {
+                    let Ok(event) = serde_json::from_value::<WsEvent>(item) else {
+                        continue;
+                    };
+                    if event.kind != WsEventType::AuthChallenge {
+                        continue;
                     }
-                    return Effects::none();
+                    return match serde_json::from_value::<AuthChallenge>(event.payload) {
+                        Ok(challenge) => self.challenge(socket, challenge),
+                        Err(_) => self.fail(
+                            socket,
+                            ProbeFailure::new("route auth challenge did not match the pinned host identity"),
+                        ),
+                    };
                 }
                 Effects::none()
             }

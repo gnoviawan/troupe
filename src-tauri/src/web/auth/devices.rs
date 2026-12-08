@@ -167,6 +167,48 @@ pub(crate) fn approve_device(
     Ok(public)
 }
 
+/// Approve a pending device as the host-local operator. Unlike the remote
+/// management request this path needs no six-digit approval code: the
+/// caller has already proved possession of the owner-only host-local
+/// credential. `None` keeps the access the device requested while pairing.
+pub(crate) fn approve_device_as_operator(
+    auth: &RemoteAuth,
+    device_id: &str,
+    access: Option<Access>,
+) -> Result<DevicePublic, ManagementError> {
+    let unavailable = error(
+        DEVICE_MANAGEMENT_UNAVAILABLE_CODE,
+        DEVICE_MANAGEMENT_UNAVAILABLE_MESSAGE,
+    );
+    let mut registry = auth.registry.write();
+    let current = registry
+        .devices
+        .iter()
+        .find(|device| device.id == device_id)
+        .cloned()
+        .ok_or(error(DEVICE_NOT_FOUND_CODE, DEVICE_NOT_FOUND_MESSAGE))?;
+    if current.revoked {
+        return Err(error(
+            super::principal::DEVICE_REVOKED_CODE,
+            super::principal::DEVICE_REVOKED_MESSAGE,
+        ));
+    }
+    if !matches!(current.approval, Approval::Pending) {
+        return Err(error(DEVICE_NOT_PENDING_CODE, DEVICE_NOT_PENDING_MESSAGE));
+    }
+    let access = access.unwrap_or(current.access);
+    registry.approve(auth.dir(), device_id, access).map_err(|_| unavailable)?;
+    let public = registry
+        .devices
+        .iter()
+        .find(|device| device.id == device_id)
+        .map(public_device)
+        .ok_or(error(DEVICE_NOT_FOUND_CODE, DEVICE_NOT_FOUND_MESSAGE))?;
+    drop(registry);
+    log::info!("Remote device approved by the host-local operator");
+    Ok(public)
+}
+
 pub(crate) fn reject_device(
     auth: &RemoteAuth,
     device_id: &str,

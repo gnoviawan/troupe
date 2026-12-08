@@ -180,6 +180,13 @@ async fn web_auth_gate_with_policy(
     if !requires_token(request.uri().path()) {
         return next.run(request).await;
     }
+    // Owner-only device control has no bearer credential of its own: the CLI
+    // proves the stronger host-local credential instead. The exact handlers
+    // enforce loopback, no-proxy and credential equality themselves, so only
+    // their registered paths may pass this outer gate unauthenticated.
+    if crate::server_devices_control::is_control_path(request.uri().path()) {
+        return next.run(request).await;
+    }
     if !legacy_gate && presented_token(&request).is_none() { return next.run(request).await; }
     let peer = request
         .extensions()

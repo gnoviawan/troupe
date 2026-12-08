@@ -342,6 +342,8 @@ impl Route {
 pub struct Launch {
     pub config: Option<Config>,
     pub route: Route,
+    /// The browser device-key security state; `Ready` outside the browser.
+    pub device_security: client::device::DeviceSecurityState,
     /// The page's URL hash, for the web client's `#/c/<id>` chat route.
     pub hash: String,
 }
@@ -427,6 +429,7 @@ pub struct State {
     /// The browser-auth paste-back and device-code prompts.
     pub agent_auth: agent_auth::AgentAuthUi,
     pub(crate) remote_hosts: model::remote::SavedHosts,
+    pub device_security: client::device::DeviceSecurityState,
     pub(crate) remote_host: Option<model::remote::SavedHost>,
     pub(crate) remote_epoch: model::remote::ConnectivityEpoch,
     pub(crate) sync: sync::Sync,
@@ -483,6 +486,7 @@ impl Default for State {
         let launch = LAUNCH.get().cloned().unwrap_or_default();
         State {
             remote_hosts: remote_hosts::load(),
+            device_security: launch.device_security,
             remote_host: None,
             remote_epoch: model::remote::ConnectivityEpoch::new(
                 launch.config.as_ref().map_or(1, |config| config.seed),

@@ -4,7 +4,7 @@
 //! A reverse proxy or a tunnel (cloudflared) on the same host makes every
 //! remote client a loopback peer, so neither the peer address nor the bearer
 //! token may grant the host's own credentials (SSH keys and sessions). A
-//! `--desktop` server writes a fresh random credential to
+//! standalone server writes a fresh random credential to
 //! `<state dir>/host-local.token` at start, readable by the owner only. A
 //! client that presents it at `authenticate` (the Rune desktop app reads the
 //! file) on a token-gated loopback connection whose upgrade names no proxy
@@ -30,6 +30,24 @@ pub fn staging_path(state_dir: &Path) -> PathBuf {
         "{HOST_LOCAL_TOKEN_FILE}.{}.tmp",
         std::process::id()
     ))
+}
+
+/// Read the owner-only credential without following symlinks. The returned
+/// secret is for a same-owner loopback control client only; never log it.
+///
+/// # Errors
+/// The file is absent, empty, unsafe, or unreadable.
+pub fn read(state_dir: &Path) -> Result<WebAuthToken, String> {
+    use std::io::Read as _;
+    let path = state_dir.join(HOST_LOCAL_TOKEN_FILE);
+    let mut file = crate::web::auth::persistence::open_private(&path)
+        .map_err(|_| format!("cannot read the host-local credential at {}", path.display()))?;
+    let mut contents = String::new();
+    file.read_to_string(&mut contents)
+        .map_err(|error| format!("cannot read the host-local credential at {}: {error}", path.display()))?;
+    WebAuthToken::new(contents).ok_or_else(|| {
+        format!("the host-local credential at {} is empty", path.display())
+    })
 }
 
 /// Mint a credential and write it to `<state_dir>/host-local.token` (owner
