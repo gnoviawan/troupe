@@ -35,6 +35,18 @@ pub struct AgentsStep {
     pub busy: BTreeMap<String, String>,
     /// Rows whose "How to install" guide is open, by agent id.
     pub guides: BTreeSet<String>,
+    /// A Codex or Antigravity sign-in waiting for its config's save (`await saveSupportedAgentConfig`).
+    pub(crate) sign_in_after_save: Option<Target>,
+}
+
+/// Where a catalog-only config's save stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Saved {
+    /// Saved already, or nothing to save.
+    Already,
+    /// The write is out; its answer settles in `onboarding_saved`.
+    Pending,
+    Failed,
 }
 
 fn glyph(name: &str) -> &'static rune::Icon {
@@ -123,10 +135,14 @@ impl State {
                 let Some(target) = self.onboarding_account(agent_id) else { return };
                 // Codex and Antigravity sign in through their saved launch config
                 // (`saveSupportedAgentConfig` in `AgentSetupRow`); a failed save stops here.
-                if target.provider != Provider::Claude && !self.onboarding_save_config(agent_id, true) {
-                    return;
+                if target.provider == Provider::Claude {
+                    return self.accounts_sign_in(target);
                 }
-                self.accounts_sign_in(target);
+                match self.onboarding_save_config(agent_id, true) {
+                    Saved::Already => self.accounts_sign_in(target),
+                    Saved::Pending => self.first_run.agents_step.sign_in_after_save = Some(target),
+                    Saved::Failed => {}
+                }
             }
             Action::GetRuntime(runtime) => {
                 if tx.open_url(runtime.help_url()).is_err() {
@@ -143,16 +159,28 @@ impl State {
     }
 
     /// `saveSupportedAgentConfig`: saves a ready entry's catalog-only config to `acp/agents`
-    /// (optimistic, rolled back if the write fails). True when the config is saved now.
-    fn onboarding_save_config(&mut self, agent_id: &str, sign_in: bool) -> bool {
-        let Some(entry) = self.onboarding_entries().into_iter().find(|e| e.id == agent_id) else { return false };
-        let Some(config) = entry.config else { return true };
+    /// (optimistic, rolled back if the write fails).
+    fn onboarding_save_config(&mut self, agent_id: &str, sign_in: bool) -> Saved {
+        let Some(entry) = self.onboarding_entries().into_iter().find(|e| e.id == agent_id) else { return Saved::Failed };
+        let Some(config) = entry.config else { return Saved::Already };
         if self.composer.agents.iter().any(|a| a.id == config.id) {
-            return true;
+            return Saved::Already;
         }
         let next = crate::settings_agents::upsert_for_dialog(&self.raw_agents(), config.to_save_value());
         self.agents_save(crate::settings_agents::Save::Onboarding { name: entry.agent_name, sign_in }, next);
-        self.composer.agents.iter().any(|a| a.id == config.id)
+        // A write that could not go out settles at once, with the list restored.
+        if self.composer.agents.iter().any(|a| a.id == config.id) { Saved::Pending } else { Saved::Failed }
+    }
+
+    /// An onboarding save settled. A sign-in waiting on it opens now, or not at all.
+    pub(crate) fn onboarding_saved(&mut self, sign_in: bool, result: &Result<(), String>) {
+        if !sign_in {
+            return;
+        }
+        let target = self.first_run.agents_step.sign_in_after_save.take();
+        if let (Some(target), Ok(())) = (target, result) {
+            self.accounts_sign_in(target);
+        }
     }
 
     /// `landOnboarding`: the chosen agent is saved and remembered for new chats before the
@@ -160,7 +188,7 @@ impl State {
     pub(crate) fn onboarding_land_agent(&mut self) {
         let Some(picked) = self.first_run.agent.clone() else { return };
         let Some(entry) = self.onboarding_entries().into_iter().find(|e| rules::serves(e, &picked)) else { return };
-        if !self.onboarding_save_config(&entry.id, false) {
+        if self.onboarding_save_config(&entry.id, false) == Saved::Failed {
             return;
         }
         let id = entry.config.as_ref().map_or(entry.config_id.clone(), |c| c.id.clone());

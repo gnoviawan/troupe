@@ -227,7 +227,46 @@ fn sign_in_saves_a_catalog_only_codex_before_its_dialog_opens() {
     tap(&mut rt, "onboarding-agent-action-codex-acp");
     assert!(rt.state.composer.agents.iter().any(|a| a.id == "acp-registry:codex-acp"), "the config is saved first");
     assert_eq!(agent_writes(&rt.state).len(), 1);
+    assert!(rt.state.accounts_ui.sign_in.is_none(), "the dialog waits for the write, as React awaits the save");
+    let call = agent_write_call(&rt.state);
+    reply_to(&mut rt, call, Ok(json!({ "revision": 2 })));
     assert!(rt.state.accounts_ui.sign_in.is_some(), "then the Codex sign-in opens");
+}
+
+/// A failed save keeps the sign-in closed: `AgentSetupRow` toasts "Could not start sign-in".
+#[test]
+fn a_failed_save_keeps_the_codex_sign_in_closed() {
+    let mut s = on_agents_step();
+    agents_read_empty(&mut s);
+    s.acp_catalog_fetched(Ok(codex_ready_catalog()));
+    s.account_group_mut(Provider::Codex).snapshot = Some(json!({ "defaultAccountId": "c1", "accounts": [{ "id": "c1", "name": "Home", "signedIn": false }] }));
+    let mut rt = runtime(s);
+    tap(&mut rt, "onboarding-agent-action-codex-acp");
+    let call = agent_write_call(&rt.state);
+    reply_to(&mut rt, call, Err(WsError { code: "IO".into(), message: "disk full".into(), details: None }));
+    assert!(rt.state.accounts_ui.sign_in.is_none(), "no sign-in without its saved config");
+    assert!(rt.state.composer.agents.is_empty(), "the optimistic config rolls back");
+    assert!(rt.state.toasts.visible().iter().any(|t| t.title == "Could not start sign-in: disk full"));
+}
+
+fn agent_write_call(s: &State) -> u64 {
+    s.sync
+        .sent
+        .iter()
+        .rev()
+        .find_map(|c| match c {
+            Command::Call { call, kind: WsRequestType::StoreWrite, payload, .. } if payload["key"] == "shared/lww/acp/agents" => Some(*call),
+            _ => None,
+        })
+        .expect("an acp/agents write")
+}
+
+fn reply_to(rt: &mut Runtime<State>, call: u64, result: Result<Value, WsError>) {
+    rt.update_if(move |s, _| {
+        s.apply(client::ws::Output::Reply { call, result: result.map(Some) });
+        true
+    });
+    rt.frame(0.05);
 }
 
 /// `land-onboarding.ts`: the chosen agent is saved and remembered before the launcher opens.
