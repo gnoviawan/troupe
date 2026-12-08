@@ -3,7 +3,7 @@
 
 use client::link::Status;
 use client::ws::Output;
-use model::acp::types::{ChatMessage, Role};
+use model::acp::types::{ChatMessage, Role, SessionStatus};
 use serde_json::{Value, json};
 use troupe_protocol::ws::{SessionSnapshotEvent, WsError, WsEvent, WsEventType};
 
@@ -78,6 +78,35 @@ fn snapshot(events: Vec<WsEvent>, watermark: u64) -> SessionSnapshotEvent {
         pending_mcp_installs: None,
         comu_state: None,
     }
+}
+
+#[test]
+fn a_closed_chat_snapshot_keeps_the_agent_reply() {
+    let mut s = chat();
+    s.chat.acp.sessions.get_mut(CHAT).expect("the chat").status = SessionStatus::Closed;
+    let events = vec![
+        event(1, WsEventType::UserPrompt, json!({
+            "agentId": "agent-1", "sessionId": CHAT, "turnId": "t-1",
+            "content": [{ "type": "text", "text": "Where else is the chat route parsed?" }]
+        })),
+        event(2, WsEventType::MessageChunk, json!({
+            "agentId": "agent-1", "sessionId": CHAT, "role": "thought",
+            "content": { "type": "text", "text": "One more reader." }
+        })),
+        event(3, WsEventType::MessageChunk, json!({
+            "agentId": "agent-1", "sessionId": CHAT, "role": "agent",
+            "content": { "type": "text", "text": "One more place parses it" }
+        })),
+        event(4, WsEventType::PromptComplete, json!({
+            "agentId": "agent-1", "sessionId": CHAT, "stopReason": "end_turn", "turnId": "t-1"
+        })),
+    ];
+    s.apply(Output::Snapshot(snapshot(events, 4)));
+    let text = text_of(&s);
+    assert!(text.contains("One more place parses it"), "the agent reply was dropped: {text}");
+    assert!(text.contains("Where else is the chat route parsed?"), "the user turn was dropped: {text}");
+    assert_eq!(s.chat.acp.sessions[CHAT].status, SessionStatus::Closed);
+    assert!(s.chat.acp.sessions[CHAT].replaying().is_none(), "the replay window stays closed");
 }
 
 #[test]

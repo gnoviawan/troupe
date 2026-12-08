@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 
 use client::link::Status;
 use model::acp::turn::TurnEnd;
+use model::acp::types::Replaying;
 use model::acp::{Event, HistoryPayload, PayloadMetadata};
 use serde_json::Value;
 use troupe_protocol::ws::{SessionSnapshotEvent, WsError, WsEvent, WsEventType};
@@ -133,6 +134,18 @@ impl State {
         }
 
         events.sort_by_key(|event| event.seq);
+        // A reopened chat is closed until its agent is back. The live chunk and
+        // tool handlers drop that session unless a replay is in flight, so the
+        // fold would keep the user prompts and lose the agent's reply.
+        let prior_replaying = self
+            .chat
+            .acp
+            .sessions
+            .get(session_id)
+            .and_then(|session| session.replaying.clone());
+        if let Some(session) = self.chat.acp.sessions.get_mut(session_id) {
+            session.replaying = Some(Some(Replaying::Streaming));
+        }
         let open = snapshot_turn_open(&events);
         let ended_on_timeout = events.iter().rev().find(|event| event.kind == WsEventType::PromptComplete).and_then(|event| {
             event.payload.get("stopReason").and_then(Value::as_str)
@@ -154,6 +167,9 @@ impl State {
         // Historical terminators schedule a turn end per record. Running each
         // one would flush the prompt queue once per old turn.
         self.chat.deferred.truncate(deferred);
+        if let Some(session) = self.chat.acp.sessions.get_mut(session_id) {
+            session.replaying = prior_replaying;
+        }
 
         put_back(permissions, &mut self.chat.acp.pending_permissions, session_id, |prompt| &prompt.session_id);
         put_back(questions, &mut self.chat.acp.pending_questions, session_id, |prompt| &prompt.session_id);
