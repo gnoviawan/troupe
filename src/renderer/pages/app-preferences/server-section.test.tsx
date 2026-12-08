@@ -131,7 +131,7 @@ describe('ServerSection', () => {
     ).toBeGreaterThan(0)
     expect(screen.getByRole('switch', { name: 'Let other devices make changes' })).toBeDisabled()
     expect(screen.getByRole('switch', { name: 'Let other devices make changes' })).not.toBeChecked()
-    expect(screen.getByRole('button', { name: 'Copy server link' })).toBeEnabled()
+    expect(await screen.findByRole('button', { name: 'Copy server link' })).toBeEnabled()
   })
 
   it('renders disabled remote controls with the exact off administrator text', async () => {

@@ -1,0 +1,332 @@
+import type { DevicePublic } from '@shared/types/generated/protocol'
+import { useState } from 'react'
+import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { QrCode, RefreshCw, Smartphone } from '@/components/icons'
+import { ServerQrPanel } from '@/components/ServerQrPanel'
+import { rowId } from '@/components/settings/row-id'
+import { SettingsEmptyState } from '@/components/settings/SettingsEmptyState'
+import {
+  SETTINGS_CARD_CLASS,
+  SettingsCard,
+  SettingsGroup
+} from '@/components/settings/SettingsGroup'
+import { SettingsNotice } from '@/components/settings/SettingsNotice'
+import { type StatusTone, StatusWord } from '@/components/settings/StatusWord'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Spinner } from '@/components/ui/spinner'
+import {
+  DEVICE_TRUST_COPY,
+  type DeviceDisplayState,
+  deviceDisplayState,
+  formatDeviceAccess,
+  formatDeviceLastSeen,
+  formatDeviceState,
+  useDeviceList
+} from '@/hooks/use-device-trust'
+import { useServerRemotePolicy } from '@/hooks/use-server-remote-policy'
+import type { AcpTransport } from '@/lib/acp-transport'
+import { isTauriContext } from '@/lib/tauri-runtime'
+import { cn } from '@/lib/utils'
+
+function statusToneFor(state: DeviceDisplayState): StatusTone {
+  switch (state) {
+    case 'pending':
+      return 'warning'
+    case 'approved':
+      return 'success'
+    case 'revoked':
+      return 'danger'
+    case 'rejected':
+      return 'muted'
+  }
+}
+
+export interface DevicesSectionProps {
+  /** Injectable transport override for tests. */
+  transport?: Partial<AcpTransport>
+}
+
+/**
+ * Paired devices management section — mounted in Settings → About on BOTH
+ * desktop (Tauri) and web clients so either trusted surface can approve,
+ * reject, or revoke paired devices.
+ */
+export function DevicesSection({ transport }: DevicesSectionProps = {}): React.JSX.Element {
+  const isDesktop = isTauriContext()
+  const remotePolicy = useServerRemotePolicy()
+  const effectivePolicy = remotePolicy === 'unresolved' ? 'unrestricted' : remotePolicy
+  const {
+    devices,
+    loading,
+    refreshing,
+    errorKind,
+    errorMessage,
+    busyDeviceId,
+    actionError,
+    currentDeviceId,
+    pendingApprovalCodes,
+    refresh,
+    approve,
+    reject,
+    revoke
+  } = useDeviceList({
+    remotePolicy: effectivePolicy,
+    transport
+  })
+
+  const [manualCodes, setManualCodes] = useState<Record<string, string>>({})
+  const [revokeTarget, setRevokeTarget] = useState<DevicePublic | null>(null)
+  const [showDesktopPairQr, setShowDesktopPairQr] = useState(false)
+
+  const handleApprove = async (device: DevicePublic): Promise<void> => {
+    const code = (pendingApprovalCodes[device.id] ?? manualCodes[device.id] ?? '').trim()
+    if (code.length !== 6) return
+    const ok = await approve(device.id, code, device.access)
+    if (ok) {
+      setManualCodes((prev) => {
+        if (!(device.id in prev)) return prev
+        const next = { ...prev }
+        delete next[device.id]
+        return next
+      })
+    }
+  }
+
+  const handleConfirmRevoke = async (): Promise<void> => {
+    if (!revokeTarget) return
+    const targetId = revokeTarget.id
+    const ok = await revoke(targetId)
+    if (ok) {
+      setRevokeTarget(null)
+    }
+  }
+
+  const revokeTargetIsCurrent = revokeTarget !== null && revokeTarget.id === currentDeviceId
+
+  const groupAction = (
+    <div className="flex items-center gap-1.5">
+      {isDesktop && effectivePolicy !== 'off' ? (
+        <Button
+          type="button"
+          size="xs"
+          variant="secondary"
+          onClick={() => setShowDesktopPairQr((open) => !open)}
+        >
+          <QrCode size={12} aria-hidden="true" />
+          {showDesktopPairQr ? 'Hide pairing QR' : 'Pair a device'}
+        </Button>
+      ) : null}
+      {!loading && effectivePolicy !== 'off' && errorKind !== 'policy-off' ? (
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost"
+          disabled={refreshing}
+          onClick={() => void refresh()}
+          aria-label="Refresh devices"
+        >
+          <RefreshCw size={12} aria-hidden="true" />
+          {refreshing ? 'Refreshing…' : 'Refresh'}
+        </Button>
+      ) : null}
+    </div>
+  )
+
+  return (
+    <>
+      <SettingsGroup
+        title="Paired devices"
+        description="Manage devices that can connect to this Troupe host."
+        actions={groupAction}
+      >
+        <div id={rowId('paired-devices')} className="scroll-mt-4 space-y-3">
+          {isDesktop && showDesktopPairQr ? (
+            <div className={cn('px-4 py-3', SETTINGS_CARD_CLASS)}>
+              <ServerQrPanel
+                enabled={showDesktopPairQr}
+                allowWrites={effectivePolicy === 'unrestricted'}
+                remotePolicy={effectivePolicy}
+                createPairing={transport?.createPairing}
+              />
+            </div>
+          ) : null}
+
+          {loading ? (
+            <div className={cn('flex items-center justify-center py-6', SETTINGS_CARD_CLASS)}>
+              <Spinner label="Loading paired devices" />
+            </div>
+          ) : effectivePolicy === 'off' || errorKind === 'policy-off' ? (
+            <SettingsNotice tone="info">{DEVICE_TRUST_COPY.adminOff}</SettingsNotice>
+          ) : errorMessage ? (
+            <SettingsNotice
+              tone="danger"
+              role="alert"
+              action={
+                errorKind !== 'not-allowed' ? (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="secondary"
+                    onClick={() => void refresh()}
+                  >
+                    Try again
+                  </Button>
+                ) : undefined
+              }
+            >
+              {errorMessage}
+            </SettingsNotice>
+          ) : devices.length === 0 ? (
+            <SettingsEmptyState
+              icon={<Smartphone size={20} />}
+              title={DEVICE_TRUST_COPY.emptyTitle}
+              description={DEVICE_TRUST_COPY.emptyDescription}
+            />
+          ) : (
+            <SettingsCard>
+              <ul className="divide-y divide-border" aria-label="Paired devices">
+                {devices.map((device) => {
+                  const state = deviceDisplayState(device)
+                  const isCurrent = currentDeviceId !== null && device.id === currentDeviceId
+                  const isBusy = busyDeviceId === device.id
+                  const liveCode = pendingApprovalCodes[device.id] ?? null
+                  const manualCode = manualCodes[device.id] ?? ''
+                  const effectiveCode = (liveCode ?? manualCode).trim()
+                  const rowError = actionError?.deviceId === device.id ? actionError.message : null
+
+                  return (
+                    <li
+                      key={device.id}
+                      data-testid={`device-row-${device.id}`}
+                      className="flex flex-col gap-2.5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
+                    >
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="truncate text-xs font-medium leading-4 text-foreground">
+                            {device.name}
+                          </span>
+                          {isCurrent ? (
+                            <span className="inline-flex shrink-0 items-center rounded-md bg-foreground/[0.08] px-1.5 py-0.5 text-xs font-medium text-foreground">
+                              {DEVICE_TRUST_COPY.thisDeviceBadge}
+                            </span>
+                          ) : null}
+                          <StatusWord tone={statusToneFor(state)}>
+                            {formatDeviceState(state)}
+                          </StatusWord>
+                        </div>
+
+                        <p className="text-xs leading-4 text-muted-foreground">
+                          {device.platform} · {formatDeviceAccess(device.access)} · Last seen{' '}
+                          {formatDeviceLastSeen(device.lastSeen)}
+                        </p>
+
+                        {device.compat || device.requiresTokenRotation ? (
+                          <p className="text-xs leading-4 text-warning">
+                            Legacy token client — rotate the server token to prevent re-enrollment.
+                          </p>
+                        ) : null}
+
+                        {state === 'pending' ? (
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            {liveCode ? (
+                              <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2 py-1 text-xs text-muted-foreground">
+                                <span>Approval code</span>
+                                <span
+                                  data-testid={`approval-code-${device.id}`}
+                                  className="font-mono text-sm font-semibold tracking-wider tabular-nums text-foreground"
+                                >
+                                  {liveCode}
+                                </span>
+                              </span>
+                            ) : (
+                              <Input
+                                type="text"
+                                inputMode="numeric"
+                                maxLength={6}
+                                value={manualCode}
+                                onChange={(event) => {
+                                  const digits = event.target.value.replace(/\D/g, '').slice(0, 6)
+                                  setManualCodes((prev) => ({ ...prev, [device.id]: digits }))
+                                }}
+                                aria-label={`Approval code for ${device.name}`}
+                                placeholder="6-digit code"
+                                disabled={isBusy}
+                                className="h-7 w-32 font-mono text-xs tabular-nums"
+                              />
+                            )}
+                          </div>
+                        ) : null}
+
+                        {rowError ? (
+                          <p role="alert" className="text-xs text-destructive">
+                            {rowError}
+                          </p>
+                        ) : null}
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {state === 'pending' ? (
+                          <>
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="secondary"
+                              disabled={isBusy || effectiveCode.length !== 6}
+                              onClick={() => void handleApprove(device)}
+                            >
+                              Approve
+                            </Button>
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="ghost"
+                              disabled={isBusy}
+                              onClick={() => void reject(device.id)}
+                            >
+                              Reject
+                            </Button>
+                          </>
+                        ) : null}
+                        {state === 'approved' ? (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="ghost"
+                            disabled={isBusy}
+                            className="text-destructive hover:text-destructive"
+                            onClick={() => setRevokeTarget(device)}
+                          >
+                            Revoke
+                          </Button>
+                        ) : null}
+                      </div>
+                    </li>
+                  )
+                })}
+              </ul>
+            </SettingsCard>
+          )}
+        </div>
+      </SettingsGroup>
+
+      <ConfirmDialog
+        isOpen={revokeTarget !== null}
+        title={revokeTargetIsCurrent ? 'Revoke this device?' : 'Revoke device?'}
+        message={
+          revokeTarget
+            ? revokeTargetIsCurrent
+              ? `Warning: ${revokeTarget.name} is this device. Revoking it will disconnect your session immediately and require pairing again from another trusted device.`
+              : `${revokeTarget.name} will be disconnected and must pair again to reconnect.`
+            : ''
+        }
+        confirmLabel={revokeTargetIsCurrent ? 'Revoke this device' : 'Revoke'}
+        cancelLabel="Cancel"
+        variant="danger"
+        isLoading={revokeTarget !== null && busyDeviceId === revokeTarget.id}
+        onConfirm={() => void handleConfirmRevoke()}
+        onCancel={() => setRevokeTarget(null)}
+      />
+    </>
+  )
+}
