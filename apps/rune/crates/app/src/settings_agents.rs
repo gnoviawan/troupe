@@ -315,8 +315,7 @@ impl State {
             } else {
                 log::info!("[onboarding] Saved {name}");
             }
-            let sign_in = *sign_in;
-            self.onboarding_saved(sign_in, &result);
+            self.onboarding_saved(&result);
             return;
         }
         if let Save::Custom { name } = &save {

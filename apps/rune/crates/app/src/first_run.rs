@@ -611,7 +611,16 @@ impl State {
             return;
         }
         self.first_run.landing = true;
-        self.onboarding_land_agent();
+        if self.onboarding_land_agent() {
+            // `landOnboarding` awaits the pick's save before it leaves; Skip and Continue stay off.
+            self.first_run.agents_step.land_after_save = Some(project_id);
+            return;
+        }
+        self.complete_onboarding(project_id);
+    }
+
+    /// Records completion, leaves onboarding and opens the landing.
+    pub(crate) fn complete_onboarding(&mut self, project_id: Option<String>) {
         self.set_setting("onboardingCompletedAt", json!(model::snapshots::iso(crate::editor_host::epoch_ms())));
         self.first_run.latched = Some(Decision::Skip);
         let landing = setup::landing(self.first_run.agent.as_deref(), project_id.as_deref());

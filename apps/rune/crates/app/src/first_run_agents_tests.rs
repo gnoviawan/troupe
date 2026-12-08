@@ -336,3 +336,50 @@ fn a_failed_landing_save_remembers_nothing_and_still_finishes() {
     });
     assert!(!remembered, "agents/last-selected is not written");
 }
+
+/// A second Sign in while the save is out must not open the dialog early through the
+/// optimistic config; a failed write then leaves it closed.
+#[test]
+fn a_second_sign_in_click_waits_for_the_same_save() {
+    let mut s = on_agents_step();
+    agents_read_empty(&mut s);
+    s.acp_catalog_fetched(Ok(codex_ready_catalog()));
+    s.account_group_mut(Provider::Codex).snapshot = Some(json!({ "defaultAccountId": "c1", "accounts": [{ "id": "c1", "name": "Home", "signedIn": false }] }));
+    let mut rt = runtime(s);
+    tap(&mut rt, "onboarding-agent-action-codex-acp");
+    tap(&mut rt, "onboarding-agent-action-codex-acp");
+    assert!(rt.state.accounts_ui.sign_in.is_none(), "the second click waits too");
+    assert_eq!(agent_writes(&rt.state).len(), 1, "one save");
+    let call = agent_write_call(&rt.state);
+    reply_to(&mut rt, call, Err(WsError { code: "IO".into(), message: "disk full".into(), details: None }));
+    assert!(rt.state.accounts_ui.sign_in.is_none(), "no sign-in without its saved config");
+}
+
+/// `landOnboarding` awaits the save before it leaves onboarding, so the launcher never opens
+/// on another agent while the chosen one is still being saved.
+#[test]
+fn landing_waits_for_the_save_before_opening_the_launcher() {
+    let mut s = on_agents_step();
+    agents_read_empty(&mut s);
+    // An agent the user already had: the launcher would start it if it opened too early.
+    s.agents_loaded(Some(json!([{ "id": "older", "name": "Older", "command": "older" }])));
+    s.composer.picked = Some("older".into());
+    s.acp_catalog_fetched(Ok(codex_ready_catalog()));
+    let codex = s.account_group_mut(Provider::Codex);
+    codex.loading = false;
+    codex.snapshot = Some(json!({ "defaultAccountId": "c1", "accounts": [{ "id": "c1", "name": "Home", "signedIn": true }] }));
+    let mut rt = runtime(s);
+    rt.update_if(|s, _| {
+        s.first_run.agent = Some("acp-registry:codex-acp".into());
+        s.onboarding_step(2);
+        s.finish_onboarding(None);
+        true
+    });
+    assert!(rt.state.onboarding_shown(), "onboarding stays until the save answers");
+    assert!(rt.state.first_run.landing, "its buttons are off meanwhile");
+    assert_eq!(rt.state.composer.picked.as_deref(), Some("older"));
+    let call = agent_write_call(&rt.state);
+    reply_to(&mut rt, call, Ok(json!({ "revision": 2 })));
+    assert!(!rt.state.onboarding_shown(), "then it lands");
+    assert_eq!(rt.state.composer.picked.as_deref(), Some("acp-registry:codex-acp"), "on the chosen agent");
+}

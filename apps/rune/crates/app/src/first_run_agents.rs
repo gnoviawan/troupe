@@ -39,6 +39,10 @@ pub struct AgentsStep {
     pub(crate) sign_in_after_save: Option<Target>,
     /// The landing pick waiting for its config's save; remembered only once it is saved.
     pub(crate) remember_after_save: Option<String>,
+    /// The landing waiting for its pick's save (`landOnboarding` awaits it): the project it lands in.
+    pub(crate) land_after_save: Option<Option<String>>,
+    /// Configs whose onboarding save is still out: present in `composer.agents` only optimistically.
+    pub(crate) saving: BTreeSet<String>,
 }
 
 /// Where a catalog-only config's save stands.
@@ -140,6 +144,9 @@ impl State {
                 if target.provider == Provider::Claude {
                     return self.accounts_sign_in(target);
                 }
+                if self.first_run.agents_step.sign_in_after_save.is_some() {
+                    return;
+                }
                 match self.onboarding_save_config(agent_id, true) {
                     Saved::Already => self.accounts_sign_in(target),
                     Saved::Pending => self.first_run.agents_step.sign_in_after_save = Some(target),
@@ -165,25 +172,35 @@ impl State {
     fn onboarding_save_config(&mut self, agent_id: &str, sign_in: bool) -> Saved {
         let Some(entry) = self.onboarding_entries().into_iter().find(|e| e.id == agent_id) else { return Saved::Failed };
         let Some(config) = entry.config else { return Saved::Already };
+        if self.first_run.agents_step.saving.contains(&config.id) {
+            return Saved::Pending;
+        }
         if self.composer.agents.iter().any(|a| a.id == config.id) {
             return Saved::Already;
         }
         let next = crate::settings_agents::upsert_for_dialog(&self.raw_agents(), config.to_save_value());
+        self.first_run.agents_step.saving.insert(config.id.clone());
         self.agents_save(crate::settings_agents::Save::Onboarding { name: entry.agent_name, sign_in }, next);
         // A write that could not go out settles at once, with the list restored.
-        if self.composer.agents.iter().any(|a| a.id == config.id) { Saved::Pending } else { Saved::Failed }
+        if self.first_run.agents_step.saving.contains(&config.id) { Saved::Pending } else { Saved::Failed }
     }
 
-    /// An onboarding save settled. A sign-in or a landing pick waiting on it goes ahead now,
-    /// or not at all.
-    pub(crate) fn onboarding_saved(&mut self, sign_in: bool, result: &Result<(), String>) {
+    /// An onboarding save settled. Whatever waited on it goes ahead now: a sign-in opens and
+    /// a pick is remembered only if it was saved; a landing goes ahead either way.
+    pub(crate) fn onboarding_saved(&mut self, result: &Result<(), String>) {
         let step = &mut self.first_run.agents_step;
-        if sign_in {
-            if let (Some(target), Ok(())) = (step.sign_in_after_save.take(), result) {
+        step.saving.clear();
+        let (sign_in, remember, land) = (step.sign_in_after_save.take(), step.remember_after_save.take(), step.land_after_save.take());
+        if result.is_ok() {
+            if let Some(target) = sign_in {
                 self.accounts_sign_in(target);
             }
-        } else if let (Some(id), Ok(())) = (step.remember_after_save.take(), result) {
-            self.onboarding_remember(id);
+            if let Some(id) = remember {
+                self.onboarding_remember(id);
+            }
+        }
+        if let Some(project_id) = land {
+            self.complete_onboarding(project_id);
         }
     }
 
@@ -195,16 +212,22 @@ impl State {
     }
 
     /// `landOnboarding`: the chosen agent is saved, then remembered for new chats once the save
-    /// lands. A failed save is logged, remembers nothing, and does not hold the user in onboarding.
-    pub(crate) fn onboarding_land_agent(&mut self) {
-        let Some(picked) = self.first_run.agent.clone() else { return };
-        let Some(entry) = self.onboarding_entries().into_iter().find(|e| rules::serves(e, &picked)) else { return };
+    /// lands; the landing waits for it. A failed save is logged, remembers nothing, and does not
+    /// hold the user in onboarding.
+    /// True when the landing must wait for the pick's save (`onboarding_saved` finishes it).
+    pub(crate) fn onboarding_land_agent(&mut self) -> bool {
+        let Some(picked) = self.first_run.agent.clone() else { return false };
+        let Some(entry) = self.onboarding_entries().into_iter().find(|e| rules::serves(e, &picked)) else { return false };
         let id = entry.config.as_ref().map_or(entry.config_id.clone(), |c| c.id.clone());
         match self.onboarding_save_config(&entry.id, false) {
             Saved::Already => self.onboarding_remember(id),
-            Saved::Pending => self.first_run.agents_step.remember_after_save = Some(id),
+            Saved::Pending => {
+                self.first_run.agents_step.remember_after_save = Some(id);
+                return true;
+            }
             Saved::Failed => {}
         }
+        false
     }
 
     /// An install from a row answered: the catalog reads again, so the row turns ready.
