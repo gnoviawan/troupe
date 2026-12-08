@@ -76,10 +76,8 @@ fn glyph(name: &str) -> &'static rune::Icon {
 }
 
 fn unix_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
+    // `editor_host::epoch_ms` uses `Date.now` on wasm. `SystemTime::now` is not a supported clock there.
+    crate::editor_host::epoch_ms().max(0.0) as u64
 }
 
 fn countdown(remaining_ms: u64) -> String {
@@ -362,7 +360,11 @@ impl State {
         let computed = reply.expires_at.saturating_sub(now_ms);
         // The code was just minted. If this clock is ahead of the host, `expires_at` is already
         // past and the next tick would mint again at once. Keep one host lifetime from receipt.
-        let ttl = if computed < 1_000 { PAIRING_TTL_MS } else { computed };
+        let ttl = if computed < 1_000 {
+            PAIRING_TTL_MS
+        } else {
+            computed.min(PAIRING_TTL_MS)
+        };
         let origin = display_origin(&reply.url);
         self.about.pairing.qr = qr_pixels(&reply.url);
         self.about.pairing.display_origin = Some(origin);

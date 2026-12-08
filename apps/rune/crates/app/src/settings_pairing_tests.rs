@@ -275,6 +275,23 @@ fn a_reply_already_expired_on_this_clock_stays_for_one_lifetime() {
 }
 
 #[test]
+fn a_clock_behind_the_host_does_not_outrun_the_code() {
+    let mut rt = open_about();
+    load(&mut rt, false);
+    let call = pairing_calls(&rt)[0].0;
+    answer(
+        &mut rt,
+        call,
+        Ok(Some(json!({
+            "url": "https://troupe.example/#pair=late&host=h&key=k",
+            "expiresAt": unix_ms() + 720_000
+        }))),
+    );
+    assert_eq!(rt.state.about.pairing.ttl_ms, 120_000);
+    assert!(shows(&rt, "Expires in 2:00"));
+}
+
+#[test]
 fn an_expired_code_mints_another() {
     let mut rt = open_about();
     load(&mut rt, false);
