@@ -370,12 +370,13 @@ fn svg_view_box(text: &str) -> Option<(f32, f32)> {
 }
 
 pub(super) fn svg_preview(t: &'static Tokens, name: &str, image: Option<&rune::Image>, width: f32, height: f32) -> El {
-    let mut picture = el().key("svg-preview").role("img").label(name.to_owned()).size(width, height);
+    let mut picture = el().key("svg-preview").role("img").label(name.to_owned()).absolute(0.0, 0.0).size(width, height);
     if let Some(image) = image
         && image.size().is_some()
     {
         picture = picture.pixels(image.pixels());
     }
+    let drawn = el().size(width, height).child(checkerboard(t, width, height)).child(picture);
     col()
         .key("svg-preview-frame")
         .w_full()
@@ -384,17 +385,61 @@ pub(super) fn svg_preview(t: &'static Tokens, name: &str, image: Option<&rune::I
         .fill(t.colors.background)
         .padding(16.0)
         .center()
-        .child(picture)
+        .child(drawn)
+}
+
+/// The img's checkerboard (`CHECKERBOARD_CLASS`): 8 px squares of `muted` on `background`.
+fn checkerboard(t: &'static Tokens, width: f32, height: f32) -> El {
+    const CELL: f32 = 8.0;
+    let cols = ((width / CELL).ceil() as i32).max(1);
+    let rows = ((height / CELL).ceil() as i32).max(1);
+    let mut board = el().key("svg-checker").size(width, height).fill(t.colors.background).a11y_hidden();
+    for y in 0..rows {
+        for x in 0..cols {
+            if (x + y) % 2 == 0 {
+                board = board.child(el().absolute(x as f32 * CELL, y as f32 * CELL).size(CELL, CELL).fill(t.colors.muted));
+            }
+        }
+    }
+    board
 }
 
 /// Preview / Source for an SVG, without the Markdown outline (`VIEW_MODES` `preview`, `code`).
 pub(super) fn svg_toolbar<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, preview: bool, shell: Shell) -> El {
     let picked = path.to_owned();
-    let switch = crate::Segmented::new("View mode", &["Preview", "Source"], usize::from(!preview)).build(
-        t,
-        &format!("editor-view-mode-{path}"),
-        false,
-        move |s: &mut S, i| lens(s).set_preview(&picked, i == 0),
-    );
+    let switch = icon_switch(t, path, preview, move |s: &mut S, i| lens(s).set_preview(&picked, i == 0));
     bar(t, lens, path, switch, shell, None)
+}
+
+/// Preview and Source with the Eye and Code2 icons, plus the words (`EditorToolbar`).
+fn icon_switch<S: 'static>(t: &'static Tokens, path: &str, preview: bool, on_pick: impl Fn(&mut S, usize) + Clone + 'static) -> El {
+    let c = &t.colors;
+    let items: [(&str, &rune::Icon); 2] = [("Preview", &theme::icons::EYE), ("Source", &theme::icons::CODE2)];
+    let active = usize::from(!preview);
+    let mut track = row().role("tablist").label("View mode").gap(2.0).padding(3.0).radius(8.0).fill(c.card).border(1.0, c.border);
+    for (i, (name, glyph)) in items.iter().enumerate() {
+        let on = i == active;
+        let ink = if on { c.foreground } else { c.muted_foreground };
+        let mut seg = row()
+            .key(crate::Segmented::segment_key(&format!("editor-view-mode-{path}"), i))
+            .role("tab")
+            .label((*name).to_owned())
+            .checked(on)
+            .h(28.0)
+            .px(8.0)
+            .gap(4.0)
+            .center()
+            .radius(6.0)
+            .focusable(true)
+            .focus_ring(2.0, 0.0, c.focus_ring)
+            .child(rune::icon(glyph, 12.0).color(ink).a11y_hidden())
+            .child(text((*name).to_owned()).font(sans(12.0, 500.0, 16.0)).color(ink));
+        let pick = on_pick.clone();
+        seg = seg.on_press(move |s: &mut S| pick(s, i));
+        if on {
+            seg = crate::paint::shadows(seg.fill(c.keycap_fill), &t.shadows.keycap_shadow);
+        }
+        track = track.child(seg);
+    }
+    track
 }

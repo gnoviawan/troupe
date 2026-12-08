@@ -413,6 +413,7 @@ fn an_svg_opens_as_a_preview_and_source_shows_the_markup() {
     let mut rt = open(path, svg);
     assert!(rt.state.previewing(path));
     assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("svg-preview")), "preview draws the image");
+    assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("svg-checker")), "the drawing sits on the checkerboard");
     rt.update(|e, _| e.set_preview(path, false));
     rt.frame(0.02);
     assert!(!rt.state.previewing(path));
