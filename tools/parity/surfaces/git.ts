@@ -1,6 +1,6 @@
 import type { Surface } from '../types'
 import { resetAlpha } from '../world'
-import { click, css, DASHBOARD, label, press, see, step, txt } from './dsl'
+import { click, css, DASHBOARD, id, label, press, see, step, txt, type } from './dsl'
 
 const openChanges = click(label('Changes'))
 const CHANGES = step('b-changes', [openChanges], see('README.md', 'notes.txt'))
@@ -152,6 +152,36 @@ export const GIT: Surface[] = [
       step('d-arrows', [click(NEWEST_ROW), press('ArrowDown')], see('add utils', 'Parent')),
       step('e-parent', [click(PARENT_LINK)], see('initial commit', '3 files changed')),
       step('f-copy', [click(txt('Copy hash'))], see('Copied'))
+    ]
+  },
+  {
+    id: 'git.history-filter',
+    area: 'git',
+    title: 'History filter matches a ref name',
+    source: { overlay: ['components/git/history/commit-filter.ts'] },
+    prepare: resetAlpha,
+    steps: [
+      DASHBOARD,
+      CHANGES,
+      HISTORY,
+      // `/` focuses the filter. `login` is only on the feature/login ref of `add utils`.
+      step('d-filter', [click(NEWEST_ROW), press('/'), type('login')], see('add utils', '1 of 3'))
+    ]
+  },
+  {
+    id: 'git.history-empty',
+    area: 'git',
+    title: 'Empty history copy',
+    source: { overlay: ['components/git/history/history-empty-state.tsx'] },
+    steps: [
+      DASHBOARD,
+      step('b-beta', [click(id('project-item-matrix-beta'))], see('What should we do in beta?')),
+      step('c-changes', [click(label('Changes'))], see('No commits yet')),
+      step(
+        'd-empty',
+        [click(label('Open History in the main panel'))],
+        see('No commit history', 'Make your first commit to see it here.')
+      )
     ]
   },
   {

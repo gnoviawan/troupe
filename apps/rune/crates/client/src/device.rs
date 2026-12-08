@@ -183,6 +183,16 @@ impl PartialEq for DeviceAuth {
 
 impl Eq for DeviceAuth {}
 
+/// The platform name sent at sign-in. A wasm build reports an empty OS, and the host
+/// refuses a blank platform field.
+fn device_platform() -> &'static str {
+    platform_label(std::env::consts::OS)
+}
+
+fn platform_label(os: &str) -> &str {
+    if os.is_empty() { "web" } else { os }
+}
+
 impl DeviceAuth {
     #[must_use]
     pub fn new(store: Arc<dyn DeviceCredentialStore>) -> Self {
@@ -297,7 +307,8 @@ impl DeviceAuth {
             "publicSpki": record.public_spki,
             "signature": signature,
             "name": "Rune",
-            "platform": std::env::consts::OS,
+            // wasm32-unknown-unknown reports an empty OS. The host rejects a blank platform.
+            "platform": device_platform(),
         });
         if record.credential.is_some()
             && let Some(device_id) = &record.device_id

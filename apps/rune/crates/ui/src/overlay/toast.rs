@@ -104,6 +104,11 @@ impl Toasts {
         }
     }
 
+    /// Whether toast `id` is still in the stack.
+    pub fn contains(&self, id: u64) -> bool {
+        self.list.iter().any(|t| t.id == id)
+    }
+
     /// Closes toast `id`. A toast that moves on screen in its place starts its clock at the
     /// next [`Toasts::expire`].
     pub fn dismiss(&mut self, id: u64) {
