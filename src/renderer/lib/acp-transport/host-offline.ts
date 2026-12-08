@@ -10,6 +10,11 @@
  * reconnects once the host answers.
  */
 
+import {
+  canUseDeviceSession,
+  getCachedDeviceSession,
+  hasStoredDeviceCredential
+} from '../device-session'
 import { authHeader } from '../web-auth-token'
 
 /** WebSocket close code the host sends when it stops (`CLOSE_GOING_AWAY`). */
@@ -27,9 +32,16 @@ export async function probeHostHealth(): Promise<boolean> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), HOST_OFFLINE_PROBE_TIMEOUT_MS)
   try {
+    let headers: Record<string, string> | undefined
+    if (canUseDeviceSession() && (await hasStoredDeviceCredential())) {
+      const cached = getCachedDeviceSession()
+      headers = cached ? { Authorization: `Bearer ${cached}` } : undefined
+    } else {
+      headers = authHeader()
+    }
     const res = await fetch(`${window.location.origin}/health`, {
       method: 'GET',
-      headers: authHeader(),
+      headers,
       cache: 'no-store',
       signal: controller.signal
     })

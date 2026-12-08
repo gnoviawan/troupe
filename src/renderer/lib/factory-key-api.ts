@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import type { AgentConfig } from '@/lib/acp-api'
+import { authorizedFetch, hasHttpAuth } from '@/lib/device-session'
 import { isTauriContext } from '@/lib/tauri-runtime'
-import { authHeader } from '@/lib/web-auth-token'
 
 function saveError(reason: unknown): Error {
   if (
@@ -25,9 +25,10 @@ export const factoryKeyApi = {
     if (isTauriContext()) {
       return invoke<boolean>('acp_factory_key_status')
     }
-    const headers = authHeader()
-    if (!headers?.Authorization) return false
-    const response = await fetch(`${window.location.origin}/acp/factory-key`, { headers })
+    if (!(await hasHttpAuth())) return false
+    const response = await authorizedFetch(`${window.location.origin}/acp/factory-key`, (auth) => ({
+      headers: auth
+    }))
     if (!response.ok) {
       throw new Error(`Could not check Factory API key status (HTTP ${response.status})`)
     }
@@ -54,15 +55,14 @@ export const factoryKeyApi = {
     ) {
       throw new Error('Connect to Troupe over HTTPS to send a Factory API key.')
     }
-    const headers = authHeader()
-    if (!headers?.Authorization) {
+    if (!(await hasHttpAuth())) {
       throw new Error('Sign in to the Troupe server before entering an API key.')
     }
-    const response = await fetch(`${window.location.origin}/acp/factory-key`, {
+    const response = await authorizedFetch(`${window.location.origin}/acp/factory-key`, (auth) => ({
       method: 'POST',
-      headers: { ...headers, 'content-type': 'application/json' },
+      headers: { ...auth, 'content-type': 'application/json' },
       body: JSON.stringify({ config, key: key.trim() })
-    })
+    }))
     if (!response.ok) {
       if (response.status === 401 || response.status === 403) {
         throw new Error('Sign in to the Troupe server before entering an API key.')

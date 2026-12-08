@@ -29,6 +29,7 @@ import {
   getDeviceSession
 } from './device-session'
 import { __resetHostAuthenticationForTesting, setActiveHostId } from './host-context'
+import { getJson, postJsonOnce } from './ipc/http'
 import { _resetWebAuthGateForTesting, getWebAuthGateState } from './web-auth-gate'
 import { clearWebAuthToken, setWebAuthToken } from './web-auth-token'
 
@@ -432,5 +433,63 @@ describe('device-session', () => {
     expect(await getDeviceSession()).toBe('discovered-sess')
     expect(await getDeviceSession()).toBe('discovered-sess')
     expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('routes getJson and postJsonOnce through device sessions and flips device-trust state on DEVICE_REVOKED', async () => {
+    await seedCredential('host-a', 'dev-1', 'cred-1')
+    setActiveHostId('host-a')
+    setWebAuthToken('legacy-shared-token')
+    const now = Date.now()
+
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/api/auth/session/challenge')) {
+        return jsonResponse({ hostId: 'host-a', nonce: 'rest-nonce', expiresAt: now + 30_000 })
+      }
+      if (url.endsWith('/api/auth/session')) {
+        return jsonResponse({ session: 'rest-session-1', expiresAt: now + 300_000 })
+      }
+      const auth = (init?.headers as Record<string, string> | undefined)?.Authorization
+      expect(auth).toBe('Bearer rest-session-1')
+      if (url.endsWith('/projects')) {
+        return jsonResponse({ success: true, data: { projects: ['p1'] } })
+      }
+      return jsonResponse({ success: false, code: 'DEVICE_REVOKED', error: 'DEVICE_REVOKED' }, 401)
+    })
+
+    const list = await getJson<{ projects: string[] }>('/projects')
+    expect(list).toEqual({ success: true, data: { projects: ['p1'] } })
+
+    const write = await postJsonOnce<void>('/fs/mkdir', { path: '/tmp/a' })
+    expect(write).toEqual({ success: false, code: 'DEVICE_REVOKED', error: 'DEVICE_REVOKED' })
+    expect(credentialRecords.has('host-a')).toBe(false)
+    expect(getWebAuthGateState()).toMatchObject({ status: 'unauthorized', reason: 'revoked' })
+  })
+
+  it('triggers only one session exchange for concurrent getJson calls', async () => {
+    await seedCredential('host-a', 'dev-1', 'cred-1')
+    setActiveHostId('host-a')
+    const now = Date.now()
+    let sessionExchanges = 0
+
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/api/auth/session/challenge')) {
+        return jsonResponse({ hostId: 'host-a', nonce: 'c-nonce', expiresAt: now + 30_000 })
+      }
+      if (url.endsWith('/api/auth/session')) {
+        sessionExchanges += 1
+        return jsonResponse({ session: 'c-session', expiresAt: now + 300_000 })
+      }
+      const auth = (init?.headers as Record<string, string> | undefined)?.Authorization
+      expect(auth).toBe('Bearer c-session')
+      return jsonResponse({ success: true, data: { url } })
+    })
+
+    const results = await Promise.all([
+      getJson<{ url: string }>('/projects'),
+      getJson<{ url: string }>('/shells'),
+      getJson<{ url: string }>('/skills')
+    ])
+    expect(results.every((r) => r.success)).toBe(true)
+    expect(sessionExchanges).toBe(1)
   })
 })

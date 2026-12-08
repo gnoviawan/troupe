@@ -1,10 +1,10 @@
 import { invoke } from '@tauri-apps/api/core'
+import { authorizedFetch } from './device-session'
 import { serverBase } from './ipc/http'
 import { logFrontendError } from './log-api'
 import { mediaMimeForPath } from './media-kind'
 import { basename } from './path-basename'
 import { isTauriContext } from './tauri-runtime'
-import { authHeader } from './web-auth-token'
 import { boundedFsRequest } from './web-server-api'
 
 const MEDIA_READ_CODES = [
@@ -89,11 +89,14 @@ async function readDesktop(path: string): Promise<MediaReadResult> {
 function readWeb(path: string): Promise<MediaReadResult> {
   return boundedFsRequest('readMediaBytes', async (signal) => {
     try {
-      const res = await fetch(`${serverBase()}/fs/raw?path=${encodeURIComponent(path)}`, {
-        method: 'GET',
-        headers: authHeader(),
-        signal
-      })
+      const res = await authorizedFetch(
+        `${serverBase()}/fs/raw?path=${encodeURIComponent(path)}`,
+        (auth) => ({
+          method: 'GET',
+          headers: auth,
+          signal
+        })
+      )
       if (res.ok) return { success: true, data: await res.blob() }
       const body: unknown = await res.json().catch(() => null)
       if (

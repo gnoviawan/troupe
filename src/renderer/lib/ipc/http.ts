@@ -38,9 +38,9 @@ import {
 import { WS_ERROR_CODES } from '@shared/types/web-protocol.types'
 import { AcpTransportError, COMMAND_IN_PROGRESS_CODE } from '../acp-transport/types'
 import { runCommand } from '../command-engine'
-
+import { authorizedFetch } from '../device-session'
 import { isTauriContext } from '../tauri-runtime'
-import { authHeader } from '../web-auth-token'
+import { flagRemotePolicyOff } from '../web-auth-gate'
 
 /**
  * Same-origin base for the embedded server. In web/remote mode the browser is
@@ -113,7 +113,10 @@ export async function parseBody<T>(res: Response): Promise<IpcResult<T>> {
   }
   const result = bodyToResult<T>(body)
   // A failure body keeps its server-provided code/message on any status.
-  if (result && !result.success) return result
+  if (result && !result.success) {
+    if (result.code === 'REMOTE_POLICY_OFF') flagRemotePolicyOff('http')
+    return result
+  }
   if (!res.ok) {
     return networkError(`HTTP ${res.status} ${res.statusText}`)
   }
@@ -123,11 +126,11 @@ export async function parseBody<T>(res: Response): Promise<IpcResult<T>> {
 /** GET and return the typed `IpcResult` body (or NETWORK_ERROR). */
 export async function getJson<T>(path: string, signal?: AbortSignal): Promise<IpcResult<T>> {
   try {
-    const res = await fetch(`${serverBase()}${path}`, {
+    const res = await authorizedFetch(`${serverBase()}${path}`, (auth) => ({
       method: 'GET',
-      headers: authHeader(),
+      headers: auth,
       signal
-    })
+    }))
     return await parseBody<T>(res)
   } catch (err) {
     return networkError(err instanceof Error ? err.message : String(err))
@@ -142,16 +145,16 @@ export async function postJsonOnce<T>(
   commandId?: string
 ): Promise<IpcResult<T>> {
   try {
-    const res = await fetch(`${serverBase()}${path}`, {
+    const res = await authorizedFetch(`${serverBase()}${path}`, (auth) => ({
       method: 'POST',
       headers: {
         'content-type': 'application/json',
-        ...authHeader(),
+        ...auth,
         ...(commandId ? { [COMMAND_ID_HEADER]: commandId } : {})
       },
       body: JSON.stringify(body),
       signal
-    })
+    }))
     return await parseBody<T>(res)
   } catch (err) {
     return networkError(err instanceof Error ? err.message : String(err))
@@ -161,11 +164,11 @@ export async function postJsonOnce<T>(
 /** PUT JSON and return the typed `IpcResult` body (or NETWORK_ERROR). */
 export async function putJson<T>(path: string, body: unknown): Promise<IpcResult<T>> {
   try {
-    const res = await fetch(`${serverBase()}${path}`, {
+    const res = await authorizedFetch(`${serverBase()}${path}`, (auth) => ({
       method: 'PUT',
-      headers: { 'content-type': 'application/json', ...authHeader() },
+      headers: { 'content-type': 'application/json', ...auth },
       body: JSON.stringify(body)
-    })
+    }))
     return await parseBody<T>(res)
   } catch (err) {
     return networkError(err instanceof Error ? err.message : String(err))
@@ -175,7 +178,10 @@ export async function putJson<T>(path: string, body: unknown): Promise<IpcResult
 /** DELETE and return the typed `IpcResult` body (or NETWORK_ERROR). */
 export async function deleteJson<T>(path: string): Promise<IpcResult<T>> {
   try {
-    const res = await fetch(`${serverBase()}${path}`, { method: 'DELETE', headers: authHeader() })
+    const res = await authorizedFetch(`${serverBase()}${path}`, (auth) => ({
+      method: 'DELETE',
+      headers: auth
+    }))
     return await parseBody<T>(res)
   } catch (err) {
     return networkError(err instanceof Error ? err.message : String(err))
