@@ -225,6 +225,8 @@ pub struct WsRelaySink {
     /// shared-live lifecycle is owned by `remote::RemoteServerState`, not by
     /// the standalone listeners API.
     pairing_route_provider: Mutex<Option<Arc<dyn PairingRouteProvider>>>,
+    /// Host state directory used to scope push events emitted through this relay.
+    push_state_dir: Mutex<Option<std::path::PathBuf>>,
 }
 
 /// Where a session's log stands at a point under the seq lock: the identity
@@ -303,7 +305,22 @@ impl WsRelaySink {
             ssh: Mutex::new(None),
             listeners: Mutex::new(None),
             pairing_route_provider: Mutex::new(None),
+            push_state_dir: Mutex::new(None),
         }
+    }
+
+    /// Record the host state directory so push events emitted through this
+    /// relay only reach the dispatcher bound to the same host.
+    pub fn set_push_state_dir(&self, dir: std::path::PathBuf) {
+        if !dir.as_os_str().is_empty() {
+            *self.push_state_dir.lock() = Some(dir);
+        }
+    }
+
+    /// The host state directory attached for push event scoping, if any.
+    #[must_use]
+    pub fn push_state_dir(&self) -> Option<std::path::PathBuf> {
+        self.push_state_dir.lock().clone()
     }
 
     /// Attach (`Some`) or detach (`None`) the live share-route source used by
@@ -612,6 +629,20 @@ pub fn fan_out<P: Serialize>(
             return;
         }
     };
+    if crate::web::push::events::is_push_agent_event(type_)
+        && crate::web::push::events::has_listeners()
+    {
+        let relay = sinks.iter().find_map(|sink| sink.as_ws_relay());
+        let state_dir = relay.and_then(WsRelaySink::push_state_dir);
+        crate::web::push::events::agent(sid, type_, &payload, state_dir, || {
+            sid.and_then(|session_id| {
+                relay
+                    .and_then(WsRelaySink::persistence)
+                    .and_then(|persistence| persistence.metadata(session_id).ok())
+                    .and_then(|metadata| metadata.title)
+            })
+        });
+    }
     let event = AcpEvent {
         sid: sid.map(str::to_string),
         type_,
