@@ -1,6 +1,6 @@
 import type { Surface } from '../types'
 import { resetAlpha } from '../world'
-import { click, css, DASHBOARD, label, rclick, see, step, txt } from './dsl'
+import { click, css, DASHBOARD, gone, label, rclick, see, step, txt, type, wait } from './dsl'
 
 export const openExplorer = click(label('Explorer'))
 const TREE = step('b-tree', [openExplorer], see('README.md'))
@@ -57,6 +57,34 @@ export const EXPLORER: Surface[] = [
       DASHBOARD,
       TREE,
       step('c-menu', [click(label('More explorer actions'))], see('Refresh'))
+    ]
+  },
+  {
+    id: 'explorer.inline-name',
+    area: 'explorer',
+    title: 'Inline new file cancels when focus leaves',
+    source: { journey: 'starter' },
+    steps: [
+      DASHBOARD,
+      TREE,
+      step('c-field', [click(label('New File'))], see('File name...')),
+      step('d-blur', [click(txt('README.md')), wait(400)], [gone('File name...')])
+    ]
+  },
+  {
+    id: 'explorer.create-during-search',
+    area: 'explorer',
+    title: 'New file stays visible while search hides the tree',
+    source: { journey: 'starter' },
+    steps: [
+      DASHBOARD,
+      TREE,
+      step(
+        'c-search',
+        [click(label('Search files and content')), type('zzqq'), wait(1500)],
+        [gone('README.md')]
+      ),
+      step('d-create', [click(label('New File'))], [...see('File name...'), gone('README.md')])
     ]
   }
 ]

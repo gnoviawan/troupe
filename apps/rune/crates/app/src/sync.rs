@@ -562,6 +562,7 @@ impl State {
                     self.agents_link_live();
                     self.canvas_reconnected();
                     self.browser_reconnected();
+                    self.explorer_retry_root();
                 }
             }
             Output::WatchState {

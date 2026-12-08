@@ -819,6 +819,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.poll_note_jump(tx);
     let focused = tx.focused().map(str::to_owned);
     changed |= state.chat_rename_blur_tick(focused.as_deref());
+    changed |= state.explorer_name_blur(focused.as_deref());
     changed |= state.composer_fold_tick(focused.as_deref(), tx);
     changed |= state.drain_attachments();
     changed |= state.new_project_tick();
