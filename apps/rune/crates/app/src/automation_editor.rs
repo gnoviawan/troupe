@@ -316,7 +316,7 @@ impl State {
 
     /// The inspector's text into the draft, as one `update_node` or `set_trigger`.
     pub fn automation_commit_fields(&mut self) {
-        let Some(editor) = self.automations.editor.as_ref() else {
+        let Some(editor) = self.automations.editor.as_mut() else {
             return;
         };
         let id = editor.fields.card.clone();
@@ -377,10 +377,24 @@ impl State {
             return;
         };
         let mut spec = spec_from(&node.spec, &editor.fields);
-        crate::automation_step_fields::apply(&mut spec, &editor.step);
+        let schema = match &spec {
+            NodeSpec::McpTool { server_id, tool, .. } => {
+                crate::automation_step_fields::tool_input_schema(
+                    &self.chat.acp.mcp_tools,
+                    server_id,
+                    tool,
+                )
+            }
+            _ => None,
+        };
+        if let Some(schema) = &schema {
+            crate::automation_step_fields::ensure_schema_args(&mut editor.step, schema);
+        }
+        crate::automation_step_fields::apply(&mut spec, &editor.step, schema.as_ref());
         let label = editor.fields.label.text.trim().to_owned();
         let label = (!label.is_empty() && label != node.label).then_some(label);
-        let spec = (spec != node.spec).then_some(spec);
+        let changed = spec != node.spec;
+        let spec = changed.then_some(spec);
         if label.is_some() || spec.is_some() {
             self.edit_apply(vec![Op::UpdateNode { id, label, spec }], LayoutPatch::new());
         }

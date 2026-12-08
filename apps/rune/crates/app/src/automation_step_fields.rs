@@ -166,7 +166,10 @@ pub fn load(draft: &Draft, id: &str) -> StepFields {
 
 /// Writes a valid timeout, a valid attempt count, and the argument rows into `spec`.
 /// A number the field refuses keeps the value the draft already has.
-pub fn apply(spec: &mut NodeSpec, step: &StepFields) {
+///
+/// `schema` is the tool's input schema when the host has listed one. Empty values
+/// are dropped only then, so a manual row can keep a name with no value.
+pub fn apply(spec: &mut NodeSpec, step: &StepFields, schema: Option<&serde_json::Value>) {
     match spec {
         NodeSpec::Agent {
             timeout_ms,
@@ -190,12 +193,13 @@ pub fn apply(spec: &mut NodeSpec, step: &StepFields) {
             if let Some(ms) = timeout_ms_of(&step.timeout.text, mcp_timeout_problem) {
                 *timeout_ms = ms;
             }
-            // An empty value is not stored. Schema rows start empty so each
-            // property has a field; `set_argument` drops those the same way.
+            let drop_empty = schema
+                .and_then(model::automations::tool_arguments::argument_fields)
+                .is_some();
             *arguments = step
                 .args
                 .iter()
-                .filter(|(_, value)| !value.text.is_empty())
+                .filter(|(_, value)| !drop_empty || !value.text.is_empty())
                 .map(|(name, value)| NamedTemplate {
                     name: name.text.clone(),
                     value: value.text.clone(),

@@ -430,6 +430,76 @@ fn an_open_template_hole_lists_trigger_and_a_schema_field_is_labeled() {
 }
 
 #[test]
+fn a_named_argument_with_an_empty_value_survives_add() {
+    let mut rt = inspecting("alert");
+    rt.update_if(|s, _| {
+        s.automation_set_spec("alert", |spec| {
+            *spec = NodeSpec::McpTool {
+                server_id: "srv".into(),
+                tool: "search".into(),
+                arguments: vec![NamedTemplate {
+                    name: "q".into(),
+                    value: String::new(),
+                }],
+                timeout_ms: 60_000,
+            };
+        });
+        s.automation_inspect(Some("alert".into()));
+        true
+    });
+    rt.update_if(|s, _| {
+        s.automation_set_spec("alert", crate::automation_step_fields::add_argument);
+        true
+    });
+    match spec_of(&rt, "alert") {
+        NodeSpec::McpTool { arguments, .. } => {
+            assert_eq!(arguments.len(), 2, "{arguments:?}");
+            assert_eq!(arguments[0].name, "q");
+            assert!(arguments[0].value.is_empty());
+        }
+        other => panic!("expected mcp tool, got {other:?}"),
+    }
+}
+
+#[test]
+fn changing_the_tool_shows_the_new_schema_fields() {
+    let mut rt = inspecting("alert");
+    rt.update_if(|s, _| {
+        s.automation_set_spec("alert", |spec| {
+            *spec = NodeSpec::McpTool {
+                server_id: "srv".into(),
+                tool: "search".into(),
+                arguments: vec![],
+                timeout_ms: 60_000,
+            };
+        });
+        s.automation_inspect(Some("alert".into()));
+        s.chat.acp.mcp_tools.insert(
+            "srv".into(),
+            json!([{
+                "name": "label",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": { "title": { "type": "string", "description": "The name" } }
+                }
+            }]),
+        );
+        s.automations.editor.as_mut().unwrap().fields.b = TextEdit::new("label");
+        s.automation_commit_fields();
+        true
+    });
+    rt.frame(0.05);
+    assert!(present(&rt, "automation-mcp-schema-title"));
+    match spec_of(&rt, "alert") {
+        NodeSpec::McpTool { tool, arguments, .. } => {
+            assert_eq!(tool, "label");
+            assert!(arguments.is_empty(), "{arguments:?}");
+        }
+        other => panic!("expected mcp tool, got {other:?}"),
+    }
+}
+
+#[test]
 fn a_schema_kind_change_survives_the_next_commit_and_undo() {
     let mut rt = inspecting("extract");
     rt.update_if(|s, _| {
