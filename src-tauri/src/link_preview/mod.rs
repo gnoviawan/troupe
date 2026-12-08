@@ -122,6 +122,21 @@ pub async fn resolve(raw: String) -> Option<LinkPreview> {
     preview
 }
 
+/// Whether `url` is `http(s)` to a public host: no `localhost`, `.local`,
+/// `.internal` or `.home.arpa` name and no private or loopback IP literal.
+/// Names are checked again against their DNS answers at fetch time.
+pub(crate) fn is_public_url(url: &Url) -> bool {
+    fetch::allowed(url)
+}
+
+/// A site's icon (declared `<link rel=icon>`, then `/favicon.ico`) as a
+/// `data:` URI, with the same public-address, size and redirect guards as a
+/// link preview. Used for MCP server icons ([`crate::mcp_server_icon`]); no
+/// cookies or credentials are sent.
+pub(crate) async fn site_icon(site: &Url) -> Option<String> {
+    fetch::site_icon_uncached(site).await
+}
+
 /// Durable boundary log on both logger facades the crate uses (desktop `log`,
 /// `termul-server` `tracing`). Callers pass the host at most — never a full
 /// URL.

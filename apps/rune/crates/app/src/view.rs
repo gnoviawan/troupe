@@ -161,13 +161,19 @@ fn toaster(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
             .pin(None, None, Some(16.0), Some(16.0))
             .child(s.toasts.build_with_action(
                 t,
-                |id| Box::new(move |s: &mut State| s.toasts.dismiss(id)),
+                |id| {
+                    Box::new(move |s: &mut State| {
+                        s.forget_fs_reload(id);
+                        s.toasts.dismiss(id);
+                    })
+                },
                 |id| {
                     Some(Box::new(move |s: &mut State| {
                         s.run_undo(id);
                         s.run_note_undo(id);
                         s.run_refusal_toast(id);
                         s.run_bug_issue_toast(id);
+                        s.fs_watch_action(id);
                     }) as Box<dyn Fn(&mut State)>)
                 },
             )),
@@ -359,7 +365,7 @@ fn main_area(
                 .or_else(|| crate::git_view::tab_body(s, t, tab, &mut menus.borrow_mut()))
                 .or_else(|| crate::github_item_view::tab_body(s, t, tab, false, &mut menus.borrow_mut()))
                 .or_else(|| editor_body(s, t, tab, false))
-                .or_else(|| crate::automations_view::tab_body(s, t, tab, false))
+                .or_else(|| crate::automations_view::tab_body(s, t, tab, false, &mut menus.borrow_mut()))
                 .or_else(|| s.canvas_tab_body(t, tab, false))
                 .or_else(|| s.browser_tab_body(t, tab, false, &mut menus.borrow_mut()))
         };
@@ -624,7 +630,8 @@ fn phone_launcher_overlay(s: &State, t: &'static Tokens, project: &model::projec
         .key(format!("agent-launcher-close-{pane}"))
         .pin(None, Some(8.0), Some(8.0), None)
         .on_press(|s: &mut State| {
-            s.workspace.hide_launcher();
+            // As Escape does: the Sends the launcher left waiting go with it.
+            s.hide_workspace_launcher();
         });
     col()
         .key(ui::workspace::launcher_key(&pane))
@@ -703,7 +710,7 @@ fn workspace_main(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
         return col().key("workspace-main").grow(1.0).w_full().min_h(0.0).child(body);
     }
     if let Some(tab @ model::workspace::Tab::Automations { .. }) = active_phone_tab(s)
-        && let Some(body) = crate::automations_view::tab_body(s, t, tab, true)
+        && let Some(body) = crate::automations_view::tab_body(s, t, tab, true, layer)
     {
         return col().key("workspace-main").grow(1.0).w_full().min_h(0.0).child(body);
     }

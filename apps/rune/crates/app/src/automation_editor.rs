@@ -6,15 +6,22 @@
 
 use std::collections::BTreeMap;
 
+mod add_menu;
+mod add_step;
+mod canvas_keys;
+pub(crate) mod toolbar;
+
+pub(crate) use add_menu::add_menu;
+pub use add_step::AddRequest;
+
 use client::http::HttpError;
 use model::automations::draft::{self, Action, Draft, LayoutPatch};
-use model::automations::gestures::{AddPlacement, add_gesture, move_patch, remove_gesture};
-use model::automations::kinds::{chain_port, new_node};
+use model::automations::gestures::{move_patch, remove_gesture};
 use model::automations::ops::refuse_connect;
 use model::automations::routes::Call;
 use model::automations::{
-    ApplyOpsResult, Automation, Detail, Edge, NodeKind, NodePosition, NodeSpec, Op, Port, Schedule,
-    TRIGGER, Trigger,
+    ApplyOpsResult, Automation, Detail, Edge, NodePosition, NodeSpec, Op, Port, Schedule, TRIGGER,
+    Trigger,
 };
 use serde_json::Value;
 use troupe_flow::canvas::{FlowEvent, FlowState, Selection};
@@ -68,7 +75,16 @@ pub struct EditorUi {
     pub flow: FlowState,
     pub inspected: Option<String>,
     pub fields: Fields,
-    pub adding: bool,
+    /// Agent timeout and attempts, and MCP argument rows.
+    pub step: crate::automation_step_fields::StepFields,
+    /// The trigger inspector's Next runs preview.
+    pub runs_preview: crate::automation_schedule::Preview,
+    /// The open Runs select, Schedule select, or Run at picker.
+    pub menu: Option<&'static str>,
+    /// The open add menu's request (`adding`).
+    pub adding: Option<AddRequest>,
+    /// The add menu's "Search steps".
+    pub add_query: rune::TextEdit,
     pub dock_open: bool,
 }
 
@@ -84,7 +100,11 @@ impl EditorUi {
             flow: FlowState::default(),
             inspected: None,
             fields: Fields::default(),
-            adding: false,
+            step: crate::automation_step_fields::StepFields::default(),
+            runs_preview: crate::automation_schedule::Preview::default(),
+            menu: None,
+            adding: None,
+            add_query: rune::TextEdit::default(),
             dock_open: false,
         }
     }
@@ -216,6 +236,8 @@ impl State {
         };
         let (graph, layout) = (editor.draft.doc.graph.clone(), editor.draft.layout.clone());
         match event {
+            // A box selects cards without opening one (`selectionOnDrag`).
+            FlowEvent::Select(Some(Selection::Cards(_))) => {}
             FlowEvent::Select(selection) => {
                 self.automation_commit_fields();
                 let card = match selection {
@@ -254,10 +276,16 @@ impl State {
         let Some(editor) = self.automations.editor.as_mut() else {
             return;
         };
-        editor.fields = card
-            .as_deref()
-            .map(|id| fields_of(&editor.draft, id))
-            .unwrap_or_default();
+        if editor.inspected != card {
+            editor.menu = None;
+        }
+        let id = card.as_deref().unwrap_or("");
+        editor.step = crate::automation_step_fields::load(&editor.draft, id);
+        editor.fields = if id.is_empty() {
+            Fields::default()
+        } else {
+            fields_of(&editor.draft, id)
+        };
         editor.inspected = card;
     }
 
@@ -294,6 +322,24 @@ impl State {
                             timezone: editor.fields.b.text.clone(),
                         },
                     },
+                    Trigger::Schedule {
+                        schedule: Schedule::At { at },
+                    } => {
+                        let offset = crate::automations_view::offset_min();
+                        let shown = model::automations::format::local_input(*at, offset);
+                        let next = if editor.fields.a.text.trim() == shown {
+                            *at
+                        } else {
+                            model::automations::format::parse_local_input(
+                                editor.fields.a.text.trim(),
+                                offset,
+                            )
+                            .unwrap_or(*at)
+                        };
+                        Trigger::Schedule {
+                            schedule: Schedule::At { at: next },
+                        }
+                    }
                     other => other.clone(),
                 };
                 if trigger != editor.draft.doc.trigger {
@@ -305,7 +351,8 @@ impl State {
         let Some(node) = editor.draft.doc.graph.node(&id) else {
             return;
         };
-        let spec = spec_from(&node.spec, &editor.fields);
+        let mut spec = spec_from(&node.spec, &editor.fields);
+        crate::automation_step_fields::apply(&mut spec, &editor.step);
         let label = editor.fields.label.text.trim().to_owned();
         let label = (!label.is_empty() && label != node.label).then_some(label);
         let spec = (spec != node.spec).then_some(spec);
@@ -339,6 +386,23 @@ impl State {
         }
     }
 
+    pub fn automation_toggle_menu(&mut self, id: &'static str) {
+        let Some(editor) = self.automations.editor.as_mut() else {
+            return;
+        };
+        editor.menu = if editor.menu == Some(id) {
+            None
+        } else {
+            Some(id)
+        };
+    }
+
+    pub fn automation_close_menu(&mut self) {
+        if let Some(editor) = self.automations.editor.as_mut() {
+            editor.menu = None;
+        }
+    }
+
     pub fn automation_set_trigger(&mut self, trigger: Trigger) {
         let same = self
             .automations
@@ -350,77 +414,22 @@ impl State {
         }
     }
 
-    /// Adds a step of `kind`: after the selected card's chain port when it has a free one,
-    /// else below the cards.
-    pub fn automation_add(&mut self, kind: NodeKind) {
-        let Some(editor) = self.automations.editor.as_mut() else {
-            return;
-        };
-        editor.adding = false;
-        let (graph, layout) = (editor.draft.doc.graph.clone(), editor.draft.layout.clone());
-        let drawn = model::automations::layout::place_nodes(&graph, &layout);
-        // With nothing inspected a step goes after the trigger while its output is free, as
-        // the trigger card's dangling "+" adds it in React.
-        let anchor = editor
-            .inspected
-            .clone()
-            .or_else(|| Some(TRIGGER.to_owned()));
-        let from = anchor.filter(|id| drawn.contains_key(id)).and_then(|id| {
-            let kind_of = graph.node(&id).map(|n| n.spec.kind());
-            let port = if id == TRIGGER {
-                Some(Port::Out)
-            } else {
-                kind_of.and_then(chain_port)
-            }?;
-            let used = graph.edges.iter().any(|e| e.from == id && e.port == port);
-            (!used).then_some((id, port))
-        });
-        let at = match &from {
-            Some((id, _)) => {
-                let p = drawn[id];
-                NodePosition {
-                    x: p.x + 192.0 + 80.0,
-                    y: p.y,
-                }
-            }
-            None => {
-                let bottom = drawn.values().map(|p| p.y).fold(0.0, f64::max);
-                let left = drawn.values().map(|p| p.x).fold(f64::INFINITY, f64::min);
-                NodePosition {
-                    x: if left.is_finite() { left } else { 0.0 },
-                    y: bottom + 120.0,
-                }
-            }
-        };
-        let node = new_node(kind, &graph);
-        let id = node.id.clone();
-        let (ops, patch) = add_gesture(
-            &graph,
-            &layout,
-            &node,
-            chain_port(kind),
-            &AddPlacement {
-                at,
-                from,
-                split: None,
-            },
-        );
-        if self.edit_apply(ops, patch) {
-            if let Some(editor) = self.automations.editor.as_mut() {
-                editor.flow.selection = Some(Selection::Card(id.clone()));
-            }
-            self.automation_inspect(Some(id));
-        }
-    }
-
-    /// Deletes the selected card or edge; React's editor asks nothing (Undo brings it back).
+    /// Deletes the selected cards or edge (`removeSelected`); React's editor asks nothing
+    /// (Undo brings it back), and the trigger stays.
     pub fn automation_delete_selected(&mut self) {
         let Some(editor) = self.automations.editor.as_ref() else {
             return;
         };
+        if editor.saving {
+            return;
+        }
         let (graph, layout) = (editor.draft.doc.graph.clone(), editor.draft.layout.clone());
         let (nodes, edges): (Vec<String>, Vec<Edge>) = match &editor.flow.selection {
             Some(Selection::Card(id)) if id != TRIGGER => (vec![id.clone()], Vec::new()),
+            Some(Selection::Cards(ids)) => (
+                ids.iter().filter(|id| *id != TRIGGER).cloned().collect(),
+                Vec::new(),
+            ),
             Some(Selection::Wire(key)) => (
                 Vec::new(),
                 graph

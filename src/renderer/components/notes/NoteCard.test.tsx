@@ -69,6 +69,17 @@ describe('NoteCard checklist', () => {
     expect(onJump).toHaveBeenCalledTimes(1)
   })
 
+  it('gives the note editor the 1px focus edge over its 0.5px resting hairline', () => {
+    renderCard(addChecklistNote())
+    fireEvent.click(screen.getByRole('button', { name: 'Edit note' }))
+    const field = screen.getByRole('textbox', { name: 'Your note on this excerpt' })
+    expect(field).toHaveClass(
+      'border-[0.5px]',
+      'focus-visible:border',
+      'focus-visible:border-focus-ring'
+    )
+  })
+
   it('keeps the box 13px and gives the row a 44px touch target', () => {
     renderCard(addChecklistNote())
     const box = screen.getByRole('checkbox', { name: 'Mark as done' })

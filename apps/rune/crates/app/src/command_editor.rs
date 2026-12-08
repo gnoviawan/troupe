@@ -756,3 +756,7 @@ impl State {
 #[cfg(test)]
 #[path = "command_editor_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "command_editor_paste_tests.rs"]
+mod paste_tests;

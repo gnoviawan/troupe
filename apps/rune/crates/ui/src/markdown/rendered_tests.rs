@@ -44,3 +44,15 @@ two");
     assert_eq!(rendered_text("one<br />two").text, "one
 two");
 }
+
+/// #2467: React's `messageExcerpt` (`lib/thread-notes/excerpt-dom.ts:142-146`) saves a bubble
+/// as code when its only code block's text is the whole bubble's text, wherever the block sits.
+#[test]
+fn a_reply_that_is_one_quoted_code_block_saves_as_code() {
+    let quoted = "> ```rust\n> fn main() {}\n> ```\n";
+    assert_eq!(rendered_text(quoted), Rendered { text: "fn main() {}".into(), is_code: true });
+    let quoted_with_prose = "> Here:\n>\n> ```rust\n> fn main() {}\n> ```\n";
+    assert!(!rendered_text(quoted_with_prose).is_code);
+    let two = "> ```\n> a\n> ```\n\n```\nb\n```\n";
+    assert!(!rendered_text(two).is_code, "two code blocks are not one");
+}

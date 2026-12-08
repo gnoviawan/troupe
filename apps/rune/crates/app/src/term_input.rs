@@ -2,7 +2,7 @@
 //! them (`vim`, `htop`, `tmux`), the wheel as arrow keys on the alternate screen, pastes
 //! (bracketed when the program turned that on), and the cursor's blink, as xterm.js has them.
 
-use rune::{Drag, Phase, Tx};
+use rune::{ClipboardContent, Drag, Phase, Tx};
 use troupe_term::mouse::{Action, Button, MouseEvent, paste, report, wants_wheel};
 use troupe_term::{MouseProtocol, Term};
 
@@ -12,6 +12,8 @@ use crate::State;
 pub const BLINK: f64 = 0.6;
 /// The largest paste React sends (`MAX_CLIPBOARD_SIZE`).
 pub(crate) const MAX_PASTE: usize = 10 * 1024 * 1024;
+/// What an image paste writes: Ctrl+V, which agent CLIs take as "read the clipboard".
+pub(crate) const IMAGE_PASTE: &str = "\x16";
 
 /// The screen cell under `(x, y)` points.
 fn cell(term: &Term, cell_w: f32, cell_h: f32, x: f32, y: f32) -> (usize, usize) {
@@ -107,7 +109,21 @@ impl State {
     /// Reads the clipboard and pastes it into terminal `id` (Ctrl+V, ⌘V on macOS).
     pub(crate) fn terminal_paste_clipboard(&mut self, id: &str, tx: &mut Tx) {
         let id = id.to_owned();
-        tx.read_clipboard(move |s: &mut State, content, _tx| s.terminal_paste(&id, content.text()));
+        tx.read_clipboard(move |s: &mut State, content, _tx| s.terminal_paste_content(&id, content));
+    }
+
+    /// What the clipboard holds, pasted into terminal `id`. An image comes first and sends
+    /// Ctrl+V (`\x16`) to the PTY, so agent CLIs read the clipboard themselves (React
+    /// `handleTerminalImagePaste`); otherwise its text pastes. The PTY guard applies as in
+    /// React: while the command editor owns input (`Mode::Editor`) the image sends nothing.
+    pub(crate) fn terminal_paste_content(&mut self, id: &str, content: &ClipboardContent) {
+        if content.image().is_some() {
+            log::info!("[term] image paste sent as Ctrl+V");
+            self.terms.blink_from = self.now;
+            self.terminal_write(id, IMAGE_PASTE);
+            return;
+        }
+        self.terminal_paste(id, content.text());
     }
 
     /// Pastes `text` into terminal `id`: newlines as returns, bracketed when the program

@@ -53,6 +53,8 @@ mod automation_editor_view;
 mod automation_fields;
 mod automation_inspector;
 mod automation_policy;
+mod automation_schedule;
+mod automation_step_fields;
 mod automation_run_inspector;
 mod automation_run_view;
 mod automation_secrets;
@@ -78,11 +80,26 @@ mod chat_images;
 mod chat_lightbox;
 mod chat_lifecycle;
 mod chat_restore;
+mod chat_snapshot;
 #[cfg(test)]
 mod chat_restore_tests;
 #[cfg(test)]
 mod chat_lifecycle_tests;
+#[cfg(test)]
+mod chat_snapshot_tests;
+mod chat_start;
+mod chat_start_pick;
+#[cfg(test)]
+mod chat_start_pick_tests;
+#[cfg(test)]
+mod chat_start_tests;
 mod chat_view;
+mod subagent_panel_view;
+#[cfg(test)]
+mod subagent_panel_tests;
+mod composer_canvas;
+#[cfg(test)]
+mod composer_canvas_tests;
 mod chat_status_rail;
 mod chat_strips;
 #[cfg(test)]
@@ -135,26 +152,37 @@ mod file_link;
 mod file_link_tests;
 mod viewer_host;
 mod explorer_host;
+mod fs_watch;
+#[cfg(test)]
+mod fs_watch_tests;
 mod remote_hosts;
 mod remote_policy;
 mod first_run;
 mod first_run_view;
 #[cfg(test)]
 mod first_run_tests;
+mod phone_editors;
 mod phone_files;
 mod phone_recents;
+mod phone_terminal_sheet;
 mod phone_terminals;
 #[cfg(test)]
 mod explorer_host_tests;
 #[cfg(test)]
 mod editor_host_tests;
 mod git;
+mod git_change_list;
+#[cfg(test)]
+mod git_change_list_tests;
 mod git_diff;
 #[cfg(test)]
 mod git_diff_tests;
 mod git_generate;
 mod git_history;
 mod git_history_view;
+mod git_history_keys;
+#[cfg(test)]
+mod git_history_keys_tests;
 #[cfg(test)]
 mod git_history_tests;
 #[cfg(test)]
@@ -254,6 +282,7 @@ mod settings_about;
 #[cfg(test)]
 mod settings_about_tests;
 mod settings_server;
+mod settings_search;
 mod settings_tunnel;
 mod settings_shortcuts;
 mod updater;
@@ -267,6 +296,8 @@ mod snapshots;
 mod snapshots_view;
 mod ssh;
 mod ssh_files_view;
+mod ssh_form;
+mod ssh_hosts_view;
 mod ssh_view;
 #[cfg(test)]
 mod snapshots_tests;
@@ -403,6 +434,7 @@ pub struct State {
     pub(crate) editor_host: editor_host::EditorHost,
     pub explorer: ui::explorer::Explorer,
     pub(crate) explorer_host: explorer_host::ExplorerHost,
+    pub(crate) fs_watch: fs_watch::FsWatch,
     /// The git cache and the Changes panel's own state.
     pub git: git::GitUi,
     /// The git history reads and the History tab's own state.
@@ -533,6 +565,7 @@ impl Default for State {
             editor_host: editor_host::EditorHost::default(),
             explorer: ui::explorer::Explorer::default(),
             explorer_host: explorer_host::ExplorerHost::default(),
+            fs_watch: fs_watch::FsWatch::default(),
             git: git::GitUi::default(),
             history: git_history::HistoryUi::default(),
             github: github::GithubUi::default(),
@@ -703,6 +736,7 @@ fn setup(state: &mut State, wake: Waker) {
 fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.now = now;
     let mut changed = state.toasts.expire(now);
+    state.sweep_fs_reloads();
     for _ in 0..ui::overlay::history::take_back_presses() {
         changed |= state.close_top();
     }
@@ -725,11 +759,13 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= mention_search_changed;
     state.custom_agent_icon_tick();
     state.subagents_tick();
+    state.sync_subagent_sheet();
     state.approval_guard_tick(tx.window_visible());
     state.agent_auth_tick(tx);
     changed |= state.chat_tick(tx);
     changed |= state.message_sheet_tick(now);
     changed |= state.copy_ticks_tick(now);
+    changed |= state.github_branch_copy_tick();
     state.note_composer_focus(tx.focused());
     state.notes_tick();
     changed |= state.poll_note_jump(tx);
@@ -755,11 +791,14 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= consent_armed;
     state.editors.now = editor_host::epoch_ms();
     state.sync_drafts(now);
+    state.drop_unshown_launcher_reads();
     let next_saved_draft = state.composer_drafts_tick();
     state.sync_editors();
     let next_explorer = state.sync_explorer();
+    let next_fs = state.sync_fs_watch();
     let next_git = state.git_tick();
-    let next_changes = state.chat_changes_tick();
+    let (tables_changed, next_changes) = state.chat_changes_tick();
+    changed |= tables_changed;
     changed |= state.github_reap_owner();
     let next_github = state.github_tick();
     let next_mcp = state.mcp_tick(now);
@@ -768,6 +807,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_accounts = state.accounts_tick(now);
     let next_chips = state.account_chips_tick(now);
     let next_limits = state.limits_tick(now);
+    let (target_ended, next_target) = state.settings_target_tick(now);
+    changed |= target_ended;
     let (clock_changed, next_clock) = state.subagent_clock_tick(now, tx.window_visible());
     changed |= clock_changed;
     let next_compact = state.compact_tick(now);
@@ -787,6 +828,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_suggestion = state.suggestions_tick(now);
     changed |= state.chat_route_tick();
     let next_preview = state.automation_editor_tick(now);
+    let next_runs_preview = state.schedule_preview_tick(now);
+    changed |= state.terminal_sheet_tick();
     let (canvas_changed, next_canvas) = state.pump_canvases(tx);
     changed |= canvas_changed;
     changed |= state.pump_browsers(tx);
@@ -822,6 +865,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_git,
         next_changes,
         next_explorer,
+        next_fs,
         next_github,
         next_mcp,
         next_first_run,
@@ -830,6 +874,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_accounts,
         next_chips,
         next_limits,
+        next_target,
         next_clock,
         next_compact,
         next_launch_hold,
@@ -841,6 +886,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_automation,
         next_suggestion,
         next_preview,
+        next_runs_preview,
         next_canvas,
         next_picker,
         next_notify,

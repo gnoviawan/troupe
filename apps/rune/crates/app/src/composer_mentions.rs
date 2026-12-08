@@ -227,7 +227,8 @@ impl State {
             return None;
         }
         let draft = self.draft(host)?;
-        if matches!(draft.panel, Panel::Conversations | Panel::Notes) {
+        // These panels filter their own lists; the Canvas panel filters the editor's layers.
+        if matches!(draft.panel, Panel::Conversations | Panel::Notes | Panel::Canvas) {
             return None;
         }
         let query = trigger.query.trim().to_owned();

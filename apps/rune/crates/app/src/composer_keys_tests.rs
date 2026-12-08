@@ -208,6 +208,61 @@ fn a_menu_pick_on_a_recalled_prompt_ends_the_browse() {
 }
 
 #[test]
+fn undoing_a_note_pill_does_not_revive_the_browse() {
+    let mut rt = desktop();
+    with_history(&mut rt);
+    assert!(recall(&mut rt, Key::Up));
+    assert_eq!(draft(&rt), "second");
+    rt.update_if(|s, tx| {
+        s.chat.notes.by_chat.insert(
+            "chat-1".into(),
+            vec![model::notes::ThreadNote { id: "n1".into(), comment: "Remember this".into(), ..Default::default() }],
+        );
+        s.mention_note("chat-1", "n1", tx);
+        true
+    });
+    assert_ne!(draft(&rt), "second", "the note pill is in the field");
+    rt.update_if(|s, _| {
+        let mods = Mods { cmd: true, ..Mods::default() };
+        s.draft_mut(&host()).edit.key(&KeyEvent { key: Key::Command('z'), mods }, None);
+        // The field reports the undo as a change, as a keystroke does.
+        s.composer_changed(&host());
+        true
+    });
+    assert_eq!(draft(&rt), "second", "undo puts the recalled prompt back");
+    assert_eq!(rt.state.history_position(&host()), None, "the browse stays ended");
+    assert!(!recall(&mut rt, Key::Down), "ArrowDown does not walk the old browse");
+    assert_eq!(draft(&rt), "second");
+}
+
+#[test]
+fn undoing_a_selection_pill_does_not_revive_the_browse() {
+    let mut rt = desktop();
+    with_history(&mut rt);
+    assert!(recall(&mut rt, Key::Up));
+    rt.update_if(|s, tx| {
+        s.chat.selection.held = Some(crate::chat_changes::Held {
+            session: "chat-1".into(),
+            context: ui::composer::Context { text: "selected line".into(), language: None },
+            source: None,
+            dragging: false,
+            cleared: false,
+        });
+        s.chat.selection.laid_out.replace(Some("chat-1".into()));
+        assert!(s.add_selection_context(tx), "the selection becomes a pill");
+        true
+    });
+    rt.update_if(|s, _| {
+        let mods = Mods { cmd: true, ..Mods::default() };
+        s.draft_mut(&host()).edit.key(&KeyEvent { key: Key::Command('z'), mods }, None);
+        s.composer_changed(&host());
+        true
+    });
+    assert_eq!(draft(&rt), "second", "undo puts the recalled prompt back");
+    assert_eq!(rt.state.history_position(&host()), None, "the browse stays ended");
+}
+
+#[test]
 fn arrow_up_off_the_first_line_moves_the_caret_instead() {
     let mut rt = desktop();
     with_history(&mut rt);
@@ -474,4 +529,26 @@ fn a_reorder_says_its_new_place_in_a_polite_live_region() {
     rt.frame(0.3);
     assert_eq!(queue_ids(&rt.state), ["second", "third"]);
     assert_eq!(queue_live(&rt).as_deref(), Some("Moved to place 2 of 2"), "a drag says them too");
+}
+
+/// An empty chat of a git project shows the launcher's strip under its composer; on the phone
+/// Return still adds a line there, as in any chat.
+#[test]
+fn the_phone_adds_a_line_on_return_under_the_start_screen_strip() {
+    let mut rt = chat_at((390.0, 844.0));
+    rt.update_if(|s, _| {
+        let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
+        project.client.is_git_repo = Some(true);
+        let cwd = project.path.clone().unwrap_or_default();
+        s.composer.launched.insert("chat-1".into(), crate::composer::Launched { project_id: "p-a".into(), cwd });
+        true
+    });
+    rt.frame(0.06);
+    assert!(matches!(rt.state.foot(&host()), ui::composer::view::Foot::Launcher { workspace: Some(_), .. }), "the strip shows");
+    crate::tests::tap(&mut rt, FIELD);
+    typed(&mut rt, "a");
+    press(&mut rt, Key::Enter);
+    typed(&mut rt, "b");
+    assert_eq!(draft(&rt), "a\nb", "Return adds a new line");
+    assert!(calls(&rt.state, WsRequestType::SendPrompt).is_empty(), "nothing is sent");
 }

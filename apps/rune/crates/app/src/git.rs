@@ -47,7 +47,11 @@ enum Then {
     Stash { cwd: String, ok: String, fail: &'static str },
     Commit { amend: bool, cwd: String },
     Push,
-    Discard { paths: Vec<String> },
+    /// A discard of files; on success the selection of the surface it came from clears.
+    Discard { paths: Vec<String>, surface: Option<String> },
+    /// A stage or unstage of files (`runStage`, `runUnstage`): on success the selection of
+    /// the surface it came from clears, as `use-git-actions` does after the write lands.
+    Index { fail: &'static str, surface: Option<String> },
     /// A chat's Changes panel's Discard all.
     ChatDiscard { session: String, cwd: String, root: String },
     /// The diff read for this key ended.
@@ -137,6 +141,12 @@ pub struct GitUi {
     pub stash_untracked: bool,
     /// Whether the selected file's staged side is the one shown.
     pub selected_staged: bool,
+    /// The Changes lists' multi-selections (`use-git-selection.ts`), one per surface as each
+    /// React panel has its own: `"panel"` for the side panel and the phone sheet, else the
+    /// Git tab's id.
+    pub selections: HashMap<String, model::git::selection::Selection>,
+    /// The surface the open discard confirm was asked from.
+    pub(crate) discard_surface: Option<String>,
     /// The working copy the poll last refreshed, and when (seconds).
     read: Option<(String, f64)>,
     /// Per diff tab: the diff text its view was built from, the view, and its hunk actions.
@@ -441,6 +451,17 @@ impl State {
                     }
                 }
             }
+            Then::Index { fail, surface } => {
+                self.git.mutating = false;
+                match failed {
+                    Some(error) => self.toast_error(&format!("{fail}: {error}"), ""),
+                    None => {
+                        if let Some(surface) = surface {
+                            self.git.selections.remove(&surface);
+                        }
+                    }
+                }
+            }
             Then::Push => {
                 self.git.pushing = false;
                 match failed {
@@ -448,7 +469,7 @@ impl State {
                     None => self.git_toast(ToastKind::Success, "Pushed to remote"),
                 }
             }
-            Then::Discard { paths } => {
+            Then::Discard { paths, surface } => {
                 self.git.mutating = false;
                 self.overlays.close(DISCARD_CONFIRM);
                 self.git.discard.clear();
@@ -457,6 +478,9 @@ impl State {
                     None => {
                         if self.git.cache.selected_file.as_ref().is_some_and(|f| paths.contains(f)) {
                             self.git_step(Event::SetSelectedFile(None));
+                        }
+                        if let Some(surface) = surface {
+                            self.git.selections.remove(&surface);
                         }
                     }
                 }
@@ -591,6 +615,8 @@ impl State {
         self.git.stash_message = TextEdit::default();
         self.git.selected_staged = false;
         self.git.selected_cwd = None;
+        self.git.selections.clear();
+        self.git.discard_surface = None;
         self.git.dialog_cwd = None;
         self.git.amend_cwd = None;
         let menus = [BRANCH_MENU, STASH_MENU, TAB_BRANCH_MENU, TAB_STASH_MENU, PUSH_MENU];
@@ -711,20 +737,18 @@ impl State {
             })
     }
 
-    pub(crate) fn git_stage(&mut self, cwd: String, paths: Vec<String>) {
+    /// Stages (`stage`) or unstages `paths`; a landed write clears `surface`'s selection.
+    pub(crate) fn git_index(&mut self, stage: bool, cwd: String, paths: Vec<String>, surface: Option<String>) {
         if paths.is_empty() || self.git.busy() {
             return;
         }
         self.git.mutating = true;
-        self.git_action(Event::StageFiles(cwd, paths), Then::Toast { ok: None, fail: "Failed to stage" });
-    }
-
-    pub(crate) fn git_unstage(&mut self, cwd: String, paths: Vec<String>) {
-        if paths.is_empty() || self.git.busy() {
-            return;
-        }
-        self.git.mutating = true;
-        self.git_action(Event::UnstageFiles(cwd, paths), Then::Toast { ok: None, fail: "Failed to unstage" });
+        let (event, fail) = if stage {
+            (Event::StageFiles(cwd, paths), "Failed to stage")
+        } else {
+            (Event::UnstageFiles(cwd, paths), "Failed to unstage")
+        };
+        self.git_action(event, Then::Index { fail, surface });
     }
 
     /// `runStageHunk`: apply the single-hunk patch captured when the diff was drawn.
@@ -759,6 +783,7 @@ impl State {
         }
         self.git.dialog_cwd = Some(cwd);
         self.git.discard = paths;
+        self.git.discard_surface = None;
         self.overlays.open(DISCARD_CONFIRM);
     }
 
@@ -770,7 +795,8 @@ impl State {
             return;
         }
         self.git.mutating = true;
-        self.git_action(Event::DiscardFiles(cwd, paths.clone()), Then::Discard { paths });
+        let surface = self.git.discard_surface.take();
+        self.git_action(Event::DiscardFiles(cwd, paths.clone()), Then::Discard { paths, surface });
     }
 
     /// `handleToggleAmend` on the panel's working copy.

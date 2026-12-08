@@ -26,6 +26,8 @@ pub mod notice;
 pub mod plan;
 mod rows;
 pub mod selection;
+pub mod subagent_panel;
+pub mod subagent_update;
 pub mod strips;
 pub mod suggestion;
 pub mod subagents;
@@ -60,6 +62,10 @@ mod plan_motion_tests;
 mod plan_tests;
 #[cfg(test)]
 mod scroll_tests;
+#[cfg(test)]
+mod subagent_panel_tests;
+#[cfg(test)]
+mod subagent_update_tests;
 #[cfg(test)]
 mod timeline_tests;
 #[cfg(test)]
@@ -110,12 +116,30 @@ pub struct Reader {
     /// A fixed clock (ms) for the enter window in place of the wall clock; tests step it.
     pub enter_clock: Option<f64>,
     away: BTreeSet<String>,
+    /// Sub-agent update events the reader folded or opened by hand, by message id.
+    update_folds: BTreeMap<String, bool>,
+    /// Sub-agent update events that opened by themselves for a waiting question.
+    updates_auto_open: std::cell::RefCell<BTreeSet<String>>,
+    /// Sub-agent update events showing their prompt text.
+    update_prompts: BTreeSet<String>,
     /// Per session, the row count the reader last saw at the end (`seenCount`; `latest.rs`).
     seen: std::cell::RefCell<BTreeMap<String, usize>>,
     /// The options picked in the open questions.
     pub picks: approvals::Picks,
     /// Per session, the subagent dispatch whose panel is open.
     subagent_panels: BTreeMap<String, String>,
+    /// Per session, the panels a nested subagent's panel opened over (`SubagentSurface`'s stack).
+    subagent_stacks: BTreeMap<String, Vec<(String, Vec<String>)>>,
+    /// Per session, the list the open panel's row sat in (`siblings`).
+    subagent_siblings: BTreeMap<String, Vec<String>>,
+    /// The panel the next subagent open stacks over, set by a row inside a panel.
+    subagent_nesting: Option<(String, String)>,
+    /// Subagent prompts (the task and follow-ups) the reader expanded, by session and turn key:
+    /// tool-call ids are only unique within their session.
+    subagent_prompts: BTreeSet<(String, String)>,
+    /// The width the subagent panel's prompts last laid out in: a prompt is clamped when it
+    /// wraps past three lines there (`PromptTurn` measures its rendered lines).
+    subagent_prompt_width: Option<f32>,
     /// Subagents a stop was sent for, until their record leaves running.
     stopping: BTreeSet<String>,
     /// Tool call cards whose result the reader opened, by card key.
@@ -183,13 +207,91 @@ impl Reader {
         self.away.contains(session_id)
     }
 
-    /// Opens the panel of the dispatch `tool_call_id` in `session_id`.
-    pub fn open_subagent(&mut self, session_id: &str, tool_call_id: &str) {
+    /// Opens the panel of the dispatch `tool_call_id` in `session_id`; `siblings` is the list
+    /// its row sits in (its group, the pill's list), which Previous and Next walk. A row in an
+    /// open panel (after [`Reader::nest_subagent`]) stacks the panel it opened from, so Back
+    /// returns to it; any other open starts a fresh stack (`SubagentSurface`'s `open`).
+    pub fn open_subagent(&mut self, session_id: &str, tool_call_id: &str, siblings: &[String]) {
+        match self.subagent_nesting.take() {
+            Some((session, parent)) if session == session_id => {
+                let under = self.subagent_siblings.get(session_id).cloned().unwrap_or_default();
+                self.subagent_stacks.entry(session).or_default().push((parent, under));
+            }
+            _ => {
+                self.subagent_stacks.remove(session_id);
+            }
+        }
+        log::info!("[subagents] showing subagent {}", model::acp::js::head(tool_call_id, 128));
+        self.subagent_panels.insert(session_id.to_owned(), tool_call_id.to_owned());
+        self.subagent_siblings.insert(session_id.to_owned(), siblings.to_vec());
+    }
+
+    /// The next [`Reader::open_subagent`] in `session_id` opens from the panel of `parent`.
+    pub fn nest_subagent(&mut self, session_id: &str, parent: &str) {
+        self.subagent_nesting = Some((session_id.to_owned(), parent.to_owned()));
+    }
+
+    /// Previous or Next: shows a sibling in place of the open panel, keeping its list and stack.
+    pub fn step_subagent(&mut self, session_id: &str, tool_call_id: &str) {
         self.subagent_panels.insert(session_id.to_owned(), tool_call_id.to_owned());
     }
 
+    /// Back: the nearest panel this one opened from that the chat still `holds`, with its
+    /// list, or the chat when none is left.
+    pub fn back_subagent(&mut self, session_id: &str, holds: impl Fn(&str) -> bool) {
+        while let Some((parent, siblings)) = self.subagent_stacks.get_mut(session_id).and_then(Vec::pop) {
+            if holds(&parent) {
+                self.subagent_panels.insert(session_id.to_owned(), parent);
+                self.subagent_siblings.insert(session_id.to_owned(), siblings);
+                return;
+            }
+            log::info!("[subagents] Back skipped a panel the chat no longer holds");
+        }
+        self.close_subagent(session_id);
+    }
+
+    /// The panels under the open one, oldest first.
+    pub fn subagent_stack(&self, session_id: &str) -> Vec<&str> {
+        self.subagent_stacks.get(session_id).map_or_else(Vec::new, |stack| stack.iter().map(|(id, _)| id.as_str()).collect())
+    }
+
+    /// The list the open panel's row sat in, which Previous and Next walk.
+    pub fn subagent_siblings(&self, session_id: &str) -> &[String] {
+        self.subagent_siblings.get(session_id).map_or(&[], Vec::as_slice)
+    }
+
     pub fn close_subagent(&mut self, session_id: &str) {
-        self.subagent_panels.remove(session_id);
+        if self.subagent_panels.remove(session_id).is_some() {
+            log::info!("[subagents] closed the subagent panel");
+        }
+        self.subagent_stacks.remove(session_id);
+        self.subagent_siblings.remove(session_id);
+    }
+
+    /// Whether the panel's prompt turn `key` shows in full (`PromptTurn`'s Show full prompt).
+    /// The panel's prompt column width, once it has laid out.
+    pub fn subagent_prompt_width(&self) -> Option<f32> {
+        self.subagent_prompt_width
+    }
+
+    /// Records the prompt column's width; true when it changed (by half a point or more).
+    pub fn set_subagent_prompt_width(&mut self, width: f32) -> bool {
+        if self.subagent_prompt_width.is_some_and(|w| (w - width).abs() < 0.5) {
+            return false;
+        }
+        self.subagent_prompt_width = Some(width);
+        true
+    }
+
+    pub fn is_subagent_prompt_open(&self, session_id: &str, key: &str) -> bool {
+        self.subagent_prompts.contains(&(session_id.to_owned(), key.to_owned()))
+    }
+
+    pub fn toggle_subagent_prompt(&mut self, session_id: &str, key: &str) {
+        let entry = (session_id.to_owned(), key.to_owned());
+        if !self.subagent_prompts.remove(&entry) {
+            self.subagent_prompts.insert(entry);
+        }
     }
 
     /// The dispatch whose panel is open in `session_id`.
@@ -363,7 +465,8 @@ pub struct Lenses<S> {
     pub stop_subagent: fn(&mut S, String, String),
     /// Opens a file a card of the chat (the session id) names, as `path` or `path:line`; a
     /// relative path is the chat's folder's.
-    pub open_file: fn(&mut S, &str, String),
+    /// Opens a file a chat names: (session, the subagent checkout it resolves in when set, path).
+    pub open_file: fn(&mut S, &str, Option<&str>, String),
     /// The glyph of a subagent's agent (`SubagentGlyph`): agent id, optional persisted
     /// config id and display name; the host owns stored-config resolution and the cache.
     /// An agent with no icon wears `Bot` (`AgentGlyph`), never the letter tile.
@@ -552,13 +655,22 @@ pub fn transcript<S: 'static>(
 }
 
 /// The keys a visible-row report names for `range`: each row's own key, plus, inside an
-/// Activity row, its narration messages' ids and thought runs' keys (the parents of the
-/// Markdown drawn in it, as `md-{key}`).
-pub(crate) fn visible_row_keys(rows: &[Row], range: std::ops::Range<usize>, messages: &[acp::types::ChatMessage]) -> Vec<String> {
+/// open Activity row, its narration messages' ids and thought runs' keys (the parents of the
+/// Markdown drawn in it, as `md-{key}`). A folded Activity row draws only its header, so its
+/// inner keys are not visible and a table Download menu opened from them closes (#2479).
+pub(crate) fn visible_row_keys(
+    rows: &[Row],
+    range: std::ops::Range<usize>,
+    messages: &[acp::types::ChatMessage],
+    activity_open: &[bool],
+) -> Vec<String> {
     let mut keys = Vec::new();
-    for row in range.filter_map(|n| rows.get(n)) {
+    for (n, row) in range.filter_map(|n| rows.get(n).map(|row| (n, row))) {
         keys.push(row.key.clone());
         let RowKind::Activity(activity) = &row.kind else { continue };
+        if !activity_open.get(n).copied().unwrap_or(true) {
+            continue;
+        }
         for item in &activity.items {
             match item {
                 Item::Message(n) => keys.extend(messages.get(*n).map(|m| m.id.clone())),
@@ -568,6 +680,21 @@ pub(crate) fn visible_row_keys(rows: &[Row], range: std::ops::Range<usize>, mess
         }
     }
     keys
+}
+
+/// `useChatTimelineEmpty`: the session's transcript has nothing to show yet and no turn runs,
+/// so the chat shows its start screen (`ChatEmptyState`).
+pub fn timeline_empty(acp_state: &acp::State, session_id: &str) -> bool {
+    let messages = acp_state.messages.get(session_id).map_or(&[][..], Vec::as_slice);
+    let tools = acp_state.tool_calls.get(session_id).map_or(&[][..], Vec::as_slice);
+    let switches = acp_state.agent_switches.get(session_id).map_or(&[][..], Vec::as_slice);
+    let active = turn_active(acp_state, session_id);
+    if active {
+        return false;
+    }
+    // A user prompt or an agent switch is always a row: a chat with history answers without
+    // building its timeline, which the transcript builds again on the same frame.
+    timeline::idle_rows_empty(messages, tools, switches)
 }
 
 /// [`transcript`], on the phone shell when `phone`.
@@ -635,7 +762,15 @@ pub fn transcript_on<S: 'static>(
             if range.start == 0 && !range.is_empty() && (lenses.reader)(s).is_away(&visible.session) {
                 (lenses.step)(s, acp::Event::LoadOlderMessages(visible.session.clone(), OLDER_PAGE));
             }
-            let keys = visible_row_keys(&visible.rows, range.clone(), visible.messages(s));
+            let open: Vec<bool> = visible
+                .rows
+                .iter()
+                .map(|row| match &row.kind {
+                    RowKind::Activity(activity) => (lenses.reader)(s).is_open(&row.key, activity),
+                    _ => true,
+                })
+                .collect();
+            let keys = visible_row_keys(&visible.rows, range.clone(), visible.messages(s), &open);
             let changed = visible.hooks.visible_rows.clone().is_some_and(|report| report(s, &visible.session, keys));
             let Some(scan) = visible.hooks.link_scan.clone() else {
                 return changed;

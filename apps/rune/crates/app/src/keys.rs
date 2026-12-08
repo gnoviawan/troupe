@@ -127,6 +127,9 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     if s.question_key(key, tx) {
         return true;
     }
+    if s.subagent_key(key, tx.focused()) {
+        return true;
+    }
     if matches!(key.key, Key::Escape) {
         return false;
     }
@@ -142,6 +145,9 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if ui::chat::selection::is_save_shortcut(key, s.shortcuts.platform.mac) && s.can_add_selection(tx.focused()) {
         return s.save_selection_note(tx);
+    }
+    if s.ssh_search_slash(key, tx) {
+        return true;
     }
     false
 }
@@ -183,7 +189,17 @@ impl State {
         self.save_shortcuts();
     }
 
-    fn reset_shortcut(&mut self, id: &str) {
+    /// Ends the recording and drops its pending conflict, as the recorder's blur does.
+    pub(crate) fn stop_recording(&mut self) {
+        self.keys.recording = None;
+        self.keys.conflict = None;
+    }
+
+    pub(crate) fn reset_shortcut(&mut self, id: &str) {
+        // The reset button takes focus from a recording recorder in React, whose blur ends it.
+        if self.keys.recording.as_deref() == Some(id) {
+            self.stop_recording();
+        }
         shortcuts::step(&mut self.shortcuts, Event::ResetShortcut(id.to_owned()));
         self.save_shortcuts();
     }
