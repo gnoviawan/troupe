@@ -60,9 +60,13 @@ export const EDITOR: Surface[] = [
     steps: [
       DASHBOARD,
       step('b-tree', [openExplorer, click(txt('docs'))], see('meta.md')),
-      step('c-open', [click(txt('meta.md'))], see('Properties', 'Doc', 'Add property')),
-      step('d-empty', [click(label('Add property')), click(label('Add'))], see('Key cannot be empty')),
-      step('e-remove', [click(label('Remove status'))], gone('sketch'))
+      step('c-open', [click(txt('meta.md'))], see('Properties', 'title', 'status', 'Add property')),
+      step(
+        'd-empty',
+        [click(label('Add property')), click(label('Add'))],
+        see('Key cannot be empty')
+      ),
+      step('e-remove', [click(label('Remove status'))], [gone('status')])
     ]
   },
   {
