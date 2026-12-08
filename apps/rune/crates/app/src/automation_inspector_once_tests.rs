@@ -462,6 +462,50 @@ fn a_named_argument_with_an_empty_value_survives_add() {
 }
 
 #[test]
+fn a_tool_list_that_arrives_later_shows_schema_fields() {
+    let mut rt = inspecting("alert");
+    rt.update_if(|s, _| {
+        s.automation_set_spec("alert", |spec| {
+            *spec = NodeSpec::McpTool {
+                server_id: "srv".into(),
+                tool: "label".into(),
+                arguments: vec![],
+                timeout_ms: 60_000,
+            };
+        });
+        s.automation_inspect(Some("alert".into()));
+        true
+    });
+    rt.frame(0.05);
+    assert!(present(&rt, "automation-mcp-arg-add"));
+    assert!(!present(&rt, "automation-mcp-schema-title"));
+    rt.update_if(|s, _| {
+        s.chat.acp.mcp_tools.insert(
+            "srv".into(),
+            json!([{
+                "name": "label",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": { "title": { "type": "string", "description": "The name" } }
+                }
+            }]),
+        );
+        // The test runtime does not run `poll`. The app calls this there.
+        assert!(s.seed_open_mcp_schema());
+        true
+    });
+    rt.frame(0.05);
+    assert!(present(&rt, "automation-mcp-schema-title"));
+    assert!(!present(&rt, "automation-mcp-arg-add"));
+    match spec_of(&rt, "alert") {
+        NodeSpec::McpTool { arguments, .. } => {
+            assert!(arguments.is_empty(), "{arguments:?}");
+        }
+        other => panic!("expected mcp tool, got {other:?}"),
+    }
+}
+
+#[test]
 fn changing_the_tool_shows_the_new_schema_fields() {
     let mut rt = inspecting("alert");
     rt.update_if(|s, _| {

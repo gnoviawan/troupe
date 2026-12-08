@@ -505,6 +505,37 @@ impl State {
         }
     }
 
+    /// Adds a row for each schema property of the open MCP step.
+    ///
+    /// The tool list can arrive after the card is open. The form then uses the
+    /// schema, so the rows have to exist before the next paint.
+    pub(crate) fn seed_open_mcp_schema(&mut self) -> bool {
+        let Some((server_id, tool)) = self.automations.editor.as_ref().and_then(|editor| {
+            let id = editor.inspected.as_deref()?;
+            match &editor.draft.doc.graph.node(id)?.spec {
+                NodeSpec::McpTool { server_id, tool, .. } => {
+                    Some((server_id.clone(), tool.clone()))
+                }
+                _ => None,
+            }
+        }) else {
+            return false;
+        };
+        let Some(schema) = crate::automation_step_fields::tool_input_schema(
+            &self.chat.acp.mcp_tools,
+            &server_id,
+            &tool,
+        ) else {
+            return false;
+        };
+        let Some(editor) = self.automations.editor.as_mut() else {
+            return false;
+        };
+        let before = editor.step.args.len();
+        crate::automation_step_fields::ensure_schema_args(&mut editor.step, &schema);
+        editor.step.args.len() != before
+    }
+
     /// Sends the dry run once the gestures settle.
     pub(crate) fn automation_editor_tick(&mut self, now: f64) -> Option<f64> {
         let editor = self.automations.editor.as_mut()?;
