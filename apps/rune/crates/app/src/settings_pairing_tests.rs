@@ -94,14 +94,19 @@ fn refused(code: &str) -> Result<Option<serde_json::Value>, WsError> {
     Err(WsError { code: code.into(), message: "refused".into(), details: None })
 }
 
-/// Advances this device's wall clock and runs device trust's tick, as the app's poll does.
+/// Advances this device's wall clock and its monotonic frame clock together (the code
+/// arrived at frame time 0, wall `NOW_MS`) and runs device trust's tick, as the app's poll does.
 fn tick_at(rt: &mut Runtime<State>, now_ms: u64) {
+    tick_with(rt, now_ms, now_ms.saturating_sub(NOW_MS) as f64 / 1_000.0);
+}
+
+/// Sets the wall clock to `wall_ms` and the frame clock to `now` (seconds) independently, then
+/// runs device trust's tick; the view rebuilds only when the tick reports a change.
+fn tick_with(rt: &mut Runtime<State>, wall_ms: u64, now: f64) {
     rt.update_if(move |s, tx| {
-        s.device_trust.now_ms_override = Some(now_ms);
-        s.now += 1.0;
-        let now = s.now;
-        s.device_trust_tick(now, tx);
-        true
+        s.device_trust.now_ms_override = Some(wall_ms);
+        s.now = now;
+        s.device_trust_tick(now, tx).0
     });
     settle(rt);
 }
@@ -220,6 +225,20 @@ fn a_clock_behind_the_host_does_not_outrun_the_code() {
     ready(&mut rt, call, "late", NOW_MS + 720_000);
     assert_eq!(rt.state.device_trust.pairing.remaining_ms, PAIRING_TTL_MS);
     assert!(shows(&rt, "Expires in 2:00"));
+}
+
+#[test]
+fn moving_the_wall_clock_back_does_not_extend_the_code() {
+    let mut rt = open_about();
+    load(&mut rt, false);
+    let call = pairing_calls(&rt)[0].0;
+    ready(&mut rt, call, "back", NOW_MS + 120_000);
+    assert!(shows(&rt, "Expires in 2:00"));
+    // Thirty seconds pass while the wall clock is set back five minutes.
+    tick_with(&mut rt, NOW_MS - 300_000, 30.0);
+    assert!(shows(&rt, "Expires in 1:30"), "the countdown follows elapsed time, not the wall clock");
+    tick_with(&mut rt, NOW_MS - 300_000 + 90_000, 120.0);
+    assert_eq!(pairing_calls(&rt).len(), 2, "the code still expires one host lifetime after receipt");
 }
 
 #[test]

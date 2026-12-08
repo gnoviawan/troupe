@@ -560,9 +560,9 @@ impl State {
             DeviceTrustCall::PairingCreate { generation } => {
                 match decode_pairing_create_reply(result) {
                     Ok(reply) => {
-                        let now_ms = self.device_trust_now_ms();
+                        let wall_ms = self.device_trust_now_ms();
                         let url = reply.url.clone();
-                        if self.device_trust.pairing.apply_reply(generation, reply, now_ms) {
+                        if self.device_trust.pairing.apply_reply(generation, reply, wall_ms, mono_ms(self.now)) {
                             self.device_trust.qr = build_qr_pixels(&url);
                             log::info!(
                                 "[device-trust] pairing.create succeeded (access={:?})",
@@ -774,25 +774,43 @@ impl State {
         }
     }
 
-    /// Advance the pairing expiry countdown and auto-regenerate on expiry.
-    pub(crate) fn device_trust_tick(&mut self, now: f64, _tx: &mut Tx) -> Option<f64> {
+    /// Advance the pairing expiry countdown and auto-regenerate on expiry, on the frame's
+    /// monotonic clock `now` (seconds). Returns whether the view changed (the shown countdown
+    /// second turned over, the Copied mark cleared, or an expired code started regenerating)
+    /// and when to wake next: the next countdown turnover or the Copied mark's end.
+    pub(crate) fn device_trust_tick(&mut self, now: f64, _tx: &mut Tx) -> (bool, Option<f64>) {
+        let mut changed = false;
         if self.device_trust.copied_until.is_some_and(|until| now >= until) {
             self.device_trust.copied_until = None;
+            changed = true;
         }
         let mut next_wake = self.device_trust.copied_until;
         if self.device_trust.pairing_open
             && self.device_trust.pairing.status == PairingStatus::Ready
             && !self.device_trust.pairing.regenerating
         {
-            let now_ms = self.device_trust_now_ms();
-            if self.device_trust.pairing.tick(now_ms) {
+            let shown = self.device_trust.pairing.remaining_ms.div_ceil(1_000);
+            if self.device_trust.pairing.tick(mono_ms(now)) {
                 log::info!("[device-trust] pairing code expired; regenerating");
                 self.start_device_pairing();
+                changed = true;
             } else {
-                let tick_due = now + 1.0;
+                let remaining = self.device_trust.pairing.remaining_ms;
+                changed |= remaining.div_ceil(1_000) != shown;
+                // Wake when the shown second next turns over (remaining crosses a whole second).
+                let to_turnover = match remaining % 1_000 {
+                    0 => 1_000,
+                    part => part,
+                };
+                let tick_due = now + to_turnover as f64 / 1_000.0;
                 next_wake = Some(next_wake.map_or(tick_due, |w| w.min(tick_due)));
             }
         }
-        next_wake
+        (changed, next_wake)
     }
+}
+
+/// The frame clock `now` (seconds, monotonic) in whole milliseconds.
+fn mono_ms(now: f64) -> u64 {
+    (now.max(0.0) * 1_000.0).round() as u64
 }

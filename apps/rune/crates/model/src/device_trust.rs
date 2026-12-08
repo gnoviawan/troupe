@@ -333,9 +333,13 @@ pub struct PairingModel {
     pub url: Option<String>,
     /// The access level that minted `url`, so switching access never exposes a stale link.
     pub url_access: Option<DeviceAccess>,
-    /// When the code expires on THIS device's clock (receipt time plus
-    /// [`pairing_lifetime_ms`]), not the host's raw `expiresAt`.
-    pub expires_at_ms: Option<u64>,
+    /// When the reply arrived on this device's MONOTONIC clock (ms). The countdown is
+    /// `lifetime_ms` minus the monotonic time elapsed since, so moving the wall clock after
+    /// receipt can never stretch (or shrink) a code past the host's own expiry.
+    pub received_mono_ms: Option<u64>,
+    /// The code's lifetime from receipt: [`pairing_lifetime_ms`] of the host's `expiresAt`
+    /// against this device's wall clock at receipt (capped at one host lifetime).
+    pub lifetime_ms: u64,
     pub remaining_ms: u64,
     pub regenerating: bool,
     pub error_kind: Option<DeviceTrustErrorKind>,
@@ -351,7 +355,8 @@ impl std::fmt::Debug for PairingModel {
             .field("effective_access", &self.effective_access)
             .field("url", &self.url.as_ref().map(|_| "<redacted>"))
             .field("url_access", &self.url_access)
-            .field("expires_at_ms", &self.expires_at_ms)
+            .field("received_mono_ms", &self.received_mono_ms)
+            .field("lifetime_ms", &self.lifetime_ms)
             .field("remaining_ms", &self.remaining_ms)
             .field("regenerating", &self.regenerating)
             .field("error_kind", &self.error_kind)
@@ -369,7 +374,8 @@ impl Default for PairingModel {
             effective_access: DeviceAccess::FullControl,
             url: None,
             url_access: None,
-            expires_at_ms: None,
+            received_mono_ms: None,
+            lifetime_ms: 0,
             remaining_ms: 0,
             regenerating: false,
             error_kind: None,
@@ -402,7 +408,8 @@ impl PairingModel {
         self.status = PairingStatus::Idle;
         self.url = None;
         self.url_access = None;
-        self.expires_at_ms = None;
+        self.received_mono_ms = None;
+        self.lifetime_ms = 0;
         self.remaining_ms = 0;
         self.regenerating = false;
         self.error_kind = None;
@@ -423,7 +430,8 @@ impl PairingModel {
         self.status = PairingStatus::PolicyOff;
         self.url = None;
         self.url_access = None;
-        self.expires_at_ms = None;
+        self.received_mono_ms = None;
+        self.lifetime_ms = 0;
         self.remaining_ms = 0;
         self.regenerating = false;
         self.error_kind = Some(DeviceTrustErrorKind::PolicyOff);
@@ -445,7 +453,8 @@ impl PairingModel {
         } else {
             self.url = None;
             self.url_access = None;
-            self.expires_at_ms = None;
+            self.received_mono_ms = None;
+        self.lifetime_ms = 0;
             self.remaining_ms = 0;
             self.status = PairingStatus::Loading;
             self.regenerating = false;
@@ -456,13 +465,23 @@ impl PairingModel {
     }
 
     /// Apply a `pairing.create` reply if it matches the latest generation.
-    pub fn apply_reply(&mut self, generation: u64, reply: PairingCreateReply, now_ms: u64) -> bool {
+    ///
+    /// `wall_ms` is this device's wall clock (compared with the host's `expiresAt` once, to
+    /// size the lifetime); `mono_ms` is its monotonic clock, which [`Self::tick`] counts down on.
+    pub fn apply_reply(
+        &mut self,
+        generation: u64,
+        reply: PairingCreateReply,
+        wall_ms: u64,
+        mono_ms: u64,
+    ) -> bool {
         if generation != self.generation {
             return false;
         }
-        let lifetime = pairing_lifetime_ms(reply.expires_at, now_ms);
+        let lifetime = pairing_lifetime_ms(reply.expires_at, wall_ms);
         self.remaining_ms = lifetime;
-        self.expires_at_ms = Some(now_ms.saturating_add(lifetime));
+        self.lifetime_ms = lifetime;
+        self.received_mono_ms = Some(mono_ms);
         self.url = Some(reply.url);
         self.url_access = Some(self.effective_access);
         self.regenerating = false;
@@ -480,7 +499,8 @@ impl PairingModel {
         let classified = classify_error(code, ErrorScope::Pairing);
         self.url = None;
         self.url_access = None;
-        self.expires_at_ms = None;
+        self.received_mono_ms = None;
+        self.lifetime_ms = 0;
         self.remaining_ms = 0;
         self.regenerating = false;
         self.error_kind = Some(classified.kind);
@@ -493,16 +513,18 @@ impl PairingModel {
         true
     }
 
-    /// Advance the expiry countdown at `now_ms`. Returns `true` when the active
-    /// pairing code reached zero and the caller should regenerate a fresh code.
-    pub fn tick(&mut self, now_ms: u64) -> bool {
+    /// Advance the expiry countdown at `mono_ms` on this device's monotonic clock. Returns
+    /// `true` when the active pairing code reached zero and the caller should regenerate a
+    /// fresh code.
+    pub fn tick(&mut self, mono_ms: u64) -> bool {
         if self.status != PairingStatus::Ready || self.regenerating {
             return false;
         }
-        let Some(expires_at) = self.expires_at_ms else {
+        let Some(received) = self.received_mono_ms else {
             return false;
         };
-        let next = expires_at.saturating_sub(now_ms);
+        let elapsed = mono_ms.saturating_sub(received);
+        let next = self.lifetime_ms.saturating_sub(elapsed);
         self.remaining_ms = next;
         next == 0
     }

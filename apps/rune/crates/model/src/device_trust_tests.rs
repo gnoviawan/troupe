@@ -44,6 +44,7 @@ fn pairing_countdown_and_expiry_regeneration_signal() {
             expires_at: 200_000,
         },
         80_000,
+        80_000,
     ));
     assert_eq!(pairing.status, PairingStatus::Ready);
     assert_eq!(pairing.remaining_ms, 120_000);
@@ -65,6 +66,7 @@ fn pairing_drops_stale_generations_and_classifies_policy_off() {
             url: "https://stale.example/#pair=old".into(),
             expires_at: 100_000,
         },
+        10_000,
         10_000,
     ));
     assert!(pairing.apply_error(gen2, Some("REMOTE_POLICY_OFF")));
@@ -157,6 +159,7 @@ fn switching_pairing_access_clears_previous_url_immediately() {
             expires_at: 200_000,
         },
         100_000,
+        100_000,
     ));
     assert_eq!(model.status, PairingStatus::Ready);
     assert_eq!(model.url_access, Some(DeviceAccess::FullControl));
@@ -175,7 +178,7 @@ fn switching_pairing_access_clears_previous_url_immediately() {
     assert!(!model.regenerating);
     assert!(model.url.is_none());
     assert!(model.url_access.is_none());
-    assert!(model.expires_at_ms.is_none());
+    assert!(model.received_mono_ms.is_none());
     assert_eq!(model.remaining_ms, 0);
 
     // A stale FullControl reply from gen2 is rejected.
@@ -185,6 +188,7 @@ fn switching_pairing_access_clears_previous_url_immediately() {
             url: "https://host.example/#pair=stale-full".into(),
             expires_at: 300_000,
         },
+        110_000,
         110_000,
     ));
     assert!(model.url.is_none());
@@ -196,6 +200,7 @@ fn switching_pairing_access_clears_previous_url_immediately() {
             url: "https://host.example/#pair=view-secret".into(),
             expires_at: 300_000,
         },
+        110_000,
         110_000,
     ));
     assert_eq!(model.status, PairingStatus::Ready);
@@ -216,6 +221,7 @@ fn pairing_reset_invalidates_inflight_and_expired_regeneration_clears_url() {
                 expires_at: 200_000,
             },
             100_000,
+            100_000,
         ),
         "late replies after reset must be discarded"
     );
@@ -228,6 +234,7 @@ fn pairing_reset_invalidates_inflight_and_expired_regeneration_clears_url() {
             url: "https://host.example/#pair=expiring".into(),
             expires_at: 200_000,
         },
+        100_000,
         100_000,
     ));
     assert!(model.tick(200_000));
@@ -316,6 +323,7 @@ fn pairing_reply_that_lands_after_reset_is_dropped() {
             expires_at: 100_000,
         },
         10_000,
+        10_000,
     ));
     assert_eq!(pairing.url, None);
     assert_eq!(pairing.status, PairingStatus::Idle);
@@ -345,9 +353,11 @@ fn a_reply_already_expired_on_this_clock_keeps_one_host_lifetime() {
         generation,
         PairingCreateReply { url: "https://host.example/#pair=skew".into(), expires_at: 1 },
         500_000,
+        500_000,
     ));
     assert_eq!(pairing.remaining_ms, PAIRING_TTL_MS);
-    assert_eq!(pairing.expires_at_ms, Some(500_000 + PAIRING_TTL_MS));
+    assert_eq!(pairing.received_mono_ms, Some(500_000));
+    assert_eq!(pairing.lifetime_ms, PAIRING_TTL_MS);
     assert!(!pairing.tick(500_000), "a past expiresAt does not regenerate at once");
     assert!(!pairing.tick(500_000 + PAIRING_TTL_MS - 1));
     assert!(pairing.tick(500_000 + PAIRING_TTL_MS), "it expires one host lifetime after receipt");
@@ -361,9 +371,33 @@ fn a_clock_behind_the_host_never_outlives_the_host_lifetime() {
         generation,
         PairingCreateReply { url: "https://host.example/#pair=late".into(), expires_at: 1_000_000 },
         280_000,
+        280_000,
     ));
     assert_eq!(pairing.remaining_ms, PAIRING_TTL_MS, "720 s by this clock is capped at the host's 120 s");
     assert!(pairing.tick(280_000 + PAIRING_TTL_MS));
+}
+
+#[test]
+fn moving_the_wall_clock_back_after_receipt_does_not_extend_the_lifetime() {
+    // The code arrives at wall 1_000_000 (monotonic 50_000) with the host's full lifetime.
+    let mut pairing = PairingModel::default();
+    let generation = pairing.begin_create(DeviceAccess::FullControl);
+    assert!(pairing.apply_reply(
+        generation,
+        PairingCreateReply {
+            url: "https://host.example/#pair=back".into(),
+            expires_at: 1_000_000 + PAIRING_TTL_MS,
+        },
+        1_000_000,
+        50_000,
+    ));
+    assert_eq!(pairing.remaining_ms, PAIRING_TTL_MS);
+    // The wall clock then jumps back five minutes; only the monotonic clock drives the
+    // countdown, so 30 s later 90 s remain, not 390 s.
+    assert!(!pairing.tick(50_000 + 30_000));
+    assert_eq!(pairing.remaining_ms, PAIRING_TTL_MS - 30_000);
+    assert!(pairing.tick(50_000 + PAIRING_TTL_MS), "it still expires one host lifetime after receipt");
+    assert_eq!(pairing.remaining_ms, 0);
 }
 
 #[test]

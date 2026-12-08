@@ -19,6 +19,22 @@ fn settle(rt: &mut Runtime<State>) {
     }
 }
 
+/// Runs the app's own per-frame poll at frame time `now` (seconds), as the desktop and web
+/// loops do; the view rebuilds only when it reports a change.
+fn poll(rt: &mut Runtime<State>, now: f64) -> bool {
+    rt.update_if(|s, tx| crate::poll(s, now, tx))
+}
+
+/// Device trust's own tick at `now`, without forcing a rebuild: `(changed, next_wake)`.
+fn device_tick(rt: &mut Runtime<State>, now: f64) -> (bool, Option<f64>) {
+    let mut out = (false, None);
+    rt.update_if(|s, tx| {
+        out = s.device_trust_tick(now, tx);
+        false
+    });
+    out
+}
+
 fn shows(rt: &Runtime<State>, literal: &str) -> bool {
     rt.elements()
         .into_iter()
@@ -143,6 +159,20 @@ fn pairing_code_shows_qr_access_choice_countdown_and_regenerates_on_expiry() {
     assert!(shows(&rt, "https://troupe.example/"));
     assert!(!shows(&rt, "secret-one"), "pairing secret never appears as visible text");
     assert!(shows(&rt, "Expires in 2:00"));
+
+    // A quiet About page repaints the countdown each second: the app's own poll reports the
+    // turnover as a frame change, and nothing else forces the view to rebuild. A first poll
+    // inside the same second settles the app's own start-up work and shows no turnover.
+    poll(&mut rt, 0.5);
+    settle(&mut rt);
+    assert!(shows(&rt, "Expires in 2:00"));
+    assert!(poll(&mut rt, 1.0), "the countdown's turnover marks the frame changed");
+    settle(&mut rt);
+    assert!(shows(&rt, "Expires in 1:59"), "the countdown repainted on its own");
+    assert!(!shows(&rt, "Expires in 2:00"));
+    let (changed, wake) = device_tick(&mut rt, 1.5);
+    assert!(!changed, "no turnover within the same second: no repaint");
+    assert_eq!(wake, Some(2.0), "the next wake lands on the next turnover");
     assert!(shows(&rt, "Full control"));
     assert!(shows(&rt, "View only"));
     assert!(shows(&rt, "New code"));
@@ -171,22 +201,14 @@ fn pairing_code_shows_qr_access_choice_countdown_and_regenerates_on_expiry() {
         "This single-use link grants view-only access to live sessions on this server. Share it only with devices you trust."
     ));
 
-    // Advance wall clock by 5s -> countdown ticks down.
-    rt.update_if(|s, tx| {
-        s.device_trust.now_ms_override = Some(now_ms + 5_000);
-        s.device_trust_tick(5.0, tx);
-        true
-    });
+    // Five seconds on the frame clock (the reply arrived at 1.0) -> countdown ticks down.
+    assert!(poll(&mut rt, 6.0), "the countdown's turnover marks the frame changed");
     settle(&mut rt);
     assert!(shows(&rt, "Expires in 1:00"));
 
     // Advance past expiry -> auto-regenerates a fresh pairing.create call.
     let before = calls_of(&rt, WsRequestType::PairingCreate).len();
-    rt.update_if(|s, tx| {
-        s.device_trust.now_ms_override = Some(now_ms + 65_000);
-        s.device_trust_tick(65.0, tx);
-        true
-    });
+    assert!(poll(&mut rt, 66.0), "an expired code's regeneration marks the frame changed");
     settle(&mut rt);
     assert_eq!(calls_of(&rt, WsRequestType::PairingCreate).len(), before + 1);
     let (call3, payload3) = last_call_of(&rt, WsRequestType::PairingCreate).unwrap();

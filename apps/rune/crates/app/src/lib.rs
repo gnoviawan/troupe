@@ -835,7 +835,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_completion = state.pump_command_editors(tx);
     state.history_tick();
     let next_first_run = state.first_run_tick(now);
-    let next_device_trust = state.device_trust_tick(now, tx);
+    let (device_trust_changed, next_device_trust) = state.device_trust_tick(now, tx);
+    changed |= device_trust_changed;
     state.bug_report_tick(tx);
     changed |= state.about_tick(tx);
     if state.route == Route::Snapshots {
