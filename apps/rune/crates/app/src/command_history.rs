@@ -270,7 +270,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
         .radius(4.0)
         .fill(c.background)
         .border(1.0, c.border)
-        .focus_ring(1.0, 0.0, c.focus_ring)
+        .focus_within_ring(1.0, 0.0, c.focus_ring)
         .autofocus()
         .on_submit(|s: &mut State, _tx: &mut rune::Tx| s.history_key(None))
         .on_input_key(|s: &mut State, key: &rune::KeyEvent, _tx: &mut rune::Tx| {

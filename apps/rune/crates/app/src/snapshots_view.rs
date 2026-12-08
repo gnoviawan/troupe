@@ -293,7 +293,7 @@ fn phone_card(s: &State, t: &Tokens, snapshot: &Snapshot) -> El {
                 .radius(4.0)
                 .fill(c.background)
                 .border(1.0, c.border)
-                .focus_ring(1.0, 0.0, c.focus_ring)
+                .focus_within_ring(1.0, 0.0, c.focus_ring)
                 .autofocus()
                 .on_edit(|s: &mut State| &mut s.snapshots.rename)
                 .on_submit(|s: &mut State, _tx: &mut Tx| s.confirm_snapshot_rename()),
@@ -405,7 +405,7 @@ fn create(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         .radius(4.0)
         .fill(c.secondary)
         .border(1.0, c.border)
-        .focus_ring(1.0, 0.0, c.focus_ring)
+        .focus_within_ring(1.0, 0.0, c.focus_ring)
         .autofocus()
         .on_edit(|s: &mut State| &mut s.snapshots.name)
         .on_submit(|s: &mut State, _tx: &mut Tx| s.create_snapshot());
@@ -421,7 +421,7 @@ fn create(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         .radius(4.0)
         .fill(c.secondary)
         .border(1.0, c.border)
-        .focus_ring(1.0, 0.0, c.focus_ring)
+        .focus_within_ring(1.0, 0.0, c.focus_ring)
         .on_edit(|s: &mut State| &mut s.snapshots.description);
     let can_create = !ui.name.text.trim().is_empty() && !ui.creating;
     let cancel = Button::new("Cancel")
