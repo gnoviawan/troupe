@@ -24,6 +24,7 @@ pub const CLOSE_SESSION: &str = "ssh-close-session";
 pub const REMOTE_CONFIRM: &str = "ssh-remote-confirm";
 pub const NAME_DIALOG: &str = "ssh-name-dialog";
 pub const FILE_EDITOR: &str = "ssh-file-editor";
+pub const UNSAVED_FILE: &str = "ssh-unsaved-file";
 
 /// What a host reply answers.
 #[derive(Clone, Debug, PartialEq)]
