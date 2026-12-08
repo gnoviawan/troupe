@@ -8,7 +8,6 @@ import type {
 } from '@shared/types/generated/protocol'
 import type { RemotePolicy } from '@shared/types/ipc.types'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { ADMIN_OFF_MESSAGE, ADMIN_VIEW_ONLY_MESSAGE } from '@/hooks/use-server-remote-policy'
 import { type AcpTransport, getAcpTransport } from '@/lib/acp-transport'
 import { logFrontendError } from '@/lib/log-api'
 import { flagWebAuthUnauthorized, useWebAuthGate } from '@/lib/web-auth-gate'
@@ -18,8 +17,8 @@ import { flagWebAuthUnauthorized, useWebAuthGate } from '@/lib/web-auth-gate'
  * pending/rejected approval screens) so React and Rune keep 1:1 parity.
  */
 export const DEVICE_TRUST_COPY = {
-  adminOff: ADMIN_OFF_MESSAGE,
-  adminViewOnly: ADMIN_VIEW_ONLY_MESSAGE,
+  adminOff: 'Turned off by your administrator',
+  adminViewOnly: 'Limited to view-only by your administrator',
   pairingNotAllowed: "This device isn't allowed to pair new devices.",
   pairingUnavailable: 'Pairing is unavailable until a LAN listener or tunnel is running.',
   pairingNetworkError: 'Could not reach the server to create a pairing code.',
@@ -620,19 +619,22 @@ export function useDeviceList({
     return () => window.removeEventListener('focus', onFocus)
   }, [enabled, remotePolicy, load])
 
-  const approve = useCallback(
-    async (deviceId: string, approvalCode: string, access: DeviceAccess): Promise<boolean> => {
-      const transport = getTransport()
-      if (typeof transport.approveDevice !== 'function') return false
+  const runAction = useCallback(
+    async (
+      deviceId: string,
+      actionName: string,
+      logDetail: string,
+      execute: () => Promise<unknown>
+    ): Promise<boolean> => {
       setBusyDeviceId(deviceId)
       setActionError(null)
       try {
-        await transport.approveDevice(deviceId, approvalCode, access)
+        await execute()
         clearPendingApprovalCode(deviceId)
         void logFrontendError({
           level: 'info',
           source: 'useDeviceList',
-          message: `devices.approve succeeded (access=${access})`
+          message: `${actionName} succeeded${logDetail}`
         })
         await load()
         return true
@@ -643,80 +645,46 @@ export function useDeviceList({
         void logFrontendError({
           level: 'warn',
           source: 'useDeviceList',
-          message: `devices.approve failed (kind=${classified.kind}, code=${classified.code ?? 'none'})`
+          message: `${actionName} failed (kind=${classified.kind}, code=${classified.code ?? 'none'})`
         })
         return false
       } finally {
         if (mountedRef.current) setBusyDeviceId(null)
       }
     },
-    [getTransport, load]
+    [load]
+  )
+
+  const approve = useCallback(
+    async (deviceId: string, approvalCode: string, access: DeviceAccess): Promise<boolean> => {
+      const transport = getTransport()
+      if (typeof transport.approveDevice !== 'function') return false
+      const approveDevice = transport.approveDevice.bind(transport)
+      return runAction(deviceId, 'devices.approve', ` (access=${access})`, () =>
+        approveDevice(deviceId, approvalCode, access)
+      )
+    },
+    [getTransport, runAction]
   )
 
   const reject = useCallback(
     async (deviceId: string): Promise<boolean> => {
       const transport = getTransport()
       if (typeof transport.rejectDevice !== 'function') return false
-      setBusyDeviceId(deviceId)
-      setActionError(null)
-      try {
-        await transport.rejectDevice(deviceId)
-        clearPendingApprovalCode(deviceId)
-        void logFrontendError({
-          level: 'info',
-          source: 'useDeviceList',
-          message: 'devices.reject succeeded'
-        })
-        await load()
-        return true
-      } catch (error: unknown) {
-        if (!mountedRef.current) return false
-        const classified = classifyDeviceTrustError(error, 'action')
-        setActionError({ deviceId, message: classified.message })
-        void logFrontendError({
-          level: 'warn',
-          source: 'useDeviceList',
-          message: `devices.reject failed (kind=${classified.kind}, code=${classified.code ?? 'none'})`
-        })
-        return false
-      } finally {
-        if (mountedRef.current) setBusyDeviceId(null)
-      }
+      const rejectDevice = transport.rejectDevice.bind(transport)
+      return runAction(deviceId, 'devices.reject', '', () => rejectDevice(deviceId))
     },
-    [getTransport, load]
+    [getTransport, runAction]
   )
 
   const revoke = useCallback(
     async (deviceId: string): Promise<boolean> => {
       const transport = getTransport()
       if (typeof transport.revokeDevice !== 'function') return false
-      setBusyDeviceId(deviceId)
-      setActionError(null)
-      try {
-        await transport.revokeDevice(deviceId)
-        clearPendingApprovalCode(deviceId)
-        void logFrontendError({
-          level: 'info',
-          source: 'useDeviceList',
-          message: 'devices.revoke succeeded'
-        })
-        await load()
-        return true
-      } catch (error: unknown) {
-        if (!mountedRef.current) return false
-        const classified = classifyDeviceTrustError(error, 'action')
-        setActionError({ deviceId, message: classified.message })
-        void logFrontendError({
-          level: 'warn',
-          source: 'useDeviceList',
-          message: `devices.revoke failed (kind=${classified.kind}, code=${classified.code ?? 'none'})`
-        })
-        return false
-      } finally {
-        if (mountedRef.current) setBusyDeviceId(null)
-      }
+      const revokeDevice = transport.revokeDevice.bind(transport)
+      return runAction(deviceId, 'devices.revoke', '', () => revokeDevice(deviceId))
     },
-    [getTransport, load]
+    [getTransport, runAction]
   )
 
   const currentDeviceId = getTransport().getAuthenticatedDeviceId?.() ?? null

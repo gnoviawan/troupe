@@ -282,18 +282,14 @@ export default function WorkspaceLayout(): React.JSX.Element {
   // fresh iframe under a session the store still calls ready would show an
   // empty document that autosave could write over the file. Sits BEFORE the
   // mobile branch so web/PWA users get the same re-surface.
-  if (webAuthGate.status === 'waiting' || webAuthGate.status === 'rejected') {
+  if (
+    webAuthGate.status === 'unauthorized' ||
+    webAuthGate.status === 'waiting' ||
+    webAuthGate.status === 'rejected'
+  ) {
     return (
       <>
-        <DevicePendingScreen />
-        <CanvasMountLayer key="canvas-mount-layer" />
-      </>
-    )
-  }
-  if (webAuthGate.status === 'unauthorized') {
-    return (
-      <>
-        <WebTokenGateScreen />
+        {webAuthGate.status === 'unauthorized' ? <WebTokenGateScreen /> : <DevicePendingScreen />}
         <CanvasMountLayer key="canvas-mount-layer" />
       </>
     )
