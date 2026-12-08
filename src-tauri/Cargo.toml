@@ -18,7 +18,7 @@ default-run = "termul-manager"
 
 [lib]
 name = "termul_manager_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["rlib"]
 
 # Standalone headless server (Story 1.2). Gated so default `cargo build` / `tauri
 # build` do NOT build or bundle it (Tauri bundler copies every [[bin]] it

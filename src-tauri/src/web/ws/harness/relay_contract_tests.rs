@@ -291,7 +291,7 @@ async fn signed_challenge_has_no_pre_auth_data_and_legacy_token_still_works() {
     let compat = registry.devices.iter().find(|device| device.id == "device-harness").expect("compat device");
     assert_eq!(compat.origin, crate::web::auth::registry::DeviceOrigin::Compat);
     assert_eq!(compat.approval, crate::web::auth::registry::Approval::Approved);
-    assert_eq!(compat.access, crate::web::auth::registry::Access::ViewOnly);
+    assert_eq!(compat.access, crate::web::auth::registry::Access::FullControl);
     assert!(compat.public_spki.is_empty());
     let public = serde_json::to_value(&registry.list_public()[0]).unwrap();
     assert_eq!(public["origin"], "compat");
@@ -939,9 +939,9 @@ async fn legacy_token_signature_enrolls_once_and_then_uses_the_device_credential
     ).await;
     assert_eq!(reused["ok"], true, "same-key token reuse refused: {reused}");
     assert_eq!(reused["payload"]["device"]["id"], device_id);
-    assert_eq!(reused["payload"]["device"]["access"], "view-only");
+    assert_eq!(reused["payload"]["device"]["access"], "full-control");
     let saved = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
-    assert_eq!(saved.devices.iter().find(|d| d.id == device_id).unwrap().access, crate::web::auth::registry::Access::ViewOnly);
+    assert_eq!(saved.devices.iter().find(|d| d.id == device_id).unwrap().access, crate::web::auth::registry::Access::FullControl);
     assert!(reused["payload"].get("credential").is_none(), "credential minted twice: {reused}");
     let registry = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
     assert_eq!(
@@ -981,7 +981,7 @@ async fn legacy_token_signature_enrolls_once_and_then_uses_the_device_credential
 }
 
 #[tokio::test(start_paused = true)]
-async fn require_approval_does_not_demote_legacy_enrollment_and_default_ceiling_is_view_only() {
+async fn require_approval_does_not_demote_legacy_enrollment_and_loopback_ceiling_is_full_control() {
     let dir = tempfile::tempdir().unwrap();
     let mut registry = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
     registry.require_approval = true;
@@ -999,11 +999,11 @@ async fn require_approval_does_not_demote_legacy_enrollment_and_default_ceiling_
     ).await;
     assert_eq!(enrolled["ok"], true, "approval-mode legacy enrollment refused: {enrolled}");
     assert_eq!(enrolled["payload"]["device"]["approval"], "approved");
-    assert_eq!(enrolled["payload"]["device"]["access"], "view-only");
+    assert_eq!(enrolled["payload"]["device"]["access"], "full-control");
     let registry = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
     let device = registry.devices.iter().find(|device| device.origin == crate::web::auth::registry::DeviceOrigin::LegacyEnrolled).unwrap();
     assert_eq!(device.approval, crate::web::auth::registry::Approval::Approved);
-    assert_eq!(device.access, crate::web::auth::registry::Access::ViewOnly);
+    assert_eq!(device.access, crate::web::auth::registry::Access::FullControl);
 }
 
 #[tokio::test(start_paused = true)]

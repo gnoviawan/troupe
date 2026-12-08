@@ -82,6 +82,7 @@ pub async fn terminal_ws_upgrade(
         &headers,
         state.connections.cloudflared_tunnel_active(),
     );
+    let peer = crate::web::capabilities::effective_peer(peer, &headers);
     ws.on_upgrade(move |socket| serve_socket(lease, socket, state, peer, proxied, rate_peer))
 }
 
@@ -212,13 +213,22 @@ where
         Some(state.pty.clone()),
     );
 
+    let capability_policy =
+        CapabilityPolicy::for_connection(Carrier::TerminalWs, peer, &state).through_proxy(proxied);
     let challenge_dir = state
         .connections
         .remote_auth_dir()
         .cloned()
         .or_else(|| state.web_auth.as_ref().and_then(|auth| auth.challenge_dir.get().cloned()));
     let challenge = match challenge_dir {
-        Some(dir) => match crate::web::auth::challenge::Challenge::new_for_peer(dir.clone(), "terminal/ws", rate_peer) {
+        Some(dir) => match crate::web::auth::challenge::Challenge::new_for_peer(
+            dir.clone(),
+            "terminal/ws",
+            rate_peer,
+            peer,
+            capability_policy.flags,
+            capability_policy.remote_policy,
+        ) {
             Ok(c) => {
                 let frame = troupe_protocol::terminal::WebTerminalFrame::AuthChallenge(troupe_protocol::terminal::WebTerminalAuthChallenge { kind: troupe_protocol::terminal::TerminalAuthChallengeTag, payload: serde_json::from_value(c.payload()).expect("valid challenge") });
                 if tx.send(Message::Text(serde_json::to_string(&frame).expect("serialize challenge").into())).await.is_err() { event_task.abort(); write_task.abort(); return; }
@@ -242,8 +252,7 @@ where
         identity: None,
         // Capabilities are resolved ONCE, at `authenticate`.
         capabilities: Capabilities::none(Carrier::TerminalWs),
-        capability_policy: CapabilityPolicy::for_connection(Carrier::TerminalWs, peer, &state)
-            .through_proxy(proxied),
+        capability_policy,
         presence: None,
         // #851: opaque per-connection id for the size-owner marker.
         client_id,
@@ -638,6 +647,7 @@ async fn handle(
             let signed = if v2 {
                 let legacy_token = state.web_auth.as_deref().map(crate::web::auth::WebAuth::token);
                 let legacy_access = crate::web::auth::legacy::token_access(
+                    ctx.capability_policy.peer,
                     ctx.capability_policy.flags,
                     ctx.capability_policy.remote_policy,
                 );
@@ -686,6 +696,7 @@ async fn handle(
                     match auth.enroll_compat_device(
                         &identity.device_id,
                         crate::web::auth::legacy::token_access(
+                            ctx.capability_policy.peer,
                             ctx.capability_policy.flags,
                             ctx.capability_policy.remote_policy,
                         ),

@@ -1,7 +1,12 @@
 use super::*;
 use axum::{body::Body, http::Request as HttpRequest, routing::get};
 use tower::ServiceExt;
-use crate::web::auth::{WebAuthToken, challenge::register_signed_test_device, principal::RemoteAuth, registry::{Approval, Access}};
+use crate::web::auth::{
+    challenge::{now, register_signed_test_device, TestClientKey},
+    principal::{DevicePrincipal, RemoteAuth},
+    registry::{Access, Approval, DeviceRegistry},
+    WebAuthToken,
+};
 
 fn token(auth: &WebAuth, dir: &std::path::Path, id: &str) -> String {
     let device = register_signed_test_device(dir, id, &format!("test-credential-{id}"), Approval::Approved);
@@ -136,5 +141,92 @@ async fn canvas_document_read_requires_full_control() {
         let mut req = request("POST", &bearer);
         *req.uri_mut() = "/canvas/read-document".parse().unwrap();
         assert_eq!(app.clone().oneshot(req).await.unwrap().status(), expected);
+    }
+}
+
+#[tokio::test]
+async fn proxied_loopback_http_pairing_redemption_respects_write_policy() {
+    for (header, allow_remote_writes, shared_live_writes_denied, expected_access) in [
+        (Some("cf-connecting-ip"), false, false, Access::ViewOnly),
+        (Some("x-forwarded-for"), false, false, Access::ViewOnly),
+        (Some("cf-connecting-ip"), true, false, Access::FullControl),
+        (Some("cf-connecting-ip"), true, true, Access::ViewOnly),
+        (None, false, false, Access::FullControl),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let auth = Arc::new(WebAuth::new(WebAuthToken::new("legacy-bearer").unwrap()));
+        let live = RemoteAuth::shared(dir.path().into()).unwrap();
+        let grant = live
+            .create_pairing(
+                &DevicePrincipal::HostLocal {
+                    device_id: "host-local".into(),
+                },
+                Access::FullControl,
+                now(),
+                host_policy::RemotePolicy::Unrestricted,
+            )
+            .unwrap();
+        let router = maybe_gate_api(
+            Some(auth),
+            Some(dir.path().into()),
+            capabilities::WriteFlags {
+                allow_remote_writes,
+                shared_live_writes_denied,
+            },
+            Router::new(),
+        );
+        let mut challenge_req = HttpRequest::builder()
+            .method("POST")
+            .uri("/api/auth/session/challenge")
+            .body(Body::empty())
+            .unwrap();
+        if let Some(name) = header {
+            challenge_req
+                .headers_mut()
+                .insert(name, "203.0.113.7".parse().unwrap());
+        }
+        challenge_req
+            .extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 4321))));
+        let challenge_res = router.clone().oneshot(challenge_req).await.unwrap();
+        assert_eq!(challenge_res.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(challenge_res.into_body(), 4096)
+            .await
+            .unwrap();
+        let mut challenge: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        challenge["carrier"] = serde_json::json!("http");
+
+        let key = TestClientKey::new();
+        let mut proof = key.payload(
+            &challenge,
+            "pairingCode",
+            &grant.code,
+            Some("http-pairing-client"),
+        );
+        proof["nonce"] = challenge["nonce"].clone();
+        let mut session_req = HttpRequest::builder()
+            .method("POST")
+            .uri("/api/auth/session")
+            .header("content-type", "application/json")
+            .body(Body::from(proof.to_string()))
+            .unwrap();
+        if let Some(name) = header {
+            session_req
+                .headers_mut()
+                .insert(name, "203.0.113.7".parse().unwrap());
+        }
+        session_req
+            .extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 4321))));
+        let session_res = router.oneshot(session_req).await.unwrap();
+        assert_eq!(session_res.status(), StatusCode::OK);
+
+        let registry = DeviceRegistry::load(dir.path()).unwrap();
+        assert_eq!(registry.devices.len(), 1);
+        assert_eq!(
+            registry.devices[0].access,
+            expected_access,
+            "header={header:?} allow={allow_remote_writes} denied={shared_live_writes_denied}"
+        );
     }
 }

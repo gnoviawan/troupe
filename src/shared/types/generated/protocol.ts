@@ -610,6 +610,8 @@ export type SessionCursorReply = {
 
 /** Atomic stale-recovery payload: the next cursor is `(logEpoch, watermark)`. */
 export type SessionSnapshotEvent = {
+  /** The session's Computer Use activity and Stop latch: `{ active, stopped, seq }`. */
+  comuState?: unknown
   events: Array<WsEvent>
   headSeq: number
   logEpoch: string
@@ -627,6 +629,8 @@ export type SessionSnapshotEvent = {
  * still waiting for an answer, in queue order.
  */
 export type SessionSubscribeReply = {
+  /** The session's Computer Use activity and Stop latch: `{ active, stopped, seq }`. */
+  comuState?: unknown
   headSeq: number
   logEpoch: string
   pendingElicitations?: Array<unknown>

@@ -204,5 +204,5 @@ pub fn table_zoom<S: 'static>(
                         .child(markdown(t, table.drawn.clone(), false, hooks).render(&super::markdown_style(t))),
                 ),
         );
-    layer.push(shut.modal(body));
+    layer.push(shut.surface(body));
 }

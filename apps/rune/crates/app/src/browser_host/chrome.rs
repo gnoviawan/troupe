@@ -517,7 +517,7 @@ impl State {
                     .truncate(),
             );
         }
-        let armed = self.browser_consent_armed(&request);
+        let armed = self.consent_drawn(crate::consent_host::Surface::Strip, &request);
         let options: Vec<String> = ticket
             .get("options")
             .and_then(Value::as_array)
@@ -541,7 +541,7 @@ impl State {
                     .build(t)
                     .key(format!("browser-consent-strip-{option}"))
                     .px(if phone { 12.0 } else { 8.0 })
-                    .on_press(move |s: &mut State| s.browser_consent_answer(request.clone(), opt.clone()))
+                    .on_press(move |s: &mut State| s.browser_consent_answer(crate::consent_host::Surface::Strip, request.clone(), opt.clone()))
             })
             .collect();
         let body = if phone {

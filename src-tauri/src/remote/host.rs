@@ -558,11 +558,8 @@ impl RemoteServerState {
             // The shared-live store is the desktop's single instance, passed to
             // `serve_router` below; this path override is never consulted.
             store_file: None,
-            // The `--allow-remote-writes` opt-in admits NON-loopback peers;
-            // the desktop host binds loopback and the tunnel arrives from
-            // loopback, so it stays off. Desktop write access is decided by
-            // `access` (the shared-live deny flag passed to `serve_router`).
-            allow_remote_writes: false,
+            // Full control explicitly admits tunnelled peers classified as remote.
+            allow_remote_writes: access.allows_writes(),
             // The bearer token reaches `serve_router` as the resolved
             // `WebAuth` (see `web_auth` above), not through the config.
             web_auth_token: None,
@@ -615,11 +612,7 @@ impl RemoteServerState {
             acp_catalog,
             acp_install,
             Arc::clone(&data.store),
-            // Desktop shared-live: the cloudflared tunnel forwards public
-            // traffic to a loopback source, so view-only access denies ALL
-            // writes before peer evaluation regardless of
-            // allow_remote_writes. Full control lifts the denial; tunnelled
-            // peers are then loopback and pass, behind the bearer token.
+            // View-only denies writes even when a peer is directly local.
             !access.allows_writes(),
             // Bearer gate: `Some` whenever the host advertises a tunnel or
             // binds beyond loopback (AD-3); `None` only for loopback-only.

@@ -233,9 +233,6 @@ impl State {
         let mut changed = false;
 
         self.browser_find_as_typed();
-        if let Some(wait) = self.browser_track_consent() {
-            tx.wake_after(wait);
-        }
 
         for text in std::mem::take(&mut self.browser.pending_copy) {
             tx.copy(text);
