@@ -16,7 +16,10 @@ use troupe_protocol::ws::{
 use model::notify::chat::{self, Event as ChatEvent};
 use model::notify::{Notice, Target};
 
-use crate::push_platform::{bridge, storage};
+use crate::push_platform::{Inbox, bridge, drain_inbox, storage};
+pub use crate::push_platform::{
+    DeepLink, ValidatedPush, build_deep_link, parse_deep_link, parse_push_payload,
+};
 use crate::sync::Pending;
 use crate::{Route, State};
 
@@ -39,7 +42,7 @@ pub const HIDDEN_TITLE: &str = "Troupe";
 pub const HIDDEN_BODY_NEEDS_YOU: &str = "An agent needs you";
 pub const HIDDEN_BODY_FINISHED: &str = "An agent finished";
 
-const PAYLOAD_VERSION: u32 = 1;
+const MAX_EXISTING_LOOKUP_RETRIES: u8 = 1;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -151,45 +154,32 @@ impl PushStatus {
     }
 }
 
-/// A parsed launch deep link (`?host=<hostId>&chat=<chatId>` or `?chat=<chatId>`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DeepLink {
-    pub host_id: Option<String>,
-    pub chat_id: String,
-}
-
-/// A validated v1 Web Push payload. `deep_link` is always constructed from `host_id` and
-/// `chat_id`; any `url` field carried by the payload is ignored.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ValidatedPush {
-    pub event_id: String,
-    pub host_id: String,
-    pub chat_id: Option<String>,
-    pub kind: String,
-    pub title: String,
-    pub body: String,
-    pub tag: String,
-    pub deep_link: String,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActiveSubscription {
     pub subscription: PushSubscription,
     pub origin: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SubscribeKind {
+    Initial,
+    PrivacyUpdate,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SubscribeOp {
+    pub kind: SubscribeKind,
+    pub generation: u64,
+    pub sent_hide_content: bool,
+}
+
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub(crate) enum BridgeEvent {
     Permission(PermissionState),
-    Existing(Option<ActiveSubscription>),
+    Existing(Result<Option<ActiveSubscription>, String>),
     Subscribed(Result<ActiveSubscription, (String, String)>),
     Unsubscribed(Result<(), String>),
 }
-
-#[cfg(target_arch = "wasm32")]
-pub(crate) type Inbox = std::rc::Rc<std::cell::RefCell<Vec<BridgeEvent>>>;
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) type Inbox = std::sync::Arc<std::sync::Mutex<Vec<BridgeEvent>>>;
 
 pub struct PushUi {
     pub env: PushEnvironment,
@@ -202,6 +192,13 @@ pub struct PushUi {
     pub pending_deep_link: Option<DeepLink>,
     pub(crate) permission_pending: bool,
     pub(crate) pending_vapid_key: Option<String>,
+    pub(crate) generation: u64,
+    pub(crate) confirmed_hide_content: bool,
+    pub(crate) hide_content_sync_needed: bool,
+    pub(crate) existing_lookup_failed: bool,
+    pub(crate) existing_lookup_retries: u8,
+    pub(crate) unsubscribe_pending: bool,
+    pub(crate) subscribe_in_flight: Option<SubscribeOp>,
     inbox: Inbox,
 }
 
@@ -218,6 +215,13 @@ impl Default for PushUi {
             pending_deep_link: None,
             permission_pending: false,
             pending_vapid_key: None,
+            generation: 0,
+            confirmed_hide_content: true,
+            hide_content_sync_needed: false,
+            existing_lookup_failed: false,
+            existing_lookup_retries: 0,
+            unsubscribe_pending: false,
+            subscribe_in_flight: None,
             inbox: Inbox::default(),
         }
     }
@@ -294,117 +298,6 @@ pub fn chat_notice(
     }
 }
 
-/// Build a same-origin relative deep link strictly from validated `host_id` and `chat_id`.
-pub fn build_deep_link(host_id: &str, chat_id: Option<&str>) -> String {
-    let encoded_host = percent_encode_query_value(host_id);
-    match chat_id.filter(|id| !id.is_empty()) {
-        Some(chat_id) => {
-            format!("/?host={encoded_host}&chat={}", percent_encode_query_value(chat_id))
-        }
-        None => format!("/?host={encoded_host}"),
-    }
-}
-
-/// Validate a v1 push payload JSON string and construct a safe same-origin deep link from its
-/// `hostId` and `chatId`. Any `url` field in the payload is ignored.
-pub fn parse_push_payload(raw: &str) -> Option<ValidatedPush> {
-    let value: Value = serde_json::from_str(raw).ok()?;
-    let obj = value.as_object()?;
-    if obj.get("v").and_then(Value::as_u64) != Some(u64::from(PAYLOAD_VERSION)) {
-        return None;
-    }
-    let event_id = obj.get("eventId").and_then(Value::as_str).filter(|s| !s.is_empty())?.to_owned();
-    let host_id = obj.get("hostId").and_then(Value::as_str).filter(|s| !s.is_empty())?.to_owned();
-    let chat_id = obj
-        .get("chatId")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
-    let kind = obj.get("kind").and_then(Value::as_str).filter(|s| !s.is_empty())?.to_owned();
-    let title = obj
-        .get("title")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(HIDDEN_TITLE)
-        .to_owned();
-    let body = obj
-        .get("body")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(HIDDEN_BODY_NEEDS_YOU)
-        .to_owned();
-    let deep_link = build_deep_link(&host_id, chat_id.as_deref());
-    let tag = event_id.clone();
-    Some(ValidatedPush { event_id, host_id, chat_id, kind, title, body, tag, deep_link })
-}
-
-/// Parse launch query parameters (`?host=<hostId>&chat=<chatId>` or `?chat=<chatId>`).
-pub fn parse_deep_link(search: &str) -> Option<DeepLink> {
-    let query = search.strip_prefix('?').unwrap_or(search);
-    if query.is_empty() {
-        return None;
-    }
-    let mut host_id = None;
-    let mut chat_id = None;
-    for pair in query.split('&') {
-        let Some((key, value)) = pair.split_once('=') else {
-            continue;
-        };
-        let decoded = percent_decode_query_value(value);
-        if decoded.is_empty() {
-            continue;
-        }
-        match key {
-            "host" if host_id.is_none() => host_id = Some(decoded),
-            "chat" if chat_id.is_none() => chat_id = Some(decoded),
-            _ => {}
-        }
-    }
-    Some(DeepLink { host_id, chat_id: chat_id? })
-}
-
-fn percent_encode_query_value(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for byte in input.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
-            out.push(byte as char);
-        } else {
-            use std::fmt::Write;
-            let _ = write!(out, "%{byte:02X}");
-        }
-    }
-    out
-}
-
-fn percent_decode_query_value(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'+' => {
-                out.push(b' ');
-                i += 1;
-            }
-            b'%' if i + 2 < bytes.len() => {
-                let hex = |b: u8| char::from(b).to_digit(16);
-                if let (Some(h), Some(l)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
-                    out.push((h * 16 + l) as u8);
-                    i += 3;
-                } else {
-                    out.push(b'%');
-                    i += 1;
-                }
-            }
-            b => {
-                out.push(b);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8(out).unwrap_or_else(|_| input.to_owned())
-}
-
 fn device_approval_from_error(code: &str) -> Option<DeviceApproval> {
     match code {
         "DEVICE_PENDING" => Some(DeviceApproval::Pending),
@@ -423,6 +316,7 @@ impl State {
     pub(crate) fn push_start(&mut self, search: &str) {
         if let Some(hide) = storage::load_hide_content() {
             self.push.hide_content = hide;
+            self.push.confirmed_hide_content = hide;
         }
         self.push.subscription_id = storage::load_subscription_id();
         self.push_refresh_env();
@@ -435,6 +329,8 @@ impl State {
         if let Some(env) = bridge::detect() {
             self.push.env = env;
             if self.push.env.permission == PermissionState::Granted {
+                self.push.existing_lookup_failed = false;
+                self.push.existing_lookup_retries = 0;
                 bridge::check_existing(self.push.inbox.clone(), self.waker.clone());
             }
         }
@@ -451,6 +347,12 @@ impl State {
         } else {
             DeviceApproval::NotADevice
         };
+        if self.push.existing_lookup_failed && self.push.env.permission == PermissionState::Granted
+        {
+            self.push.existing_lookup_failed = false;
+            self.push.existing_lookup_retries = 0;
+            bridge::check_existing(self.push.inbox.clone(), self.waker.clone());
+        }
         self.resolve_deep_link();
     }
 
@@ -494,8 +396,11 @@ impl State {
         match self.push_status() {
             PushStatus::Off => {
                 log::info!("[push] user requested push subscription");
+                self.push.generation = self.push.generation.wrapping_add(1);
+                let generation = self.push.generation;
                 self.push.error = None;
                 self.push.busy = PushBusy::Subscribing;
+                self.push.unsubscribe_pending = false;
                 self.push.pending_vapid_key = None;
                 if self.push.env.permission == PermissionState::Default {
                     self.push.permission_pending =
@@ -503,26 +408,46 @@ impl State {
                 } else {
                     self.push.permission_pending = false;
                 }
-                self.call(WsRequestType::PushConfig, json!({}), Pending::PushConfig);
+                self.call(WsRequestType::PushConfig, json!({}), Pending::PushConfig(generation));
             }
             PushStatus::On => {
                 log::info!("[push] user requested push unsubscribe");
+                self.push.generation = self.push.generation.wrapping_add(1);
                 self.push.error = None;
                 self.push.busy = PushBusy::Unsubscribing;
-                if let Some(id) = self.push.subscription_id.clone() {
-                    let payload = serde_json::to_value(PushUnsubscribePayload { id })
-                        .expect("PushUnsubscribePayload serializes");
-                    self.command(WsRequestType::PushUnsubscribe, payload, Pending::PushUnsubscribe);
+                self.push.hide_content_sync_needed = false;
+                if self.push.subscribe_in_flight.is_some() {
+                    self.push.unsubscribe_pending = true;
                 } else {
-                    self.finish_browser_unsubscribe();
+                    self.send_push_unsubscribe();
                 }
             }
             _ => {}
         }
     }
 
-    pub(crate) fn push_config_replied(&mut self, result: Result<Option<Value>, WsError>) {
-        if self.push.busy != PushBusy::Subscribing {
+    fn send_push_unsubscribe(&mut self) {
+        self.push.unsubscribe_pending = false;
+        let generation = self.push.generation;
+        if let Some(id) = self.push.subscription_id.clone() {
+            let payload = serde_json::to_value(PushUnsubscribePayload { id })
+                .expect("PushUnsubscribePayload serializes");
+            self.command(
+                WsRequestType::PushUnsubscribe,
+                payload,
+                Pending::PushUnsubscribe(generation),
+            );
+        } else {
+            self.finish_browser_unsubscribe();
+        }
+    }
+
+    pub(crate) fn push_config_replied(
+        &mut self,
+        generation: u64,
+        result: Result<Option<Value>, WsError>,
+    ) {
+        if generation != self.push.generation || self.push.busy != PushBusy::Subscribing {
             return;
         }
         let reply = match result {
@@ -570,50 +495,127 @@ impl State {
 
     /// Complete the browser-subscription step and register the subscription with the host.
     pub fn push_browser_subscribed(&mut self, subscription: PushSubscription, origin: String) {
+        if self.push.busy == PushBusy::Unsubscribing {
+            return;
+        }
         self.push.active_subscription =
             Some(ActiveSubscription { subscription: subscription.clone(), origin: origin.clone() });
-        let payload = serde_json::to_value(PushSubscribePayload {
-            subscription,
-            origin,
-            hide_content: self.push.hide_content,
-        })
-        .expect("PushSubscribePayload serializes");
-        self.command(WsRequestType::PushSubscribe, payload, Pending::PushSubscribe);
+        let kind = if self.push.busy == PushBusy::Subscribing {
+            SubscribeKind::Initial
+        } else {
+            SubscribeKind::PrivacyUpdate
+        };
+        self.send_push_subscribe(subscription, origin, kind);
     }
 
-    pub(crate) fn push_subscribe_replied(&mut self, result: Result<Option<Value>, WsError>) {
+    fn send_push_subscribe(
+        &mut self,
+        subscription: PushSubscription,
+        origin: String,
+        kind: SubscribeKind,
+    ) {
+        if kind == SubscribeKind::PrivacyUpdate {
+            self.push.generation = self.push.generation.wrapping_add(1);
+        }
+        let generation = self.push.generation;
+        let hide_content = self.push.hide_content;
+        self.push.subscribe_in_flight =
+            Some(SubscribeOp { kind, generation, sent_hide_content: hide_content });
+        self.push.hide_content_sync_needed = false;
+        let payload =
+            serde_json::to_value(PushSubscribePayload { subscription, origin, hide_content })
+                .expect("PushSubscribePayload serializes");
+        self.command(WsRequestType::PushSubscribe, payload, Pending::PushSubscribe(generation));
+    }
+
+    pub(crate) fn push_subscribe_replied(
+        &mut self,
+        generation: u64,
+        result: Result<Option<Value>, WsError>,
+    ) {
+        let Some(op) = self.push.subscribe_in_flight.filter(|op| op.generation == generation)
+        else {
+            log::debug!("[push] ignoring stale push.subscribe reply (gen {generation})");
+            return;
+        };
+        self.push.subscribe_in_flight = None;
+
+        if self.push.unsubscribe_pending && self.push.busy == PushBusy::Unsubscribing {
+            if let Ok(Some(value)) = result
+                && let Ok(reply) = serde_json::from_value::<PushSubscribeReply>(value)
+            {
+                self.push.subscription_id = Some(reply.id);
+                if op.kind == SubscribeKind::PrivacyUpdate {
+                    self.push.confirmed_hide_content = op.sent_hide_content;
+                    storage::save_hide_content(op.sent_hide_content);
+                }
+            } else if op.kind == SubscribeKind::PrivacyUpdate {
+                self.push.hide_content = self.push.confirmed_hide_content;
+                storage::save_hide_content(self.push.confirmed_hide_content);
+            }
+            self.send_push_unsubscribe();
+            return;
+        }
+
+        if generation != self.push.generation {
+            log::debug!("[push] ignoring obsolete push.subscribe reply (gen {generation})");
+            return;
+        }
+
         match result {
             Ok(Some(value)) => match serde_json::from_value::<PushSubscribeReply>(value) {
                 Ok(reply) => {
                     log::info!("[push] push subscription registered with host");
                     self.push.subscription_id = Some(reply.id.clone());
+                    self.push.confirmed_hide_content = op.sent_hide_content;
                     self.push.busy = PushBusy::Idle;
                     self.push.error = None;
                     storage::save_subscription_id(Some(&reply.id));
+                    storage::save_hide_content(op.sent_hide_content);
+                    if self.push.hide_content != self.push.confirmed_hide_content {
+                        self.push.hide_content_sync_needed = true;
+                        self.maybe_flush_hide_content_sync();
+                    }
                 }
                 Err(_) => {
                     log::warn!("[push] unreadable push.subscribe reply");
-                    self.push.busy = PushBusy::Idle;
-                    self.push.error = Some("Host returned an invalid push subscription id".into());
+                    self.fail_subscribe(op, "Host returned an invalid push subscription id".into());
                 }
             },
             Ok(None) => {
                 log::warn!("[push] empty push.subscribe reply");
-                self.push.busy = PushBusy::Idle;
-                self.push.error = Some("Host returned an empty push subscription reply".into());
+                self.fail_subscribe(op, "Host returned an empty push subscription reply".into());
             }
             Err(error) => {
                 log::warn!("[push] push.subscribe refused: {}", error.code);
                 if let Some(approval) = device_approval_from_error(&error.code) {
                     self.push.approval = approval;
                 }
-                self.push.busy = PushBusy::Idle;
-                self.push.error = Some(error.message);
+                self.fail_subscribe(op, error.message);
             }
         }
     }
 
-    pub(crate) fn push_unsubscribe_replied(&mut self, result: Result<Option<Value>, WsError>) {
+    fn fail_subscribe(&mut self, op: SubscribeOp, message: String) {
+        if op.kind == SubscribeKind::PrivacyUpdate {
+            self.push.hide_content = self.push.confirmed_hide_content;
+            self.push.hide_content_sync_needed = false;
+            storage::save_hide_content(self.push.confirmed_hide_content);
+        } else {
+            self.push.busy = PushBusy::Idle;
+        }
+        self.push.error = Some(message);
+    }
+
+    pub(crate) fn push_unsubscribe_replied(
+        &mut self,
+        generation: u64,
+        result: Result<Option<Value>, WsError>,
+    ) {
+        if generation != self.push.generation || self.push.busy != PushBusy::Unsubscribing {
+            log::debug!("[push] ignoring stale push.unsubscribe reply (gen {generation})");
+            return;
+        }
         match result {
             Ok(_) => self.finish_browser_unsubscribe(),
             Err(error) if error.code == "PUSH_NOT_FOUND" => self.finish_browser_unsubscribe(),
@@ -631,25 +633,105 @@ impl State {
     fn finish_browser_unsubscribe(&mut self) {
         self.push.subscription_id = None;
         self.push.active_subscription = None;
+        self.push.hide_content_sync_needed = false;
+        self.push.unsubscribe_pending = false;
+        self.push.confirmed_hide_content = self.push.hide_content;
+        storage::save_hide_content(self.push.hide_content);
         storage::save_subscription_id(None);
         if !bridge::unsubscribe(self.push.inbox.clone(), self.waker.clone()) {
             self.push.busy = PushBusy::Idle;
         }
     }
 
-    /// Update `hideContent` (default `true`). Persists locally and, when a web push subscription
-    /// is active, updates the host subscription immediately.
+    /// Update `hideContent` (default `true`). Persists locally immediately when no web push
+    /// subscription is active; while subscribed, serializes host updates and only confirms
+    /// the new value once the host accepts it.
     pub fn push_set_hide_content(&mut self, hide: bool) {
         if self.push.hide_content == hide {
             return;
         }
         self.push.hide_content = hide;
-        storage::save_hide_content(hide);
         log::info!("[push] hideContent updated to {hide}");
-        if self.push_status() == PushStatus::On
-            && let Some(active) = self.push.active_subscription.clone()
+        match self.push_status() {
+            PushStatus::On => {
+                self.push.error = None;
+                self.push.hide_content_sync_needed =
+                    self.push.hide_content != self.push.confirmed_hide_content;
+                self.maybe_flush_hide_content_sync();
+            }
+            PushStatus::Subscribing if self.push.subscribe_in_flight.is_some() => {
+                self.push.hide_content_sync_needed = true;
+            }
+            _ => {
+                self.push.confirmed_hide_content = hide;
+                self.push.hide_content_sync_needed = false;
+                storage::save_hide_content(hide);
+            }
+        }
+    }
+
+    fn maybe_flush_hide_content_sync(&mut self) {
+        if self.push_status() != PushStatus::On || self.push.subscribe_in_flight.is_some() {
+            return;
+        }
+        if self.push.hide_content == self.push.confirmed_hide_content {
+            self.push.hide_content_sync_needed = false;
+            return;
+        }
+        if !self.push.hide_content_sync_needed {
+            return;
+        }
+        if let Some(active) = self.push.active_subscription.clone() {
+            self.send_push_subscribe(
+                active.subscription,
+                active.origin,
+                SubscribeKind::PrivacyUpdate,
+            );
+        } else if self.push.existing_lookup_failed
+            && self.push.env.permission == PermissionState::Granted
         {
-            self.push_browser_subscribed(active.subscription, active.origin);
+            self.push.existing_lookup_failed = false;
+            self.push.existing_lookup_retries = 0;
+            bridge::check_existing(self.push.inbox.clone(), self.waker.clone());
+        }
+    }
+
+    pub(crate) fn push_existing_discovered(
+        &mut self,
+        result: Result<Option<ActiveSubscription>, String>,
+    ) {
+        match result {
+            Ok(Some(active)) => {
+                self.push.existing_lookup_failed = false;
+                self.push.existing_lookup_retries = 0;
+                if self.push.busy == PushBusy::Unsubscribing {
+                    return;
+                }
+                self.push.active_subscription = Some(active);
+                self.maybe_flush_hide_content_sync();
+            }
+            Ok(None) => {
+                self.push.existing_lookup_failed = false;
+                self.push.existing_lookup_retries = 0;
+                if self.push.busy == PushBusy::Idle && self.push.subscribe_in_flight.is_none() {
+                    self.push.active_subscription = None;
+                    self.push.subscription_id = None;
+                    self.push.hide_content_sync_needed = false;
+                    self.push.confirmed_hide_content = self.push.hide_content;
+                    storage::save_hide_content(self.push.hide_content);
+                    storage::save_subscription_id(None);
+                }
+            }
+            Err(message) => {
+                log::warn!("[push] existing subscription lookup failed: {message}");
+                self.push.existing_lookup_failed = true;
+                if self.push.existing_lookup_retries < MAX_EXISTING_LOOKUP_RETRIES
+                    && self.push.env.permission == PermissionState::Granted
+                {
+                    self.push.existing_lookup_retries += 1;
+                    bridge::check_existing(self.push.inbox.clone(), self.waker.clone());
+                }
+            }
         }
     }
 
@@ -672,18 +754,17 @@ impl State {
                         self.push.pending_vapid_key = None;
                     }
                 }
-                BridgeEvent::Existing(existing) => {
-                    self.push.active_subscription = existing;
-                    if self.push.active_subscription.is_none() && self.push.busy == PushBusy::Idle {
-                        self.push.subscription_id = None;
-                        storage::save_subscription_id(None);
-                    }
-                }
+                BridgeEvent::Existing(result) => self.push_existing_discovered(result),
                 BridgeEvent::Subscribed(Ok(active)) => {
                     self.push.env.permission = PermissionState::Granted;
-                    self.push_browser_subscribed(active.subscription, active.origin);
+                    if self.push.busy == PushBusy::Subscribing {
+                        self.push_browser_subscribed(active.subscription, active.origin);
+                    }
                 }
                 BridgeEvent::Subscribed(Err((code, message))) => {
+                    if self.push.busy != PushBusy::Subscribing {
+                        continue;
+                    }
                     log::warn!("[push] browser push subscribe failed ({code}): {message}");
                     if code == "denied" {
                         self.push.env.permission = PermissionState::Denied;
@@ -697,20 +778,12 @@ impl State {
                     if let Err(message) = result {
                         log::warn!("[push] browser push unsubscribe warning: {message}");
                     }
-                    self.push.busy = PushBusy::Idle;
+                    if self.push.busy == PushBusy::Unsubscribing {
+                        self.push.busy = PushBusy::Idle;
+                    }
                 }
             }
         }
         true
     }
-}
-
-#[cfg(target_arch = "wasm32")]
-fn drain_inbox(inbox: &Inbox) -> Vec<BridgeEvent> {
-    inbox.borrow_mut().drain(..).collect()
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn drain_inbox(inbox: &Inbox) -> Vec<BridgeEvent> {
-    inbox.lock().unwrap_or_else(|e| e.into_inner()).drain(..).collect()
 }

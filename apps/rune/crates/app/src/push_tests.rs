@@ -11,10 +11,10 @@ use troupe_protocol::ws::{AuthHost, PushKeys, PushSubscription, WsError, WsReque
 use crate::State;
 use crate::tests::{loaded, present, read_reply, runtime_with, showing_alpha, tap};
 use crate::push::{
-    DeviceApproval, HIDDEN_BODY_FINISHED, HIDDEN_BODY_NEEDS_YOU, HIDDEN_TITLE, MSG_DENIED,
-    MSG_INSECURE, MSG_IOS_NOT_INSTALLED, MSG_NOT_APPROVED, MSG_POLICY_OFF, MSG_REJECTED,
-    MSG_REVOKED, MSG_UNSUPPORTED, PermissionState, PushEnvironment, PushStatus, build_deep_link,
-    parse_deep_link, parse_push_payload,
+    ActiveSubscription, DeviceApproval, HIDDEN_BODY_FINISHED, HIDDEN_BODY_NEEDS_YOU, HIDDEN_TITLE,
+    MSG_DENIED, MSG_INSECURE, MSG_IOS_NOT_INSTALLED, MSG_NOT_APPROVED, MSG_POLICY_OFF,
+    MSG_REJECTED, MSG_REVOKED, MSG_UNSUPPORTED, PermissionState, PushEnvironment, PushStatus,
+    build_deep_link, parse_deep_link, parse_push_payload,
 };
 
 fn web_env() -> PushEnvironment {
@@ -167,13 +167,17 @@ fn subscribe_sends_push_config_then_push_subscribe_with_hide_content_true() {
     // Updating hideContent while On re-subscribes with hideContent: false.
     s.push_set_hide_content(false);
     assert_eq!(s.sync.sent.len(), 3);
-    match &s.sync.sent[2] {
-        Command::Call { kind, payload, .. } => {
+    let privacy_call = match &s.sync.sent[2] {
+        Command::Call { call, kind, payload, .. } => {
             assert_eq!(*kind, WsRequestType::PushSubscribe);
             assert_eq!(payload["hideContent"], json!(false));
+            *call
         }
         other => panic!("expected push.subscribe update, got {other:?}"),
-    }
+    };
+    s.apply(Output::Reply { call: privacy_call, result: Ok(Some(json!({ "id": "sub-42" }))) });
+    assert!(!s.push.hide_content);
+    assert!(!s.push.confirmed_hide_content);
 
     // Unsubscribing sends push.unsubscribe with the stored subscription id.
     s.push_toggle();
@@ -573,4 +577,249 @@ fn launch_deep_link_opens_the_target_chat_in_workspace() {
         .flat_map(|leaf| leaf.tabs.iter())
         .any(|tab| matches!(tab, Tab::AgentChat { session_id, .. } if session_id == "s1"));
     assert!(opened, "deep link opened chat s1 in workspace");
+}
+
+fn subscribed_web_state() -> State {
+    let mut s = web_state();
+    s.push.env.permission = PermissionState::Granted;
+    s.push_toggle();
+    let config_call = match &s.sync.sent[0] {
+        Command::Call { call, .. } => *call,
+        other => panic!("expected push.config call, got {other:?}"),
+    };
+    s.apply(Output::Reply {
+        call: config_call,
+        result: Ok(Some(json!({ "publicKey": "vapid-pub-1", "supported": true }))),
+    });
+    s.push_browser_subscribed(sample_subscription(), "https://troupe.example".into());
+    let sub_call = match &s.sync.sent[1] {
+        Command::Call { call, .. } => *call,
+        other => panic!("expected push.subscribe call, got {other:?}"),
+    };
+    s.apply(Output::Reply { call: sub_call, result: Ok(Some(json!({ "id": "sub-42" }))) });
+    assert_eq!(s.push_status(), PushStatus::On);
+    assert_eq!(s.push.subscription_id.as_deref(), Some("sub-42"));
+    s.sync.sent.clear();
+    s
+}
+
+#[test]
+fn existing_lookup_error_preserves_subscription_id_while_confirmed_absence_clears_it() {
+    let mut s = web_state();
+    s.push.env.permission = PermissionState::Granted;
+    s.push.subscription_id = Some("sub-42".into());
+    assert_eq!(s.push_status(), PushStatus::On);
+
+    // A lookup error must not delete the saved subscription id.
+    s.push_existing_discovered(Err("IndexedDB offline".into()));
+    assert_eq!(s.push_status(), PushStatus::On);
+    assert_eq!(s.push.subscription_id.as_deref(), Some("sub-42"));
+    assert!(s.push.existing_lookup_failed);
+    assert_eq!(s.push.existing_lookup_retries, 1);
+
+    // Repeated errors keep the subscription id and stay bounded at 1 automatic retry.
+    s.push_existing_discovered(Err("IndexedDB still offline".into()));
+    assert_eq!(s.push_status(), PushStatus::On);
+    assert_eq!(s.push.subscription_id.as_deref(), Some("sub-42"));
+    assert_eq!(s.push.existing_lookup_retries, 1);
+
+    // Confirmed absence clears the saved subscription id and shows Off.
+    s.push_existing_discovered(Ok(None));
+    assert_eq!(s.push_status(), PushStatus::Off);
+    assert_eq!(s.push.subscription_id, None);
+    assert!(!s.push.existing_lookup_failed);
+    assert_eq!(s.push.existing_lookup_retries, 0);
+}
+
+#[test]
+fn stale_privacy_update_and_unsubscribe_are_serialized_and_generation_gated() {
+    let mut s = subscribed_web_state();
+
+    // Start a privacy update, then request unsubscribe before the update replies.
+    s.push_set_hide_content(false);
+    assert_eq!(s.sync.sent.len(), 1);
+    let privacy_call = match &s.sync.sent[0] {
+        Command::Call { call, kind, payload, .. } => {
+            assert_eq!(*kind, WsRequestType::PushSubscribe);
+            assert_eq!(payload["hideContent"], json!(false));
+            *call
+        }
+        other => panic!("expected push.subscribe, got {other:?}"),
+    };
+
+    s.push_toggle();
+    assert_eq!(s.push_status(), PushStatus::Unsubscribing);
+    assert!(s.push.unsubscribe_pending);
+    assert_eq!(s.sync.sent.len(), 1, "unsubscribe waits for the in-flight privacy update");
+
+    // When the earlier privacy update replies with a new host record id, Rune stays
+    // Unsubscribing and removes that id rather than restoring On.
+    s.apply(Output::Reply { call: privacy_call, result: Ok(Some(json!({ "id": "sub-99" }))) });
+    assert_eq!(s.push_status(), PushStatus::Unsubscribing);
+    assert!(!s.push.unsubscribe_pending);
+    assert_eq!(s.sync.sent.len(), 2);
+    let unsub_call = match &s.sync.sent[1] {
+        Command::Call { call, kind, payload, .. } => {
+            assert_eq!(*kind, WsRequestType::PushUnsubscribe);
+            assert_eq!(*payload, json!({ "id": "sub-99" }));
+            *call
+        }
+        other => panic!("expected push.unsubscribe, got {other:?}"),
+    };
+
+    s.apply(Output::Reply { call: unsub_call, result: Ok(Some(json!({}))) });
+    assert_eq!(s.push_status(), PushStatus::Off);
+    assert_eq!(s.push.subscription_id, None);
+
+    // A late stale push.subscribe reply from an older generation cannot restore On.
+    s.push_subscribe_replied(1, Ok(Some(json!({ "id": "sub-stale" }))));
+    assert_eq!(s.push_status(), PushStatus::Off);
+    assert_eq!(s.push.subscription_id, None);
+}
+
+#[test]
+fn rejected_privacy_update_reverts_hide_content_to_last_confirmed_value() {
+    let mut s = web_state();
+    s.push.env.permission = PermissionState::Granted;
+    s.push_set_hide_content(false);
+    assert!(!s.push.hide_content);
+    assert!(!s.push.confirmed_hide_content);
+
+    // Subscribe with hideContent: false confirmed by the host.
+    s.push_toggle();
+    let config_call = match &s.sync.sent[0] {
+        Command::Call { call, .. } => *call,
+        other => panic!("expected push.config, got {other:?}"),
+    };
+    s.apply(Output::Reply {
+        call: config_call,
+        result: Ok(Some(json!({ "publicKey": "vapid-pub-1", "supported": true }))),
+    });
+    s.push_browser_subscribed(sample_subscription(), "https://troupe.example".into());
+    let sub_call = match &s.sync.sent[1] {
+        Command::Call { call, .. } => *call,
+        other => panic!("expected push.subscribe, got {other:?}"),
+    };
+    s.apply(Output::Reply { call: sub_call, result: Ok(Some(json!({ "id": "sub-42" }))) });
+    s.sync.sent.clear();
+
+    // User turns hideContent on, but the host rate-limits the update.
+    s.push_set_hide_content(true);
+    assert!(s.push.hide_content);
+    assert!(!s.push.confirmed_hide_content);
+    let update_call = match &s.sync.sent[0] {
+        Command::Call { call, kind, payload, .. } => {
+            assert_eq!(*kind, WsRequestType::PushSubscribe);
+            assert_eq!(payload["hideContent"], json!(true));
+            *call
+        }
+        other => panic!("expected push.subscribe, got {other:?}"),
+    };
+    s.apply(Output::Reply {
+        call: update_call,
+        result: Err(WsError {
+            code: "RATE_LIMITED".into(),
+            message: "Too many push updates".into(),
+            details: None,
+        }),
+    });
+
+    // UI and confirmed state revert to false so Rune never implies protection is active.
+    assert_eq!(s.push_status(), PushStatus::On);
+    assert_eq!(s.push.subscription_id.as_deref(), Some("sub-42"));
+    assert!(!s.push.hide_content);
+    assert!(!s.push.confirmed_hide_content);
+    assert_eq!(s.push.error.as_deref(), Some("Too many push updates"));
+
+    // Retrying succeeds and confirms hideContent: true.
+    s.push_set_hide_content(true);
+    let retry_call = match &s.sync.sent[1] {
+        Command::Call { call, kind, payload, .. } => {
+            assert_eq!(*kind, WsRequestType::PushSubscribe);
+            assert_eq!(payload["hideContent"], json!(true));
+            *call
+        }
+        other => panic!("expected retry push.subscribe, got {other:?}"),
+    };
+    s.apply(Output::Reply { call: retry_call, result: Ok(Some(json!({ "id": "sub-42" }))) });
+    assert!(s.push.hide_content);
+    assert!(s.push.confirmed_hide_content);
+    assert_eq!(s.push.error, None);
+}
+
+#[test]
+fn privacy_change_before_existing_discovery_reconciles_once_subscription_is_found() {
+    let mut s = web_state();
+    s.push.env.permission = PermissionState::Granted;
+    s.push_set_hide_content(false);
+    s.push.subscription_id = Some("sub-42".into());
+    assert_eq!(s.push_status(), PushStatus::On);
+    assert!(s.push.active_subscription.is_none());
+
+    // User enables hideContent before async getSubscription() resolves.
+    s.push_set_hide_content(true);
+    assert!(s.sync.sent.is_empty(), "waits for browser subscription discovery");
+    assert!(s.push.hide_content);
+    assert!(!s.push.confirmed_hide_content);
+    assert!(s.push.hide_content_sync_needed);
+
+    // Once discovery finishes, Rune immediately sends the deferred privacy update.
+    s.push_existing_discovered(Ok(Some(ActiveSubscription {
+        subscription: sample_subscription(),
+        origin: "https://troupe.example".into(),
+    })));
+    assert_eq!(s.sync.sent.len(), 1);
+    let reconcile_call = match &s.sync.sent[0] {
+        Command::Call { call, kind, payload, .. } => {
+            assert_eq!(*kind, WsRequestType::PushSubscribe);
+            assert_eq!(payload["hideContent"], json!(true));
+            assert_eq!(payload["origin"], json!("https://troupe.example"));
+            *call
+        }
+        other => panic!("expected reconciled push.subscribe, got {other:?}"),
+    };
+
+    s.apply(Output::Reply { call: reconcile_call, result: Ok(Some(json!({ "id": "sub-42" }))) });
+    assert!(s.push.hide_content);
+    assert!(s.push.confirmed_hide_content);
+    assert!(!s.push.hide_content_sync_needed);
+}
+
+#[test]
+fn rapid_privacy_toggles_serialize_push_subscribe_writes_in_order() {
+    let mut s = subscribed_web_state();
+
+    // Uncheck then immediately re-check before the first write settles.
+    s.push_set_hide_content(false);
+    s.push_set_hide_content(true);
+    assert_eq!(s.sync.sent.len(), 1, "at most one push.subscribe is in flight");
+    let first_call = match &s.sync.sent[0] {
+        Command::Call { call, kind, payload, .. } => {
+            assert_eq!(*kind, WsRequestType::PushSubscribe);
+            assert_eq!(payload["hideContent"], json!(false));
+            *call
+        }
+        other => panic!("expected first push.subscribe, got {other:?}"),
+    };
+    assert!(s.push.hide_content);
+    assert!(s.push.confirmed_hide_content);
+
+    // After the first write replies, Rune immediately dispatches the newer choice (true).
+    s.apply(Output::Reply { call: first_call, result: Ok(Some(json!({ "id": "sub-42" }))) });
+    assert!(!s.push.confirmed_hide_content);
+    assert_eq!(s.sync.sent.len(), 2);
+    let second_call = match &s.sync.sent[1] {
+        Command::Call { call, kind, payload, .. } => {
+            assert_eq!(*kind, WsRequestType::PushSubscribe);
+            assert_eq!(payload["hideContent"], json!(true));
+            *call
+        }
+        other => panic!("expected second push.subscribe, got {other:?}"),
+    };
+
+    s.apply(Output::Reply { call: second_call, result: Ok(Some(json!({ "id": "sub-42" }))) });
+    assert!(s.push.hide_content);
+    assert!(s.push.confirmed_hide_content);
+    assert!(s.push.subscribe_in_flight.is_none());
+    assert_eq!(s.sync.sent.len(), 2);
 }

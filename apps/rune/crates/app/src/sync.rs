@@ -178,11 +178,11 @@ pub(crate) enum Pending {
     /// A project's GitHub chat links read or write.
     GithubLinks(crate::github_handoff::LinksCall),
     /// Web Push VAPID configuration read (`push.config`).
-    PushConfig,
+    PushConfig(u64),
     /// Web Push subscription registration (`push.subscribe`).
-    PushSubscribe,
+    PushSubscribe(u64),
     /// Web Push subscription removal (`push.unsubscribe`).
-    PushUnsubscribe,
+    PushUnsubscribe(u64),
 }
 
 /// A device read: not answered yet, or answered (`None` when the key is empty).
@@ -786,9 +786,11 @@ impl State {
             Pending::AccountChip(call) => self.account_chip_answered(*call, result),
             Pending::LimitResume(call) => self.limit_resume_answered(*call, result),
             Pending::GithubLinks(call) => self.github_links_replied(call, result),
-            Pending::PushConfig => self.push_config_replied(result),
-            Pending::PushSubscribe => self.push_subscribe_replied(result),
-            Pending::PushUnsubscribe => self.push_unsubscribe_replied(result),
+            Pending::PushConfig(generation) => self.push_config_replied(generation, result),
+            Pending::PushSubscribe(generation) => self.push_subscribe_replied(generation, result),
+            Pending::PushUnsubscribe(generation) => {
+                self.push_unsubscribe_replied(generation, result)
+            }
             Pending::AgentAuthRedirect(agent_id) => self.agent_auth_redirect_settled(agent_id, result),
             Pending::ListChats => self.chats_listed(result),
             Pending::IndexReload(effect) => self.index_reloaded(*effect, result),

@@ -376,4 +376,86 @@ describe('Rune web push bridge', () => {
     expect(reply.ok).toBe(false)
     expect(reply.code).toBe('denied')
   })
+
+  test('existingSubscriptionJson distinguishes active, confirmed absent, and lookup errors', async () => {
+    const p256dh = new Uint8Array(65).fill(5)
+    const auth = new Uint8Array(16).fill(9)
+    const fakeSub = {
+      endpoint: 'https://push.example/v1/existing',
+      expirationTime: null,
+      getKey: (name: string) => (name === 'p256dh' ? p256dh.buffer : auth.buffer)
+    }
+
+    // 1. Active subscription returns ok: true with subscription payload.
+    const activeBridge = installPushBridge({
+      navigator: {
+        serviceWorker: {
+          getRegistration: async () => ({
+            pushManager: { getSubscription: async () => fakeSub }
+          })
+        }
+      },
+      location: { origin: 'https://troupe.example' }
+    })
+    const active = JSON.parse((await activeBridge.existingSubscriptionJson()) ?? '')
+    expect(active.ok).toBe(true)
+    expect(active.origin).toBe('https://troupe.example')
+    expect(active.subscription.endpoint).toBe('https://push.example/v1/existing')
+
+    // 2. Confirmed absence returns ok: true with subscription: null.
+    const absentBridge = installPushBridge({
+      navigator: {
+        serviceWorker: {
+          getRegistration: async () => ({
+            pushManager: { getSubscription: async () => null }
+          })
+        }
+      },
+      location: { origin: 'https://troupe.example' }
+    })
+    const absent = JSON.parse((await absentBridge.existingSubscriptionJson()) ?? '')
+    expect(absent).toEqual({
+      ok: true,
+      subscription: null,
+      origin: 'https://troupe.example'
+    })
+
+    // 3. Rejected getSubscription returns ok: false with an error message (never absent).
+    const failedBridge = installPushBridge({
+      navigator: {
+        serviceWorker: {
+          getRegistration: async () => ({
+            pushManager: {
+              getSubscription: async () => {
+                throw new Error('storage offline')
+              }
+            }
+          })
+        }
+      },
+      location: { origin: 'https://troupe.example' }
+    })
+    const failed = JSON.parse((await failedBridge.existingSubscriptionJson()) ?? '')
+    expect(failed).toEqual({
+      ok: false,
+      message: 'storage offline'
+    })
+
+    // 4. Incomplete subscription object returns ok: false rather than confirmed absence.
+    const incompleteBridge = installPushBridge({
+      navigator: {
+        serviceWorker: {
+          getRegistration: async () => ({
+            pushManager: { getSubscription: async () => ({ endpoint: 'https://push.example/bad' }) }
+          })
+        }
+      },
+      location: { origin: 'https://troupe.example' }
+    })
+    const incomplete = JSON.parse((await incompleteBridge.existingSubscriptionJson()) ?? '')
+    expect(incomplete).toEqual({
+      ok: false,
+      message: 'Incomplete push subscription'
+    })
+  })
 })

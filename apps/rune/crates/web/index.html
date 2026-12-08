@@ -327,15 +327,26 @@ function installPushBridge(global = globalThis) {
             }
         },
         async existingSubscriptionJson() {
+            const origin = String(global.location?.origin || '');
             try {
                 const reg = await getRegistration();
-                if (!reg?.pushManager || typeof reg.pushManager.getSubscription !== 'function') return null;
+                if (!reg?.pushManager || typeof reg.pushManager.getSubscription !== 'function') {
+                    return JSON.stringify({ ok: true, subscription: null, origin });
+                }
                 const sub = await reg.pushManager.getSubscription();
+                if (!sub) {
+                    return JSON.stringify({ ok: true, subscription: null, origin });
+                }
                 const parsed = extractSubscription(sub);
-                if (!parsed) return null;
-                return JSON.stringify({ subscription: parsed, origin: String(global.location?.origin || '') });
-            } catch {
-                return null;
+                if (!parsed) {
+                    return JSON.stringify({ ok: false, message: 'Incomplete push subscription' });
+                }
+                return JSON.stringify({ ok: true, subscription: parsed, origin });
+            } catch (error) {
+                return JSON.stringify({
+                    ok: false,
+                    message: String(error?.message || error || 'Could not inspect push subscription'),
+                });
             }
         },
         async subscribe(vapidPublicKey) {
