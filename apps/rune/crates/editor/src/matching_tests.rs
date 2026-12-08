@@ -1,4 +1,4 @@
-use super::matching::{bracket, copies};
+use super::matching::{Lex, bracket, bracket_with, copies};
 
 #[test]
 fn a_caret_after_an_opener_highlights_the_pair() {
@@ -45,6 +45,39 @@ fn nested_brackets_match_the_inner_pair() {
 fn a_selection_highlights_the_other_copies_and_not_itself() {
     let found = copies("banana", 2, 4);
     assert_eq!(found, vec![4..6]);
+}
+
+#[test]
+fn a_rust_lifetime_does_not_hide_the_closing_paren() {
+    let text = "fn f(x: &'a str) {}";
+    let open = text.find('(').unwrap() + 1;
+    let hit = bracket(text, open).expect("opener");
+    assert!(hit.matched, "{hit:?}");
+    assert_eq!(
+        hit.mate.map(|r| text[r.start..r.end].chars().next()),
+        Some(Some(')'))
+    );
+}
+
+#[test]
+fn a_python_hash_comment_is_not_a_code_bracket() {
+    let text = "(\n# )\n)";
+    let hit = bracket_with(text, 1, Lex::for_language(Some("python"))).expect("opener");
+    assert!(hit.matched, "{hit:?}");
+    assert_eq!(hit.mate, Some(text.len() - 1..text.len()));
+}
+
+#[test]
+fn a_block_comment_that_starts_far_above_the_caret_stays_a_comment() {
+    let mut text = String::from("/*");
+    text.push_str(&" ".repeat(10_010));
+    text.push_str("(*/\n)");
+    let close = text.len() - 1;
+    let hit = bracket(text.as_str(), close).expect("closer");
+    assert!(
+        !hit.matched,
+        "the paren inside the comment is not the mate: {hit:?}"
+    );
 }
 
 #[test]

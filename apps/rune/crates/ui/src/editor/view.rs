@@ -329,29 +329,31 @@ impl<'a> Lines<'a> {
         let spans = pane.highlights.borrow_mut().chunk(rope, range.clone()).to_vec();
         let matches = pane.find.as_ref().map(|bar| bar.matches(doc).ranges).unwrap_or_default();
         let sel = doc.editor.selection();
-        let brackets = if sel.is_empty() { bracket_washes(rope, sel.head) } else { Vec::new() };
+        let lang = pane.highlights.borrow().language();
+        let brackets = if sel.is_empty() { bracket_washes(rope, sel.head, lang) } else { Vec::new() };
         let copies = copy_washes(rope, sel, range.clone());
         Some(Self { editors, pane, doc, range, spans, matches, brackets, copies })
     }
 }
 
 /// The bracket next to an empty caret, and its mate, as char offsets into the file.
-fn bracket_washes(rope: &troupe_editor::Rope, head: usize) -> Vec<(Range<usize>, bool)> {
+fn bracket_washes(rope: &troupe_editor::Rope, head: usize, lang: Option<&str>) -> Vec<(Range<usize>, bool)> {
     let len = rope.len_chars();
     if len == 0 {
         return Vec::new();
     }
     let head = head.min(len);
-    let start = head.saturating_sub(10_000);
+    // From the start of the file, so a block comment that opened above the scan
+    // window is still a comment. The scan itself stops after 10,000 characters.
     let end = (head + 10_000).min(len);
-    let window = rope.slice(start..end).to_string();
-    let Some(hit) = troupe_editor::matching::bracket(&window, head - start) else {
+    let window = rope.slice(0..end).to_string();
+    let lex = troupe_editor::matching::Lex::for_language(lang);
+    let Some(hit) = troupe_editor::matching::bracket_with(&window, head, lex) else {
         return Vec::new();
     };
-    let shift = |range: Range<usize>| range.start + start..range.end + start;
-    let mut out = vec![(shift(hit.at), hit.matched)];
+    let mut out = vec![(hit.at, hit.matched)];
     if let Some(mate) = hit.mate {
-        out.push((shift(mate), hit.matched));
+        out.push((mate, hit.matched));
     }
     out
 }
@@ -366,13 +368,13 @@ fn copy_washes(rope: &troupe_editor::Rope, sel: troupe_editor::Selection, lines:
     let len = rope.len_chars();
     let from = rope.line_to_char(lines.start.min(rope.len_lines()));
     let to = if lines.end >= rope.len_lines() { len } else { rope.line_to_char(lines.end) };
-    let pad = from.saturating_sub(qlen);
-    let window = rope.slice(pad..to).to_string();
+    // One search of the whole file. More than 100 copies highlights none, including
+    // when those copies sit in different chunks. A copy that crosses `to` is kept
+    // so the next chunk paints the rest of it.
     let query = rope.slice(range.clone()).to_string();
-    let skip = (range.start >= pad && range.end <= to).then(|| range.start - pad..range.end - pad);
-    troupe_editor::matching::copies_in(&window, &query, skip)
+    let full = rope.slice(..).to_string();
+    troupe_editor::matching::copies_in(&full, &query, Some(range))
         .into_iter()
-        .map(|found| found.start + pad..found.end + pad)
         .filter(|found| found.end > from && found.start < to)
         .collect()
 }

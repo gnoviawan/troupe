@@ -13,6 +13,45 @@ const SCAN: usize = 10_000;
 const MAX_QUERY: usize = 200;
 const MAX_COPIES: usize = 100;
 
+/// Which comments a language uses outside strings. JavaScript private names (`#field`)
+/// are not comments, so `#` is a comment only for languages that use it that way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Lex {
+    hash_line: bool,
+    slash_line: bool,
+    block: bool,
+}
+
+impl Lex {
+    /// `//` and `/* */`, as in TypeScript, JavaScript and Rust.
+    #[must_use]
+    pub const fn c_like() -> Self {
+        Self {
+            hash_line: false,
+            slash_line: true,
+            block: true,
+        }
+    }
+
+    /// The comment syntax for a [`highlight::language_for_path`] name.
+    #[must_use]
+    pub fn for_language(lang: Option<&str>) -> Self {
+        match lang {
+            Some("python" | "yaml") => Self {
+                hash_line: true,
+                slash_line: false,
+                block: false,
+            },
+            Some("css") => Self {
+                hash_line: false,
+                slash_line: false,
+                block: true,
+            },
+            _ => Self::c_like(),
+        }
+    }
+}
+
 /// The bracket next to the caret, and its mate when the scan finds one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bracket {
@@ -30,11 +69,19 @@ enum Zone {
 }
 
 /// The bracket CodeMirror would highlight for an empty caret at `head` (a char offset).
+/// `text` must start at the beginning of the file so a block comment that opened
+/// earlier is still a comment. The scan itself stays within [`SCAN`] characters.
 #[must_use]
 pub fn bracket(text: &str, head: usize) -> Option<Bracket> {
+    bracket_with(text, head, Lex::c_like())
+}
+
+/// [`bracket`] for `lex`'s comment syntax.
+#[must_use]
+pub fn bracket_with(text: &str, head: usize, lex: Lex) -> Option<Bracket> {
     let chars: Vec<char> = text.chars().collect();
     let head = head.min(chars.len());
-    let zones = zones(&chars);
+    let zones = zones(&chars, lex);
     let mut tries: Vec<(usize, i32)> = Vec::new();
     if head > 0 {
         tries.push((head - 1, -1));
@@ -137,11 +184,28 @@ fn scan(chars: &[char], zones: &[Zone], at: usize, dir: i32) -> Option<Bracket> 
     })
 }
 
+/// Whether `chars[open]` has an unescaped mate before the next line break.
+fn quote_closes_on_line(chars: &[char], open: usize) -> bool {
+    let quote = chars[open];
+    let mut i = open + 1;
+    while i < chars.len() && chars[i] != '\n' {
+        if chars[i] == '\\' {
+            i += 2;
+            continue;
+        }
+        if chars[i] == quote {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
 fn kind(ch: char) -> Option<(usize, bool)> {
     PAIRS.find(ch).map(|i| (i, i % 2 == 1))
 }
 
-fn zones(chars: &[char]) -> Vec<Zone> {
+fn zones(chars: &[char], lex: Lex) -> Vec<Zone> {
     let mut out = vec![Zone::Code; chars.len()];
     let mut stack = vec![Zone::Code];
     let mut i = 0;
@@ -150,10 +214,15 @@ fn zones(chars: &[char]) -> Vec<Zone> {
         out[i] = zone;
         match zone {
             Zone::Code => {
-                if chars[i] == '/' && chars.get(i + 1) == Some(&'/') {
+                if lex.slash_line && chars[i] == '/' && chars.get(i + 1) == Some(&'/') {
                     stack.push(Zone::Line);
-                } else if chars[i] == '/' && chars.get(i + 1) == Some(&'*') {
+                } else if lex.block && chars[i] == '/' && chars.get(i + 1) == Some(&'*') {
                     stack.push(Zone::Block);
+                } else if lex.hash_line && chars[i] == '#' {
+                    stack.push(Zone::Line);
+                } else if chars[i] == '\'' && !quote_closes_on_line(chars, i) {
+                    // A lifetime (`'a`) or an apostrophe. A character literal (`'a'`)
+                    // has its closer on this line and is a string, below.
                 } else if matches!(chars[i], '\'' | '"' | '`') {
                     stack.push(Zone::Str(chars[i]));
                 }
