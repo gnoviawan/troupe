@@ -119,6 +119,13 @@ fn section(t: &Tokens, title: &str, body: Vec<El>) -> El {
     col().w_full().min_w(0.0).gap(8.0).child(text(title).font(sans(12.0, 500.0, 16.0)).color(t.colors.muted_foreground)).children(body)
 }
 
+/// Whether message `n` of `count` is still being written: the run is live and it is the last
+/// agent message and the last message of all (`subagentChatMessages`). A parent follow-up
+/// after it means it finished.
+pub(super) fn streams(running: bool, n: usize, last_agent: Option<usize>, count: usize) -> bool {
+    running && last_agent == Some(n) && n + 1 == count
+}
+
 /// The bubble's side padding: its text wraps this much narrower than the prompt column.
 const PROMPT_PAD_X: f32 = 32.0;
 
@@ -249,7 +256,7 @@ fn steps<S: 'static>(ctx: &Ctx<S>, s: &S, tool: &Object, parent_turn: ParentTurn
             let key = if m.seq < f64::MAX { format!("subagent-step-{id}-s{}", m.seq) } else { format!("subagent-step-{id}-n{n}") };
             let body = match m.sender {
                 Some(_) => prompt_turn(ctx.t, &ctx.session, key.clone(), m.text, m.sender.or(Some(agent_name)), reader.is_subagent_prompt_open(&ctx.session, &key), reader.subagent_prompt_width(), ctx.lenses),
-                None => markdown::prose(ctx.t, &key, m.text, running && Some(n) == last_agent, &ctx.hooks),
+                None => markdown::prose(ctx.t, &key, m.text, streams(running, n, last_agent, said.len()), &ctx.hooks),
             };
             (m.seq, body)
         })

@@ -23,7 +23,7 @@ pub(crate) fn lenses() -> Lenses<State> {
         reader_mut: |s: &mut State| -> &mut Reader { &mut s.chat.reader },
         step: |s: &mut State, e| s.acp_step(e),
         stop_subagent: |s: &mut State, session, id| s.stop_subagent(session, id),
-        open_file: |s: &mut State, session, path| s.open_file_link(Some(session), &path),
+        open_file: |s: &mut State, session, workspace, path| s.open_file_link_in(Some(session), workspace, &path),
         agent_glyph: |s: &State, t: &Tokens, agent_id, config_id, name, size| {
             let data = crate::agent_icons::agent_ref_data(s, config_id.unwrap_or(agent_id), name);
             crate::agent_icons::glyph(s, t, &data, size)
@@ -80,7 +80,7 @@ pub(crate) fn hooks_in(s: &State, session: Option<&str>, workspace: Option<&str>
     let copy_ticks = s.chat.copy_ticks.clone();
     let copy_now = s.now;
     Hooks {
-        chat_media: Some(ui::markdown::ChatMedia { open: crate::chat_lightbox::opener(), cwd }),
+        chat_media: Some(ui::markdown::ChatMedia { open: crate::chat_lightbox::opener(), cwd, workspace: workspace.map(str::to_owned) }),
         on_download: Some(Rc::new(State::download_markdown_text)),
         copied: Some(Rc::new(move |key: &str| copy_ticks.get(key).is_some_and(|until| *until > copy_now))),
         on_table_download_menu: Some(Rc::new(move |s: &mut State, menu| {

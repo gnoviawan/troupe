@@ -19,6 +19,7 @@ import { parseArgs } from 'node:util'
 import { type Browser, chromium } from 'playwright'
 import { MATRIX_PROMPTS, SUBAGENTS } from '../agent/matrix-agent'
 import { REFERENCE_ARGS } from '../drivers/chromium'
+import { PARK_POINT } from '../drivers/driver'
 import { runeWebArgs } from '../drivers/rune-web'
 import { REPO_DIR } from '../server'
 import { createWorld } from '../world'
@@ -48,6 +49,8 @@ async function run(client: Client): Promise<string[]> {
   const step = async (name: string, ok: boolean, why: string) => {
     if (ok) seen.push(name)
     else console.log(`${client.name}: ${name}: ${why}`)
+    // No hover look from the last click in the frame (either click path).
+    await client.page.mouse.move(PARK_POINT.x, PARK_POINT.y)
     await shot(client, options.root, `${STEPS.indexOf(name) + 1}-${name}`)
   }
   const tryClick = async (text: string, exact = true) => {

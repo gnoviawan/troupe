@@ -2,7 +2,7 @@
 
 use serde_json::json;
 
-use super::subagent_panel::{diff_stat_parts, format_tokens, meta};
+use super::subagent_panel::{diff_stat_parts, format_tokens, meta, streams};
 
 #[test]
 fn tokens_read_compact() {
@@ -28,4 +28,13 @@ fn the_meta_line_names_the_agent_model_tools_and_tokens() {
     let bare = json!({ "toolCallId": "d2", "subagent": {} }).as_object().cloned().expect("an object");
     assert_eq!(meta(&bare, 1).as_deref(), Some("1 tool"));
     assert_eq!(meta(&bare, 0), None);
+}
+
+/// Only the final message streams, and only when it is the agent's: a parent follow-up after
+/// the agent's last message means that message is finished.
+#[test]
+fn only_a_final_agent_message_streams() {
+    assert!(streams(true, 2, Some(2), 3), "the agent's message is last");
+    assert!(!streams(true, 1, Some(1), 3), "a follow-up came after it");
+    assert!(!streams(false, 2, Some(2), 3), "the run settled");
 }

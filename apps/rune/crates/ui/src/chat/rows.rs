@@ -612,11 +612,13 @@ pub(super) fn tool_card<S: 'static>(ctx: &Ctx<S>, s: &S, tool: &model::acp::type
     let expanded = |n: usize| reader.is_diff_open(&format!("{key}-diff-{n}"));
     let (toggled, expand) = (key.clone(), key.clone());
     let session = ctx.session.clone();
+    // A subagent panel's tool cards open files in the subagent's own checkout.
+    let workspace = ctx.hooks.chat_media.as_ref().and_then(|m| m.workspace.clone());
     let actions = tool_call::Actions {
         toggle: Box::new(move |s: &mut S| (lenses.reader_mut)(s).toggle_tool(&toggled)),
         expand_diff: Rc::new(move |s: &mut S, n| (lenses.reader_mut)(s).open_diff(format!("{expand}-diff-{n}"))),
         open_file: Some(Rc::new(move |s: &mut S, path: String, line: Option<usize>| {
-            (lenses.open_file)(s, &session, line.map_or_else(|| path.clone(), |l| format!("{path}:{l}")))
+            (lenses.open_file)(s, &session, workspace.as_deref(), line.map_or_else(|| path.clone(), |l| format!("{path}:{l}")))
         })),
         open_image: ctx.hooks.chat_media.as_ref().map(|m| m.open.clone()),
     };

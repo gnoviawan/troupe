@@ -156,3 +156,18 @@ fn a_subagent_link_resolves_in_its_own_checkout() {
     let none: model::acp::types::Object = serde_json::from_value(json!({ "subagent": { "workspace": { "mode": "shared" } } })).expect("a tool");
     assert_eq!(crate::subagent_panel_view::subagent_workspace(&none), None, "no path: the chat's folders");
 }
+
+/// Tool cards in a subagent's panel open files through the chat lens with the panel's
+/// workspace (`ChatMedia::workspace`), so a path in the subagent's checkout is looked up too.
+#[test]
+fn a_subagent_tool_card_link_resolves_in_its_own_checkout() {
+    let mut s = state();
+    let hooks = crate::chat_view::hooks_in(&s, Some("chat-a"), Some("/w/troupe-sub"));
+    assert_eq!(hooks.chat_media.as_ref().and_then(|m| m.workspace.as_deref()), Some("/w/troupe-sub"), "the panel's hooks carry its checkout");
+    let open = crate::chat_view::lenses().open_file;
+    open(&mut s, "chat-a", None, "/w/troupe-sub/src/router.rs".into());
+    assert_eq!(toasts(&s), ["File not found: /w/troupe-sub/src/router.rs"], "the chat's folders refuse it");
+    s.toasts = Default::default();
+    open(&mut s, "chat-a", Some("/w/troupe-sub"), "/w/troupe-sub/src/router.rs".into());
+    assert_eq!(toasts(&s), ["Failed to open file from chat."], "the subagent's checkout looks it up");
+}

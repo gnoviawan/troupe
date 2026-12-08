@@ -465,7 +465,8 @@ pub struct Lenses<S> {
     pub stop_subagent: fn(&mut S, String, String),
     /// Opens a file a card of the chat (the session id) names, as `path` or `path:line`; a
     /// relative path is the chat's folder's.
-    pub open_file: fn(&mut S, &str, String),
+    /// Opens a file a chat names: (session, the subagent checkout it resolves in when set, path).
+    pub open_file: fn(&mut S, &str, Option<&str>, String),
     /// The glyph of a subagent's agent (`SubagentGlyph`): agent id, optional persisted
     /// config id and display name; the host owns stored-config resolution and the cache.
     /// An agent with no icon wears `Bot` (`AgentGlyph`), never the letter tile.
