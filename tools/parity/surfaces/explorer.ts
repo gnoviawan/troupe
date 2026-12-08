@@ -81,7 +81,7 @@ export const EXPLORER: Surface[] = [
       TREE,
       step(
         'c-search',
-        [click(label('Search files and content')), type('zzqq'), wait(1500)],
+        [click(css('input[aria-label="Search files and content"]')), type('zzqq'), wait(1500)],
         [gone('README.md')]
       ),
       step('d-create', [click(label('New File'))], [...see('File name...'), gone('README.md')])
