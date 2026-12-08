@@ -600,6 +600,10 @@ fn the_chats_tab_carries_the_attention_badge_and_empty_copy() {
     open_drawer(&mut rt);
     assert_eq!(label(&rt, "drawer-tab-chats"), "Chats");
     assert!(texts(&rt).iter().any(|t| t.contains("No chats yet")));
+    assert!(
+        present(&rt, "drawer-new-quick"),
+        "an empty list still offers New quick chat"
+    );
 }
 
 #[test]
@@ -617,10 +621,18 @@ fn a_search_can_be_cleared_and_says_when_nothing_matches() {
             .iter()
             .any(|t| t.contains("No chats match this search."))
     );
+    assert!(
+        !present(&rt, "drawer-new-quick"),
+        "a search that matches nothing hides Quick chats, as React does"
+    );
     assert!(present(&rt, "drawer-clear-search"));
     tap(&mut rt, "drawer-clear-search");
     assert!(rt.state.phone.query.text.is_empty());
     assert!(!present(&rt, "drawer-clear-search"));
+    assert!(
+        present(&rt, "drawer-new-quick"),
+        "clearing the search brings New quick chat back"
+    );
 }
 
 #[test]

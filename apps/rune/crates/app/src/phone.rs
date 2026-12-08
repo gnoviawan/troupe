@@ -501,6 +501,8 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
         .unwrap_or_default();
     let mut quick: Vec<&Chat> = s.chats.quick().filter(hit).collect();
     quick.sort_by(|a, b| b.created_at.total_cmp(&a.created_at));
+    // The empty line sits under Recents. It does not replace Quick chats.
+    let spaced = !recents.is_empty();
     if recents.is_empty() && quick.is_empty() {
         let words = if catalog == 0 {
             "No chats yet. Start one with the New chat button."
@@ -518,8 +520,12 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
                 .key("drawer-empty"),
         );
     } else {
-        let spaced = !recents.is_empty();
         list = list.children(crate::phone_recents::project_groups(s, t, recents));
+    }
+    // React keeps the heading and its + when no search is set and the group is
+    // not already on screen (`!query.trim()` in `MobileRecentsList`). A search
+    // that matches no quick chat hides the heading, the same as React.
+    if !quick.is_empty() || query.is_empty() {
         let new_quick = mobile::icon_button(t, glyph("Plus"), "New quick chat")
             .key("drawer-new-quick")
             .on_press(|s: &mut State| s.open_new_quick_chat("mobile-drawer-quick"));
@@ -528,7 +534,7 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
         );
         // Newest created first, as the project Recents (`timeKey: 'createdAt'`): reopening a
         // quick chat never moves it.
-        for chat in quick {
+        for chat in &quick {
             list = list.child(crate::phone_recents::row_view(s, t, chat, false));
         }
     }
