@@ -17,7 +17,7 @@ use super::subagents::{
 use super::{Ctx, Lenses};
 use crate::markdown::{self, Hooks};
 use crate::type_::{mono, sans};
-use crate::{Button, ButtonSize, ButtonVariant, IconActionButton, IconActionSize};
+use crate::{Button, ButtonSize, ButtonVariant, IconActionButton};
 
 /// What the open panel shows: the dispatch, its place among its siblings, and whether a stop
 /// is on its way.
@@ -235,7 +235,8 @@ fn steps<S: 'static>(ctx: &Ctx<S>, s: &S, tool: &Object, parent_turn: ParentTurn
     let lenses = ctx.lenses;
     let running = status(tool, parent_turn) == Status::Running;
     let tools = ctx.tools(s);
-    let children = child_calls(tools, &id);
+    // `buildTimeline` drops plan calls: the plan lives in the plan panel, not as a step.
+    let children: Vec<&Object> = child_calls(tools, &id).into_iter().filter(|c| !model::acp::is_plan_tool(c)).collect();
     let said = messages(tool);
     if said.is_empty() && children.is_empty() {
         let missing = match record(tool).and_then(|r| r.pointer("/caps/transcript")).and_then(Value::as_str).unwrap_or("none") {
@@ -375,14 +376,14 @@ pub fn panel<S: 'static>(t: &'static Tokens, state: &S, p: PanelSpec, hooks: Hoo
         .px(6.0)
         .pt(4.0)
         .items_center()
-        .child(IconActionButton::new(&i::ARROW_LEFT, "Back").size(IconActionSize::Sm).build(t).key(format!("subagent-back-{}", p.session)).on_press(back))
+        .child(IconActionButton::new(&i::ARROW_LEFT, "Back").build(t).key(format!("subagent-back-{}", p.session)).on_press(back))
         .child(text(place).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0).grow(1.0));
     if p.phone && p.total > 1 {
         top = top
-            .child(IconActionButton::new(&i::CHEVRON_LEFT, "Previous subagent").size(IconActionSize::Sm).disabled(p.prev.is_none()).build(t).key(format!("subagent-prev-{}", p.session)).on_press(step(p.prev.clone())))
-            .child(IconActionButton::new(&i::CHEVRON_RIGHT, "Next subagent").size(IconActionSize::Sm).disabled(p.next.is_none()).build(t).key(format!("subagent-next-{}", p.session)).on_press(step(p.next.clone())));
+            .child(IconActionButton::new(&i::CHEVRON_LEFT, "Previous subagent").disabled(p.prev.is_none()).build(t).key(format!("subagent-prev-{}", p.session)).on_press(step(p.prev.clone())))
+            .child(IconActionButton::new(&i::CHEVRON_RIGHT, "Next subagent").disabled(p.next.is_none()).build(t).key(format!("subagent-next-{}", p.session)).on_press(step(p.next.clone())));
     }
-    let top = top.child(IconActionButton::new(&i::X, "Close").size(IconActionSize::Sm).build(t).key(format!("subagent-close-{}", p.session)).on_press(close()));
+    let top = top.child(IconActionButton::new(&i::X, "Close").build(t).key(format!("subagent-close-{}", p.session)).on_press(close()));
     let mut actions = row().gap(8.0).flex_wrap().items_center().child(status_label(t, st, wait));
     if let Some(time) = elapsed_text(t, duration_ms(p.tool, st, now_ms())) {
         actions = actions.child(text("·").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).a11y_hidden()).child(time);

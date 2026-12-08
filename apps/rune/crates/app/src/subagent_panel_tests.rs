@@ -375,3 +375,30 @@ fn a_prompt_that_wraps_past_three_lines_clamps() {
     assert!(rt.state.chat.reader.subagent_prompt_width().is_some(), "the panel reported its width");
     assert!(has_text(&rt, "Show full prompt"), "the wrapped prompt clamps: {:?}", texts(&rt));
 }
+
+#[test]
+fn a_plan_call_is_no_step_but_still_counts_as_a_tool() {
+    let mut rt = working_first();
+    step(
+        &mut rt,
+        json!({ "_onToolCall": [{ "agentId": "agent-1", "sessionId": "chat-1", "toolCall": {
+            "toolCallId": "child-plan", "title": "TodoWrite", "status": "completed",
+            "_meta": { "claudeCode": { "parentToolUseId": FIRST, "toolName": "TodoWrite" } },
+        } }, 25] }),
+    );
+    tap(&mut rt, &format!("subagent-row-{FIRST}"));
+    assert!(present(&rt, "tool-child-read"), "an ordinary call is a step");
+    assert!(!present(&rt, "tool-child-plan"), "`buildTimeline` drops a plan call: the plan lives in the plan panel");
+    let meta = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(&format!("subagent-meta-{FIRST}"))).and_then(|e| e.text);
+    assert_eq!(meta.as_deref(), Some("Explore · sonnet · 2 tools · 12.5k tok"), "`subagentToolCount` counts every child call");
+}
+
+#[test]
+fn the_header_actions_are_44px_touch_slots() {
+    let mut rt = working_first();
+    tap(&mut rt, &format!("subagent-row-{FIRST}"));
+    for key in ["subagent-back-chat-1", "subagent-close-chat-1"] {
+        let rect = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("no {key}")).rect;
+        assert_eq!((rect[2], rect[3]), (44.0, 44.0), "{key}: React's IconActionButton default slot");
+    }
+}
