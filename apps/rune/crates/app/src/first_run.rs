@@ -165,6 +165,7 @@ impl State {
             client_instance_id: String::new(),
             seed: 0,
             host_local: None,
+            device: None,
         });
         config.token = token;
         if let Ask::Restarted = ask {

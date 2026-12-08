@@ -5,6 +5,8 @@ import {
   pollDeviceApproval
 } from '../device-auth'
 import { type DeviceChallenge, deviceSecurityState } from '../device-credential'
+import { activateAuthenticatedHost, getActiveHostId, switchHost } from '../host-context'
+import { isTauriContext } from '../tauri-runtime'
 import { flagDeviceAuthenticated, flagDeviceRejected, flagDeviceWaiting } from '../web-auth-gate'
 /**
  * Web/server ACP transport (Story 1.6): the multiplexed `/ws` client —
@@ -2207,6 +2209,12 @@ export class WsAcpTransport implements AcpTransport {
           : 'winning route closed before the transport adopted it'
       )
     }
+    try {
+      this.activateHost(host.id)
+    } catch (error) {
+      winner.connection.close()
+      throw error
+    }
     this.adoptAuthenticatedSocket(winner)
     this.activeSavedHost = host
     this.activeRoute = winner.route
@@ -2498,10 +2506,13 @@ export class WsAcpTransport implements AcpTransport {
       }
     }
 
-    this.finishAuthenticatedHandshake({
-      historyMode: winner.historyMode,
-      runtimePolicy: winner.runtimePolicy
-    })
+    this.finishAuthenticatedHandshake(
+      {
+        historyMode: winner.historyMode,
+        runtimePolicy: winner.runtimePolicy
+      },
+      true
+    )
   }
 
   private async openSocket(): Promise<void> {
@@ -3475,6 +3486,14 @@ export class WsAcpTransport implements AcpTransport {
     }
   }
 
+  private activateHost(id: string): void {
+    if (isTauriContext()) return
+    if (activateAuthenticatedHost(id)) return
+    this.dispose()
+    switchHost(id)
+    throw new AcpTransportError('closed', 'Host changed; reloading client')
+  }
+
   /** Persist a v2 reply's public host identity and addresses; credentials never enter this store. */
   private noteAuthenticatedHost(auth: unknown): void {
     if (!auth || typeof auth !== 'object') return
@@ -3484,6 +3503,7 @@ export class WsAcpTransport implements AcpTransport {
     if (
       !host ||
       typeof host.id !== 'string' ||
+      !host.id ||
       typeof host.displayName !== 'string' ||
       typeof host.publicSpki !== 'string' ||
       typeof host.generation !== 'number'
@@ -3534,13 +3554,35 @@ export class WsAcpTransport implements AcpTransport {
   }
 
   /** Post-authentication setup shared by the origin socket and an adopted route winner. */
-  private finishAuthenticatedHandshake(auth: {
-    device?: { id?: unknown; access?: unknown }
-    capabilities?: { write?: unknown }
-    historyMode?: HistoryMode
-    runtimePolicy?: AcpRuntimePolicy
-  }): void {
+  private finishAuthenticatedHandshake(
+    auth: {
+      device?: { id?: unknown; access?: unknown }
+      capabilities?: { write?: unknown }
+      historyMode?: HistoryMode
+      runtimePolicy?: AcpRuntimePolicy
+    },
+    adopted = false
+  ): void {
     this.invalidateApprovalPoll()
+    if (!adopted && !isTauriContext()) {
+      const host = (auth as { host?: { id?: unknown } }).host
+      const replyHostId = typeof host?.id === 'string' && host.id ? host.id : null
+      const challengeHostId =
+        typeof this.deviceChallenge?.hostId === 'string' && this.deviceChallenge.hostId
+          ? this.deviceChallenge.hostId
+          : null
+      const hostId = replyHostId ?? challengeHostId
+      if (!hostId && getActiveHostId() !== 'local') {
+        void logFrontendError({
+          level: 'warn',
+          source: 'WsAcpTransport',
+          message: 'Host identity missing from authentication reply; remote namespace refused'
+        })
+        this.dispose()
+        throw new AcpTransportError('closed', 'Host identity missing from authentication reply')
+      }
+      this.activateHost(hostId ?? 'local')
+    }
     if (typeof auth.device?.id === 'string' && auth.device.id.length > 0) {
       this.authenticatedDeviceId = auth.device.id
     }
@@ -3549,8 +3591,8 @@ export class WsAcpTransport implements AcpTransport {
     } else if (typeof auth.capabilities?.write === 'boolean') {
       this.authenticatedDeviceAccess = auth.capabilities.write ? 'full-control' : 'view-only'
     }
-    if (this.deviceAuth.hasCredential) flagDeviceAuthenticated()
     this.noteAuthenticatedHost(auth)
+    if (this.deviceAuth.hasCredential) flagDeviceAuthenticated()
     this.negotiatedHistoryMode = auth?.historyMode ?? 'live_only'
     this.runtimePolicy = auth?.runtimePolicy ?? null
     this.authed = true

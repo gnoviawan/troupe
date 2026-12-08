@@ -198,6 +198,8 @@ const TO_ENGINE_CODE: Readonly<Record<string, string>> = {
 
 /** engine code → carrier code, for the codes a verdict error can carry. */
 const TO_CARRIER_CODE: Readonly<Record<string, string>> = {
+  closed: 'NETWORK_ERROR',
+  timeout: 'NETWORK_ERROR',
   [WS_ERROR_CODES.OUTCOME_UNKNOWN]: COMMAND_RESULT_CODES.OUTCOME_UNKNOWN,
   [COMMAND_IN_PROGRESS_CODE]: COMMAND_RESULT_CODES.COMMAND_IN_PROGRESS,
   [WS_ERROR_CODES.COMMAND_CONFLICT]: COMMAND_RESULT_CODES.COMMAND_CONFLICT,
