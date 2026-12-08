@@ -273,6 +273,7 @@ mod settings_about;
 #[cfg(test)]
 mod settings_about_tests;
 mod settings_server;
+mod settings_pairing;
 mod settings_search;
 mod settings_tunnel;
 mod settings_shortcuts;
@@ -803,7 +804,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.history_tick();
     let next_first_run = state.first_run_tick(now);
     state.bug_report_tick(tx);
-    state.about_tick(tx);
+    changed |= state.about_tick(tx);
     if state.route == Route::Snapshots {
         state.load_snapshots();
     }

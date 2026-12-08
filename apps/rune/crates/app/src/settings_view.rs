@@ -169,6 +169,7 @@ impl State {
 
     pub fn close_settings(&mut self) {
         self.stop_recording();
+        self.pairing_closed();
         self.settings_ui.custom_agent = Default::default();
         self.close(crate::settings_agents_custom::ICON_PICKER);
         self.close(crate::settings_agents_custom::ADD_DIALOG);
