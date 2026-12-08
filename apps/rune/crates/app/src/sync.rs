@@ -57,6 +57,8 @@ impl Shared {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Pending {
     ReadLayout,
+    /// The tool strip's `pairing.create`.
+    StripPairing,
     ReadActiveProject,
     ReadPrefs,
     ReadShared(Shared),
@@ -660,6 +662,7 @@ impl State {
             return;
         };
         match pending {
+            Pending::StripPairing => self.strip_pairing_replied(result),
             Pending::ReadLayout => {
                 let outcome = match result {
                     Ok(reply) => stored_value(reply).map(|data| ReadOutcome::Found { data }),

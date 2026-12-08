@@ -330,12 +330,15 @@ mod term_select;
 mod connection;
 mod link_open;
 mod tool_strip;
+mod strip_qr;
 #[cfg(test)]
 mod connection_tests;
 #[cfg(test)]
 mod link_open_tests;
 #[cfg(test)]
 mod tool_strip_tests;
+#[cfg(test)]
+mod strip_qr_tests;
 mod terminal;
 mod terminal_view;
 mod theme_picker;
@@ -425,6 +428,7 @@ pub struct State {
     pub link_menu: Option<(String, rune::PointerPress)>,
     /// The tool strip terminal button's shell menu.
     pub strip_menu: Option<rune::PointerPress>,
+    pub(crate) strip_qr: strip_qr::StripQr,
     pub projects: projects::Model,
     pub layout: shell_layout::State,
     pub overlays: Overlays,
@@ -575,6 +579,7 @@ impl Default for State {
             connection: connection::Book::default(),
             link_menu: None,
             strip_menu: None,
+            strip_qr: strip_qr::StripQr::default(),
             projects: projects::Model::default(),
             layout: shell_layout::State::default(),
             overlays: Overlays::default(),
@@ -792,6 +797,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.pump_terminals(now);
     let (connection_changed, next_connection) = state.connection_tick();
     changed |= connection_changed;
+    changed |= state.strip_qr_tick();
     state.refocus_after_close(tx);
     changed |= state.blink_flipped();
     state.sync_chats();

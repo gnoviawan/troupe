@@ -86,8 +86,8 @@ pub struct FirstRun {
     pub wizard: Wizard,
     pub writes: Writes,
     pub remote_policy: Option<String>,
-    /// `/health` says this is a standalone troupe-server, whose Connect another device
-    /// card already offers pairing on the web client.
+    /// `/health` says this is a standalone troupe-server. The About card and
+    /// the web tool strip both use it to offer pairing.
     pub standalone_server: bool,
     /// The onboarding decision once it stopped being pending (`useOnboardingGate`'s latch).
     pub latched: Option<Decision>,
