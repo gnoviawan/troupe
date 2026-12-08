@@ -223,6 +223,23 @@ fn terminal_refusals_clear_the_credential_but_transport_states_do_not() {
 }
 
 #[test]
+fn the_browser_build_names_a_platform_the_host_accepts() {
+    // wasm32-unknown-unknown has an empty `std::env::consts::OS`; the host
+    // refuses an empty device field with PAIRING_INVALID_DEVICE (#2538).
+    assert_eq!(auth_platform(""), "web");
+    assert_eq!(auth_platform("linux"), "linux");
+}
+
+#[test]
+fn the_authenticate_payload_never_sends_an_empty_platform() {
+    let auth = DeviceAuth::new(Arc::new(MemoryDeviceStore::new()));
+    let payload = auth.payload(&challenge(), Some("token"), false).unwrap();
+    let platform = payload["platform"].as_str().unwrap();
+    assert!(!platform.is_empty());
+    assert_eq!(platform, auth_platform(std::env::consts::OS));
+}
+
+#[test]
 fn secrets_are_redacted_from_debug_output() {
     let record = DeviceKeyRecord {
         private_pkcs8: "private-value".into(),

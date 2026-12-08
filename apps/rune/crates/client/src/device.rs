@@ -297,7 +297,7 @@ impl DeviceAuth {
             "publicSpki": record.public_spki,
             "signature": signature,
             "name": "Rune",
-            "platform": std::env::consts::OS,
+            "platform": auth_platform(std::env::consts::OS),
         });
         if record.credential.is_some()
             && let Some(device_id) = &record.device_id
@@ -407,6 +407,13 @@ pub enum RefusalKind {
 
 /// Classify trust refusals without trusting display text.
 #[must_use]
+/// The `platform` an authenticate payload names. `std::env::consts::OS` is
+/// empty on `wasm32-unknown-unknown`, and the host refuses an empty device
+/// field with `PAIRING_INVALID_DEVICE`, so the browser build says `web`.
+pub(crate) fn auth_platform(os: &'static str) -> &'static str {
+    if os.is_empty() { "web" } else { os }
+}
+
 pub fn device_refusal_kind(code: &str) -> Option<RefusalKind> {
     match code {
         "DEVICE_REVOKED" | "AUTH_REVOKED" => Some(RefusalKind::Revoked),
