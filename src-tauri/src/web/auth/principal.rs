@@ -175,6 +175,7 @@ impl RemoteAuth {
     pub fn revoke(&self, id: &str) -> Result<()> {
         self.registry.write().revoke(&self.storage_dir, id)?;
         if self.push.lock().revoke(self, id).is_err() { log::warn!("Remote push cleanup failed after revocation"); }
+        crate::web::push::events::notify_device_revoked(&self.host.id, id);
         Ok(())
     }
 
@@ -275,7 +276,27 @@ fn wire_approval(approval: &Approval) -> DeviceApproval {
 
 pub(crate) fn normalized_state_dir(dir: &Path) -> PathBuf {
     let absolute = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
-    std::fs::canonicalize(&absolute).unwrap_or(absolute)
+    if let Ok(canonical) = std::fs::canonicalize(&absolute) {
+        return canonical;
+    }
+    // Canonicalize the nearest existing ancestor so symlinked parents produce
+    // the same key before and after `dir` is created, without creating dirs.
+    let mut suffix = Vec::new();
+    let mut ancestor = absolute.as_path();
+    while let Some(name) = ancestor.file_name() {
+        suffix.push(name.to_os_string());
+        let Some(parent) = ancestor.parent() else {
+            break;
+        };
+        if let Ok(mut canonical) = std::fs::canonicalize(parent) {
+            for component in suffix.into_iter().rev() {
+                canonical.push(component);
+            }
+            return canonical;
+        }
+        ancestor = parent;
+    }
+    absolute
 }
 
 static REGISTRIES: OnceLock<RwLock<HashMap<PathBuf, Weak<RemoteAuth>>>> = OnceLock::new();
