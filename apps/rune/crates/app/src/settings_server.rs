@@ -67,6 +67,9 @@ pub struct AboutUi {
     /// Bumped by every `/server/config` request; a reply from an older request is ignored, so a
     /// remounted About only acts on its own visit's config.
     pub(crate) config_generation: u64,
+    /// The in-flight `/server/config` request belongs to the About visit on screen; leaving
+    /// About clears it so the next visit requests afresh instead of reusing it.
+    pub(crate) config_for_this_visit: bool,
     /// A log tail waiting for the next frame's clipboard.
     copy_text: Option<String>,
     /// Every request sent, for the tests.
@@ -128,11 +131,12 @@ impl State {
             self.about.clear_connect_link();
         }
         self.device_trust_about_opened();
-        if !reload {
+        // A second open during the same visit keeps its load; a request still in flight from a
+        // previous visit is superseded, not reused: its reply may predate a change made
+        // elsewhere (React's remount fetches again).
+        if !reload || (matches!(self.about.load, Load::Loading) && self.about.config_for_this_visit) {
             return;
         }
-        // A request still in flight from the previous visit is superseded, not reused: its
-        // reply may predate a change made elsewhere (React's remount fetches again).
         self.load_server_config();
     }
 
@@ -140,6 +144,7 @@ impl State {
     pub(crate) fn load_server_config(&mut self) {
         self.about.load = Load::Loading;
         self.about.config_generation += 1;
+        self.about.config_for_this_visit = true;
         self.about_send(AboutFetch::ServerConfig, HttpRequest::get("/server/config"));
     }
 
