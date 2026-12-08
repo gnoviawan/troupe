@@ -256,7 +256,7 @@ impl State {
     fn fs_changed(&mut self, path: &str) {
         let now = self.now;
         // `scheduleGitStatusRefreshForPath`.
-        let key = model::git::selectors::deepest_tracked_key(path, self.git.cache.paths.keys().map(String::as_str)).map(str::to_owned);
+        let key = model::git::deepest_tracked_key(path, self.git.cache.paths.keys().map(String::as_str)).map(str::to_owned);
         if let Some(key) = key {
             self.fs_watch.git.insert(key);
             self.fs_watch.git_due = Some(now + GIT_DEBOUNCE);

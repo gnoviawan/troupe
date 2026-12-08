@@ -549,6 +549,7 @@ impl Default for State {
             editor_host: editor_host::EditorHost::default(),
             explorer: ui::explorer::Explorer::default(),
             explorer_host: explorer_host::ExplorerHost::default(),
+            fs_watch: fs_watch::FsWatch::default(),
             git: git::GitUi::default(),
             history: git_history::HistoryUi::default(),
             github: github::GithubUi::default(),

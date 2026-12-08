@@ -174,8 +174,10 @@ fn git_status_refreshes_once_the_changes_settle_for_a_second() {
     let before = status_reads(&s);
     assert!(before > 0, "the explorer read the root's status");
     changed(&mut s, &["/w/alpha/src/a.rs"]);
+    s.now = 0.6;
     s.fs_watch_tick(0.6);
     changed(&mut s, &["/w/alpha/src/b.rs"]);
+    s.now = 1.2;
     s.fs_watch_tick(1.2);
     assert_eq!(status_reads(&s), before, "the second change restarted the debounce");
     s.fs_watch_tick(1.61);
