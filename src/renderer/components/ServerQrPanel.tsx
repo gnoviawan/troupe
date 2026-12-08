@@ -1,5 +1,4 @@
 import type { DeviceAccess, PairingCreateReply } from '@shared/types/generated/protocol'
-import type { RemotePolicy } from '@shared/types/ipc.types'
 import { QRCodeSVG } from 'qrcode.react'
 import { useState } from 'react'
 import { AlertCircle, Check, Clock, Copy, RefreshCw, ShieldAlert } from '@/components/icons'
@@ -13,6 +12,7 @@ import {
 } from '@/hooks/use-device-trust'
 import { copyText } from '@/lib/copy-text'
 import { logFrontendError } from '@/lib/log-api'
+import type { ServerRemotePolicy } from '@/lib/tauri-runtime'
 
 export interface ServerQrPanelProps {
   /** Whether to mint and refresh a live pairing code (default true). */
@@ -27,8 +27,8 @@ export interface ServerQrPanelProps {
   allowWrites: boolean
   /** Initial access selection when `allowWrites` is permitted. */
   defaultAccess?: DeviceAccess
-  /** Administrator policy pinned on the server. */
-  remotePolicy?: RemotePolicy
+  /** Administrator policy pinned on the server (or `'unresolved'` while `/health` is pending). */
+  remotePolicy?: ServerRemotePolicy
   /** Injectable `pairing.create` override for tests. */
   createPairing?: (access: DeviceAccess) => Promise<PairingCreateReply>
 }
@@ -74,6 +74,7 @@ export function ServerQrPanel({
         value={effectiveAccess}
         disabled={
           remotePolicy === 'off' ||
+          remotePolicy === 'unresolved' ||
           pairing.status === 'policy-off' ||
           pairing.errorKind === 'not-allowed'
         }

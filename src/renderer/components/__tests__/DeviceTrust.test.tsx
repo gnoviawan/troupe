@@ -19,8 +19,10 @@ import {
 } from '@/lib/web-auth-gate'
 import { DevicesSection } from '@/pages/app-preferences/devices-section'
 
-const { tauriRef, remotePolicyRef } = vi.hoisted(() => ({
+const { tauriRef, standaloneRef, admitsWritesRef, remotePolicyRef } = vi.hoisted(() => ({
   tauriRef: { current: false },
+  standaloneRef: { current: false },
+  admitsWritesRef: { current: true },
   remotePolicyRef: {
     current: 'unrestricted' as 'unrestricted' | 'view-only' | 'off' | 'unresolved'
   }
@@ -28,6 +30,18 @@ const { tauriRef, remotePolicyRef } = vi.hoisted(() => ({
 
 vi.mock('@/lib/tauri-runtime', () => ({
   isTauriContext: () => tauriRef.current
+}))
+
+vi.mock('@/hooks/use-is-standalone-server', () => ({
+  useIsStandaloneServer: () => standaloneRef.current
+}))
+
+vi.mock('@/hooks/use-server-admits-remote-writes', () => ({
+  useServerAdmitsRemoteWrites: () => admitsWritesRef.current
+}))
+
+vi.mock('@/stores/remote-status-store', () => ({
+  useRemoteStatus: () => null
 }))
 
 vi.mock('@/hooks/use-server-remote-policy', async () => {
@@ -69,13 +83,15 @@ interface FakeTrustTransport extends Partial<AcpTransport> {
     typeof vi.fn<(deviceId: string) => Promise<{ deviceId: string; revoked: true }>>
   >
   getAuthenticatedDeviceId: ReturnType<typeof vi.fn<() => string | null>>
+  getAuthenticatedDeviceAccess: ReturnType<typeof vi.fn<() => DeviceAccess | null>>
   cancelPendingDevice: ReturnType<typeof vi.fn<() => Promise<void>>>
   emit: (eventName: string, payload: unknown) => void
 }
 
 function makeFakeTransport(
   devices: DevicePublic[] = [],
-  currentDeviceId: string | null = null
+  currentDeviceId: string | null = null,
+  currentDeviceAccess: DeviceAccess | null = null
 ): FakeTrustTransport {
   const listeners = new Map<string, Set<(payload: unknown) => void>>()
   let currentList = [...devices]
@@ -115,6 +131,7 @@ function makeFakeTransport(
       return { deviceId, revoked: true as const }
     }),
     getAuthenticatedDeviceId: vi.fn(() => currentDeviceId),
+    getAuthenticatedDeviceAccess: vi.fn(() => currentDeviceAccess),
     cancelPendingDevice: vi.fn(async () => {}),
     onEvent<T>(eventName: string, callback: (payload: T) => void): () => void {
       let set = listeners.get(eventName)
@@ -184,6 +201,8 @@ describe('Device trust UI (d8)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     tauriRef.current = false
+    standaloneRef.current = false
+    admitsWritesRef.current = true
     remotePolicyRef.current = 'unrestricted'
     _resetDeviceTrustStoreForTesting()
     _resetWebAuthGateForTesting()
@@ -254,6 +273,57 @@ describe('Device trust UI (d8)', () => {
 
       fireEvent.click(screen.getByRole('radio', { name: 'Full control' }))
       await waitFor(() => expect(createPairing).toHaveBeenLastCalledWith('full-control'))
+    })
+
+    it('hides the old full-control QR and prevents copying it while switching to View only', async () => {
+      const writeText = vi.fn().mockResolvedValue(undefined)
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+
+      let resolveViewOnly!: (reply: PairingCreateReply) => void
+      const viewOnlyPromise = new Promise<PairingCreateReply>((resolve) => {
+        resolveViewOnly = resolve
+      })
+      const createPairing = vi
+        .fn<(access: DeviceAccess) => Promise<PairingCreateReply>>()
+        .mockResolvedValueOnce({
+          url: 'https://troupe.example/#pair=secret-full-control&host=host-1&key=fp-1',
+          expiresAt: Date.now() + 120_000
+        })
+        .mockReturnValueOnce(viewOnlyPromise)
+
+      render(<ServerQrPanel allowWrites createPairing={createPairing} />)
+      await waitFor(() =>
+        expect(screen.getByTestId('pairing-qr')).toHaveAttribute(
+          'data-value',
+          'https://troupe.example/#pair=secret-full-control&host=host-1&key=fp-1'
+        )
+      )
+
+      fireEvent.click(screen.getByRole('radio', { name: 'View only' }))
+
+      // Immediately while the view-only link is still in flight, the old full-control QR
+      // and copy button must NOT be shown or copyable.
+      await waitFor(() => expect(screen.queryByTestId('pairing-qr')).toBeNull())
+      expect(screen.queryByRole('button', { name: 'Copy server link' })).toBeNull()
+      expect(writeText).not.toHaveBeenCalled()
+
+      resolveViewOnly({
+        url: 'https://troupe.example/#pair=secret-view-only&host=host-1&key=fp-1',
+        expiresAt: Date.now() + 120_000
+      })
+
+      await waitFor(() =>
+        expect(screen.getByTestId('pairing-qr')).toHaveAttribute(
+          'data-value',
+          'https://troupe.example/#pair=secret-view-only&host=host-1&key=fp-1'
+        )
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'Copy server link' }))
+      await waitFor(() =>
+        expect(writeText).toHaveBeenCalledWith(
+          'https://troupe.example/#pair=secret-view-only&host=host-1&key=fp-1'
+        )
+      )
     })
 
     it('shows the exact administrator-off literal when pairing is turned off by policy', async () => {
@@ -456,6 +526,100 @@ describe('Device trust UI (d8)', () => {
       expect(await screen.findByTestId('pairing-qr')).toBeInTheDocument()
       expect(transport.createPairing).toHaveBeenCalledWith('full-control')
     })
+
+    it('lets an approved full-control browser on a desktop shared-live host create a pairing and respects policy', async () => {
+      tauriRef.current = false
+      standaloneRef.current = false
+      admitsWritesRef.current = true
+      remotePolicyRef.current = 'unrestricted'
+      const transport = makeFakeTransport(
+        [APPROVED_LAPTOP, APPROVED_TABLET],
+        APPROVED_LAPTOP.id,
+        'full-control'
+      )
+      const { rerender } = render(<DevicesSection transport={transport} />)
+
+      expect(await screen.findByText('MacBook Pro')).toBeInTheDocument()
+      const pairBtn = screen.getByRole('button', { name: 'Pair a device' })
+      fireEvent.click(pairBtn)
+      expect(await screen.findByTestId('pairing-qr')).toHaveAttribute(
+        'data-value',
+        'https://troupe.example/#pair=code-full-control&host=host-1&key=fp-1'
+      )
+      expect(transport.createPairing).toHaveBeenCalledWith('full-control')
+
+      // Policy view-only hides Pair a device on shared-live web
+      remotePolicyRef.current = 'view-only'
+      rerender(<DevicesSection transport={transport} />)
+      expect(screen.queryByRole('button', { name: /Pair a device|Hide pairing QR/ })).toBeNull()
+      expect(screen.queryByTestId('pairing-qr')).toBeNull()
+
+      // Policy off hides Pair a device and renders admin-off copy
+      remotePolicyRef.current = 'off'
+      rerender(<DevicesSection transport={transport} />)
+      expect(screen.queryByRole('button', { name: /Pair a device|Hide pairing QR/ })).toBeNull()
+      expect(screen.getByText('Turned off by your administrator')).toBeInTheDocument()
+    })
+
+    it('hides Pair a device for a view-only browser on a desktop shared-live host', async () => {
+      tauriRef.current = false
+      standaloneRef.current = false
+      admitsWritesRef.current = true
+      remotePolicyRef.current = 'unrestricted'
+      const viewOnlyTransport = makeFakeTransport(
+        [APPROVED_LAPTOP, APPROVED_TABLET],
+        APPROVED_TABLET.id,
+        'view-only'
+      )
+      const { unmount } = render(<DevicesSection transport={viewOnlyTransport} />)
+
+      expect(await screen.findByText('iPad Air')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Pair a device' })).toBeNull()
+      expect(viewOnlyTransport.createPairing).not.toHaveBeenCalled()
+      unmount()
+
+      // Also hidden when the host does not admit remote writes
+      admitsWritesRef.current = false
+      const writesOffTransport = makeFakeTransport(
+        [APPROVED_LAPTOP],
+        APPROVED_LAPTOP.id,
+        'full-control'
+      )
+      render(<DevicesSection transport={writesOffTransport} />)
+      expect(await screen.findByText('MacBook Pro')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Pair a device' })).toBeNull()
+    })
+
+    it('shows visible error copy when approve, reject, or revoke fails', async () => {
+      recordPendingApprovalCode(PENDING_PHONE.id, '482910')
+      const transport = makeFakeTransport([PENDING_PHONE, APPROVED_TABLET], APPROVED_LAPTOP.id)
+      transport.approveDevice.mockRejectedValueOnce(
+        new AcpTransportError('DEVICE_APPROVAL_CODE_INVALID', 'mismatch')
+      )
+      transport.rejectDevice.mockRejectedValueOnce(new Error('network down'))
+      transport.revokeDevice.mockRejectedValueOnce(new Error('revoke failed'))
+
+      render(<DevicesSection transport={transport} />)
+
+      const pendingRow = await screen.findByTestId('device-row-dev-pending-1')
+      fireEvent.click(within(pendingRow).getByRole('button', { name: 'Approve' }))
+      expect(await within(pendingRow).findByRole('alert')).toHaveTextContent(
+        'Approval code does not match.'
+      )
+
+      fireEvent.click(within(pendingRow).getByRole('button', { name: 'Reject' }))
+      expect(await within(pendingRow).findByRole('alert')).toHaveTextContent(
+        'Could not update device trust. Try again.'
+      )
+
+      const tabletRow = screen.getByTestId('device-row-dev-approved-2')
+      fireEvent.click(within(tabletRow).getByRole('button', { name: 'Revoke' }))
+      const dialog = await screen.findByRole('alertdialog')
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Revoke' }))
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+        'Could not update device trust. Try again.'
+      )
+    })
   })
 
   describe('Pending and rejected screens for THIS browser (DevicePendingScreen)', () => {
@@ -469,6 +633,18 @@ describe('Device trust UI (d8)', () => {
 
       fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
       await waitFor(() => expect(transport.cancelPendingDevice).toHaveBeenCalledTimes(1))
+    })
+
+    it('surfaces a retryable error alert if Cancel fails to clear the pending credential', async () => {
+      const transport = makeFakeTransport()
+      transport.cancelPendingDevice.mockRejectedValueOnce(new Error('indexeddb busy'))
+      flagDeviceWaiting('482910')
+      render(<DevicePendingScreen transport={transport} />)
+
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Could not clear the pending device credential. Try again.'
+      )
     })
 
     it('shows This device was not approved with a Pair again action when rejected', async () => {

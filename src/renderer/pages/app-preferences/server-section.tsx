@@ -134,7 +134,7 @@ function ServerSectionInner(): React.JSX.Element {
             <ServerQrPanel
               enabled={sectionVisible}
               allowWrites={allowWrites}
-              remotePolicy={remotePolicy === 'unresolved' ? 'off' : remotePolicy}
+              remotePolicy={remotePolicy}
             />
           </div>
         </SettingsGroup>

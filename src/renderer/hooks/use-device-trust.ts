@@ -6,122 +6,39 @@ import type {
   DeviceRevokedEvent,
   PairingCreateReply
 } from '@shared/types/generated/protocol'
-import type { RemotePolicy } from '@shared/types/ipc.types'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { type AcpTransport, getAcpTransport } from '@/lib/acp-transport'
 import { logFrontendError } from '@/lib/log-api'
+import type { ServerRemotePolicy } from '@/lib/tauri-runtime'
 import { flagWebAuthUnauthorized, useWebAuthGate } from '@/lib/web-auth-gate'
+import {
+  classifyDeviceTrustError,
+  DEVICE_TRUST_COPY,
+  type DeviceTrustErrorKind,
+  sortDevices
+} from './device-trust-helpers'
 
-/**
- * Shared copy for device-trust UI (pairing QR, paired devices list, and the
- * pending/rejected approval screens) so React and Rune keep 1:1 parity.
- */
-export const DEVICE_TRUST_COPY = {
-  adminOff: 'Turned off by your administrator',
-  adminViewOnly: 'Limited to view-only by your administrator',
-  pairingNotAllowed: "This device isn't allowed to pair new devices.",
-  pairingUnavailable: 'Pairing is unavailable until a LAN listener or tunnel is running.',
-  pairingNetworkError: 'Could not reach the server to create a pairing code.',
-  devicesNotAllowed: "This device isn't allowed to manage paired devices.",
-  devicesLoadError: 'Could not load paired devices.',
-  devicesActionError: 'Could not update device trust. Try again.',
-  approvalCodeInvalid: 'Approval code does not match.',
-  emptyTitle: 'No paired devices',
-  emptyDescription: 'Devices that scan a pairing QR code appear here.',
-  waitingTitle: 'Waiting for approval',
-  waitingDescription: 'Confirm this code matches on a trusted device, then approve access.',
-  rejectedTitle: 'This device was not approved',
-  rejectedDescription:
-    'This pairing request was rejected. Ask a trusted device for a new pairing code to try again.',
-  fullControlLabel: 'Full control',
-  viewOnlyLabel: 'View only',
-  thisDeviceBadge: 'This device',
-  statePending: 'Pending approval',
-  stateApproved: 'Approved',
-  stateRevoked: 'Revoked',
-  stateRejected: 'Rejected',
-  fullControlWarning:
-    'This single-use link grants full control: prompt agents, run commands, and edit files. Share it only with devices you trust.',
-  viewOnlyWarning:
-    'This single-use link grants view-only access to live sessions on this server. Share it only with devices you trust.'
-} as const
-
-export type DeviceTrustErrorKind =
-  | 'policy-off'
-  | 'not-allowed'
-  | 'unavailable'
-  | 'invalid-code'
-  | 'network'
-
-export interface ClassifiedDeviceTrustError {
-  kind: DeviceTrustErrorKind
-  message: string
-  code: string | null
-}
-
-function readErrorCode(error: unknown): string | null {
-  if (typeof error === 'object' && error !== null && 'code' in error) {
-    const code = (error as { code?: unknown }).code
-    if (typeof code === 'string' && code.length > 0) return code
-  }
-  return null
-}
-
-export function classifyDeviceTrustError(
-  error: unknown,
-  scope: 'pairing' | 'devices' | 'action'
-): ClassifiedDeviceTrustError {
-  const code = readErrorCode(error)
-  if (code === 'REMOTE_POLICY_OFF') {
-    return { kind: 'policy-off', message: DEVICE_TRUST_COPY.adminOff, code }
-  }
-  if (
-    code === 'PAIRING_NOT_AUTHORIZED' ||
-    code === 'DEVICE_MANAGEMENT_FORBIDDEN' ||
-    code === 'forbidden' ||
-    code === 'permission_denied'
-  ) {
-    return {
-      kind: 'not-allowed',
-      message:
-        scope === 'pairing'
-          ? DEVICE_TRUST_COPY.pairingNotAllowed
-          : DEVICE_TRUST_COPY.devicesNotAllowed,
-      code
-    }
-  }
-  if (code === 'PAIRING_UNAVAILABLE') {
-    return { kind: 'unavailable', message: DEVICE_TRUST_COPY.pairingUnavailable, code }
-  }
-  if (code === 'DEVICE_APPROVAL_CODE_INVALID') {
-    return { kind: 'invalid-code', message: DEVICE_TRUST_COPY.approvalCodeInvalid, code }
-  }
-  return {
-    kind: 'network',
-    message:
-      scope === 'pairing'
-        ? DEVICE_TRUST_COPY.pairingNetworkError
-        : scope === 'devices'
-          ? DEVICE_TRUST_COPY.devicesLoadError
-          : DEVICE_TRUST_COPY.devicesActionError,
-    code
-  }
-}
-
-export function formatPairingCountdown(remainingMs: number): string {
-  const totalSeconds = Math.max(0, Math.ceil(remainingMs / 1000))
-  const minutes = Math.floor(totalSeconds / 60)
-  const seconds = totalSeconds % 60
-  return `Expires in ${minutes}:${String(seconds).padStart(2, '0')}`
-}
+export {
+  type ClassifiedDeviceTrustError,
+  classifyDeviceTrustError,
+  DEVICE_TRUST_COPY,
+  type DeviceDisplayState,
+  type DeviceTrustErrorKind,
+  deviceDisplayState,
+  formatDeviceAccess,
+  formatDeviceLastSeen,
+  formatDeviceState,
+  formatPairingCountdown,
+  sortDevices
+} from './device-trust-helpers'
 
 export interface UseDevicePairingOptions {
   /** Whether to mint and maintain a live pairing code (e.g. while popover is open). */
   enabled?: boolean
   /** Requested access level (`view-only` or `full-control`). */
   access: DeviceAccess
-  /** Effective administrator remote-access policy. */
-  remotePolicy?: RemotePolicy
+  /** Effective administrator remote-access policy (`'unresolved'` fails closed without showing admin-off). */
+  remotePolicy?: ServerRemotePolicy
   /** Injectable transport override for tests. */
   createPairing?: (access: DeviceAccess) => Promise<PairingCreateReply>
 }
@@ -187,6 +104,19 @@ export function useDevicePairing({
       setExpiresAt(null)
       setRemainingMs(0)
       setLoading(false)
+      setRegenerating(false)
+      setErrorKind(null)
+      setErrorMessage(null)
+      return
+    }
+    if (remotePolicy === 'unresolved') {
+      // Fail closed until `/health` resolves: never mint a pairing link and
+      // never claim the administrator turned remote access off.
+      setUrl(null)
+      setUrlAccess(null)
+      setExpiresAt(null)
+      setRemainingMs(0)
+      setLoading(true)
       setRegenerating(false)
       setErrorKind(null)
       setErrorMessage(null)
@@ -259,7 +189,15 @@ export function useDevicePairing({
   }, [enabled, effectiveAccess, remotePolicy, generation])
 
   useEffect(() => {
-    if (!enabled || remotePolicy === 'off' || expiresAt === null || !url) return
+    if (
+      !enabled ||
+      remotePolicy === 'off' ||
+      remotePolicy === 'unresolved' ||
+      expiresAt === null ||
+      !url
+    ) {
+      return
+    }
     const tick = () => {
       const next = Math.max(0, expiresAt - Date.now())
       setRemainingMs(next)
@@ -278,13 +216,15 @@ export function useDevicePairing({
   const activeUrl = url && urlAccess === effectiveAccess ? url : null
   const status: DevicePairingState['status'] = !enabled
     ? 'idle'
-    : remotePolicy === 'off' || errorKind === 'policy-off'
-      ? 'policy-off'
-      : errorKind !== null
-        ? 'error'
-        : loading || !activeUrl
-          ? 'loading'
-          : 'ready'
+    : remotePolicy === 'unresolved'
+      ? 'loading'
+      : remotePolicy === 'off' || errorKind === 'policy-off'
+        ? 'policy-off'
+        : errorKind !== null
+          ? 'error'
+          : loading || !activeUrl
+            ? 'loading'
+            : 'ready'
 
   return {
     status,
@@ -440,73 +380,9 @@ export function useDeviceTrustEvents(transport?: Partial<AcpTransport>): void {
 // Devices list hook
 // ---------------------------------------------------------------------------
 
-export type DeviceDisplayState = 'pending' | 'approved' | 'rejected' | 'revoked'
-
-export function deviceDisplayState(device: DevicePublic): DeviceDisplayState {
-  if (device.revoked) return 'revoked'
-  if (device.approval === 'pending') return 'pending'
-  if (device.approval === 'rejected') return 'rejected'
-  return 'approved'
-}
-
-export function formatDeviceAccess(access: DeviceAccess): string {
-  return access === 'full-control'
-    ? DEVICE_TRUST_COPY.fullControlLabel
-    : DEVICE_TRUST_COPY.viewOnlyLabel
-}
-
-export function formatDeviceState(state: DeviceDisplayState): string {
-  switch (state) {
-    case 'pending':
-      return DEVICE_TRUST_COPY.statePending
-    case 'approved':
-      return DEVICE_TRUST_COPY.stateApproved
-    case 'revoked':
-      return DEVICE_TRUST_COPY.stateRevoked
-    case 'rejected':
-      return DEVICE_TRUST_COPY.stateRejected
-  }
-}
-
-export function formatDeviceLastSeen(timestampMs: number, now = Date.now()): string {
-  if (!Number.isFinite(timestampMs) || timestampMs <= 0) return 'Unknown'
-  const diff = Math.max(0, now - timestampMs)
-  if (diff < 60_000) return 'Just now'
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`
-  return new Date(timestampMs).toLocaleDateString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric'
-  })
-}
-
-const STATE_SORT_ORDER: Record<DeviceDisplayState, number> = {
-  pending: 0,
-  approved: 1,
-  rejected: 2,
-  revoked: 3
-}
-
-export function sortDevices(
-  devices: readonly DevicePublic[],
-  currentDeviceId: string | null
-): DevicePublic[] {
-  return [...devices].sort((a, b) => {
-    const rankDiff =
-      STATE_SORT_ORDER[deviceDisplayState(a)] - STATE_SORT_ORDER[deviceDisplayState(b)]
-    if (rankDiff !== 0) return rankDiff
-    if (currentDeviceId) {
-      if (a.id === currentDeviceId && b.id !== currentDeviceId) return -1
-      if (b.id === currentDeviceId && a.id !== currentDeviceId) return 1
-    }
-    return b.lastSeen - a.lastSeen
-  })
-}
-
 export interface UseDeviceListOptions {
   enabled?: boolean
-  remotePolicy?: RemotePolicy
+  remotePolicy?: ServerRemotePolicy
   /** Injectable transport override for tests. */
   transport?: Partial<AcpTransport>
 }
@@ -517,11 +393,13 @@ export interface DeviceListState {
   refreshing: boolean
   errorKind: DeviceTrustErrorKind | null
   errorMessage: string | null
-  busyDeviceId: string | null
+  busyDeviceIds: ReadonlySet<string>
   actionError: { deviceId: string; message: string } | null
   currentDeviceId: string | null
+  currentDeviceAccess: DeviceAccess | null
   pendingApprovalCodes: Record<string, string>
   refresh: () => Promise<void>
+  clearActionError: (deviceId?: string) => void
   approve: (deviceId: string, approvalCode: string, access: DeviceAccess) => Promise<boolean>
   reject: (deviceId: string) => Promise<boolean>
   revoke: (deviceId: string) => Promise<boolean>
@@ -542,7 +420,7 @@ export function useDeviceList({
   const [refreshing, setRefreshing] = useState(false)
   const [errorKind, setErrorKind] = useState<DeviceTrustErrorKind | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
-  const [busyDeviceId, setBusyDeviceId] = useState<string | null>(null)
+  const [busyDeviceIds, setBusyDeviceIds] = useState<ReadonlySet<string>>(() => new Set())
   const [actionError, setActionError] = useState<{ deviceId: string; message: string } | null>(null)
   const hasLoadedRef = useRef(false)
   const loadSeqRef = useRef(0)
@@ -570,6 +448,14 @@ export function useDeviceList({
 
   const load = useCallback(async () => {
     if (!enabled) return
+    if (remotePolicy === 'unresolved') {
+      if (!mountedRef.current) return
+      setLoading(true)
+      setRefreshing(false)
+      setErrorKind(null)
+      setErrorMessage(null)
+      return
+    }
     if (remotePolicy === 'off') {
       if (!mountedRef.current) return
       setRawDevices([])
@@ -628,13 +514,28 @@ export function useDeviceList({
 
   // Refresh on window focus so devices paired while the tab/window was backgrounded appear.
   useEffect(() => {
-    if (!enabled || remotePolicy === 'off' || typeof window === 'undefined') return
+    if (
+      !enabled ||
+      remotePolicy === 'off' ||
+      remotePolicy === 'unresolved' ||
+      typeof window === 'undefined'
+    ) {
+      return
+    }
     const onFocus = () => {
       void load()
     }
     window.addEventListener('focus', onFocus)
     return () => window.removeEventListener('focus', onFocus)
   }, [enabled, remotePolicy, load])
+
+  const clearActionError = useCallback((deviceId?: string) => {
+    setActionError((current) => {
+      if (!current) return null
+      if (deviceId && current.deviceId !== deviceId) return current
+      return null
+    })
+  }, [])
 
   const runAction = useCallback(
     async (
@@ -643,8 +544,12 @@ export function useDeviceList({
       logDetail: string,
       execute: () => Promise<unknown>
     ): Promise<boolean> => {
-      setBusyDeviceId(deviceId)
-      setActionError(null)
+      setBusyDeviceIds((prev) => {
+        const next = new Set(prev)
+        next.add(deviceId)
+        return next
+      })
+      setActionError((current) => (current?.deviceId === deviceId ? null : current))
       try {
         await execute()
         clearPendingApprovalCode(deviceId)
@@ -666,7 +571,14 @@ export function useDeviceList({
         })
         return false
       } finally {
-        if (mountedRef.current) setBusyDeviceId(null)
+        if (mountedRef.current) {
+          setBusyDeviceIds((prev) => {
+            if (!prev.has(deviceId)) return prev
+            const next = new Set(prev)
+            next.delete(deviceId)
+            return next
+          })
+        }
       }
     },
     [load]
@@ -704,7 +616,9 @@ export function useDeviceList({
     [getTransport, runAction]
   )
 
-  const currentDeviceId = getTransport().getAuthenticatedDeviceId?.() ?? null
+  const resolvedTransport = getTransport()
+  const currentDeviceId = resolvedTransport.getAuthenticatedDeviceId?.() ?? null
+  const currentDeviceAccess = resolvedTransport.getAuthenticatedDeviceAccess?.() ?? null
   const devices = useMemo(
     () => sortDevices(rawDevices, currentDeviceId),
     [rawDevices, currentDeviceId]
@@ -716,11 +630,13 @@ export function useDeviceList({
     refreshing,
     errorKind,
     errorMessage,
-    busyDeviceId,
+    busyDeviceIds,
     actionError,
     currentDeviceId,
+    currentDeviceAccess,
     pendingApprovalCodes: store.pendingApprovalCodes,
     refresh: load,
+    clearActionError,
     approve,
     reject,
     revoke
@@ -740,6 +656,7 @@ export interface DevicePendingState {
   status: 'waiting' | 'rejected' | 'other'
   approvalCode: string | null
   cancelling: boolean
+  actionError: string | null
   cancel: () => Promise<void>
   pairAgain: () => Promise<void>
 }
@@ -750,39 +667,51 @@ export function useDevicePendingState({
 }: UseDevicePendingOptions = {}): DevicePendingState {
   const gate = useWebAuthGate()
   const [cancelling, setCancelling] = useState(false)
+  const [actionError, setActionError] = useState<string | null>(null)
   const transportRef = useRef(transportOverride)
   transportRef.current = transportOverride
   const onPairAgainRef = useRef(onPairAgain)
   onPairAgainRef.current = onPairAgain
 
-  const cancel = useCallback(async () => {
+  const forgetAndHalt = useCallback(async (source: string): Promise<boolean> => {
     setCancelling(true)
+    setActionError(null)
     try {
       const transport = transportRef.current ?? getAcpTransport()
       if (typeof transport.cancelPendingDevice === 'function') {
         await transport.cancelPendingDevice()
       } else {
-        flagWebAuthUnauthorized('DevicePendingCancelled')
+        flagWebAuthUnauthorized(source)
       }
       void logFrontendError({
         level: 'info',
         source: 'useDevicePendingState',
-        message: 'pending device pairing cancelled; credential forgotten'
+        message: `pending device pairing cleared (${source}); credential forgotten`
       })
+      return true
+    } catch (error: unknown) {
+      setActionError(DEVICE_TRUST_COPY.cancelPendingError)
+      void logFrontendError({
+        level: 'warn',
+        source: 'useDevicePendingState',
+        message: `failed to forget pending device credential (${source}): ${
+          error instanceof Error ? error.message : String(error)
+        }`
+      })
+      return false
     } finally {
       setCancelling(false)
     }
   }, [])
 
+  const cancel = useCallback(async () => {
+    await forgetAndHalt('DevicePendingCancelled')
+  }, [forgetAndHalt])
+
   const pairAgain = useCallback(async () => {
-    const transport = transportRef.current ?? getAcpTransport()
-    if (typeof transport.cancelPendingDevice === 'function') {
-      await transport.cancelPendingDevice()
-    } else {
-      flagWebAuthUnauthorized('DevicePairAgain')
-    }
-    onPairAgainRef.current?.()
-  }, [])
+    const ok = await forgetAndHalt('DevicePairAgain')
+    if (ok) onPairAgainRef.current?.()
+  }, [forgetAndHalt])
 
   const status: DevicePendingState['status'] =
     gate.status === 'waiting' ? 'waiting' : gate.status === 'rejected' ? 'rejected' : 'other'
@@ -791,6 +720,7 @@ export function useDevicePendingState({
     status,
     approvalCode: gate.approvalCode ?? null,
     cancelling,
+    actionError,
     cancel,
     pairAgain
   }

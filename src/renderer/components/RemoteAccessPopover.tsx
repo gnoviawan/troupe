@@ -1,8 +1,7 @@
-import { QRCodeSVG } from 'qrcode.react'
 import { useEffect, useState } from 'react'
-import { AlertCircle, Check, Copy, Monitor, ShieldAlert } from '@/components/icons'
+import { AlertCircle, Monitor } from '@/components/icons'
+import { ServerQrPanel } from '@/components/ServerQrPanel'
 import { ToolStrip } from '@/components/shell/tool-strip/ToolStrip'
-import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Switch } from '@/components/ui/switch'
 import { remotePolicyAdminText, useServerRemotePolicy } from '@/hooks/use-server-remote-policy'
@@ -16,22 +15,17 @@ import { useRemoteStatus, useRemoteStatusStore } from '@/stores/remote-status-st
  * Tool strip popover for remote agent access (desktop shared-live host only).
  *
  * Enabling starts the in-process localhost web server + a built-in cloudflared
- * quick-tunnel, producing an ephemeral `https://*.trycloudflare.com` URL the
- * phone can reach on any network. That URL is rendered as a QR — scan to open.
- * No bind selector, no URL text row: the QR is the connect UI.
- *
- * Security posture: cloudflared provides edge TLS and the shared link carries
- * the bearer token. Remote clients are view-only unless the user turns on
- * "Allow full control" before sharing; the level is fixed while sharing runs
- * (toggle off and on to change it, which also rotates the link). The warning
- * below names what the link grants.
+ * tunnel. Once running, the popover mints a short-lived, single-use `#pair=`
+ * QR/link through `pairing.create` (`ServerQrPanel`) so every newly paired
+ * device enters per-device approval and revocation instead of sharing the
+ * legacy `#token=` bearer secret.
  */
 export function RemoteAccessPopover(): React.JSX.Element {
+  const [open, setOpen] = useState(false)
   const tunnel = useTunnelAddress()
   const remoteStatus = useRemoteStatus()
   const [remoteBusy, setRemoteBusy] = useState(false)
   const [remoteError, setRemoteError] = useState<string | null>(null)
-  const [copiedUrl, setCopiedUrl] = useState(false)
   // The access level the next start asks for. While sharing runs, the switch
   // shows the running host's level instead (fixed until it is restarted).
   const [allowWritesChoice, setAllowWritesChoice] = useState(false)
@@ -46,7 +40,7 @@ export function RemoteAccessPopover(): React.JSX.Element {
     : isRunning
       ? (remoteStatus?.allowWrites ?? false)
       : allowWritesChoice
-  // The QR encodes the public tunnel URL only — never the localhost `url`.
+  // Tunnel readiness check: pairing QR is enabled once the public tunnel is up.
   const tunnelUrl = remoteStatus?.tunnelUrl ?? null
   // Track whether a tunnel URL was ever seen this session so the popover can
   // distinguish "Starting tunnel…" (never connected) from "Tunnel
@@ -80,19 +74,8 @@ export function RemoteAccessPopover(): React.JSX.Element {
     }
   }
 
-  const handleCopyLink = async (): Promise<void> => {
-    if (!tunnelUrl) return
-    try {
-      await navigator.clipboard.writeText(tunnelUrl)
-      setCopiedUrl(true)
-      setTimeout(() => setCopiedUrl(false), 1500)
-    } catch {
-      // Clipboard unavailable; ignore.
-    }
-  }
-
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <ToolStrip.Button
           label="Remote access"
@@ -174,36 +157,18 @@ export function RemoteAccessPopover(): React.JSX.Element {
 
           {isRunning && tunnelUrl && (
             <div className="space-y-2">
-              {/* White pad so the black QR modules are legible in dark themes. */}
-              <div className="flex justify-center">
-                <div className="rounded-lg bg-primary-foreground p-2">
-                  <QRCodeSVG value={tunnelUrl} size={160} level="M" />
-                </div>
-              </div>
-              <div className="flex items-start gap-2 text-xs text-warning bg-warning/10 border border-warning/30 rounded-md px-3 py-2">
-                <ShieldAlert className="w-4 h-4 mt-0.5 shrink-0" />
-                <span>
-                  {allowWrites
-                    ? 'This link carries your access token (after the #). Anyone who has it can control this machine: prompt your agents, run commands, and edit files. Share it only with devices you trust.'
-                    : 'This link carries your access token (after the #). Anyone who has it can watch your live sessions, so share it only with devices you trust.'}{' '}
-                  {tunnel.loading || tunnel.error
-                    ? 'Check the tunnel address settings for restart behavior.'
-                    : tunnel.saved.mode === 'quick'
-                      ? 'This address changes every time the tunnel restarts'
-                      : 'This address stays the same across restarts'}
-                </span>
-              </div>
-              <Button
-                type="button"
-                variant="secondary"
-                size="xs"
-                onClick={() => void handleCopyLink()}
-                className="w-full [&_svg]:size-3.5"
-                aria-label="Copy tunnel link"
-              >
-                {copiedUrl ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
-                {copiedUrl ? 'Copied' : 'Copy link'}
-              </Button>
+              <ServerQrPanel
+                enabled={open && isRunning && Boolean(tunnelUrl)}
+                allowWrites={allowWrites}
+                remotePolicy={remotePolicy}
+              />
+              <p className="text-[11px] text-muted-foreground">
+                {tunnel.loading || tunnel.error
+                  ? 'Check the tunnel address settings for restart behavior.'
+                  : tunnel.saved.mode === 'quick'
+                    ? 'This address changes every time the tunnel restarts'
+                    : 'This address stays the same across restarts'}
+              </p>
             </div>
           )}
 

@@ -790,6 +790,8 @@ export interface AcpTransport {
   revokeDevice?(deviceId: string): Promise<DevicesRevokeReply>
   /** Server-assigned id of this client's paired device when authenticated as one. */
   getAuthenticatedDeviceId?(): string | null
+  /** Effective access granted to this authenticated device (`full-control` or `view-only`). */
+  getAuthenticatedDeviceAccess?(): DeviceAccess | null
   /** Forget this browser's pending device credential and halt approval polling. */
   cancelPendingDevice?(): Promise<void>
   /**

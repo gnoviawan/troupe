@@ -25,10 +25,13 @@ import {
   formatDeviceState,
   useDeviceList
 } from '@/hooks/use-device-trust'
+import { useIsStandaloneServer } from '@/hooks/use-is-standalone-server'
+import { useServerAdmitsRemoteWrites } from '@/hooks/use-server-admits-remote-writes'
 import { useServerRemotePolicy } from '@/hooks/use-server-remote-policy'
 import type { AcpTransport } from '@/lib/acp-transport'
 import { isTauriContext } from '@/lib/tauri-runtime'
 import { cn } from '@/lib/utils'
+import { useRemoteStatus } from '@/stores/remote-status-store'
 
 function statusToneFor(state: DeviceDisplayState): StatusTone {
   switch (state) {
@@ -55,20 +58,28 @@ export interface DevicesSectionProps {
  */
 export function DevicesSection({ transport }: DevicesSectionProps = {}): React.JSX.Element {
   const isDesktop = isTauriContext()
+  const isStandalone = useIsStandaloneServer()
+  const admitsWrites = useServerAdmitsRemoteWrites()
+  const remoteStatus = useRemoteStatus()
   const sectionVisible = useSettingsSectionVisible()
-  const remotePolicy = useServerRemotePolicy()
-  const effectivePolicy = remotePolicy === 'unresolved' ? 'unrestricted' : remotePolicy
+  const serverPolicy = useServerRemotePolicy()
+  const effectivePolicy = isDesktop
+    ? (remoteStatus?.remotePolicy ??
+      (serverPolicy === 'unresolved' ? 'unrestricted' : serverPolicy))
+    : serverPolicy
   const {
     devices,
     loading,
     refreshing,
     errorKind,
     errorMessage,
-    busyDeviceId,
+    busyDeviceIds,
     actionError,
     currentDeviceId,
+    currentDeviceAccess,
     pendingApprovalCodes,
     refresh,
+    clearActionError,
     approve,
     reject,
     revoke
@@ -80,7 +91,29 @@ export function DevicesSection({ transport }: DevicesSectionProps = {}): React.J
 
   const [manualCodes, setManualCodes] = useState<Record<string, string>>({})
   const [revokeTarget, setRevokeTarget] = useState<DevicePublic | null>(null)
-  const [showDesktopPairQr, setShowDesktopPairQr] = useState(false)
+  const [showPairQr, setShowPairQr] = useState(false)
+
+  const currentDevice = currentDeviceId
+    ? (devices.find((d) => d.id === currentDeviceId) ?? null)
+    : null
+  const isApprovedFullControlDevice = currentDevice
+    ? currentDevice.approval === 'approved' &&
+      !currentDevice.revoked &&
+      currentDevice.access === 'full-control'
+    : currentDeviceAccess === 'full-control'
+  // Desktop hosts always own pairing when policy allows; shared-live web
+  // clients (non-standalone) expose pairing only for approved full-control
+  // devices under an unrestricted policy. Standalone web already hosts
+  // ServerQrPopover + ServerSection's Connect another device card.
+  const canPairFromSection = isDesktop
+    ? effectivePolicy !== 'off' && effectivePolicy !== 'unresolved'
+    : !isStandalone &&
+      effectivePolicy === 'unrestricted' &&
+      admitsWrites &&
+      isApprovedFullControlDevice
+  const pairAllowWrites = isDesktop
+    ? effectivePolicy === 'unrestricted' && (remoteStatus ? remoteStatus.allowWrites : true)
+    : effectivePolicy === 'unrestricted' && admitsWrites
 
   const handleApprove = async (device: DevicePublic): Promise<void> => {
     const code = (pendingApprovalCodes[device.id] ?? manualCodes[device.id] ?? '').trim()
@@ -111,18 +144,21 @@ export function DevicesSection({ transport }: DevicesSectionProps = {}): React.J
 
   const groupAction = (
     <div className="flex items-center gap-1.5">
-      {isDesktop && effectivePolicy !== 'off' ? (
+      {canPairFromSection ? (
         <Button
           type="button"
           size="xs"
           variant="secondary"
-          onClick={() => setShowDesktopPairQr((open) => !open)}
+          onClick={() => setShowPairQr((open) => !open)}
         >
           <QrCode size={12} aria-hidden="true" />
-          {showDesktopPairQr ? 'Hide pairing QR' : 'Pair a device'}
+          {showPairQr ? 'Hide pairing QR' : 'Pair a device'}
         </Button>
       ) : null}
-      {!loading && effectivePolicy !== 'off' && errorKind !== 'policy-off' ? (
+      {!loading &&
+      effectivePolicy !== 'off' &&
+      effectivePolicy !== 'unresolved' &&
+      errorKind !== 'policy-off' ? (
         <Button
           type="button"
           size="xs"
@@ -146,11 +182,11 @@ export function DevicesSection({ transport }: DevicesSectionProps = {}): React.J
         actions={groupAction}
       >
         <div id={rowId('paired-devices')} className="scroll-mt-4 space-y-3">
-          {isDesktop && showDesktopPairQr ? (
+          {canPairFromSection && showPairQr ? (
             <div className={cn('px-4 py-3', SETTINGS_CARD_CLASS)}>
               <ServerQrPanel
-                enabled={sectionVisible && showDesktopPairQr}
-                allowWrites={effectivePolicy === 'unrestricted'}
+                enabled={sectionVisible && showPairQr}
+                allowWrites={pairAllowWrites}
                 remotePolicy={effectivePolicy}
                 createPairing={transport?.createPairing}
               />
@@ -194,7 +230,7 @@ export function DevicesSection({ transport }: DevicesSectionProps = {}): React.J
                 {devices.map((device) => {
                   const state = deviceDisplayState(device)
                   const isCurrent = currentDeviceId !== null && device.id === currentDeviceId
-                  const isBusy = busyDeviceId === device.id
+                  const isBusy = busyDeviceIds.has(device.id)
                   const liveCode = pendingApprovalCodes[device.id] ?? null
                   const manualCode = manualCodes[device.id] ?? ''
                   const effectiveCode = (liveCode ?? manualCode).trim()
@@ -300,7 +336,10 @@ export function DevicesSection({ transport }: DevicesSectionProps = {}): React.J
                             variant="ghost"
                             disabled={isBusy}
                             className="text-destructive hover:text-destructive"
-                            onClick={() => setRevokeTarget(device)}
+                            onClick={() => {
+                              clearActionError(device.id)
+                              setRevokeTarget(device)
+                            }}
                           >
                             Revoke
                           </Button>
@@ -328,10 +367,10 @@ export function DevicesSection({ transport }: DevicesSectionProps = {}): React.J
         confirmLabel={revokeTargetIsCurrent ? 'Revoke this device' : 'Revoke'}
         cancelLabel="Cancel"
         variant="danger"
-        isLoading={revokeTarget !== null && busyDeviceId === revokeTarget.id}
+        isLoading={revokeTarget !== null && busyDeviceIds.has(revokeTarget.id)}
         onConfirm={() => void handleConfirmRevoke()}
         onCancel={() => {
-          if (revokeTarget && busyDeviceId === revokeTarget.id) return
+          if (revokeTarget && busyDeviceIds.has(revokeTarget.id)) return
           setRevokeTarget(null)
         }}
       >

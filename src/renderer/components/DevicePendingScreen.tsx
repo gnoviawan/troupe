@@ -21,10 +21,11 @@ export function DevicePendingScreen({
   transport,
   onPairAgain
 }: DevicePendingScreenProps = {}): React.JSX.Element {
-  const { status, approvalCode, cancelling, cancel, pairAgain } = useDevicePendingState({
-    transport,
-    onPairAgain
-  })
+  const { status, approvalCode, cancelling, actionError, cancel, pairAgain } =
+    useDevicePendingState({
+      transport,
+      onPairAgain
+    })
 
   if (status === 'rejected') {
     return (
@@ -45,14 +46,20 @@ export function DevicePendingScreen({
             </h1>
             <p className="text-sm text-muted-foreground">{DEVICE_TRUST_COPY.rejectedDescription}</p>
           </div>
+          {actionError ? (
+            <p role="alert" className="text-xs text-destructive">
+              {actionError}
+            </p>
+          ) : null}
           <Button
             type="button"
             variant="default"
             size="sm"
+            disabled={cancelling}
             onClick={() => void pairAgain()}
             className="w-full pointer-coarse:h-11"
           >
-            Pair again
+            {cancelling ? 'Clearing…' : 'Pair again'}
           </Button>
         </div>
       </div>
@@ -86,6 +93,11 @@ export function DevicePendingScreen({
             </div>
           ) : null}
         </div>
+        {actionError ? (
+          <p role="alert" className="text-xs text-destructive">
+            {actionError}
+          </p>
+        ) : null}
         <Button
           type="button"
           variant="outline"

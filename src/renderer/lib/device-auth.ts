@@ -170,6 +170,7 @@ export async function pollDeviceApproval(
     try {
       reply = await status()
     } catch (error) {
+      if (!active()) return
       const refusal = terminalApprovalRefusalCode(error)
       if (refusal) throw new DeviceApprovalRefusal(refusal)
       // A dropped or half-open socket rejects the outstanding status request.
@@ -178,6 +179,7 @@ export async function pollDeviceApproval(
       // opened the replacement socket.
       continue
     }
+    if (!active()) return
     if (reply.approval === 'pending') continue
     if (reply.approval !== 'approved') throw new DeviceApprovalRefusal('DEVICE_REJECTED')
     return

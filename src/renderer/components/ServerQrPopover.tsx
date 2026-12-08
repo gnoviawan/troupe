@@ -112,7 +112,7 @@ function ServerQrPopoverInner(): React.JSX.Element {
               tunnel.retry()
             }}
             allowWrites={allowWrites}
-            remotePolicy={remotePolicy === 'unresolved' ? 'off' : remotePolicy}
+            remotePolicy={remotePolicy}
           />
         </div>
       </PopoverContent>

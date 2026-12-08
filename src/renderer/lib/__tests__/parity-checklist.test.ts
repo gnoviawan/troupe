@@ -4139,7 +4139,7 @@ describe('Device trust parity (desktop, web, shared-live, standalone server)', (
     )
   })
 
-  it('mounts DevicesSection in AboutSection for both desktop and web and uses pairing.create in ServerQrPanel', () => {
+  it('mounts DevicesSection in AboutSection for both desktop and web and uses pairing.create across all QR surfaces', () => {
     const about = readFileSync(
       join(LIB_DIR, '..', 'pages', 'app-preferences', 'about-section.tsx'),
       'utf-8'
@@ -4147,5 +4147,17 @@ describe('Device trust parity (desktop, web, shared-live, standalone server)', (
     expect(about).toContain('<DevicesSection />')
     const qrPanel = readFileSync(join(LIB_DIR, '..', 'components', 'ServerQrPanel.tsx'), 'utf-8')
     expect(qrPanel).toContain('useDevicePairing')
+    const remotePopover = readFileSync(
+      join(LIB_DIR, '..', 'components', 'RemoteAccessPopover.tsx'),
+      'utf-8'
+    )
+    expect(remotePopover).toContain('<ServerQrPanel')
+    expect(remotePopover).not.toContain('QRCodeSVG')
+    const devicesSection = readFileSync(
+      join(LIB_DIR, '..', 'pages', 'app-preferences', 'devices-section.tsx'),
+      'utf-8'
+    )
+    expect(devicesSection).toContain('<ServerQrPanel')
+    expect(devicesSection).toContain('isApprovedFullControlDevice')
   })
 })
