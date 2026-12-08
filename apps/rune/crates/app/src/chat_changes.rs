@@ -198,9 +198,10 @@ impl State {
     /// Each frame: closes a full-window table and lets a selection of a chat no longer shown go, releases the watches of
     /// closed chats, reads the visible chat's folder on first sight and again 0.5 s after its
     /// tool calls change or its turn ends (`useGitChangedFiles`); a Git view on that folder
-    /// counts as looking at its changes. Returns when it wants to run next.
-    pub(crate) fn chat_changes_tick(&mut self) -> Option<f64> {
-        self.table_zoom_tick();
+    /// counts as looking at its changes. Returns whether a table or its Download menu closed,
+    /// and when this tick wants to run next.
+    pub(crate) fn chat_changes_tick(&mut self) -> (bool, Option<f64>) {
+        let changed = self.table_zoom_tick();
         let visible = crate::view::active_chat_session(self);
         if self.chat.selection.held.as_ref().is_some_and(|h| Some(&h.session) != visible.as_ref()) {
             log::info!("[chat] selection dropped: its chat is no longer shown");
@@ -211,17 +212,19 @@ impl State {
         self.chat.changes.first_read_since.retain(|s, _| visible.as_ref() == Some(s));
         if self.status != client::link::Status::Live {
             self.chat.changes.first_read_since.clear();
-            return None;
+            return (changed, None);
         }
-        let session = visible?;
+        let Some(session) = visible else {
+            return (changed, None);
+        };
         // A closed chat's agent changes nothing more: no reads, no watch.
         if self.chat.acp.sessions.get(&session).is_none_or(|s| s.status == SessionStatus::Closed) {
             self.chat.changes.first_read_since.clear();
-            return None;
+            return (changed, None);
         }
         let Some(cwd) = self.chat_cwd(&session) else {
             self.chat.changes.first_read_since.clear();
-            return None;
+            return (changed, None);
         };
         let skeleton = self.time_first_read(&session);
         let tools = self.chat.acp.tool_calls.get(&session).map_or(&[][..], Vec::as_slice);
@@ -232,7 +235,7 @@ impl State {
             Some(r) if r.cwd == cwd => {
                 let due = now + REFRESH_DEBOUNCE;
                 self.chat.changes.refreshed.insert(session.clone(), Refresh { cwd: cwd.clone(), trigger, due: Some(due) });
-                return [Some(due), skeleton].into_iter().flatten().reduce(f64::min);
+                return (changed, [Some(due), skeleton].into_iter().flatten().reduce(f64::min));
             }
             _ => true,
         };
@@ -244,7 +247,7 @@ impl State {
             self.mark_changes_seen(&session);
         }
         let due = self.chat.changes.refreshed.get(&session).and_then(|r| r.due);
-        [due, skeleton].into_iter().flatten().reduce(f64::min)
+        (changed, [due, skeleton].into_iter().flatten().reduce(f64::min))
     }
 
     fn refresh_chat_folder(&mut self, session: &str, cwd: &str) {

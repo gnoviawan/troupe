@@ -174,7 +174,8 @@ fn history_tab(s: &State, t: &'static Tokens, id: &str, cwd: &str, layer: &mut V
     let toolbar = toolbar(s, t, id, cwd, count, layer);
     let body = match s.history.log.get(cwd) {
         None | Some(Read::Loading) => center_note(t, "Loading history..."),
-        Some(Read::Failed(_)) | Some(Read::Ready(_)) if all == 0 => center_note(t, "No commit history"),
+        Some(Read::Failed(_)) => history_empty(t, true),
+        Some(Read::Ready(commits)) if commits.is_empty() => history_empty(t, false),
         _ => {
             // The layout is the full list's: a filter hides the graph, it never changes it.
             let layout = match s.history.log.get(cwd) {
@@ -249,6 +250,33 @@ fn head_cell(t: &Tokens, label: &str) -> El {
 
 fn center_note(t: &Tokens, line: &str) -> El {
     col().w_full().grow(1.0).center().child(text(line.to_owned()).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground))
+}
+
+/// `HistoryEmptyState`: a failed read (not a Git folder) or a repository with no commits.
+fn history_empty(t: &Tokens, failed: bool) -> El {
+    let c = &t.colors;
+    let detail = if failed {
+        "This folder may not be a Git repository, or git is unavailable."
+    } else {
+        "There are no commits to show yet. Make your first commit to see it here."
+    };
+    col().key("git-history-empty").w_full().grow(1.0).center().px(32.0).child(
+        col()
+            .items_center()
+            .max_w(260.0)
+            .child(
+                row()
+                    .mb(16.0)
+                    .size(48.0, 48.0)
+                    .center()
+                    .radius(24.0)
+                    .fill(c.secondary)
+                    .a11y_hidden()
+                    .child(icon(glyph("History"), 24.0).color(c.muted_foreground.alpha(0.5))),
+            )
+            .child(text("No commit history").role("heading").font(sans(14.0, 500.0, 20.0)).color(c.foreground).mb(4.0))
+            .child(text(detail.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).align(rune::Align::Center).wrap().max_w(260.0)),
+    )
 }
 
 /// Inset of the rows while filtering, when the graph column is hidden (`FILTERED_INSET`).

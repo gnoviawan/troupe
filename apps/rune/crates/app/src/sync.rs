@@ -511,8 +511,10 @@ impl State {
                     log::warn!("[app] the server refused this client: {code}: {message}");
                     self.device_trust_status_halted(code);
                 }
-                let became_live = status == Status::Live && self.status != Status::Live;
+                let previous = self.status.clone();
+                let became_live = status == Status::Live && previous != Status::Live;
                 self.status = status;
+                self.note_link_status(&previous);
                 if became_live {
                     self.selector_reconnected();
                     self.agents_link_live();
@@ -571,12 +573,17 @@ impl State {
             Output::WatchDelta { watch: WsWatchName::ChatActivity, delta, .. } => self.chat_activity_watched(None, Some(delta)),
             Output::WatchState { watch: WsWatchName::Ssh, state, .. } => self.ssh_watched(Some(state), None),
             Output::WatchDelta { watch: WsWatchName::Ssh, delta, .. } => self.ssh_watched(None, Some(delta)),
-            Output::WatchRefused { watch, error, .. } => {
+            Output::WatchState { watch: WsWatchName::Fs, scope, state } => self.fs_state(&scope, &state),
+            Output::WatchDelta { watch: WsWatchName::Fs, scope, delta } => self.fs_delta(&scope, &delta),
+            Output::WatchRefused { watch, scope, error } => {
                 log::warn!(
                     "[app] watch {watch:?} refused: {}: {}",
                     error.code,
                     error.message
                 );
+                if watch == WsWatchName::Fs {
+                    self.fs_ended(&scope);
+                }
             }
             Output::Authenticated(reply) => {
                 self.device_trust_authenticated(&reply);
@@ -593,10 +600,9 @@ impl State {
                 self.comu_recovered(&reply.session_id, reply.comu_state.as_ref());
                 self.replay_mcp_installs(&reply.session_id, reply.pending_mcp_installs);
             }
-            Output::Snapshot(snapshot) => {
-                self.comu_recovered(&snapshot.session_id, snapshot.comu_state.as_ref());
-                self.replay_mcp_installs(&snapshot.session_id, snapshot.pending_mcp_installs);
-            }
+            Output::Snapshot(snapshot) => self.install_snapshot(snapshot),
+            Output::Degraded { session_id } => self.session_degraded(&session_id),
+            Output::SessionLost { session_id, error } => self.session_lost(&session_id, &error),
             Output::RawEvent {
                 sid, kind, payload, ..
             } => {

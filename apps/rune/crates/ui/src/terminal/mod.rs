@@ -10,6 +10,7 @@
 //! brightens the eight base colours, inverse swaps, dim halves the foreground's alpha.
 
 mod glyphs;
+pub mod interrupted;
 pub mod keys;
 mod rows;
 
@@ -85,6 +86,8 @@ pub struct Palette {
     /// The command status dot: a command that exited 0, and one that did not.
     pub succeeded: Color,
     pub failed: Color,
+    /// The line between commands (`.termul-command-separator`).
+    pub separator: Color,
 }
 
 fn rgb(r: u8, g: u8, b: u8) -> Color {
@@ -118,6 +121,7 @@ impl Palette {
             ansi,
             succeeded: t.colors.success,
             failed: t.colors.destructive,
+            separator: t.colors.border,
         }
     }
 
@@ -221,6 +225,12 @@ pub fn screen(key: &str, screen: &Screen, palette: &Palette, m: &Metrics, cache:
     for (i, mark) in screen.marks.iter().enumerate() {
         if let Some(line) = mark.underline {
             surface = surface.child(bar(i, "line", mark, line, (mark.row + 1) as f32 * m.cell_h - 1.0, 1.0));
+        }
+    }
+    // The lines between commands go over the text, as xterm.js's decorations do.
+    for (row, line) in term.lines().range(screen.top()..).take(term.rows()).enumerate() {
+        if line.separator {
+            surface = surface.child(el().key(format!("{key}-separator-{row}")).absolute(0.0, row as f32 * m.cell_h).w(width).h(1.0).fill(palette.separator));
         }
     }
     if on_screen && (screen.blink_on || !screen.focused) {

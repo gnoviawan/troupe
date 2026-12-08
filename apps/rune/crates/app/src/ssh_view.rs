@@ -7,7 +7,7 @@ use model::ssh::messages::{self, address_label};
 use model::ssh::prompt::SecretKind;
 use model::ssh::{HOSTS_TAB, Profile, Session, Status};
 use model::workspace::Tab;
-use rune::{El, Tx, col, el, icon, row, text, text_input};
+use rune::{El, PointerPress, Tx, col, el, icon, row, text, text_input};
 use theme::Tokens;
 use ui::overlay::Modal;
 use ui::type_::{mono, sans};
@@ -20,7 +20,7 @@ pub(crate) fn glyph(name: &str) -> &'static rune::Icon {
     theme::icons::named(name).unwrap_or(&theme::icons::X)
 }
 
-fn status_color(t: &Tokens, status: Status) -> rune::Color {
+pub(crate) fn status_color(t: &Tokens, status: Status) -> rune::Color {
     let c = &t.colors;
     match status {
         Status::Connected => c.success,
@@ -30,12 +30,12 @@ fn status_color(t: &Tokens, status: Status) -> rune::Color {
     }
 }
 
-fn dot(color: rune::Color) -> El {
+pub(crate) fn dot(color: rune::Color) -> El {
     row().size(8.0, 8.0).radius(4.0).fill(color)
 }
 
 /// The host's status in lists: its newest session's, or none.
-fn host_status(s: &State, profile_id: &str) -> Option<Status> {
+pub(crate) fn host_status(s: &State, profile_id: &str) -> Option<Status> {
     s.ssh.model.sessions_of(profile_id).last().map(|session| session.status)
 }
 
@@ -54,6 +54,7 @@ pub fn rail_section(s: &State, t: &'static Tokens) -> Option<El> {
     profiles.sort_by_key(|p| !p.favorite);
     for profile in profiles {
         let id = profile.id.clone();
+        let menu_id = id.clone();
         let active = s.ssh.model.active_profile_id() == Some(profile.id.as_str());
         let mut line = row()
             .key(format!("rail-ssh-{}", profile.id))
@@ -66,9 +67,12 @@ pub fn rail_section(s: &State, t: &'static Tokens) -> Option<El> {
             .items_center()
             .radius(6.0)
             .hover(c.row_hover)
+            .focusable(true)
+            .focus_ring(2.0, 0.0, c.focus_ring)
             .child(icon(glyph("Server"), 14.0).color(c.muted_foreground).a11y_hidden())
             .child(text(profile.name.clone()).font(sans(13.0, 500.0, 18.0)).color(c.foreground).single_line().truncate().min_w(0.0).grow(1.0))
-            .on_press(move |s: &mut State| s.ssh.model.select_profile(Some(&id)));
+            .on_press(move |s: &mut State| s.ssh.model.select_profile(Some(&id)))
+            .on_secondary_press(move |s: &mut State, at: PointerPress, _tx: &mut Tx| s.ssh_open_host_menu(&menu_id, Some(at), true));
         if active {
             line = line.fill(c.row_hover);
         }
@@ -112,7 +116,7 @@ pub fn workspace(s: &State, t: &'static Tokens, caption: f32) -> El {
         .children(ui::shell::controls_inset(caption));
     let body = match model.active_session() {
         Some(session) => session_view(s, t, session),
-        None => hosts_view(s, t),
+        None => crate::ssh_hosts_view::hosts_view(s, t),
     };
     col().key("ssh-workspace").grow(1.0).h_full().min_w(0.0).fill(c.background).child(header).child(body)
 }
@@ -149,100 +153,6 @@ fn tab_chip(t: &Tokens, id: &str, label: &str, active: bool, status: Option<rune
         );
     }
     chip
-}
-
-/// The Hosts tab (`SSHHostsView`): the library, with its actions.
-fn hosts_view(s: &State, t: &'static Tokens) -> El {
-    let c = &t.colors;
-    let toolbar = row()
-        .key("ssh-hosts-toolbar")
-        .w_full()
-        .gap(8.0)
-        .items_center()
-        .child(text("Hosts").font(sans(16.0, 600.0, 24.0)).color(c.foreground).role("heading").grow(1.0))
-        .child(
-            Button::new(if s.ssh.model.show_addresses { "Hide addresses" } else { "Show addresses" })
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Sm)
-                .icon(glyph(if s.ssh.model.show_addresses { "EyeOff" } else { "Eye" }))
-                .build(t)
-                .key("ssh-toggle-addresses")
-                .on_press(|s: &mut State| s.ssh.model.toggle_show_addresses()),
-        )
-        .child(
-            Button::new("Import ~/.ssh/config")
-                .variant(ButtonVariant::Outline)
-                .size(ButtonSize::Sm)
-                .build(t)
-                .key("ssh-import")
-                .on_press(|s: &mut State| s.ssh_import()),
-        )
-        .child(Button::new("Add host").size(ButtonSize::Sm).icon(glyph("Plus")).build(t).key("ssh-add-host").on_press(|s: &mut State| s.ssh_edit_host(None)));
-    let mut list = col().key("ssh-host-list").w_full().gap(8.0).role("list").label("Hosts");
-    if s.ssh.model.profiles.is_empty() {
-        list = list.child(
-            col()
-                .w_full()
-                .py(48.0)
-                .items_center()
-                .gap(8.0)
-                .child(icon(glyph("Server"), 40.0).color(c.muted_foreground.alpha(0.5)))
-                .child(text("No SSH hosts yet").font(sans(16.0, 500.0, 24.0)).color(c.foreground))
-                .child(text("Add a host, or import the ones in ~/.ssh/config.").font(sans(13.0, 400.0, 20.0)).color(c.muted_foreground)),
-        );
-    }
-    for profile in &s.ssh.model.profiles {
-        list = list.child(host_row(s, t, profile));
-    }
-    col()
-        .key("ssh-hosts")
-        .grow(1.0)
-        .w_full()
-        .min_h(0.0)
-        .child(col().w_full().max_w(880.0).padding(24.0).gap(16.0).child(toolbar).child(list))
-        .scroll(rune::ScrollSpec { stick_bottom: false })
-}
-
-fn action(t: &Tokens, name: &str, label: &str, key: String) -> El {
-    Button::icon_only(glyph(name), label, ButtonSize::IconSm).variant(ButtonVariant::Ghost).build(t).key(key)
-}
-
-/// One host (`SSHHostRow`).
-fn host_row(s: &State, t: &'static Tokens, profile: &Profile) -> El {
-    let c = &t.colors;
-    let id = profile.id.clone();
-    let selected = s.ssh.model.selected_profile_id.as_deref() == Some(profile.id.as_str());
-    let mut names = col().min_w(0.0).grow(1.0).gap(2.0).child(
-        text(profile.name.clone()).font(sans(14.0, 500.0, 20.0)).color(c.foreground).single_line().truncate(),
-    );
-    if s.ssh.model.show_addresses {
-        names = names.child(text(address_label(profile)).font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate());
-    } else {
-        names = names.child(text(messages::auth_method_label(&profile.auth_method).to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
-    }
-    let (connect, edit, copy, star, delete) = (id.clone(), id.clone(), id.clone(), id.clone(), id.clone());
-    let mut line = row()
-        .key(format!("ssh-host-{id}"))
-        .role("listitem")
-        .label(profile.name.clone())
-        .w_full()
-        .px(12.0)
-        .py(10.0)
-        .gap(12.0)
-        .items_center()
-        .radius(8.0)
-        .border(1.0, if selected { c.focus_ring } else { c.border })
-        .fill(c.card)
-        .child(icon(glyph("Server"), 18.0).color(c.muted_foreground).a11y_hidden());
-    if let Some(status) = host_status(s, &profile.id) {
-        line = line.child(dot(status_color(t, status)));
-    }
-    line.child(names)
-        .child(action(t, "Star", if profile.favorite { "Remove from favorites" } else { "Add to favorites" }, format!("ssh-fav-{id}")).on_press(move |s: &mut State| s.ssh_toggle_favorite(&star)))
-        .child(action(t, "Edit", "Edit host", format!("ssh-edit-{id}")).on_press(move |s: &mut State| s.ssh_edit_host(Some(&edit))))
-        .child(action(t, "Copy", "Duplicate host", format!("ssh-dup-{id}")).on_press(move |s: &mut State| s.ssh_duplicate(&copy)))
-        .child(action(t, "Trash2", "Delete host", format!("ssh-delete-{id}")).on_press(move |s: &mut State| s.ssh_request_delete(&delete)))
-        .child(Button::new("Connect").size(ButtonSize::Sm).build(t).key(format!("ssh-connect-{id}")).on_press(move |s: &mut State| s.ssh_connect(&connect)))
 }
 
 /// A session tab: the connection panel until the shell runs, then the shell (with the
@@ -394,13 +304,14 @@ fn connection_panel(s: &State, t: &'static Tokens, session: &Session, profile: &
 
 /// The host editor and the delete and close confirms.
 pub fn dialogs(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
+    crate::ssh_hosts_view::host_menu(s, t, layer);
     host_editor(s, t, layer);
     delete_host(s, t, layer);
     close_session(s, t, layer);
     crate::ssh_files_view::dialogs(s, t, layer);
 }
 
-fn field(t: &Tokens, label: &str, edit: &rune::TextEdit, key: &str, on_edit: fn(&mut State) -> &mut rune::TextEdit, secret: bool) -> El {
+fn field(t: &Tokens, label: &str, edit: &rune::TextEdit, key: &str, on_edit: fn(&mut State) -> &mut rune::TextEdit, secret: bool, placeholder: &str) -> El {
     let c = &t.colors;
     let mut input = text_input(edit, sans(14.0, 400.0, 20.0))
         .single_line()
@@ -415,13 +326,26 @@ fn field(t: &Tokens, label: &str, edit: &rune::TextEdit, key: &str, on_edit: fn(
         .border(1.0, c.border)
         .focus_ring(1.0, 0.0, c.focus_ring)
         .on_edit(on_edit);
+    if !placeholder.is_empty() {
+        input = input.placeholder(placeholder.to_owned(), c.muted_foreground);
+    }
     if secret {
         input = input.secure();
     }
     col().w_full().gap(4.0).child(text(label.to_owned()).font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground)).child(input)
 }
 
-/// `SSHHostEditor`: name, address, port, user and sign-in method.
+fn editor_group(t: &Tokens, title: &str, body: El) -> El {
+    col()
+        .w_full()
+        .gap(8.0)
+        .role("group")
+        .label(title.to_owned())
+        .child(text(title.to_owned()).font(sans(13.0, 600.0, 18.0)).color(t.colors.foreground))
+        .child(body)
+}
+
+/// `SSHHostEditor`: Connection, Sign-in, and Organize (label, group, tags).
 fn host_editor(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     if !s.overlays.is_open(EDITOR) {
         return;
@@ -434,26 +358,47 @@ fn host_editor(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         chip = chip.on_press(move |s: &mut State| s.ssh.form.auth = method.to_owned());
         methods = methods.child(chip);
     }
-    let mut body = col()
+    let connection = col()
         .w_full()
         .gap(12.0)
-        .child(field(t, "Name", &form.name, "ssh-form-name", |s| &mut s.ssh.form.name, false))
         .child(
             row()
                 .w_full()
                 .gap(8.0)
-                .child(field(t, "Host", &form.host, "ssh-form-host", |s| &mut s.ssh.form.host, false).grow(1.0))
-                .child(field(t, "Port", &form.port, "ssh-form-port", |s| &mut s.ssh.form.port, false).w(96.0)),
+                .child(field(t, "Host", &form.host, "ssh-form-host", |s| &mut s.ssh.form.host, false, "").grow(1.0))
+                .child(field(t, "Port", &form.port, "ssh-form-port", |s| &mut s.ssh.form.port, false, "").w(96.0)),
         )
-        .child(field(t, "Username", &form.username, "ssh-form-user", |s| &mut s.ssh.form.username, false))
+        .child(field(t, "Username", &form.username, "ssh-form-user", |s| &mut s.ssh.form.username, false, ""));
+    let mut sign_in = col()
+        .w_full()
+        .gap(12.0)
         .child(col().gap(4.0).child(text("Sign in with").font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground)).child(methods));
-    body = match form.auth.as_str() {
-        "key" => body
-            .child(field(t, "Private key path", &form.key_path, "ssh-form-key", |s| &mut s.ssh.form.key_path, false))
-            .child(field(t, "Key passphrase (optional, saved to the keychain)", &form.passphrase, "ssh-form-passphrase", |s| &mut s.ssh.form.passphrase, true)),
-        "password" => body.child(field(t, "Password (optional, saved to the keychain)", &form.password, "ssh-form-password", |s| &mut s.ssh.form.password, true)),
-        _ => body,
+    sign_in = match form.auth.as_str() {
+        "key" => sign_in
+            .child(field(t, "Private key path", &form.key_path, "ssh-form-key", |s| &mut s.ssh.form.key_path, false, ""))
+            .child(field(t, "Key passphrase (optional, saved to the keychain)", &form.passphrase, "ssh-form-passphrase", |s| &mut s.ssh.form.passphrase, true, "")),
+        "password" => sign_in.child(field(t, "Password (optional, saved to the keychain)", &form.password, "ssh-form-password", |s| &mut s.ssh.form.password, true, "")),
+        _ => sign_in,
     };
+    let organize = col()
+        .w_full()
+        .gap(12.0)
+        .child(field(t, "Label", &form.name, "ssh-form-name", |s| &mut s.ssh.form.name, false, ""))
+        .child(text("Shown in the host list and on session tabs. Defaults to the address.").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground))
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .child(field(t, "Group", &form.group, "ssh-form-group", |s| &mut s.ssh.form.group, false, "None").grow(1.0))
+                .child(field(t, "Tags", &form.tags, "ssh-form-tags", |s| &mut s.ssh.form.tags, false, "prod, web").grow(1.0)),
+        )
+        .child(text("Separate tags with commas.").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
+    let mut body = col()
+        .w_full()
+        .gap(16.0)
+        .child(editor_group(t, "Connection", connection))
+        .child(editor_group(t, "Sign-in", sign_in))
+        .child(editor_group(t, "Organize", organize));
     if let Some(error) = &form.error {
         body = body.child(text(error.clone()).font(sans(13.0, 400.0, 20.0)).color(c.destructive).role("alert"));
     }

@@ -136,3 +136,20 @@ fn a_finished_command_shows_a_success_or_failure_dot_left_of_its_row() {
     let t = theme::tokens("termul", true);
     assert_eq!((dots[0].fill, dots[1].fill), (t.colors.success, t.colors.destructive));
 }
+
+/// `command-separators.ts` with `.termul-command-separator`: a 1 px border-coloured line along
+/// the top of each separated row, the screen's full width, over the text.
+#[test]
+fn a_separated_row_draws_a_line_along_its_top() {
+    let a = "\x1b]133;A;termul\x07";
+    let rt = runtime(format!("{a}$ ls\r\nfile\r\n\r\n{a}$ ").as_bytes());
+    let m = Metrics::new(super::FONT_SIZE, super::LINE_HEIGHT);
+    let lines: Vec<_> = rt.elements().into_iter().filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("term-separator-"))).collect();
+    assert_eq!(lines.len(), 1, "only the second prompt is separated");
+    let line = &lines[0];
+    assert_eq!(line.key.as_deref(), Some("term-separator-3"));
+    assert_eq!((line.rect[3], line.rect[2]), (1.0, 40.0 * m.cell_w), "1 px high, the full width");
+    let grid = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("term-grid")).expect("the grid").rect;
+    assert_eq!(line.rect[1] - grid[1], 3.0 * m.cell_h, "at the top of row 3");
+    assert_eq!(line.fill, theme::tokens("termul", true).colors.border, "in the border colour");
+}
