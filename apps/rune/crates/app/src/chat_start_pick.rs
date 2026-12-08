@@ -378,9 +378,14 @@ impl State {
             return StartSend::Blocked;
         }
         let spawn = json!({ "config": crate::launch::spawn_config(&stored), "projectId": project });
-        if let Some(picks) = self.shown_restart_picks(session, &config_id) {
-            log::info!("[chat-start] an empty chat keeps the options on screen");
-            self.composer.restart_shown.insert(session.to_owned(), picks);
+        match self.shown_restart_picks(session, &config_id) {
+            Some(picks) => {
+                log::info!("[chat-start] an empty chat keeps the options on screen");
+                self.composer.restart_shown.insert(session.to_owned(), picks);
+            }
+            None => {
+                self.composer.restart_shown.remove(session);
+            }
         }
         let launch = Launch { project_id: project, config_id, cwd, send, pane: None, spawn, worktree_progress: None, worktree, handoff: None, replaces: Some(session.to_owned()) };
         log::info!(

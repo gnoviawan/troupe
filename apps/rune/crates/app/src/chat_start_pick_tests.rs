@@ -149,6 +149,41 @@ fn an_existing_worktree_pick_starts_the_chat_there_and_takes_its_tab() {
     assert_eq!(calls(&s, WsRequestType::DeleteSession).iter().map(|c| c["sessionId"].clone()).collect::<Vec<_>>(), [json!("chat-1")], "and forgotten");
 }
 
+/// Cancel drops the picks the restart stored. The next restart, with nothing on the chips,
+/// does not apply them.
+#[test]
+fn a_cancelled_restart_does_not_keep_the_on_screen_picks() {
+    let mut s = empty_chat("/w/alpha");
+    s.chat.acp.sessions.get_mut("chat-1").expect("the empty chat").rest.insert(
+        "models".into(),
+        json!({
+            "currentModelId": "opus",
+            "availableModels": [{ "modelId": "opus", "name": "Opus" }, { "modelId": "fast", "name": "Fast" }]
+        }),
+    );
+    s.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::Existing));
+    send(&mut s);
+    assert!(s.composer.restart_shown.contains_key("chat-1"), "the restart stored the chip's model");
+    s.cancel_launch("test");
+    assert!(s.composer.restart_shown.is_empty(), "cancel drops those picks");
+    s.chat.acp.sessions.get_mut("chat-1").expect("the empty chat").rest.remove("models");
+    send(&mut s);
+    s.launch_spawned(Ok(Some(json!({ "agentId": "agent-2" }))));
+    s.launch_created(
+        "agent-2".into(),
+        Ok(Some(json!({
+            "sessionId": "chat-9",
+            "models": {
+                "currentModelId": "fast",
+                "availableModels": [{ "modelId": "opus", "name": "Opus" }, { "modelId": "fast", "name": "Fast" }]
+            }
+        }))),
+    );
+    s.flush_chat();
+    assert!(calls(&s, WsRequestType::SetModel).is_empty(), "the saved default stays; the old chip pick does not return");
+    assert_eq!(calls(&s, WsRequestType::SendPrompt).len(), 1, "the message goes without waiting for picks");
+}
+
 /// The chips showed Opus, Plan and high effort. The new session advertises Fast, Default
 /// and low effort, which is what the saved agent would start on. The restart applies the chips first.
 #[test]

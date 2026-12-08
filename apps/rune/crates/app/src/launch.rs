@@ -209,6 +209,12 @@ impl State {
         let Some(launch) = self.composer.launching.take() else {
             return;
         };
+        // `launch_ended` drops these only while `launching` is still set. A cancel has already
+        // taken it, so the on-screen picks would stay and a later restart with none would
+        // apply them.
+        if let Some(old) = &launch.replaces {
+            self.composer.restart_shown.remove(old);
+        }
         if let Some(c) = self.worktrees.launch.take() {
             self.worktrees.ops.remove(&c.progress);
             match c.path {
