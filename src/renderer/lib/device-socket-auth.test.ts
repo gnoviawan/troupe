@@ -32,7 +32,7 @@ import { type DeviceCredential, deviceDigest } from './device-credential'
 import {
   __resetDeviceSessionsForTesting,
   getDeviceSession,
-  markDeviceChannelAuthenticated
+  recordDeviceChannelMigration
 } from './device-session'
 import { __resetHostAuthenticationForTesting, setActiveHostId } from './host-context'
 import { logFrontendError } from './log-api'
@@ -501,11 +501,11 @@ describe('store and terminal socket device-credential authentication', () => {
     setActiveHostId('host-a')
     setWebAuthToken('compat-shared-token')
 
-    // Even if channels connect (compat v1 path) or markDeviceChannelAuthenticated is called,
+    // Even if channels connect (compat v1 path) or recordDeviceChannelMigration is called,
     // shared token must be kept in storage.
-    expect(await markDeviceChannelAuthenticated('host-a', 'ws')).toBe(false)
-    expect(await markDeviceChannelAuthenticated('host-a', 'http')).toBe(false)
-    expect(await markDeviceChannelAuthenticated('host-a', 'terminal')).toBe(false)
+    expect(await recordDeviceChannelMigration('host-a', 'ws')).toBe(false)
+    expect(await recordDeviceChannelMigration('host-a', 'http')).toBe(false)
+    expect(await recordDeviceChannelMigration('host-a', 'terminal')).toBe(false)
 
     const storeSocket = new WebStoreSocket({
       url: 'ws://test/ws',

@@ -45,7 +45,7 @@ import type {
   WorktreeInfo,
   WorktreeProgressEvent
 } from '@shared/types/worktree.types'
-import { authorizedFetch } from './device-session'
+import { deviceFetch } from './device-session'
 import {
   bodyToResult,
   getJson,
@@ -75,7 +75,7 @@ async function postNdjsonStream<T>(
   commandId?: string
 ): Promise<IpcResult<T>> {
   try {
-    const res = await authorizedFetch(`${serverBase()}${path}`, (auth) => ({
+    const res = await deviceFetch(`${serverBase()}${path}`, (auth) => ({
       method: 'POST',
       headers: {
         'content-type': 'application/json',

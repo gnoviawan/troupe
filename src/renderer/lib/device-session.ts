@@ -328,21 +328,21 @@ async function exchangeChallenge(
     deviceId: record.deviceId
   })
   if (record.migrated) applySharedTokenMigrationFlag(true)
-  await markDeviceChannelAuthenticated(challenge.hostId, 'http')
+  await recordDeviceChannelMigration(challenge.hostId, 'http')
   return reply.session
 }
 
 /**
- * Record that `channel` authenticated to `hostId` using a verified v2 device
- * credential. Once all three web channels (`ws`, `http`, `terminal`) have
- * authenticated with a real enrolled credential, clears the legacy shared
- * token from browser storage and stops persisting/sending it.
+ * Record that `channel` completed v2 device-credential verification for
+ * `hostId`. Once all three web channels (`ws`, `http`, `terminal`) have done
+ * so with a real enrolled credential, clears the legacy shared token from
+ * browser storage and stops persisting/sending it.
  *
  * Compatibility/legacy enrollments (no WebCrypto / no enrolled credential)
  * never satisfy this check and keep their shared token intact.
  */
-export async function markDeviceChannelAuthenticated(
-  hostId: string,
+export async function recordDeviceChannelMigration(
+  hostId: string | null,
   channel: DeviceAuthChannel
 ): Promise<boolean> {
   if (!hostId || hostId === 'local' || !canUseDeviceSession()) return false
@@ -534,7 +534,7 @@ async function fetchWithDeviceSession(
  * Keeps a synchronous fast path when device credentials cannot exist so legacy
  * callers and tests see zero extra microtasks or header differences.
  */
-export function authorizedFetch(
+export function deviceFetch(
   url: string,
   buildInit: (auth: Record<string, string> | undefined) => RequestInit
 ): Promise<Response> {

@@ -38,7 +38,7 @@ import {
 import { WS_ERROR_CODES } from '@shared/types/web-protocol.types'
 import { AcpTransportError, COMMAND_IN_PROGRESS_CODE } from '../acp-transport/types'
 import { runCommand } from '../command-engine'
-import { authorizedFetch } from '../device-session'
+import { deviceFetch } from '../device-session'
 import { isTauriContext } from '../tauri-runtime'
 import { flagRemotePolicyOff } from '../web-auth-gate'
 
@@ -126,7 +126,7 @@ export async function parseBody<T>(res: Response): Promise<IpcResult<T>> {
 /** GET and return the typed `IpcResult` body (or NETWORK_ERROR). */
 export async function getJson<T>(path: string, signal?: AbortSignal): Promise<IpcResult<T>> {
   try {
-    const res = await authorizedFetch(`${serverBase()}${path}`, (auth) => ({
+    const res = await deviceFetch(`${serverBase()}${path}`, (auth) => ({
       method: 'GET',
       headers: auth,
       signal
@@ -145,7 +145,7 @@ export async function postJsonOnce<T>(
   commandId?: string
 ): Promise<IpcResult<T>> {
   try {
-    const res = await authorizedFetch(`${serverBase()}${path}`, (auth) => ({
+    const res = await deviceFetch(`${serverBase()}${path}`, (auth) => ({
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -164,7 +164,7 @@ export async function postJsonOnce<T>(
 /** PUT JSON and return the typed `IpcResult` body (or NETWORK_ERROR). */
 export async function putJson<T>(path: string, body: unknown): Promise<IpcResult<T>> {
   try {
-    const res = await authorizedFetch(`${serverBase()}${path}`, (auth) => ({
+    const res = await deviceFetch(`${serverBase()}${path}`, (auth) => ({
       method: 'PUT',
       headers: { 'content-type': 'application/json', ...auth },
       body: JSON.stringify(body)
@@ -178,7 +178,7 @@ export async function putJson<T>(path: string, body: unknown): Promise<IpcResult
 /** DELETE and return the typed `IpcResult` body (or NETWORK_ERROR). */
 export async function deleteJson<T>(path: string): Promise<IpcResult<T>> {
   try {
-    const res = await authorizedFetch(`${serverBase()}${path}`, (auth) => ({
+    const res = await deviceFetch(`${serverBase()}${path}`, (auth) => ({
       method: 'DELETE',
       headers: auth
     }))

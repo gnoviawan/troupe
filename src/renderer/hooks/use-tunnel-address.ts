@@ -1,6 +1,6 @@
 import type { TunnelMode } from '@shared/types/ipc.types'
 import { useEffect, useState } from 'react'
-import { authorizedFetch } from '@/lib/device-session'
+import { deviceFetch } from '@/lib/device-session'
 import { bodyToResult, postJson, serverBase } from '@/lib/ipc/http'
 import { logFrontendError } from '@/lib/log-api'
 import { remoteServerApi } from '@/lib/tauri-remote-api'
@@ -88,13 +88,10 @@ export function useTunnelAddress(enabled = true, hostLocalProof = hostLocalCrede
           if (!result.success) throw new Error(result.error)
           status = result.data
           if (hostLocalProof && status.tunnel && status.tunnelMode?.mode !== 'external') {
-            const response = await authorizedFetch(
-              `${serverBase()}/server/tunnel/share`,
-              (auth) => ({
-                method: 'POST',
-                headers: { ...auth, 'x-troupe-host-local': hostLocalProof }
-              })
-            )
+            const response = await deviceFetch(`${serverBase()}/server/tunnel/share`, (auth) => ({
+              method: 'POST',
+              headers: { ...auth, 'x-troupe-host-local': hostLocalProof }
+            }))
             const shared = bodyToResult<TunnelStatus>(await response.json())
             if (shared?.success) status = shared.data
           }

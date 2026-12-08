@@ -7,7 +7,7 @@ import {
   validDeviceChallenge
 } from '../device-auth'
 import { type DeviceChallenge, deviceSecurityState } from '../device-credential'
-import { markDeviceChannelAuthenticated, resetDeviceMigrationState } from '../device-session'
+import { recordDeviceChannelMigration, resetDeviceMigrationState } from '../device-session'
 import { activateAuthenticatedHost, getActiveHostId, switchHost } from '../host-context'
 import { isTauriContext } from '../tauri-runtime'
 import { flagDeviceAuthenticated, flagDeviceWaiting } from '../web-auth-gate'
@@ -3515,13 +3515,11 @@ export class WsAcpTransport implements AcpTransport {
     this.noteAuthenticatedHost(auth)
     if (this.deviceAuth.hasCredential) {
       flagDeviceAuthenticated()
-      const host = (auth as { host?: { id?: unknown } }).host
+      const activeId = getActiveHostId()
       const deviceHostId =
-        (typeof host?.id === 'string' && host.id ? host.id : null) ??
-        this.deviceChallenge?.hostId ??
         this.activeSavedHost?.id ??
-        null
-      if (deviceHostId) void markDeviceChannelAuthenticated(deviceHostId, 'ws')
+        (activeId !== 'local' ? activeId : (this.deviceChallenge?.hostId ?? null))
+      void recordDeviceChannelMigration(deviceHostId, 'ws')
     }
     this.negotiatedHistoryMode = auth?.historyMode ?? 'live_only'
     this.runtimePolicy = auth?.runtimePolicy ?? null

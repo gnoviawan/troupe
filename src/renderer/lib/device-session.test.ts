@@ -23,11 +23,7 @@ vi.mock('./tauri-runtime', () => ({
 }))
 
 import { type DeviceCredential, deviceDigest } from './device-credential'
-import {
-  __resetDeviceSessionsForTesting,
-  authorizedFetch,
-  getDeviceSession
-} from './device-session'
+import { __resetDeviceSessionsForTesting, deviceFetch, getDeviceSession } from './device-session'
 import { __resetHostAuthenticationForTesting, setActiveHostId } from './host-context'
 import { getJson, postJsonOnce } from './ipc/http'
 import { _resetWebAuthGateForTesting, getWebAuthGateState } from './web-auth-gate'
@@ -271,7 +267,7 @@ describe('device-session', () => {
       return jsonResponse({ success: true, data: { ok: true } })
     })
 
-    const res = await authorizedFetch(`${window.location.origin}/projects`, (auth) => ({
+    const res = await deviceFetch(`${window.location.origin}/projects`, (auth) => ({
       method: 'GET',
       headers: auth
     }))
@@ -304,7 +300,7 @@ describe('device-session', () => {
       return jsonResponse({ success: false, code: 'UNAUTHORIZED', error: 'Unauthorized' }, 401)
     })
 
-    const res = await authorizedFetch(`${window.location.origin}/projects`, (auth) => ({
+    const res = await deviceFetch(`${window.location.origin}/projects`, (auth) => ({
       method: 'GET',
       headers: auth
     }))
@@ -317,7 +313,7 @@ describe('device-session', () => {
     setWebAuthToken('legacy-shared-token')
     fetchMock.mockResolvedValueOnce(jsonResponse({ success: true, data: [] }))
 
-    const res = await authorizedFetch(`${window.location.origin}/projects`, (auth) => ({
+    const res = await deviceFetch(`${window.location.origin}/projects`, (auth) => ({
       method: 'GET',
       headers: auth
     }))
@@ -344,7 +340,7 @@ describe('device-session', () => {
         jsonResponse({ success: false, code: 'DEVICE_REVOKED', error: 'DEVICE_REVOKED' }, 401)
       )
 
-    const res = await authorizedFetch(`${window.location.origin}/projects`, (auth) => ({
+    const res = await deviceFetch(`${window.location.origin}/projects`, (auth) => ({
       method: 'GET',
       headers: auth
     }))
@@ -373,7 +369,7 @@ describe('device-session', () => {
         jsonResponse({ success: false, code: 'DEVICE_PENDING', error: 'DEVICE_PENDING' }, 401)
       )
 
-    const res = await authorizedFetch(`${window.location.origin}/projects`, (auth) => ({
+    const res = await deviceFetch(`${window.location.origin}/projects`, (auth) => ({
       method: 'GET',
       headers: auth
     }))
@@ -405,7 +401,7 @@ describe('device-session', () => {
       )
     )
 
-    const res = await authorizedFetch(`${window.location.origin}/projects`, (auth) => ({
+    const res = await deviceFetch(`${window.location.origin}/projects`, (auth) => ({
       method: 'GET',
       headers: auth
     }))

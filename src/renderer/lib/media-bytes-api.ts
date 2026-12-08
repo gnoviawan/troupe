@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import { authorizedFetch } from './device-session'
+import { deviceFetch } from './device-session'
 import { serverBase } from './ipc/http'
 import { logFrontendError } from './log-api'
 import { mediaMimeForPath } from './media-kind'
@@ -89,7 +89,7 @@ async function readDesktop(path: string): Promise<MediaReadResult> {
 function readWeb(path: string): Promise<MediaReadResult> {
   return boundedFsRequest('readMediaBytes', async (signal) => {
     try {
-      const res = await authorizedFetch(
+      const res = await deviceFetch(
         `${serverBase()}/fs/raw?path=${encodeURIComponent(path)}`,
         (auth) => ({
           method: 'GET',

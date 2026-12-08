@@ -42,7 +42,7 @@ import {
   handleDeviceSessionRefusal,
   hasStoredDeviceCredential,
   isDeviceTrustErrorCode,
-  markDeviceChannelAuthenticated
+  recordDeviceChannelMigration
 } from './device-session'
 import {
   activateAuthenticatedHost,
@@ -557,7 +557,7 @@ export class WebTerminalClient {
                     return
                   }
                 }
-                if (signedHostId) void markDeviceChannelAuthenticated(signedHostId, 'terminal')
+                void recordDeviceChannelMigration(signedHostId, 'terminal')
                 this.finishConnect(socket, resolve)
                 return
               }
@@ -1302,7 +1302,7 @@ export class WebTerminalClient {
     this.socket?.close()
   }
 
-  private handleFrame(text: string, noteAuthChallenge?: (payload: unknown) => void): void {
+  private handleFrame(text: string, noteServerChallenge?: (payload: unknown) => void): void {
     let frame: WebTerminalFrame
     try {
       frame = JSON.parse(text) as WebTerminalFrame
@@ -1318,7 +1318,7 @@ export class WebTerminalClient {
       return
     }
     if (frame.type === 'authChallenge') {
-      if (!this.authed) noteAuthChallenge?.(frame.payload)
+      if (!this.authed) noteServerChallenge?.(frame.payload)
       return
     }
     if (frame.type === 'data') {

@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import type { AgentConfig } from '@/lib/acp-api'
-import { authorizedFetch, hasHttpAuth } from '@/lib/device-session'
+import { deviceFetch, hasHttpAuth } from '@/lib/device-session'
 import { isTauriContext } from '@/lib/tauri-runtime'
 
 function saveError(reason: unknown): Error {
@@ -26,7 +26,7 @@ export const factoryKeyApi = {
       return invoke<boolean>('acp_factory_key_status')
     }
     if (!(await hasHttpAuth())) return false
-    const response = await authorizedFetch(`${window.location.origin}/acp/factory-key`, (auth) => ({
+    const response = await deviceFetch(`${window.location.origin}/acp/factory-key`, (auth) => ({
       headers: auth
     }))
     if (!response.ok) {
@@ -58,7 +58,7 @@ export const factoryKeyApi = {
     if (!(await hasHttpAuth())) {
       throw new Error('Sign in to the Troupe server before entering an API key.')
     }
-    const response = await authorizedFetch(`${window.location.origin}/acp/factory-key`, (auth) => ({
+    const response = await deviceFetch(`${window.location.origin}/acp/factory-key`, (auth) => ({
       method: 'POST',
       headers: { ...auth, 'content-type': 'application/json' },
       body: JSON.stringify({ config, key: key.trim() })
