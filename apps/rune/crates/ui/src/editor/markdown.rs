@@ -326,12 +326,55 @@ fn extension_is(path: &str, want: &str) -> bool {
 
 /// The SVG file's preview: the drawing centered, as an `<img>` of the buffer (`SvgPreview`).
 /// Scripts in the file do not run. `image` is the raster the app made from `text`.
-pub(super) fn svg_preview(t: &'static Tokens, name: &str, image: Option<&rune::Image>) -> El {
-    let mut picture = el().key("svg-preview").role("img").label(name.to_owned());
+/// The SVG's own width and height, in points. An `<img>` shows the file at this size.
+pub fn svg_points(text: &str) -> (f32, f32) {
+    let w = svg_length(text, "width");
+    let h = svg_length(text, "height");
+    if let (Some(w), Some(h)) = (w, h) {
+        return (w, h);
+    }
+    if let Some(box_size) = svg_view_box(text) {
+        return box_size;
+    }
+    (w.unwrap_or(300.0), h.unwrap_or(150.0))
+}
+
+fn svg_length(text: &str, name: &str) -> Option<f32> {
+    for quote in ['"', '\''] {
+        let key = format!("{name}={quote}");
+        let Some(i) = text.find(&key) else { continue };
+        let rest = &text[i + key.len()..];
+        let token: String = rest.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+        if let Ok(n) = token.parse::<f32>()
+            && n > 0.0
+            && n <= 4096.0
+        {
+            return Some(n);
+        }
+    }
+    None
+}
+
+fn svg_view_box(text: &str) -> Option<(f32, f32)> {
+    for quote in ['"', '\''] {
+        let key = format!("viewBox={quote}");
+        let Some(i) = text.find(&key) else { continue };
+        let rest = &text[i + key.len()..];
+        let Some(end) = rest.find(quote) else { continue };
+        let nums: Vec<f32> = rest[..end].split_whitespace().filter_map(|s| s.parse().ok()).collect();
+        if nums.len() == 4 && nums[2] > 0.0 && nums[3] > 0.0 {
+            return Some((nums[2], nums[3]));
+        }
+    }
+    None
+}
+
+pub(super) fn svg_preview(t: &'static Tokens, name: &str, image: Option<&rune::Image>, width: f32, height: f32) -> El {
+    let mut picture = el().key("svg-preview").role("img").label(name.to_owned()).size(width, height);
     if let Some(image) = image
-        && let Some([w, h]) = image.size()
+        && image.size().is_some()
     {
-        picture = picture.size(w as f32, h as f32).pixels(image.pixels());
+        picture = picture.pixels(image.pixels());
     }
     col()
         .key("svg-preview-frame")

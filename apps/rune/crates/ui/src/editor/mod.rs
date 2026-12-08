@@ -28,7 +28,7 @@ use troupe_editor::highlight::Highlights;
 use troupe_editor::{Command, Selection};
 
 pub use keys::Outcome;
-pub use markdown::{is_markdown, is_svg};
+pub use markdown::{is_markdown, is_svg, svg_points};
 pub use model::editor::html_preview::Mode as HtmlMode;
 pub use view::{LINE, PreviewHost, surface_key, view, view_with};
 pub(crate) use view::unavailable;

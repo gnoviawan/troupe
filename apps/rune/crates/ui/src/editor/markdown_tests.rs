@@ -147,6 +147,13 @@ fn the_caret_block_draws_as_source_and_a_mermaid_fence_as_a_diagram_elsewhere() 
 }
 
 #[test]
+fn an_svg_preview_uses_the_files_own_size() {
+    assert_eq!(super::svg_points(r#"<svg width="32" height="16"></svg>"#), (32.0, 16.0));
+    assert_eq!(super::svg_points(r#"<svg viewBox="0 0 40 20"></svg>"#), (40.0, 20.0));
+    assert_eq!(super::svg_points("<svg></svg>"), (300.0, 150.0));
+}
+
+#[test]
 fn only_markdown_files_have_the_document_view() {
     assert!(super::is_svg("/p/logo.svg"));
     assert!(super::is_svg("/p/LOGO.SVG"));

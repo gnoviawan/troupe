@@ -131,8 +131,9 @@ pub fn view_with<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Toke
     let viewport = if pane.svg && preview {
         let text = doc.editor.text();
         let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+        let (w, h) = super::markdown::svg_points(&text);
         let image = editors.svg.as_ref().map(|raster| raster(&text));
-        super::markdown::svg_preview(t, name, image.as_ref())
+        super::markdown::svg_preview(t, name, image.as_ref(), w, h)
     } else if preview {
         super::markdown::preview(s, get, lens, t, path)
     } else {

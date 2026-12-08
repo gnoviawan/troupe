@@ -40,7 +40,8 @@ impl EditorImages {
         {
             return image.clone();
         }
-        let image = self.cache.svg(text.as_bytes(), 512.0, 2.0);
+        let (w, h) = ui::editor::svg_points(text);
+        let image = self.cache.svg(text.as_bytes(), w.max(h), 2.0);
         *self.svg.borrow_mut() = Some((text.to_owned(), image.clone()));
         image
     }
