@@ -115,12 +115,28 @@ fn pasting_an_image_sends_ctrl_v_so_agent_clis_read_the_clipboard() {
     assert_eq!(writes(&s).len(), 2, "an empty clipboard sends nothing");
 }
 
-/// The command editor is mounted at a prompt: an image still goes to the PTY as Ctrl+V
-/// (`handleTerminalImagePaste` ignores the editor), text goes into the editor.
+/// React `canTerminalWriteToPty` refuses every PTY write while the command editor owns input
+/// (`Mode::Editor`), `handleTerminalImagePaste` included, so an image pasted there sends
+/// nothing; the same paste once the editor gives input back sends Ctrl+V.
 #[test]
-fn an_image_pasted_at_the_command_editor_still_reaches_the_pty() {
+fn an_image_pasted_while_the_command_editor_owns_input_sends_nothing() {
     let mut s = live(b"$ ");
-    s.terms.editor.lines.insert("pty-1".into(), model::terminal::line::Line::new(""));
+    let lifecycle = |kind: &str, generation: Option<u64>| {
+        client::terminal::Output::Event(troupe_protocol::terminal::WebTerminalEventPayload::SessionLifecycle {
+            terminal_id: "pty-1".into(),
+            session_id: "s1".into(),
+            kind: kind.into(),
+            nonce: Some("n1".into()),
+            prompt_suppressed: true,
+            line_empty: true,
+            exit_code: None,
+            prompt_generation: generation,
+            cwd: Some("/a".into()),
+        })
+    };
+    s.terminal_output(lifecycle("InitShell", None));
+    s.terminal_output(lifecycle("PromptReady", Some(1)));
+    assert_eq!(s.terms.editor.sessions.read("pty-1").mode, model::terminal::session::Mode::Editor, "a trusted prompt mounts the editor");
     s.terminal_paste_content("pty-1", &png());
-    assert_eq!(writes(&s), ["\x16"]);
+    assert!(writes(&s).is_empty(), "the editor owns input: no Ctrl+V");
 }

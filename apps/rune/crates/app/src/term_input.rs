@@ -113,8 +113,9 @@ impl State {
     }
 
     /// What the clipboard holds, pasted into terminal `id`. An image comes first and sends
-    /// Ctrl+V (`\x16`) to the PTY whatever the input mode, so agent CLIs read the clipboard
-    /// themselves (React `handleTerminalImagePaste`); otherwise its text pastes.
+    /// Ctrl+V (`\x16`) to the PTY, so agent CLIs read the clipboard themselves (React
+    /// `handleTerminalImagePaste`); otherwise its text pastes. The PTY guard applies as in
+    /// React: while the command editor owns input (`Mode::Editor`) the image sends nothing.
     pub(crate) fn terminal_paste_content(&mut self, id: &str, content: &ClipboardContent) {
         if content.image().is_some() {
             log::info!("[term] image paste sent as Ctrl+V");

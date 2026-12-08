@@ -134,8 +134,8 @@ export const TERMINAL: Surface[] = [
       OPEN_TERMINAL,
       step(
         'c-commands',
-        [type('echo one'), press('Enter'), wait(800), type('echo two'), press('Enter'), wait(1500)],
-        see('two')
+        // The frame is the check: xterm.js's WebGL renderer leaves no output text to read.
+        [type('echo one'), press('Enter'), wait(800), type('echo two'), press('Enter'), wait(1500)]
       )
     ]
   }

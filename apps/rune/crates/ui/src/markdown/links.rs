@@ -110,7 +110,7 @@ fn has_path_evidence(text: &str) -> bool {
         || n.starts_with("../")
         || n.starts_with("~/")
         || n.starts_with('/')
-        || (n.len() > 2 && n.as_bytes()[0].is_ascii_alphabetic() && &n[1..3] == ":/");
+        || (n.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) && n.as_bytes().get(1..3) == Some(b":/"));
     if prefixed {
         return true;
     }

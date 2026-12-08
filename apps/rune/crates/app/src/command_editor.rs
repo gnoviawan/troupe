@@ -402,7 +402,7 @@ impl State {
         }
         if key.is_command('v') && !key.mods.shift {
             let id = id.to_owned();
-            tx.read_clipboard(move |s: &mut State, content, _tx| s.terminal_paste_content(&id, content));
+            tx.read_clipboard(move |s: &mut State, content, _tx| s.command_paste(&id, content.text()));
             return true;
         }
         if let Some(chord) = crate::keys::chord(key, self.shortcuts.platform)
@@ -756,3 +756,7 @@ impl State {
 #[cfg(test)]
 #[path = "command_editor_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "command_editor_paste_tests.rs"]
+mod paste_tests;

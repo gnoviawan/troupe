@@ -32,3 +32,11 @@ fn links_classify_as_files_urls_or_fragments() {
     assert_eq!(classify("https://reactrouter.com/x"), LinkTarget::Url("https://reactrouter.com/x".into()));
     assert_eq!(classify("#usage"), LinkTarget::Fragment("usage".into()));
 }
+
+/// A multi-byte character where a drive letter's `:/` would sit is not sliced through: a
+/// terminal row hovered over `a中/foo.rs` used to panic (CodeRabbit on #2539).
+#[test]
+fn a_wide_character_after_the_first_letter_does_not_panic() {
+    assert_eq!(found("see a中/b/foo.rs here"), ["a中/b/foo.rs"]);
+    assert_eq!(found("C:/w/app.ts"), ["C:/w/app.ts"], "an ASCII drive path still links");
+}

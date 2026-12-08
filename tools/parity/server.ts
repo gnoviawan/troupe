@@ -85,6 +85,9 @@ export async function startTestServer(opts: {
         XDG_DATA_HOME: path.join(home, '.local/share'),
         XDG_STATE_HOME: path.join(home, '.local/state'),
         XDG_CACHE_HOME: path.join(home, '.cache'),
+        // Terminals open bash, whose prompt integration draws the command separators and
+        // status dots, whatever shell the machine running the matrix uses.
+        SHELL: existsSync('/bin/bash') ? '/bin/bash' : (process.env.SHELL ?? '/bin/sh'),
         TROUPE_WEB_AUTH_TOKEN: opts.token,
         RUST_LOG: 'termul_manager_lib=info'
       },
