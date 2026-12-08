@@ -75,6 +75,7 @@ impl Launch {
 
 impl State {
     pub(crate) fn launch_from(&mut self, host: &Host) {
+        self.note_explicit_send(host);
         let Host::Launcher(project_id) = host else { return };
         if self.composer.launching.is_some() {
             // One launch at a time: say so instead of dropping the Send.

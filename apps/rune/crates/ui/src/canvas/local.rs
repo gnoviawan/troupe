@@ -32,6 +32,25 @@ impl Canvases {
         }
     }
 
+    /// Gives up on the [`Canvases::local_call`] made under `tag`: nothing of it is kept, and the
+    /// editor's late reply, if any, is dropped.
+    pub fn cancel_local(&mut self, tag: u64) {
+        for session in self.sessions.values_mut() {
+            let tickets: Vec<_> = session.waiting.iter().filter(|(_, w)| matches!(w, Waiter::Local { tag: t } if *t == tag)).map(|(id, _)| *id).collect();
+            for id in tickets {
+                session.waiting.remove(&id);
+                if let Some(bridge) = session.bridge.as_mut() {
+                    bridge.forget(id);
+                }
+            }
+        }
+    }
+
+    /// Calls under way to editors: those waiting for a reply, across every canvas.
+    pub fn local_calls_waiting(&self) -> usize {
+        self.sessions.values().map(|s| s.waiting.values().filter(|w| matches!(w, Waiter::Local { .. })).count()).sum()
+    }
+
     /// Replies to [`Canvases::local_call`]s since the last take: (project, tag, reply).
     pub fn take_local_answers(&mut self) -> Vec<(String, u64, Reply)> {
         std::mem::take(&mut self.local_answers)

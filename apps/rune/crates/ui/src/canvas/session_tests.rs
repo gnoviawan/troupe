@@ -269,3 +269,25 @@ fn a_local_call_is_answered_under_its_tag() {
     assert_eq!(c.take_local_answers(), vec![("p1".to_owned(), 9, super::bridge::Reply::Ok(r#"{"pages":[]}"#.to_owned()))]);
     assert!(c.take_effects().iter().all(|e| !matches!(e, Effect::Ws { kind: "canvas_reply", .. })), "a local reply never goes to the gateway");
 }
+
+/// A call its caller gave up on leaves nothing waiting, and the editor's late reply to it is
+/// dropped.
+#[test]
+fn a_cancelled_local_call_leaves_nothing_and_drops_its_late_reply() {
+    let mut c = Canvases::default();
+    open_to_ready(&mut c, "p1", "/proj/design.figcraft", 3);
+    assert_eq!(c.local_call("p1", "document.inspect", "{}", 9), None);
+    let id = c
+        .take_effects()
+        .iter()
+        .find_map(|e| match e {
+            Effect::ToEditor { messages, .. } => messages.iter().find(|m| m["method"] == "document.inspect").and_then(|m| m["id"].as_u64()),
+            _ => None,
+        })
+        .expect("the call reaches the editor");
+    assert_eq!(c.local_calls_waiting(), 1);
+    c.cancel_local(9);
+    assert_eq!(c.local_calls_waiting(), 0, "the waiter is released");
+    c.editor_messages("p1", &[json!({"id": id, "ok": true, "result": "{}", "mountSeq": 3})], 2_000.0);
+    assert!(c.take_local_answers().is_empty(), "the late reply is dropped");
+}

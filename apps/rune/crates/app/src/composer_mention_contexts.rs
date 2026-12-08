@@ -21,6 +21,8 @@ type Records = (Vec<ChatMessage>, Vec<Object>);
 /// One Send's transcript reads, waiting on the host.
 pub(crate) struct MentionRead {
     seq: u64,
+    /// The explicit Send this read serves (`send_numbers`).
+    send: u64,
     /// The draft's token text when Send was pressed; a later edit cancels the send.
     token_text: String,
     /// The draft's attachments at the latest Send; a change after it cancels the send too.
@@ -51,10 +53,12 @@ impl State {
             return MentionContexts::Ready(None);
         }
         let attachments = self.draft(host).map(|d| d.attachments.clone()).unwrap_or_default();
+        let send = self.send_number(host);
         if let Some(read) = self.composer.mention_reads.get_mut(host).filter(|r| r.token_text == token_text) {
             // A later Send of the same text supersedes the earlier one: the reply sends the
             // draft's attachments as they are now (`use-chat-composer.ts` reads them at send).
             read.attachments = attachments;
+            read.send = send;
             return match read.ready.take() {
                 Some(ready) => {
                     self.composer.mention_reads.remove(host);
@@ -84,7 +88,7 @@ impl State {
         let members: Vec<String> = reads.keys().cloned().collect();
         self.composer.mention_reads.insert(
             host.clone(),
-            MentionRead { seq, token_text: token_text.to_owned(), attachments, refs, plans, reads, ready: None },
+            MentionRead { seq, send, token_text: token_text.to_owned(), attachments, refs, plans, reads, ready: None },
         );
         for member in members {
             let payload = json!({ "sessionId": member, "limit": TRANSCRIPT_TAIL_LIMIT });
@@ -112,17 +116,25 @@ impl State {
         }
         // Every read is back: the Send resumes from the read itself, nothing copied out of it.
         let Some(mut read) = self.composer.mention_reads.remove(&host) else { return };
+        if read.send != self.send_number(&host) {
+            // A newer Send is under way; it reads for itself.
+            log::info!("[mention] mentioned chats read for an older Send; dropped");
+            return;
+        }
         // The launchers the last frame drew (`composer_view::composer` records each composer it
         // draws): a reply landing after its launcher was dismissed or hidden starts no chat.
         if matches!(host, Host::Launcher(_)) && !self.composer.attach.shown.borrow().contains(&host) {
             log::info!("[mention] the launcher closed while mentioned chats were read; Send dropped");
+            self.drop_send_reads(&host);
             return;
         }
         let unchanged = self
             .draft(&host)
             .is_some_and(|d| field::doc_of(&d.edit).display_text() == read.token_text && d.attachments == read.attachments);
         if !unchanged {
+            // The Send is over: the canvas context it kept goes with it.
             log::info!("[mention] the draft changed while mentioned chats were read; Send dropped");
+            self.drop_send_reads(&host);
             return;
         }
         let reads = std::mem::take(&mut read.reads).into_iter().map(|(k, v)| (k, v.flatten())).collect();

@@ -57,6 +57,11 @@ fn open_canvas(s: &mut State) {
     c.replied(PROJECT, Then::Open { generation: generation.expect("open posted") }, Ok(info), 1_010.0);
     let _ = c.take_effects();
     c.editor_messages(PROJECT, &[json!({ "method": "event.ready", "params": "{}", "mountSeq": 4 })], 1_020.0);
+    finish_mount(s);
+}
+
+/// The editor's mount after its `event.ready`: describe, read and open the document.
+fn finish_mount(s: &mut State) {
     let describe = to_editor(s).into_iter().find(|(m, ..)| m == "host.describe").expect("describe").1;
     let c = &mut s.canvases;
     c.editor_messages(PROJECT, &[json!({ "id": describe, "ok": true, "result": r#"{"tag":"termul-v0.6.0"}"#, "mountSeq": 4 })], 1_030.0);
@@ -315,4 +320,173 @@ fn an_automatic_resume_keeps_the_attachments_of_the_users_send() {
     s.resume_send(&host);
     reply(&mut s, call, r#"{"id":20,"name":"Old","type":"FRAME","width":1,"height":1}"#);
     assert!(prompts(&s).is_empty(), "the attachment the user never sent with does not go");
+}
+
+/// A stopped chat's Retry that waits for its layers does not restart a chat the user resumed
+/// meanwhile (from the stopped dock): the read's reply is dropped.
+#[test]
+fn a_stopped_retry_is_dropped_when_the_chat_was_resumed_meanwhile() {
+    for resumed in [false, true] {
+        let (mut s, _) = chat(true);
+        let pill = Pill::Canvas { label: "Foundation".into(), ids: vec!["20".into()] }.token();
+        let message = serde_json::from_value(json!({
+            "id": "turn:t0", "role": "user", "blocks": [{ "type": "text", "text": format!("tweak {pill}") }], "streaming": false, "timestamp": 1.0
+        }))
+        .expect("a message");
+        s.chat.acp.messages.entry("chat-1".into()).or_default().push(message);
+        let session = s.chat.acp.sessions.get_mut("chat-1").expect("the chat");
+        session.status = model::acp::types::SessionStatus::Error;
+        session.last_error = Some(Some("the agent crashed".into()));
+        assert!(s.can_retry_stopped("chat-1"));
+        s.retry_stopped("chat-1");
+        let call = to_editor(&mut s);
+        assert_eq!(call.len(), 1, "the Retry reads the layer first");
+        if resumed {
+            s.chat.acp.sessions.get_mut("chat-1").expect("the chat").status = model::acp::types::SessionStatus::Active;
+        }
+        let before = s.sync.sent.len();
+        reply(&mut s, call[0].1, r#"{"id":20,"name":"ds4a / Components","type":"SECTION","width":80,"height":400}"#);
+        assert_eq!(s.sync.sent.len() == before, resumed, "a resumed chat is not restarted; a stopped one is ({resumed})");
+    }
+}
+
+fn file(name: &str) -> ui::composer::Attachment {
+    ui::composer::Attachment::FileRef {
+        id: format!("/w/{name}"),
+        name: name.into(),
+        mime_type: "text/plain".into(),
+        path: format!("/w/{name}"),
+        preview_url: None,
+        app_owned_temp: false,
+    }
+}
+
+/// Adds a mention of `chat-2`, whose transcript a Send reads first.
+fn with_chat_mention(s: &mut State, host: &Host) {
+    let draft = s.draft_mut(host);
+    draft.edit.insert(" see @");
+    let t = trigger(&draft.edit).expect("mention");
+    put_pill(&mut draft.edit, t.range, &Pill::Conversation { title: "Build fix".into(), session_id: "chat-2".into() });
+}
+
+fn transcript_reads(s: &State) -> Vec<u64> {
+    s.sync
+        .sent
+        .iter()
+        .filter_map(|c| match c {
+            Command::Call { call, kind: WsRequestType::GetSessionPayloadTail, .. } => Some(*call),
+            _ => None,
+        })
+        .collect()
+}
+
+fn transcript() -> Value {
+    json!({ "messages": [{ "id": "u", "role": "user", "blocks": [{ "type": "text", "text": "Fix the build" }], "streaming": false, "timestamp": 1.0, "seq": 1 }], "toolCalls": [] })
+}
+
+const LAYER: &str = r#"{"id":20,"name":"ds4a / Components","type":"SECTION","width":80,"height":400}"#;
+
+/// Each explicit Send supersedes the earlier ones across both reads: a transcript read the
+/// first Send started does not resume, and starts no canvas read, once a later Send is under
+/// way, even if the draft looks like the first Send again by then.
+#[test]
+fn an_older_sends_transcript_read_does_not_resume_a_newer_send() {
+    let (mut s, host) = chat(false);
+    with_pill(&mut s, &host, &["20"]);
+    with_chat_mention(&mut s, &host);
+    s.draft_mut(&host).attachments = vec![file("a.txt")];
+    s.composer_send(&host);
+    let tail = *transcript_reads(&s).first().expect("the first Send reads the mentioned chat");
+    open_canvas(&mut s);
+    s.draft_mut(&host).attachments = vec![file("b.txt")];
+    s.composer_send(&host);
+    let layer = to_editor(&mut s);
+    assert_eq!(layer.len(), 1, "the second Send reads the now-open canvas");
+    s.draft_mut(&host).attachments = vec![file("a.txt")];
+    reply(&mut s, layer[0].1, LAYER);
+    s.apply(client::ws::Output::Reply { call: tail, result: Ok(Some(transcript())) });
+    assert!(to_editor(&mut s).is_empty(), "the first Send's reply starts no canvas read");
+    assert!(prompts(&s).is_empty(), "nothing is sent without a new Send");
+}
+
+/// A Send dropped while its mentioned chat is read (the draft changed) takes the canvas
+/// result it kept with it: a later Send reads the canvas again.
+#[test]
+fn a_dropped_send_discards_its_canvas_result() {
+    let (mut s, host) = chat(true);
+    with_pill(&mut s, &host, &["20"]);
+    with_chat_mention(&mut s, &host);
+    s.composer_send(&host);
+    let layer = to_editor(&mut s);
+    reply(&mut s, layer[0].1, LAYER);
+    let tail = *transcript_reads(&s).first().expect("then the mentioned chat is read");
+    let sent = s.draft(&host).expect("draft").edit.clone();
+    s.draft_mut(&host).edit.insert("!");
+    s.apply(client::ws::Output::Reply { call: tail, result: Ok(Some(transcript())) });
+    s.draft_mut(&host).edit = sent;
+    s.composer_send(&host);
+    assert_eq!(to_editor(&mut s).len(), 1, "a later Send reads the current canvas");
+}
+
+/// A launcher dismissed while its Send waits for the canvas does not send when it opens
+/// again before the read comes back; one that stays open does.
+#[test]
+fn a_reopened_launcher_does_not_run_the_send_it_left_waiting() {
+    for reopened in [false, true] {
+        let mut s = crate::tests::showing_alpha();
+        // The shown project's tree and chats read back: alpha is on screen.
+        s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
+        s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+        open_canvas(&mut s);
+        s.composer.picked_read = true;
+        let host = Host::Launcher(PROJECT.into());
+        s.draft_mut(&host).edit.insert("tweak @");
+        with_pill(&mut s, &host, &["20"]);
+        s.composer.attach.shown.borrow_mut().push(host.clone());
+        s.composer_send(&host);
+        let layer = to_editor(&mut s);
+        assert_eq!(layer.len(), 1, "the launcher's Send reads the layer first");
+        if reopened {
+            s.composer.attach.shown.borrow_mut().clear();
+            s.drop_unshown_launcher_reads();
+            s.composer.attach.shown.borrow_mut().push(host.clone());
+        }
+        s.drop_unshown_launcher_reads();
+        reply(&mut s, layer[0].1, LAYER);
+        let started = s.toasts.visible().iter().any(|t| t.title == "No agent to start");
+        assert_eq!(started, !reopened, "only the launcher that stayed open resumes its Send ({reopened})");
+    }
+}
+
+/// A layer read the editor never answers gives up after its timeout, and the editor call goes
+/// with it: retries leave no waiters behind.
+#[test]
+fn a_timed_out_read_releases_its_editor_call() {
+    let (mut s, host) = chat(true);
+    with_pill(&mut s, &host, &["20"]);
+    s.composer_send(&host);
+    assert_eq!(to_editor(&mut s).len(), 1);
+    assert_eq!(s.canvases.local_calls_waiting(), 1);
+    s.drain_canvas_mentions(crate::editor_host::epoch_ms() + 15_001.0);
+    assert_eq!(s.canvases.local_calls_waiting(), 0, "the timed-out call is released");
+    assert_eq!(prompts(&s).len(), 1, "the send goes with the layer named as unreadable");
+}
+
+/// The editor reloads while the Canvas panel is open: the panel does not keep the old
+/// editor's listing, it reads the reloaded one.
+#[test]
+fn an_open_canvas_panel_reads_the_editor_again_after_a_reload() {
+    let (mut s, host) = chat(true);
+    pick(&mut s, &host, "Canvas");
+    let inspect = to_editor(&mut s)[0].1;
+    reply(&mut s, inspect, r#"{"currentPage":1,"selection":[],"pages":[{"id":1,"name":"ds4a","children":[{"id":20,"name":"Old","type":"FRAME","width":1,"height":1}]}]}"#);
+    assert_eq!(labels(&s, &host), ["Old"]);
+    s.canvases.editor_messages(PROJECT, &[json!({ "method": "event.ready", "params": "{}", "mountSeq": 4 })], 3_000.0);
+    s.drain_canvas_mentions(crate::editor_host::epoch_ms());
+    assert!(!s.canvases.is_ready(PROJECT), "the editor is reloading");
+    finish_mount(&mut s);
+    s.drain_canvas_mentions(crate::editor_host::epoch_ms());
+    let again = to_editor(&mut s);
+    assert!(again.iter().any(|(m, ..)| m == "document.inspect"), "the panel reads the reloaded editor: {again:?}");
+    assert_eq!(s.menu_view(&host).map(|m| m.sections[0].notice.clone()), Some(Some("Loading…".to_owned())), "not the old listing");
 }

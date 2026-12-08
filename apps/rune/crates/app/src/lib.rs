@@ -728,6 +728,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= retried | waited | gave_up;
     state.editors.now = editor_host::epoch_ms();
     state.sync_drafts(now);
+    state.drop_unshown_launcher_reads();
     let next_saved_draft = state.composer_drafts_tick();
     state.sync_editors();
     let next_explorer = state.sync_explorer();

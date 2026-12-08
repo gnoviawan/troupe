@@ -158,6 +158,9 @@ pub struct ComposerUi {
     /// Transcript reads a Send of `@conversation` pills waits on, by composer.
     pub(crate) mention_reads: BTreeMap<Host, crate::composer_mention_contexts::MentionRead>,
     pub(crate) mention_read_seq: u64,
+    /// The latest explicit Send's number, by composer. A canvas or transcript read records
+    /// the Send it serves; one left from an older Send neither resumes nor sends.
+    pub(crate) send_numbers: BTreeMap<Host, u64>,
     /// The `@` menu's canvas listing and the canvas layers a Send waits on.
     pub(crate) canvas: crate::composer_canvas::CanvasMentions,
     /// The running launch's mentioned-chat contexts, for its image relink.
@@ -672,6 +675,7 @@ impl State {
 
     /// Send a chat's draft through the model (`ChatInputBar.submit`).
     pub fn composer_send(&mut self, host: &Host) {
+        self.note_explicit_send(host);
         let Host::Chat(session) = host else {
             self.launch_from(host);
             return;
