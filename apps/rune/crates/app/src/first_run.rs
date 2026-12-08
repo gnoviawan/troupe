@@ -201,7 +201,11 @@ impl State {
         // A live link the host refused for its token: the token screen comes back (#907).
         if self.first_run.gate != Gate::Off
             && matches!(self.first_run.auth, AuthGate::Ok | AuthGate::NetworkError)
-            && matches!(&self.status, client::link::Status::Halted { code, .. } if code.eq_ignore_ascii_case("unauthorized"))
+            && matches!(
+                &self.status,
+                client::link::Status::Halted { code, .. }
+                    if code.eq_ignore_ascii_case("unauthorized") || code == "AUTH_INVALID_SECRET"
+            )
         {
             log::warn!("[first-run] the server refused this client's token; showing the token screen");
             self.first_run.auth = AuthGate::Unauthorized;

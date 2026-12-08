@@ -189,6 +189,7 @@ function isHandshakeRefusal(err: unknown): boolean {
   return (
     err instanceof AcpTransportError &&
     (err.code === WS_ERROR_CODES.UNAUTHORIZED ||
+      err.code === 'AUTH_INVALID_SECRET' ||
       err.code === WS_ERROR_CODES.PROTOCOL_VERSION_MISMATCH ||
       err.code === WS_ERROR_CODES.INVALID_CLIENT_IDENTITY)
   )
@@ -2531,6 +2532,7 @@ export class WsAcpTransport implements AcpTransport {
               'AUTH_NOT_APPROVED',
               'AUTH_WRONG_KEY',
               'AUTH_UNKNOWN_CREDENTIAL',
+              'AUTH_INVALID_SECRET',
               WS_ERROR_CODES.UNAUTHORIZED,
               WS_ERROR_CODES.PROTOCOL_VERSION_MISMATCH,
               WS_ERROR_CODES.INVALID_CLIENT_IDENTITY
@@ -2549,6 +2551,7 @@ export class WsAcpTransport implements AcpTransport {
           this.emitConnectionState('disconnected')
           if (
             refusal.code === WS_ERROR_CODES.UNAUTHORIZED ||
+            refusal.code === 'AUTH_INVALID_SECRET' ||
             refusalKind === 'revoked' ||
             refusalKind === 'rejected' ||
             refusalKind === 're-pair'
@@ -3700,6 +3703,7 @@ export class WsAcpTransport implements AcpTransport {
         if (
           err instanceof AcpTransportError &&
           (err.code === WS_ERROR_CODES.UNAUTHORIZED ||
+            err.code === 'AUTH_INVALID_SECRET' ||
             ['revoked', 'rejected', 're-pair'].includes(deviceRefusalKind(err.code) ?? ''))
         ) {
           this.haltTokenReconnect('WsAcpTransport')
