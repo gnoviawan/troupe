@@ -1,5 +1,17 @@
 import type { Surface } from '../types'
-import { CHAT_SETTLED, click, css, DASHBOARD, label, openChat, press, see, step, type, wait } from './dsl'
+import {
+  CHAT_SETTLED,
+  click,
+  css,
+  DASHBOARD,
+  label,
+  openChat,
+  press,
+  see,
+  step,
+  type,
+  wait
+} from './dsl'
 
 const composer = click(css('[contenteditable="true"], textarea'))
 
