@@ -23,6 +23,28 @@ Parity matrix on the existing git surfaces (`--client rune-web --against react`)
 | git.history | needs-review | 88899 | 22284 |
 | git.commit-diff | needs-review | 502234 | 22284 |
 
+### Matrix steps added for these flows
+
+`git.changes` gained `c-select` (click README.md, Ctrl/Cmd-click notes.txt, check `2 selected`) and
+`git.history` gained `d-arrows` (press the newest row, ArrowDown, check `add utils`/`Parent`),
+`e-parent` (press the Parent link, check `initial commit`/`3 files changed`) and `f-copy` (Copy hash,
+check `Copied`). Every action and check passed in both clients (`ref[] cand[]`):
+
+| Surface | Status | Max exact px | Max perceptual px |
+| --- | --- | ---: | ---: |
+| git.changes | needs-review | 509877 | 16133 |
+| git.history | needs-review | 109152 | 23657 |
+
+`matrix-git-changes-c-select.png`, `matrix-git-history-d-arrows.png`, `-e-parent.png` and
+`-f-copy.png` are those steps, React left and Rune right. The large exact count on `git.changes`
+is the diff view the first click opens (Rune's diff layout differs, as before this PR).
+
+Rune build note: this run used the `troupe-web` artifact of `d1f69b6`. Rune builds after the
+merge of `dev` (which brought #2499, Rune's own device-key sign-in) do not reach the launcher in
+this harness ("the mirror never showed What should we do in alpha?"), with a troupe-server built
+from the same tree. That is outside this PR; the steps above exercise no code changed since
+`d1f69b6` except the detail-pane lookup, which the unit test covers.
+
 `matrix-git-history-{react,rune}.png` is the History tab step: Copy hash, the Copy full hash
 icon and the Parent link now match. The remaining differences predate this change: the
 History toolbar's title and detail toggle, the date format in the detail pane, the
