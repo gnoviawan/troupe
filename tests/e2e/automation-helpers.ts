@@ -4,13 +4,16 @@ import { join } from 'node:path'
 import type { Page } from 'playwright/test'
 import { expect, request } from 'playwright/test'
 import { E2E_BASE_URL, E2E_TOKEN, storeKey, wsRequest } from './helpers'
+import { selectProject } from './ui'
 
 /** Shared by the automation canvas specs: an empty automation in a fresh project, and sign-in. */
 
 export const AUTH = { Authorization: `Bearer ${E2E_TOKEN}`, 'content-type': 'application/json' }
 
 /** Registers a project, creates an empty automation in it, and makes it the active project. */
-export async function freshAutomation(name: string): Promise<{ projectId: string; id: string }> {
+export async function freshAutomation(
+  name: string
+): Promise<{ project: string; projectId: string; id: string }> {
   const root = process.env.E2E_WORKSPACE_ROOT
   if (!root) throw new Error('E2E_WORKSPACE_ROOT not set (global-setup)')
   const project = `proj-canvas-${randomUUID().slice(0, 8)}`
@@ -35,13 +38,17 @@ export async function freshAutomation(name: string): Promise<{ projectId: string
       key: storeKey('active-project'),
       value: { _version: 1, data: projectId }
     })
-    return { projectId, id }
+    return { project, projectId, id }
   } finally {
     await api.dispose()
   }
 }
 
-export async function signIn(page: Page): Promise<void> {
+export async function signIn(
+  page: Page,
+  project?: string,
+  options?: { mobile?: boolean }
+): Promise<void> {
   await page.goto(`${E2E_BASE_URL}/#token=${E2E_TOKEN}`)
   await page.waitForFunction(
     (token) => localStorage.getItem('termul.webAuthToken') === token,
@@ -49,4 +56,21 @@ export async function signIn(page: Page): Promise<void> {
     { timeout: 60_000 }
   )
   await page.goto(`${E2E_BASE_URL}/#/`)
+  if (!project) return
+  if (options?.mobile) {
+    const switcher = page.getByRole('button', { name: /, switch project$/ })
+    await expect(switcher).toBeVisible()
+    const current = (await switcher.getAttribute('aria-label')) ?? ''
+    if (!current.startsWith(`${project},`) && !current.startsWith(`${project} `)) {
+      await switcher.tap()
+      const sheet = page.getByRole('dialog', { name: 'Projects' })
+      await expect(sheet).toBeVisible()
+      await sheet.getByRole('button', { name: project, exact: true }).tap()
+      await expect(
+        page.getByRole('button', { name: new RegExp(`^${project}(?:\\s|·|,).*switch project$`) })
+      ).toBeVisible()
+    }
+    return
+  }
+  await selectProject(page, project)
 }

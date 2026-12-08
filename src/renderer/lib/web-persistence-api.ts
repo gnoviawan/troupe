@@ -84,6 +84,7 @@ interface PendingDebounceEntry {
 export class WebStoreSocket {
   private socket: WebSocket | null = null
   private authed = false
+  private _authenticatedDeviceId: string | null = null
   private challengeHostId: string | null = null
   private connecting: Promise<void> | null = null
   /**
@@ -120,6 +121,10 @@ export class WebStoreSocket {
     this.wsUrl =
       opts?.url ?? (typeof window !== 'undefined' ? resolveWsUrl() : 'ws://127.0.0.1:8080/ws')
     this.wsCtor = opts?.WebSocketImpl ?? WebSocket
+  }
+
+  get authenticatedDeviceId(): string | null {
+    return this._authenticatedDeviceId
   }
 
   async connect(): Promise<void> {
@@ -185,6 +190,7 @@ export class WebStoreSocket {
       const ws = new this.wsCtor(this.wsUrl)
       this.socket = ws
       this.authed = false
+      this._authenticatedDeviceId = null
       this.challengeHostId = null
       const challengeWaiter = new SocketChallengeWaiter()
       const acceptChallenge = (payload: unknown) => {
@@ -259,6 +265,7 @@ export class WebStoreSocket {
         this.stopKeepAlive()
         this.socket = null
         this.authed = false
+        this._authenticatedDeviceId = null
         this.challengeHostId = null
         if (ev?.code === HOST_GOING_AWAY_CLOSE_CODE) this.hostOffline = true
         this.rejectAll({ code: 'WS_ERROR', message: 'WebSocket closed' })
@@ -309,7 +316,8 @@ export class WebStoreSocket {
     return new Promise<void>((resolve, reject) => {
       const sendAuthenticate = (
         payload: Record<string, unknown>,
-        signedHostId: string | null
+        signedHostId: string | null,
+        signedDeviceId: string | null = null
       ): void => {
         if (this.socket !== ws) {
           reject({ code: 'WS_ERROR', message: 'WebSocket closed' })
@@ -319,9 +327,10 @@ export class WebStoreSocket {
         const frame: WsRequest = { id, type: 'authenticate', payload }
         this.pending.set(id, {
           resolve: (reply) => {
-            const approval = (reply as { device?: { approval?: unknown } } | undefined)?.device
-              ?.approval
-            if (signedHostId && approval === 'pending') {
+            const replyDevice = (
+              reply as { device?: { id?: unknown; approval?: unknown } } | undefined
+            )?.device
+            if (signedHostId && replyDevice?.approval === 'pending') {
               flagDeviceWaiting()
               try {
                 ws.close()
@@ -363,6 +372,10 @@ export class WebStoreSocket {
               reject(err)
               return
             }
+            this._authenticatedDeviceId =
+              typeof replyDevice?.id === 'string' && replyDevice.id.length > 0
+                ? replyDevice.id
+                : (signedDeviceId ?? this.deviceId ?? getDeviceId())
             this.authed = true
             void recordDeviceChannelMigration(signedHostId, 'ws')
             resolve()
@@ -404,7 +417,8 @@ export class WebStoreSocket {
             if (challenge) {
               const signed = await buildDeviceCredentialPayload(challenge)
               if (signed) {
-                sendAuthenticate(signed, challenge.hostId)
+                const signedDeviceId = typeof signed.deviceId === 'string' ? signed.deviceId : null
+                sendAuthenticate(signed, challenge.hostId, signedDeviceId)
                 return
               }
             }
@@ -550,7 +564,18 @@ export function createWebPersistenceApi(opts?: {
   const chains = new Map<string, Promise<unknown>>()
 
   const ok = (): IpcResult<void> => ({ success: true, data: undefined })
-  const deviceId = (): string => opts?.deviceId ?? getDeviceId()
+  const deviceId = (): string => opts?.deviceId ?? socket.authenticatedDeviceId ?? getDeviceId()
+
+  async function resolveHostKey(logicalKey: string): Promise<IpcResult<string>> {
+    if (scopeOf(logicalKey) !== 'device' || opts?.deviceId || !canUseDeviceSession()) {
+      return { success: true, data: scopedKey(logicalKey, deviceId()) }
+    }
+    if (!socket.authenticatedDeviceId) {
+      const connected = await toResult(() => socket.connect())
+      if (!connected.success) return connected
+    }
+    return { success: true, data: scopedKey(logicalKey, deviceId()) }
+  }
 
   async function toResult<T>(op: () => Promise<T>): Promise<IpcResult<T>> {
     try {
@@ -565,30 +590,30 @@ export function createWebPersistenceApi(opts?: {
     }
   }
 
-  /** Runs `op` after every earlier operation on the same host key settled. */
-  function serialized<T>(hostKey: string, op: () => Promise<T>): Promise<T> {
-    const prev = chains.get(hostKey) ?? Promise.resolve()
+  /** Runs `op` after every earlier operation on the same logical key settled. */
+  function serialized<T>(key: string, op: () => Promise<T>): Promise<T> {
+    const prev = chains.get(key) ?? Promise.resolve()
     const run = prev.then(op, op)
     const tail = run.then(
       () => undefined,
       () => undefined
     )
-    chains.set(hostKey, tail)
+    chains.set(key, tail)
     void tail.then(() => {
-      if (chains.get(hostKey) === tail) chains.delete(hostKey)
+      if (chains.get(key) === tail) chains.delete(key)
     })
     return run
   }
 
   /** Why a write/delete to this key must not be sent, or null when it may go. */
-  function blockedWrite(logicalKey: string, hostKey: string): IpcResult<never> | null {
-    if (unhydrated.has(hostKey)) {
+  function blockedWrite(logicalKey: string): IpcResult<never> | null {
+    if (unhydrated.has(logicalKey)) {
       return failure(
         'STORE_NOT_HYDRATED',
         `Refusing to write ${logicalKey}: its last read failed, so the stored value is unknown`
       )
     }
-    if (scopeOf(logicalKey) !== 'device' && !revisions.has(hostKey)) {
+    if (scopeOf(logicalKey) !== 'device' && !revisions.has(logicalKey)) {
       return failure(
         'STORE_BASE_REQUIRED',
         `Refusing to write ${logicalKey}: shared key was never read in this page`
@@ -630,22 +655,27 @@ export function createWebPersistenceApi(opts?: {
   }
 
   async function readRaw<T>(logicalKey: string): Promise<IpcResult<StampedValue<T>>> {
-    const hostKey = scopedKey(logicalKey, deviceId())
-    return serialized(hostKey, async () => {
+    return serialized(logicalKey, async () => {
+      const resolved = await resolveHostKey(logicalKey)
+      if (!resolved.success) {
+        unhydrated.add(logicalKey)
+        return resolved
+      }
+      const hostKey = resolved.data
       const result = await toResult(() =>
         socket.request<StoreReadReply>('store_read', { key: hostKey })
       )
       if (!result.success) {
-        unhydrated.add(hostKey)
+        unhydrated.add(logicalKey)
         watchTracker.readFailed(hostKey)
         return result
       }
       const reply = result.data
       const revision = typeof reply?.revision === 'number' ? reply.revision : 0
       const raw = reply?.value ?? null
-      unhydrated.delete(hostKey)
-      revisions.set(hostKey, raw === null ? 0 : revision)
-      if (scopeOf(logicalKey) === 'sharedCas') casValues.set(hostKey, raw)
+      unhydrated.delete(logicalKey)
+      revisions.set(logicalKey, raw === null ? 0 : revision)
+      if (scopeOf(logicalKey) === 'sharedCas') casValues.set(logicalKey, raw)
       watchTracker.read(
         hostKey,
         raw === null ? { exists: false } : { exists: true, data: unwrap(raw) }
@@ -712,7 +742,6 @@ export function createWebPersistenceApi(opts?: {
     data: T,
     writeOpts?: PersistenceWriteOpts
   ): Promise<IpcResult<void>> {
-    const hostKey = scopedKey(logicalKey, deviceId())
     const scope = scopeOf(logicalKey)
     const wrapped: StoredValue<T> = { _version: CURRENT_VERSION, data }
     const size = storedValueBytes(data)
@@ -724,18 +753,21 @@ export function createWebPersistenceApi(opts?: {
         )
       )
     }
-    return serialized(hostKey, async () => {
-      const blocked = blockedWrite(logicalKey, hostKey)
+    return serialized(logicalKey, async () => {
+      const blocked = blockedWrite(logicalKey)
       if (blocked) return blocked
+      const resolved = await resolveHostKey(logicalKey)
+      if (!resolved.success) return resolved
+      const hostKey = resolved.data
       const payload: Record<string, unknown> = { key: hostKey, value: wrapped }
       let intent = ''
       let kind = ''
       if (scope === 'sharedLww') {
-        payload.baseRevision = revisions.get(hostKey) ?? 0
+        payload.baseRevision = revisions.get(logicalKey) ?? 0
       } else if (scope === 'sharedCas') {
         const expected =
           writeOpts?.expected === undefined
-            ? (casValues.get(hostKey) ?? null)
+            ? (casValues.get(logicalKey) ?? null)
             : writeOpts.expected === null
               ? null
               : ({
@@ -764,8 +796,8 @@ export function createWebPersistenceApi(opts?: {
         exists: true,
         data: scope === 'device' || reply?.value === undefined ? data : unwrap(reply.value)
       })
-      if (typeof reply?.revision === 'number') revisions.set(hostKey, reply.revision)
-      if (scope === 'sharedCas') casValues.set(hostKey, reply?.value ?? wrapped)
+      if (typeof reply?.revision === 'number') revisions.set(logicalKey, reply.revision)
+      if (scope === 'sharedCas') casValues.set(logicalKey, reply?.value ?? wrapped)
       if (scope === 'sharedLww' && reply?.value !== undefined) {
         const changed =
           typeof reply.merged === 'boolean' ? reply.merged : !deepEqual(reply.value, wrapped)
@@ -780,18 +812,20 @@ export function createWebPersistenceApi(opts?: {
   }
 
   function attemptDelete(logicalKey: string): Promise<IpcResult<void>> {
-    const hostKey = scopedKey(logicalKey, deviceId())
     const scope = scopeOf(logicalKey)
-    return serialized(hostKey, async () => {
-      const blocked = blockedWrite(logicalKey, hostKey)
+    return serialized(logicalKey, async () => {
+      const blocked = blockedWrite(logicalKey)
       if (blocked) return blocked
+      const resolved = await resolveHostKey(logicalKey)
+      if (!resolved.success) return resolved
+      const hostKey = resolved.data
       const payload: Record<string, unknown> = { key: hostKey }
       let intent = ''
       let kind = ''
       if (scope === 'sharedLww') {
-        payload.baseRevision = revisions.get(hostKey) ?? 0
+        payload.baseRevision = revisions.get(logicalKey) ?? 0
       } else if (scope === 'sharedCas') {
-        const expected = casValues.get(hostKey) ?? null
+        const expected = casValues.get(logicalKey) ?? null
         kind = 'store_cas_delete'
         intent = `${hostKey}|${JSON.stringify(expected)}`
         payload.expected = expected
@@ -807,8 +841,8 @@ export function createWebPersistenceApi(opts?: {
       if (kind) settleCas(kind, intent, result)
       watchTracker.sendSettled(hostKey, result.success ? { exists: false } : null)
       if (!result.success) return result
-      if (scope !== 'device') revisions.set(hostKey, 0)
-      if (scope === 'sharedCas') casValues.set(hostKey, null)
+      if (scope !== 'device') revisions.set(logicalKey, 0)
+      if (scope === 'sharedCas') casValues.set(logicalKey, null)
       return ok()
     })
   }

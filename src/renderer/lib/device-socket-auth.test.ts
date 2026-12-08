@@ -43,7 +43,7 @@ import {
   isSharedTokenMigrated,
   setWebAuthToken
 } from './web-auth-token'
-import { WebStoreSocket } from './web-persistence-api'
+import { createWebPersistenceApi, WebStoreSocket } from './web-persistence-api'
 import { WebTerminalClient } from './web-terminal-api'
 
 function b64urlToBytes(value: string): Uint8Array {
@@ -516,5 +516,64 @@ describe('store and terminal socket device-credential authentication', () => {
     expect(isSharedTokenMigrated()).toBe(false)
     expect(window.localStorage.getItem('termul.webAuthToken')).toBe('compat-shared-token')
     expect(getWebAuthToken()).toBe('compat-shared-token')
+  })
+
+  it('scopes createWebPersistenceApi device keys to the signed v2 deviceId instead of localStorage deviceId', async () => {
+    await seedCredential('host-a', 'server-dev-uuid', 'store-cred-scope')
+    setActiveHostId('host-a')
+    window.localStorage.setItem('termul.deviceId', 'legacy-local-device')
+    MockAuthSocket.openFrames = [
+      {
+        type: 'authChallenge',
+        payload: {
+          version: 2,
+          hostId: 'host-a',
+          publicSpki: 'aG9zdC1zcGtp',
+          carrier: 'ws',
+          nonce: 'scope-nonce-1',
+          expiresAt: Date.now() + 30_000
+        }
+      }
+    ]
+    MockAuthSocket.replyFactory = (req) => {
+      if (req.type === 'authenticate') {
+        return {
+          id: req.id,
+          ok: true,
+          payload: {
+            version: 2,
+            host: { id: 'host-a', displayName: 'Host', publicSpki: 'aG9zdC1zcGtp', generation: 1 },
+            device: { id: 'server-dev-uuid', approval: 'approved', access: 'full-control' },
+            capabilities: { write: true, hostLocal: false }
+          }
+        }
+      }
+      if (req.type === 'store_read') {
+        return {
+          id: req.id,
+          ok: true,
+          payload: { value: { _version: 1, data: 'proj-1' }, revision: 1 }
+        }
+      }
+      return { id: req.id, ok: true, payload: { revision: 2 } }
+    }
+
+    const api = createWebPersistenceApi({
+      url: 'ws://test/ws',
+      WebSocketImpl: MockAuthSocket as unknown as typeof WebSocket
+    })
+    const readRes = await api.read<string>('active-project')
+    expect(readRes).toEqual({ success: true, data: 'proj-1' })
+    const writeRes = await api.write('active-project', 'proj-2')
+    expect(writeRes.success).toBe(true)
+    const delRes = await api.delete('active-project')
+    expect(delRes.success).toBe(true)
+
+    const storeFrames = MockAuthSocket.instances[0].sent.filter((f) => f.type.startsWith('store_'))
+    expect(storeFrames.map((f) => [f.type, f.payload.key])).toEqual([
+      ['store_read', 'device/server-dev-uuid/active-project'],
+      ['store_write', 'device/server-dev-uuid/active-project'],
+      ['store_delete', 'device/server-dev-uuid/active-project']
+    ])
   })
 })

@@ -86,8 +86,8 @@ test.describe('desktop browser', () => {
     page
   }, info) => {
     const name = `Canvas desktop ${randomUUID().slice(0, 4)}`
-    const { id } = await freshAutomation(name)
-    await signIn(page)
+    const { id, project } = await freshAutomation(name)
+    await signIn(page, project)
     await page.getByRole('button', { name: 'Automations' }).first().click()
     await page.getByRole('button', { name: new RegExp(name) }).click()
     await page.getByRole('button', { name: 'Edit', exact: true }).click()
@@ -184,8 +184,8 @@ test.describe('phone', () => {
     page
   }, info) => {
     const name = `Canvas phone ${randomUUID().slice(0, 4)}`
-    const { id } = await freshAutomation(name)
-    await signIn(page)
+    const { id, project } = await freshAutomation(name)
+    await signIn(page, project, { mobile: true })
     await page.getByRole('button', { name: 'Open menu' }).tap()
     await page
       .getByRole('dialog', { name: 'Troupe', exact: true })
