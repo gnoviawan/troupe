@@ -98,5 +98,5 @@ pub fn viewer<S: 'static>(
         .child(top)
         .child(area)
         .child(foot);
-    layer.push(shut.modal(body));
+    layer.push(shut.surface(body));
 }

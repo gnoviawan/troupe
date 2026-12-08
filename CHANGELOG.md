@@ -4,6 +4,44 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-07
+
+### Highlights
+
+- **Try Rune on stable.** Stable builds now offer the experimental Rune client under Settings → Experimental. Rune installs and updates itself from nightly builds, and you can switch back to the classic app at any time. (#2495)
+- **Browser on Windows.** The built-in browser now works when Troupe runs on Windows. (#2502)
+- **Remote access with paired devices.** Pair a phone or another computer with a one-time code. Each device gets its own signed session, and you can approve, list and revoke devices one at a time. Named tunnels and custom addresses survive restarts, and admins can turn remote access off or make it view-only. (#2409, #2410, #2411, #2415, #2434, #2439, #2453-#2459)
+- **Sub-agents that report back.** Send a sub-agent a follow-up, let it message or ask its orchestrator, wake the parent chat when it finishes, and run sub-agent tasks as a dependency graph. Each sub-agent profile has its own Mode. (#2196, #2197, #2198, #2206, #2248)
+- **Computer Use.** Agents can drive native desktop apps through the new host tools, with an indicator at the screen edge while they work. (#2203, thanks @naddrzz)
+- **Thread notes.** A notes panel for each thread, a minimap rail and @ note mentions. (#2312, thanks @julianromli)
+- **Troupe MCP for other AI apps.** Other AI apps can start and follow Troupe chats through Troupe MCP. (#2443, thanks @julianromli)
+- **Composer and chat.** ArrowUp and ArrowDown recall earlier prompts (#2225, thanks @jshsinaga). MCP tool calls show readable titles and icons, with pretty-printed JSON results (#2469). Answered questions stay on the chat row (#2477).
+- **GitHub tabs.** PR and issue tabs read like github.com. (#2329, thanks @julianromli)
+
+### Changes to know about
+
+- **macOS 13.3 (Ventura) or later is now required.** (#2491)
+
+### Fixes
+
+- Smooth chat scrolling at 60 fps and more, at the display's native refresh rate on macOS. (#2377, thanks @julianromli)
+- Antigravity starts on Windows and shows its sign-in link. (#2217, thanks @naddrzz)
+- Linux with NVIDIA on Wayland turns off the WebKitGTK DMABUF renderer automatically. (#2407, thanks @mannnrachman)
+- A macOS bundle still named "Termul Manager.app" is renamed to Troupe.app. (#2489, thanks @julianromli)
+- Session reopen finds its working directory after a worktree moves. (#2508)
+- A change to the default account reaches follower project chats. (#2513)
+
+### Known limitations
+
+- Rune is experimental and updates from nightly builds even on a stable install.
+- On Windows, the browser runs on a local debugging port, so other programs on the same machine can connect to it while Troupe is running. Linux and macOS use a private pipe instead. (#2504)
+
+### Contributors
+
+Thanks to @julianromli, @naddrzz, @mannnrachman, @dickyudhandika, @jshsinaga and @gnoviawan for their work in this release.
+
+**Full changelog:** https://github.com/gnoviawan/troupe/compare/v0.6.0...v0.7.0
+
 ## [0.6.0] - 2026-11-26
 
 ### Highlights

@@ -82,6 +82,23 @@ pub enum Reply {
     Upgrade,
 }
 
+/// How an operation is authenticated when the default gate classification is
+/// not the whole story.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Security {
+    /// Bearer-gated when `requires_token` says the route is gated, otherwise
+    /// public/self-authenticated exactly as the router classifies it.
+    Automatic,
+    /// Direct-loopback mutual HMAC-SHA256 device-control endpoint that also
+    /// serves the single-use challenge when called with only the client nonce;
+    /// the raw host-local credential is never transmitted.
+    HostLocalChallengeOrProof,
+    /// Mutual HMAC-SHA256 host-local challenge-response headers, independently
+    /// verified by the operation from a direct loopback peer; the raw
+    /// host-local credential is never transmitted.
+    HostLocal,
+}
+
 /// One documented operation: one method on one path.
 #[derive(Clone, Copy)]
 pub struct ApiRoute {
@@ -99,6 +116,7 @@ pub struct ApiRoute {
     /// `(status, description)` of refusals answered with a bare `{ error }`
     /// body instead of the envelope.
     pub errors: &'static [(&'static str, &'static str)],
+    pub security: Security,
 }
 
 fn reference<T: JsonSchema>(generator: &mut SchemaGenerator) -> Schema {
@@ -121,6 +139,7 @@ impl ApiRoute {
             body: None,
             reply: Reply::IpcEmpty,
             errors: &[],
+            security: Security::Automatic,
         }
     }
 
@@ -172,6 +191,21 @@ impl ApiRoute {
 
     pub const fn describe(mut self, description: &'static str) -> Self {
         self.description = Some(description);
+        self
+    }
+
+    /// Mark an operation that either issues a direct-loopback host-local
+    /// challenge (client nonce only) or verifies the mutual HMAC-SHA256 proof
+    /// headers instead of the remote bearer.
+    pub const fn host_local_challenge_or_proof(mut self) -> Self {
+        self.security = Security::HostLocalChallengeOrProof;
+        self
+    }
+
+    /// Mark an operation that independently requires the mutual HMAC-SHA256
+    /// host-local proof headers instead of the remote bearer.
+    pub const fn host_local(mut self) -> Self {
+        self.security = Security::HostLocal;
         self
     }
 

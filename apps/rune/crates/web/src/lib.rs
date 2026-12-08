@@ -1,7 +1,8 @@
 //! The Rune web client's wasm entry. The page is served by the Troupe server it talks to, so
 //! the server is the page's own origin. The device id and the web token live in `localStorage`
 //! under the React client's keys (`termul.deviceId`, `termul.webAuthToken`), so both clients
-//! sign in as the same device. A hash route that names no screen shows "Page not found".
+//! sign in as the same device. A hash route that names no screen shows "Page not found"; a
+//! chat route (`#/c/<sessionId>`) opens that chat.
 
 #![forbid(unsafe_code)]
 
@@ -66,6 +67,7 @@ mod page {
                 host_local: None,
             }),
             route,
+            hash,
         }
     }
 }

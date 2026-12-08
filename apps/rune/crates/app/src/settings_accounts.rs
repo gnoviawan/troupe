@@ -127,7 +127,8 @@ pub enum AccountsCall {
     /// The provider and the read's number (`Group::list_asked`).
     List(Provider, u64),
     Usage(Provider),
-    Default(Target),
+    /// `set_default_*_account` and the follower projects captured before the write.
+    Default(Target, Vec<String>),
     AutoSwitch(Provider),
     Rename(Target),
     Remove(Target),
@@ -262,10 +263,46 @@ impl State {
         self.accounts_ui.next_usage
     }
 
+    /// Projects that follow `p`'s default (no explicit project override) when the default changes.
+    fn follower_projects(&self, p: Provider, next_default: &str) -> Vec<String> {
+        let Some(snapshot) = self.account_group(p).snapshot.as_ref() else {
+            return Vec::new();
+        };
+        if snapshot["defaultAccountId"].as_str() == Some(next_default) {
+            return Vec::new();
+        }
+        self.projects
+            .store
+            .projects
+            .iter()
+            .filter(|project| model::settings::project_accounts::saved(Some(snapshot), &project.id).is_none())
+            .map(|project| project.id.clone())
+            .collect()
+    }
+
     pub(crate) fn accounts_make_default(&mut self, target: Target) {
         self.accounts_ui.menu = None;
-        log::info!("[settings.Accounts] {} make default", target.provider.id());
-        self.call(kind(target.provider, Act::Default), json!({ "accountId": target.id }), Pending::Accounts(AccountsCall::Default(target)));
+        let followers = self.follower_projects(target.provider, &target.id);
+        let config_id = model::settings::project_accounts::config_id(target.provider);
+        // Before the host write, as Project Settings does: a chat started while
+        // setDefault runs must not land on an agent of the old default Account.
+        for project_id in &followers {
+            self.acp_step(model::acp::Event::RenewAgentCredentials(
+                config_id.to_owned(),
+                project_id.clone(),
+            ));
+        }
+        log::info!(
+            "[settings.Accounts] {} make default ({} follower project{})",
+            target.provider.id(),
+            followers.len(),
+            if followers.len() == 1 { "" } else { "s" }
+        );
+        self.call(
+            kind(target.provider, Act::Default),
+            json!({ "accountId": target.id }),
+            Pending::Accounts(AccountsCall::Default(target, followers)),
+        );
     }
 
     /// The switch: on asks first through the risk warning; off saves at once.
@@ -360,10 +397,24 @@ impl State {
                     g.usage = reply["usage"].as_array().into_iter().flatten().filter_map(|u| Some((u["accountId"].as_str()?.to_owned(), u.clone()))).collect();
                 }
             }
-            AccountsCall::Default(target) => {
+            AccountsCall::Default(target, followers) => {
                 match result {
-                    Ok(_) => self.toasts.push(self.now, ToastKind::Success, format!("{} is now the default account", target.name), None),
-                    Err(e) => self.toasts.push(self.now, ToastKind::Error, "Could not change the default account", Some(&e.message)),
+                    Ok(_) => {
+                        log::info!(
+                            "[settings.Accounts] {} default changed; restarting chats of {} follower project{}",
+                            target.provider.id(),
+                            followers.len(),
+                            if followers.len() == 1 { "" } else { "s" }
+                        );
+                        for project_id in &followers {
+                            self.apply_project_account(target.provider, project_id);
+                        }
+                        self.toasts.push(self.now, ToastKind::Success, format!("{} is now the default account", target.name), None);
+                    }
+                    Err(e) => {
+                        log::warn!("[settings.Accounts] {} make default failed: {}", target.provider.id(), e.code);
+                        self.toasts.push(self.now, ToastKind::Error, "Could not change the default account", Some(&e.message));
+                    }
                 };
                 self.accounts_reload(target.provider);
             }

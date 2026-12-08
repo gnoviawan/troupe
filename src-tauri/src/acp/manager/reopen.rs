@@ -1,6 +1,17 @@
+use std::collections::HashSet;
+use std::path::Path;
+
 use super::*;
 
 use crate::acp::legacy_models::{resolve_models, WithLegacyModels};
+
+/// Maximum number of `session/list` pages scanned while looking up a session's
+/// relocated worktree directory after a cwd-mismatch error.
+const MAX_LIST_SESSIONS_PAGES: usize = 10;
+
+/// Maximum characters of a missing worktree path echoed in the user-facing
+/// error message.
+const MAX_MISSING_PATH_DISPLAY_CHARS: usize = 240;
 
 /// Option snapshot returned by a successful `session/load` or `session/resume`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -16,6 +27,11 @@ pub struct SessionReopenOutcome {
     /// the session live (`answer_reopen_of_held_session`). Host-only.
     #[serde(skip)]
     pub answered_by_host: bool,
+    /// When reopen recovered from a directory-mismatch error (issue #1976),
+    /// carries the validated directory that succeeded so callers can persist
+    /// it and update the launch recipe. Host-only.
+    #[serde(skip)]
+    pub recovered_cwd: Option<String>,
 }
 
 /// Whether a reopen outcome means the agent took the reopen's MCP list. A
@@ -42,6 +58,7 @@ fn reopen_outcome(
             models: resolved.models,
             config_options,
             answered_by_host: false,
+            recovered_cwd: None,
         },
         resolved.legacy_only,
     )
@@ -145,14 +162,321 @@ pub(super) fn answer_reopen_of_held_session(
             models: None,
             config_options: None,
             answered_by_host: true,
+            recovered_cwd: None,
         }),
     );
     true
 }
 
-/// Timed `session/load` / `session/resume`: preserve the option snapshot,
-/// record the session root, and track whether the model list is legacy-only
-/// (issue #822) on success.
+/// Parameters shared by a `session/load` or `session/resume` reopen attempt
+/// and its optional single-retry worktree cwd-mismatch recovery (issue #1976).
+pub(super) struct ReopenRequest<'a> {
+    pub op: &'a str,
+    pub session_id: &'a str,
+    pub cwd: &'a str,
+    pub additional_directories: &'a [PathBuf],
+    pub supports_session_list: bool,
+}
+
+/// Parsed directory-mismatch signal extracted from a raw ACP JSON-RPC error
+/// before [`acp_err_wire_string`] discards `error.data`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct CwdMismatch {
+    pub hinted_directory: Option<String>,
+}
+
+/// Classification of a candidate directory discovered after a cwd-mismatch
+/// error.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum RecoveredCwdDecision {
+    /// Validated directory in the same git repository as the failed `cwd`.
+    Valid(String),
+    /// The discovered directory no longer exists on disk (deleted worktree).
+    MissingOnDisk(String),
+    /// Rejected by a security or scope boundary; caller keeps the original error.
+    Rejected(&'static str),
+}
+
+/// Detect an agent-side directory mismatch (`InvalidParams` / `-32602` whose
+/// message reports `"does not belong to cwd"` or carries `error.data.directory`
+/// alongside a cwd/directory mismatch).
+pub(super) fn detect_cwd_mismatch(error: &agent_client_protocol::Error) -> Option<CwdMismatch> {
+    if error.code != agent_client_protocol::ErrorCode::InvalidParams {
+        return None;
+    }
+    let hinted_directory = error
+        .data
+        .as_ref()
+        .and_then(|data| data.get("directory"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|dir| !dir.is_empty())
+        .map(str::to_string);
+
+    let data_text = extract_error_data_text(error.data.as_ref());
+    let msg_lower = error.message.to_ascii_lowercase();
+    let data_lower = data_text
+        .as_deref()
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+
+    if msg_lower.contains("does not belong to cwd") || data_lower.contains("does not belong to cwd")
+    {
+        return Some(CwdMismatch { hinted_directory });
+    }
+
+    if hinted_directory.is_some()
+        && (has_directory_mismatch_context(&msg_lower)
+            || has_directory_mismatch_context(&data_lower)
+            || msg_lower.trim() == "invalid params")
+    {
+        return Some(CwdMismatch { hinted_directory });
+    }
+
+    None
+}
+
+fn extract_error_data_text(data: Option<&Value>) -> Option<String> {
+    let data = data?;
+    if let Some(text) = data.as_str() {
+        return Some(text.to_string());
+    }
+    for key in ["message", "details", "error", "reason"] {
+        if let Some(text) = data.get(key).and_then(Value::as_str) {
+            return Some(text.to_string());
+        }
+    }
+    None
+}
+
+fn has_directory_mismatch_context(lower: &str) -> bool {
+    lower.contains("cwd")
+        || lower.contains("directory")
+        || lower.contains("worktree")
+        || lower.contains("mismatch")
+}
+
+fn same_directory_path(left: &str, right: &str) -> bool {
+    if crate::worktree::worktree_path_key(left) == crate::worktree::worktree_path_key(right) {
+        return true;
+    }
+    match (std::fs::canonicalize(left), std::fs::canonicalize(right)) {
+        (Ok(canon_left), Ok(canon_right)) => {
+            let left_lossy = canon_left.to_string_lossy();
+            let left_plain = crate::path_validation::strip_verbatim_prefix(&left_lossy);
+            let right_lossy = canon_right.to_string_lossy();
+            let right_plain = crate::path_validation::strip_verbatim_prefix(&right_lossy);
+            crate::worktree::worktree_path_key(&left_plain)
+                == crate::worktree::worktree_path_key(&right_plain)
+        }
+        _ => false,
+    }
+}
+
+fn canonical_git_common_dir(dir: &str) -> Option<String> {
+    let raw = crate::worktree::git::run_git_env_success(
+        &["rev-parse", "--git-common-dir"],
+        Some(dir),
+        &[],
+    )
+    .ok()?;
+    if raw.is_empty() {
+        return None;
+    }
+    let common = Path::new(&raw);
+    let resolved = if common.is_absolute() {
+        common.to_path_buf()
+    } else {
+        Path::new(crate::path_validation::git_path(dir).as_ref()).join(common)
+    };
+    let canonical = std::fs::canonicalize(&resolved).ok()?;
+    let canonical_lossy = canonical.to_string_lossy();
+    let plain = crate::path_validation::strip_verbatim_prefix(&canonical_lossy);
+    Some(crate::worktree::worktree_path_key(&plain))
+}
+
+pub(super) async fn validate_recovered_cwd(
+    original_cwd: &str,
+    candidate_raw: &str,
+) -> RecoveredCwdDecision {
+    let candidate =
+        crate::path_validation::strip_verbatim_prefix(candidate_raw.trim()).into_owned();
+    if candidate.is_empty() || !Path::new(&candidate).is_absolute() {
+        return RecoveredCwdDecision::Rejected("empty_or_relative");
+    }
+    if Path::new(&candidate)
+        .components()
+        .any(|component| matches!(component, std::path::Component::ParentDir))
+    {
+        return RecoveredCwdDecision::Rejected("parent_dir_traversal");
+    }
+    if crate::acp::quick_chat::is_quick_chat_path(original_cwd)
+        || crate::acp::quick_chat::listing_decision(&candidate)
+            != crate::acp::quick_chat::ListingDecision::NotQuick
+        || crate::acp::quick_chat::is_quick_chat_path(&candidate)
+    {
+        return RecoveredCwdDecision::Rejected("quick_chat_reserved");
+    }
+    if same_directory_path(original_cwd, &candidate) {
+        return RecoveredCwdDecision::Rejected("same_directory");
+    }
+
+    let orig = original_cwd.to_string();
+    let cand = candidate.clone();
+    match tokio::task::spawn_blocking(move || {
+        let is_dir = std::fs::metadata(&cand)
+            .map(|meta| meta.is_dir())
+            .unwrap_or(false);
+        if !is_dir {
+            return RecoveredCwdDecision::MissingOnDisk(cand);
+        }
+        match (
+            canonical_git_common_dir(&orig),
+            canonical_git_common_dir(&cand),
+        ) {
+            (Some(orig_common), Some(cand_common)) if orig_common == cand_common => {
+                RecoveredCwdDecision::Valid(cand)
+            }
+            _ => RecoveredCwdDecision::Rejected("outside_git_repository"),
+        }
+    })
+    .await
+    {
+        Ok(decision) => decision,
+        Err(_) => RecoveredCwdDecision::Rejected("validation_task_failed"),
+    }
+}
+
+fn missing_worktree_error(path: &str) -> String {
+    let safe_path: String = path
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(MAX_MISSING_PATH_DISPLAY_CHARS)
+        .collect();
+    format!(
+        "Cannot resume this chat: its worktree directory no longer exists on disk ({safe_path})."
+    )
+}
+
+fn recompute_additional_directories(
+    additional_directories: &[PathBuf],
+    new_cwd: &str,
+) -> Vec<PathBuf> {
+    additional_directories
+        .iter()
+        .filter(|dir| !same_directory_path(&dir.to_string_lossy(), new_cwd))
+        .cloned()
+        .collect()
+}
+
+fn record_reopen_state(
+    req_state: &Mutex<DriverState>,
+    session_id: &str,
+    cwd: &str,
+    outcome: &SessionReopenOutcome,
+    legacy_only: bool,
+) {
+    let mut state = req_state.lock();
+    state.set_session_root(session_id.to_string(), PathBuf::from(cwd));
+    if let (true, Some(models)) = (legacy_only, outcome.models.clone()) {
+        state.mark_legacy_models(session_id.to_string(), models);
+    } else {
+        state.clear_legacy_models(session_id);
+    }
+}
+
+async fn discover_session_cwd_via_list<ListFn, ListFut>(
+    session_id: &str,
+    timeout: Duration,
+    list_sessions: &mut ListFn,
+) -> Option<String>
+where
+    ListFn: FnMut(Option<String>) -> ListFut,
+    ListFut: Future<Output = Result<ListSessionsResponse, agent_client_protocol::Error>>,
+{
+    let deadline = tokio::time::Instant::now() + timeout;
+    let mut cursor: Option<String> = None;
+    let mut seen_cursors: HashSet<String> = HashSet::new();
+
+    for page in 0..MAX_LIST_SESSIONS_PAGES {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            log::warn!(
+                "[acp] session {} session/list fallback timed out before page {}",
+                crate::logging::redact_session_id(session_id),
+                page + 1
+            );
+            return None;
+        }
+        match tokio::time::timeout(remaining, list_sessions(cursor.clone())).await {
+            Ok(Ok(response)) => {
+                if let Some(info) = response
+                    .sessions
+                    .iter()
+                    .find(|info| info.session_id.0.as_ref() == session_id)
+                {
+                    let cwd = info.cwd.to_string_lossy().trim().to_string();
+                    if !cwd.is_empty() {
+                        return Some(cwd);
+                    }
+                    return None;
+                }
+                match response.next_cursor {
+                    Some(next) if !next.is_empty() && seen_cursors.insert(next.clone()) => {
+                        cursor = Some(next);
+                    }
+                    _ => break,
+                }
+            }
+            Ok(Err(error)) => {
+                log::warn!(
+                    "[acp] session {} session/list fallback failed on page {}: {}",
+                    crate::logging::redact_session_id(session_id),
+                    page + 1,
+                    acp_err_wire_string(error)
+                );
+                return None;
+            }
+            Err(_) => {
+                log::warn!(
+                    "[acp] session {} session/list fallback timed out on page {}",
+                    crate::logging::redact_session_id(session_id),
+                    page + 1
+                );
+                return None;
+            }
+        }
+    }
+    None
+}
+
+/// Timed `session/load` / `session/resume` with single-retry worktree
+/// directory-mismatch recovery (issue #1976).
+pub(super) async fn run_session_reopen_with_recovery<ReopenFn, ReopenFut, T>(
+    req: ReopenRequest<'_>,
+    cx: &ConnectionTo<Agent>,
+    req_state: &Mutex<DriverState>,
+    send_reopen: ReopenFn,
+) -> Result<SessionReopenOutcome, String>
+where
+    ReopenFn: FnMut(String, Vec<PathBuf>) -> ReopenFut,
+    ReopenFut: Future<Output = Result<T, agent_client_protocol::Error>>,
+    T: IntoSessionReopenOutcome,
+{
+    run_session_reopen_with(req, req_state, send_reopen, |cursor| {
+        let mut list_req = agent_client_protocol::schema::v1::ListSessionsRequest::new();
+        if let Some(cursor) = cursor {
+            list_req = list_req.cursor(cursor);
+        }
+        let cx = cx.clone();
+        async move { cx.send_request(list_req).block_task().await }
+    })
+    .await
+}
+
+/// Single-future test helper preserving the pre-#1976 `run_session_reopen`
+/// signature used by existing unit tests in `manager/tests.rs`.
+#[cfg(test)]
 pub(super) async fn run_session_reopen<Fut, T>(
     op: &str,
     session_id: &str,
@@ -164,32 +488,160 @@ where
     Fut: Future<Output = Result<T, agent_client_protocol::Error>>,
     T: IntoSessionReopenOutcome,
 {
+    let mut request = Some(request);
+    run_session_reopen_with(
+        ReopenRequest {
+            op,
+            session_id,
+            cwd,
+            additional_directories: &[],
+            supports_session_list: false,
+        },
+        req_state,
+        |_cwd, _dirs| {
+            request
+                .take()
+                .expect("single-future test helper called at most once")
+        },
+        |_cursor| async { Ok(ListSessionsResponse::new(vec![])) },
+    )
+    .await
+}
+
+/// Testable core of [`run_session_reopen_with_recovery`]: runs the initial
+/// reopen attempt, detects directory-mismatch errors before `error.data` is
+/// stripped, discovers and validates the relocated worktree directory, and
+/// retries once.
+pub(super) async fn run_session_reopen_with<ReopenFn, ReopenFut, ListFn, ListFut, T>(
+    req: ReopenRequest<'_>,
+    req_state: &Mutex<DriverState>,
+    mut send_reopen: ReopenFn,
+    mut list_sessions: ListFn,
+) -> Result<SessionReopenOutcome, String>
+where
+    ReopenFn: FnMut(String, Vec<PathBuf>) -> ReopenFut,
+    ReopenFut: Future<Output = Result<T, agent_client_protocol::Error>>,
+    ListFn: FnMut(Option<String>) -> ListFut,
+    ListFut: Future<Output = Result<ListSessionsResponse, agent_client_protocol::Error>>,
+    T: IntoSessionReopenOutcome,
+{
     let timeout = session_reopen_timeout();
-    let outcome = tokio::time::timeout(timeout, request).await;
-    let result = match outcome {
-        Ok(result) => result
-            .map(IntoSessionReopenOutcome::into_session_reopen_outcome)
-            .map_err(acp_err_wire_string),
+    let first_attempt = tokio::time::timeout(
+        timeout,
+        send_reopen(req.cwd.to_string(), req.additional_directories.to_vec()),
+    )
+    .await;
+
+    let raw_error = match first_attempt {
+        Ok(Ok(response)) => {
+            let (outcome, legacy_only) = response.into_session_reopen_outcome();
+            record_reopen_state(req_state, req.session_id, req.cwd, &outcome, legacy_only);
+            return Ok(outcome);
+        }
+        Ok(Err(error)) => error,
         Err(_) => {
             log::warn!(
-                "[acp] session {} {op} timed out after {timeout:?}; \
+                "[acp] session {} {} timed out after {timeout:?}; \
                  check agent stderr in RUST_LOG=debug",
-                crate::logging::redact_session_id(session_id)
+                crate::logging::redact_session_id(req.session_id),
+                req.op
             );
-            Err(format!("{op} timed out after {timeout:?}"))
+            return Err(format!("{} timed out after {timeout:?}", req.op));
         }
     };
-    match result {
-        Ok((outcome, legacy_only)) => {
-            let mut state = req_state.lock();
-            state.set_session_root(session_id.to_string(), PathBuf::from(cwd));
-            if let (true, Some(models)) = (legacy_only, outcome.models.clone()) {
-                state.mark_legacy_models(session_id.to_string(), models);
-            } else {
-                state.clear_legacy_models(session_id);
+
+    let Some(mismatch) = detect_cwd_mismatch(&raw_error) else {
+        return Err(acp_err_wire_string(raw_error));
+    };
+    let original_wire_error = acp_err_wire_string(raw_error);
+    let redacted = crate::logging::redact_session_id(req.session_id);
+
+    let (candidate, source) = if let Some(dir) = mismatch.hinted_directory {
+        (dir, "error_data")
+    } else if req.supports_session_list {
+        match discover_session_cwd_via_list(req.session_id, timeout, &mut list_sessions).await {
+            Some(dir) => (dir, "session_list"),
+            None => {
+                log::warn!(
+                    "[acp] session {redacted} {} cwd mismatch recovery failed: \
+                     session not found via session/list",
+                    req.op
+                );
+                return Err(original_wire_error);
             }
+        }
+    } else {
+        log::warn!(
+            "[acp] session {redacted} {} cwd mismatch recovery skipped: \
+             no directory hint and session/list unsupported",
+            req.op
+        );
+        return Err(original_wire_error);
+    };
+
+    let recovered_cwd = match validate_recovered_cwd(req.cwd, &candidate).await {
+        RecoveredCwdDecision::Valid(path) => path,
+        RecoveredCwdDecision::MissingOnDisk(missing_path) => {
+            log::warn!(
+                "[acp] session {redacted} {} cwd mismatch recovery aborted: \
+                 worktree directory missing on disk (source={source})",
+                req.op
+            );
+            return Err(missing_worktree_error(&missing_path));
+        }
+        RecoveredCwdDecision::Rejected(reason) => {
+            log::warn!(
+                "[acp] session {redacted} {} cwd mismatch recovery rejected \
+                 reason={reason} source={source}",
+                req.op
+            );
+            return Err(original_wire_error);
+        }
+    };
+
+    log::info!(
+        "[acp] session {redacted} {} retrying once after cwd mismatch (source={source})",
+        req.op
+    );
+    let retry_dirs = recompute_additional_directories(req.additional_directories, &recovered_cwd);
+    let retry_attempt =
+        tokio::time::timeout(timeout, send_reopen(recovered_cwd.clone(), retry_dirs)).await;
+
+    match retry_attempt {
+        Ok(Ok(response)) => {
+            let (mut outcome, legacy_only) = response.into_session_reopen_outcome();
+            outcome.recovered_cwd = Some(recovered_cwd.clone());
+            record_reopen_state(
+                req_state,
+                req.session_id,
+                &recovered_cwd,
+                &outcome,
+                legacy_only,
+            );
+            log::info!(
+                "[acp] session {redacted} {} recovered after cwd mismatch (source={source})",
+                req.op
+            );
             Ok(outcome)
         }
-        Err(error) => Err(error),
+        Ok(Err(retry_error)) => {
+            let wire = acp_err_wire_string(retry_error);
+            log::warn!(
+                "[acp] session {redacted} {} retry after cwd mismatch failed: {wire}",
+                req.op
+            );
+            Err(wire)
+        }
+        Err(_) => {
+            log::warn!(
+                "[acp] session {redacted} {} retry after cwd mismatch timed out after {timeout:?}",
+                req.op
+            );
+            Err(format!("{} timed out after {timeout:?}", req.op))
+        }
     }
 }
+
+#[cfg(test)]
+#[path = "reopen_tests.rs"]
+mod tests;

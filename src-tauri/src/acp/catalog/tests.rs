@@ -717,14 +717,14 @@ fn bundled_opencode_follows_the_canonical_registry_release() {
         .find(|agent| agent.id == "opencode")
         .expect("bundled opencode");
     assert_eq!(opencode.name, "OpenCode");
-    assert_eq!(opencode.version, "2.3.2");
+    assert_eq!(opencode.version, "2.4.5");
     assert!(agents.iter().all(|agent| agent.id != "opencode-v2"));
     let linux = &opencode.distribution["binary"]["linux-x86_64"];
     assert_eq!(linux["cmd"], "./opencode");
     assert!(linux["archive"]
         .as_str()
         .unwrap()
-        .starts_with("https://github.com/anomalyco/opencode/releases/download/v2.3.2/"));
+        .starts_with("https://github.com/anomalyco/opencode/releases/download/v2.4.5/"));
     assert_eq!(
         opencode.distribution["binary"]["windows-x86_64"]["cmd"],
         "./opencode.exe"

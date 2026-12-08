@@ -6,12 +6,14 @@
 //! cannot redeem it later.
 
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
 use sha2::{Digest, Sha256};
 
+use crate::web::capabilities::{write_decision_with_policy, WriteFlags};
 use crate::web::host_policy::RemotePolicy;
 use crate::web::ws::{Outbound, OutboundSender, SequencedEvent};
 
@@ -412,7 +414,9 @@ impl RemoteAuth {
         public_spki: &str,
         name: Option<&str>,
         platform: Option<&str>,
-        peer: &str,
+        rate_peer: &str,
+        write_peer: SocketAddr,
+        write_flags: WriteFlags,
         now: u64,
         policy: RemotePolicy,
     ) -> Result<PairingRedemption, Error> {
@@ -424,7 +428,7 @@ impl RemoteAuth {
         let mut registry = self.registry.write();
         let mut pairing = self.pairing.lock();
         pairing.prune(now);
-        if !pairing.admit_attempt(peer, now) {
+        if !pairing.admit_attempt(rate_peer, now) {
             return Err(Error::RateLimited);
         }
         let hash = secret_hash(code);
@@ -508,7 +512,17 @@ impl RemoteAuth {
             return Err(Error::PendingLimit);
         }
 
-        let access = if policy.forces_view_only() { Access::ViewOnly } else { entry.access.clone() };
+        let access = match &entry.access {
+            Access::ViewOnly => Access::ViewOnly,
+            Access::FullControl => {
+                if write_decision_with_policy(write_peer, write_flags, policy, false).is_allowed() {
+                    Access::FullControl
+                } else {
+                    log::info!("Remote pairing grant capped to view-only by write policy");
+                    Access::ViewOnly
+                }
+            }
+        };
         let credential = super::registry::Credential::generate().map_err(|_| Error::Unavailable)?;
         let approval_code = if registry.require_approval { Some(six_digits()?) } else { None };
         let approval_code_hash = approval_code.as_deref().map(super::devices::approval_code_hash);

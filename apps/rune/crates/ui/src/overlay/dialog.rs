@@ -130,7 +130,7 @@ impl Dialog {
             );
             panel = panel.child(row().key("corner").absolute(0.0, 17.0).w_full().pr(17.0).justify_end().child(button));
         }
-        let panel = close.modal(shadows(panel, &t.shadows.elevation_lg));
+        let panel = close.surface(shadows(panel, &t.shadows.elevation_lg));
         layer.push(scrim(format!("{}-scrim", self.key), c.overlay.alpha(wash)));
         layer.push(col().key(format!("{}-layer", self.key)).absolute(0.0, 0.0).w_full().h_full().padding(16.0).center().child(panel));
     }
@@ -297,7 +297,7 @@ impl ConfirmDialog {
             .clip_rounded(8.0)
             .child(lead)
             .child(footer);
-        let card = cancel.modal(shadows(card, &t.shadows.elevation_2xl));
+        let card = cancel.surface(shadows(card, &t.shadows.elevation_2xl));
         layer.push(scrim(format!("{}-scrim", self.key), c.overlay.alpha(0.6)).backdrop_blur(4.0));
         layer.push(col().key(format!("{}-layer", self.key)).absolute(0.0, 0.0).w_full().h_full().padding(16.0).center().child(card));
     }

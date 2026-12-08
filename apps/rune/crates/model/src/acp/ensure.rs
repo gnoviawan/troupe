@@ -146,8 +146,8 @@ impl State {
     }
 
     /// A config's credential epoch for a Project (0 until renewed).
-    #[cfg(test)]
-    pub(crate) fn credential_epoch(&self, config_id: &str, project_id: &str) -> u64 {
+    #[must_use]
+    pub fn credential_epoch(&self, config_id: &str, project_id: &str) -> u64 {
         self.book.ensure.credential_epochs.get(&format!("{config_id}\0{project_id}")).copied().unwrap_or_default()
     }
 

@@ -516,6 +516,7 @@ async fn session_resume_reopen_preserves_omitted_fields() {
             models: None,
             config_options: None,
             answered_by_host: false,
+            recovered_cwd: None,
         }
     );
     assert_eq!(
@@ -3273,6 +3274,7 @@ async fn a_reopen_the_host_answered_keeps_the_live_token_and_plan_cache() {
                         models: None,
                         config_options: None,
                         answered_by_host: true,
+                        recovered_cwd: None,
                     }));
                 }
                 _ => {}

@@ -9,7 +9,46 @@ use crate::acp::legacy_models::{
 };
 use agent_client_protocol::schema::v1::PromptResponse;
 
+use crate::acp::provider_errors::is_oauth_refresh_lock_error;
 use crate::acp::session::PendingElicitation;
+
+/// Delay before resending a prompt the agent rejected with the transient
+/// cross-process OAuth refresh lock error (issue #1471). 10 s gives the winning
+/// process time to finish its refresh (observed ~40 s) while the losing turn
+/// keeps its single-flight admission.
+const OAUTH_LOCK_RETRY_DELAY: Duration = Duration::from_secs(10);
+/// Total time a prompt keeps retrying the OAuth refresh lock error. Covers the
+/// winner's refresh (~40 s observed) and Claude's 60 s stale-lock reclaim with
+/// margin; past it the turn fails with the agent's own wording.
+const OAUTH_LOCK_RETRY_BUDGET: Duration = Duration::from_secs(90);
+
+/// Test override for `(retry_delay, retry_budget)`: real-loop tests shrink the
+/// retry cadence and budget so recovery, exhaustion, and cancel tests finish in
+/// milliseconds. `None` (the default everywhere outside tests) keeps the
+/// production timings.
+#[cfg(test)]
+static OAUTH_LOCK_RETRY_OVERRIDE: std::sync::LazyLock<
+    parking_lot::Mutex<Option<(Duration, Duration)>>,
+> = std::sync::LazyLock::new(|| parking_lot::Mutex::new(None));
+
+fn oauth_lock_retry_policy() -> (Duration, Duration) {
+    #[cfg(test)]
+    {
+        OAUTH_LOCK_RETRY_OVERRIDE
+            .lock()
+            .unwrap_or((OAUTH_LOCK_RETRY_DELAY, OAUTH_LOCK_RETRY_BUDGET))
+    }
+    #[cfg(not(test))]
+    {
+        (OAUTH_LOCK_RETRY_DELAY, OAUTH_LOCK_RETRY_BUDGET)
+    }
+}
+
+/// Set the in-process OAuth-lock retry `(delay, budget)` override (test-only).
+#[cfg(test)]
+pub(super) fn set_oauth_lock_retry_override(policy: Option<(Duration, Duration)>) {
+    *OAUTH_LOCK_RETRY_OVERRIDE.lock() = policy;
+}
 
 /// The agent driver's main loop: complete `initialize`, then service commands
 /// until shutdown. Runs concurrently with the connection's dispatch actors.
@@ -48,7 +87,7 @@ pub(super) async fn run_command_loop(
     };
     let init_outcome =
         tokio::time::timeout(profile.init_timeout, cx.send_request(init_message).block_task()).await;
-    let (supports_session_close, api_key_shapes) = match init_outcome {
+    let (supports_session_close, supports_session_list, api_key_shapes) = match init_outcome {
         Ok(Ok(value)) => {
             let response: InitializeResponse = match serde_json::from_value(value) {
                 Ok(response) => response,
@@ -79,13 +118,14 @@ pub(super) async fn run_command_loop(
             let auth_method_ids: Vec<&str> = auth_methods.iter().map(|m| m.id.as_str()).collect();
             let session_caps = &response.agent_capabilities.session_capabilities;
             let supports_session_close = session_caps.close.is_some();
+            let supports_session_list = session_caps.list.is_some();
             log::info!(
                 "[acp] agent {agent_id} initialized: protocol={:?} auth_methods={:?} \
                  loadSession={} sessionCapabilities.list={} resume={} close={}",
                 response.protocol_version,
                 auth_method_ids,
                 response.agent_capabilities.load_session,
-                session_caps.list.is_some(),
+                supports_session_list,
                 session_caps.resume.is_some(),
                 supports_session_close,
             );
@@ -104,7 +144,7 @@ pub(super) async fn run_command_loop(
                 capabilities: response.agent_capabilities,
                 auth_methods,
             }));
-            (supports_session_close, api_key_shapes)
+            (supports_session_close, supports_session_list, api_key_shapes)
         }
         Ok(Err(e)) => {
             let _ = init_tx.send(Err(e.to_string()));
@@ -453,20 +493,27 @@ pub(super) async fn run_command_loop(
                     // Bounded like session/new: a wedged agent must not park the
                     // renderer's reconnect forever (the reply sender would be
                     // held indefinitely).
-                    let mut request = LoadSessionRequest::new(&session_id, cwd.clone())
-                        .additional_directories(additional_directories);
-                    if let Some(mcp_servers) = mcp_servers {
-                        request = request.mcp_servers(mcp_servers);
-                    }
-                    if profile.summarize_thinking {
-                        request = request.meta(summarized_thinking_meta());
-                    }
-                    let mut result = run_session_reopen(
-                        "session/load",
-                        &session_id.0,
-                        &cwd,
+                    let mut result = run_session_reopen_with_recovery(
+                        ReopenRequest {
+                            op: "session/load",
+                            session_id: &session_id.0,
+                            cwd: &cwd,
+                            additional_directories: &additional_directories,
+                            supports_session_list,
+                        },
+                        &req_cx,
                         &req_state,
-                        send_with_legacy_models(&req_cx, request),
+                        |target_cwd, target_dirs| {
+                            let mut request = LoadSessionRequest::new(&session_id, target_cwd)
+                                .additional_directories(target_dirs);
+                            if let Some(mcp_servers) = mcp_servers.clone() {
+                                request = request.mcp_servers(mcp_servers);
+                            }
+                            if profile.summarize_thinking {
+                                request = request.meta(summarized_thinking_meta());
+                            }
+                            send_with_legacy_models(&req_cx, request)
+                        },
                     )
                     .await;
                     if let Ok(outcome) = &result {
@@ -502,6 +549,17 @@ pub(super) async fn run_command_loop(
                     }
                     if child_origin.is_none() {
                         if let (Ok(outcome), Some(persistence)) = (&result, &req_persistence) {
+                            if let Some(recovered_cwd) = outcome.recovered_cwd.as_deref() {
+                                if let Err(error) = persistence
+                                    .update_session_cwd(&session_id.0, recovered_cwd)
+                                    .await
+                                {
+                                    log::warn!(
+                                        "[acp] session {} failed to persist recovered cwd: {error}",
+                                        crate::logging::redact_session_id(&session_id.0)
+                                    );
+                                }
+                            }
                             persistence
                                 .record_session_model(&session_id.0, outcome.models.as_ref())
                                 .await;
@@ -590,23 +648,41 @@ pub(super) async fn run_command_loop(
                         );
                         return;
                     };
-                    let mut request = ResumeSessionRequest::new(&session_id, cwd.clone())
-                        .additional_directories(additional_directories);
-                    if let Some(mcp_servers) = mcp_servers {
-                        request = request.mcp_servers(mcp_servers);
-                    }
-                    if profile.summarize_thinking {
-                        request = request.meta(summarized_thinking_meta());
-                    }
-                    let result = run_session_reopen(
-                        "session/resume",
-                        &session_id.0,
-                        &cwd,
+                    let result = run_session_reopen_with_recovery(
+                        ReopenRequest {
+                            op: "session/resume",
+                            session_id: &session_id.0,
+                            cwd: &cwd,
+                            additional_directories: &additional_directories,
+                            supports_session_list,
+                        },
+                        &req_cx,
                         &req_state,
-                        send_with_legacy_models(&req_cx, request),
+                        |target_cwd, target_dirs| {
+                            let mut request = ResumeSessionRequest::new(&session_id, target_cwd)
+                                .additional_directories(target_dirs);
+                            if let Some(mcp_servers) = mcp_servers.clone() {
+                                request = request.mcp_servers(mcp_servers);
+                            }
+                            if profile.summarize_thinking {
+                                request = request.meta(summarized_thinking_meta());
+                            }
+                            send_with_legacy_models(&req_cx, request)
+                        },
                     )
                     .await;
                     if let (Ok(outcome), Some(persistence)) = (&result, &req_persistence) {
+                        if let Some(recovered_cwd) = outcome.recovered_cwd.as_deref() {
+                            if let Err(error) = persistence
+                                .update_session_cwd(&session_id.0, recovered_cwd)
+                                .await
+                            {
+                                log::warn!(
+                                    "[acp] session {} failed to persist recovered cwd: {error}",
+                                    crate::logging::redact_session_id(&session_id.0)
+                                );
+                            }
+                        }
                         persistence
                             .record_session_model(&session_id.0, outcome.models.as_ref())
                             .await;
@@ -779,6 +855,7 @@ pub(super) async fn run_command_loop(
                     continue;
                 };
                 let cancel_rx = handles.cancel_rx;
+                let cancel_token = handles.cancel_token;
                 let mut idle_rx = handles.idle_rx;
                 driver_state
                     .lock()
@@ -846,22 +923,94 @@ pub(super) async fn run_command_loop(
                     let cancel_state = turn_state.clone();
                     let cancel_session = session_id.clone();
                     let cancel_cx = turn_cx.clone();
-                    // A limit message from an earlier turn is not this turn's.
-                    turn_state.lock().quota_hits().clear(&session_id.0);
+                    // Issue #1471: an agent freshly resumed after long idle can
+                    // reject the prompt with Claude Code's transient
+                    // cross-process OAuth refresh lock error ("another Claude
+                    // Code process is refreshing it or exited mid-refresh").
+                    // Retry inside `race_turn` within a bounded budget so
+                    // single-flight admission, idle/hard deadlines, and prompt
+                    // cancellation remain enforced.
+                    let prompt_request = PromptRequest::new(&session_id, content);
                     let outcome: Result<StopReason, events::AcpErrorDetail> = race_turn(
                         async {
-                            match turn_cx
-                                .send_request(PromptRequest::new(&session_id, content))
-                                .block_task()
-                                .await
-                            {
-                                Ok(response) => {
-                                    let quota = turn_state.lock().quota_hits().take(&session_id.0);
-                                    plan_limit_outcome(&response, quota)
+                            let (retry_delay, retry_budget) = oauth_lock_retry_policy();
+                            let started = tokio::time::Instant::now();
+                            let mut attempt: u32 = 0;
+                            loop {
+                                attempt += 1;
+                                // A limit message from an earlier turn or failed
+                                // retry attempt is not this attempt's.
+                                turn_state.lock().quota_hits().clear(&session_id.0);
+                                let result = match turn_cx
+                                    .send_request(prompt_request.clone())
+                                    .block_task()
+                                    .await
+                                {
+                                    Ok(response) => {
+                                        let quota =
+                                            turn_state.lock().quota_hits().take(&session_id.0);
+                                        plan_limit_outcome(&response, quota)
+                                    }
+                                    Err(error) => {
+                                        turn_state.lock().quota_hits().clear(&session_id.0);
+                                        Err(events::AcpErrorDetail::from(error))
+                                    }
+                                };
+                                let Err(detail) = &result else {
+                                    if attempt > 1 {
+                                        log::info!(
+                                            "[acp] session {} prompt recovered after OAuth \
+                                             refresh lock on attempt {attempt}",
+                                            crate::logging::redact_session_id(&log_session.0)
+                                        );
+                                    }
+                                    return result;
+                                };
+                                if !is_oauth_refresh_lock_error(detail) {
+                                    return result;
                                 }
-                                Err(error) => {
-                                    turn_state.lock().quota_hits().clear(&session_id.0);
-                                    Err(events::AcpErrorDetail::from(error))
+                                if cancel_token.is_cancelled() {
+                                    log::info!(
+                                        "[acp] session {} OAuth refresh lock retry cancelled \
+                                         before backoff (attempt {attempt})",
+                                        crate::logging::redact_session_id(&log_session.0)
+                                    );
+                                    return Ok(StopReason::Cancelled);
+                                }
+                                if started.elapsed().saturating_add(retry_delay) >= retry_budget {
+                                    log::warn!(
+                                        "[acp] session {} prompt kept failing on the OAuth \
+                                         refresh lock past {retry_budget:?} ({attempt} attempts); \
+                                         failing the turn",
+                                        crate::logging::redact_session_id(&log_session.0)
+                                    );
+                                    return result;
+                                }
+                                log::info!(
+                                    "[acp] session {} prompt hit the transient OAuth refresh \
+                                     lock (attempt {attempt}); retrying in {retry_delay:?}",
+                                    crate::logging::redact_session_id(&log_session.0)
+                                );
+                                tokio::select! {
+                                    biased;
+                                    () = cancel_token.cancelled() => {
+                                        log::info!(
+                                            "[acp] session {} OAuth refresh lock retry cancelled \
+                                             during backoff (attempt {attempt})",
+                                            crate::logging::redact_session_id(&log_session.0)
+                                        );
+                                        return Ok(StopReason::Cancelled);
+                                    }
+                                    () = tokio::time::sleep(retry_delay) => {}
+                                }
+                                if started.elapsed() >= retry_budget {
+                                    log::warn!(
+                                        "[acp] session {} prompt kept failing on the OAuth \
+                                         refresh lock past {retry_budget:?} after backoff \
+                                         ({attempt} attempts); failing the turn",
+                                        crate::logging::redact_session_id(&log_session.0)
+                                    );
+                                    return result;
                                 }
                             }
                         },
