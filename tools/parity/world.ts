@@ -157,6 +157,7 @@ function seedAlphaRepo(dir: string): string {
   write(
     dir,
     'fold.ts',
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the file's own template, not this script
     'export function greet(name: string): string {\n  return `Hello, ${name}!`\n}\n'
   )
   write(dir, 'docs/guide.md', GUIDE_MD)
