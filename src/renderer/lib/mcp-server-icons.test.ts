@@ -1,6 +1,13 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { StoredMcpServer } from '@/lib/acp-mcp-persistence'
-import { iconQuery, normalizeServerName, serverInfoOf, uriForServer } from './mcp-server-icons'
+import {
+  ensureResolvedIcons,
+  iconQuery,
+  normalizeServerName,
+  resetResolvedIconsForTests,
+  serverInfoOf,
+  uriForServer
+} from './mcp-server-icons'
 
 const linear: StoredMcpServer = {
   id: 'lin',
@@ -20,6 +27,37 @@ const linear: StoredMcpServer = {
 }
 
 describe('mcp server icon requests', () => {
+  afterEach(() => {
+    resetResolvedIconsForTests()
+    vi.unstubAllGlobals()
+  })
+
+  it('shares one in-flight ask across callers', async () => {
+    let calls = 0
+    let release: (value: Response) => void = () => {}
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            calls += 1
+            release = resolve
+          })
+      )
+    )
+    const server: StoredMcpServer = {
+      id: 'w',
+      type: 'http',
+      name: 'Wonder',
+      url: 'https://wonder.example/mcp'
+    }
+    ensureResolvedIcons([server], new Map(), 'dark', true)
+    ensureResolvedIcons([server], new Map(), 'dark', true)
+    expect(calls).toBe(1)
+    release(new Response(JSON.stringify({ success: true, data: { icons: { w: null } } })))
+    await vi.waitFor(() => expect(calls).toBe(1))
+  })
+
   it('normalizes names the way agents mangle them', () => {
     expect(normalizeServerName('Wonder')).toBe('wonder')
     expect(normalizeServerName('HeliPod Local')).toBe('helipod_local')

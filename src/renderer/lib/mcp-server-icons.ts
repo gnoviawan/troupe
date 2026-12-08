@@ -11,6 +11,7 @@ import type { IpcResult } from '@shared/types/ipc.types'
 import type { StoredMcpServer } from '@/lib/acp-mcp-persistence'
 import { postJson } from '@/lib/ipc/http'
 import { invokeIpc } from '@/lib/ipc/tauri'
+import { logFrontendError } from '@/lib/log-api'
 import { isTauriContext } from '@/lib/tauri-runtime'
 
 /** What an MCP server said about itself in `initialize`, trimmed by the host. */
@@ -155,6 +156,88 @@ export async function resolveMcpServerIcons(
     : await postJson('/mcp-servers/icons', body)
   if (!result.success) return null
   return parsed(result.data)
+}
+
+const EMPTY_ICONS: Record<string, string | null> = {}
+let resolved: Record<string, string | null> = EMPTY_ICONS
+let resolvedKey = ''
+let failedKey = ''
+let retryTimer = 0
+let flight: { key: string; promise: Promise<void> } | null = null
+const resolvedListeners = new Set<() => void>()
+
+function publishResolved(next: Record<string, string | null>): void {
+  resolved = next
+  for (const listener of resolvedListeners) listener()
+}
+
+export function subscribeResolvedIcons(listener: () => void): () => void {
+  resolvedListeners.add(listener)
+  return () => resolvedListeners.delete(listener)
+}
+
+export function resolvedIconsSnapshot(): Record<string, string | null> {
+  return resolved
+}
+
+/**
+ * One in-flight ask for a registry, probe info and theme. A later caller with
+ * the same fingerprint joins it. Dropping one consumer does not cancel it.
+ */
+export function ensureResolvedIcons(
+  servers: readonly StoredMcpServer[],
+  known: ReadonlyMap<string, McpServerInfo>,
+  theme: 'light' | 'dark',
+  loaded: boolean
+): void {
+  if (!loaded || servers.length === 0) {
+    window.clearTimeout(retryTimer)
+    failedKey = ''
+    resolvedKey = ''
+    flight = null
+    if (resolved !== EMPTY_ICONS) publishResolved(EMPTY_ICONS)
+    return
+  }
+  const key = iconsFingerprint(servers, known, theme)
+  if (flight?.key === key || failedKey === key || (resolvedKey === key && failedKey === '')) return
+  window.clearTimeout(retryTimer)
+  resolvedKey = key
+  failedKey = ''
+  const queries = servers.flatMap((server) => {
+    const query = iconQuery(server, known.get(server.id))
+    return query ? [query] : []
+  })
+  const promise = resolveMcpServerIcons(queries, theme).then((result) => {
+    if (flight?.promise !== promise) return
+    flight = null
+    if (resolvedKey !== key) return
+    if (!result) {
+      failedKey = key
+      void logFrontendError({
+        level: 'warn',
+        source: 'mcp-server-icons',
+        message: `MCP icon resolve failed for ${queries.length} servers`
+      })
+      retryTimer = window.setTimeout(() => {
+        if (failedKey !== key) return
+        failedKey = ''
+        resolvedKey = ''
+        ensureResolvedIcons(servers, known, theme, true)
+      }, ICON_RETRY_MS)
+      return
+    }
+    publishResolved(result)
+  })
+  flight = { key, promise }
+}
+
+/** Test hook. Production callers leave the real host request in place. */
+export function resetResolvedIconsForTests(): void {
+  window.clearTimeout(retryTimer)
+  resolved = EMPTY_ICONS
+  resolvedKey = ''
+  failedKey = ''
+  flight = null
 }
 
 let info = new Map<string, McpServerInfo>()

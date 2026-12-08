@@ -154,9 +154,23 @@ impl Icons {
         self.failed = asked.to_owned();
         self.retry_at = now + RETRY_AFTER;
     }
+
+    /// When a failed ask may run again. `None` once it has succeeded or not started.
+    fn next_retry(&self) -> Option<f64> {
+        if self.failed.is_empty() {
+            None
+        } else {
+            Some(self.retry_at)
+        }
+    }
 }
 
 impl State {
+    /// The time a failed icon ask should run again, so an idle window still retries.
+    pub(crate) fn next_icon_retry(&self) -> Option<f64> {
+        self.mcp_icons.next_retry()
+    }
+
     /// A ready picture for `id`, when the host resolved one.
     pub(crate) fn mcp_icon_image(&self, id: &str) -> Option<Image> {
         let uri = self.mcp_icons.by_id.get(id)?.as_deref()?;

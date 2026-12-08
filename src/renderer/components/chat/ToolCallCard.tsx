@@ -1,6 +1,7 @@
 import { motion, useReducedMotion } from 'framer-motion'
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
+import { ConnectorLogo, connectorBrand } from '@/components/chat/composer/connector-logos'
 import {
   AlertCircle,
   Bot,
@@ -234,8 +235,10 @@ function ToolCallCardComponent({
   const Icon = ICONS[toolIconName(toolCall)]
   const icons = useMcpServerIcons()
   const mcpServer = humanToolTitle(toolCall, false)
-  const mcpSrc =
-    mcpServer?.icon === 'mcp' && mcpServer.detail ? icons.byName(mcpServer.detail) : undefined
+  const mcpDetail = mcpServer?.icon === 'mcp' ? mcpServer.detail : null
+  const mcpBrand = mcpDetail ? connectorBrand(mcpDetail) : null
+  const mcpSrc = mcpDetail && !mcpBrand ? icons.byName(mcpDetail) : undefined
+  const [brokenMcpSrc, setBrokenMcpSrc] = useState<string | null>(null)
   const content = toolCall.content ?? []
   const hasContent = content.length > 0
   const hasDiff = content.some((item) => item.type === 'diff')
@@ -364,14 +367,17 @@ function ToolCallCardComponent({
     </>
   ) : (
     <>
-      {mcpSrc ? (
+      {mcpBrand ? (
+        <ConnectorLogo brand={mcpBrand} size={13} />
+      ) : mcpSrc && brokenMcpSrc !== mcpSrc ? (
         <img
           src={mcpSrc}
           alt=""
           width={13}
           height={13}
           draggable={false}
-          data-mcp-icon={mcpServer?.detail ?? ''}
+          data-mcp-icon={mcpDetail ?? ''}
+          onError={() => setBrokenMcpSrc(mcpSrc)}
           className="size-[13px] shrink-0 rounded-sm object-contain"
         />
       ) : (

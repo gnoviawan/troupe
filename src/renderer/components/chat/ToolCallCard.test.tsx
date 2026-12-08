@@ -462,6 +462,14 @@ describe('ToolCallCard MCP tools', () => {
     ...partial
   })
 
+  it('uses the GitHub logo on a GitHub tool row even when a host icon exists', () => {
+    mcpIcons.byName = () => 'data:image/png;base64,QQ'
+    const { container } = render(<Card toolCall={mcp({ title: 'mcp__github__create_issue' })} />)
+    expect(container.querySelector('[data-connector-logo="github"]')).not.toBeNull()
+    expect(container.querySelector('[data-mcp-icon]')).toBeNull()
+    mcpIcons.byName = () => undefined
+  })
+
   it('uses the server icon for another MCP server and keeps the plug for a miss', () => {
     mcpIcons.byName = (name) => (name === 'wonder' ? 'data:image/png;base64,QQ' : undefined)
     const { container, rerender } = render(

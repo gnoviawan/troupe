@@ -204,6 +204,7 @@ function reprobeEditedServer(
   get: Parameters<McpSliceCreator>[1],
   server: StoredMcpServer
 ): void {
+  forgetServerInfo(server.id)
   set((s) => {
     const { [server.id]: _stale, ...mcpProbeStatus } = s.mcpProbeStatus
     return {

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useProjectStore } from '@/stores/project-store'
 import { useSettingsModalStore } from '@/stores/settings-modal-store'
 import { ComposerConnectorsButton, ComposerWorktreeLabel } from './ComposerFoot'
+import { ConnectorMark } from './connector-logos'
 import type { ConnectorsHost } from './connectors-menu-model'
 
 const icons = vi.hoisted(() => ({
@@ -51,6 +52,19 @@ async function openConnectors(): Promise<void> {
   })
   await screen.findByRole('menuitem', { name: 'Manage MCP servers' })
 }
+
+describe('ConnectorMark', () => {
+  it('falls back to the letter when the image cannot be decoded', () => {
+    const { container } = render(
+      <ConnectorMark name="Wonder" size={16} src="data:image/png;base64,iVBORw0KGgo=" />
+    )
+    const img = container.querySelector('img')
+    expect(img).not.toBeNull()
+    fireEvent.error(img!)
+    expect(container.querySelector('img')).toBeNull()
+    expect(container.textContent).toBe('W')
+  })
+})
 
 describe('ComposerConnectorsButton (Composer V2 foot row)', () => {
   beforeEach(() => {

@@ -1,4 +1,4 @@
-import { useId } from 'react'
+import { useId, useState } from 'react'
 import { cn } from '@/lib/utils'
 
 /** Connectors with a known logo. Matched on the server name. */
@@ -118,9 +118,10 @@ export function ConnectorMark({
   src?: string
 }): React.JSX.Element {
   const brand = connectorBrand(name)
+  const [broken, setBroken] = useState<string | null>(null)
   if (brand) return <ConnectorLogo brand={brand} size={size} />
   const box = size === 14 ? 'size-3.5' : size === 16 ? 'size-4' : 'size-[18px]'
-  if (src?.startsWith('data:image/')) {
+  if (src?.startsWith('data:image/') && broken !== src) {
     return (
       <img
         src={src}
@@ -129,6 +130,7 @@ export function ConnectorMark({
         height={size}
         draggable={false}
         data-connector-icon={name}
+        onError={() => setBroken(src)}
         className={cn(box, 'shrink-0 rounded object-contain')}
       />
     )

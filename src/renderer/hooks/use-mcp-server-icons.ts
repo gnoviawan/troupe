@@ -1,11 +1,9 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
-import { logFrontendError } from '@/lib/log-api'
+import { useEffect, useSyncExternalStore } from 'react'
 import {
-  ICON_RETRY_MS,
-  iconQuery,
-  type McpServerInfo,
-  resolveMcpServerIcons,
+  ensureResolvedIcons,
+  resolvedIconsSnapshot,
   serverInfoSnapshot,
+  subscribeResolvedIcons,
   subscribeServerInfo,
   uriForServer
 } from '@/lib/mcp-server-icons'
@@ -25,8 +23,9 @@ const none: McpIcons = {
 }
 
 /**
- * Resolved MCP icons for the current registry. A failed ask is retried after
- * {@link ICON_RETRY_MS}, not on every render. Brand logos still win in the tile.
+ * Resolved MCP icons for the current registry. Every card and the Connectors
+ * button share one ask. A failed ask is retried later, not on every render.
+ * Brand logos still win in the tile.
  */
 export function useMcpServerIcons(): McpIcons {
   const servers = useAcpStore((s) => s.mcpServers)
@@ -34,39 +33,10 @@ export function useMcpServerIcons(): McpIcons {
   const appearance = useAppearanceMode()
   const theme = appearance === 'light' ? 'light' : 'dark'
   const known = useSyncExternalStore(subscribeServerInfo, serverInfoSnapshot)
-  const [icons, setIcons] = useState<Record<string, string | null>>({})
+  const icons = useSyncExternalStore(subscribeResolvedIcons, resolvedIconsSnapshot)
 
   useEffect(() => {
-    if (!loaded || servers.length === 0) {
-      setIcons({})
-      return
-    }
-    let cancelled = false
-    let timer = 0
-    const ask = (): void => {
-      const queries = servers.flatMap((server) => {
-        const query = iconQuery(server, known.get(server.id))
-        return query ? [query] : []
-      })
-      void resolveMcpServerIcons(queries, theme).then((result) => {
-        if (cancelled) return
-        if (!result) {
-          void logFrontendError({
-            level: 'warn',
-            source: 'use-mcp-server-icons',
-            message: `MCP icon resolve failed for ${queries.length} servers`
-          })
-          timer = window.setTimeout(ask, ICON_RETRY_MS)
-          return
-        }
-        setIcons(result)
-      })
-    }
-    ask()
-    return () => {
-      cancelled = true
-      window.clearTimeout(timer)
-    }
+    ensureResolvedIcons(servers, known, theme, loaded)
   }, [servers, known, theme, loaded])
 
   if (!loaded) return none
@@ -78,5 +48,3 @@ export function useMcpServerIcons(): McpIcons {
     byName: (name) => uriForServer(servers, icons, name)
   }
 }
-
-export type { McpServerInfo }

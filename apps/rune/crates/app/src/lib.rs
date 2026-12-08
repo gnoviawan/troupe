@@ -843,6 +843,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_html_preview,
         state.toasts.next_expiry(),
         next_retry,
+        state.next_icon_retry(),
         next_wait,
         next_arm,
         next_consent,

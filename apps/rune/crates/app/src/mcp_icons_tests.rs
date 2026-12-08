@@ -74,6 +74,7 @@ fn a_failed_ask_waits_before_it_retries() {
     icons.note_failure(list, 10.0);
     assert!(icons.fingerprint.is_empty());
     assert!(!icons.due(list, 14.0), "the same list waits out the retry");
+    assert_eq!(icons.next_retry(), Some(15.0));
     assert!(icons.due(list, 15.0), "five seconds later the list is asked again");
     assert!(icons.due("other", 11.0), "a different list does not wait");
 }
