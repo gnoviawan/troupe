@@ -287,12 +287,19 @@ impl State {
     /// draft, so no file the user left attached rides along unasked. Otherwise, or without a
     /// ready agent, the launcher opens with the prompt as its draft. A launch that did not
     /// start keeps the card so it can be tried again; the accept is recorded only after.
+    ///
+    /// A failed launch used to leave that prompt in the launcher. The next click then saw a
+    /// non-empty draft, opened the launcher and accepted the card (`/accept`) even though no
+    /// chat had started. The leftover prompt is not the user's draft: the click retries the
+    /// start, and the prompt is taken back out of the launcher.
     pub(crate) fn suggestion_create(&mut self, session_id: &str) {
         let Some((project, s)) = self.strips.offers.card(session_id).cloned() else { return };
+        let prompt = suggestion::prompt(&s);
         let host = Host::Launcher(project.clone());
-        let untouched = self.draft(&host).is_none_or(|d| d.attachments.is_empty() && d.edit.text.trim().is_empty());
+        let untouched = self.launcher_holds_prompt(&host, &prompt)
+            || self.draft(&host).is_none_or(|d| d.attachments.is_empty() && d.edit.text.trim().is_empty());
         let draft = self.draft_mut(&host);
-        draft.edit = ui::composer::field::edit_of(&ui::composer::parse_display(&suggestion::prompt(&s)));
+        draft.edit = ui::composer::field::edit_of(&ui::composer::parse_display(&prompt));
         self.composer_changed(&host);
         if untouched && self.launcher_ready(&project) && self.composer.launching.is_none() {
             self.launch_from(&host);
@@ -306,6 +313,7 @@ impl State {
             // A warm session took the prompt at once and emptied the draft; else nothing started.
             if !self.draft(&host).is_some_and(|d| d.edit.text.is_empty()) {
                 log::warn!("[automations.suggestions] the build chat did not start");
+                self.retract_build_prompt(&host, &prompt);
                 return;
             }
             log::info!("[automations.suggestions] launched the build chat");
@@ -315,6 +323,28 @@ impl State {
             self.toasts.push(self.now, ui::overlay::ToastKind::Info, "Pick an agent to build the automation", None);
         }
         self.suggestion_accept(session_id, &project, s.fingerprint);
+    }
+
+    /// The launcher draft holds only this build prompt, with no attachment. A failed launch
+    /// leaves the prompt there; that is not a draft the user wrote.
+    fn launcher_holds_prompt(&self, host: &Host, prompt: &str) -> bool {
+        self.draft(host).is_some_and(|d| d.attachments.is_empty() && d.edit.text.trim() == prompt.trim())
+    }
+
+    /// Take a failed launch's prompt back out of the launcher, so the next click starts again.
+    fn retract_build_prompt(&mut self, host: &Host, prompt: &str) {
+        if !self.launcher_holds_prompt(host, prompt) {
+            return;
+        }
+        self.draft_mut(host).edit.clear();
+        self.composer_changed(host);
+    }
+
+    /// A launch that ended without a chat: take its prompt back when the card is still up.
+    fn retract_failed_launch(&mut self, session_id: &str, project: &str) {
+        let prompt = self.strips.offers.card(session_id).map(|(_, s)| suggestion::prompt(s));
+        let Some(prompt) = prompt else { return };
+        self.retract_build_prompt(&Host::Launcher(project.to_owned()), &prompt);
     }
 
     fn suggestion_accept(&mut self, session_id: &str, project: &str, fingerprint: String) {
@@ -337,6 +367,7 @@ impl State {
         } else {
             log::warn!("[automations.suggestions] the build chat failed to start; the card stays");
             self.strips.offers.set_busy(&session_id, false);
+            self.retract_failed_launch(&session_id, &project);
         }
     }
 

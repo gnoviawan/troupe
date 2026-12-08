@@ -22,6 +22,10 @@
 //! modal inert but for the overlays anchored inside it, so the stack hangs from the corner point
 //! every modal surface carries ([`ui::overlay::corner`]).
 
+use std::collections::BTreeSet;
+
+use model::acp::Event;
+use model::acp::approvals::PermissionRequestEvent;
 use rune::{El, col};
 use serde_json::Value;
 use theme::Tokens;
@@ -141,6 +145,60 @@ impl State {
     fn unhosted_comu_consents(&self, overlay: bool) -> Vec<&Value> {
         let drawn = self.chat.drawn.borrow();
         self.chat.acp.pending_comu_consents.values().filter(|t| overlay || !self.chat_hosts(t, &drawn)).collect()
+    }
+
+    /// `syncPendingPrompts` for `pendingPermissions` (`pending-permission-sync.ts`).
+    ///
+    /// A subscribe or snapshot list is the host's authority for that chat. Each request is
+    /// installed with no event seq, so the history watermark cannot hide a consent the log
+    /// does not carry (Computer Use, browser, or an agent approval). A request the host no
+    /// longer lists is dropped. One whose answer is still in flight stays gone
+    /// (`noteAnswering`). `None` means the reply carried no list, and the cards stay.
+    pub(crate) fn replay_pending_permissions(&mut self, session_id: &str, pending: Option<Vec<Value>>) {
+        let Some(pending) = pending else { return };
+        let answering = self.permission_answers_in_flight();
+        let mut listed = BTreeSet::new();
+        let mut events = Vec::new();
+        for raw in pending {
+            let Some(id) = raw.get("requestId").and_then(Value::as_str).filter(|id| !id.is_empty()) else {
+                log::warn!("[consent] a pending permission has no request id");
+                continue;
+            };
+            if raw.get("sessionId").and_then(Value::as_str) != Some(session_id) {
+                continue;
+            }
+            listed.insert(id.to_owned());
+            if answering.contains(id) {
+                continue;
+            }
+            match serde_json::from_value::<PermissionRequestEvent>(raw) {
+                Ok(event) => events.push(event),
+                Err(e) => log::warn!("[consent] a pending permission could not be read: {e}"),
+            }
+        }
+        self.drop_unlisted_permissions(session_id, &listed);
+        let restored = events.len();
+        for event in events {
+            self.acp_step(Event::PermissionRequest(event, None));
+        }
+        if restored > 0 {
+            log::info!("[consent] restored {restored} pending permission(s)");
+        }
+    }
+
+    /// Drop this chat's consents and approvals the host list leaves out.
+    fn drop_unlisted_permissions(&mut self, session_id: &str, listed: &BTreeSet<String>) {
+        let keep = |id: &String, owner: Option<&str>| owner != Some(session_id) || listed.contains(id);
+        let acp = &mut self.chat.acp;
+        let before = acp.pending_comu_consents.len() + acp.pending_browser_consents.len() + acp.pending_permissions.len();
+        acp.pending_comu_consents.retain(|id, ticket| keep(id, ticket.get("sessionId").and_then(Value::as_str)));
+        acp.pending_browser_consents.retain(|id, ticket| keep(id, ticket.get("sessionId").and_then(Value::as_str)));
+        acp.pending_permissions.retain(|id, pending| keep(id, Some(pending.session_id.as_str())));
+        let after = acp.pending_comu_consents.len() + acp.pending_browser_consents.len() + acp.pending_permissions.len();
+        let dropped = before.saturating_sub(after);
+        if dropped > 0 {
+            log::info!("[consent] dropped {dropped} pending permission(s) the host no longer holds");
+        }
     }
 }
 
