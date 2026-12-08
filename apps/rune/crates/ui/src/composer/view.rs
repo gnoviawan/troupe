@@ -810,7 +810,8 @@ pub fn composer<S: 'static>(t: &'static Tokens, mut spec: Spec, hooks: &Hooks<S>
             Foot::Chat { .. } | Foot::Quick => card.key(format!("{}-tray", spec.key)),
         }
     } else {
-        let card = shadows(card.radius(14.0).fill(c.popover), &t.shadows.shadow_control);
+        // Flush with the tray's top and sides: the tray's radius, no inset (`COMPOSER_RAISED_CLASS`).
+        let card = shadows(card.radius(20.0).fill(c.popover), &t.shadows.shadow_control);
         let foot = row()
             .key(format!("{}-foot", spec.key))
             .w_full()
@@ -827,8 +828,6 @@ pub fn composer<S: 'static>(t: &'static Tokens, mut spec: Spec, hooks: &Hooks<S>
             .radius(20.0)
             .border(0.5, c.border)
             .fill(c.card)
-            .px(6.0)
-            .pt(6.0)
             .children(spec.busy.then(|| super::beam::beam(t, &spec.key, 20.0, c.card)))
             .child(card)
             .child(foot)

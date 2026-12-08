@@ -771,3 +771,20 @@ fn a_send_while_another_launch_runs_says_so_and_keeps_that_launch() {
     assert_eq!(s.composer.launching.as_ref().map(|l| l.project_id.as_str()), Some("p-a"), "alpha's launch goes on");
     assert_eq!(s.sync.sent.len(), sent, "nothing is spawned");
 }
+
+/// The desktop composer's raised card sits flush with the tray's top and sides, so the two
+/// read as one rounded shape with the foot row under it (`COMPOSER_TRAY_CLASS`).
+#[test]
+fn the_raised_card_is_flush_with_the_tray() {
+    let mut s = crate::tests::showing_alpha();
+    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    let mut rt = rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
+    rt.frame(0.0);
+    let (tray, _) = rt.presented("composer-launcher-p-a-tray").expect("the tray");
+    let (card, _) = rt.presented("composer-launcher-p-a-card").expect("the raised card");
+    // Presented rects are [x, y, width, height].
+    assert!((card[0] - tray[0]).abs() <= 1.0 && (card[1] - tray[1]).abs() <= 1.0, "no inset: tray {tray:?}, card {card:?}");
+    assert!((card[2] - tray[2]).abs() <= 2.0, "as wide as the tray: tray {tray:?}, card {card:?}");
+    assert!(card[3] < tray[3] - 30.0, "the foot row stays under the card");
+}
