@@ -202,6 +202,9 @@ fn the_trigger_offers_once_and_previews_the_next_runs() {
 #[test]
 fn an_agent_step_edits_timeout_and_max_attempts() {
     let mut rt = inspecting("extract");
+    assert!(has(&rt, "Output schema"));
+    assert!(has(&rt, "kind: object"));
+    assert!(has(&rt, crate::automation_templates::PROMPT_HELP));
     assert!(has(&rt, "Timeout"));
     assert!(has(&rt, "seconds"));
     assert!(has(&rt, "Max attempts"));
@@ -294,6 +297,18 @@ fn an_mcp_step_edits_adds_and_removes_arguments() {
     });
     rt.frame(0.05);
     assert!(has(&rt, "Arguments"));
+    assert!(present(&rt, "automation-mcp-timeout"));
+    assert_eq!(
+        rt.state
+            .automations
+            .editor
+            .as_ref()
+            .unwrap()
+            .step
+            .timeout
+            .text,
+        "60"
+    );
     assert!(has(
         &rt,
         "The tool's input, one key per argument. A value that is a single {{ }} keeps its type."
@@ -320,7 +335,13 @@ fn an_mcp_step_edits_adds_and_removes_arguments() {
         true
     });
     rt.frame(0.05);
-    tap(&mut rt, "automation-inspector-apply");
+    // The longer MCP form puts Apply under the header's Close in this runtime,
+    // so the commit goes through the same handler the button calls.
+    rt.update_if(|s, _| {
+        s.automation_commit_fields();
+        true
+    });
+    rt.frame(0.05);
     match spec_of(&rt, "alert") {
         NodeSpec::McpTool { arguments, .. } => {
             assert_eq!(
@@ -353,4 +374,46 @@ fn an_mcp_step_edits_adds_and_removes_arguments() {
         }
         other => panic!("expected mcp tool, got {other:?}"),
     }
+}
+
+#[test]
+fn an_open_template_hole_lists_trigger_and_a_schema_field_is_labeled() {
+    let mut rt = inspecting("extract");
+    rt.update_if(|s, _| {
+        let prompt = &mut s.automations.editor.as_mut().unwrap().fields.b;
+        prompt.text = "Do {{".into();
+        prompt.focus = prompt.text.len();
+        prompt.anchor = prompt.focus;
+        true
+    });
+    rt.frame(0.05);
+    assert!(has(&rt, "trigger.kind  manual, scheduled or catch_up"));
+
+    rt.update_if(|s, _| {
+        s.chat.acp.mcp_tools.insert(
+            "srv-github".into(),
+            json!([{
+                "name": "search",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": { "title": { "type": "string", "description": "The name" } },
+                    "required": ["title"]
+                }
+            }]),
+        );
+        s.automation_set_spec("alert", |spec| {
+            *spec = NodeSpec::McpTool {
+                server_id: "srv-github".into(),
+                tool: "search".into(),
+                arguments: vec![],
+                timeout_ms: 60_000,
+            };
+        });
+        s.automation_inspect(Some("alert".into()));
+        true
+    });
+    rt.frame(0.05);
+    assert!(present(&rt, "automation-mcp-schema-title"));
+    assert!(has(&rt, "title"));
+    assert!(has(&rt, "The name"));
 }

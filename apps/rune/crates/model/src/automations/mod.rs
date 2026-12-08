@@ -12,7 +12,10 @@ pub mod inspect;
 pub mod kinds;
 pub mod layout;
 pub mod ops;
+pub mod output_schema;
 pub mod routes;
+pub mod template_scope;
+pub mod tool_arguments;
 pub mod run;
 pub mod types;
 

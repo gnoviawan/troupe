@@ -79,8 +79,10 @@ pub struct EditorUi {
     pub step: crate::automation_step_fields::StepFields,
     /// The trigger inspector's Next runs preview.
     pub runs_preview: crate::automation_schedule::Preview,
-    /// The open Runs select, Schedule select, or Run at picker.
+    /// The open Runs select, Schedule select, Run at picker, or schema kind select.
     pub menu: Option<&'static str>,
+    /// The agent Output schema section is expanded.
+    pub schema_open: bool,
     /// The open add menu's request (`adding`).
     pub adding: Option<AddRequest>,
     /// The add menu's "Search steps".
@@ -103,6 +105,7 @@ impl EditorUi {
             step: crate::automation_step_fields::StepFields::default(),
             runs_preview: crate::automation_schedule::Preview::default(),
             menu: None,
+            schema_open: false,
             adding: None,
             add_query: rune::TextEdit::default(),
             dock_open: false,
@@ -273,14 +276,33 @@ impl State {
     }
 
     pub fn automation_inspect(&mut self, card: Option<String>) {
+        let id = card.as_deref().unwrap_or("");
+        let mcp = self.automations.editor.as_ref().and_then(|editor| {
+            match &editor.draft.doc.graph.node(id)?.spec {
+                NodeSpec::McpTool {
+                    server_id, tool, ..
+                } => Some((server_id.clone(), tool.clone())),
+                _ => None,
+            }
+        });
+        let schema = mcp.as_ref().and_then(|(server_id, tool)| {
+            crate::automation_step_fields::tool_input_schema(
+                &self.chat.acp.mcp_tools,
+                server_id,
+                tool,
+            )
+        });
         let Some(editor) = self.automations.editor.as_mut() else {
             return;
         };
         if editor.inspected != card {
             editor.menu = None;
+            editor.schema_open = false;
         }
-        let id = card.as_deref().unwrap_or("");
         editor.step = crate::automation_step_fields::load(&editor.draft, id);
+        if let Some(schema) = schema {
+            crate::automation_step_fields::ensure_schema_args(&mut editor.step, &schema);
+        }
         editor.fields = if id.is_empty() {
             Fields::default()
         } else {

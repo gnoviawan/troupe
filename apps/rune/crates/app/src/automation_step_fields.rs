@@ -13,8 +13,9 @@ use ui::{Button, ButtonSize, ButtonVariant, Input};
 
 use crate::State;
 
-/// `AGENT_MAX_TIMEOUT_MS` and `AGENT_MAX_ATTEMPTS` (`checks.ts` `LIMITS`).
+/// `AGENT_MAX_TIMEOUT_MS`, `mcpMaxTimeoutMs` and `AGENT_MAX_ATTEMPTS` (`checks.ts` `LIMITS`).
 const AGENT_MAX_TIMEOUT_MS: u64 = 900_000;
+const MCP_MAX_TIMEOUT_MS: u64 = 300_000;
 const AGENT_MAX_ATTEMPTS: u64 = 3;
 const MAX_SAFE: f64 = 9_007_199_254_740_991.0;
 
@@ -28,6 +29,8 @@ pub struct StepFields {
     pub timeout: TextEdit,
     pub attempts: TextEdit,
     pub args: Vec<(TextEdit, TextEdit)>,
+    /// The agent output schema as JSON text.
+    pub schema_json: TextEdit,
 }
 
 fn edits(s: &mut State) -> &mut StepFields {
@@ -48,8 +51,17 @@ fn seconds_text(ms: u64) -> String {
     }
 }
 
-/// Why a Timeout field cannot be saved (`SecondsField` and `timeoutError`).
+/// Why an agent Timeout field cannot be saved (`timeoutError` with the agent max).
 pub fn timeout_problem(text: &str) -> Option<&'static str> {
+    timeout_limit(text, AGENT_MAX_TIMEOUT_MS, "Between 1 and 900 seconds")
+}
+
+/// Why an MCP Timeout field cannot be saved (`timeoutError` with `mcpMaxTimeoutMs`).
+pub fn mcp_timeout_problem(text: &str) -> Option<&'static str> {
+    timeout_limit(text, MCP_MAX_TIMEOUT_MS, "Between 1 and 300 seconds")
+}
+
+fn timeout_limit(text: &str, max_ms: u64, range: &'static str) -> Option<&'static str> {
     let text = text.trim();
     let Ok(n) = text.parse::<f64>() else {
         return Some("Enter a number of seconds");
@@ -62,8 +74,8 @@ pub fn timeout_problem(text: &str) -> Option<&'static str> {
         return Some("That is too long");
     }
     let ms = ms.round() as u64;
-    if !(1..=AGENT_MAX_TIMEOUT_MS).contains(&ms) {
-        Some("Between 1 and 900 seconds")
+    if !(1..=max_ms).contains(&ms) {
+        Some(range)
     } else {
         None
     }
@@ -86,8 +98,8 @@ pub fn attempts_problem(text: &str) -> Option<&'static str> {
     }
 }
 
-fn timeout_ms_of(text: &str) -> Option<u64> {
-    timeout_problem(text).is_none().then(|| {
+fn timeout_ms_of(text: &str, check: fn(&str) -> Option<&'static str>) -> Option<u64> {
+    check(text).is_none().then(|| {
         let n: f64 = text.trim().parse().unwrap_or(0.0);
         (n * 1000.0).round() as u64
     })
@@ -126,13 +138,22 @@ pub fn load(draft: &Draft, id: &str) -> StepFields {
         NodeSpec::Agent {
             timeout_ms,
             max_attempts,
+            output_schema,
             ..
         } => StepFields {
             timeout: TextEdit::new(seconds_text(*timeout_ms)),
             attempts: TextEdit::new(max_attempts.to_string()),
+            schema_json: TextEdit::new(
+                serde_json::to_string_pretty(output_schema).unwrap_or_default(),
+            ),
             args: Vec::new(),
         },
-        NodeSpec::McpTool { arguments, .. } => StepFields {
+        NodeSpec::McpTool {
+            arguments,
+            timeout_ms,
+            ..
+        } => StepFields {
+            timeout: TextEdit::new(seconds_text(*timeout_ms)),
             args: arguments
                 .iter()
                 .map(|arg| (TextEdit::new(&arg.name), TextEdit::new(&arg.value)))
@@ -150,16 +171,25 @@ pub fn apply(spec: &mut NodeSpec, step: &StepFields) {
         NodeSpec::Agent {
             timeout_ms,
             max_attempts,
+            output_schema,
             ..
         } => {
-            if let Some(ms) = timeout_ms_of(&step.timeout.text) {
+            if let Some(ms) = timeout_ms_of(&step.timeout.text, timeout_problem) {
                 *timeout_ms = ms;
             }
             if let Some(n) = attempts_of(&step.attempts.text) {
                 *max_attempts = n;
             }
+            crate::automation_output_schema::apply_json(output_schema, &step.schema_json.text);
         }
-        NodeSpec::McpTool { arguments, .. } => {
+        NodeSpec::McpTool {
+            arguments,
+            timeout_ms,
+            ..
+        } => {
+            if let Some(ms) = timeout_ms_of(&step.timeout.text, mcp_timeout_problem) {
+                *timeout_ms = ms;
+            }
             *arguments = step
                 .args
                 .iter()
@@ -289,9 +319,16 @@ fn reload(s: &mut State) {
     s.automation_inspect(Some(id));
 }
 
-/// Argument name and value rows, then Add argument. Schema fields and Other arguments
-/// need the tool's input schema, which this inspector does not list.
-pub fn mcp_arguments(t: &'static Tokens, fields: &StepFields, saving: bool) -> El {
+/// Argument rows, or one field per property when the tool's input schema names them.
+pub fn mcp_arguments(
+    t: &'static Tokens,
+    fields: &StepFields,
+    saving: bool,
+    schema: Option<&serde_json::Value>,
+) -> El {
+    if let Some(declared) = schema.and_then(model::automations::tool_arguments::argument_fields) {
+        return schema_arguments(t, fields, saving, &declared, schema.expect("schema"));
+    }
     let c = &t.colors;
     let names: Vec<String> = fields
         .args
@@ -387,17 +424,125 @@ pub fn mcp_arguments(t: &'static Tokens, fields: &StepFields, saving: bool) -> E
     section.child(row().w_full().child(add))
 }
 
-/// Timeout and attempts, or argument rows, after the kind's other fields and before Apply.
+fn schema_arguments(
+    t: &'static Tokens,
+    fields: &StepFields,
+    saving: bool,
+    declared: &[model::automations::tool_arguments::ArgumentField],
+    schema: &serde_json::Value,
+) -> El {
+    let c = &t.colors;
+    let mut section = col()
+        .key("automation-mcp-arguments")
+        .w_full()
+        .gap(8.0)
+        .child(caption(t, "Arguments"))
+        .child(
+            text("A value that is a single {{ }} keeps the type of what it reads.".to_owned())
+                .font(TEXT_XS)
+                .color(c.muted_foreground),
+        );
+    for field in declared {
+        let Some(index) = fields
+            .args
+            .iter()
+            .position(|(name, _)| name.text == field.name)
+        else {
+            continue;
+        };
+        let value = &fields.args[index].1;
+        let problem = (field.required && value.text.is_empty())
+            .then_some("Required")
+            .or_else(|| model::automations::tool_arguments::argument_error(field, &value.text));
+        let input = Input::new(value)
+            .label(field.name.clone())
+            .placeholder(if field.required { "Required" } else { "" })
+            .invalid(problem.is_some())
+            .build(t)
+            .key(format!("automation-mcp-schema-{}", field.name))
+            .on_edit(move |s: &mut State| &mut edits(s).args[index].1)
+            .on_submit(|s: &mut State, _| s.automation_commit_fields());
+        let mut block = col()
+            .w_full()
+            .gap(4.0)
+            .child(caption(t, &field.name))
+            .child(input);
+        if let Some(detail) = &field.description {
+            block = block.child(text(detail.clone()).font(TEXT_XS).color(c.muted_foreground));
+        }
+        if let Some(problem) = problem {
+            block = block.child(problem_text(t, problem));
+        }
+        let _ = saving;
+        section = section.child(block);
+    }
+    if model::automations::tool_arguments::takes_other_arguments(schema) {
+        section = section.child(
+            text("Names the tool's input does not declare stay in Other arguments.".to_owned())
+                .font(TEXT_XS)
+                .color(c.muted_foreground),
+        );
+    }
+    section
+}
+
+/// The tool input schema stored for `server` and `tool`, when the host has listed it.
+pub fn tool_input_schema(
+    tools: &std::collections::BTreeMap<String, serde_json::Value>,
+    server_id: &str,
+    tool: &str,
+) -> Option<serde_json::Value> {
+    tools
+        .get(server_id)
+        .and_then(|list| list.as_array())
+        .and_then(|list| {
+            list.iter()
+                .find(|item| item.get("name").and_then(|n| n.as_str()) == Some(tool))
+        })
+        .and_then(|tool| tool.get("inputSchema").cloned())
+}
+
+/// Adds a value row for each schema property that the step does not already store.
+pub fn ensure_schema_args(step: &mut StepFields, schema: &serde_json::Value) {
+    let Some(declared) = model::automations::tool_arguments::argument_fields(schema) else {
+        return;
+    };
+    for field in declared {
+        if step.args.iter().any(|(name, _)| name.text == field.name) {
+            continue;
+        }
+        step.args
+            .push((TextEdit::new(field.name), TextEdit::new(String::new())));
+    }
+}
+
+/// Timeout, output schema, or argument rows, after the kind's other fields and before Apply.
 pub fn after_kind(
     t: &'static Tokens,
     step: &StepFields,
     saving: bool,
     spec: &NodeSpec,
+    schema: Option<&serde_json::Value>,
+    layer: &mut Vec<El>,
+    ed: &crate::automation_editor::EditorUi,
     body: El,
 ) -> El {
     match spec {
-        NodeSpec::Agent { .. } => body.child(agent_limits(t, step)),
-        NodeSpec::McpTool { .. } => body.child(mcp_arguments(t, step, saving)),
+        NodeSpec::Agent { .. } => body
+            .child(crate::automation_output_schema::section(t, ed, layer))
+            .child(agent_limits(t, step)),
+        NodeSpec::McpTool { .. } => {
+            body.child(mcp_arguments(t, step, saving, schema))
+                .child(number_field(
+                    t,
+                    "Timeout",
+                    &step.timeout,
+                    "automation-mcp-timeout",
+                    Some("seconds"),
+                    mcp_timeout_problem(&step.timeout.text),
+                    lens_timeout,
+                ))
+        }
         _ => body,
     }
 }

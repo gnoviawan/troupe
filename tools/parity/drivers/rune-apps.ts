@@ -133,7 +133,8 @@ export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'snapshots.delete',
   'snapshots.restore',
   'dialogs.report-bug',
-  'automations.inspector-fields'
+  'automations.inspector-fields',
+  'automations.template-suggestions'
 ])
 
 const RUNE_UNIT_BY_AREA: Record<AreaId, string> = {
