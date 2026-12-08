@@ -548,25 +548,31 @@ fn pre_auth_reply(request: &WsRequest, conn: &mut ConnState, env: &HandlerEnv) -
         "/ws connection authenticated"
     );
     // Capabilities are resolved ONCE, here (carrier + deployment flags + peer
-    // + the host-local credential), and the device joins presence.
-    let host_credential = !v2 && host_credential_accepted(request, env);
+    // + the host-local credential), and the device joins presence. A signed
+    // v2 authenticate may carry the credential; it is not part of the device
+    // signature. `grant` still admits it only for a direct loopback peer.
+    let host_credential = host_credential_accepted(request, env);
     conn.access.grant(host_credential);
     let pending_signed = signed.as_ref().is_some_and(|(device, _)| {
         matches!(device.approval, crate::web::auth::registry::Approval::Pending)
     });
-    if let Some((device, _)) = &signed {
-        conn.access.restrict_device(
-            matches!(device.access, crate::web::auth::registry::Access::ViewOnly) || pending_signed,
-        );
-    }
+    let limited = signed.as_ref().is_some_and(|(device, _)| {
+        matches!(device.access, crate::web::auth::registry::Access::ViewOnly) || pending_signed
+    });
+    conn.access.restrict_signed_device(limited, host_credential);
     let caps = conn.access.capabilities();
-    let principal = if let Some((device, _)) = &signed {
+    // A verified host-local grant is the desktop operator, including when the
+    // same socket also signed in as a device. A remote signed device never
+    // has `caps.host_local`, so it stays a device principal.
+    let principal = if caps.host_local {
+        DevicePrincipal::HostLocal { device_id: validated.device_id.clone() }
+    } else if let Some((device, _)) = &signed {
         DevicePrincipal::Device {
             device_id: device.id.clone(),
             access: device.access.clone(),
             approval: device.approval.clone(),
         }
-    } else if caps.host_local || conn.access.carrier() == Carrier::Ipc {
+    } else if conn.access.carrier() == Carrier::Ipc {
         DevicePrincipal::HostLocal { device_id: validated.device_id.clone() }
     } else {
         DevicePrincipal::Legacy { device_id: validated.device_id.clone() }

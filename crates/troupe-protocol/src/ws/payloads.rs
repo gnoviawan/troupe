@@ -30,9 +30,11 @@ pub struct AcpAuthenticatePayload {
     /// Per tab or window.
     pub client_instance_id: String,
     /// The host-local credential: the contents of `<state>/host-local.token`,
-    /// which only a `troupe-server --desktop` host writes. Sent by the Rune
-    /// desktop app; a host grants `host_local` only to a direct loopback
-    /// connection that presents it.
+    /// which only a `troupe-server --desktop` host writes. The Rune desktop
+    /// app reads the file. Rune web sends the same field when the page
+    /// fragment carried it, including on a signed v2 authenticate. A host
+    /// grants `host_local` only to a direct loopback connection that presents
+    /// it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_local_token: Option<String>,
 }
