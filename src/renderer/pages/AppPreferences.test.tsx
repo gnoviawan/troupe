@@ -552,11 +552,11 @@ describe.each([
   })
 
   it('persists the setting and writes one info boundary log per toggle', async () => {
-    // Only this setting's own boundary logs count: another section's async log (a leftover
-    // from an earlier test in a shuffled order) must not change the count.
+    // Only the toggle's own logs: other modules can log meanwhile, such as a background ACP
+    // reconnect (`WsAcpTransport.reconnect`), so the total call count is not this test's (#2543).
     const toggleLogs = () =>
       mockLogFrontendError.mock.calls
-        .map(([entry]) => entry as { source?: string })
+        .map(([entry]) => entry)
         .filter((entry) => entry?.source === 'AppPreferences.terminalScreenReaderMode')
     renderPage()
 
@@ -595,10 +595,7 @@ describe.each([
       expect(toggleLogs()).toHaveLength(2)
     })
     expect(toggleLogs()[1]).toEqual(
-      expect.objectContaining({
-        level: 'info',
-        message: expect.stringMatching(/disabled/i)
-      })
+      expect.objectContaining({ level: 'info', message: expect.stringMatching(/disabled/i) })
     )
   })
 
