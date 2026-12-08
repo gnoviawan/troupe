@@ -287,6 +287,8 @@ mod snapshots;
 mod snapshots_view;
 mod ssh;
 mod ssh_files_view;
+mod ssh_form;
+mod ssh_hosts_view;
 mod ssh_view;
 #[cfg(test)]
 mod snapshots_tests;
