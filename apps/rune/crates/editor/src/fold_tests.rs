@@ -54,6 +54,14 @@ fn a_block_comment_and_a_colon_block_fold() {
 }
 
 #[test]
+fn a_stray_apostrophe_does_not_hide_the_next_block() {
+    let rust = "fn f(x: &'a str) {\n    let x = 1;\n}\n";
+    assert_eq!(lines(&spans(rust)), vec![(0, 3)]);
+    let python = "# don't {\n{\n  x\n}\n";
+    assert_eq!(lines(&spans(python)), vec![(1, 4)]);
+}
+
+#[test]
 fn a_closed_span_hides_the_lines_after_its_start() {
     let text = "fn main() {\n    let x = 1;\n}\n";
     let found = spans(text);

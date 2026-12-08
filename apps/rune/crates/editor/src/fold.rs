@@ -134,7 +134,13 @@ fn brackets(lines: &[String]) -> Vec<Span> {
                         i += 2;
                         continue;
                     }
-                    if ch == '"' || ch == '\'' || ch == '`' {
+                    if ch == '\'' {
+                        // A `'` with no mate on this line is a lifetime (`'a`) or an
+                        // apostrophe (`don't`), not a string. A closed `'...'` is skipped.
+                        i = closing_quote(&chars, i).map(|end| end + 1).unwrap_or(i + 1);
+                        continue;
+                    }
+                    if ch == '"' || ch == '`' {
                         mode = if ch == '`' {
                             Mode::Template
                         } else {
@@ -170,11 +176,29 @@ fn brackets(lines: &[String]) -> Vec<Span> {
                 }
             }
         }
-        if matches!(mode, Mode::LineComment) {
+        if matches!(mode, Mode::LineComment | Mode::Quote('"')) {
+            // `"` does not cross a line. A template and a block comment do.
             mode = Mode::Code;
         }
     }
     out
+}
+
+/// The closing `chars[open]` on this line, if one exists. Escaped quotes do not close it.
+fn closing_quote(chars: &[char], open: usize) -> Option<usize> {
+    let quote = chars[open];
+    let mut i = open + 1;
+    while i < chars.len() {
+        if chars[i] == '\\' {
+            i += 2;
+            continue;
+        }
+        if chars[i] == quote {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
 }
 
 fn closer(ch: char) -> Option<char> {
