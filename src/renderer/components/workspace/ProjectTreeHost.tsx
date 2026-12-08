@@ -16,7 +16,7 @@ export interface ProjectTreeHostProps {
   leafOverride?: LeafNode | null
   onCloseTerminal?: (id: string, tabId: string) => void
   onRenameTerminal?: (id: string, name: string) => void
-  onCloseEditorTab?: (filePath: string) => void
+  onCloseEditorTab?: (filePath: string, paneId?: string) => void
   onCloseTabs?: (tabs: WorkspaceTab[]) => void
   closingTerminalIds?: string[]
 }

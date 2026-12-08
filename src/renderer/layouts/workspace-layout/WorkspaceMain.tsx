@@ -28,7 +28,7 @@ interface WorkspaceMainProps {
   ssh: SSHWorkspaceState
   setIsNewProjectModalOpen: (open: boolean) => void
   handleCloseTerminal: (id: string, tabId: string) => boolean
-  handleCloseEditorTab: (filePath: string) => boolean
+  handleCloseEditorTab: (filePath: string, paneId?: string) => boolean
   handleCloseTabs: (targetTabs: WorkspaceTab[]) => void
   closingTerminalIds: string[]
 }

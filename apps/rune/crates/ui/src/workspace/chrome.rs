@@ -233,7 +233,7 @@ pub(super) fn tab_chrome<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, l
             }
             let ws = lens(s);
             ws.focus_pane(&close_pane);
-            ws.close(&close_id);
+            ws.close_in_pane(&close_pane, &close_id);
         });
     close_slot = close_slot.child(close);
 
@@ -345,7 +345,7 @@ pub(super) fn tab_chrome<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, l
         }
         let ws = lens(s);
         ws.focus_pane(&middle_pane);
-        ws.close(&middle_tab);
+        ws.close_in_pane(&middle_pane, &middle_tab);
     });
     let (menu_pane, menu_tab) = (leaf.id.clone(), tab.id().to_owned());
     chrome = chrome.on_secondary_press(move |s: &mut S, at, _: &mut Tx| {
@@ -435,7 +435,7 @@ fn tab_context_menu<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, chrome
         let ws = lens(s);
         ws.tab_menu = None;
         ws.focus_pane(&close_pane);
-        ws.close(&close_tab);
+        ws.close_in_pane(&close_pane, &close_tab);
     }));
 
     let closable: Vec<Tab> = leaf.tabs.iter().filter(|candidate| !close_blocked(ctx, candidate)).cloned().collect();

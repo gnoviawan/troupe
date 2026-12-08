@@ -24,7 +24,7 @@ type TabCloser<K extends WorkspaceTabKind> = (
 
 function removeTab(tab: WorkspaceTab, paneId?: string): OpenedConfirm {
   const workspace = useWorkspaceStore.getState()
-  if (paneId) {
+  if (paneId && typeof workspace.closeTab === 'function') {
     workspace.closeTab(paneId, tab.id)
   } else {
     workspace.removeTab(tab.id)

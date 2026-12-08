@@ -75,7 +75,7 @@ interface PaneContentProps {
   pane: LeafNode
   onCloseTerminal?: (id: string, tabId: string) => void
   onRenameTerminal?: (id: string, name: string) => void
-  onCloseEditorTab?: (filePath: string) => void
+  onCloseEditorTab?: (filePath: string, paneId?: string) => void
   onCloseTabs?: (tabs: WorkspaceTab[]) => void
   closingTerminalIds?: string[]
 }
@@ -272,7 +272,9 @@ export function PaneContent({
           closingTerminalIds={closingTerminalIds}
           onCloseTerminal={onCloseTerminal}
           onRenameTerminal={onRenameTerminal}
-          onCloseEditorTab={onCloseEditorTab}
+          onCloseEditorTab={
+            onCloseEditorTab ? (filePath) => onCloseEditorTab(filePath, pane.id) : undefined
+          }
           onCloseTabs={onCloseTabs}
           topRow={topRow ?? undefined}
           leading={topRow?.leftEdge && startSlotVisible ? <TopRowStartSlot /> : undefined}

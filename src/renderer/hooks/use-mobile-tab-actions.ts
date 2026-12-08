@@ -21,7 +21,7 @@ export interface MobileTabActionsOptions {
    * `handleCloseEditorTab` semantics) so mobile closes never silently discard
    * unsaved changes. Returns `true` only when it opened the confirm.
    */
-  onCloseEditorTab?: (filePath: string) => boolean
+  onCloseEditorTab?: (filePath: string, paneId?: string) => boolean
 }
 
 export interface MobileTabActions {
@@ -37,7 +37,7 @@ export interface MobileTabActions {
    * opened a confirm (a terminal, a dirty editor) that the caller should hand
    * off to.
    */
-  closePaneTab: (tab: WorkspaceTab) => boolean
+  closePaneTab: (tab: WorkspaceTab, paneId?: string) => boolean
 }
 
 /**
@@ -101,19 +101,29 @@ export function useMobileTabActions({
   )
 
   const closePaneTab = useCallback(
-    (tab: WorkspaceTab): boolean =>
+    (tab: WorkspaceTab, paneId?: string): boolean =>
       closeWorkspaceTab(
         tab,
         {
           terminal: (terminalTab) =>
             onCloseTerminal?.(terminalTab.terminalId, terminalTab.id) ?? false,
           editor: (editorTab) => {
-            if (onCloseEditorTab) return onCloseEditorTab(editorTab.filePath)
-            useWorkspaceStore.getState().removeTab(editorTab.id)
+            if (onCloseEditorTab) {
+              return paneId !== undefined
+                ? onCloseEditorTab(editorTab.filePath, paneId)
+                : onCloseEditorTab(editorTab.filePath)
+            }
+            const workspace = useWorkspaceStore.getState()
+            if (paneId && typeof workspace.closeTab === 'function') {
+              workspace.closeTab(paneId, editorTab.id)
+            } else {
+              workspace.removeTab(editorTab.id)
+            }
             return false
           }
         },
-        'useMobileTabActions.closePaneTab'
+        'useMobileTabActions.closePaneTab',
+        paneId
       ),
     [onCloseTerminal, onCloseEditorTab]
   )
