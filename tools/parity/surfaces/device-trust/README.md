@@ -2,7 +2,7 @@
 
 Defines the Rune ↔ React parity surfaces for device trust:
 
-- `device-trust.paired-devices` — Settings → About → Paired devices (`Paired devices`, empty/loading/error/policy-off states, pending short-code approve/reject, approved revoke, `This device` badge).
+- `device-trust.paired-devices` — Settings → About → Paired devices (`Paired devices`, empty/loading/error/policy-off states, pending short-code approve/reject, approved revoke, `This device` badge), scrolled into view in `d-paired-devices-visible`.
 - `device-trust.pairing-qr` — `pairing.create` QR panel (`Full control` / `View only` segmented access selector, `Expires in M:SS` countdown, auto-regenerate on expiry, `New code`, `Turned off by your administrator`, `SecureContextRequired` notice).
 - `device-trust.revoke-confirm` — destructive `Revoke device?` / `Revoke this device?` confirmation dialog.
 - `device-trust.pending-approval` — full-screen `Waiting for approval` gate with 6-digit approval code and `Cancel`.
@@ -11,11 +11,26 @@ Defines the Rune ↔ React parity surfaces for device trust:
 ## Parity checklist & matrix alignment
 
 - `settings.app-about` and `device-trust.paired-devices` are registered in `SURFACES` (`tools/parity/surfaces/index.ts`) and `RUNE_SHELL_SURFACES` (`tools/parity/drivers/rune-apps.ts`); `device-trust.pairing-qr` is registered in `SURFACES` as `blocked` until the seeded parity world provides a LAN/tunnel route and server-aligned clock.
-- `DEVICE_TRUST_SURFACES` lives under `tools/parity/surfaces/device-trust/index.ts` and is validated by `tools/parity/__tests__/device-trust.test.ts` (including literal copy parity against `apps/rune/crates/model/src/device_trust.rs`) and `tools/parity/__tests__/surfaces.test.ts`.
+- `DEVICE_TRUST_SURFACES` lives under `tools/parity/surfaces/device-trust/index.ts` and is validated by `tools/parity/__tests__/device-trust.test.ts` (including literal copy parity against `apps/rune/crates/model/src/device_trust.rs`).
 - Run the live visual matrix (writing `pair.png` frames next to each step):
 
 ```sh
-bun run parity:matrix --only settings.app-about --client rune-web --against react
-bun run parity:matrix --only device-trust.paired-devices --client rune-web --against react
+bun run parity:matrix --only device-trust.paired-devices,settings.app-about --client rune-web --against react
 TROUPE_REMOTE_POLICY=off bun run parity:matrix --only device-trust.paired-devices --client rune-web --against react
 ```
+
+## Recorded Rune vs React proof (`--client rune-web --against react`)
+
+Measured after merging React device-trust PR `#2527` (`dfe090bff`) from `origin/dev`, with freshly built React `dist-web` (`bun run build:web`) and Rune wasm (`scripts/rune/web-bundle.sh`):
+
+| Surface | Status | Reference (React) | Candidate (Rune) | Last step (exact / perceptual) | Text / Icons / Boxes | Proof frame |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| `device-trust.paired-devices` | `needs-review` | 13/13 | 13/13 | 17.7% / 3.10% | 12.93% / 9.40% / 1.41% | `proof/device-trust.paired-devices.pair.png` |
+| `settings.app-about` | `needs-review` | 7/7 | 7/7 | 38.4% / 3.39% | 11.15% / 7.24% / 2.16% | `proof/settings.app-about.pair.png` |
+
+Remaining visual differences in `pair.png`:
+
+1. **`Experimental` banner card (Rune-only)** at the top of Settings → About (`Experimental: the Rune client on Troupe ...` + `Switch back to the classic client`) offsets the upper `settings.app-about` fold vertically vs React.
+2. **Server version string**: React renders `termul-server v0.7.0` vs Rune's `termul-server 0.8.198`.
+3. **Standalone `Connect another device` card**: On the loopback-only parity server, React mounts `ServerQrPanel` directly (showing `Pairing is unavailable until a LAN listener or tunnel is running.`), whereas Rune's `settings_server::qr_panel` shows its localhost notice while `Paired devices` provides the `Pair a device` toggle (`device_trust_view::pairing_panel`) alongside `Refresh`.
+4. **Error-card action button placement in `Paired devices`**: React places `Try again` inline on the right of the destructive alert banner; Rune stacks `Try again` beneath the alert banner inside the card.

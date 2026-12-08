@@ -4,12 +4,11 @@
  * approval / rejected gates.
  *
  * Uses `journey` sources so these surfaces register in `SURFACES` and
- * `RUNE_SHELL_SURFACES` without conflicting with `inventory.ts`'s static
- * `src/renderer/` scan before the companion React PR (#2527) merges into `dev`.
+ * `RUNE_SHELL_SURFACES` alongside the React implementation (#2527).
  */
 
 import type { Surface } from '../../types'
-import { click, DASHBOARD, label, see, step } from '../dsl'
+import { click, DASHBOARD, label, see, step, txt, wait, wheel } from '../dsl'
 
 const openPreferences = click(label('Settings'))
 const openAbout = click(label('About'))
@@ -51,6 +50,13 @@ export const DEVICE_TRUST_SURFACES: Surface[] = [
         process.env.TROUPE_REMOTE_POLICY === 'off'
           ? see('Paired devices', DEVICE_TRUST_COPY_PARITY.adminOff)
           : see('Paired devices', 'Manage devices that can connect to this Troupe host.')
+      ),
+      step(
+        'd-paired-devices-visible',
+        [wheel(txt('Tunnel address'), 1200), wait(200)],
+        process.env.TROUPE_REMOTE_POLICY === 'off'
+          ? see('Paired devices', DEVICE_TRUST_COPY_PARITY.adminOff)
+          : see('Paired devices', 'Manage devices that can connect to this Troupe host.', 'Refresh')
       )
     ]
   },
