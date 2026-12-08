@@ -27,6 +27,7 @@ impl State {
                 name: name_of(server).to_owned(),
                 on: enabled(server),
                 needs_sign_in: acp.mcp_probe_status.get(id_of(server)).and_then(Value::as_str) == Some("authRequired"),
+                icon: self.mcp_icon_image(id_of(server)),
             })
             .collect();
         let footnote = match host {

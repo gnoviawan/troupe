@@ -239,6 +239,7 @@ mod mcp_install;
 mod mcp_install_view;
 mod mcp_host;
 mod project_busy;
+mod mcp_icons;
 mod project_icons;
 mod project_settings;
 mod project_settings_view;
@@ -437,6 +438,8 @@ pub struct State {
     pub project_ui: project_settings::ProjectSettingsUi,
     /// The MCP servers page, its dialogs and the host side of the registry.
     pub mcp_ui: settings_mcp::McpUi,
+    /// Resolved MCP server icons (`POST /mcp-servers/icons`).
+    pub mcp_icons: mcp_icons::Icons,
     pub subagents_ui: settings_subagents::SubagentsUi,
     pub agents_ui: settings_agents::AgentsUi,
     pub accounts_ui: settings_accounts::AccountsUi,
@@ -560,6 +563,7 @@ impl Default for State {
             settings_ui: settings_view::SettingsUi::default(),
             project_ui: project_settings::ProjectSettingsUi::default(),
             mcp_ui: settings_mcp::McpUi::default(),
+            mcp_icons: mcp_icons::Icons::default(),
             subagents_ui: settings_subagents::SubagentsUi::default(),
             agents_ui: settings_agents::AgentsUi::default(),
             accounts_ui: settings_accounts::AccountsUi::default(),
@@ -740,6 +744,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.launcher_warm();
     state.link_previews_tick();
     state.project_icons_tick();
+    state.mcp_icons_tick();
     state.read_agents();
     let (mention_search_changed, next_mention_search) = state.mention_search_tick();
     changed |= mention_search_changed;
