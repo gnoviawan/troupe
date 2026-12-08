@@ -78,6 +78,12 @@ pub mod onboard;
 // Unconditionally compiled so its tests run under default `cargo test`;
 // only the standalone CLI wiring in `server_main.rs` is gated by `standalone-server`.
 pub mod server_qr;
+// Owner-only `troupe-server devices` CLI + loopback control routes.
+// Unconditionally compiled so its tests run under default `cargo test`; only
+// the standalone CLI dispatch in `server_main.rs` is feature-gated.
+pub mod server_devices;
+pub(crate) mod server_devices_control;
+pub(crate) mod server_devices_proof;
 mod shell_paths;
 mod skills;
 mod ssh;

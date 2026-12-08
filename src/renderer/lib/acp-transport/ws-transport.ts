@@ -1,3 +1,11 @@
+import {
+  DeviceApprovalRefusal,
+  DeviceAuth,
+  deviceRefusalKind,
+  pollDeviceApproval
+} from '../device-auth'
+import { type DeviceChallenge, deviceSecurityState } from '../device-credential'
+import { flagDeviceAuthenticated, flagDeviceWaiting } from '../web-auth-gate'
 /**
  * Web/server ACP transport (Story 1.6): the multiplexed `/ws` client —
  * request/reply by `id`, events with `seq` dedup + gap-fill, cursor
@@ -216,6 +224,7 @@ const FALLBACK_SEND_PROMPT_INACTIVITY_MS = 3_600_000
 const HEARTBEAT_INTERVAL_MS = 30_000
 
 const ANTIGRAVITY_USAGE_CHECK_TIMEOUT_MS = 90_000
+const DEVICE_CHALLENGE_WAIT_MS = 2_000
 
 type Pending = {
   resolve: (value: unknown) => void
@@ -449,7 +458,13 @@ export class WsAcpTransport implements AcpTransport {
   private readonly hostProbe = new HostOfflineMonitor(() => this.onHostAnswered())
   private readonly savedHostProvider: SavedHostProvider
   private readonly routeProbe?: RouteProbe<WebSocket>
-  private readonly authenticateRoutePayload?: RouteAuthenticatePayloadFactory
+  private readonly deviceAuth = new DeviceAuth()
+  private deviceChallenge: DeviceChallenge | null = null
+  private deviceChallengePin: { hostId: string; publicSpki: string } | null = null
+  private deviceChallengeFailure: Error | null = null
+  private deviceChallengeAbsent = false
+  private readonly deviceChallengeWaiters = new Set<() => void>()
+  private authenticateRoutePayload?: RouteAuthenticatePayloadFactory
   private readonly connectivityEpoch: ConnectivityEpoch
   private activeSavedHost: SavedHost | null = null
   private activeRoute: SavedHost['routes'][number] | null = null
@@ -517,6 +532,28 @@ export class WsAcpTransport implements AcpTransport {
   private emitConnectionState(state: AcpConnectionState): void {
     this.connectionState = state
     this.onConnectionStateChange?.(state)
+  }
+
+  /**
+   * Terminal token-class refusal: halt the reconnect backoff loop (retrying
+   * the same credential can never succeed), close the overlay, and report the
+   * channel down so the UI matches the deliberately halted state. Reset the
+   * backoff exponent too: recovery goes through the user-driven connect(),
+   * so the first post-recovery blip starts from the base delay.
+   */
+  private haltTokenReconnect(source: string): void {
+    this.tokenHalted = true
+    this.reconnecting = false
+    this.emitResyncing()
+    this.reconnectAttempt = 0
+    this.onReconnectStateChange?.(false, false)
+    this.emitConnectionState('disconnected')
+    flagWebAuthUnauthorized(source)
+    try {
+      this.socket?.close()
+    } catch {
+      /* ignore — already closing */
+    }
   }
 
   setRecoveryHandler(
@@ -2431,6 +2468,20 @@ export class WsAcpTransport implements AcpTransport {
     // endpoint's self-asserted challenge cannot prove control of the pinned
     // host key. Until the credential unit injects signing, stay on the
     // configured origin socket rather than entering a race that cannot win.
+    if (
+      savedHost &&
+      !this.authenticateRoutePayload &&
+      (await this.deviceAuth.restore(savedHost.id))
+    ) {
+      this.authenticateRoutePayload = ({ challenge }) =>
+        this.deviceAuth.payload(challenge as DeviceChallenge, null, true)
+    }
+    this.deviceChallenge = null
+    this.deviceChallengeFailure = null
+    this.deviceChallengeAbsent = false
+    this.deviceChallengePin = savedHost
+      ? { hostId: savedHost.id, publicSpki: savedHost.publicSpki }
+      : null
     const canAuthenticateRoutes = !!(this.routeProbe || this.authenticateRoutePayload)
     if (savedHost && canAuthenticateRoutes) {
       try {
@@ -2441,21 +2492,33 @@ export class WsAcpTransport implements AcpTransport {
             failure instanceof AcpTransportError &&
             [
               'DEVICE_REVOKED',
+              'DEVICE_REJECTED',
               'DEVICE_PENDING',
+              'AUTH_REVOKED',
+              'AUTH_NOT_APPROVED',
+              'AUTH_WRONG_KEY',
+              'AUTH_UNKNOWN_CREDENTIAL',
               WS_ERROR_CODES.UNAUTHORIZED,
               WS_ERROR_CODES.PROTOCOL_VERSION_MISMATCH,
               WS_ERROR_CODES.INVALID_CLIENT_IDENTITY
             ].includes(failure.code)
         )
         if (refusal) {
+          await this.deviceAuth.refused(refusal.code)
+          const refusalKind = deviceRefusalKind(refusal.code)
+          if (refusalKind === 'pending') {
+            flagDeviceWaiting()
+            throw refusal
+          }
           this.reconnecting = false
           this.reconnectAttempt = 0
           this.onReconnectStateChange?.(false, false)
           this.emitConnectionState('disconnected')
           if (
             refusal.code === WS_ERROR_CODES.UNAUTHORIZED ||
-            refusal.code === 'DEVICE_REVOKED' ||
-            refusal.code === 'DEVICE_PENDING'
+            refusalKind === 'revoked' ||
+            refusalKind === 'rejected' ||
+            refusalKind === 're-pair'
           ) {
             this.tokenHalted = true
             flagWebAuthUnauthorized('WsAcpTransport')
@@ -3140,6 +3203,66 @@ export class WsAcpTransport implements AcpTransport {
     })
   }
 
+  protected expectsDeviceChallenge(): boolean {
+    return deviceSecurityState() === 'ready' && typeof indexedDB !== 'undefined'
+  }
+
+  private validDeviceChallenge(payload: unknown): DeviceChallenge | null {
+    if (!payload || typeof payload !== 'object') return null
+    const challenge = payload as Partial<DeviceChallenge>
+    if (
+      challenge.version !== 2 ||
+      typeof challenge.hostId !== 'string' ||
+      typeof challenge.publicSpki !== 'string' ||
+      typeof challenge.carrier !== 'string' ||
+      typeof challenge.nonce !== 'string' ||
+      typeof challenge.expiresAt !== 'number'
+    ) {
+      return null
+    }
+    return challenge as DeviceChallenge
+  }
+
+  private acceptDeviceChallenge(payload: unknown): void {
+    if (this.authed || this.deviceChallengeFailure) return
+    const challenge = this.validDeviceChallenge(payload)
+    if (!challenge) {
+      this.deviceChallengeFailure = new Error('InvalidDeviceChallenge')
+    } else if (
+      this.deviceChallengePin &&
+      (challenge.hostId !== this.deviceChallengePin.hostId ||
+        challenge.publicSpki !== this.deviceChallengePin.publicSpki)
+    ) {
+      this.deviceChallengeFailure = new Error('HostKeyChanged')
+    } else {
+      this.deviceChallenge = challenge
+      this.deviceChallengeAbsent = false
+    }
+    for (const wake of this.deviceChallengeWaiters) wake()
+  }
+
+  private async waitForDeviceChallenge(): Promise<DeviceChallenge | null> {
+    if (this.deviceChallengeFailure) throw this.deviceChallengeFailure
+    if (this.deviceChallenge) return this.deviceChallenge
+    if (!this.expectsDeviceChallenge() || this.deviceChallengeAbsent) return null
+    await new Promise<void>((resolve) => {
+      let finished = false
+      const finish = () => {
+        if (finished) return
+        finished = true
+        clearTimeout(timer)
+        this.deviceChallengeWaiters.delete(finish)
+        resolve()
+      }
+      const timer = setTimeout(finish, DEVICE_CHALLENGE_WAIT_MS)
+      this.deviceChallengeWaiters.add(finish)
+    })
+    if (this.deviceChallengeFailure) throw this.deviceChallengeFailure
+    if (this.deviceChallenge) return this.deviceChallenge
+    this.deviceChallengeAbsent = true
+    return null
+  }
+
   private async onMessage(raw: string): Promise<void> {
     this.liveness.touch()
     let parsed: unknown
@@ -3150,6 +3273,21 @@ export class WsAcpTransport implements AcpTransport {
     }
     if (!parsed || typeof parsed !== 'object') return
     const obj = parsed as Record<string, unknown>
+
+    if (!this.authed) {
+      if (obj.type === 'authChallenge') {
+        this.acceptDeviceChallenge(obj.payload)
+        return
+      }
+      if (obj.type === 'events' && Array.isArray(obj.events)) {
+        for (const inner of obj.events) {
+          if (inner && typeof inner === 'object') {
+            const event = inner as Record<string, unknown>
+            if (event.type === 'authChallenge') this.acceptDeviceChallenge(event.payload)
+          }
+        }
+      }
+    }
 
     // Reply frame: has `ok` boolean + `id`
     if (typeof obj.id === 'string' && typeof obj.ok === 'boolean') {
@@ -3338,6 +3476,7 @@ export class WsAcpTransport implements AcpTransport {
     historyMode?: HistoryMode
     runtimePolicy?: AcpRuntimePolicy
   }): void {
+    if (this.deviceAuth.hasCredential) flagDeviceAuthenticated()
     this.noteAuthenticatedHost(auth)
     this.negotiatedHistoryMode = auth?.historyMode ?? 'live_only'
     this.runtimePolicy = auth?.runtimePolicy ?? null
@@ -3372,6 +3511,7 @@ export class WsAcpTransport implements AcpTransport {
   }
 
   private async handleEvent(evt: WsEvent): Promise<void> {
+    if ((evt.type as string) === 'authChallenge') return
     if ((evt.type as string) === 'routes.changed') {
       const host = this.activeSavedHost
       const routes = (evt.payload as { routes?: unknown } | undefined)?.routes
@@ -3413,12 +3553,48 @@ export class WsAcpTransport implements AcpTransport {
       // directly (socket is already open); do NOT call request()→connect() or
       // we deadlock on the in-flight connect promise.
       try {
+        const challenge = await this.waitForDeviceChallenge()
         const auth = await this.sendWhenOpen<AcpAuthenticateReply>(
           'authenticate',
-          buildAuthenticatePayload(this.authenticateToken())
+          challenge
+            ? await this.deviceAuth.payload(challenge, this.authenticateToken())
+            : buildAuthenticatePayload(this.authenticateToken())
         )
+        await this.deviceAuth.enrolled(auth)
+        if (this.deviceAuth.hasCredential)
+          this.authenticateRoutePayload = ({ challenge }) =>
+            this.deviceAuth.payload(challenge as DeviceChallenge, null, true)
+        if (
+          (auth as AcpAuthenticateReply & { device?: { approval: string } }).device?.approval ===
+          'pending'
+        ) {
+          void pollDeviceApproval(
+            () => this.sendWhenOpen<{ approval: string }>('get_auth_status', {}),
+            flagDeviceWaiting,
+            undefined,
+            () => !this.disposed
+          ).then(
+            () => this.socket?.close(),
+            async (error) => {
+              if (!(error instanceof DeviceApprovalRefusal)) return
+              await this.deviceAuth.refused(error.code)
+              this.haltTokenReconnect('DeviceApproval')
+            }
+          )
+          return
+        }
         this.finishAuthenticatedHandshake(auth)
       } catch (err) {
+        if (err instanceof AcpTransportError) {
+          await this.deviceAuth.refused(err.code)
+          if (deviceRefusalKind(err.code) === 'pending') flagDeviceWaiting()
+        }
+        if (err instanceof Error && err.message === 'HostKeyChanged') {
+          this.tokenHalted = true
+          flagWebAuthUnauthorized('HostKeyChanged')
+          this.socket?.close()
+          throw err
+        }
         if (
           err instanceof AcpTransportError &&
           (err.code === WS_ERROR_CODES.PROTOCOL_VERSION_MISMATCH ||
@@ -3457,26 +3633,12 @@ export class WsAcpTransport implements AcpTransport {
         // re-establishes the channel normally. The WS transport only exists
         // on web (Tauri uses the IPC transport), and `flagWebAuthUnauthorized`
         // also no-ops on Tauri — desktop semantics stay byte-identical.
-        if (err instanceof AcpTransportError && err.code === WS_ERROR_CODES.UNAUTHORIZED) {
-          this.tokenHalted = true
-          // The reconnect cycle is over — it can never succeed with this
-          // token. Close the overlay + report the channel as down so the UI
-          // matches the (deliberately) halted state instead of spinning.
-          // Reset the backoff exponent too: recovery goes through the
-          // user-driven connect() (not reconnect()), so without this the
-          // first post-recovery blip would inherit the fully elevated
-          // backoff instead of starting from the base delay.
-          this.reconnecting = false
-          this.emitResyncing()
-          this.reconnectAttempt = 0
-          this.onReconnectStateChange?.(false, false)
-          this.emitConnectionState('disconnected')
-          flagWebAuthUnauthorized('WsAcpTransport')
-          try {
-            this.socket?.close()
-          } catch {
-            /* ignore — already closing */
-          }
+        if (
+          err instanceof AcpTransportError &&
+          (err.code === WS_ERROR_CODES.UNAUTHORIZED ||
+            ['revoked', 'rejected', 're-pair'].includes(deviceRefusalKind(err.code) ?? ''))
+        ) {
+          this.haltTokenReconnect('WsAcpTransport')
           // Rethrow (still inside the halted state): `openSocket`'s
           // `onmessage` catch forwards the refusal to whoever awaited
           // `connect()`, and the WS `onclose` that follows is a no-op —

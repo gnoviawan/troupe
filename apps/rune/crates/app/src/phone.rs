@@ -4,6 +4,7 @@
 //! (`MobileHeaderMoreSheet`, the project sheet, `MobileRecentsActionsSheet`). Each sheet and the
 //! drawer is one key on the back stack, so system back closes one per press.
 
+use ui::overlay::ModalSurface;
 use model::chats::Chat;
 use model::phone_shell::{self, Isolation};
 use serde_json::Value;
@@ -492,7 +493,7 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
                 }),
         )
         .child(footer)
-        .modal(true, |s: &mut State| s.close(DRAWER))
+        .modal_surface(true, |s: &mut State| s.close(DRAWER))
 }
 
 /// A sheet's rows, flush (the sheet body spaces its children 8 px apart).
