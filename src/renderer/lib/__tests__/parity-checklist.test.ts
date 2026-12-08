@@ -4087,3 +4087,25 @@ describe('Troupe MCP settings parity', () => {
     expect(readFileSync(CommandsRust, 'utf-8')).toMatch(/webview\.label\(\) == "main"/)
   })
 })
+
+describe('Saved host switcher parity (desktop, web, mobile)', () => {
+  const components = join(LIB_DIR, '..', 'components')
+  const readUi = (...parts: string[]): string => readFileSync(join(components, ...parts), 'utf-8')
+
+  it('mounts HostSwitcher in the shared tool strip (both roots) and mobile drawer without killing PTYs', () => {
+    expect(readUi('shell', 'tool-strip', 'ShellToolStrip.tsx')).toMatch(/<HostSwitcher \/>/)
+    expect(readUi('mobile', 'MobileShellDrawer.tsx')).toMatch(/<HostSwitcher variant="row" \/>/)
+
+    const switcher = readUi('HostSwitcher.tsx')
+    expect(switcher).toContain("from '@/lib/host-context'")
+    expect(switcher).toContain('switchHost(')
+    expect(switcher).not.toContain('terminalApi')
+    expect(switcher).not.toContain('.kill(')
+
+    const management = readFileSync(join(LIB_DIR, 'host-management.ts'), 'utf-8')
+    expect(management).toContain("export const LOCAL_HOST_LABEL = 'This computer'")
+    expect(management).toContain(
+      "export const OFFLINE_SAVED_CHATS_LABEL = 'Offline - showing saved chats'"
+    )
+  })
+})
