@@ -129,19 +129,22 @@ mod imp {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             match child.as_mut() {
-                Some(proc) => proc.try_wait().ok().flatten().is_none(),
+                Some(proc) => is_running(proc),
                 None => false,
             }
         }
 
-        /// Pause stops the player. Play starts the bytes again from the beginning.
+        /// Pause stops a clip that is still playing. Play starts the bytes from the
+        /// beginning, including after the clip has already ended.
         pub fn toggle(&self) {
             let mut child = self
                 .0
                 .child
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(mut proc) = child.take() {
+            if let Some(mut proc) = child.take()
+                && is_running(&mut proc)
+            {
                 let _ = proc.kill();
                 let _ = proc.wait();
                 return;
@@ -152,6 +155,12 @@ mod imp {
                 log::warn!("[chat] audio playback could not start again");
             }
         }
+    }
+
+    /// True while `proc` has not exited. A finished process, including one whose status
+    /// `playing` already collected, is not running, so Play starts it again.
+    pub(super) fn is_running(proc: &mut Child) -> bool {
+        matches!(proc.try_wait(), Ok(None))
     }
 
     impl Drop for Inner {
@@ -170,3 +179,7 @@ mod imp {
 }
 
 pub use imp::Player;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "audio_tests.rs"]
+mod tests;
