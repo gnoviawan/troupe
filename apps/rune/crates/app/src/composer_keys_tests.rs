@@ -208,6 +208,61 @@ fn a_menu_pick_on_a_recalled_prompt_ends_the_browse() {
 }
 
 #[test]
+fn undoing_a_note_pill_does_not_revive_the_browse() {
+    let mut rt = desktop();
+    with_history(&mut rt);
+    assert!(recall(&mut rt, Key::Up));
+    assert_eq!(draft(&rt), "second");
+    rt.update_if(|s, tx| {
+        s.chat.notes.by_chat.insert(
+            "chat-1".into(),
+            vec![model::notes::ThreadNote { id: "n1".into(), comment: "Remember this".into(), ..Default::default() }],
+        );
+        s.mention_note("chat-1", "n1", tx);
+        true
+    });
+    assert_ne!(draft(&rt), "second", "the note pill is in the field");
+    rt.update_if(|s, _| {
+        let mods = Mods { cmd: true, ..Mods::default() };
+        s.draft_mut(&host()).edit.key(&KeyEvent { key: Key::Command('z'), mods }, None);
+        // The field reports the undo as a change, as a keystroke does.
+        s.composer_changed(&host());
+        true
+    });
+    assert_eq!(draft(&rt), "second", "undo puts the recalled prompt back");
+    assert_eq!(rt.state.history_position(&host()), None, "the browse stays ended");
+    assert!(!recall(&mut rt, Key::Down), "ArrowDown does not walk the old browse");
+    assert_eq!(draft(&rt), "second");
+}
+
+#[test]
+fn undoing_a_selection_pill_does_not_revive_the_browse() {
+    let mut rt = desktop();
+    with_history(&mut rt);
+    assert!(recall(&mut rt, Key::Up));
+    rt.update_if(|s, tx| {
+        s.chat.selection.held = Some(crate::chat_changes::Held {
+            session: "chat-1".into(),
+            context: ui::composer::Context { text: "selected line".into(), language: None },
+            source: None,
+            dragging: false,
+            cleared: false,
+        });
+        s.chat.selection.laid_out.replace(Some("chat-1".into()));
+        assert!(s.add_selection_context(tx), "the selection becomes a pill");
+        true
+    });
+    rt.update_if(|s, _| {
+        let mods = Mods { cmd: true, ..Mods::default() };
+        s.draft_mut(&host()).edit.key(&KeyEvent { key: Key::Command('z'), mods }, None);
+        s.composer_changed(&host());
+        true
+    });
+    assert_eq!(draft(&rt), "second", "undo puts the recalled prompt back");
+    assert_eq!(rt.state.history_position(&host()), None, "the browse stays ended");
+}
+
+#[test]
 fn arrow_up_off_the_first_line_moves_the_caret_instead() {
     let mut rt = desktop();
     with_history(&mut rt);

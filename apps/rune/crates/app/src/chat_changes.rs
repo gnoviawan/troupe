@@ -443,6 +443,8 @@ impl State {
         let pill = Pill::Context { text: held.context.text, language: held.context.language };
         let host = Host::Chat(held.session);
         ui::composer::field::insert_pill_at_caret(&mut self.draft_mut(&host).edit, &pill);
+        // Same as a note pill: the browse must end, or Undo revives it (#2471).
+        self.composer_changed(&host);
         tx.clear_text_selection();
         tx.focus(format!("{}-field", host.key()), true);
         true
