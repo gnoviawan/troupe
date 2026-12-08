@@ -13,6 +13,10 @@ use serde::Deserialize;
 
 use crate::chat_image::{self, Refuse};
 
+/// The same sandbox as `/fs/raw` (`RAW_CSP`). An SVG opened as a top-level document must not
+/// run script on the server origin. The chat client only reads the bytes.
+const IMAGE_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ImageQuery {
     /// The `https:` address of the picture.
@@ -33,6 +37,7 @@ pub async fn get_image(query: Result<Query<ImageQuery>, QueryRejection>) -> Resp
             .header(header::CONTENT_TYPE, image.mime)
             .header(header::CACHE_CONTROL, "private, max-age=300")
             .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+            .header(header::CONTENT_SECURITY_POLICY, IMAGE_CSP)
             .body(Body::from(image.bytes))
             .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response()),
         Err(
