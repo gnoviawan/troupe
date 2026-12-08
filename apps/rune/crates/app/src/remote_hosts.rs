@@ -39,15 +39,11 @@ mod store {
 
     #[cfg(test)]
     pub fn override_file(file: Option<PathBuf>) {
-        *TEST_FILE
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = file;
+        *TEST_FILE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = file;
     }
 
     pub fn load() -> SavedHosts {
-        let Some(file) = file() else {
-            return SavedHosts::default();
-        };
+        let Some(file) = file() else { return SavedHosts::default() };
         client::device::native_file::load_hosts(&file)
     }
     pub fn save(hosts: &SavedHosts) {
@@ -65,8 +61,7 @@ mod store {
     }
 
     pub fn load() -> SavedHosts {
-        let Some(text) = storage().and_then(|storage| storage.get_item(STORAGE_KEY).ok().flatten())
-        else {
+        let Some(text) = storage().and_then(|storage| storage.get_item(STORAGE_KEY).ok().flatten()) else {
             return SavedHosts::default();
         };
         match serde_json::from_str(&text) {
@@ -79,9 +74,7 @@ mod store {
     }
 
     pub fn save(hosts: &SavedHosts) {
-        let Ok(text) = serde_json::to_string(hosts) else {
-            return;
-        };
+        let Ok(text) = serde_json::to_string(hosts) else { return };
         if let Some(storage) = storage()
             && storage.set_item(STORAGE_KEY, &text).is_err()
         {
@@ -148,11 +141,7 @@ impl State {
             return;
         };
         let now = crate::ids::now_ms() as u64;
-        if self
-            .remote_hosts
-            .merge_routes(&host, &changed.routes, now)
-            .is_some()
-        {
+        if self.remote_hosts.merge_routes(&host, &changed.routes, now).is_some() {
             self.remote_host = self.remote_hosts.get(&host, now);
             save(&self.remote_hosts);
         }
@@ -160,10 +149,7 @@ impl State {
 
     /// Route racing turns on only for a saved host this device has already enrolled with.
     /// The probe factory captures the device-credential layer, never the shared bearer token.
-    pub(crate) fn route_race_config(
-        &self,
-        config: &client::Config,
-    ) -> Option<client::raced_ws::RouteRaceConfig> {
+    pub(crate) fn route_race_config(&self, config: &client::Config) -> Option<client::raced_ws::RouteRaceConfig> {
         let device = config.device.as_ref()?;
         let now = crate::ids::now_ms() as u64;
         let host = self.remote_hosts.find_by_url(&config.base_url, now)?;
@@ -175,10 +161,7 @@ impl State {
             public_spki: host.public_spki.clone(),
             routes: host.routes.clone(),
             page_protocol: page_protocol(),
-            last_successful_url: model::remote::last_successful_route_url(
-                &host,
-                self.remote_epoch.current(),
-            ),
+            last_successful_url: model::remote::last_successful_route_url(&host, self.remote_epoch.current()),
             authenticate_payload: std::sync::Arc::new(device.route_payload_factory(
                 config.client_instance_id.clone(),
                 config.device_id.clone(),

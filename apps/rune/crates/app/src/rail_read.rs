@@ -53,19 +53,9 @@ impl State {
             return;
         }
         let viewing = self.viewing();
-        self.rail
-            .read
-            .exhausted
-            .retain(|id, _| viewing.contains(id));
+        self.rail.read.exhausted.retain(|id, _| viewing.contains(id));
         for session_id in viewing {
-            let Some(point) = self
-                .rail
-                .live
-                .activity
-                .get(&session_id)
-                .filter(|r| r.unread)
-                .and_then(|r| r.turn_end.clone())
-            else {
+            let Some(point) = self.rail.live.activity.get(&session_id).filter(|r| r.unread).and_then(|r| r.turn_end.clone()) else {
                 continue;
             };
             if !is_after(&point, self.rail.read.sent.get(&session_id))
@@ -74,10 +64,7 @@ impl State {
                 continue;
             }
             self.rail.read.exhausted.remove(&session_id);
-            self.rail
-                .read
-                .sent
-                .insert(session_id.clone(), point.clone());
+            self.rail.read.sent.insert(session_id.clone(), point.clone());
             self.send_chat_read(session_id, point, 0);
         }
     }
@@ -87,33 +74,14 @@ impl State {
         if !point.log_epoch.is_empty() {
             payload["logEpoch"] = Value::String(point.log_epoch.clone());
         }
-        self.call(
-            WsRequestType::MarkChatRead,
-            payload,
-            Pending::ChatRead {
-                session_id,
-                point,
-                attempt,
-            },
-        );
+        self.call(WsRequestType::MarkChatRead, payload, Pending::ChatRead { session_id, point, attempt });
     }
 
     /// The host's answer to `mark_chat_read`: a failure is logged and resent after a delay, a
     /// few times; once the resends run out, the next show (or a newer turn end) sends again.
-    pub(crate) fn chat_read_replied(
-        &mut self,
-        session_id: String,
-        point: TurnEnd,
-        attempt: usize,
-        result: Result<Option<Value>, WsError>,
-    ) {
+    pub(crate) fn chat_read_replied(&mut self, session_id: String, point: TurnEnd, attempt: usize, result: Result<Option<Value>, WsError>) {
         let Err(e) = result else { return };
-        log::warn!(
-            "[rail] mark_chat_read failed for a chat at seq {}: {}: {}",
-            point.seq,
-            e.code,
-            e.message
-        );
+        log::warn!("[rail] mark_chat_read failed for a chat at seq {}: {}: {}", point.seq, e.code, e.message);
         if attempt == RETRY_DELAYS.len() {
             if self.rail.read.sent.get(&session_id) == Some(&point) {
                 self.rail.read.sent.remove(&session_id);
@@ -121,12 +89,7 @@ impl State {
             }
             return;
         }
-        self.rail.read.retries.push(Retry {
-            session_id,
-            point,
-            attempt,
-            due: None,
-        });
+        self.rail.read.retries.push(Retry { session_id, point, attempt, due: None });
     }
 
     /// Resends the due retries, unless a newer point was sent or the host no longer calls the
@@ -135,36 +98,21 @@ impl State {
         for retry in &mut self.rail.read.retries {
             retry.due.get_or_insert(now + RETRY_DELAYS[retry.attempt]);
         }
-        let (due, waiting): (Vec<Retry>, Vec<Retry>) = std::mem::take(&mut self.rail.read.retries)
-            .into_iter()
-            .partition(|r| r.due.is_some_and(|d| d <= now));
+        let (due, waiting): (Vec<Retry>, Vec<Retry>) =
+            std::mem::take(&mut self.rail.read.retries).into_iter().partition(|r| r.due.is_some_and(|d| d <= now));
         self.rail.read.retries = waiting;
         for retry in due {
             if self.rail.read.sent.get(&retry.session_id) != Some(&retry.point) {
                 continue;
             }
-            if !self
-                .rail
-                .live
-                .activity
-                .get(&retry.session_id)
-                .is_some_and(|r| r.unread)
-            {
+            if !self.rail.live.activity.get(&retry.session_id).is_some_and(|r| r.unread) {
                 self.rail.read.sent.remove(&retry.session_id);
                 continue;
             }
-            log::info!(
-                "[rail] resending a chat read marker (attempt {})",
-                retry.attempt + 1
-            );
+            log::info!("[rail] resending a chat read marker (attempt {})", retry.attempt + 1);
             self.send_chat_read(retry.session_id, retry.point, retry.attempt + 1);
         }
-        self.rail
-            .read
-            .retries
-            .iter()
-            .filter_map(|r| r.due)
-            .reduce(f64::min)
+        self.rail.read.retries.iter().filter_map(|r| r.due).reduce(f64::min)
     }
 }
 

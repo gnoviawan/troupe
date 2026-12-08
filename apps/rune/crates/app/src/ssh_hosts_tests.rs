@@ -274,13 +274,7 @@ fn delete_on_a_focused_session_tab_asks_to_close_it() {
         s.ssh_connect("web");
         // A live shell asks before it ends. A tab that is still connecting closes at once.
         let tab = s.ssh.model.active_tab.clone();
-        s.ssh
-            .model
-            .sessions
-            .iter_mut()
-            .find(|session| session.id == tab)
-            .expect("session")
-            .status = model::ssh::Status::Connected;
+        s.ssh.model.sessions.iter_mut().find(|session| session.id == tab).expect("session").status = model::ssh::Status::Connected;
     });
     rt.frame(0.016);
     let tab = rt.state.ssh.model.active_tab.clone();
@@ -290,14 +284,8 @@ fn delete_on_a_focused_session_tab_asks_to_close_it() {
     });
     rt.frame(0.016);
     press(&mut rt, Key::Delete);
-    assert!(
-        rt.state.overlays.is_open(CLOSE_SESSION),
-        "a connected tab asks before it closes"
-    );
-    assert_eq!(
-        rt.state.ssh.model.pending_close.as_deref(),
-        Some(tab.as_str())
-    );
+    assert!(rt.state.overlays.is_open(CLOSE_SESSION), "a connected tab asks before it closes");
+    assert_eq!(rt.state.ssh.model.pending_close.as_deref(), Some(tab.as_str()));
 
     rt.update(|s, tx| {
         s.close(CLOSE_SESSION);
@@ -305,16 +293,9 @@ fn delete_on_a_focused_session_tab_asks_to_close_it() {
         tx.focus("ssh-tab-hosts", true);
     });
     rt.frame(0.016);
-    assert_eq!(
-        focused(&mut rt).as_deref(),
-        Some("ssh-tab-hosts"),
-        "the Hosts tab stays in the tab order"
-    );
+    assert_eq!(focused(&mut rt).as_deref(), Some("ssh-tab-hosts"), "the Hosts tab stays in the tab order");
     press(&mut rt, Key::Delete);
-    assert!(
-        !rt.state.overlays.is_open(CLOSE_SESSION),
-        "Delete on Hosts does not ask to close it"
-    );
+    assert!(!rt.state.overlays.is_open(CLOSE_SESSION), "Delete on Hosts does not ask to close it");
 }
 
 #[test]

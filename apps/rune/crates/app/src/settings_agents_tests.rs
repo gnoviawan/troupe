@@ -24,31 +24,18 @@ fn calls(rt: &Runtime<State>, want: WsRequestType) -> Vec<(u64, Value)> {
         .sent
         .iter()
         .filter_map(|c| match c {
-            Command::Call {
-                call,
-                kind,
-                payload,
-                ..
-            } if *kind == want => Some((*call, payload.clone())),
+            Command::Call { call, kind, payload, .. } if *kind == want => Some((*call, payload.clone())),
             _ => None,
         })
         .collect()
 }
 
 fn agent_writes(rt: &Runtime<State>) -> Vec<(u64, Value)> {
-    calls(rt, WsRequestType::StoreWrite)
-        .into_iter()
-        .filter(|(_, p)| p["key"] == "shared/lww/acp/agents")
-        .collect()
+    calls(rt, WsRequestType::StoreWrite).into_iter().filter(|(_, p)| p["key"] == "shared/lww/acp/agents").collect()
 }
 
 fn reply(rt: &mut Runtime<State>, call: u64, result: Result<Value, WsError>) {
-    edit(rt, move |s| {
-        s.apply(Output::Reply {
-            call,
-            result: result.map(Some),
-        })
-    });
+    edit(rt, move |s| s.apply(Output::Reply { call, result: result.map(Some) }));
 }
 
 fn catalog() -> Value {
@@ -71,37 +58,21 @@ fn saved() -> Value {
 /// Settings → Agents with the configs read and the catalog in.
 fn opened() -> Runtime<State> {
     let mut s = crate::tests::loaded();
-    s.call(
-        WsRequestType::StoreRead,
-        json!({ "key": "shared/lww/acp/agents" }),
-        crate::sync::Pending::ReadAgents,
-    );
+    s.call(WsRequestType::StoreRead, json!({ "key": "shared/lww/acp/agents" }), crate::sync::Pending::ReadAgents);
     let read = s
         .sync
         .sent
         .iter()
         .rev()
         .find_map(|c| match c {
-            Command::Call {
-                call,
-                kind: WsRequestType::StoreRead,
-                payload,
-                ..
-            } if payload["key"] == "shared/lww/acp/agents" => Some(*call),
+            Command::Call { call, kind: WsRequestType::StoreRead, payload, .. } if payload["key"] == "shared/lww/acp/agents" => Some(*call),
             _ => None,
         })
         .expect("the configs are read");
-    s.apply(Output::Reply {
-        call: read,
-        result: Ok(Some(
-            json!({ "revision": 3, "value": { "_version": 1, "data": saved() } }),
-        )),
-    });
+    s.apply(Output::Reply { call: read, result: Ok(Some(json!({ "revision": 3, "value": { "_version": 1, "data": saved() } }))) });
     s.acp_catalog_fetched(Ok(catalog()));
     let mut rt = runtime_with(s, (1280.0, 900.0));
-    edit(&mut rt, |s| {
-        s.open_settings(Some(model::settings::agents::PAGE))
-    });
+    edit(&mut rt, |s| s.open_settings(Some(model::settings::agents::PAGE)));
     edit(&mut rt, |s| s.acp_catalog_fetched(Ok(catalog())));
     rt
 }
@@ -114,9 +85,7 @@ fn snapshot(version: &str) -> Value {
 
 fn check(rt: &mut Runtime<State>, version: &str) {
     tap(rt, "check-updates");
-    let (call, payload) = calls(rt, WsRequestType::FetchAcpRegistrySnapshot)
-        .pop()
-        .expect("a check");
+    let (call, payload) = calls(rt, WsRequestType::FetchAcpRegistrySnapshot).pop().expect("a check");
     assert_eq!(payload, json!({ "reason": "manual" }));
     reply(rt, call, Ok(snapshot(version)));
 }
@@ -128,15 +97,7 @@ fn toasted(rt: &Runtime<State>, title: &str) -> bool {
 #[test]
 fn the_page_lists_each_agent_with_its_status() {
     let rt = opened();
-    for key in [
-        "settings-available-agents",
-        "agents-filter",
-        "agent-row-droid",
-        "agent-row-gemini",
-        "agent-row-mine",
-        "copy-json",
-        "remove",
-    ] {
+    for key in ["settings-available-agents", "agents-filter", "agent-row-droid", "agent-row-gemini", "agent-row-mine", "copy-json", "remove"] {
         assert!(present(&rt, key), "the page shows {key}");
     }
     assert!(!present(&rt, "update"), "no drift before a check");
@@ -156,18 +117,10 @@ fn a_manual_check_shows_the_drift_and_the_update_saves_the_new_pin() {
     let mut rt = opened();
     check(&mut rt, "1.1.0");
     // The summary counts against the whole bundled registry, which this snapshot mostly lacks.
-    assert!(
-        rt.state
-            .toasts
-            .visible()
-            .iter()
-            .any(|t| t.title.ends_with("agent updates available."))
-    );
+    assert!(rt.state.toasts.visible().iter().any(|t| t.title.ends_with("agent updates available.")));
     assert!(present(&rt, "drift"));
     tap(&mut rt, "update");
-    let (call, payload) = calls(&rt, WsRequestType::SetCatalogOptIn)
-        .pop()
-        .expect("the click is the opt-in");
+    let (call, payload) = calls(&rt, WsRequestType::SetCatalogOptIn).pop().expect("the click is the opt-in");
     assert_eq!(payload, json!({ "enabled": true }));
     reply(&mut rt, call, Ok(Value::Null));
     assert!(rt.state.agents_ui.registry.active_remote);
@@ -177,20 +130,10 @@ fn a_manual_check_shows_the_drift_and_the_update_saves_the_new_pin() {
     assert_eq!(saved["args"], json!(["-y", "droid@1.1.0"]));
     assert_eq!(saved["env"], json!({ "MINE": "1" }));
     reply(&mut rt, write, Ok(json!({ "revision": 4 })));
-    assert_eq!(
-        rt.state.chat.acp.pending_restart_version(DROID),
-        Some("1.1.0"),
-        "chats on the old version get the banner"
-    );
-    assert!(toasted(
-        &rt,
-        "Factory Droid updated to 1.1.0 — your next chat with this agent uses the new version."
-    ));
+    assert_eq!(rt.state.chat.acp.pending_restart_version(DROID), Some("1.1.0"), "chats on the old version get the banner");
+    assert!(toasted(&rt, "Factory Droid updated to 1.1.0 — your next chat with this agent uses the new version."));
     assert!(!rt.state.agents_ui.updates.running(DROID));
-    assert!(
-        !present(&rt, "update"),
-        "Update does not come back before the catalog refresh lands"
-    );
+    assert!(!present(&rt, "update"), "Update does not come back before the catalog refresh lands");
 }
 
 /// An update of droid to 1.1.0 waiting on the catalog read.
@@ -198,9 +141,7 @@ fn updating() -> Runtime<State> {
     let mut rt = opened();
     check(&mut rt, "1.1.0");
     tap(&mut rt, "update");
-    let (call, _) = calls(&rt, WsRequestType::SetCatalogOptIn)
-        .pop()
-        .expect("an opt-in");
+    let (call, _) = calls(&rt, WsRequestType::SetCatalogOptIn).pop().expect("an opt-in");
     reply(&mut rt, call, Ok(Value::Null));
     rt
 }
@@ -214,26 +155,17 @@ fn the_update_saves_onto_the_config_as_saved_now() {
     edit(&mut rt, |s| s.acp_catalog_fetched(Ok(catalog())));
     let (_, payload) = agent_writes(&rt).pop().expect("a save");
     let droid = &payload["value"]["data"][0];
-    assert_eq!(
-        droid["env"],
-        json!({ "MINE": "2" }),
-        "a change made while the run went stays"
-    );
+    assert_eq!(droid["env"], json!({ "MINE": "2" }), "a change made while the run went stays");
     assert_eq!(droid["args"], json!(["-y", "droid@1.1.0"]));
 }
 
 #[test]
 fn a_config_removed_during_its_update_is_not_re_added() {
     let mut rt = updating();
-    edit(&mut rt, |s| {
-        s.agents_loaded(Some(json!([saved()[1].clone()])))
-    });
+    edit(&mut rt, |s| s.agents_loaded(Some(json!([saved()[1].clone()]))));
     edit(&mut rt, |s| s.acp_catalog_fetched(Ok(catalog())));
     assert!(agent_writes(&rt).is_empty(), "nothing is written");
-    assert!(toasted(
-        &rt,
-        "The agent was removed before its update was saved."
-    ));
+    assert!(toasted(&rt, "The agent was removed before its update was saved."));
     assert!(!rt.state.agents_ui.updates.running(DROID));
     assert_eq!(rt.state.chat.acp.pending_restart_version(DROID), None);
 }
@@ -253,26 +185,10 @@ fn failed_background_checks_back_off_across_reconnects() {
     reconnect_and_tick(&mut rt, 1_000.0);
     let (call, payload) = checks(&rt).pop().expect("a background check");
     assert_eq!(payload, json!({ "reason": "background" }));
-    reply(
-        &mut rt,
-        call,
-        Err(WsError {
-            code: "IO".into(),
-            message: "offline".into(),
-            details: None,
-        }),
-    );
+    reply(&mut rt, call, Err(WsError { code: "IO".into(), message: "offline".into(), details: None }));
     reconnect_and_tick(&mut rt, 1_010.0);
-    assert_eq!(
-        checks(&rt).len(),
-        1,
-        "a reconnect right after a failure does not ask again"
-    );
-    assert_eq!(
-        rt.state.agents_ui.next_check,
-        Some(1_065.0),
-        "it retries when the backoff ends"
-    );
+    assert_eq!(checks(&rt).len(), 1, "a reconnect right after a failure does not ask again");
+    assert_eq!(rt.state.agents_ui.next_check, Some(1_065.0), "it retries when the backoff ends");
     edit(&mut rt, |s| {
         s.now = 1_065.0;
         s.agents_tick(1_065.0);
@@ -281,20 +197,14 @@ fn failed_background_checks_back_off_across_reconnects() {
     assert_eq!(checks(&rt).len(), 2);
     reply(&mut rt, call, Ok(snapshot("1.0.0")));
     reconnect_and_tick(&mut rt, 1_100.0);
-    assert_eq!(
-        checks(&rt).len(),
-        2,
-        "a success throttles the next for 30 minutes"
-    );
+    assert_eq!(checks(&rt).len(), 2, "a success throttles the next for 30 minutes");
 }
 
 #[test]
 fn an_unreachable_registry_warns_with_the_cached_result() {
     let mut rt = opened();
     tap(&mut rt, "check-updates");
-    let (call, _) = calls(&rt, WsRequestType::FetchAcpRegistrySnapshot)
-        .pop()
-        .expect("a check");
+    let (call, _) = calls(&rt, WsRequestType::FetchAcpRegistrySnapshot).pop().expect("a check");
     let mut cached = snapshot("1.0.0");
     cached["source"] = json!("cache");
     reply(&mut rt, call, Ok(cached));
@@ -307,18 +217,8 @@ fn a_failed_opt_in_ends_the_update_with_its_reason() {
     let mut rt = opened();
     check(&mut rt, "2.0.0");
     tap(&mut rt, "update");
-    let (call, _) = calls(&rt, WsRequestType::SetCatalogOptIn)
-        .pop()
-        .expect("an opt-in");
-    reply(
-        &mut rt,
-        call,
-        Err(WsError {
-            code: "DEGRADED".into(),
-            message: "degraded mode".into(),
-            details: None,
-        }),
-    );
+    let (call, _) = calls(&rt, WsRequestType::SetCatalogOptIn).pop().expect("an opt-in");
+    reply(&mut rt, call, Err(WsError { code: "DEGRADED".into(), message: "degraded mode".into(), details: None }));
     assert!(toasted(&rt, "degraded mode"));
     assert!(agent_writes(&rt).is_empty());
     assert!(!rt.state.agents_ui.updates.running(DROID));
@@ -328,10 +228,7 @@ fn a_failed_opt_in_ends_the_update_with_its_reason() {
 fn removing_a_custom_agent_asks_then_deletes_its_config() {
     let mut rt = opened();
     tap(&mut rt, "remove");
-    assert_eq!(
-        rt.state.agents_ui.removing.as_ref().map(|r| r.1.as_str()),
-        Some("Mine")
-    );
+    assert_eq!(rt.state.agents_ui.removing.as_ref().map(|r| r.1.as_str()), Some("Mine"));
     edit(&mut rt, |s| {
         let (id, name) = s.agents_ui.removing.clone().expect("asking");
         s.agents_delete(&id, &name, true);
@@ -348,40 +245,14 @@ fn removing_a_custom_agent_asks_then_deletes_its_config() {
 fn a_failed_path_save_restores_the_list() {
     let mut rt = opened();
     edit(&mut rt, |s| {
-        s.agents_ui
-            .paths
-            .insert("mine".into(), rune::TextEdit::new("/opt/mine"));
+        s.agents_ui.paths.insert("mine".into(), rune::TextEdit::new("/opt/mine"));
         s.agents_save_path("mine");
     });
-    assert_eq!(
-        rt.state
-            .composer
-            .agents
-            .iter()
-            .find(|a| a.id == "mine")
-            .map(|a| a.raw["command"].clone()),
-        Some(json!("/opt/mine"))
-    );
+    assert_eq!(rt.state.composer.agents.iter().find(|a| a.id == "mine").map(|a| a.raw["command"].clone()), Some(json!("/opt/mine")));
     let (write, _) = agent_writes(&rt).pop().expect("a save");
-    reply(
-        &mut rt,
-        write,
-        Err(WsError {
-            code: "IO".into(),
-            message: "disk full".into(),
-            details: None,
-        }),
-    );
+    reply(&mut rt, write, Err(WsError { code: "IO".into(), message: "disk full".into(), details: None }));
     assert!(toasted(&rt, "disk full"));
-    assert_eq!(
-        rt.state
-            .composer
-            .agents
-            .iter()
-            .find(|a| a.id == "mine")
-            .map(|a| a.raw["command"].clone()),
-        Some(json!("/bin/mine"))
-    );
+    assert_eq!(rt.state.composer.agents.iter().find(|a| a.id == "mine").map(|a| a.raw["command"].clone()), Some(json!("/bin/mine")));
 }
 
 #[test]
@@ -392,32 +263,18 @@ fn the_launcher_offers_the_update_for_its_agent() {
     edit(&mut rt, |s| s.composer.picked = Some(DROID.into()));
     let t = theme::tokens(theme::DEFAULT_FAMILY, false);
     assert!(rt.state.launcher_update_cta(t, &host, false).is_some());
-    assert!(
-        rt.state
-            .launcher_update_cta(t, &Host::Chat("chat-1".into()), false)
-            .is_none()
-    );
-    edit(&mut rt, |s| {
-        s.agents_update(DROID, model::settings::agents::Origin::Launcher)
-    });
-    assert!(
-        rt.state.agents_ui.updates.running(DROID),
-        "Updating… while the run goes"
-    );
+    assert!(rt.state.launcher_update_cta(t, &Host::Chat("chat-1".into()), false).is_none());
+    edit(&mut rt, |s| s.agents_update(DROID, model::settings::agents::Origin::Launcher));
+    assert!(rt.state.agents_ui.updates.running(DROID), "Updating… while the run goes");
 }
 
 fn paste(rt: &mut Runtime<State>, text: &str) {
-    edit(rt, move |s| {
-        s.settings_ui.custom_agent.json = rune::TextEdit::new(text)
-    });
+    edit(rt, move |s| s.settings_ui.custom_agent.json = rune::TextEdit::new(text));
 }
 
 fn finish_add(rt: &mut Runtime<State>) -> (u64, Value) {
     tap(rt, "save");
-    assert!(
-        present(rt, "custom-agent-add-dialog"),
-        "the dialog stays open while the write is out"
-    );
+    assert!(present(rt, "custom-agent-add-dialog"), "the dialog stays open while the write is out");
     assert!(rt.state.settings_ui.custom_agent.saving);
     agent_writes(rt).pop().expect("the custom agent write")
 }
@@ -427,23 +284,13 @@ fn adding_a_custom_agent_confirms_once_then_writes_the_normalized_config() {
     let mut rt = opened();
     tap(&mut rt, "add-custom-agent");
     assert!(present(&rt, "custom-agent-add-dialog"));
-    paste(
-        &mut rt,
-        r#"{"name":"Internal Helper","command":"node","args":["agent.js"],"env":{"TOKEN":"$TOKEN"}}"#,
-    );
+    paste(&mut rt, r#"{"name":"Internal Helper","command":"node","args":["agent.js"],"env":{"TOKEN":"$TOKEN"}}"#);
     tap(&mut rt, "save");
     assert!(present(&rt, "config-details"));
     let (write, payload) = finish_add(&mut rt);
     let data = payload["value"]["data"].as_array().expect("agents");
-    let added = data
-        .iter()
-        .find(|a| a["name"] == "Internal Helper")
-        .expect("added");
-    assert!(
-        added["id"]
-            .as_str()
-            .is_some_and(|id| id.starts_with("custom-") && id.len() == 15)
-    );
+    let added = data.iter().find(|a| a["name"] == "Internal Helper").expect("added");
+    assert!(added["id"].as_str().is_some_and(|id| id.starts_with("custom-") && id.len() == 15));
     assert_eq!(added["configId"], added["id"]);
     assert_eq!(added["command"], "node");
     assert_eq!(added["args"], json!(["agent.js"]));
@@ -451,10 +298,7 @@ fn adding_a_custom_agent_confirms_once_then_writes_the_normalized_config() {
     assert_eq!(added["allowTerminal"], false);
     assert!(added.get("icon").is_none());
     reply(&mut rt, write, Ok(json!({"revision":4})));
-    assert!(
-        !present(&rt, "custom-agent-add-dialog"),
-        "a successful save closes the dialog"
-    );
+    assert!(!present(&rt, "custom-agent-add-dialog"), "a successful save closes the dialog");
     assert!(toasted(&rt, "Agent \"Internal Helper\" saved"));
 }
 
@@ -469,43 +313,24 @@ fn terminal_access_confirms_twice_and_zed_wrapper_fields_are_dropped() {
     tap(&mut rt, "save");
     assert!(present(&rt, "config-details"));
     tap(&mut rt, "save");
-    assert!(
-        present(&rt, "second-warning"),
-        "the terminal confirmation is the second step"
-    );
+    assert!(present(&rt, "second-warning"), "the terminal confirmation is the second step");
     let (_, payload) = finish_add(&mut rt);
-    let added = payload["value"]["data"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|a| a["name"] == "Zed Mine")
-        .unwrap()
-        .clone();
+    let added = payload["value"]["data"].as_array().unwrap().iter().find(|a| a["name"] == "Zed Mine").unwrap().clone();
     assert_eq!(added["allowTerminal"], true);
     assert!(added.get("type").is_none());
     assert!(added.get("default_mode").is_none());
-    assert_eq!(
-        added["icon"],
-        "<svg viewBox=\"0 0 1 1\"><path fill=\"currentColor\" d=\"M0 0h1v1z\"/></svg>"
-    );
+    assert_eq!(added["icon"], "<svg viewBox=\"0 0 1 1\"><path fill=\"currentColor\" d=\"M0 0h1v1z\"/></svg>");
 }
 
 #[test]
 fn a_pasted_configid_updates_the_existing_agent_instead_of_duplicating_it() {
     let mut rt = opened();
     tap(&mut rt, "add-custom-agent");
-    paste(
-        &mut rt,
-        r#"{"configId":"mine","name":"Mine Renamed","command":"/bin/mine2"}"#,
-    );
+    paste(&mut rt, r#"{"configId":"mine","name":"Mine Renamed","command":"/bin/mine2"}"#);
     tap(&mut rt, "save");
     let (_, payload) = finish_add(&mut rt);
     let data = payload["value"]["data"].as_array().expect("agents");
-    assert_eq!(
-        data.len(),
-        2,
-        "the existing row is replaced, not duplicated"
-    );
+    assert_eq!(data.len(), 2, "the existing row is replaced, not duplicated");
     let mine = data.iter().find(|a| a["configId"] == "mine").expect("mine");
     assert_eq!(mine["id"], "mine");
     assert_eq!(mine["name"], "Mine Renamed");
@@ -516,10 +341,7 @@ fn a_pasted_configid_updates_the_existing_agent_instead_of_duplicating_it() {
 fn invalid_paste_shows_the_validation_error_and_writes_nothing() {
     let mut rt = opened();
     tap(&mut rt, "add-custom-agent");
-    paste(
-        &mut rt,
-        r#"{"name":"Mine","command":"mine","unknown":true}"#,
-    );
+    paste(&mut rt, r#"{"name":"Mine","command":"mine","unknown":true}"#);
     tap(&mut rt, "save");
     assert!(present(&rt, "error"));
     assert!(agent_writes(&rt).is_empty());
@@ -552,33 +374,16 @@ fn uploaded_svgs_are_size_checked_and_sanitized() {
     tap(&mut rt, "add-custom-agent");
     tap(&mut rt, "icon-trigger");
     edit(&mut rt, |s| {
-        s.custom_agent_icon_file(Ok(
-            "<svg viewBox=\"0 0 2 2\"><script>alert(1)</script></svg>".into(),
-        ));
+        s.custom_agent_icon_file(Ok("<svg viewBox=\"0 0 2 2\"><script>alert(1)</script></svg>".into()));
     });
-    assert_eq!(
-        rt.state.settings_ui.custom_agent.icon_error.as_deref(),
-        Some("Invalid SVG: must be a single `<svg>` with a `viewBox`.")
-    );
+    assert_eq!(rt.state.settings_ui.custom_agent.icon_error.as_deref(), Some("Invalid SVG: must be a single `<svg>` with a `viewBox`."));
     edit(&mut rt, |s| {
-        s.custom_agent_icon_file(Ok(format!(
-            "<svg viewBox=\"0 0 1 1\">{}</svg>",
-            "x".repeat(70_000)
-        )));
+        s.custom_agent_icon_file(Ok(format!("<svg viewBox=\"0 0 1 1\">{}</svg>", "x".repeat(70_000))));
     });
-    assert_eq!(
-        rt.state.settings_ui.custom_agent.icon_error.as_deref(),
-        Some("Icon file too large (max 64KB).")
-    );
+    assert_eq!(rt.state.settings_ui.custom_agent.icon_error.as_deref(), Some("Icon file too large (max 64KB)."));
     edit(&mut rt, |s| {
         s.custom_agent_icon_file(Ok("<svg viewBox=\"0 0 1 1\" width=\"4\"><path fill=\"currentColor\" d=\"M0 0h1v1z\"/></svg>".into()));
     });
-    assert_eq!(
-        rt.state.settings_ui.custom_agent.icon,
-        "<svg viewBox=\"0 0 1 1\"><path fill=\"currentColor\" d=\"M0 0h1v1z\"/></svg>"
-    );
-    assert!(
-        !present(&rt, "custom-agent-icon-picker-dialog"),
-        "a valid upload selects and closes"
-    );
+    assert_eq!(rt.state.settings_ui.custom_agent.icon, "<svg viewBox=\"0 0 1 1\"><path fill=\"currentColor\" d=\"M0 0h1v1z\"/></svg>");
+    assert!(!present(&rt, "custom-agent-icon-picker-dialog"), "a valid upload selects and closes");
 }

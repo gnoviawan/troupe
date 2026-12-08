@@ -6,8 +6,8 @@ use theme::Tokens;
 use ui::explorer::{FILES, PHONE_NAME_KEY, PhoneHooks};
 use ui::mobile;
 
-use crate::State;
 use crate::explorer_host::{get, lens};
+use crate::State;
 
 /// A Files row's ⋯ sheet.
 pub const FILE_ACTIONS: &str = "phone-file-actions";
@@ -45,37 +45,24 @@ pub fn files_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mu
 }
 
 pub fn actions_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut Vec<El>) {
-    let Some(path) = s.phone.file.clone() else {
-        return;
-    };
-    let Some(entry) = s.explorer.tree.entry(&path).cloned() else {
-        return;
-    };
+    let Some(path) = s.phone.file.clone() else { return };
+    let Some(entry) = s.explorer.tree.entry(&path).cloned() else { return };
     let (renamed, duplicated, deleted) = (path.clone(), path.clone(), path);
     let rows = vec![
-        mobile::sheet_row(t, glyph("Edit"), "Rename", false)
-            .key("phone-file-rename")
-            .on_press_tx(move |s: &mut State, tx: &mut rune::Tx| {
-                s.close(FILE_ACTIONS);
-                s.explorer
-                    .step(model::explorer::Event::StartRename(renamed.clone()));
-                tx.focus(PHONE_NAME_KEY, false);
-            }),
-        mobile::sheet_row(t, glyph("Copy"), "Duplicate", false)
-            .key("phone-file-duplicate")
-            .on_press(move |s: &mut State| {
-                s.close(FILE_ACTIONS);
-                s.explorer
-                    .step(model::explorer::Event::Duplicate(duplicated.clone()));
-                s.run_explorer_effects();
-            }),
-        mobile::sheet_row(t, glyph("Trash2"), "Delete", true)
-            .key("phone-file-delete")
-            .on_press(move |s: &mut State| {
-                s.close(FILE_ACTIONS);
-                s.explorer
-                    .step(model::explorer::Event::RequestDelete(deleted.clone()));
-            }),
+        mobile::sheet_row(t, glyph("Edit"), "Rename", false).key("phone-file-rename").on_press_tx(move |s: &mut State, tx: &mut rune::Tx| {
+            s.close(FILE_ACTIONS);
+            s.explorer.step(model::explorer::Event::StartRename(renamed.clone()));
+            tx.focus(PHONE_NAME_KEY, false);
+        }),
+        mobile::sheet_row(t, glyph("Copy"), "Duplicate", false).key("phone-file-duplicate").on_press(move |s: &mut State| {
+            s.close(FILE_ACTIONS);
+            s.explorer.step(model::explorer::Event::Duplicate(duplicated.clone()));
+            s.run_explorer_effects();
+        }),
+        mobile::sheet_row(t, glyph("Trash2"), "Delete", true).key("phone-file-delete").on_press(move |s: &mut State| {
+            s.close(FILE_ACTIONS);
+            s.explorer.step(model::explorer::Event::RequestDelete(deleted.clone()));
+        }),
     ];
     crate::phone::sheet(FILE_ACTIONS, entry.name, s)
         .child(rune::col().w_full().items_stretch().children(rows))

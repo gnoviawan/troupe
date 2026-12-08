@@ -28,16 +28,10 @@ const SCROLLBACK_LINES: usize = 1000;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Call {
     /// A list read; `load` answers `loadSnapshots`, else the running mutation.
-    Read {
-        project_id: String,
-        load: bool,
-    },
+    Read { project_id: String, load: bool },
     Write(String),
     /// `getSnapshot` for a confirmed restore.
-    Restore {
-        project_id: String,
-        id: String,
-    },
+    Restore { project_id: String, id: String },
 }
 
 #[derive(Default)]
@@ -66,40 +60,27 @@ pub struct SnapshotsUi {
 fn read_of(result: Result<Option<Value>, WsError>, key: &str) -> Read {
     match result {
         Ok(reply) => {
-            let revision = reply
-                .as_ref()
-                .and_then(|r| r.get("revision"))
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
+            let revision = reply.as_ref().and_then(|r| r.get("revision")).and_then(Value::as_u64).unwrap_or(0);
             match stored_value(reply) {
                 Some(list) => Read::Found(list),
-                None if revision == 0 => Read::Missing {
-                    error: format!("Key not found: {key}"),
-                },
+                None if revision == 0 => Read::Missing { error: format!("Key not found: {key}") },
                 None => Read::Empty,
             }
         }
-        Err(e) => Read::Failed {
-            code: e.code,
-            error: e.message,
-        },
+        Err(e) => Read::Failed { code: e.code, error: e.message },
     }
 }
 
 impl State {
     /// The page's list: the visible project's snapshots, newest first.
     pub(crate) fn snapshot_list(&self) -> Vec<&Snapshot> {
-        let Some(project) = self.active_project() else {
-            return Vec::new();
-        };
+        let Some(project) = self.active_project() else { return Vec::new() };
         self.snapshots.model.of(&project.id).collect()
     }
 
     /// `useSnapshotLoader`: read the list again when the page shows another project.
     pub(crate) fn load_snapshots(&mut self) {
-        let Some(project) = self.active_project().map(|p| p.id.clone()) else {
-            return;
-        };
+        let Some(project) = self.active_project().map(|p| p.id.clone()) else { return };
         if self.snapshots.loaded.as_deref() == Some(project.as_str()) {
             return;
         }
@@ -125,35 +106,22 @@ impl State {
 
     fn snapshot_effect(&mut self, effect: Effect) {
         match effect {
-            Effect::Read {
-                key,
-                project_id,
-                load,
-            } => {
+            Effect::Read { key, project_id, load } => {
                 let key = self.device_key(&key);
-                self.call(
-                    WsRequestType::StoreRead,
-                    json!({ "key": key }),
-                    Pending::Snapshots(Call::Read { project_id, load }),
-                );
+                self.call(WsRequestType::StoreRead, json!({ "key": key }), Pending::Snapshots(Call::Read { project_id, load }));
             }
             Effect::WriteSnapshots { key, mut record } => {
                 let project = key.trim_start_matches("snapshots/").to_owned();
                 record["updatedAt"] = json!(snapshots::iso(crate::editor_host::epoch_ms()));
                 self.write(&key, record, Pending::Snapshots(Call::Write(project)));
             }
-            Effect::Log {
-                level,
-                source,
-                message,
-            } => match level {
+            Effect::Log { level, source, message } => match level {
                 model::Level::Info => log::info!("[{source}] {message}"),
                 model::Level::Warn => log::warn!("[{source}] {message}"),
                 model::Level::Error => log::error!("[{source}] {message}"),
             },
             Effect::Toast { message, .. } => {
-                self.toasts
-                    .push(self.now, ToastKind::Warning, message, None);
+                self.toasts.push(self.now, ToastKind::Warning, message, None);
             }
             Effect::Settled { op, id, error } => self.snapshot_settled(op, &id, error),
         }
@@ -190,11 +158,7 @@ impl State {
         match call {
             Call::Read { project_id, load } => {
                 let read = read_of(result, &snapshots::key(&project_id));
-                let event = if load {
-                    Event::Loaded { project_id, read }
-                } else {
-                    Event::Read { project_id, read }
-                };
+                let event = if load { Event::Loaded { project_id, read } } else { Event::Read { project_id, read } };
                 self.snapshots_step(event);
             }
             Call::Write(project_id) => {
@@ -205,19 +169,14 @@ impl State {
                 let saved = match result {
                     Ok(reply) => stored_value(reply).and_then(|list| snapshots::saved(&list, &id)),
                     Err(e) => {
-                        log::warn!(
-                            "[snapshots] reading snapshot {id} for its restore failed: {}",
-                            e.code
-                        );
+                        log::warn!("[snapshots] reading snapshot {id} for its restore failed: {}", e.code);
                         None
                     }
                 };
                 match saved {
                     Some(saved) => self.restore_from(&project_id, &saved),
                     None => {
-                        log::error!(
-                            "[snapshots] failed to restore snapshot {id}: Snapshot not found"
-                        );
+                        log::error!("[snapshots] failed to restore snapshot {id}: Snapshot not found");
                         self.snapshots.restoring = false;
                     }
                 }
@@ -248,10 +207,7 @@ impl State {
         let active = self.active_terminal();
         let now = crate::editor_host::epoch_ms();
         let id = format!("{now:.0}-{}", random_suffix());
-        log::info!(
-            "[snapshots] creating a snapshot of {} terminals for {project}",
-            terminals.len()
-        );
+        log::info!("[snapshots] creating a snapshot of {} terminals for {project}", terminals.len());
         self.snapshots.creating = true;
         self.snapshots_step(Event::Create {
             id,
@@ -266,9 +222,7 @@ impl State {
 
     /// The visible project's terminals as a snapshot keeps them (`PersistedTerminal`).
     fn snapshot_terminals(&self) -> Vec<Value> {
-        let Some(project) = self.active_project().map(|p| p.id.clone()) else {
-            return Vec::new();
-        };
+        let Some(project) = self.active_project().map(|p| p.id.clone()) else { return Vec::new() };
         if self.workspace.project() != Some(project.as_str()) {
             return Vec::new();
         }
@@ -298,35 +252,23 @@ impl State {
     /// The last [`SCROLLBACK_LINES`] lines a terminal shows, right-trimmed
     /// (`translateToString(true)`).
     fn scrollback(&self, id: &str) -> Vec<String> {
-        let Some(view) = self.terms.views.get(id) else {
-            return Vec::new();
-        };
-        let Ok(term) = view.cells.lock() else {
-            return Vec::new();
-        };
+        let Some(view) = self.terms.views.get(id) else { return Vec::new() };
+        let Ok(term) = view.cells.lock() else { return Vec::new() };
         let lines = term.lines();
         let from = lines.len().saturating_sub(SCROLLBACK_LINES);
-        lines
-            .iter()
-            .skip(from)
-            .map(|line| troupe_term::text::line_text(line, 0, line.cells.len(), true))
-            .collect()
+        lines.iter().skip(from).map(|line| troupe_term::text::line_text(line, 0, line.cells.len(), true)).collect()
     }
 
     fn active_terminal(&self) -> Option<String> {
-        match model::workspace::query(&self.workspace.store, model::workspace::Query::GetActiveTab)
-        {
-            model::workspace::Reply::Tab(Some(Tab::Terminal { terminal_id, .. })) => {
-                Some(terminal_id)
-            }
+        match model::workspace::query(&self.workspace.store, model::workspace::Query::GetActiveTab) {
+            model::workspace::Reply::Tab(Some(Tab::Terminal { terminal_id, .. })) => Some(terminal_id),
             _ => None,
         }
     }
 
     /// Whether the visible project runs any terminal (the restore warning).
     pub(crate) fn has_running_terminals(&self) -> bool {
-        self.active_project()
-            .is_some_and(|p| self.terms.sessions.of_project(&p.id).next().is_some())
+        self.active_project().is_some_and(|p| self.terms.sessions.of_project(&p.id).next().is_some())
     }
 
     pub(crate) fn ask_restore(&mut self, snapshot: Snapshot) {
@@ -356,33 +298,17 @@ impl State {
         if self.snapshots.restoring {
             return;
         }
-        let Some(snapshot) = self.snapshots.restore.clone() else {
-            return;
-        };
+        let Some(snapshot) = self.snapshots.restore.clone() else { return };
         // A restore spawns into the shown project; a snapshot of another one restores nothing.
-        let Some(project) = self
-            .active_project()
-            .map(|p| p.id.clone())
-            .filter(|p| *p == snapshot.project_id)
-        else {
-            log::error!(
-                "[snapshots] failed to restore snapshot {}: its project is not the one shown",
-                snapshot.id
-            );
+        let Some(project) = self.active_project().map(|p| p.id.clone()).filter(|p| *p == snapshot.project_id) else {
+            log::error!("[snapshots] failed to restore snapshot {}: its project is not the one shown", snapshot.id);
             self.close(RESTORE);
             return;
         };
         self.snapshots.restoring = true;
         let key = self.device_key(&snapshots::key(&snapshot.project_id));
-        let call = Call::Restore {
-            project_id: project,
-            id: snapshot.id,
-        };
-        self.call(
-            WsRequestType::StoreRead,
-            json!({ "key": key }),
-            Pending::Snapshots(call),
-        );
+        let call = Call::Restore { project_id: project, id: snapshot.id };
+        self.call(WsRequestType::StoreRead, json!({ "key": key }), Pending::Snapshots(call));
     }
 
     /// `restoreFromSnapshot`: close the project's terminal tabs (their PTYs die with them), spawn
@@ -402,29 +328,17 @@ impl State {
         let terminals = saved["terminals"].as_array().cloned().unwrap_or_default();
         let active = saved["activeTerminalId"].as_str().map(str::to_owned);
         // The active terminal spawns last, so its tab is the one left selected.
-        let (last, rest): (Vec<&Value>, Vec<&Value>) = terminals
-            .iter()
-            .partition(|t| active.is_some() && t["id"].as_str() == active.as_deref());
-        log::info!(
-            "[snapshots] restoring \"{name}\" with {} terminals into {project_id}",
-            terminals.len()
-        );
+        let (last, rest): (Vec<&Value>, Vec<&Value>) =
+            terminals.iter().partition(|t| active.is_some() && t["id"].as_str() == active.as_deref());
+        log::info!("[snapshots] restoring \"{name}\" with {} terminals into {project_id}", terminals.len());
         for terminal in rest.into_iter().chain(last) {
             let cwd = terminal["cwd"].as_str().map(str::to_owned);
-            let shell = terminal["shell"]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned);
+            let shell = terminal["shell"].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
             if let Some(call) = self.spawn_terminal_with(None, cwd, shell) {
                 let tab_name = terminal["name"].as_str().unwrap_or("Terminal").to_owned();
                 let lines = terminal["scrollback"]
                     .as_array()
-                    .map(|l| {
-                        l.iter()
-                            .filter_map(Value::as_str)
-                            .map(str::to_owned)
-                            .collect()
-                    })
+                    .map(|l| l.iter().filter_map(Value::as_str).map(str::to_owned).collect())
                     .unwrap_or_default();
                 self.snapshots.names.insert(call, (tab_name, lines));
             }
@@ -473,9 +387,7 @@ impl State {
         if self.snapshots.deleting {
             return;
         }
-        let Some(snapshot) = self.snapshots.delete.clone() else {
-            return;
-        };
+        let Some(snapshot) = self.snapshots.delete.clone() else { return };
         self.snapshots.deleting = true;
         self.snapshots_step(Event::Delete(snapshot.id));
     }
@@ -487,9 +399,7 @@ impl State {
 
     /// Return or leaving the field (`confirmRename`): an empty name renames nothing.
     pub(crate) fn confirm_snapshot_rename(&mut self) {
-        let Some(id) = self.snapshots.renaming.take() else {
-            return;
-        };
+        let Some(id) = self.snapshots.renaming.take() else { return };
         let name = self.snapshots.rename.text.trim().to_owned();
         self.snapshots.rename = TextEdit::new("");
         if !name.is_empty() {

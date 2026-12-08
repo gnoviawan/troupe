@@ -119,14 +119,8 @@ impl State {
     /// project keeps its own state across switches and restarts.
     pub fn toggle_project_chats(&mut self, project: &str) {
         let hidden = self.layout.record.chats_hidden_by_project.get(project) == Some(&true);
-        log::info!(
-            "[rail] {} chats {project}",
-            if hidden { "expand" } else { "collapse" }
-        );
-        self.layout_step(model::shell_layout::Event::SetProjectChatsHidden(
-            project.to_owned(),
-            serde_json::Value::Bool(!hidden),
-        ));
+        log::info!("[rail] {} chats {project}", if hidden { "expand" } else { "collapse" });
+        self.layout_step(model::shell_layout::Event::SetProjectChatsHidden(project.to_owned(), serde_json::Value::Bool(!hidden)));
     }
 
     /// Closes `key` and what opened above it, and drops what the closed overlays held.
@@ -139,17 +133,13 @@ impl State {
     /// Closes the top overlay: what Escape and a back press do. False when none was open.
     pub fn close_top(&mut self) -> bool {
         // React's paste-back dialog cannot be dismissed while its paste is completing.
-        if self.overlays.top() == Some(crate::settings_mcp_dialog::PASTE)
-            && self.mcp_ui.paste.completing
-        {
+        if self.overlays.top() == Some(crate::settings_mcp_dialog::PASTE) && self.mcp_ui.paste.completing {
             return true;
         }
         if self.overlays.top() == Some(crate::mcp_install::INSTALL) && self.install_busy() {
             return true;
         }
-        if self.snapshot_confirm_busy()
-            || (self.overlays.top() == Some(crate::bug_report::KEY) && self.bug.submitting)
-        {
+        if self.snapshot_confirm_busy() || (self.overlays.top() == Some(crate::bug_report::KEY) && self.bug.submitting) {
             return true;
         }
         if self.overlays.top() == Some(crate::project_settings::PROJECT) && self.project_dirty() {
@@ -163,9 +153,7 @@ impl State {
             return true;
         }
         // Back on a running import stops it instead of hiding it.
-        if self.overlays.top() == Some(crate::import_chats::IMPORT_CHATS)
-            && self.import_ui.chats.importing
-        {
+        if self.overlays.top() == Some(crate::import_chats::IMPORT_CHATS) && self.import_ui.chats.importing {
             self.import_stop();
             return true;
         }
@@ -192,9 +180,7 @@ impl State {
                 self.ssh.form.passphrase = TextEdit::default();
             }
             crate::ssh::HOST_MENU => self.ssh.host_menu = None,
-            PROJECT_MENU | MOVE_MENU | SHELL_MENU => {
-                r.at = r.at.filter(|_| self.overlays.is_open(COLOUR))
-            }
+            PROJECT_MENU | MOVE_MENU | SHELL_MENU => r.at = r.at.filter(|_| self.overlays.is_open(COLOUR)),
             COLOUR => r.paint = None,
             NEW_PROJECT => self.new_project_reset(),
             crate::new_project::PICKER => self.folder_picker_closed(),
@@ -205,12 +191,7 @@ impl State {
             GROUP_MENU | DELETE_GROUP => r.group = None,
             // A create in flight keeps its dialog, so reopening shows it; it settles either way.
             crate::worktrees::NEW_WORKTREE => {
-                if self
-                    .worktrees
-                    .dialog
-                    .as_ref()
-                    .is_none_or(|d| d.creating.is_none())
-                {
+                if self.worktrees.dialog.as_ref().is_none_or(|d| d.creating.is_none()) {
                     self.worktrees.dialog = None;
                 }
             }
@@ -231,20 +212,14 @@ impl State {
             crate::keys::MENU | crate::settings_view::APP => self.keys.recording = None,
             crate::settings_view::SELECT => self.settings_ui.select = None,
             crate::project_settings::PROJECT => self.project_ui.import_request += 1,
-            crate::snapshots::CREATE | crate::snapshots::RESTORE | crate::snapshots::DELETE => {
-                self.snapshot_dialog_closed(key)
-            }
+            crate::snapshots::CREATE | crate::snapshots::RESTORE | crate::snapshots::DELETE => self.snapshot_dialog_closed(key),
             crate::settings_mcp_dialog::DIALOG => self.mcp_ui.dialog = None,
             crate::mcp_install::INSTALL => self.install_closed(),
             ui::markdown::TABLE_ZOOM => self.table_zoom_closed(),
             ui::chat::lightbox::LIGHTBOX => self.lightbox_closed(),
             crate::chat_lifecycle::RELOAD_CONFIRM => {
                 if let Some(request) = self.chat.lifecycle.reload_confirm.take() {
-                    log::info!(
-                        "[acp.reloadChat] Reload cancelled: {} background agents and {} background commands running",
-                        request.agents,
-                        request.commands
-                    );
+                    log::info!("[acp.reloadChat] Reload cancelled: {} background agents and {} background commands running", request.agents, request.commands);
                 }
             }
             crate::settings_mcp_dialog::PASTE => {
@@ -253,10 +228,7 @@ impl State {
                 }
                 self.mcp_ui.paste = crate::settings_mcp_dialog::PasteUi::default();
             }
-            crate::phone::MORE
-            | crate::phone::PROJECTS
-            | crate::phone::RECENTS
-            | crate::phone_terminal_sheet::TERMINAL_SHEET => {
+            crate::phone::MORE | crate::phone::PROJECTS | crate::phone::RECENTS | crate::phone_terminal_sheet::TERMINAL_SHEET => {
                 self.phone.drag = ui::overlay::SheetDrag::default();
                 if key == crate::phone_terminal_sheet::TERMINAL_SHEET {
                     // Its rename field ends as a blur would: a real new name is kept.

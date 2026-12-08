@@ -75,9 +75,7 @@ impl State {
 
     /// Drops reload toasts that the user closed or that expired, so the next change can toast.
     pub(crate) fn sweep_fs_reloads(&mut self) {
-        self.fs_watch
-            .reloads
-            .retain(|id, _| self.toasts.contains(*id));
+        self.fs_watch.reloads.retain(|id, _| self.toasts.contains(*id));
     }
 
     /// The close button on a reload toast: forget it without reloading the file.

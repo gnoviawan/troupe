@@ -44,27 +44,21 @@ fn history() -> (Runtime<State>, String) {
         rt.state.apply(read_reply(call, Value::Null));
     }
     rt.update_if(|s, _| {
-        s.workspace
-            .step(model::workspace::Event::AddGitHistoryTab(CWD.into(), None));
+        s.workspace.step(model::workspace::Event::AddGitHistoryTab(CWD.into(), None));
         s.history_tick();
-        let at = s
-            .history
-            .unsent
-            .iter()
-            .position(|(path, _)| path == "/git/log")
-            .expect("a log read");
+        let at = s.history.unsent.iter().position(|(path, _)| path == "/git/log").expect("a log read");
         let (_, tag) = s.history.unsent.remove(at);
-        let log = json!([
-            commit(A, &[B], "Ada", "link the guide"),
-            commit(B, &[C], "Bo", "add utils"),
-            commit(C, &[OUTSIDE], "Ada", "first")
-        ]);
+        let log = json!([commit(A, &[B], "Ada", "link the guide"), commit(B, &[C], "Bo", "add utils"), commit(C, &[OUTSIDE], "Ada", "first")]);
         s.history_replied(tag, Ok(log));
         s.history_tick();
         true
     });
     frames(&mut rt);
-    let id = rt.state.workspace.root().clone();
+    let id = rt
+        .state
+        .workspace
+        .root()
+        .clone();
     let id = model::workspace::leaves(&id)
         .into_iter()
         .flat_map(|l| l.tabs.iter())
@@ -81,10 +75,7 @@ fn selected(rt: &Runtime<State>) -> Option<&str> {
 }
 
 fn focused(rt: &Runtime<State>) -> Option<String> {
-    rt.elements()
-        .into_iter()
-        .find(|e| e.focused)
-        .and_then(|e| e.key)
+    rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key)
 }
 
 fn key(rt: &mut Runtime<State>, key: Key, mods: Mods) {
@@ -97,11 +88,7 @@ fn press(rt: &mut Runtime<State>, k: Key) {
 }
 
 fn cmd() -> Mods {
-    Mods {
-        cmd: true,
-        ctrl: !cfg!(target_os = "macos"),
-        ..Mods::default()
-    }
+    Mods { cmd: true, ctrl: !cfg!(target_os = "macos"), ..Mods::default() }
 }
 
 /// Answers the waiting commit detail read of `hash` with one changed file.
@@ -134,29 +121,16 @@ fn commit_diff_tabs(rt: &Runtime<State>) -> Vec<String> {
 }
 
 fn toasts(rt: &Runtime<State>) -> Vec<String> {
-    rt.state
-        .toasts
-        .visible()
-        .iter()
-        .map(|t| t.title.clone())
-        .collect()
+    rt.state.toasts.visible().iter().map(|t| t.title.clone()).collect()
 }
 
 #[test]
 fn a_click_focuses_the_list_and_the_arrows_move_the_selection() {
     let (mut rt, id) = history();
-    assert_eq!(
-        selected(&rt),
-        Some(A),
-        "the newest commit is selected on load"
-    );
+    assert_eq!(selected(&rt), Some(A), "the newest commit is selected on load");
     tap(&mut rt, &row_key(B));
     assert_eq!(selected(&rt), Some(B));
-    assert_eq!(
-        focused(&rt).as_deref(),
-        Some(list_key(&id).as_str()),
-        "a row click focuses the list, not the row"
-    );
+    assert_eq!(focused(&rt).as_deref(), Some(list_key(&id).as_str()), "a row click focuses the list, not the row");
     press(&mut rt, Key::Down);
     assert_eq!(selected(&rt), Some(C));
     press(&mut rt, Key::Down);
@@ -181,10 +155,7 @@ fn a_double_click_opens_the_rows_first_file() {
     let (mut rt, _) = history();
     tap(&mut rt, &row_key(B));
     answer_detail(&mut rt, B);
-    assert!(
-        commit_diff_tabs(&rt).is_empty(),
-        "a single click only selects"
-    );
+    assert!(commit_diff_tabs(&rt).is_empty(), "a single click only selects");
     let (x, y) = rt.find(&row_key(B)).expect("the row");
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
@@ -202,11 +173,7 @@ fn cmd_c_copies_the_full_hash_with_a_toast() {
     tap(&mut rt, &row_key(B));
     key(&mut rt, Key::Command('c'), cmd());
     assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(B));
-    assert!(
-        toasts(&rt).contains(&"Copied bbbbbbb".to_owned()),
-        "{:?}",
-        toasts(&rt)
-    );
+    assert!(toasts(&rt).contains(&"Copied bbbbbbb".to_owned()), "{:?}", toasts(&rt));
 }
 
 #[test]
@@ -218,18 +185,11 @@ fn escape_hides_the_details_and_slash_focuses_the_filter() {
     assert!(rt.state.history_filters(CWD).detail_hidden);
     assert!(!crate::tests::present(&rt, "git-commit-detail"));
     press(&mut rt, Key::Down);
-    assert!(
-        rt.state.history_filters(CWD).detail_hidden,
-        "moving the selection keeps the details hidden"
-    );
+    assert!(rt.state.history_filters(CWD).detail_hidden, "moving the selection keeps the details hidden");
     press(&mut rt, Key::Text("/".into()));
     assert_eq!(focused(&rt).as_deref(), Some("git-history-filter"));
     press(&mut rt, Key::Text("ada".into()));
-    assert_eq!(
-        rt.state.history_filters(CWD).query.text,
-        "ada",
-        "the filter takes the typing"
-    );
+    assert_eq!(rt.state.history_filters(CWD).query.text, "ada", "the filter takes the typing");
     // Escape clears the filter first, then goes back to the list.
     press(&mut rt, Key::Escape);
     assert_eq!(rt.state.history_filters(CWD).query.text, "");
@@ -244,20 +204,12 @@ fn down_in_the_filter_selects_the_first_match_when_the_selection_is_filtered_out
     tap(&mut rt, &row_key(B));
     press(&mut rt, Key::Text("/".into()));
     press(&mut rt, Key::Text("ada".into()));
-    assert_eq!(
-        rt.state.visible_commits(CWD).len(),
-        2,
-        "Bo's commit is filtered out"
-    );
+    assert_eq!(rt.state.visible_commits(CWD).len(), 2, "Bo's commit is filtered out");
     press(&mut rt, Key::Down);
     assert_eq!(selected(&rt), Some(A));
     assert_eq!(focused(&rt).as_deref(), Some(list_key(&id).as_str()));
     press(&mut rt, Key::Down);
-    assert_eq!(
-        selected(&rt),
-        Some(C),
-        "the list moves through the matches only"
-    );
+    assert_eq!(selected(&rt), Some(C), "the list moves through the matches only");
 }
 
 #[test]
@@ -271,11 +223,7 @@ fn the_detail_copies_the_hash_from_either_button() {
     clipboard.set_text("");
     tap(&mut rt, "git-copy-full-hash");
     assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(B));
-    assert!(
-        toasts(&rt).contains(&"Copied bbbbbbb".to_owned()),
-        "{:?}",
-        toasts(&rt)
-    );
+    assert!(toasts(&rt).contains(&"Copied bbbbbbb".to_owned()), "{:?}", toasts(&rt));
 }
 
 #[test]
@@ -287,20 +235,9 @@ fn a_parent_link_selects_a_loaded_parent_or_says_it_is_outside_the_history() {
     tap(&mut rt, &format!("git-parent-{C}"));
     assert_eq!(selected(&rt), Some(C));
     tap(&mut rt, &format!("git-parent-{OUTSIDE}"));
-    assert_eq!(
-        selected(&rt),
-        Some(C),
-        "a parent outside the log is not selected"
-    );
-    assert!(
-        toasts(&rt).contains(&OUTSIDE_HISTORY.to_owned()),
-        "{:?}",
-        toasts(&rt)
-    );
-    assert!(matches!(
-        rt.state.history.log.get(CWD),
-        Some(Read::Ready(_))
-    ));
+    assert_eq!(selected(&rt), Some(C), "a parent outside the log is not selected");
+    assert!(toasts(&rt).contains(&OUTSIDE_HISTORY.to_owned()), "{:?}", toasts(&rt));
+    assert!(matches!(rt.state.history.log.get(CWD), Some(Read::Ready(_))));
 }
 
 #[test]
@@ -309,20 +246,9 @@ fn a_parent_the_filter_hides_still_shows_its_details() {
     tap(&mut rt, &row_key(A));
     press(&mut rt, Key::Text("/".into()));
     press(&mut rt, Key::Text("link".into()));
-    assert_eq!(
-        rt.state.visible_commits(CWD).len(),
-        1,
-        "only `link the guide` matches"
-    );
+    assert_eq!(rt.state.visible_commits(CWD).len(), 1, "only `link the guide` matches");
     tap(&mut rt, &format!("git-parent-{B}"));
     assert_eq!(selected(&rt), Some(B));
-    assert!(
-        crate::tests::present(&rt, "git-commit-detail"),
-        "the parent's details show though the filter hides its row"
-    );
-    assert_eq!(
-        rt.state.visible_commits(CWD).len(),
-        1,
-        "the filtered list is unchanged"
-    );
+    assert!(crate::tests::present(&rt, "git-commit-detail"), "the parent's details show though the filter hides its row");
+    assert_eq!(rt.state.visible_commits(CWD).len(), 1, "the filtered list is unchanged");
 }

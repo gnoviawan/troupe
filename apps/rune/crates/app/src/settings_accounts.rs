@@ -301,7 +301,7 @@ impl State {
         };
         self.account_group_mut(p).checking.insert(id.clone());
         log::info!("[antigravity-usage] check started");
-        self.call(
+        self.command(
             WsRequestType::CheckAntigravityUsage,
             json!({ "accountId": id, "config": config }),
             Pending::Accounts(AccountsCall::CheckUsage(id)),

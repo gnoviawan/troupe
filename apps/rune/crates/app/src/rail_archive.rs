@@ -125,11 +125,12 @@ pub fn section(s: &State, t: &'static Tokens, archived: Vec<&Project>) -> El {
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
         .child(
-            row().w(16.0).h(16.0).center().a11y_hidden().child(
-                icon(glyph(chevron), 12.0)
-                    .color(c.muted_foreground)
-                    .opacity(0.7),
-            ),
+            row()
+                .w(16.0)
+                .h(16.0)
+                .center()
+                .a11y_hidden()
+                .child(icon(glyph(chevron), 12.0).color(c.muted_foreground).opacity(0.7)),
         )
         .child(
             text(format!("Archived ({count})"))
@@ -167,7 +168,8 @@ fn archived_row(s: &State, t: &'static Tokens, project: &Project) -> El {
         .child(el().size(16.0, 16.0).shrink().a11y_hidden())
         .child(crate::project_icons::view(s, t, project, 16.0))
         .child(
-            el().size(8.0, 8.0)
+            el()
+                .size(8.0, 8.0)
                 .shrink()
                 .radius(4.0)
                 .fill(shell::project_color(t, &project.color))
@@ -183,12 +185,7 @@ fn archived_row(s: &State, t: &'static Tokens, project: &Project) -> El {
                 .min_w(0.0)
                 .grow(1.0),
         )
-        .child(
-            icon(glyph("Archive"), 12.0)
-                .color(c.muted_foreground)
-                .shrink()
-                .a11y_hidden(),
-        );
+        .child(icon(glyph("Archive"), 12.0).color(c.muted_foreground).shrink().a11y_hidden());
     row()
         .key(format!("archived-project-item-{}", project.id))
         .role("button")

@@ -32,15 +32,7 @@ fn shown(output: &[u8]) -> rune::Runtime<crate::State> {
     let mut rt = crate::term_select::tests::shown(output);
     rt.update_if(|s, _| {
         s.terms.sessions.spawn(1, "p-a", None);
-        let pty = model::terminal::Spawned {
-            id: "pty-1".into(),
-            shell: "bash".into(),
-            cwd: "/a".into(),
-            pid: 10,
-            cols: 80,
-            rows: 24,
-            claim: "c".into(),
-        };
+        let pty = model::terminal::Spawned { id: "pty-1".into(), shell: "bash".into(), cwd: "/a".into(), pid: 10, cols: 80, rows: 24, claim: "c".into() };
         s.terms.sessions.spawned(1, pty);
         true
     });
@@ -50,17 +42,9 @@ fn shown(output: &[u8]) -> rune::Runtime<crate::State> {
 
 /// Clicks cell `col` of the screen's first row at time `at`, holding `mods`.
 fn click(rt: &mut rune::Runtime<crate::State>, at: f64, col: f32, mods: rune::Mods) {
-    let screen = rt
-        .elements()
-        .into_iter()
-        .find(|e| e.key.as_deref() == Some("terminal-pty-1"))
-        .expect("the terminal screen")
-        .rect;
+    let screen = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("terminal-pty-1")).expect("the terminal screen").rect;
     let m = rt.state.terms.metrics();
-    let (x, y) = (
-        screen[0] + (col + 0.5) * m.cell_w,
-        screen[1] + m.cell_h / 2.0,
-    );
+    let (x, y) = (screen[0] + (col + 0.5) * m.cell_w, screen[1] + m.cell_h / 2.0);
     rt.physical_input(rune::PhysicalInput::Modifiers(mods));
     rt.pointer_move(x, y);
     rt.frame(at);
@@ -71,12 +55,7 @@ fn click(rt: &mut rune::Runtime<crate::State>, at: f64, col: f32, mods: rune::Mo
 }
 
 fn toasts(rt: &rune::Runtime<crate::State>) -> Vec<String> {
-    rt.state
-        .toasts
-        .visible()
-        .iter()
-        .map(|t| t.title.clone())
-        .collect()
+    rt.state.toasts.visible().iter().map(|t| t.title.clone()).collect()
 }
 
 /// React `ConnectedTerminal.tsx:692-734`: a plain click on a path does nothing, Cmd/Ctrl+click
@@ -86,41 +65,13 @@ fn cmd_or_ctrl_click_on_a_path_opens_it_and_a_plain_click_does_not() {
     let mut rt = shown(b"see src/lib.rs and /etc/hosts.txt here");
     click(&mut rt, 1.0, 6.0, rune::Mods::default());
     assert!(toasts(&rt).is_empty(), "a plain click opens nothing");
-    assert!(
-        rt.state.terms.views["pty-1"].hover.is_some(),
-        "the path under the pointer is underlined"
-    );
+    assert!(rt.state.terms.views["pty-1"].hover.is_some(), "the path under the pointer is underlined");
 
-    click(
-        &mut rt,
-        2.0,
-        6.0,
-        rune::Mods {
-            cmd: true,
-            ctrl: true,
-            ..rune::Mods::default()
-        },
-    );
+    click(&mut rt, 2.0, 6.0, rune::Mods { cmd: true, ctrl: true, ..rune::Mods::default() });
     // The test has no server: a path that got as far as asking the host says so.
-    assert_eq!(
-        toasts(&rt),
-        [OPEN_FAILED],
-        "src/lib.rs under /a is looked up on the host"
-    );
+    assert_eq!(toasts(&rt), [OPEN_FAILED], "src/lib.rs under /a is looked up on the host");
 
     rt.state.toasts = Default::default();
-    click(
-        &mut rt,
-        3.0,
-        22.0,
-        rune::Mods {
-            ctrl: true,
-            ..rune::Mods::default()
-        },
-    );
-    assert_eq!(
-        toasts(&rt),
-        ["File not found: /etc/hosts.txt"],
-        "outside the terminal's folders: refused"
-    );
+    click(&mut rt, 3.0, 22.0, rune::Mods { ctrl: true, ..rune::Mods::default() });
+    assert_eq!(toasts(&rt), ["File not found: /etc/hosts.txt"], "outside the terminal's folders: refused");
 }

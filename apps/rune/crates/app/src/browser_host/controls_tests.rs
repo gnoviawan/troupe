@@ -40,9 +40,7 @@ fn raw(s: &State, kind: &str) -> Vec<Value> {
         .sent
         .iter()
         .filter_map(|c| match c {
-            Command::RawCall {
-                kind: k, payload, ..
-            } if k == kind => Some(payload.clone()),
+            Command::RawCall { kind: k, payload, .. } if k == kind => Some(payload.clone()),
             _ => None,
         })
         .collect()
@@ -73,8 +71,7 @@ fn focus_agent_pane(s: &mut State) {
         .find(|l| l.tabs.iter().any(|t| matches!(t, model::workspace::Tab::Browser { browser_tab_id, .. } if browser_tab_id == "agent-tab-9")))
         .map(|l| l.id.clone())
         .expect("agent tab pane");
-    s.workspace
-        .step(model::workspace::Event::SetActivePane(pane));
+    s.workspace.step(model::workspace::Event::SetActivePane(pane));
 }
 
 /// A `tab_updated` view on the tab's screencast watch, as the host pushes it.
@@ -105,17 +102,11 @@ fn zoom_steps_send_the_factor_and_the_pill_shows_off_100() {
     assert!(factor > 1.0, "zoomed in: {factor}");
 
     s.browser_reset_zoom(&tab);
-    assert_eq!(
-        raw(&s, "browser_tab_zoom").last().unwrap()["factor"].as_f64(),
-        Some(1.0)
-    );
+    assert_eq!(raw(&s, "browser_tab_zoom").last().unwrap()["factor"].as_f64(), Some(1.0));
 
     s.browser_set_zoom(&tab, 1.25);
     let rt = render(s, (1280.0, 800.0));
-    assert!(
-        present(&rt, &format!("browser-zoom-pill-{tab}")),
-        "the pill shows at 125%"
-    );
+    assert!(present(&rt, &format!("browser-zoom-pill-{tab}")), "the pill shows at 125%");
 }
 
 #[test]
@@ -128,16 +119,9 @@ fn zoom_is_reapplied_after_a_load_finishes() {
                 "loading": loading, "agentControlled": false, "epoch": 3 })
     };
     push_view(&mut s, view(true));
-    assert!(
-        raw(&s, "browser_tab_zoom").is_empty(),
-        "nothing while loading"
-    );
+    assert!(raw(&s, "browser_tab_zoom").is_empty(), "nothing while loading");
     push_view(&mut s, view(false));
-    assert_eq!(
-        raw(&s, "browser_tab_zoom").len(),
-        1,
-        "the zoom is sent again after the load"
-    );
+    assert_eq!(raw(&s, "browser_tab_zoom").len(), 1, "the zoom is sent again after the load");
 }
 
 #[test]
@@ -146,29 +130,12 @@ fn find_bar_searches_as_typed_counts_matches_and_clears_on_close() {
     let mut tx = rune::Tx::default();
     let find_key = rune::KeyEvent {
         key: rune::Key::Command('f'),
-        mods: rune::Mods {
-            cmd: true,
-            ctrl: cfg!(not(target_os = "macos")),
-            ..Default::default()
-        },
+        mods: rune::Mods { cmd: true, ctrl: cfg!(not(target_os = "macos")), ..Default::default() },
     };
-    assert_eq!(
-        s.browser_key_event(&tab, &find_key, true, &mut tx),
-        ui::browser::KeyDisposition::Handled
-    );
-    assert!(
-        s.browser.panes[&tab].find.is_some(),
-        "Cmd/Ctrl+F opens the find bar"
-    );
+    assert_eq!(s.browser_key_event(&tab, &find_key, true, &mut tx), ui::browser::KeyDisposition::Handled);
+    assert!(s.browser.panes[&tab].find.is_some(), "Cmd/Ctrl+F opens the find bar");
 
-    s.browser
-        .panes
-        .get_mut(&tab)
-        .unwrap()
-        .find
-        .as_mut()
-        .unwrap()
-        .edit = rune::TextEdit::new("hello");
+    s.browser.panes.get_mut(&tab).unwrap().find.as_mut().unwrap().edit = rune::TextEdit::new("hello");
     s.pump_browsers(&mut tx);
     let sent = raw(&s, "browser_tab_find");
     assert_eq!(sent.len(), 1);
@@ -176,36 +143,20 @@ fn find_bar_searches_as_typed_counts_matches_and_clears_on_close() {
     assert_eq!(sent[0]["direction"], "next");
 
     let call = last_raw_call(&s, "browser_tab_find");
-    s.apply(Output::Reply {
-        call,
-        result: Ok(Some(json!({ "current": 2, "total": 5 }))),
-    });
+    s.apply(Output::Reply { call, result: Ok(Some(json!({ "current": 2, "total": 5 }))) });
     let find = s.browser.panes[&tab].find.clone().unwrap();
-    assert_eq!(
-        model::browser::find_status(find.current, find.total, find.searched),
-        "2/5"
-    );
+    assert_eq!(model::browser::find_status(find.current, find.total, find.searched), "2/5");
 
     s.browser_find(&tab, true);
-    assert_eq!(
-        raw(&s, "browser_tab_find").last().unwrap()["direction"],
-        "prev"
-    );
+    assert_eq!(raw(&s, "browser_tab_find").last().unwrap()["direction"], "prev");
 
     let rt = render(s, (1280.0, 800.0));
-    assert!(
-        present(&rt, &format!("browser-find-{tab}")),
-        "the find bar shows"
-    );
+    assert!(present(&rt, &format!("browser-find-{tab}")), "the find bar shows");
     let mut s = rt.state;
     s.sync.sent.clear();
     s.browser_close_find(&tab);
     assert!(s.browser.panes[&tab].find.is_none());
-    assert_eq!(
-        raw(&s, "browser_tab_find").last().unwrap()["clear"],
-        true,
-        "closing clears the highlight"
-    );
+    assert_eq!(raw(&s, "browser_tab_find").last().unwrap()["clear"], true, "closing clears the highlight");
 }
 
 #[test]
@@ -213,15 +164,9 @@ fn prompt_dialog_shows_over_the_page_and_answers_with_the_typed_text() {
     let (mut s, tab) = live_tab();
     push_view(
         &mut s,
-        view_with_dialog(
-            "host-tab-1",
-            json!({ "kind": "prompt", "message": "Name?", "default_text": "Ada", "state": "open" }),
-        ),
+        view_with_dialog("host-tab-1", json!({ "kind": "prompt", "message": "Name?", "default_text": "Ada", "state": "open" })),
     );
-    assert_eq!(
-        s.browser.panes[&tab].prompt_edit.text, "Ada",
-        "the field starts with the page's default"
-    );
+    assert_eq!(s.browser.panes[&tab].prompt_edit.text, "Ada", "the field starts with the page's default");
     let rt = render(s, (1280.0, 800.0));
     assert!(present(&rt, &format!("browser-dialog-{tab}")));
     assert!(present(&rt, &format!("browser-dialog-input-{tab}")));
@@ -233,39 +178,21 @@ fn prompt_dialog_shows_over_the_page_and_answers_with_the_typed_text() {
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0]["action"], "accept");
     assert_eq!(sent[0]["text"], "Grace");
-    assert!(
-        s.browser.session.tabs[&tab].dialog.is_none(),
-        "the answered dialog leaves"
-    );
+    assert!(s.browser.session.tabs[&tab].dialog.is_none(), "the answered dialog leaves");
 }
 
 #[test]
 fn alert_has_only_ok_and_confirm_cancel_dismisses() {
     let (mut s, tab) = live_tab();
-    push_view(
-        &mut s,
-        view_with_dialog("host-tab-1", json!({ "kind": "alert", "message": "Hi" })),
-    );
+    push_view(&mut s, view_with_dialog("host-tab-1", json!({ "kind": "alert", "message": "Hi" })));
     let rt = render(s, (1280.0, 800.0));
     assert!(present(&rt, &format!("browser-dialog-ok-{tab}")));
-    assert!(
-        !present(&rt, &format!("browser-dialog-cancel-{tab}")),
-        "an alert has no Cancel"
-    );
+    assert!(!present(&rt, &format!("browser-dialog-cancel-{tab}")), "an alert has no Cancel");
     let mut s = rt.state;
     s.browser_answer_dialog(&tab, true);
-    assert!(
-        raw(&s, "browser_tab_dialog")[0].get("text").is_none(),
-        "only a prompt sends text"
-    );
+    assert!(raw(&s, "browser_tab_dialog")[0].get("text").is_none(), "only a prompt sends text");
 
-    push_view(
-        &mut s,
-        view_with_dialog(
-            "host-tab-1",
-            json!({ "kind": "confirm", "message": "Sure?" }),
-        ),
-    );
+    push_view(&mut s, view_with_dialog("host-tab-1", json!({ "kind": "confirm", "message": "Sure?" })));
     s.sync.sent.clear();
     s.browser_answer_dialog(&tab, false);
     assert_eq!(raw(&s, "browser_tab_dialog")[0]["action"], "dismiss");
@@ -275,28 +202,15 @@ fn alert_has_only_ok_and_confirm_cancel_dismisses() {
 fn agent_tab_dialog_is_shown_but_left_to_the_agent_until_stop() {
     let mut s = state_with_agent_tab();
     let tab = "agent-tab-9";
-    push_view(
-        &mut s,
-        view_with_dialog(tab, json!({ "kind": "confirm", "message": "Delete?" })),
-    );
-    assert!(
-        s.browser.session.tabs[tab].dialog.is_some(),
-        "the page's dialog is shown"
-    );
+    push_view(&mut s, view_with_dialog(tab, json!({ "kind": "confirm", "message": "Delete?" })));
+    assert!(s.browser.session.tabs[tab].dialog.is_some(), "the page's dialog is shown");
     s.browser_answer_dialog(tab, true);
-    assert!(
-        raw(&s, "browser_tab_dialog").is_empty(),
-        "the user cannot answer for the agent"
-    );
+    assert!(raw(&s, "browser_tab_dialog").is_empty(), "the user cannot answer for the agent");
     assert!(s.browser.session.tabs[tab].dialog.is_some());
 
     stop_agent(&mut s, true);
     s.browser_answer_dialog(tab, true);
-    assert_eq!(
-        raw(&s, "browser_tab_dialog").len(),
-        1,
-        "after Stop the user answers"
-    );
+    assert_eq!(raw(&s, "browser_tab_dialog").len(), 1, "after Stop the user answers");
 }
 
 #[test]
@@ -305,34 +219,19 @@ fn context_menu_choose_files_sets_project_files_on_the_input_at_the_press() {
     s.browser.menu_point = Some((40.0, 60.0));
     let mut tx = rune::Tx::default();
     s.browser_context_action(&tab, ui::browser::ContextAction::ChooseFiles, &mut tx);
-    assert!(
-        s.browser.panes[&tab].file_pick.is_some(),
-        "the chooser opens"
-    );
+    assert!(s.browser.panes[&tab].file_pick.is_some(), "the chooser opens");
     let rt = render(s, (1280.0, 800.0));
     assert!(present(&rt, "browser-file-pick-input"));
     let mut s = rt.state;
-    s.browser
-        .panes
-        .get_mut(&tab)
-        .unwrap()
-        .file_pick
-        .as_mut()
-        .unwrap()
-        .edit = rune::TextEdit::new("docs/a.pdf, ./b.png");
+    s.browser.panes.get_mut(&tab).unwrap().file_pick.as_mut().unwrap().edit =
+        rune::TextEdit::new("docs/a.pdf, ./b.png");
     s.browser_submit_file_pick(&tab);
     let sent = raw(&s, "browser_tab_file_chooser");
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0]["x"].as_f64(), Some(40.0));
     assert_eq!(sent[0]["y"].as_f64(), Some(60.0));
-    assert_eq!(
-        sent[0]["files"],
-        json!(["/tmp/demo/docs/a.pdf", "/tmp/demo/b.png"])
-    );
-    assert!(
-        s.browser.panes[&tab].file_pick.is_none(),
-        "the chooser closes"
-    );
+    assert_eq!(sent[0]["files"], json!(["/tmp/demo/docs/a.pdf", "/tmp/demo/b.png"]));
+    assert!(s.browser.panes[&tab].file_pick.is_none(), "the chooser closes");
 }
 
 #[test]
@@ -365,9 +264,7 @@ fn consent_strip_hosts_the_ticket_in_the_pane_and_arms_before_answers_count() {
     let mut s = state_with_agent_tab();
     with_consent(&mut s);
     let tab = "agent-tab-9";
-    let (host, _) = s
-        .browser_consent_host()
-        .expect("the focused browser tab hosts the strip");
+    let (host, _) = s.browser_consent_host().expect("the focused browser tab hosts the strip");
     assert_eq!(host, tab);
     s.now = 10.0;
     let mut rt = render(s, (1280.0, 800.0));
@@ -376,39 +273,18 @@ fn consent_strip_hosts_the_ticket_in_the_pane_and_arms_before_answers_count() {
         s.browser_consent_answer(Surface::Strip, "host:ticket-1".into(), "deny".into());
         false
     });
-    assert!(
-        rt.state
-            .chat
-            .acp
-            .pending_browser_consents
-            .contains_key("host:ticket-1"),
-        "too early: ignored"
-    );
+    assert!(rt.state.chat.acp.pending_browser_consents.contains_key("host:ticket-1"), "too early: ignored");
     rt.update_if(|s, _| {
         s.now = 11.0;
         s.browser_consent_answer(Surface::Chat, "host:ticket-1".into(), "deny".into());
         false
     });
-    assert!(
-        rt.state
-            .chat
-            .acp
-            .pending_browser_consents
-            .contains_key("host:ticket-1"),
-        "no chat card drew it: its arming is not the strip's"
-    );
+    assert!(rt.state.chat.acp.pending_browser_consents.contains_key("host:ticket-1"), "no chat card drew it: its arming is not the strip's");
     rt.update_if(|s, _| {
         s.browser_consent_answer(Surface::Strip, "host:ticket-1".into(), "deny".into());
         true
     });
-    assert!(
-        !rt.state
-            .chat
-            .acp
-            .pending_browser_consents
-            .contains_key("host:ticket-1"),
-        "armed: answered"
-    );
+    assert!(!rt.state.chat.acp.pending_browser_consents.contains_key("host:ticket-1"), "armed: answered");
 }
 
 #[test]
@@ -419,24 +295,15 @@ fn a_strip_on_a_route_not_drawn_is_not_shown_and_never_arms() {
     s.route = crate::Route::Snapshots;
     s.now = 10.0;
     let mut rt = render(s, (1280.0, 800.0));
-    assert!(
-        !present(&rt, "browser-consent-strip-agent-tab-9"),
-        "another route: no strip on screen"
-    );
+    assert!(!present(&rt, "browser-consent-strip-agent-tab-9"), "another route: no strip on screen");
     rt.update_if(|s, _| {
         s.consent_arm_tick(10.0);
         s.now = 11.0;
         s.consent_arm_tick(11.0);
         false
     });
-    assert!(
-        rt.state.browser_consent_host().is_some(),
-        "the workspace still holds the browser tab"
-    );
-    assert!(
-        !rt.state.consent_armed(Surface::Strip, "host:ticket-1"),
-        "a strip not drawn counts as not shown"
-    );
+    assert!(rt.state.browser_consent_host().is_some(), "the workspace still holds the browser tab");
+    assert!(!rt.state.consent_armed(Surface::Strip, "host:ticket-1"), "a strip not drawn counts as not shown");
 }
 
 #[test]
@@ -455,24 +322,12 @@ fn phone_layout_shows_the_strip_dialog_and_find_bar() {
     stop_agent(&mut s, true);
     with_consent(&mut s);
     let tab = "agent-tab-9";
-    push_view(
-        &mut s,
-        view_with_dialog(tab, json!({ "kind": "alert", "message": "Hi" })),
-    );
+    push_view(&mut s, view_with_dialog(tab, json!({ "kind": "alert", "message": "Hi" })));
     s.browser_open_find(tab);
     let rt = render(s, (390.0, 844.0));
-    assert!(
-        present(&rt, &format!("browser-consent-strip-{tab}")),
-        "strip on the phone"
-    );
-    assert!(
-        present(&rt, &format!("browser-dialog-{tab}")),
-        "dialog on the phone"
-    );
-    assert!(
-        present(&rt, &format!("browser-find-{tab}")),
-        "find bar on the phone"
-    );
+    assert!(present(&rt, &format!("browser-consent-strip-{tab}")), "strip on the phone");
+    assert!(present(&rt, &format!("browser-dialog-{tab}")), "dialog on the phone");
+    assert!(present(&rt, &format!("browser-find-{tab}")), "find bar on the phone");
 }
 
 /// The host's `TabView` carries the dialog in camelCase (`defaultText`), and
@@ -497,30 +352,15 @@ fn reattach_reply_shows_the_dialog_the_page_opened_while_the_pane_was_away() {
             "tab": view_with_dialog(tab, json!({ "kind": "prompt", "message": "Name?", "defaultText": "Ada" }))
         }))),
     });
-    let dialog = s.browser.session.tabs[tab]
-        .dialog
-        .clone()
-        .expect("the re-attach shows the dialog");
+    let dialog = s.browser.session.tabs[tab].dialog.clone().expect("the re-attach shows the dialog");
     assert_eq!(dialog.kind, model::browser::BrowserDialogKind::Prompt);
-    assert_eq!(
-        (dialog.message.as_str(), dialog.default_text.as_str()),
-        ("Name?", "Ada")
-    );
-    assert_eq!(
-        s.browser.panes[tab].prompt_edit.text, "Ada",
-        "the prompt field starts at the page's default"
-    );
+    assert_eq!((dialog.message.as_str(), dialog.default_text.as_str()), ("Name?", "Ada"));
+    assert_eq!(s.browser.panes[tab].prompt_edit.text, "Ada", "the prompt field starts at the page's default");
 
     // The host answers or dismisses it: the next view has no dialog.
-    push_view(
-        &mut s,
-        json!({ "tabId": tab, "url": "http://127.0.0.1:8199/", "title": "Test",
-                              "loading": false, "agentControlled": true, "epoch": 2 }),
-    );
-    assert!(
-        s.browser.session.tabs[tab].dialog.is_none(),
-        "a view without a dialog clears it"
-    );
+    push_view(&mut s, json!({ "tabId": tab, "url": "http://127.0.0.1:8199/", "title": "Test",
+                              "loading": false, "agentControlled": true, "epoch": 2 }));
+    assert!(s.browser.session.tabs[tab].dialog.is_none(), "a view without a dialog clears it");
 }
 
 /// The answer names the dialog the user saw (`dialog.id` of the host's
@@ -528,18 +368,9 @@ fn reattach_reply_shows_the_dialog_the_page_opened_while_the_pane_was_away() {
 #[test]
 fn the_answer_carries_the_id_of_the_dialog_the_user_saw() {
     let (mut s, tab) = live_tab();
-    push_view(
-        &mut s,
-        view_with_dialog(
-            "host-tab-1",
-            json!({ "id": 4, "kind": "confirm", "message": "Sure?" }),
-        ),
-    );
+    push_view(&mut s, view_with_dialog("host-tab-1", json!({ "id": 4, "kind": "confirm", "message": "Sure?" })));
     s.browser_answer_dialog(&tab, true);
     let sent = raw(&s, "browser_tab_dialog");
     assert_eq!(sent.len(), 1);
-    assert_eq!(
-        (sent[0]["dialogId"].clone(), sent[0]["action"].clone()),
-        (json!(4), json!("accept"))
-    );
+    assert_eq!((sent[0]["dialogId"].clone(), sent[0]["action"].clone()), (json!(4), json!("accept")));
 }

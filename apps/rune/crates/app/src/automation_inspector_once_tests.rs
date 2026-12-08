@@ -535,9 +535,7 @@ fn changing_the_tool_shows_the_new_schema_fields() {
     rt.frame(0.05);
     assert!(present(&rt, "automation-mcp-schema-title"));
     match spec_of(&rt, "alert") {
-        NodeSpec::McpTool {
-            tool, arguments, ..
-        } => {
+        NodeSpec::McpTool { tool, arguments, .. } => {
             assert_eq!(tool, "label");
             assert!(arguments.is_empty(), "{arguments:?}");
         }
@@ -560,17 +558,16 @@ fn a_schema_kind_change_survives_the_next_commit_and_undo() {
         NodeSpec::Agent { output_schema, .. } => assert_eq!(output_schema["type"], "array"),
         other => panic!("expected agent, got {other:?}"),
     }
-    assert!(
-        rt.state
-            .automations
-            .editor
-            .as_ref()
-            .unwrap()
-            .step
-            .schema_json
-            .text
-            .contains("array")
-    );
+    assert!(rt
+        .state
+        .automations
+        .editor
+        .as_ref()
+        .unwrap()
+        .step
+        .schema_json
+        .text
+        .contains("array"));
     rt.update_if(|s, _| {
         s.automation_commit_fields();
         true
@@ -587,17 +584,16 @@ fn a_schema_kind_change_survives_the_next_commit_and_undo() {
         NodeSpec::Agent { output_schema, .. } => assert_eq!(output_schema["type"], "object"),
         other => panic!("expected agent, got {other:?}"),
     }
-    assert!(
-        rt.state
-            .automations
-            .editor
-            .as_ref()
-            .unwrap()
-            .step
-            .schema_json
-            .text
-            .contains("object")
-    );
+    assert!(rt
+        .state
+        .automations
+        .editor
+        .as_ref()
+        .unwrap()
+        .step
+        .schema_json
+        .text
+        .contains("object"));
     rt.update_if(|s, _| {
         s.automation_commit_fields();
         true

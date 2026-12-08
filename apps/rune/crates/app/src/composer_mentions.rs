@@ -58,10 +58,7 @@ pub(crate) fn mention_recents_partition(project_id: &str, cwd: &str) -> String {
 
 /// `mentionRecentsKey(compositeKey)`, before `device_key` namespaces it for this device.
 pub(crate) fn mention_recents_key(partition: &str) -> String {
-    format!(
-        "acp/mention-recents/{}",
-        ui::composer::encode_query(partition)
-    )
+    format!("acp/mention-recents/{}", ui::composer::encode_query(partition))
 }
 
 fn partition_cwd(partition: &str) -> &str {
@@ -73,18 +70,11 @@ fn partition_cwd(partition: &str) -> &str {
 /// The composer's own folder has no relative path to store, so it is not kept as a recent.
 pub(crate) fn rebase_recent(entry: &Entry, cwd: &str) -> Option<Entry> {
     let root = menu::normalize_root(cwd);
-    let Some(rest) = entry
-        .abs_path
-        .strip_prefix(&root)
-        .and_then(|rest| rest.strip_prefix('/'))
-    else {
+    let Some(rest) = entry.abs_path.strip_prefix(&root).and_then(|rest| rest.strip_prefix('/')) else {
         return Some(entry.clone());
     };
     let rel = rest.trim_end_matches('/');
-    (!rel.is_empty()).then(|| Entry {
-        rel_path: rel.to_owned(),
-        ..entry.clone()
-    })
+    (!rel.is_empty()).then(|| Entry { rel_path: rel.to_owned(), ..entry.clone() })
 }
 
 /// The mention filename-search route. Both query parts are URI-encoded exactly as the web
@@ -107,9 +97,7 @@ impl State {
     }
 
     pub(crate) fn mention_recents(&self, host: &Host) -> &[Entry] {
-        let Some(partition) = self.mention_partition(host) else {
-            return &[];
-        };
+        let Some(partition) = self.mention_partition(host) else { return &[] };
         self.composer
             .mention_recents
             .get(&partition)
@@ -119,9 +107,7 @@ impl State {
     /// Reads this device's scoped recents once when a mention menu can show them.
     /// `retry` (user input or a pick, never the search poll) reads again after a failure.
     pub(crate) fn ensure_mention_recents(&mut self, host: &Host, retry: bool) {
-        let Some(partition) = self.mention_partition(host) else {
-            return;
-        };
+        let Some(partition) = self.mention_partition(host) else { return };
         match self.composer.mention_recents.get_mut(&partition) {
             Some(recents) if recents.failed && retry => {
                 log::info!("[composer] retrying the mention recents read");
@@ -129,9 +115,7 @@ impl State {
             }
             Some(_) => return,
             None => {
-                self.composer
-                    .mention_recents
-                    .insert(partition.clone(), MentionRecents::default());
+                self.composer.mention_recents.insert(partition.clone(), MentionRecents::default());
             }
         }
         let logical = mention_recents_key(&partition);
@@ -139,10 +123,7 @@ impl State {
         self.call(
             WsRequestType::StoreRead,
             serde_json::json!({ "key": key }),
-            Pending::ReadMentionRecents {
-                partition,
-                legacy: false,
-            },
+            Pending::ReadMentionRecents { partition, legacy: false },
         );
     }
 
@@ -175,30 +156,21 @@ impl State {
             self.call(
                 WsRequestType::StoreRead,
                 serde_json::json!({ "key": key }),
-                Pending::ReadMentionRecents {
-                    partition,
-                    legacy: true,
-                },
+                Pending::ReadMentionRecents { partition, legacy: true },
             );
             return;
         }
         let entries = match loaded {
             Loaded::Value(value) => {
-                let scoped = if legacy {
-                    value.get(&partition).cloned()
-                } else {
-                    Some(value)
-                };
+                let scoped = if legacy { value.get(&partition).cloned() } else { Some(value) };
                 match scoped {
-                    Some(value) => {
-                        match menu::parse_recent_entries(&value, partition_cwd(&partition)) {
-                            Some(entries) => entries,
-                            None => {
-                                log::warn!("[composer] unreadable mention recents value");
-                                Vec::new()
-                            }
+                    Some(value) => match menu::parse_recent_entries(&value, partition_cwd(&partition)) {
+                        Some(entries) => entries,
+                        None => {
+                            log::warn!("[composer] unreadable mention recents value");
+                            Vec::new()
                         }
-                    }
+                    },
                     None => Vec::new(),
                 }
             }
@@ -212,9 +184,7 @@ impl State {
                 return;
             }
         };
-        let Some(recents) = self.composer.mention_recents.get_mut(&partition) else {
-            return;
-        };
+        let Some(recents) = self.composer.mention_recents.get_mut(&partition) else { return };
         recents.loaded = true;
         if !std::mem::take(&mut recents.picked_early) {
             recents.entries = entries;
@@ -222,28 +192,17 @@ impl State {
         }
         // Picks made while the read was out go on top of the stored history, newest first.
         let picks = std::mem::take(&mut recents.entries);
-        recents.entries = picks
-            .iter()
-            .rev()
-            .fold(entries, |list, pick| menu::push_recent(&list, pick));
+        recents.entries = picks.iter().rev().fold(entries, |list, pick| menu::push_recent(&list, pick));
         let next = recents.entries.clone();
         self.write_mention_recents(&partition, &next);
     }
 
     /// `pushRecent` plus its device-local write when a file or folder pill is picked.
     pub(crate) fn push_mention_recent(&mut self, host: &Host, entry: &Entry) {
-        let Some(partition) = self.mention_partition(host) else {
-            return;
-        };
+        let Some(partition) = self.mention_partition(host) else { return };
         self.ensure_mention_recents(host, true);
-        let Some(entry) = rebase_recent(entry, partition_cwd(&partition)) else {
-            return;
-        };
-        let recents = self
-            .composer
-            .mention_recents
-            .entry(partition.clone())
-            .or_default();
+        let Some(entry) = rebase_recent(entry, partition_cwd(&partition)) else { return };
+        let recents = self.composer.mention_recents.entry(partition.clone()).or_default();
         recents.entries = menu::push_recent(&recents.entries, &entry);
         if !recents.loaded {
             // Writing now would replace the stored history the read has not returned yet.
@@ -269,10 +228,7 @@ impl State {
         }
         let draft = self.draft(host)?;
         // These panels filter their own lists; the Canvas panel filters the editor's layers.
-        if matches!(
-            draft.panel,
-            Panel::Conversations | Panel::Notes | Panel::Canvas
-        ) {
+        if matches!(draft.panel, Panel::Conversations | Panel::Notes | Panel::Canvas) {
             return None;
         }
         let query = trigger.query.trim().to_owned();
@@ -291,11 +247,7 @@ impl State {
         let draft = self.draft_mut(host);
         let search = &mut draft.mention_search;
         let Some((root, query)) = scope else {
-            if search.root.is_some()
-                || !search.query.is_empty()
-                || search.due.is_some()
-                || search.pending
-            {
+            if search.root.is_some() || !search.query.is_empty() || search.due.is_some() || search.pending {
                 search.clear();
                 return true;
             }
@@ -319,10 +271,7 @@ impl State {
         let mut changed = false;
         let mut next = None;
         for host in hosts {
-            if self
-                .open_trigger(&host)
-                .is_some_and(|trigger| trigger.kind == TriggerKind::Mention)
-            {
+            if self.open_trigger(&host).is_some_and(|trigger| trigger.kind == TriggerKind::Mention) {
                 self.ensure_mention_recents(&host, false);
             }
             changed |= self.sync_mention_search(&host);
@@ -350,16 +299,10 @@ impl State {
             } else {
                 search.pending = true;
                 search.matches.clear();
-                Some((
-                    search.generation,
-                    search.root.clone().unwrap_or_default(),
-                    search.query.clone(),
-                ))
+                Some((search.generation, search.root.clone().unwrap_or_default(), search.query.clone()))
             }
         };
-        let Some((id, root, query)) = prepared else {
-            return false;
-        };
+        let Some((id, root, query)) = prepared else { return false };
         if query.is_empty() {
             self.draft_mut(host).mention_search.pending = false;
             return true;
@@ -367,14 +310,7 @@ impl State {
         let path = mention_search_path(&root, &query);
         log::info!("[composer] mention file search started");
         if let Some(link) = &mut self.host {
-            link.fetch(
-                path,
-                crate::host::Fetch::MentionSearch {
-                    host: host.clone(),
-                    id,
-                    root,
-                },
-            );
+            link.fetch(path, crate::host::Fetch::MentionSearch { host: host.clone(), id, root });
         } else {
             self.draft_mut(host).mention_search.pending = false;
         }
@@ -390,9 +326,7 @@ impl State {
         result: Result<Value, client::http::HttpError>,
     ) {
         let matches = {
-            let Some(draft) = self.draft(host) else {
-                return;
-            };
+            let Some(draft) = self.draft(host) else { return };
             let search = &draft.mention_search;
             if search.generation != id || search.root.as_deref() != Some(root) || !search.pending {
                 return;

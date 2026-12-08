@@ -45,9 +45,7 @@ pub struct PendingReload {
 fn reload_marker(url: &str) -> Option<u64> {
     let (_, query) = url.split_once('?')?;
     let query = query.split('#').next().unwrap_or_default();
-    query
-        .split('&')
-        .find_map(|pair| pair.strip_prefix("r=")?.parse().ok())
+    query.split('&').find_map(|pair| pair.strip_prefix("r=")?.parse().ok())
 }
 
 impl PaneRuntime {
@@ -68,9 +66,7 @@ impl PaneRuntime {
 
     /// The navigate reply of console `generation` arrived; `ok` means it committed.
     pub(super) fn reload_committed(&mut self, generation: u64, ok: bool) {
-        let ReloadGate::Pending(mut pending) = self.console_reload else {
-            return;
-        };
+        let ReloadGate::Pending(mut pending) = self.console_reload else { return };
         if pending.generation != generation {
             return;
         }
@@ -96,9 +92,7 @@ impl PaneRuntime {
 
     /// A tab view of `url` at document `epoch` arrived.
     pub(super) fn reload_view(&mut self, url: &str, epoch: u64) {
-        let ReloadGate::Pending(pending) = self.console_reload else {
-            return;
-        };
+        let ReloadGate::Pending(pending) = self.console_reload else { return };
         if pending.marker.is_none() || reload_marker(url) != pending.marker {
             return;
         }
@@ -119,10 +113,7 @@ impl PaneRuntime {
     fn release_held(&mut self, epoch: u64) {
         let held = std::mem::take(&mut self.console_held);
         let before = self.console.len();
-        self.console.extend(
-            held.into_iter()
-                .filter(|e| e.epoch.is_some_and(|e| e >= epoch) || epoch == 0),
-        );
+        self.console.extend(held.into_iter().filter(|e| e.epoch.is_some_and(|e| e >= epoch) || epoch == 0));
         if self.console.len() > before {
             self.console.sort_by_key(|e| e.seq);
         }
@@ -130,26 +121,14 @@ impl PaneRuntime {
 
     /// Applies a `browser_tab_console` reply `v` of the pane's current generation.
     pub(super) fn apply_console_reply(&mut self, v: &Value) {
-        let entries = v
-            .get("entries")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
+        let entries = v.get("entries").and_then(Value::as_array).cloned().unwrap_or_default();
         let before = self.console_cursor;
         if let Some(cursor) = v.get("cursor").and_then(Value::as_u64) {
             self.console_cursor = self.console_cursor.max(cursor);
         }
-        if let ReloadGate::Pending(PendingReload {
-            committed: true,
-            replaced: None,
-            ..
-        }) = self.console_reload
-        {
+        if let ReloadGate::Pending(PendingReload { committed: true, replaced: None, .. }) = self.console_reload {
             // Committed with nothing seen of either document: the newest epoch is the new one.
-            let reply_newest = entries
-                .iter()
-                .filter_map(|e| e.get("epoch").and_then(Value::as_u64))
-                .max();
+            let reply_newest = entries.iter().filter_map(|e| e.get("epoch").and_then(Value::as_u64)).max();
             if let Some(newest) = reply_newest.into_iter().chain(self.console_epoch).max() {
                 self.console_epoch = Some(newest);
                 match newest.checked_sub(1) {
@@ -165,28 +144,16 @@ impl PaneRuntime {
             if let Some(epoch) = epoch {
                 self.console_epoch = Some(self.console_epoch.map_or(epoch, |seen| seen.max(epoch)));
             }
-            let older_than_known =
-                epoch.is_some_and(|epoch| newest_before.is_some_and(|newest| epoch < newest));
+            let older_than_known = epoch.is_some_and(|epoch| newest_before.is_some_and(|newest| epoch < newest));
             if seq <= before || older_than_known {
                 continue;
             }
             let entry = BrowserConsoleEntry {
                 seq,
                 epoch,
-                level: entry
-                    .get("level")
-                    .and_then(Value::as_str)
-                    .unwrap_or("log")
-                    .to_owned(),
-                text: entry
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned(),
-                source: entry
-                    .get("source")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
+                level: entry.get("level").and_then(Value::as_str).unwrap_or("log").to_owned(),
+                text: entry.get("text").and_then(Value::as_str).unwrap_or_default().to_owned(),
+                source: entry.get("source").and_then(Value::as_str).map(str::to_owned),
             };
             self.console_cursor = self.console_cursor.max(seq);
             match self.console_reload {
@@ -196,9 +163,7 @@ impl PaneRuntime {
                 ReloadGate::AfterEpoch(replaced) if epoch.is_none_or(|e| e <= replaced) => {}
                 ReloadGate::AfterEpoch(_) => self.console.push(entry),
                 ReloadGate::Pending(pending) => match pending.replaced {
-                    Some(replaced) if epoch.is_some_and(|e| e > replaced) => {
-                        self.console.push(entry)
-                    }
+                    Some(replaced) if epoch.is_some_and(|e| e > replaced) => self.console.push(entry),
                     _ => self.console_held.push(entry),
                 },
             }
@@ -215,16 +180,12 @@ impl PaneRuntime {
     /// With the replaced document unknown, held entries of two documents tell them
     /// apart: the newer one is the reload's, even before the navigate reply.
     fn newer_held_document(&mut self) {
-        let ReloadGate::Pending(pending) = self.console_reload else {
-            return;
-        };
+        let ReloadGate::Pending(pending) = self.console_reload else { return };
         if pending.replaced.is_some() {
             return;
         }
         let epochs = || self.console_held.iter().filter_map(|e| e.epoch);
-        let (Some(oldest), Some(newest)) = (epochs().min(), epochs().max()) else {
-            return;
-        };
+        let (Some(oldest), Some(newest)) = (epochs().min(), epochs().max()) else { return };
         if newest == oldest {
             return;
         }

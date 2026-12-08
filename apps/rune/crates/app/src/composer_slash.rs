@@ -26,13 +26,7 @@ impl State {
     }
 
     /// A config or mode row: drop the `/` token, then set the option or mode.
-    pub(crate) fn slash_option_pick(
-        &mut self,
-        host: &Host,
-        range: Range<usize>,
-        row: &Row,
-        tx: &mut Tx,
-    ) {
+    pub(crate) fn slash_option_pick(&mut self, host: &Host, range: Range<usize>, row: &Row, tx: &mut Tx) {
         let draft = self.draft_mut(host);
         draft.edit.set_selection(range.start, range.end);
         draft.edit.insert("");
@@ -41,20 +35,11 @@ impl State {
         self.composer_changed(host);
         tx.focus(format!("{}-field", host.key()), true);
         match row {
-            Row::Config {
-                config_id,
-                value_id,
-                ..
-            } => {
+            Row::Config { config_id, value_id, .. } => {
                 let ctx = self.selector_ctx(host);
-                let option = ctx
-                    .options
-                    .iter()
-                    .find(|o| o.get("id").and_then(Value::as_str) == Some(config_id.as_str()));
+                let option = ctx.options.iter().find(|o| o.get("id").and_then(Value::as_str) == Some(config_id.as_str()));
                 let Some(wire) = option.and_then(|o| sel::wire_config_value(o, value_id)) else {
-                    log::warn!(
-                        "[composer] the slash menu picked an option the agent no longer lists"
-                    );
+                    log::warn!("[composer] the slash menu picked an option the agent no longer lists");
                     return;
                 };
                 log::info!("[composer] the slash menu set a session option");

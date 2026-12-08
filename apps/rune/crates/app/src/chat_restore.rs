@@ -23,8 +23,7 @@ pub const NOT_FINISHED: &str = "The chat did not finish opening.";
 /// The watchdog ran out.
 pub const TOO_LONG: &str = "Restoring this chat is taking longer than expected.";
 /// `AUTO_RESUME_FAILED_QUEUED_TOAST`.
-pub const AUTO_RESUME_FAILED_QUEUED: &str =
-    "Could not resume this chat. Your message is still queued — use Resume chat.";
+pub const AUTO_RESUME_FAILED_QUEUED: &str = "Could not resume this chat. Your message is still queued — use Resume chat.";
 
 /// Restore and automatic-resume opens: "RS" in the high bytes, then a sequence.
 const REQUEST_BASE: u64 = 0x5253_0000_0000;
@@ -135,13 +134,7 @@ impl State {
     /// stays mounted, `useMountedProjectIds`) and the quick chat view.
     fn chats_open_anywhere(&self) -> BTreeSet<String> {
         std::iter::once(self.workspace.root())
-            .chain(
-                self.workspace
-                    .store
-                    .parked_trees
-                    .values()
-                    .map(|tree| &tree.root),
-            )
+            .chain(self.workspace.store.parked_trees.values().map(|tree| &tree.root))
             .flat_map(model::workspace::leaves)
             .flat_map(|leaf| leaf.tabs.iter().cloned())
             .chain(self.quick_chat_tab())
@@ -159,16 +152,11 @@ impl State {
     pub(crate) fn forget_closed_restores(&mut self) {
         let open = self.chats_open_anywhere();
         let before = std::mem::replace(&mut self.chat.restore.open, open);
-        let closed: Vec<String> = before
-            .difference(&self.chat.restore.open)
-            .cloned()
-            .collect();
+        let closed: Vec<String> = before.difference(&self.chat.restore.open).cloned().collect();
         for session in &closed {
             let restore = &mut self.chat.restore;
             let pending = restore.opens.len();
-            restore
-                .opens
-                .retain(|_, why| !matches!(why, Why::Restore(id) if id == session));
+            restore.opens.retain(|_, why| !matches!(why, Why::Restore(id) if id == session));
             let had = restore.started.remove(session).is_some()
                 | restore.errors.remove(session).is_some()
                 | (restore.opens.len() != pending);
@@ -183,17 +171,10 @@ impl State {
     pub(crate) fn restore_chat(&mut self, session_id: &str) {
         self.chat.requested.insert(session_id.to_owned());
         self.chat.restore.errors.remove(session_id);
-        self.chat
-            .restore
-            .started
-            .insert(session_id.to_owned(), self.now);
+        self.chat.restore.started.insert(session_id.to_owned(), self.now);
         let request = self.open_request(Why::Restore(session_id.to_owned()));
         log::info!("[chat] restore a chat tab");
-        self.acp_step(Event::OpenHistorySession(OpenHistoryRequest(
-            session_id.to_owned(),
-            None,
-            request,
-        )));
+        self.acp_step(Event::OpenHistorySession(OpenHistoryRequest(session_id.to_owned(), None, request)));
     }
 
     /// The failed restore's Retry (`retryRehydrate`).
@@ -212,9 +193,7 @@ impl State {
         if let Some(tab) = tab {
             log::info!("[chat] close an unavailable chat's tab");
             self.workspace.close(&tab);
-        } else if self.quick_chat_tab().is_some_and(
-            |tab| matches!(tab, Tab::AgentChat { session_id: id, .. } if id == session_id),
-        ) {
+        } else if self.quick_chat_tab().is_some_and(|tab| matches!(tab, Tab::AgentChat { session_id: id, .. } if id == session_id)) {
             self.leave_quick_view("unavailable-chat.close");
         }
         self.chat.restore.errors.remove(session_id);
@@ -225,10 +204,7 @@ impl State {
     pub(crate) fn run_restore_effect(&mut self, effect: Effect) {
         let (request, rejected) = match effect {
             Effect::ActionResolved { request, .. } => (request, None),
-            Effect::ActionRejected {
-                request: Some(request),
-                message,
-            } => (request, Some(message)),
+            Effect::ActionRejected { request: Some(request), message } => (request, Some(message)),
             _ => return,
         };
         match self.chat.restore.opens.remove(&request) {
@@ -264,26 +240,14 @@ impl State {
         let restore = &mut self.chat.restore;
         let sessions = &self.chat.acp.sessions;
         restore.started.retain(|id, _| !sessions.contains_key(id));
-        let due: Vec<String> = restore
-            .started
-            .iter()
-            .filter(|(_, at)| now - **at >= RESTORE_WATCHDOG_S)
-            .map(|(id, _)| id.clone())
-            .collect();
+        let due: Vec<String> =
+            restore.started.iter().filter(|(_, at)| now - **at >= RESTORE_WATCHDOG_S).map(|(id, _)| id.clone()).collect();
         for session_id in &due {
-            log::warn!(
-                "[chat] a chat tab's restore produced no session in {RESTORE_WATCHDOG_S} s; showing Retry"
-            );
+            log::warn!("[chat] a chat tab's restore produced no session in {RESTORE_WATCHDOG_S} s; showing Retry");
             restore.started.remove(session_id);
-            restore
-                .errors
-                .insert(session_id.clone(), TOO_LONG.to_owned());
+            restore.errors.insert(session_id.clone(), TOO_LONG.to_owned());
         }
-        let next = restore
-            .started
-            .values()
-            .map(|at| at + RESTORE_WATCHDOG_S)
-            .reduce(f64::min);
+        let next = restore.started.values().map(|at| at + RESTORE_WATCHDOG_S).reduce(f64::min);
         (!due.is_empty(), next)
     }
 
@@ -292,9 +256,7 @@ impl State {
     /// stopped dock hides.
     pub(crate) fn resumable_stop(&self, session_id: &str) -> bool {
         let acp = &self.chat.acp;
-        let Some(session) = acp.sessions.get(session_id) else {
-            return false;
-        };
+        let Some(session) = acp.sessions.get(session_id) else { return false };
         let error = session.last_error.as_ref().and_then(Option::as_deref);
         session.status == SessionStatus::Closed
             && self.chat.loaded.contains(session_id)
@@ -312,32 +274,21 @@ impl State {
         if self.chats.is_loaded {
             return Some(self.chats.get(session_id).is_some());
         }
-        let indexed = self
-            .chat
-            .acp
-            .session_index
-            .iter()
-            .any(|e| e.get("id").and_then(serde_json::Value::as_str) == Some(session_id));
+        let indexed = self.chat.acp.session_index.iter().any(|e| e.get("id").and_then(serde_json::Value::as_str) == Some(session_id));
         indexed.then_some(true)
     }
 
     /// `useComposerDraftStart`: the first user edit that leaves text in an empty draft, or a
     /// paste into one, starts the stopped chat's resume. A seeded or restored draft never does.
     pub(crate) fn draft_started(&mut self, host: &crate::composer::Host, paste: bool) {
-        let crate::composer::Host::Chat(session_id) = host else {
-            return;
-        };
+        let crate::composer::Host::Chat(session_id) = host else { return };
         if !self.chat.restore.empty_drafts.borrow().contains(session_id) {
             return;
         }
         if !paste && self.draft(host).is_none_or(|d| d.edit.text.is_empty()) {
             return;
         }
-        self.chat
-            .restore
-            .empty_drafts
-            .borrow_mut()
-            .remove(session_id);
+        self.chat.restore.empty_drafts.borrow_mut().remove(session_id);
         self.start_auto_resume(session_id);
     }
 
@@ -346,12 +297,7 @@ impl State {
     /// runs a second start joins it, and once it fails the recorded resume error ends the
     /// resumable stop.
     pub(crate) fn start_auto_resume(&mut self, session_id: &str) {
-        let pending = self
-            .chat
-            .restore
-            .opens
-            .values()
-            .any(|why| matches!(why, Why::AutoResume(id) if id == session_id));
+        let pending = self.chat.restore.opens.values().any(|why| matches!(why, Why::AutoResume(id) if id == session_id));
         if pending || !self.resumable_stop(session_id) {
             return;
         }
@@ -359,50 +305,28 @@ impl State {
         // its end settles the automatic resume too and nothing is read twice.
         log::info!("[chat] resume a stopped chat on user input");
         let request = self.open_request(Why::AutoResume(session_id.to_owned()));
-        self.acp_step(Event::OpenHistorySession(OpenHistoryRequest(
-            session_id.to_owned(),
-            None,
-            request,
-        )));
+        self.acp_step(Event::OpenHistorySession(OpenHistoryRequest(session_id.to_owned(), None, request)));
     }
 
     /// The automatic resume's open ended: a chat still stopped records why, so the stopped
     /// dock and its Resume chat come back; a message left queued says so.
     fn auto_resume_settled(&mut self, session_id: &str, rejected: Option<String>) {
-        let Some(session) = self.chat.acp.sessions.get(session_id) else {
-            return;
-        };
+        let Some(session) = self.chat.acp.sessions.get(session_id) else { return };
         if session.status != SessionStatus::Closed {
             return;
         }
-        let recorded = model::acp::queries::is_resume_failure_error(
-            session.last_error.as_ref().and_then(Option::as_deref),
-        );
-        let queued = self
-            .chat
-            .acp
-            .prompt_queues
-            .get(session_id)
-            .map_or(0, Vec::len);
+        let recorded = model::acp::queries::is_resume_failure_error(session.last_error.as_ref().and_then(Option::as_deref));
+        let queued = self.chat.acp.prompt_queues.get(session_id).map_or(0, Vec::len);
         log::warn!(
             "[chat] automatic resume of a stopped chat did not reconnect ({}; {queued} queued); manual Resume chat offered",
-            if rejected.is_some() || recorded {
-                "resume error"
-            } else {
-                "no live agent"
-            }
+            if rejected.is_some() || recorded { "resume error" } else { "no live agent" }
         );
         if !recorded {
             let reason = crate::chat_lifecycle::RESUME_FAILED_REASON.to_owned();
             self.acp_step(Event::MarkResumeFailed(session_id.to_owned(), reason));
         }
         if queued > 0 {
-            self.toasts.push(
-                self.now,
-                ui::overlay::ToastKind::Error,
-                AUTO_RESUME_FAILED_QUEUED,
-                None,
-            );
+            self.toasts.push(self.now, ui::overlay::ToastKind::Error, AUTO_RESUME_FAILED_QUEUED, None);
         }
     }
 }
@@ -413,47 +337,25 @@ impl State {
 pub(crate) fn unloaded_body(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> El {
     let c = &t.colors;
     let Some(error) = s.chat.restore.error(session_id) else {
-        return col()
-            .key(format!("chat-loading-{session_id}"))
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .center()
-            .child(
-                text("Loading chat…")
-                    .font(sans(13.0, 400.0, 20.0))
-                    .color(c.muted_foreground),
-            );
+        return col().key(format!("chat-loading-{session_id}")).w_full().grow(1.0).min_h(0.0).center().child(
+            text("Loading chat…").font(sans(13.0, 400.0, 20.0)).color(c.muted_foreground),
+        );
     };
     // Unavailable only once the host's loaded list lacks the chat; before that, Retry.
     let indexed = s.in_history(session_id) != Some(false);
     let (title, detail, action, key) = if indexed {
-        (
-            "Failed to restore chat.",
-            error.to_owned(),
-            "Retry",
-            "retry",
-        )
+        ("Failed to restore chat.", error.to_owned(), "Retry", "retry")
     } else {
         (
             "This chat is unavailable.",
-            "The session no longer exists. Close this tab, or open another chat from history."
-                .to_owned(),
+            "The session no longer exists. Close this tab, or open another chat from history.".to_owned(),
             "Close tab",
             "close",
         )
     };
     // `text-sm` title, `text-xs` detail; the phone's 15 px floor and 44 px target.
-    let (font, line, small, small_line) = if phone {
-        (15.0, 20.0, 15.0, 20.0)
-    } else {
-        (14.0, 20.0, 12.0, 16.0)
-    };
-    let size = if phone {
-        ui::base::ButtonSize::Touch
-    } else {
-        ui::base::ButtonSize::Sm
-    };
+    let (font, line, small, small_line) = if phone { (15.0, 20.0, 15.0, 20.0) } else { (14.0, 20.0, 12.0, 16.0) };
+    let size = if phone { ui::base::ButtonSize::Touch } else { ui::base::ButtonSize::Sm };
     let id = session_id.to_owned();
     let button = ui::base::Button::new(action)
         .variant(ui::base::ButtonVariant::Outline)
@@ -480,17 +382,8 @@ pub(crate) fn unloaded_body(s: &State, t: &'static Tokens, session_id: &str, pho
                 .px(24.0)
                 .gap(4.0)
                 .items_center()
-                .child(
-                    text(title)
-                        .font(sans(font, 400.0, line))
-                        .color(c.foreground),
-                )
-                .child(
-                    text(detail)
-                        .font(sans(small, 400.0, small_line))
-                        .color(c.muted_foreground)
-                        .wrap(),
-                ),
+                .child(text(title).font(sans(font, 400.0, line)).color(c.foreground))
+                .child(text(detail).font(sans(small, 400.0, small_line)).color(c.muted_foreground).wrap()),
         )
         .child(button)
 }

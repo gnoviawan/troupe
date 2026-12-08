@@ -186,7 +186,11 @@ fn visible_group_order(group: &Group, projects: &[Project]) -> Vec<String> {
         .collect()
 }
 
-fn container_ids(target: Option<&str>, projects: &[Project], groups: &[Group]) -> Vec<String> {
+fn container_ids(
+    target: Option<&str>,
+    projects: &[Project],
+    groups: &[Group],
+) -> Vec<String> {
     match target {
         None => root_order(projects, groups),
         Some(group) => groups
@@ -215,12 +219,7 @@ pub(crate) fn reinsert_order(order: &[String], id: &str, raw_index: usize) -> Ve
         return order.to_vec();
     };
     let mut out: Vec<String> = order.iter().filter(|mine| *mine != id).cloned().collect();
-    let index = if raw_index > source {
-        raw_index - 1
-    } else {
-        raw_index
-    }
-    .min(out.len());
+    let index = if raw_index > source { raw_index - 1 } else { raw_index }.min(out.len());
     out.insert(index, id.to_owned());
     out
 }
@@ -252,10 +251,7 @@ fn merge_visible_order(
 pub(crate) enum Commit {
     None,
     ReorderRoot(Vec<String>),
-    ReorderGroup {
-        group: String,
-        order: Vec<String>,
-    },
+    ReorderGroup { group: String, order: Vec<String> },
     Move {
         project: String,
         target: Option<String>,
@@ -276,7 +272,11 @@ fn full_insertion_index(full: &[String], visible: &[String], visible_index: usiz
 
 /// Plan the drop against current model state. Stale gestures whose subject disappeared commit
 /// nothing; omitted grouped and archived entries are preserved by the merge rules above.
-pub(crate) fn plan_commit(drag: &ProjectDrag, projects: &[Project], groups: &[Group]) -> Commit {
+pub(crate) fn plan_commit(
+    drag: &ProjectDrag,
+    projects: &[Project],
+    groups: &[Group],
+) -> Commit {
     match &drag.subject {
         Subject::Project { id, .. } => {
             if !projects.iter().filter(open).any(|p| &p.id == id) {
@@ -292,11 +292,7 @@ pub(crate) fn plan_commit(drag: &ProjectDrag, projects: &[Project], groups: &[Gr
                     None => {
                         let order = root_order(projects, groups);
                         let next = reinsert_order(&order, id, drag.target_index);
-                        if next != order {
-                            Commit::ReorderRoot(next)
-                        } else {
-                            Commit::None
-                        }
+                        if next != order { Commit::ReorderRoot(next) } else { Commit::None }
                     }
                     Some(group_id) => {
                         let Some(group) = groups.iter().find(|g| g.id == group_id) else {
@@ -345,11 +341,7 @@ pub(crate) fn plan_commit(drag: &ProjectDrag, projects: &[Project], groups: &[Gr
             }
             let order: Vec<String> = groups.iter().map(|g| g.id.clone()).collect();
             let next = reinsert_order(&order, id, drag.target_index);
-            if next != order {
-                Commit::ReorderGroups(next)
-            } else {
-                Commit::None
-            }
+            if next != order { Commit::ReorderGroups(next) } else { Commit::None }
         }
     }
 }
@@ -370,11 +362,7 @@ fn insertion_by_rects(
             }
         }
     }
-    if measured {
-        insertion.min(ids.len())
-    } else {
-        fallback.min(ids.len())
-    }
+    if measured { insertion.min(ids.len()) } else { fallback.min(ids.len()) }
 }
 
 fn inside_rail(geometry: &DragGeometry, point: [f32; 2]) -> bool {
@@ -386,13 +374,7 @@ fn inside_rail(geometry: &DragGeometry, point: [f32; 2]) -> bool {
 /// stale half of that stream before it reads it.
 fn prune_group_rects(s: &mut State) {
     let drawn = s.layout.record.rail_expanded;
-    let live: Vec<String> = s
-        .projects
-        .store
-        .groups
-        .iter()
-        .map(|g| g.id.clone())
-        .collect();
+    let live: Vec<String> = s.projects.store.groups.iter().map(|g| g.id.clone()).collect();
     s.rail
         .project_drag_geometry
         .groups
@@ -404,18 +386,11 @@ fn prune_group_rects(s: &mut State) {
 /// rows with no on-screen counterpart.
 fn prune_project_rects(s: &mut State) {
     let collapsed = !s.layout.record.rail_expanded;
-    let drawn: BTreeSet<String> = visible_projects(
-        &s.projects.store.projects,
-        &s.projects.store.groups,
-        collapsed,
-    )
-    .into_iter()
-    .map(|project| project.id)
-    .collect();
-    s.rail
-        .project_drag_geometry
-        .projects
-        .retain(|id, _| drawn.contains(id));
+    let drawn: BTreeSet<String> = visible_projects(&s.projects.store.projects, &s.projects.store.groups, collapsed)
+        .into_iter()
+        .map(|project| project.id)
+        .collect();
+    s.rail.project_drag_geometry.projects.retain(|id, _| drawn.contains(id));
 }
 
 /// Cancel a gesture whose start density no longer matches the rail. The flattened and grouped
@@ -463,11 +438,7 @@ fn container_at_visual_insertion(
     } else {
         let next = &visual[insertion];
         let before_next = rects.get(&next.id).is_some_and(|rect| y < rect[1]);
-        if before_next {
-            (&visual[insertion - 1], true)
-        } else {
-            (next, false)
-        }
+        if before_next { (&visual[insertion - 1], true) } else { (next, false) }
     };
     let index = position_in_container(&anchor.id, anchor.group.as_deref(), projects, groups)
         + usize::from(after);
@@ -495,15 +466,11 @@ pub(crate) fn update_target(s: &mut State) {
     let geometry = s.rail.project_drag_geometry.clone();
     let inside = inside_rail(&geometry, point);
     let (target_group, target_index, target_visual) = match &subject {
-        Subject::Project {
-            id,
-            group: source_group,
-        } => {
+        Subject::Project { id, group: source_group } => {
             let visual = visible_projects(projects, groups, collapsed);
             let visual_ids: Vec<String> = visual.iter().map(|p| p.id.clone()).collect();
             let visual_fallback = visual_ids.iter().position(|mine| mine == id).unwrap_or(0);
-            let target_visual =
-                insertion_by_rects(&visual_ids, &geometry.projects, point[1], visual_fallback);
+            let target_visual = insertion_by_rects(&visual_ids, &geometry.projects, point[1], visual_fallback);
             if collapsed {
                 let (group, index) = container_at_visual_insertion(
                     &visual,
@@ -524,9 +491,7 @@ pub(crate) fn update_target(s: &mut State) {
                 let target_group = hit_group;
                 let ids = container_ids(target_group.as_deref(), projects, groups);
                 let folded = target_group.as_deref().is_some_and(|group| {
-                    groups
-                        .iter()
-                        .any(|g| g.id == group && g.is_collapsed == Some(true))
+                    groups.iter().any(|g| g.id == group && g.is_collapsed == Some(true))
                 });
                 let fallback = if target_group == *source_group {
                     position_in_container(id, target_group.as_deref(), projects, groups)
@@ -662,10 +627,7 @@ fn finish_drag(s: &mut State, start: &Start, cancelled: bool, tx: &mut Tx) {
     let settle_at = s.now + SNAP_BACK_SECS;
     let fallback_at = s.now + LIFT_FALLBACK_SECS;
     if let Some(drag) = s.rail.project_drag.as_mut() {
-        drag.lift = Lift::Settling {
-            settle_at,
-            fallback_at,
-        };
+        drag.lift = Lift::Settling { settle_at, fallback_at };
     }
     tx.animated();
     tx.color_motion(Spring::smooth(0.11, 0.0));
@@ -735,11 +697,7 @@ fn apply_commit(s: &mut State, commit: Commit) {
             index,
             root_order,
         } => {
-            s.projects_step(ProjectEvent::MoveProjectToGroup(
-                project,
-                target,
-                Some(index),
-            ));
+            s.projects_step(ProjectEvent::MoveProjectToGroup(project, target, Some(index)));
             if let Some(order) = root_order {
                 s.projects_step(ProjectEvent::ReorderProjects(order));
             }
@@ -783,11 +741,7 @@ pub(crate) fn tick(s: &mut State, now: f64) -> (bool, Option<f64>) {
     let Some(drag) = s.rail.project_drag.as_ref() else {
         return (false, None);
     };
-    let Lift::Settling {
-        settle_at,
-        fallback_at,
-    } = drag.lift
-    else {
+    let Lift::Settling { settle_at, fallback_at } = drag.lift else {
         return (false, None);
     };
     let present = subject_present(s, &drag.subject);

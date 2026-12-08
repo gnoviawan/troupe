@@ -31,11 +31,7 @@ pub struct Held {
 
 impl Held {
     fn new(sel: Selection, term: &Term) -> Held {
-        Held {
-            sel,
-            dropped: term.dropped(),
-            alt: term.alt_screen(),
-        }
+        Held { sel, dropped: term.dropped(), alt: term.alt_screen() }
     }
 
     /// The selection in today's buffer, or None once its lines are gone.
@@ -82,11 +78,7 @@ pub fn find_field_key(id: &str) -> String {
 /// The cell under `(x, y)` points of the screen. A cell selection snaps to the nearest column
 /// edge, as xterm.js's does; words, lines and links take the column under the pointer.
 fn point_at(term: &Term, top: usize, m: &Metrics, x: f32, y: f32, edge: bool) -> Point {
-    let col = if edge {
-        (x / m.cell_w).round()
-    } else {
-        (x / m.cell_w).floor()
-    };
+    let col = if edge { (x / m.cell_w).round() } else { (x / m.cell_w).floor() };
     let row = (y / m.cell_h).floor().clamp(0.0, (term.rows() - 1) as f32) as usize;
     Point::new(top + row, col.clamp(0.0, term.cols() as f32) as usize)
 }
@@ -106,9 +98,7 @@ impl State {
             self.terminal_mouse_drag(id, d);
             return true;
         }
-        let Some(view) = self.terms.views.get_mut(id) else {
-            return false;
-        };
+        let Some(view) = self.terms.views.get_mut(id) else { return false };
         let cells = view.cells.clone();
         let Ok(term) = cells.lock() else { return false };
         let top = top(&term, view);
@@ -122,10 +112,7 @@ impl State {
                 }
             }
             Phase::Up => {
-                let empty = view
-                    .selection
-                    .and_then(|h| h.current(&term))
-                    .is_none_or(|s| s.range(term.lines()).is_none());
+                let empty = view.selection.and_then(|h| h.current(&term)).is_none_or(|s| s.range(term.lines()).is_none());
                 if empty {
                     view.selection = None;
                     if d.clicks <= 1 && !d.cancelled() {
@@ -146,14 +133,9 @@ impl State {
     pub(crate) fn terminal_hover(&mut self, id: &str, x: f32, y: f32) -> bool {
         self.terminal_mouse_motion(id, x, y);
         let m = self.terms.metrics();
-        let Some(view) = self.terms.views.get_mut(id) else {
-            return false;
-        };
+        let Some(view) = self.terms.views.get_mut(id) else { return false };
         let link = match view.cells.lock() {
-            Ok(term) => crate::terminal::paths::hover_at(
-                term.lines(),
-                point_at(&term, top(&term, view), &m, x, y, false),
-            ),
+            Ok(term) => crate::terminal::paths::hover_at(term.lines(), point_at(&term, top(&term, view), &m, x, y, false)),
             Err(_) => None,
         };
         if link == view.hover {
@@ -167,42 +149,28 @@ impl State {
     pub(crate) fn terminal_selection_text(&self, id: &str) -> Option<String> {
         let view = self.terms.views.get(id)?;
         let term = view.cells.lock().ok()?;
-        let text = view
-            .selection
-            .and_then(|h| h.current(&term))
-            .map(|s| s.text(term.lines()))?;
+        let text = view.selection.and_then(|h| h.current(&term)).map(|s| s.text(term.lines()))?;
         (!text.is_empty()).then_some(text)
     }
 
     /// Copies terminal `id`'s selection: true when there was one.
     pub(crate) fn terminal_copy(&mut self, id: &str, tx: &mut Tx) -> bool {
-        let Some(text) = self.terminal_selection_text(id) else {
-            return false;
-        };
-        log::info!(
-            "[term] copied {} characters from {id}",
-            text.chars().count()
-        );
+        let Some(text) = self.terminal_selection_text(id) else { return false };
+        log::info!("[term] copied {} characters from {id}", text.chars().count());
         tx.copy(text);
         true
     }
 
     pub(crate) fn terminal_select_all(&mut self, id: &str) {
-        let Some(view) = self.terms.views.get_mut(id) else {
-            return;
-        };
+        let Some(view) = self.terms.views.get_mut(id) else { return };
         let Ok(term) = view.cells.lock() else { return };
         view.selection = Some(Held::new(Selection::all(term.lines()), &term));
     }
 
     /// The Terminal Search shortcut: open the focused terminal's find bar, or focus it again.
     pub(crate) fn open_terminal_find(&mut self, tx: &mut Tx) -> bool {
-        let Some(id) = self.terms.focused.clone() else {
-            return false;
-        };
-        let Some(view) = self.terms.views.get_mut(&id) else {
-            return false;
-        };
+        let Some(id) = self.terms.focused.clone() else { return false };
+        let Some(view) = self.terms.views.get_mut(&id) else { return false };
         let find = view.find.get_or_insert_with(Find::default);
         find.stale = true;
         log::info!("[term] find opened in {id}");
@@ -213,9 +181,7 @@ impl State {
     /// Escape outside the terminal (in its find field): close the find bar of the terminal
     /// that had focus last. A focused terminal sends its own Escape to the program.
     pub(crate) fn close_focused_find(&mut self, tx: &mut Tx) -> bool {
-        let Some(id) = self.terms.focused.clone() else {
-            return false;
-        };
+        let Some(id) = self.terms.focused.clone() else { return false };
         if self.terms.views.get(&id).is_none_or(|v| v.find.is_none()) {
             return false;
         }
@@ -232,9 +198,7 @@ impl State {
 
     /// Next (or previous) match: scroll it into view.
     pub(crate) fn terminal_find_step(&mut self, id: &str, forward: bool) {
-        let Some(view) = self.terms.views.get_mut(id) else {
-            return;
-        };
+        let Some(view) = self.terms.views.get_mut(id) else { return };
         let cells = view.cells.clone();
         let Ok(term) = cells.lock() else { return };
         let shown_top = top(&term, view);
@@ -244,15 +208,8 @@ impl State {
             (Some(m), false) => m.start,
             (None, _) => Point::new(term.screen_start() + term.cursor().row, 0),
         };
-        find.active = if forward {
-            next_after(&find.matches, from)
-        } else {
-            previous_before(&find.matches, from)
-        };
-        let line = find
-            .active
-            .and_then(|i| find.matches.get(i))
-            .map(|m| m.start.line);
+        find.active = if forward { next_after(&find.matches, from) } else { previous_before(&find.matches, from) };
+        let line = find.active.and_then(|i| find.matches.get(i)).map(|m| m.start.line);
         if let Some(line) = line
             && !(shown_top..shown_top + term.rows()).contains(&line)
         {
@@ -275,9 +232,7 @@ impl State {
             if !find.stale && !settled && find.searched.as_deref() == Some(query.as_str()) {
                 continue;
             }
-            let Ok(term) = view.cells.lock() else {
-                continue;
-            };
+            let Ok(term) = view.cells.lock() else { continue };
             let new_query = find.searched.as_deref() != Some(query.as_str());
             find.stale = false;
             find.output_at = None;
@@ -287,10 +242,7 @@ impl State {
                 (find.matches, find.active, find.error) = (Vec::new(), None, None);
                 continue;
             }
-            match compile(&Query {
-                text: query,
-                ..Query::default()
-            }) {
+            match compile(&Query { text: query, ..Query::default() }) {
                 Ok(re) => {
                     find.matches = find_all(term.lines(), &re, HIGHLIGHT_LIMIT);
                     find.error = None;
@@ -309,66 +261,36 @@ impl State {
 
     /// When an open find bar next reads its matches again after output, if one waits.
     pub(crate) fn next_find_refresh(&self) -> Option<f64> {
-        self.terms
-            .views
-            .values()
-            .filter_map(|v| v.find.as_ref()?.output_at)
-            .map(|at| at + FIND_DEBOUNCE)
-            .reduce(f64::min)
+        self.terms.views.values().filter_map(|v| v.find.as_ref()?.output_at).map(|at| at + FIND_DEBOUNCE).reduce(f64::min)
     }
 }
 
 /// The fills and underlines terminal `view` draws on its visible rows: search matches, the
 /// selection, and the hovered link.
-pub fn marks(
-    view: &TermView,
-    term: &Term,
-    palette: &Palette,
-    search: [rune::Color; 2],
-    focused: bool,
-) -> Vec<Mark> {
+pub fn marks(view: &TermView, term: &Term, palette: &Palette, search: [rune::Color; 2], focused: bool) -> Vec<Mark> {
     let top = top(term, view);
     let (rows, cols) = (term.rows(), term.cols());
     let mut out = Vec::new();
-    let mut add =
-        |start: Point, end: Point, fill: Option<rune::Color>, underline: Option<rune::Color>| {
-            for line in start.line.max(top)..=end.line.min(top + rows - 1) {
-                let from = if line == start.line { start.col } else { 0 };
-                let to = if line == end.line { end.col } else { cols };
-                if to > from {
-                    out.push(Mark {
-                        row: line - top,
-                        start: from,
-                        end: to.min(cols),
-                        fill,
-                        underline,
-                    });
-                }
+    let mut add = |start: Point, end: Point, fill: Option<rune::Color>, underline: Option<rune::Color>| {
+        for line in start.line.max(top)..=end.line.min(top + rows - 1) {
+            let from = if line == start.line { start.col } else { 0 };
+            let to = if line == end.line { end.col } else { cols };
+            if to > from {
+                out.push(Mark { row: line - top, start: from, end: to.min(cols), fill, underline });
             }
-        };
+        }
+    };
     if let Some(find) = &view.find {
         for (i, m) in find.matches.iter().enumerate() {
             if m.end.line < top || m.start.line >= top + rows {
                 continue;
             }
-            let color = if find.active == Some(i) {
-                search[1]
-            } else {
-                search[0]
-            };
+            let color = if find.active == Some(i) { search[1] } else { search[0] };
             add(m.start, m.end, Some(color), None);
         }
     }
-    if let Some((a, b)) = view
-        .selection
-        .and_then(|h| h.current(term))
-        .and_then(|s| s.range(term.lines()))
-    {
-        let color = if focused {
-            palette.selection
-        } else {
-            palette.selection_inactive
-        };
+    if let Some((a, b)) = view.selection.and_then(|h| h.current(term)).and_then(|s| s.range(term.lines())) {
+        let color = if focused { palette.selection } else { palette.selection_inactive };
         add(a, b, Some(color), None);
     }
     if let Some(Link { at, .. }) = &view.hover {

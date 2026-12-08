@@ -11,30 +11,12 @@ use crate::State;
 pub(crate) const SUBAGENT_SHEET: &str = "subagent-panel";
 
 /// The open subagent's panel (`SubagentSurface`), docked beside the chat.
-pub(crate) fn subagent_panel(
-    s: &State,
-    t: &'static Tokens,
-    session_id: &str,
-    phone: bool,
-) -> Option<El> {
+pub(crate) fn subagent_panel(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> Option<El> {
     let open = s.chat.reader.subagent_panel(session_id)?;
     let dispatches = ui::chat::subagents::dispatches(&s.chat.acp, session_id);
-    let at = |id: &str| {
-        dispatches
-            .iter()
-            .position(|d| d.tool.get("toolCallId").and_then(serde_json::Value::as_str) == Some(id))
-    };
-    let tools = s
-        .chat
-        .acp
-        .tool_calls
-        .get(session_id)
-        .map_or(&[][..], Vec::as_slice);
-    let find = |id: &str| {
-        tools
-            .iter()
-            .find(|t| t.get("toolCallId").and_then(serde_json::Value::as_str) == Some(id))
-    };
+    let at = |id: &str| dispatches.iter().position(|d| d.tool.get("toolCallId").and_then(serde_json::Value::as_str) == Some(id));
+    let tools = s.chat.acp.tool_calls.get(session_id).map_or(&[][..], Vec::as_slice);
+    let find = |id: &str| tools.iter().find(|t| t.get("toolCallId").and_then(serde_json::Value::as_str) == Some(id));
     // A nested subagent is no row of the transcript (it opened over its parent's panel, or from
     // the status pill): it takes the turn of the transcript dispatch it runs under, else of the
     // panel it opened over, else (its ancestors trimmed away) the turn the status pill gives it.
@@ -42,9 +24,7 @@ pub(crate) fn subagent_panel(
         Some(index) => (dispatches[index].tool, dispatches[index].parent),
         None => {
             let tool = find(open)?;
-            let mut up = tool
-                .get("parentToolCallId")
-                .and_then(serde_json::Value::as_str);
+            let mut up = tool.get("parentToolCallId").and_then(serde_json::Value::as_str);
             let mut root = None;
             for _ in 0..tools.len() {
                 let Some(id) = up else { break };
@@ -52,17 +32,9 @@ pub(crate) fn subagent_panel(
                     root = Some(n);
                     break;
                 }
-                up = find(id)
-                    .and_then(|t| t.get("parentToolCallId"))
-                    .and_then(serde_json::Value::as_str);
+                up = find(id).and_then(|t| t.get("parentToolCallId")).and_then(serde_json::Value::as_str);
             }
-            let root = root.or_else(|| {
-                s.chat
-                    .reader
-                    .subagent_stack(session_id)
-                    .first()
-                    .and_then(|id| at(id))
-            });
+            let root = root.or_else(|| s.chat.reader.subagent_stack(session_id).first().and_then(|id| at(id)));
             let parent = match root {
                 Some(root) => dispatches[root].parent,
                 None => ui::chat::subagents_pill::parent_turn_of(&s.chat.acp, session_id, tool),
@@ -74,40 +46,16 @@ pub(crate) fn subagent_panel(
     let stopping = status == ui::chat::subagents::Status::Running
         && ui::chat::subagents::subagent_id(tool).is_some_and(|id| s.chat.reader.is_stopping(&id));
     let agent = s.shown_agent_name(&crate::composer::Host::Chat(session_id.to_owned()));
-    let chat_agent = s
-        .chat
-        .acp
-        .sessions
-        .get(session_id)
-        .map_or("", |session| session.agent_id.as_str());
+    let chat_agent = s.chat.acp.sessions.get(session_id).map_or("", |session| session.agent_id.as_str());
     let glyph = match ui::chat::subagents::glyph_of(tool, chat_agent) {
-        ui::chat::subagents::Glyph::Agent {
-            agent_id,
-            config_id,
-            name,
-        } => crate::agent_icons::glyph(
-            s,
-            t,
-            &crate::agent_icons::agent_ref_data(s, config_id.unwrap_or(agent_id), name),
-            16.0,
-        ),
-        ui::chat::subagents::Glyph::Chat(agent_id) => crate::agent_icons::glyph(
-            s,
-            t,
-            &crate::agent_icons::agent_ref_data(s, agent_id, None),
-            16.0,
-        ),
+        ui::chat::subagents::Glyph::Agent { agent_id, config_id, name } => {
+            crate::agent_icons::glyph(s, t, &crate::agent_icons::agent_ref_data(s, config_id.unwrap_or(agent_id), name), 16.0)
+        }
+        ui::chat::subagents::Glyph::Chat(agent_id) => crate::agent_icons::glyph(s, t, &crate::agent_icons::agent_ref_data(s, agent_id, None), 16.0),
         ui::chat::subagents::Glyph::Bot => ui::agent_icon::bot(t, 16.0),
     };
     // Previous and Next walk only siblings the chat still holds: trimming can drop an old one.
-    let siblings: Vec<String> = s
-        .chat
-        .reader
-        .subagent_siblings(session_id)
-        .iter()
-        .filter(|id| find(id).is_some())
-        .cloned()
-        .collect();
+    let siblings: Vec<String> = s.chat.reader.subagent_siblings(session_id).iter().filter(|id| find(id).is_some()).cloned().collect();
     let (index, total, prev, next) = place(&siblings, open);
     let spec = ui::chat::subagent_panel::PanelSpec {
         session: session_id,
@@ -124,13 +72,7 @@ pub(crate) fn subagent_panel(
     };
     // A run with its own checkout resolves its links there (`useRecordFilePathContext`).
     let workspace = subagent_workspace(tool);
-    Some(ui::chat::subagent_panel::panel(
-        t,
-        s,
-        spec,
-        crate::chat_view::hooks_in(s, Some(session_id), workspace),
-        crate::chat_view::lenses(),
-    ))
+    Some(ui::chat::subagent_panel::panel(t, s, spec, crate::chat_view::hooks_in(s, Some(session_id), workspace), crate::chat_view::lenses()))
 }
 
 /// The folder a subagent ran in, when its record names one (`record.workspace.path`).
@@ -144,33 +86,20 @@ pub(crate) fn subagent_workspace(tool: &model::acp::types::Object) -> Option<&st
 
 /// `open`'s place in the list its row sat in (`SubagentSurface`'s `siblings`): its index, the
 /// list's length (at least 1), and the ids before and after it, which Previous and Next open.
-pub(crate) fn place(
-    siblings: &[String],
-    open: &str,
-) -> (usize, usize, Option<String>, Option<String>) {
+pub(crate) fn place(siblings: &[String], open: &str) -> (usize, usize, Option<String>, Option<String>) {
     let at = siblings.iter().position(|id| id == open);
     let neighbour = |n: Option<usize>| n.and_then(|n| siblings.get(n)).cloned();
-    (
-        at.unwrap_or(0),
-        siblings.len().max(1),
-        neighbour(at.and_then(|n| n.checked_sub(1))),
-        neighbour(at.map(|n| n + 1)),
-    )
+    (at.unwrap_or(0), siblings.len().max(1), neighbour(at.and_then(|n| n.checked_sub(1))), neighbour(at.map(|n| n + 1)))
 }
 
 impl State {
     /// Escape with no control focused closes the active chat's subagent panel (`SubagentSurface`
     /// registers as an overlay). Up and Down stay the transcript's when focus is outside the panel.
     pub(crate) fn subagent_key(&mut self, key: &rune::KeyEvent, focused: Option<&str>) -> bool {
-        if focused.is_some()
-            || key.mods != rune::Mods::default()
-            || !matches!(key.key, rune::Key::Escape)
-        {
+        if focused.is_some() || key.mods != rune::Mods::default() || !matches!(key.key, rune::Key::Escape) {
             return false;
         }
-        let Some(session_id) = self.chat_on_screen() else {
-            return false;
-        };
+        let Some(session_id) = self.chat_on_screen() else { return false };
         if self.chat.reader.subagent_panel(&session_id).is_none() {
             return false;
         }
@@ -191,10 +120,7 @@ impl State {
     /// Keeps the phone panel on the back stack while it shows; the docked desktop panel never
     /// joins it.
     pub(crate) fn sync_subagent_sheet(&mut self) {
-        let shown = self.chat.motion.phone()
-            && self
-                .chat_on_screen()
-                .is_some_and(|id| self.chat.reader.subagent_panel(&id).is_some());
+        let shown = self.chat.motion.phone() && self.chat_on_screen().is_some_and(|id| self.chat.reader.subagent_panel(&id).is_some());
         match (shown, self.overlays.is_open(SUBAGENT_SHEET)) {
             (true, false) => self.overlays.open(SUBAGENT_SHEET),
             (false, true) => {

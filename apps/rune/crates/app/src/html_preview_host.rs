@@ -31,15 +31,8 @@ use crate::host::Fetch;
 pub enum HtmlFetch {
     /// `tab` names the preview instance (its pane), so a reply for a preview that closed
     /// and was shown again does not land on the new one.
-    Open {
-        path: String,
-        tab: String,
-        generation: u64,
-    },
-    Update {
-        path: String,
-        token: String,
-    },
+    Open { path: String, tab: String, generation: u64 },
+    Update { path: String, token: String },
     Close,
 }
 
@@ -82,23 +75,13 @@ pub(crate) fn update_error_note(code: &str) -> String {
 }
 
 fn post(path: &str, body: Value) -> HttpRequest {
-    HttpRequest {
-        method: Method::Post,
-        path: path.to_owned(),
-        body: Some(body),
-        command_id: None,
-    }
+    HttpRequest { method: Method::Post, path: path.to_owned(), body: Some(body), command_id: None }
 }
 
 impl State {
     /// The buffer of `path` and its version, while the file is open and read.
     fn html_buffer(&self, path: &str) -> Option<(u64, String)> {
-        let doc = self
-            .editors
-            .docs
-            .docs
-            .get(path)
-            .filter(|d| d.load == model::editor::Load::Ready)?;
+        let doc = self.editors.docs.docs.get(path).filter(|d| d.load == model::editor::Load::Ready)?;
         Some((version(doc), doc.editor.rope().to_string()))
     }
 
@@ -106,17 +89,8 @@ impl State {
     /// pauses. Returns when the next pending edit is due (`State::now` seconds).
     pub(crate) fn pump_html_previews(&mut self, now: f64) -> Option<f64> {
         let shown = self.html_previews.shown_now.borrow().clone();
-        self.html_previews
-            .woke
-            .borrow_mut()
-            .retain(|p| shown.contains(p));
-        let gone: Vec<String> = self
-            .html_previews
-            .previews
-            .keys()
-            .filter(|p| !shown.contains(*p) || self.html_buffer(p).is_none())
-            .cloned()
-            .collect();
+        self.html_previews.woke.borrow_mut().retain(|p| shown.contains(p));
+        let gone: Vec<String> = self.html_previews.previews.keys().filter(|p| !shown.contains(*p) || self.html_buffer(p).is_none()).cloned().collect();
         for path in gone {
             if let Some(preview) = self.html_previews.previews.remove(&path) {
                 self.close_browser_runtime(&preview.tab);
@@ -124,8 +98,7 @@ impl State {
             }
         }
         for path in shown {
-            if self.html_previews.previews.contains_key(&path) || self.html_buffer(&path).is_none()
-            {
+            if self.html_previews.previews.contains_key(&path) || self.html_buffer(&path).is_none() {
                 continue;
             }
             let tab = format!("html-preview-{}", self.html_previews.next);
@@ -135,31 +108,18 @@ impl State {
             }
             log::info!("[editor] html preview opened");
             let (session, effects) = Session::new();
-            self.html_previews.previews.insert(
-                path.clone(),
-                Preview {
-                    session,
-                    tab,
-                    console_open: false,
-                },
-            );
+            self.html_previews.previews.insert(path.clone(), Preview { session, tab, console_open: false });
             self.run_html_effects(&path, effects);
         }
         let mut next: Option<f64> = None;
         let mut console_polls = Vec::new();
         let paths: Vec<String> = self.html_previews.previews.keys().cloned().collect();
         for path in paths {
-            let Some(doc) = self.editors.docs.docs.get(&path) else {
-                continue;
-            };
+            let Some(doc) = self.editors.docs.docs.get(&path) else { continue };
             let v = version(doc);
-            let Some(preview) = self.html_previews.previews.get_mut(&path) else {
-                continue;
-            };
+            let Some(preview) = self.html_previews.previews.get_mut(&path) else { continue };
             let preview_tab = preview.tab.clone();
-            let (effects, wait) = preview
-                .session
-                .tick(now * 1000.0, v, || doc.editor.rope().to_string());
+            let (effects, wait) = preview.session.tick(now * 1000.0, v, || doc.editor.rope().to_string());
             if let Some(ms) = wait {
                 let due = now + ms / 1000.0;
                 next = Some(next.map_or(due, |n| n.min(due)));
@@ -172,8 +132,7 @@ impl State {
                         console_polls.push(preview_tab.clone());
                     }
                 }
-                next =
-                    Some(next.map_or(rt.console_next_poll, |n: f64| n.min(rt.console_next_poll)));
+                next = Some(next.map_or(rt.console_next_poll, |n: f64| n.min(rt.console_next_poll)));
             }
         }
         for tab in console_polls {
@@ -186,43 +145,21 @@ impl State {
         for effect in effects {
             match effect {
                 Effect::Open { generation } => {
-                    let tab = self
-                        .html_previews
-                        .previews
-                        .get(path)
-                        .map(|p| p.tab.clone())
-                        .unwrap_or_default();
-                    let tag = Fetch::HtmlPreview(HtmlFetch::Open {
-                        path: path.to_owned(),
-                        tab,
-                        generation,
-                    });
+                    let tab = self.html_previews.previews.get(path).map(|p| p.tab.clone()).unwrap_or_default();
+                    let tag = Fetch::HtmlPreview(HtmlFetch::Open { path: path.to_owned(), tab, generation });
                     self.html_request(post("/html-preview/open", json!({ "path": path })), tag);
                 }
                 Effect::Update { token, content } => {
-                    let tag = Fetch::HtmlPreview(HtmlFetch::Update {
-                        path: path.to_owned(),
-                        token: token.clone(),
-                    });
-                    self.html_request(
-                        post(
-                            "/html-preview/update",
-                            json!({ "token": token, "content": content }),
-                        ),
-                        tag,
-                    );
+                    let tag = Fetch::HtmlPreview(HtmlFetch::Update { path: path.to_owned(), token: token.clone() });
+                    self.html_request(post("/html-preview/update", json!({ "token": token, "content": content })), tag);
                 }
                 Effect::Close { token } => {
                     if let Some(host) = &mut self.host {
-                        host.request(
-                            post("/html-preview/close", json!({ "token": token })),
-                            Fetch::HtmlPreview(HtmlFetch::Close),
-                        );
+                        host.request(post("/html-preview/close", json!({ "token": token })), Fetch::HtmlPreview(HtmlFetch::Close));
                     }
                 }
                 Effect::Show { token, reload } => {
-                    if let Some(tab) = self.html_previews.previews.get(path).map(|p| p.tab.clone())
-                    {
+                    if let Some(tab) = self.html_previews.previews.get(path).map(|p| p.tab.clone()) {
                         self.browser_show_preview(&tab, &token, reload);
                     }
                 }
@@ -243,11 +180,7 @@ impl State {
         }
     }
 
-    pub(crate) fn html_preview_replied(
-        &mut self,
-        tag: HtmlFetch,
-        result: Result<Value, HttpError>,
-    ) {
+    pub(crate) fn html_preview_replied(&mut self, tag: HtmlFetch, result: Result<Value, HttpError>) {
         let effects = match tag {
             HtmlFetch::Close => {
                 if let Err(e) = result {
@@ -255,34 +188,16 @@ impl State {
                 }
                 return;
             }
-            HtmlFetch::Open {
-                path,
-                tab,
-                generation,
-            } => {
+            HtmlFetch::Open { path, tab, generation } => {
                 let reply = result.map_err(|e| refusal_code(&e)).and_then(|v| {
-                    let token = v
-                        .get("token")
-                        .and_then(Value::as_str)
-                        .ok_or("INVALID_REPLY")?;
-                    let entry = v
-                        .get("entry")
-                        .and_then(Value::as_str)
-                        .ok_or("INVALID_REPLY")?;
+                    let token = v.get("token").and_then(Value::as_str).ok_or("INVALID_REPLY")?;
+                    let entry = v.get("entry").and_then(Value::as_str).ok_or("INVALID_REPLY")?;
                     Ok((token.to_owned(), entry.to_owned()))
                 });
                 let reply = reply.map_err(|e: String| e);
                 let buffer = self.html_buffer(&path);
-                match (
-                    self.html_previews
-                        .previews
-                        .get_mut(&path)
-                        .filter(|p| p.tab == tab),
-                    buffer,
-                ) {
-                    (Some(preview), Some((v, content))) => {
-                        (path, preview.session.opened(generation, reply, v, content))
-                    }
+                match (self.html_previews.previews.get_mut(&path).filter(|p| p.tab == tab), buffer) {
+                    (Some(preview), Some((v, content))) => (path, preview.session.opened(generation, reply, v, content)),
                     // The preview went away while it opened: close what the host opened.
                     _ => match reply {
                         Ok((token, _)) => (path, vec![Effect::Close { token }]),
@@ -291,12 +206,8 @@ impl State {
                 }
             }
             HtmlFetch::Update { path, token } => {
-                let Some(preview) = self.html_previews.previews.get_mut(&path) else {
-                    return;
-                };
-                let effects = preview
-                    .session
-                    .updated(&token, result.map(|_| ()).map_err(|e| refusal_code(&e)));
+                let Some(preview) = self.html_previews.previews.get_mut(&path) else { return };
+                let effects = preview.session.updated(&token, result.map(|_| ()).map_err(|e| refusal_code(&e)));
                 (path, effects)
             }
         };
@@ -312,12 +223,8 @@ impl State {
 
     /// The preview bar's Reload: resend the buffer and load the page again, or reopen.
     fn html_preview_reload(&mut self, path: &str) {
-        let Some((v, content)) = self.html_buffer(path) else {
-            return;
-        };
-        let Some(preview) = self.html_previews.previews.get_mut(path) else {
-            return;
-        };
+        let Some((v, content)) = self.html_buffer(path) else { return };
+        let Some(preview) = self.html_previews.previews.get_mut(path) else { return };
         let effects = preview.session.reload(v, content);
         self.run_html_effects(path, effects);
     }
@@ -325,10 +232,7 @@ impl State {
     /// The preview pane of the HTML file `path` (`HtmlPreview`): its bar with Reload, then
     /// the page, the failure note, or the loading note.
     pub(crate) fn html_preview_pane(&self, t: &'static Tokens, path: &str, phone: bool) -> El {
-        self.html_previews
-            .shown_now
-            .borrow_mut()
-            .insert(path.to_owned());
+        self.html_previews.shown_now.borrow_mut().insert(path.to_owned());
         let c = &t.colors;
         let preview = self.html_previews.previews.get(path);
         if preview.is_none()
@@ -339,35 +243,17 @@ impl State {
             wake();
         }
         let shown = preview.map_or(Shown::Opening, |p| p.session.shown());
-        let entries = preview
-            .and_then(|p| self.browser.panes.get(&p.tab))
-            .map(|rt| rt.console.as_slice())
-            .unwrap_or(&[]);
-        let errors = entries
-            .iter()
-            .filter(|entry| entry.level == "error")
-            .count();
+        let entries = preview.and_then(|p| self.browser.panes.get(&p.tab)).map(|rt| rt.console.as_slice()).unwrap_or(&[]);
+        let errors = entries.iter().filter(|entry| entry.level == "error").count();
         let summary = if errors > 0 {
             format!("{} error{}", errors, if errors == 1 { "" } else { "s" })
         } else {
-            format!(
-                "{} message{}",
-                entries.len(),
-                if entries.len() == 1 { "" } else { "s" }
-            )
+            format!("{} message{}", entries.len(), if entries.len() == 1 { "" } else { "s" })
         };
         let console_open = preview.is_some_and(|p| p.console_open);
-        let console_label = format!(
-            "{} console, {}",
-            if console_open { "Hide" } else { "Show" },
-            summary
-        );
+        let console_label = format!("{} console, {}", if console_open { "Hide" } else { "Show" }, summary);
         let console_path = path.to_owned();
-        let console_count = if errors > 0 {
-            summary.clone()
-        } else {
-            entries.len().to_string()
-        };
+        let console_count = if errors > 0 { summary.clone() } else { entries.len().to_string() };
         let console_ink = if errors > 0 {
             c.destructive
         } else if console_open {
@@ -386,45 +272,22 @@ impl State {
             .gap(4.0)
             .center()
             .radius(6.0)
-            .fill(if console_open {
-                c.foreground.alpha(0.06)
-            } else {
-                rune::Color::TRANSPARENT
-            })
+            .fill(if console_open { c.foreground.alpha(0.06) } else { rune::Color::TRANSPARENT })
             .hover(c.secondary)
             .focusable(true)
             .focus_ring(2.0, 0.0, c.focus_ring)
-            .help(if console_open {
-                "Hide console"
-            } else {
-                "Show console"
-            })
+            .help(if console_open { "Hide console" } else { "Show console" })
             .on_press(move |s: &mut State| s.html_preview_toggle_console(&console_path))
-            .child(
-                rune::icon(&theme::icons::TERMINAL, 14.0)
-                    .color(console_ink)
-                    .a11y_hidden(),
-            )
+            .child(rune::icon(&theme::icons::TERMINAL, 14.0).color(console_ink).a11y_hidden())
             .child(
                 text(console_count)
-                    .font(sans(
-                        if phone { 15.0 } else { 12.0 },
-                        400.0,
-                        if phone { 20.0 } else { 16.0 },
-                    ))
+                    .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 }))
                     .color(console_ink),
             );
         let reload_path = path.to_owned();
-        let mut reload = ui::shell::rail_button(
-            t,
-            &theme::icons::ROTATE_CW,
-            "Reload preview",
-            if phone { 44.0 } else { 24.0 },
-            14.0,
-            false,
-        )
-        .key(format!("html-preview-reload-{path}"))
-        .help("Reload preview");
+        let mut reload = ui::shell::rail_button(t, &theme::icons::ROTATE_CW, "Reload preview", if phone { 44.0 } else { 24.0 }, 14.0, false)
+            .key(format!("html-preview-reload-{path}"))
+            .help("Reload preview");
         if shown == Shown::Opening && preview.is_some() {
             reload = reload.opacity(0.5).focusable(false);
         } else {
@@ -445,11 +308,7 @@ impl State {
             Some(code) => bar.child(
                 text(update_error_note(code))
                     .key(format!("html-preview-error-{path}"))
-                    .font(sans(
-                        if phone { 15.0 } else { 12.0 },
-                        400.0,
-                        if phone { 20.0 } else { 16.0 },
-                    ))
+                    .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 }))
                     .color(c.destructive)
                     .grow(1.0)
                     .min_w(0.0),
@@ -459,26 +318,9 @@ impl State {
         .child(console_toggle)
         .child(reload);
         let note = |message: &str| {
-            col()
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .center()
-                .padding(16.0)
-                .child(
-                    text(message.to_owned())
-                        .font(sans(
-                            if phone { 15.0 } else { 12.0 },
-                            400.0,
-                            if phone { 20.0 } else { 16.0 },
-                        ))
-                        .color(c.muted_foreground),
-                )
+            col().w_full().grow(1.0).min_h(0.0).center().padding(16.0).child(text(message.to_owned()).font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 })).color(c.muted_foreground))
         };
-        let page = match (
-            &shown,
-            preview.and_then(|p| self.browser.panes.get(&p.tab).map(|rt| (p, rt))),
-        ) {
+        let page = match (&shown, preview.and_then(|p| self.browser.panes.get(&p.tab).map(|rt| (p, rt)))) {
             (Shown::Failed, _) => note("The preview could not be loaded. Reload to try again."),
             (Shown::Open(_), Some((p, rt))) if rt.has_frame || rt.host_tab_id.is_some() => {
                 self.browser.embedded_now.borrow_mut().insert(p.tab.clone());
@@ -489,9 +331,7 @@ impl State {
                     .min_w(0.0)
                     .min_h(0.0)
                     .fill(rune::Color::WHITE)
-                    .child(Self::pane_surface(
-                        t, &p.tab, &rt.pixels, phone, false, None,
-                    ));
+                    .child(Self::pane_surface(t, &p.tab, &rt.pixels, phone, false, None));
                 if let Some(overlay) = self.browser_dialog_overlay(t, &p.tab, phone) {
                     stage = stage.child(overlay);
                 }
@@ -528,11 +368,7 @@ impl State {
                     row()
                         .w_full()
                         .gap(8.0)
-                        .child(
-                            text(entry.level.clone())
-                                .font(mono(12.0, 400.0, 16.0))
-                                .color(ink),
-                        )
+                        .child(text(entry.level.clone()).font(mono(12.0, 400.0, 16.0)).color(ink))
                         .child(
                             text(entry.text.clone())
                                 .font(mono(12.0, 400.0, 16.0))
@@ -542,11 +378,7 @@ impl State {
                 })
                 .collect();
             let body = if rows.is_empty() {
-                col().w_full().child(
-                    text("No output")
-                        .font(mono(12.0, 400.0, 16.0))
-                        .color(c.muted_foreground),
-                )
+                col().w_full().child(text("No output").font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground))
             } else {
                 col().w_full().children(rows)
             };

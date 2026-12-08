@@ -7,8 +7,8 @@
 use std::sync::LazyLock;
 
 use model::workspace::{Event as WorkspaceEvent, Tab};
-use rune::{El, PointerPress, Tx, col, icon, row, text};
 use serde_json::Value;
+use rune::{El, PointerPress, Tx, col, icon, row, text};
 use theme::Tokens;
 use ui::overlay::{Menu, MenuItem};
 use ui::type_::{mono, sans};
@@ -48,9 +48,8 @@ pub(crate) fn is_assist_request(request: u64) -> bool {
     (ASSIST_BASE..ASSIST_BASE << 1).contains(&request)
 }
 
-static FENCED: LazyLock<regex_lite::Regex> = LazyLock::new(|| {
-    regex_lite::Regex::new(r"```(?:sh|shell|bash)?\s*\n((?s:.)*?)```").expect("valid pattern")
-});
+static FENCED: LazyLock<regex_lite::Regex> =
+    LazyLock::new(|| regex_lite::Regex::new(r"```(?:sh|shell|bash)?\s*\n((?s:.)*?)```").expect("valid pattern"));
 
 /// `extractSuggestedCommands`: the bodies of the reply's `sh`, `shell`, `bash` or bare fenced
 /// blocks that are one line and pass [`insertable`], the check Insert runs, so every offered
@@ -74,11 +73,7 @@ fn insertable(text: &str) -> bool {
 
 /// `SHORTCUT_MOD`.
 fn shortcut(letter: char) -> String {
-    let m = if rune::KeyPlatform::current() == rune::KeyPlatform::Mac {
-        "⌘"
-    } else {
-        "Ctrl"
-    };
+    let m = if rune::KeyPlatform::current() == rune::KeyPlatform::Mac { "⌘" } else { "Ctrl" };
     format!("{m}+{letter}")
 }
 
@@ -88,9 +83,7 @@ fn glyph(name: &str) -> &'static rune::Icon {
 
 /// The open context menu, pushed onto `layer`.
 pub fn build(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
-    let Some((id, at)) = s.terms.menu.clone().filter(|_| s.overlays.is_open(MENU)) else {
-        return;
-    };
+    let Some((id, at)) = s.terms.menu.clone().filter(|_| s.overlays.is_open(MENU)) else { return };
     let selected = s.terminal_selection_text(&id).is_some();
     let item = |label: &str, run: fn(&mut State, &str, &mut Tx)| {
         let id = id.clone();
@@ -102,29 +95,17 @@ pub fn build(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     let menu = Menu::new(MENU)
         .width(160.0)
         .at(Some(at))
-        .item(
-            item("Copy", |s, id, tx| {
-                s.terminal_copy(id, tx);
-            })
-            .shortcut(shortcut('C'))
-            .disabled(!selected),
-        )
+        .item(item("Copy", |s, id, tx| {
+            s.terminal_copy(id, tx);
+        })
+        .shortcut(shortcut('C'))
+        .disabled(!selected))
         .item(item("Paste", |s, id, tx| s.terminal_paste_clipboard(id, tx)).shortcut(shortcut('V')))
         .separator()
         .item(item("Select All", |s, id, _| s.terminal_select_all(id)).shortcut(shortcut('A')))
         .separator()
-        .item(
-            item("Explain with AI", |s, id, _| {
-                s.terminal_assist(id, AssistKind::Explain)
-            })
-            .disabled(!selected),
-        )
-        .item(
-            item("Fix Command with AI", |s, id, _| {
-                s.terminal_assist(id, AssistKind::Fix)
-            })
-            .disabled(!selected),
-        )
+        .item(item("Explain with AI", |s, id, _| s.terminal_assist(id, AssistKind::Explain)).disabled(!selected))
+        .item(item("Fix Command with AI", |s, id, _| s.terminal_assist(id, AssistKind::Fix)).disabled(!selected))
         .separator()
         .item(item("Restart Terminal", |s, id, _| s.restart_terminal(id)).icon(glyph("RefreshCcw")))
         .on_close(|s: &mut State| s.close(MENU));
@@ -146,17 +127,8 @@ pub fn assist_card(s: &State, t: &'static Tokens, id: &str) -> Option<El> {
         .gap(8.0)
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], c.border.alpha(0.6))
-        .child(
-            icon(glyph("Sparkles"), 14.0)
-                .color(c.muted_foreground)
-                .a11y_hidden(),
-        )
-        .child(
-            text(title)
-                .font(sans(12.0, 500.0, 16.0))
-                .color(c.foreground)
-                .grow(1.0),
-        )
+        .child(icon(glyph("Sparkles"), 14.0).color(c.muted_foreground).a11y_hidden())
+        .child(text(title).font(sans(12.0, 500.0, 16.0)).color(c.foreground).grow(1.0))
         .child(
             row()
                 .key(format!("terminal-assist-close-{id}"))
@@ -175,10 +147,9 @@ pub fn assist_card(s: &State, t: &'static Tokens, id: &str) -> Option<El> {
             .font(sans(12.0, 400.0, 16.0))
             .color(c.muted_foreground)
             .role("status"),
-        AssistStatus::Error(message) => text(message.clone())
-            .font(sans(12.0, 400.0, 16.0))
-            .color(c.destructive)
-            .role("alert"),
+        AssistStatus::Error(message) => {
+            text(message.clone()).font(sans(12.0, 400.0, 16.0)).color(c.destructive).role("alert")
+        }
         AssistStatus::Done(reply) => {
             let hooks = ui::markdown::Hooks {
                 on_link: std::rc::Rc::new(|s: &mut State, target, _tx: &mut Tx| {
@@ -188,13 +159,7 @@ pub fn assist_card(s: &State, t: &'static Tokens, id: &str) -> Option<El> {
                 }),
                 ..ui::markdown::Hooks::default()
             };
-            ui::markdown::prose(
-                t,
-                &format!("terminal-assist-reply-{id}"),
-                reply,
-                false,
-                &hooks,
-            )
+            ui::markdown::prose(t, &format!("terminal-assist-reply-{id}"), reply, false, &hooks)
         }
     };
     let mut card = col()
@@ -207,33 +172,17 @@ pub fn assist_card(s: &State, t: &'static Tokens, id: &str) -> Option<El> {
         .fill(c.card)
         .border(1.0, c.border.alpha(0.7))
         .child(header)
-        .child(
-            col()
-                .w_full()
-                .max_h(288.0)
-                .px(12.0)
-                .py(8.0)
-                .child(body)
-                .scroll(rune::ScrollSpec {
-                    stick_bottom: false,
-                }),
-        );
+        .child(col().w_full().max_h(288.0).px(12.0).py(8.0).child(body).scroll(rune::ScrollSpec { stick_bottom: false }));
     let commands = match &assist.status {
         AssistStatus::Done(reply) => suggested_commands(reply),
         _ => Vec::new(),
     };
     if !commands.is_empty() {
-        let mut list = col()
-            .w_full()
-            .px(12.0)
-            .py(8.0)
-            .gap(4.0)
-            .border_sides([1.0, 0.0, 0.0, 0.0], c.border.alpha(0.6))
-            .child(
-                text("Suggested commands — inserted for review, never run")
-                    .font(sans(12.0, 500.0, 16.0))
-                    .color(c.muted_foreground),
-            );
+        let mut list = col().w_full().px(12.0).py(8.0).gap(4.0).border_sides([1.0, 0.0, 0.0, 0.0], c.border.alpha(0.6)).child(
+            text("Suggested commands — inserted for review, never run")
+                .font(sans(12.0, 500.0, 16.0))
+                .color(c.muted_foreground),
+        );
         for (i, command) in commands.into_iter().enumerate() {
             let (terminal, insert) = (id.to_owned(), command.clone());
             list = list.child(
@@ -247,12 +196,7 @@ pub fn assist_card(s: &State, t: &'static Tokens, id: &str) -> Option<El> {
                     .radius(4.0)
                     .border(1.0, c.border.alpha(0.6))
                     .hover(c.accent)
-                    .child(
-                        text(command)
-                            .font(mono(11.0, 400.0, 16.0))
-                            .color(c.foreground)
-                            .truncate(),
-                    )
+                    .child(text(command).font(mono(11.0, 400.0, 16.0)).color(c.foreground).truncate())
                     .on_press(move |s: &mut State| s.insert_assist_command(&terminal, &insert)),
             );
         }
@@ -275,48 +219,23 @@ impl State {
     pub(crate) fn terminal_assist(&mut self, id: &str, kind: AssistKind) {
         // A run still out for the card it replaces is called off.
         self.abandon_terminal_assist();
-        let selection = self
-            .terminal_selection_text(id)
-            .map(|t| t.trim().to_owned())
-            .unwrap_or_default();
+        let selection = self.terminal_selection_text(id).map(|t| t.trim().to_owned()).unwrap_or_default();
         let session = self.terms.sessions.get(id);
         // An unknown folder goes as "": the model answers that it is not known yet.
         let cwd = session.map(|s| s.cwd.clone()).unwrap_or_default();
-        let exit_code = session
-            .and_then(|s| s.last_exit_code)
-            .map_or(Value::Null, Value::from);
+        let exit_code = session.and_then(|s| s.last_exit_code).map_or(Value::Null, Value::from);
         if selection.is_empty() {
             let status = AssistStatus::Error("Select some terminal output first".into());
-            self.terms.assist = Some(Assist {
-                terminal: id.to_owned(),
-                kind,
-                status,
-                request: None,
-            });
+            self.terms.assist = Some(Assist { terminal: id.to_owned(), kind, status, request: None });
             return;
         }
         self.terms.assist_seq += 1;
         let request = ASSIST_BASE + self.terms.assist_seq;
         let status = AssistStatus::Loading;
-        self.terms.assist = Some(Assist {
-            terminal: id.to_owned(),
-            kind,
-            status,
-            request: Some(request),
-        });
-        let name = if kind == AssistKind::Fix {
-            "fix"
-        } else {
-            "explain"
-        };
+        self.terms.assist = Some(Assist { terminal: id.to_owned(), kind, status, request: Some(request) });
+        let name = if kind == AssistKind::Fix { "fix" } else { "explain" };
         log::info!("[term] terminal assist ({name}) asked for {id}");
-        self.acp_step(model::acp::Event::AssistTerminal(
-            name.to_owned(),
-            cwd,
-            selection,
-            exit_code,
-            request,
-        ));
+        self.acp_step(model::acp::Event::AssistTerminal(name.to_owned(), cwd, selection, exit_code, request));
     }
 
     /// The card's run is no longer wanted: its temporary session is cancelled and disposed.
@@ -330,12 +249,7 @@ impl State {
     /// An assist run answered: its card shows the reply or why it failed. A card closed or
     /// asked again meanwhile stays as it is (React's functional update).
     pub(crate) fn terminal_assist_settled(&mut self, request: u64, outcome: Result<Value, String>) {
-        let Some(assist) = self
-            .terms
-            .assist
-            .as_mut()
-            .filter(|a| a.request == Some(request))
-        else {
+        let Some(assist) = self.terms.assist.as_mut().filter(|a| a.request == Some(request)) else {
             log::info!("[term] a terminal assist answered after its card closed or moved on");
             return;
         };
@@ -356,9 +270,7 @@ impl State {
     /// An assist card's Insert: the command lands at the prompt with no Return.
     pub(crate) fn insert_assist_command(&mut self, id: &str, command: &str) {
         if !insertable(command) {
-            log::warn!(
-                "[term] refused to insert an assist command with control or format characters into {id}"
-            );
+            log::warn!("[term] refused to insert an assist command with control or format characters into {id}");
             return;
         }
         log::info!("[term] inserting an assist command into {id}");
@@ -370,11 +282,7 @@ impl State {
     pub(crate) fn restart_terminal(&mut self, id: &str) {
         let pane = model::workspace::leaves(self.workspace.root())
             .into_iter()
-            .find(|leaf| {
-                leaf.tabs.iter().any(
-                    |tab| matches!(tab, Tab::Terminal { terminal_id, .. } if terminal_id == id),
-                )
-            })
+            .find(|leaf| leaf.tabs.iter().any(|tab| matches!(tab, Tab::Terminal { terminal_id, .. } if terminal_id == id)))
             .map(|leaf| leaf.id.clone());
         let Some(pane) = pane else {
             log::warn!("[term] restart asked for {id}, which no pane shows");

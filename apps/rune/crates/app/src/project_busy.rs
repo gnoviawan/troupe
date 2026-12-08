@@ -58,11 +58,7 @@ impl State {
     /// Sends a delete, archive or folder change; a busy refusal asks the user.
     pub(crate) fn project_command(&mut self, command: ProjectCommand) {
         log::info!("[projects] {:?} sent", command.kind);
-        self.call(
-            command.request,
-            command.payload.clone(),
-            Pending::ProjectCommand(Box::new(command), None),
-        );
+        self.call(command.request, command.payload.clone(), Pending::ProjectCommand(Box::new(command), None));
     }
 
     /// `remove_project`.
@@ -98,11 +94,7 @@ impl State {
         );
     }
 
-    pub(crate) fn project_restored(
-        &mut self,
-        project_id: &str,
-        result: Result<Option<Value>, WsError>,
-    ) {
+    pub(crate) fn project_restored(&mut self, project_id: &str, result: Result<Option<Value>, WsError>) {
         match result {
             Ok(_) => {
                 log::info!("[projects] restore done");
@@ -111,24 +103,14 @@ impl State {
             Err(e) => {
                 log::warn!("[projects] restore failed: {}", e.code);
                 self.group_import_restore_failed(project_id);
-                self.toasts.push(
-                    self.now,
-                    ToastKind::Error,
-                    format!("Could not restore the project: {}", e.message),
-                    None,
-                );
+                self.toasts.push(self.now, ToastKind::Error, format!("Could not restore the project: {}", e.message), None);
             }
         }
     }
 
     /// A project command's reply. `resent` names the request whose cascade resend the
     /// dialog's Confirm sent.
-    pub(crate) fn project_command_replied(
-        &mut self,
-        command: ProjectCommand,
-        resent: Option<u64>,
-        result: Result<Option<Value>, WsError>,
-    ) {
+    pub(crate) fn project_command_replied(&mut self, command: ProjectCommand, resent: Option<u64>, result: Result<Option<Value>, WsError>) {
         if let Some(id) = resent {
             // Drop only the request just answered: a resend refused again queues a fresh one.
             self.busy.resending = false;
@@ -139,35 +121,17 @@ impl State {
                 log::info!("[projects] {:?} done", command.kind);
                 // The host dropped it; what this device kept for it goes too.
                 if command.kind == BusyKind::Delete {
-                    self.projects_step(ProjectEvent::ForgetProjectPrefs(
-                        command.project_id.clone(),
-                    ));
+                    self.projects_step(ProjectEvent::ForgetProjectPrefs(command.project_id.clone()));
                 }
             }
             Err(e) if e.code == PROJECT_BUSY_CODE => {
-                let (sessions, terminals) = e
-                    .details
-                    .as_ref()
-                    .map_or((0, 0), |d| (d.sessions.len(), d.terminals.len()));
-                log::info!(
-                    "[projects] {:?} refused: project busy ({sessions} chat(s), {terminals} terminal(s))",
-                    command.kind
-                );
-                let project_name = self
-                    .project_by_id(&command.project_id)
-                    .map_or_else(|| "This project".to_owned(), |p| p.name.clone());
-                self.busy
-                    .requests
-                    .retain(|r| r.command.project_id != command.project_id);
+                let (sessions, terminals) = e.details.as_ref().map_or((0, 0), |d| (d.sessions.len(), d.terminals.len()));
+                log::info!("[projects] {:?} refused: project busy ({sessions} chat(s), {terminals} terminal(s))", command.kind);
+                let project_name = self.project_by_id(&command.project_id).map_or_else(|| "This project".to_owned(), |p| p.name.clone());
+                self.busy.requests.retain(|r| r.command.project_id != command.project_id);
                 let id = self.busy.next_id;
                 self.busy.next_id += 1;
-                self.busy.requests.push_back(BusyRequest {
-                    id,
-                    command,
-                    project_name,
-                    sessions,
-                    terminals,
-                });
+                self.busy.requests.push_back(BusyRequest { id, command, project_name, sessions, terminals });
                 self.overlays.open(PROJECT_BUSY);
             }
             Err(e) => {
@@ -187,30 +151,15 @@ impl State {
             return;
         }
         self.sync.defaulting = Some(project_id.to_owned());
-        self.call(
-            WsRequestType::SetDefaultProject,
-            serde_json::json!({ "projectId": project_id }),
-            Pending::SetDefault(project_id.to_owned()),
-        );
+        self.call(WsRequestType::SetDefaultProject, serde_json::json!({ "projectId": project_id }), Pending::SetDefault(project_id.to_owned()));
     }
 
-    pub(crate) fn default_project_set(
-        &mut self,
-        project_id: &str,
-        result: Result<Option<Value>, WsError>,
-    ) {
+    pub(crate) fn default_project_set(&mut self, project_id: &str, result: Result<Option<Value>, WsError>) {
         self.sync.defaulting = None;
         match result {
             Ok(_) => {
-                let name = self
-                    .project_by_id(project_id)
-                    .map_or_else(|| "The project".to_owned(), |p| p.name.clone());
-                self.toasts.push(
-                    self.now,
-                    ui::overlay::ToastKind::Success,
-                    format!("\"{name}\" is now the host default"),
-                    None,
-                );
+                let name = self.project_by_id(project_id).map_or_else(|| "The project".to_owned(), |p| p.name.clone());
+                self.toasts.push(self.now, ui::overlay::ToastKind::Success, format!("\"{name}\" is now the host default"), None);
             }
             Err(e) => {
                 log::warn!("[projects] set_default_project failed: {}", e.code);
@@ -224,18 +173,12 @@ impl State {
         if self.busy.resending {
             return;
         }
-        let Some(first) = self.busy.requests.front().cloned() else {
-            return;
-        };
+        let Some(first) = self.busy.requests.front().cloned() else { return };
         self.busy.resending = true;
         let mut command = first.command;
         command.payload["cascade"] = Value::Bool(true);
         log::info!("[projects] {:?} resent with cascade", command.kind);
-        self.call(
-            command.request,
-            command.payload.clone(),
-            Pending::ProjectCommand(Box::new(command), Some(first.id)),
-        );
+        self.call(command.request, command.payload.clone(), Pending::ProjectCommand(Box::new(command), Some(first.id)));
     }
 
     /// Cancel: the project stays as it is.
@@ -254,15 +197,8 @@ pub fn layer(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     if !s.overlays.is_open(PROJECT_BUSY) {
         return;
     }
-    let Some(request) = s.busy.requests.front() else {
-        return;
-    };
-    let copy = busy_copy(
-        request.command.kind,
-        &request.project_name,
-        request.sessions,
-        request.terminals,
-    );
+    let Some(request) = s.busy.requests.front() else { return };
+    let copy = busy_copy(request.command.kind, &request.project_name, request.sessions, request.terminals);
     ConfirmDialog::new(PROJECT_BUSY, copy.title, copy.message)
         .variant(ConfirmVariant::Danger)
         .confirm_label(copy.confirm)

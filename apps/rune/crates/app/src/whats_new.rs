@@ -71,20 +71,14 @@ impl State {
                 self.whats_new.asked = true;
                 let version = model::whats_new::normalize_version(&current);
                 log::info!("[whats-new] updated to {version}; fetching release notes");
-                self.host.as_mut().expect("checked above").fetch(
-                    format!("/host/release-notes/{version}"),
-                    crate::host::Fetch::ReleaseNotes,
-                );
+                self.host.as_mut().expect("checked above").fetch(format!("/host/release-notes/{version}"), crate::host::Fetch::ReleaseNotes);
             }
         }
     }
 
     /// The host answered. Persist the version before opening anything, exactly as the React
     /// hook does, so a network or release-shape failure never re-shows the modal each launch.
-    pub(crate) fn whats_new_fetched(
-        &mut self,
-        result: Result<serde_json::Value, client::http::HttpError>,
-    ) {
+    pub(crate) fn whats_new_fetched(&mut self, result: Result<serde_json::Value, client::http::HttpError>) {
         if !self.whats_new.asked {
             return;
         }
@@ -93,10 +87,7 @@ impl State {
         if let Some(store) = STORE.get() {
             (store.write)(current);
         }
-        let notes = result
-            .ok()
-            .and_then(|value| serde_json::from_value::<Option<ReleaseNotes>>(value).ok())
-            .flatten();
+        let notes = result.ok().and_then(|value| serde_json::from_value::<Option<ReleaseNotes>>(value).ok()).flatten();
         if let Some(notes) = notes {
             log::info!("[whats-new] showing release notes for {}", notes.version);
             self.whats_new.modal = Some(notes);
@@ -115,9 +106,7 @@ impl State {
 /// The modal above the shell. Its notes use chat Markdown; web links use the app-wide
 /// external-link confirm.
 pub(crate) fn build(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
-    let Some(notes) = s.whats_new.modal.clone() else {
-        return;
-    };
+    let Some(notes) = s.whats_new.modal.clone() else { return };
     let c = &t.colors;
     let sparkles = theme::icons::named("Sparkles").expect("bundled icon");
     let external = theme::icons::named("ExternalLink").expect("bundled icon");
@@ -126,16 +115,8 @@ pub(crate) fn build(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .w_full()
         .items_end()
         .gap(8.0)
-        .child(
-            text("Updated to version")
-                .font(sans(12.0, 500.0, 16.0))
-                .color(c.muted_foreground),
-        )
-        .child(
-            text(notes.version.clone())
-                .font(sans(14.0, 600.0, 20.0))
-                .color(c.foreground),
-        );
+        .child(text("Updated to version").font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground))
+        .child(text(notes.version.clone()).font(sans(14.0, 600.0, 20.0)).color(c.foreground));
     let hooks = Hooks {
         on_link: std::rc::Rc::new(|s: &mut State, target, _tx| {
             if let ui::markdown::LinkTarget::Url(url) = target {
@@ -150,9 +131,7 @@ pub(crate) fn build(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
             .w_full()
             .max_h(320.0)
             .child(ui::markdown::prose(t, "notes", &markdown, false, &hooks))
-            .scroll(rune::ScrollSpec {
-                stick_bottom: false,
-            })
+            .scroll(rune::ScrollSpec { stick_bottom: false })
     } else {
         col().key("notes-empty").w_full().child(
             text("Release notes aren't available for this version.")
@@ -162,11 +141,7 @@ pub(crate) fn build(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         )
     };
     let mut footer = Vec::new();
-    if let Some(url) = notes
-        .html_url
-        .clone()
-        .filter(|url| url.starts_with("https://") || url.starts_with("http://"))
-    {
+    if let Some(url) = notes.html_url.clone().filter(|url| url.starts_with("https://") || url.starts_with("http://")) {
         footer.push(
             Button::new("View on GitHub")
                 .variant(ButtonVariant::Ghost)
@@ -177,13 +152,7 @@ pub(crate) fn build(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
                 .on_press(move |s: &mut State| s.request_link_open(&url)),
         );
     }
-    footer.push(
-        Button::new("Got it")
-            .size(ButtonSize::Sm)
-            .build(t)
-            .key("got-it")
-            .on_press(|s: &mut State| s.whats_new_close()),
-    );
+    footer.push(Button::new("Got it").size(ButtonSize::Sm).build(t).key("got-it").on_press(|s: &mut State| s.whats_new_close()));
     let title_mark = row()
         .key("mark")
         .size(20.0, 20.0)
@@ -204,11 +173,7 @@ pub(crate) fn build(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
                 .key("release-notes")
                 .w_full()
                 .gap(6.0)
-                .child(
-                    text("Release Notes")
-                        .font(sans(12.0, 500.0, 16.0))
-                        .color(c.muted_foreground),
-                )
+                .child(text("Release Notes").font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground))
                 .child(notes_body),
         );
     let mut dialog = Dialog::new(MODAL, "What's New")

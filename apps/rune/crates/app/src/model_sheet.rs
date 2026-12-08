@@ -10,17 +10,15 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use model::compact::{CompactRequest, CompactSignals};
 use model::selector::{self as sel, AgentTab, ChoiceSection, OptionChoice, SetupPhase};
 use model::settings::account_chip as chip;
 use model::settings::accounts::{Provider, Readiness};
 use rune::{El, TextEdit, Tx};
 use serde_json::Value;
 use theme::Tokens;
+use model::compact::{CompactRequest, CompactSignals};
+use ui::composer::selector::sheet::{self as phone, ClaudeUsage, CompactView, SheetAct, SheetRoute, SheetSpec, UsageCard};
 use ui::composer::selector::SelectorAct;
-use ui::composer::selector::sheet::{
-    self as phone, ClaudeUsage, CompactView, SheetAct, SheetRoute, SheetSpec, UsageCard,
-};
 use ui::composer::view::Place;
 
 use crate::State;
@@ -39,11 +37,7 @@ pub struct ModelSheetUi {
 
 impl Default for ModelSheetUi {
     fn default() -> Self {
-        Self {
-            routes: Vec::new(),
-            provider_search: crate::composer_selector::fresh_search(),
-            compact: CompactRequest::default(),
-        }
+        Self { routes: Vec::new(), provider_search: crate::composer_selector::fresh_search(), compact: CompactRequest::default() }
     }
 }
 
@@ -81,16 +75,12 @@ impl State {
 
     fn sheet_pop(&mut self) {
         let host = self.composer.sheet_host.clone();
-        if let Some(SheetRoute::Setup(_) | SheetRoute::Install(_)) =
-            self.composer.model_sheet.routes.pop()
+        if let Some(SheetRoute::Setup(_) | SheetRoute::Install(_)) = self.composer.model_sheet.routes.pop()
             && let Some(host) = host
         {
             self.selector_act_plain(&host, SelectorAct::SetupBack);
         }
-        if !matches!(
-            self.composer.model_sheet.routes.last(),
-            Some(SheetRoute::Providers)
-        ) {
+        if !matches!(self.composer.model_sheet.routes.last(), Some(SheetRoute::Providers)) {
             self.composer.model_sheet.provider_search = crate::composer_selector::fresh_search();
         }
     }
@@ -109,9 +99,7 @@ impl State {
 
     /// A press in the sheet.
     pub(crate) fn model_sheet_act(&mut self, act: SheetAct, tx: &mut Tx) {
-        let Some(host) = self.composer.sheet_host.clone() else {
-            return;
-        };
+        let Some(host) = self.composer.sheet_host.clone() else { return };
         match act {
             SheetAct::Selector(act) => {
                 // A model pick keeps the sheet open (effort and Fast follow the model, so they
@@ -141,9 +129,7 @@ impl State {
                 self.close_model_sheet();
                 self.open_settings(Some(crate::settings_accounts::PAGE));
             }
-            SheetAct::PickMode(id) => {
-                self.composer_control(&host, ui::composer::controls::ControlAct::Mode(id))
-            }
+            SheetAct::PickMode(id) => self.composer_control(&host, ui::composer::controls::ControlAct::Mode(id)),
             SheetAct::Compact => self.sheet_compact(&host),
         }
     }
@@ -153,16 +139,11 @@ impl State {
     fn sheet_compact(&mut self, host: &Host) {
         let Host::Chat(session) = host else { return };
         let signals = self.sheet_compact_signals(session);
-        if self.sheet_compact_view(host).is_none_or(|k| k.blocked)
-            || !self.composer.model_sheet.compact.request(self.now, signals)
-        {
+        if self.sheet_compact_view(host).is_none_or(|k| k.blocked) || !self.composer.model_sheet.compact.request(self.now, signals) {
             return;
         }
         log::info!("[composer] compact requested from the model sheet");
-        self.acp_step(model::acp::Event::SendPrompt(
-            session.clone(),
-            "/compact".to_owned(),
-        ));
+        self.acp_step(model::acp::Event::SendPrompt(session.clone(), "/compact".to_owned()));
     }
 
     /// `CompactSignals` of a chat: connected, its turn, the agent's compaction marker and the
@@ -173,30 +154,20 @@ impl State {
         CompactSignals {
             connected: chat.is_some_and(|c| c.status == model::acp::types::SessionStatus::Active),
             active_turn: chat.is_some_and(|c| c.active_turn),
-            compaction: chat
-                .and_then(|c| c.opencode_notice.as_ref())
-                .and_then(|n| n.compaction),
+            compaction: chat.and_then(|c| c.opencode_notice.as_ref()).and_then(|n| n.compaction),
             usage_updated_at: acp.session_usage.get(session).and_then(|u| u.updated_at),
         }
     }
 
     /// The Compact button, when the chat's agent lists `/compact` (`hasCompactCommand`).
     fn sheet_compact_view(&self, host: &Host) -> Option<CompactView> {
-        let Host::Chat(session) = host else {
-            return None;
-        };
-        let listed = self.chat.acp.commands.get(session).is_some_and(|list| {
-            list.iter()
-                .any(|c| c.get("name").and_then(Value::as_str) == Some("compact"))
-        });
+        let Host::Chat(session) = host else { return None };
+        let listed = self.chat.acp.commands.get(session).is_some_and(|list| list.iter().any(|c| c.get("name").and_then(Value::as_str) == Some("compact")));
         if !listed {
             return None;
         }
         let signals = self.sheet_compact_signals(session);
-        Some(CompactView {
-            phase: self.composer.model_sheet.compact.phase(),
-            blocked: signals.active_turn || !signals.connected,
-        })
+        Some(CompactView { phase: self.composer.model_sheet.compact.phase(), blocked: signals.active_turn || !signals.connected })
     }
 
     /// `pickProvider`: an agent not set up opens its setup; a ready one shows its models; one
@@ -204,14 +175,7 @@ impl State {
     fn sheet_pick_provider(&mut self, host: &Host, config_id: &str, tx: &mut Tx) {
         let ctx = self.selector_ctx(host);
         let projection = self.selector_projection(host, &ctx, true);
-        let Some(tab) = projection
-            .all_tabs
-            .iter()
-            .find(|t| t.config_id == config_id)
-            .cloned()
-        else {
-            return;
-        };
+        let Some(tab) = projection.all_tabs.iter().find(|t| t.config_id == config_id).cloned() else { return };
         if sel::agent_group(&tab, &ctx.configs, ctx.current.as_deref()) == sel::AgentGroup::Setup {
             self.draft_mut(host).selector.set_query(String::new());
             self.selector_act(host, SelectorAct::OpenSetup(tab.config_id.clone()), tx);
@@ -252,18 +216,12 @@ impl State {
 
     fn model_sheet_routes_tick(&mut self, host: &Host) {
         let host = host.clone();
-        let Some(top) = self.composer.model_sheet.routes.last().cloned() else {
-            return;
-        };
+        let Some(top) = self.composer.model_sheet.routes.last().cloned() else { return };
         match top {
             SheetRoute::Install(config_id) => {
                 let ctx = self.selector_ctx(&host);
                 let projection = self.selector_projection(&host, &ctx, true);
-                if projection
-                    .all_tabs
-                    .iter()
-                    .any(|t| t.config_id == config_id && sel::is_installed_tab(t))
-                {
+                if projection.all_tabs.iter().any(|t| t.config_id == config_id && sel::is_installed_tab(t)) {
                     if matches!(host, Host::Launcher(_)) {
                         // The launcher goes back to the list, which shows the picked agent's
                         // models and sign-in (`reset()`).
@@ -292,9 +250,7 @@ impl State {
             SheetRoute::Option(id) => {
                 let gone = self.selector_spec(&host, Place::Phone).is_none_or(|spec| {
                     let mode = self.sheet_mode(&host);
-                    !sel::sheet_options(&spec.edit_sections, &spec.rest_sections, mode)
-                        .iter()
-                        .any(|o| o.id() == id)
+                    !sel::sheet_options(&spec.edit_sections, &spec.rest_sections, mode).iter().any(|o| o.id() == id)
                 });
                 if gone {
                     self.composer.model_sheet.routes.pop();
@@ -315,12 +271,7 @@ impl State {
             choices: mode
                 .modes
                 .iter()
-                .map(|m| OptionChoice {
-                    value: m.id.clone(),
-                    name: m.name.clone(),
-                    description: m.description.clone(),
-                    unavailable: false,
-                })
+                .map(|m| OptionChoice { value: m.id.clone(), name: m.name.clone(), description: m.description.clone(), unavailable: false })
                 .collect(),
         })
     }
@@ -331,11 +282,7 @@ impl State {
         let claude = self.sheet_claude_usage(host);
         let context_percent = self.usage_view(host).map(|u| u.percent().round() as u32);
         let compact = context_percent.and(self.sheet_compact_view(host));
-        (claude.is_some() || context_percent.is_some()).then_some(UsageCard {
-            claude,
-            context_percent,
-            compact,
-        })
+        (claude.is_some() || context_percent.is_some()).then_some(UsageCard { claude, context_percent, compact })
     }
 
     /// `useClaudeUsage`: not ready (with why), or its five-hour reading.
@@ -352,51 +299,27 @@ impl State {
         let snapshot = group.snapshot.as_ref()?;
         let id = chip::account_for(snapshot, &project, session)?;
         let account = chip::find_account(snapshot, &id)?;
-        let name = account
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or(&id)
-            .to_owned();
+        let name = account.get("name").and_then(Value::as_str).unwrap_or(&id).to_owned();
         let usage = group.usage.get(&id);
         let readiness = Readiness::of(account, usage);
         if readiness != Readiness::Ready {
-            return Some(ClaudeUsage::NotReady {
-                reason: readiness.reason().to_owned(),
-                account: name,
-            });
+            return Some(ClaudeUsage::NotReady { reason: readiness.reason().to_owned(), account: name });
         }
-        let live = session
-            .and_then(|s| self.chat.acp.session_usage.get(s))
-            .and_then(|u| u.rate_limit.as_ref())
-            .filter(|v| v.is_object());
+        let live = session.and_then(|s| self.chat.acp.session_usage.get(s)).and_then(|u| u.rate_limit.as_ref()).filter(|v| v.is_object());
         let (main, _) = chip::five_hour_usage(usage, live, self.now * 1000.0)?;
-        Some(ClaudeUsage::Reading {
-            label: main.label,
-            percent: u32::try_from(main.percent.max(0)).unwrap_or(0),
-            tone: main.tone,
-            account: name,
-        })
+        Some(ClaudeUsage::Reading { label: main.label, percent: u32::try_from(main.percent.max(0)).unwrap_or(0), tone: main.tone, account: name })
     }
 
     /// Model counts of the ready agents (`useKnownCatalogs`), for the providers list. The
     /// composer agent's own list counts first: the known lists may not hold it (`ownCatalog`).
-    pub(crate) fn sheet_model_counts(
-        &self,
-        host: &Host,
-        projection: &sel::PanelProjection,
-    ) -> BTreeMap<String, usize> {
+    pub(crate) fn sheet_model_counts(&self, host: &Host, projection: &sel::PanelProjection) -> BTreeMap<String, usize> {
         let cwd = self.selector_ctx(host).cwd;
         let mut counts: BTreeMap<String, usize> = projection
             .all_tabs
             .iter()
             .filter(|tab| sel::is_installed_tab(tab))
             .filter_map(|tab| {
-                let catalog = sel::known_catalog(
-                    &self.chat.acp,
-                    &self.composer.selector.catalogs,
-                    &cwd,
-                    &tab.config_id,
-                )?;
+                let catalog = sel::known_catalog(&self.chat.acp, &self.composer.selector.catalogs, &cwd, &tab.config_id)?;
                 Some((tab.config_id.clone(), catalog.options.len()))
             })
             .collect();
@@ -411,28 +334,17 @@ fn sheet_hooks(host: &Host) -> phone::SheetHooks<State> {
     phone::SheetHooks {
         selector: State::selector_hooks(host),
         act: Rc::new(|s: &mut State, act, tx: &mut Tx| s.model_sheet_act(act, tx)),
-        provider_edit: Rc::new(crate::composer::edit_access(|s: &mut State| {
-            &mut s.composer.model_sheet.provider_search
-        })),
+        provider_edit: Rc::new(crate::composer::edit_access(|s: &mut State| &mut s.composer.model_sheet.provider_search)),
     }
 }
 
 /// The sheet, when it is open.
 pub fn model_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut Vec<El>) {
-    let Some(host) = s.composer.sheet_host.clone() else {
-        return;
-    };
-    let Some(selector) = s.selector_spec(&host, Place::Phone) else {
-        return;
-    };
+    let Some(host) = s.composer.sheet_host.clone() else { return };
+    let Some(selector) = s.selector_spec(&host, Place::Phone) else { return };
     let model_counts = s.sheet_model_counts(&host, &selector.projection);
     let glyph = |tab: &AgentTab, size: f32| -> El {
-        crate::agent_icons::view(
-            s,
-            t,
-            &crate::agent_icons::agent_ref_data(s, &tab.config_id, Some(&tab.name)),
-            size,
-        )
+        crate::agent_icons::view(s, t, &crate::agent_icons::agent_ref_data(s, &tab.config_id, Some(&tab.name)), size)
     };
     let spec = SheetSpec {
         selector,

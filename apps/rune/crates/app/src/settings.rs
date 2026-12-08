@@ -52,18 +52,11 @@ impl State {
             match effect {
                 // The web client's debounce coalesces a burst of edits; a write per edit is
                 // the same last-writer-wins result.
-                Effect::Write { record, .. } => {
-                    self.write_shared(Shared::AppSettings, Value::Object(record))
-                }
+                Effect::Write { record, .. } => self.write_shared(Shared::AppSettings, Value::Object(record)),
                 Effect::PushTimeout { timeout, secs } => {
-                    log::debug!(
-                        "[settings] {} {secs} is a no-op on the server",
-                        timeout.op()
-                    );
+                    log::debug!("[settings] {} {secs} is a no-op on the server", timeout.op());
                 }
-                Effect::ReadIdleWindow => {
-                    self.idle_request(Request::ReadIdleWindow, IdleFetch::Read)
-                }
+                Effect::ReadIdleWindow => self.idle_request(Request::ReadIdleWindow, IdleFetch::Read),
                 Effect::PushIdleWindow { secs, epoch } => {
                     if self.settings.idle_push_is_current(epoch) {
                         self.idle_request(Request::PushIdleWindow { secs }, IdleFetch::Push(epoch));
@@ -77,11 +70,7 @@ impl State {
                     };
                     self.layout_step(event);
                 }
-                Effect::Log {
-                    level,
-                    source,
-                    message,
-                } => match level {
+                Effect::Log { level, source, message } => match level {
                     model::Level::Error => log::error!("[{source}] {message}"),
                     model::Level::Warn => log::warn!("[{source}] {message}"),
                     model::Level::Info => log::info!("[{source}] {message}"),
@@ -93,11 +82,7 @@ impl State {
     fn idle_request(&mut self, request: Request, tag: IdleFetch) {
         let route = request.route();
         let http = HttpRequest {
-            method: if route.post {
-                Method::Post
-            } else {
-                Method::Get
-            },
+            method: if route.post { Method::Post } else { Method::Get },
             path: route.path.to_owned(),
             body: route.body,
             command_id: None,
@@ -111,17 +96,12 @@ impl State {
     pub(crate) fn idle_replied(&mut self, tag: IdleFetch, result: Result<Value, HttpError>) {
         match (tag, result) {
             (IdleFetch::Read, Ok(reply)) => {
-                let live = serde_json::from_value::<IdleWindow>(reply)
-                    .map_err(|e| format!("agent idle window response had no data: {e}"));
+                let live = serde_json::from_value::<IdleWindow>(reply).map_err(|e| format!("agent idle window response had no data: {e}"));
                 self.settings_step(Event::IdleWindowRead(live));
             }
-            (IdleFetch::Read, Err(e)) => {
-                self.settings_step(Event::IdleWindowRead(Err(message(&e))))
-            }
+            (IdleFetch::Read, Err(e)) => self.settings_step(Event::IdleWindowRead(Err(message(&e)))),
             (IdleFetch::Push(_), Ok(_)) => {}
-            (IdleFetch::Push(_), Err(e)) => {
-                self.settings_step(Event::IdleWindowPushFailed(message(&e)))
-            }
+            (IdleFetch::Push(_), Err(e)) => self.settings_step(Event::IdleWindowPushFailed(message(&e))),
         }
     }
 

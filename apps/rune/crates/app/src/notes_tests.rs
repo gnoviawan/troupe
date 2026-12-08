@@ -17,15 +17,9 @@ fn note_reads(rt: &Runtime<State>) -> Vec<u64> {
         .sent
         .iter()
         .filter_map(|c| match c {
-            Command::Call {
-                call,
-                kind,
-                payload,
-                ..
-            } if *kind == WsRequestType::StoreRead
-                && payload["key"]
-                    .as_str()
-                    .is_some_and(|k| k.ends_with(&format!("thread-notes/{CHAT}"))) =>
+            Command::Call { call, kind, payload, .. }
+                if *kind == WsRequestType::StoreRead
+                    && payload["key"].as_str().is_some_and(|k| k.ends_with(&format!("thread-notes/{CHAT}"))) =>
             {
                 Some(*call)
             }
@@ -36,10 +30,7 @@ fn note_reads(rt: &Runtime<State>) -> Vec<u64> {
 
 fn reply(rt: &mut Runtime<State>, call: u64, result: Result<Value, WsError>) {
     rt.update_if(move |s, _| {
-        s.apply(Output::Reply {
-            call,
-            result: result.map(Some),
-        });
+        s.apply(Output::Reply { call, result: result.map(Some) });
         true
     });
     settle(rt);
@@ -55,11 +46,7 @@ fn tick(rt: &mut Runtime<State>) {
 }
 
 fn failed() -> WsError {
-    WsError {
-        code: "STORE".into(),
-        message: "read failed".into(),
-        details: None,
-    }
+    WsError { code: "STORE".into(), message: "read failed".into(), details: None }
 }
 
 fn record() -> Value {
@@ -78,11 +65,7 @@ fn unreadable() -> Runtime<State> {
     assert!(rt.state.chat.notes.is_unreadable(CHAT));
     tick(&mut rt);
     tick(&mut rt);
-    assert_eq!(
-        note_reads(&rt).len(),
-        1,
-        "the open chat does not re-read every poll"
-    );
+    assert_eq!(note_reads(&rt).len(), 1, "the open chat does not re-read every poll");
     rt
 }
 
@@ -97,18 +80,8 @@ fn a_send_with_note_pills_reads_an_unreadable_record_again() {
     assert_eq!(reads.len(), 2, "the failed read is retried");
     assert!(!rt.state.chat.notes.is_unreadable(CHAT));
     reply(&mut rt, reads[1], Ok(record()));
-    assert_eq!(
-        rt.state
-            .notes_of(CHAT)
-            .iter()
-            .map(|n| n.comment.as_str())
-            .collect::<Vec<_>>(),
-        ["keep me"]
-    );
-    assert!(
-        rt.state.notes_ready_for(CHAT, &pill),
-        "the read record resolves the pill"
-    );
+    assert_eq!(rt.state.notes_of(CHAT).iter().map(|n| n.comment.as_str()).collect::<Vec<_>>(), ["keep me"]);
+    assert!(rt.state.notes_ready_for(CHAT, &pill), "the read record resolves the pill");
     let wire = ui::composer::send::resolve_note_contexts(&pill, rt.state.notes_of(CHAT));
     assert_eq!(wire.len(), 1, "the note's envelope goes out");
     assert_eq!(note_reads(&rt).len(), 2, "a read record is not read again");
@@ -118,45 +91,29 @@ fn a_send_with_note_pills_reads_an_unreadable_record_again() {
 fn reopening_the_chat_reads_an_unreadable_record_again() {
     let mut rt = unreadable();
     rt.update_if(|s, _| {
-        s.workspace.step(model::workspace::Event::AddAgentChatTab(
-            "chat-2".into(),
-            None,
-        ));
+        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-2".into(), None));
         true
     });
     tick(&mut rt);
-    assert_ne!(
-        crate::view::active_chat_session(&rt.state).as_deref(),
-        Some(CHAT)
-    );
+    assert_ne!(crate::view::active_chat_session(&rt.state).as_deref(), Some(CHAT));
     assert_eq!(note_reads(&rt).len(), 1, "a hidden chat is not read");
     let tab = rt.state.workspace.tree().active_pane_id.clone();
     let chat_tab = model::workspace::find_leaf(rt.state.workspace.root(), &tab)
         .and_then(|leaf| {
             leaf.tabs.iter().find_map(|t| match t {
-                model::workspace::Tab::AgentChat { session_id, .. } if session_id == CHAT => {
-                    Some(t.id().to_owned())
-                }
+                model::workspace::Tab::AgentChat { session_id, .. } if session_id == CHAT => Some(t.id().to_owned()),
                 _ => None,
             })
         })
         .expect("chat-1's tab");
     rt.update_if(move |s, _| {
-        s.workspace
-            .step(model::workspace::Event::SetActiveTab(tab, chat_tab));
+        s.workspace.step(model::workspace::Event::SetActiveTab(tab, chat_tab));
         true
     });
     tick(&mut rt);
-    assert_eq!(
-        crate::view::active_chat_session(&rt.state).as_deref(),
-        Some(CHAT)
-    );
+    assert_eq!(crate::view::active_chat_session(&rt.state).as_deref(), Some(CHAT));
     let reads = note_reads(&rt);
-    assert_eq!(
-        reads.len(),
-        2,
-        "opening the chat again retries its failed read"
-    );
+    assert_eq!(reads.len(), 2, "opening the chat again retries its failed read");
     reply(&mut rt, reads[1], Ok(record()));
     assert!(!rt.state.chat.notes.is_unreadable(CHAT));
     assert_eq!(rt.state.notes_of(CHAT).len(), 1);
@@ -176,34 +133,15 @@ fn a_refused_save_is_not_reported_written_so_select_mode_stays() {
     settle(&mut rt);
     let hold = |rt: &mut Runtime<State>| {
         rt.update_if(|s, _| {
-            let context = ui::composer::Context {
-                text: "keep".into(),
-                language: None,
-            };
-            s.transcript_selected(
-                CHAT,
-                Some(ui::chat::Selected {
-                    context,
-                    dragging: false,
-                    source: None,
-                }),
-            );
+            let context = ui::composer::Context { text: "keep".into(), language: None };
+            s.transcript_selected(CHAT, Some(ui::chat::Selected { context, dragging: false, source: None }));
             true
         });
         settle(rt);
     };
     hold(&mut rt);
-    assert!(
-        !rt.update_if(|s, tx| s.save_selection_note_written(tx)),
-        "the unreadable record refused it"
-    );
+    assert!(!rt.update_if(|s, tx| s.save_selection_note_written(tx)), "the unreadable record refused it");
     assert!(rt.state.notes_of(CHAT).is_empty());
-    assert!(
-        rt.state.chat.selection.held.is_some(),
-        "a refused write keeps the selection"
-    );
-    assert!(
-        rt.update_if(|s, tx| s.save_selection_note(tx)),
-        "the shortcut still counts as handled"
-    );
+    assert!(rt.state.chat.selection.held.is_some(), "a refused write keeps the selection");
+    assert!(rt.update_if(|s, tx| s.save_selection_note(tx)), "the shortcut still counts as handled");
 }

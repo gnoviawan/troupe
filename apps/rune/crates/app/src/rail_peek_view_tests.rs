@@ -19,15 +19,8 @@ fn collapsed(n: usize, activity: Value) -> Runtime<State> {
     let chats: Vec<_> = (0..n)
         .map(|i| json!({ "sessionId": format!("chat-{i}"), "projectId": "p-a", "title": format!("Chat {i}"), "lastActivityAt": 1000.0 - i as f64 }))
         .collect();
-    s.apply(Output::Reply {
-        call: 6,
-        result: Ok(Some(json!(chats))),
-    });
-    s.apply(Output::WatchState {
-        watch: WsWatchName::ChatActivity,
-        scope: String::new(),
-        state: json!({ "sessions": activity }),
-    });
+    s.apply(Output::Reply { call: 6, result: Ok(Some(json!(chats))) });
+    s.apply(Output::WatchState { watch: WsWatchName::ChatActivity, scope: String::new(), state: json!({ "sessions": activity }) });
     s.layout.record.rail_expanded = false;
     let mut rt = runtime_with(s, (1280.0, 800.0));
     rt.frame(0.05);
@@ -91,11 +84,7 @@ fn the_collapsed_rail_draws_an_icon_per_chat_with_its_status_dot_and_dots_for_sh
     assert!(present(&rt, "rail-chat-status-needs-you"));
     assert!(present(&rt, "rail-chat-status-done"));
     assert_eq!(label(&rt, "rail-show-more-p-a"), "Show 2 more chats");
-    assert!(
-        rt.elements()
-            .iter()
-            .any(|e| e.text.as_deref() == Some("···"))
-    );
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("···")));
     tap(&mut rt, "rail-show-more-p-a");
     assert!(present(&rt, "rail-chat-chat-6"));
     assert_eq!(label(&rt, "rail-show-more-p-a"), "Show fewer chats");
@@ -121,36 +110,18 @@ fn resting_on_the_chats_opens_the_peek_with_the_project_row_and_expanded_rows() 
     rt.pointer_move(x, y);
     rt.frame(0.1);
     tick(&mut rt, 10.3);
-    assert!(
-        !present(&rt, "rail-chat-peek"),
-        "not before the hover intent"
-    );
+    assert!(!present(&rt, "rail-chat-peek"), "not before the hover intent");
     tick(&mut rt, 10.0 + OPEN_DELAY);
     assert!(present(&rt, "rail-chat-peek"));
-    assert_eq!(
-        rt.state.rail.peek.shown(),
-        Some(&Target::Chats("p-a".into()))
-    );
+    assert_eq!(rt.state.rail.peek.shown(), Some(&Target::Chats("p-a".into())));
     assert!(present(&rt, "rail-panel-project"));
-    assert!(
-        rt.elements()
-            .iter()
-            .any(|e| !e.exiting && e.text.as_deref() == Some("alpha"))
-    );
+    assert!(rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some("alpha")));
     // The peek's rows are the expanded rows: titles, trails and Show more in words.
     assert_eq!(label(&rt, "rail-peek-chat-chat-1"), "Chat 1, Needs you");
-    assert!(
-        rt.elements()
-            .iter()
-            .any(|e| !e.exiting && e.text.as_deref() == Some("Chat 0"))
-    );
+    assert!(rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some("Chat 0")));
     assert_eq!(label(&rt, "rail-peek-show-more-p-a"), "Show 2 more");
     tap(&mut rt, "rail-peek-chat-chat-2");
-    assert_eq!(
-        rt.state.rail.peek.shown(),
-        None,
-        "a chat opened from the peek closes it"
-    );
+    assert_eq!(rt.state.rail.peek.shown(), None, "a chat opened from the peek closes it");
 }
 
 #[test]
@@ -167,28 +138,13 @@ fn the_project_card_shows_the_uncommitted_diff_stat_and_a_crash() {
     let mut rt = collapsed(0, json!({}));
     rt.update_if(|s, _| {
         let key = model::workspace::normalize_path("/w/alpha");
-        s.git.cache.diff_stats.insert(
-            key,
-            DiffStat {
-                added: 13,
-                removed: 3,
-                files: None,
-                root: None,
-            },
-        );
+        s.git.cache.diff_stats.insert(key, DiffStat { added: 13, removed: 3, files: None, root: None });
         true
     });
     rest_on(&mut rt, "project-item-p-a", 5.0);
     assert!(present(&rt, "rail-project-card"));
-    assert_eq!(
-        label(&rt, "project-diff-stat"),
-        "Uncommitted changes: 13 added, 3 removed"
-    );
-    assert!(
-        rt.elements()
-            .iter()
-            .any(|e| !e.exiting && e.text.as_deref() == Some("+13 \u{2212}3"))
-    );
+    assert_eq!(label(&rt, "project-diff-stat"), "Uncommitted changes: 13 added, 3 removed");
+    assert!(rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some("+13 \u{2212}3")));
     assert!(!present(&rt, "rail-project-card-crashed"));
     // A clean tree shows no stat.
     rt.update_if(|s, _| {
@@ -217,13 +173,7 @@ fn the_collapsed_rail_watches_each_projects_diff_stat_and_releases_them_when_exp
     let mut rt = collapsed(0, json!({}));
     rt.state.status = client::link::Status::Live;
     tick(&mut rt, 1.0);
-    let watched: Vec<&str> = rt
-        .state
-        .rail
-        .stat_watches
-        .iter()
-        .map(String::as_str)
-        .collect();
+    let watched: Vec<&str> = rt.state.rail.stat_watches.iter().map(String::as_str).collect();
     assert_eq!(watched, ["/w/alpha", "/w/beta", "/w/gamma"]);
     rt.update_if(|s, _| {
         s.layout.record.rail_expanded = true;
@@ -252,32 +202,19 @@ fn keyboard_focus_on_a_collapsed_chat_opens_the_peek_and_escape_closes_it() {
     let mut rt = collapsed(3, json!({}));
     tick_focused(&mut rt, 10.0, Some("rail-chat-chat-1"));
     tick_focused(&mut rt, 10.3, Some("rail-chat-chat-1"));
-    assert!(
-        !present(&rt, "rail-chat-peek"),
-        "after the same intent delay as hover"
-    );
+    assert!(!present(&rt, "rail-chat-peek"), "after the same intent delay as hover");
     tick_focused(&mut rt, 10.0 + OPEN_DELAY, Some("rail-chat-chat-1"));
-    assert_eq!(
-        rt.state.rail.peek.shown(),
-        Some(&Target::Chats("p-a".into()))
-    );
+    assert_eq!(rt.state.rail.peek.shown(), Some(&Target::Chats("p-a".into())));
     // Focus moving along the same list keeps it; Escape closes it at once.
     tick_focused(&mut rt, 11.0, Some("rail-chat-chat-2"));
     assert!(present(&rt, "rail-chat-peek"));
     // The app's key hook (`keys::on_key`), as the window routes an unhandled Escape.
-    let escape = KeyEvent {
-        key: Key::Escape,
-        mods: Mods::default(),
-    };
+    let escape = KeyEvent { key: Key::Escape, mods: Mods::default() };
     rt.update_if(|s, tx| crate::keys::on_key(s, &escape, tx));
     rt.frame(0.016);
     assert_eq!(rt.state.rail.peek.shown(), None);
     tick_focused(&mut rt, 12.0, Some("rail-chat-chat-2"));
-    assert_eq!(
-        rt.state.rail.peek.next(),
-        None,
-        "resting focus does not reopen it"
-    );
+    assert_eq!(rt.state.rail.peek.next(), None, "resting focus does not reopen it");
     tick_focused(&mut rt, 12.0 + OPEN_DELAY, Some("rail-chat-chat-2"));
     assert!(!present(&rt, "rail-chat-peek"));
     // Tab to a sibling chat icon of the same project: the peek opens again after the delay.
@@ -293,10 +230,7 @@ fn focus_on_a_project_icon_opens_its_card_and_blur_closes_it() {
     let mut rt = collapsed(1, json!({}));
     tick_focused(&mut rt, 10.0, Some("project-item-p-b"));
     tick_focused(&mut rt, 10.0 + OPEN_DELAY, Some("project-item-p-b"));
-    assert_eq!(
-        rt.state.rail.peek.shown(),
-        Some(&Target::Card("p-b".into()))
-    );
+    assert_eq!(rt.state.rail.peek.shown(), Some(&Target::Card("p-b".into())));
     tick_focused(&mut rt, 11.0, None);
     tick_focused(&mut rt, 11.2, None);
     assert_eq!(rt.state.rail.peek.shown(), None);
@@ -349,10 +283,7 @@ fn a_chat_menu_on_one_of_the_peeked_projects_rows_holds_the_peek() {
     rt.state.rail.chat = Some("chat-1".into());
     rt.state.overlays.open(crate::rail::CHAT_MENU);
     tick(&mut rt, 21.0);
-    assert_eq!(
-        rt.state.rail.peek.shown(),
-        Some(&Target::Chats("p-a".into()))
-    );
+    assert_eq!(rt.state.rail.peek.shown(), Some(&Target::Chats("p-a".into())));
     rt.state.overlays.close(crate::rail::CHAT_MENU);
     tick(&mut rt, 21.1);
     assert_eq!(rt.state.rail.peek.shown(), None);

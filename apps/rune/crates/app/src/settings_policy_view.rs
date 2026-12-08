@@ -20,11 +20,7 @@ pub fn loading(t: &Tokens, words: &'static str) -> El {
         .gap(8.0)
         .items_center()
         .role("status")
-        .child(
-            text(words)
-                .font(sans(12.0, 400.0, 16.0))
-                .color(t.colors.muted_foreground),
-        )
+        .child(text(words).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground))
 }
 
 /// `ReadOnlyNotice`.
@@ -89,50 +85,27 @@ pub struct Editor<'a> {
 
 /// `EditorShell` with `EntryList` and its add form.
 pub fn editor(s: &State, t: &'static Tokens, e: Editor<'_>) -> El {
-    let Editor {
-        kind,
-        which,
-        slot,
-        label,
-        description,
-        entries,
-        form,
-        add,
-        disabled,
-        phone,
-    } = e;
+    let Editor { kind, which, slot, label, description, entries, form, add, disabled, phone } = e;
     let scope = s.policies.scope(kind, which);
     let busy = scope.busy(slot);
     let c = &t.colors;
     let mut rows: Vec<El> = Vec::new();
     if entries.is_empty() {
-        rows.push(
-            text("None yet.")
-                .key("none")
-                .font(sans(12.0, 400.0, 16.0))
-                .color(c.muted_foreground)
-                .px(16.0)
-                .py(12.0),
-        );
+        rows.push(text("None yet.").key("none").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).px(16.0).py(12.0));
     } else {
         let list = entries
             .into_iter()
             .map(|entry| {
                 let op = entry.remove;
-                let remove = Button::icon_only(
-                    theme::icons::named("X").expect("bundled icon"),
-                    entry.remove_label,
-                    ButtonSize::IconSm,
-                )
-                .variant(ButtonVariant::Ghost)
-                .disabled(disabled || busy)
-                .build(t)
-                .key("remove");
+                let remove = Button::icon_only(theme::icons::named("X").expect("bundled icon"), entry.remove_label, ButtonSize::IconSm)
+                    .variant(ButtonVariant::Ghost)
+                    .disabled(disabled || busy)
+                    .build(t)
+                    .key("remove");
                 let remove = if disabled || busy {
                     remove
                 } else {
-                    remove
-                        .on_press(move |s: &mut State| s.policy_edit(kind, which, slot, op.clone()))
+                    remove.on_press(move |s: &mut State| s.policy_edit(kind, which, slot, op.clone()))
                 };
                 row()
                     .key(entry.key)
@@ -146,23 +119,12 @@ pub fn editor(s: &State, t: &'static Tokens, e: Editor<'_>) -> El {
                     .child(remove)
             })
             .collect::<Vec<_>>();
-        rows.push(
-            col()
-                .key("list")
-                .role("list")
-                .label(format!("{label} list"))
-                .w_full()
-                .children(list),
-        );
+        rows.push(col().key("list").role("list").label(format!("{label} list")).w_full().children(list));
     }
     let can_add = add.is_some_and(|build| build(s).is_some());
     let mut button = Button::new("Add")
         .variant(ButtonVariant::Secondary)
-        .size(if phone {
-            ButtonSize::Touch
-        } else {
-            ButtonSize::Sm
-        })
+        .size(if phone { ButtonSize::Touch } else { ButtonSize::Sm })
         .icon(theme::icons::named("Plus").expect("bundled icon"))
         .disabled(disabled || busy || !can_add)
         .build(t)
@@ -180,25 +142,9 @@ pub fn editor(s: &State, t: &'static Tokens, e: Editor<'_>) -> El {
     }
     // `FORM_CLASS`: a column on a phone, a row from `sm`.
     let form_box = if phone {
-        col()
-            .key("form")
-            .w_full()
-            .px(16.0)
-            .py(12.0)
-            .gap(8.0)
-            .items_stretch()
-            .children(form)
-            .child(button)
+        col().key("form").w_full().px(16.0).py(12.0).gap(8.0).items_stretch().children(form).child(button)
     } else {
-        row()
-            .key("form")
-            .w_full()
-            .px(16.0)
-            .py(12.0)
-            .gap(8.0)
-            .items_center()
-            .children(form)
-            .child(button)
+        row().key("form").w_full().px(16.0).py(12.0).gap(8.0).items_center().children(form).child(button)
     };
     rows.push(form_box);
     let mut content = vec![card(t, &format!("{slot}-card"), rows)];
@@ -211,26 +157,12 @@ pub fn editor(s: &State, t: &'static Tokens, e: Editor<'_>) -> El {
 /// A draft field bound to `key` in [`crate::settings_policy::PoliciesUi`].
 /// Enter runs `submit`, as the form's submit does.
 #[allow(clippy::too_many_arguments)]
-pub fn draft(
-    s: &State,
-    t: &Tokens,
-    key: &'static str,
-    label: String,
-    placeholder: &str,
-    disabled: bool,
-    phone: bool,
-    submit: fn(&mut State),
-) -> El {
+pub fn draft(s: &State, t: &Tokens, key: &'static str, label: String, placeholder: &str, disabled: bool, phone: bool, submit: fn(&mut State)) -> El {
     let empty = TextEdit::new("");
     let edit = s.policies.draft_edit(key).unwrap_or(&empty);
-    let field = crate::project_settings_view::field(t, edit, label, placeholder, true, phone)
-        .key(key)
-        .grow(1.0)
-        .min_w(0.0);
+    let field = crate::project_settings_view::field(t, edit, label, placeholder, true, phone).key(key).grow(1.0).min_w(0.0);
     if disabled {
         return field;
     }
-    field
-        .on_edit(move |s: &mut State| s.policies.draft_mut(key))
-        .on_submit(move |s: &mut State, _tx: &mut rune::Tx| submit(s))
+    field.on_edit(move |s: &mut State| s.policies.draft_mut(key)).on_submit(move |s: &mut State, _tx: &mut rune::Tx| submit(s))
 }

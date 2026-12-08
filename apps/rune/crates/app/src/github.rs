@@ -8,8 +8,8 @@ use std::collections::{HashMap, HashSet};
 
 use client::http::{HttpError, HttpRequest, Method};
 use model::github::{
-    self, Context, Effect, Event, Failure, ItemRef, ItemStateAction, LoadOptions, MergeAction,
-    MergeMethod, Reply, RepoResolution, RepoSlot, TaskId,
+    self, Context, Effect, Event, Failure, ItemRef, ItemStateAction, LoadOptions, MergeAction, MergeMethod, Reply,
+    RepoResolution, RepoSlot, TaskId,
 };
 use rune::TextEdit;
 use ui::overlay::ToastKind;
@@ -53,16 +53,9 @@ pub fn blocker(context: &Context) -> Option<Blocker> {
     match (&context.auth, &context.repo) {
         (A::CliMissing, _) => Some(Blocker::CliMissing),
         (_, RepoResolution::NotGithub) => Some(Blocker::NotGithub),
-        (
-            A::Unauthenticated {
-                host,
-                login_command,
-            },
-            _,
-        ) => Some(Blocker::Unauthenticated {
-            host: host.clone(),
-            login_command: login_command.clone(),
-        }),
+        (A::Unauthenticated { host, login_command }, _) => {
+            Some(Blocker::Unauthenticated { host: host.clone(), login_command: login_command.clone() })
+        }
         _ => None,
     }
 }
@@ -140,30 +133,15 @@ pub struct Picker {
 /// What to do when a write's task settles.
 #[derive(Clone, Debug)]
 enum Then {
-    Merge {
-        key: String,
-        action: MergeAction,
-    },
+    Merge { key: String, action: MergeAction },
     /// A comment or reply: `sent` is the text that went out.
-    Comment {
-        key: String,
-        thread: Option<String>,
-        sent: String,
-    },
+    Comment { key: String, thread: Option<String>, sent: String },
     /// A picker's Done: close that picker session on success, else toast `what`.
-    Edit {
-        session: u64,
-        what: &'static str,
-    },
+    Edit { session: u64, what: &'static str },
     /// A close, reopen or self-assign.
-    Busy {
-        key: String,
-        what: String,
-    },
+    Busy { key: String, what: String },
     /// A label created from that picker session: it joins the selection there only.
-    CreateLabel {
-        session: u64,
-    },
+    CreateLabel { session: u64 },
 }
 
 #[derive(Default)]
@@ -196,18 +174,9 @@ pub struct GithubUi {
 
 fn failure(error: HttpError) -> Failure {
     match error {
-        HttpError::Refused { code, message, .. } => Failure {
-            code,
-            error: message,
-        },
-        HttpError::Network(detail) => Failure {
-            code: "NETWORK_ERROR".into(),
-            error: detail,
-        },
-        HttpError::InProgress => Failure {
-            code: "COMMAND_IN_PROGRESS".into(),
-            error: "the command is still running".into(),
-        },
+        HttpError::Refused { code, message, .. } => Failure { code, error: message },
+        HttpError::Network(detail) => Failure { code: "NETWORK_ERROR".into(), error: detail },
+        HttpError::InProgress => Failure { code: "COMMAND_IN_PROGRESS".into(), error: "the command is still running".into() },
     }
 }
 
@@ -235,12 +204,7 @@ impl State {
         for effect in effects {
             match effect {
                 Effect::Call { task, call } => {
-                    let request = HttpRequest {
-                        method: Method::Post,
-                        path: call.path.to_owned(),
-                        body: Some(call.request),
-                        command_id: None,
-                    };
+                    let request = HttpRequest { method: Method::Post, path: call.path.to_owned(), body: Some(call.request), command_id: None };
                     match &mut self.host {
                         Some(host) => host.request(request, crate::host::Fetch::Github(task)),
                         None => self.github.unsent.push((task, request)),
@@ -253,11 +217,7 @@ impl State {
     }
 
     /// The server answered a GitHub call. Bodies and tokens are never logged.
-    pub(crate) fn github_replied(
-        &mut self,
-        task: TaskId,
-        result: Result<serde_json::Value, HttpError>,
-    ) {
+    pub(crate) fn github_replied(&mut self, task: TaskId, result: Result<serde_json::Value, HttpError>) {
         let reply = result.map_err(failure);
         if let Err(f) = &reply {
             log::warn!("[github] call failed: task={task} code={}", f.code);
@@ -284,11 +244,7 @@ impl State {
                         self.toasts.push(self.now, ToastKind::Success, done, None);
                     }
                     Err(f) => {
-                        let title = if f.code == "GH_NOT_MERGEABLE" {
-                            "GitHub refused the merge"
-                        } else {
-                            "Merge action failed"
-                        };
+                        let title = if f.code == "GH_NOT_MERGEABLE" { "GitHub refused the merge" } else { "Merge action failed" };
                         self.toast_error(title, &f.error);
                     }
                 }
@@ -300,11 +256,7 @@ impl State {
                 match thread {
                     Some(thread) => match reply {
                         Ok(_) => {
-                            if item
-                                .replies
-                                .get(&thread)
-                                .is_some_and(|d| d.body.text == sent)
-                            {
+                            if item.replies.get(&thread).is_some_and(|d| d.body.text == sent) {
                                 item.replies.remove(&thread);
                             } else if let Some(draft) = item.replies.get_mut(&thread) {
                                 draft.posting = false;
@@ -321,9 +273,7 @@ impl State {
                         item.comment.posting = false;
                         match reply {
                             // The box is read-only while posting; text that differs anyway stays.
-                            Ok(_) if item.comment.body.text == sent => {
-                                item.comment.body = TextEdit::default()
-                            }
+                            Ok(_) if item.comment.body.text == sent => item.comment.body = TextEdit::default(),
                             Ok(_) => {}
                             Err(f) => item.comment.error = Some(refusal(&f)),
                         }
@@ -331,11 +281,7 @@ impl State {
                 }
             }
             Then::Edit { session, what } => {
-                let still_open = self
-                    .github
-                    .picker
-                    .as_ref()
-                    .is_some_and(|p| p.session == session);
+                let still_open = self.github.picker.as_ref().is_some_and(|p| p.session == session);
                 match reply {
                     Ok(_) if still_open => {
                         self.github.picker = None;
@@ -343,9 +289,7 @@ impl State {
                     }
                     Ok(_) => {}
                     Err(f) => {
-                        if let Some(picker) =
-                            self.github.picker.as_mut().filter(|p| p.session == session)
-                        {
+                        if let Some(picker) = self.github.picker.as_mut().filter(|p| p.session == session) {
                             picker.applying = false;
                         }
                         self.report_write_failure(what, &f);
@@ -361,8 +305,7 @@ impl State {
                 }
             }
             Then::CreateLabel { session } => {
-                let Some(picker) = self.github.picker.as_mut().filter(|p| p.session == session)
-                else {
+                let Some(picker) = self.github.picker.as_mut().filter(|p| p.session == session) else {
                     if let Err(f) = reply {
                         self.report_write_failure("create the label", &f);
                     }
@@ -426,8 +369,7 @@ impl State {
         let Some(project) = self.active_project() else {
             return false;
         };
-        let side = self.layout.record.side_panel_visible
-            && self.layout.tab(&project.id) == model::shell_layout::Tab::Github;
+        let side = self.layout.record.side_panel_visible && self.layout.tab(&project.id) == model::shell_layout::Tab::Github;
         side || self.overlays.is_open(GITHUB_SHEET)
     }
 
@@ -443,11 +385,7 @@ impl State {
             if blocker == Blocker::NotGithub {
                 return None;
             }
-            let at = self
-                .github
-                .context_read
-                .as_ref()
-                .map_or(self.now, |(_, at)| *at);
+            let at = self.github.context_read.as_ref().map_or(self.now, |(_, at)| *at);
             if self.now - at >= STATUS_POLL_SECS {
                 self.github.context_read = Some((cwd.to_owned(), self.now));
                 self.github_step(Event::LoadContext(cwd.to_owned()));
@@ -460,20 +398,10 @@ impl State {
         let filter = self.github.cache.filter(cwd);
         // A fork's upstream filter left over from another working copy falls back to origin.
         if upstream.is_none() && filter.repo == RepoSlot::Upstream {
-            self.github_set_filter(
-                cwd,
-                model::github::FilterPatch {
-                    repo: Some(RepoSlot::Origin),
-                    ..Default::default()
-                },
-            );
+            self.github_set_filter(cwd, model::github::FilterPatch { repo: Some(RepoSlot::Origin), ..Default::default() });
             return None;
         }
-        let slot = if filter.repo == RepoSlot::Upstream {
-            upstream.as_ref().unwrap_or(origin)
-        } else {
-            origin
-        };
+        let slot = if filter.repo == RepoSlot::Upstream { upstream.as_ref().unwrap_or(origin) } else { origin };
         let repo_id = format!("{}/{}", slot.host, slot.full_name());
         match &self.github.list_read {
             Some((read, id, at)) if read == cwd && *id == repo_id => {
@@ -495,22 +423,13 @@ impl State {
 
     /// `setFilter`: the list reloads through the store.
     pub fn github_set_filter(&mut self, cwd: &str, patch: model::github::FilterPatch) {
-        self.github.list_read = self
-            .github
-            .list_read
-            .take()
-            .map(|(c, id, _)| (c, id, self.now));
+        self.github.list_read = self.github.list_read.take().map(|(c, id, _)| (c, id, self.now));
         self.github_step(Event::SetFilter(cwd.to_owned(), patch));
     }
 
     pub fn github_refresh_list(&mut self) {
         if let Some(cwd) = self.github_cwd() {
-            self.github_step(Event::LoadList(
-                cwd,
-                Some(LoadOptions {
-                    refresh: Some(true),
-                }),
-            ));
+            self.github_step(Event::LoadList(cwd, Some(LoadOptions { refresh: Some(true) })));
         }
     }
 
@@ -534,13 +453,7 @@ impl State {
             return;
         }
         self.github.search_sent = (cwd.clone(), text.clone());
-        self.github_set_filter(
-            &cwd,
-            model::github::FilterPatch {
-                search: Some(text),
-                ..Default::default()
-            },
-        );
+        self.github_set_filter(&cwd, model::github::FilterPatch { search: Some(text), ..Default::default() });
     }
 
     fn github_search_due(&mut self) -> Option<f64> {
@@ -566,13 +479,8 @@ impl State {
     pub(crate) fn github_visible_item(&self) -> Option<ItemRef> {
         self.workspace.record()?;
         let pane = &self.workspace.tree().active_pane_id;
-        let leaf = model::workspace::leaves(self.workspace.root())
-            .into_iter()
-            .find(|l| &l.id == pane)?;
-        let tab = leaf
-            .tabs
-            .iter()
-            .find(|tab| Some(tab.id()) == leaf.active_tab_id.as_deref())?;
+        let leaf = model::workspace::leaves(self.workspace.root()).into_iter().find(|l| &l.id == pane)?;
+        let tab = leaf.tabs.iter().find(|tab| Some(tab.id()) == leaf.active_tab_id.as_deref())?;
         item_ref(tab)
     }
 
@@ -599,45 +507,18 @@ impl State {
             }
         }
         let detail = self.github.cache.item(at).and_then(|r| r.data.clone());
-        let checks = self
-            .github
-            .cache
-            .item_checks(at)
-            .and_then(|r| r.data.clone());
+        let checks = self.github.cache.item_checks(at).and_then(|r| r.data.clone());
         // After a push the item reports a new head before the cached checks do.
-        let head = detail
-            .as_ref()
-            .and_then(|d| d.pr.as_ref())
-            .map(|pr| pr.head_sha.clone());
+        let head = detail.as_ref().and_then(|d| d.pr.as_ref()).map(|pr| pr.head_sha.clone());
         let stale = matches!((&head, &checks), (Some(head), Some(c)) if &c.head_sha != head);
-        let loading = self
-            .github
-            .cache
-            .item_checks(at)
-            .is_some_and(|r| r.status == github::Status::Loading);
+        let loading = self.github.cache.item_checks(at).is_some_and(|r| r.status == github::Status::Loading);
         if stale && !loading {
-            self.github_step(Event::LoadChecks(
-                at.clone(),
-                Some(LoadOptions {
-                    refresh: Some(true),
-                }),
-            ));
+            self.github_step(Event::LoadChecks(at.clone(), Some(LoadOptions { refresh: Some(true) })));
         }
-        let rollup = if stale {
-            detail.as_ref().and_then(|d| d.item.checks)
-        } else {
-            checks
-                .and_then(|c| c.rollup)
-                .or(detail.and_then(|d| d.item.checks))
-        };
-        let item = self
-            .github
-            .items
-            .get_mut(&github::item_key(&at.cwd, at.repo, at.number))?;
+        let rollup = if stale { detail.as_ref().and_then(|d| d.item.checks) } else { checks.and_then(|c| c.rollup).or(detail.and_then(|d| d.item.checks)) };
+        let item = self.github.items.get_mut(&github::item_key(&at.cwd, at.repo, at.number))?;
         let mut wake = item.read.map(|r| r + ITEM_POLL_SECS);
-        if at.kind == model::github::ItemKind::Pr
-            && rollup == Some(model::github::CheckRollup::Pending)
-        {
+        if at.kind == model::github::ItemKind::Pr && rollup == Some(model::github::CheckRollup::Pending) {
             let read = item.checks_read.unwrap_or(now);
             if now - read >= CHECKS_POLL_SECS {
                 item.checks_read = Some(now);
@@ -655,17 +536,10 @@ impl State {
             model::github::ItemKind::Issue => "issue",
             model::github::ItemKind::Pr => "pr",
         };
-        self.workspace
-            .step(model::workspace::Event::AddGithubItemTab(
-                model::workspace::GithubItem {
-                    cwd: cwd.to_owned(),
-                    repo: repo.as_str().to_owned(),
-                    kind: kind.to_owned(),
-                    number: item.number,
-                    title: item.title.clone(),
-                },
-                None,
-            ));
+        self.workspace.step(model::workspace::Event::AddGithubItemTab(
+            model::workspace::GithubItem { cwd: cwd.to_owned(), repo: repo.as_str().to_owned(), kind: kind.to_owned(), number: item.number, title: item.title.clone() },
+            None,
+        ));
         self.overlays.close(GITHUB_SHEET);
     }
 
@@ -677,18 +551,14 @@ impl State {
 
     /// Whether `overlay` is open for this item, not another tab's.
     pub fn github_is_open_for(&self, overlay: &str, at: &ItemRef) -> bool {
-        self.overlays.is_open(overlay)
-            && self.github.owner.as_deref()
-                == Some(github::item_key(&at.cwd, at.repo, at.number).as_str())
+        self.overlays.is_open(overlay) && self.github.owner.as_deref() == Some(github::item_key(&at.cwd, at.repo, at.number).as_str())
     }
 
     /// The tab an item overlay is open for went away: the menu or confirm is neither drawn nor
     /// closable any more, so it closes here rather than sit on the back stack unseen. A tab in
     /// a split or another pane keeps the overlay; a parked project's closes with the switch.
     pub(crate) fn github_reap_owner(&mut self) -> bool {
-        let Some(owner) = self.github.owner.clone() else {
-            return false;
-        };
+        let Some(owner) = self.github.owner.clone() else { return false };
         let shown = model::workspace::leaves(self.workspace.root())
             .into_iter()
             .flat_map(|leaf| leaf.tabs.iter())
@@ -706,9 +576,7 @@ impl State {
 
     /// The item tab's Refresh: the item, its checks and the repository meta, past the cache.
     pub fn github_refresh_item(&mut self, at: &ItemRef) {
-        let refresh = Some(LoadOptions {
-            refresh: Some(true),
-        });
+        let refresh = Some(LoadOptions { refresh: Some(true) });
         self.github_step(Event::LoadItem(at.clone(), refresh));
         if at.kind == model::github::ItemKind::Pr {
             self.github_step(Event::LoadChecks(at.clone(), refresh));
@@ -717,10 +585,7 @@ impl State {
     }
 
     pub fn github_item_ui(&mut self, at: &ItemRef) -> &mut ItemUi {
-        self.github
-            .items
-            .entry(github::item_key(&at.cwd, at.repo, at.number))
-            .or_default()
+        self.github.items.entry(github::item_key(&at.cwd, at.repo, at.number)).or_default()
     }
 
     /// `BranchRef`: the head branch name on the clipboard. The button reads Copied for 1.5 s.
@@ -751,10 +616,7 @@ impl State {
         let key = github::item_key(&at.cwd, at.repo, at.number);
         self.github_item_ui(at).acting = true;
         log::info!("[github] merge action {action:?} on #{}", at.number);
-        self.github_write(
-            Event::Merge(at.clone(), action),
-            Then::Merge { key, action },
-        );
+        self.github_write(Event::Merge(at.clone(), action), Then::Merge { key, action });
     }
 
     /// Posts the conversation comment, or a reply into `thread`. The text clears only once
@@ -773,16 +635,11 @@ impl State {
         draft.error = None;
         let body = draft.body.text.clone();
         let target = match &thread {
-            Some(id) => model::github::CommentTarget::ReviewThread {
-                thread_id: id.clone(),
-            },
+            Some(id) => model::github::CommentTarget::ReviewThread { thread_id: id.clone() },
             None => model::github::CommentTarget::Conversation,
         };
         let sent = body.clone();
-        self.github_write(
-            Event::Comment(at.clone(), target, body),
-            Then::Comment { key, thread, sent },
-        );
+        self.github_write(Event::Comment(at.clone(), target, body), Then::Comment { key, thread, sent });
     }
 
     /// Close or reopen; the store re-reads the item and the list after it.
@@ -791,13 +648,7 @@ impl State {
         self.overlays.close(STATE_BUTTON_MENU);
         let key = github::item_key(&at.cwd, at.repo, at.number);
         self.github_item_ui(at).busy = true;
-        self.github_write(
-            Event::SetItemState(at.clone(), action),
-            Then::Busy {
-                key,
-                what: label.to_lowercase(),
-            },
-        );
+        self.github_write(Event::SetItemState(at.clone(), action), Then::Busy { key, what: label.to_lowercase() });
     }
 
     /// Assign or unassign the signed-in account.
@@ -807,28 +658,12 @@ impl State {
         self.github_item_ui(at).busy = true;
         let me = Some(vec![viewer.to_owned()]);
         let edit = if assigned {
-            model::github::ItemEdit {
-                remove_assignees: me,
-                ..Default::default()
-            }
+            model::github::ItemEdit { remove_assignees: me, ..Default::default() }
         } else {
-            model::github::ItemEdit {
-                add_assignees: me,
-                ..Default::default()
-            }
+            model::github::ItemEdit { add_assignees: me, ..Default::default() }
         };
-        let what = if assigned {
-            "unassign you"
-        } else {
-            "assign you"
-        };
-        self.github_write(
-            Event::EditItem(at.clone(), edit),
-            Then::Busy {
-                key,
-                what: what.into(),
-            },
-        );
+        let what = if assigned { "unassign you" } else { "assign you" };
+        self.github_write(Event::EditItem(at.clone(), edit), Then::Busy { key, what: what.into() });
     }
 
     /// Opens a picker from what GitHub reports now: a cancelled draft never comes back.
@@ -838,9 +673,7 @@ impl State {
                 let filter = self.github.cache.filter(cwd);
                 (cwd.clone(), filter.repo, filter.label_mode)
             }
-            PickerFor::Labels(at) | PickerFor::Assignees(at) => {
-                (at.cwd.clone(), at.repo, Default::default())
-            }
+            PickerFor::Labels(at) | PickerFor::Assignees(at) => (at.cwd.clone(), at.repo, Default::default()),
         };
         let meta = self.github.cache.meta(&cwd, repo);
         if meta.is_none_or(|m| m.data.is_none() && m.status != github::Status::Loading) {
@@ -868,9 +701,7 @@ impl State {
     }
 
     pub fn github_toggle_pick(&mut self, value: &str) {
-        let Some(picker) = self.github.picker.as_mut() else {
-            return;
-        };
+        let Some(picker) = self.github.picker.as_mut() else { return };
         // Done already sent its snapshot: a pick now would vanish when the picker closes.
         if picker.applying {
             return;
@@ -884,46 +715,19 @@ impl State {
 
     /// The picker's apply button.
     pub fn github_apply_picker(&mut self) {
-        let Some(picker) = self.github.picker.as_mut() else {
-            return;
-        };
-        let added = |next: &[String], prev: &[String]| -> Vec<String> {
-            next.iter().filter(|v| !prev.contains(v)).cloned().collect()
-        };
+        let Some(picker) = self.github.picker.as_mut() else { return };
+        let added = |next: &[String], prev: &[String]| -> Vec<String> { next.iter().filter(|v| !prev.contains(v)).cloned().collect() };
         let (selected, opened) = (picker.selected.clone(), picker.opened.clone());
         match picker.of.clone() {
             PickerFor::LabelFilter(cwd) => {
                 let mode = picker.mode;
                 self.github_close_picker();
-                self.github_set_filter(
-                    &cwd,
-                    model::github::FilterPatch {
-                        labels: Some(selected),
-                        label_mode: Some(mode),
-                        ..Default::default()
-                    },
-                );
+                self.github_set_filter(&cwd, model::github::FilterPatch { labels: Some(selected), label_mode: Some(mode), ..Default::default() });
             }
             of @ (PickerFor::Labels(_) | PickerFor::Assignees(_)) => {
                 let (at, edit, what) = match &of {
-                    PickerFor::Labels(at) => (
-                        at.clone(),
-                        model::github::ItemEdit {
-                            add_labels: Some(added(&selected, &opened)),
-                            remove_labels: Some(added(&opened, &selected)),
-                            ..Default::default()
-                        },
-                        "update the labels",
-                    ),
-                    PickerFor::Assignees(at) => (
-                        at.clone(),
-                        model::github::ItemEdit {
-                            add_assignees: Some(added(&selected, &opened)),
-                            remove_assignees: Some(added(&opened, &selected)),
-                            ..Default::default()
-                        },
-                        "update the assignees",
-                    ),
+                    PickerFor::Labels(at) => (at.clone(), model::github::ItemEdit { add_labels: Some(added(&selected, &opened)), remove_labels: Some(added(&opened, &selected)), ..Default::default() }, "update the labels"),
+                    PickerFor::Assignees(at) => (at.clone(), model::github::ItemEdit { add_assignees: Some(added(&selected, &opened)), remove_assignees: Some(added(&opened, &selected)), ..Default::default() }, "update the assignees"),
                     PickerFor::LabelFilter(_) => unreachable!(),
                 };
                 if edit.is_empty() {
@@ -939,24 +743,14 @@ impl State {
 
     /// The create form's Create label.
     pub fn github_create_label(&mut self) {
-        let Some(picker) = self.github.picker.as_mut() else {
-            return;
-        };
-        let (PickerFor::Labels(at), Some((name, color, description))) =
-            (&picker.of, &picker.create)
-        else {
-            return;
-        };
+        let Some(picker) = self.github.picker.as_mut() else { return };
+        let (PickerFor::Labels(at), Some((name, color, description))) = (&picker.of, &picker.create) else { return };
         let name = name.text.trim().to_owned();
         if name.is_empty() || picker.creating {
             return;
         }
         let description = description.text.trim();
-        let label = model::github::NewLabel {
-            name,
-            color: (*color).to_owned(),
-            description: (!description.is_empty()).then(|| description.to_owned()),
-        };
+        let label = model::github::NewLabel { name, color: (*color).to_owned(), description: (!description.is_empty()).then(|| description.to_owned()) };
         picker.creating = true;
         let session = picker.session;
         let event = Event::CreateLabel(at.cwd.clone(), at.repo, label);
@@ -966,39 +760,15 @@ impl State {
 
 /// A comment's refusal as the box shows it.
 fn refusal(f: &Failure) -> String {
-    if f.error.is_empty() {
-        "GitHub didn't accept the comment.".into()
-    } else {
-        f.error.clone()
-    }
+    if f.error.is_empty() { "GitHub didn't accept the comment.".into() } else { f.error.clone() }
 }
 
 /// A GitHub item tab's identity, read from the workspace tab.
 pub fn item_ref(tab: &model::workspace::Tab) -> Option<ItemRef> {
-    let model::workspace::Tab::GithubItem {
-        cwd,
-        repo,
-        kind,
-        number,
-        ..
-    } = tab
-    else {
+    let model::workspace::Tab::GithubItem { cwd, repo, kind, number, .. } = tab else {
         return None;
     };
-    let repo = if repo == "upstream" {
-        RepoSlot::Upstream
-    } else {
-        RepoSlot::Origin
-    };
-    let kind = if kind == "pr" {
-        model::github::ItemKind::Pr
-    } else {
-        model::github::ItemKind::Issue
-    };
-    Some(ItemRef {
-        cwd: cwd.clone(),
-        repo,
-        kind,
-        number: *number,
-    })
+    let repo = if repo == "upstream" { RepoSlot::Upstream } else { RepoSlot::Origin };
+    let kind = if kind == "pr" { model::github::ItemKind::Pr } else { model::github::ItemKind::Issue };
+    Some(ItemRef { cwd: cwd.clone(), repo, kind, number: *number })
 }

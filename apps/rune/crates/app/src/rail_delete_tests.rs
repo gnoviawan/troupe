@@ -19,9 +19,7 @@ fn calls(rt: &Runtime<State>, kind: WsRequestType) -> Vec<Value> {
         .sent
         .iter()
         .filter_map(|c| match c {
-            Command::Call {
-                kind: k, payload, ..
-            } if *k == kind => Some(payload.clone()),
+            Command::Call { kind: k, payload, .. } if *k == kind => Some(payload.clone()),
             _ => None,
         })
         .collect()
@@ -36,9 +34,7 @@ fn quick_row(id: &str, from: Option<&str>) -> serde_json::Map<String, Value> {
     if let Some(from) = from {
         row["continuedFrom"] = json!(from);
     }
-    let Value::Object(row) = row else {
-        unreachable!()
-    };
+    let Value::Object(row) = row else { unreachable!() };
     row
 }
 
@@ -65,15 +61,8 @@ fn open_delete(rt: &mut Runtime<State>, id: &str) {
     let delete = rt
         .elements()
         .into_iter()
-        .filter(|e| {
-            !e.exiting
-                && e.key
-                    .as_deref()
-                    .is_some_and(|k| k.starts_with("chat-menu-item"))
-        })
-        .find(|e| {
-            e.label.as_deref() == Some("Delete chat") || e.text.as_deref() == Some("Delete chat")
-        })
+        .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("chat-menu-item")))
+        .find(|e| e.label.as_deref() == Some("Delete chat") || e.text.as_deref() == Some("Delete chat"))
         .and_then(|e| e.key)
         .expect("Delete chat");
     tap(rt, &delete);
@@ -81,11 +70,7 @@ fn open_delete(rt: &mut Runtime<State>, id: &str) {
 }
 
 fn texts(rt: &Runtime<State>) -> Vec<String> {
-    rt.elements()
-        .into_iter()
-        .filter(|e| !e.exiting)
-        .filter_map(|e| e.text)
-        .collect()
+    rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect()
 }
 
 #[test]
@@ -94,10 +79,7 @@ fn a_quick_chat_rail_row_deletes_only_its_own_session() {
     open_delete(&mut rt, "q1");
     tap(&mut rt, "confirm");
     // React's unassigned rail calls `deleteHistorySession(id)`, not `deleteConversation`.
-    assert_eq!(
-        calls(&rt, WsRequestType::DeleteSession),
-        [json!({ "sessionId": "q1" })]
-    );
+    assert_eq!(calls(&rt, WsRequestType::DeleteSession), [json!({ "sessionId": "q1" })]);
 }
 
 #[test]
@@ -109,10 +91,7 @@ fn the_phone_recents_sheet_still_deletes_the_whole_conversation() {
         s.delete_chat("q1", DeleteScope::Conversation);
         true
     });
-    assert_eq!(
-        calls(&rt, WsRequestType::DeleteSession),
-        [json!({ "sessionId": "q0" }), json!({ "sessionId": "q1" })]
-    );
+    assert_eq!(calls(&rt, WsRequestType::DeleteSession), [json!({ "sessionId": "q0" }), json!({ "sessionId": "q1" })]);
 }
 
 #[test]
@@ -122,33 +101,22 @@ fn the_quick_chat_confirm_reads_reacts_copy() {
     let shown = texts(&rt);
     assert!(shown.iter().any(|t| t == "Delete quick chat"), "{shown:?}");
     assert!(
-        shown.iter().any(|t| t
-            == "Delete “Scratch”? Files the agent created in this chat’s folder are deleted too."),
+        shown.iter().any(|t| t == "Delete “Scratch”? Files the agent created in this chat’s folder are deleted too."),
         "{shown:?}"
     );
 }
 
 #[test]
 fn each_kind_of_chat_reads_its_own_confirm() {
-    let older = chat(
-        json!({ "sessionId": "o1", "projectId": "__unassigned__", "title": "", "lastActivityAt": 0.0 }),
-    );
+    let older = chat(json!({ "sessionId": "o1", "projectId": "__unassigned__", "title": "", "lastActivityAt": 0.0 }));
     assert_eq!(delete_scope(&older, false), DeleteScope::Older);
     assert_eq!(
         delete_copy(&older, DeleteScope::Older),
         ("Delete older chat", "Delete “Untitled Chat”? This removes the chat record. Files in the original folder are kept.".to_owned())
     );
-    let project = chat(
-        json!({ "sessionId": "c1", "projectId": "p-a", "title": "Plan", "lastActivityAt": 0.0 }),
-    );
+    let project = chat(json!({ "sessionId": "c1", "projectId": "p-a", "title": "Plan", "lastActivityAt": 0.0 }));
     assert_eq!(delete_scope(&project, false), DeleteScope::Conversation);
-    assert_eq!(
-        delete_copy(&project, DeleteScope::Conversation),
-        (
-            "Delete chat",
-            "Delete “Plan”? This action cannot be undone.".to_owned()
-        )
-    );
+    assert_eq!(delete_copy(&project, DeleteScope::Conversation), ("Delete chat", "Delete “Plan”? This action cannot be undone.".to_owned()));
 }
 
 #[test]
@@ -158,10 +126,7 @@ fn deleting_the_open_quick_chat_leaves_the_quick_chat_view() {
     rt.frame(0.016);
     open_delete(&mut rt, "q1");
     tap(&mut rt, "confirm");
-    assert_eq!(
-        rt.state.new_chat.quick, None,
-        "the quick view leaves at once, as React's confirm does"
-    );
+    assert_eq!(rt.state.new_chat.quick, None, "the quick view leaves at once, as React's confirm does");
 }
 
 #[test]
@@ -194,15 +159,9 @@ fn focus_leaving_the_quick_chat_rename_field_saves_it() {
     rt.frame(0.016);
     rt.frame(0.032);
     assert!(present(&rt, crate::rail_forms::RENAME_FIELD));
-    rt.key(KeyEvent {
-        key: Key::Command('a'),
-        mods: Mods::default(),
-    });
+    rt.key(KeyEvent { key: Key::Command('a'), mods: Mods::default() });
     for ch in "Plans".chars() {
-        rt.key(KeyEvent {
-            key: Key::Text(ch.to_string()),
-            mods: Mods::default(),
-        });
+        rt.key(KeyEvent { key: Key::Text(ch.to_string()), mods: Mods::default() });
     }
     rt.frame(0.016);
     assert!(!blur_tick(&mut rt), "a focused field saves nothing");
@@ -210,14 +169,8 @@ fn focus_leaving_the_quick_chat_rename_field_saves_it() {
     rt.frame(0.016);
     assert!(blur_tick(&mut rt), "focus leaving saves like Return");
     assert!(rt.state.rail.rename.is_none());
-    assert_eq!(
-        rt.state.chats.get("q1").map(|c| c.title.as_str()),
-        Some("Plans")
-    );
-    assert_eq!(
-        calls(&rt, WsRequestType::RenameSession),
-        [json!({ "sessionId": "q1", "title": "Plans" })]
-    );
+    assert_eq!(rt.state.chats.get("q1").map(|c| c.title.as_str()), Some("Plans"));
+    assert_eq!(calls(&rt, WsRequestType::RenameSession), [json!({ "sessionId": "q1", "title": "Plans" })]);
 }
 
 #[test]
@@ -226,16 +179,10 @@ fn escape_then_blur_saves_nothing() {
     rt.update(|s, tx| s.start_rename(Paint::Chat("q1".into()), tx));
     rt.frame(0.016);
     rt.frame(0.032);
-    rt.key(KeyEvent {
-        key: Key::Text("x".into()),
-        mods: Mods::default(),
-    });
+    rt.key(KeyEvent { key: Key::Text("x".into()), mods: Mods::default() });
     rt.frame(0.016);
     blur_tick(&mut rt);
-    rt.key(KeyEvent {
-        key: Key::Escape,
-        mods: Mods::default(),
-    });
+    rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
     rt.frame(0.016);
     assert!(!blur_tick(&mut rt));
     assert!(calls(&rt, WsRequestType::RenameSession).is_empty());
@@ -252,47 +199,24 @@ fn an_index_reload_during_a_delete_the_host_refuses_keeps_the_row() {
         .sent
         .iter()
         .find_map(|c| match c {
-            Command::Call {
-                call,
-                kind: WsRequestType::DeleteSession,
-                ..
-            } => Some(*call),
+            Command::Call { call, kind: WsRequestType::DeleteSession, .. } => Some(*call),
             _ => None,
         })
         .expect("the history delete");
     // An index reload closes the chat's tab while the delete is in flight.
     rt.update_if(|s, _| {
-        s.run_agent_command(model::acp::Effect::CloseChatTab {
-            session_id: "q1".into(),
-        });
+        s.run_agent_command(model::acp::Effect::CloseChatTab { session_id: "q1".into() });
         true
     });
     rt.frame(0.016);
-    assert!(
-        present(&rt, "rail-chat-q1"),
-        "a tab close is not the host's answer"
-    );
-    assert_eq!(
-        rt.state.rail.deleting.get("q1"),
-        Some(&1),
-        "the delete is still pending"
-    );
+    assert!(present(&rt, "rail-chat-q1"), "a tab close is not the host's answer");
+    assert_eq!(rt.state.rail.deleting.get("q1"), Some(&1), "the delete is still pending");
     rt.update_if(|s, _| {
-        let refused = troupe_protocol::ws::WsError {
-            code: "FAILED".into(),
-            message: "disk full".into(),
-            details: None,
-        };
-        s.apply(client::ws::Output::Reply {
-            call,
-            result: Err(refused),
-        });
+        let refused = troupe_protocol::ws::WsError { code: "FAILED".into(), message: "disk full".into(), details: None };
+        s.apply(client::ws::Output::Reply { call, result: Err(refused) });
         true
     });
     rt.frame(0.016);
-    assert!(
-        present(&rt, "rail-chat-q1"),
-        "the refused delete keeps the row to retry from"
-    );
+    assert!(present(&rt, "rail-chat-q1"), "the refused delete keeps the row to retry from");
     assert!(rt.state.rail.deleting.is_empty());
 }

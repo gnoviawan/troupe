@@ -232,24 +232,12 @@ fn a_closed_reload_toast_does_not_block_the_next_change() {
     );
     s.now = 20.0;
     s.apply(delta(&["/w/alpha/a.rs"]));
-    let id = s
-        .toasts
-        .visible()
-        .iter()
-        .find(|t| t.title == "File changed externally")
-        .expect("toast")
-        .id;
+    let id = s.toasts.visible().iter().find(|t| t.title == "File changed externally").expect("toast").id;
     s.toasts.dismiss(id);
     s.sweep_fs_reloads();
     s.now = 30.0;
     s.apply(delta(&["/w/alpha/a.rs"]));
-    assert!(
-        s.toasts
-            .visible()
-            .iter()
-            .any(|t| t.title == "File changed externally"),
-        "a later change toasts again"
-    );
+    assert!(s.toasts.visible().iter().any(|t| t.title == "File changed externally"), "a later change toasts again");
 }
 
 #[test]
@@ -382,13 +370,7 @@ fn a_watch_that_keeps_ending_stops_after_three_rearms() {
     }
     s.apply(ended());
     let count = |s: &State| {
-        s.sync
-            .sent
-            .iter()
-            .filter(
-                |c| matches!(c, Command::Watch { watch: WsWatchName::Fs, scope } if scope == "p-a"),
-            )
-            .count()
+        s.sync.sent.iter().filter(|c| matches!(c, Command::Watch { watch: WsWatchName::Fs, scope } if scope == "p-a")).count()
     };
     let stopped = count(&s);
     assert_eq!(stopped, 4, "the first watch plus three re-arms");
@@ -398,11 +380,7 @@ fn a_watch_that_keeps_ending_stops_after_three_rearms() {
     assert_eq!(count(&s), stopped, "giving up stays given up");
     activate(&mut s, "p-b", "/w/beta");
     s.sync_fs_watch();
-    assert!(
-        s.sync.sent.iter().any(
-            |c| matches!(c, Command::Watch { watch: WsWatchName::Fs, scope } if scope == "p-b")
-        )
-    );
+    assert!(s.sync.sent.iter().any(|c| matches!(c, Command::Watch { watch: WsWatchName::Fs, scope } if scope == "p-b")));
 }
 
 #[test]
@@ -426,10 +404,7 @@ fn a_backslash_path_matches_the_open_folder_and_the_editor() {
         Some(Listing::Failed(_))
     ));
     assert!(
-        matches!(
-            s.explorer.tree.listings.get("/w/alpha"),
-            Some(Listing::Failed(_))
-        ),
+        matches!(s.explorer.tree.listings.get("/w/alpha"), Some(Listing::Failed(_))),
         "a.rs sits in the root"
     );
 }

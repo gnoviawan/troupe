@@ -43,10 +43,7 @@ struct Feed {
 
 impl Feed {
     fn new(shared: Shared) -> Feed {
-        Feed {
-            shared,
-            next_own: OWN_CALLS,
-        }
+        Feed { shared, next_own: OWN_CALLS }
     }
 
     fn cells(&self, id: &str) -> Option<Cells> {
@@ -59,14 +56,11 @@ impl Feed {
         let cells = self.cells(id)?;
         let mut replies = Vec::new();
         if reset && let Ok(mut term) = cells.lock() {
-            let (cols, rows, scrollback) =
-                (term.cols() as u16, term.rows() as u16, term.scrollback());
+            let (cols, rows, scrollback) = (term.cols() as u16, term.rows() as u16, term.scrollback());
             *term = Term::with_scrollback(cols, rows, scrollback);
         }
         for slice in bytes.chunks(16 * 1024) {
-            let Ok(mut term) = cells.lock() else {
-                return None;
-            };
+            let Ok(mut term) = cells.lock() else { return None };
             term.advance(slice);
             replies.extend(term.take_replies());
         }
@@ -87,20 +81,10 @@ impl Feed {
     /// rest to the app. Replies to the link's own calls are dropped.
     fn output(&mut self, output: Output, events: &mut Vec<TermEvent>, writes: &mut Vec<Command>) {
         let (id, reset, bytes) = match output {
-            Output::Data {
-                terminal_id, bytes, ..
-            } => (terminal_id, false, bytes),
-            Output::Replay {
-                terminal_id,
-                reset,
-                mut bytes,
-                gap,
-                ..
-            } => {
+            Output::Data { terminal_id, bytes, .. } => (terminal_id, false, bytes),
+            Output::Replay { terminal_id, reset, mut bytes, gap, .. } => {
                 if gap {
-                    log::info!(
-                        "[term] {terminal_id} replay lost output; the screen may be incomplete"
-                    );
+                    log::info!("[term] {terminal_id} replay lost output; the screen may be incomplete");
                     bytes.extend_from_slice(GAP_MARKER.as_bytes());
                 }
                 (terminal_id, reset, bytes)
@@ -116,10 +100,7 @@ impl Feed {
         if let Some(write) = self.absorb(&id, reset, &bytes) {
             writes.push(write);
         }
-        if !events
-            .iter()
-            .any(|e| matches!(e, TermEvent::Changed(c) if *c == id))
-        {
+        if !events.iter().any(|e| matches!(e, TermEvent::Changed(c) if *c == id)) {
             events.push(TermEvent::Changed(id));
         }
     }
@@ -186,11 +167,7 @@ mod imp {
                     }
                 })
                 .expect("spawn the /terminal/ws thread");
-            TermHost {
-                commands,
-                events,
-                shared,
-            }
+            TermHost { commands, events, shared }
         }
 
         pub fn send(&mut self, command: Command) {
@@ -258,10 +235,7 @@ mod imp {
             let notify = wake.clone();
             let shared = Shared::default();
             TermHost {
-                driver: WebDriver::new(
-                    terminal::TerminalClient::new(config),
-                    Rc::new(move || notify()),
-                ),
+                driver: WebDriver::new(terminal::TerminalClient::new(config), Rc::new(move || notify())),
                 queued: Vec::new(),
                 started: false,
                 wake,
@@ -292,18 +266,14 @@ mod imp {
             self.backlog.extend(outputs);
             let (mut events, mut writes, mut spent) = (Vec::new(), Vec::new(), 0);
             while spent < BUDGET || self.backlog_bytes > MAX_BACKLOG {
-                let Some(output) = self.backlog.pop_front() else {
-                    break;
-                };
+                let Some(output) = self.backlog.pop_front() else { break };
                 let len = output_len(&output);
                 spent += len;
                 self.backlog_bytes -= len;
                 self.feed.output(output, &mut events, &mut writes);
             }
             if spent > BUDGET {
-                log::debug!(
-                    "[term] parsed {spent} bytes this frame to keep the backlog under {MAX_BACKLOG}"
-                );
+                log::debug!("[term] parsed {spent} bytes this frame to keep the backlog under {MAX_BACKLOG}");
             }
             for write in writes {
                 self.send(write);
@@ -328,9 +298,7 @@ mod imp {
         fn arm(&mut self, now: f64) {
             use wasm_bindgen::JsCast;
             use wasm_bindgen::closure::Closure;
-            let Some(due) = self.driver.next_wake() else {
-                return;
-            };
+            let Some(due) = self.driver.next_wake() else { return };
             if self.armed.is_some_and(|armed| armed <= due && armed > now) {
                 return;
             }
@@ -339,8 +307,7 @@ mod imp {
             let ms = ((due - now).max(0.0) * 1000.0).ceil() as i32 + 1;
             let fire = Closure::once_into_js(move || wake());
             if let Some(window) = web_sys::window()
-                && let Err(e) = window
-                    .set_timeout_with_callback_and_timeout_and_arguments_0(fire.unchecked_ref(), ms)
+                && let Err(e) = window.set_timeout_with_callback_and_timeout_and_arguments_0(fire.unchecked_ref(), ms)
             {
                 log::warn!("[term] setTimeout failed: {e:?}");
             }
@@ -351,12 +318,8 @@ mod imp {
 /// The cells of terminal `id`, made at `cols` x `rows` with `scrollback` lines the first time.
 /// A later open keeps the buffer the terminal already has.
 fn open(shared: &Shared, id: &str, cols: u16, rows: u16, scrollback: usize) -> Cells {
-    let mut map = shared
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    map.entry(id.to_owned())
-        .or_insert_with(|| Arc::new(Mutex::new(Term::with_scrollback(cols, rows, scrollback))))
-        .clone()
+    let mut map = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    map.entry(id.to_owned()).or_insert_with(|| Arc::new(Mutex::new(Term::with_scrollback(cols, rows, scrollback)))).clone()
 }
 
 #[cfg(test)]

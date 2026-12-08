@@ -76,10 +76,7 @@ impl State {
         if self.automatic_checks_on() == on {
             return;
         }
-        log::info!(
-            "[updater] automatic checks {}",
-            if on { "on" } else { "off" }
-        );
+        log::info!("[updater] automatic checks {}", if on { "on" } else { "off" });
         self.set_setting("autoUpdateEnabled", json!(on));
         if on {
             self.updater_auto_check();
@@ -98,10 +95,7 @@ impl State {
     }
 
     fn updater_busy(&self) -> bool {
-        matches!(
-            self.updater.phase,
-            Phase::Checking | Phase::Downloading { .. }
-        )
+        matches!(self.updater.phase, Phase::Checking | Phase::Downloading { .. })
     }
 
     /// Check for updates (the card's button, Help > Check for Updates, the start). Off skips it.
@@ -109,12 +103,7 @@ impl State {
         let Some(manifest) = self.update_channel().manifest() else {
             log::info!("[updater] checks are off; skipped");
             if from_menu {
-                self.toasts.push(
-                    self.now,
-                    ToastKind::Info,
-                    "Update checks are off",
-                    Some("Pick a release channel in Settings, About."),
-                );
+                self.toasts.push(self.now, ToastKind::Info, "Update checks are off", Some("Pick a release channel in Settings, About."));
             }
             return;
         };
@@ -137,10 +126,7 @@ impl State {
         let (Some(hooks), Phase::Available { version }) = (hooks(), &self.updater.phase) else {
             return;
         };
-        self.updater.phase = Phase::Downloading {
-            version: version.clone(),
-            percent: 0,
-        };
+        self.updater.phase = Phase::Downloading { version: version.clone(), percent: 0 };
         (hooks.download)();
     }
 
@@ -178,17 +164,7 @@ impl State {
     /// its answer in a toast, and a found update is always announced.
     pub fn updater_report(&mut self, phase: Phase) {
         let check_ended = matches!(self.updater.phase, Phase::Checking);
-        if check_ended
-            && matches!(
-                phase,
-                Phase::UpToDate
-                    | Phase::Available { .. }
-                    | Phase::Failed {
-                        step: Step::Check,
-                        ..
-                    }
-            )
-        {
+        if check_ended && matches!(phase, Phase::UpToDate | Phase::Available { .. } | Phase::Failed { step: Step::Check, .. }) {
             self.updater.last_checked = Some(crate::ids::now_ms());
         }
         if let Phase::Available { version } | Phase::Ready { version } = &phase {

@@ -100,37 +100,20 @@ impl LinkScan {
     /// Records the bare links of one rendered message. A repeated call with the
     /// same id, text and streaming state is a cache hit and parses nothing, but
     /// still reports the message's links as currently rendered.
-    pub(crate) fn scan_message(
-        &mut self,
-        session: &str,
-        message: &ChatMessage,
-        visible: bool,
-    ) -> Vec<String> {
+    pub(crate) fn scan_message(&mut self, session: &str, message: &ChatMessage, visible: bool) -> Vec<String> {
         let text = message_text(message);
         let version = content_version(&text, message.streaming);
         let key = (session.to_owned(), message.id.clone());
-        let urls = if self
-            .entries
-            .get(&key)
-            .is_some_and(|entry| entry.version == version)
-        {
+        let urls = if self.entries.get(&key).is_some_and(|entry| entry.version == version) {
             self.entries[&key].urls.clone()
         } else {
             let mut urls = BTreeSet::new();
             message_urls(message, &text, &mut urls);
             #[cfg(test)]
-            if matches!(message.role, Role::User)
-                || matches!(message.role, Role::Agent if !message.streaming)
-            {
+            if matches!(message.role, Role::User) || matches!(message.role, Role::Agent if !message.streaming) {
                 self.parsed += 1;
             }
-            self.entries.insert(
-                key.clone(),
-                ScanEntry {
-                    version,
-                    urls: urls.clone(),
-                },
-            );
+            self.entries.insert(key.clone(), ScanEntry { version, urls: urls.clone() });
             urls
         };
         if visible {
@@ -155,10 +138,7 @@ impl LinkScan {
         let entered = now.difference(&self.active).cloned().collect();
         if self.reports == 0 {
             self.active.extend(now.iter().cloned());
-            return RenderedLinks {
-                entered,
-                left: BTreeSet::new(),
-            };
+            return RenderedLinks { entered, left: BTreeSet::new() };
         }
         self.reports = 0;
         let keys = std::mem::take(&mut self.rendered_keys);
@@ -234,11 +214,7 @@ impl State {
                     cache.release_attempt(&old);
                 }
             }
-            if connected {
-                cache.start_queued(MAX_INFLIGHT)
-            } else {
-                Vec::new()
-            }
+            if connected { cache.start_queued(MAX_INFLIGHT) } else { Vec::new() }
         };
         self.send_link_previews(sends);
     }

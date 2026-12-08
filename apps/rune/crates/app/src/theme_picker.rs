@@ -3,10 +3,10 @@
 //! window; Return or a press applies it to `settings/app` (`colorTheme`, `appearanceMode`);
 //! Escape, the ✕ or a press outside put the saved theme back.
 
+use ui::overlay::ModalSurface;
 use rune::{El, TextEdit, col, el, icon, row, text, text_input};
 use serde_json::Value;
 use theme::Tokens;
-use ui::overlay::ModalSurface;
 use ui::shell::COLLAPSED_RAIL;
 use ui::type_::sans;
 

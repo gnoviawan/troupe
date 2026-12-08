@@ -6,9 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use model::selector::{SupportedEntry, resolve_catalog_entries};
-use model::settings::agents::{
-    self as rules, CheckReason, CtaStatus, Origin, Registry, Step, ToastTone, Updates,
-};
+use model::settings::agents::{self as rules, CheckReason, CtaStatus, Origin, Registry, Step, ToastTone, Updates};
 use rune::{El, TextEdit, col, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
@@ -82,10 +80,7 @@ fn glyph(name: &str) -> &'static rune::Icon {
 impl State {
     /// The rows: the host catalog over the saved configs.
     pub(crate) fn agent_entries(&self) -> Vec<SupportedEntry> {
-        resolve_catalog_entries(
-            self.composer.selector.acp_catalog.as_ref(),
-            &self.stored_configs(),
-        )
+        resolve_catalog_entries(self.composer.selector.acp_catalog.as_ref(), &self.stored_configs())
     }
 
     pub(crate) fn raw_agents(&self) -> Vec<Value> {
@@ -105,8 +100,7 @@ impl State {
     /// reads go first.
     pub(crate) fn agents_link_live(&mut self) {
         let soon = self.now + FIRST_CHECK_DELAY_S;
-        self.agents_ui.next_check =
-            Some(self.agents_ui.next_check.map_or(soon, |due| due.min(soon)));
+        self.agents_ui.next_check = Some(self.agents_ui.next_check.map_or(soon, |due| due.min(soon)));
     }
 
     /// The daily background check; returns when it is next due.
@@ -117,8 +111,7 @@ impl State {
         }
         let ui = &mut self.agents_ui;
         ui.next_check = Some(now + rules::CHECK_INTERVAL_S);
-        let allowed =
-            rules::background_check_allowed_at(ui.checked_at, ui.attempted_at, ui.failures);
+        let allowed = rules::background_check_allowed_at(ui.checked_at, ui.attempted_at, ui.failures);
         if now >= allowed {
             self.agents_check(CheckReason::Background);
         } else if ui.failures > 0 {
@@ -138,21 +131,11 @@ impl State {
                 self.agents_ui.attempted_at = Some(self.now);
             }
         }
-        self.agents_ui
-            .next_check
-            .get_or_insert(self.now + rules::CHECK_INTERVAL_S);
-        self.call(
-            WsRequestType::FetchAcpRegistrySnapshot,
-            json!({ "reason": reason.wire() }),
-            Pending::Agents(AgentsCall::Snapshot(reason)),
-        );
+        self.agents_ui.next_check.get_or_insert(self.now + rules::CHECK_INTERVAL_S);
+        self.call(WsRequestType::FetchAcpRegistrySnapshot, json!({ "reason": reason.wire() }), Pending::Agents(AgentsCall::Snapshot(reason)));
     }
 
-    pub(crate) fn agents_answered(
-        &mut self,
-        call: AgentsCall,
-        result: Result<Option<Value>, WsError>,
-    ) {
+    pub(crate) fn agents_answered(&mut self, call: AgentsCall, result: Result<Option<Value>, WsError>) {
         match call {
             AgentsCall::Snapshot(reason) => self.agents_snapshot(reason, result),
             AgentsCall::OptIn(config_id) => {
@@ -183,14 +166,10 @@ impl State {
             Ok(snapshot) => snapshot.unwrap_or_default(),
             Err(e) => {
                 if reason == CheckReason::Manual {
-                    self.toasts
-                        .push(self.now, ToastKind::Error, e.message, None);
+                    self.toasts.push(self.now, ToastKind::Error, e.message, None);
                 } else {
                     self.agents_ui.failures = self.agents_ui.failures.saturating_add(1);
-                    log::warn!(
-                        "[useAcpUpdateChecks] Background registry update check failed: {}",
-                        e.message
-                    );
+                    log::warn!("[useAcpUpdateChecks] Background registry update check failed: {}", e.message);
                 }
                 return;
             }
@@ -201,15 +180,13 @@ impl State {
             self.agents_ui.failures = 0;
             return;
         }
-        let (tone, title, description) =
-            rules::check_toast(summary.as_ref(), crate::mcp_catalog::local_time);
+        let (tone, title, description) = rules::check_toast(summary.as_ref(), crate::mcp_catalog::local_time);
         let kind = match tone {
             ToastTone::Success => ToastKind::Success,
             ToastTone::Warning => ToastKind::Warning,
             ToastTone::Error => ToastKind::Error,
         };
-        self.toasts
-            .push(self.now, kind, title, description.as_deref());
+        self.toasts.push(self.now, kind, title, description.as_deref());
     }
 
     // ----- updates -----
@@ -219,31 +196,12 @@ impl State {
     pub(crate) fn agents_update(&mut self, config_id: &str, origin: Origin) {
         let entries = self.agent_entries();
         let drift = self.agents_drift(&entries);
-        let Some(update) = drift.updates.get(config_id) else {
-            return;
-        };
-        let Some(agent) = self
-            .agents_ui
-            .registry
-            .target()
-            .iter()
-            .find(|a| a.id == update.agent_id)
-            .cloned()
-        else {
-            return;
-        };
-        let existing = self
-            .composer
-            .agents
-            .iter()
-            .find(|a| a.id == config_id)
-            .map(|a| a.raw.clone());
+        let Some(update) = drift.updates.get(config_id) else { return };
+        let Some(agent) = self.agents_ui.registry.target().iter().find(|a| a.id == update.agent_id).cloned() else { return };
+        let existing = self.composer.agents.iter().find(|a| a.id == config_id).map(|a| a.raw.clone());
         let opted_in = self.agents_ui.registry.active_remote;
         log::info!("[agents] updating {} to {}", agent.id, agent.version);
-        let step =
-            self.agents_ui
-                .updates
-                .start(config_id, agent, existing.as_ref(), opted_in, origin);
+        let step = self.agents_ui.updates.start(config_id, agent, existing.as_ref(), opted_in, origin);
         self.agents_run(step);
     }
 
@@ -251,8 +209,7 @@ impl State {
     /// catalog refresh lands, the row still reports the old version.
     fn agents_drift(&self, entries: &[SupportedEntry]) -> rules::Drift {
         let acp = &self.chat.acp;
-        rules::drift(&self.agents_ui.registry, entries)
-            .without_applied(|id| acp.pending_restart_version(id).map(str::to_owned))
+        rules::drift(&self.agents_ui.registry, entries).without_applied(|id| acp.pending_restart_version(id).map(str::to_owned))
     }
 
     fn agents_run(&mut self, step: Option<Step>) {
@@ -263,69 +220,33 @@ impl State {
                     let step = self.agents_ui.updates.opted_in(&config_id, Err(message));
                     return self.agents_run(step);
                 }
-                self.call(
-                    WsRequestType::SetCatalogOptIn,
-                    json!({ "enabled": true }),
-                    Pending::Agents(AgentsCall::OptIn(config_id)),
-                );
+                self.call(WsRequestType::SetCatalogOptIn, json!({ "enabled": true }), Pending::Agents(AgentsCall::OptIn(config_id)));
             }
             Step::ReadCatalog => self.refresh_acp_catalog(),
-            Step::Install {
-                config_id,
-                agent_id,
-            } => {
-                self.command(
-                    WsRequestType::InstallAcpAgent,
-                    json!({ "agentId": agent_id }),
-                    Pending::Agents(AgentsCall::Install(config_id)),
-                );
+            Step::Install { config_id, agent_id } => {
+                self.command(WsRequestType::InstallAcpAgent, json!({ "agentId": agent_id }), Pending::Agents(AgentsCall::Install(config_id)));
             }
             Step::Save(patch) => {
                 // Onto the config as saved now: a change made while the run went stays, and a
                 // config removed meanwhile is not re-added.
                 let id = patch.config_id.clone();
                 let agents = self.raw_agents();
-                let current = agents
-                    .iter()
-                    .find(|a| a.get("id").and_then(Value::as_str) == Some(id.as_str()));
+                let current = agents.iter().find(|a| a.get("id").and_then(Value::as_str) == Some(id.as_str()));
                 let Some(config) = patch.apply(current) else {
-                    let step = self.agents_ui.updates.saved(
-                        &id,
-                        Err("The agent was removed before its update was saved.".to_owned()),
-                    );
+                    let step = self.agents_ui.updates.saved(&id, Err("The agent was removed before its update was saved.".to_owned()));
                     return self.agents_run(step);
                 };
                 let next = rules::upsert(&agents, config);
                 self.agents_save(Save::Update(id), next);
             }
-            Step::Applied {
-                config_id,
-                version,
-                name,
-                origin,
-            } => {
-                self.acp_step(model::acp::Event::AgentUpdateApplied(
-                    config_id,
-                    version.clone(),
-                ));
+            Step::Applied { config_id, version, name, origin } => {
+                self.acp_step(model::acp::Event::AgentUpdateApplied(config_id, version.clone()));
                 self.refresh_acp_catalog();
-                self.toasts.push(
-                    self.now,
-                    ToastKind::Success,
-                    rules::applied_text(origin, &name, &version),
-                    None,
-                );
+                self.toasts.push(self.now, ToastKind::Success, rules::applied_text(origin, &name, &version), None);
             }
-            Step::Failed {
-                config_id,
-                name,
-                message,
-                origin,
-            } => {
+            Step::Failed { config_id, name, message, origin } => {
                 if origin == Origin::Launcher {
-                    log::error!(
-                        "[agentLauncher.updateSelectedAgent] Update failed for {config_id}: {message}"
-                    );
+                    log::error!("[agentLauncher.updateSelectedAgent] Update failed for {config_id}: {message}");
                 } else {
                     log::warn!("[agents] the update of {name} failed: {message}");
                 }
@@ -381,12 +302,7 @@ impl State {
     fn agents_settle(&mut self, save: Save, result: Result<(), String>) {
         if let Save::Custom { name } = &save {
             if result.is_ok() {
-                self.toasts.push(
-                    self.now,
-                    ToastKind::Success,
-                    format!("Agent \"{name}\" saved"),
-                    None,
-                );
+                self.toasts.push(self.now, ToastKind::Success, format!("Agent \"{name}\" saved"), None);
             }
             self.custom_agent_saved(result);
             return;
@@ -399,9 +315,7 @@ impl State {
                 return;
             }
             (Save::Path { name, .. }, Ok(())) => (Some(format!("{name} path updated")), None),
-            (Save::Clear { name, .. }, Ok(())) => {
-                (Some(format!("{name} custom path cleared")), None)
-            }
+            (Save::Clear { name, .. }, Ok(())) => (Some(format!("{name} custom path cleared")), None),
             (Save::Remove { name, .. }, Ok(())) => (Some(format!("{name} removed")), None),
             (_, Err(message)) => (None, Some(message.clone())),
         };
@@ -420,8 +334,7 @@ impl State {
             }
         }
         if let Some(message) = ok {
-            self.toasts
-                .push(self.now, ToastKind::Success, message, None);
+            self.toasts.push(self.now, ToastKind::Success, message, None);
         }
         if let Some(message) = failed {
             self.toasts.push(self.now, ToastKind::Error, message, None);
@@ -433,17 +346,9 @@ impl State {
     }
 
     fn agents_save_path(&mut self, entry_id: &str) {
-        let Some(entry) = self.agents_entry(entry_id) else {
-            return;
-        };
-        let Some(config) = entry.config.clone() else {
-            return;
-        };
-        let path = self
-            .agents_ui
-            .paths
-            .get(&config.id)
-            .map_or_else(|| config.command.clone(), |e| e.text.clone());
+        let Some(entry) = self.agents_entry(entry_id) else { return };
+        let Some(config) = entry.config.clone() else { return };
+        let path = self.agents_ui.paths.get(&config.id).map_or_else(|| config.command.clone(), |e| e.text.clone());
         let value = match rules::with_path(&config, &path) {
             Ok(value) => value,
             Err(message) => {
@@ -453,60 +358,31 @@ impl State {
         };
         self.agents_ui.busy.insert(config.id.clone());
         let next = rules::upsert(&self.raw_agents(), value);
-        self.agents_save(
-            Save::Path {
-                id: config.id,
-                name: entry.agent_name,
-            },
-            next,
-        );
+        self.agents_save(Save::Path { id: config.id, name: entry.agent_name }, next);
     }
 
     /// Clear saved path and Remove: the saved config goes, by its stored id.
     fn agents_delete(&mut self, id: &str, name: &str, remove: bool) {
         self.agents_ui.busy.insert(id.to_owned());
         let next = rules::without(&self.raw_agents(), id);
-        let save = if remove {
-            Save::Remove {
-                id: id.to_owned(),
-                name: name.to_owned(),
-            }
-        } else {
-            Save::Clear {
-                id: id.to_owned(),
-                name: name.to_owned(),
-            }
-        };
+        let save = if remove { Save::Remove { id: id.to_owned(), name: name.to_owned() } } else { Save::Clear { id: id.to_owned(), name: name.to_owned() } };
         self.agents_save(save, next);
     }
 
     fn agents_copy_json(&mut self, entry_id: &str, tx: &mut rune::Tx) {
-        let Some(entry) = self.agents_entry(entry_id) else {
-            return;
-        };
+        let Some(entry) = self.agents_entry(entry_id) else { return };
         let Some(config) = entry.config else {
-            self.toasts
-                .push(self.now, ToastKind::Error, "No saved config to copy.", None);
+            self.toasts.push(self.now, ToastKind::Error, "No saved config to copy.", None);
             return;
         };
         match rules::export_config(&config) {
             Ok(json) => {
                 tx.copy(json);
-                self.toasts.push(
-                    self.now,
-                    ToastKind::Success,
-                    format!("Copied {} config JSON", entry.agent_name),
-                    None,
-                );
+                self.toasts.push(self.now, ToastKind::Success, format!("Copied {} config JSON", entry.agent_name), None);
             }
             Err(_) => {
                 log::error!("[AcpAgentsSettings:copyJson] Failed to copy a custom agent config");
-                self.toasts.push(
-                    self.now,
-                    ToastKind::Error,
-                    "Failed to copy JSON to clipboard.",
-                    None,
-                );
+                self.toasts.push(self.now, ToastKind::Error, "Failed to copy JSON to clipboard.", None);
             }
         }
     }
@@ -515,32 +391,16 @@ impl State {
 
     /// `AgentUpdateCta` for the launcher's agent: Update, then Updating… while the run goes.
     /// The composer-first launcher has no Restart: its next Send starts the new version.
-    pub(crate) fn launcher_update_cta(
-        &self,
-        t: &'static Tokens,
-        host: &Host,
-        phone: bool,
-    ) -> Option<El> {
+    pub(crate) fn launcher_update_cta(&self, t: &'static Tokens, host: &Host, phone: bool) -> Option<El> {
         let Host::Launcher(_) = host else { return None };
         let picked = self.shown_agent_id(host)?;
         let entries = self.agent_entries();
-        let entry = entries
-            .iter()
-            .find(|e| e.config_id == picked || e.config.as_ref().is_some_and(|c| c.id == picked))?;
+        let entry = entries.iter().find(|e| e.config_id == picked || e.config.as_ref().is_some_and(|c| c.id == picked))?;
         let config_id = entry.config_id.clone();
-        let running = self
-            .agents_ui
-            .updates
-            .target(&config_id)
-            .map(|a| a.version.clone());
+        let running = self.agents_ui.updates.target(&config_id).map(|a| a.version.clone());
         let drift = self.agents_drift(&entries);
-        let version = running
-            .clone()
-            .or_else(|| drift.updates.get(&config_id).map(|u| u.to_version.clone()))?;
-        let name = entry
-            .config
-            .as_ref()
-            .map_or(entry.agent_name.as_str(), |c| c.name.as_str());
+        let version = running.clone().or_else(|| drift.updates.get(&config_id).map(|u| u.to_version.clone()))?;
+        let name = entry.config.as_ref().map_or(entry.agent_name.as_str(), |c| c.name.as_str());
         let status = CtaStatus::of(running.is_some(), false, false);
         Some(ui::chat::lifecycle::update_cta(
             t,
@@ -583,12 +443,7 @@ pub fn available(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
         .build(t)
         .key("add-custom-agent")
         .on_press(|s: &mut State| s.custom_agent_open());
-    let meta = ui
-        .registry
-        .last_checked_at
-        .as_deref()
-        .map(crate::mcp_catalog::local_time)
-        .and_then(|at| ui.registry.meta(&at));
+    let meta = ui.registry.last_checked_at.as_deref().map(crate::mcp_catalog::local_time).and_then(|at| ui.registry.meta(&at));
     let entries = s.agent_entries();
     let drift = s.agents_drift(&entries);
     let visible = rules::filter(&entries, &ui.filter.text);
@@ -604,14 +459,7 @@ pub fn available(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
     );
     let mut content = vec![field];
     if let Some(meta) = meta {
-        content.insert(
-            0,
-            text(meta)
-                .key("agents-meta")
-                .font(sans(12.0, 400.0, 16.0))
-                .color(t.colors.muted_foreground)
-                .wrap(),
-        );
+        content.insert(0, text(meta).key("agents-meta").font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground).wrap());
     }
     if visible.is_empty() {
         let clear = Button::new("Clear filter")
@@ -630,18 +478,11 @@ pub fn available(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
                 .py(32.0)
                 .radius(8.0)
                 .border(1.0, t.colors.border)
-                .child(
-                    text(format!("No agents match \"{}\".", ui.filter.text.trim()))
-                        .font(sans(12.0, 400.0, 16.0))
-                        .color(t.colors.muted_foreground),
-                )
+                .child(text(format!("No agents match \"{}\".", ui.filter.text.trim())).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground))
                 .child(clear),
         );
     } else {
-        let rows = visible
-            .into_iter()
-            .map(|e| agent_row(s, t, e, &drift, phone))
-            .collect();
+        let rows = visible.into_iter().map(|e| agent_row(s, t, e, &drift, phone)).collect();
         content.push(card(t, "agents-card", rows));
     }
     if let Some((id, name)) = ui.removing.clone() {
@@ -660,32 +501,14 @@ pub fn available(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
         .build(t, layer);
     }
     crate::settings_agents_custom::build(s, t, layer);
-    described(
-        t,
-        "settings-available-agents",
-        "Available agents",
-        "Installed coding agents and registry updates.",
-        vec![add, check],
-        content,
-    )
+    described(t, "settings-available-agents", "Available agents", "Installed coding agents and registry updates.", vec![add, check], content)
 }
 
 fn small(words: String, color: rune::Color, key: &str) -> El {
-    text(words)
-        .key(key.to_owned())
-        .font(sans(12.0, 400.0, 16.0))
-        .color(color)
-        .wrap()
-        .max_lines(2)
+    text(words).key(key.to_owned()).font(sans(12.0, 400.0, 16.0)).color(color).wrap().max_lines(2)
 }
 
-fn agent_row(
-    s: &State,
-    t: &'static Tokens,
-    entry: &SupportedEntry,
-    drift: &rules::Drift,
-    phone: bool,
-) -> El {
+fn agent_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, drift: &rules::Drift, phone: bool) -> El {
     let c = &t.colors;
     let catalog = s.composer.selector.acp_catalog.as_ref();
     let warm = rules::warm_state(&s.chat.acp, &entry.config_id);
@@ -699,90 +522,39 @@ fn agent_row(
         icon: entry.config.as_ref().and_then(|c| c.icon.clone()),
         definition_icon: None,
     };
-    let tile = row()
-        .key("icon")
-        .size(28.0, 28.0)
-        .center()
-        .radius(6.0)
-        .fill(c.muted)
-        .child(crate::agent_icons::view(s, t, &icon_data, 20.0));
-    let mut head = row()
-        .key("head")
-        .w_full()
-        .min_h(28.0)
-        .gap(8.0)
-        .items_center()
-        .child(
-            text(entry.agent_name.clone())
-                .font(sans(14.0, 500.0, 20.0))
-                .color(c.foreground)
-                .single_line()
-                .truncate()
-                .min_w(0.0),
-        );
+    let tile = row().key("icon").size(28.0, 28.0).center().radius(6.0).fill(c.muted).child(crate::agent_icons::view(s, t, &icon_data, 20.0));
+    let mut head = row().key("head").w_full().min_h(28.0).gap(8.0).items_center().child(
+        text(entry.agent_name.clone()).font(sans(14.0, 500.0, 20.0)).color(c.foreground).single_line().truncate().min_w(0.0),
+    );
     if !entry.version.is_empty() {
-        head = head.child(
-            text(format!("v{}", entry.version))
-                .font(mono(12.0, 400.0, 16.0))
-                .color(c.muted_foreground)
-                .single_line(),
-        );
+        head = head.child(text(format!("v{}", entry.version)).font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line());
     }
     let badge = |words: String, color: rune::Color, key: &str| {
-        row()
-            .key(key.to_owned())
-            .px(6.0)
-            .radius(4.0)
-            .fill(c.muted)
-            .child(
-                text(words)
-                    .font(mono(12.0, 400.0, 16.0))
-                    .color(color)
-                    .single_line(),
-            )
+        row().key(key.to_owned()).px(6.0).radius(4.0).fill(c.muted).child(text(words).font(mono(12.0, 400.0, 16.0)).color(color).single_line())
     };
     if let Some(u) = update {
-        head = head.child(badge(
-            format!("{} → {}", u.from_version, u.to_version),
-            c.connection,
-            "drift",
-        ));
+        head = head.child(badge(format!("{} → {}", u.from_version, u.to_version), c.connection, "drift"));
     } else if latest {
         head = head.child(badge("Latest".to_owned(), c.success, "latest"));
     }
-    head = head
-        .child(rune::el().key("spacer").grow(1.0))
-        .child(status_word(t, "status", tone(status_tone), label, pending));
+    head = head.child(rune::el().key("spacer").grow(1.0)).child(status_word(t, "status", tone(status_tone), label, pending));
     let running = s.agents_ui.updates.running(&entry.config_id);
     if let Some(u) = update.filter(|_| entry.config.is_some()) {
         let config_id = entry.config_id.clone();
         head = head.child(
-            Button::new(if running {
-                "Updating…".to_owned()
-            } else {
-                format!("Update to {}", u.to_version)
-            })
-            .variant(ButtonVariant::Outline)
-            .size(ButtonSize::Xs)
-            .disabled(running)
-            .build(t)
-            .key("update")
-            .label(format!("Update to {} ({})", u.to_version, entry.agent_name))
-            .on_press(move |s: &mut State| s.agents_update(&config_id, Origin::Settings)),
+            Button::new(if running { "Updating…".to_owned() } else { format!("Update to {}", u.to_version) })
+                .variant(ButtonVariant::Outline)
+                .size(ButtonSize::Xs)
+                .disabled(running)
+                .build(t)
+                .key("update")
+                .label(format!("Update to {} ({})", u.to_version, entry.agent_name))
+                .on_press(move |s: &mut State| s.agents_update(&config_id, Origin::Settings)),
         );
     }
-    let mut body = col()
-        .key("body")
-        .grow(1.0)
-        .min_w(0.0)
-        .items_stretch()
-        .child(head);
+    let mut body = col().key("body").grow(1.0).min_w(0.0).items_stretch().child(head);
     if !entry.description.is_empty() {
-        body = body.child(small(
-            entry.description.clone(),
-            c.muted_foreground,
-            "description",
-        ));
+        body = body.child(small(entry.description.clone(), c.muted_foreground, "description"));
     }
     if let Some(line) = rules::warning_line(entry, catalog) {
         body = body.child(small(line, c.warning, "warning").mt(4.0));
@@ -791,23 +563,12 @@ fn agent_row(
         body = body.child(path_editor(s, t, entry, phone));
     }
     if let Some(expected) = rules::manual_expected(entry, catalog) {
-        body = body.child(
-            text(expected)
-                .key("expected")
-                .font(mono(12.0, 400.0, 16.0))
-                .color(c.muted_foreground)
-                .wrap()
-                .mt(4.0),
-        );
+        body = body.child(text(expected).key("expected").font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap().mt(4.0));
     }
     if rules::is_custom(entry)
         && let Some(config) = &entry.config
     {
-        let (copy_id, id, name) = (
-            entry.id.clone(),
-            config.id.clone(),
-            entry.agent_name.clone(),
-        );
+        let (copy_id, id, name) = (entry.id.clone(), config.id.clone(), entry.agent_name.clone());
         let busy = s.agents_ui.busy.contains(&config.id);
         let copy = Button::new("Copy JSON")
             .variant(ButtonVariant::Ghost)
@@ -823,14 +584,7 @@ fn agent_row(
             .build(t)
             .key("remove")
             .on_press(move |s: &mut State| s.agents_ui.removing = Some((id.clone(), name.clone())));
-        body = body.child(
-            row()
-                .key("custom-actions")
-                .mt(6.0)
-                .gap(4.0)
-                .child(copy)
-                .child(remove),
-        );
+        body = body.child(row().key("custom-actions").mt(6.0).gap(4.0).child(copy).child(remove));
     }
     row()
         .key(format!("agent-row-{}", entry.id))
@@ -847,9 +601,7 @@ fn agent_row(
 
 /// `AgentPathEditor`: the binary's path, Save path and (for a registry agent) Clear saved path.
 fn path_editor(s: &State, t: &'static Tokens, entry: &SupportedEntry, phone: bool) -> El {
-    let Some(config) = entry.config.clone() else {
-        return rune::el();
-    };
+    let Some(config) = entry.config.clone() else { return rune::el() };
     let id = config.id.clone();
     let saving = s.agents_ui.busy.contains(&id);
     let fallback = TextEdit::new(&config.command);
@@ -862,12 +614,7 @@ fn path_editor(s: &State, t: &'static Tokens, entry: &SupportedEntry, phone: boo
         .build(t)
         .key("path-input")
         .h(if phone { 44.0 } else { 28.0 })
-        .on_edit(move |s: &mut State| {
-            s.agents_ui
-                .paths
-                .entry(lens_id.clone())
-                .or_insert_with(|| TextEdit::new(&command))
-        });
+        .on_edit(move |s: &mut State| s.agents_ui.paths.entry(lens_id.clone()).or_insert_with(|| TextEdit::new(&command)));
     let empty = edit.text.trim().is_empty();
     let entry_id = entry.id.clone();
     let save = Button::new("Save path")
@@ -876,11 +623,7 @@ fn path_editor(s: &State, t: &'static Tokens, entry: &SupportedEntry, phone: boo
         .build(t)
         .key("save-path")
         .on_press(move |s: &mut State| s.agents_save_path(&entry_id));
-    let mut actions = row()
-        .key("path-actions")
-        .gap(8.0)
-        .items_center()
-        .child(save);
+    let mut actions = row().key("path-actions").gap(8.0).items_center().child(save);
     if !rules::is_custom(entry) {
         let name = entry.agent_name.clone();
         actions = actions.child(
@@ -893,13 +636,7 @@ fn path_editor(s: &State, t: &'static Tokens, entry: &SupportedEntry, phone: boo
                 .on_press(move |s: &mut State| s.agents_delete(&id, &name, false)),
         );
     }
-    col()
-        .key("path-editor")
-        .mt(8.0)
-        .gap(8.0)
-        .items_stretch()
-        .child(input)
-        .child(actions)
+    col().key("path-editor").mt(8.0).gap(8.0).items_stretch().child(input).child(actions)
 }
 
 #[cfg(test)]

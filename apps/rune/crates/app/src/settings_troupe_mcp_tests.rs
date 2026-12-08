@@ -81,10 +81,7 @@ fn off_by_default_and_the_switch_turns_it_on() {
     assert!(says(&rt, "Let other AI apps use Troupe"));
     assert!(says(&rt, "Turn on Troupe MCP, then connect an AI."));
     assert!(says(&rt, "Off"));
-    assert!(says(
-        &rt,
-        "Turn on Troupe MCP to get the prompt for your AI."
-    ));
+    assert!(says(&rt, "Turn on Troupe MCP to get the prompt for your AI."));
     assert!(!says(&rt, "Connect yourself"), "no prompt while off");
     tap(&mut rt, "setting-troupe-mcp-enabled-switch");
     assert_eq!(
@@ -160,15 +157,10 @@ fn a_refused_change_turns_the_page_view_only() {
 fn a_failed_change_stays_on_screen_through_a_background_read() {
     let mut rt = open_page();
     answer(&mut rt, status(true, true, true, false));
-    rt.state
-        .troupe_mcp_update(json!({ "allowApprovals": true }));
+    rt.state.troupe_mcp_update(json!({ "allowApprovals": true }));
     rt.state.troupe_mcp_fetched(
         McpFetch::Change,
-        Err(HttpError::Refused {
-            code: "NOT_SAVED".into(),
-            message: "The change is on now but was not saved.".into(),
-            status: 200,
-        }),
+        Err(HttpError::Refused { code: "NOT_SAVED".into(), message: "The change is on now but was not saved.".into(), status: 200 }),
     );
     answer(&mut rt, status(true, true, true, false));
     assert!(says(&rt, "The change is on now but was not saved."));
@@ -181,11 +173,7 @@ fn a_read_that_allows_changes_again_lifts_the_view_only_latch() {
     rt.state.troupe_mcp_update(json!({ "enabled": false }));
     rt.state.troupe_mcp_fetched(
         McpFetch::Change,
-        Err(HttpError::Refused {
-            code: "FORBIDDEN".into(),
-            message: "view only".into(),
-            status: 200,
-        }),
+        Err(HttpError::Refused { code: "FORBIDDEN".into(), message: "view only".into(), status: 200 }),
     );
     assert!(rt.state.troupe_mcp.view_only());
     rt.state.troupe_mcp_reload();
@@ -204,11 +192,7 @@ fn a_read_sent_before_a_refused_change_keeps_the_view_only_latch() {
         rt.state.troupe_mcp_update(json!({ "enabled": false }));
         rt.state.troupe_mcp_fetched(
             McpFetch::Change,
-            Err(HttpError::Refused {
-                code: "FORBIDDEN".into(),
-                message: "view only".into(),
-                status: 200,
-            }),
+            Err(HttpError::Refused { code: "FORBIDDEN".into(), message: "view only".into(), status: 200 }),
         );
     };
     // A read goes out, then a change is refused while it is in flight.
@@ -219,21 +203,11 @@ fn a_read_sent_before_a_refused_change_keeps_the_view_only_latch() {
     // answers first, and lifts the latch.
     rt.state.troupe_mcp_reload();
     answer(&mut rt, status(true, true, true, false));
-    assert!(
-        !rt.state.troupe_mcp.view_only(),
-        "a read sent after the refusal lifts the latch"
-    );
+    assert!(!rt.state.troupe_mcp.view_only(), "a read sent after the refusal lifts the latch");
     // Refused again; the read sent before both refusals answers last.
     refuse(&mut rt);
-    reply(
-        &mut rt,
-        McpFetch::Read(older),
-        status(true, true, true, false),
-    );
-    assert!(
-        rt.state.troupe_mcp.view_only(),
-        "an older read does not lift the latch"
-    );
+    reply(&mut rt, McpFetch::Read(older), status(true, true, true, false));
+    assert!(rt.state.troupe_mcp.view_only(), "an older read does not lift the latch");
 }
 
 #[test]
@@ -242,10 +216,7 @@ fn settings_the_host_could_not_save_offer_save_again() {
     let mut unsaved = status(true, true, true, false);
     unsaved["notSaved"] = json!("disk full");
     answer(&mut rt, unsaved);
-    assert!(says(
-        &rt,
-        "were not saved, so they reset when Troupe restarts: disk full"
-    ));
+    assert!(says(&rt, "were not saved, so they reset when Troupe restarts: disk full"));
     tap(&mut rt, "troupe-mcp-save-again");
     assert_eq!(
         sent(&rt).last(),
@@ -257,15 +228,10 @@ fn settings_the_host_could_not_save_offer_save_again() {
 fn save_again_shows_next_to_the_error_of_a_change_that_was_not_saved() {
     let mut rt = open_page();
     answer(&mut rt, status(true, true, true, false));
-    rt.state
-        .troupe_mcp_update(json!({ "allowApprovals": true }));
+    rt.state.troupe_mcp_update(json!({ "allowApprovals": true }));
     rt.state.troupe_mcp_fetched(
         McpFetch::Change,
-        Err(HttpError::Refused {
-            code: "NOT_SAVED".into(),
-            message: "The change is on now but was not saved.".into(),
-            status: 200,
-        }),
+        Err(HttpError::Refused { code: "NOT_SAVED".into(), message: "The change is on now but was not saved.".into(), status: 200 }),
     );
     let mut unsaved = status(true, true, true, false);
     unsaved["allowApprovals"] = json!(true);
@@ -315,11 +281,7 @@ fn the_shown_page_reads_again_every_five_seconds_and_a_hidden_one_does_not() {
     rt.state.now = due;
     let next = rt.state.troupe_mcp_tick(due);
     assert_eq!(reads(&rt), first + 1);
-    assert_eq!(
-        next,
-        Some(due + model::settings::troupe_mcp::REFRESH_SECS),
-        "the next read is five seconds on"
-    );
+    assert_eq!(next, Some(due + model::settings::troupe_mcp::REFRESH_SECS), "the next read is five seconds on");
 
     tap(&mut rt, "page-about");
     let later = rt.state.troupe_mcp.next_read.expect("due") + 10.0;

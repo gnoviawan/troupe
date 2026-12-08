@@ -28,26 +28,13 @@ pub const NEW_WORKTREE: &str = "new-worktree";
 #[derive(Clone, Debug, PartialEq)]
 pub enum WorktreeFetch {
     /// `GET /worktree/branches` for one opening of the dialog.
-    Branches {
-        project: String,
-        request: u64,
-        root: String,
-    },
+    Branches { project: String, request: u64, root: String },
     /// The streamed `POST /worktree/create` of a progress op.
     Create { progress: String },
     /// `POST /worktree/create-symlinks` after the dialog's create; the terminal opens after it.
-    Symlinks {
-        name: String,
-        branch: String,
-        project: String,
-        path: String,
-    },
+    Symlinks { name: String, branch: String, project: String, path: String },
     /// `POST /worktree/list` re-listing a project's worktrees; only the latest read applies.
-    List {
-        project: String,
-        root: String,
-        request: u64,
-    },
+    List { project: String, root: String, request: u64 },
     /// `/worktree/resolve-base-branch` for a launcher's New worktree.
     BaseInfo { project: String },
     /// `/worktree/branches` for a launcher's base picker.
@@ -202,12 +189,7 @@ impl State {
             return;
         };
         // The project's create still running keeps its dialog: reopening shows it.
-        if self
-            .worktrees
-            .dialog
-            .as_ref()
-            .is_some_and(|d| d.creating.is_some() && d.project == project)
-        {
+        if self.worktrees.dialog.as_ref().is_some_and(|d| d.creating.is_some() && d.project == project) {
             self.overlays.open(NEW_WORKTREE);
             return;
         }
@@ -231,35 +213,14 @@ impl State {
     pub(crate) fn fetch_dialog_branches(&mut self) {
         self.worktrees.branch_reads += 1;
         let request = self.worktrees.branch_reads;
-        let Some(d) = &mut self.worktrees.dialog else {
-            return;
-        };
-        let Some(path) = self
-            .projects
-            .store
-            .projects
-            .iter()
-            .find(|p| p.id == d.project)
-            .and_then(|p| p.path.clone())
-        else {
-            return;
-        };
+        let Some(d) = &mut self.worktrees.dialog else { return };
+        let Some(path) = self.projects.store.projects.iter().find(|p| p.id == d.project).and_then(|p| p.path.clone()) else { return };
         d.branches_request = request;
         d.branches_loading = true;
         d.branches_failed = false;
         let project = d.project.clone();
-        let http = HttpRequest::get(&format!(
-            "/worktree/branches?projectPath={}",
-            ui::composer::encode_query(&path)
-        ));
-        self.worktree_request(
-            http,
-            WorktreeFetch::Branches {
-                project,
-                request,
-                root: path,
-            },
-        );
+        let http = HttpRequest::get(&format!("/worktree/branches?projectPath={}", ui::composer::encode_query(&path)));
+        self.worktree_request(http, WorktreeFetch::Branches { project, request, root: path });
     }
 
     /// The `worktreeCreate` key: the dialog for the active project when it is a git repo.
@@ -321,23 +282,14 @@ impl State {
     pub(crate) fn reconcile_worktrees_at(&mut self, project: &str, root: String) {
         self.worktrees.list_seq += 1;
         let request = self.worktrees.list_seq;
-        self.worktrees
-            .list_reads
-            .insert(project.to_owned(), request);
+        self.worktrees.list_reads.insert(project.to_owned(), request);
         let http = HttpRequest {
             method: Method::Post,
             path: "/worktree/list".into(),
             body: Some(json!({ "projectPath": root })),
             command_id: None,
         };
-        self.worktree_request(
-            http,
-            WorktreeFetch::List {
-                project: project.to_owned(),
-                root,
-                request,
-            },
-        );
+        self.worktree_request(http, WorktreeFetch::List { project: project.to_owned(), root, request });
     }
 
     /// The name follows the branch while it is empty (`NewWorktreeModal`'s auto-fill effect).
@@ -386,15 +338,9 @@ impl State {
         }
         let request = form.request(project.path.as_deref().unwrap_or_default());
         let progress = crate::ids::uuid();
-        self.worktrees
-            .ops
-            .insert(progress.clone(), Op::begin(Some(request.branch.clone())));
-        self.worktrees.dialog_create = Some(DialogCreate {
-            progress: progress.clone(),
-            project: project.id.clone(),
-            symlinks,
-            root: request.project_path.clone(),
-        });
+        self.worktrees.ops.insert(progress.clone(), Op::begin(Some(request.branch.clone())));
+        self.worktrees.dialog_create =
+            Some(DialogCreate { progress: progress.clone(), project: project.id.clone(), symlinks, root: request.project_path.clone() });
         self.worktree_dialog(|d| {
             d.creating = Some(progress.clone());
             d.error = None;
@@ -406,10 +352,7 @@ impl State {
             body: Some(request.body(&progress)),
             command_id: Some(crate::ids::uuid()),
         };
-        log::info!(
-            "[worktree] create start (new branch: {})",
-            request.is_new_branch
-        );
+        log::info!("[worktree] create start (new branch: {})", request.is_new_branch);
         self.worktree_stream(http, WorktreeFetch::Create { progress });
     }
 
@@ -428,63 +371,35 @@ impl State {
         }
     }
 
-    pub(crate) fn worktree_replied(
-        &mut self,
-        tag: WorktreeFetch,
-        result: Result<Value, HttpError>,
-    ) {
+    pub(crate) fn worktree_replied(&mut self, tag: WorktreeFetch, result: Result<Value, HttpError>) {
         match tag {
-            WorktreeFetch::Branches {
-                project,
-                request,
-                root,
-            } => {
+            WorktreeFetch::Branches { project, request, root } => {
                 // A reply for a folder the project no longer has is dropped.
-                if self.project_by_id(&project).and_then(|p| p.path.as_deref())
-                    == Some(root.as_str())
-                {
+                if self.project_by_id(&project).and_then(|p| p.path.as_deref()) == Some(root.as_str()) {
                     self.worktree_branches(&project, request, result);
                 }
             }
             WorktreeFetch::Create { progress } => self.worktree_created(&progress, result),
-            WorktreeFetch::Symlinks {
-                name,
-                branch,
-                project,
-                path,
-            } => {
+            WorktreeFetch::Symlinks { name, branch, project, path } => {
                 self.worktree_symlinked(&name, &branch, result);
                 self.open_worktree_terminal(&project, path);
             }
-            WorktreeFetch::List {
-                project,
-                root,
-                request,
-            } => {
+            WorktreeFetch::List { project, root, request } => {
                 if self.worktrees.list_reads.get(&project) == Some(&request) {
                     self.worktrees_listed(&project, &root, result);
                 }
             }
             WorktreeFetch::BaseInfo { project } => self.base_info_replied(&project, result),
-            WorktreeFetch::LaunchBranches { project } => {
-                self.launch_branches_replied(&project, result)
-            }
+            WorktreeFetch::LaunchBranches { project } => self.launch_branches_replied(&project, result),
             WorktreeFetch::Include { progress } => self.launch_include_copied(&progress, result),
-            WorktreeFetch::Remove { project, path } => {
-                self.launch_worktree_removed(&project, &path, result)
-            }
+            WorktreeFetch::Remove { project, path } => self.launch_worktree_removed(&project, &path, result),
             WorktreeFetch::SwitcherSymlinks => self.switcher_symlinked(result),
             WorktreeFetch::HandoffBase => self.github_handoff_base(result),
         }
     }
 
     fn worktree_branches(&mut self, project: &str, request: u64, result: Result<Value, HttpError>) {
-        let Some(d) = self
-            .worktrees
-            .dialog
-            .as_mut()
-            .filter(|d| d.project == project && d.branches_request == request)
-        else {
+        let Some(d) = self.worktrees.dialog.as_mut().filter(|d| d.project == project && d.branches_request == request) else {
             return;
         };
         d.branches_loading = false;
@@ -518,21 +433,12 @@ impl State {
         self.worktrees.ops.remove(progress);
         self.worktrees.collapsed.remove(progress);
         // Only the dialog's create holds the lock; any other reply leaves it.
-        let Some(job) = self
-            .worktrees
-            .dialog_create
-            .take_if(|c| c.progress == progress)
-        else {
+        let Some(job) = self.worktrees.dialog_create.take_if(|c| c.progress == progress) else {
             return;
         };
         self.projects_step(ProjectEvent::SetWorktreeOperationLock(false));
         // The dialog may have closed, or opened for another project, while git ran.
-        let shown = match self
-            .worktrees
-            .dialog
-            .as_mut()
-            .filter(|d| d.creating.as_deref() == Some(progress))
-        {
+        let shown = match self.worktrees.dialog.as_mut().filter(|d| d.creating.as_deref() == Some(progress)) {
             Some(d) => {
                 d.creating = None;
                 true
@@ -553,12 +459,7 @@ impl State {
                 return;
             }
         };
-        let DialogCreate {
-            project,
-            symlinks,
-            root,
-            ..
-        } = job;
+        let DialogCreate { project, symlinks, root, .. } = job;
         log::info!("[worktree] create ok");
         self.reconcile_worktrees(&project);
         if shown {
@@ -569,28 +470,18 @@ impl State {
                 self.now,
                 ToastKind::Info,
                 "Worktree created",
-                Some(&format!(
-                    "\"{}\" created successfully on branch \"{}\".",
-                    created.name, created.branch
-                )),
+                Some(&format!("\"{}\" created successfully on branch \"{}\".", created.name, created.branch)),
             );
             return self.open_worktree_terminal(&project, created.path);
         }
         let request = HttpRequest {
             method: Method::Post,
             path: "/worktree/create-symlinks".into(),
-            body: Some(
-                json!({ "projectPath": root, "worktreePath": created.path, "symlinkDirs": symlinks }),
-            ),
+            body: Some(json!({ "projectPath": root, "worktreePath": created.path, "symlinkDirs": symlinks })),
             command_id: None,
         };
         // The terminal waits for the links, so its shell starts with them in place.
-        let tag = WorktreeFetch::Symlinks {
-            name: created.name,
-            branch: created.branch,
-            project,
-            path: created.path,
-        };
+        let tag = WorktreeFetch::Symlinks { name: created.name, branch: created.branch, project, path: created.path };
         self.worktree_request(request, tag);
     }
 
@@ -615,46 +506,27 @@ impl State {
         let statuses: Option<Vec<String>> = result.ok().and_then(|v| {
             v.as_array().map(|rows| {
                 rows.iter()
-                    .map(|r| {
-                        r.get("status")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned()
-                    })
+                    .map(|r| r.get("status").and_then(Value::as_str).unwrap_or_default().to_owned())
                     .collect()
             })
         });
         let (title, detail) = match statuses {
             Some(statuses) => {
                 let count = |s: &str| statuses.iter().filter(|x| *x == s).count();
-                let (created, skipped, failed) =
-                    (count("created"), count("skipped"), count("failed"));
+                let (created, skipped, failed) = (count("created"), count("skipped"), count("failed"));
                 if failed > 0 {
-                    log::warn!(
-                        "[worktree] symlink setup partial: failed={failed} skipped={skipped}"
-                    );
+                    log::warn!("[worktree] symlink setup partial: failed={failed} skipped={skipped}");
                     (
                         "Worktree created with symlink warnings",
-                        format!(
-                            "{created} symlink(s) created, {skipped} skipped, {failed} failed."
-                        ),
+                        format!("{created} symlink(s) created, {skipped} skipped, {failed} failed."),
                     )
                 } else {
-                    (
-                        "Worktree created",
-                        format!(
-                            "\"{name}\" created on branch \"{branch}\" with {created} symlink(s)."
-                        ),
-                    )
+                    ("Worktree created", format!("\"{name}\" created on branch \"{branch}\" with {created} symlink(s)."))
                 }
             }
-            None => (
-                "Worktree created",
-                format!("\"{name}\" created on branch \"{branch}\". Symlink setup had issues."),
-            ),
+            None => ("Worktree created", format!("\"{name}\" created on branch \"{branch}\". Symlink setup had issues.")),
         };
-        self.toasts
-            .push(self.now, ToastKind::Info, title, Some(&detail));
+        self.toasts.push(self.now, ToastKind::Info, title, Some(&detail));
     }
 
     /// The switcher's symlink setup: non-blocking (the worktree exists), but a failed request
@@ -662,29 +534,17 @@ impl State {
     fn switcher_symlinked(&mut self, result: Result<Value, HttpError>) {
         let failed = match &result {
             Err(e) => {
-                log::warn!(
-                    "[workspace-switcher] symlink setup failed code={}",
-                    error_code(e)
-                );
+                log::warn!("[workspace-switcher] symlink setup failed code={}", error_code(e));
                 None
             }
-            Ok(v) => Some(v.as_array().map_or(0, |rows| {
-                rows.iter()
-                    .filter(|r| r.get("status").and_then(Value::as_str) == Some("failed"))
-                    .count()
-            })),
+            Ok(v) => Some(v.as_array().map_or(0, |rows| rows.iter().filter(|r| r.get("status").and_then(Value::as_str) == Some("failed")).count())),
         };
         let detail = match failed {
             Some(0) => return,
             Some(n) => format!("{n} symlink(s) failed."),
             None => "Symlink setup had issues.".to_owned(),
         };
-        self.toasts.push(
-            self.now,
-            ToastKind::Info,
-            "Worktree created with symlink warnings",
-            Some(&detail),
-        );
+        self.toasts.push(self.now, ToastKind::Info, "Worktree created with symlink warnings", Some(&detail));
     }
 
     /// Merge a listing into the project's worktrees (a failed listing leaves them).
@@ -692,40 +552,23 @@ impl State {
         let Some(p) = self.project_by_id(project) else {
             return;
         };
-        if p.path.as_deref().map(model::workspace::normalize_path)
-            != Some(model::workspace::normalize_path(root))
-        {
+        if p.path.as_deref().map(model::workspace::normalize_path) != Some(model::workspace::normalize_path(root)) {
             return;
         }
         let listed = match result.and_then(|v| client::http::decode::<Vec<Listed>>(v)) {
             Ok(listed) => listed,
             Err(e) => {
                 let c = error_code(&e);
-                if (c == "NOT_A_GIT_REPO" || c == "GIT_NOT_FOUND")
-                    && p.client.is_git_repo != Some(false)
-                {
-                    self.update_client(
-                        project,
-                        ClientFields {
-                            is_git_repo: Some(false),
-                            ..ClientFields::default()
-                        },
-                    );
+                if (c == "NOT_A_GIT_REPO" || c == "GIT_NOT_FOUND") && p.client.is_git_repo != Some(false) {
+                    self.update_client(project, ClientFields { is_git_repo: Some(false), ..ClientFields::default() });
                 }
                 return;
             }
         };
         let stored = p.client.worktrees.clone().unwrap_or_default();
-        let merged =
-            wt::merge_worktrees(&stored, &listed, root, &model::snapshots::iso(epoch_ms()));
+        let merged = wt::merge_worktrees(&stored, &listed, root, &model::snapshots::iso(epoch_ms()));
         if merged != stored {
-            self.update_client(
-                project,
-                ClientFields {
-                    worktrees: Some(merged),
-                    ..ClientFields::default()
-                },
-            );
+            self.update_client(project, ClientFields { worktrees: Some(merged), ..ClientFields::default() });
         }
         self.settle_pending_pick(project);
     }
@@ -733,10 +576,7 @@ impl State {
     fn update_client(&mut self, project: &str, client: ClientFields) {
         self.projects_step(ProjectEvent::UpdateProject(
             project.to_owned(),
-            ProjectUpdates {
-                client,
-                ..ProjectUpdates::default()
-            },
+            ProjectUpdates { client, ..ProjectUpdates::default() },
         ));
     }
 

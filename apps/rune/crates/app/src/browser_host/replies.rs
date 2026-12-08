@@ -56,10 +56,7 @@ impl State {
                             self.raw_call(
                                 "browser_tab_navigate",
                                 payload,
-                                Pending::Browser(BrowserWsPending::Navigate {
-                                    tab_id: tab_id.clone(),
-                                    generation,
-                                }),
+                                Pending::Browser(BrowserWsPending::Navigate { tab_id: tab_id.clone(), generation }),
                             );
                         }
                         if let Some(tab_val) = v.get("tab")

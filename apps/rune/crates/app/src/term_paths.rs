@@ -25,18 +25,10 @@ pub(crate) fn path_at(lines: &std::collections::VecDeque<Line>, at: Point) -> Op
     }
     let (first, last) = logical_bounds(lines, at.line);
     let logical = Logical::read(lines, first, last);
-    ui::markdown::find_paths(&logical.text)
-        .into_iter()
-        .find_map(|r| {
-            let found = Match {
-                start: logical.cell_at(r.start),
-                end: logical.cell_at(r.end),
-            };
-            (found.start <= at && at < found.end).then(|| Link {
-                at: found,
-                url: logical.text[r].to_owned(),
-            })
-        })
+    ui::markdown::find_paths(&logical.text).into_iter().find_map(|r| {
+        let found = Match { start: logical.cell_at(r.start), end: logical.cell_at(r.end) };
+        (found.start <= at && at < found.end).then(|| Link { at: found, url: logical.text[r].to_owned() })
+    })
 }
 
 /// The link under cell `at` that the pointer underlines: a web link, else a file path.
@@ -53,25 +45,16 @@ impl State {
     /// After [`State::terminal_drag`]: a Cmd/Ctrl+click that selected nothing on a file path
     /// opens it. True when it asked for one.
     pub(crate) fn terminal_path_click(&mut self, id: &str, d: &Drag, mods: Mods) -> bool {
-        if d.phase != Phase::Up
-            || d.clicks > 1
-            || d.cancelled()
-            || !opens(mods)
-            || self.terminal_wants_mouse(id)
-        {
+        if d.phase != Phase::Up || d.clicks > 1 || d.cancelled() || !opens(mods) || self.terminal_wants_mouse(id) {
             return false;
         }
         let m = self.terms.metrics();
-        let Some(view) = self.terms.views.get(id) else {
-            return false;
-        };
+        let Some(view) = self.terms.views.get(id) else { return false };
         if view.selection.is_some() {
             return false;
         }
         let path = {
-            let Ok(term) = view.cells.lock() else {
-                return false;
-            };
+            let Ok(term) = view.cells.lock() else { return false };
             let top = term.screen_start().saturating_sub(view.scrolled);
             path_at(term.lines(), cell(&term, top, m.cell_w, m.cell_h, d.x, d.y))
         };
@@ -85,17 +68,9 @@ impl State {
     /// project's root.
     pub(crate) fn open_terminal_path(&mut self, id: &str, raw: &str) {
         let session = self.terms.sessions.get(id);
-        let cwd = session
-            .map(|s| s.cwd.clone())
-            .filter(|c| !c.trim().is_empty());
+        let cwd = session.map(|s| s.cwd.clone()).filter(|c| !c.trim().is_empty());
         let root = session
-            .and_then(|s| {
-                self.projects
-                    .store
-                    .projects
-                    .iter()
-                    .find(|p| p.id == s.project_id)
-            })
+            .and_then(|s| self.projects.store.projects.iter().find(|p| p.id == s.project_id))
             .and_then(|p| p.path.clone())
             .filter(|p| !p.trim().is_empty());
         let paths = match file_links::candidates(raw, cwd.as_deref(), root.as_deref()) {
@@ -117,9 +92,7 @@ impl State {
         // The host's answers go on through the chat's file link probe.
         match &mut self.host {
             Some(host) => {
-                self.chat
-                    .file_links
-                    .insert(request, (raw.to_owned(), probe));
+                self.chat.file_links.insert(request, (raw.to_owned(), probe));
                 host.fetch(url, Fetch::FileLink(request));
             }
             None => {

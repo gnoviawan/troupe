@@ -38,21 +38,13 @@ fn small_button(
         .gap(4.0)
         .items_center()
         .radius(7.0)
-        .fill(if active {
-            c.secondary
-        } else {
-            c.background.alpha(0.0)
-        })
-        .child(icon(glyph, 12.0).color(if active {
-            c.foreground
-        } else {
-            c.muted_foreground
-        }))
-        .child(text(label).font(sans(12.0, 500.0, 16.0)).color(if active {
-            c.foreground
-        } else {
-            c.muted_foreground
-        }))
+        .fill(if active { c.secondary } else { c.background.alpha(0.0) })
+        .child(icon(glyph, 12.0).color(if active { c.foreground } else { c.muted_foreground }))
+        .child(
+            text(label)
+                .font(sans(12.0, 500.0, 16.0))
+                .color(if active { c.foreground } else { c.muted_foreground }),
+        )
 }
 
 impl State {
@@ -246,11 +238,7 @@ impl State {
             .items_center()
             .radius(7.0)
             .fill(c.secondary)
-            .child(
-                text(count.to_string())
-                    .font(mono(12.0, 500.0, 16.0))
-                    .color(c.foreground),
-            )
+            .child(text(count.to_string()).font(mono(12.0, 500.0, 16.0)).color(c.foreground))
             .child(icon(&i::CHEVRON_DOWN, 10.0).color(c.muted_foreground))
             .on_press(move |s: &mut State| s.overlays.open(open_key.clone()));
         let Some(tab) = self.browser.session.tabs.get(tab_id) else {
@@ -276,31 +264,18 @@ impl State {
                             .w(20.0)
                             .h(20.0)
                             .radius(10.0)
-                            .fill(if item.kind == model::browser::AnnotationKind::Guide {
-                                c.destructive
-                            } else {
-                                c.primary
-                            }),
+                            .fill(if item.kind == model::browser::AnnotationKind::Guide { c.destructive } else { c.primary }),
                     )
                     .child(
                         col()
                             .grow(1.0)
                             .min_w(0.0)
+                            .child(text(item.comment.clone()).font(sans(12.0, 500.0, 16.0)).color(c.foreground).truncate())
                             .child(
-                                text(item.comment.clone())
-                                    .font(sans(12.0, 500.0, 16.0))
-                                    .color(c.foreground)
+                                text(if item.element_path.is_empty() { item.element.clone() } else { item.element_path.clone() })
+                                    .font(mono(11.0, 400.0, 14.0))
+                                    .color(c.muted_foreground)
                                     .truncate(),
-                            )
-                            .child(
-                                text(if item.element_path.is_empty() {
-                                    item.element.clone()
-                                } else {
-                                    item.element_path.clone()
-                                })
-                                .font(mono(11.0, 400.0, 14.0))
-                                .color(c.muted_foreground)
-                                .truncate(),
                             ),
                     )
                     .child(
@@ -345,11 +320,7 @@ impl State {
                         col().grow(1.0).min_w(0.0).child(
                             text(format!(
                                 "{} guide · {coord} = {}px",
-                                if guide.axis == RulerAxis::Vertical {
-                                    "Vertical"
-                                } else {
-                                    "Horizontal"
-                                },
+                                if guide.axis == RulerAxis::Vertical { "Vertical" } else { "Horizontal" },
                                 guide.position_px
                             ))
                             .font(sans(12.0, 500.0, 16.0))
@@ -360,10 +331,7 @@ impl State {
                         row()
                             .key(format!("browser-guide-remove-{}", guide.id))
                             .role("button")
-                            .label(format!(
-                                "Remove guide {}",
-                                tab.pending_annotations.len() + idx + 1
-                            ))
+                            .label(format!("Remove guide {}", tab.pending_annotations.len() + idx + 1))
                             .size(24.0, 24.0)
                             .center()
                             .radius(6.0)
@@ -390,11 +358,7 @@ impl State {
                             .w_full()
                             .justify_between()
                             .items_center()
-                            .child(
-                                text("Annotations")
-                                    .font(sans(13.0, 500.0, 18.0))
-                                    .color(c.foreground),
-                            )
+                            .child(text("Annotations").font(sans(13.0, 500.0, 18.0)).color(c.foreground))
                             .child(
                                 text("Clear all")
                                     .key(format!("browser-annotation-clear-{tab_id}"))
@@ -402,9 +366,7 @@ impl State {
                                     .label("Clear all annotations")
                                     .font(sans(12.0, 500.0, 16.0))
                                     .color(c.muted_foreground)
-                                    .on_press(move |s: &mut State| {
-                                        s.browser_clear_annotations(&clear_id)
-                                    }),
+                                    .on_press(move |s: &mut State| s.browser_clear_annotations(&clear_id)),
                             ),
                     )
                     .child(list)
@@ -435,9 +397,7 @@ impl State {
                                             .font(sans(12.0, 500.0, 16.0))
                                             .color(c.primary_foreground),
                                     )
-                                    .on_press(move |s: &mut State| {
-                                        s.browser_copy_annotations(&copy_id)
-                                    }),
+                                    .on_press(move |s: &mut State| s.browser_copy_annotations(&copy_id)),
                             ),
                     ),
             )
@@ -469,11 +429,7 @@ impl State {
             .radius(7.0)
             .fill(c.secondary)
             .child(icon(&i::X, 12.0).color(c.foreground))
-            .child(
-                text("Done")
-                    .font(sans(12.0, 500.0, 16.0))
-                    .color(c.foreground),
-            )
+            .child(text("Done").font(sans(12.0, 500.0, 16.0)).color(c.foreground))
             .on_press(move |s: &mut State| s.browser_exit_annotate(&id_done));
         let comment = self.annotation_tool_button(
             t,
@@ -521,11 +477,7 @@ impl State {
         let pause = small_button(
             t,
             &i::PAUSE,
-            if tab.animations_paused {
-                "Paused"
-            } else {
-                "Pause"
-            },
+            if tab.animations_paused { "Paused" } else { "Pause" },
             format!("browser-annotation-pause-{tab_id}"),
             tab.animations_paused,
         )
@@ -534,30 +486,12 @@ impl State {
         let pins = row()
             .key(format!("browser-annotation-pins-{tab_id}"))
             .role("button")
-            .label(if tab.pins_hidden {
-                "Show annotations & guides"
-            } else {
-                "Hide annotations & guides"
-            })
+            .label(if tab.pins_hidden { "Show annotations & guides" } else { "Hide annotations & guides" })
             .size(28.0, 28.0)
             .center()
             .radius(7.0)
-            .fill(if tab.pins_hidden {
-                c.secondary
-            } else {
-                c.background.alpha(0.0)
-            })
-            .child(
-                icon(
-                    if tab.pins_hidden {
-                        &i::EYE_OFF
-                    } else {
-                        &i::EYE
-                    },
-                    13.0,
-                )
-                .color(c.muted_foreground),
-            )
+            .fill(if tab.pins_hidden { c.secondary } else { c.background.alpha(0.0) })
+            .child(icon(if tab.pins_hidden { &i::EYE_OFF } else { &i::EYE }, 13.0).color(c.muted_foreground))
             .on_press(move |s: &mut State| s.browser_toggle_pins_hidden(&pins_id));
         let rulers = copyable_ruler_guides(&tab.ruler_guides);
         let count = tab.pending_annotations.len() + rulers.len();
@@ -574,46 +508,26 @@ impl State {
                 .radius(7.0)
                 .fill(c.success.alpha(0.12))
                 .child(icon(&i::CHECK, 12.0).color(c.success))
-                .child(
-                    text("Copied")
-                        .font(sans(12.0, 500.0, 16.0))
-                        .color(c.success),
-                )
+                .child(text("Copied").font(sans(12.0, 500.0, 16.0)).color(c.success))
         });
         let copy_id = tab_id.to_owned();
         let copy = row()
             .key(format!("browser-annotation-copy-{tab_id}"))
             .role("button")
-            .label(if count > 0 {
-                format!("Copy {count} annotations")
-            } else {
-                "Copy annotations".to_owned()
-            })
+            .label(if count > 0 { format!("Copy {count} annotations") } else { "Copy annotations".to_owned() })
             .h(28.0)
             .px(8.0)
             .gap(4.0)
             .items_center()
             .radius(7.0)
-            .fill(if count > 0 {
-                c.primary
-            } else {
-                c.background.alpha(0.0)
-            })
+            .fill(if count > 0 { c.primary } else { c.background.alpha(0.0) })
             .opacity(if count > 0 { 1.0 } else { 0.45 })
             .focusable(count > 0)
-            .child(icon(&i::COPY, 12.0).color(if count > 0 {
-                c.primary_foreground
-            } else {
-                c.muted_foreground
-            }))
+            .child(icon(&i::COPY, 12.0).color(if count > 0 { c.primary_foreground } else { c.muted_foreground }))
             .child(
                 text("Copy")
                     .font(sans(12.0, 500.0, 16.0))
-                    .color(if count > 0 {
-                        c.primary_foreground
-                    } else {
-                        c.muted_foreground
-                    }),
+                    .color(if count > 0 { c.primary_foreground } else { c.muted_foreground }),
             )
             .on_press(move |s: &mut State| s.browser_copy_annotations(&copy_id));
         let mut left = row()

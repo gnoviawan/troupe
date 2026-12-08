@@ -51,12 +51,7 @@ impl State {
             self.install_snapshot_events(&session_id, snapshot.events);
         }
         self.note_snapshot_watermark(&session_id, snapshot.watermark);
-        if self
-            .chat
-            .acp
-            .prompt_command_states
-            .contains_key(&session_id)
-        {
+        if self.chat.acp.prompt_command_states.contains_key(&session_id) {
             self.acp_step(Event::ResendPendingPrompts(Some(session_id.clone())));
         }
         self.clear_degraded_note(&session_id);
@@ -64,9 +59,7 @@ impl State {
 
     /// A live-only host cannot replay what the client missed.
     pub(crate) fn session_degraded(&mut self, session_id: &str) {
-        log::warn!(
-            "[chat] session {session_id} recovered live-only; events while disconnected may be missing"
-        );
+        log::warn!("[chat] session {session_id} recovered live-only; events while disconnected may be missing");
         let Some(session) = self.chat.acp.sessions.get_mut(session_id) else {
             return;
         };
@@ -77,11 +70,7 @@ impl State {
 
     /// The host refused the session. The transcript stays; the chat says why.
     pub(crate) fn session_lost(&mut self, session_id: &str, error: &WsError) {
-        log::warn!(
-            "[chat] session {session_id} was refused: {}: {}",
-            error.code,
-            error.message
-        );
+        log::warn!("[chat] session {session_id} was refused: {}: {}", error.code, error.message);
         let Some(session) = self.chat.acp.sessions.get_mut(session_id) else {
             return;
         };
@@ -124,15 +113,8 @@ impl State {
             .and_then(|state| state.get("commandId"))
             .and_then(Value::as_str)
             .map(str::to_owned);
-        let agent_id = self
-            .chat
-            .acp
-            .sessions
-            .get(session_id)
-            .map(|session| session.agent_id.clone());
-        let agent_status = agent_id
-            .as_ref()
-            .and_then(|id| self.chat.acp.agent_status.get(id).cloned());
+        let agent_id = self.chat.acp.sessions.get(session_id).map(|session| session.agent_id.clone());
+        let agent_status = agent_id.as_ref().and_then(|id| self.chat.acp.agent_status.get(id).cloned());
         let permissions = self.chat.acp.pending_permissions.clone();
         let questions = self.chat.acp.pending_questions.clone();
         let elicitations = self.chat.acp.pending_elicitations.clone();
@@ -165,12 +147,9 @@ impl State {
             session.replaying = Some(Some(Replaying::Streaming));
         }
         let open = snapshot_turn_open(&events);
-        let ended_on_timeout = events
-            .iter()
-            .rev()
-            .find(|event| event.kind == WsEventType::PromptComplete)
-            .and_then(|event| event.payload.get("stopReason").and_then(Value::as_str))
-            == Some("timeout");
+        let ended_on_timeout = events.iter().rev().find(|event| event.kind == WsEventType::PromptComplete).and_then(|event| {
+            event.payload.get("stopReason").and_then(Value::as_str)
+        }) == Some("timeout");
         let completed_turn = pending_turn.filter(|turn_id| {
             events.iter().any(|event| {
                 event.kind == WsEventType::PromptComplete
@@ -192,25 +171,12 @@ impl State {
             session.replaying = prior_replaying;
         }
 
-        put_back(
-            permissions,
-            &mut self.chat.acp.pending_permissions,
-            session_id,
-            |prompt| &prompt.session_id,
-        );
-        put_back(
-            questions,
-            &mut self.chat.acp.pending_questions,
-            session_id,
-            |prompt| &prompt.session_id,
-        );
-        put_back(
-            elicitations,
-            &mut self.chat.acp.pending_elicitations,
-            session_id,
-            |prompt| &prompt.session_id,
-        );
-        if !ended_on_timeout && let Some(id) = agent_id {
+        put_back(permissions, &mut self.chat.acp.pending_permissions, session_id, |prompt| &prompt.session_id);
+        put_back(questions, &mut self.chat.acp.pending_questions, session_id, |prompt| &prompt.session_id);
+        put_back(elicitations, &mut self.chat.acp.pending_elicitations, session_id, |prompt| &prompt.session_id);
+        if !ended_on_timeout
+            && let Some(id) = agent_id
+        {
             match agent_status {
                 Some(status) => {
                     self.chat.acp.agent_status.insert(id, status);
@@ -222,21 +188,10 @@ impl State {
         }
 
         if let Some(turn_id) = completed_turn.clone() {
-            let stop_reason = events
-                .iter()
-                .rev()
-                .find(|event| {
-                    event.kind == WsEventType::PromptComplete
-                        && event.payload.get("turnId").and_then(Value::as_str)
-                            == Some(turn_id.as_str())
-                })
-                .and_then(|event| {
-                    event
-                        .payload
-                        .get("stopReason")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                });
+            let stop_reason = events.iter().rev().find(|event| {
+                event.kind == WsEventType::PromptComplete
+                    && event.payload.get("turnId").and_then(Value::as_str) == Some(turn_id.as_str())
+            }).and_then(|event| event.payload.get("stopReason").and_then(Value::as_str).map(str::to_owned));
             self.acp_step(Event::TurnEnd(TurnEnd {
                 session_id: session_id.to_owned(),
                 stop_reason,
@@ -245,18 +200,13 @@ impl State {
         }
         // A queue flush during that close started a newer turn. Leave it.
         let flushed = completed_turn.is_some()
-            && self
-                .chat
-                .acp
-                .sessions
-                .get(session_id)
-                .is_some_and(|session| {
-                    session.active_turn
-                        && session
-                            .open_turn_id
-                            .as_deref()
-                            .is_some_and(|id| completed_turn.as_deref() != Some(id))
-                });
+            && self.chat.acp.sessions.get(session_id).is_some_and(|session| {
+                session.active_turn
+                    && session
+                        .open_turn_id
+                        .as_deref()
+                        .is_some_and(|id| completed_turn.as_deref() != Some(id))
+            });
         if !flushed && let Some(session) = self.chat.acp.sessions.get_mut(session_id) {
             session.active_turn = open;
             if !open {
@@ -264,10 +214,7 @@ impl State {
             }
         }
         if let Some(messages) = self.chat.acp.messages.get_mut(session_id) {
-            for message in messages
-                .iter_mut()
-                .filter(|message| !message.id.starts_with(SPLICE))
-            {
+            for message in messages.iter_mut().filter(|message| !message.id.starts_with(SPLICE)) {
                 message.streaming = false;
             }
         }
@@ -281,9 +228,7 @@ impl State {
         self.acp_step(Event::NoteHistoryWatermark(
             session_id.to_owned(),
             HistoryPayload {
-                metadata: PayloadMetadata {
-                    last_seq: Some(watermark as f64),
-                },
+                metadata: PayloadMetadata { last_seq: Some(watermark as f64) },
                 messages: Vec::new(),
                 tool_calls: None,
                 switches: None,
@@ -295,12 +240,7 @@ impl State {
         let Some(session) = self.chat.acp.sessions.get_mut(session_id) else {
             return;
         };
-        if session
-            .last_error
-            .as_ref()
-            .and_then(|error| error.as_deref())
-            == Some(DEGRADED_RECOVERY)
-        {
+        if session.last_error.as_ref().and_then(|error| error.as_deref()) == Some(DEGRADED_RECOVERY) {
             session.last_error = Some(None);
             session.last_error_code = Some(None);
             session.last_error_data = None;

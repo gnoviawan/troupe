@@ -5,8 +5,8 @@
 use model::acp::{Effect, Event};
 use serde_json::Value;
 
-use crate::State;
 use crate::sync::Shared;
+use crate::State;
 
 impl State {
     /// Runs a session, auth-memory, Factory-key, or agent-browser effect.
@@ -38,19 +38,12 @@ impl State {
                 self.untrack_agent_tab(&tab_id);
                 None
             }
-            Effect::SetBrowserStopped {
-                session_id,
-                stopped,
-            } => {
+            Effect::SetBrowserStopped { session_id, stopped } => {
                 log::info!("[browser] session {session_id} stopped={stopped}");
                 self.set_browser_stopped(&session_id, stopped);
                 None
             }
-            Effect::OpenAgentBrowserTab {
-                tab_id,
-                url,
-                project_id,
-            } => {
+            Effect::OpenAgentBrowserTab { tab_id, url, project_id } => {
                 log::info!(
                     "[browser] opening agent tab {tab_id} in project {}",
                     project_id.as_deref().unwrap_or("active")
@@ -74,10 +67,7 @@ impl State {
         self.chat.factory_key.push(effect);
         if first {
             if let Some(host) = &mut self.host {
-                host.fetch(
-                    "/acp/factory-key".to_owned(),
-                    crate::host::Fetch::FactoryKey,
-                );
+                host.fetch("/acp/factory-key".to_owned(), crate::host::Fetch::FactoryKey);
             }
         }
     }
@@ -119,11 +109,7 @@ impl State {
             }
             for (config, method) in map {
                 let config = config.trim();
-                let Some(method) = method
-                    .as_str()
-                    .map(str::trim)
-                    .filter(|method| !method.is_empty())
-                else {
+                let Some(method) = method.as_str().map(str::trim).filter(|method| !method.is_empty()) else {
                     continue;
                 };
                 if config.is_empty() {
@@ -132,8 +118,7 @@ impl State {
                 if replace {
                     book.insert(config.to_owned(), method.to_owned());
                 } else {
-                    book.entry(config.to_owned())
-                        .or_insert_with(|| method.to_owned());
+                    book.entry(config.to_owned()).or_insert_with(|| method.to_owned());
                 }
             }
             log::info!("[chat] {} remembered auth methods", book.len());
@@ -141,8 +126,7 @@ impl State {
         if !self.release_held_auth_methods() {
             return;
         }
-        let data = serde_json::to_value(&self.chat.acp.book.remembered_auth_methods)
-            .unwrap_or(Value::Null);
+        let data = serde_json::to_value(&self.chat.acp.book.remembered_auth_methods).unwrap_or(Value::Null);
         self.write_shared(Shared::AcpAuthMethods, data);
     }
 }

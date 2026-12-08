@@ -3,9 +3,7 @@
 //! the project settings window. Edits save as they are made, through [`crate::settings_policy`].
 
 use client::http::{HttpError, HttpRequest, Method};
-use model::settings::comu::{
-    AppPolicy, Permissions, ProjectPolicy, permissions_description, permissions_label,
-};
+use model::settings::comu::{AppPolicy, Permissions, ProjectPolicy, permissions_description, permissions_label};
 use model::settings::policy::{Failure, Resource, Settled};
 use rune::{El, row, text};
 use serde_json::{Value, json};
@@ -57,11 +55,7 @@ impl State {
 
     pub(crate) fn comu_settled(&mut self, which: Which, settled: &Settled) {
         let added = settled.op.get("op").and_then(Value::as_str) == Some("add_app");
-        let key = if which == Which::App {
-            APP_DRAFT
-        } else {
-            PROJECT_DRAFT
-        };
+        let key = if which == Which::App { APP_DRAFT } else { PROJECT_DRAFT };
         // A draft typed while the add was out stays.
         let sent = settled.op.get("app").and_then(Value::as_str);
         if settled.failure.is_none() && added && sent == Some(self.policies.draft(key).trim()) {
@@ -71,13 +65,7 @@ impl State {
 
     /// `useComuPermissions(state.status === 'ready')`: the first ready policy checks once.
     pub(crate) fn comu_policy_ready(&mut self) {
-        if !self.comu_perms.checked
-            && self
-                .policies
-                .scope(Kind::Comu, Which::App)
-                .policy()
-                .is_some()
-        {
+        if !self.comu_perms.checked && self.policies.scope(Kind::Comu, Which::App).policy().is_some() {
             self.comu_perms.checked = true;
             self.comu_recheck();
         }
@@ -86,19 +74,14 @@ impl State {
     fn comu_permissions_send(&mut self, request: HttpRequest, tag: PermissionsFetch) {
         self.comu_perms.out += 1;
         #[cfg(test)]
-        self.policies
-            .sent
-            .push((request.path.clone(), request.body.clone()));
+        self.policies.sent.push((request.path.clone(), request.body.clone()));
         if let Some(host) = &mut self.host {
             host.request(request, Fetch::ComuPermissions(tag));
         }
     }
 
     pub(crate) fn comu_recheck(&mut self) {
-        self.comu_permissions_send(
-            HttpRequest::get("/host/comu/permissions"),
-            PermissionsFetch::Check,
-        );
+        self.comu_permissions_send(HttpRequest::get("/host/comu/permissions"), PermissionsFetch::Check);
     }
 
     pub(crate) fn comu_request_permission(&mut self, kind: &'static str) {
@@ -111,19 +94,10 @@ impl State {
         self.comu_permissions_send(request, PermissionsFetch::Request(kind));
     }
 
-    pub(crate) fn comu_permissions_fetched(
-        &mut self,
-        tag: PermissionsFetch,
-        result: Result<Value, HttpError>,
-    ) {
+    pub(crate) fn comu_permissions_fetched(&mut self, tag: PermissionsFetch, result: Result<Value, HttpError>) {
         self.comu_perms.out = self.comu_perms.out.saturating_sub(1);
         match result.map_err(failure_of).and_then(|v| {
-            serde_json::from_value::<Permissions>(v).map_err(|_| {
-                Failure::new(
-                    "BAD_REPLY",
-                    "The host sent a permissions status this version can't read.",
-                )
-            })
+            serde_json::from_value::<Permissions>(v).map_err(|_| Failure::new("BAD_REPLY", "The host sent a permissions status this version can't read."))
         }) {
             Ok(status) => {
                 self.comu_perms.status = Some(status);
@@ -134,11 +108,7 @@ impl State {
                     PermissionsFetch::Check => "comu permissions check".to_owned(),
                     PermissionsFetch::Request(kind) => format!("comu permission request ({kind})"),
                 };
-                log::warn!(
-                    "[use-comu-policy] {what} failed: code={} reason={}",
-                    failure.code,
-                    model::settings::comu::reason(&failure)
-                );
+                log::warn!("[use-comu-policy] {what} failed: code={} reason={}", failure.code, model::settings::comu::reason(&failure));
                 self.comu_perms.error = Some(failure);
             }
         }
@@ -148,18 +118,9 @@ impl State {
 fn ready<P: serde::de::DeserializeOwned>(s: &State, t: &Tokens, which: Which) -> Result<P, El> {
     match &s.policies.scope(Kind::Comu, which).resource {
         Resource::Loading => Err(pv::loading(t, LOADING)),
-        Resource::Error(f) => Err(pv::failure(
-            t,
-            "comu-error",
-            &model::settings::comu::describe(f),
-        )),
-        Resource::Ready(policy) => serde_json::from_value(policy.clone()).map_err(|_| {
-            pv::failure(
-                t,
-                "comu-error",
-                "Troupe could not read the Computer Use rules this host sent.",
-            )
-        }),
+        Resource::Error(f) => Err(pv::failure(t, "comu-error", &model::settings::comu::describe(f))),
+        Resource::Ready(policy) => serde_json::from_value(policy.clone())
+            .map_err(|_| pv::failure(t, "comu-error", "Troupe could not read the Computer Use rules this host sent.")),
     }
 }
 
@@ -201,53 +162,19 @@ fn allowed_apps(
         .iter()
         .map(|app| Entry {
             key: app.clone(),
-            words: text(app.clone())
-                .font(if phone {
-                    mono(15.0, 400.0, 20.0)
-                } else {
-                    mono(12.0, 400.0, 16.0)
-                })
-                .color(c.foreground)
-                .single_line()
-                .truncate(),
+            words: text(app.clone()).font(if phone { mono(15.0, 400.0, 20.0) } else { mono(12.0, 400.0, 16.0) }).color(c.foreground).single_line().truncate(),
             remove_label: format!("Remove {app}"),
             remove: json!({ "op": "remove_app", "app": app }),
         })
         .collect();
     let (build, on_submit): (fn(&State) -> Option<Value>, fn(&mut State)) = match which {
         Which::App => (add_app, |s| submit(s, Which::App, APP_ALLOW, add_app)),
-        Which::Project => (add_project, |s| {
-            submit(s, Which::Project, PROJECT_ALLOW, add_project)
-        }),
+        Which::Project => (add_project, |s| submit(s, Which::Project, PROJECT_ALLOW, add_project)),
     };
     // The comu field also locks while its edit is out.
     let busy = s.policies.scope(Kind::Comu, which).busy(slot);
-    let field = pv::draft(
-        s,
-        t,
-        draft,
-        format!("{label} entry"),
-        PLACEHOLDER,
-        disabled || busy,
-        phone,
-        on_submit,
-    );
-    pv::editor(
-        s,
-        t,
-        Editor {
-            kind: Kind::Comu,
-            which,
-            slot,
-            label,
-            description,
-            entries,
-            form: vec![field],
-            add: Some(build),
-            disabled,
-            phone,
-        },
-    )
+    let field = pv::draft(s, t, draft, format!("{label} entry"), PLACEHOLDER, disabled || busy, phone, on_submit);
+    pv::editor(s, t, Editor { kind: Kind::Comu, which, slot, label, description, entries, form: vec![field], add: Some(build), disabled, phone })
 }
 
 /// `ComuAppPolicy`.
@@ -275,11 +202,7 @@ pub fn app_page(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
     let loading = perms.out > 0;
     if perms.status.is_some() || perms.error.is_some() || loading {
         let status = perms.status.as_ref();
-        let size = if phone {
-            ButtonSize::Touch
-        } else {
-            ButtonSize::Xs
-        };
+        let size = if phone { ButtonSize::Touch } else { ButtonSize::Xs };
         let button = |label: &str, key: &str, variant: ButtonVariant, glyph: &str| {
             Button::new(label.to_owned())
                 .variant(variant)
@@ -299,61 +222,20 @@ pub fn app_page(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
             .items_center();
         if let Some(p) = status.filter(|p| p.platform == "macos") {
             if !p.accessibility_granted {
-                let b = button(
-                    "Grant Accessibility",
-                    "grant-accessibility",
-                    ButtonVariant::Secondary,
-                    "ShieldCheck",
-                );
-                actions = actions.child(if loading {
-                    b
-                } else {
-                    b.on_press(|s: &mut State| s.comu_request_permission("accessibility"))
-                });
+                let b = button("Grant Accessibility", "grant-accessibility", ButtonVariant::Secondary, "ShieldCheck");
+                actions = actions.child(if loading { b } else { b.on_press(|s: &mut State| s.comu_request_permission("accessibility")) });
             }
             if !p.screen_recording_granted {
-                let b = button(
-                    "Grant Screen Recording",
-                    "grant-screen-recording",
-                    ButtonVariant::Secondary,
-                    "ShieldCheck",
-                );
-                actions = actions.child(if loading {
-                    b
-                } else {
-                    b.on_press(|s: &mut State| s.comu_request_permission("screen_recording"))
-                });
+                let b = button("Grant Screen Recording", "grant-screen-recording", ButtonVariant::Secondary, "ShieldCheck");
+                actions = actions.child(if loading { b } else { b.on_press(|s: &mut State| s.comu_request_permission("screen_recording")) });
             }
         }
-        let recheck = button(
-            "Recheck",
-            "comu-recheck",
-            ButtonVariant::Outline,
-            "RefreshCw",
-        );
-        actions = actions.child(if loading {
-            recheck
-        } else {
-            recheck.on_press(|s: &mut State| s.comu_recheck())
-        });
+        let recheck = button("Recheck", "comu-recheck", ButtonVariant::Outline, "RefreshCw");
+        actions = actions.child(if loading { recheck } else { recheck.on_press(|s: &mut State| s.comu_recheck()) });
         let description = permissions_description(status, perms.error.as_ref());
-        let mut content = vec![card(
-            t,
-            "comu-permissions-card",
-            vec![ui::settings::setting(
-                t,
-                "comu-permissions-row",
-                permissions_label(status),
-                &description,
-                Some(actions),
-            )],
-        )];
+        let mut content = vec![card(t, "comu-permissions-card", vec![ui::settings::setting(t, "comu-permissions-row", permissions_label(status), &description, Some(actions))])];
         if let Some(f) = &perms.error {
-            content.push(pv::failure(
-                t,
-                "comu-permissions-error",
-                &model::settings::comu::describe(f),
-            ));
+            content.push(pv::failure(t, "comu-permissions-error", &model::settings::comu::describe(f)));
         }
         out.push(described(
             t,
@@ -387,11 +269,7 @@ pub fn app_page(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
 /// The project window's Computer Use page.
 pub fn project_page(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
     let Some(project) = s.settings_project().map(|p| p.id.as_str()) else {
-        return vec![notice(
-            t,
-            "comu-no-project",
-            "Open a project to set its Computer Use rules.",
-        )];
+        return vec![notice(t, "comu-no-project", "Open a project to set its Computer Use rules.")];
     };
     if !s.policies.holds(Some(project)) {
         return vec![pv::loading(t, LOADING)];

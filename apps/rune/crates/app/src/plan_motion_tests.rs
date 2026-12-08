@@ -14,27 +14,13 @@ use crate::tests::{present, tap};
 /// input caused animates only because the host's update asked for it (`host_motion`).
 fn chat(reduced: bool) -> Runtime<State> {
     let mut s = crate::tests::showing_alpha();
-    s.apply(Output::Reply {
-        call: 7,
-        result: Ok(None),
-    });
-    s.apply(Output::Reply {
-        call: 8,
-        result: Ok(None),
-    });
+    s.apply(Output::Reply { call: 7, result: Ok(None) });
+    s.apply(Output::Reply { call: 8, result: Ok(None) });
     s.install_new_chat("chat-1", "agent-1");
-    s.workspace.step(model::workspace::Event::AddAgentChatTab(
-        "chat-1".into(),
-        None,
-    ));
+    s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
     let mut slot = Some(s);
-    let spec = AppSpec {
-        poll: Some(crate::poll),
-        ..AppSpec::new("Troupe", (1280.0, 800.0), State::default, crate::view)
-    };
-    let mut rt = App::new(spec)
-        .init(move || slot.take().expect("one state"))
-        .headless_runtime((1280.0, 800.0), Env::new(true, 1.0));
+    let spec = AppSpec { poll: Some(crate::poll), ..AppSpec::new("Troupe", (1280.0, 800.0), State::default, crate::view) };
+    let mut rt = App::new(spec).init(move || slot.take().expect("one state")).headless_runtime((1280.0, 800.0), Env::new(true, 1.0));
     rt.set_system_reduced_motion(reduced);
     settle(&mut rt);
     rt
@@ -50,12 +36,7 @@ fn settle(rt: &mut Runtime<State>) {
 fn send_plan(rt: &mut Runtime<State>, entries: Value) {
     let payload = json!({ "sessionId": "chat-1", "plan": { "entries": entries } });
     rt.update_if(|s, _| {
-        s.apply(Output::Event(WsEvent {
-            sid: Some("chat-1".into()),
-            seq: 0,
-            kind: WsEventType::PlanUpdate,
-            payload: payload.clone(),
-        }));
+        s.apply(Output::Event(WsEvent { sid: Some("chat-1".into()), seq: 0, kind: WsEventType::PlanUpdate, payload: payload.clone() }));
         true
     });
     rt.frame(0.0);
@@ -73,15 +54,11 @@ fn first_plan() -> Value {
 const DOCK: &str = "plan-dock-chat-1";
 
 fn top(rt: &Runtime<State>, key: &str) -> f32 {
-    rt.presented(key)
-        .unwrap_or_else(|| panic!("{key} is drawn"))
-        .0[1]
+    rt.presented(key).unwrap_or_else(|| panic!("{key} is drawn")).0[1]
 }
 
 fn opacity(rt: &Runtime<State>, key: &str) -> f32 {
-    rt.presented(key)
-        .unwrap_or_else(|| panic!("{key} is drawn"))
-        .1
+    rt.presented(key).unwrap_or_else(|| panic!("{key} is drawn")).1
 }
 
 #[test]
@@ -92,10 +69,7 @@ fn a_plan_from_the_host_slides_down_into_place() {
     let (early, faded) = (top(&rt, DOCK), opacity(&rt, DOCK));
     settle(&mut rt);
     let rest = top(&rt, DOCK);
-    assert!(
-        early < rest - 0.5,
-        "the card starts above its place: {early} vs {rest}"
-    );
+    assert!(early < rest - 0.5, "the card starts above its place: {early} vs {rest}");
     assert!(faded < 1.0, "and fades in: {faded}");
     assert_eq!(opacity(&rt, DOCK), 1.0);
 }
@@ -136,24 +110,15 @@ fn a_new_plan_opens_a_plan_the_reader_folded() {
     settle(&mut rt);
     assert!(!present(&rt, "plan-body-chat-1"), "the reader folded it");
 
-    send_plan(
-        &mut rt,
-        json!([
-            { "content": "Read the router", "status": "completed" },
-            { "content": "Write the tests", "status": "completed" },
-            { "content": "Fix the bug", "status": "in_progress" },
-        ]),
-    );
+    send_plan(&mut rt, json!([
+        { "content": "Read the router", "status": "completed" },
+        { "content": "Write the tests", "status": "completed" },
+        { "content": "Fix the bug", "status": "in_progress" },
+    ]));
     settle(&mut rt);
-    assert!(
-        !present(&rt, "plan-body-chat-1"),
-        "an in-place update keeps the fold"
-    );
+    assert!(!present(&rt, "plan-body-chat-1"), "an in-place update keeps the fold");
 
-    send_plan(
-        &mut rt,
-        json!([{ "content": "Profile the build", "status": "pending" }]),
-    );
+    send_plan(&mut rt, json!([{ "content": "Profile the build", "status": "pending" }]));
     settle(&mut rt);
     assert!(present(&rt, "plan-body-chat-1"), "a new plan opens again");
 }
@@ -164,24 +129,15 @@ fn the_body_folds_on_the_accordion_glide() {
     send_plan(&mut rt, first_plan());
     settle(&mut rt);
     let height = |rt: &Runtime<State>| rt.presented("plan-chat-1").expect("the card is drawn").0[3];
-    let (open, bar) = (
-        height(&rt),
-        rt.presented("plan-toggle-chat-1").expect("the bar").0[3],
-    );
+    let (open, bar) = (height(&rt), rt.presented("plan-toggle-chat-1").expect("the bar").0[3]);
     tap(&mut rt, "plan-toggle-chat-1");
     let shutting = height(&rt);
-    assert!(
-        shutting < open - 1.0 && shutting > bar + 1.0,
-        "the card shuts over time: {bar} < {shutting} < {open}"
-    );
+    assert!(shutting < open - 1.0 && shutting > bar + 1.0, "the card shuts over time: {bar} < {shutting} < {open}");
     settle(&mut rt);
     assert!((height(&rt) - bar).abs() < 1.5, "then shows only the bar");
     tap(&mut rt, "plan-toggle-chat-1");
     let opening = height(&rt);
-    assert!(
-        opening > bar + 1.0 && opening < open - 1.0,
-        "and opens over time: {bar} < {opening} < {open}"
-    );
+    assert!(opening > bar + 1.0 && opening < open - 1.0, "and opens over time: {bar} < {opening} < {open}");
 }
 
 fn card_height(rt: &Runtime<State>) -> f32 {
@@ -227,22 +183,13 @@ fn a_plan_the_host_finishes_folds_on_the_250ms_accordion_tween() {
     let mut rt = chat(false);
     send_plan(&mut rt, first_plan());
     settle(&mut rt);
-    let (open, bar) = (
-        card_height(&rt),
-        rt.presented("plan-toggle-chat-1").expect("the bar").0[3],
-    );
+    let (open, bar) = (card_height(&rt), rt.presented("plan-toggle-chat-1").expect("the bar").0[3]);
     let hs = send_and_sample(&mut rt, finished_plan());
     let shut = card_height(&rt);
     assert!(!present(&rt, "plan-body-chat-1"), "a finished plan folds");
-    assert!(
-        open - shut > 40.0 && (shut - bar).abs() < 1.5,
-        "to its bar: {open} -> {shut}"
-    );
+    assert!(open - shut > 40.0 && (shut - bar).abs() < 1.5, "to its bar: {open} -> {shut}");
     let off = off_tween(&hs, open, shut);
-    assert!(
-        off < 0.04,
-        "the card folds on cubic-bezier(0.22, 1, 0.36, 1) over 250 ms (off by {off}): {hs:?}"
-    );
+    assert!(off < 0.04, "the card folds on cubic-bezier(0.22, 1, 0.36, 1) over 250 ms (off by {off}): {hs:?}");
     assert!((hs[29] - shut).abs() < 0.01, "and lands at 250 ms: {hs:?}");
 }
 
@@ -265,10 +212,7 @@ fn a_new_plan_from_the_host_opens_on_the_250ms_accordion_tween() {
     assert!(present(&rt, "plan-body-chat-1"), "a new plan opens");
     assert!(open - shut > 40.0, "the card grows: {shut} -> {open}");
     let off = off_tween(&hs, shut, open);
-    assert!(
-        off < 0.04,
-        "the card opens on cubic-bezier(0.22, 1, 0.36, 1) over 250 ms (off by {off}): {hs:?}"
-    );
+    assert!(off < 0.04, "the card opens on cubic-bezier(0.22, 1, 0.36, 1) over 250 ms (off by {off}): {hs:?}");
     assert!((hs[29] - open).abs() < 0.01, "and lands at 250 ms: {hs:?}");
 }
 
@@ -279,8 +223,5 @@ fn reduced_motion_folds_a_finished_plan_at_once() {
     settle(&mut rt);
     let open = card_height(&rt);
     let hs = send_and_sample(&mut rt, finished_plan());
-    assert!(
-        open - hs[0] > 40.0 && hs.iter().all(|h| *h == hs[0]),
-        "the card lands folded at once: {open} -> {hs:?}"
-    );
+    assert!(open - hs[0] > 40.0 && hs.iter().all(|h| *h == hs[0]), "the card lands folded at once: {open} -> {hs:?}");
 }

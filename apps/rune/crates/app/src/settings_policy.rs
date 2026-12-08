@@ -81,10 +81,7 @@ impl PoliciesUi {
 
     #[must_use]
     pub fn draft(&self, key: &str) -> &str {
-        self.drafts
-            .iter()
-            .find(|(k, _)| *k == key)
-            .map_or("", |(_, d)| d.text.as_str())
+        self.drafts.iter().find(|(k, _)| *k == key).map_or("", |(_, d)| d.text.as_str())
     }
 
     #[must_use]
@@ -106,10 +103,7 @@ impl PoliciesUi {
 
     #[must_use]
     pub fn pick(&self, key: &str) -> usize {
-        self.picks
-            .iter()
-            .find(|(k, _)| *k == key)
-            .map_or(0, |(_, i)| *i)
+        self.picks.iter().find(|(k, _)| *k == key).map_or(0, |(_, i)| *i)
     }
 
     pub fn set_pick(&mut self, key: &'static str, index: usize) {
@@ -149,11 +143,7 @@ fn log_source(kind: Kind) -> &'static str {
 #[must_use]
 pub fn read_path(kind: Kind, project: Option<&str>) -> String {
     match project {
-        Some(id) => format!(
-            "{}/project?projectId={}",
-            base(kind),
-            ui::composer::encode_query(id)
-        ),
+        Some(id) => format!("{}/project?projectId={}", base(kind), ui::composer::encode_query(id)),
         None => format!("{}/app", base(kind)),
     }
 }
@@ -164,10 +154,7 @@ pub fn failure_of(error: HttpError) -> Failure {
     match error {
         HttpError::Refused { code, message, .. } => Failure::new(code, message),
         HttpError::Network(message) => Failure::new("NETWORK_ERROR", message),
-        HttpError::InProgress => Failure::new(
-            "COMMAND_IN_PROGRESS",
-            "The first run of this command is still going",
-        ),
+        HttpError::InProgress => Failure::new("COMMAND_IN_PROGRESS", "The first run of this command is still going"),
     }
 }
 
@@ -200,13 +187,9 @@ impl State {
             return;
         }
         let (http, read) = match request {
-            Request::Read {
-                generation,
-                for_edit,
-            } => (
-                HttpRequest::get(&read_path(kind, project.as_deref())),
-                Some((generation, for_edit)),
-            ),
+            Request::Read { generation, for_edit } => {
+                (HttpRequest::get(&read_path(kind, project.as_deref())), Some((generation, for_edit)))
+            }
             Request::Apply { revision, op } => {
                 let mut body = json!({ "expectedRevision": revision, "op": op });
                 let path = match &project {
@@ -216,37 +199,14 @@ impl State {
                     }
                     None => format!("{}/app", base(kind)),
                 };
-                (
-                    HttpRequest {
-                        method: Method::Post,
-                        path,
-                        body: Some(body),
-                        command_id: None,
-                    },
-                    None,
-                )
+                (HttpRequest { method: Method::Post, path, body: Some(body), command_id: None }, None)
             }
         };
-        let epoch = if which == Which::Project {
-            self.policies.epoch
-        } else {
-            0
-        };
+        let epoch = if which == Which::Project { self.policies.epoch } else { 0 };
         #[cfg(test)]
-        self.policies
-            .sent
-            .push((http.path.clone(), http.body.clone()));
+        self.policies.sent.push((http.path.clone(), http.body.clone()));
         if let Some(host) = &mut self.host {
-            host.request(
-                http,
-                Fetch::Policy(PolicyFetch {
-                    kind,
-                    which,
-                    project,
-                    read,
-                    epoch,
-                }),
-            );
+            host.request(http, Fetch::Policy(PolicyFetch { kind, which, project, read, epoch }));
         }
     }
 
@@ -275,26 +235,17 @@ impl State {
             None => (true, true),
             Some(value) => {
                 let Some(_revision) = value.get("revision").and_then(Value::as_u64) else {
-                    log::warn!(
-                        "[{}] ignored a policy change event with an unexpected shape",
-                        log_source(kind)
-                    );
+                    log::warn!("[{}] ignored a policy change event with an unexpected shape", log_source(kind));
                     return;
                 };
                 match value.get("scope").and_then(Value::as_str) {
                     Some("app") => (true, false),
                     Some("project") => {
                         let id = value.get("projectId").and_then(Value::as_str);
-                        (
-                            false,
-                            id.is_some() && id == self.policies.project_id.as_deref(),
-                        )
+                        (false, id.is_some() && id == self.policies.project_id.as_deref())
                     }
                     _ => {
-                        log::warn!(
-                            "[{}] ignored a policy change event with an unexpected shape",
-                            log_source(kind)
-                        );
+                        log::warn!("[{}] ignored a policy change event with an unexpected shape", log_source(kind));
                         return;
                     }
                 }
@@ -316,16 +267,8 @@ impl State {
     }
 
     pub(crate) fn policy_fetched(&mut self, tag: PolicyFetch, result: Result<Value, HttpError>) {
-        let PolicyFetch {
-            kind,
-            which,
-            project,
-            read,
-            epoch,
-        } = tag;
-        if which == Which::Project
-            && (project != self.policies.project_id || epoch != self.policies.epoch)
-        {
+        let PolicyFetch { kind, which, project, read, epoch } = tag;
+        if which == Which::Project && (project != self.policies.project_id || epoch != self.policies.epoch) {
             return;
         }
         let result = result.map_err(failure_of);
@@ -334,13 +277,7 @@ impl State {
         let (next, settled) = match read {
             Some((generation, for_edit)) => {
                 if !for_edit && let Err(f) = &result {
-                    log::warn!(
-                        "[{}] read {} policy failed: code={} reason={}",
-                        log_source(kind),
-                        scope_word(which),
-                        f.code,
-                        reason(kind, f)
-                    );
+                    log::warn!("[{}] read {} policy failed: code={} reason={}", log_source(kind), scope_word(which), f.code, reason(kind, f));
                 }
                 scope.read_replied(generation, for_edit, result, describe)
             }
@@ -359,18 +296,8 @@ impl State {
 
     fn policy_settled(&mut self, kind: Kind, which: Which, settled: &Settled) {
         if let Some(f) = &settled.failure {
-            let op = settled
-                .op
-                .get("op")
-                .and_then(Value::as_str)
-                .unwrap_or("edit");
-            log::warn!(
-                "[{}] {} policy {op} failed: code={} reason={}",
-                log_source(kind),
-                scope_word(which),
-                f.code,
-                reason(kind, f)
-            );
+            let op = settled.op.get("op").and_then(Value::as_str).unwrap_or("edit");
+            log::warn!("[{}] {} policy {op} failed: code={} reason={}", log_source(kind), scope_word(which), f.code, reason(kind, f));
         }
         match kind {
             Kind::Browser => self.browser_settled(which, settled),

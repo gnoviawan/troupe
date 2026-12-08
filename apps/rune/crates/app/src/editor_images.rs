@@ -50,8 +50,7 @@ impl EditorImages {
                 if let Some(found) = self.seen.borrow().get(key) {
                     return found.clone();
                 }
-                let image =
-                    crate::chat_images::data_url_bytes(key).map(|bytes| self.cache.load(bytes));
+                let image = crate::chat_images::data_url_bytes(key).map(|bytes| self.cache.load(bytes));
                 self.seen.borrow_mut().insert(key.to_owned(), image.clone());
                 image
             }
@@ -72,10 +71,7 @@ impl EditorImages {
     fn take_wanted(&self) -> Vec<String> {
         let wanted = std::mem::take(&mut *self.wanted.borrow_mut());
         let mut reading = self.reading.borrow_mut();
-        wanted
-            .into_iter()
-            .filter(|p| reading.insert(p.clone()))
-            .collect()
+        wanted.into_iter().filter(|p| reading.insert(p.clone())).collect()
     }
 
     /// The host's answer to a read: true when it was this store's.
@@ -98,18 +94,10 @@ impl EditorImages {
         // The keys are canonical (`/` separators): an explorer path on Windows uses `\\`.
         let path = model::workspace::canonical_path(path);
         let path = path.trim_end_matches('/');
-        let under = |p: &str| {
-            p == path
-                || p.strip_prefix(path)
-                    .is_some_and(|rest| rest.starts_with('/'))
-        };
-        self.seen
-            .borrow_mut()
-            .retain(|key, image| image.is_some() && !under(key));
+        let under = |p: &str| p == path || p.strip_prefix(path).is_some_and(|rest| rest.starts_with('/'));
+        self.seen.borrow_mut().retain(|key, image| image.is_some() && !under(key));
         let reading = self.reading.borrow();
-        self.stale
-            .borrow_mut()
-            .extend(reading.iter().filter(|p| under(p)).cloned());
+        self.stale.borrow_mut().extend(reading.iter().filter(|p| under(p)).cloned());
     }
 
     fn set_root(&self, root: Option<String>) {
@@ -120,9 +108,7 @@ impl EditorImages {
 impl State {
     /// Starts the reads the previews asked for since the last poll.
     pub(crate) fn pump_editor_images(&mut self) {
-        let Some(store) = self.editor_images.clone() else {
-            return;
-        };
+        let Some(store) = self.editor_images.clone() else { return };
         store.set_root(self.active_project().and_then(|p| p.path.clone()));
         let wanted = store.take_wanted();
         if wanted.is_empty() {
@@ -151,14 +137,8 @@ impl State {
     }
 
     /// Hands a raw read to the preview images; true when it was theirs.
-    pub(crate) fn editor_image_read(
-        &mut self,
-        path: &str,
-        result: &Result<Vec<u8>, (String, String)>,
-    ) -> bool {
-        let Some(store) = &self.editor_images else {
-            return false;
-        };
+    pub(crate) fn editor_image_read(&mut self, path: &str, result: &Result<Vec<u8>, (String, String)>) -> bool {
+        let Some(store) = &self.editor_images else { return false };
         if let Err((code, _)) = result
             && store.reading.borrow().contains(path)
         {

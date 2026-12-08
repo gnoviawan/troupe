@@ -24,11 +24,7 @@ fn query(rt: &mut Runtime<State>, words: &str) {
 }
 
 fn texts(rt: &Runtime<State>) -> Vec<String> {
-    rt.elements()
-        .into_iter()
-        .filter(|e| !e.exiting)
-        .filter_map(|e| e.text)
-        .collect()
+    rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect()
 }
 
 fn shows(rt: &Runtime<State>, words: &str) -> bool {
@@ -46,17 +42,11 @@ fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
 /// The keys of the elements under the first element keyed `key`.
 fn under(rt: &Runtime<State>, key: &str) -> Vec<String> {
     let els = rt.elements();
-    let Some(parent) = els
-        .iter()
-        .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
-    else {
+    let Some(parent) = els.iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting) else {
         return Vec::new();
     };
     let prefix = format!("{}/", parent.path);
-    els.iter()
-        .filter(|e| !e.exiting && e.path.starts_with(&prefix))
-        .filter_map(|e| e.key.clone())
-        .collect()
+    els.iter().filter(|e| !e.exiting && e.path.starts_with(&prefix)).filter_map(|e| e.key.clone()).collect()
 }
 
 fn open_app(rt: &mut Runtime<State>) {
@@ -70,31 +60,13 @@ fn a_query_lists_its_results_with_a_count_in_place_of_the_pages() {
     open_app(&mut rt);
     assert!(present(&rt, "page-terminal"));
     query(&mut rt, "scrollback");
-    assert!(
-        !present(&rt, "page-terminal"),
-        "the pages give way to the results"
-    );
+    assert!(!present(&rt, "page-terminal"), "the pages give way to the results");
     assert!(shows(&rt, "1 result"));
     assert!(shows(&rt, "Scrollback"));
-    assert!(
-        shows(&rt, "Terminal · Terminal"),
-        "the result names its group and page"
-    );
+    assert!(shows(&rt, "Terminal · Terminal"), "the result names its group and page");
     query(&mut rt, "font");
-    let count = texts(&rt)
-        .into_iter()
-        .find(|t| t.ends_with(" results"))
-        .expect("a count");
-    let rows = rt
-        .elements()
-        .iter()
-        .filter(|e| {
-            !e.exiting
-                && e.key
-                    .as_deref()
-                    .is_some_and(|k| k.starts_with("settings-result-"))
-        })
-        .count();
+    let count = texts(&rt).into_iter().find(|t| t.ends_with(" results")).expect("a count");
+    let rows = rt.elements().iter().filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("settings-result-"))).count();
     assert_eq!(count, format!("{rows} results"));
 }
 
@@ -108,10 +80,7 @@ fn no_match_says_so_and_clear_search_brings_the_pages_back() {
     tap(&mut rt, "settings-search-empty-clear");
     assert_eq!(rt.state.settings_ui.search.text, "");
     assert!(present(&rt, "page-terminal"));
-    assert!(
-        !present(&rt, "settings-search-clear"),
-        "an empty field has no Clear search"
-    );
+    assert!(!present(&rt, "settings-search-clear"), "an empty field has no Clear search");
 }
 
 #[test]
@@ -131,18 +100,9 @@ fn a_result_opens_its_page_and_marks_its_row_for_two_seconds() {
     query(&mut rt, "notify when a terminal");
     tap(&mut rt, "settings-result-0");
     assert_eq!(rt.state.settings_page().id, "preferences");
-    assert!(
-        under(&rt, "notify-terminal-idle").contains(&"settings-target".to_owned()),
-        "the row is marked"
-    );
-    assert!(
-        !under(&rt, "notify-turn-finished").contains(&"settings-target".to_owned()),
-        "only that row"
-    );
-    assert_eq!(
-        rt.state.settings_ui.search.text, "notify when a terminal",
-        "the results stay"
-    );
+    assert!(under(&rt, "notify-terminal-idle").contains(&"settings-target".to_owned()), "the row is marked");
+    assert!(!under(&rt, "notify-turn-finished").contains(&"settings-target".to_owned()), "only that row");
+    assert_eq!(rt.state.settings_ui.search.text, "notify when a terminal", "the results stay");
     // The test runtime runs no poll: step the clock and the tick as `poll` does.
     let at = |rt: &mut Runtime<State>, now: f64| {
         rt.update_if(move |s, _| {
@@ -152,18 +112,11 @@ fn a_result_opens_its_page_and_marks_its_row_for_two_seconds() {
         rt.frame(0.048);
     };
     let until = rt.state.settings_ui.target.expect("a mark").1;
-    assert_eq!(
-        rt.state.settings_target_tick(until - 1.0),
-        (false, Some(until)),
-        "the tick asks to wake when it ends"
-    );
+    assert_eq!(rt.state.settings_target_tick(until - 1.0), (false, Some(until)), "the tick asks to wake when it ends");
     at(&mut rt, until - 0.5);
     assert!(present(&rt, "settings-target"));
     at(&mut rt, until);
-    assert!(
-        !present(&rt, "settings-target"),
-        "the mark goes after two seconds"
-    );
+    assert!(!present(&rt, "settings-target"), "the mark goes after two seconds");
     assert_eq!(rt.state.settings_ui.target, None);
 }
 
@@ -177,10 +130,7 @@ fn a_result_scrolls_its_row_into_view() {
     assert_eq!(rt.state.settings_page().id, "about");
     let [_, vy, _, vh] = rect(&rt, "settings-page-scroll");
     let [_, ry, _, rh] = rect(&rt, "reset-settings");
-    assert!(
-        ry >= vy && ry + rh <= vy + vh + 0.5,
-        "row {ry}+{rh} in viewport {vy}+{vh}"
-    );
+    assert!(ry >= vy && ry + rh <= vy + vh + 0.5, "row {ry}+{rh} in viewport {vy}+{vh}");
 }
 
 #[test]
@@ -212,10 +162,7 @@ fn project_settings_search_their_own_index() {
     assert_eq!(rt.state.project_ui.page, Some("general"));
     assert!(under(&rt, "project-root-row").contains(&"settings-target".to_owned()));
     query(&mut rt, "scrollback");
-    assert!(
-        shows(&rt, "No settings match \"scrollback\"."),
-        "App Preferences rows are not in it"
-    );
+    assert!(shows(&rt, "No settings match \"scrollback\"."), "App Preferences rows are not in it");
 }
 
 #[test]
@@ -239,15 +186,8 @@ fn return_opens_the_focused_result() {
     query(&mut rt, "scrollback");
     rt.update(|_, tx| tx.focus("settings-result-0", true));
     rt.frame(0.048);
-    rt.key(rune::KeyEvent {
-        key: rune::Key::Enter,
-        mods: rune::Mods::default(),
-    });
+    rt.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
     rt.frame(0.064);
     rt.frame(0.08);
-    assert_eq!(
-        rt.state.settings_page().id,
-        "terminal",
-        "Return presses the result as a click does"
-    );
+    assert_eq!(rt.state.settings_page().id, "terminal", "Return presses the result as a click does");
 }

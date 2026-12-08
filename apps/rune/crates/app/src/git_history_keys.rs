@@ -31,22 +31,14 @@ impl State {
     fn history_select(&mut self, cwd: &str, hash: &str, tx: &mut Tx) {
         let hidden = self.history_filters(cwd).detail_hidden;
         self.select_commit(cwd, hash);
-        self.history
-            .filters
-            .entry(cwd.to_owned())
-            .or_default()
-            .detail_hidden = hidden;
+        self.history.filters.entry(cwd.to_owned()).or_default().detail_hidden = hidden;
         tx.scroll_into_view(row_key(hash));
     }
 
     /// `moveSelection`: one row up or down the shown commits, the first when none is
     /// selected. False when the list shows none.
     pub(crate) fn history_move(&mut self, cwd: &str, delta: isize, tx: &mut Tx) -> bool {
-        let visible: Vec<String> = self
-            .visible_commits(cwd)
-            .iter()
-            .map(|c| c.hash.clone())
-            .collect();
+        let visible: Vec<String> = self.visible_commits(cwd).iter().map(|c| c.hash.clone()).collect();
         if visible.is_empty() {
             return false;
         }
@@ -76,12 +68,7 @@ impl State {
     pub(crate) fn history_copy_hash(&mut self, hash: &str, tx: &mut Tx) {
         tx.copy(hash.to_owned());
         let short = &hash[..hash.len().min(7)];
-        self.toasts.push(
-            self.now,
-            ToastKind::Success,
-            format!("Copied {short}"),
-            None,
-        );
+        self.toasts.push(self.now, ToastKind::Success, format!("Copied {short}"), None);
     }
 
     /// `onSelectCommit`: a parent in the loaded log is selected; one outside it is not there
@@ -92,8 +79,7 @@ impl State {
             self.history_select(cwd, hash, tx);
         } else {
             log::info!("[git-history] parent outside the loaded history");
-            self.toasts
-                .push(self.now, ToastKind::Info, OUTSIDE_HISTORY, None);
+            self.toasts.push(self.now, ToastKind::Info, OUTSIDE_HISTORY, None);
         }
     }
 
@@ -119,11 +105,7 @@ impl State {
                 true
             }
             Key::Escape if !self.history_filters(cwd).detail_hidden => {
-                self.history
-                    .filters
-                    .entry(cwd.to_owned())
-                    .or_default()
-                    .detail_hidden = true;
+                self.history.filters.entry(cwd.to_owned()).or_default().detail_hidden = true;
                 true
             }
             Key::Text(t) if t == "/" && !key.mods.cmd => {
@@ -137,13 +119,7 @@ impl State {
     /// `handleFilterKeyDown`: Escape clears the filter, or with none goes back to the list;
     /// Down and Return go to the list, selecting its first commit when the selection is
     /// filtered out.
-    pub(crate) fn history_filter_key(
-        &mut self,
-        cwd: &str,
-        tab_id: &str,
-        key: &KeyEvent,
-        tx: &mut Tx,
-    ) -> bool {
+    pub(crate) fn history_filter_key(&mut self, cwd: &str, tab_id: &str, key: &KeyEvent, tx: &mut Tx) -> bool {
         match key.key {
             Key::Escape => {
                 let filters = self.history.filters.entry(cwd.to_owned()).or_default();
@@ -155,11 +131,7 @@ impl State {
                 true
             }
             Key::Down | Key::Enter => {
-                let visible: Vec<String> = self
-                    .visible_commits(cwd)
-                    .iter()
-                    .map(|c| c.hash.clone())
-                    .collect();
+                let visible: Vec<String> = self.visible_commits(cwd).iter().map(|c| c.hash.clone()).collect();
                 let selected = self.history.selected.get(cwd);
                 if let Some(first) = visible.first()
                     && !visible.iter().any(|h| Some(h) == selected)

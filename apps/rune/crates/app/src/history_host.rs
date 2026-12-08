@@ -28,40 +28,18 @@ impl State {
         match &effect {
             Effect::ReadSessionPayload { session_id, .. } => {
                 let payload = json!({ "sessionId": session_id });
-                self.call(
-                    WsRequestType::GetSessionPayload,
-                    payload,
-                    Pending::Payload(Box::new(effect)),
-                );
+                self.call(WsRequestType::GetSessionPayload, payload, Pending::Payload(Box::new(effect)));
             }
             // The web transport keeps no cache of its own: the host's copy is the one read.
-            Effect::ReloadSessionPayload { .. } => self
-                .chat
-                .deferred
-                .push(Event::SessionPayloadRead(effect, Ok(None))),
+            Effect::ReloadSessionPayload { .. } => self.chat.deferred.push(Event::SessionPayloadRead(effect, Ok(None))),
             Effect::EndReplay { .. } => self.chat.deferred.push(Event::ReplayEnd(effect)),
-            Effect::LoadSession {
-                agent_id,
-                session_id,
-                cwd,
-                additional_directories,
-                mcp_servers,
-                ..
-            }
-            | Effect::ResumeSession {
-                agent_id,
-                session_id,
-                cwd,
-                additional_directories,
-                mcp_servers,
-                ..
-            } => {
+            Effect::LoadSession { agent_id, session_id, cwd, additional_directories, mcp_servers, .. }
+            | Effect::ResumeSession { agent_id, session_id, cwd, additional_directories, mcp_servers, .. } => {
                 let kind = match effect {
                     Effect::LoadSession { .. } => WsRequestType::LoadSession,
                     _ => WsRequestType::ResumeSession,
                 };
-                let mut payload =
-                    json!({ "agentId": agent_id, "sessionId": session_id, "cwd": cwd });
+                let mut payload = json!({ "agentId": agent_id, "sessionId": session_id, "cwd": cwd });
                 if !additional_directories.is_empty() {
                     payload["additionalDirectories"] = json!(additional_directories);
                 }
@@ -78,26 +56,15 @@ impl State {
 
     /// The payload a history read asked for. A reopened chat is followed live from the end of
     /// the history it installed.
-    pub(crate) fn history_payload_read(
-        &mut self,
-        effect: Effect,
-        result: Result<Option<Value>, WsError>,
-    ) {
+    pub(crate) fn history_payload_read(&mut self, effect: Effect, result: Result<Option<Value>, WsError>) {
         let opened = match &effect {
-            Effect::ReadSessionPayload {
-                session_id,
-                read: PayloadRead::History(_),
-            } => Some(session_id.clone()),
+            Effect::ReadSessionPayload { session_id, read: PayloadRead::History(_) } => Some(session_id.clone()),
             _ => None,
         };
         let outcome = match result {
             Ok(payload) => Ok(payload.filter(|p| !p.is_null())),
             Err(e) => {
-                log::warn!(
-                    "[chat] reading a session's history failed: {}: {}",
-                    e.code,
-                    e.message
-                );
+                log::warn!("[chat] reading a session's history failed: {}: {}", e.code, e.message);
                 Err(e.message)
             }
         };
@@ -113,23 +80,9 @@ impl State {
         if !self.chat.loaded.insert(session_id.to_owned()) {
             return;
         }
-        let seq = self
-            .chat
-            .acp
-            .book
-            .history_watermarks
-            .get(session_id)
-            .copied()
-            .unwrap_or(0.0) as u64;
+        let seq = self.chat.acp.book.history_watermarks.get(session_id).copied().unwrap_or(0.0) as u64;
         log::info!("[chat] following {session_id} from seq {seq}");
-        let cursor = Cursor {
-            last_seq: seq,
-            head_seq: seq,
-            ..Cursor::default()
-        };
-        self.send(Command::Subscribe {
-            session_id: session_id.to_owned(),
-            cursor,
-        });
+        let cursor = Cursor { last_seq: seq, head_seq: seq, ..Cursor::default() };
+        self.send(Command::Subscribe { session_id: session_id.to_owned(), cursor });
     }
 }

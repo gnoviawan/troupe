@@ -16,14 +16,8 @@ fn host() -> Host {
 /// A launched Claude chat in `/work` with Claude and Gemini configured.
 fn claude_chat() -> Runtime<State> {
     let mut s = crate::tests::showing_alpha();
-    s.apply(Output::Reply {
-        call: 7,
-        result: Ok(None),
-    });
-    s.apply(Output::Reply {
-        call: 8,
-        result: Ok(None),
-    });
+    s.apply(Output::Reply { call: 7, result: Ok(None) });
+    s.apply(Output::Reply { call: 8, result: Ok(None) });
     s.agents_loaded(Some(json!([
         { "id": "claude", "name": "Claude", "command": "claude-acp" },
         { "id": "gemini", "name": "Gemini", "command": "gemini-acp" },
@@ -35,19 +29,13 @@ fn claude_chat() -> Runtime<State> {
             project_id: "p-a".into(),
             pane: None,
             spawn: serde_json::Value::Null,
-            worktree_progress: None,
-            worktree: None,
-            handoff: None,
-            replaces: None,
+            worktree_progress: None, worktree: None, handoff: None, replaces: None,
             config_id: "claude".into(),
             cwd: "/work".into(),
-            send: ui::composer::Send::Text {
-                text: String::new(),
-            },
+            send: ui::composer::Send::Text { text: String::new() },
         };
         s.install_launched_chat(CHAT, "agent-1", &launch);
-        s.workspace
-            .step(model::workspace::Event::AddAgentChatTab(CHAT.into(), None));
+        s.workspace.step(model::workspace::Event::AddAgentChatTab(CHAT.into(), None));
         s.sync_chats();
         true
     });
@@ -61,26 +49,16 @@ fn calls(s: &State, kind: WsRequestType) -> Vec<(u64, Value)> {
         .sent
         .iter()
         .filter_map(|c| match c {
-            Command::Call {
-                call,
-                kind: k,
-                payload,
-                ..
-            } if *k == kind => Some((*call, payload.clone())),
+            Command::Call { call, kind: k, payload, .. } if *k == kind => Some((*call, payload.clone())),
             _ => None,
         })
         .collect()
 }
 
 fn answer(rt: &mut Runtime<State>, kind: WsRequestType, result: Value) {
-    let (call, _) = calls(&rt.state, kind)
-        .pop()
-        .unwrap_or_else(|| panic!("no {kind:?} sent"));
+    let (call, _) = calls(&rt.state, kind).pop().unwrap_or_else(|| panic!("no {kind:?} sent"));
     rt.update_if(|s, _| {
-        s.apply(Output::Reply {
-            call,
-            result: Ok(Some(result.clone())),
-        });
+        s.apply(Output::Reply { call, result: Ok(Some(result.clone())) });
         true
     });
     rt.frame(0.2);
@@ -107,11 +85,7 @@ fn event(rt: &mut Runtime<State>, value: Value) {
 fn armed_to_gemini() -> Runtime<State> {
     let mut rt = claude_chat();
     act(&mut rt, SwitchAct::Agent("gemini".into()));
-    answer(
-        &mut rt,
-        WsRequestType::SpawnAgent,
-        json!({ "agentId": "agent-2", "capabilities": {}, "authMethods": [] }),
-    );
+    answer(&mut rt, WsRequestType::SpawnAgent, json!({ "agentId": "agent-2", "capabilities": {}, "authMethods": [] }));
     rt
 }
 
@@ -119,36 +93,20 @@ fn armed_to_gemini() -> Runtime<State> {
 fn the_chat_menu_lists_every_agent_and_a_pick_arms_the_switch() {
     let mut rt = claude_chat();
     let view = rt.state.switch_view(&host()).expect("a chat has a switch");
-    let agents: Vec<(&str, bool)> = view
-        .agents
-        .iter()
-        .map(|a| (a.name.as_str(), a.picked))
-        .collect();
-    assert_eq!(
-        agents,
-        [("Claude", true), ("Gemini", false)],
-        "the chat's own agent is picked"
-    );
+    let agents: Vec<(&str, bool)> = view.agents.iter().map(|a| (a.name.as_str(), a.picked)).collect();
+    assert_eq!(agents, [("Claude", true), ("Gemini", false)], "the chat's own agent is picked");
     act(&mut rt, SwitchAct::Agent("gemini".into()));
     let spawns = calls(&rt.state, WsRequestType::SpawnAgent);
     assert_eq!(spawns.len(), 1, "arming warms the target");
     assert_eq!(spawns[0].1["config"]["configId"], "gemini");
     assert_eq!(rt.state.armed_config(CHAT).as_deref(), Some("gemini"));
     assert_eq!(rt.state.agent_label(&host()).as_deref(), Some("→ Gemini"));
-    let visual = crate::agent_icons::shown_data(&rt.state, &host())
-        .expect("the armed chip has an agent visual");
-    assert_eq!(
-        visual.agent_id.as_deref(),
-        Some("gemini"),
-        "the chip glyph follows the armed target"
-    );
+    let visual = crate::agent_icons::shown_data(&rt.state, &host()).expect("the armed chip has an agent visual");
+    assert_eq!(visual.agent_id.as_deref(), Some("gemini"), "the chip glyph follows the armed target");
     assert_eq!(visual.name.as_deref(), Some("Gemini"));
     let view = rt.state.switch_view(&host()).expect("switch");
     assert_eq!(view.armed.as_deref(), Some("Gemini"));
-    assert!(
-        crate::tests::present(&rt, "composer-chat-chat-1-agent-switch-cancel"),
-        "an armed chip has its cancel button"
-    );
+    assert!(crate::tests::present(&rt, "composer-chat-chat-1-agent-switch-cancel"), "an armed chip has its cancel button");
 }
 
 #[test]
@@ -157,49 +115,22 @@ fn cancel_keeps_the_chat_on_its_agent() {
     crate::tests::tap(&mut rt, "composer-chat-chat-1-agent-switch-cancel");
     assert_eq!(rt.state.armed_config(CHAT), None);
     assert_eq!(rt.state.agent_label(&host()).as_deref(), Some("Claude"));
-    assert!(!crate::tests::present(
-        &rt,
-        "composer-chat-chat-1-agent-switch-cancel"
-    ));
+    assert!(!crate::tests::present(&rt, "composer-chat-chat-1-agent-switch-cancel"));
 }
 
 #[test]
 fn a_busy_chat_holds_the_pick_until_the_turn_is_cancelled() {
     let mut rt = claude_chat();
-    event(
-        &mut rt,
-        json!({ "_onUserPrompt": [{ "agentId": "agent-1", "sessionId": CHAT, "turnId": "t1", "blocks": [{ "type": "text", "text": "hi" }] }, 3] }),
-    );
+    event(&mut rt, json!({ "_onUserPrompt": [{ "agentId": "agent-1", "sessionId": CHAT, "turnId": "t1", "blocks": [{ "type": "text", "text": "hi" }] }, 3] }));
     act(&mut rt, SwitchAct::Agent("gemini".into()));
-    assert!(
-        calls(&rt.state, WsRequestType::SpawnAgent).is_empty(),
-        "a busy chat does not arm"
-    );
+    assert!(calls(&rt.state, WsRequestType::SpawnAgent).is_empty(), "a busy chat does not arm");
     let view = rt.state.switch_view(&host()).expect("switch");
-    assert_eq!(
-        view.busy,
-        Some(("Claude".to_owned(), true)),
-        "the menu offers Wait and Cancel turn and switch"
-    );
+    assert_eq!(view.busy, Some(("Claude".to_owned(), true)), "the menu offers Wait and Cancel turn and switch");
     act(&mut rt, SwitchAct::CancelTurnAndSwitch);
-    assert_eq!(
-        calls(&rt.state, WsRequestType::CancelPrompt).len(),
-        1,
-        "the turn is stopped first"
-    );
-    assert!(
-        calls(&rt.state, WsRequestType::SpawnAgent).is_empty(),
-        "the arm waits for the turn to end"
-    );
-    event(
-        &mut rt,
-        json!({ "_onPromptComplete": [{ "agentId": "agent-1", "sessionId": CHAT, "turnId": "t1", "stopReason": "cancelled" }, 4] }),
-    );
-    assert_eq!(
-        calls(&rt.state, WsRequestType::SpawnAgent).len(),
-        1,
-        "the switch arms once the turn ended"
-    );
+    assert_eq!(calls(&rt.state, WsRequestType::CancelPrompt).len(), 1, "the turn is stopped first");
+    assert!(calls(&rt.state, WsRequestType::SpawnAgent).is_empty(), "the arm waits for the turn to end");
+    event(&mut rt, json!({ "_onPromptComplete": [{ "agentId": "agent-1", "sessionId": CHAT, "turnId": "t1", "stopReason": "cancelled" }, 4] }));
+    assert_eq!(calls(&rt.state, WsRequestType::SpawnAgent).len(), 1, "the switch arms once the turn ended");
     assert_eq!(rt.state.armed_config(CHAT).as_deref(), Some("gemini"));
 }
 
@@ -211,24 +142,16 @@ fn two_chats_each_keep_their_own_cancel_then_switch() {
             project_id: "p-a".into(),
             pane: None,
             spawn: serde_json::Value::Null,
-            worktree_progress: None,
-            worktree: None,
-            handoff: None,
-            replaces: None,
+            worktree_progress: None, worktree: None, handoff: None, replaces: None,
             config_id: "claude".into(),
             cwd: "/work".into(),
-            send: ui::composer::Send::Text {
-                text: String::new(),
-            },
+            send: ui::composer::Send::Text { text: String::new() },
         };
         s.install_launched_chat("chat-2", "agent-1", &launch);
         true
     });
     let cancel_then_switch = |rt: &mut Runtime<State>, chat: &str| {
-        event(
-            rt,
-            json!({ "_onUserPrompt": [{ "agentId": "agent-1", "sessionId": chat, "turnId": format!("t-{chat}"), "blocks": [] }, 3] }),
-        );
+        event(rt, json!({ "_onUserPrompt": [{ "agentId": "agent-1", "sessionId": chat, "turnId": format!("t-{chat}"), "blocks": [] }, 3] }));
         rt.update_if(|s, tx| {
             let host = Host::Chat(chat.into());
             s.composer_switch(&host, SwitchAct::Agent("gemini".into()), tx);
@@ -239,32 +162,18 @@ fn two_chats_each_keep_their_own_cancel_then_switch() {
     };
     cancel_then_switch(&mut rt, CHAT);
     cancel_then_switch(&mut rt, "chat-2");
-    assert_eq!(
-        calls(&rt.state, WsRequestType::CancelPrompt).len(),
-        2,
-        "both turns are stopped"
-    );
+    assert_eq!(calls(&rt.state, WsRequestType::CancelPrompt).len(), 2, "both turns are stopped");
     for chat in [CHAT, "chat-2"] {
-        event(
-            &mut rt,
-            json!({ "_onPromptComplete": [{ "agentId": "agent-1", "sessionId": chat, "turnId": format!("t-{chat}"), "stopReason": "cancelled" }, 4] }),
-        );
+        event(&mut rt, json!({ "_onPromptComplete": [{ "agentId": "agent-1", "sessionId": chat, "turnId": format!("t-{chat}"), "stopReason": "cancelled" }, 4] }));
     }
-    assert_eq!(
-        rt.state.armed_config(CHAT).as_deref(),
-        Some("gemini"),
-        "the first chat's switch still arms"
-    );
+    assert_eq!(rt.state.armed_config(CHAT).as_deref(), Some("gemini"), "the first chat's switch still arms");
     assert_eq!(rt.state.armed_config("chat-2").as_deref(), Some("gemini"));
 }
 
 #[test]
 fn wait_drops_the_held_pick() {
     let mut rt = claude_chat();
-    event(
-        &mut rt,
-        json!({ "_onUserPrompt": [{ "agentId": "agent-1", "sessionId": CHAT, "turnId": "t1", "blocks": [] }, 3] }),
-    );
+    event(&mut rt, json!({ "_onUserPrompt": [{ "agentId": "agent-1", "sessionId": CHAT, "turnId": "t1", "blocks": [] }, 3] }));
     act(&mut rt, SwitchAct::Agent("gemini".into()));
     act(&mut rt, SwitchAct::Wait);
     assert_eq!(rt.state.switch_view(&host()).expect("switch").busy, None);
@@ -276,11 +185,7 @@ fn the_next_send_runs_the_switch_and_the_tab_follows_the_new_session() {
     let mut rt = armed_to_gemini();
     if let Some((_, warm)) = calls(&rt.state, WsRequestType::CreateSession).pop() {
         assert_eq!(warm["ephemeral"], true, "the target's warm session");
-        answer(
-            &mut rt,
-            WsRequestType::CreateSession,
-            json!({ "sessionId": "warm-1" }),
-        );
+        answer(&mut rt, WsRequestType::CreateSession, json!({ "sessionId": "warm-1" }));
     }
     rt.update_if(|s, _| {
         s.draft_mut(&host()).edit.insert("carry on");
@@ -299,11 +204,7 @@ fn the_next_send_runs_the_switch_and_the_tab_follows_the_new_session() {
     } else {
         let (_, payload) = create.last().expect("the switch creates a session").clone();
         assert_eq!(payload["agentId"], "agent-2");
-        answer(
-            &mut rt,
-            WsRequestType::CreateSession,
-            json!({ "sessionId": "chat-2" }),
-        );
+        answer(&mut rt, WsRequestType::CreateSession, json!({ "sessionId": "chat-2" }));
         "chat-2".to_owned()
     };
     let markers = calls(&rt.state, WsRequestType::RecordAgentSwitch);
@@ -312,37 +213,20 @@ fn the_next_send_runs_the_switch_and_the_tab_follows_the_new_session() {
     assert_eq!(markers[0].1["toConfigId"], "gemini");
     assert_eq!(markers[0].1["newSessionId"], target.as_str());
     answer(&mut rt, WsRequestType::RecordAgentSwitch, Value::Null);
-    assert!(
-        rt.state.chat.loaded.contains(&target),
-        "the new session is followed live"
-    );
+    assert!(rt.state.chat.loaded.contains(&target), "the new session is followed live");
     let tabs: Vec<String> = model::workspace::leaves(rt.state.workspace.root())
         .into_iter()
         .flat_map(|leaf| leaf.tabs.iter().map(|tab| tab.id().to_owned()))
         .collect();
-    assert!(
-        tabs.iter().any(|t| t.contains(&target)) && !tabs.iter().any(|t| t.contains(CHAT)),
-        "the tab shows {target}: {tabs:?}"
-    );
+    assert!(tabs.iter().any(|t| t.contains(&target)) && !tabs.iter().any(|t| t.contains(CHAT)), "the tab shows {target}: {tabs:?}");
     let prompts = calls(&rt.state, WsRequestType::SendPrompt);
-    assert_eq!(
-        prompts.last().map(|(_, p)| p["sessionId"].clone()),
-        Some(json!(target)),
-        "the handoff goes to the new session"
-    );
+    assert_eq!(prompts.last().map(|(_, p)| p["sessionId"].clone()), Some(json!(target)), "the handoff goes to the new session");
     let switches = &rt.state.chat.acp.agent_switches[&target];
-    assert_eq!(
-        switches.len(),
-        1,
-        "the new session's transcript holds the separator"
-    );
+    assert_eq!(switches.len(), 1, "the new session's transcript holds the separator");
     assert_eq!(switches[0]["toConfigId"], "gemini");
     let id = switches[0]["id"].as_str().expect("marker id").to_owned();
     rt.frame(0.3);
-    assert!(
-        crate::tests::present(&rt, &format!("{id}-toggle")),
-        "the transcript draws the separator {id}"
-    );
+    assert!(crate::tests::present(&rt, &format!("{id}-toggle")), "the transcript draws the separator {id}");
 }
 
 fn payload(id: &str, config: &str, switches: Value) -> Value {
@@ -370,8 +254,7 @@ fn settle(rt: &mut Runtime<State>) {
 fn a_reopened_switched_chat_opens_its_continuation_with_the_whole_transcript() {
     let mut rt = claude_chat();
     rt.update_if(|s, _| {
-        s.workspace
-            .step(model::workspace::Event::AddAgentChatTab("old".into(), None));
+        s.workspace.step(model::workspace::Event::AddAgentChatTab("old".into(), None));
         // A test state has no link, so `sync_chats` asks for nothing; reopen as it would.
         s.sync_chats();
         s.reopen_chat("old");
@@ -380,85 +263,32 @@ fn a_reopened_switched_chat_opens_its_continuation_with_the_whole_transcript() {
     rt.frame(0.1);
     let marker = json!([{ "id": "switch:seq-3", "seq": 3, "fromConfigId": "claude", "toConfigId": "gemini",
         "newSessionId": "new", "summaryText": "", "timestamp": 3 }]);
-    let reads = |s: &State| {
-        calls(s, WsRequestType::GetSessionPayload)
-            .into_iter()
-            .map(|(_, p)| p["sessionId"].clone())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        reads(&rt.state),
-        [json!("old")],
-        "the tab reopens through the model's history read"
-    );
-    answer(
-        &mut rt,
-        WsRequestType::GetSessionPayload,
-        payload("old", "claude", marker),
-    );
+    let reads = |s: &State| calls(s, WsRequestType::GetSessionPayload).into_iter().map(|(_, p)| p["sessionId"].clone()).collect::<Vec<_>>();
+    assert_eq!(reads(&rt.state), [json!("old")], "the tab reopens through the model's history read");
+    answer(&mut rt, WsRequestType::GetSessionPayload, payload("old", "claude", marker));
     settle(&mut rt);
-    assert_eq!(
-        reads(&rt.state),
-        [json!("old"), json!("new")],
-        "the walk reads the continuation"
-    );
-    answer(
-        &mut rt,
-        WsRequestType::GetSessionPayload,
-        payload("new", "gemini", json!([])),
-    );
+    assert_eq!(reads(&rt.state), [json!("old"), json!("new")], "the walk reads the continuation");
+    answer(&mut rt, WsRequestType::GetSessionPayload, payload("new", "gemini", json!([])));
     settle(&mut rt);
     assert_eq!(reads(&rt.state).len(), 3, "then opens it");
-    answer(
-        &mut rt,
-        WsRequestType::GetSessionPayload,
-        payload("new", "gemini", json!([])),
-    );
+    answer(&mut rt, WsRequestType::GetSessionPayload, payload("new", "gemini", json!([])));
     settle(&mut rt);
     let spawns = calls(&rt.state, WsRequestType::SpawnAgent);
-    assert_eq!(
-        spawns.last().map(|(_, p)| p["config"]["configId"].clone()),
-        Some(json!("gemini")),
-        "on the agent it ended with"
-    );
-    answer(
-        &mut rt,
-        WsRequestType::SpawnAgent,
-        json!({ "agentId": "agent-9", "capabilities": { "loadSession": true }, "authMethods": [] }),
-    );
+    assert_eq!(spawns.last().map(|(_, p)| p["config"]["configId"].clone()), Some(json!("gemini")), "on the agent it ended with");
+    answer(&mut rt, WsRequestType::SpawnAgent, json!({ "agentId": "agent-9", "capabilities": { "loadSession": true }, "authMethods": [] }));
     settle(&mut rt);
     let loads = calls(&rt.state, WsRequestType::LoadSession);
-    assert_eq!(
-        loads.last().map(|(_, p)| p["sessionId"].clone()),
-        Some(json!("new"))
-    );
+    assert_eq!(loads.last().map(|(_, p)| p["sessionId"].clone()), Some(json!("new")));
     answer(&mut rt, WsRequestType::LoadSession, json!({}));
     settle(&mut rt);
     let tabs: Vec<String> = model::workspace::leaves(rt.state.workspace.root())
         .into_iter()
         .flat_map(|leaf| leaf.tabs.iter().map(|tab| tab.id().to_owned()))
         .collect();
-    assert!(
-        tabs.iter().any(|t| t.ends_with("new")) && !tabs.iter().any(|t| t.ends_with("old")),
-        "the tab moved: {tabs:?}"
-    );
-    let ids: Vec<&str> = rt.state.chat.acp.messages["new"]
-        .iter()
-        .map(|m| m.id.as_str())
-        .collect();
-    assert_eq!(
-        ids,
-        [
-            "switch-splice:old:turn:old-1",
-            "switch-splice:old:old-m2",
-            "turn:new-1",
-            "new-m2"
-        ]
-    );
-    assert!(
-        rt.state.chat.loaded.contains("new"),
-        "the continuation is followed live"
-    );
+    assert!(tabs.iter().any(|t| t.ends_with("new")) && !tabs.iter().any(|t| t.ends_with("old")), "the tab moved: {tabs:?}");
+    let ids: Vec<&str> = rt.state.chat.acp.messages["new"].iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, ["switch-splice:old:turn:old-1", "switch-splice:old:old-m2", "turn:new-1", "new-m2"]);
+    assert!(rt.state.chat.loaded.contains("new"), "the continuation is followed live");
 }
 
 #[test]
@@ -466,94 +296,45 @@ fn a_session_create_that_needs_sign_in_authenticates_the_target_agent() {
     let mut rt = claude_chat();
     act(&mut rt, SwitchAct::Agent("gemini".into()));
     let methods = json!([{ "id": "oauth", "name": "Sign in", "type": "agent" }]);
-    answer(
-        &mut rt,
-        WsRequestType::SpawnAgent,
-        json!({ "agentId": "agent-2", "capabilities": {}, "authMethods": methods }),
-    );
-    let (call, _) = calls(&rt.state, WsRequestType::CreateSession)
-        .pop()
-        .expect("the target's warm session");
+    answer(&mut rt, WsRequestType::SpawnAgent, json!({ "agentId": "agent-2", "capabilities": {}, "authMethods": methods }));
+    let (call, _) = calls(&rt.state, WsRequestType::CreateSession).pop().expect("the target's warm session");
     rt.update_if(|s, _| {
-        let error = WsError {
-            code: "agent_auth_required".into(),
-            message: "Authentication required".into(),
-            details: None,
-        };
-        s.apply(Output::Reply {
-            call,
-            result: Err(error),
-        });
+        let error = WsError { code: "agent_auth_required".into(), message: "Authentication required".into(), details: None };
+        s.apply(Output::Reply { call, result: Err(error) });
         true
     });
     rt.frame(0.2);
-    let sent: Vec<Value> = calls(&rt.state, WsRequestType::AuthenticateAgent)
-        .into_iter()
-        .map(|(_, p)| p)
-        .collect();
-    assert_eq!(
-        sent,
-        [json!({ "agentId": "agent-2", "methodId": "oauth" })],
-        "the model's sign-in goes to the host"
-    );
+    let sent: Vec<Value> = calls(&rt.state, WsRequestType::AuthenticateAgent).into_iter().map(|(_, p)| p).collect();
+    assert_eq!(sent, [json!({ "agentId": "agent-2", "methodId": "oauth" })], "the model's sign-in goes to the host");
 }
 
 #[test]
 fn an_armed_switch_checks_images_against_its_target() {
     let mut rt = claude_chat();
     rt.update_if(|s, _| {
-        s.chat.acp.agents.insert(
-            "agent-1".into(),
-            json!({ "id": "agent-1", "capabilities": { "promptCapabilities": { "image": true } } }),
-        );
+        s.chat.acp.agents.insert("agent-1".into(), json!({ "id": "agent-1", "capabilities": { "promptCapabilities": { "image": true } } }));
         true
     });
-    assert_eq!(
-        rt.state.image_capable(&host()),
-        Some(true),
-        "the chat's own agent takes images"
-    );
+    assert_eq!(rt.state.image_capable(&host()), Some(true), "the chat's own agent takes images");
     act(&mut rt, SwitchAct::Agent("gemini".into()));
-    assert_eq!(
-        rt.state.image_capable(&host()),
-        Some(false),
-        "a target not warmed yet takes none"
-    );
+    assert_eq!(rt.state.image_capable(&host()), Some(false), "a target not warmed yet takes none");
     let caps = json!({ "promptCapabilities": { "image": true } });
-    answer(
-        &mut rt,
-        WsRequestType::SpawnAgent,
-        json!({ "agentId": "agent-2", "capabilities": caps, "authMethods": [] }),
-    );
-    answer(
-        &mut rt,
-        WsRequestType::CreateSession,
-        json!({ "sessionId": "warm-1" }),
-    );
-    assert_eq!(
-        rt.state.image_capable(&host()),
-        Some(true),
-        "the armed target does"
-    );
+    answer(&mut rt, WsRequestType::SpawnAgent, json!({ "agentId": "agent-2", "capabilities": caps, "authMethods": [] }));
+    answer(&mut rt, WsRequestType::CreateSession, json!({ "sessionId": "warm-1" }));
+    assert_eq!(rt.state.image_capable(&host()), Some(true), "the armed target does");
 }
 
 /// A busy chat whose user chose Cancel turn and switch to Gemini.
 fn cancelling_to_gemini() -> Runtime<State> {
     let mut rt = claude_chat();
-    event(
-        &mut rt,
-        json!({ "_onUserPrompt": [{ "agentId": "agent-1", "sessionId": CHAT, "turnId": "t1", "blocks": [] }, 3] }),
-    );
+    event(&mut rt, json!({ "_onUserPrompt": [{ "agentId": "agent-1", "sessionId": CHAT, "turnId": "t1", "blocks": [] }, 3] }));
     act(&mut rt, SwitchAct::Agent("gemini".into()));
     act(&mut rt, SwitchAct::CancelTurnAndSwitch);
     rt
 }
 
 fn turn_ends(rt: &mut Runtime<State>) {
-    event(
-        rt,
-        json!({ "_onPromptComplete": [{ "agentId": "agent-1", "sessionId": CHAT, "turnId": "t1", "stopReason": "cancelled" }, 4] }),
-    );
+    event(rt, json!({ "_onPromptComplete": [{ "agentId": "agent-1", "sessionId": CHAT, "turnId": "t1", "stopReason": "cancelled" }, 4] }));
 }
 
 #[test]
@@ -565,22 +346,10 @@ fn cancel_then_switch_gives_up_when_the_turn_outlasts_five_seconds() {
     assert_eq!(due, Some(start + 5.0), "the poll wakes at the deadline");
     let (gave_up, due) = rt.state.expire_pending_arms(start + 5.0);
     assert!(gave_up && due.is_none(), "the wait ends at 5 s");
-    let toasts: Vec<String> = rt
-        .state
-        .toasts
-        .visible()
-        .iter()
-        .map(|t| t.title.clone())
-        .collect();
-    assert_eq!(
-        toasts,
-        ["Could not switch the agent: Error: timed out waiting for turn to clear"]
-    );
+    let toasts: Vec<String> = rt.state.toasts.visible().iter().map(|t| t.title.clone()).collect();
+    assert_eq!(toasts, ["Could not switch the agent: Error: timed out waiting for turn to clear"]);
     turn_ends(&mut rt);
-    assert!(
-        calls(&rt.state, WsRequestType::SpawnAgent).is_empty(),
-        "a late turn end arms nothing"
-    );
+    assert!(calls(&rt.state, WsRequestType::SpawnAgent).is_empty(), "a late turn end arms nothing");
     assert_eq!(rt.state.armed_config(CHAT), None);
 }
 
@@ -591,10 +360,7 @@ fn cancel_wait_or_keeping_the_agent_drops_a_held_cancel_then_switch() {
         let mut rt = cancelling_to_gemini();
         act(&mut rt, drop.clone());
         turn_ends(&mut rt);
-        assert!(
-            calls(&rt.state, WsRequestType::SpawnAgent).is_empty(),
-            "{drop:?} drops the held switch"
-        );
+        assert!(calls(&rt.state, WsRequestType::SpawnAgent).is_empty(), "{drop:?} drops the held switch");
         assert_eq!(rt.state.armed_config(CHAT), None);
     }
 }
@@ -605,21 +371,13 @@ fn closing_the_chat_drops_its_held_cancel_then_switch() {
     rt.update_if(|s, _| {
         let (pane, tab) = model::workspace::leaves(s.workspace.root())
             .into_iter()
-            .flat_map(|leaf| {
-                leaf.tabs
-                    .iter()
-                    .map(|tab| (leaf.id.clone(), tab.id().to_owned()))
-            })
+            .flat_map(|leaf| leaf.tabs.iter().map(|tab| (leaf.id.clone(), tab.id().to_owned())))
             .find(|(_, id)| id.contains(CHAT))
             .expect("the chat's tab");
-        s.workspace
-            .step(model::workspace::Event::CloseTab(pane, tab));
+        s.workspace.step(model::workspace::Event::CloseTab(pane, tab));
         s.sync_chats();
         true
     });
     turn_ends(&mut rt);
-    assert!(
-        calls(&rt.state, WsRequestType::SpawnAgent).is_empty(),
-        "a closed chat arms nothing"
-    );
+    assert!(calls(&rt.state, WsRequestType::SpawnAgent).is_empty(), "a closed chat arms nothing");
 }

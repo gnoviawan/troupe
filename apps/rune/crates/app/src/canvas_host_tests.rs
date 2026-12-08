@@ -5,10 +5,7 @@ use client::ws::Command;
 use model::projects::{Event as ProjectEvent, ProjectList, ProjectSummary};
 use model::workspace::Tab;
 use serde_json::json;
-use troupe_protocol::ws::{
-    CanvasCallTag, CanvasLeaseLostReason, CanvasLeaseLostTag, WsCanvasCallFrame,
-    WsCanvasLeaseLostFrame, WsRequestType, WsServerFrame,
-};
+use troupe_protocol::ws::{CanvasCallTag, CanvasLeaseLostReason, CanvasLeaseLostTag, WsCanvasCallFrame, WsCanvasLeaseLostFrame, WsRequestType, WsServerFrame};
 use ui::canvas::{Phase, Then};
 
 use crate::State;
@@ -25,10 +22,7 @@ fn state_with_project(id: &str, root: &str) -> State {
         is_default: true,
     };
     s.projects_step(ProjectEvent::ApplyRegistryList(
-        ProjectList {
-            projects: vec![project],
-            default_project_id: Some(id.into()),
-        },
+        ProjectList { projects: vec![project], default_project_id: Some(id.into()) },
         Some(id.into()),
     ));
     s.workspace.activate(id, None);
@@ -40,16 +34,7 @@ fn theme_tokens_emit_all_required_rrggbb_fields() {
     let t = theme::tokens(theme::DEFAULT_FAMILY, true);
     let payload = theme_tokens(t);
     assert_eq!(payload["mode"], "dark");
-    for key in [
-        "background",
-        "card",
-        "foreground",
-        "mutedForeground",
-        "border",
-        "primary",
-        "primaryFill",
-        "destructive",
-    ] {
+    for key in ["background", "card", "foreground", "mutedForeground", "border", "primary", "primaryFill", "destructive"] {
         let hex = payload[key].as_str().expect(key);
         assert_eq!(hex.len(), 7, "{key}={hex}");
         assert!(hex.starts_with('#'));
@@ -74,17 +59,13 @@ fn open_file_routes_figcraft_documents_to_canvas_tab() {
         .flat_map(|l| l.tabs.iter())
         .any(|tab| matches!(tab, Tab::Canvas { project_id, doc_path, .. } if project_id == "p1" && doc_path == "/work/alpha/sample.figcraft"));
     assert!(has_canvas_tab, "opening .figcraft creates a Tab::Canvas");
-    assert!(
-        s.editors.docs.docs.is_empty(),
-        "binary .figcraft must not open in text editor"
-    );
+    assert!(s.editors.docs.docs.is_empty(), "binary .figcraft must not open in text editor");
 }
 
 #[test]
 fn ws_canvas_call_and_lease_lost_drive_session_and_gateway_replies() {
     let mut s = state_with_project("p1", "/work/alpha");
-    s.canvases
-        .open("p1", "/work/alpha/sample.figcraft", true, 0.0);
+    s.canvases.open("p1", "/work/alpha/sample.figcraft", true, 0.0);
     let _ = s.canvases.take_effects();
     // Simulate `/canvas/open` success so a mount is held on mountSeq 12.
     s.canvas_fetched(
@@ -122,11 +103,5 @@ fn ws_canvas_call_and_lease_lost_drive_session_and_gateway_replies() {
     assert_eq!(s.canvases.session("p1").unwrap().phase, Phase::Elsewhere);
 
     // Mount refusal also transitions cleanly without panicking.
-    s.canvas_ws_reply(
-        CanvasWsPending::Mount {
-            project_id: "p1".into(),
-            mount_seq: 12,
-        },
-        Ok(Some(json!({"attached": false, "heldElsewhere": true}))),
-    );
+    s.canvas_ws_reply(CanvasWsPending::Mount { project_id: "p1".into(), mount_seq: 12 }, Ok(Some(json!({"attached": false, "heldElsewhere": true}))));
 }

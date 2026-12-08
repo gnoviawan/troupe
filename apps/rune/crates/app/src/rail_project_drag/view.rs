@@ -2,7 +2,7 @@ use rune::{Anim, Color, El, Shadow, col};
 use theme::Tokens;
 
 use super::{
-    GROUP_GAP, PROJECT_GAP, ProjectDrag, SHADOW_ALPHA, Subject, container_ids, visible_projects,
+    GROUP_GAP, PROJECT_GAP, SHADOW_ALPHA, ProjectDrag, Subject, container_ids, visible_projects,
     watch_group, watch_project,
 };
 use crate::State;
@@ -28,10 +28,7 @@ pub(crate) fn preview_ids(s: &State) -> PreviewIds {
             let groups = &s.projects.store.groups;
             if drag.collapsed {
                 PreviewIds {
-                    flat: visible_projects(projects, groups, true)
-                        .into_iter()
-                        .map(|p| p.id)
-                        .collect(),
+                    flat: visible_projects(projects, groups, true).into_iter().map(|p| p.id).collect(),
                     ..PreviewIds::default()
                 }
             } else if drag.target_group.as_deref() == group.as_deref() {
@@ -44,19 +41,19 @@ pub(crate) fn preview_ids(s: &State) -> PreviewIds {
             }
         }
         Subject::Group { .. } => PreviewIds {
-            groups: s
-                .projects
-                .store
-                .groups
-                .iter()
-                .map(|g| g.id.clone())
-                .collect(),
+            groups: s.projects.store.groups.iter().map(|g| g.id.clone()).collect(),
             ..PreviewIds::default()
         },
     }
 }
 
-fn shift_preview(ids: &[String], dragged: &str, id: &str, target: usize, amount: f32) -> f32 {
+fn shift_preview(
+    ids: &[String],
+    dragged: &str,
+    id: &str,
+    target: usize,
+    amount: f32,
+) -> f32 {
     let Some(source) = ids.iter().position(|mine| mine == dragged) else {
         return 0.0;
     };
@@ -146,8 +143,7 @@ pub(crate) fn project_frame(
 ) -> El {
     let drag = s.rail.project_drag.as_ref();
     let dragged = drag.is_some_and(|drag| drag.subject.is_project(project));
-    let lifted =
-        drag.is_some_and(|drag| drag.subject.is_project(project) && drag.lifted_on(project));
+    let lifted = drag.is_some_and(|drag| drag.subject.is_project(project) && drag.lifted_on(project));
     let held = dragged && drag.is_some_and(ProjectDrag::held);
     let shadow_alpha = if lifted { SHADOW_ALPHA } else { 0.0 };
     let watch_id = project.to_owned();
@@ -156,11 +152,7 @@ pub(crate) fn project_frame(
         .w_full()
         .gap(1.0)
         .radius(8.0)
-        .fill(if lifted {
-            t.colors.sidebar_background
-        } else {
-            Color::TRANSPARENT
-        })
+        .fill(if lifted { t.colors.sidebar_background } else { Color::TRANSPARENT })
         .scale(if lifted { 1.02 } else { 1.0 })
         .box_shadow(shadow(4.0, 6.0, -1.0, shadow_alpha))
         .box_shadow(shadow(2.0, 4.0, -2.0, shadow_alpha))

@@ -229,13 +229,7 @@ impl State {
         editor.preview_due = Some((editor.draft.pending_rev, now + PREVIEW_DELAY));
         if let Some(id) = editor.inspected.clone() {
             editor.fields = fields_of(&editor.draft, &id);
-            if let Some(spec) = editor
-                .draft
-                .doc
-                .graph
-                .node(&id)
-                .map(|node| node.spec.clone())
-            {
+            if let Some(spec) = editor.draft.doc.graph.node(&id).map(|node| node.spec.clone()) {
                 crate::automation_step_fields::sync_schema_json(&mut editor.step, &spec);
             }
         }
@@ -384,13 +378,13 @@ impl State {
         };
         let mut spec = spec_from(&node.spec, &editor.fields);
         let schema = match &spec {
-            NodeSpec::McpTool {
-                server_id, tool, ..
-            } => crate::automation_step_fields::tool_input_schema(
-                &self.chat.acp.mcp_tools,
-                server_id,
-                tool,
-            ),
+            NodeSpec::McpTool { server_id, tool, .. } => {
+                crate::automation_step_fields::tool_input_schema(
+                    &self.chat.acp.mcp_tools,
+                    server_id,
+                    tool,
+                )
+            }
             _ => None,
         };
         if let Some(schema) = &schema {
@@ -441,13 +435,7 @@ impl State {
         if editor.inspected.as_deref() != Some(id) {
             return;
         }
-        let Some(spec) = editor
-            .draft
-            .doc
-            .graph
-            .node(id)
-            .map(|node| node.spec.clone())
-        else {
+        let Some(spec) = editor.draft.doc.graph.node(id).map(|node| node.spec.clone()) else {
             return;
         };
         crate::automation_step_fields::sync_schema_json(&mut editor.step, &spec);
@@ -525,9 +513,9 @@ impl State {
         let Some((server_id, tool)) = self.automations.editor.as_ref().and_then(|editor| {
             let id = editor.inspected.as_deref()?;
             match &editor.draft.doc.graph.node(id)?.spec {
-                NodeSpec::McpTool {
-                    server_id, tool, ..
-                } => Some((server_id.clone(), tool.clone())),
+                NodeSpec::McpTool { server_id, tool, .. } => {
+                    Some((server_id.clone(), tool.clone()))
+                }
                 _ => None,
             }
         }) else {

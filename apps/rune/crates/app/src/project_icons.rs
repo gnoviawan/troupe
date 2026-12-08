@@ -43,17 +43,12 @@ pub fn due(projects: &[Project], attempts: &mut Attempts, now: f64) -> Vec<(Stri
         let Some(path) = project.path.as_deref().filter(|p| !p.is_empty()) else {
             continue;
         };
-        let tried = attempts
-            .0
-            .get(&project.id)
-            .is_some_and(|(at, p)| p == path && now - at < STALE_MS);
+        let tried = attempts.0.get(&project.id).is_some_and(|(at, p)| p == path && now - at < STALE_MS);
         let fresh = fetched_at(project).is_some_and(|at| now - at < STALE_MS);
         if tried || fresh {
             continue;
         }
-        attempts
-            .0
-            .insert(project.id.clone(), (now, path.to_owned()));
+        attempts.0.insert(project.id.clone(), (now, path.to_owned()));
         out.push((project.id.clone(), path.to_owned()));
     }
     out
@@ -98,11 +93,7 @@ impl State {
         if self.host.is_none() || !self.projects.store.is_loaded {
             return;
         }
-        let due = due(
-            &self.projects.store.projects,
-            &mut self.rail.icon_attempts,
-            ids::now_ms(),
-        );
+        let due = due(&self.projects.store.projects, &mut self.rail.icon_attempts, ids::now_ms());
         let Some(host) = &mut self.host else {
             return;
         };
@@ -119,18 +110,8 @@ impl State {
 
     /// Stores one resolve's icon, unless the project went away or moved since. A failed
     /// request keeps the stored icon.
-    pub(crate) fn project_icon_fetched(
-        &mut self,
-        project: String,
-        path: String,
-        result: Result<Value, HttpError>,
-    ) {
-        let current = self
-            .projects
-            .store
-            .projects
-            .iter()
-            .any(|p| p.id == project && p.path.as_deref() == Some(path.as_str()));
+    pub(crate) fn project_icon_fetched(&mut self, project: String, path: String, result: Result<Value, HttpError>) {
+        let current = self.projects.store.projects.iter().any(|p| p.id == project && p.path.as_deref() == Some(path.as_str()));
         if !current {
             return;
         }
@@ -145,17 +126,8 @@ impl State {
             log::warn!("[rail] project icon for {project} had an unreadable body");
             return;
         };
-        let client = ClientFields {
-            icon: Some(icon),
-            ..ClientFields::default()
-        };
-        self.projects_step(ProjectEvent::UpdateProject(
-            project,
-            ProjectUpdates {
-                client,
-                ..ProjectUpdates::default()
-            },
-        ));
+        let client = ClientFields { icon: Some(icon), ..ClientFields::default() };
+        self.projects_step(ProjectEvent::UpdateProject(project, ProjectUpdates { client, ..ProjectUpdates::default() }));
     }
 }
 

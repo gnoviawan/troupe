@@ -15,17 +15,9 @@ fn ledgered() -> Vec<&'static str> {
     flat.split("(\"")
         .skip(1)
         .filter_map(|row| row.split_once("\","))
-        .filter(|(_, class)| {
-            class.starts_with("CommandClass::create(")
-                || class.starts_with("CommandClass::command(")
-        })
+        .filter(|(_, class)| class.starts_with("CommandClass::create(") || class.starts_with("CommandClass::command("))
         .map(|(name, _)| name)
-        .filter_map(|name| {
-            WsRequestType::ALL
-                .iter()
-                .map(|k| k.as_str())
-                .find(|wire| *wire == name)
-        })
+        .filter_map(|name| WsRequestType::ALL.iter().map(|k| k.as_str()).find(|wire| *wire == name))
         .collect()
 }
 
@@ -34,10 +26,7 @@ fn the_ledger_table_parses() {
     let kinds = ledgered();
     assert!(kinds.contains(&"install_acp_agent"));
     assert!(kinds.contains(&"respond_permission"));
-    assert!(
-        !kinds.contains(&"set_catalog_opt_in"),
-        "idempotent requests are not ledgered"
-    );
+    assert!(!kinds.contains(&"set_catalog_opt_in"), "idempotent requests are not ledgered");
 }
 
 #[test]
@@ -60,20 +49,9 @@ fn ledgered_requests_are_sent_as_commands() {
             if !name.ends_with(".rs") || name.ends_with("tests.rs") {
                 continue;
             }
-            let flat: String = fs::read_to_string(&path)
-                .unwrap()
-                .split_whitespace()
-                .collect();
-            offenders.extend(
-                variants
-                    .iter()
-                    .filter(|v| flat.contains(v.as_str()))
-                    .map(|v| format!("{name}: {v}")),
-            );
+            let flat: String = fs::read_to_string(&path).unwrap().split_whitespace().collect();
+            offenders.extend(variants.iter().filter(|v| flat.contains(v.as_str())).map(|v| format!("{name}: {v}")));
         }
     }
-    assert!(
-        offenders.is_empty(),
-        "ledgered kinds sent without a commandId: {offenders:?}"
-    );
+    assert!(offenders.is_empty(), "ledgered kinds sent without a commandId: {offenders:?}");
 }

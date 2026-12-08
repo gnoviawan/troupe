@@ -37,10 +37,7 @@ pub struct Arrival {
 impl Arrival {
     /// A move the user made: Back, Forward or an edited URL.
     pub fn user(hash: &str) -> Arrival {
-        Arrival {
-            hash: hash.to_owned(),
-            overlay_back: false,
-        }
+        Arrival { hash: hash.to_owned(), overlay_back: false }
     }
 }
 
@@ -92,9 +89,7 @@ pub fn route_hash(route: &Route) -> String {
 
 /// The token of a `#token=` hash, decoded (`decodeURIComponent`, a bad escape kept as is).
 pub fn token_of(hash: &str) -> Option<String> {
-    hash.strip_prefix("#token=")
-        .filter(|t| !t.is_empty())
-        .map(decode)
+    hash.strip_prefix("#token=").filter(|t| !t.is_empty()).map(decode)
 }
 
 fn decode(text: &str) -> String {
@@ -103,11 +98,7 @@ fn decode(text: &str) -> String {
     let mut i = 0;
     while i < bytes.len() {
         let hex = |b: u8| char::from(b).to_digit(16);
-        match (
-            bytes[i],
-            bytes.get(i + 1).and_then(|b| hex(*b)),
-            bytes.get(i + 2).and_then(|b| hex(*b)),
-        ) {
+        match (bytes[i], bytes.get(i + 1).and_then(|b| hex(*b)), bytes.get(i + 2).and_then(|b| hex(*b))) {
             (b'%', Some(h), Some(l)) => {
                 out.push((h * 16 + l) as u8);
                 i += 3;
@@ -134,14 +125,8 @@ impl State {
             return None;
         }
         let pane = &self.workspace.tree().active_pane_id;
-        let leaf = model::workspace::leaves(self.workspace.root())
-            .into_iter()
-            .find(|l| &l.id == pane)?;
-        match leaf
-            .tabs
-            .iter()
-            .find(|tab| Some(tab.id()) == leaf.active_tab_id.as_deref())
-        {
+        let leaf = model::workspace::leaves(self.workspace.root()).into_iter().find(|l| &l.id == pane)?;
+        match leaf.tabs.iter().find(|tab| Some(tab.id()) == leaf.active_tab_id.as_deref()) {
             Some(Tab::AgentChat { session_id, .. }) => Some(session_id.clone()),
             _ => None,
         }
@@ -229,10 +214,7 @@ impl State {
         if self.chat_route.pending.take().is_some() {
             log::info!("[route] a project switch cancelled the routed chat");
         }
-        if self.chat_route.quiet.is_some()
-            && self.chat.open_when_shown.as_ref().map(|(_, id)| id)
-                == self.chat_route.quiet.as_ref()
-        {
+        if self.chat_route.quiet.is_some() && self.chat.open_when_shown.as_ref().map(|(_, id)| id) == self.chat_route.quiet.as_ref() {
             return;
         }
         let write = chat_route::clear(&self.target_hash(), None);
@@ -248,11 +230,7 @@ impl State {
         }
         let hash = arrival.hash;
         if let Some(token) = token_of(&hash) {
-            let back = if self.chat_route.hash.is_empty() {
-                route_hash(&self.route)
-            } else {
-                self.chat_route.hash.clone()
-            };
+            let back = if self.chat_route.hash.is_empty() { route_hash(&self.route) } else { self.chat_route.hash.clone() };
             self.url_write(Write::Replace(back));
             self.first_run_url_token(token);
             return;
@@ -265,19 +243,11 @@ impl State {
         self.chat_route.quiet = None;
         let target = chat_route::session_of(&hash);
         // A chat a previous route was still opening in its project is superseded.
-        if self
-            .chat
-            .open_when_shown
-            .as_ref()
-            .is_some_and(|(_, id)| Some(id) != target.as_ref())
-        {
+        if self.chat.open_when_shown.as_ref().is_some_and(|(_, id)| Some(id) != target.as_ref()) {
             self.chat.open_when_shown = None;
         }
         let route = Route::from_hash(&hash);
-        log::info!(
-            "[route] history moved to {}",
-            route_kind(&route, target.is_some())
-        );
+        log::info!("[route] history moved to {}", route_kind(&route, target.is_some()));
         match target {
             Some(id) => self.chat_route.pending = Some(id),
             None => {
@@ -316,10 +286,7 @@ impl State {
             && self.chats.is_loaded
         {
             // A quick chat shows in the quick chat view and needs no project.
-            let quick = self
-                .chats
-                .get(&id)
-                .is_some_and(model::chats::Chat::is_quick);
+            let quick = self.chats.get(&id).is_some_and(model::chats::Chat::is_quick);
             if quick || self.workspace.ready {
                 self.chat_route.pending = None;
                 if self.routed_chat().as_deref() != Some(id.as_str()) {
@@ -365,10 +332,7 @@ impl State {
         if self.route != self.chat_route.shown {
             self.chat_route.shown = self.route.clone();
             if Route::from_hash(&self.target_hash()) != self.route {
-                log::info!(
-                    "[route] the app moved to {}",
-                    route_kind(&self.route, false)
-                );
+                log::info!("[route] the app moved to {}", route_kind(&self.route, false));
                 self.chat_route_write(Some(Write::Push(route_hash(&self.route))));
             }
         }
@@ -400,9 +364,7 @@ mod web {
     use super::Arrival;
 
     fn live_hash() -> String {
-        web_sys::window()
-            .and_then(|w| w.location().hash().ok())
-            .unwrap_or_default()
+        web_sys::window().and_then(|w| w.location().hash().ok()).unwrap_or_default()
     }
 
     /// The browser's hash: the URL is the browser's, not the app's copy.
@@ -413,26 +375,18 @@ mod web {
     /// Listens for Back, Forward (`popstate`) and an edited URL (`hashchange`). Added after
     /// the overlay history's own `popstate` listener, so it can tell that history's back step.
     pub fn install(incoming: Rc<RefCell<VecDeque<Arrival>>>, wake: Option<Waker>) {
-        let Some(window) = web_sys::window() else {
-            return;
-        };
+        let Some(window) = web_sys::window() else { return };
         for event in ["popstate", "hashchange"] {
             let (incoming, wake) = (incoming.clone(), wake.clone());
             let pop = event == "popstate";
             let on_move = Closure::<dyn Fn()>::new(move || {
                 let overlay_back = pop && ui::overlay::history::last_pop_was_own();
-                incoming.borrow_mut().push_back(Arrival {
-                    hash: live_hash(),
-                    overlay_back,
-                });
+                incoming.borrow_mut().push_back(Arrival { hash: live_hash(), overlay_back });
                 if let Some(wake) = &wake {
                     wake();
                 }
             });
-            if window
-                .add_event_listener_with_callback(event, on_move.as_ref().unchecked_ref())
-                .is_err()
-            {
+            if window.add_event_listener_with_callback(event, on_move.as_ref().unchecked_ref()).is_err() {
                 log::warn!("[route] no {event} listener");
             }
             on_move.forget();
@@ -440,30 +394,20 @@ mod web {
     }
 
     pub fn write(write: &Write) {
-        let Some(window) = web_sys::window() else {
-            return;
-        };
-        let Ok(history) = window.history() else {
-            return;
-        };
+        let Some(window) = web_sys::window() else { return };
+        let Ok(history) = window.history() else { return };
         let url = |hash: &String| {
             if hash.is_empty() {
                 // No hash at all: the page's path and query, the fragment dropped.
                 let location = window.location();
-                format!(
-                    "{}{}",
-                    location.pathname().unwrap_or_else(|_| "/".into()),
-                    location.search().unwrap_or_default()
-                )
+                format!("{}{}", location.pathname().unwrap_or_else(|_| "/".into()), location.search().unwrap_or_default())
             } else {
                 hash.clone()
             }
         };
         let done = match write {
             Write::Push(hash) => history.push_state_with_url(&JsValue::NULL, "", Some(&url(hash))),
-            Write::Replace(hash) => {
-                history.replace_state_with_url(&JsValue::NULL, "", Some(&url(hash)))
-            }
+            Write::Replace(hash) => history.replace_state_with_url(&JsValue::NULL, "", Some(&url(hash))),
         };
         if done.is_err() {
             log::warn!("[route] the URL could not change");

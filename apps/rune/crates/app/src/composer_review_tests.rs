@@ -30,10 +30,7 @@ fn toasts(s: &crate::State) -> Vec<String> {
 fn mention_labels(s: &mut crate::State, host: &Host) -> Vec<String> {
     s.draft_mut(host).edit.insert("@");
     let view = s.menu_view(host).expect("the mention menu is open");
-    menu::flat(&view.sections)
-        .into_iter()
-        .map(|i| i.label.clone())
-        .collect()
+    menu::flat(&view.sections).into_iter().map(|i| i.label.clone()).collect()
 }
 
 #[test]
@@ -41,17 +38,9 @@ fn a_pasted_image_over_10_mb_is_refused_as_an_image_too_large() {
     let (mut s, host) = chat();
     assert!(s.composer_paste(&host, &png(MAX_IMAGE_BYTES + 1)));
     assert!(s.draft(&host).is_none_or(|d| d.attachments.is_empty()));
-    assert_eq!(
-        toasts(&s),
-        ["Image too large (max 10 MB)"],
-        "`handlePaste`'s own toast"
-    );
+    assert_eq!(toasts(&s), ["Image too large (max 10 MB)"], "`handlePaste`'s own toast");
     assert!(s.composer_paste(&host, &png(MAX_IMAGE_BYTES)));
-    assert_eq!(
-        s.draft(&host).map(|d| d.attachments.len()),
-        Some(1),
-        "10 MB itself is allowed"
-    );
+    assert_eq!(s.draft(&host).map(|d| d.attachments.len()), Some(1), "10 MB itself is allowed");
 }
 
 #[test]
@@ -59,17 +48,11 @@ fn an_agent_without_image_prompts_refuses_a_pasted_image_on_the_web() {
     let (mut s, host) = chat();
     // The web has no temp file to link the image by path (the desktop's is in composer_attach_tests).
     s.composer.attach.no_temp_files = true;
-    s.chat.acp.agents.insert(
-        "agent-1".into(),
-        json!({ "capabilities": { "promptCapabilities": { "image": false } } }),
-    );
+    s.chat.acp.agents.insert("agent-1".into(), json!({ "capabilities": { "promptCapabilities": { "image": false } } }));
     assert!(s.composer_paste(&host, &png(64)));
     assert!(s.draft(&host).is_none_or(|d| d.attachments.is_empty()));
     assert_eq!(toasts(&s), [NO_IMAGES]);
-    s.chat.acp.agents.insert(
-        "agent-1".into(),
-        json!({ "capabilities": { "promptCapabilities": { "image": true } } }),
-    );
+    s.chat.acp.agents.insert("agent-1".into(), json!({ "capabilities": { "promptCapabilities": { "image": true } } }));
     assert!(s.composer_paste(&host, &png(64)));
     assert_eq!(s.draft(&host).map(|d| d.attachments.len()), Some(1));
 }
@@ -77,22 +60,13 @@ fn an_agent_without_image_prompts_refuses_a_pasted_image_on_the_web() {
 #[test]
 fn a_launch_with_an_image_for_an_agent_without_images_keeps_the_draft() {
     let mut s = crate::tests::showing_alpha();
-    s.apply(client::ws::Output::Reply {
-        call: 7,
-        result: Ok(None),
-    });
-    s.apply(client::ws::Output::Reply {
-        call: 8,
-        result: Ok(None),
-    });
+    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
     s.composer.launching = Some(crate::launch::Launch {
         project_id: "p-a".into(),
         pane: None,
         spawn: serde_json::Value::Null,
-        worktree_progress: None,
-        worktree: None,
-        handoff: None,
-        replaces: None,
+        worktree_progress: None, worktree: None, handoff: None, replaces: None,
         cwd: "/w/alpha".into(),
         config_id: "cfg".into(),
         send: ui::composer::Send::Blocks {
@@ -106,25 +80,13 @@ fn a_launch_with_an_image_for_an_agent_without_images_keeps_the_draft() {
     let kinds: Vec<_> = s.sync.sent[sent..]
         .iter()
         .filter_map(|c| match c {
-            client::ws::Command::Call { kind, payload, .. } => {
-                Some((*kind, payload["agentId"].clone()))
-            }
+            client::ws::Command::Call { kind, payload, .. } => Some((*kind, payload["agentId"].clone())),
             _ => None,
         })
         .collect();
-    assert_eq!(
-        kinds,
-        [(
-            troupe_protocol::ws::WsRequestType::KillAgent,
-            json!("agent-9")
-        )],
-        "no session is created, and the agent is killed"
-    );
+    assert_eq!(kinds, [(troupe_protocol::ws::WsRequestType::KillAgent, json!("agent-9"))], "no session is created, and the agent is killed");
     assert_eq!(toasts(&s), [NO_IMAGES]);
-    assert!(
-        s.chat.acp.agents.contains_key("agent-9"),
-        "the spawn reply registers the agent"
-    );
+    assert!(s.chat.acp.agents.contains_key("agent-9"), "the spawn reply registers the agent");
 }
 
 #[test]
@@ -137,15 +99,8 @@ fn a_chat_reads_mentions_and_skills_from_its_own_folder() {
     let view_root = mention_labels(&mut s, &host);
     assert!(view_root.contains(&"Explorer".to_owned()));
     let view = s.menu_view(&host).expect("menu");
-    let explorer = menu::flat(&view.sections)
-        .into_iter()
-        .find(|i| i.label == "Explorer")
-        .expect("row")
-        .clone();
-    assert_eq!(
-        explorer.description.as_deref(),
-        Some("Files and folders in alpha-wt/")
-    );
+    let explorer = menu::flat(&view.sections).into_iter().find(|i| i.label == "Explorer").expect("row").clone();
+    assert_eq!(explorer.description.as_deref(), Some("Files and folders in alpha-wt/"));
 }
 
 #[test]
@@ -160,27 +115,12 @@ fn a_chat_with_no_folder_offers_no_explorer() {
 #[test]
 fn a_chat_chip_names_the_chats_own_agent_not_the_launcher_pick() {
     let (mut s, host) = chat();
-    s.agents_loaded(Some(
-        json!([{ "id": "cfg-a", "name": "A" }, { "id": "cfg-b", "name": "B" }]),
-    ));
+    s.agents_loaded(Some(json!([{ "id": "cfg-a", "name": "A" }, { "id": "cfg-b", "name": "B" }])));
     s.last_agent_loaded(Some(json!({ "agentId": "cfg-a", "mode": "acp" })));
-    s.composer
-        .namespaces
-        .insert("chat-1".into(), "f3a9c2".into());
-    assert_eq!(
-        s.agent_label(&host),
-        None,
-        "a namespace that names no config shows no agent"
-    );
-    s.chat
-        .acp
-        .config_to_live_agent
-        .insert("cfg-b\0/w/alpha\0p-a".into(), json!("agent-1"));
-    assert_eq!(
-        s.agent_label(&host).as_deref(),
-        Some("B"),
-        "the live agent's config"
-    );
+    s.composer.namespaces.insert("chat-1".into(), "f3a9c2".into());
+    assert_eq!(s.agent_label(&host), None, "a namespace that names no config shows no agent");
+    s.chat.acp.config_to_live_agent.insert("cfg-b\0/w/alpha\0p-a".into(), json!("agent-1"));
+    assert_eq!(s.agent_label(&host).as_deref(), Some("B"), "the live agent's config");
 }
 
 #[test]
@@ -192,10 +132,7 @@ fn the_launcher_draft_takes_no_edits_while_its_chat_starts() {
         project_id: "p-a".into(),
         pane: None,
         spawn: serde_json::Value::Null,
-        worktree_progress: None,
-        worktree: None,
-        handoff: None,
-        replaces: None,
+        worktree_progress: None, worktree: None, handoff: None, replaces: None,
         cwd: "/w/alpha".into(),
         config_id: "cfg".into(),
         send: ui::composer::Send::Text { text: "go".into() },

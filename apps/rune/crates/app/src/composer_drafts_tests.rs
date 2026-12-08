@@ -39,23 +39,10 @@ fn calls(s: &State, kind: WsRequestType) -> Vec<(u64, String, Value)> {
         .sent
         .iter()
         .filter_map(|c| match c {
-            Command::Call {
-                call,
-                kind: got,
-                payload,
-                ..
-            } if *got == kind => Some((
+            Command::Call { call, kind: got, payload, .. } if *got == kind => Some((
                 *call,
-                payload
-                    .get("key")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned(),
-                payload
-                    .get("value")
-                    .cloned()
-                    .map(model::persistence::unwrap_stored)
-                    .unwrap_or(Value::Null),
+                payload.get("key").and_then(Value::as_str).unwrap_or_default().to_owned(),
+                payload.get("value").cloned().map(model::persistence::unwrap_stored).unwrap_or(Value::Null),
             )),
             _ => None,
         })
@@ -64,9 +51,7 @@ fn calls(s: &State, kind: WsRequestType) -> Vec<(u64, String, Value)> {
 }
 
 fn text(s: &State, host: &Host) -> String {
-    s.draft(host)
-        .map(|d| field::doc_of(&d.edit).display_text())
-        .unwrap_or_default()
+    s.draft(host).map(|d| field::doc_of(&d.edit).display_text()).unwrap_or_default()
 }
 
 fn type_text(s: &mut State, host: &Host, typed: &str) {
@@ -78,12 +63,8 @@ fn type_text(s: &mut State, host: &Host, typed: &str) {
 fn answer_read(s: &mut State, value: Option<&str>) {
     let reads = calls(s, WsRequestType::StoreRead);
     let (call, _, _) = reads.last().cloned().expect("a draft read");
-    let result =
-        value.map(|v| json!({ "revision": 3, "value": model::persistence::stored(json!(v)) }));
-    s.apply(Output::Reply {
-        call,
-        result: Ok(result),
-    });
+    let result = value.map(|v| json!({ "revision": 3, "value": model::persistence::stored(json!(v)) }));
+    s.apply(Output::Reply { call, result: Ok(result) });
 }
 
 fn chat_key(s: &State, host: &Host) -> String {
@@ -109,9 +90,7 @@ fn quick_chat() -> (State, Host) {
         project_id: crate::new_chat::QUICK.into(),
         config_id: "cfg".into(),
         cwd: String::new(),
-        send: ui::composer::Send::Text {
-            text: String::new(),
-        },
+        send: ui::composer::Send::Text { text: String::new() },
         pane: None,
         spawn: Value::Null,
         worktree_progress: None,
@@ -127,82 +106,39 @@ fn quick_chat() -> (State, Host) {
 #[test]
 fn a_quick_chat_saves_its_draft_under_the_unassigned_project_at_once() {
     let (mut s, host) = quick_chat();
-    assert_eq!(
-        s.project_of(&host),
-        None,
-        "a quick launch installs no project"
-    );
+    assert_eq!(s.project_of(&host), None, "a quick launch installs no project");
     show(&s, &host);
     s.composer_drafts_tick();
     let key = s.device_key("chat-draft/__unassigned__/quick-1");
-    let reads: Vec<String> = calls(&s, WsRequestType::StoreRead)
-        .into_iter()
-        .map(|(_, k, _)| k)
-        .collect();
-    assert_eq!(
-        reads,
-        [key.clone()],
-        "read under React's `chat-draft/__unassigned__/<session>`"
-    );
+    let reads: Vec<String> = calls(&s, WsRequestType::StoreRead).into_iter().map(|(_, k, _)| k).collect();
+    assert_eq!(reads, [key.clone()], "read under React's `chat-draft/__unassigned__/<session>`");
     answer_read(&mut s, None);
     type_text(&mut s, &host, "quick draft");
     s.composer_drafts_tick();
     s.now = DEBOUNCE + 1.0;
     s.composer_drafts_tick();
-    let writes: Vec<(String, Value)> = calls(&s, WsRequestType::StoreWrite)
-        .into_iter()
-        .map(|(_, k, v)| (k, v))
-        .collect();
-    assert_eq!(
-        writes,
-        [(key, json!("quick draft"))],
-        "the quick chat's draft is saved"
-    );
+    let writes: Vec<(String, Value)> = calls(&s, WsRequestType::StoreWrite).into_iter().map(|(_, k, v)| (k, v)).collect();
+    assert_eq!(writes, [(key, json!("quick draft"))], "the quick chat's draft is saved");
 }
 
 #[test]
 fn a_shown_chat_reads_its_saved_draft_once_and_restores_it_with_its_pills() {
     let (mut s, host) = chat();
     s.composer_drafts_tick();
-    assert!(
-        calls(&s, WsRequestType::StoreRead)
-            .iter()
-            .all(|(_, k, _)| !k.contains("chat-draft/")),
-        "a hidden composer reads nothing"
-    );
+    assert!(calls(&s, WsRequestType::StoreRead).iter().all(|(_, k, _)| !k.contains("chat-draft/")), "a hidden composer reads nothing");
     show(&s, &host);
     s.composer_drafts_tick();
     s.composer_drafts_tick();
-    let reads: Vec<String> = calls(&s, WsRequestType::StoreRead)
-        .into_iter()
-        .map(|(_, k, _)| k)
-        .filter(|k| k.contains("chat-draft/"))
-        .collect();
-    assert_eq!(
-        reads,
-        [chat_key(&s, &host)],
-        "one read, of this device's chat-draft key"
-    );
+    let reads: Vec<String> = calls(&s, WsRequestType::StoreRead).into_iter().map(|(_, k, _)| k).filter(|k| k.contains("chat-draft/")).collect();
+    assert_eq!(reads, [chat_key(&s, &host)], "one read, of this device's chat-draft key");
 
     let saved = "fix @README.md please";
     answer_read(&mut s, Some(saved));
-    assert_eq!(
-        text(&s, &host),
-        saved,
-        "the saved draft is back after a reload"
-    );
+    assert_eq!(text(&s, &host), saved, "the saved draft is back after a reload");
     let end = s.draft(&host).expect("draft").edit.text.len();
-    assert_eq!(
-        s.draft(&host).expect("draft").edit.range(),
-        (end, end),
-        "the caret sits at its end"
-    );
+    assert_eq!(s.draft(&host).expect("draft").edit.range(), (end, end), "the caret sits at its end");
     s.now = 5.0;
-    assert_eq!(
-        s.composer_drafts_tick(),
-        None,
-        "a restored draft is not written back"
-    );
+    assert_eq!(s.composer_drafts_tick(), None, "a restored draft is not written back");
     assert!(calls(&s, WsRequestType::StoreWrite).is_empty());
 }
 
@@ -215,52 +151,27 @@ fn a_change_is_written_after_a_pause_and_an_emptied_draft_is_deleted_at_once() {
     let key = chat_key(&s, &host);
 
     type_text(&mut s, &host, "hel");
-    assert_eq!(
-        s.composer_drafts_tick(),
-        Some(DEBOUNCE),
-        "the write waits 400 ms"
-    );
+    assert_eq!(s.composer_drafts_tick(), Some(DEBOUNCE), "the write waits 400 ms");
     s.now = 0.3;
     type_text(&mut s, &host, "lo");
-    assert_eq!(
-        s.composer_drafts_tick(),
-        Some(0.3 + DEBOUNCE),
-        "typing again restarts the pause"
-    );
+    assert_eq!(s.composer_drafts_tick(), Some(0.3 + DEBOUNCE), "typing again restarts the pause");
     s.now = 0.6;
     s.composer_drafts_tick();
-    assert!(
-        calls(&s, WsRequestType::StoreWrite).is_empty(),
-        "nothing while typing continues"
-    );
+    assert!(calls(&s, WsRequestType::StoreWrite).is_empty(), "nothing while typing continues");
     s.now = 0.7;
     assert_eq!(s.composer_drafts_tick(), None);
-    let writes: Vec<(String, Value)> = calls(&s, WsRequestType::StoreWrite)
-        .into_iter()
-        .map(|(_, k, v)| (k, v))
-        .collect();
+    let writes: Vec<(String, Value)> = calls(&s, WsRequestType::StoreWrite).into_iter().map(|(_, k, v)| (k, v)).collect();
     assert_eq!(writes, [(key.clone(), json!("hello"))]);
     answer_write(&mut s, WsRequestType::StoreWrite, Ok(None));
 
     s.draft_mut(&host).edit.clear();
     s.composer_changed(&host);
     s.composer_drafts_tick();
-    let deletes: Vec<String> = calls(&s, WsRequestType::StoreDelete)
-        .into_iter()
-        .map(|(_, k, _)| k)
-        .collect();
-    assert_eq!(
-        deletes,
-        [key],
-        "a cleared or sent draft deletes its key without waiting"
-    );
+    let deletes: Vec<String> = calls(&s, WsRequestType::StoreDelete).into_iter().map(|(_, k, _)| k).collect();
+    assert_eq!(deletes, [key], "a cleared or sent draft deletes its key without waiting");
     s.now = 9.0;
     s.composer_drafts_tick();
-    assert_eq!(
-        calls(&s, WsRequestType::StoreDelete).len(),
-        1,
-        "and only once"
-    );
+    assert_eq!(calls(&s, WsRequestType::StoreDelete).len(), 1, "and only once");
 }
 
 #[test]
@@ -271,28 +182,14 @@ fn nothing_is_written_before_the_read_lands_and_text_typed_meanwhile_stays() {
     type_text(&mut s, &host, "typed first");
     s.now = 2.0;
     s.composer_drafts_tick();
-    assert!(
-        calls(&s, WsRequestType::StoreWrite).is_empty(),
-        "the read gates every write"
-    );
+    assert!(calls(&s, WsRequestType::StoreWrite).is_empty(), "the read gates every write");
     answer_read(&mut s, Some("older draft"));
-    assert_eq!(
-        text(&s, &host),
-        "typed first",
-        "the stored copy never replaces typed text"
-    );
+    assert_eq!(text(&s, &host), "typed first", "the stored copy never replaces typed text");
     s.composer_drafts_tick();
     s.now = 3.0;
     s.composer_drafts_tick();
-    let writes: Vec<Value> = calls(&s, WsRequestType::StoreWrite)
-        .into_iter()
-        .map(|(_, _, v)| v)
-        .collect();
-    assert_eq!(
-        writes,
-        [json!("typed first")],
-        "the typed text replaces the stored copy"
-    );
+    let writes: Vec<Value> = calls(&s, WsRequestType::StoreWrite).into_iter().map(|(_, _, v)| v).collect();
+    assert_eq!(writes, [json!("typed first")], "the typed text replaces the stored copy");
 }
 
 #[test]
@@ -301,42 +198,17 @@ fn a_failed_read_is_asked_again_after_a_pause_and_gates_writes_meanwhile() {
         let (mut s, host) = chat();
         show(&s, &host);
         s.composer_drafts_tick();
-        let (call, _, _) = calls(&s, WsRequestType::StoreRead)
-            .last()
-            .cloned()
-            .expect("a read");
-        s.apply(Output::Reply {
-            call,
-            result: Err(WsError {
-                code: code.into(),
-                message: String::new(),
-                details: None,
-            }),
-        });
+        let (call, _, _) = calls(&s, WsRequestType::StoreRead).last().cloned().expect("a read");
+        s.apply(Output::Reply { call, result: Err(WsError { code: code.into(), message: String::new(), details: None }) });
         type_text(&mut s, &host, "typed");
-        assert_eq!(
-            s.composer_drafts_tick(),
-            Some(READ_RETRY),
-            "{code}: the retry waits"
-        );
+        assert_eq!(s.composer_drafts_tick(), Some(READ_RETRY), "{code}: the retry waits");
         s.now = 1.0;
         s.composer_drafts_tick();
-        assert_eq!(
-            calls(&s, WsRequestType::StoreRead).len(),
-            1,
-            "{code}: not before the pause"
-        );
-        assert!(
-            calls(&s, WsRequestType::StoreWrite).is_empty(),
-            "{code}: an unread key is never written over"
-        );
+        assert_eq!(calls(&s, WsRequestType::StoreRead).len(), 1, "{code}: not before the pause");
+        assert!(calls(&s, WsRequestType::StoreWrite).is_empty(), "{code}: an unread key is never written over");
         s.now = READ_RETRY;
         s.composer_drafts_tick();
-        assert_eq!(
-            calls(&s, WsRequestType::StoreRead).len(),
-            2,
-            "{code}: the read is asked again"
-        );
+        assert_eq!(calls(&s, WsRequestType::StoreRead).len(), 2, "{code}: the read is asked again");
     }
 }
 
@@ -347,25 +219,14 @@ fn the_launcher_saves_under_its_projects_last_launch_draft() {
     show(&s, &host);
     s.composer_drafts_tick();
     let key = s.device_key("last-launch-draft/alpha");
-    assert!(
-        calls(&s, WsRequestType::StoreRead)
-            .iter()
-            .any(|(_, k, _)| *k == key)
-    );
+    assert!(calls(&s, WsRequestType::StoreRead).iter().any(|(_, k, _)| *k == key));
     answer_read(&mut s, Some("draft the plan"));
-    assert_eq!(
-        text(&s, &host),
-        "draft the plan",
-        "the launcher's prompt survives a reload"
-    );
+    assert_eq!(text(&s, &host), "draft the plan", "the launcher's prompt survives a reload");
     s.draft_mut(&host).edit.insert(" now");
     s.composer_drafts_tick();
     s.now = 1.0;
     s.composer_drafts_tick();
-    let writes: Vec<(String, Value)> = calls(&s, WsRequestType::StoreWrite)
-        .into_iter()
-        .map(|(_, k, v)| (k, v))
-        .collect();
+    let writes: Vec<(String, Value)> = calls(&s, WsRequestType::StoreWrite).into_iter().map(|(_, k, v)| (k, v)).collect();
     assert_eq!(writes, [(key, json!("draft the plan now"))]);
 }
 
@@ -381,10 +242,7 @@ fn a_message_edit_stops_saving_that_chats_draft() {
     s.composer_drafts_tick();
     s.now = 2.0;
     s.composer_drafts_tick();
-    assert!(
-        calls(&s, WsRequestType::StoreWrite).is_empty(),
-        "the edited message never comes back as a draft"
-    );
+    assert!(calls(&s, WsRequestType::StoreWrite).is_empty(), "the edited message never comes back as a draft");
 }
 
 /// A scratch folder for one test, removed when it ends.
@@ -392,8 +250,7 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn new(name: &str) -> Scratch {
-        let dir =
-            std::env::temp_dir().join(format!("troupe-drafts-test-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("troupe-drafts-test-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("scratch dir");
         Scratch(dir)
@@ -413,62 +270,28 @@ fn pasted_files_attach_as_a_drop_and_win_over_the_clipboard_text() {
     std::fs::write(&notes, b"# hi").expect("scratch file");
     let (mut s, host) = chat();
     let paste = ClipboardContent::new("notes.md").with_files([notes]);
-    assert!(
-        s.composer_paste(&host, &paste),
-        "the paste is taken: its file-name text is not typed"
-    );
-    let staged = s
-        .draft(&host)
-        .map(|d| d.attachments.clone())
-        .unwrap_or_default();
-    let [
-        Attachment::FileEmbed {
-            name, text: body, ..
-        },
-    ] = staged.as_slice()
-    else {
-        panic!("an embed, got {staged:?}")
-    };
+    assert!(s.composer_paste(&host, &paste), "the paste is taken: its file-name text is not typed");
+    let staged = s.draft(&host).map(|d| d.attachments.clone()).unwrap_or_default();
+    let [Attachment::FileEmbed { name, text: body, .. }] = staged.as_slice() else { panic!("an embed, got {staged:?}") };
     assert_eq!((name.as_str(), body.as_str()), ("notes.md", "# hi"));
     assert_eq!(text(&s, &host), "");
 
-    assert!(
-        !s.composer_paste(&host, &ClipboardContent::new("plain")),
-        "text alone pastes as text"
-    );
+    assert!(!s.composer_paste(&host, &ClipboardContent::new("plain")), "text alone pastes as text");
 }
 
 #[test]
 fn files_pasted_on_the_web_land_only_in_the_focused_composer() {
     let (mut s, host) = chat();
-    let arrival = || Arrival {
-        host: None,
-        files: vec![ReadFile {
-            name: "a.txt".into(),
-            mime: Some("text/plain".into()),
-            size: 2,
-            bytes: b"hi".to_vec(),
-        }],
-        failed: 0,
-    };
+    let arrival = || Arrival { host: None, files: vec![ReadFile { name: "a.txt".into(), mime: Some("text/plain".into()), size: 2, bytes: b"hi".to_vec() }], failed: 0 };
     s.composer.attach.focused = None;
-    assert!(
-        s.pasted_arrivals(vec![arrival()]).is_empty(),
-        "a paste into another field attaches nothing"
-    );
+    assert!(s.pasted_arrivals(vec![arrival()]).is_empty(), "a paste into another field attaches nothing");
     show(&s, &host);
     s.note_composer_focus(Some("composer-chat-chat-1-field"));
     assert_eq!(s.composer.attach.focused, Some(host.clone()));
     let routed = s.pasted_arrivals(vec![arrival()]);
-    assert_eq!(
-        routed.iter().map(|a| a.host.clone()).collect::<Vec<_>>(),
-        [Some(host)]
-    );
+    assert_eq!(routed.iter().map(|a| a.host.clone()).collect::<Vec<_>>(), [Some(host)]);
     s.note_composer_focus(None);
-    assert_eq!(
-        s.composer.attach.focused, None,
-        "focus leaving the composer clears it"
-    );
+    assert_eq!(s.composer.attach.focused, None, "focus leaving the composer clears it");
 }
 
 /// Answers the draft write or delete sent last with `result`.
@@ -478,11 +301,7 @@ fn answer_write(s: &mut State, kind: WsRequestType, result: Result<Option<Value>
 }
 
 fn closed() -> WsError {
-    WsError {
-        code: crate::sync::CLOSED.into(),
-        message: String::new(),
-        details: None,
-    }
+    WsError { code: crate::sync::CLOSED.into(), message: String::new(), details: None }
 }
 
 #[test]
@@ -500,25 +319,14 @@ fn a_write_the_dropped_link_failed_is_sent_again_and_one_write_is_out_at_a_time(
     s.composer_drafts_tick();
     s.now = 2.0;
     s.composer_drafts_tick();
-    assert_eq!(
-        calls(&s, WsRequestType::StoreWrite).len(),
-        1,
-        "no second write while the first is out"
-    );
+    assert_eq!(calls(&s, WsRequestType::StoreWrite).len(), 1, "no second write while the first is out");
 
     answer_write(&mut s, WsRequestType::StoreWrite, Err(closed()));
     s.composer_drafts_tick();
     s.now = 3.0;
     s.composer_drafts_tick();
-    let writes: Vec<Value> = calls(&s, WsRequestType::StoreWrite)
-        .into_iter()
-        .map(|(_, _, v)| v)
-        .collect();
-    assert_eq!(
-        writes,
-        [json!("keep me"), json!("keep me!")],
-        "the failed write is retried with the latest text"
-    );
+    let writes: Vec<Value> = calls(&s, WsRequestType::StoreWrite).into_iter().map(|(_, _, v)| v).collect();
+    assert_eq!(writes, [json!("keep me"), json!("keep me!")], "the failed write is retried with the latest text");
 }
 
 #[test]
@@ -535,11 +343,7 @@ fn a_delete_that_failed_is_sent_again() {
     s.composer_drafts_tick();
     s.now = 1.0;
     s.composer_drafts_tick();
-    assert_eq!(
-        calls(&s, WsRequestType::StoreDelete).len(),
-        2,
-        "the key is deleted again after the failure"
-    );
+    assert_eq!(calls(&s, WsRequestType::StoreDelete).len(), 2, "the key is deleted again after the failure");
 }
 
 #[test]
@@ -548,32 +352,19 @@ fn a_retried_read_keeps_a_message_edits_suppression() {
     show(&s, &host);
     s.composer_drafts_tick();
     s.composer_draft_seeded(&host);
-    let (call, _, _) = calls(&s, WsRequestType::StoreRead)
-        .last()
-        .cloned()
-        .expect("a read");
-    s.apply(Output::Reply {
-        call,
-        result: Err(closed()),
-    });
+    let (call, _, _) = calls(&s, WsRequestType::StoreRead).last().cloned().expect("a read");
+    s.apply(Output::Reply { call, result: Err(closed()) });
     type_text(&mut s, &host, "the edited message");
     s.now = READ_RETRY;
     s.composer_drafts_tick();
-    assert_eq!(
-        calls(&s, WsRequestType::StoreRead).len(),
-        2,
-        "the read is asked again"
-    );
+    assert_eq!(calls(&s, WsRequestType::StoreRead).len(), 2, "the read is asked again");
     answer_read(&mut s, Some("stale"));
     s.now = 3.0;
     s.composer_drafts_tick();
     s.now = 4.0;
     s.composer_drafts_tick();
     assert_eq!(text(&s, &host), "the edited message");
-    assert!(
-        calls(&s, WsRequestType::StoreWrite).is_empty(),
-        "the edited message is still not saved"
-    );
+    assert!(calls(&s, WsRequestType::StoreWrite).is_empty(), "the edited message is still not saved");
 }
 
 #[test]
@@ -587,17 +378,9 @@ fn a_draft_sent_while_the_read_was_out_is_not_brought_back() {
     s.composer_changed(&host);
     s.composer_drafts_tick();
     answer_read(&mut s, Some("older draft"));
-    assert_eq!(
-        text(&s, &host),
-        "",
-        "the stale draft does not come back after a send"
-    );
+    assert_eq!(text(&s, &host), "", "the stale draft does not come back after a send");
     s.composer_drafts_tick();
-    assert_eq!(
-        calls(&s, WsRequestType::StoreDelete).len(),
-        1,
-        "and its stored copy is deleted"
-    );
+    assert_eq!(calls(&s, WsRequestType::StoreDelete).len(), 1, "and its stored copy is deleted");
 }
 
 #[test]
@@ -609,33 +392,15 @@ fn a_draft_typed_and_sent_between_polls_before_a_dropped_read_is_retried_is_not_
     // without `composer_changed`).
     type_text(&mut s, &host, "sent quickly");
     s.draft_mut(&host).edit.clear();
-    let (call, _, _) = calls(&s, WsRequestType::StoreRead)
-        .last()
-        .cloned()
-        .expect("a read");
-    s.apply(Output::Reply {
-        call,
-        result: Err(closed()),
-    });
+    let (call, _, _) = calls(&s, WsRequestType::StoreRead).last().cloned().expect("a read");
+    s.apply(Output::Reply { call, result: Err(closed()) });
     s.now = READ_RETRY;
     s.composer_drafts_tick();
-    assert_eq!(
-        calls(&s, WsRequestType::StoreRead).len(),
-        2,
-        "the read is asked again"
-    );
+    assert_eq!(calls(&s, WsRequestType::StoreRead).len(), 2, "the read is asked again");
     answer_read(&mut s, Some("older draft"));
-    assert_eq!(
-        text(&s, &host),
-        "",
-        "the send before the retry still counts"
-    );
+    assert_eq!(text(&s, &host), "", "the send before the retry still counts");
     s.composer_drafts_tick();
-    assert_eq!(
-        calls(&s, WsRequestType::StoreDelete).len(),
-        1,
-        "and the stale copy is deleted"
-    );
+    assert_eq!(calls(&s, WsRequestType::StoreDelete).len(), 1, "and the stale copy is deleted");
 }
 
 #[test]
@@ -651,35 +416,16 @@ fn typing_while_a_write_is_out_is_saved_as_soon_as_the_reply_lands_once_its_paus
     assert_eq!(calls(&s, WsRequestType::StoreWrite).len(), 1);
     s.now = 0.6;
     type_text(&mut s, &host, " two");
-    assert_eq!(
-        s.composer_drafts_tick(),
-        Some(0.6 + DEBOUNCE),
-        "the pause runs while the write is out"
-    );
+    assert_eq!(s.composer_drafts_tick(), Some(0.6 + DEBOUNCE), "the pause runs while the write is out");
     s.now = 2.0;
-    assert_eq!(
-        s.composer_drafts_tick(),
-        None,
-        "a slow reply: a past deadline wakes no poll"
-    );
+    assert_eq!(s.composer_drafts_tick(), None, "a slow reply: a past deadline wakes no poll");
     s.now = 3.0;
     assert_eq!(s.composer_drafts_tick(), None);
-    assert_eq!(
-        calls(&s, WsRequestType::StoreWrite).len(),
-        1,
-        "still one write out at a time"
-    );
+    assert_eq!(calls(&s, WsRequestType::StoreWrite).len(), 1, "still one write out at a time");
     answer_write(&mut s, WsRequestType::StoreWrite, Ok(None));
     s.composer_drafts_tick();
-    let writes: Vec<Value> = calls(&s, WsRequestType::StoreWrite)
-        .into_iter()
-        .map(|(_, _, v)| v)
-        .collect();
-    assert_eq!(
-        writes,
-        [json!("one"), json!("one two")],
-        "sent on the first poll after the reply, not 400 ms later"
-    );
+    let writes: Vec<Value> = calls(&s, WsRequestType::StoreWrite).into_iter().map(|(_, _, v)| v).collect();
+    assert_eq!(writes, [json!("one"), json!("one two")], "sent on the first poll after the reply, not 400 ms later");
 }
 
 #[test]
@@ -687,63 +433,21 @@ fn a_restored_skill_pill_lists_the_skills_and_send_waits_for_them() {
     let (mut s, host) = chat();
     show(&s, &host);
     s.composer_drafts_tick();
-    let token = ui::composer::Pill::Skill {
-        name: "tidy".into(),
-        path: String::new(),
-    }
-    .token();
+    let token = ui::composer::Pill::Skill { name: "tidy".into(), path: String::new() }.token();
     answer_read(&mut s, Some(&format!("{token} please")));
     let root = s.root_of(&host).unwrap_or_default();
-    assert!(
-        s.composer.skills_loading.contains(&root),
-        "the restore lists the project's skills"
-    );
+    assert!(s.composer.skills_loading.contains(&root), "the restore lists the project's skills");
 
-    let prompts = |s: &State| {
-        s.sync
-            .sent
-            .iter()
-            .filter(|c| {
-                matches!(
-                    c,
-                    Command::Call {
-                        kind: WsRequestType::SendPrompt,
-                        ..
-                    }
-                )
-            })
-            .count()
-    };
+    let prompts = |s: &State| s.sync.sent.iter().filter(|c| matches!(c, Command::Call { kind: WsRequestType::SendPrompt, .. })).count();
     s.composer_send(&host);
     assert_eq!(prompts(&s), 0, "no send while the skills list is out");
-    assert!(
-        s.toasts
-            .visible()
-            .iter()
-            .any(|t| t.title == "Skills are still loading")
-    );
-    assert_eq!(
-        text(&s, &host),
-        format!("{token} please"),
-        "the draft stays"
-    );
+    assert!(s.toasts.visible().iter().any(|t| t.title == "Skills are still loading"));
+    assert_eq!(text(&s, &host), format!("{token} please"), "the draft stays");
 
-    s.skills_listed(
-        root,
-        Ok(json!([{ "name": "tidy", "description": "", "path": "/skills/tidy/SKILL.md" }])),
-    );
+    s.skills_listed(root, Ok(json!([{ "name": "tidy", "description": "", "path": "/skills/tidy/SKILL.md" }])));
     s.composer_send(&host);
-    assert_eq!(
-        prompts(&s),
-        1,
-        "the restored draft sends once its skill's path is known"
-    );
-    assert!(
-        !s.toasts
-            .visible()
-            .iter()
-            .any(|t| t.title.contains("missing a path"))
-    );
+    assert_eq!(prompts(&s), 1, "the restored draft sends once its skill's path is known");
+    assert!(!s.toasts.visible().iter().any(|t| t.title.contains("missing a path")));
 }
 
 #[test]
@@ -755,41 +459,18 @@ fn a_launcher_send_resolves_a_skill_pill_from_the_skills_list() {
     // No agent configs: a Send that gets past composing stops at "No agent to start".
     s.composer.picked_read = true;
     let host = Host::Launcher(crate::new_chat::QUICK.into());
-    let token = ui::composer::Pill::Skill {
-        name: "tidy".into(),
-        path: String::new(),
-    }
-    .token();
-    s.draft_mut(&host).edit =
-        field::edit_of(&ui::composer::parse_display(&format!("{token} please")));
-    let titles = |s: &State| {
-        s.toasts
-            .visible()
-            .iter()
-            .map(|t| t.title.clone())
-            .collect::<Vec<_>>()
-    };
+    let token = ui::composer::Pill::Skill { name: "tidy".into(), path: String::new() }.token();
+    s.draft_mut(&host).edit = field::edit_of(&ui::composer::parse_display(&format!("{token} please")));
+    let titles = |s: &State| s.toasts.visible().iter().map(|t| t.title.clone()).collect::<Vec<_>>();
 
     s.composer_send(&host);
-    assert!(
-        titles(s).iter().any(|t| t == "Skills are still loading"),
-        "the launcher waits for the list"
-    );
+    assert!(titles(s).iter().any(|t| t == "Skills are still loading"), "the launcher waits for the list");
     let root = s.root_of(&host).unwrap_or_default();
-    s.skills_listed(
-        root,
-        Ok(json!([{ "name": "tidy", "path": "/skills/tidy/SKILL.md" }])),
-    );
+    s.skills_listed(root, Ok(json!([{ "name": "tidy", "path": "/skills/tidy/SKILL.md" }])));
     s.composer_send(&host);
     let titles = titles(s);
-    assert!(
-        !titles.iter().any(|t| t.contains("missing a path")),
-        "the listed path frames the pill: {titles:?}"
-    );
-    assert!(
-        titles.iter().any(|t| t == "No agent to start"),
-        "the send got past composing: {titles:?}"
-    );
+    assert!(!titles.iter().any(|t| t.contains("missing a path")), "the listed path frames the pill: {titles:?}");
+    assert!(titles.iter().any(|t| t == "No agent to start"), "the send got past composing: {titles:?}");
 }
 
 #[test]
@@ -798,19 +479,9 @@ fn an_unreadable_skills_list_is_asked_again_on_send() {
     let root = s.root_of(&host).unwrap_or_default();
     s.fetch_skills_for(root.clone());
     s.skills_listed(root.clone(), Ok(json!({ "not": "a list" })));
-    assert!(
-        !s.composer.skills.contains_key(&root),
-        "an undecodable list is forgotten"
-    );
-    let token = ui::composer::Pill::Skill {
-        name: "tidy".into(),
-        path: String::new(),
-    }
-    .token();
+    assert!(!s.composer.skills.contains_key(&root), "an undecodable list is forgotten");
+    let token = ui::composer::Pill::Skill { name: "tidy".into(), path: String::new() }.token();
     s.draft_mut(&host).edit = field::edit_of(&ui::composer::parse_display(&format!("{token} go")));
     s.composer_send(&host);
-    assert!(
-        s.composer.skills_loading.contains(&root),
-        "the send asks for the list again"
-    );
+    assert!(s.composer.skills_loading.contains(&root), "the send asks for the list again");
 }

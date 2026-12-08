@@ -27,12 +27,7 @@ pub struct EditorRow {
 pub fn is_editor_kind(tab: &Tab) -> bool {
     matches!(
         tab,
-        Tab::Editor { .. }
-            | Tab::Git { .. }
-            | Tab::Diff { .. }
-            | Tab::CommitDiff { .. }
-            | Tab::Browser { .. }
-            | Tab::Canvas { .. }
+        Tab::Editor { .. } | Tab::Git { .. } | Tab::Diff { .. } | Tab::CommitDiff { .. } | Tab::Browser { .. } | Tab::Canvas { .. }
     )
 }
 
@@ -44,18 +39,13 @@ pub fn rows(s: &State) -> Vec<EditorRow> {
             leaf.tabs
                 .iter()
                 .filter(|tab| is_editor_kind(tab))
-                .map(move |tab| EditorRow {
-                    pane: leaf.id.clone(),
-                    tab: tab.clone(),
-                })
+                .map(move |tab| EditorRow { pane: leaf.id.clone(), tab: tab.clone() })
         })
         .collect()
 }
 
 fn base_name(path: &str) -> &str {
-    path.rsplit(['/', '\\'])
-        .find(|part| !part.is_empty())
-        .unwrap_or("")
+    path.rsplit(['/', '\\']).find(|part| !part.is_empty()).unwrap_or("")
 }
 
 /// `editorTabLabel`: a row's label, also the name of its Close.
@@ -63,33 +53,19 @@ pub fn label(s: &State, tab: &Tab) -> String {
     match tab {
         Tab::Editor { file_path, .. } => {
             let name = base_name(file_path);
-            if name.is_empty() {
-                "editor tab".to_owned()
-            } else {
-                name.to_owned()
-            }
+            if name.is_empty() { "editor tab".to_owned() } else { name.to_owned() }
         }
         Tab::Git { .. } => "Git Changes".to_owned(),
-        Tab::Diff { path, staged, .. } => format!(
-            "{}{}",
-            base_name(path),
-            if *staged { " (staged)" } else { "" }
-        ),
+        Tab::Diff { path, staged, .. } => format!("{}{}", base_name(path), if *staged { " (staged)" } else { "" }),
         // `commitDiffTabLabel`: the last `/` segment, else the whole path.
         Tab::CommitDiff { path, commit, .. } => {
-            let name = path
-                .split('/')
-                .filter(|p| !p.is_empty())
-                .next_back()
-                .unwrap_or(path);
+            let name = path.split('/').filter(|p| !p.is_empty()).next_back().unwrap_or(path);
             let short: String = commit.chars().take(7).collect();
             format!("{name} @ {short}")
         }
         // Title, then host, then "Browser" (React's `browserLabel`).
         Tab::Browser { browser_tab_id, .. } => {
-            let Some(page) = s.browser.session.tabs.get(browser_tab_id) else {
-                return "Browser".to_owned();
-            };
+            let Some(page) = s.browser.session.tabs.get(browser_tab_id) else { return "Browser".to_owned() };
             if !page.title.trim().is_empty() {
                 return page.title.trim().to_owned();
             }
@@ -97,11 +73,7 @@ pub fn label(s: &State, tab: &Tab) -> String {
                 return "Browser".to_owned();
             }
             let host = model::browser::display_host(&page.url);
-            if host.is_empty() {
-                "Browser".to_owned()
-            } else {
-                host
-            }
+            if host.is_empty() { "Browser".to_owned() } else { host }
         }
         Tab::Canvas { doc_path, .. } => base_name(doc_path).to_owned(),
         _ => "Tab".to_owned(),
@@ -134,13 +106,7 @@ fn active_tab(s: &State) -> Option<String> {
 pub fn list(s: &State, t: &'static Tokens) -> El {
     let c = &t.colors;
     let rows = rows(s);
-    let list = col()
-        .key("drawer-editors")
-        .w_full()
-        .px(8.0)
-        .pt(8.0)
-        .pb(8.0)
-        .gap(2.0);
+    let list = col().key("drawer-editors").w_full().px(8.0).pt(8.0).pb(8.0).gap(2.0);
     if rows.is_empty() {
         return list.grow(1.0).center().child(
             text("No open editors")
@@ -166,22 +132,14 @@ fn editor_row(s: &State, t: &'static Tokens, r: &EditorRow, active: bool) -> El 
     let id = r.tab.id().to_owned();
     // An editor with unsaved work shows the dirty dot (`fileNeedsAttention`).
     let dirty = match &r.tab {
-        Tab::Editor { file_path, .. } => s
-            .workspace
-            .files
-            .get(file_path)
-            .is_some_and(|f| f.needs_attention()),
+        Tab::Editor { file_path, .. } => s.workspace.files.get(file_path).is_some_and(|f| f.needs_attention()),
         _ => false,
     };
     let (pane, tab) = (r.pane.clone(), id.clone());
     let mut select = row()
         .key(format!("drawer-editor-{id}"))
         .role("button")
-        .label(if dirty {
-            format!("{name}, unsaved changes")
-        } else {
-            name.clone()
-        })
+        .label(if dirty { format!("{name}, unsaved changes") } else { name.clone() })
         .grow(1.0)
         .min_w(0.0)
         .min_h(TOUCH)
@@ -191,24 +149,10 @@ fn editor_row(s: &State, t: &'static Tokens, r: &EditorRow, active: bool) -> El 
         .items_center()
         .radius(TOUCH / 2.0)
         .child(row_icon(t, &r.tab))
-        .child(
-            text(name.clone())
-                .font(sans(16.0, 400.0, 24.0))
-                .color(c.foreground)
-                .single_line()
-                .truncate()
-                .grow(1.0)
-                .min_w(0.0),
-        )
+        .child(text(name.clone()).font(sans(16.0, 400.0, 24.0)).color(c.foreground).single_line().truncate().grow(1.0).min_w(0.0))
         .on_press(move |s: &mut State| s.drawer_select_tab(&pane, &tab));
     if dirty {
-        select = select.child(
-            el().key(format!("drawer-editor-dirty-{id}"))
-                .size(6.0, 6.0)
-                .radius(3.0)
-                .fill(c.primary_fill)
-                .a11y_hidden(),
-        );
+        select = select.child(el().key(format!("drawer-editor-dirty-{id}")).size(6.0, 6.0).radius(3.0).fill(c.primary_fill).a11y_hidden());
     }
     if active {
         select = select.fill(c.secondary).focus_selected(true);
@@ -216,13 +160,7 @@ fn editor_row(s: &State, t: &'static Tokens, r: &EditorRow, active: bool) -> El 
     let close = mobile::icon_button(t, glyph("X"), &format!("Close {name}"))
         .key(format!("drawer-editor-close-{id}"))
         .on_press(move |s: &mut State| s.drawer_close_editor(&id));
-    row()
-        .w_full()
-        .min_w(0.0)
-        .gap(4.0)
-        .items_center()
-        .child(select)
-        .child(close)
+    row().w_full().min_w(0.0).gap(4.0).items_center().child(select).child(close)
 }
 
 impl State {

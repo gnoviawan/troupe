@@ -4,6 +4,7 @@
 //! `settings/keyboard-shortcuts` record, so a rebinding survives a reload and reaches the React
 //! client too.
 
+use ui::overlay::ModalSurface;
 use model::shortcuts::{
     self, Event, KeyEvent as Chord, Platform, Shortcuts, find_conflicting_shortcut,
     format_key_for_display,
@@ -11,7 +12,6 @@ use model::shortcuts::{
 use rune::{El, Key, KeyEvent, Tx, col, icon, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
-use ui::overlay::ModalSurface;
 use ui::type_::{mono, sans};
 
 use crate::State;
@@ -133,22 +133,17 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     if matches!(key.key, Key::Escape) {
         return false;
     }
-    let id = chord(key, s.shortcuts.platform)
-        .and_then(|chord| shortcuts::find_match(&s.shortcuts, &chord).map(|sc| sc.id.clone()));
+    let id = chord(key, s.shortcuts.platform).and_then(|chord| shortcuts::find_match(&s.shortcuts, &chord).map(|sc| sc.id.clone()));
     if let Some(id) = id {
         s.fire(&id, tx);
         return true;
     }
     // Cmd+L (Ctrl+L) adds a transcript selection to the chat's composer, when no app
     // shortcut has the key (`SelectionContextLayer`).
-    if ui::chat::selection::is_add_shortcut(key, s.shortcuts.platform.mac)
-        && s.can_add_selection(tx.focused())
-    {
+    if ui::chat::selection::is_add_shortcut(key, s.shortcuts.platform.mac) && s.can_add_selection(tx.focused()) {
         return s.add_selection_context(tx);
     }
-    if ui::chat::selection::is_save_shortcut(key, s.shortcuts.platform.mac)
-        && s.can_add_selection(tx.focused())
-    {
+    if ui::chat::selection::is_save_shortcut(key, s.shortcuts.platform.mac) && s.can_add_selection(tx.focused()) {
         return s.save_selection_note(tx);
     }
     if s.ssh_search_slash(key, tx) {
@@ -286,9 +281,7 @@ impl State {
                     self.run_explorer_effects();
                 }
             }
-            "worktreeSwitchRoot" | "worktreeSwitchNext" | "worktreeSwitchPrev" => {
-                self.worktree_switch_shortcut(id)
-            }
+            "worktreeSwitchRoot" | "worktreeSwitchNext" | "worktreeSwitchPrev" => self.worktree_switch_shortcut(id),
             _ => {
                 let _ = tx;
                 self.toast_later(&label);

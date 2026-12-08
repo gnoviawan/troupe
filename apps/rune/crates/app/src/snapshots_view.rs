@@ -18,11 +18,7 @@ fn glyph(name: &str) -> &'static rune::Icon {
 }
 
 fn camera_button(t: &Tokens, label: &str, phone: bool) -> El {
-    let size = if phone {
-        ButtonSize::Touch
-    } else {
-        ButtonSize::Sm
-    };
+    let size = if phone { ButtonSize::Touch } else { ButtonSize::Sm };
     let mut button = Button::new(label).size(size).icon(glyph("Camera")).build(t);
     if phone {
         button = button.px(12.0);
@@ -51,12 +47,7 @@ pub fn page(s: &State, t: &'static Tokens, phone: bool, caption: f32) -> El {
             .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
             .child(
                 row().min_w(0.0).gap(8.0).items_center().child(dot).child(
-                    text("Workspace Snapshots")
-                        .font(sans(14.0, 600.0, 20.0))
-                        .color(c.foreground)
-                        .role("heading")
-                        .single_line()
-                        .truncate(),
+                    text("Workspace Snapshots").font(sans(14.0, 600.0, 20.0)).color(c.foreground).role("heading").single_line().truncate(),
                 ),
             );
         if !list.is_empty() {
@@ -69,22 +60,9 @@ pub fn page(s: &State, t: &'static Tokens, phone: bool, caption: f32) -> El {
             .items_center()
             .role("heading")
             .child(dot)
-            .child(
-                text(project.map_or(String::new(), |p| p.name.clone()))
-                    .font(sans(18.0, 600.0, 28.0))
-                    .color(c.foreground),
-            )
-            .child(
-                text("/")
-                    .font(sans(18.0, 400.0, 28.0))
-                    .color(c.border)
-                    .mx(4.0),
-            )
-            .child(
-                text("Workspace Snapshots")
-                    .font(sans(18.0, 400.0, 28.0))
-                    .color(c.secondary_foreground),
-            );
+            .child(text(project.map_or(String::new(), |p| p.name.clone())).font(sans(18.0, 600.0, 28.0)).color(c.foreground))
+            .child(text("/").font(sans(18.0, 400.0, 28.0)).color(c.border).mx(4.0))
+            .child(text("Workspace Snapshots").font(sans(18.0, 400.0, 28.0)).color(c.secondary_foreground));
         row()
             .key("snapshots-header")
             .w_full()
@@ -97,20 +75,12 @@ pub fn page(s: &State, t: &'static Tokens, phone: bool, caption: f32) -> El {
             .child(title)
             .child(camera_button(t, "Create New Snapshot", false))
     };
-    let mut cards = col()
-        .key("snapshot-list")
-        .w_full()
-        .max_w(1024.0)
-        .gap(if phone { 12.0 } else { 16.0 });
+    let mut cards = col().key("snapshot-list").w_full().max_w(1024.0).gap(if phone { 12.0 } else { 16.0 });
     if list.is_empty() {
         cards = cards.child(empty(t, phone));
     } else {
         for snapshot in list {
-            cards = cards.child(if phone {
-                phone_card(s, t, snapshot)
-            } else {
-                card(s, t, snapshot)
-            });
+            cards = cards.child(if phone { phone_card(s, t, snapshot) } else { card(s, t, snapshot) });
         }
     }
     col()
@@ -120,13 +90,7 @@ pub fn page(s: &State, t: &'static Tokens, phone: bool, caption: f32) -> El {
         .min_w(0.0)
         .border_sides([0.0, 0.0, 0.0, if phone { 0.0 } else { 1.0 }], c.border)
         // The desktop shell keeps its top row over the page, with no tabs.
-        .children((!phone).then(|| {
-            ui::shell::top_row(
-                t,
-                Vec::new(),
-                ui::shell::controls_inset(caption).into_iter().collect(),
-            )
-        }))
+        .children((!phone).then(|| ui::shell::top_row(t, Vec::new(), ui::shell::controls_inset(caption).into_iter().collect())))
         .child(header)
         .child(
             col()
@@ -135,16 +99,8 @@ pub fn page(s: &State, t: &'static Tokens, phone: bool, caption: f32) -> El {
                 .w_full()
                 .min_h(0.0)
                 .fill(c.terminal_bg)
-                .child(
-                    col()
-                        .w_full()
-                        .padding(if phone { 8.0 } else { 24.0 })
-                        .items_center()
-                        .child(cards),
-                )
-                .scroll(rune::ScrollSpec {
-                    stick_bottom: false,
-                }),
+                .child(col().w_full().padding(if phone { 8.0 } else { 24.0 }).items_center().child(cards))
+                .scroll(rune::ScrollSpec { stick_bottom: false }),
         )
 }
 
@@ -156,18 +112,8 @@ fn empty(t: &Tokens, phone: bool) -> El {
         .py(64.0)
         .px(if phone { 8.0 } else { 0.0 })
         .items_center()
-        .child(
-            icon(glyph("Camera"), 48.0)
-                .color(c.muted_foreground.alpha(0.5))
-                .mb(16.0),
-        )
-        .child(
-            text("No snapshots yet")
-                .font(sans(18.0, 500.0, 28.0))
-                .color(c.foreground)
-                .role("heading")
-                .mb(8.0),
-        )
+        .child(icon(glyph("Camera"), 48.0).color(c.muted_foreground.alpha(0.5)).mb(16.0))
+        .child(text("No snapshots yet").font(sans(18.0, 500.0, 28.0)).color(c.foreground).role("heading").mb(8.0))
         .child(
             text("Create a snapshot to save your current workspace state")
                 .font(sans(14.0, 400.0, 20.0))
@@ -181,37 +127,15 @@ fn empty(t: &Tokens, phone: bool) -> El {
 fn thumbnail(t: &Tokens, snapshot: &Snapshot) -> El {
     let c = &t.colors;
     let lines = if snapshot.tag.as_deref() == Some("stable") {
-        [
-            (c.success.alpha(0.5), 0.75),
-            (c.muted.alpha(0.5), 0.5),
-            (c.muted.alpha(0.5), 0.66),
-            (c.primary.alpha(0.3), 1.0),
-        ]
+        [(c.success.alpha(0.5), 0.75), (c.muted.alpha(0.5), 0.5), (c.muted.alpha(0.5), 0.66), (c.primary.alpha(0.3), 1.0)]
     } else if snapshot.process_count == 0 {
-        [
-            (c.success.alpha(0.5), 0.3),
-            (c.muted.alpha(0.2), 1.0),
-            (c.muted.alpha(0.2), 0.75),
-            (c.success.alpha(0.5), 0.3),
-        ]
+        [(c.success.alpha(0.5), 0.3), (c.muted.alpha(0.2), 1.0), (c.muted.alpha(0.2), 0.75), (c.success.alpha(0.5), 0.3)]
     } else {
-        [
-            (c.destructive.alpha(0.8), 0.25),
-            (c.destructive.alpha(0.4), 0.75),
-            (c.destructive.alpha(0.4), 0.5),
-            (c.muted.alpha(0.3), 0.66),
-        ]
+        [(c.destructive.alpha(0.8), 0.25), (c.destructive.alpha(0.4), 0.75), (c.destructive.alpha(0.4), 0.5), (c.muted.alpha(0.3), 0.66)]
     };
     let mut bars = col().w_full().gap(2.0);
     for (color, width) in lines {
-        bars = bars.child(
-            row()
-                .w(150.0 * width)
-                .h(2.0)
-                .radius(1.0)
-                .fill(color)
-                .mb(2.0),
-        );
+        bars = bars.child(row().w(150.0 * width).h(2.0).radius(1.0).fill(color).mb(2.0));
     }
     col()
         .size(160.0, 96.0)
@@ -250,35 +174,20 @@ fn meta(s: &State, t: &Tokens, snapshot: &Snapshot, gap: f32) -> El {
         row()
             .gap(6.0)
             .items_center()
-            .child(
-                icon(glyph(name), 14.0)
-                    .color(c.muted_foreground)
-                    .a11y_hidden(),
-            )
-            .child(
-                text(label)
-                    .font(mono(12.0, 400.0, 16.0))
-                    .color(c.muted_foreground),
-            )
+            .child(icon(glyph(name), 14.0).color(c.muted_foreground).a11y_hidden())
+            .child(text(label).font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground))
     };
     row()
         .gap(gap)
         .items_center()
         .child(item("Clock", age))
-        .child(item(
-            "Cpu",
-            format!("{} Active Processes", snapshot.process_count),
-        ))
+        .child(item("Cpu", format!("{} Active Processes", snapshot.process_count)))
         .child(item("Grid3X3", format!("{} Panes", snapshot.pane_count)))
 }
 
 fn icon_button(t: &Tokens, name: &str, label: &str, key: String, shown: bool) -> El {
     let c = &t.colors;
-    let ink = if shown {
-        c.muted_foreground
-    } else {
-        c.muted_foreground.alpha(0.0)
-    };
+    let ink = if shown { c.muted_foreground } else { c.muted_foreground.alpha(0.0) };
     row()
         .key(key)
         .role("button")
@@ -292,13 +201,9 @@ fn icon_button(t: &Tokens, name: &str, label: &str, key: String, shown: bool) ->
 fn card(s: &State, t: &Tokens, snapshot: &Snapshot) -> El {
     let c = &t.colors;
     let hovered = s.snapshots.hovered.as_deref() == Some(snapshot.id.as_str());
-    let (restore_pick, delete_pick, hover_id) =
-        (snapshot.clone(), snapshot.clone(), snapshot.id.clone());
+    let (restore_pick, delete_pick, hover_id) = (snapshot.clone(), snapshot.clone(), snapshot.id.clone());
     let mut name_row = row().gap(12.0).items_center().child(
-        text(snapshot.name.clone())
-            .font(sans(16.0, 600.0, 24.0))
-            .color(c.foreground)
-            .role("heading"),
+        text(snapshot.name.clone()).font(sans(16.0, 600.0, 24.0)).color(c.foreground).role("heading"),
     );
     if let Some(name) = &snapshot.tag {
         name_row = name_row.child(tag(t, name));
@@ -306,36 +211,16 @@ fn card(s: &State, t: &Tokens, snapshot: &Snapshot) -> El {
     let actions = row()
         .gap(8.0)
         .items_center()
-        .child(icon_button(
-            t,
-            "Edit",
-            "Rename",
-            format!("rename-{}", snapshot.id),
-            hovered,
-        ))
+        .child(icon_button(t, "Edit", "Rename", format!("rename-{}", snapshot.id), hovered))
         .child(
-            icon_button(
-                t,
-                "Trash2",
-                "Delete",
-                format!("delete-{}", snapshot.id),
-                hovered,
-            )
-            .on_press(move |s: &mut State| s.ask_delete(delete_pick.clone())),
+            icon_button(t, "Trash2", "Delete", format!("delete-{}", snapshot.id), hovered)
+                .on_press(move |s: &mut State| s.ask_delete(delete_pick.clone())),
         );
     let content = col()
         .grow(1.0)
         .min_w(0.0)
         .pt(4.0)
-        .child(
-            row()
-                .w_full()
-                .items_center()
-                .justify_between()
-                .mb(4.0)
-                .child(name_row)
-                .child(actions),
-        )
+        .child(row().w_full().items_center().justify_between().mb(4.0).child(name_row).child(actions))
         .child(
             text(snapshot.description.clone().unwrap_or_default())
                 .font(sans(14.0, 400.0, 20.0))
@@ -358,16 +243,8 @@ fn card(s: &State, t: &Tokens, snapshot: &Snapshot) -> El {
         .fill(c.card)
         .hover(c.secondary)
         .border(1.0, c.border)
-        .child(
-            icon(glyph("RotateCcw"), 14.0)
-                .color(c.foreground)
-                .a11y_hidden(),
-        )
-        .child(
-            text("Restore")
-                .font(sans(12.0, 500.0, 16.0))
-                .color(c.foreground),
-        )
+        .child(icon(glyph("RotateCcw"), 14.0).color(c.foreground).a11y_hidden())
+        .child(text("Restore").font(sans(12.0, 500.0, 16.0)).color(c.foreground))
         .on_press(move |s: &mut State| s.ask_restore(restore_pick.clone()));
     row()
         .key(format!("snapshot-{}", snapshot.id))
@@ -376,14 +253,7 @@ fn card(s: &State, t: &Tokens, snapshot: &Snapshot) -> El {
         .gap(20.0)
         .radius(8.0)
         .fill(c.card.alpha(0.5))
-        .border(
-            1.0,
-            if hovered {
-                c.muted_foreground.alpha(0.5)
-            } else {
-                c.border
-            },
-        )
+        .border(1.0, if hovered { c.muted_foreground.alpha(0.5) } else { c.border })
         .child(thumbnail(t, snapshot))
         .child(content)
         .child(
@@ -407,8 +277,7 @@ fn card(s: &State, t: &Tokens, snapshot: &Snapshot) -> El {
 fn phone_card(s: &State, t: &Tokens, snapshot: &Snapshot) -> El {
     let c = &t.colors;
     let renaming = s.snapshots.renaming.as_deref() == Some(snapshot.id.as_str());
-    let (restore_pick, delete_pick, rename_pick) =
-        (snapshot.clone(), snapshot.clone(), snapshot.clone());
+    let (restore_pick, delete_pick, rename_pick) = (snapshot.clone(), snapshot.clone(), snapshot.clone());
     let mut title = row().w_full().gap(8.0).items_center().mb(4.0);
     if renaming {
         title = title.child(
@@ -483,12 +352,8 @@ fn phone_card(s: &State, t: &Tokens, snapshot: &Snapshot) -> El {
         );
     }
     actions = actions.child(
-        touch(
-            "Trash2",
-            "Delete snapshot",
-            format!("delete-{}", snapshot.id),
-        )
-        .on_press(move |s: &mut State| s.ask_delete(delete_pick.clone())),
+        touch("Trash2", "Delete snapshot", format!("delete-{}", snapshot.id))
+            .on_press(move |s: &mut State| s.ask_delete(delete_pick.clone())),
     );
     col()
         .key(format!("snapshot-{}", snapshot.id))
@@ -497,13 +362,7 @@ fn phone_card(s: &State, t: &Tokens, snapshot: &Snapshot) -> El {
         .radius(8.0)
         .fill(c.card.alpha(0.5))
         .border(1.0, c.border)
-        .child(
-            row()
-                .w_full()
-                .gap(12.0)
-                .child(thumbnail(t, snapshot))
-                .child(content),
-        )
+        .child(row().w_full().gap(12.0).child(thumbnail(t, snapshot)).child(content))
         .child(actions)
 }
 
@@ -511,23 +370,14 @@ fn phone_card(s: &State, t: &Tokens, snapshot: &Snapshot) -> El {
 /// confirm on top.
 fn footer(modal: Modal, phone: bool, cancel: El, confirm: El) -> Modal {
     if phone {
-        modal.footer(
-            col()
-                .w_full()
-                .gap(8.0)
-                .child(confirm.w_full().h(44.0))
-                .child(cancel.w_full().h(44.0)),
-        )
+        modal.footer(col().w_full().gap(8.0).child(confirm.w_full().h(44.0)).child(cancel.w_full().h(44.0)))
     } else {
         modal.footer(cancel).footer(confirm)
     }
 }
 
 fn caption(t: &Tokens, label: &str) -> El {
-    text(label.to_owned())
-        .font(sans(12.0, 500.0, 16.0))
-        .color(t.colors.muted_foreground)
-        .mb(4.0)
+    text(label.to_owned()).font(sans(12.0, 500.0, 16.0)).color(t.colors.muted_foreground).mb(4.0)
 }
 
 pub fn dialogs(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
@@ -562,10 +412,7 @@ fn create(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     let description = text_input(&ui.description, field_font)
         .key("snapshot-description")
         .label("Description (optional)")
-        .placeholder(
-            "Describe the state of your workspace...".to_owned(),
-            c.muted_foreground,
-        )
+        .placeholder("Describe the state of your workspace...".to_owned(), c.muted_foreground)
         .color(c.foreground)
         .w_full()
         .h(74.0)
@@ -591,18 +438,8 @@ fn create(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         .on_press(|s: &mut State| s.create_snapshot());
     let modal = Modal::new(CREATE, "Create Snapshot")
         .width(480.0)
-        .child(
-            col()
-                .w_full()
-                .child(caption(t, "Snapshot Name"))
-                .child(name),
-        )
-        .child(
-            col()
-                .w_full()
-                .child(caption(t, "Description (optional)"))
-                .child(description),
-        );
+        .child(col().w_full().child(caption(t, "Snapshot Name")).child(name))
+        .child(col().w_full().child(caption(t, "Description (optional)")).child(description));
     footer(modal, phone, cancel, confirm)
         .open(true)
         .on_close(|s: &mut State| s.close(CREATE))
@@ -618,34 +455,15 @@ fn confirm_body(t: &Tokens, verb: &str, name: &str, rest: &str) -> El {
             row()
                 .w_full()
                 .flex_wrap()
-                .child(
-                    text(format!("Are you sure you want to {verb} the snapshot "))
-                        .font(sans(14.0, 400.0, 20.0))
-                        .color(c.foreground),
-                )
-                .child(
-                    text(format!("\"{name}\""))
-                        .font(sans(14.0, 600.0, 20.0))
-                        .color(c.foreground),
-                )
+                .child(text(format!("Are you sure you want to {verb} the snapshot ")).font(sans(14.0, 400.0, 20.0)).color(c.foreground))
+                .child(text(format!("\"{name}\"")).font(sans(14.0, 600.0, 20.0)).color(c.foreground))
                 .child(text("?").font(sans(14.0, 400.0, 20.0)).color(c.foreground)),
         )
-        .child(
-            text(rest.to_owned())
-                .font(sans(14.0, 400.0, 20.0))
-                .color(c.muted_foreground)
-                .wrap()
-                .w_full(),
-        )
+        .child(text(rest.to_owned()).font(sans(14.0, 400.0, 20.0)).color(c.muted_foreground).wrap().w_full())
 }
 
 fn restore(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
-    let Some(snapshot) = s
-        .snapshots
-        .restore
-        .as_ref()
-        .filter(|_| s.overlays.is_open(RESTORE))
-    else {
+    let Some(snapshot) = s.snapshots.restore.as_ref().filter(|_| s.overlays.is_open(RESTORE)) else {
         return;
     };
     let c = &t.colors;
@@ -692,9 +510,7 @@ fn restore(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         .build(t)
         .key("confirm-restore")
         .on_press(|s: &mut State| s.confirm_restore());
-    let modal = Modal::new(RESTORE, "Restore Snapshot")
-        .width(480.0)
-        .child(body);
+    let modal = Modal::new(RESTORE, "Restore Snapshot").width(480.0).child(body);
     footer(modal, phone, cancel, confirm)
         .open(true)
         .on_close(|s: &mut State| s.close_snapshot_confirm(RESTORE))
@@ -702,12 +518,7 @@ fn restore(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
 }
 
 fn delete(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
-    let Some(snapshot) = s
-        .snapshots
-        .delete
-        .as_ref()
-        .filter(|_| s.overlays.is_open(DELETE))
-    else {
+    let Some(snapshot) = s.snapshots.delete.as_ref().filter(|_| s.overlays.is_open(DELETE)) else {
         return;
     };
     let c = &t.colors;
@@ -730,9 +541,7 @@ fn delete(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         .build(t)
         .key("confirm-delete")
         .on_press(|s: &mut State| s.confirm_delete());
-    let modal = Modal::new(DELETE, "Delete Snapshot")
-        .width(480.0)
-        .child(body);
+    let modal = Modal::new(DELETE, "Delete Snapshot").width(480.0).child(body);
     footer(modal, phone, cancel, confirm)
         .open(true)
         .on_close(|s: &mut State| s.close_snapshot_confirm(DELETE))

@@ -25,37 +25,25 @@ impl State {
     /// A chat runs a turn, or its agent works on its own while the chat is live
     /// (`sessionTurnBusy`): Send turns into Stop and Escape stops it.
     pub(crate) fn chat_busy(&self, session_id: &str) -> bool {
-        self.chat
-            .acp
-            .sessions
-            .get(session_id)
-            .is_some_and(|session| session.turn_busy())
+        self.chat.acp.sessions.get(session_id).is_some_and(|session| session.turn_busy())
     }
 
     /// The browse holds while the composer still shows its recalled prompt.
     fn browsing(&self, host: &Host) -> bool {
-        self.draft(host).is_some_and(|d| {
-            d.history.nav.index.is_some()
-                && field::doc_of(&d.edit).display_text() == d.history.shown
-        })
+        self.draft(host).is_some_and(|d| d.history.nav.index.is_some() && field::doc_of(&d.edit).display_text() == d.history.shown)
     }
 
     /// The recalled prompt's place (1-based) and the history's length, while one shows.
     pub(crate) fn history_position(&self, host: &Host) -> Option<(usize, usize)> {
         let draft = self.draft(host)?;
         let index = draft.history.nav.index?;
-        self.browsing(host)
-            .then_some((index + 1, draft.history.entries.len()))
+        self.browsing(host).then_some((index + 1, draft.history.entries.len()))
     }
 
     /// An edit to a recalled prompt ends the browse: the edited text is the new draft, and an
     /// undo back to the prompt does not bring the browse back.
     pub(crate) fn end_stale_history(&mut self, host: &Host) {
-        if self
-            .draft(host)
-            .is_some_and(|d| d.history.nav.index.is_some())
-            && !self.browsing(host)
-        {
+        if self.draft(host).is_some_and(|d| d.history.nav.index.is_some()) && !self.browsing(host) {
             log::info!("[composer-prompt-history] browse ended (composer changed)");
             self.draft_mut(host).history = Browse::default();
         }
@@ -82,15 +70,8 @@ impl State {
     /// on its last visual line walks back and finally restores the unsent draft. A soft-wrapped
     /// line moves the caret first, the same way React's `endOfTextblock` does. An open menu
     /// keeps the arrows unless a browse runs.
-    pub(crate) fn composer_history_key(
-        &mut self,
-        host: &Host,
-        key: &KeyEvent,
-        tx: &mut Tx,
-    ) -> bool {
-        let Host::Chat(session) = host else {
-            return false;
-        };
+    pub(crate) fn composer_history_key(&mut self, host: &Host, key: &KeyEvent, tx: &mut Tx) -> bool {
+        let Host::Chat(session) = host else { return false };
         let plain = !key.mods.shift && !key.mods.cmd && !key.mods.ctrl && !key.mods.alt;
         let direction = match key.key {
             Key::Up if plain => Direction::Older,
@@ -99,9 +80,7 @@ impl State {
         };
         // A chat no one typed in yet has no draft: its composer is an empty one.
         self.draft_mut(host);
-        let Some(draft) = self.draft(host) else {
-            return false;
-        };
+        let Some(draft) = self.draft(host) else { return false };
         let width = draft.wrap_width;
         if draft.edit.preedit().is_some() || !caret_on_edge_line(&draft.edit, width, direction) {
             return false;
@@ -114,26 +93,15 @@ impl State {
         let (nav, entries) = if browsing {
             (draft.history.nav.clone(), draft.history.entries.clone())
         } else {
-            let messages = self
-                .chat
-                .acp
-                .messages
-                .get(session)
-                .map(Vec::as_slice)
-                .unwrap_or_default();
+            let messages = self.chat.acp.messages.get(session).map(Vec::as_slice).unwrap_or_default();
             (Nav::default(), prompt_history::entries(messages))
         };
         let Some(step) = prompt_history::step(&nav, &entries, direction, &current) else {
             return false;
         };
-        let Some(text) = step.text else {
-            return self.history_took(host);
-        };
+        let Some(text) = step.text else { return self.history_took(host) };
         if !browsing {
-            log::info!(
-                "[composer-prompt-history] browse started ({} prompts)",
-                entries.len()
-            );
+            log::info!("[composer-prompt-history] browse started ({} prompts)", entries.len());
         } else if step.nav.index.is_none() {
             log::info!("[composer-prompt-history] browse ended (draft restored)");
         }
@@ -143,11 +111,7 @@ impl State {
         draft.edit.set_caret(end);
         let shown = field::doc_of(&draft.edit).display_text();
         draft.history = match step.nav.index {
-            Some(_) => Browse {
-                nav: step.nav,
-                entries,
-                shown,
-            },
+            Some(_) => Browse { nav: step.nav, entries, shown },
             None => Browse::default(),
         };
         // A recalled `/command` prompt opens the slash menu, as typed text would.
@@ -171,9 +135,7 @@ impl State {
 
     /// Escape in a running chat's field stops the turn, as the Stop button does.
     pub(crate) fn composer_stop_key(&mut self, host: &Host, key: &KeyEvent) -> bool {
-        let Host::Chat(session) = host else {
-            return false;
-        };
+        let Host::Chat(session) = host else { return false };
         if key.key != Key::Escape || !self.chat_busy(session) {
             return false;
         }
@@ -185,23 +147,14 @@ impl State {
     /// A queued prompt's handle moved it to `to` (a drag or ArrowUp and ArrowDown). A move to
     /// its own place, or past the list, does nothing.
     pub(crate) fn move_queued(&mut self, session_id: &str, id: String, to: usize) {
-        let Some(queue) = self.chat.acp.prompt_queues.get(session_id) else {
-            return;
-        };
-        let from = queue
-            .iter()
-            .position(|item| item.get("id").and_then(Value::as_str) == Some(id.as_str()));
+        let Some(queue) = self.chat.acp.prompt_queues.get(session_id) else { return };
+        let from = queue.iter().position(|item| item.get("id").and_then(Value::as_str) == Some(id.as_str()));
         let count = queue.len();
         if from.is_none_or(|from| from == to) || to >= count {
             return;
         }
-        self.acp_step(Event::MoveQueuedPrompt(
-            session_id.to_owned(),
-            Value::String(id),
-            to as f64,
-        ));
-        self.draft_mut(&Host::Chat(session_id.to_owned()))
-            .queue_announcement = format!("Moved to place {} of {count}", to + 1);
+        self.acp_step(Event::MoveQueuedPrompt(session_id.to_owned(), Value::String(id), to as f64));
+        self.draft_mut(&Host::Chat(session_id.to_owned())).queue_announcement = format!("Moved to place {} of {count}", to + 1);
     }
 }
 
@@ -217,13 +170,7 @@ fn caret_on_edge_line(edit: &rune::TextEdit, width: f32, direction: Direction) -
     if width > 1.0 && edit.pills().next().is_none() {
         let (text, _) = edit.display();
         let at = edit.display_index(a).min(text.len());
-        return on_visual_edge(
-            &text,
-            at,
-            width,
-            ui::composer::view::chat_field_style(),
-            down,
-        );
+        return on_visual_edge(&text, at, width, ui::composer::view::chat_field_style(), down);
     }
     match direction {
         Direction::Older => !edit.text[..a].contains('\n'),
@@ -265,9 +212,7 @@ fn line_start_past(text: &str, width: f32, style: rune::TextStyle, limit: f32) -
     if text_height(text, width, style) <= limit {
         return None;
     }
-    let ends: Vec<usize> = std::iter::once(0)
-        .chain(text.char_indices().map(|(i, c)| i + c.len_utf8()))
-        .collect();
+    let ends: Vec<usize> = std::iter::once(0).chain(text.char_indices().map(|(i, c)| i + c.len_utf8())).collect();
     let mut lo = 0usize;
     let mut hi = ends.len() - 1;
     while lo + 1 < hi {

@@ -11,9 +11,7 @@ use crate::tests::{present, tap};
 const CHAT: &str = "chat-1";
 
 fn element(rt: &Runtime<State>, key: &str) -> Option<rune::ElementInfo> {
-    rt.elements()
-        .into_iter()
-        .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+    rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key))
 }
 
 /// The chat ran a user turn that launched subagent `a` (running) and `b` (failed), and left a
@@ -47,21 +45,11 @@ fn the_subagents_segment_leads_the_rail_with_its_count_mark_and_words() {
     let mut rt = busy_chat();
     let key = format!("chat-subagents-{CHAT}-segment");
     let segment = element(&rt, &key).expect("the rail shows a Subagents segment");
-    assert_eq!(
-        segment.label.as_deref(),
-        Some("Subagents: 1 working, 1 failed")
-    );
-    let background =
-        element(&rt, &format!("chat-background-{CHAT}-segment")).expect("and Background");
-    assert!(
-        segment.rect[1] < background.rect[1],
-        "Subagents sits above Background"
-    );
+    assert_eq!(segment.label.as_deref(), Some("Subagents: 1 working, 1 failed"));
+    let background = element(&rt, &format!("chat-background-{CHAT}-segment")).expect("and Background");
+    assert!(segment.rect[1] < background.rect[1], "Subagents sits above Background");
     let live = element(&rt, &format!("chat-status-live-{CHAT}")).expect("the live region");
-    assert_eq!(
-        live.label.as_deref(),
-        Some("Subagents: 1 working, 1 failed. 1 command running in the background")
-    );
+    assert_eq!(live.label.as_deref(), Some("Subagents: 1 working, 1 failed. 1 command running in the background"));
 
     tap(&mut rt, &key);
     assert_eq!(rt.state.chat.subagents_open.as_deref(), Some(CHAT));
@@ -70,10 +58,7 @@ fn the_subagents_segment_leads_the_rail_with_its_count_mark_and_words() {
     // on the popover's outside-press dismissal, so drive the open state directly.)
     rt.state.chat.background_open = Some(CHAT.into());
     rt.state.set_subagents_open(CHAT, true);
-    assert_eq!(
-        rt.state.chat.background_open, None,
-        "opening Subagents closes Background"
-    );
+    assert_eq!(rt.state.chat.background_open, None, "opening Subagents closes Background");
     rt.state.chat.changes.open = Some(CHAT.into());
     rt.state.set_subagents_open(CHAT, true);
     assert_eq!(rt.state.chat.changes.open, None, "and Changes");
@@ -92,22 +77,12 @@ fn a_new_turn_without_subagents_empties_the_pill_and_closes_its_panel() {
         true
     });
     settle(&mut rt);
-    assert!(
-        element(&rt, &format!("chat-subagents-{CHAT}-segment")).is_none(),
-        "the pill leaves"
-    );
-    assert_eq!(
-        rt.state.chat.subagents_open.as_deref(),
-        Some(CHAT),
-        "until the next poll"
-    );
+    assert!(element(&rt, &format!("chat-subagents-{CHAT}-segment")).is_none(), "the pill leaves");
+    assert_eq!(rt.state.chat.subagents_open.as_deref(), Some(CHAT), "until the next poll");
     // The app's poll (`subagent_clock_tick`) settles the stale open state.
     let now = rt.state.now;
     rt.state.subagent_clock_tick(now, true);
-    assert_eq!(
-        rt.state.chat.subagents_open, None,
-        "its panel does not reopen when subagents come back"
-    );
+    assert_eq!(rt.state.chat.subagents_open, None, "its panel does not reopen when subagents come back");
 }
 
 #[test]
@@ -118,10 +93,7 @@ fn a_hidden_chat_closes_its_status_panels_and_they_stay_closed_when_it_shows_aga
     let list = format!("chat-subagents-{CHAT}-list");
     assert!(present(&rt, &list), "its panel lists the subagents");
     rt.state.chat.background_open = Some(CHAT.into());
-    rt.state.chat.subagent_stop_ask = Some(ui::chat::subagents_pill::StopAsk {
-        session: CHAT.into(),
-        subagent_id: "sub-a".into(),
-    });
+    rt.state.chat.subagent_stop_ask = Some(ui::chat::subagents_pill::StopAsk { session: CHAT.into(), subagent_id: "sub-a".into() });
     // Another page replaces the chat without a close gesture on the popover.
     rt.update_if(|s, _| {
         s.open_snapshots();
@@ -131,18 +103,9 @@ fn a_hidden_chat_closes_its_status_panels_and_they_stay_closed_when_it_shows_aga
     assert!(rt.state.drawn_chats().is_empty(), "Snapshots draws no chat");
     let now = rt.state.now;
     rt.state.subagent_clock_tick(now, true);
-    assert_eq!(
-        rt.state.chat.subagents_open, None,
-        "the hidden chat's Subagents panel closes"
-    );
-    assert_eq!(
-        rt.state.chat.background_open, None,
-        "and its Background panel"
-    );
-    assert_eq!(
-        rt.state.chat.subagent_stop_ask, None,
-        "and its Stop confirm"
-    );
+    assert_eq!(rt.state.chat.subagents_open, None, "the hidden chat's Subagents panel closes");
+    assert_eq!(rt.state.chat.background_open, None, "and its Background panel");
+    assert_eq!(rt.state.chat.subagent_stop_ask, None, "and its Stop confirm");
     rt.update_if(|s, _| {
         s.route = crate::Route::Workspace;
         true
@@ -167,17 +130,11 @@ fn settings_over_the_chat_closes_its_status_panel() {
     settle(&mut rt);
     let now = rt.state.now;
     rt.state.subagent_clock_tick(now, true);
-    assert_eq!(
-        rt.state.chat.subagents_open, None,
-        "Settings covers the chat, so its panel closes"
-    );
+    assert_eq!(rt.state.chat.subagents_open, None, "Settings covers the chat, so its panel closes");
     rt.update_if(|s, _| {
         s.close_settings();
         true
     });
     settle(&mut rt);
-    assert!(
-        !present(&rt, &format!("chat-subagents-{CHAT}-list")),
-        "and it does not reopen with Settings closed"
-    );
+    assert!(!present(&rt, &format!("chat-subagents-{CHAT}-list")), "and it does not reopen with Settings closed");
 }

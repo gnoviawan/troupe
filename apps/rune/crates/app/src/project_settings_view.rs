@@ -5,9 +5,7 @@
 use model::settings::project::{self, NO_SHELL};
 use rune::{El, TextEdit, col, icon, row, text, text_input};
 use theme::Tokens;
-use ui::settings::{
-    Tone, card, described, empty_state, group, setting, setting_stacked, toned_notice,
-};
+use ui::settings::{Tone, card, described, empty_state, group, setting, setting_stacked, toned_notice};
 use ui::type_::{mono, sans};
 use ui::{Button, ButtonSize, ButtonVariant};
 
@@ -31,14 +29,7 @@ pub fn page(s: &State, t: &'static Tokens, id: &str, phone: bool, layer: &mut Ve
 }
 
 /// `PANEL_FIELD_CLASS` at 32 px (44 px on touch), `font-mono` where the text is a path or a key.
-pub(crate) fn field(
-    t: &Tokens,
-    edit: &TextEdit,
-    label: String,
-    placeholder: &str,
-    code: bool,
-    coarse: bool,
-) -> El {
+pub(crate) fn field(t: &Tokens, edit: &TextEdit, label: String, placeholder: &str, code: bool, coarse: bool) -> El {
     let c = &t.colors;
     let font = match (code, coarse) {
         (true, true) => mono(16.0, 400.0, 24.0),
@@ -61,53 +52,23 @@ pub(crate) fn field(
 }
 
 /// A `SettingsRow` that stacks under 35rem, as on a phone.
-fn responsive(
-    t: &Tokens,
-    phone: bool,
-    key: &str,
-    label: &str,
-    description: &str,
-    control: El,
-) -> El {
-    if phone {
-        setting_stacked(t, key, label, description, control)
-    } else {
-        setting(t, key, label, description, Some(control))
-    }
+fn responsive(t: &Tokens, phone: bool, key: &str, label: &str, description: &str, control: El) -> El {
+    if phone { setting_stacked(t, key, label, description, control) } else { setting(t, key, label, description, Some(control)) }
 }
 
 fn general(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
     let ui = &s.project_ui;
-    let sized = |e: El| {
-        if phone {
-            e.grow(1.0).min_w(0.0)
-        } else {
-            e.w(240.0)
-        }
-    };
-    let name = sized(
-        field(t, &ui.name, "Name".into(), "", false, phone)
-            .key("project-name")
-            .on_edit(|s: &mut State| &mut s.project_ui.name),
-    );
-    let root = sized(
-        field(t, &ui.path, "Root directory".into(), "", true, phone)
-            .key("project-root-directory")
-            .on_edit(|s: &mut State| &mut s.project_ui.path),
-    );
+    let sized = |e: El| if phone { e.grow(1.0).min_w(0.0) } else { e.w(240.0) };
+    let name = sized(field(t, &ui.name, "Name".into(), "", false, phone).key("project-name").on_edit(|s: &mut State| &mut s.project_ui.name));
+    let root = sized(field(t, &ui.path, "Root directory".into(), "", true, phone).key("project-root-directory").on_edit(|s: &mut State| &mut s.project_ui.path));
     let browse = Button::new("Browse")
         .variant(ButtonVariant::Outline)
         .size(ButtonSize::Sm)
         .build(t)
         .key("browse")
         .h(if phone { 44.0 } else { 32.0 })
-        .on_press_tx(|s: &mut State, tx: &mut rune::Tx| {
-            s.browse_folder(crate::new_project::PickFor::ProjectSettings, tx)
-        });
-    let colours =
-        crate::settings_pages::swatches(t, "Project color", &ui.color, phone, |s, colour| {
-            s.project_ui.color = colour.to_owned()
-        });
+        .on_press_tx(|s: &mut State, tx: &mut rune::Tx| s.browse_folder(crate::new_project::PickFor::ProjectSettings, tx));
+    let colours = crate::settings_pages::swatches(t, "Project color", &ui.color, phone, |s, colour| s.project_ui.color = colour.to_owned());
     vec![described(
         t,
         "project",
@@ -119,28 +80,8 @@ fn general(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
             "project-card",
             vec![
                 responsive(t, phone, "project-name-row", "Name", "", name),
-                responsive(
-                    t,
-                    phone,
-                    "project-root-row",
-                    "Root directory",
-                    "Changing it only affects new terminals.",
-                    row()
-                        .key("root")
-                        .gap(8.0)
-                        .grow(1.0)
-                        .items_center()
-                        .child(root)
-                        .child(browse),
-                ),
-                responsive(
-                    t,
-                    phone,
-                    "project-color-row",
-                    "Color",
-                    "Marks this project in the sidebar.",
-                    colours,
-                ),
+                responsive(t, phone, "project-root-row", "Root directory", "Changing it only affects new terminals.", row().key("root").gap(8.0).grow(1.0).items_center().child(root).child(browse)),
+                responsive(t, phone, "project-color-row", "Color", "Marks this project in the sidebar.", colours),
             ],
         )],
     )]
@@ -151,21 +92,13 @@ fn shell(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Vec
     let options = project::shell_options(&value, s.shells(), "App default");
     let labels: Vec<&str> = options.iter().map(|o| o.label.as_str()).collect();
     let chosen = options.iter().position(|o| o.value == value);
-    let select = crate::settings_pages::select(
-        s,
-        t,
-        layer,
-        ("project-default-shell", "Shell"),
-        &labels,
-        chosen,
-        |s, i| {
-            let value = project::shell_value(&s.project_ui.shell, s.shells());
-            let options = project::shell_options(&value, s.shells(), "App default");
-            if let Some(picked) = options.get(i) {
-                s.project_ui.shell = project::shell_from_value(&picked.value);
-            }
-        },
-    );
+    let select = crate::settings_pages::select(s, t, layer, ("project-default-shell", "Shell"), &labels, chosen, |s, i| {
+        let value = project::shell_value(&s.project_ui.shell, s.shells());
+        let options = project::shell_options(&value, s.shells(), "App default");
+        if let Some(picked) = options.get(i) {
+            s.project_ui.shell = project::shell_from_value(&picked.value);
+        }
+    });
     debug_assert_eq!(options[0].value, NO_SHELL);
     vec![described(
         t,
@@ -173,18 +106,7 @@ fn shell(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Vec
         "Default shell",
         "Override the app shell for this project.",
         vec![],
-        vec![card(
-            t,
-            "default-shell-card",
-            vec![responsive(
-                t,
-                phone,
-                "project-default-shell-row",
-                "Shell",
-                "App default uses the shell set in Preferences.",
-                select,
-            )],
-        )],
+        vec![card(t, "default-shell-card", vec![responsive(t, phone, "project-default-shell-row", "Shell", "App default uses the shell set in Preferences.", select)])],
     )]
 }
 
@@ -194,36 +116,16 @@ fn remove_button(t: &Tokens, label: String, phone: bool) -> El {
     ui::quiet_icon_button(t, glyph("Trash2"), label, side, 14.0).key("remove")
 }
 
-fn small(
-    t: &'static Tokens,
-    label: &str,
-    icon_name: &str,
-    variant: ButtonVariant,
-    key: &str,
-) -> El {
-    Button::new(label.to_owned())
-        .variant(variant)
-        .size(ButtonSize::Sm)
-        .icon(glyph(icon_name))
-        .build(t)
-        .key(key.to_owned())
-        .h(32.0)
+fn small(t: &'static Tokens, label: &str, icon_name: &str, variant: ButtonVariant, key: &str) -> El {
+    Button::new(label.to_owned()).variant(variant).size(ButtonSize::Sm).icon(glyph(icon_name)).build(t).key(key.to_owned()).h(32.0)
 }
 
 fn env_vars(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
     let ui = &s.project_ui;
     let actions = || {
         vec![
-            small(
-                t,
-                "Import from .env",
-                "Upload",
-                ButtonVariant::Outline,
-                "import-env",
-            )
-            .on_press(|s: &mut State| s.import_env()),
-            small(t, "Add variable", "Plus", ButtonVariant::Default, "add-env")
-                .on_press(|s: &mut State| s.add_env_var()),
+            small(t, "Import from .env", "Upload", ButtonVariant::Outline, "import-env").on_press(|s: &mut State| s.import_env()),
+            small(t, "Add variable", "Plus", ButtonVariant::Default, "add-env").on_press(|s: &mut State| s.add_env_var()),
         ]
     };
     let mut notices = Vec::new();
@@ -243,25 +145,14 @@ fn env_vars(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
             "Add variables by hand, or import them from the .env file in the project root.",
             Some(row().gap(8.0).children(actions())),
         ));
-        return vec![
-            col()
-                .key("env-vars")
-                .w_full()
-                .gap(8.0)
-                .items_stretch()
-                .children(out),
-        ];
+        return vec![col().key("env-vars").w_full().gap(8.0).items_stretch().children(out)];
     }
     let rows = ui
         .env
         .iter()
         .enumerate()
         .map(|(i, v)| {
-            let name = if v.key.text.is_empty() {
-                format!("variable {}", i + 1)
-            } else {
-                v.key.text.clone()
-            };
+            let name = if v.key.text.is_empty() { format!("variable {}", i + 1) } else { v.key.text.clone() };
             row()
                 .key(format!("env-{i}"))
                 .w_full()
@@ -277,30 +168,16 @@ fn env_vars(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
                         .on_edit(move |s: &mut State| &mut s.project_ui.env[i].key),
                 )
                 .child(
-                    field(
-                        t,
-                        &v.value,
-                        format!("Value of {name}"),
-                        "value",
-                        true,
-                        phone,
-                    )
-                    .key("value")
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .on_edit(move |s: &mut State| &mut s.project_ui.env[i].value),
+                    field(t, &v.value, format!("Value of {name}"), "value", true, phone)
+                        .key("value")
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .on_edit(move |s: &mut State| &mut s.project_ui.env[i].value),
                 )
-                .child(
-                    remove_button(t, format!("Remove {name}"), phone)
-                        .on_press(move |s: &mut State| s.remove_env_var(i)),
-                )
+                .child(remove_button(t, format!("Remove {name}"), phone).on_press(move |s: &mut State| s.remove_env_var(i)))
         })
         .collect();
-    let title = if ui.env.len() == 1 {
-        "1 variable".to_owned()
-    } else {
-        format!("{} variables", ui.env.len())
-    };
+    let title = if ui.env.len() == 1 { "1 variable".to_owned() } else { format!("{} variables", ui.env.len()) };
     let mut content = notices;
     content.push(card(t, "env-card", rows));
     vec![group(t, "env-vars", &title, actions(), content)]
@@ -309,9 +186,7 @@ fn env_vars(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
 /// The rows stay 32 px on touch too, as `symlinks-section.tsx` draws them.
 fn symlinks(s: &State, t: &'static Tokens) -> Vec<El> {
     let ui = &s.project_ui;
-    let can_sync = s
-        .settings_project()
-        .is_some_and(|p| p.client.is_git_repo == Some(true));
+    let can_sync = s.settings_project().is_some_and(|p| p.client.is_git_repo == Some(true));
     let actions = || {
         let sync = Button::new("Sync from .gitignore")
             .variant(ButtonVariant::Outline)
@@ -322,17 +197,7 @@ fn symlinks(s: &State, t: &'static Tokens) -> Vec<El> {
             .key("sync-gitignore")
             .h(32.0)
             .on_press(|s: &mut State| s.sync_gitignore());
-        vec![
-            sync,
-            small(
-                t,
-                "Add directory",
-                "Plus",
-                ButtonVariant::Default,
-                "add-dir",
-            )
-            .on_press(|s: &mut State| s.add_symlink_dir()),
-        ]
+        vec![sync, small(t, "Add directory", "Plus", ButtonVariant::Default, "add-dir").on_press(|s: &mut State| s.add_symlink_dir())]
     };
     if ui.dirs.is_empty() {
         return vec![empty_state(
@@ -349,11 +214,7 @@ fn symlinks(s: &State, t: &'static Tokens) -> Vec<El> {
         .iter()
         .enumerate()
         .map(|(i, d)| {
-            let name = if d.text.is_empty() {
-                format!("directory {}", i + 1)
-            } else {
-                d.text.clone()
-            };
+            let name = if d.text.is_empty() { format!("directory {}", i + 1) } else { d.text.clone() };
             row()
                 .key(format!("dir-{i}"))
                 .w_full()
@@ -368,24 +229,11 @@ fn symlinks(s: &State, t: &'static Tokens) -> Vec<El> {
                         .min_w(0.0)
                         .on_edit(move |s: &mut State| &mut s.project_ui.dirs[i]),
                 )
-                .child(
-                    remove_button(t, format!("Remove {name}"), false)
-                        .on_press(move |s: &mut State| s.remove_symlink_dir(i)),
-                )
+                .child(remove_button(t, format!("Remove {name}"), false).on_press(move |s: &mut State| s.remove_symlink_dir(i)))
         })
         .collect();
-    let title = if ui.dirs.len() == 1 {
-        "1 directory".to_owned()
-    } else {
-        format!("{} directories", ui.dirs.len())
-    };
-    vec![group(
-        t,
-        "symlinks",
-        &title,
-        actions(),
-        vec![card(t, "symlinks-card", rows)],
-    )]
+    let title = if ui.dirs.len() == 1 { "1 directory".to_owned() } else { format!("{} directories", ui.dirs.len()) };
+    vec![group(t, "symlinks", &title, actions(), vec![card(t, "symlinks-card", rows)])]
 }
 
 /// The bar under the page while the draft is dirty: "Unsaved changes", Discard, Save changes.
@@ -398,24 +246,9 @@ pub fn footer(t: &'static Tokens, phone: bool) -> El {
         .items_center()
         .grow(1.0)
         .child(icon(glyph("Info"), 14.0).color(c.warning).a11y_hidden())
-        .child(
-            text("Unsaved changes")
-                .font(sans(12.0, 400.0, 16.0))
-                .color(c.muted_foreground),
-        );
-    let discard = Button::new("Discard")
-        .variant(ButtonVariant::Ghost)
-        .size(ButtonSize::Sm)
-        .build(t)
-        .key("discard")
-        .h(32.0)
-        .on_press(|s: &mut State| s.discard_project_settings());
-    let save = Button::new("Save changes")
-        .size(ButtonSize::Sm)
-        .build(t)
-        .key("save")
-        .h(32.0)
-        .on_press(|s: &mut State| s.save_project_settings());
+        .child(text("Unsaved changes").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
+    let discard = Button::new("Discard").variant(ButtonVariant::Ghost).size(ButtonSize::Sm).build(t).key("discard").h(32.0).on_press(|s: &mut State| s.discard_project_settings());
+    let save = Button::new("Save changes").size(ButtonSize::Sm).build(t).key("save").h(32.0).on_press(|s: &mut State| s.save_project_settings());
     row()
         .key("settings-footer")
         .w_full()
@@ -424,15 +257,5 @@ pub fn footer(t: &'static Tokens, phone: bool) -> El {
         .justify_center()
         .fill(c.background)
         .border_sides([1.0, 0.0, 0.0, 0.0], c.border)
-        .child(
-            row()
-                .key("bar")
-                .w_full()
-                .max_w(ui::settings::COLUMN)
-                .gap(8.0)
-                .items_center()
-                .child(status)
-                .child(discard)
-                .child(save),
-        )
+        .child(row().key("bar").w_full().max_w(ui::settings::COLUMN).gap(8.0).items_center().child(status).child(discard).child(save))
 }

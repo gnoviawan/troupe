@@ -10,8 +10,8 @@ use model::acp::types::Object;
 use rune::Image;
 use serde_json::{Value, json};
 
-use crate::State;
 use crate::host::Fetch;
+use crate::State;
 
 /// Resolved `data:` URIs by server id. `None` is a miss the host already answered.
 #[derive(Clone, Debug, Default)]
@@ -67,11 +67,7 @@ pub fn uri_for<'a>(
 }
 
 fn catalog_name(server: &Object) -> Option<&str> {
-    server
-        .get("catalog")
-        .and_then(|c| c.get("name"))
-        .and_then(Value::as_str)
-        .filter(|n| !n.is_empty())
+    server.get("catalog").and_then(|c| c.get("name")).and_then(Value::as_str).filter(|n| !n.is_empty())
 }
 
 /// The body of `POST /mcp-servers/icons`. Headers, env and tokens are not fields of it.
@@ -79,10 +75,7 @@ pub fn request_body(servers: &[Object], info: &BTreeMap<String, Value>, dark: bo
     let servers: Vec<Value> = servers
         .iter()
         .filter_map(|server| {
-            let id = server
-                .get("id")
-                .and_then(Value::as_str)
-                .filter(|id| !id.is_empty())?;
+            let id = server.get("id").and_then(Value::as_str).filter(|id| !id.is_empty())?;
             let mut query = json!({ "id": id });
             if let Some(kind) = server.get("type").and_then(Value::as_str) {
                 query["type"] = json!(kind);
@@ -130,10 +123,7 @@ pub fn parsed(data: &Value) -> Option<BTreeMap<String, Option<String>>> {
     for (id, icon) in icons {
         let uri = match icon {
             Value::Null => None,
-            Value::Object(icon) => icon
-                .get("dataUri")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
+            Value::Object(icon) => icon.get("dataUri").and_then(Value::as_str).map(str::to_owned),
             _ => None,
         };
         out.insert(id.clone(), uri);
@@ -193,11 +183,7 @@ impl State {
         if self.host.is_none() || !self.chat.acp.mcp_servers_loaded {
             return;
         }
-        let next = fingerprint(
-            &self.chat.acp.mcp_servers,
-            &self.chat.acp.mcp_server_info,
-            self.dark,
-        );
+        let next = fingerprint(&self.chat.acp.mcp_servers, &self.chat.acp.mcp_server_info, self.dark);
         if !self.mcp_icons.due(&next, self.now) {
             return;
         }
@@ -207,15 +193,8 @@ impl State {
             self.mcp_icons.by_id.clear();
             return;
         }
-        let body = request_body(
-            &self.chat.acp.mcp_servers,
-            &self.chat.acp.mcp_server_info,
-            self.dark,
-        );
-        let count = body
-            .get("servers")
-            .and_then(Value::as_array)
-            .map_or(0, Vec::len);
+        let body = request_body(&self.chat.acp.mcp_servers, &self.chat.acp.mcp_server_info, self.dark);
+        let count = body.get("servers").and_then(Value::as_array).map_or(0, Vec::len);
         log::info!("[mcp_icons] resolving icons for {count} servers");
         let Some(host) = &mut self.host else { return };
         host.request(
@@ -229,11 +208,7 @@ impl State {
         );
     }
 
-    pub(crate) fn mcp_icons_fetched(
-        &mut self,
-        fingerprint: String,
-        result: Result<Value, HttpError>,
-    ) {
+    pub(crate) fn mcp_icons_fetched(&mut self, fingerprint: String, result: Result<Value, HttpError>) {
         if fingerprint != self.mcp_icons.fingerprint {
             return;
         }

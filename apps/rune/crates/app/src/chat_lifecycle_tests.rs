@@ -9,22 +9,13 @@ use crate::tests::{present, tap};
 
 fn chat() -> Runtime<State> {
     let mut s = crate::tests::showing_alpha();
-    s.apply(Output::Reply {
-        call: 7,
-        result: Ok(None),
-    });
-    s.apply(Output::Reply {
-        call: 8,
-        result: Ok(None),
-    });
+    s.apply(Output::Reply { call: 7, result: Ok(None) });
+    s.apply(Output::Reply { call: 8, result: Ok(None) });
     let mut rt = Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
     rt.frame(0.0);
     rt.update_if(|s, _| {
         s.install_new_chat("chat-1", "agent-1");
-        s.workspace.step(model::workspace::Event::AddAgentChatTab(
-            "chat-1".into(),
-            None,
-        ));
+        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
         true
     });
     rt.frame(0.05);
@@ -36,9 +27,7 @@ fn calls(s: &State, kind: WsRequestType) -> Vec<Value> {
         .sent
         .iter()
         .filter_map(|c| match c {
-            Command::Call {
-                kind: k, payload, ..
-            } if *k == kind => Some(payload.clone()),
+            Command::Call { kind: k, payload, .. } if *k == kind => Some(payload.clone()),
             _ => None,
         })
         .collect()
@@ -49,12 +38,7 @@ fn with_user_turn(s: &mut State) {
         "id": "turn:t0", "role": "user", "blocks": [{ "type": "text", "text": "hello" }], "streaming": false, "timestamp": 1.0
     }))
     .expect("a message");
-    s.chat
-        .acp
-        .messages
-        .entry("chat-1".into())
-        .or_default()
-        .push(message);
+    s.chat.acp.messages.entry("chat-1".into()).or_default().push(message);
 }
 
 fn set(rt: &mut Runtime<State>, f: impl Fn(&mut State)) {
@@ -73,57 +57,26 @@ fn a_stopped_chat_docks_resume_and_new_chat_over_a_disabled_composer() {
     set(&mut rt, |s| {
         let session = s.chat.acp.sessions.get_mut("chat-1").expect("the chat");
         session.status = SessionStatus::Closed;
-        session.last_error = Some(Some(format!(
-            "Resume failed: {}",
-            crate::chat_lifecycle::RESUME_FAILED_REASON
-        )));
+        session.last_error = Some(Some(format!("Resume failed: {}", crate::chat_lifecycle::RESUME_FAILED_REASON)));
     });
-    assert!(
-        present(&rt, "chat-stopped-chat-1"),
-        "the stopped dock shows"
-    );
+    assert!(present(&rt, "chat-stopped-chat-1"), "the stopped dock shows");
     assert!(present(&rt, "chat-stopped-chat-1-new-chat"));
     let before = calls(&rt.state, WsRequestType::GetSessionPayload).len();
     tap(&mut rt, "chat-stopped-chat-1-action");
-    assert_eq!(
-        calls(&rt.state, WsRequestType::GetSessionPayload).len(),
-        before + 1,
-        "Resume chat reopens the chat from its history"
-    );
-    assert!(
-        !present(&rt, "chat-stopped-chat-1"),
-        "the dock waits while the chat reopens"
-    );
+    assert_eq!(calls(&rt.state, WsRequestType::GetSessionPayload).len(), before + 1, "Resume chat reopens the chat from its history");
+    assert!(!present(&rt, "chat-stopped-chat-1"), "the dock waits while the chat reopens");
     assert!(present(&rt, "chat-resuming-chat-1"), "Resuming chat… shows");
 }
 
 #[test]
 fn a_resume_that_leaves_the_chat_stopped_records_why() {
     let mut rt = chat();
-    set(&mut rt, |s| {
-        s.chat
-            .acp
-            .sessions
-            .get_mut("chat-1")
-            .expect("the chat")
-            .status = SessionStatus::Closed
-    });
+    set(&mut rt, |s| s.chat.acp.sessions.get_mut("chat-1").expect("the chat").status = SessionStatus::Closed);
     set(&mut rt, |s| s.resume_stopped_chat("chat-1"));
-    let request = rt
-        .state
-        .chat
-        .lifecycle_resume_for_test("chat-1")
-        .expect("a resume in flight");
+    let request = rt.state.chat.lifecycle_resume_for_test("chat-1").expect("a resume in flight");
     set(&mut rt, |s| s.resume_settled(request));
-    let error = rt.state.chat.acp.sessions["chat-1"]
-        .last_error
-        .clone()
-        .flatten()
-        .unwrap_or_default();
-    assert!(
-        error.contains(crate::chat_lifecycle::RESUME_FAILED_REASON),
-        "{error}"
-    );
+    let error = rt.state.chat.acp.sessions["chat-1"].last_error.clone().flatten().unwrap_or_default();
+    assert!(error.contains(crate::chat_lifecycle::RESUME_FAILED_REASON), "{error}");
 }
 
 #[test]
@@ -136,42 +89,25 @@ fn a_crashed_chat_offers_resume_chat_which_restarts_it() {
         session.last_error = Some(Some("Error: agent crashed".into()));
     });
     assert!(rt.state.can_retry_stopped("chat-1"));
-    assert!(
-        present(&rt, "chat-error-chat-1-retry"),
-        "the error notice offers Resume chat"
-    );
+    assert!(present(&rt, "chat-error-chat-1-retry"), "the error notice offers Resume chat");
     let before = calls(&rt.state, WsRequestType::GetSessionPayload).len();
     tap(&mut rt, "chat-error-chat-1-retry");
     assert!(rt.state.chat.acp.is_retrying_crashed("chat-1"));
-    assert_eq!(
-        calls(&rt.state, WsRequestType::GetSessionPayload).len(),
-        before + 1
-    );
+    assert_eq!(calls(&rt.state, WsRequestType::GetSessionPayload).len(), before + 1);
 }
 
 #[test]
 fn reload_stops_the_lone_process_or_asks_first_while_background_work_runs() {
     let mut rt = chat();
     set(&mut rt, |s| {
-        s.chat
-            .acp
-            .sessions
-            .get_mut("chat-1")
-            .expect("the chat")
-            .background_commands =
+        s.chat.acp.sessions.get_mut("chat-1").expect("the chat").background_commands =
             Some(json!({ "agentId": "agent-1", "commands": [{ "state": "running" }] }));
         s.reload_chat("chat-1");
     });
-    assert!(
-        present(&rt, "reload-confirm-reload"),
-        "a running command asks first"
-    );
+    assert!(present(&rt, "reload-confirm-reload"), "a running command asks first");
     assert!(calls(&rt.state, WsRequestType::KillAgent).is_empty());
     tap(&mut rt, "reload-confirm-reload");
-    assert_eq!(
-        calls(&rt.state, WsRequestType::KillAgent),
-        [json!({ "agentId": "agent-1" })]
-    );
+    assert_eq!(calls(&rt.state, WsRequestType::KillAgent), [json!({ "agentId": "agent-1" })]);
     assert!(rt.state.chat.acp.is_reloading("chat-1"));
     assert!(!present(&rt, "reload-confirm-reload"));
 }
@@ -192,39 +128,20 @@ fn tick(rt: &mut Runtime<State>, now: f64) -> (bool, Option<f64>) {
 fn the_reconnect_pill_and_the_prompt_recheck_wait_out_the_grace() {
     let mut rt = chat();
     set(&mut rt, |s| {
-        s.status = client::link::Status::Reconnecting {
-            tries: 1,
-            delay_s: 1.0,
-        };
+        s.status = client::link::Status::Reconnecting { tries: 1, delay_s: 1.0 };
         let session = s.chat.acp.sessions.get_mut("chat-1").expect("the chat");
         session.active_turn = true;
-        s.chat.acp.prompt_command_states.insert(
-            "chat-1".into(),
-            json!({ "turnId": "t1", "outcomeUnknown": false }),
-        );
+        s.chat.acp.prompt_command_states.insert("chat-1".into(), json!({ "turnId": "t1", "outcomeUnknown": false }));
     });
     let (changed, next) = tick(&mut rt, 10.0);
     assert!(!changed);
-    assert_eq!(
-        next,
-        Some(10.0 + crate::chat_lifecycle::RECONNECT_GRACE_S),
-        "the poll wakes when the grace runs out"
-    );
-    assert!(
-        !present(&rt, "chat-transport-chat-1"),
-        "a short drop shows nothing"
-    );
+    assert_eq!(next, Some(10.0 + crate::chat_lifecycle::RECONNECT_GRACE_S), "the poll wakes when the grace runs out");
+    assert!(!present(&rt, "chat-transport-chat-1"), "a short drop shows nothing");
     assert!(!present(&rt, "prompt-reconcile-chat-1"));
     let (changed, _) = tick(&mut rt, 12.0);
     assert!(changed);
-    assert!(
-        present(&rt, "chat-transport-chat-1"),
-        "a longer drop shows Reconnecting…"
-    );
-    assert!(
-        present(&rt, "prompt-reconcile-chat-1"),
-        "the unconfirmed prompt shows its re-check"
-    );
+    assert!(present(&rt, "chat-transport-chat-1"), "a longer drop shows Reconnecting…");
+    assert!(present(&rt, "prompt-reconcile-chat-1"), "the unconfirmed prompt shows its re-check");
     set(&mut rt, |s| s.status = client::link::Status::Live);
     tick(&mut rt, 12.5);
     assert!(!present(&rt, "chat-transport-chat-1"));
@@ -235,19 +152,10 @@ fn a_chat_on_a_replaced_agent_version_offers_a_new_chat() {
     let mut rt = chat();
     set(&mut rt, |s| {
         let acp = &mut s.chat.acp;
-        acp.sessions
-            .get_mut("chat-1")
-            .expect("the chat")
-            .rest
-            .insert("cwd".into(), json!("/work"));
-        let entry = acp
-            .session_index
-            .iter_mut()
-            .find(|e| e.get("id").and_then(Value::as_str) == Some("chat-1"))
-            .expect("the chat's index row");
+        acp.sessions.get_mut("chat-1").expect("the chat").rest.insert("cwd".into(), json!("/work"));
+        let entry = acp.session_index.iter_mut().find(|e| e.get("id").and_then(Value::as_str) == Some("chat-1")).expect("the chat's index row");
         entry.insert("agentConfigId".into(), json!("claude"));
-        acp.pending_restart_versions
-            .insert("claude".into(), json!("1.2.3"));
+        acp.pending_restart_versions.insert("claude".into(), json!("1.2.3"));
     });
     assert!(present(&rt, "pending-restart-chat-1"));
     assert!(present(&rt, "pending-restart-chat-1-new-chat"));
@@ -261,30 +169,19 @@ fn open_new_chat_on_another_project_says_opening_until_its_launcher_shows() {
         let session = acp.sessions.get_mut("chat-1").expect("the chat");
         session.rest.insert("cwd".into(), json!("/w/beta"));
         session.rest.insert("projectId".into(), json!("p-b"));
-        let entry = acp
-            .session_index
-            .iter_mut()
-            .find(|e| e.get("id").and_then(Value::as_str) == Some("chat-1"))
-            .expect("the chat's index row");
+        let entry = acp.session_index.iter_mut().find(|e| e.get("id").and_then(Value::as_str) == Some("chat-1")).expect("the chat's index row");
         entry.insert("agentConfigId".into(), json!("claude"));
-        acp.pending_restart_versions
-            .insert("claude".into(), json!("1.2.3"));
+        acp.pending_restart_versions.insert("claude".into(), json!("1.2.3"));
     });
     set(&mut rt, |s| s.open_pending_restart_chat("chat-1"));
     assert_eq!(rt.state.new_chat.when_shown.as_deref(), Some("p-b"));
-    assert!(
-        rt.state.pending_restart_opening("claude"),
-        "Opening… while beta comes on screen"
-    );
+    assert!(rt.state.pending_restart_opening("claude"), "Opening… while beta comes on screen");
     // A second press while it opens does nothing.
     set(&mut rt, |s| s.open_pending_restart_chat("chat-1"));
     assert_eq!(rt.state.new_chat.when_shown.as_deref(), Some("p-b"));
     // Another New chat for a project still coming on screen drops this launcher.
     set(&mut rt, |s| s.new_chat.when_shown = Some("p-c".into()));
-    assert!(
-        !rt.state.pending_restart_opening("claude"),
-        "a replaced launcher no longer says Opening…"
-    );
+    assert!(!rt.state.pending_restart_opening("claude"), "a replaced launcher no longer says Opening…");
     set(&mut rt, |s| s.new_chat.when_shown = None);
     assert!(!rt.state.pending_restart_opening("claude"));
     let (changed, _) = tick(&mut rt, 20.0);
@@ -295,27 +192,13 @@ fn open_new_chat_on_another_project_says_opening_until_its_launcher_shows() {
 #[test]
 fn a_resume_refusal_is_told_apart_from_another_refusal_in_the_same_step() {
     let mut rt = chat();
-    set(&mut rt, |s| {
-        s.chat
-            .acp
-            .sessions
-            .get_mut("chat-1")
-            .expect("the chat")
-            .status = SessionStatus::Closed
-    });
+    set(&mut rt, |s| s.chat.acp.sessions.get_mut("chat-1").expect("the chat").status = SessionStatus::Closed);
     set(&mut rt, |s| s.resume_stopped_chat("chat-1"));
-    let request = rt
-        .state
-        .chat
-        .lifecycle_resume_for_test("chat-1")
-        .expect("a resume in flight");
+    let request = rt.state.chat.lifecycle_resume_for_test("chat-1").expect("a resume in flight");
     // Another action's refusal is not the resume's, even with the resume's open over.
     assert!(!rt.state.resume_rejected(None));
     assert!(!rt.state.resume_rejected(Some(request + 1)));
-    assert_eq!(
-        rt.state.chat.lifecycle_resume_for_test("chat-1"),
-        Some(request)
-    );
+    assert_eq!(rt.state.chat.lifecycle_resume_for_test("chat-1"), Some(request));
     assert!(rt.state.resume_rejected(Some(request)));
     assert_eq!(rt.state.chat.lifecycle_resume_for_test("chat-1"), None);
 }
@@ -323,45 +206,22 @@ fn a_resume_refusal_is_told_apart_from_another_refusal_in_the_same_step() {
 #[test]
 fn retry_resends_a_last_prompt_with_pills_on_its_rebuilt_wire() {
     let mut rt = chat();
-    let token = ui::composer::Pill::File {
-        display: "a.rs".into(),
-        abs_path: "/w/a.rs".into(),
-    }
-    .token();
+    let token = ui::composer::Pill::File { display: "a.rs".into(), abs_path: "/w/a.rs".into() }.token();
     set(&mut rt, |s| {
         let message = serde_json::from_value(json!({
             "id": "turn:t0", "role": "user", "blocks": [{ "type": "text", "text": format!("fix {token}") }], "streaming": false, "timestamp": 1.0
         }))
         .expect("a message");
-        s.chat
-            .acp
-            .messages
-            .entry("chat-1".into())
-            .or_default()
-            .push(message);
-        s.chat
-            .acp
-            .sessions
-            .get_mut("chat-1")
-            .expect("the chat")
-            .last_error = Some(Some("Error: boom".into()));
+        s.chat.acp.messages.entry("chat-1".into()).or_default().push(message);
+        s.chat.acp.sessions.get_mut("chat-1").expect("the chat").last_error = Some(Some("Error: boom".into()));
     });
-    assert!(
-        rt.state.can_offer_retry("chat-1"),
-        "a prompt with pills can go again"
-    );
+    assert!(rt.state.can_offer_retry("chat-1"), "a prompt with pills can go again");
     set(&mut rt, |s| s.retry_last_turn("chat-1"));
     let sent = calls(&rt.state, WsRequestType::SendPrompt);
     let sent = sent.last().expect("the retry was sent");
     let text = serde_json::to_string(sent).expect("json");
-    assert!(
-        text.contains("fix (a.rs)"),
-        "the pill goes as its wire text: {text}"
-    );
-    assert!(
-        text.contains("file:///w/a.rs"),
-        "the file goes as a resource link: {text}"
-    );
+    assert!(text.contains("fix (a.rs)"), "the pill goes as its wire text: {text}");
+    assert!(text.contains("file:///w/a.rs"), "the file goes as a resource link: {text}");
 }
 
 #[test]
@@ -374,78 +234,38 @@ fn retry_resends_the_last_user_prompt_not_a_subagent_wake() {
             json!({ "id": "turn:t0", "role": "user", "blocks": [{ "type": "text", "text": "build it" }], "streaming": false, "timestamp": 1.0 }),
             json!({ "id": "turn:t1", "role": "user", "blocks": [wake], "streaming": false, "timestamp": 2.0 }),
         ] {
-            s.chat
-                .acp
-                .messages
-                .entry("chat-1".into())
-                .or_default()
-                .push(serde_json::from_value(message).expect("a message"));
+            s.chat.acp.messages.entry("chat-1".into()).or_default().push(serde_json::from_value(message).expect("a message"));
         }
     });
-    let blocks = rt
-        .state
-        .last_user_blocks("chat-1")
-        .expect("a prompt to send again");
-    assert_eq!(
-        blocks[0]["text"], "build it",
-        "the wake is not the user's turn"
-    );
+    let blocks = rt.state.last_user_blocks("chat-1").expect("a prompt to send again");
+    assert_eq!(blocks[0]["text"], "build it", "the wake is not the user's turn");
 }
 
 #[test]
 fn retry_frames_a_skill_pill_with_its_path_or_stops_when_the_skill_is_gone() {
     let mut rt = chat();
-    let token = ui::composer::Pill::Skill {
-        name: "tidy".into(),
-        path: String::new(),
-    }
-    .token();
+    let token = ui::composer::Pill::Skill { name: "tidy".into(), path: String::new() }.token();
     set(&mut rt, |s| {
         let message = serde_json::from_value(json!({
             "id": "turn:t0", "role": "user", "blocks": [{ "type": "text", "text": format!("run {token}") }], "streaming": false, "timestamp": 1.0
         }))
         .expect("a message");
-        s.chat
-            .acp
-            .messages
-            .entry("chat-1".into())
-            .or_default()
-            .push(message);
+        s.chat.acp.messages.entry("chat-1".into()).or_default().push(message);
     });
     let before = calls(&rt.state, WsRequestType::SendPrompt).len();
     // The agent no longer lists the skill: Retry says so and sends nothing.
     set(&mut rt, |s| s.retry_last_turn("chat-1"));
-    assert_eq!(
-        calls(&rt.state, WsRequestType::SendPrompt).len(),
-        before,
-        "nothing goes without the skill's path"
-    );
-    let toasts: Vec<String> = rt
-        .state
-        .toasts
-        .visible()
-        .iter()
-        .map(|t| t.title.clone())
-        .collect();
+    assert_eq!(calls(&rt.state, WsRequestType::SendPrompt).len(), before, "nothing goes without the skill's path");
+    let toasts: Vec<String> = rt.state.toasts.visible().iter().map(|t| t.title.clone()).collect();
     assert_eq!(toasts, ["Skill 'tidy' is missing a path"]);
     // With the skill listed, the wire carries its path.
     set(&mut rt, |s| {
-        let root = s
-            .root_of(&crate::composer::Host::Chat("chat-1".into()))
-            .unwrap_or_default();
-        let skill = ui::composer::menu::Skill {
-            name: "tidy".into(),
-            description: String::new(),
-            scope: String::new(),
-            path: "/w/tidy/SKILL.md".into(),
-        };
+        let root = s.root_of(&crate::composer::Host::Chat("chat-1".into())).unwrap_or_default();
+        let skill = ui::composer::menu::Skill { name: "tidy".into(), description: String::new(), scope: String::new(), path: "/w/tidy/SKILL.md".into() };
         s.composer.skills.insert(root, vec![skill]);
     });
     set(&mut rt, |s| s.retry_last_turn("chat-1"));
     let sent = calls(&rt.state, WsRequestType::SendPrompt);
     let text = serde_json::to_string(sent.last().expect("the retry was sent")).expect("json");
-    assert!(
-        text.contains("/w/tidy/SKILL.md"),
-        "the skill goes with its path: {text}"
-    );
+    assert!(text.contains("/w/tidy/SKILL.md"), "the skill goes with its path: {text}");
 }

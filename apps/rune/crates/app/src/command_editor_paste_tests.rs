@@ -25,14 +25,8 @@ fn lifecycle(kind: &str, generation: Option<u64>) -> Output {
 /// A desktop runtime showing live terminal `pty-1` at a trusted prompt, the editor focused.
 fn at_prompt() -> rune::Runtime<crate::State> {
     let mut s = crate::tests::showing_alpha();
-    s.apply(client::ws::Output::Reply {
-        call: 7,
-        result: Ok(None),
-    });
-    s.apply(client::ws::Output::Reply {
-        call: 8,
-        result: Ok(None),
-    });
+    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
     let pane = s.workspace.tree().active_pane_id.clone();
     s.terms.sessions.spawn(41, "p-a", Some(pane));
     s.terminal_output(Output::Reply {
@@ -41,9 +35,7 @@ fn at_prompt() -> rune::Runtime<crate::State> {
     });
     s.terms.views.insert(
         "pty-1".into(),
-        crate::terminal::TermView::new(std::sync::Arc::new(std::sync::Mutex::new(
-            troupe_term::Term::new(60, 20),
-        ))),
+        crate::terminal::TermView::new(std::sync::Arc::new(std::sync::Mutex::new(troupe_term::Term::new(60, 20)))),
     );
     s.terms.focused = Some("pty-1".into());
     s.terminal_output(lifecycle("InitShell", None));
@@ -64,11 +56,7 @@ fn writes(rt: &rune::Runtime<crate::State>) -> Vec<String> {
         .sent
         .iter()
         .filter_map(|c| match c {
-            Command::Call {
-                kind: WebTerminalRequestType::Write,
-                payload,
-                ..
-            } => payload["data"].as_str().map(str::to_owned),
+            Command::Call { kind: WebTerminalRequestType::Write, payload, .. } => payload["data"].as_str().map(str::to_owned),
             _ => None,
         })
         .collect()
@@ -81,14 +69,7 @@ fn an_editor_paste_answered_after_the_command_started_does_not_reach_the_running
     let clipboard = rune::clipboard::memory();
     clipboard.set_text("rm -rf build");
     rt.use_clipboard(&clipboard);
-    let paste = KeyEvent {
-        key: Key::Command('v'),
-        mods: Mods {
-            cmd: true,
-            ctrl: true,
-            ..Mods::default()
-        },
-    };
+    let paste = KeyEvent { key: Key::Command('v'), mods: Mods { cmd: true, ctrl: true, ..Mods::default() } };
     rt.key(paste);
     // The editor takes the key and asks for the clipboard; the answer comes a frame later.
     rt.frame(0.05);
@@ -98,12 +79,7 @@ fn an_editor_paste_answered_after_the_command_started_does_not_reach_the_running
     for i in 1..=4 {
         rt.frame(0.04 + 0.02 * f64::from(i));
     }
-    assert!(
-        !present(&rt, "command-editor-pty-1"),
-        "the editor gave way to the command"
-    );
-    assert!(
-        writes(&rt).is_empty(),
-        "the late editor paste is dropped, not typed into the running command"
-    );
+    assert!(!present(&rt, "command-editor-pty-1"), "the editor gave way to the command");
+    assert!(writes(&rt).is_empty(), "the late editor paste is dropped, not typed into the running command");
 }
+

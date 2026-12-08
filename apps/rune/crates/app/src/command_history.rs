@@ -6,8 +6,8 @@
 //! The list lives at `projects/<id>/command-history` in this device's store, which the React
 //! client writes as its command editor submits (R8 brings that editor here).
 
-use std::collections::BTreeMap;
 use ui::overlay::ModalSurface;
+use std::collections::BTreeMap;
 
 use model::workspace::{Query, Reply, Tab};
 use rune::{El, TextEdit, col, el, icon, row, text, text_input};
@@ -68,11 +68,7 @@ fn key_of(project: &str) -> String {
 /// `formatTime`: how long ago `at` was, from `now` (both Unix ms).
 pub fn ago(at: f64, now: f64) -> String {
     let ms = now - at;
-    let (mins, hours, days) = (
-        (ms / 60_000.0).floor(),
-        (ms / 3_600_000.0).floor(),
-        (ms / 86_400_000.0).floor(),
-    );
+    let (mins, hours, days) = ((ms / 60_000.0).floor(), (ms / 3_600_000.0).floor(), (ms / 86_400_000.0).floor());
     if mins < 1.0 {
         return "Just now".into();
     }
@@ -100,10 +96,7 @@ pub fn ago(at: f64, now: f64) -> String {
 
 /// A stored history list, newest first.
 pub fn parse_list(value: &Value) -> Vec<Entry> {
-    value
-        .as_array()
-        .map(|a| a.iter().filter_map(Entry::parse).collect())
-        .unwrap_or_default()
+    value.as_array().map(|a| a.iter().filter_map(Entry::parse).collect()).unwrap_or_default()
 }
 
 impl State {
@@ -115,10 +108,7 @@ impl State {
             all.sort_by(|a, b| b.timestamp.total_cmp(&a.timestamp));
             all
         } else {
-            self.active_project()
-                .and_then(|p| h.loaded.get(&p.id))
-                .map(|l| l.iter().collect())
-                .unwrap_or_default()
+            self.active_project().and_then(|p| h.loaded.get(&p.id)).map(|l| l.iter().collect()).unwrap_or_default()
         };
         let q = h.query.text.to_lowercase();
         if !q.is_empty() {
@@ -136,15 +126,9 @@ impl State {
         h.all_projects = false;
         h.clearing = false;
         self.overlays.open(KEY);
-        let Some(project) = self.active_project().map(|p| p.id.clone()) else {
-            return;
-        };
+        let Some(project) = self.active_project().map(|p| p.id.clone()) else { return };
         let key = self.device_key(&key_of(&project));
-        self.call(
-            WsRequestType::StoreRead,
-            json!({ "key": key }),
-            Pending::ReadHistory(project),
-        );
+        self.call(WsRequestType::StoreRead, json!({ "key": key }), Pending::ReadHistory(project));
     }
 
     pub(crate) fn history_read(&mut self, project: String, result: Result<Option<Value>, WsError>) {
@@ -157,10 +141,7 @@ impl State {
                 self.terms.history.loaded.insert(project, list);
             }
             Err(e) => {
-                log::warn!(
-                    "[history] reading the command history of {project} failed: {}",
-                    e.code
-                );
+                log::warn!("[history] reading the command history of {project} failed: {}", e.code);
                 self.command_history_unread(&project);
             }
         }
@@ -174,9 +155,7 @@ impl State {
         }
         let at = self.terms.history.lit.min(len - 1);
         match step {
-            Some(d) => {
-                self.terms.history.lit = (at as isize + d).clamp(0, len as isize - 1) as usize
-            }
+            Some(d) => self.terms.history.lit = (at as isize + d).clamp(0, len as isize - 1) as usize,
             None => {
                 let command = self.history_entries()[at].command.clone();
                 self.insert_history_command(&command);
@@ -206,18 +185,12 @@ impl State {
         if self.terms.history.clearing {
             return;
         }
-        let Some(project) = self.active_project().map(|p| p.id.clone()) else {
-            return;
-        };
+        let Some(project) = self.active_project().map(|p| p.id.clone()) else { return };
         self.terms.history.clearing = true;
         self.write(&key_of(&project), json!([]), Pending::ClearHistory(project));
     }
 
-    pub(crate) fn history_cleared(
-        &mut self,
-        project: String,
-        result: Result<Option<Value>, WsError>,
-    ) {
+    pub(crate) fn history_cleared(&mut self, project: String, result: Result<Option<Value>, WsError>) {
         self.terms.history.clearing = false;
         match result {
             Ok(_) => {
@@ -227,11 +200,7 @@ impl State {
                 self.close(CONFIRM);
             }
             Err(e) => {
-                log::warn!(
-                    "[history] clearing the command history of {project} failed: {}: {}",
-                    e.code,
-                    e.message
-                );
+                log::warn!("[history] clearing the command history of {project} failed: {}: {}", e.code, e.message);
                 self.toast_error("Failed to clear history", &e.message);
             }
         }
@@ -247,19 +216,8 @@ fn kbd(t: &Tokens, key: &str, what: &str) -> El {
     row()
         .items_center()
         .gap(4.0)
-        .child(
-            text(key.to_owned())
-                .font(sans(12.0, 400.0, 16.0))
-                .color(c.foreground)
-                .px(4.0)
-                .radius(4.0)
-                .fill(c.secondary),
-        )
-        .child(
-            text(what.to_owned())
-                .font(sans(12.0, 400.0, 16.0))
-                .color(c.muted_foreground),
-        )
+        .child(text(key.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.foreground).px(4.0).radius(4.0).fill(c.secondary))
+        .child(text(what.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground))
 }
 
 /// The open modal and its confirm, pushed onto `layer`.
@@ -296,17 +254,8 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
             row()
                 .gap(8.0)
                 .items_center()
-                .child(
-                    icon(glyph("History"), 18.0)
-                        .color(c.muted_foreground)
-                        .a11y_hidden(),
-                )
-                .child(
-                    text("Command History")
-                        .font(sans(14.0, 500.0, 20.0))
-                        .color(c.foreground)
-                        .role("heading"),
-                ),
+                .child(icon(glyph("History"), 18.0).color(c.muted_foreground).a11y_hidden())
+                .child(text("Command History").font(sans(14.0, 500.0, 20.0)).color(c.foreground).role("heading")),
         )
         .child(filter);
     let field = text_input(&h.query, sans(14.0, 400.0, 20.0))
@@ -341,39 +290,21 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
     let lit = h.lit.min(entries.len().saturating_sub(1));
     let now = crate::ids::now_ms();
     let body = if entries.is_empty() {
-        let empty = if h.all_projects {
-            h.loaded.values().all(Vec::is_empty)
-        } else {
-            s.active_project()
-                .and_then(|p| h.loaded.get(&p.id))
-                .is_none_or(Vec::is_empty)
-        };
+        let empty = if h.all_projects { h.loaded.values().all(Vec::is_empty) } else { s.active_project().and_then(|p| h.loaded.get(&p.id)).is_none_or(Vec::is_empty) };
         col()
             .key("command-history-empty")
             .w_full()
             .padding(32.0)
             .items_center()
             .gap(8.0)
+            .child(icon(glyph("History"), 32.0).color(c.muted_foreground.alpha(0.5)).a11y_hidden())
             .child(
-                icon(glyph("History"), 32.0)
-                    .color(c.muted_foreground.alpha(0.5))
-                    .a11y_hidden(),
-            )
-            .child(
-                text(if empty {
-                    "No command history yet"
-                } else {
-                    "No matching commands"
-                })
-                .font(sans(14.0, 400.0, 20.0))
-                .color(c.muted_foreground),
+                text(if empty { "No command history yet" } else { "No matching commands" })
+                    .font(sans(14.0, 400.0, 20.0))
+                    .color(c.muted_foreground),
             )
     } else {
-        let mut list = col()
-            .key("command-history-list")
-            .role("listbox")
-            .label("Commands")
-            .w_full();
+        let mut list = col().key("command-history-list").role("listbox").label("Commands").w_full();
         for (i, e) in entries.iter().enumerate() {
             let command = e.command.clone();
             let mut item = col()
@@ -385,38 +316,21 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
                 .px(16.0)
                 .py(12.0)
                 .hover(c.foreground.alpha(0.03))
-                .child(
-                    text(e.command.clone())
-                        .font(mono(14.0, 400.0, 20.0))
-                        .color(c.foreground)
-                        .w_full(),
-                )
+                .child(text(e.command.clone()).font(mono(14.0, 400.0, 20.0)).color(c.foreground).w_full())
                 .child(
                     row()
                         .mt(4.0)
                         .gap(12.0)
                         .items_center()
                         .child(
-                            row()
-                                .gap(4.0)
-                                .items_center()
-                                .child(icon(glyph("Terminal"), 12.0).color(c.muted_foreground))
-                                .child(
-                                    text(e.terminal_name.clone())
-                                        .font(sans(12.0, 400.0, 16.0))
-                                        .color(c.muted_foreground),
-                                ),
+                            row().gap(4.0).items_center().child(icon(glyph("Terminal"), 12.0).color(c.muted_foreground)).child(
+                                text(e.terminal_name.clone()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground),
+                            ),
                         )
                         .child(
-                            row()
-                                .gap(4.0)
-                                .items_center()
-                                .child(icon(glyph("Clock"), 12.0).color(c.muted_foreground))
-                                .child(
-                                    text(ago(e.timestamp, now))
-                                        .font(sans(12.0, 400.0, 16.0))
-                                        .color(c.muted_foreground),
-                                ),
+                            row().gap(4.0).items_center().child(icon(glyph("Clock"), 12.0).color(c.muted_foreground)).child(
+                                text(ago(e.timestamp, now)).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground),
+                            ),
                         ),
                 )
                 .on_press(move |s: &mut State| s.insert_history_command(&command));
@@ -426,46 +340,22 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
             list = list.child(item);
         }
         // React's list is a 50 dvh virtual list, as tall with one row as with many.
-        col()
-            .w_full()
-            .h(height * 0.5)
-            .child(list)
-            .scroll(rune::ScrollSpec {
-                stick_bottom: false,
-            })
+        col().w_full().h(height * 0.5).child(list).scroll(rune::ScrollSpec { stick_bottom: false })
     };
-    let can_clear = !h.all_projects
-        && !h.clearing
-        && s.active_project()
-            .and_then(|p| h.loaded.get(&p.id))
-            .is_some_and(|l| !l.is_empty());
+    let can_clear = !h.all_projects && !h.clearing && s.active_project().and_then(|p| h.loaded.get(&p.id)).is_some_and(|l| !l.is_empty());
     let mut clear = row()
         .key("command-history-clear-button")
         .role("button")
-        .label(if h.clearing {
-            "Clearing..."
-        } else {
-            "Clear History"
-        })
+        .label(if h.clearing { "Clearing..." } else { "Clear History" })
         .px(8.0)
         .py(4.0)
         .gap(4.0)
         .items_center()
         .radius(4.0)
         .child(icon(glyph("Trash2"), 12.0).color(c.destructive))
-        .child(
-            text(if h.clearing {
-                "Clearing..."
-            } else {
-                "Clear History"
-            })
-            .font(sans(12.0, 400.0, 16.0))
-            .color(c.destructive),
-        );
+        .child(text(if h.clearing { "Clearing..." } else { "Clear History" }).font(sans(12.0, 400.0, 16.0)).color(c.destructive));
     clear = if can_clear {
-        clear
-            .hover(c.secondary.alpha(0.5))
-            .on_press(|s: &mut State| s.overlays.open(CONFIRM))
+        clear.hover(c.secondary.alpha(0.5)).on_press(|s: &mut State| s.overlays.open(CONFIRM))
     } else {
         clear.opacity(0.5).disabled(true)
     };
@@ -481,13 +371,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
     footer = if phone {
         footer.child(el().grow(1.0))
     } else {
-        footer.child(
-            row()
-                .gap(16.0)
-                .child(kbd(t, "↑↓", "to navigate"))
-                .child(kbd(t, "↵", "to insert"))
-                .child(kbd(t, "Esc", "to close")),
-        )
+        footer.child(row().gap(16.0).child(kbd(t, "↑↓", "to navigate")).child(kbd(t, "↵", "to insert")).child(kbd(t, "Esc", "to close")))
     };
     let card = col()
         .key("command-history-panel")
@@ -500,24 +384,12 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
         .fill(c.card)
         .border(1.0, c.border)
         .child(header)
-        .child(
-            col()
-                .w_full()
-                .padding(8.0)
-                .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
-                .child(field),
-        )
+        .child(col().w_full().padding(8.0).border_sides([0.0, 0.0, 1.0, 0.0], c.border).child(field))
         .child(body)
         .child(footer.child(clear))
         .modal_surface(true, |s: &mut State| s.close(KEY));
     layer.push(
-        el().key("command-history-scrim")
-            .absolute(0.0, 0.0)
-            .w_full()
-            .h_full()
-            .fill(c.overlay.alpha(0.4))
-            .backdrop_blur(4.0)
-            .a11y_hidden(),
+        el().key("command-history-scrim").absolute(0.0, 0.0).w_full().h_full().fill(c.overlay.alpha(0.4)).backdrop_blur(4.0).a11y_hidden(),
     );
     layer.push(
         col()

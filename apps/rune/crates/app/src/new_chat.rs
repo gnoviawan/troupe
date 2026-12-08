@@ -109,9 +109,7 @@ impl State {
     /// closed when it already covers that pane.
     pub(crate) fn launcher_shortcut(&mut self) {
         let pane = self.workspace.tree().active_pane_id.clone();
-        if self.workspace.tree().agent_launcher_pane_id.as_deref() == Some(pane.as_str())
-            && self.new_chat.quick.is_none()
-        {
+        if self.workspace.tree().agent_launcher_pane_id.as_deref() == Some(pane.as_str()) && self.new_chat.quick.is_none() {
             self.hide_workspace_launcher();
             log::info!("[new-chat] shortcut closed the launcher in pane {pane}");
             return;
@@ -171,9 +169,7 @@ impl State {
 
     /// Tab cycling (`nextTerminal` / `prevTerminal`) in the active pane.
     pub(crate) fn cycle_tab(&mut self, step: i8) {
-        if let Reply::TabId(Some(tab)) =
-            model::workspace::query(&self.workspace.store, Query::GetNextTabId(step))
-        {
+        if let Reply::TabId(Some(tab)) = model::workspace::query(&self.workspace.store, Query::GetNextTabId(step)) {
             let pane = self.workspace.tree().active_pane_id.clone();
             self.workspace.select(&pane, &tab);
         }
@@ -184,9 +180,7 @@ impl State {
         if self.workspace.tree().agent_launcher_pane_id.is_some() {
             return;
         }
-        if let Reply::Tab(Some(tab)) =
-            model::workspace::query(&self.workspace.store, Query::GetActiveTab)
-        {
+        if let Reply::Tab(Some(tab)) = model::workspace::query(&self.workspace.store, Query::GetActiveTab) {
             self.sync_terminal_close_setting();
             self.workspace.close(tab.id());
             // A terminal's confirm goes on the overlay stack now, not at the next poll.
@@ -226,19 +220,14 @@ impl State {
     /// True when `pane` is a leaf of the tree on screen and that tree is the selected
     /// project's (`committedPaneProject`).
     pub(crate) fn pane_committed(&self, pane: &str) -> bool {
-        self.workspace_settled()
-            && model::workspace::find_leaf(self.workspace.root(), pane).is_some()
+        self.workspace_settled() && model::workspace::find_leaf(self.workspace.root(), pane).is_some()
     }
 
     /// `useWorkspaceSettled`: the tree on screen is the selected project's. False while a
     /// project switch is still loading the next project's workspace.
 
     pub(crate) fn workspace_settled(&self) -> bool {
-        let Some(active) = self
-            .active_project()
-            .map(|p| p.id.as_str())
-            .filter(|id| !id.is_empty())
-        else {
+        let Some(active) = self.active_project().map(|p| p.id.as_str()).filter(|id| !id.is_empty()) else {
             return true;
         };
         self.workspace.project() == Some(active) && self.workspace.record().is_some()
@@ -255,12 +244,7 @@ impl State {
         let Some(list) = &self.settings_ui.shells else {
             return Shells::Detecting;
         };
-        let wanted = self
-            .settings
-            .get("defaultShell")
-            .as_str()
-            .map(str::to_owned)
-            .filter(|s| !s.is_empty());
+        let wanted = self.settings.get("defaultShell").as_str().map(str::to_owned).filter(|s| !s.is_empty());
         let default = wanted
             .as_deref()
             .and_then(|w| list.iter().find(|s| s.path == w || s.name == w))
@@ -270,11 +254,7 @@ impl State {
             list.iter()
                 .map(|s| ShellChoice {
                     path: s.path.clone(),
-                    display_name: if s.display_name.is_empty() {
-                        s.name.clone()
-                    } else {
-                        s.display_name.clone()
-                    },
+                    display_name: if s.display_name.is_empty() { s.name.clone() } else { s.display_name.clone() },
                     default: default.as_deref() == Some(s.path.as_str()),
                 })
                 .collect(),

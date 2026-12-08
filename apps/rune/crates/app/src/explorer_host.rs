@@ -63,13 +63,7 @@ fn open_match(s: &mut State, path: &str, line: usize) {
     s.open_file(path);
     if ui::editor::is_markdown(path) {
         s.editors.set_preview(path, false);
-        if let Some(file) = s
-            .workspace
-            .files
-            .open
-            .iter_mut()
-            .find(|f| f.file_path == path)
-        {
+        if let Some(file) = s.workspace.files.open.iter_mut().find(|f| f.file_path == path) {
             file.view_mode = model::persistence::ViewMode::Code;
         }
     }
@@ -86,12 +80,7 @@ fn open_external(s: &mut State, path: &str) {
         && let Err(e) = (o.open_external)(path)
     {
         log::warn!("[explorer] open with external app failed: {e}");
-        s.toasts.push(
-            s.now,
-            ToastKind::Error,
-            format!("Failed to open file: {e}"),
-            None,
-        );
+        s.toasts.push(s.now, ToastKind::Error, format!("Failed to open file: {e}"), None);
     }
 }
 
@@ -101,12 +90,7 @@ fn reveal(s: &mut State, path: &str) {
         && let Err(e) = (o.reveal)(path)
     {
         log::warn!("[explorer] reveal in file manager failed: {e}");
-        s.toasts.push(
-            s.now,
-            ToastKind::Error,
-            format!("Failed to reveal in file manager: {e}"),
-            None,
-        );
+        s.toasts.push(s.now, ToastKind::Error, format!("Failed to reveal in file manager: {e}"), None);
     }
 }
 
@@ -147,17 +131,10 @@ impl State {
     /// Whether the server's file system ignores case (Windows and macOS by default): from the
     /// host's OS in the ACP catalog, else guessed from the project's path.
     fn server_folds_case(&self, root: Option<&str>) -> bool {
-        let os = self
-            .composer
-            .selector
-            .acp_catalog
-            .as_ref()
-            .and_then(model::new_project::picker::host_os);
+        let os = self.composer.selector.acp_catalog.as_ref().and_then(model::new_project::picker::host_os);
         match os {
             Some(os) => matches!(os, "windows" | "macos"),
-            None => root.is_some_and(|r| {
-                r.as_bytes().get(1) == Some(&b':') || r.contains('\\') || r.starts_with("/Users/")
-            }),
+            None => root.is_some_and(|r| r.as_bytes().get(1) == Some(&b':') || r.contains('\\') || r.starts_with("/Users/")),
         }
     }
 
@@ -167,8 +144,7 @@ impl State {
             return;
         };
         let statuses = self.git.cache.statuses(&root);
-        if matches!(&self.explorer_host.decorated, Some((r, st)) if *r == root && st.as_slice() == statuses)
-        {
+        if matches!(&self.explorer_host.decorated, Some((r, st)) if *r == root && st.as_slice() == statuses) {
             return;
         }
         self.explorer.tree.decorations = model::explorer::git::Decorations::build(&root, statuses);
@@ -176,47 +152,25 @@ impl State {
     }
 
     fn search(&mut self, request: Request) {
-        log::info!(
-            "[explorer] search {}",
-            match &request {
-                Request::Content { id, .. } => format!("content #{id}"),
-                Request::FileNames { id, .. } => format!("file names #{id}"),
-            }
-        );
+        log::info!("[explorer] search {}", match &request {
+            Request::Content { id, .. } => format!("content #{id}"),
+            Request::FileNames { id, .. } => format!("file names #{id}"),
+        });
         let Some(host) = &mut self.host else {
             match request {
-                Request::Content { id, root, .. } => {
-                    self.explorer
-                        .tree
-                        .search
-                        .content_done(id, &root, Err("No server".into()))
-                }
-                Request::FileNames { id, root, .. } => {
-                    self.explorer
-                        .tree
-                        .search
-                        .files_done(id, &root, Err("No server".into()))
-                }
+                Request::Content { id, root, .. } => self.explorer.tree.search.content_done(id, &root, Err("No server".into())),
+                Request::FileNames { id, root, .. } => self.explorer.tree.search.files_done(id, &root, Err("No server".into())),
             }
             return;
         };
         match &request {
             Request::Content { root, query, .. } => {
                 let body = json!({ "scopeRoot": root, "rootPath": root, "query": query });
-                let request_body = HttpRequest {
-                    method: Method::Post,
-                    path: "/search/content".into(),
-                    body: Some(body),
-                    command_id: None,
-                };
+                let request_body = HttpRequest { method: Method::Post, path: "/search/content".into(), body: Some(body), command_id: None };
                 host.request(request_body, Fetch::ExplorerSearch(request));
             }
             Request::FileNames { root, query, .. } => {
-                let url = format!(
-                    "/search/file-names?root={}&query={}",
-                    ui::composer::encode_query(root),
-                    ui::composer::encode_query(query)
-                );
+                let url = format!("/search/file-names?root={}&query={}", ui::composer::encode_query(root), ui::composer::encode_query(query));
                 host.fetch(url, Fetch::ExplorerSearch(request));
             }
         }
@@ -229,10 +183,7 @@ impl State {
                     let url = format!("/fs/ls?path={}", ui::composer::encode_query(&dir));
                     match &mut self.host {
                         Some(host) => host.fetch(url, Fetch::ExplorerList(dir)),
-                        None => self.explorer.step(Event::Listed {
-                            dir,
-                            result: Err("No server".into()),
-                        }),
+                        None => self.explorer.step(Event::Listed { dir, result: Err("No server".into()) }),
                     }
                 }
                 Effect::Run(op) => self.run_op(op),
@@ -246,9 +197,7 @@ impl State {
                     self.editor_images_forget(&gone);
                     for path in self.open_editor_paths() {
                         if under(&path, &gone).is_some() {
-                            self.workspace.step(model::workspace::Event::RemoveTab(
-                                model::workspace::editor_tab_id(&path),
-                            ));
+                            self.workspace.step(model::workspace::Event::RemoveTab(model::workspace::editor_tab_id(&path)));
                         }
                     }
                     self.canvas_file_changed(&gone);
@@ -276,35 +225,20 @@ impl State {
     fn follow_rename(&mut self, from: &str, to: &str) {
         let mut paths: BTreeSet<String> = self.open_editor_paths().into_iter().collect();
         paths.extend(self.editors.docs.docs.keys().cloned());
-        paths.extend(
-            self.workspace
-                .files
-                .open
-                .iter()
-                .map(|f| f.file_path.clone()),
-        );
+        paths.extend(self.workspace.files.open.iter().map(|f| f.file_path.clone()));
         for path in paths {
-            let Some(rest) = under(&path, from) else {
-                continue;
-            };
+            let Some(rest) = under(&path, from) else { continue };
             let moved = format!("{to}{rest}");
             log::info!("[explorer] open file follows the rename: {path} -> {moved}");
             self.editors.rename(&path, &moved);
             self.workspace.files.open.retain(|f| f.file_path != moved);
-            if let Some(file) = self
-                .workspace
-                .files
-                .open
-                .iter_mut()
-                .find(|f| f.file_path == path)
-            {
+            if let Some(file) = self.workspace.files.open.iter_mut().find(|f| f.file_path == path) {
                 file.file_path.clone_from(&moved);
             }
             if self.editor_host.closing.remove(&path) {
                 self.editor_host.closing.insert(moved.clone());
             }
-            self.workspace
-                .step(model::workspace::Event::RenameEditorTab(path, moved));
+            self.workspace.step(model::workspace::Event::RenameEditorTab(path, moved));
         }
         self.workspace.revision += 1;
     }
@@ -323,53 +257,29 @@ impl State {
     fn run_op(&mut self, op: Op) {
         // A new file is written only where nothing is: the host refuses to replace one.
         let (path, body) = match &op {
-            Op::Create {
-                path,
-                kind: Kind::File,
-            } => (
-                "/fs/write",
-                json!({ "path": path, "content": "", "expected": "absent" }),
-            ),
-            Op::Create {
-                path,
-                kind: Kind::Folder,
-            } => ("/fs/mkdir", json!({ "path": path })),
+            Op::Create { path, kind: Kind::File } => ("/fs/write", json!({ "path": path, "content": "", "expected": "absent" })),
+            Op::Create { path, kind: Kind::Folder } => ("/fs/mkdir", json!({ "path": path })),
             Op::Rename { from, to } => ("/fs/rename", json!({ "from": from, "to": to })),
             // `copyPath`: a folder copies as a new empty folder.
             Op::Copy { to, dir: true, .. } => ("/fs/mkdir", json!({ "path": to })),
-            Op::Copy {
-                from,
-                to,
-                dir: false,
-            } => ("/fs/copy", json!({ "from": from, "to": to })),
-            Op::Delete { entry } => (
-                "/fs/delete",
-                json!({ "path": entry.path, "recursive": entry.dir }),
-            ),
+            Op::Copy { from, to, dir: false } => ("/fs/copy", json!({ "from": from, "to": to })),
+            Op::Delete { entry } => ("/fs/delete", json!({ "path": entry.path, "recursive": entry.dir })),
         };
         log::info!("[explorer] {path} {op:?}");
         let command_id = Some(self.workspace.ids().next_id());
-        let request = HttpRequest {
-            method: Method::Post,
-            path: path.into(),
-            body: Some(body),
-            command_id,
-        };
+        let request = HttpRequest { method: Method::Post, path: path.into(), body: Some(body), command_id };
         match &mut self.host {
             Some(host) => host.request(request, Fetch::ExplorerOp(op)),
-            None => self.explorer.step(Event::Done {
-                op,
-                result: Err("No server".into()),
-            }),
+            None => self.explorer.step(Event::Done { op, result: Err("No server".into()) }),
         }
     }
 
     pub(crate) fn explorer_fetched(&mut self, tag: Fetch, result: Result<Value, HttpError>) {
         match tag {
             Fetch::ExplorerList(dir) => {
-                let result = result.map_err(|e| e.to_string()).and_then(|v| {
-                    Entry::parse_listing(&v).ok_or_else(|| "the listing was not a list".to_owned())
-                });
+                let result = result
+                    .map_err(|e| e.to_string())
+                    .and_then(|v| Entry::parse_listing(&v).ok_or_else(|| "the listing was not a list".to_owned()));
                 self.explorer.step(Event::Listed { dir, result });
             }
             Fetch::ExplorerSearch(request) => {
@@ -380,17 +290,11 @@ impl State {
                 let search = &mut self.explorer.tree.search;
                 match request {
                     Request::Content { id, root, .. } => {
-                        let result = result.map_err(error).and_then(|v| {
-                            Content::parse(&v)
-                                .ok_or_else(|| "the search answer was not readable".to_owned())
-                        });
+                        let result = result.map_err(error).and_then(|v| Content::parse(&v).ok_or_else(|| "the search answer was not readable".to_owned()));
                         search.content_done(id, &root, result);
                     }
                     Request::FileNames { id, root, .. } => {
-                        let result = result.map_err(error).and_then(|v| {
-                            parse_file_names(&root, &v)
-                                .ok_or_else(|| "the search answer was not readable".to_owned())
-                        });
+                        let result = result.map_err(error).and_then(|v| parse_file_names(&root, &v).ok_or_else(|| "the search answer was not readable".to_owned()));
                         search.files_done(id, &root, result);
                     }
                 }
@@ -429,50 +333,24 @@ fn under<'a>(path: &'a str, dir: &str) -> Option<&'a str> {
 /// the file in the pane, or in a new split at its edge.
 fn file_drag(s: &mut State, drag: &FileDrag, phase: Phase, cancelled: bool) {
     let fullscreen = s.workspace.tree().fullscreen_pane_id.clone();
-    let target = s
-        .explorer_host
-        .geometry
-        .borrow()
-        .target(drag.point, fullscreen.as_deref());
+    let target = s.explorer_host.geometry.borrow().target(drag.point, fullscreen.as_deref());
     if phase != Phase::Up {
-        s.workspace.drag = Some(TabDrag {
-            tab: String::new(),
-            source: String::new(),
-            point: drag.point,
-            moving: true,
-            target,
-        });
+        s.workspace.drag = Some(TabDrag { tab: String::new(), source: String::new(), point: drag.point, moving: true, target });
         return;
     }
     s.workspace.drag = None;
     if cancelled {
         return;
     }
-    let Some(DropTarget::Zone { pane, position }) = target else {
-        return;
-    };
+    let Some(DropTarget::Zone { pane, position }) = target else { return };
     let path = drag.path.clone();
     log::info!("[explorer] dropped {path} on pane {pane} ({position:?})");
     if position == Position::Center {
-        s.workspace
-            .step(model::workspace::Event::AddEditorTab(path, Some(pane)));
+        s.workspace.step(model::workspace::Event::AddEditorTab(path, Some(pane)));
     } else {
-        let direction = if matches!(position, Position::Left | Position::Right) {
-            Direction::Horizontal
-        } else {
-            Direction::Vertical
-        };
-        let tab = Tab::Editor {
-            id: model::workspace::editor_tab_id(&path),
-            file_path: path,
-        };
-        s.workspace.step(model::workspace::Event::SplitPane(
-            pane,
-            direction,
-            tab,
-            Some(position),
-            None,
-        ));
+        let direction = if matches!(position, Position::Left | Position::Right) { Direction::Horizontal } else { Direction::Vertical };
+        let tab = Tab::Editor { id: model::workspace::editor_tab_id(&path), file_path: path };
+        s.workspace.step(model::workspace::Event::SplitPane(pane, direction, tab, Some(position), None));
     }
     s.sync_editors();
 }

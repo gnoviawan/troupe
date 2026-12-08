@@ -1,6 +1,6 @@
-use client::ws::{Command, Output};
-use client::{Config, HostLocalCredential};
 use rune::{Runtime, TextEdit};
+use client::{Config, HostLocalCredential};
+use client::ws::{Command, Output};
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsRequestType, WsWatchName};
 
@@ -13,12 +13,7 @@ fn sent(s: &State, kind: WsRequestType) -> Vec<(u64, Value, bool)> {
         .sent
         .iter()
         .filter_map(|c| match c {
-            Command::Call {
-                call,
-                kind: k,
-                payload,
-                ledgered,
-            } if *k == kind => Some((*call, payload.clone(), *ledgered)),
+            Command::Call { call, kind: k, payload, ledgered } if *k == kind => Some((*call, payload.clone(), *ledgered)),
             _ => None,
         })
         .collect()
@@ -41,17 +36,11 @@ fn with_hosts() -> State {
 fn ssh_workspace() -> Runtime<State> {
     let mut s = showing_alpha();
     let chat = json!({ "sessionId": "chat-1", "projectId": "p-a", "title": "How does the web client decide", "lastActivityAt": 0.0 });
-    s.apply(Output::Reply {
-        call: 6,
-        result: Ok(Some(json!([chat]))),
-    });
+    s.apply(Output::Reply { call: 6, result: Ok(Some(json!([chat]))) });
     s.apply(read_reply(7, Value::Null));
     s.apply(read_reply(8, Value::Null));
     s.install_new_chat("chat-0", "agent-1");
-    s.workspace.step(model::workspace::Event::AddAgentChatTab(
-        "chat-0".into(),
-        None,
-    ));
+    s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-0".into(), None));
     s.ssh.model.set_profiles(hosts());
     s.first_run.config = Some(Config {
         base_url: "http://localhost".into(),
@@ -64,10 +53,7 @@ fn ssh_workspace() -> Runtime<State> {
     });
     s.ssh.model.select_profile(Some("p1"));
     let rt = runtime_with(s, (1280.0, 800.0));
-    assert!(
-        present(&rt, "ssh-workspace"),
-        "the SSH workspace owns the main area first"
-    );
+    assert!(present(&rt, "ssh-workspace"), "the SSH workspace owns the main area first");
     rt
 }
 
@@ -79,20 +65,14 @@ fn project_tabs(s: &State) -> Vec<model::workspace::Tab> {
 }
 
 fn delta(s: &mut State, delta: Value) {
-    s.apply(Output::WatchDelta {
-        watch: WsWatchName::Ssh,
-        scope: String::new(),
-        delta,
-    });
+    s.apply(Output::WatchDelta { watch: WsWatchName::Ssh, scope: String::new(), delta });
 }
 
 #[test]
 fn a_changed_host_key_from_the_watch_is_trusted_only_by_its_fingerprint() {
     let mut s = with_hosts();
     s.ssh_connect("p1");
-    let (_, open, ledgered) = sent(&s, WsRequestType::SshSessionOpen)
-        .pop()
-        .expect("open sent");
+    let (_, open, ledgered) = sent(&s, WsRequestType::SshSessionOpen).pop().expect("open sent");
     assert!(ledgered, "an open carries a command id");
     let attempt = open["request"]["sessionId"].as_str().unwrap().to_owned();
     delta(
@@ -101,24 +81,12 @@ fn a_changed_host_key_from_the_watch_is_trusted_only_by_its_fingerprint() {
                 "keyType": "ssh-ed25519", "fingerprint": "SHA256:new", "previousFingerprints": ["SHA256:old"] }),
     );
     let tab = s.ssh.model.active_tab.clone();
-    let prompt = s
-        .ssh
-        .model
-        .session(&tab)
-        .unwrap()
-        .host_key_prompt
-        .clone()
-        .expect("the question shows");
+    let prompt = s.ssh.model.session(&tab).unwrap().host_key_prompt.clone().expect("the question shows");
     assert_eq!(prompt.previous_fingerprints, ["SHA256:old"]);
 
     s.ssh_answer_host_key_shown(&tab, &attempt, &prompt.fingerprint, true);
-    let (_, answer, ledgered) = sent(&s, WsRequestType::SshSessionRespondHostKey)
-        .pop()
-        .unwrap();
-    assert_eq!(
-        answer,
-        json!({ "sessionId": attempt, "trust": true, "fingerprint": "SHA256:new" })
-    );
+    let (_, answer, ledgered) = sent(&s, WsRequestType::SshSessionRespondHostKey).pop().unwrap();
+    assert_eq!(answer, json!({ "sessionId": attempt, "trust": true, "fingerprint": "SHA256:new" }));
     assert!(ledgered);
 }
 
@@ -135,61 +103,33 @@ fn the_delete_host_confirm_deletes_the_host_it_named_when_it_opened() {
     assert_eq!(deletes[0].1, json!({ "profileId": "p1" }));
     assert!(!s.overlays.is_open(DELETE_HOST));
     s.ssh_confirm_delete();
-    assert_eq!(
-        sent(&s, WsRequestType::SshDeleteProfile).len(),
-        1,
-        "one confirm, one delete"
-    );
+    assert_eq!(sent(&s, WsRequestType::SshDeleteProfile).len(), 1, "one confirm, one delete");
 }
 
 #[test]
 fn a_remote_delete_acts_on_the_captured_entry_and_an_upload_over_a_file_asks_first() {
     let mut s = with_hosts();
     let entry = |name: &str| -> model::ssh::sftp::Entry {
-        serde_json::from_value(
-            json!({ "name": name, "path": format!("/home/{name}"), "entryType": "file", "size": 3,
-                                      "permissions": 420, "modifiedAt": "", "owner": null }),
-        )
+        serde_json::from_value(json!({ "name": name, "path": format!("/home/{name}"), "entryType": "file", "size": 3,
+                                      "permissions": 420, "modifiedAt": "", "owner": null }))
         .unwrap()
     };
-    s.ssh.explorers.insert(
-        "c1".into(),
-        crate::ssh::Explorer {
-            cwd: "/home".into(),
-            entries: vec![entry("a.txt"), entry("b.txt")],
-            ..Default::default()
-        },
-    );
+    s.ssh.explorers.insert("c1".into(), crate::ssh::Explorer { cwd: "/home".into(), entries: vec![entry("a.txt"), entry("b.txt")], ..Default::default() });
 
     s.sftp_request_delete("c1", &entry("a.txt"));
     assert!(s.overlays.is_open(REMOTE_CONFIRM));
     s.sftp_confirm();
     let deletes = sent(&s, WsRequestType::SftpDelete);
-    assert_eq!(
-        deletes[0].1,
-        json!({ "request": { "connectionId": "c1", "remotePath": "/home/a.txt" } })
-    );
+    assert_eq!(deletes[0].1, json!({ "request": { "connectionId": "c1", "remotePath": "/home/a.txt" } }));
     assert!(deletes[0].2, "a delete is ledgered");
 
     s.sftp_upload("c1", vec!["/tmp/b.txt".into(), "/tmp/new.txt".into()]);
-    assert!(
-        matches!(&s.ssh.confirm, Some(RemoteConfirm::Replace { conflicts, .. }) if conflicts == &["b.txt"])
-    );
-    assert!(
-        sent(&s, WsRequestType::SftpUpload).is_empty(),
-        "nothing uploads before the confirm"
-    );
+    assert!(matches!(&s.ssh.confirm, Some(RemoteConfirm::Replace { conflicts, .. }) if conflicts == &["b.txt"]));
+    assert!(sent(&s, WsRequestType::SftpUpload).is_empty(), "nothing uploads before the confirm");
     s.sftp_confirm();
-    let uploads: Vec<Value> = sent(&s, WsRequestType::SftpUpload)
-        .into_iter()
-        .map(|u| u.1["request"]["remotePath"].clone())
-        .collect();
+    let uploads: Vec<Value> = sent(&s, WsRequestType::SftpUpload).into_iter().map(|u| u.1["request"]["remotePath"].clone()).collect();
     assert_eq!(uploads, [json!("/home/b.txt"), json!("/home/new.txt")]);
-    assert_eq!(
-        s.ssh.model.transfers.len(),
-        2,
-        "the tray shows both at once"
-    );
+    assert_eq!(s.ssh.model.transfers.len(), 2, "the tray shows both at once");
 }
 
 #[test]
@@ -201,10 +141,7 @@ fn a_typed_password_leaves_the_form_with_its_save() {
     s.ssh_save_host(false);
     let (_, save, ledgered) = sent(&s, WsRequestType::SshSaveProfile).pop().unwrap();
     assert_eq!(save["profile"]["password"], "hunter2");
-    assert!(
-        !ledgered,
-        "a save is idempotent and never ledgered with its secret"
-    );
+    assert!(!ledgered, "a save is idempotent and never ledgered with its secret");
     assert!(s.ssh.form.password.text.is_empty());
 }
 
@@ -215,11 +152,7 @@ fn closing_the_ssh_editor_clears_secrets_on_cancel_and_escape() {
         s.ssh.form.password = TextEdit::new("secret");
         s.ssh.form.passphrase = TextEdit::new("passphrase");
         s.overlays.open(crate::ssh::EDITOR);
-        if escape {
-            s.close_top();
-        } else {
-            s.close(crate::ssh::EDITOR);
-        }
+        if escape { s.close_top(); } else { s.close(crate::ssh::EDITOR); }
         assert!(s.ssh.form.password.text.is_empty());
         assert!(s.ssh.form.passphrase.text.is_empty());
     }
@@ -228,28 +161,15 @@ fn closing_the_ssh_editor_clears_secrets_on_cancel_and_escape() {
 #[test]
 fn an_upload_conflict_from_a_stale_listing_requires_explicit_replace() {
     let mut s = with_hosts();
-    s.ssh.explorers.insert(
-        "c1".into(),
-        crate::ssh::Explorer {
-            cwd: "/home".into(),
-            ..Default::default()
-        },
-    );
+    s.ssh.explorers.insert("c1".into(), crate::ssh::Explorer { cwd: "/home".into(), ..Default::default() });
     s.sftp_upload("c1", vec!["/tmp/new.txt".into()]);
     let (call, upload, _) = sent(&s, WsRequestType::SftpUpload).pop().unwrap();
     assert_eq!(upload["request"]["overwrite"], false);
-    s.apply(Output::Reply {
-        call,
-        result: Err(troupe_protocol::ws::WsError {
-            code: "SFTP_ALREADY_EXISTS".into(),
-            message: "exists".into(),
-            details: None,
-        }),
-    });
+    s.apply(Output::Reply { call, result: Err(troupe_protocol::ws::WsError {
+        code: "SFTP_ALREADY_EXISTS".into(), message: "exists".into(), details: None,
+    }) });
     assert!(s.overlays.is_open(REMOTE_CONFIRM));
-    assert!(
-        matches!(&s.ssh.confirm, Some(RemoteConfirm::Replace { conflicts, .. }) if conflicts == &["new.txt"])
-    );
+    assert!(matches!(&s.ssh.confirm, Some(RemoteConfirm::Replace { conflicts, .. }) if conflicts == &["new.txt"]));
     s.sftp_confirm();
     let (_, replace, _) = sent(&s, WsRequestType::SftpUpload).pop().unwrap();
     assert_eq!(replace["request"]["overwrite"], true);
@@ -262,32 +182,17 @@ fn the_rails_new_chat_leaves_the_ssh_workspace_and_shows_the_launcher() {
     let pane = rt.state.workspace.tree().active_pane_id.clone();
     let launcher = ui::workspace::launcher_key(&pane);
     tap(&mut rt, "rail-new-chat");
-    assert!(
-        !rt.state.ssh.model.workspace_open,
-        "the SSH workspace closes"
-    );
-    assert!(
-        !present(&rt, "ssh-workspace"),
-        "the project workspace is visible again"
-    );
-    assert!(
-        present(&rt, &launcher),
-        "the launcher is visible in the project pane"
-    );
+    assert!(!rt.state.ssh.model.workspace_open, "the SSH workspace closes");
+    assert!(!present(&rt, "ssh-workspace"), "the project workspace is visible again");
+    assert!(present(&rt, &launcher), "the launcher is visible in the project pane");
 }
 
 #[test]
 fn a_rail_chat_row_leaves_the_ssh_workspace_and_opens_its_tab() {
     let mut rt = ssh_workspace();
     tap(&mut rt, "rail-chat-chat-1");
-    assert!(
-        !rt.state.ssh.model.workspace_open,
-        "the SSH workspace closes"
-    );
-    assert!(
-        !present(&rt, "ssh-workspace"),
-        "the project workspace is visible again"
-    );
+    assert!(!rt.state.ssh.model.workspace_open, "the SSH workspace closes");
+    assert!(!present(&rt, "ssh-workspace"), "the project workspace is visible again");
     assert!(
         project_tabs(&rt.state).iter().any(|tab| matches!(tab, model::workspace::Tab::AgentChat { session_id, .. } if session_id == "chat-1")),
         "chat-1 is open in the mounted project tree"
@@ -302,18 +207,9 @@ fn the_rails_canvas_leaves_the_ssh_workspace_and_opens_its_tab() {
         true
     });
     tap(&mut rt, "rail-canvas");
-    assert!(
-        !rt.state.ssh.model.workspace_open,
-        "the SSH workspace closes"
-    );
-    assert_eq!(
-        rt.state.new_chat.quick, None,
-        "the quick chat view does not cover the canvas"
-    );
-    assert!(
-        !present(&rt, "ssh-workspace"),
-        "the project workspace is visible again"
-    );
+    assert!(!rt.state.ssh.model.workspace_open, "the SSH workspace closes");
+    assert_eq!(rt.state.new_chat.quick, None, "the quick chat view does not cover the canvas");
+    assert!(!present(&rt, "ssh-workspace"), "the project workspace is visible again");
     assert!(
         project_tabs(&rt.state).iter().any(|tab| matches!(tab, model::workspace::Tab::Canvas { project_id, .. } if project_id == "p-a")),
         "the canvas tab is open in the mounted project tree"
@@ -328,18 +224,9 @@ fn the_rails_automations_leaves_the_ssh_workspace_and_opens_its_tab() {
         true
     });
     tap(&mut rt, "rail-automations");
-    assert!(
-        !rt.state.ssh.model.workspace_open,
-        "the SSH workspace closes"
-    );
-    assert_eq!(
-        rt.state.new_chat.quick, None,
-        "the quick chat view does not cover Automations"
-    );
-    assert!(
-        !present(&rt, "ssh-workspace"),
-        "the project workspace is visible again"
-    );
+    assert!(!rt.state.ssh.model.workspace_open, "the SSH workspace closes");
+    assert_eq!(rt.state.new_chat.quick, None, "the quick chat view does not cover Automations");
+    assert!(!present(&rt, "ssh-workspace"), "the project workspace is visible again");
     assert!(
         project_tabs(&rt.state).iter().any(|tab| matches!(tab, model::workspace::Tab::Automations { project_id, .. } if project_id == "p-a")),
         "the Automations tab is open in the mounted project tree"
@@ -350,18 +237,9 @@ fn the_rails_automations_leaves_the_ssh_workspace_and_opens_its_tab() {
 fn a_project_row_leaves_the_ssh_workspace() {
     let mut rt = ssh_workspace();
     tap(&mut rt, "project-item-p-b");
-    assert!(
-        !rt.state.ssh.model.workspace_open,
-        "the SSH workspace closes"
-    );
-    assert!(
-        !present(&rt, "ssh-workspace"),
-        "the project workspace is visible again"
-    );
-    assert_eq!(
-        rt.state.active_project().map(|p| p.id.as_str()),
-        Some("p-b")
-    );
+    assert!(!rt.state.ssh.model.workspace_open, "the SSH workspace closes");
+    assert!(!present(&rt, "ssh-workspace"), "the project workspace is visible again");
+    assert_eq!(rt.state.active_project().map(|p| p.id.as_str()), Some("p-b"));
 }
 
 #[test]
@@ -372,10 +250,7 @@ fn a_needs_you_mark_leaves_the_ssh_workspace_and_opens_its_chat() {
         true
     });
     rt.frame(0.1);
-    assert!(
-        !rt.state.ssh.model.workspace_open,
-        "the SSH workspace closes"
-    );
+    assert!(!rt.state.ssh.model.workspace_open, "the SSH workspace closes");
     assert!(
         project_tabs(&rt.state).iter().any(|tab| matches!(tab, model::workspace::Tab::AgentChat { session_id, .. } if session_id == "chat-1")),
         "chat-1 is open in the mounted project tree"
@@ -390,10 +265,7 @@ fn chat_menu_project_actions_leave_the_ssh_workspace() {
         true
     });
     rt.frame(0.1);
-    assert!(
-        !rt.state.ssh.model.workspace_open,
-        "Open in split closes the SSH workspace"
-    );
+    assert!(!rt.state.ssh.model.workspace_open, "Open in split closes the SSH workspace");
     assert!(
         project_tabs(&rt.state).iter().any(|tab| matches!(tab, model::workspace::Tab::AgentChat { session_id, .. } if session_id == "chat-1")),
         "chat-1 is open in the mounted project tree"
@@ -405,15 +277,8 @@ fn chat_menu_project_actions_leave_the_ssh_workspace() {
         true
     });
     rt.frame(0.1);
-    assert!(
-        !rt.state.ssh.model.workspace_open,
-        "Open terminal here closes the SSH workspace"
-    );
-    assert_eq!(
-        rt.state.terms.sessions.spawning.len(),
-        1,
-        "the terminal spawn targets the mounted project tree"
-    );
+    assert!(!rt.state.ssh.model.workspace_open, "Open terminal here closes the SSH workspace");
+    assert_eq!(rt.state.terms.sessions.spawning.len(), 1, "the terminal spawn targets the mounted project tree");
 }
 
 #[test]
@@ -516,10 +381,7 @@ fn the_palettes_new_terminal_leaves_the_quick_chat_view_as_classic_does() {
         true
     });
     rt.frame(0.1);
-    assert!(
-        !rt.state.ssh.model.workspace_open,
-        "the SSH workspace closes"
-    );
+    assert!(!rt.state.ssh.model.workspace_open, "the SSH workspace closes");
     assert_eq!(
         rt.state.new_chat.quick, None,
         "the quick chat view does not cover the new terminal"
@@ -540,10 +402,7 @@ fn the_palettes_new_browser_tab_leaves_the_quick_chat_view_as_classic_does() {
         true
     });
     rt.frame(0.1);
-    assert!(
-        !rt.state.ssh.model.workspace_open,
-        "the SSH workspace closes"
-    );
+    assert!(!rt.state.ssh.model.workspace_open, "the SSH workspace closes");
     assert_eq!(
         rt.state.new_chat.quick, None,
         "the quick chat view does not cover the new browser tab"
@@ -823,13 +682,7 @@ fn the_desktop_launch_config_makes_ssh_available_only_with_its_host_local_creden
     let mut s = State::default();
     assert!(!s.ssh_available(), "no launch config yet");
     s.remember_launch_config(&config(false));
-    assert!(
-        !s.ssh_available(),
-        "an attached server is not the app's own"
-    );
+    assert!(!s.ssh_available(), "an attached server is not the app's own");
     s.remember_launch_config(&config(true));
-    assert!(
-        s.ssh_available(),
-        "the app's own server carries the host-local credential"
-    );
+    assert!(s.ssh_available(), "the app's own server carries the host-local credential");
 }

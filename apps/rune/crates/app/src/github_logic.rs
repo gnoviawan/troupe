@@ -4,9 +4,8 @@
 //! name.
 
 use model::github::{
-    AssigneeFilter, Check, CheckStatus, CloseReason, Comment, FilterPatch, ItemDetail, ItemKind,
-    ItemState, ItemStateAction, KindFilter, ListFilter, MergeAction, MergeMethod, PullDetail,
-    TimelineEvent, TimelineEventKind,
+    AssigneeFilter, Check, CheckStatus, CloseReason, Comment, FilterPatch, ItemDetail, ItemKind, ItemState,
+    ItemStateAction, KindFilter, ListFilter, MergeAction, MergeMethod, PullDetail, TimelineEvent, TimelineEventKind,
 };
 
 use crate::git_history::parse_iso;
@@ -31,30 +30,17 @@ pub fn involvement_patch(choice: &str) -> FilterPatch {
         "me" => (AssigneeFilter::Me, false),
         "unassigned" => (AssigneeFilter::Unassigned, false),
         other => match other.strip_prefix("user:") {
-            Some(login) => (
-                AssigneeFilter::User {
-                    login: login.to_owned(),
-                },
-                false,
-            ),
+            Some(login) => (AssigneeFilter::User { login: login.to_owned() }, false),
             None => (AssigneeFilter::Anyone, false),
         },
     };
-    FilterPatch {
-        assignee: Some(assignee),
-        review_requested: Some(review),
-        ..FilterPatch::default()
-    }
+    FilterPatch { assignee: Some(assignee), review_requested: Some(review), ..FilterPatch::default() }
 }
 
 /// The assignee menu's choices: the fixed ones, review requested unless the list shows only
 /// issues, then each assignable person but the viewer, plus a picked login GitHub no longer
 /// lists.
-pub fn involvement_options(
-    filter: &ListFilter,
-    people: &[String],
-    viewer: Option<&str>,
-) -> Vec<(String, String)> {
+pub fn involvement_options(filter: &ListFilter, people: &[String], viewer: Option<&str>) -> Vec<(String, String)> {
     let mut out = vec![
         ("anyone".to_owned(), "Anyone".to_owned()),
         ("me".to_owned(), "Assigned to me".to_owned()),
@@ -63,32 +49,20 @@ pub fn involvement_options(
     if filter.kind != KindFilter::Issue {
         out.push(("review".into(), "Review requested".into()));
     }
-    let mut logins: Vec<&str> = people
-        .iter()
-        .map(String::as_str)
-        .filter(|p| Some(*p) != viewer)
-        .collect();
+    let mut logins: Vec<&str> = people.iter().map(String::as_str).filter(|p| Some(*p) != viewer).collect();
     if let AssigneeFilter::User { login } = &filter.assignee
         && !logins.contains(&login.as_str())
     {
         logins.push(login);
     }
-    out.extend(
-        logins
-            .into_iter()
-            .map(|login| (format!("user:{login}"), format!("Assigned to {login}"))),
-    );
+    out.extend(logins.into_iter().map(|login| (format!("user:{login}"), format!("Assigned to {login}"))));
     out
 }
 
 /// The kind segment: picking Issues drops a review-requested filter.
 pub fn kind_patch(filter: &ListFilter, kind: KindFilter) -> FilterPatch {
     let review = (kind == KindFilter::Issue && filter.review_requested).then_some(false);
-    FilterPatch {
-        kind: Some(kind),
-        review_requested: review,
-        ..FilterPatch::default()
-    }
+    FilterPatch { kind: Some(kind), review_requested: review, ..FilterPatch::default() }
 }
 
 /// One entry of the conversation.
@@ -111,12 +85,8 @@ pub fn timeline_entries(detail: &ItemDetail) -> Vec<Entry<'_>> {
         .filter_map(|e| parse_iso(&e.created_at))
         .collect();
     let follows_merge = |e: &TimelineEvent| {
-        let Some(at) = parse_iso(&e.created_at) else {
-            return false;
-        };
-        merges
-            .iter()
-            .any(|m| at >= *m && at - m <= MERGE_CLOSE_WINDOW_MS)
+        let Some(at) = parse_iso(&e.created_at) else { return false };
+        merges.iter().any(|m| at >= *m && at - m <= MERGE_CLOSE_WINDOW_MS)
     };
     let mut entries: Vec<(f64, usize, Entry<'_>)> = detail
         .comments
@@ -165,10 +135,7 @@ fn status_order(status: CheckStatus) -> u8 {
 
 /// What still needs a look stays open: failed, running and cancelled.
 pub fn needs_attention(status: CheckStatus) -> bool {
-    matches!(
-        status,
-        CheckStatus::Failure | CheckStatus::Pending | CheckStatus::Cancelled
-    )
+    matches!(status, CheckStatus::Failure | CheckStatus::Pending | CheckStatus::Cancelled)
 }
 
 /// The checks failures first, then running, then the rest (a stable sort).
@@ -192,10 +159,7 @@ pub fn counts(rows: &[&Check]) -> Vec<(CheckStatus, usize)> {
 
 /// `foldedWords`: "passed and skipped".
 pub fn folded_words(rows: &[&Check]) -> String {
-    let words: Vec<String> = counts(rows)
-        .into_iter()
-        .map(|(s, _)| ui::github::check_look(s).0.to_lowercase())
-        .collect();
+    let words: Vec<String> = counts(rows).into_iter().map(|(s, _)| ui::github::check_look(s).0.to_lowercase()).collect();
     match words.as_slice() {
         [] => String::new(),
         [one] => one.clone(),
@@ -215,47 +179,17 @@ pub struct StateChoice {
 
 /// `stateActions`: what GitHub offers for the item's kind and state; none for a merged PR.
 pub fn state_actions(kind: ItemKind, state: ItemState) -> Vec<StateChoice> {
-    let close = |key, label, detail, icon, reason| StateChoice {
-        key,
-        label,
-        detail,
-        icon,
-        action: ItemStateAction::Close { reason },
-    };
-    let reopen = |label| StateChoice {
-        key: "reopen",
-        label,
-        detail: None,
-        icon: "CircleDot",
-        action: ItemStateAction::Reopen,
-    };
+    let close = |key, label, detail, icon, reason| StateChoice { key, label, detail, icon, action: ItemStateAction::Close { reason } };
+    let reopen = |label| StateChoice { key: "reopen", label, detail: None, icon: "CircleDot", action: ItemStateAction::Reopen };
     match (kind, state) {
         (ItemKind::Issue, ItemState::Open) => vec![
-            close(
-                "close",
-                "Close issue",
-                Some("as completed"),
-                "CircleCheck",
-                CloseReason::Completed,
-            ),
-            close(
-                "not_planned",
-                "Close as not planned",
-                None,
-                "CircleMinus",
-                CloseReason::NotPlanned,
-            ),
+            close("close", "Close issue", Some("as completed"), "CircleCheck", CloseReason::Completed),
+            close("not_planned", "Close as not planned", None, "CircleMinus", CloseReason::NotPlanned),
         ],
         (ItemKind::Issue, _) => vec![reopen("Reopen issue")],
         (ItemKind::Pr, ItemState::Merged) => Vec::new(),
         (ItemKind::Pr, ItemState::Closed) => vec![reopen("Reopen pull request")],
-        (ItemKind::Pr, _) => vec![close(
-            "close",
-            "Close pull request",
-            None,
-            "CircleMinus",
-            CloseReason::Completed,
-        )],
+        (ItemKind::Pr, _) => vec![close("close", "Close pull request", None, "CircleMinus", CloseReason::Completed)],
     }
 }
 
@@ -298,11 +232,7 @@ pub fn merge_box(state: ItemState, pr: &PullDetail, method: MergeMethod) -> Opti
     } else {
         None
     };
-    Some(MergeBox {
-        can_merge,
-        reason,
-        auto_merge,
-    })
+    Some(MergeBox { can_merge, reason, auto_merge })
 }
 
 /// `doneLabel`: "Done · +1 label", "Done · +2 −1 assignees", or "Done".
@@ -319,11 +249,7 @@ pub fn done_label(next: &[String], prev: &[String], noun: &str) -> String {
     if removes > 0 {
         parts.push(format!("\u{2212}{removes}"));
     }
-    let noun = if adds + removes == 1 {
-        noun.to_owned()
-    } else {
-        format!("{noun}s")
-    };
+    let noun = if adds + removes == 1 { noun.to_owned() } else { format!("{noun}s") };
     format!("Done \u{b7} {} {noun}", parts.join(" "))
 }
 
@@ -343,9 +269,7 @@ fn strip_spans(text: &str, open: &str, close: &str) -> String {
     loop {
         let lower = rest.to_ascii_lowercase();
         let Some(start) = lower.find(open) else { break };
-        let Some(len) = lower[start + open.len()..].find(close) else {
-            break;
-        };
+        let Some(len) = lower[start + open.len()..].find(close) else { break };
         out.push_str(&rest[..start]);
         out.push(' ');
         rest = &rest[start + open.len() + len + close.len()..];
@@ -391,13 +315,7 @@ pub fn relative_ago(iso: &str, now_ms: f64) -> String {
         return "just now".into();
     }
     let short = relative.len() > 1
-        && relative[..relative.len() - 1]
-            .bytes()
-            .all(|b| b.is_ascii_digit())
+        && relative[..relative.len() - 1].bytes().all(|b| b.is_ascii_digit())
         && relative.ends_with(['m', 'h', 'd', 'w']);
-    if short {
-        format!("{relative} ago")
-    } else {
-        format!("on {relative}")
-    }
+    if short { format!("{relative} ago") } else { format!("on {relative}") }
 }

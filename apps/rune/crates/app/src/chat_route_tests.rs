@@ -11,14 +11,8 @@ use crate::{Route, State};
 
 fn shell() -> Runtime<State> {
     let mut s = crate::tests::showing_alpha();
-    s.apply(Output::Reply {
-        call: 7,
-        result: Ok(None),
-    });
-    s.apply(Output::Reply {
-        call: 8,
-        result: Ok(None),
-    });
+    s.apply(Output::Reply { call: 7, result: Ok(None) });
+    s.apply(Output::Reply { call: 8, result: Ok(None) });
     let mut rt = Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
     rt.frame(0.0);
     rt
@@ -40,10 +34,7 @@ fn set(rt: &mut Runtime<State>, f: impl FnOnce(&mut State)) {
 
 /// A browser move the user made.
 fn moved(s: &mut State, hash: &str) {
-    s.chat_route
-        .incoming
-        .borrow_mut()
-        .push_back(Arrival::user(hash));
+    s.chat_route.incoming.borrow_mut().push_back(Arrival::user(hash));
 }
 
 fn push(hash: &str) -> Write {
@@ -51,25 +42,14 @@ fn push(hash: &str) -> Write {
 }
 
 fn chat_tab(s: &mut State, session: &str) {
-    s.install_chat(
-        session,
-        json!({ "agentId": "agent-1", "turnActive": false, "projectId": "p-a" }),
-    );
-    s.workspace
-        .step(WorkspaceEvent::AddAgentChatTab(session.into(), None));
+    s.install_chat(session, json!({ "agentId": "agent-1", "turnActive": false, "projectId": "p-a" }));
+    s.workspace.step(WorkspaceEvent::AddAgentChatTab(session.into(), None));
 }
 
 fn select(s: &mut State, wanted: impl Fn(&Tab) -> bool) {
     let leaf = model::workspace::leaves(s.workspace.root())[0].clone();
-    let tab = leaf
-        .tabs
-        .iter()
-        .find(|t| wanted(t))
-        .expect("the tab")
-        .id()
-        .to_owned();
-    s.workspace
-        .step(WorkspaceEvent::SetActiveTab(leaf.id.clone(), tab));
+    let tab = leaf.tabs.iter().find(|t| wanted(t)).expect("the tab").id().to_owned();
+    s.workspace.step(WorkspaceEvent::SetActiveTab(leaf.id.clone(), tab));
 }
 
 fn is_chat(session: &'static str) -> impl Fn(&Tab) -> bool {
@@ -78,13 +58,10 @@ fn is_chat(session: &'static str) -> impl Fn(&Tab) -> bool {
 
 fn active_chat(s: &State) -> Option<String> {
     let leaf = model::workspace::leaves(s.workspace.root())[0].clone();
-    leaf.tabs
-        .iter()
-        .find(|t| Some(t.id()) == leaf.active_tab_id.as_deref())
-        .and_then(|t| match t {
-            Tab::AgentChat { session_id, .. } => Some(session_id.clone()),
-            _ => None,
-        })
+    leaf.tabs.iter().find(|t| Some(t.id()) == leaf.active_tab_id.as_deref()).and_then(|t| match t {
+        Tab::AgentChat { session_id, .. } => Some(session_id.clone()),
+        _ => None,
+    })
 }
 
 #[test]
@@ -100,16 +77,9 @@ fn a_chat_tab_added_or_activated_puts_its_route_on_the_url() {
     set(&mut rt, |s| chat_tab(s, "chat-1"));
     assert_eq!(rt.state.chat_route.writes, [push("#/c/chat-1")]);
     set(&mut rt, |s| chat_tab(s, "chat-2"));
-    assert_eq!(
-        rt.state.chat_route.writes,
-        [push("#/c/chat-1"), push("#/c/chat-2")]
-    );
+    assert_eq!(rt.state.chat_route.writes, [push("#/c/chat-1"), push("#/c/chat-2")]);
     set(&mut rt, |s| select(s, is_chat("chat-2")));
-    assert_eq!(
-        rt.state.chat_route.writes.len(),
-        2,
-        "the URL already names it"
-    );
+    assert_eq!(rt.state.chat_route.writes.len(), 2, "the URL already names it");
     set(&mut rt, |s| select(s, is_chat("chat-1")));
     assert_eq!(rt.state.chat_route.writes.last(), Some(&push("#/c/chat-1")));
 }
@@ -119,10 +89,7 @@ fn a_remapped_chat_replaces_its_entry() {
     let mut rt = shell();
     set(&mut rt, |s| chat_tab(s, "chat-1"));
     set(&mut rt, |s| s.chat_route_navigate("chat-9", Some("chat-1")));
-    assert_eq!(
-        rt.state.chat_route.writes.last(),
-        Some(&Write::Replace("#/c/chat-9".into()))
-    );
+    assert_eq!(rt.state.chat_route.writes.last(), Some(&Write::Replace("#/c/chat-9".into())));
 }
 
 #[test]
@@ -135,10 +102,7 @@ fn a_launch_on_a_chat_route_opens_that_chat_once_the_lists_are_in() {
     assert_eq!(active_chat(&rt.state), None, "waits for the chat list");
     set(&mut rt, |s| s.chats_listed(Ok(None)));
     assert_eq!(active_chat(&rt.state).as_deref(), Some("chat-9"));
-    assert!(
-        rt.state.chat_route.writes.is_empty(),
-        "the routed chat writes no new entry"
-    );
+    assert!(rt.state.chat_route.writes.is_empty(), "the routed chat writes no new entry");
 }
 
 #[test]
@@ -166,11 +130,7 @@ fn back_and_forward_open_the_chat_the_url_names() {
     let writes = rt.state.chat_route.writes.len();
     set(&mut rt, |s| moved(s, "#/c/chat-1"));
     assert_eq!(active_chat(&rt.state).as_deref(), Some("chat-1"));
-    assert_eq!(
-        rt.state.chat_route.writes.len(),
-        writes,
-        "a history move writes no entry"
-    );
+    assert_eq!(rt.state.chat_route.writes.len(), writes, "a history move writes no entry");
     set(&mut rt, |s| moved(s, "#/snapshots"));
     assert_eq!(rt.state.route, Route::Snapshots);
 }
@@ -178,21 +138,11 @@ fn back_and_forward_open_the_chat_the_url_names() {
 #[test]
 fn back_to_the_root_closes_the_quick_chat() {
     let mut rt = shell();
-    set(&mut rt, |s| {
-        s.new_chat.quick = Some(QuickView::Chat("q1".into()))
-    });
-    assert_eq!(
-        rt.state.chat_route.writes,
-        [push("#/c/q1")],
-        "the quick chat puts its route on the URL"
-    );
+    set(&mut rt, |s| s.new_chat.quick = Some(QuickView::Chat("q1".into())));
+    assert_eq!(rt.state.chat_route.writes, [push("#/c/q1")], "the quick chat puts its route on the URL");
     set(&mut rt, |s| moved(s, "#/"));
     assert_eq!(rt.state.new_chat.quick, None);
-    assert_eq!(
-        rt.state.chat_route.writes.len(),
-        1,
-        "no entry for the move itself"
-    );
+    assert_eq!(rt.state.chat_route.writes.len(), 1, "no entry for the move itself");
 }
 
 #[test]
@@ -206,10 +156,7 @@ fn a_project_switch_leaves_the_chat_route_and_cancels_a_waiting_one() {
         s.chat_route_start("#/c/chat-7");
         s.select_project("p-a");
     });
-    assert_eq!(
-        rt.state.chat_route.pending, None,
-        "the user picked a project first"
-    );
+    assert_eq!(rt.state.chat_route.pending, None, "the user picked a project first");
 }
 
 #[test]
@@ -218,28 +165,14 @@ fn a_history_move_to_a_chat_of_another_project_writes_no_entry() {
     set(&mut rt, |s| {
         s.chats_listed(Ok(None));
         chat_tab(s, "chat-1");
-        s.install_chat(
-            "chat-b",
-            json!({ "agentId": "agent-1", "turnActive": false, "projectId": "p-b" }),
-        );
+        s.install_chat("chat-b", json!({ "agentId": "agent-1", "turnActive": false, "projectId": "p-b" }));
     });
     let writes = rt.state.chat_route.writes.len();
     set(&mut rt, |s| moved(s, "#/c/chat-b"));
-    assert_eq!(
-        rt.state.projects.store.active_project_id, "p-b",
-        "the chat opens in its own project"
-    );
-    assert_eq!(
-        rt.state.chat_route.writes.len(),
-        writes,
-        "the switch writes no #/ entry"
-    );
+    assert_eq!(rt.state.projects.store.active_project_id, "p-b", "the chat opens in its own project");
+    assert_eq!(rt.state.chat_route.writes.len(), writes, "the switch writes no #/ entry");
     set(&mut rt, |s| s.select_project("p-a"));
-    assert_eq!(
-        rt.state.chat_route.writes.last(),
-        Some(&push("#/")),
-        "a later explicit switch still clears"
-    );
+    assert_eq!(rt.state.chat_route.writes.last(), Some(&push("#/")), "a later explicit switch still clears");
 }
 
 /// A shell on the web (`Gate::Ok`, the first-run gate passed) or native (`Gate::Off`), with
@@ -262,10 +195,7 @@ const GATES: [Gate; 2] = [Gate::Off, Gate::Ok];
 /// entry under them, still at `stale`.
 fn overlay_closed(s: &mut State, stale: &str) {
     s.chat_route.sentinel = false;
-    s.chat_route.incoming.borrow_mut().push_back(Arrival {
-        hash: stale.into(),
-        overlay_back: true,
-    });
+    s.chat_route.incoming.borrow_mut().push_back(Arrival { hash: stale.into(), overlay_back: true });
 }
 
 // Failure 1: the router's own chat write must never read back as user navigation.
@@ -292,24 +222,12 @@ fn snapshots_picked_in_the_drawer_over_a_chat_does_not_bounce_back_to_the_chat()
             s.chat_route.sentinel = true;
         });
         set(&mut rt, State::open_snapshots);
-        assert_eq!(
-            rt.state.url_hash(),
-            "#/c/chat-1",
-            "{gate:?}: the write waits for the drawer's entry to go"
-        );
+        assert_eq!(rt.state.url_hash(), "#/c/chat-1", "{gate:?}: the write waits for the drawer's entry to go");
         set(&mut rt, |s| overlay_closed(s, "#/c/chat-1"));
         set(&mut rt, |_| {});
-        assert_eq!(
-            rt.state.route,
-            Route::Snapshots,
-            "{gate:?}: the stale entry is not followed"
-        );
+        assert_eq!(rt.state.route, Route::Snapshots, "{gate:?}: the stale entry is not followed");
         assert_eq!(rt.state.url_hash(), "#/snapshots", "{gate:?}");
-        assert_eq!(
-            rt.state.chat_route.writes.last(),
-            Some(&push("#/snapshots")),
-            "{gate:?}"
-        );
+        assert_eq!(rt.state.chat_route.writes.last(), Some(&push("#/snapshots")), "{gate:?}");
     }
 }
 
@@ -324,22 +242,10 @@ fn a_palette_pick_that_leaves_snapshots_for_a_chat_holds_and_pushes_the_chat() {
         assert_eq!(rt.state.route, Route::Workspace, "{gate:?}");
         set(&mut rt, |s| overlay_closed(s, "#/snapshots"));
         set(&mut rt, |_| {});
-        assert_eq!(
-            rt.state.route,
-            Route::Workspace,
-            "{gate:?}: no bounce back to Snapshots"
-        );
-        assert_eq!(
-            active_chat(&rt.state).as_deref(),
-            Some("chat-2"),
-            "{gate:?}"
-        );
+        assert_eq!(rt.state.route, Route::Workspace, "{gate:?}: no bounce back to Snapshots");
+        assert_eq!(active_chat(&rt.state).as_deref(), Some("chat-2"), "{gate:?}");
         assert_eq!(rt.state.url_hash(), "#/c/chat-2", "{gate:?}");
-        assert_eq!(
-            rt.state.chat_route.writes.last(),
-            Some(&push("#/c/chat-2")),
-            "{gate:?}: the queued chat push went out"
-        );
+        assert_eq!(rt.state.chat_route.writes.last(), Some(&push("#/c/chat-2")), "{gate:?}: the queued chat push went out");
     }
 }
 
@@ -365,23 +271,12 @@ fn snapshots_pushes_so_back_returns_to_the_chat() {
         let mut rt = routed_shell(gate);
         set(&mut rt, State::open_snapshots);
         let writes = &rt.state.chat_route.writes;
-        assert!(
-            writes.ends_with(&[push("#/c/chat-1"), push("#/snapshots")]),
-            "{gate:?}: {writes:?}"
-        );
+        assert!(writes.ends_with(&[push("#/c/chat-1"), push("#/snapshots")]), "{gate:?}: {writes:?}");
         let count = writes.len();
         set(&mut rt, |s| moved(s, "#/c/chat-1"));
         assert_eq!(rt.state.route, Route::Workspace, "{gate:?}");
-        assert_eq!(
-            active_chat(&rt.state).as_deref(),
-            Some("chat-1"),
-            "{gate:?}"
-        );
-        assert_eq!(
-            rt.state.chat_route.writes.len(),
-            count,
-            "{gate:?}: Back writes nothing"
-        );
+        assert_eq!(active_chat(&rt.state).as_deref(), Some("chat-1"), "{gate:?}");
+        assert_eq!(rt.state.chat_route.writes.len(), count, "{gate:?}: Back writes nothing");
     }
 }
 
@@ -400,11 +295,7 @@ fn reopening_the_active_chat_from_snapshots_leaves_snapshots() {
             s.route = Route::Snapshots;
             s.chat_route_navigate("chat-1", None);
         });
-        assert_eq!(
-            rt.state.route,
-            Route::Workspace,
-            "{gate:?}: no write, still left"
-        );
+        assert_eq!(rt.state.route, Route::Workspace, "{gate:?}: no write, still left");
         assert_eq!(rt.state.chat_route.writes.len(), count, "{gate:?}");
     }
 }
@@ -416,23 +307,12 @@ fn back_and_forward_after_a_snapshots_round_trip_follow_the_url() {
         set(&mut rt, State::open_snapshots);
         set(&mut rt, |s| s.open_chat("chat-2"));
         let writes = &rt.state.chat_route.writes;
-        assert!(
-            writes.ends_with(&[push("#/snapshots"), push("#/c/chat-2")]),
-            "{gate:?}: {writes:?}"
-        );
+        assert!(writes.ends_with(&[push("#/snapshots"), push("#/c/chat-2")]), "{gate:?}: {writes:?}");
         set(&mut rt, |s| moved(s, "#/snapshots"));
-        assert_eq!(
-            (rt.state.route.clone(), rt.state.url_hash()),
-            (Route::Snapshots, "#/snapshots".into()),
-            "{gate:?}"
-        );
+        assert_eq!((rt.state.route.clone(), rt.state.url_hash()), (Route::Snapshots, "#/snapshots".into()), "{gate:?}");
         set(&mut rt, |s| moved(s, "#/c/chat-2"));
         assert_eq!(rt.state.route, Route::Workspace, "{gate:?}");
-        assert_eq!(
-            active_chat(&rt.state).as_deref(),
-            Some("chat-2"),
-            "{gate:?}"
-        );
+        assert_eq!(active_chat(&rt.state).as_deref(), Some("chat-2"), "{gate:?}");
         assert_eq!(rt.state.url_hash(), "#/c/chat-2", "{gate:?}");
     }
 }
@@ -442,11 +322,7 @@ fn after_snapshots_left_for_the_root_a_click_on_the_chat_puts_its_route_back() {
     let mut rt = routed_shell(Gate::Ok);
     set(&mut rt, State::open_snapshots);
     set(&mut rt, |s| s.route = Route::Workspace);
-    assert_eq!(
-        rt.state.chat_route.writes.last(),
-        Some(&push("#/")),
-        "leaving Snapshots pushes the root"
-    );
+    assert_eq!(rt.state.chat_route.writes.last(), Some(&push("#/")), "leaving Snapshots pushes the root");
     set(&mut rt, |s| s.open_chat("chat-1"));
     assert_eq!(rt.state.chat_route.writes.last(), Some(&push("#/c/chat-1")));
 }
@@ -456,25 +332,16 @@ fn a_token_landing_comes_off_the_url_and_is_never_the_routes_hash() {
     let mut rt = shell();
     set(&mut rt, |s| s.chat_route_start("#token=a%2Bb"));
     assert_eq!(rt.state.chat_route.landing_token.as_deref(), Some("a+b"));
-    assert_eq!(
-        rt.state.chat_route.hash, "",
-        "the token never sits in the route's hash"
-    );
+    assert_eq!(rt.state.chat_route.hash, "", "the token never sits in the route's hash");
     assert_eq!(rt.state.route, Route::Workspace, "not a 404 for the token");
-    assert_eq!(
-        rt.state.chat_route.writes.first(),
-        Some(&Write::Replace(String::new()))
-    );
+    assert_eq!(rt.state.chat_route.writes.first(), Some(&Write::Replace(String::new())));
 }
 
 #[test]
 fn a_token_landing_mid_session_is_taken_and_the_route_put_back() {
     let mut rt = routed_shell(Gate::Ok);
     set(&mut rt, |s| moved(s, "#token=tok"));
-    assert_eq!(
-        rt.state.chat_route.writes.last(),
-        Some(&Write::Replace("#/c/chat-1".into()))
-    );
+    assert_eq!(rt.state.chat_route.writes.last(), Some(&Write::Replace("#/c/chat-1".into())));
     assert_eq!(rt.state.url_hash(), "#/c/chat-1");
     assert_eq!(rt.state.route, Route::Workspace);
 }

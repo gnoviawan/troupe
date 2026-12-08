@@ -37,10 +37,7 @@ fn settle(rt: &mut Runtime<State>) {
 
 fn typed(rt: &mut Runtime<State>, text: &str) {
     for ch in text.chars() {
-        rt.key(KeyEvent {
-            key: Key::Text(ch.to_string()),
-            mods: Mods::default(),
-        });
+        rt.key(KeyEvent { key: Key::Text(ch.to_string()), mods: Mods::default() });
     }
     settle(rt);
 }
@@ -51,30 +48,19 @@ fn calls(rt: &Runtime<State>, kind: WsRequestType) -> Vec<Value> {
         .sent
         .iter()
         .filter_map(|c| match c {
-            Command::Call {
-                kind: k, payload, ..
-            } if *k == kind => Some(payload.clone()),
+            Command::Call { kind: k, payload, .. } if *k == kind => Some(payload.clone()),
             _ => None,
         })
         .collect()
 }
 
 fn height(rt: &Runtime<State>, key: &str) -> f32 {
-    rt.elements()
-        .into_iter()
-        .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
-        .unwrap_or_else(|| panic!("no {key}"))
-        .rect[3]
-        .round()
+    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("no {key}")).rect[3].round()
 }
 
 /// The call the only run waits on.
 fn waiting(rt: &Runtime<State>) -> Option<Call> {
-    rt.state
-        .new_project
-        .runs
-        .first()
-        .and_then(|r| r.waiting.clone())
+    rt.state.new_project.runs.first().and_then(|r| r.waiting.clone())
 }
 
 #[test]
@@ -82,10 +68,7 @@ fn a_run_made_before_the_link_holds_its_call_until_one_exists() {
     let mut rt = opened((1280.0, 800.0));
     typed(&mut rt, "/w/late");
     tap(&mut rt, "create");
-    assert!(
-        rt.state.new_project.runs[0].held.is_some(),
-        "no link: the mkdir is held, not dropped"
-    );
+    assert!(rt.state.new_project.runs[0].held.is_some(), "no link: the mkdir is held, not dropped");
     rt.state.new_project_flush();
     assert!(rt.state.new_project.runs[0].held.is_some(), "still no link");
 }
@@ -103,36 +86,18 @@ fn the_folder_names_the_project_and_create_runs_then_registers() {
     assert_eq!(rt.state.rail.project_name.text, "omega");
     tap(&mut rt, "create");
     assert!(!rt.state.overlays.is_open(NEW_PROJECT));
-    assert_eq!(
-        waiting(&rt),
-        Some(Call::Post("/fs/mkdir", json!({ "path": "/w/omega/" })))
-    );
-    assert!(
-        calls(&rt, WsRequestType::AddProject).is_empty(),
-        "registered only once the folder exists"
-    );
+    assert_eq!(waiting(&rt), Some(Call::Post("/fs/mkdir", json!({ "path": "/w/omega/" }))));
+    assert!(calls(&rt, WsRequestType::AddProject).is_empty(), "registered only once the folder exists");
     answer(&mut rt, Ok(Value::Null));
     let added = calls(&rt, WsRequestType::AddProject);
     assert_eq!(added.len(), 1);
-    assert_eq!(
-        (&added[0]["name"], &added[0]["path"], &added[0]["color"]),
-        (&json!("omega"), &json!("/w/omega/"), &json!("blue"))
-    );
+    assert_eq!((&added[0]["name"], &added[0]["path"], &added[0]["color"]), (&json!("omega"), &json!("/w/omega/"), &json!("blue")));
     let id = added[0]["id"].as_str().unwrap().to_owned();
     assert!(rt.state.new_project_registered(&id, Ok(())));
-    assert_eq!(
-        waiting(&rt),
-        Some(Call::Get("/fs/ls?path=%2Fw%2Fomega%2F%2F.git".into()))
-    );
+    assert_eq!(waiting(&rt), Some(Call::Get("/fs/ls?path=%2Fw%2Fomega%2F%2F.git".into())));
     answer(&mut rt, Ok(json!([])));
     assert!(rt.state.new_project.runs.is_empty());
-    assert!(
-        rt.state
-            .toasts
-            .visible()
-            .iter()
-            .any(|t| t.title == "Empty Project template scaffolded successfully!")
-    );
+    assert!(rt.state.toasts.visible().iter().any(|t| t.title == "Empty Project template scaffolded successfully!"));
 }
 
 #[test]
@@ -164,10 +129,7 @@ fn advanced_options_scaffold_a_template_with_git_and_its_env_vars() {
     assert!(!present(&rt, "advanced-options"));
     tap(&mut rt, "advanced");
     assert!(present(&rt, "advanced-options"));
-    assert!(
-        !present(&rt, "init-git"),
-        "only an empty folder offers git init"
-    );
+    assert!(!present(&rt, "init-git"), "only an empty folder offers git init");
     rt.state.folder_emptiness("/w/web".into(), Ok(json!([])));
     settle(&mut rt);
     tap(&mut rt, "init-git");
@@ -175,28 +137,14 @@ fn advanced_options_scaffold_a_template_with_git_and_its_env_vars() {
     rt.state.pick_template(1);
     rt.state.rail.project_colour = Some("green");
     settle(&mut rt);
-    assert!(
-        present(&rt, "template-env"),
-        "the Node template lists its env vars"
-    );
+    assert!(present(&rt, "template-env"), "the Node template lists its env vars");
     tap(&mut rt, "create");
-    let toast = rt
-        .state
-        .toasts
-        .visible()
-        .iter()
-        .any(|t| t.title == "Initializing git and scaffolding Node.js Project...");
+    let toast = rt.state.toasts.visible().iter().any(|t| t.title == "Initializing git and scaffolding Node.js Project...");
     assert!(toast);
     answer(&mut rt, Ok(Value::Null));
-    assert_eq!(
-        waiting(&rt),
-        Some(Call::Get("/fs/ls?path=%2Fw%2Fweb".into()))
-    );
+    assert_eq!(waiting(&rt), Some(Call::Get("/fs/ls?path=%2Fw%2Fweb".into())));
     answer(&mut rt, Ok(json!([])));
-    assert_eq!(
-        waiting(&rt),
-        Some(Call::Post("/git/init", json!({ "cwd": "/w/web" })))
-    );
+    assert_eq!(waiting(&rt), Some(Call::Post("/git/init", json!({ "cwd": "/w/web" }))));
     answer(&mut rt, Ok(Value::Null));
     for _ in 0..6 {
         assert!(matches!(waiting(&rt), Some(Call::Post(_, _))));
@@ -205,27 +153,12 @@ fn advanced_options_scaffold_a_template_with_git_and_its_env_vars() {
     let added = calls(&rt, WsRequestType::AddProject);
     assert_eq!(added[0]["color"], "green");
     let id = added[0]["id"].as_str().unwrap().to_owned();
-    let known = rt
-        .state
-        .projects
-        .prefs
-        .known
-        .iter()
-        .find(|(p, _)| *p == id)
-        .map(|(_, f)| f.clone())
-        .expect("remembered before the reply");
-    assert_eq!(
-        known.default_shell.as_deref(),
-        Some(if cfg!(windows) { "powershell" } else { "bash" })
-    );
+    let known = rt.state.projects.prefs.known.iter().find(|(p, _)| *p == id).map(|(_, f)| f.clone()).expect("remembered before the reply");
+    assert_eq!(known.default_shell.as_deref(), Some(if cfg!(windows) { "powershell" } else { "bash" }));
     assert_eq!(known.env_vars.as_ref().map(Vec::len), Some(2));
     assert!(rt.state.new_project_registered(&id, Ok(())));
-    assert!(
-        rt.state.new_project.runs.is_empty(),
-        "git init done: no probe"
-    );
-    assert!(rt.state.toasts.visible().iter().any(|t| t.title
-        == "Git repository initialized and Node.js Project template scaffolded successfully!"));
+    assert!(rt.state.new_project.runs.is_empty(), "git init done: no probe");
+    assert!(rt.state.toasts.visible().iter().any(|t| t.title == "Git repository initialized and Node.js Project template scaffolded successfully!"));
 }
 
 #[test]
@@ -236,13 +169,7 @@ fn a_failed_step_says_setup_failed_and_registers_nothing() {
     answer(&mut rt, Err("Path is outside the allowed roots"));
     assert!(rt.state.new_project.runs.is_empty());
     assert!(calls(&rt, WsRequestType::AddProject).is_empty());
-    assert!(
-        rt.state
-            .toasts
-            .visible()
-            .iter()
-            .any(|t| t.title == "Setup failed: Path is outside the allowed roots")
-    );
+    assert!(rt.state.toasts.visible().iter().any(|t| t.title == "Setup failed: Path is outside the allowed roots"));
 }
 
 fn listed(rt: &mut Runtime<State>, path: &str, entries: Value) {
@@ -259,35 +186,20 @@ fn the_picker_browses_the_server_and_fills_the_root() {
     settle(&mut rt);
     assert_eq!(rt.state.overlays.top(), Some(PICKER));
     assert_eq!(rt.state.new_project.picker.current, "/");
-    listed(
-        &mut rt,
-        "/",
-        json!([
-            { "name": "srv", "path": "/srv", "type": "directory" },
-            { "name": "notes.txt", "path": "/notes.txt", "type": "file" },
-        ]),
-    );
-    assert!(
-        present(&rt, "picker-entry0") && !present(&rt, "picker-entry1"),
-        "folders only"
-    );
+    listed(&mut rt, "/", json!([
+        { "name": "srv", "path": "/srv", "type": "directory" },
+        { "name": "notes.txt", "path": "/notes.txt", "type": "file" },
+    ]));
+    assert!(present(&rt, "picker-entry0") && !present(&rt, "picker-entry1"), "folders only");
     tap(&mut rt, "picker-entry0");
     assert_eq!(rt.state.new_project.picker.current, "/srv");
     listed(&mut rt, "/srv", json!([]));
     assert!(present(&rt, "picker-empty"));
     tap(&mut rt, "picker-up");
     assert_eq!(rt.state.new_project.picker.current, "/");
-    listed(
-        &mut rt,
-        "/",
-        json!([{ "name": "srv", "path": "/srv", "type": "directory" }]),
-    );
+    listed(&mut rt, "/", json!([{ "name": "srv", "path": "/srv", "type": "directory" }]));
     tap(&mut rt, "picker-entry0");
-    listed(
-        &mut rt,
-        "/srv",
-        json!([{ "name": "site", "path": "/srv/site", "type": "directory" }]),
-    );
+    listed(&mut rt, "/srv", json!([{ "name": "site", "path": "/srv/site", "type": "directory" }]));
     tap(&mut rt, "picker-select");
     settle(&mut rt);
     assert!(!rt.state.overlays.is_open(PICKER));
@@ -305,11 +217,7 @@ fn escape_closes_the_picker_before_the_modal_and_a_late_listing_is_dropped() {
     let stale = rt.state.new_project.picker.session;
     assert!(rt.update_if(|s, _| s.close_top()));
     assert!(rt.state.overlays.is_open(NEW_PROJECT));
-    rt.state.folder_picker_listed(
-        stale,
-        "C:\\",
-        Ok(json!([{ "name": "Users", "path": "C:\\Users", "type": "directory" }])),
-    );
+    rt.state.folder_picker_listed(stale, "C:\\", Ok(json!([{ "name": "Users", "path": "C:\\Users", "type": "directory" }])));
     assert!(rt.state.new_project.picker.entries.is_empty());
 }
 
@@ -332,11 +240,7 @@ fn project_settings_browse_fills_its_root_directory() {
     rt.state.overlays.open(crate::project_settings::PROJECT);
     rt.state.composer.selector.acp_catalog = Some(json!({ "host": { "os": "linux" } }));
     rt.state.open_picker(PickFor::ProjectSettings);
-    listed(
-        &mut rt,
-        "/",
-        json!([{ "name": "w", "path": "/w", "type": "directory" }]),
-    );
+    listed(&mut rt, "/", json!([{ "name": "w", "path": "/w", "type": "directory" }]));
     tap(&mut rt, "picker-entry0");
     listed(&mut rt, "/w", json!([]));
     rt.state.folder_picker_select();
@@ -352,15 +256,12 @@ fn the_phone_form_has_44_point_fields_and_buttons() {
     assert_eq!(height(&rt, "advanced"), 44.0);
     rt.state.composer.selector.acp_catalog = Some(json!({ "host": { "os": "linux" } }));
     rt.state.open_picker(PickFor::NewProject);
-    listed(
-        &mut rt,
-        "/",
-        json!([{ "name": "srv", "path": "/srv", "type": "directory" }]),
-    );
+    listed(&mut rt, "/", json!([{ "name": "srv", "path": "/srv", "type": "directory" }]));
     assert_eq!(height(&rt, "picker-entry0"), 44.0);
     assert_eq!(height(&rt, "picker-up"), 44.0);
     assert_eq!(height(&rt, "picker-select"), 44.0);
 }
+
 
 #[test]
 fn a_server_switch_fails_the_runs_and_listing_the_old_server_owed() {
@@ -373,38 +274,19 @@ fn a_server_switch_fails_the_runs_and_listing_the_old_server_owed() {
     settle(&mut rt);
     typed(&mut rt, "/w/two");
     tap(&mut rt, "create");
-    assert!(
-        rt.state.new_project.runs[1].held.is_some(),
-        "this one never left"
-    );
+    assert!(rt.state.new_project.runs[1].held.is_some(), "this one never left");
     // A listing out to the old server (with no link the picker would fail it at once).
     rt.state.overlays.open(PICKER);
     rt.state.new_project.picker.load("/srv");
 
     rt.state.new_project_link_replaced();
     settle(&mut rt);
-    assert_eq!(
-        rt.state.new_project.runs.len(),
-        1,
-        "the in-flight run failed"
-    );
-    assert!(
-        rt.state.new_project.runs[0].held.is_some(),
-        "the held run goes to the new server"
-    );
-    assert!(
-        rt.state
-            .toasts
-            .visible()
-            .iter()
-            .any(|t| t.title == "Setup failed: The server connection changed")
-    );
+    assert_eq!(rt.state.new_project.runs.len(), 1, "the in-flight run failed");
+    assert!(rt.state.new_project.runs[0].held.is_some(), "the held run goes to the new server");
+    assert!(rt.state.toasts.visible().iter().any(|t| t.title == "Setup failed: The server connection changed"));
     let picker = &rt.state.new_project.picker;
     assert!(!picker.loading, "the listing stops waiting");
-    assert_eq!(
-        picker.error.as_deref(),
-        Some("The server connection changed")
-    );
+    assert_eq!(picker.error.as_deref(), Some("The server connection changed"));
 }
 
 #[test]
@@ -412,9 +294,5 @@ fn the_browser_platform_names_windows_as_navigator_platform_does() {
     assert!(crate::new_project::is_windows_platform("Win32"));
     assert!(!crate::new_project::is_windows_platform("MacIntel"));
     assert!(!crate::new_project::is_windows_platform("Linux x86_64"));
-    assert_eq!(
-        crate::new_project::client_windows(),
-        cfg!(windows),
-        "the desktop build uses its own OS"
-    );
+    assert_eq!(crate::new_project::client_windows(), cfg!(windows), "the desktop build uses its own OS");
 }

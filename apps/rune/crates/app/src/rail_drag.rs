@@ -41,9 +41,7 @@ impl RailDrag {
 
 /// Whether `chat`'s row drags: it belongs to the open project.
 pub(crate) fn can_drag(s: &State, chat: &Chat) -> bool {
-    chat.project_id
-        .as_deref()
-        .is_some_and(|p| s.active_project().is_some_and(|a| a.id == p))
+    chat.project_id.as_deref().is_some_and(|p| s.active_project().is_some_and(|a| a.id == p))
 }
 
 /// `row` with the chat drag: the handler, and the dragged look while it is the row in flight.
@@ -61,32 +59,19 @@ pub(crate) fn draggable(s: &State, chat: &Chat, peek: bool, row: El) -> El {
     }
     let id = chat.session_id.clone();
     let peek_project = chat.project().map(str::to_owned).filter(|_| peek);
-    row.on_drag(move |s: &mut State, d: &mut Drag, _tx: &mut Tx| {
-        s.rail_chat_drag(&id, peek_project.as_deref(), d)
-    })
+    row.on_drag(move |s: &mut State, d: &mut Drag, _tx: &mut Tx| s.rail_chat_drag(&id, peek_project.as_deref(), d))
 }
 
 impl State {
     /// One phase of a rail chat row's drag.
-    pub(crate) fn rail_chat_drag(
-        &mut self,
-        session_id: &str,
-        peek_project: Option<&str>,
-        d: &Drag,
-    ) {
+    pub(crate) fn rail_chat_drag(&mut self, session_id: &str, peek_project: Option<&str>, d: &Drag) {
         let point = d.window_point();
         match d.phase {
             Phase::Down => self.workspace.begin_chat_drag(session_id, point),
             Phase::Move => {
                 let geometry = Rc::clone(&self.rail.drag.geometry.borrow());
-                if self
-                    .workspace
-                    .move_chat_drag(point, [d.dx, d.dy], &geometry)
-                {
-                    log::info!(
-                        "[rail] {}drag chat",
-                        if peek_project.is_some() { "peek " } else { "" }
-                    );
+                if self.workspace.move_chat_drag(point, [d.dx, d.dy], &geometry) {
+                    log::info!("[rail] {}drag chat", if peek_project.is_some() { "peek " } else { "" });
                     // A drag from the collapsed rail closes its peek (`closePeekAfterDragStart`).
                     if self.rail.collapsed_drawn.get() {
                         self.rail.drag.from_peek = peek_project.map(str::to_owned);
@@ -99,9 +84,7 @@ impl State {
                 self.rail.drag.from_peek = None;
                 self.rail.drag.from_peek_all = false;
                 match self.workspace.end_chat_drag(d.cancelled()) {
-                    Some((session, pane, position)) => {
-                        self.open_chat_placed(&session, &pane, position, "pane-dnd")
-                    }
+                    Some((session, pane, position)) => self.open_chat_placed(&session, &pane, position, "pane-dnd"),
                     None if d.cancelled() => log::info!("[rail] chat drag cancelled"),
                     None => {}
                 }

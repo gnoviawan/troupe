@@ -25,11 +25,7 @@ fn feed_view(s: &Feed, cx: &mut Cx<Feed>) -> El {
     s.motion.observe(cx.is_reduced_motion());
     let mut list = col().key("list").w_full();
     for n in 0..s.rows {
-        list = list.child(
-            el().key(format!("row-{n}"))
-                .size(40.0, 20.0)
-                .transition(Transition::opacity()),
-        );
+        list = list.child(el().key(format!("row-{n}")).size(40.0, 20.0).transition(Transition::opacity()));
     }
     list
 }
@@ -59,10 +55,7 @@ fn poll_now(s: &mut Feed, _now: f64, tx: &mut Tx) -> bool {
 }
 
 fn feed(poll: fn(&mut Feed, f64, &mut Tx) -> bool, reduced: bool) -> Runtime<Feed> {
-    let spec = AppSpec {
-        poll: Some(poll),
-        ..AppSpec::new("feed", (400.0, 300.0), Feed::default, feed_view)
-    };
+    let spec = AppSpec { poll: Some(poll), ..AppSpec::new("feed", (400.0, 300.0), Feed::default, feed_view) };
     let mut rt = App::new(spec).headless_runtime((400.0, 300.0), Env::new(true, 1.0));
     rt.set_system_reduced_motion(reduced);
     rt.update_if(|s, _| {
@@ -90,21 +83,14 @@ fn arrive(rt: &mut Runtime<Feed>, whole: bool) -> f32 {
 #[test]
 fn rune_mounts_what_the_host_brings_at_once_unless_the_poll_asks_for_motion() {
     let mut rt = feed(poll_before, false);
-    assert_eq!(
-        arrive(&mut rt, false),
-        1.0,
-        "the toolkit demotes an unprompted commit to instant: the row skips its fade"
-    );
+    assert_eq!(arrive(&mut rt, false), 1.0, "the toolkit demotes an unprompted commit to instant: the row skips its fade");
 }
 
 #[test]
 fn a_live_host_update_fades_in_as_a_user_change_does() {
     let mut rt = feed(poll_now, false);
     let opacity = arrive(&mut rt, false);
-    assert!(
-        opacity < 0.99,
-        "the row plays its enter transition, at {opacity}"
-    );
+    assert!(opacity < 0.99, "the row plays its enter transition, at {opacity}");
     for _ in 0..10 {
         rt.frame(0.05);
     }
@@ -121,16 +107,9 @@ fn reduced_motion_lands_a_host_update_at_once() {
 #[test]
 fn a_whole_transcript_lands_at_once() {
     let mut rt = feed(poll_now, false);
-    assert_eq!(
-        arrive(&mut rt, true),
-        1.0,
-        "opening a chat shows it in its final state"
-    );
+    assert_eq!(arrive(&mut rt, true), 1.0, "opening a chat shows it in its final state");
     let opacity = arrive_next(&mut rt);
-    assert!(
-        opacity < 0.99,
-        "the veto lasts one poll: the next live update animates, at {opacity}"
-    );
+    assert!(opacity < 0.99, "the veto lasts one poll: the next live update animates, at {opacity}");
 }
 
 fn arrive_next(rt: &mut Runtime<Feed>) -> f32 {
@@ -149,36 +128,16 @@ const CHAT: &str = "chat-1";
 
 fn app(reduced: bool) -> Runtime<State> {
     let mut s = crate::tests::showing_alpha();
-    s.apply(Output::Reply {
-        call: 7,
-        result: Ok(None),
-    });
-    s.apply(Output::Reply {
-        call: 8,
-        result: Ok(None),
-    });
+    s.apply(Output::Reply { call: 7, result: Ok(None) });
+    s.apply(Output::Reply { call: 8, result: Ok(None) });
     s.install_new_chat(CHAT, "agent-1");
-    s.workspace
-        .step(model::workspace::Event::AddAgentChatTab(CHAT.into(), None));
+    s.workspace.step(model::workspace::Event::AddAgentChatTab(CHAT.into(), None));
     let mut slot = Some(s);
-    let spec = AppSpec {
-        poll: Some(crate::poll),
-        ..AppSpec::new("Troupe", (1280.0, 800.0), State::default, crate::view)
-    };
-    let mut rt = App::new(spec)
-        .init(move || slot.take().expect("one state"))
-        .headless_runtime((1280.0, 800.0), Env::new(true, 1.0));
+    let spec = AppSpec { poll: Some(crate::poll), ..AppSpec::new("Troupe", (1280.0, 800.0), State::default, crate::view) };
+    let mut rt = App::new(spec).init(move || slot.take().expect("one state")).headless_runtime((1280.0, 800.0), Env::new(true, 1.0));
     rt.set_system_reduced_motion(reduced);
-    host(
-        &mut rt,
-        WsEventType::UserPrompt,
-        json!({ "agentId": "agent-1", "sessionId": CHAT, "turnId": "t1", "content": [{ "type": "text", "text": "run the tests" }] }),
-    );
-    host(
-        &mut rt,
-        WsEventType::ToolCall,
-        json!({ "agentId": "agent-1", "sessionId": CHAT, "toolCall": { "toolCallId": "run-1", "title": "Run tests", "kind": "execute", "status": "in_progress" } }),
-    );
+    host(&mut rt, WsEventType::UserPrompt, json!({ "agentId": "agent-1", "sessionId": CHAT, "turnId": "t1", "content": [{ "type": "text", "text": "run the tests" }] }));
+    host(&mut rt, WsEventType::ToolCall, json!({ "agentId": "agent-1", "sessionId": CHAT, "toolCall": { "toolCallId": "run-1", "title": "Run tests", "kind": "execute", "status": "in_progress" } }));
     for _ in 0..20 {
         rt.frame(0.1);
     }
@@ -188,12 +147,7 @@ fn app(reduced: bool) -> Runtime<State> {
 /// One `/ws` session event, applied as `pump` applies it: no input in the window caused it.
 fn host(rt: &mut Runtime<State>, kind: WsEventType, payload: Value) {
     rt.update_if(|s, _| {
-        s.apply(Output::Event(WsEvent {
-            sid: Some(CHAT.into()),
-            seq: 0,
-            kind,
-            payload,
-        }));
+        s.apply(Output::Event(WsEvent { sid: Some(CHAT.into()), seq: 0, kind, payload }));
         true
     });
 }
@@ -202,20 +156,12 @@ fn host(rt: &mut Runtime<State>, kind: WsEventType, payload: Value) {
 fn labels(rt: &Runtime<State>) -> Vec<(String, bool)> {
     rt.elements()
         .into_iter()
-        .filter_map(|e| {
-            e.key
-                .filter(|k| k.starts_with("think/"))
-                .map(|k| (k, e.exiting))
-        })
+        .filter_map(|e| e.key.filter(|k| k.starts_with("think/")).map(|k| (k, e.exiting)))
         .collect()
 }
 
 fn turn_ends(rt: &mut Runtime<State>) -> Vec<(String, bool)> {
-    host(
-        rt,
-        WsEventType::PromptComplete,
-        json!({ "agentId": "agent-1", "sessionId": CHAT, "turnId": "t1", "stopReason": "end_turn" }),
-    );
+    host(rt, WsEventType::PromptComplete, json!({ "agentId": "agent-1", "sessionId": CHAT, "turnId": "t1", "stopReason": "end_turn" }));
     rt.frame(0.0);
     rt.frame(0.03);
     labels(rt)
@@ -224,36 +170,16 @@ fn turn_ends(rt: &mut Runtime<State>) -> Vec<(String, bool)> {
 #[test]
 fn the_turn_label_swap_the_host_brings_animates() {
     let mut rt = app(false);
-    assert_eq!(
-        labels(&rt),
-        vec![("think/Working…".to_owned(), false)],
-        "a running turn says Working…"
-    );
+    assert_eq!(labels(&rt), vec![("think/Working…".to_owned(), false)], "a running turn says Working…");
     let after = turn_ends(&mut rt);
-    assert!(
-        after
-            .iter()
-            .any(|(k, exiting)| k == "think/Working…" && *exiting),
-        "the old label leaves on its transition: {after:?}"
-    );
-    assert!(
-        after
-            .iter()
-            .any(|(k, exiting)| k.starts_with("think/Worked") && !*exiting),
-        "the new label is in: {after:?}"
-    );
+    assert!(after.iter().any(|(k, exiting)| k == "think/Working…" && *exiting), "the old label leaves on its transition: {after:?}");
+    assert!(after.iter().any(|(k, exiting)| k.starts_with("think/Worked") && !*exiting), "the new label is in: {after:?}");
 }
 
 #[test]
 fn under_reduced_motion_the_turn_label_swaps_at_once() {
     let mut rt = app(true);
     let after = turn_ends(&mut rt);
-    assert!(
-        !after.iter().any(|(k, _)| k == "think/Working…"),
-        "the old label is gone at once: {after:?}"
-    );
-    assert!(
-        after.iter().any(|(k, _)| k.starts_with("think/Worked")),
-        "{after:?}"
-    );
+    assert!(!after.iter().any(|(k, _)| k == "think/Working…"), "the old label is gone at once: {after:?}");
+    assert!(after.iter().any(|(k, _)| k.starts_with("think/Worked")), "{after:?}");
 }

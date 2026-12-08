@@ -40,15 +40,8 @@ pub fn field_terminal(key: &str) -> Option<&str> {
 /// What a session call's reply settles.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pending {
-    Submit {
-        id: String,
-        epoch: u64,
-        draft: String,
-    },
-    Completion {
-        id: String,
-        request_id: String,
-    },
+    Submit { id: String, epoch: u64, draft: String },
+    Completion { id: String, request_id: String },
     /// A cancel or a restore: nothing waits on it.
     Fire,
 }
@@ -97,10 +90,7 @@ pub struct EditorUi {
 /// A rune key as one of the editor keymap's keys (`editorKeymap`).
 fn line_key(key: &KeyEvent) -> Option<LineKey> {
     let m = key.mods;
-    let ctrl_letter = |c: char| {
-        m.ctrl && !m.alt && matches!(&key.key, Key::Command(k) if *k == c)
-            || m.ctrl && matches!(&key.key, Key::Text(t) if t.eq_ignore_ascii_case(&c.to_string()))
-    };
+    let ctrl_letter = |c: char| m.ctrl && !m.alt && matches!(&key.key, Key::Command(k) if *k == c) || m.ctrl && matches!(&key.key, Key::Text(t) if t.eq_ignore_ascii_case(&c.to_string()));
     Some(match &key.key {
         Key::Enter if m.shift => LineKey::ShiftEnter,
         Key::Enter => LineKey::Enter,
@@ -124,10 +114,7 @@ fn line_key(key: &KeyEvent) -> Option<LineKey> {
 fn edit_command(key: &KeyEvent) -> Option<Command> {
     let m = key.mods;
     let word = m.alt || (m.ctrl && !m.cmd) || (m.cmd && cfg!(not(target_os = "macos")));
-    let moving = |motion| Command::Move {
-        motion,
-        extend: m.shift,
-    };
+    let moving = |motion| Command::Move { motion, extend: m.shift };
     use troupe_editor::Motion;
     Some(match &key.key {
         Key::Text(t) if !(m.cmd || m.ctrl) => Command::Insert(t.clone()),
@@ -136,11 +123,7 @@ fn edit_command(key: &KeyEvent) -> Option<Command> {
         Key::Delete if word => Command::DeleteWordForward,
         Key::Delete => Command::Delete,
         Key::Left => moving(if word { Motion::WordLeft } else { Motion::Left }),
-        Key::Right => moving(if word {
-            Motion::WordRight
-        } else {
-            Motion::Right
-        }),
+        Key::Right => moving(if word { Motion::WordRight } else { Motion::Right }),
         Key::Up => moving(Motion::Up),
         Key::Down => moving(Motion::Down),
         Key::Home => moving(Motion::LineStart),
@@ -172,17 +155,7 @@ impl State {
     /// A `/terminal/ws` event the command editor follows. True when it was one.
     pub(crate) fn command_editor_event(&mut self, event: &WebTerminalEventPayload) -> bool {
         match event {
-            WebTerminalEventPayload::SessionLifecycle {
-                terminal_id,
-                session_id,
-                kind,
-                nonce,
-                prompt_suppressed,
-                line_empty,
-                exit_code,
-                prompt_generation,
-                cwd,
-            } => {
+            WebTerminalEventPayload::SessionLifecycle { terminal_id, session_id, kind, nonce, prompt_suppressed, line_empty, exit_code, prompt_generation, cwd } => {
                 let frame = Lifecycle {
                     kind: kind.clone(),
                     session_id: Some(session_id.clone()),
@@ -205,16 +178,9 @@ impl State {
                 self.sync_command_editor(terminal_id);
                 false
             }
-            WebTerminalEventPayload::GitBranchChanged {
-                terminal_id,
-                branch,
-            } => {
+            WebTerminalEventPayload::GitBranchChanged { terminal_id, branch } => {
                 match branch {
-                    Some(b) => self
-                        .terms
-                        .editor
-                        .branches
-                        .insert(terminal_id.clone(), b.clone()),
+                    Some(b) => self.terms.editor.branches.insert(terminal_id.clone(), b.clone()),
                     None => self.terms.editor.branches.remove(terminal_id),
                 };
                 true
@@ -225,14 +191,7 @@ impl State {
 
     /// Terminal `id`'s screen changed: follow its alternate screen.
     pub(crate) fn command_editor_screen(&mut self, id: &str) {
-        let Some(alt) = self
-            .terms
-            .views
-            .get(id)
-            .and_then(|v| v.cells.lock().ok().map(|t| t.alt_screen()))
-        else {
-            return;
-        };
+        let Some(alt) = self.terms.views.get(id).and_then(|v| v.cells.lock().ok().map(|t| t.alt_screen())) else { return };
         if self.terms.editor.sessions.read(id).alternate_screen == alt {
             return;
         }
@@ -254,17 +213,8 @@ impl State {
     /// asked for a prompt that is gone (`watchCompletionSession`).
     pub(crate) fn sync_command_editor(&mut self, id: &str) {
         let session = self.terms.editor.sessions.read(id);
-        let seen = (
-            session.session_id.clone(),
-            session.nonce.clone(),
-            session.prompt_generation,
-        );
-        let moved = self
-            .terms
-            .editor
-            .seen
-            .insert(id.to_owned(), seen.clone())
-            .is_some_and(|before| before != seen);
+        let seen = (session.session_id.clone(), session.nonce.clone(), session.prompt_generation);
+        let moved = self.terms.editor.seen.insert(id.to_owned(), seen.clone()).is_some_and(|before| before != seen);
         let mounted = self.terms.editor.lines.contains_key(id);
         match (session.mode == Mode::Editor, mounted) {
             (true, false) => {
@@ -310,55 +260,24 @@ impl State {
 
     /// Reads the project's sent commands once, for Arrow Up (`useCommandHistoryLoader`).
     fn load_command_history(&mut self, id: &str) {
-        let Some(project) = self.terminal_project(id) else {
-            return;
-        };
+        let Some(project) = self.terminal_project(id) else { return };
         if !self.terms.editor.asked.insert(project.clone()) {
             return;
         }
         let key = self.device_key(&model::terminal::history::key(&project));
-        self.call(
-            WsRequestType::StoreRead,
-            json!({ "key": key }),
-            SyncPending::ReadHistory(project),
-        );
+        self.call(WsRequestType::StoreRead, json!({ "key": key }), SyncPending::ReadHistory(project));
     }
 
     /// A project's list read from the host: the editor recalls from it too.
     /// Commands accepted before the first read are kept on top of the stored list and written.
     pub(crate) fn command_history_loaded(&mut self, project: &str, list: &Value) {
-        let entries: Vec<Entry> = list
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|v| serde_json::from_value(v.clone()).ok())
-            .collect();
+        let entries: Vec<Entry> = list.as_array().into_iter().flatten().filter_map(|v| serde_json::from_value(v.clone()).ok()).collect();
         let editor = &mut self.terms.editor;
-        let early: Vec<Entry> = if editor.read.insert(project.to_owned()) {
-            editor
-                .history
-                .entries
-                .iter()
-                .filter(|e| e.project_id == project)
-                .cloned()
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let early: Vec<Entry> = if editor.read.insert(project.to_owned()) { editor.history.entries.iter().filter(|e| e.project_id == project).cloned().collect() } else { Vec::new() };
         editor.history.loaded(project, entries);
         let mut write = None;
         for e in early.into_iter().rev() {
-            write = editor
-                .history
-                .add(
-                    &e.command,
-                    &e.terminal_name,
-                    &e.terminal_id,
-                    project,
-                    e.timestamp,
-                    e.id,
-                )
-                .or(write);
+            write = editor.history.add(&e.command, &e.terminal_name, &e.terminal_id, project, e.timestamp, e.id).or(write);
         }
         if let Some(write) = write {
             log::info!("[history] writing commands accepted before {project}'s history was read");
@@ -378,22 +297,15 @@ impl State {
     }
 
     fn recall_list(&self, id: &str) -> Vec<String> {
-        self.terminal_project(id)
-            .map(|p| self.terms.editor.history.recall(&p))
-            .unwrap_or_default()
+        self.terminal_project(id).map(|p| self.terms.editor.history.recall(&p)).unwrap_or_default()
     }
 
     /// The completion context for terminal `id`'s editor (`resolveCompletionContext`).
     fn completion_context(&self, id: &str) -> Option<Context> {
         let s = self.terms.editor.sessions.read(id);
         let line = self.terms.editor.lines.get(id)?;
-        let ok = s.registered
-            && s.alive
-            && s.trusted
-            && s.mode == Mode::Editor
-            && s.phase == Phase::AtPrompt;
-        let (session_id, generation, cwd) =
-            (s.session_id.clone()?, s.prompt_generation?, s.cwd.clone()?);
+        let ok = s.registered && s.alive && s.trusted && s.mode == Mode::Editor && s.phase == Phase::AtPrompt;
+        let (session_id, generation, cwd) = (s.session_id.clone()?, s.prompt_generation?, s.cwd.clone()?);
         (ok && !session_id.is_empty() && !cwd.is_empty()).then(|| Context {
             terminal_id: id.to_owned(),
             session_id,
@@ -409,12 +321,7 @@ impl State {
 
     fn scheduler(&mut self, id: &str) -> &mut Scheduler {
         let auto = self.settings.get("automaticCompletionRefresh") != &Value::Bool(false);
-        let scheduler = self
-            .terms
-            .editor
-            .schedulers
-            .entry(id.to_owned())
-            .or_default();
+        let scheduler = self.terms.editor.schedulers.entry(id.to_owned()).or_default();
         scheduler.auto_refresh = auto;
         scheduler
     }
@@ -423,13 +330,7 @@ impl State {
     fn command_edited(&mut self, id: &str, text_changed: bool) {
         self.sessions().bump_revision(id);
         if text_changed {
-            let text = self
-                .terms
-                .editor
-                .lines
-                .get(id)
-                .map(Line::text)
-                .unwrap_or_default();
+            let text = self.terms.editor.lines.get(id).map(Line::text).unwrap_or_default();
             let mode = self.input_mode(id);
             self.sessions().offer(id, mode, &text);
         }
@@ -447,9 +348,7 @@ impl State {
     /// Runs one editor command (typing, a move) on terminal `id`'s editor.
     pub(crate) fn command_apply(&mut self, id: &str, command: Command) -> bool {
         let now = self.now;
-        let Some(line) = self.terms.editor.lines.get_mut(id) else {
-            return false;
-        };
+        let Some(line) = self.terms.editor.lines.get_mut(id) else { return false };
         let (revision, selection) = (line.editor.revision(), line.editor.selection());
         line.apply(command, now);
         let text_changed = line.editor.revision() != revision;
@@ -466,14 +365,9 @@ impl State {
             return false;
         }
         match ime {
-            rune::Ime::Preedit(text, ..) if text.is_empty() => {
-                self.terms.editor.preedit.remove(id).is_some()
-            }
+            rune::Ime::Preedit(text, ..) if text.is_empty() => self.terms.editor.preedit.remove(id).is_some(),
             rune::Ime::Preedit(text, ..) => {
-                self.terms
-                    .editor
-                    .preedit
-                    .insert(id.to_owned(), text.clone());
+                self.terms.editor.preedit.insert(id.to_owned(), text.clone());
                 true
             }
             rune::Ime::Commit(text) => {
@@ -488,11 +382,7 @@ impl State {
     /// Text pasted into terminal `id`'s editor.
     pub(crate) fn command_paste(&mut self, id: &str, text: &str) {
         if text.len() > crate::term_input::MAX_PASTE {
-            log::warn!(
-                "[term] paste of {} bytes refused; the most is {}",
-                text.len(),
-                crate::term_input::MAX_PASTE
-            );
+            log::warn!("[term] paste of {} bytes refused; the most is {}", text.len(), crate::term_input::MAX_PASTE);
             return;
         }
         let clean = words::sanitize_paste(text);
@@ -512,9 +402,7 @@ impl State {
         }
         if key.is_command('v') && !key.mods.shift {
             let id = id.to_owned();
-            tx.read_clipboard(move |s: &mut State, content, _tx| {
-                s.command_paste(&id, content.text())
-            });
+            tx.read_clipboard(move |s: &mut State, content, _tx| s.command_paste(&id, content.text()));
             return true;
         }
         if let Some(chord) = crate::keys::chord(key, self.shortcuts.platform)
@@ -536,9 +424,7 @@ impl State {
         let history = self.recall_list(id);
         let selection = self.terminal_selection_text(id).unwrap_or_default();
         let now = self.now;
-        let Some(line) = self.terms.editor.lines.get_mut(id) else {
-            return false;
-        };
+        let Some(line) = self.terms.editor.lines.get_mut(id) else { return false };
         let (revision, sel) = (line.editor.revision(), line.editor.selection());
         let action = line.key(key, &history, &selection, now);
         let text_changed = line.editor.revision() != revision;
@@ -588,32 +474,17 @@ impl State {
         let mut out = Vec::new();
         self.scheduler(id).prepare_submit(&mut out);
         self.run_completion_effects(id, out);
-        let call = Call::Submit {
-            terminal_id: id.to_owned(),
-            draft: draft.to_owned(),
-        };
-        log::info!(
-            "[CommandEditor] submit on {id}: {} chars",
-            draft.chars().count()
-        );
+        let call = Call::Submit { terminal_id: id.to_owned(), draft: draft.to_owned() };
+        log::info!("[CommandEditor] submit on {id}: {} chars", draft.chars().count());
         let sent = self.session_call(&call);
-        self.terms.editor.pending.insert(
-            sent,
-            Pending::Submit {
-                id: id.to_owned(),
-                epoch: token.epoch,
-                draft: draft.to_owned(),
-            },
-        );
+        self.terms.editor.pending.insert(sent, Pending::Submit { id: id.to_owned(), epoch: token.epoch, draft: draft.to_owned() });
         self.sync_command_editor(id);
     }
 
     fn session_call(&mut self, call: &Call) -> CallId {
         let kind = match call {
             Call::Submit { .. } => WebTerminalRequestType::CommandEditorSubmit,
-            Call::RequestCompletion { .. } => {
-                WebTerminalRequestType::CommandEditorRequestCompletion
-            }
+            Call::RequestCompletion { .. } => WebTerminalRequestType::CommandEditorRequestCompletion,
             Call::CancelCompletion { .. } => WebTerminalRequestType::CommandEditorCancelCompletion,
             Call::RestorePrompt { .. } => WebTerminalRequestType::CommandEditorRestorePrompt,
         };
@@ -621,28 +492,19 @@ impl State {
     }
 
     /// A reply to a session call. True when it was one.
-    pub(crate) fn command_editor_reply(
-        &mut self,
-        call: CallId,
-        result: &Result<Value, TermError>,
-    ) -> bool {
-        let Some(pending) = self.terms.editor.pending.remove(&call) else {
-            return false;
-        };
+    pub(crate) fn command_editor_reply(&mut self, call: CallId, result: &Result<Value, TermError>) -> bool {
+        let Some(pending) = self.terms.editor.pending.remove(&call) else { return false };
         let reply = result.clone().map_err(|e| e.code);
         if reply.is_err() {
             log::warn!("[WebCommandEditorTransport] session RPC failed: {pending:?}");
         }
         match pending {
-            Pending::Submit { id, epoch, draft } => {
-                self.submit_replied(&id, epoch, &draft, routes::read_result(&reply))
-            }
+            Pending::Submit { id, epoch, draft } => self.submit_replied(&id, epoch, &draft, routes::read_result(&reply)),
             Pending::Completion { id, request_id } => {
                 let reply: Reply = routes::read_completion(&reply);
                 let now = self.now * 1000.0;
                 let mut out = Vec::new();
-                self.scheduler(&id)
-                    .reply(&request_id, &reply, now, &mut out);
+                self.scheduler(&id).reply(&request_id, &reply, now, &mut out);
                 self.run_completion_effects(&id, out);
             }
             Pending::Fire => {}
@@ -665,29 +527,13 @@ impl State {
 
     /// An accepted command joins the project's history and the host's copy is rewritten.
     fn remember_command(&mut self, id: &str, draft: &str) {
-        let Some(project) = self.terminal_project(id) else {
-            return;
-        };
-        let name = self
-            .terms
-            .names
-            .get(id)
-            .cloned()
-            .unwrap_or_else(|| "terminal".into());
+        let Some(project) = self.terminal_project(id) else { return };
+        let name = self.terms.names.get(id).cloned().unwrap_or_else(|| "terminal".into());
         let at = (crate::editor_host::epoch_ms()) as i64;
         let entry_id = format!("{at}-{}", self.terms.editor.history.entries.len());
-        let Some(write) = self
-            .terms
-            .editor
-            .history
-            .add(draft, &name, id, &project, at, entry_id)
-        else {
-            return;
-        };
+        let Some(write) = self.terms.editor.history.add(draft, &name, id, &project, at, entry_id) else { return };
         if !self.terms.editor.read.contains(&project) {
-            log::info!(
-                "[history] {project}'s history is not read yet; the command waits in memory"
-            );
+            log::info!("[history] {project}'s history is not read yet; the command waits in memory");
             return;
         }
         self.write_command_history(&project, write);
@@ -695,58 +541,30 @@ impl State {
 
     fn write_command_history(&mut self, project: &str, write: model::terminal::history::Write) {
         if let Some(list) = write.value.get("data") {
-            self.terms
-                .history
-                .loaded
-                .insert(project.to_owned(), crate::command_history::parse_list(list));
+            self.terms.history.loaded.insert(project.to_owned(), crate::command_history::parse_list(list));
         }
         let key = self.device_key(&write.key);
-        self.call(
-            WsRequestType::StoreWrite,
-            json!({ "key": key, "value": write.value }),
-            SyncPending::Write(write.key),
-        );
+        self.call(WsRequestType::StoreWrite, json!({ "key": key, "value": write.value }), SyncPending::Write(write.key));
     }
 
     fn run_completion_effects(&mut self, id: &str, effects: Vec<Effect>) {
         for effect in effects {
             match effect {
-                Effect::Request {
-                    terminal_id,
-                    request,
-                } => {
+                Effect::Request { terminal_id, request } => {
                     let request_id = request.request_id.clone();
-                    let call = Call::RequestCompletion {
-                        terminal_id,
-                        request,
-                    };
+                    let call = Call::RequestCompletion { terminal_id, request };
                     if !call.sendable() {
                         continue;
                     }
                     let sent = self.session_call(&call);
-                    self.terms.editor.pending.insert(
-                        sent,
-                        Pending::Completion {
-                            id: id.to_owned(),
-                            request_id,
-                        },
-                    );
+                    self.terms.editor.pending.insert(sent, Pending::Completion { id: id.to_owned(), request_id });
                 }
-                Effect::Cancel {
-                    terminal_id,
-                    request_id,
-                } => {
-                    let sent = self.session_call(&Call::CancelCompletion {
-                        terminal_id,
-                        request_id,
-                    });
+                Effect::Cancel { terminal_id, request_id } => {
+                    let sent = self.session_call(&Call::CancelCompletion { terminal_id, request_id });
                     self.terms.editor.pending.insert(sent, Pending::Fire);
                 }
                 Effect::Show(completion) => {
-                    self.terms
-                        .editor
-                        .completions
-                        .insert(id.to_owned(), completion);
+                    self.terms.editor.completions.insert(id.to_owned(), completion);
                     self.show_completion(id);
                 }
                 Effect::Log { name, detail } => log::info!("[CompletionScheduler] {name} {detail}"),
@@ -756,15 +574,8 @@ impl State {
 
     /// The rows of the editor's valid completion, for the text it shows now.
     fn completion_rows(&self, id: &str) -> Vec<Row> {
-        let (Some(c), Some(line)) = (
-            self.terms.editor.completions.get(id),
-            self.terms.editor.lines.get(id),
-        ) else {
-            return Vec::new();
-        };
-        if c.buffer_revision != self.terms.editor.sessions.revision(id)
-            || c.cursor != line.caret_utf16()
-        {
+        let (Some(c), Some(line)) = (self.terms.editor.completions.get(id), self.terms.editor.lines.get(id)) else { return Vec::new() };
+        if c.buffer_revision != self.terms.editor.sessions.revision(id) || c.cursor != line.caret_utf16() {
             return Vec::new();
         }
         let cursor = usize::try_from(c.cursor).unwrap_or(usize::MAX);
@@ -776,10 +587,7 @@ impl State {
         if rows.is_empty() {
             self.terms.editor.shown.remove(id);
         } else {
-            self.terms
-                .editor
-                .shown
-                .insert(id.to_owned(), Shown { rows, lit: 0 });
+            self.terms.editor.shown.insert(id.to_owned(), Shown { rows, lit: 0 });
         }
     }
 
@@ -803,30 +611,15 @@ impl State {
             Key::Up | Key::Down if open => {
                 let shown = self.terms.editor.shown.get_mut(id).expect("open");
                 let n = shown.rows.len();
-                shown.lit = if key.key == Key::Up {
-                    (shown.lit + n - 1) % n
-                } else {
-                    (shown.lit + 1) % n
-                };
+                shown.lit = if key.key == Key::Up { (shown.lit + n - 1) % n } else { (shown.lit + 1) % n };
                 true
             }
             Key::Right if open && self.ghost(id).is_some() => {
-                let at_end = self
-                    .terms
-                    .editor
-                    .lines
-                    .get(id)
-                    .is_some_and(|l| l.editor.selection().head == l.editor.rope().len_chars());
+                let at_end = self.terms.editor.lines.get(id).is_some_and(|l| l.editor.selection().head == l.editor.rope().len_chars());
                 if at_end {
                     self.accept_completion(id, None);
                 } else {
-                    self.command_apply(
-                        id,
-                        Command::Move {
-                            motion: troupe_editor::Motion::Right,
-                            extend: false,
-                        },
-                    );
+                    self.command_apply(id, Command::Move { motion: troupe_editor::Motion::Right, extend: false });
                 }
                 true
             }
@@ -846,46 +639,23 @@ impl State {
         }
         let typed = String::from_utf16_lossy(&units[row.from..head]);
         let insert = row.insert.as_deref().unwrap_or(&row.text);
-        insert
-            .strip_prefix(&typed)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
+        insert.strip_prefix(&typed).filter(|s| !s.is_empty()).map(str::to_owned)
     }
 
     /// The lit row's start, as a char index into the draft.
     pub(crate) fn completion_from(&self, id: &str) -> Option<usize> {
         let shown = self.terms.editor.shown.get(id)?;
         let row = shown.rows.get(shown.lit)?;
-        let units: Vec<u16> = self
-            .terms
-            .editor
-            .lines
-            .get(id)?
-            .text()
-            .encode_utf16()
-            .collect();
-        Some(
-            String::from_utf16_lossy(&units[..row.from.min(units.len())])
-                .chars()
-                .count(),
-        )
+        let units: Vec<u16> = self.terms.editor.lines.get(id)?.text().encode_utf16().collect();
+        Some(String::from_utf16_lossy(&units[..row.from.min(units.len())]).chars().count())
     }
 
     /// What is typed of the word being completed: the draft from the lit row's start to the caret.
     pub(crate) fn completion_typed(&self, id: &str) -> String {
-        let (Some(shown), Some(line)) = (
-            self.terms.editor.shown.get(id),
-            self.terms.editor.lines.get(id),
-        ) else {
-            return String::new();
-        };
-        let Some(row) = shown.rows.get(shown.lit) else {
-            return String::new();
-        };
+        let (Some(shown), Some(line)) = (self.terms.editor.shown.get(id), self.terms.editor.lines.get(id)) else { return String::new() };
+        let Some(row) = shown.rows.get(shown.lit) else { return String::new() };
         let units: Vec<u16> = line.text().encode_utf16().collect();
-        let head = usize::try_from(line.caret_utf16())
-            .unwrap_or(0)
-            .min(units.len());
+        let head = usize::try_from(line.caret_utf16()).unwrap_or(0).min(units.len());
         String::from_utf16_lossy(&units[row.from.min(head)..head])
     }
 
@@ -905,32 +675,16 @@ impl State {
 
     /// Replaces the typed word with row `index` (the lit one by default).
     pub(crate) fn accept_completion(&mut self, id: &str, index: Option<usize>) {
-        let Some(shown) = self.terms.editor.shown.remove(id) else {
-            return;
-        };
-        let Some(row) = shown.rows.get(index.unwrap_or(shown.lit)).cloned() else {
-            return;
-        };
-        let Some(line) = self.terms.editor.lines.get(id) else {
-            return;
-        };
+        let Some(shown) = self.terms.editor.shown.remove(id) else { return };
+        let Some(row) = shown.rows.get(index.unwrap_or(shown.lit)).cloned() else { return };
+        let Some(line) = self.terms.editor.lines.get(id) else { return };
         let text = line.text();
         let units: Vec<u16> = text.encode_utf16().collect();
-        let from = String::from_utf16_lossy(&units[..row.from.min(units.len())])
-            .chars()
-            .count();
-        let to = String::from_utf16_lossy(&units[..row.to.min(units.len())])
-            .chars()
-            .count();
+        let from = String::from_utf16_lossy(&units[..row.from.min(units.len())]).chars().count();
+        let to = String::from_utf16_lossy(&units[..row.to.min(units.len())]).chars().count();
         let insert = row.insert.unwrap_or(row.text);
         log::info!("[CommandEditor] completion accepted on {id}");
-        self.command_apply(
-            id,
-            Command::Select(troupe_editor::Selection {
-                anchor: from,
-                head: to,
-            }),
-        );
+        self.command_apply(id, Command::Select(troupe_editor::Selection { anchor: from, head: to }));
         self.command_apply(id, Command::Insert(insert));
     }
 
@@ -965,11 +719,7 @@ impl State {
         }
         // The key bar is not where typing goes: the editor keeps the soft keyboard.
         tx.focus(field_key(id), false);
-        let ctrl = rune::Mods {
-            ctrl: true,
-            cmd: cfg!(not(target_os = "macos")),
-            ..rune::Mods::default()
-        };
+        let ctrl = rune::Mods { ctrl: true, cmd: cfg!(not(target_os = "macos")), ..rune::Mods::default() };
         let (key, mods) = match bytes {
             "\x1b" => (Key::Escape, rune::Mods::default()),
             "\t" => (Key::Tab, rune::Mods::default()),
@@ -980,17 +730,9 @@ impl State {
             "\x1b[B" => (Key::Down, rune::Mods::default()),
             "\x1b[5~" | "\x1b[6~" => {
                 if let Some(view) = self.terms.views.get_mut(id) {
-                    let (rows, history) = view
-                        .cells
-                        .lock()
-                        .map(|t| (t.rows(), t.screen_start()))
-                        .unwrap_or((0, 0));
+                    let (rows, history) = view.cells.lock().map(|t| (t.rows(), t.screen_start())).unwrap_or((0, 0));
                     let page = rows.saturating_sub(1).max(1);
-                    view.scrolled = if bytes == "\x1b[5~" {
-                        (view.scrolled + page).min(history)
-                    } else {
-                        view.scrolled.saturating_sub(page)
-                    };
+                    view.scrolled = if bytes == "\x1b[5~" { (view.scrolled + page).min(history) } else { view.scrolled.saturating_sub(page) };
                 }
                 return true;
             }

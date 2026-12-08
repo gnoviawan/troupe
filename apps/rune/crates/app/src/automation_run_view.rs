@@ -179,9 +179,17 @@ pub(crate) fn run_view(s: &State, t: &'static Tokens, run: &Run, phone: bool) ->
         steps.map(Vec::as_slice),
         phone,
     );
-    let mut stage = el().w_full().grow(1.0).min_h(0.0).child(canvas).child(
-        crate::automation_editor::toolbar::diagram_toolbar(t, "automation-run", run_lens, phone),
-    );
+    let mut stage = el()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(canvas)
+        .child(crate::automation_editor::toolbar::diagram_toolbar(
+            t,
+            "automation-run",
+            run_lens,
+            phone,
+        ));
     match (inspector, phone) {
         (Some(panel), false) => {
             stage = stage.child(
@@ -194,10 +202,9 @@ pub(crate) fn run_view(s: &State, t: &'static Tokens, run: &Run, phone: bool) ->
         }
         // The phone sheet takes the step list's place.
         (Some(panel), true) => page.child(stage).child(panel.w_full().max_h(420.0)),
-        (None, _) => {
-            page.child(stage)
-                .child(step_list(t, run, &overlay, steps.is_none(), ui, phone))
-        }
+        (None, _) => page
+            .child(stage)
+            .child(step_list(t, run, &overlay, steps.is_none(), ui, phone)),
     }
 }
 

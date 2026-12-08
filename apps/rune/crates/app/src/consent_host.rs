@@ -92,11 +92,7 @@ impl State {
     /// The request the strip drew in the view being built, if any.
     fn strip_drawn(&self) -> Option<String> {
         let prefix = Surface::Strip.prefix();
-        self.strips
-            .consent_shown
-            .borrow()
-            .iter()
-            .find_map(|k| k.strip_prefix(prefix).map(str::to_owned))
+        self.strips.consent_shown.borrow().iter().find_map(|k| k.strip_prefix(prefix).map(str::to_owned))
     }
 
     /// Before the view builds: what the strip drew last becomes `strip_last`, and the draw set
@@ -115,10 +111,7 @@ impl State {
         let shown: Vec<String> = self.strips.consent_shown.borrow().iter().cloned().collect();
         let (armed, next) = self.strips.arming.track(shown, now);
         let arming = &self.strips.arming;
-        self.strips
-            .consent_woke
-            .borrow_mut()
-            .retain(|key| !arming.tracked(key));
+        self.strips.consent_woke.borrow_mut().retain(|key| !arming.tracked(key));
         if armed {
             log::debug!("[consent] a consent card armed");
         }
@@ -130,12 +123,7 @@ impl State {
     }
 
     /// An answer pressed on a Computer Use card: ignored until that surface's card armed.
-    pub(crate) fn comu_consent_answer(
-        &mut self,
-        surface: Surface,
-        request_id: String,
-        option_id: String,
-    ) {
+    pub(crate) fn comu_consent_answer(&mut self, surface: Surface, request_id: String, option_id: String) {
         if !self.consent_armed(surface, &request_id) {
             log::info!("[comu] consent answer before the card armed; ignored");
             return;
@@ -146,33 +134,19 @@ impl State {
     /// Whether a chat the last view drew shows `ticket`'s card: its chat is drawn and open, as
     /// `chat_strips::cards` draws it.
     fn chat_hosts(&self, ticket: &Value, drawn: &[String]) -> bool {
-        session_of(ticket).is_some_and(|sid| {
-            drawn.iter().any(|d| d == sid) && !crate::chat_strips::closed(self, sid)
-        })
+        session_of(ticket).is_some_and(|sid| drawn.iter().any(|d| d == sid) && !crate::chat_strips::closed(self, sid))
     }
 
     /// The pending Computer Use tickets no visible chat hosts: every one while `overlay`.
     fn unhosted_comu_consents(&self, overlay: bool) -> Vec<&Value> {
         let drawn = self.chat.drawn.borrow();
-        self.chat
-            .acp
-            .pending_comu_consents
-            .values()
-            .filter(|t| overlay || !self.chat_hosts(t, &drawn))
-            .collect()
+        self.chat.acp.pending_comu_consents.values().filter(|t| overlay || !self.chat_hosts(t, &drawn)).collect()
     }
 }
 
 /// `ComuConsentCardHost`: the corner stack of the unhosted Computer Use cards, pushed onto
 /// `layer` above what it holds; `overlay` says an overlay covers the workspace.
-pub(crate) fn corner(
-    s: &State,
-    t: &'static Tokens,
-    phone: bool,
-    window: (f32, f32),
-    overlay: bool,
-    layer: &mut Vec<El>,
-) {
+pub(crate) fn corner(s: &State, t: &'static Tokens, phone: bool, window: (f32, f32), overlay: bool, layer: &mut Vec<El>) {
     if *s.strips.strip_last.borrow() != s.strip_drawn()
         && let Some(wake) = &s.waker
     {
@@ -196,17 +170,9 @@ pub(crate) fn corner(
             let session = session_of(ticket).unwrap_or_default().to_owned();
             let agent = s.shown_agent_name(&Host::Chat(session));
             let armed = request_of(ticket).is_some_and(|id| s.consent_drawn(Surface::Corner, id));
-            ui::chat::comu_consent::card(
-                t,
-                ticket,
-                agent.as_deref(),
-                phone,
-                Place::Corner,
-                armed,
-                |s: &mut State, request, option| {
-                    s.comu_consent_answer(Surface::Corner, request, option)
-                },
-            )
+            ui::chat::comu_consent::card(t, ticket, agent.as_deref(), phone, Place::Corner, armed, |s: &mut State, request, option| {
+                s.comu_consent_answer(Surface::Corner, request, option)
+            })
         })
         .collect();
     let width = (window.0 - 2.0 * CORNER_INSET).clamp(0.0, CORNER_MAX_W);
@@ -215,9 +181,7 @@ pub(crate) fn corner(
         .w(width)
         .max_h((window.1 - 2.0 * CORNER_INSET).max(0.0))
         .gap(8.0)
-        .scroll(rune::ScrollSpec {
-            stick_bottom: false,
-        })
+        .scroll(rune::ScrollSpec { stick_bottom: false })
         .children(cards);
     layer.push(ui::overlay::corner(stack));
 }

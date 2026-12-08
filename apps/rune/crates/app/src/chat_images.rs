@@ -55,9 +55,7 @@ impl ChatImages {
             return found.clone();
         }
         let image = match ImageSource::from_key(src) {
-            Some(ImageSource::Data(url)) => {
-                data_url_bytes(&url).map(|bytes| self.cache.load(bytes))
-            }
+            Some(ImageSource::Data(url)) => data_url_bytes(&url).map(|bytes| self.cache.load(bytes)),
             Some(ImageSource::File(_)) => return self.want(src),
             #[cfg(target_arch = "wasm32")]
             Some(ImageSource::Web(url)) => Some(self.cache.url(&url, 1024.0, 1.0)),
@@ -100,9 +98,7 @@ impl ChatImages {
         }
         let image = bytes.map(|b| {
             let shared: Arc<[u8]> = b.into();
-            self.bytes
-                .borrow_mut()
-                .insert(key.to_owned(), shared.clone());
+            self.bytes.borrow_mut().insert(key.to_owned(), shared.clone());
             self.cache.load(shared)
         });
         self.seen.borrow_mut().insert(key.to_owned(), image);
@@ -145,17 +141,10 @@ fn base64(text: &str) -> Option<Vec<u8>> {
         b'/' | b'_' => Some(63),
         _ => None,
     };
-    let digits: Vec<u8> = text
-        .bytes()
-        .filter(|c| !c.is_ascii_whitespace() && *c != b'=')
-        .map(value)
-        .collect::<Option<_>>()?;
+    let digits: Vec<u8> = text.bytes().filter(|c| !c.is_ascii_whitespace() && *c != b'=').map(value).collect::<Option<_>>()?;
     let mut out = Vec::with_capacity(digits.len() * 3 / 4);
     for chunk in digits.chunks(4) {
-        let n = chunk
-            .iter()
-            .enumerate()
-            .fold(0u32, |n, (i, &d)| n | u32::from(d) << (18 - 6 * i));
+        let n = chunk.iter().enumerate().fold(0u32, |n, (i, &d)| n | u32::from(d) << (18 - 6 * i));
         let bytes = n.to_be_bytes();
         out.extend_from_slice(&bytes[1..chunk.len()]);
     }

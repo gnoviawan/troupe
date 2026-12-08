@@ -54,20 +54,9 @@ impl Reader {
 
 /// `generation` is the listing's: a reply for a listing the panel read again since is dropped.
 enum Call {
-    Inspect {
-        host: Host,
-        generation: u64,
-    },
-    Lookup {
-        host: Host,
-        id: String,
-        generation: u64,
-    },
-    Layer {
-        reader: Reader,
-        seq: u64,
-        at: (usize, usize),
-    },
+    Inspect { host: Host, generation: u64 },
+    Lookup { host: Host, id: String, generation: u64 },
+    Layer { reader: Reader, seq: u64, at: (usize, usize) },
 }
 
 struct Listing {
@@ -112,13 +101,7 @@ pub(crate) enum CanvasContexts {
 }
 
 fn closed(reply: &Reply) -> bool {
-    matches!(
-        reply,
-        Reply::Err {
-            code: Code::Closed,
-            ..
-        }
-    )
+    matches!(reply, Reply::Err { code: Code::Closed, .. })
 }
 
 /// A reply's parsed result, None for a failure or text that is not JSON.
@@ -138,32 +121,15 @@ fn page_of(read: &Inspected, looked_up: &BTreeMap<String, Option<cm::Layer>>) ->
         .map(|layer| looked_up.get(&layer.id).cloned().flatten().unwrap_or(layer))
         .collect();
     let selection = (!selection.is_empty()).then(|| {
-        let pick = CanvasPick {
-            label: cm::selection_label(&selection),
-            ids: selection.iter().map(|l| l.id.clone()).collect(),
-            selection: true,
-        };
+        let pick = CanvasPick { label: cm::selection_label(&selection), ids: selection.iter().map(|l| l.id.clone()).collect(), selection: true };
         (pick, cm::selection_detail(&selection))
     });
     let layers = read
         .layers
         .iter()
-        .map(|layer| {
-            (
-                CanvasPick {
-                    label: layer.shown_name(),
-                    ids: vec![layer.id.clone()],
-                    selection: false,
-                },
-                layer.detail(),
-            )
-        })
+        .map(|layer| (CanvasPick { label: layer.shown_name(), ids: vec![layer.id.clone()], selection: false }, layer.detail()))
         .collect();
-    CanvasPage {
-        page_name: read.page_name.clone(),
-        selection,
-        layers,
-    }
+    CanvasPage { page_name: read.page_name.clone(), selection, layers }
 }
 
 impl State {
@@ -190,39 +156,19 @@ impl State {
     pub(crate) fn read_canvas_listing(&mut self, host: &Host) {
         let since = crate::editor_host::epoch_ms();
         let Some(project) = self.canvas_project(host) else {
-            let listing = Listing {
-                generation: 0,
-                shown: CanvasListing::Error,
-                inspected: None,
-                looked_up: BTreeMap::new(),
-                since,
-                stale: false,
-            };
+            let listing = Listing { generation: 0, shown: CanvasListing::Error, inspected: None, looked_up: BTreeMap::new(), since, stale: false };
             self.composer.canvas.listings.insert(host.clone(), listing);
             return;
         };
         // The listing this one replaces: its inspect and lookups get no answer worth waiting for.
         self.cancel_calls(|call| matches!(call, Call::Inspect { host: h, .. } | Call::Lookup { host: h, .. } if h == host));
         let generation = self.composer.canvas.next_tag + 1;
-        let tag = self.canvas_tag(Call::Inspect {
-            host: host.clone(),
-            generation,
-        });
+        let tag = self.canvas_tag(Call::Inspect { host: host.clone(), generation });
         self.composer.canvas.listings.insert(
             host.clone(),
-            Listing {
-                generation,
-                shown: CanvasListing::Loading,
-                inspected: None,
-                looked_up: BTreeMap::new(),
-                since,
-                stale: false,
-            },
+            Listing { generation, shown: CanvasListing::Loading, inspected: None, looked_up: BTreeMap::new(), since, stale: false },
         );
-        if let Some(reply) =
-            self.canvases
-                .local_call(&project, "document.inspect", &cm::inspect_params(), tag)
-        {
+        if let Some(reply) = self.canvases.local_call(&project, "document.inspect", &cm::inspect_params(), tag) {
             self.canvas_answer(tag, reply);
         }
     }
@@ -235,17 +181,9 @@ impl State {
     }
 
     fn listing_settle(&mut self, host: &Host) {
-        let Some(listing) = self.composer.canvas.listings.get_mut(host) else {
-            return;
-        };
-        let Some(read) = &listing.inspected else {
-            return;
-        };
-        if read
-            .lookups()
-            .iter()
-            .all(|id| listing.looked_up.contains_key(id))
-        {
+        let Some(listing) = self.composer.canvas.listings.get_mut(host) else { return };
+        let Some(read) = &listing.inspected else { return };
+        if read.lookups().iter().all(|id| listing.looked_up.contains_key(id)) {
             listing.shown = CanvasListing::Ready(page_of(read, &listing.looked_up));
         }
     }
@@ -265,24 +203,11 @@ impl State {
         if refs.is_empty() {
             return CanvasContexts::Ready(None);
         }
-        match self
-            .composer
-            .canvas
-            .sends
-            .remove(reader)
-            .filter(|r| r.token_text == token_text)
-            .and_then(|r| r.ready)
-        {
+        match self.composer.canvas.sends.remove(reader).filter(|r| r.token_text == token_text).and_then(|r| r.ready) {
             Some(ready) => CanvasContexts::Ready(Some(ready)),
             None => {
-                log::info!(
-                    "[mention] {} canvas mention(s) sent while the canvas is not open",
-                    refs.len()
-                );
-                CanvasContexts::Ready(Some((
-                    Vec::new(),
-                    refs.iter().map(|r| (r.key(), Gap::Closed)).collect(),
-                )))
+                log::info!("[mention] {} canvas mention(s) sent while the canvas is not open", refs.len());
+                CanvasContexts::Ready(Some((Vec::new(), refs.iter().map(|r| (r.key(), Gap::Closed)).collect())))
             }
         }
     }
@@ -302,10 +227,7 @@ impl State {
         }
         let host = reader.host();
         let attachments = match reader {
-            Reader::Send(host) => self
-                .draft(host)
-                .map(|d| d.attachments.clone())
-                .unwrap_or_default(),
+            Reader::Send(host) => self.draft(host).map(|d| d.attachments.clone()).unwrap_or_default(),
             Reader::Retry(_) | Reader::RetryStopped(_) => Vec::new(),
         };
         let resuming = self.composer.canvas.resuming;
@@ -314,24 +236,12 @@ impl State {
         // A read an earlier Send started, finished or not, is that Send's: a new explicit Send
         // reads the canvas as it is now (a layer may have changed since its reply). A Retry
         // read belongs to the turn it retries.
-        if self
-            .composer
-            .canvas
-            .sends
-            .get(reader)
-            .is_some_and(|r| (!resuming && r.send != send) || r.target != target)
-        {
+        if self.composer.canvas.sends.get(reader).is_some_and(|r| (!resuming && r.send != send) || r.target != target) {
             log::info!("[mention] a new Send reads the mentioned canvas layers again");
             self.composer.canvas.sends.remove(reader);
             self.cancel_layer_calls(reader);
         }
-        if let Some(read) = self
-            .composer
-            .canvas
-            .sends
-            .get_mut(reader)
-            .filter(|r| r.token_text == token_text)
-        {
+        if let Some(read) = self.composer.canvas.sends.get_mut(reader).filter(|r| r.token_text == token_text) {
             // The user's Send takes the draft's attachments as they are now; a Send that runs
             // again by itself keeps those of the user's last one.
             if !resuming {
@@ -348,10 +258,7 @@ impl State {
             return false;
         };
         let seq = self.composer.canvas.next_tag + 1;
-        let nodes = refs
-            .iter()
-            .map(|r| vec![None; r.ids.len().min(cm::MAX_LAYERS_PER_REF)])
-            .collect();
+        let nodes = refs.iter().map(|r| vec![None; r.ids.len().min(cm::MAX_LAYERS_PER_REF)]).collect();
         // The calls of a read this one replaces get no answer worth waiting for.
         self.cancel_layer_calls(reader);
         let read = SendRead {
@@ -368,31 +275,17 @@ impl State {
             ready: None,
         };
         self.composer.canvas.sends.insert(reader.clone(), read);
-        log::info!(
-            "[mention] reading {} mentioned canvas layer set(s) before Send",
-            refs.len()
-        );
+        log::info!("[mention] reading {} mentioned canvas layer set(s) before Send", refs.len());
         for (r, mentioned) in refs.iter().enumerate() {
-            for (i, id) in mentioned
-                .ids
-                .iter()
-                .take(cm::MAX_LAYERS_PER_REF)
-                .enumerate()
-            {
-                let tag = self.canvas_tag(Call::Layer {
-                    reader: reader.clone(),
-                    seq,
-                    at: (r, i),
-                });
+            for (i, id) in mentioned.ids.iter().take(cm::MAX_LAYERS_PER_REF).enumerate() {
+                let tag = self.canvas_tag(Call::Layer { reader: reader.clone(), seq, at: (r, i) });
                 let params = cm::node_params(id, cm::SUMMARY_DEPTH, &cm::SUMMARY_FIELDS);
                 if let Some(reply) = self.canvases.local_call(&project, "node.get", &params, tag) {
                     self.canvas_answer(tag, reply);
                 }
             }
         }
-        let Some(read) = self.composer.canvas.sends.get_mut(reader) else {
-            return false;
-        };
+        let Some(read) = self.composer.canvas.sends.get_mut(reader) else { return false };
         read.started = true;
         read.ready.is_none()
     }
@@ -400,12 +293,7 @@ impl State {
     /// `chats` with the send's canvas contexts: each mentioned layer's summary rides in its own
     /// block, and a pill the canvas could not read names why. None while the layers are read.
     #[allow(clippy::option_option)]
-    pub(crate) fn with_canvas_contexts(
-        &mut self,
-        host: &Host,
-        token_text: &str,
-        chats: Option<ui::composer::ChatContexts>,
-    ) -> Option<Option<ui::composer::ChatContexts>> {
+    pub(crate) fn with_canvas_contexts(&mut self, host: &Host, token_text: &str, chats: Option<ui::composer::ChatContexts>) -> Option<Option<ui::composer::ChatContexts>> {
         match self.canvas_contexts(host, token_text) {
             CanvasContexts::Waiting => None,
             CanvasContexts::Ready(None) => Some(chats),
@@ -421,9 +309,7 @@ impl State {
     /// Builds a send's envelopes and gaps once every layer answered, in pill order, within the
     /// send's context budget.
     fn send_settle(&mut self, reader: &Reader) -> bool {
-        let Some(read) = self.composer.canvas.sends.get_mut(reader) else {
-            return false;
-        };
+        let Some(read) = self.composer.canvas.sends.get_mut(reader) else { return false };
         if read.ready.is_some() || read.nodes.iter().flatten().any(Option::is_none) {
             return false;
         }
@@ -440,10 +326,7 @@ impl State {
                 gaps.insert(key, Gap::Closed);
                 continue;
             }
-            let nodes: Vec<Option<Value>> = read.nodes[n]
-                .iter()
-                .map(|node| node.clone().flatten())
-                .collect();
+            let nodes: Vec<Option<Value>> = read.nodes[n].iter().map(|node| node.clone().flatten()).collect();
             let Some(body) = cm::summary(r, &nodes) else {
                 gaps.insert(key, Gap::Missing);
                 continue;
@@ -458,11 +341,7 @@ impl State {
             blocks.push(json!({ "type": "text", "text": text }));
         }
         if !gaps.is_empty() {
-            log::info!(
-                "[mention] canvas mentions: {} resolved, {} without details",
-                blocks.len(),
-                gaps.len()
-            );
+            log::info!("[mention] canvas mentions: {} resolved, {} without details", blocks.len(), gaps.len());
         }
         read.ready = Some((blocks, gaps));
         true
@@ -470,9 +349,7 @@ impl State {
 
     /// One editor reply to a composer call.
     fn canvas_answer(&mut self, tag: u64, reply: Reply) {
-        let Some(call) = self.composer.canvas.calls.remove(&tag) else {
-            return;
-        };
+        let Some(call) = self.composer.canvas.calls.remove(&tag) else { return };
         match call {
             Call::Inspect { host, generation } => {
                 if !self.listing_is(&host, generation) {
@@ -486,39 +363,24 @@ impl State {
                     return self.listing_failed(&host, &why);
                 };
                 let lookups = read.lookups();
-                let Some(listing) = self.composer.canvas.listings.get_mut(&host) else {
-                    return;
-                };
+                let Some(listing) = self.composer.canvas.listings.get_mut(&host) else { return };
                 listing.inspected = Some(read);
                 if !lookups.is_empty() && self.canvas_project(&host).is_none() {
                     // The canvas closed before the selection's names could be asked for.
-                    return self.listing_failed(
-                        &host,
-                        "the canvas closed before its layers were looked up",
-                    );
+                    return self.listing_failed(&host, "the canvas closed before its layers were looked up");
                 }
                 if let Some(project) = self.canvas_project(&host) {
                     for id in lookups {
-                        let tag = self.canvas_tag(Call::Lookup {
-                            host: host.clone(),
-                            id: id.clone(),
-                            generation,
-                        });
+                        let tag = self.canvas_tag(Call::Lookup { host: host.clone(), id: id.clone(), generation });
                         let params = cm::node_params(&id, 0, &cm::MENU_FIELDS);
-                        if let Some(reply) =
-                            self.canvases.local_call(&project, "node.get", &params, tag)
-                        {
+                        if let Some(reply) = self.canvases.local_call(&project, "node.get", &params, tag) {
                             self.canvas_answer(tag, reply);
                         }
                     }
                 }
                 self.listing_settle(&host);
             }
-            Call::Lookup {
-                host,
-                id,
-                generation,
-            } => {
+            Call::Lookup { host, id, generation } => {
                 if !self.listing_is(&host, generation) {
                     return;
                 }
@@ -528,20 +390,8 @@ impl State {
                 }
                 self.listing_settle(&host);
             }
-            Call::Layer {
-                reader,
-                seq,
-                at: (r, i),
-            } => {
-                let Some(read) = self
-                    .composer
-                    .canvas
-                    .sends
-                    .get_mut(&reader)
-                    .filter(|read| read.seq == seq)
-                else {
-                    return;
-                };
+            Call::Layer { reader, seq, at: (r, i) } => {
+                let Some(read) = self.composer.canvas.sends.get_mut(&reader).filter(|read| read.seq == seq) else { return };
                 if closed(&reply) {
                     read.closed[r] = true;
                 }
@@ -563,9 +413,7 @@ impl State {
     /// a later Send reads the canvas again.
     fn resume_canvas_send(&mut self, host: &Host) {
         let reader = Reader::Send(host.clone());
-        let Some(read) = self.composer.canvas.sends.get(&reader) else {
-            return;
-        };
+        let Some(read) = self.composer.canvas.sends.get(&reader) else { return };
         if read.send != self.send_number(host) {
             log::info!("[mention] canvas layers read for an older Send; dropped");
             self.composer.canvas.sends.remove(&reader);
@@ -574,27 +422,16 @@ impl State {
         if read.target != self.read_target(&reader) {
             // The launcher's agent or checkout changed while the layers were read: the Send
             // goes only as it was pressed (React captures the launch before waiting).
-            log::info!(
-                "[mention] the launcher's agent or checkout changed while canvas layers were read; Send dropped"
-            );
+            log::info!("[mention] the launcher's agent or checkout changed while canvas layers were read; Send dropped");
             self.composer.canvas.sends.remove(&reader);
             return;
         }
-        let hidden = matches!(host, Host::Launcher(_))
-            && !self.composer.attach.shown.borrow().contains(host);
-        let unchanged = self.draft(host).is_some_and(|d| {
-            ui::composer::field::doc_of(&d.edit).display_text() == read.token_text
-                && d.attachments == read.attachments
-        });
+        let hidden = matches!(host, Host::Launcher(_)) && !self.composer.attach.shown.borrow().contains(host);
+        let unchanged = self
+            .draft(host)
+            .is_some_and(|d| ui::composer::field::doc_of(&d.edit).display_text() == read.token_text && d.attachments == read.attachments);
         if hidden || !unchanged {
-            log::info!(
-                "[mention] canvas layers read, but the {} meanwhile; Send dropped",
-                if hidden {
-                    "launcher closed"
-                } else {
-                    "draft changed"
-                }
-            );
+            log::info!("[mention] canvas layers read, but the {} meanwhile; Send dropped", if hidden { "launcher closed" } else { "draft changed" });
             self.composer.canvas.sends.remove(&reader);
             return;
         }
@@ -617,29 +454,18 @@ impl State {
     /// agent or checkout changed since it was pressed: it does not launch with the later pick.
     pub(crate) fn launch_target_moved(&self, host: &Host) -> bool {
         self.composer.canvas.resuming
-            && self
-                .composer
-                .send_targets
-                .get(host)
-                .is_some_and(|pressed| *pressed != self.read_target(&Reader::Send(host.clone())))
+            && self.composer.send_targets.get(host).is_some_and(|pressed| *pressed != self.read_target(&Reader::Send(host.clone())))
     }
 
     /// The latest explicit Send's number in `host`.
     pub(crate) fn send_number(&self, host: &Host) -> u64 {
-        self.composer
-            .send_numbers
-            .get(host)
-            .copied()
-            .unwrap_or_default()
+        self.composer.send_numbers.get(host).copied().unwrap_or_default()
     }
 
     /// The Send a dropped read served is over: the canvas result it kept goes too, so a later
     /// Send reads the current canvas.
     pub(crate) fn drop_send_reads(&mut self, host: &Host) {
-        self.composer
-            .canvas
-            .sends
-            .remove(&Reader::Send(host.clone()));
+        self.composer.canvas.sends.remove(&Reader::Send(host.clone()));
         self.composer.mention_reads.remove(host);
     }
 
@@ -647,13 +473,7 @@ impl State {
     /// even if the same project's launcher opens again before their reads come back.
     pub(crate) fn drop_unshown_launcher_reads(&mut self) {
         let shown = self.composer.attach.shown.borrow().clone();
-        let mut gone: Vec<Host> = self
-            .composer
-            .mention_reads
-            .keys()
-            .filter(|h| matches!(h, Host::Launcher(_)) && !shown.contains(h))
-            .cloned()
-            .collect();
+        let mut gone: Vec<Host> = self.composer.mention_reads.keys().filter(|h| matches!(h, Host::Launcher(_)) && !shown.contains(h)).cloned().collect();
         gone.extend(self.composer.canvas.sends.keys().filter_map(|r| match r {
             Reader::Send(h @ Host::Launcher(_)) if !shown.contains(h) => Some(h.clone()),
             _ => None,
@@ -673,45 +493,25 @@ impl State {
 
     /// A Retry's layers are read: it runs again, unless the chat's last prompt changed.
     fn resume_canvas_retry(&mut self, session: &str, stopped: bool) {
-        let reader = if stopped {
-            Reader::RetryStopped(session.to_owned())
-        } else {
-            Reader::Retry(session.to_owned())
-        };
-        let last = if stopped {
-            self.last_prompt_text(session)
-        } else {
-            self.last_user_blocks(session)
-                .map(|d| ui::composer::send::display_token_text(&d))
-        };
+        let reader = if stopped { Reader::RetryStopped(session.to_owned()) } else { Reader::Retry(session.to_owned()) };
+        let last = if stopped { self.last_prompt_text(session) } else { self.last_user_blocks(session).map(|d| ui::composer::send::display_token_text(&d)) };
         let turn = self.read_target(&reader);
         // The Retry was pressed on one turn: a later turn with the same text is not it.
-        if self
-            .composer
-            .canvas
-            .sends
-            .get(&reader)
-            .is_none_or(|r| Some(&r.token_text) != last.as_ref() || r.target != turn)
-        {
+        if self.composer.canvas.sends.get(&reader).is_none_or(|r| Some(&r.token_text) != last.as_ref() || r.target != turn) {
             log::info!("[composer] a canvas Retry was dropped: its turn is no longer the last");
             self.composer.canvas.sends.remove(&reader);
             return;
         }
         if stopped && (!self.can_retry_stopped(session) || self.chat.acp.history_opening(session)) {
             // The chat was resumed (or is reopening) while the layers were read: no restart.
-            log::info!(
-                "[composer] a stopped chat's canvas Retry was dropped: the chat is no longer stopped"
-            );
+            log::info!("[composer] a stopped chat's canvas Retry was dropped: the chat is no longer stopped");
             self.composer.canvas.sends.remove(&reader);
             return;
         }
         if stopped {
             // The stopped Retry sends the turn again: a live Retry's read left from before the
             // stop must not send it once more when it lands.
-            self.composer
-                .canvas
-                .sends
-                .remove(&Reader::Retry(session.to_owned()));
+            self.composer.canvas.sends.remove(&Reader::Retry(session.to_owned()));
             self.cancel_layer_calls(&Reader::Retry(session.to_owned()));
             self.retry_stopped(session)
         } else {
@@ -722,30 +522,16 @@ impl State {
     /// What `reader`'s read is bound to besides its text: a Retry's turn, or the agent and
     /// checkout of a launcher's Send. None for a chat's Send.
     fn read_target(&self, reader: &Reader) -> Option<String> {
-        let messages = |session: &str| {
-            self.chat
-                .acp
-                .messages
-                .get(session)
-                .map_or(&[][..], Vec::as_slice)
-        };
+        let messages = |session: &str| self.chat.acp.messages.get(session).map_or(&[][..], Vec::as_slice);
         match reader {
             // A Retry is bound to its turn and to the blocks that turn showed when it was pressed,
             // which it sends again: either changing drops the read.
-            Reader::Retry(session) => messages(session)
-                .iter()
-                .rev()
-                .find(|m| model::acp::subagent_update::is_user_turn(m))
-                .map(turn_key),
+            Reader::Retry(session) => messages(session).iter().rev().find(|m| model::acp::subagent_update::is_user_turn(m)).map(turn_key),
             Reader::RetryStopped(session) => {
                 let id = model::acp::queries::last_own_user_prompt_id(messages(session))?;
                 messages(session).iter().find(|m| m.id == id).map(turn_key)
             }
-            Reader::Send(Host::Launcher(project)) => Some(format!(
-                "{:?}|{:?}",
-                self.composer.picked,
-                self.launch_checkout(project)
-            )),
+            Reader::Send(Host::Launcher(project)) => Some(format!("{:?}|{:?}", self.composer.picked, self.launch_checkout(project))),
             Reader::Send(Host::Chat(_)) => None,
         }
     }
@@ -757,14 +543,7 @@ impl State {
 
     /// Forgets the calls `owned` picks, here and in the editor (a replaced read's calls).
     fn cancel_calls(&mut self, owned: impl Fn(&Call) -> bool) {
-        let tags: Vec<u64> = self
-            .composer
-            .canvas
-            .calls
-            .iter()
-            .filter(|(_, call)| owned(call))
-            .map(|(tag, _)| *tag)
-            .collect();
+        let tags: Vec<u64> = self.composer.canvas.calls.iter().filter(|(_, call)| owned(call)).map(|(tag, _)| *tag).collect();
         for tag in tags {
             self.composer.canvas.calls.remove(&tag);
             self.canvases.cancel_local(tag);
@@ -774,23 +553,13 @@ impl State {
     /// The token text of the chat's last own prompt, which a Retry sends again.
     pub(crate) fn last_prompt_text(&self, session: &str) -> Option<String> {
         let messages = self.chat.acp.messages.get(session)?;
-        model::acp::queries::last_own_user_prompt_blocks(messages)
-            .map(ui::composer::send::display_token_text)
+        model::acp::queries::last_own_user_prompt_blocks(messages).map(ui::composer::send::display_token_text)
     }
 
     /// A Retry's canvas contexts for `display`'s pills: None while the layers are read (the
     /// Retry runs again then), else the blocks and gaps (both empty with no canvas pill).
-    pub(crate) fn retry_canvas(
-        &mut self,
-        session: &str,
-        stopped: bool,
-        display: &[Value],
-    ) -> Option<Option<ui::composer::CanvasRetry>> {
-        let reader = if stopped {
-            Reader::RetryStopped(session.to_owned())
-        } else {
-            Reader::Retry(session.to_owned())
-        };
+    pub(crate) fn retry_canvas(&mut self, session: &str, stopped: bool, display: &[Value]) -> Option<Option<ui::composer::CanvasRetry>> {
+        let reader = if stopped { Reader::RetryStopped(session.to_owned()) } else { Reader::Retry(session.to_owned()) };
         match self.reader_contexts(&reader, &ui::composer::send::display_token_text(display)) {
             CanvasContexts::Waiting => None,
             CanvasContexts::Ready(canvas) => Some(canvas),
@@ -799,11 +568,7 @@ impl State {
 
     /// Whether `host`'s listing is still the one `generation` started.
     fn listing_is(&self, host: &Host, generation: u64) -> bool {
-        self.composer
-            .canvas
-            .listings
-            .get(host)
-            .is_some_and(|l| l.generation == generation)
+        self.composer.canvas.listings.get(host).is_some_and(|l| l.generation == generation)
     }
 
     /// Delivers the editor's replies to composer calls, and gives up on reads the editor left
@@ -819,10 +584,7 @@ impl State {
         // their generation.
         let hosts: Vec<Host> = self.composer.canvas.listings.keys().cloned().collect();
         for host in hosts {
-            if !self
-                .draft(&host)
-                .is_some_and(|d| matches!(d.panel, Panel::Canvas))
-            {
+            if !self.draft(&host).is_some_and(|d| matches!(d.panel, Panel::Canvas)) {
                 // The Canvas panel closed: its listing goes (`useMentionCanvas` clears it), and
                 // a reload reads nothing for it.
                 self.composer.canvas.listings.remove(&host);
@@ -830,9 +592,7 @@ impl State {
                 continue;
             }
             let ready = self.canvas_project(&host).is_some();
-            let Some(listing) = self.composer.canvas.listings.get_mut(&host) else {
-                continue;
-            };
+            let Some(listing) = self.composer.canvas.listings.get_mut(&host) else { continue };
             if !ready {
                 listing.stale = true;
             } else if listing.stale {
@@ -848,12 +608,8 @@ impl State {
             .iter()
             .filter(|(_, call)| {
                 let since = match call {
-                    Call::Inspect { host, .. } | Call::Lookup { host, .. } => {
-                        self.composer.canvas.listings.get(host).map(|l| l.since)
-                    }
-                    Call::Layer { reader, .. } => {
-                        self.composer.canvas.sends.get(reader).map(|r| r.since)
-                    }
+                    Call::Inspect { host, .. } | Call::Lookup { host, .. } => self.composer.canvas.listings.get(host).map(|l| l.since),
+                    Call::Layer { reader, .. } => self.composer.canvas.sends.get(reader).map(|r| r.since),
                 };
                 since.is_none_or(|since| now_ms - since >= READ_TIMEOUT_MS)
             })
@@ -863,10 +619,7 @@ impl State {
             log::warn!("[mention] a canvas read got no answer within {READ_TIMEOUT_MS}ms");
             // The editor's call goes too, so a mounted editor that never answers leaves nothing.
             self.canvases.cancel_local(tag);
-            self.canvas_answer(
-                tag,
-                Reply::failure(Code::Closed, "the canvas did not answer"),
-            );
+            self.canvas_answer(tag, Reply::failure(Code::Closed, "the canvas did not answer"));
             changed = true;
         }
         changed
@@ -874,34 +627,15 @@ impl State {
 
     /// When the oldest unanswered composer read gives up (ms), if any.
     pub(crate) fn canvas_mention_due(&self) -> Option<f64> {
-        let listings = self
-            .composer
-            .canvas
-            .listings
-            .values()
-            .filter(|l| l.shown == CanvasListing::Loading)
-            .map(|l| l.since);
-        let sends = self
-            .composer
-            .canvas
-            .sends
-            .values()
-            .filter(|r| r.ready.is_none())
-            .map(|r| r.since);
-        listings
-            .chain(sends)
-            .reduce(f64::min)
-            .map(|since| since + READ_TIMEOUT_MS)
+        let listings = self.composer.canvas.listings.values().filter(|l| l.shown == CanvasListing::Loading).map(|l| l.since);
+        let sends = self.composer.canvas.sends.values().filter(|r| r.ready.is_none()).map(|r| r.since);
+        listings.chain(sends).reduce(f64::min).map(|since| since + READ_TIMEOUT_MS)
     }
 }
 
 /// A turn's identity for a Retry: its message id and the blocks it sends again.
 fn turn_key(message: &model::acp::types::ChatMessage) -> String {
-    format!(
-        "{}|{}",
-        message.id,
-        serde_json::to_string(&message.blocks).unwrap_or_default()
-    )
+    format!("{}|{}", message.id, serde_json::to_string(&message.blocks).unwrap_or_default())
 }
 
 /// Whether `panel` is the Canvas panel.

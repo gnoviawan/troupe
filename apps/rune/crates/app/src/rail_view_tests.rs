@@ -16,40 +16,26 @@ fn with_chats(n: usize) -> Runtime<State> {
     let chats: Vec<_> = (0..n)
         .map(|i| json!({ "sessionId": format!("chat-{i}"), "projectId": "p-a", "title": format!("Chat {i}"), "lastActivityAt": 1000.0 - i as f64 }))
         .collect();
-    s.apply(Output::Reply {
-        call: 6,
-        result: Ok(Some(json!(chats))),
-    });
+    s.apply(Output::Reply { call: 6, result: Ok(Some(json!(chats))) });
     runtime_with(s, (1280.0, 800.0))
 }
 
 fn label(rt: &Runtime<State>, key: &str) -> Option<String> {
-    rt.elements()
-        .into_iter()
-        .find(|e| e.key.as_deref() == Some(key) && !e.exiting)?
-        .label
+    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting)?.label
 }
 
 fn listed(rt: &Runtime<State>) -> usize {
-    (0..20)
-        .filter(|i| present(rt, &format!("rail-chat-chat-{i}")))
-        .count()
+    (0..20).filter(|i| present(rt, &format!("rail-chat-chat-{i}"))).count()
 }
 
 #[test]
 fn a_long_list_shows_five_chats_then_opens_to_all_and_back() {
     let mut rt = with_chats(8);
     assert_eq!(listed(&rt), 5);
-    assert_eq!(
-        label(&rt, "rail-show-more-p-a").as_deref(),
-        Some("Show 3 more")
-    );
+    assert_eq!(label(&rt, "rail-show-more-p-a").as_deref(), Some("Show 3 more"));
     tap(&mut rt, "rail-show-more-p-a");
     assert_eq!(listed(&rt), 8);
-    assert_eq!(
-        label(&rt, "rail-show-more-p-a").as_deref(),
-        Some("Show less")
-    );
+    assert_eq!(label(&rt, "rail-show-more-p-a").as_deref(), Some("Show less"));
     tap(&mut rt, "rail-show-more-p-a");
     assert_eq!(listed(&rt), 5);
 }
@@ -66,19 +52,10 @@ fn the_chevron_folds_a_projects_chats_and_the_layout_keeps_it() {
     let mut rt = with_chats(3);
     tap(&mut rt, "project-chats-toggle-p-a");
     assert_eq!(listed(&rt), 0);
-    assert_eq!(
-        rt.state.layout.record.chats_hidden_by_project.get("p-a"),
-        Some(&true)
-    );
+    assert_eq!(rt.state.layout.record.chats_hidden_by_project.get("p-a"), Some(&true));
     tap(&mut rt, "project-chats-toggle-p-a");
     assert_eq!(listed(&rt), 3);
-    assert!(
-        !rt.state
-            .layout
-            .record
-            .chats_hidden_by_project
-            .contains_key("p-a")
-    );
+    assert!(!rt.state.layout.record.chats_hidden_by_project.contains_key("p-a"));
 }
 
 #[test]
@@ -106,9 +83,7 @@ fn the_fold_opens_over_200_ms_closes_over_150_ms_and_never_moves_with_reduced_mo
 #[test]
 fn folding_animates_the_list_out_unless_motion_is_reduced() {
     let exiting = |rt: &Runtime<State>| {
-        rt.elements()
-            .iter()
-            .any(|e| e.key.as_deref() == Some("rail-chats-collapse-p-a") && e.exiting)
+        rt.elements().iter().any(|e| e.key.as_deref() == Some("rail-chats-collapse-p-a") && e.exiting)
     };
     let mut rt = with_chats(3);
     assert!(present(&rt, "rail-chats-collapse-p-a"));
@@ -136,18 +111,8 @@ fn menu_key(rt: &mut Runtime<State>, focus: &str, key: rune::KeyEvent) {
 #[test]
 fn shift_f10_on_a_chat_row_opens_its_menu() {
     let mut rt = with_chats(2);
-    let shift = rune::Mods {
-        shift: true,
-        ..rune::Mods::default()
-    };
-    menu_key(
-        &mut rt,
-        "rail-chat-chat-1",
-        rune::KeyEvent {
-            key: rune::Key::Function(10),
-            mods: shift,
-        },
-    );
+    let shift = rune::Mods { shift: true, ..rune::Mods::default() };
+    menu_key(&mut rt, "rail-chat-chat-1", rune::KeyEvent { key: rune::Key::Function(10), mods: shift });
     assert!(rt.state.overlays.is_open(crate::rail::CHAT_MENU));
     assert_eq!(rt.state.rail.chat.as_deref(), Some("chat-1"));
 }
@@ -156,31 +121,19 @@ fn shift_f10_on_a_chat_row_opens_its_menu() {
 #[test]
 fn the_automations_row_uses_the_react_accessible_name() {
     let rt = with_chats(1);
-    assert_eq!(
-        label(&rt, "rail-automations").as_deref(),
-        Some("Open automations")
-    );
+    assert_eq!(label(&rt, "rail-automations").as_deref(), Some("Open automations"));
 }
 
 #[test]
 fn the_context_menu_key_on_a_project_row_opens_its_menu() {
     let mut rt = with_chats(2);
-    menu_key(
-        &mut rt,
-        "project-item-p-b",
-        rune::KeyEvent {
-            key: rune::Key::ContextMenu,
-            mods: rune::Mods::default(),
-        },
-    );
+    menu_key(&mut rt, "project-item-p-b", rune::KeyEvent { key: rune::Key::ContextMenu, mods: rune::Mods::default() });
     assert!(rt.state.overlays.is_open(crate::rail::PROJECT_MENU));
     assert_eq!(rt.state.rail.project.as_deref(), Some("p-b"));
 }
 
 fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
-    rt.presented(key)
-        .unwrap_or_else(|| panic!("{key} is not on screen"))
-        .0
+    rt.presented(key).unwrap_or_else(|| panic!("{key} is not on screen")).0
 }
 
 fn collapse(rt: &mut Runtime<State>) {
@@ -199,17 +152,10 @@ fn the_collapsed_rail_divides_the_nav_from_the_projects_and_keeps_their_rows_in_
     let expanded = rect(&rt, "project-item-p-a");
     collapse(&mut rt);
     let line = rect(&rt, "rail-section-divider-line");
-    assert_eq!(
-        [line[0], line[2], line[3]],
-        [18.0, 20.0, 1.0],
-        "20x1, centred on x 28: {line:?}"
-    );
+    assert_eq!([line[0], line[2], line[3]], [18.0, 20.0, 1.0], "20x1, centred on x 28: {line:?}");
     let nav = rect(&rt, "rail-automations");
     let row = rect(&rt, "project-item-p-a");
-    assert!(
-        nav[1] + nav[3] < line[1] && line[1] + line[3] < row[1],
-        "between the nav and the projects"
-    );
+    assert!(nav[1] + nav[3] < line[1] && line[1] + line[3] < row[1], "between the nav and the projects");
     assert_eq!(row[1], expanded[1], "the rows keep their y");
     assert_eq!(row[1], 227.0);
 }
@@ -223,18 +169,10 @@ fn the_open_project_is_plain_on_the_collapsed_rail() {
     let row = rt
         .elements()
         .into_iter()
-        .find(|e| {
-            e.label
-                .as_deref()
-                .is_some_and(|l| l.starts_with("Project: alpha"))
-        })
+        .find(|e| e.label.as_deref().is_some_and(|l| l.starts_with("Project: alpha")))
         .expect("alpha's row");
     assert_eq!(row.label.as_deref(), Some("Project: alpha (active)"));
-    assert_eq!(
-        row.fill,
-        rune::Color::TRANSPARENT,
-        "no keycap or wash on the open project"
-    );
+    assert_eq!(row.fill, rune::Color::TRANSPARENT, "no keycap or wash on the open project");
 }
 
 /// `RailFooter`'s `flex-col-reverse`: collapsed, Settings sits in the bottom corner and the
@@ -244,24 +182,15 @@ fn the_collapsed_footer_puts_settings_in_the_bottom_corner() {
     let mut rt = with_chats(1);
     assert!(rect(&rt, "rail-settings")[0] < rect(&rt, "rail-shortcuts")[0]);
     collapse(&mut rt);
-    let ys: Vec<f32> = [
-        "rail-shortcuts",
-        "rail-color-themes",
-        "rail-report-bug",
-        "rail-settings",
-    ]
-    .iter()
-    .map(|k| rect(&rt, k)[1])
-    .collect();
-    assert!(
-        ys.windows(2).all(|w| w[0] < w[1]),
-        "top to bottom: shortcuts, themes, bug, settings: {ys:?}"
-    );
+    let ys: Vec<f32> = ["rail-shortcuts", "rail-color-themes", "rail-report-bug", "rail-settings"]
+        .iter()
+        .map(|k| rect(&rt, k)[1])
+        .collect();
+    assert!(ys.windows(2).all(|w| w[0] < w[1]), "top to bottom: shortcuts, themes, bug, settings: {ys:?}");
 }
 
 fn chats_chevron(rt: &Runtime<State>) -> rune::Pose {
-    rt.presented_pose("project-chats-chevron-p-a")
-        .expect("the chats chevron is drawn")
+    rt.presented_pose("project-chats-chevron-p-a").expect("the chats chevron is drawn")
 }
 
 #[test]
@@ -271,23 +200,14 @@ fn an_open_projects_chevron_turns_its_glyph_not_a_layer_the_web_canvas_cannot_dr
     rt.update(|s, _| s.rail.hovered_project = Some("p-a".into()));
     rt.frame(0.016);
     assert_eq!(listed(&rt), 3, "the project's chats are open");
-    assert!(
-        !chats_chevron(&rt).moving(),
-        "its chevron rests pointing down"
-    );
-    assert!(
-        chats_chevron(&rt).rotation().abs() < 1e-6,
-        "by turning its glyph, not a layer"
-    );
+    assert!(!chats_chevron(&rt).moving(), "its chevron rests pointing down");
+    assert!(chats_chevron(&rt).rotation().abs() < 1e-6, "by turning its glyph, not a layer");
     crate::turn_motion_tests::assert_no_turned_layer(&rt);
     let (x, y) = rt.find("project-chats-toggle-p-a").expect("the toggle");
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(0.016);
-    assert!(
-        chats_chevron(&rt).moving(),
-        "folding turns the chevron back over time"
-    );
+    assert!(chats_chevron(&rt).moving(), "folding turns the chevron back over time");
     crate::turn_motion_tests::assert_no_turned_layer(&rt);
     for _ in 0..30 {
         rt.frame(0.05);

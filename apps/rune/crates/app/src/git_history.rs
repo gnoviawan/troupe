@@ -102,22 +102,11 @@ pub struct Filters {
 /// What an HTTP read of this module is for.
 #[derive(Clone, Debug, PartialEq)]
 pub enum HistoryFetch {
-    Log {
-        cwd: String,
-        token: u64,
-    },
-    Head {
-        cwd: String,
-        token: u64,
-    },
-    Detail {
-        cwd: String,
-        hash: String,
-    },
+    Log { cwd: String, token: u64 },
+    Head { cwd: String, token: u64 },
+    Detail { cwd: String, hash: String },
     /// A commit diff tab's patch, by tab id.
-    FileDiff {
-        tab: String,
-    },
+    FileDiff { tab: String },
 }
 
 #[derive(Default)]
@@ -146,12 +135,7 @@ pub struct HistoryUi {
 }
 
 fn post(path: &str, body: Value) -> HttpRequest {
-    HttpRequest {
-        method: Method::Post,
-        path: path.to_owned(),
-        body: Some(body),
-        command_id: None,
-    }
+    HttpRequest { method: Method::Post, path: path.to_owned(), body: Some(body), command_id: None }
 }
 
 impl State {
@@ -180,13 +164,7 @@ impl State {
         if all {
             body["all"] = json!(true);
         }
-        self.history_send(
-            post("/git/log", body),
-            HistoryFetch::Log {
-                cwd: cwd.to_owned(),
-                token,
-            },
-        );
+        self.history_send(post("/git/log", body), HistoryFetch::Log { cwd: cwd.to_owned(), token });
     }
 
     pub(crate) fn set_history_scope(&mut self, cwd: &str, scope: Scope) {
@@ -201,10 +179,7 @@ impl State {
     /// `refreshHeadSummary`, again whenever the commit context changes.
     fn refresh_head(&mut self, cwd: &str) {
         let signature = self.git.cache.commit_context(cwd).map(|c| {
-            format!(
-                "{:?}\u{0}{}\u{0}{}\u{0}{}\u{0}{}",
-                c.branch, c.has_head, c.last_subject, c.ahead, c.behind
-            )
+            format!("{:?}\u{0}{}\u{0}{}\u{0}{}\u{0}{}", c.branch, c.has_head, c.last_subject, c.ahead, c.behind)
         });
         let signature = signature.unwrap_or_default();
         if self.history.head_read.get(cwd) == Some(&signature) {
@@ -213,56 +188,29 @@ impl State {
         self.history.head_read.insert(cwd.to_owned(), signature);
         let token = self.bump(format!("head:{cwd}"));
         let body = json!({ "cwd": cwd, "limit": LOG_LIMIT });
-        self.history_send(
-            post("/git/log", body),
-            HistoryFetch::Head {
-                cwd: cwd.to_owned(),
-                token,
-            },
-        );
+        self.history_send(post("/git/log", body), HistoryFetch::Head { cwd: cwd.to_owned(), token });
     }
 
     /// `loadCommitDetail`: one read per commit.
     pub(crate) fn load_commit_detail(&mut self, cwd: &str, hash: &str) {
         let key = (cwd.to_owned(), hash.to_owned());
-        if matches!(
-            self.history.details.get(&key),
-            Some(Read::Loading | Read::Ready(_))
-        ) {
+        if matches!(self.history.details.get(&key), Some(Read::Loading | Read::Ready(_))) {
             return;
         }
         self.history.details.insert(key, Read::Loading);
         let body = json!({ "cwd": cwd, "hash": hash });
-        self.history_send(
-            post("/git/commit-detail", body),
-            HistoryFetch::Detail {
-                cwd: cwd.to_owned(),
-                hash: hash.to_owned(),
-            },
-        );
+        self.history_send(post("/git/commit-detail", body), HistoryFetch::Detail { cwd: cwd.to_owned(), hash: hash.to_owned() });
     }
 
     pub(crate) fn select_commit(&mut self, cwd: &str, hash: &str) {
-        self.history
-            .selected
-            .insert(cwd.to_owned(), hash.to_owned());
-        self.history
-            .filters
-            .entry(cwd.to_owned())
-            .or_default()
-            .detail_hidden = false;
+        self.history.selected.insert(cwd.to_owned(), hash.to_owned());
+        self.history.filters.entry(cwd.to_owned()).or_default().detail_hidden = false;
         self.load_commit_detail(cwd, hash);
     }
 
     /// Opens a commit file's diff tab (`addCommitDiffTab`).
     pub(crate) fn open_commit_file(&mut self, cwd: &str, hash: &str, file: &CommitFile) {
-        let event = model::workspace::Event::AddCommitDiffTab(
-            cwd.to_owned(),
-            hash.to_owned(),
-            file.path.clone(),
-            file.old_path.clone(),
-            None,
-        );
+        let event = model::workspace::Event::AddCommitDiffTab(cwd.to_owned(), hash.to_owned(), file.path.clone(), file.old_path.clone(), None);
         self.workspace.step(event);
     }
 
@@ -277,21 +225,12 @@ impl State {
         {
             self.refresh_head(&cwd);
         }
-        let Some(root) = self
-            .workspace
-            .record()
-            .map(|_| self.workspace.root().clone())
-        else {
+        let Some(root) = self.workspace.record().map(|_| self.workspace.root().clone()) else {
             return;
         };
-        for tab in model::workspace::leaves(&root)
-            .into_iter()
-            .flat_map(|l| l.tabs.iter())
-        {
+        for tab in model::workspace::leaves(&root).into_iter().flat_map(|l| l.tabs.iter()) {
             match tab {
-                Tab::GitHistory { cwd, .. } if !self.history.log.contains_key(cwd) => {
-                    self.refresh_log(cwd)
-                }
+                Tab::GitHistory { cwd, .. } if !self.history.log.contains_key(cwd) => self.refresh_log(cwd),
                 Tab::GitHistory { cwd, .. } if !self.history.selected.contains_key(cwd) => {
                     // `GitHistoryView` selects the newest commit once the log loads.
                     if let Some(Read::Ready(commits)) = self.history.log.get(cwd)
@@ -301,22 +240,13 @@ impl State {
                         self.select_commit(&cwd, &first);
                     }
                 }
-                Tab::CommitDiff {
-                    id,
-                    cwd,
-                    commit,
-                    path,
-                    old_path,
-                } if !self.history.diffs.contains_key(id) => {
+                Tab::CommitDiff { id, cwd, commit, path, old_path } if !self.history.diffs.contains_key(id) => {
                     self.history.diffs.insert(id.clone(), Read::Loading);
                     let mut body = json!({ "cwd": cwd, "hash": commit, "path": path });
                     if let Some(old) = old_path.as_ref().filter(|o| !o.is_empty()) {
                         body["oldPath"] = json!(old);
                     }
-                    self.history_send(
-                        post("/git/commit-file-diff", body),
-                        HistoryFetch::FileDiff { tab: id.clone() },
-                    );
+                    self.history_send(post("/git/commit-file-diff", body), HistoryFetch::FileDiff { tab: id.clone() });
                 }
                 _ => {}
             }
@@ -354,20 +284,14 @@ impl State {
                     }
                 };
                 let count = commits.len();
-                self.history.head.insert(
-                    cwd,
-                    (commits.into_iter().take(HEAD_RECENT).collect(), count),
-                );
+                self.history.head.insert(cwd, (commits.into_iter().take(HEAD_RECENT).collect(), count));
             }
             HistoryFetch::Detail { cwd, hash } => {
                 let read = match result.map(serde_json::from_value::<CommitDetail>) {
                     Ok(Ok(detail)) => Read::Ready(detail),
                     Ok(Err(e)) => Read::Failed(e.to_string()),
                     Err(e) => {
-                        log::warn!(
-                            "[git-history] commit detail failed for {}: {e}",
-                            &hash[..hash.len().min(12)]
-                        );
+                        log::warn!("[git-history] commit detail failed for {}: {e}", &hash[..hash.len().min(12)]);
                         Read::Failed(message(&e))
                     }
                 };
@@ -376,18 +300,9 @@ impl State {
             HistoryFetch::FileDiff { tab } => {
                 let read = match result {
                     Ok(value) => {
-                        let patch = value
-                            .get("diff")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned();
-                        let too_large = value
-                            .get("tooLarge")
-                            .and_then(Value::as_bool)
-                            .unwrap_or(false);
-                        self.history
-                            .diff_views
-                            .insert(tab.clone(), DiffState::new(rune_kit::diff::parse(&patch)));
+                        let patch = value.get("diff").and_then(Value::as_str).unwrap_or_default().to_owned();
+                        let too_large = value.get("tooLarge").and_then(Value::as_bool).unwrap_or(false);
+                        self.history.diff_views.insert(tab.clone(), DiffState::new(rune_kit::diff::parse(&patch)));
                         Read::Ready((patch, too_large))
                     }
                     Err(e) => {
@@ -409,10 +324,7 @@ impl State {
     /// The working copy's History filters (none set when it has no entry).
     pub fn history_filters(&self, cwd: &str) -> &Filters {
         static NONE: std::sync::OnceLock<Filters> = std::sync::OnceLock::new();
-        self.history
-            .filters
-            .get(cwd)
-            .unwrap_or_else(|| NONE.get_or_init(Filters::default))
+        self.history.filters.get(cwd).unwrap_or_else(|| NONE.get_or_init(Filters::default))
     }
 
     /// `GitHistoryView`'s filter: the commits that match the query and the author.
@@ -433,11 +345,7 @@ impl State {
 /// `matchesCommitQuery`: subject, author, any part of the short or full hash, or a ref name.
 pub(crate) fn matches_commit_query(commit: &Commit, query: &str) -> bool {
     let has = |value: &str| value.to_lowercase().contains(query);
-    has(&commit.subject)
-        || has(&commit.author)
-        || has(&commit.hash)
-        || has(&commit.short_hash)
-        || commit.refs.iter().any(|r| has(r))
+    has(&commit.subject) || has(&commit.author) || has(&commit.hash) || has(&commit.short_hash) || commit.refs.iter().any(|r| has(r))
 }
 
 /// `describeRef`: a ref's label and whether it is HEAD's.
@@ -512,15 +420,11 @@ pub fn parse_iso(iso: &str) -> Option<f64> {
     Some(secs as f64 * 1000.0 + sec * 1000.0)
 }
 
-const MONTHS: [&str; 12] = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-];
+const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /// `formatRelativeTime`: `now`, `5m`, `3h`, `2d`, `4w`, else the date.
 pub fn relative_time(iso: &str, now_ms: f64) -> String {
-    let Some(then) = parse_iso(iso) else {
-        return String::new();
-    };
+    let Some(then) = parse_iso(iso) else { return String::new() };
     let seconds = ((now_ms - then) / 1000.0).floor().max(0.0) as i64;
     if seconds < 60 {
         return "now".into();
@@ -542,27 +446,14 @@ pub fn relative_time(iso: &str, now_ms: f64) -> String {
     }
     let date = iso.split('T').next().unwrap_or_default();
     let mut parts = date.split('-');
-    let (y, m, d) = (
-        parts.next().unwrap_or(""),
-        parts
-            .next()
-            .and_then(|m| m.parse::<usize>().ok())
-            .unwrap_or(1),
-        parts
-            .next()
-            .and_then(|d| d.parse::<u32>().ok())
-            .unwrap_or(1),
-    );
+    let (y, m, d) = (parts.next().unwrap_or(""), parts.next().and_then(|m| m.parse::<usize>().ok()).unwrap_or(1), parts.next().and_then(|d| d.parse::<u32>().ok()).unwrap_or(1));
     format!("{} {d}, {y}", MONTHS[(m.clamp(1, 12)) - 1])
 }
 
 /// `commitCountLabel`.
 pub fn count_label(count: usize) -> String {
     let plus = if count >= LOG_LIMIT { "+" } else { "" };
-    format!(
-        "{count}{plus} {}",
-        if count == 1 { "commit" } else { "commits" }
-    )
+    format!("{count}{plus} {}", if count == 1 { "commit" } else { "commits" })
 }
 
 /// The wall clock in milliseconds.
@@ -573,8 +464,6 @@ pub fn now_ms() -> f64 {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0.0, |d| d.as_millis() as f64)
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_millis() as f64)
     }
 }

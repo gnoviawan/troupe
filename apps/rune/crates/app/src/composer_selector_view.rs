@@ -5,8 +5,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use model::selector::{
-    self as sel, AgentGroup, AgentRail, AgentTab, CatalogSource, ChoiceSection, ModelCatalog,
-    ModelStatus, PanelInputs, PanelProjection, PrepareError, StoredConfig, SupportedEntry,
+    self as sel, AgentGroup, AgentRail, AgentTab, CatalogSource, ChoiceSection, ModelCatalog, ModelStatus, PanelInputs, PrepareError,
+    PanelProjection, StoredConfig, SupportedEntry,
 };
 use serde_json::{Value, json};
 use ui::composer::controls::UsageView;
@@ -66,14 +66,8 @@ impl SelectorCtx {
 
     /// The model list of the agent the next send runs on, with the armed pick as current.
     pub fn catalog(&self) -> Option<ModelCatalog> {
-        let mut catalog =
-            sel::catalog_from_session_state(self.models.as_ref(), Some(&self.options))?;
-        if let Some(model) = self
-            .pending
-            .as_ref()
-            .and_then(|p| p.get("modelId"))
-            .and_then(Value::as_str)
-        {
+        let mut catalog = sel::catalog_from_session_state(self.models.as_ref(), Some(&self.options))?;
+        if let Some(model) = self.pending.as_ref().and_then(|p| p.get("modelId")).and_then(Value::as_str) {
             catalog.current_value = Some(model.to_owned());
         }
         Some(catalog)
@@ -82,12 +76,7 @@ impl SelectorCtx {
     /// The current value of each option, with the armed pick's values over them.
     pub fn live_values(&self) -> BTreeMap<String, String> {
         let mut values = sel::live_option_values(&self.options);
-        if let Some(picked) = self
-            .pending
-            .as_ref()
-            .and_then(|p| p.get("configValues"))
-            .and_then(Value::as_object)
-        {
+        if let Some(picked) = self.pending.as_ref().and_then(|p| p.get("configValues")).and_then(Value::as_object) {
             for (k, v) in picked {
                 if let Some(v) = v.as_str() {
                     values.insert(k.clone(), v.to_owned());
@@ -102,63 +91,35 @@ impl SelectorCtx {
 
 impl State {
     pub(crate) fn stored_configs(&self) -> Vec<StoredConfig> {
-        self.composer
-            .agents
-            .iter()
-            .filter_map(|a| StoredConfig::from_value(&a.raw))
-            .collect()
+        self.composer.agents.iter().filter_map(|a| StoredConfig::from_value(&a.raw)).collect()
     }
 
     /// The working folder whose prepared session a launcher pick reads.
     fn selector_cwd(&self, host: &Host) -> String {
         match host {
-            Host::Launcher(project) => self
-                .projects
-                .store
-                .projects
-                .iter()
-                .find(|p| &p.id == project)
-                .and_then(|p| p.path.clone())
-                .unwrap_or_default(),
-            Host::Chat(id) => self
-                .chat
-                .acp
-                .sessions
-                .get(id)
-                .and_then(|s| s.rest.get("cwd"))
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned(),
+            Host::Launcher(project) => {
+                self.projects.store.projects.iter().find(|p| &p.id == project).and_then(|p| p.path.clone()).unwrap_or_default()
+            }
+            Host::Chat(id) => self.chat.acp.sessions.get(id).and_then(|s| s.rest.get("cwd")).and_then(Value::as_str).unwrap_or_default().to_owned(),
         }
     }
 
     pub(crate) fn selector_ctx(&self, host: &Host) -> SelectorCtx {
         let configs = self.stored_configs();
-        let entries =
-            sel::resolve_catalog_entries(self.composer.selector.acp_catalog.as_ref(), &configs);
+        let entries = sel::resolve_catalog_entries(self.composer.selector.acp_catalog.as_ref(), &configs);
         let cwd = self.selector_cwd(host);
         let text = |v: &Value| v.as_array().cloned().unwrap_or_default();
         match host {
             Host::Chat(id) => {
                 let own = self.chat.acp.sessions.get(id);
                 let armed = self.armed_config(id);
-                let target = armed
-                    .as_ref()
-                    .and_then(|_| self.chat.acp.switch_target_session(id));
+                let target = armed.as_ref().and_then(|_| self.chat.acp.switch_target_session(id));
                 let source = target.or(own);
-                let rest = |key: &str| {
-                    source
-                        .and_then(|s| s.rest.get(key))
-                        .filter(|v| !v.is_null())
-                        .cloned()
-                };
+                let rest = |key: &str| source.and_then(|s| s.rest.get(key)).filter(|v| !v.is_null()).cloned();
                 let live = armed.as_ref().and(own).and_then(|s| {
                     sel::catalog_from_session_state(
                         s.rest.get("models").filter(|v| !v.is_null()),
-                        s.rest
-                            .get("configOptions")
-                            .and_then(Value::as_array)
-                            .map(Vec::as_slice),
+                        s.rest.get("configOptions").and_then(Value::as_array).map(Vec::as_slice),
                     )
                 });
                 let pending = armed
@@ -171,10 +132,7 @@ impl State {
                 // A target not warmed yet: its last known list.
                 let (options, models) = match (target, &armed) {
                     (None, Some(cfg)) => self.cached_options(cfg),
-                    _ => (
-                        rest("configOptions").map(|v| text(&v)).unwrap_or_default(),
-                        rest("models"),
-                    ),
+                    _ => (rest("configOptions").map(|v| text(&v)).unwrap_or_default(), rest("models")),
                 };
                 SelectorCtx {
                     configs,
@@ -192,10 +150,7 @@ impl State {
             }
             Host::Launcher(_) => {
                 let current = self.shown_agent_id(host);
-                let (options, models) = current
-                    .as_deref()
-                    .map(|c| self.known_options(c, &cwd))
-                    .unwrap_or_default();
+                let (options, models) = current.as_deref().map(|c| self.known_options(c, &cwd)).unwrap_or_default();
                 SelectorCtx {
                     configs,
                     entries,
@@ -207,12 +162,7 @@ impl State {
                     live: None,
                     is_draft: true,
                     cwd,
-                    pending: self
-                        .composer
-                        .selector
-                        .launcher_picks
-                        .get(host)
-                        .map(|(_, p)| p.clone()),
+                    pending: self.composer.selector.launcher_picks.get(host).map(|(_, p)| p.clone()),
                 }
             }
         }
@@ -221,15 +171,8 @@ impl State {
     /// A config's last advertised options (`agentOptionsCache`).
     fn cached_options(&self, config_id: &str) -> (Vec<Value>, Option<Value>) {
         let cache = self.chat.acp.agent_options_cache.get(config_id);
-        let options = cache
-            .and_then(|c| c.get("configOptions"))
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let models = cache
-            .and_then(|c| c.get("models"))
-            .filter(|v| !v.is_null())
-            .cloned();
+        let options = cache.and_then(|c| c.get("configOptions")).and_then(Value::as_array).cloned().unwrap_or_default();
+        let models = cache.and_then(|c| c.get("models")).filter(|v| !v.is_null()).cloned();
         (options, models)
     }
 
@@ -240,37 +183,15 @@ impl State {
         let config_id = self.shown_agent_id(host)?;
         let cwd = self.selector_cwd(host);
         let acp = &self.chat.acp;
-        let listed = |modes: &&Value| {
-            modes
-                .get("availableModes")
-                .and_then(Value::as_array)
-                .is_some_and(|m| !m.is_empty())
-        };
+        let listed = |modes: &&Value| modes.get("availableModes").and_then(Value::as_array).is_some_and(|m| !m.is_empty());
         let prepared = (!cwd.is_empty())
-            .then(|| {
-                acp.prepared_sessions
-                    .get(&model::acp::State::prepare_key(&config_id, &cwd))
-            })
+            .then(|| acp.prepared_sessions.get(&model::acp::State::prepare_key(&config_id, &cwd)))
             .flatten()
             .and_then(|sid| acp.sessions.get(sid))
             .and_then(|s| s.rest.get("modes"));
-        let cached = acp
-            .agent_options_cache
-            .get(&config_id)
-            .and_then(|c| c.get("modes"));
-        let saved = self
-            .composer
-            .selector
-            .catalogs
-            .by_config
-            .get(&config_id)
-            .and_then(Option::as_ref)
-            .and_then(|c| c.get("modes"));
-        let mut modes = prepared
-            .filter(listed)
-            .or(cached.filter(listed))
-            .or(saved.filter(listed))?
-            .clone();
+        let cached = acp.agent_options_cache.get(&config_id).and_then(|c| c.get("modes"));
+        let saved = self.composer.selector.catalogs.by_config.get(&config_id).and_then(Option::as_ref).and_then(|c| c.get("modes"));
+        let mut modes = prepared.filter(listed).or(cached.filter(listed)).or(saved.filter(listed))?.clone();
         let pick = self
             .composer
             .selector
@@ -291,19 +212,11 @@ impl State {
     fn known_options(&self, config_id: &str, cwd: &str) -> (Vec<Value>, Option<Value>) {
         let acp = &self.chat.acp;
         let prepared = (!cwd.is_empty())
-            .then(|| {
-                acp.prepared_sessions
-                    .get(&model::acp::State::prepare_key(config_id, cwd))
-            })
+            .then(|| acp.prepared_sessions.get(&model::acp::State::prepare_key(config_id, cwd)))
             .flatten()
             .and_then(|sid| acp.sessions.get(sid));
         if let Some(session) = prepared {
-            let options = session
-                .rest
-                .get("configOptions")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
+            let options = session.rest.get("configOptions").and_then(Value::as_array).cloned().unwrap_or_default();
             let models = session.rest.get("models").filter(|v| !v.is_null()).cloned();
             if !options.is_empty() || models.is_some() {
                 return (options, models);
@@ -313,32 +226,16 @@ impl State {
         if !options.is_empty() || models.is_some() {
             return (options, models);
         }
-        match sel::known_catalog(
-            &self.chat.acp,
-            &self.composer.selector.catalogs,
-            cwd,
-            config_id,
-        ) {
+        match sel::known_catalog(&self.chat.acp, &self.composer.selector.catalogs, cwd, config_id) {
             Some(catalog) => (vec![option_of(&catalog)], None),
             None => (Vec::new(), None),
         }
     }
 
-    fn saved_model_values(
-        &self,
-        config_id: &str,
-        model_id: &str,
-    ) -> Option<BTreeMap<String, String>> {
-        let Some(SavedPicks::Read(saved)) = self.chat.saved_picks.get(config_id) else {
-            return None;
-        };
+    fn saved_model_values(&self, config_id: &str, model_id: &str) -> Option<BTreeMap<String, String>> {
+        let Some(SavedPicks::Read(saved)) = self.chat.saved_picks.get(config_id) else { return None };
         let values = saved.get("modelValues")?.get(model_id)?.as_object()?;
-        Some(
-            values
-                .iter()
-                .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
-                .collect(),
-        )
+        Some(values.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned()))).collect())
     }
 
     /// The launcher agent's model-list state (`useLauncherSelectorSource`'s `modelStatus`, from
@@ -346,11 +243,7 @@ impl State {
     /// its start error with Try again (and Sign in for an auth error), stale over a known list.
     /// A chat's own agent has a live list (`modelStatus: null`), and so does a quick chat's
     /// launcher, which has no folder to prepare in.
-    pub(crate) fn launcher_model_status(
-        &self,
-        host: &Host,
-        ctx: &SelectorCtx,
-    ) -> Option<ModelStatus> {
+    pub(crate) fn launcher_model_status(&self, host: &Host, ctx: &SelectorCtx) -> Option<ModelStatus> {
         let Host::Launcher(_) = host else { return None };
         let config_id = ctx.current.as_deref()?;
         if ctx.cwd.is_empty() {
@@ -377,92 +270,64 @@ impl State {
         if ctx.cwd.is_empty() {
             return None;
         }
-        self.chat
-            .acp
-            .prepare_status(config_id, &ctx.cwd)
-            .error
-            .as_ref()
-            .and_then(PrepareError::from_value)
+        self.chat.acp.prepare_status(config_id, &ctx.cwd).error.as_ref().and_then(PrepareError::from_value)
     }
 
     /// The open panel's projection for `host` (`useSelectorPanelState`).
-    pub(crate) fn selector_projection(
-        &self,
-        host: &Host,
-        ctx: &SelectorCtx,
-        touch: bool,
-    ) -> PanelProjection {
+    pub(crate) fn selector_projection(&self, host: &Host, ctx: &SelectorCtx, touch: bool) -> PanelProjection {
         let empty = sel::PanelUiState::default();
         let ui = self.draft(host).map_or(&empty, |d| &d.selector);
         let controls = ctx.controls();
         let catalog = ctx.catalog();
-        let model_option = controls
-            .model_option
-            .clone()
-            .or_else(|| catalog.as_ref().map(option_of));
+        let model_option = controls.model_option.clone().or_else(|| catalog.as_ref().map(option_of));
         let model_value = catalog.as_ref().and_then(|c| c.current_value.clone());
         let live_values = ctx.live_values();
         let view = ui.view.clone().filter(|v| v != sel::MORE_AGENTS_VIEW);
-        let other = view.as_deref().filter(|v| {
-            !sel::same_config(Some(v), ctx.effective())
-                && !sel::same_config(Some(v), ctx.current.as_deref())
-        });
-        let known = |id: &str| {
-            sel::known_catalog(
-                &self.chat.acp,
-                &self.composer.selector.catalogs,
-                &ctx.cwd,
-                id,
-            )
-        };
+        let other = view
+            .as_deref()
+            .filter(|v| !sel::same_config(Some(v), ctx.effective()) && !sel::same_config(Some(v), ctx.current.as_deref()));
+        let known = |id: &str| sel::known_catalog(&self.chat.acp, &self.composer.selector.catalogs, &ctx.cwd, id);
         let saved = |cfg: &str, model: &str| self.saved_model_values(cfg, model);
         let cached = |id: &str| self.cached_options(id).0;
         let favorites = self.composer.selector.favorites.list().to_vec();
         let updates = BTreeSet::new();
         let model_status = self.launcher_model_status(host, ctx);
         let other_catalog = other.and_then(known);
-        let other_error = other
-            .filter(|_| other_catalog.is_none())
-            .and_then(|id| self.other_prepare_error(ctx, id));
-        project(&PanelInputs {
-            ui,
-            is_draft: ctx.is_draft,
-            current_config_id: ctx.current.as_deref(),
-            armed_config_id: ctx.armed.as_deref(),
-            blocked: self.selector_blocked(host),
-            installing_config_id: None,
-            entries: &ctx.entries,
-            agent_configs: &ctx.configs,
-            model_option: model_option.as_ref(),
-            model_value: model_value.as_deref(),
-            live_catalog: ctx.live.clone(),
-            live_values: &live_values,
-            effective_options: &ctx.options,
-            model_status: model_status.as_ref(),
-            other_catalog,
-            other_error: other_error.as_ref(),
-            favorites: &favorites,
-            stable_tab_capacity: Some(sel::agent_track_capacity(AgentRail::Top, touch, None)),
-            reserve_more_tab: false,
-            update_agent_ids: &updates,
-            known_catalog: &known,
-            saved_model_values: &saved,
-            cached_options_of: &cached,
-        })
+        let other_error = other.filter(|_| other_catalog.is_none()).and_then(|id| self.other_prepare_error(ctx, id));
+        project(
+            &PanelInputs {
+                ui,
+                is_draft: ctx.is_draft,
+                current_config_id: ctx.current.as_deref(),
+                armed_config_id: ctx.armed.as_deref(),
+                blocked: self.selector_blocked(host),
+                installing_config_id: None,
+                entries: &ctx.entries,
+                agent_configs: &ctx.configs,
+                model_option: model_option.as_ref(),
+                model_value: model_value.as_deref(),
+                live_catalog: ctx.live.clone(),
+                live_values: &live_values,
+                effective_options: &ctx.options,
+                model_status: model_status.as_ref(),
+                other_catalog,
+                other_error: other_error.as_ref(),
+                favorites: &favorites,
+                stable_tab_capacity: Some(sel::agent_track_capacity(AgentRail::Top, touch, None)),
+                reserve_more_tab: false,
+                update_agent_ids: &updates,
+                known_catalog: &known,
+                saved_model_values: &saved,
+                cached_options_of: &cached,
+            },
+        )
     }
 
     /// The chat's switch gate (`useSwitchGate`): (blocked, a turn alone blocks).
     pub(crate) fn selector_gate(&self, host: &Host) -> (bool, bool) {
-        let Host::Chat(id) = host else {
-            return (false, false);
-        };
+        let Host::Chat(id) = host else { return (false, false) };
         let gate = self.chat.acp.switch_gate(id);
-        (
-            gate.blocked,
-            gate.turn_running
-                && gate.blocked
-                && self.chat.acp.switch_blocked_besides_turn(id).is_none(),
-        )
+        (gate.blocked, gate.turn_running && gate.blocked && self.chat.acp.switch_blocked_besides_turn(id).is_none())
     }
 
     fn selector_blocked(&self, host: &Host) -> bool {
@@ -471,11 +336,7 @@ impl State {
 
     /// The selector a composer draws; none until the agent configs are read. With none
     /// configured it still shows, so its Needs setup list can install one (`AgentModelSelector`).
-    pub(crate) fn selector_spec<'a>(
-        &'a self,
-        host: &Host,
-        place: Place,
-    ) -> Option<SelectorSpec<'a>> {
+    pub(crate) fn selector_spec<'a>(&'a self, host: &Host, place: Place) -> Option<SelectorSpec<'a>> {
         if !self.composer.agents_read && self.composer.agents.is_empty() {
             return None;
         }
@@ -489,21 +350,13 @@ impl State {
         let model_value = catalog.as_ref().and_then(|c| c.current_value.clone());
         let model_name = catalog
             .as_ref()
-            .and_then(|c| {
-                c.options
-                    .iter()
-                    .find(|m| Some(&m.value) == model_value.as_ref())
-            })
+            .and_then(|c| c.options.iter().find(|m| Some(&m.value) == model_value.as_ref()))
             .map(|m| m.name.clone());
         let (edit_sections, rest_sections) = option_sections(&controls, &live_values);
         let effort_name = sel::thinking_label(&edit_sections);
         let name_of = |cid: Option<&str>| -> Option<String> {
             let cid = cid?;
-            projection
-                .all_tabs
-                .iter()
-                .find(|t| sel::agent_tab_selected(t, Some(cid)))
-                .map(|t| t.name.clone())
+            projection.all_tabs.iter().find(|t| sel::agent_tab_selected(t, Some(cid))).map(|t| t.name.clone())
         };
         let agent_name = name_of(ctx.current.as_deref());
         let armed_name = name_of(ctx.armed.as_deref());
@@ -517,29 +370,12 @@ impl State {
             (None, Some(name)) => format!("Agent and model. Currently {name}"),
             (None, None) => "Agent and model. Currently no agent".to_owned(),
         };
-        let pill_aria = [model_name.clone(), effort_name.clone(), Some(agent_aria)]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(". ");
-        let starred_ids = self
-            .composer
-            .selector
-            .favorites
-            .list()
-            .iter()
-            .map(sel::favorite_model_id)
-            .collect();
+        let pill_aria = [model_name.clone(), effort_name.clone(), Some(agent_aria)].into_iter().flatten().collect::<Vec<_>>().join(". ");
+        let starred_ids = self.composer.selector.favorites.list().iter().map(sel::favorite_model_id).collect();
         let mut badges = BTreeMap::new();
         let mut not_set_up = BTreeSet::new();
         for tab in &projection.all_tabs {
-            if let Some(badge) = sel::badge_of(
-                tab,
-                &ctx.configs,
-                ctx.current.as_deref(),
-                None,
-                &BTreeSet::new(),
-            ) {
+            if let Some(badge) = sel::badge_of(tab, &ctx.configs, ctx.current.as_deref(), None, &BTreeSet::new()) {
                 badges.insert(tab.config_id.clone(), badge.to_owned());
             }
             if sel::agent_group(tab, &ctx.configs, ctx.current.as_deref()) == AgentGroup::Setup {
@@ -558,12 +394,7 @@ impl State {
             Host::Launcher(_) => None,
         };
         let empty_chat = match host {
-            Host::Chat(id) => !self
-                .chat
-                .acp
-                .messages
-                .get(id)
-                .is_some_and(|m| !m.is_empty()),
+            Host::Chat(id) => !self.chat.acp.messages.get(id).is_some_and(|m| !m.is_empty()),
             Host::Launcher(_) => true,
         };
         let disabled = self.composer_locked(host);
@@ -582,10 +413,7 @@ impl State {
             edit_sections,
             rest_sections,
             // `shouldShowSessionUsage`: the ring's own rule.
-            context_summary: self
-                .usage_view(host)
-                .filter(UsageView::shown)
-                .map(|u| u.summary()),
+            context_summary: self.usage_view(host).filter(UsageView::shown).map(|u| u.summary()),
             capabilities,
             pinned_name: model_name.unwrap_or_default(),
             starred_ids,
@@ -624,19 +452,11 @@ pub(crate) fn option_sections(
         .and_then(|id| live.get(id).cloned());
     // A pending Fast mode pick wins over the advertised value, as the Thinking control reads it.
     let fast_value = controls.fast_mode.as_ref().and_then(|f| {
-        f.get("id")
-            .and_then(Value::as_str)
-            .and_then(|id| live.get(id).cloned())
-            .or_else(|| sel::stored_config_value(f))
+        f.get("id").and_then(Value::as_str).and_then(|id| live.get(id).cloned()).or_else(|| sel::stored_config_value(f))
     });
-    let fast_on = controls
-        .fast_mode
-        .as_ref()
-        .is_some_and(|f| sel::is_fast_mode_enabled(f, fast_value.as_deref()));
-    let has_toggle = controls
-        .fast_mode
-        .as_ref()
-        .is_some_and(|f| sel::opposite_fast_mode_value(f, fast_value.as_deref()).is_some());
+    let fast_on = controls.fast_mode.as_ref().is_some_and(|f| sel::is_fast_mode_enabled(f, fast_value.as_deref()));
+    let has_toggle =
+        controls.fast_mode.as_ref().is_some_and(|f| sel::opposite_fast_mode_value(f, fast_value.as_deref()).is_some());
     let edit = sel::edit_sections(
         controls.thought_level.as_ref(),
         effort.as_deref(),
@@ -659,18 +479,11 @@ pub(crate) fn tab_in(projection: &PanelProjection, config_id: &str) -> Option<Ag
         .all_tabs
         .iter()
         .find(|t| t.config_id == config_id)
-        .or_else(|| {
-            projection
-                .all_tabs
-                .iter()
-                .find(|t| sel::agent_tab_selected(t, Some(config_id)))
-        })
+        .or_else(|| projection.all_tabs.iter().find(|t| sel::agent_tab_selected(t, Some(config_id))))
         .cloned()
 }
 
 /// Whether a catalog came from a config option (its id is the option a pick sets).
 pub(crate) fn model_config_id(catalog: Option<&ModelCatalog>) -> Option<String> {
-    catalog
-        .filter(|c| c.source == CatalogSource::Config)
-        .map(|c| c.id.clone())
+    catalog.filter(|c| c.source == CatalogSource::Config).map(|c| c.id.clone())
 }

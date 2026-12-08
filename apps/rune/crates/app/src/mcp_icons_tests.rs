@@ -19,14 +19,8 @@ fn a_tool_server_matches_one_configured_server() {
         ("h".into(), None),
     ]);
     let servers = [("w", "Wonder"), ("h", "Helipod")];
-    assert_eq!(
-        uri_for(&servers, &icons, "wonder"),
-        Some("data:image/png;base64,QQ")
-    );
-    assert_eq!(
-        uri_for(&servers, &icons, "Wonder"),
-        Some("data:image/png;base64,QQ")
-    );
+    assert_eq!(uri_for(&servers, &icons, "wonder"), Some("data:image/png;base64,QQ"));
+    assert_eq!(uri_for(&servers, &icons, "Wonder"), Some("data:image/png;base64,QQ"));
     assert_eq!(uri_for(&servers, &icons, "Helipod"), None);
     assert_eq!(uri_for(&servers, &icons, "missing"), None);
 }
@@ -66,10 +60,7 @@ fn the_request_carries_no_headers_and_echoes_server_info() {
     assert_eq!(body["servers"][0]["id"], "lin");
     assert_eq!(body["servers"][0]["type"], "http");
     assert_eq!(body["servers"][0]["catalogName"], "io.linear/mcp");
-    assert_eq!(
-        body["servers"][0]["serverInfo"]["websiteUrl"],
-        "https://linear.app"
-    );
+    assert_eq!(body["servers"][0]["serverInfo"]["websiteUrl"], "https://linear.app");
     assert!(body["servers"][0].get("url").is_some());
 }
 
@@ -84,10 +75,7 @@ fn a_failed_ask_waits_before_it_retries() {
     assert!(icons.fingerprint.is_empty());
     assert!(!icons.due(list, 14.0), "the same list waits out the retry");
     assert_eq!(icons.next_retry(), Some(15.0));
-    assert!(
-        icons.due(list, 15.0),
-        "five seconds later the list is asked again"
-    );
+    assert!(icons.due(list, 15.0), "five seconds later the list is asked again");
     assert!(icons.due("other", 11.0), "a different list does not wait");
 }
 
@@ -100,10 +88,7 @@ fn a_reply_keeps_a_miss_as_none() {
         }
     });
     let icons = parsed(&data).unwrap();
-    assert_eq!(
-        icons.get("lin").and_then(|u| u.as_deref()),
-        Some("data:image/png;base64,QQ")
-    );
+    assert_eq!(icons.get("lin").and_then(|u| u.as_deref()), Some("data:image/png;base64,QQ"));
     assert_eq!(icons.get("local"), Some(&None));
     assert!(parsed(&json!({})).is_none());
 }

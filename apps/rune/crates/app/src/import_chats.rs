@@ -50,9 +50,7 @@ impl State {
     /// The working copy an import reads: the active project's worktree pick, else its
     /// folder. None without an open project or folder.
     pub(crate) fn import_target(&self) -> Option<(String, String)> {
-        let project = self
-            .active_project()
-            .filter(|p| p.is_archived != Some(true))?;
+        let project = self.active_project().filter(|p| p.is_archived != Some(true))?;
         let cwd = match self.launch_checkout(&project.id) {
             Ok(crate::worktree_launch::Checkout::Existing { path, .. }) => path,
             _ => project.path.clone().unwrap_or_default(),
@@ -62,28 +60,18 @@ impl State {
 
     /// The configured agents, as `(id, name)`.
     pub(crate) fn import_configs(&self) -> Vec<(String, String)> {
-        self.composer
-            .agents
-            .iter()
-            .map(|a| (a.id.clone(), a.name.clone()))
-            .collect()
+        self.composer.agents.iter().map(|a| (a.id.clone(), a.name.clone())).collect()
     }
 
     /// The agent the dialog reads.
     pub(crate) fn import_config_id(&self) -> Option<String> {
         let picked = self.import_ui.chats.picked_config.as_deref();
-        rules::config_id(
-            &self.import_configs(),
-            picked,
-            self.composer.picked.as_deref(),
-        )
+        rules::config_id(&self.import_configs(), picked, self.composer.picked.as_deref())
     }
 
     /// Opens the dialog on the active working copy and lists its chats.
     pub fn open_import_chats(&mut self) {
-        let Some((cwd, project)) = self.import_target() else {
-            return;
-        };
+        let Some((cwd, project)) = self.import_target() else { return };
         log::info!("[rail] chat import started for project {project}");
         self.overlays.open(IMPORT_CHATS);
         let token = self.import_ui.chats.open(&cwd, &project);
@@ -92,27 +80,14 @@ impl State {
 
     /// Asks the store for the importable sessions under listing `token`.
     fn import_list(&mut self, token: u64) {
-        let Some(config) = self.import_config_id() else {
-            return;
-        };
+        let Some(config) = self.import_config_id() else { return };
         self.import_ui.listed_config = Some(config.clone());
         let request = self.import_request(Request::List(token));
         // The store tells an importable session from a known one by its chat index, which
         // here holds only the chats this client opened: the rail's chats go along apart.
-        let known = self
-            .chats
-            .list
-            .iter()
-            .map(|c| c.session_id.clone())
-            .collect();
+        let known = self.chats.list.iter().map(|c| c.session_id.clone()).collect();
         let chats = &self.import_ui.chats;
-        let event = Event::ListImportableSessions(
-            config,
-            chats.cwd.clone(),
-            Some(chats.project_id.clone()),
-            request,
-            known,
-        );
+        let event = Event::ListImportableSessions(config, chats.cwd.clone(), Some(chats.project_id.clone()), request, known);
         self.acp_step(event);
     }
 
@@ -145,11 +120,8 @@ impl State {
     /// The Agent select picked the `index`-th agent.
     pub fn import_pick_agent(&mut self, index: usize) {
         self.close(AGENT_SELECT);
-        let Some((id, _)) = self.import_configs().into_iter().nth(index) else {
-            return;
-        };
-        if self.import_ui.chats.importing || self.import_config_id().as_deref() == Some(id.as_str())
-        {
+        let Some((id, _)) = self.import_configs().into_iter().nth(index) else { return };
+        if self.import_ui.chats.importing || self.import_config_id().as_deref() == Some(id.as_str()) {
             return;
         }
         let token = self.import_ui.chats.pick_config(&id);
@@ -164,21 +136,13 @@ impl State {
 
     /// Imports the chosen chats.
     pub fn import_start(&mut self) {
-        let Some((agent_id, sessions)) = self.import_ui.chats.start_import() else {
-            return;
-        };
+        let Some((agent_id, sessions)) = self.import_ui.chats.start_import() else { return };
         let run = self.import_ui.seq + 1;
         let request = self.import_request(Request::Import(run));
         self.import_ui.run = Some(run);
         let chats = &self.import_ui.chats;
         let project_id = Some(chats.project_id.clone()).filter(|p| !p.is_empty());
-        let import = ImportRequest {
-            agent_id,
-            cwd: chats.cwd.clone(),
-            project_id,
-            sessions,
-            request,
-        };
+        let import = ImportRequest { agent_id, cwd: chats.cwd.clone(), project_id, sessions, request };
         self.acp_step(Event::ImportAgentSessions(import));
     }
 
@@ -228,30 +192,17 @@ impl State {
             self.import_closed();
         }
         match effect {
-            Effect::ActionResolved { request, value } if is_import_request(request) => {
-                self.import_answered(request, Ok(value))
-            }
-            Effect::ActionRejected {
-                message,
-                request: Some(request),
-            } if is_import_request(request) => {
+            Effect::ActionResolved { request, value } if is_import_request(request) => self.import_answered(request, Ok(value)),
+            Effect::ActionRejected { message, request: Some(request) } if is_import_request(request) => {
                 self.import_answered(request, Err(message));
             }
-            Effect::ImportProgress {
-                request,
-                done,
-                outcome,
-            } => {
+            Effect::ImportProgress { request, done, outcome } => {
                 if self.current_run(request).is_some() {
                     self.import_ui.chats.progressed(done, &outcome);
                 }
             }
             Effect::RefreshSessionIndex { .. } => {
-                self.call(
-                    WsRequestType::ListPersistedSessions,
-                    json!({}),
-                    Pending::IndexReload(Box::new(effect)),
-                );
+                self.call(WsRequestType::ListPersistedSessions, json!({}), Pending::IndexReload(Box::new(effect)));
             }
             other => return Some(other),
         }
@@ -264,9 +215,7 @@ impl State {
                 if let Err(message) = &result {
                     log::warn!("[import] listing agent sessions failed: {message}");
                 }
-                self.import_ui
-                    .chats
-                    .listed(token, result.as_ref().map_err(String::as_str));
+                self.import_ui.chats.listed(token, result.as_ref().map_err(String::as_str));
             }
             Some(Request::Import(run)) if self.import_ui.run != Some(run) => {
                 log::info!("[import] dropped the answer of an earlier import run");
@@ -278,12 +227,7 @@ impl State {
                     log::warn!("[import] import run failed: {message}");
                 }
                 if done.imported > 0 {
-                    self.toasts.push(
-                        self.now,
-                        ui::overlay::ToastKind::Success,
-                        rules::imported_toast(done.imported),
-                        None,
-                    );
+                    self.toasts.push(self.now, ui::overlay::ToastKind::Success, rules::imported_toast(done.imported), None);
                 }
                 for (_, message) in &done.failures {
                     log::warn!("[import] importing an agent session failed: {message}");
@@ -300,20 +244,11 @@ impl State {
     }
 
     /// The chat list an index reload read: the rail takes it, and the store merges it.
-    pub(crate) fn index_reloaded(
-        &mut self,
-        effect: Effect,
-        result: Result<Option<Value>, WsError>,
-    ) {
+    pub(crate) fn index_reloaded(&mut self, effect: Effect, result: Result<Option<Value>, WsError>) {
         match result {
             Ok(reply) => {
                 let rows = reply.clone().unwrap_or(json!([]));
-                let entries = rows
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(model::acp::index_entry_from_summary)
-                    .collect();
+                let entries = rows.as_array().into_iter().flatten().filter_map(model::acp::index_entry_from_summary).collect();
                 self.chats_listed(Ok(reply));
                 self.acp_step(Event::SessionIndexReloaded(effect, entries));
             }

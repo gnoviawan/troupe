@@ -64,10 +64,7 @@ pub(crate) fn is_web(s: &State) -> bool {
 
 /// The version this build names: the desktop's stamped version, or the crate's.
 pub(crate) fn build_version() -> &'static str {
-    BUILD_VERSION
-        .get()
-        .copied()
-        .unwrap_or(env!("CARGO_PKG_VERSION"))
+    BUILD_VERSION.get().copied().unwrap_or(env!("CARGO_PKG_VERSION"))
 }
 
 /// The file manager's name (`FOLDER_LABEL`).
@@ -82,18 +79,13 @@ fn folder_label() -> &'static str {
 }
 
 fn small(t: &'static Tokens, words: &str, key: &str) -> El {
-    Button::new(words)
-        .variant(ButtonVariant::Secondary)
-        .size(ButtonSize::Xs)
-        .build(t)
-        .key(key.to_owned())
+    Button::new(words).variant(ButtonVariant::Secondary).size(ButtonSize::Xs).build(t).key(key.to_owned())
 }
 
 /// About's Experimental group (React's `ExperimentalGroup`), on a Rune the classic app opened.
 fn experimental(t: &'static Tokens) -> Option<El> {
     let switch_back = *SWITCH_BACK.get()?;
-    let button = small(t, "Switch back", "switch-back-button")
-        .on_press_tx(move |s: &mut State, tx: &mut Tx| switch_back(s, tx));
+    let button = small(t, "Switch back", "switch-back-button").on_press_tx(move |s: &mut State, tx: &mut Tx| switch_back(s, tx));
     let row = setting(
         t,
         "switch-back",
@@ -120,11 +112,7 @@ pub(crate) fn mark(t: &Tokens) -> El {
         .radius(8.0)
         .fill(c.foreground)
         .center()
-        .child(
-            icon(&ui::shell::TROUPE_MARK, 22.0)
-                .color(c.background)
-                .a11y_hidden(),
-        )
+        .child(icon(&ui::shell::TROUPE_MARK, 22.0).color(c.background).a11y_hidden())
 }
 
 /// The desktop's `VersionCard` without an updater: the mark, "Troupe" and the build's version.
@@ -140,17 +128,8 @@ fn version_card(t: &'static Tokens) -> El {
             row()
                 .gap(6.0)
                 .items_end()
-                .child(
-                    text("Troupe")
-                        .font(sans(14.0, 500.0, 20.0))
-                        .color(c.foreground),
-                )
-                .child(
-                    text(version.clone())
-                        .key("app-version")
-                        .font(mono(12.0, 400.0, 16.0))
-                        .color(c.secondary_foreground),
-                ),
+                .child(text("Troupe").font(sans(14.0, 500.0, 20.0)).color(c.foreground))
+                .child(text(version.clone()).key("app-version").font(mono(12.0, 400.0, 16.0)).color(c.secondary_foreground)),
         )
         .child(
             text("Automatic updates are not available in this build yet.")
@@ -168,14 +147,7 @@ fn version_card(t: &'static Tokens) -> El {
         .items_center()
         .child(mark)
         .child(words);
-    described(
-        t,
-        "version",
-        "Version",
-        "Current build and update status.",
-        vec![],
-        vec![card(t, "version-card", vec![row])],
-    )
+    described(t, "version", "Version", "Current build and update status.", vec![], vec![card(t, "version-card", vec![row])])
 }
 
 /// The web client's Version group: the server's build.
@@ -191,14 +163,7 @@ fn server_version(s: &State, t: &'static Tokens) -> El {
         "The web client is served by the termul-server and updates together with it. Reload the page after the server updates.",
         None,
     );
-    described(
-        t,
-        "version",
-        "Version",
-        "Current server build.",
-        vec![],
-        vec![card(t, "version-card", vec![version])],
-    )
+    described(t, "version", "Version", "Current server build.", vec![], vec![card(t, "version-card", vec![version])])
 }
 
 /// `LogsGroup`: Report a bug, and the application log.
@@ -208,11 +173,7 @@ fn logs(s: &State, t: &'static Tokens, web: bool, layer: &mut Vec<El>) -> El {
         "report-bug",
         "Report a bug",
         "File an issue with a redacted diagnostics bundle.",
-        Some(
-            small(t, "Report", "report-bug-button")
-                .label("Report a bug")
-                .on_press(|s: &mut State| s.open_bug_report()),
-        ),
+        Some(small(t, "Report", "report-bug-button").label("Report a bug").on_press(|s: &mut State| s.open_bug_report())),
     );
     let desktop = LOG_ACTIONS.get().copied().filter(|_| !web);
     let copy = small(t, "Copy", "copy-log-button")
@@ -236,18 +197,14 @@ fn logs(s: &State, t: &'static Tokens, web: bool, layer: &mut Vec<El>) -> El {
             .placement(Placement::BottomEnd)
             .open(s.overlays.is_open(EXPORT_MENU))
             .on_close(|s: &mut State| s.close(EXPORT_MENU))
-            .item(
-                MenuItem::new("Save as…").on_select_tx(move |s: &mut State, tx: &mut Tx| {
-                    s.close(EXPORT_MENU);
-                    (actions.save_as)(s, tx);
-                }),
-            )
-            .item(MenuItem::new("Save to Downloads").on_select_tx(
-                move |s: &mut State, tx: &mut Tx| {
-                    s.close(EXPORT_MENU);
-                    (actions.save_to_downloads)(s, tx);
-                },
-            ))
+            .item(MenuItem::new("Save as…").on_select_tx(move |s: &mut State, tx: &mut Tx| {
+                s.close(EXPORT_MENU);
+                (actions.save_as)(s, tx);
+            }))
+            .item(MenuItem::new("Save to Downloads").on_select_tx(move |s: &mut State, tx: &mut Tx| {
+                s.close(EXPORT_MENU);
+                (actions.save_to_downloads)(s, tx);
+            }))
             .build(t, layer, trigger);
         let reveal = Button::new(folder_label())
             .variant(ButtonVariant::Secondary)
@@ -259,30 +216,13 @@ fn logs(s: &State, t: &'static Tokens, web: bool, layer: &mut Vec<El>) -> El {
             .on_press_tx(move |s: &mut State, tx: &mut Tx| (actions.reveal)(s, tx));
         controls = controls.child(export).child(reveal);
     }
-    let description = if web {
-        "Copy the log. It lives on the server host."
-    } else {
-        "Copy the log, save a copy, or open the folder that holds it."
-    };
-    let log = setting(
-        t,
-        "application-log",
-        "Application log",
-        description,
-        Some(controls),
-    );
+    let description = if web { "Copy the log. It lives on the server host." } else { "Copy the log, save a copy, or open the folder that holds it." };
+    let log = setting(t, "application-log", "Application log", description, Some(controls));
     let mut content = vec![card(t, "logs-card", vec![report, log])];
     if web {
         content.push(notice(t, "logs-notice", "Logs live on the server host. Export and the log folder are available in the desktop app."));
     }
-    described(
-        t,
-        "logs",
-        "Logs and bug reports",
-        "Diagnostics for troubleshooting issues.",
-        vec![],
-        content,
-    )
+    described(t, "logs", "Logs and bug reports", "Diagnostics for troubleshooting issues.", vec![], content)
 }
 
 fn reset(t: &'static Tokens) -> El {
@@ -316,14 +256,7 @@ fn reset(t: &'static Tokens) -> El {
                 .key("reset-settings")
                 .on_press(|s: &mut State| s.overlays.open(RESET_ALL)),
         );
-    described(
-        t,
-        "reset",
-        "Reset",
-        "Restore all preferences and shortcuts to defaults.",
-        vec![],
-        vec![card(t, "reset-card", vec![reset])],
-    )
+    described(t, "reset", "Reset", "Restore all preferences and shortcuts to defaults.", vec![], vec![card(t, "reset-card", vec![reset])])
 }
 
 pub fn about(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Vec<El> {
@@ -346,13 +279,9 @@ pub fn about(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) ->
             }
         }
         // The classic app's way back when it opened this Rune, otherwise the client switch's.
-        out.extend(experimental(t).or_else(|| {
-            crate::client_switch::OFFERED.then(|| crate::client_switch::about_group(s, t))
-        }));
+        out.extend(experimental(t).or_else(|| crate::client_switch::OFFERED.then(|| crate::client_switch::about_group(s, t))));
     }
-    if !web {
-        out.push(crate::settings_tunnel::view(s, t, phone, layer));
-    }
+    if !web { out.push(crate::settings_tunnel::view(s, t, phone, layer)); }
     out.push(logs(s, t, web, layer));
     out.push(reset(t));
     out

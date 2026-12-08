@@ -336,9 +336,7 @@ fn output(t: &'static Tokens, step: &Step, open: bool, phone: bool) -> El {
                 .border(1.0, c.border)
                 .fill(c.background)
                 .child(content)
-                .scroll(rune::ScrollSpec {
-                    stick_bottom: false,
-                }),
+                .scroll(rune::ScrollSpec { stick_bottom: false }),
         );
     }
     section

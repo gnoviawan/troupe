@@ -258,9 +258,7 @@ impl State {
         }
         // Write admission can change while a code is live. The selector follows the new access;
         // the old code must not stay copyable.
-        if self.about.pairing.minted.is_some()
-            && self.about.pairing.minted != Some(effective_access(self))
-        {
+        if self.about.pairing.minted.is_some() && self.about.pairing.minted != Some(effective_access(self)) {
             self.ensure_pairing();
             return true;
         }

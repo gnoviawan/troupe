@@ -36,9 +36,7 @@ pub enum Ask {
     Validate,
     Apply,
     /// `GET /projects` with a token: the boot probe, or a submitted token's check.
-    Projects {
-        submitted: bool,
-    },
+    Projects { submitted: bool },
     /// The restarted server answered its new `/health`.
     Restarted,
 }
@@ -128,11 +126,7 @@ type Inbox = std::sync::Arc<std::sync::Mutex<Vec<Reply>>>;
 fn field_error(errors: &Value) -> std::collections::BTreeMap<String, String> {
     errors
         .as_object()
-        .map(|o| {
-            o.iter()
-                .filter_map(|(k, v)| v.as_str().map(|m| (k.clone(), m.to_owned())))
-                .collect()
-        })
+        .map(|o| o.iter().filter_map(|(k, v)| v.as_str().map(|m| (k.clone(), m.to_owned()))).collect())
         .unwrap_or_default()
 }
 
@@ -179,13 +173,7 @@ impl State {
         }
         #[cfg(test)]
         self.first_run.sent.push((ask.clone(), request.clone()));
-        page::send(
-            self.first_run.inbox.clone(),
-            self.first_run.waker.clone(),
-            config,
-            ask,
-            request,
-        );
+        page::send(self.first_run.inbox.clone(), self.first_run.waker.clone(), config, ask, request);
     }
 
     /// Runs the replies that came back and the timers that fell due; the next wake.
@@ -215,17 +203,12 @@ impl State {
             && matches!(self.first_run.auth, AuthGate::Ok | AuthGate::NetworkError)
             && matches!(&self.status, client::link::Status::Halted { code, .. } if code.eq_ignore_ascii_case("unauthorized"))
         {
-            log::warn!(
-                "[first-run] the server refused this client's token; showing the token screen"
-            );
+            log::warn!("[first-run] the server refused this client's token; showing the token screen");
             self.first_run.auth = AuthGate::Unauthorized;
         }
         self.onboarding_latch();
         self.onboarding_pick_created();
-        [self.first_run.retry_at, self.first_run.wizard.poll_at]
-            .into_iter()
-            .flatten()
-            .reduce(f64::min)
+        [self.first_run.retry_at, self.first_run.wizard.poll_at].into_iter().flatten().reduce(f64::min)
     }
 
     /// A `#token=` the URL landed on mid-session (the router took it off the URL): keep it,
@@ -254,18 +237,8 @@ impl State {
                     && let Some(applied) = self.first_run.wizard.applied.clone()
                 {
                     self.first_run.wizard.poll_at = None;
-                    let url = setup::restart_landing_url(
-                        &applied.host,
-                        applied.port,
-                        applied.token.as_deref(),
-                        &page::host(),
-                        &page::path(),
-                    );
-                    log::info!(
-                        "[first-run] the server is back on {}:{}; going there",
-                        applied.host,
-                        applied.port
-                    );
+                    let url = setup::restart_landing_url(&applied.host, applied.port, applied.token.as_deref(), &page::host(), &page::path());
+                    log::info!("[first-run] the server is back on {}:{}; going there", applied.host, applied.port);
                     page::go(&url);
                 }
             }
@@ -295,33 +268,22 @@ impl State {
     fn health_replied(&mut self, result: Result<Value, HttpError>) {
         match result {
             Ok(body) => {
-                self.first_run.remote_policy = Some(
-                    body["remotePolicy"]
-                        .as_str()
-                        .unwrap_or("unrestricted")
-                        .to_owned(),
-                );
+                self.first_run.remote_policy = Some(body["remotePolicy"].as_str().unwrap_or("unrestricted").to_owned());
                 self.coerce_remote_policy_answers();
-                let writes =
-                    if body["status"] == json!("ok") && body["allowRemoteWrites"] == json!(true) {
-                        Writes::Admitted
-                    } else {
-                        Writes::Refused
-                    };
+                let writes = if body["status"] == json!("ok") && body["allowRemoteWrites"] == json!(true) {
+                    Writes::Admitted
+                } else {
+                    Writes::Refused
+                };
                 self.set_write_admission(writes);
                 if !self.first_run.recovering {
                     if body["setupRequired"] == json!(true) {
-                        log::info!(
-                            "[first-run] /health reports setupRequired; showing the server setup wizard"
-                        );
+                        log::info!("[first-run] /health reports setupRequired; showing the server setup wizard");
                         self.first_run.gate = Gate::Setup;
                         self.load_wizard();
                     } else {
                         self.first_run.gate = Gate::Ok;
-                        self.first_run_send(
-                            Ask::Projects { submitted: false },
-                            HttpRequest::get("/projects"),
-                        );
+                        self.first_run_send(Ask::Projects { submitted: false }, HttpRequest::get("/projects"));
                     }
                 }
             }
@@ -329,10 +291,7 @@ impl State {
                 self.first_run.probes += 1;
                 let probes = self.first_run.probes;
                 if probes >= MAX_PROBES {
-                    log::warn!(
-                        "[first-run] /health failed {} times; opening the app ({e})",
-                        probes
-                    );
+                    log::warn!("[first-run] /health failed {} times; opening the app ({e})", probes);
                     self.first_run.retry_at = Some(self.now + 30.0);
                     if probes > MAX_PROBES {
                         return;
@@ -340,16 +299,10 @@ impl State {
                     self.first_run.gate = Gate::Ok;
                     self.first_run.recovering = true;
                     self.set_write_admission(Writes::TimedOut);
-                    self.first_run_send(
-                        Ask::Projects { submitted: false },
-                        HttpRequest::get("/projects"),
-                    );
+                    self.first_run_send(Ask::Projects { submitted: false }, HttpRequest::get("/projects"));
                 } else {
                     let delay = (2.0 * 2f64.powi(probes as i32 - 1)).min(16.0);
-                    log::warn!(
-                        "[first-run] /health failed (attempt {}/{MAX_PROBES}); retrying in {delay} s: {e}",
-                        probes
-                    );
+                    log::warn!("[first-run] /health failed (attempt {}/{MAX_PROBES}); retrying in {delay} s: {e}", probes);
                     self.first_run.retry_at = Some(self.now + delay);
                 }
             }
@@ -369,8 +322,7 @@ impl State {
             match verdict {
                 AuthGate::Ok => {
                     log::info!("[first-run] the server accepted the entered token");
-                    if let (Some(config), Some(token)) = (f.config.as_mut(), f.pending_token.take())
-                    {
+                    if let (Some(config), Some(token)) = (f.config.as_mut(), f.pending_token.take()) {
                         config.token = Some(token);
                     }
                     f.token_error = None;
@@ -387,9 +339,7 @@ impl State {
         }
         f.auth = verdict;
         match verdict {
-            AuthGate::Unauthorized => log::info!(
-                "[first-run] the server refused the boot probe; showing the token screen"
-            ),
+            AuthGate::Unauthorized => log::info!("[first-run] the server refused the boot probe; showing the token screen"),
             _ => {
                 if verdict == AuthGate::NetworkError {
                     log::info!("[first-run] the boot probe failed; connecting anyway");
@@ -405,17 +355,13 @@ impl State {
             && self.host.is_some()
             && matches!(
                 self.status,
-                client::link::Status::Connecting
-                    | client::link::Status::Live
-                    | client::link::Status::Reconnecting { .. }
+                client::link::Status::Connecting | client::link::Status::Live | client::link::Status::Reconnecting { .. }
             )
     }
 
     /// Starts the link with the token the gates settled on.
     fn first_run_connect(&mut self) {
-        let (Some(config), Some(wake)) =
-            (self.first_run.config.clone(), self.first_run.waker.clone())
-        else {
+        let (Some(config), Some(wake)) = (self.first_run.config.clone(), self.first_run.waker.clone()) else {
             return;
         };
         if self.first_run_link_active(&config) {
@@ -427,10 +373,7 @@ impl State {
         {
             self.first_run.connect_attempts += 1;
         }
-        self.terms.host = Some(crate::term_host::TermHost::connect(
-            config.clone(),
-            wake.clone(),
-        ));
+        self.terms.host = Some(crate::term_host::TermHost::connect(config.clone(), wake.clone()));
         let race = self.route_race_config(&config);
         self.connect(crate::Host::connect_with_race(config, wake, race));
     }
@@ -451,10 +394,7 @@ impl State {
         f.token_error = None;
         f.submitting = true;
         f.pending_token = Some(token);
-        self.first_run_send(
-            Ask::Projects { submitted: true },
-            HttpRequest::get("/projects"),
-        );
+        self.first_run_send(Ask::Projects { submitted: true }, HttpRequest::get("/projects"));
     }
 
     /// The wizard's load and its Try again.
@@ -510,9 +450,7 @@ impl State {
     }
 
     pub(crate) fn wizard_set_host(&mut self, value: &str) {
-        if !self.remote_controls_allowed() {
-            return;
-        }
+        if !self.remote_controls_allowed() { return; }
         if let Some(a) = self.first_run.wizard.answers.as_mut() {
             a.set_host(value);
         }
@@ -528,9 +466,7 @@ impl State {
     }
 
     pub(crate) fn wizard_toggle_remote(&mut self) {
-        if !self.remote_writes_allowed() {
-            return;
-        }
+        if !self.remote_writes_allowed() { return; }
         if let Some(a) = self.first_run.wizard.answers.as_mut() {
             a.allow_remote_writes = !a.allow_remote_writes;
         }
@@ -542,9 +478,7 @@ impl State {
         if self.first_run.wizard.submitting {
             return;
         }
-        let Some(answers) = self.wizard_answers() else {
-            return;
-        };
+        let Some(answers) = self.wizard_answers() else { return };
         let w = &mut self.first_run.wizard;
         w.form_error = None;
         if let Some(error) = answers.port_error() {
@@ -553,15 +487,7 @@ impl State {
         }
         w.submitting = true;
         let body = answers.to_request();
-        self.first_run_send(
-            Ask::Validate,
-            HttpRequest {
-                method: Method::Post,
-                path: "/setup/validate".into(),
-                body: Some(body),
-                command_id: None,
-            },
-        );
+        self.first_run_send(Ask::Validate, HttpRequest { method: Method::Post, path: "/setup/validate".into(), body: Some(body), command_id: None });
     }
 
     fn validate_replied(&mut self, result: Result<Value, HttpError>) {
@@ -569,8 +495,7 @@ impl State {
         match result {
             Err(_) => {
                 w.submitting = false;
-                w.form_error =
-                    Some("Could not reach the server. Check the connection and try again.".into());
+                w.form_error = Some("Could not reach the server. Check the connection and try again.".into());
             }
             Ok(verdict) if verdict["ok"] != json!(true) => {
                 w.submitting = false;
@@ -578,15 +503,7 @@ impl State {
             }
             Ok(_) => {
                 let body = self.wizard_answers().map(|a| a.to_request());
-                self.first_run_send(
-                    Ask::Apply,
-                    HttpRequest {
-                        method: Method::Post,
-                        path: "/setup/apply".into(),
-                        body,
-                        command_id: None,
-                    },
-                );
+                self.first_run_send(Ask::Apply, HttpRequest { method: Method::Post, path: "/setup/apply".into(), body, command_id: None });
             }
         }
     }
@@ -607,15 +524,9 @@ impl State {
                         String::new()
                     }
                 };
-                w.form_error = Some(if message.is_empty() {
-                    "The server rejected these settings. Try again.".into()
-                } else {
-                    message
-                });
+                w.form_error = Some(if message.is_empty() { "The server rejected these settings. Try again.".into() } else { message });
             }
-            Ok(reply) if reply["ok"] == json!(false) => {
-                w.errors = field_error(&reply["fieldErrors"])
-            }
+            Ok(reply) if reply["ok"] == json!(false) => w.errors = field_error(&reply["fieldErrors"]),
             Ok(reply) => {
                 let applied = Applied {
                     host: reply["host"].as_str().unwrap_or(setup::LOOPBACK).to_owned(),
@@ -626,11 +537,7 @@ impl State {
                     "[first-run] server setup applied; restarting on {}:{} (web auth token {})",
                     applied.host,
                     applied.port,
-                    if applied.token.is_some() {
-                        "issued"
-                    } else {
-                        "not issued"
-                    }
+                    if applied.token.is_some() { "issued" } else { "not issued" }
                 );
                 w.applied = Some(applied);
                 w.poll_at = Some(now + RESTART_FIRST_S);
@@ -647,18 +554,10 @@ impl State {
             model::settings::HostRead::Missing => HostRead::Missing,
             model::settings::HostRead::Failed => HostRead::Failed,
         };
-        let writes = if self.first_run.gate == Gate::Off {
-            Writes::Admitted
-        } else {
-            self.first_run.writes
-        };
+        let writes = if self.first_run.gate == Gate::Off { Writes::Admitted } else { self.first_run.writes };
         Facts {
             host_read,
-            completed_at: self
-                .settings
-                .get("onboardingCompletedAt")
-                .as_str()
-                .map(str::to_owned),
+            completed_at: self.settings.get("onboardingCompletedAt").as_str().map(str::to_owned),
             projects_loaded: self.projects.store.is_loaded,
             project_count: self.projects.store.projects.len(),
             writes,
@@ -669,14 +568,7 @@ impl State {
         if self.first_run.latched.is_none() && self.status == client::link::Status::Live {
             let live = setup::decide(&self.onboarding_facts());
             if live != Decision::Pending {
-                log::info!(
-                    "[onboarding] first run {}",
-                    if live == Decision::Show {
-                        "shows"
-                    } else {
-                        "skipped"
-                    }
-                );
+                log::info!("[onboarding] first run {}", if live == Decision::Show { "shows" } else { "skipped" });
                 self.first_run.latched = Some(live);
             }
         }
@@ -689,38 +581,19 @@ impl State {
 
     pub(crate) fn onboarding_step(&mut self, step: usize) {
         self.first_run.step = step.min(setup::STEPS.len() - 1);
-        log::info!(
-            "[onboarding] Step {} ({})",
-            self.first_run.step + 1,
-            setup::STEPS[self.first_run.step]
-        );
+        log::info!("[onboarding] Step {} ({})", self.first_run.step + 1, setup::STEPS[self.first_run.step]);
     }
 
     /// The project step's two choices open the new project modal over onboarding.
     pub(crate) fn onboarding_new_project(&mut self) {
-        self.first_run.known_projects = Some(
-            self.projects
-                .store
-                .projects
-                .iter()
-                .map(|p| p.id.clone())
-                .collect(),
-        );
+        self.first_run.known_projects = Some(self.projects.store.projects.iter().map(|p| p.id.clone()).collect());
         self.overlays.open(crate::rail::NEW_PROJECT);
     }
 
     /// A project the modal created shows up in the registry: it is the step's pick.
     fn onboarding_pick_created(&mut self) {
-        let Some(known) = &self.first_run.known_projects else {
-            return;
-        };
-        if let Some(new) = self
-            .projects
-            .store
-            .projects
-            .iter()
-            .find(|p| !known.contains(&p.id))
-        {
+        let Some(known) = &self.first_run.known_projects else { return };
+        if let Some(new) = self.projects.store.projects.iter().find(|p| !known.contains(&p.id)) {
             log::info!("[onboarding] Project created");
             self.first_run.project = Some(new.id.clone());
             self.first_run.known_projects = None;
@@ -733,22 +606,14 @@ impl State {
             return;
         }
         self.first_run.landing = true;
-        self.set_setting(
-            "onboardingCompletedAt",
-            json!(model::snapshots::iso(crate::editor_host::epoch_ms())),
-        );
+        self.set_setting("onboardingCompletedAt", json!(model::snapshots::iso(crate::editor_host::epoch_ms())));
         self.first_run.latched = Some(Decision::Skip);
         let landing = setup::landing(self.first_run.agent.as_deref(), project_id.as_deref());
-        log::info!(
-            "[onboarding] Completed: landing={landing:?} agent={}",
-            self.first_run.agent.as_deref().unwrap_or("none")
-        );
+        log::info!("[onboarding] Completed: landing={landing:?} agent={}", self.first_run.agent.as_deref().unwrap_or("none"));
         // `landOnboarding`: a project lands on its New chat launcher, an agent without one on the
         // quick chat launcher. Neither starts an agent before Send (#2052).
         match landing {
-            setup::Landing::Launcher { project_id } => {
-                self.open_new_chat(Some(&project_id), None, "onboarding")
-            }
+            setup::Landing::Launcher { project_id } => self.open_new_chat(Some(&project_id), None, "onboarding"),
             setup::Landing::QuickChat => self.open_new_quick_chat("onboarding"),
             setup::Landing::Workspace => {}
         }
@@ -773,34 +638,23 @@ mod page {
             .trim_start_matches('?')
             .split('&')
             .find_map(|pair| pair.strip_prefix("setup="))
-            .map(|v| {
-                js_sys::decode_uri_component(v)
-                    .ok()
-                    .and_then(|s| s.as_string())
-                    .unwrap_or_else(|| v.to_owned())
-            })
+            .map(|v| js_sys::decode_uri_component(v).ok().and_then(|s| s.as_string()).unwrap_or_else(|| v.to_owned()))
             .filter(|v| !v.is_empty())
     }
 
     pub fn save_token(token: &str) {
-        let saved = window()
-            .and_then(|w| w.local_storage().ok().flatten())
-            .is_some_and(|s| s.set_item(TOKEN_KEY, token).is_ok());
+        let saved = window().and_then(|w| w.local_storage().ok().flatten()).is_some_and(|s| s.set_item(TOKEN_KEY, token).is_ok());
         if !saved {
             log::warn!("[first-run] could not keep the access token in this browser");
         }
     }
 
     pub fn host() -> String {
-        window()
-            .and_then(|w| w.location().hostname().ok())
-            .unwrap_or_default()
+        window().and_then(|w| w.location().hostname().ok()).unwrap_or_default()
     }
 
     pub fn path() -> String {
-        window()
-            .and_then(|w| w.location().pathname().ok())
-            .unwrap_or_else(|| "/".into())
+        window().and_then(|w| w.location().pathname().ok()).unwrap_or_else(|| "/".into())
     }
 
     pub fn go(url: &str) {
@@ -816,10 +670,7 @@ mod page {
                 // answer at all means the server is up.
                 Ask::Health => client::web::http_get_bytes(&config, "/health")
                     .await
-                    .and_then(|b| {
-                        serde_json::from_slice(&b)
-                            .map_err(|e| client::http::HttpError::Network(e.to_string()))
-                    }),
+                    .and_then(|b| serde_json::from_slice(&b).map_err(|e| client::http::HttpError::Network(e.to_string()))),
                 Ask::Restarted => ping(&format!("{}/health", config.base_url)).await,
                 _ => client::web::http_send(&config, &request).await,
             };
@@ -836,11 +687,8 @@ mod page {
         let init = web_sys::RequestInit::new();
         init.set_mode(web_sys::RequestMode::NoCors);
         let request = web_sys::Request::new_with_str_and_init(url, &init).map_err(failed)?;
-        let window =
-            window().ok_or_else(|| client::http::HttpError::Network("no window".into()))?;
-        let reply = wasm_bindgen_futures::JsFuture::from(window.fetch_with_request(&request))
-            .await
-            .map_err(failed)?;
+        let window = window().ok_or_else(|| client::http::HttpError::Network("no window".into()))?;
+        let reply = wasm_bindgen_futures::JsFuture::from(window.fetch_with_request(&request)).await.map_err(failed)?;
         reply.dyn_into::<web_sys::Response>().map_err(failed)?;
         Ok(serde_json::Value::Null)
     }
@@ -870,18 +718,12 @@ mod page {
     }
 
     pub fn go(url: &str) {
-        log::info!(
-            "[first-run] would go to {}",
-            url.split('#').next().unwrap_or_default()
-        );
+        log::info!("[first-run] would go to {}", url.split('#').next().unwrap_or_default());
     }
 
     pub fn send(_: Inbox, _: Option<Waker>, _: Config, _: Ask, _: HttpRequest) {}
 
     pub fn drain(inbox: &Inbox) -> Vec<Reply> {
-        inbox
-            .lock()
-            .map(|mut i| std::mem::take(&mut *i))
-            .unwrap_or_default()
+        inbox.lock().map(|mut i| std::mem::take(&mut *i)).unwrap_or_default()
     }
 }

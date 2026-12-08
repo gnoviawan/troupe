@@ -13,13 +13,7 @@ fn open_collects_and_submit_needs_a_title_then_sends_the_previewed_markdown() {
     let mut s = State::default();
     s.open_bug_report();
     assert!(s.overlays.is_open(KEY));
-    assert_eq!(
-        s.bug
-            .sent
-            .last()
-            .map(|(step, r)| (step.clone(), r.path.clone())),
-        Some((Step::Collect(1), "/log/diagnostics".to_owned()))
-    );
+    assert_eq!(s.bug.sent.last().map(|(step, r)| (step.clone(), r.path.clone())), Some((Step::Collect(1), "/log/diagnostics".to_owned())));
     s.submit_bug_report();
     assert_eq!(s.bug.field_error, Some("Give the report a short title."));
     s.bug_report_fetched(Step::Collect(1), Ok(context()));
@@ -27,10 +21,7 @@ fn open_collects_and_submit_needs_a_title_then_sends_the_previewed_markdown() {
     s.bug.title = rune::TextEdit::new(" Crash ");
     s.submit_bug_report();
     let (step, request) = s.bug.sent.last().cloned().unwrap();
-    assert_eq!(
-        (step, request.path.as_str()),
-        (Step::Submit, "/log/report-bug")
-    );
+    assert_eq!((step, request.path.as_str()), (Step::Submit, "/log/report-bug"));
     let body = request.body.unwrap();
     assert_eq!(body["title"], json!("Crash"));
     assert_eq!(body["body"].as_str(), s.bug_markdown().as_deref());
@@ -44,21 +35,11 @@ fn an_unavailable_gh_keeps_the_dialog_open_and_waits_for_the_clipboard_fallback(
     s.open_bug_report();
     s.bug_report_fetched(Step::Collect(1), Err(HttpError::Network("down".into())));
     assert_eq!(s.bug.collect, Collect::Unavailable);
-    assert!(
-        s.bug_markdown()
-            .unwrap()
-            .contains("- **Troupe:** unavailable (unavailable)")
-    );
+    assert!(s.bug_markdown().unwrap().contains("- **Troupe:** unavailable (unavailable)"));
     s.bug.title = rune::TextEdit::new("Crash");
     s.submit_bug_report();
-    s.bug_report_fetched(
-        Step::Submit,
-        Ok(json!({ "kind": "unavailable", "reason": "gh CLI is not available" })),
-    );
-    assert!(
-        s.overlays.is_open(KEY),
-        "the dialog stays for the screenshots"
-    );
+    s.bug_report_fetched(Step::Submit, Ok(json!({ "kind": "unavailable", "reason": "gh CLI is not available" })));
+    assert!(s.overlays.is_open(KEY), "the dialog stays for the screenshots");
     assert!(!s.bug.submitting);
 }
 

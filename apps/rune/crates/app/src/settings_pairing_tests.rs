@@ -167,10 +167,7 @@ fn a_ready_code_shows_the_origin_and_hides_the_secret() {
         true
     });
     settle(&mut rt);
-    assert_eq!(
-        clipboard.text().as_deref().map(String::as_str),
-        Some(url.as_str())
-    );
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(url.as_str()));
     assert!(shows(&rt, "Copied"));
     assert!(!shows(&rt, secret));
 }
@@ -390,14 +387,8 @@ fn lost_write_admission_drops_the_full_control_code() {
         true
     });
     assert!(pairing_calls(&rt).len() > before);
-    assert_eq!(
-        pairing_calls(&rt).last().unwrap().1,
-        json!({ "access": "view-only" })
-    );
-    assert!(
-        rt.state.about.pairing.url.is_none(),
-        "the full-control code is no longer copyable"
-    );
+    assert_eq!(pairing_calls(&rt).last().unwrap().1, json!({ "access": "view-only" }));
+    assert!(rt.state.about.pairing.url.is_none(), "the full-control code is no longer copyable");
 }
 
 #[test]
@@ -415,8 +406,5 @@ fn reopening_about_during_a_save_still_mints_a_code() {
         pairing_calls(&rt).len() > before,
         "the card mints after the settings overlay is open"
     );
-    assert_ne!(
-        rt.state.about.pairing.status,
-        crate::settings_pairing::Status::Idle
-    );
+    assert_ne!(rt.state.about.pairing.status, crate::settings_pairing::Status::Idle);
 }
