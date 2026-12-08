@@ -256,6 +256,12 @@ impl State {
             self.ensure_pairing();
             return true;
         }
+        // Write admission can change while a code is live. The selector follows the new access;
+        // the old code must not stay copyable.
+        if self.about.pairing.minted.is_some() && self.about.pairing.minted != Some(effective_access(self)) {
+            self.ensure_pairing();
+            return true;
+        }
         let mut changed = false;
         if self.about.pairing.copied_until > 0.0 {
             if self.now >= self.about.pairing.copied_until {

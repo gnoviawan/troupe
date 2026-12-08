@@ -366,6 +366,32 @@ fn leaving_about_drops_the_pairing_secret() {
 }
 
 #[test]
+fn lost_write_admission_drops_the_full_control_code() {
+    let mut rt = open_about();
+    load(&mut rt, true);
+    let call = pairing_calls(&rt)[0].0;
+    answer(
+        &mut rt,
+        call,
+        Ok(Some(json!({
+            "url": "https://troupe.example/#pair=full&host=h&key=k",
+            "expiresAt": unix_ms() + 120_000
+        }))),
+    );
+    assert_eq!(pairing_calls(&rt)[0].1, json!({ "access": "full-control" }));
+    assert!(rt.state.about.pairing.url.is_some());
+    let before = pairing_calls(&rt).len();
+    rt.update_if(|s, tx| {
+        s.about.allow_writes = false;
+        s.about_tick(tx);
+        true
+    });
+    assert!(pairing_calls(&rt).len() > before);
+    assert_eq!(pairing_calls(&rt).last().unwrap().1, json!({ "access": "view-only" }));
+    assert!(rt.state.about.pairing.url.is_none(), "the full-control code is no longer copyable");
+}
+
+#[test]
 fn reopening_about_during_a_save_still_mints_a_code() {
     let mut rt = open_about();
     load(&mut rt, false);

@@ -180,6 +180,8 @@ impl State {
         let (origin, hostname) = page_location();
         let admits = self.first_run.writes == model::setup::Writes::Admitted;
         self.about.allow_writes = self.remote_writes_allowed() && share::link_allows_writes(&origin, &hostname, admits, config.allow_remote_writes);
+        // Admission can change the access a live code is allowed to grant.
+        self.ensure_pairing();
         // The web card asks `pairing.create` for the route. It does not keep a `#token=` share URL.
         if crate::settings_about::is_web(self) {
             return;
