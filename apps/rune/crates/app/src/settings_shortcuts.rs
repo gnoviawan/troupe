@@ -190,16 +190,25 @@ pub fn shortcuts(s: &State, t: &'static Tokens) -> Vec<El> {
         .filter(|sc| s.shortcuts.platform.desktop || sc.id != "newBrowserTab")
         .filter(|sc| query.is_empty() || sc.label.to_lowercase().contains(&query) || sc.description.to_lowercase().contains(&query))
         .collect();
-    let filter = ui::panel_field(t, &s.settings_ui.shortcut_filter, "Filter shortcuts", false)
-        .key("shortcut-filter")
-        .h(36.0)
-        .grow(1.0)
-        .on_edit(|s: &mut State| &mut s.settings_ui.shortcut_filter);
+    // `SettingsFilter` and a `size="sm"` `h-8` Reset all.
+    let filter = ui::settings::filter(
+        t,
+        "shortcut-filter",
+        &s.settings_ui.shortcut_filter,
+        "Filter shortcuts",
+        "Filter shortcuts",
+        false,
+        |e| e.on_edit(|s: &mut State| &mut s.settings_ui.shortcut_filter),
+        |e| e.on_press(|s: &mut State| s.settings_ui.shortcut_filter = rune::TextEdit::new("")),
+    )
+    .grow(1.0);
     let reset = Button::new("Reset all")
         .variant(ButtonVariant::Secondary)
+        .size(ButtonSize::Sm)
         .icon(theme::icons::named("RotateCcw").expect("bundled icon"))
         .build(t)
         .key("reset-shortcuts")
+        .h(32.0)
         .label("Reset all shortcuts")
         .on_press(|s: &mut State| s.overlays.open(RESET_SHORTCUTS));
     let mut out = vec![
@@ -211,6 +220,8 @@ pub fn shortcuts(s: &State, t: &'static Tokens) -> Vec<El> {
             .child(filter)
             .child(reset),
     ];
+    // The toolbar leads the page: the first group draws its top hairline under it.
+    ui::settings::after_lead();
     let known: Vec<&str> = SHORTCUT_GROUPS.iter().flat_map(|(_, ids)| ids.iter().copied()).collect();
     let mut groups: Vec<(&str, Vec<&Shortcut>)> = SHORTCUT_GROUPS
         .iter()

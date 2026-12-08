@@ -90,7 +90,12 @@ pub(crate) fn field(s: &State, t: &'static Tokens, phone: bool) -> El {
         .label("Search settings")
         .w_full()
         .h(side)
+        .py((side - if phone { 24.0 } else { 16.0 }) / 2.0)
         .pl(30.0)
+        // `h-7 rounded-md border-0 bg-foreground/[0.04]`: no edge, a faint wash.
+        .radius(6.0)
+        .fill(c.foreground.alpha(0.04))
+        .border(0.0, c.border)
         .on_edit(|s: &mut State| &mut s.settings_ui.search);
     if query {
         input = input.pr(side);

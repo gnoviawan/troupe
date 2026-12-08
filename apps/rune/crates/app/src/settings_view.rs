@@ -290,7 +290,8 @@ fn rail(s: &State, t: &'static Tokens, w: Window) -> El {
         );
     }
     let search = crate::settings_search::field(s, t, false);
-    let mut back = col().key("back-band").px(12.0).pb(4.0).gap(4.0).child(
+    // `flex-col gap-1 px-3`, then the search band's `md:pt-1`.
+    let mut back = col().key("back-band").px(12.0).gap(4.0).child(
         rail_row(t, "settings-back".into(), "Back to app", "ArrowLeft", false).on_press(move |s: &mut State| s.close_window(w)),
     );
     if let Some(subtitle) = subtitle(s, w) {
