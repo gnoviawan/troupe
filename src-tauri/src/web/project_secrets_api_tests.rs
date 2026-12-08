@@ -11,6 +11,8 @@ use tower::ServiceExt;
 
 use super::{RouteState, router};
 use crate::secrets::{ProjectSecretStore, SecretError};
+use crate::web::auth::principal::DevicePrincipal;
+use crate::web::auth::registry::{Access, Approval};
 use crate::web::capabilities::WriteFlags;
 
 const LOOPBACK: &str = "127.0.0.1:50000";
@@ -162,6 +164,33 @@ async fn a_bad_name_is_refused_and_a_remote_peer_cannot_read() {
     .await;
     assert_eq!(status, 403);
     assert_eq!(body["code"], "FORBIDDEN");
+}
+
+#[tokio::test]
+async fn a_view_only_device_cannot_read_a_secret() {
+    let store = Arc::new(Memory::default());
+    store
+        .map
+        .lock()
+        .unwrap()
+        .insert("project:p-1:env:TOKEN".into(), "raw-secret".into());
+    let flags = WriteFlags {
+        allow_remote_writes: true,
+        shared_live_writes_denied: false,
+    };
+    let app = app(store, flags, LAN);
+    let mut request = Request::builder()
+        .method(Method::GET)
+        .uri("/host/project-secrets?projectId=p-1&key=TOKEN")
+        .body(Body::empty())
+        .unwrap();
+    request.extensions_mut().insert(DevicePrincipal::Device {
+        device_id: "phone".into(),
+        access: Access::ViewOnly,
+        approval: Approval::Approved,
+    });
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status().as_u16(), 403);
 }
 
 #[tokio::test]

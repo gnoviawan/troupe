@@ -80,7 +80,11 @@ pub(crate) enum Pending {
     RefreshTerminalLayout(String),
     /// The terminal layout read again after the first read failed.
     RereadTerminalLayout(String),
-    WritePrefs(String),
+    /// `project-prefs` was written. `drops` are secrets to delete only after this write succeeds.
+    WritePrefs {
+        signature: String,
+        drops: Vec<model::prefs::SecretName>,
+    },
     /// A host command; a refusal shows as a toast with this text.
     Host(&'static str),
     /// A quick chat's `rename_session`, by its request number, with the title it sent.
@@ -833,8 +837,8 @@ impl State {
                     log::warn!("[app] writing {key} failed: {}: {}", e.code, e.message);
                 }
             }
-            Pending::WritePrefs(signature) => {
-                if let Err(e) = result {
+            Pending::WritePrefs { signature, drops } => {
+                if let Err(e) = &result {
                     log::warn!(
                         "[app] writing the project prefs failed: {}: {}",
                         e.code,
@@ -842,6 +846,7 @@ impl State {
                     );
                     self.projects_step(ProjectEvent::PrefsWriteFailed(signature));
                 }
+                self.prefs_write_settled(drops, result.is_ok());
             }
             Pending::ProjectCommand(command, resent) => self.project_command_replied(*command, resent, result),
             Pending::RestoreProject(project) => self.project_restored(&project, result),

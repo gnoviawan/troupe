@@ -14,7 +14,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::body::Bytes;
-use axum::extract::{ConnectInfo, Query, State};
+use axum::extract::{ConnectInfo, Extension, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -22,6 +22,8 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
 use crate::secrets::{self, ProjectSecretStore, SecretError};
+use crate::web::auth::principal::DevicePrincipal;
+use crate::web::auth::registry::Access;
 use crate::web::capabilities::WriteFlags;
 use crate::web::fs_api::{IpcBody, check_local_only};
 
@@ -64,6 +66,24 @@ pub fn router<S>(state: RouteState) -> Router<S> {
     Router::new()
         .route(PATH, get(get_secret).put(put_secret).delete(delete_secret))
         .with_state(state)
+}
+
+fn view_only(principal: &Extension<DevicePrincipal>) -> bool {
+    matches!(
+        principal.0,
+        DevicePrincipal::Device {
+            access: Access::ViewOnly,
+            ..
+        }
+    )
+}
+
+fn forbidden() -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        Json(IpcBody::<()>::err("view-only device", "FORBIDDEN")),
+    )
+        .into_response()
 }
 
 fn refused(peer: SocketAddr, flags: WriteFlags) -> Option<Response> {
@@ -110,6 +130,8 @@ fn not_found(key: &str) -> Response {
 }
 
 const MAX_SECRET_BYTES: usize = 16 * 1024;
+/// A decoded secret of 16 KiB can expand to six bytes per character (`\u00XX`).
+const MAX_BODY_BYTES: usize = MAX_SECRET_BYTES * 6 + 1024;
 
 /// Read the three string fields and reject a name the keychain account builder
 /// would not accept. `serde_json::Value` cannot build any other type.
@@ -117,7 +139,7 @@ fn parsed_put(body: &[u8]) -> Option<ProjectSecretPut> {
     // Bound the body before parse. The value itself is capped again below.
     // `serde_json::Value` builds no trait object. CodeQL still flags
     // `from_slice` of a request body; see the PR proof.
-    if body.len() > MAX_SECRET_BYTES + 512 {
+    if body.len() > MAX_BODY_BYTES {
         return None;
     }
     let value: serde_json::Value = serde_json::from_slice(body).ok()?;
@@ -149,10 +171,14 @@ fn bad_json() -> Response {
 pub async fn get_secret(
     State(state): State<RouteState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    principal: Option<Extension<DevicePrincipal>>,
     Query(query): Query<ProjectSecretQuery>,
 ) -> Response {
     if let Some(response) = refused(peer, state.write_flags) {
         return response;
+    }
+    if principal.as_ref().is_some_and(view_only) {
+        return forbidden();
     }
     let Some(account) = secrets::account(&query.project_id, &query.key) else {
         return invalid_name();

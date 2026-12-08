@@ -4,7 +4,7 @@
 //! the pages are `project_settings_view`.
 
 use client::http::{HttpError, HttpRequest, Method};
-use model::prefs::EnvVar;
+use model::prefs::{EnvVar, REDACTED};
 use model::projects::{Event as ProjectEvent, Project};
 use model::settings::project::{self, Draft};
 use rune::TextEdit;
@@ -177,19 +177,32 @@ impl State {
         let draft = self.project_draft();
         self.projects_step(ProjectEvent::UpdateProject(id.clone(), updates));
         self.projects_step(ProjectEvent::PersistProjectPrefs);
-        self.note_settings_save(draft);
+        self.note_settings_save(&id, draft);
         self.save_project_accounts(&id);
     }
 
-    /// A loaded secret replaced a placeholder. Refresh a clean form so it shows the value.
-    pub(crate) fn reload_clean_form(&mut self, project_id: &str) {
-        if self.project_ui.inited.as_deref() != Some(project_id) || self.project_dirty() {
+    /// A loaded secret replaced a placeholder. A clean form reloads. A dirty form
+    /// keeps other edits and fills only rows that are still the placeholder.
+    pub(crate) fn merge_loaded_secret(&mut self, project_id: &str, key: &str, value: &str) {
+        if self.project_ui.inited.as_deref() != Some(project_id) {
             return;
         }
-        let Some(project) = self.projects.store.projects.iter().find(|p| p.id == project_id).cloned() else {
+        if !self.project_dirty() {
+            if let Some(project) = self.projects.store.projects.iter().find(|p| p.id == project_id).cloned() {
+                self.reset_project_form(&project);
+            }
             return;
-        };
-        self.reset_project_form(&project);
+        }
+        for row in &mut self.project_ui.env {
+            if row.key.text == key && row.is_secret == Some(true) && row.value.text == REDACTED {
+                row.value = TextEdit::new(value).secure();
+            }
+        }
+        for var in &mut self.project_ui.base.env_vars {
+            if var.key == key && var.is_secret == Some(true) && var.value == REDACTED {
+                var.value = value.to_owned();
+            }
+        }
     }
 
     /// `handleDiscard`.
