@@ -33,7 +33,20 @@ impl Lex {
         }
     }
 
-    /// The comment syntax for a [`highlight::language_for_path`] name.
+    /// No comments. Markdown, HTML, JSON and plain text use this, so `//` in a URL
+    /// stays in the code zone and the brackets around it still match.
+    #[must_use]
+    pub const fn plain() -> Self {
+        Self {
+            hash_line: false,
+            slash_line: false,
+            block: false,
+        }
+    }
+
+    /// The comment syntax for a [`highlight::bracket_language`] name.
+    /// `None`, markdown, HTML and JSON have no comments. SCSS has `//` line comments.
+    /// CSS has block comments only.
     #[must_use]
     pub fn for_language(lang: Option<&str>) -> Self {
         match lang {
@@ -47,6 +60,12 @@ impl Lex {
                 slash_line: false,
                 block: true,
             },
+            Some("scss") => Self {
+                hash_line: false,
+                slash_line: true,
+                block: true,
+            },
+            Some("markdown" | "html" | "json") | None => Self::plain(),
             _ => Self::c_like(),
         }
     }

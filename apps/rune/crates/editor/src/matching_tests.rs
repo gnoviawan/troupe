@@ -60,6 +60,35 @@ fn a_rust_lifetime_does_not_hide_the_closing_paren() {
 }
 
 #[test]
+fn a_url_in_markdown_still_matches_its_brackets() {
+    let text = "[docs](https://example.com)";
+    let open = text.find('(').unwrap() + 1;
+    let hit = bracket_with(text, open, Lex::for_language(Some("markdown"))).expect("opener");
+    assert!(hit.matched, "{hit:?}");
+    assert_eq!(hit.mate.map(|r| &text[r]), Some(")"));
+    let plain = bracket_with(text, open, Lex::for_language(None)).expect("opener");
+    assert!(plain.matched, "{plain:?}");
+    for lang in ["html", "json"] {
+        let hit = bracket_with(text, open, Lex::for_language(Some(lang))).expect(lang);
+        assert!(hit.matched, "{lang} {hit:?}");
+    }
+}
+
+#[test]
+fn a_scss_line_comment_hides_a_bracket_and_css_does_not() {
+    let text = "(\n// )\n)";
+    let scss = bracket_with(text, 1, Lex::for_language(Some("scss"))).expect("opener");
+    assert!(scss.matched, "{scss:?}");
+    assert_eq!(scss.mate, Some(text.len() - 1..text.len()));
+    let css = bracket_with(text, 1, Lex::for_language(Some("css"))).expect("opener");
+    assert!(css.matched, "{css:?}");
+    assert_eq!(
+        css.mate,
+        Some(text.find(')').unwrap()..text.find(')').unwrap() + 1)
+    );
+}
+
+#[test]
 fn a_python_hash_comment_is_not_a_code_bracket() {
     let text = "(\n# )\n)";
     let hit = bracket_with(text, 1, Lex::for_language(Some("python"))).expect("opener");

@@ -328,7 +328,8 @@ impl<'a> Lines<'a> {
         let range = range.start..range.end.min(rope.len_lines());
         let spans = pane.highlights.borrow_mut().chunk(rope, range.clone()).to_vec();
         let matches = pane.find.as_ref().map(|bar| bar.matches(doc).ranges).unwrap_or_default();
-        let lang = pane.highlights.borrow().language();
+        // The grammar name collapses SCSS into CSS. Bracket comments follow the file name.
+        let lang = troupe_editor::highlight::bracket_language(path);
         let (brackets, copies) = cached_washes(pane, doc, lang, rope, range.clone());
         Some(Self { editors, pane, doc, range, spans, matches, brackets, copies })
     }
