@@ -163,7 +163,13 @@ pub fn find_paths(text: &str) -> Vec<std::ops::Range<usize>> {
         if run.contains("://") {
             continue;
         }
-        let (mut from, mut cand) = (start, cut_at_colon(run));
+        let cut = cut_at_colon(run);
+        // A colon that ends the candidate (not a drive's, not a line suffix) does not end the
+        // scan: `error:src/main.rs:12:4` goes on after it, as React's pattern never spans a `:`.
+        if cut.len() < run.len() {
+            i = start + cut.len() + 1;
+        }
+        let (mut from, mut cand) = (start, cut);
         while let Some(c) = cand.chars().next().filter(|&c| matches!(c, '(' | '[' | '\'' | '"')) {
             let (open, close) = WRAPPERS.into_iter().find(|w| w.0 == c).unwrap_or((c, c));
             if cand[open.len_utf8()..].contains(close) && !cand.ends_with(close) {

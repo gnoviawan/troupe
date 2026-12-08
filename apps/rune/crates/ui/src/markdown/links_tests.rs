@@ -40,3 +40,12 @@ fn a_wide_character_after_the_first_letter_does_not_panic() {
     assert_eq!(found("see a中/b/foo.rs here"), ["a中/b/foo.rs"]);
     assert_eq!(found("C:/w/app.ts"), ["C:/w/app.ts"], "an ASCII drive path still links");
 }
+
+/// `FILE_PATH_LINK_REGEX` never matches across a `:`, so React finds the path after a
+/// diagnostic prefix (CodeRabbit on #2539).
+#[test]
+fn a_path_after_a_diagnostic_prefix_links() {
+    assert_eq!(found("error:src/main.rs:12:4"), ["src/main.rs:12:4"]);
+    assert_eq!(found("warn:a:./lib/x.ts"), ["./lib/x.ts"]);
+    assert_eq!(found("see src/a.rs:12:4 ok"), ["src/a.rs:12:4"], "a line suffix stays on the path");
+}
