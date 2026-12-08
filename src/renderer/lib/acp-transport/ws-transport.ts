@@ -35,7 +35,15 @@ import type {
   CodexAccountUsage,
   RemovedCodexAccount
 } from '@shared/types/codex-accounts.types'
-import type { AuthHost, Route } from '@shared/types/generated/protocol'
+import type {
+  AuthHost,
+  PushConfigReply,
+  PushSubscribePayload,
+  PushSubscribeReply,
+  PushUnsubscribePayload,
+  PushUnsubscribeReply,
+  Route
+} from '@shared/types/generated/protocol'
 import type {
   McpCatalogIconPayload,
   McpCatalogPage,
@@ -467,6 +475,8 @@ export class WsAcpTransport implements AcpTransport {
   private authenticateRoutePayload?: RouteAuthenticatePayloadFactory
   private readonly connectivityEpoch: ConnectivityEpoch
   private activeSavedHost: SavedHost | null = null
+  private authenticatedHostId: string | null = null
+  private readonly hostIdListeners = new Set<(hostId: string | null) => void>()
   private activeRoute: SavedHost['routes'][number] | null = null
   private readonly routeSwitchPolicy = new RouteSwitchPolicy()
   private standbyProbe: {
@@ -2094,6 +2104,34 @@ export class WsAcpTransport implements AcpTransport {
     return reply.status
   }
 
+  async pushConfig(): Promise<PushConfigReply> {
+    await this.connect()
+    return this.request<PushConfigReply>('push.config', {})
+  }
+
+  async pushSubscribe(payload: PushSubscribePayload): Promise<PushSubscribeReply> {
+    await this.connect()
+    return this.request<PushSubscribeReply>('push.subscribe', payload)
+  }
+
+  async pushUnsubscribe(payload: PushUnsubscribePayload): Promise<PushUnsubscribeReply> {
+    await this.connect()
+    return this.request<PushUnsubscribeReply>('push.unsubscribe', payload)
+  }
+
+  getAuthenticatedHostId(): string | null {
+    return (
+      this.authenticatedHostId ?? this.activeSavedHost?.id ?? this.deviceChallenge?.hostId ?? null
+    )
+  }
+
+  onAuthenticatedHostChange(listener: (hostId: string | null) => void): () => void {
+    this.hostIdListeners.add(listener)
+    return () => {
+      this.hostIdListeners.delete(listener)
+    }
+  }
+
   // --- Internals -----------------------------------------------------------
 
   private resolveSavedHost(): SavedHost | null | Promise<SavedHost | null> {
@@ -3427,6 +3465,15 @@ export class WsAcpTransport implements AcpTransport {
       typeof host.generation !== 'number'
     ) {
       return
+    }
+    if (this.authenticatedHostId !== host.id) {
+      this.authenticatedHostId = host.id
+      try {
+        window.localStorage.setItem('troupe.lastHostId', host.id)
+      } catch {
+        // Storage unavailable (private mode, quota); live host id still works.
+      }
+      for (const listener of this.hostIdListeners) listener(host.id)
     }
     const routes = Array.isArray(reply.routes) ? (reply.routes as Route[]) : []
     void savedHostsStore()

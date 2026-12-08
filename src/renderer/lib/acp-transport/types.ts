@@ -25,6 +25,13 @@ import type {
   RemovedCodexAccount
 } from '@shared/types/codex-accounts.types'
 import type {
+  PushConfigReply,
+  PushSubscribePayload,
+  PushSubscribeReply,
+  PushUnsubscribePayload,
+  PushUnsubscribeReply
+} from '@shared/types/generated/protocol'
+import type {
   McpCatalogIconPayload,
   McpCatalogPage,
   McpCatalogSearchRequest,
@@ -880,5 +887,15 @@ export interface AcpTransport {
    * was answered or released).
    */
   setPendingPromptsHandler?(handler: PendingPromptsHandler): void
+  /** Web Push: fetch the host's VAPID public key for this approved device. WS only. */
+  pushConfig?(): Promise<PushConfigReply>
+  /** Web Push: register or update this device's push subscription on the host. WS only. */
+  pushSubscribe?(payload: PushSubscribePayload): Promise<PushSubscribeReply>
+  /** Web Push: remove one of this device's push subscriptions on the host. WS only. */
+  pushUnsubscribe?(payload: PushUnsubscribePayload): Promise<PushUnsubscribeReply>
+  /** Remote host id reported by the authenticated handshake, if known. WS only. */
+  getAuthenticatedHostId?(): string | null
+  /** Subscribe to authenticated host identity updates. WS only. */
+  onAuthenticatedHostChange?(listener: (hostId: string | null) => void): () => void
   dispose(): void
 }
