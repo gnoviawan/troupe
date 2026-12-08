@@ -93,6 +93,7 @@ export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'phone.header-more',
   'phone.project-sheet',
   'phone.recents-actions',
+  'phone.terminal-actions',
   'terminal.new-tab-menu',
   'chat.transcript',
   'composer.mention',
