@@ -639,11 +639,13 @@ impl State {
 
     /// Each frame: the full-window table belongs to its chat's message, as React's does, so it
     /// closes when that chat is no longer the one shown, and a table whose overlay went some
-    /// other way is let go.
-    pub(crate) fn table_zoom_tick(&mut self) {
+    /// other way is let go. True when a Download menu or the full-window table closed, so the
+    /// poll repaints. A clear that does not mark the poll leaves the menu up until the next
+    /// dirty frame (#2479).
+    pub(crate) fn table_zoom_tick(&mut self) -> bool {
         let zoom_open = self.overlays.is_open(ui::markdown::TABLE_ZOOM);
         if !zoom_open && self.chat.zoomed_table.is_none() && self.chat.zoomed_session.is_none() && self.chat.table_download.is_none() {
-            return;
+            return false;
         }
         // A quick chat, while one is open, is the main view; otherwise the active pane's chat.
         let shown = match &self.new_chat.quick {
@@ -653,19 +655,25 @@ impl State {
             },
             None => crate::view::active_chat_session(self),
         };
+        let mut changed = false;
         if self.chat.table_download.as_ref().is_some_and(|menu| menu.session.as_ref() != shown.as_ref()) {
+            log::info!("[chat] table download menu closed: its chat is no longer shown");
             self.chat.table_download = None;
+            changed = true;
         }
         if !zoom_open {
             if self.chat.zoomed_table.is_some() || self.chat.zoomed_session.is_some() {
                 self.table_zoom_closed();
+                changed = true;
             }
-            return;
+            return changed;
         }
         if self.chat.zoomed_session.as_ref().is_some_and(|z| Some(z) != shown.as_ref()) {
             log::info!("[chat] full-window table closed: its chat is no longer shown");
             self.close_table_zoom();
+            changed = true;
         }
+        changed
     }
 }
 
