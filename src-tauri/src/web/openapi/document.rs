@@ -363,6 +363,16 @@ fn envelope_schema() -> Value {
 
 fn security(route: &ApiRoute) -> Value {
     match route.security {
+        super::Security::HostLocalChallengeOrProof => json!([
+            {
+                "hostLocalClientNonce": [],
+            },
+            {
+                "hostLocalClientNonce": [],
+                "hostLocalServerNonce": [],
+                "hostLocalClientProof": [],
+            },
+        ]),
         super::Security::HostLocal => json!([{
             "hostLocalClientNonce": [],
             "hostLocalServerNonce": [],

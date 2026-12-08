@@ -654,7 +654,7 @@ async fn running_server_timeout_after_proof_reports_uncertain_outcome_without_of
     assert_eq!(out, "");
     assert_eq!(
         err,
-        "server did not answer in time; the change may have been applied — run `troupe-server devices list`\n"
+        "server did not give a clear answer; the change may have been applied — run `troupe-server devices list`\n"
     );
     assert_no_secret_material(&err);
     assert!(
@@ -665,5 +665,201 @@ async fn running_server_timeout_after_proof_reports_uncertain_outcome_without_of
     assert!(
         !registry.devices[0].revoked,
         "timeout after server authentication must not fall through to offline mutation"
+    );
+}
+
+async fn read_raw_http_request(
+    stream: &mut tokio::net::TcpStream,
+) -> (String, axum::http::HeaderMap) {
+    use tokio::io::AsyncReadExt;
+
+    let mut buffer = Vec::new();
+    let mut chunk = [0u8; 1024];
+    let header_end = loop {
+        let read = stream.read(&mut chunk).await.expect("read request headers");
+        assert!(read > 0, "client closed before sending HTTP headers");
+        buffer.extend_from_slice(&chunk[..read]);
+        if let Some(pos) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
+            break pos + 4;
+        }
+    };
+    let head = std::str::from_utf8(&buffer[..header_end - 4]).expect("UTF-8 HTTP headers");
+    let mut lines = head.split("\r\n");
+    let request_line = lines.next().expect("HTTP request line").to_string();
+    let mut headers = axum::http::HeaderMap::new();
+    let mut content_length = 0usize;
+    for line in lines {
+        if let Some((name, value)) = line.split_once(':') {
+            let trimmed = value.trim();
+            if name.eq_ignore_ascii_case("content-length") {
+                content_length = trimmed.parse().expect("numeric content-length");
+            }
+            let lower = name.trim().to_ascii_lowercase();
+            if let (Ok(header_name), Ok(header_value)) = (
+                axum::http::header::HeaderName::from_bytes(lower.as_bytes()),
+                axum::http::header::HeaderValue::from_str(trimmed),
+            ) {
+                headers.append(header_name, header_value);
+            }
+        }
+    }
+    while buffer.len() < header_end + content_length {
+        let read = stream.read(&mut chunk).await.expect("read request body");
+        assert!(read > 0, "client closed before sending full HTTP body");
+        buffer.extend_from_slice(&chunk[..read]);
+    }
+    (request_line, headers)
+}
+
+async fn start_raw_post_proof_revoke_server(
+    revoke_seen: Arc<AtomicBool>,
+    raw_reply: Option<&'static [u8]>,
+) -> (u16, tokio::task::JoinHandle<()>) {
+    use std::sync::atomic::Ordering;
+    use tokio::io::AsyncWriteExt;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let task = tokio::spawn(async move {
+        let (mut challenge_stream, _) = listener.accept().await.unwrap();
+        let (request_line, headers) = read_raw_http_request(&mut challenge_stream).await;
+        assert!(
+            request_line.starts_with("GET /server/devices "),
+            "unexpected challenge request: {request_line}"
+        );
+        let reply = fake_challenge_reply(&headers).0;
+        let body = serde_json::to_vec(&reply).unwrap();
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        challenge_stream.write_all(response.as_bytes()).await.unwrap();
+        challenge_stream.write_all(&body).await.unwrap();
+        challenge_stream.flush().await.unwrap();
+        let _ = challenge_stream.shutdown().await;
+        drop(challenge_stream);
+
+        let (mut revoke_stream, _) = listener.accept().await.unwrap();
+        let (request_line, headers) = read_raw_http_request(&mut revoke_stream).await;
+        assert!(
+            request_line.starts_with("POST /server/devices/revoke "),
+            "unexpected revoke request: {request_line}"
+        );
+        assert_valid_client_proof(&headers);
+        revoke_seen.store(true, Ordering::SeqCst);
+        if let Some(bytes) = raw_reply {
+            revoke_stream.write_all(bytes).await.unwrap();
+            revoke_stream.flush().await.unwrap();
+        }
+        let _ = revoke_stream.shutdown().await;
+        drop(revoke_stream);
+    });
+    (port, task)
+}
+
+#[tokio::test]
+async fn running_server_close_after_proof_reports_uncertain_outcome_without_offline_mutation() {
+    use std::sync::atomic::Ordering;
+
+    let dir = fixture_dir();
+    install_control_credential(dir.path());
+    let before_registry = std::fs::read(dir.path().join("remote/devices.json")).unwrap();
+    let revoke_seen = Arc::new(AtomicBool::new(false));
+    let (port, task) = start_raw_post_proof_revoke_server(revoke_seen.clone(), None).await;
+    write_control_discovery(dir.path(), port).unwrap();
+
+    let state = dir.path().to_string_lossy().to_string();
+    let (code, out, err) = run_cli_async(&["revoke", "dev-one", "--state-dir", &state]).await;
+    task.await.unwrap();
+
+    assert_eq!(code, ExitCode::from(1));
+    assert_eq!(out, "");
+    assert_eq!(
+        err,
+        "server did not give a clear answer; the change may have been applied — run `troupe-server devices list`\n"
+    );
+    assert_no_secret_material(&err);
+    assert!(
+        revoke_seen.load(Ordering::SeqCst),
+        "fake server received authenticated revoke"
+    );
+    assert_eq!(
+        std::fs::read(dir.path().join("remote/devices.json")).unwrap(),
+        before_registry,
+        "connection close after server authentication must not mutate the registry offline"
+    );
+}
+
+#[tokio::test]
+async fn running_server_malformed_bytes_after_proof_reports_uncertain_outcome_without_offline_mutation() {
+    use std::sync::atomic::Ordering;
+
+    let dir = fixture_dir();
+    install_control_credential(dir.path());
+    let before_registry = std::fs::read(dir.path().join("remote/devices.json")).unwrap();
+    let revoke_seen = Arc::new(AtomicBool::new(false));
+    let (port, task) = start_raw_post_proof_revoke_server(
+        revoke_seen.clone(),
+        Some(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 14\r\nConnection: close\r\n\r\nnot-valid-json"),
+    )
+    .await;
+    write_control_discovery(dir.path(), port).unwrap();
+
+    let state = dir.path().to_string_lossy().to_string();
+    let (code, out, err) = run_cli_async(&["revoke", "dev-one", "--state-dir", &state]).await;
+    task.await.unwrap();
+
+    assert_eq!(code, ExitCode::from(1));
+    assert_eq!(out, "");
+    assert_eq!(
+        err,
+        "server did not give a clear answer; the change may have been applied — run `troupe-server devices list`\n"
+    );
+    assert_no_secret_material(&err);
+    assert!(
+        revoke_seen.load(Ordering::SeqCst),
+        "fake server received authenticated revoke"
+    );
+    assert_eq!(
+        std::fs::read(dir.path().join("remote/devices.json")).unwrap(),
+        before_registry,
+        "malformed response after server authentication must not mutate the registry offline"
+    );
+}
+
+#[tokio::test]
+async fn running_server_unexpected_status_without_error_envelope_reports_uncertain_outcome() {
+    use std::sync::atomic::Ordering;
+
+    let dir = fixture_dir();
+    install_control_credential(dir.path());
+    let before_registry = std::fs::read(dir.path().join("remote/devices.json")).unwrap();
+    let revoke_seen = Arc::new(AtomicBool::new(false));
+    let (port, task) = start_raw_post_proof_revoke_server(
+        revoke_seen.clone(),
+        Some(b"HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\nContent-Length: 17\r\nConnection: close\r\n\r\n{\"success\":false}"),
+    )
+    .await;
+    write_control_discovery(dir.path(), port).unwrap();
+
+    let state = dir.path().to_string_lossy().to_string();
+    let (code, out, err) = run_cli_async(&["revoke", "dev-one", "--state-dir", &state]).await;
+    task.await.unwrap();
+
+    assert_eq!(code, ExitCode::from(1));
+    assert_eq!(out, "");
+    assert_eq!(
+        err,
+        "server did not give a clear answer; the change may have been applied — run `troupe-server devices list`\n"
+    );
+    assert_no_secret_material(&err);
+    assert!(
+        revoke_seen.load(Ordering::SeqCst),
+        "fake server received authenticated revoke"
+    );
+    assert_eq!(
+        std::fs::read(dir.path().join("remote/devices.json")).unwrap(),
+        before_registry,
+        "unexpected status without an error envelope must not mutate the registry offline"
     );
 }

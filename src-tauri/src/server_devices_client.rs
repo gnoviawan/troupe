@@ -6,14 +6,16 @@ use serde_json::Value;
 use troupe_protocol::ws::DevicePublic;
 use crate::web::auth::WebAuthToken;
 use crate::web::auth::registry::Access;
-use super::{CommandOutcome, DevicesCommand, HOST_LOCAL_REQUIRED_CODE};
 use super::discovery::control_ports;
+use super::{CommandOutcome, DevicesCommand};
 const CHALLENGE_TIMEOUT: Duration = Duration::from_millis(1200);
 // Exceeds the server's 2 s revoke teardown acknowledgement window so live
 // revocations do not time out mid-teardown.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
-const COMMAND_TIMEOUT_MESSAGE: &str =
-    "server did not answer in time; the change may have been applied — run `troupe-server devices list`";
+const UNCERTAIN_MUTATION_MESSAGE: &str =
+    "server did not give a clear answer; the change may have been applied — run `troupe-server devices list`";
+const UNCERTAIN_LIST_MESSAGE: &str =
+    "running server did not give a clear answer while listing devices";
 
 #[derive(Debug, Deserialize)]
 struct ControlReply {
@@ -22,15 +24,20 @@ struct ControlReply {
     data: Option<Value>,
     #[serde(default)]
     error: Option<String>,
-    #[serde(default)]
-    code: Option<String>,
 }
 
 enum ControlAttempt {
     Unavailable,
     InvalidProof,
-    TimedOut,
+    Uncertain,
     Reply(ControlReply),
+}
+
+fn uncertain_outcome_message(command: &DevicesCommand) -> &'static str {
+    match command {
+        DevicesCommand::List { .. } => UNCERTAIN_LIST_MESSAGE,
+        _ => UNCERTAIN_MUTATION_MESSAGE,
+    }
 }
 
 async fn control_call(
@@ -93,32 +100,32 @@ async fn control_call(
     if let Some(body) = body {
         request = request.json(&body);
     }
-    let bytes = match tokio::time::timeout(COMMAND_TIMEOUT, async {
+    let (status, bytes) = match tokio::time::timeout(COMMAND_TIMEOUT, async {
         let response = request.send().await?;
-        response.bytes().await
+        let status = response.status();
+        let bytes = response.bytes().await?;
+        Ok::<_, reqwest::Error>((status, bytes))
     })
     .await
     {
-        Ok(Ok(bytes)) => bytes,
-        Ok(Err(error)) if !error.is_timeout() => return ControlAttempt::Unavailable,
-        Ok(Err(_)) | Err(_) => return ControlAttempt::TimedOut,
+        Ok(Ok(result)) => result,
+        Ok(Err(_)) | Err(_) => return ControlAttempt::Uncertain,
     };
-    match serde_json::from_slice::<ControlReply>(&bytes) {
-        Ok(reply)
-            if matches!(
-                reply.code.as_deref(),
-                Some(HOST_LOCAL_REQUIRED_CODE) | Some("UNAUTHORIZED")
-            ) =>
-        {
-            // A host-local refusal (or an older server's outer bearer-gate
-            // refusal) is not a device-management answer. Keep probing, then
-            // use the locked offline path rather than mistaking transport
-            // admission for a registry refusal.
-            ControlAttempt::Unavailable
+    let Ok(reply) = serde_json::from_slice::<ControlReply>(&bytes) else {
+        return ControlAttempt::Uncertain;
+    };
+    if reply.success {
+        if !status.is_success() {
+            return ControlAttempt::Uncertain;
         }
-        Ok(reply) => ControlAttempt::Reply(reply),
-        Err(_) => ControlAttempt::Unavailable,
+    } else if reply
+        .error
+        .as_deref()
+        .is_none_or(|message| message.trim().is_empty())
+    {
+        return ControlAttempt::Uncertain;
     }
+    ControlAttempt::Reply(reply)
 }
 
 fn control_error(reply: ControlReply) -> String {
@@ -182,7 +189,7 @@ pub(super) async fn running_command(
             ControlAttempt::InvalidProof => {
                 return Err("running server failed host-local authentication".into());
             }
-            ControlAttempt::TimedOut => return Err(COMMAND_TIMEOUT_MESSAGE.into()),
+            ControlAttempt::Uncertain => return Err(uncertain_outcome_message(command).into()),
             ControlAttempt::Reply(reply) if !reply.success => {
                 return Err(control_error(reply));
             }
@@ -194,7 +201,7 @@ pub(super) async fn running_command(
                         .map_err(|_| "the running server returned malformed devices".to_string()),
                     DevicesCommand::Approve { .. } => serde_json::from_value::<DevicePublic>(data)
                         .map(|device| Some(CommandOutcome::Approved(device)))
-                        .map_err(|_| "the running server returned a malformed approved device".to_string()),
+                        .map_err(|_| UNCERTAIN_MUTATION_MESSAGE.to_string()),
                     DevicesCommand::Reject { device_id } => {
                         Ok(Some(CommandOutcome::Rejected(device_id.clone())))
                     }

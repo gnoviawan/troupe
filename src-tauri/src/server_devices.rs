@@ -292,7 +292,6 @@ pub(crate) use discovery::{write_control_discovery, remove_control_discovery};
 
 pub(crate) use crate::server_devices_control::{
     control_devices_approve, control_devices_list, control_devices_reject, control_devices_revoke,
-    HOST_LOCAL_REQUIRED_CODE,
 };
 
 fn registry_error(action: &str, error: persistence::Error) -> String {

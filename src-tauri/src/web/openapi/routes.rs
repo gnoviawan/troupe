@@ -572,7 +572,7 @@ pub static ROUTES: &[ApiRoute] = &[
     // Server admin
     ApiRoute::get("/server/devices", Tag::ServerAdmin, "List paired remote devices")
         .ipc::<Vec<troupe_protocol::ws::DevicePublic>>()
-        .host_local()
+        .host_local_challenge_or_proof()
         .describe("Standalone only, direct loopback without proxy headers. Sending only `x-troupe-control-client-nonce` (without `x-troupe-control-client-proof`) issues a single-use challenge `{ serverNonce, serverProof }`; sending `x-troupe-control-client-nonce`, `x-troupe-control-server-nonce`, and `x-troupe-control-client-proof` returns the device list. The raw host-local credential is never transmitted and the bearer token alone is refused."),
     ApiRoute::post("/server/devices/approve", Tag::ServerAdmin, "Approve a pending remote device")
         .json::<crate::server_devices_control::ServerDeviceApproveBody>()
