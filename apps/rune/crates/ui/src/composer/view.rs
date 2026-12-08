@@ -785,9 +785,12 @@ pub fn composer<S: 'static>(t: &'static Tokens, mut spec: Spec, hooks: &Hooks<S>
     };
     let toolbar = toolbar.child(end);
     let mut card = col().key(format!("{}-card", spec.key)).w_full();
-    // `ComposerBeamShell`: the light runs round the phone's card, or the desktop tray below.
-    if spec.busy && spec.place == Place::Phone {
-        card = card.child(super::beam::beam(t, &spec.key, 20.0, c.popover));
+    // `ComposerBeamShell`: the light runs round the card, under its content. On the desktop the
+    // card is flush with the tray's top and sides and opaque, so it carries its own beam there;
+    // the tray's beam below still lights the foot row.
+    if spec.busy {
+        let key = if spec.place == Place::Phone { spec.key.to_string() } else { format!("{}-card", spec.key) };
+        card = card.child(super::beam::beam(t, &key, 20.0, c.popover));
     }
     let queue = super::queue::QueueSpec { key: &spec.key, rows: &spec.queue, open: spec.queue_open, phone: spec.place == Place::Phone, announcement: &spec.queue_announcement };
     if let Some(queue) = super::queue::queue_panel(t, &queue, &hooks.queue) {
@@ -810,7 +813,8 @@ pub fn composer<S: 'static>(t: &'static Tokens, mut spec: Spec, hooks: &Hooks<S>
             Foot::Chat { .. } | Foot::Quick => card.key(format!("{}-tray", spec.key)),
         }
     } else {
-        let card = shadows(card.radius(14.0).fill(c.popover), &t.shadows.shadow_control);
+        // Flush with the tray's top and sides: the tray's radius, no inset (`COMPOSER_RAISED_CLASS`).
+        let card = shadows(card.radius(20.0).fill(c.popover), &t.shadows.shadow_control);
         let foot = row()
             .key(format!("{}-foot", spec.key))
             .w_full()
@@ -827,8 +831,6 @@ pub fn composer<S: 'static>(t: &'static Tokens, mut spec: Spec, hooks: &Hooks<S>
             .radius(20.0)
             .border(0.5, c.border)
             .fill(c.card)
-            .px(6.0)
-            .pt(6.0)
             .children(spec.busy.then(|| super::beam::beam(t, &spec.key, 20.0, c.card)))
             .child(card)
             .child(foot)
