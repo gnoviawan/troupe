@@ -275,6 +275,9 @@ impl Emu {
         let (cols, rows) = (self.cols, self.rows);
         self.restrict_cursor(cols);
         let (x, y) = (self.buf().x, self.buf().y);
+        if kind == 0 {
+            self.drop_separators_below(y);
+        }
         match kind {
             0 => {
                 self.erase_in_line(y, x, cols, x == 0);

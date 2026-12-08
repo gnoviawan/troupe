@@ -139,7 +139,7 @@ impl State {
         let m = self.terms.metrics();
         let Some(view) = self.terms.views.get_mut(id) else { return false };
         let link = match view.cells.lock() {
-            Ok(term) => link_at(term.lines(), point_at(&term, top(&term, view), &m, x, y, false)),
+            Ok(term) => crate::terminal::paths::hover_at(term.lines(), point_at(&term, top(&term, view), &m, x, y, false)),
             Err(_) => None,
         };
         if link == view.hover {
