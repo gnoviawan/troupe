@@ -237,3 +237,15 @@ pub fn set_mode(spec: &mut NodeSpec, to: MergeMode) {
         *mode = to;
     }
 }
+
+/// Human label for a [`ConditionOp`] choice (`CONDITION_OPS` in `node-forms.tsx`).
+pub fn condition_op_label(op: ConditionOp) -> &'static str {
+    match op {
+        ConditionOp::Eq => "equals",
+        ConditionOp::Ne => "does not equal",
+        ConditionOp::Contains => "contains",
+        ConditionOp::Gt => "is greater than",
+        ConditionOp::Lt => "is less than",
+        ConditionOp::Exists => "exists",
+    }
+}
