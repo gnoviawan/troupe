@@ -70,7 +70,17 @@ export const SETTINGS: Surface[] = [
     area: 'settings',
     title: 'App preferences: Preferences',
     source: { overlay: ['components/settings/SettingsWindow.tsx'] },
-    steps: [DASHBOARD, PREFERENCES]
+    steps: [
+      DASHBOARD,
+      PREFERENCES,
+      // The rail's search: results with their count, then the empty state.
+      step(
+        'c-search',
+        [click(label('Search settings')), type('scrollback')],
+        see('1 result', 'Scrollback')
+      ),
+      step('d-search-empty', [type('zzqx')], see('No settings match "scrollbackzzqx".'))
+    ]
   },
   pref(
     'preferences',
@@ -92,7 +102,17 @@ export const SETTINGS: Surface[] = [
   ]),
   pref('browser', 'Browser', "Browser rules aren't available on this host."),
   pref('troupe-mcp', 'Troupe MCP', 'Let other AI apps use Troupe'),
-  pref('shortcuts', 'Keyboard shortcuts', 'Reset all'),
+  {
+    ...pref('shortcuts', 'Keyboard shortcuts', 'Reset all'),
+    steps: [
+      ...pref('shortcuts', 'Keyboard shortcuts', 'Reset all').steps,
+      step(
+        'd-filter-empty',
+        [click(label('Filter shortcuts')), type('zzqx')],
+        see('No shortcuts match "zzqx".')
+      )
+    ]
+  },
   // Run this scenario with TROUPE_REMOTE_POLICY=off and =view-only; the
   // seeded server inherits the policy and both clients must paint its literal notice.
   pref(
