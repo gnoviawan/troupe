@@ -328,43 +328,117 @@ fn extension_is(path: &str, want: &str) -> bool {
 /// Scripts in the file do not run. `image` is the raster the app made from `text`.
 /// The SVG's own width and height, in points. An `<img>` shows the file at this size.
 pub fn svg_points(text: &str) -> (f32, f32) {
-    let w = svg_length(text, "width");
-    let h = svg_length(text, "height");
+    let tag = svg_root_tag(text).unwrap_or("");
+    let w = svg_length(tag, "width");
+    let h = svg_length(tag, "height");
     if let (Some(w), Some(h)) = (w, h) {
         return (w, h);
     }
-    if let Some(box_size) = svg_view_box(text) {
+    if let Some(box_size) = svg_view_box(tag) {
         return box_size;
     }
     (w.unwrap_or(300.0), h.unwrap_or(150.0))
 }
 
-fn svg_length(text: &str, name: &str) -> Option<f32> {
-    for quote in ['"', '\''] {
-        let key = format!("{name}={quote}");
-        let Some(i) = text.find(&key) else { continue };
-        let rest = &text[i + key.len()..];
-        let token: String = rest.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
-        if let Ok(n) = token.parse::<f32>()
-            && n > 0.0
-            && n <= 4096.0
-        {
-            return Some(n);
+/// The root `<svg ...>` start tag, without its closing `>`. Nested tags are not included.
+fn svg_root_tag(text: &str) -> Option<&str> {
+    let start = text.find("<svg")?;
+    let after = start + 4;
+    let next = text[after..].chars().next();
+    if next.is_some_and(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return None;
+    }
+    let mut quote = None;
+    for (i, c) in text[after..].char_indices() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            None if c == '"' || c == '\'' => quote = Some(c),
+            None if c == '>' => return Some(&text[start..after + i]),
+            _ => {}
         }
     }
     None
 }
 
-fn svg_view_box(text: &str) -> Option<(f32, f32)> {
-    for quote in ['"', '\''] {
-        let key = format!("viewBox={quote}");
-        let Some(i) = text.find(&key) else { continue };
-        let rest = &text[i + key.len()..];
-        let Some(end) = rest.find(quote) else { continue };
-        let nums: Vec<f32> = rest[..end].split_whitespace().filter_map(|s| s.parse().ok()).collect();
-        if nums.len() == 4 && nums[2] > 0.0 && nums[3] > 0.0 {
-            return Some((nums[2], nums[3]));
+/// A length attribute of `tag`. `stroke-width` does not match `width`. `100%` and other units are skipped.
+fn svg_length(tag: &str, name: &str) -> Option<f32> {
+    let bytes = tag.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let starts = i == 0 || (bytes[i - 1] as char).is_ascii_whitespace();
+        if starts && tag[i..].starts_with(name) {
+            let after_name = i + name.len();
+            let boundary = after_name >= bytes.len()
+                || {
+                    let c = bytes[after_name] as char;
+                    !(c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                };
+            if boundary {
+                let rest = tag[after_name..].trim_start();
+                if let Some(rest) = rest.strip_prefix('=') {
+                    if let Some(value) = quoted(rest.trim_start()) {
+                        if let Some(n) = length_px(value) {
+                            return Some(n);
+                        }
+                    }
+                }
+            }
         }
+        i += 1;
+    }
+    None
+}
+
+fn quoted(text: &str) -> Option<&str> {
+    let quote = text.chars().next()?;
+    if quote != '"' && quote != '\'' {
+        return None;
+    }
+    let rest = &text[quote.len_utf8()..];
+    let end = rest.find(quote)?;
+    Some(&rest[..end])
+}
+
+/// A bare number or a `px` length. Percentages and other units are not a pixel size.
+fn length_px(value: &str) -> Option<f32> {
+    let value = value.trim();
+    let value = if value.len() >= 2 && value[value.len() - 2..].eq_ignore_ascii_case("px") {
+        &value[..value.len() - 2]
+    } else {
+        value
+    };
+    if value.is_empty() || value.chars().any(|c| !(c.is_ascii_digit() || c == '.')) {
+        return None;
+    }
+    let n: f32 = value.parse().ok()?;
+    (n > 0.0 && n <= 4096.0).then_some(n)
+}
+
+fn svg_view_box(tag: &str) -> Option<(f32, f32)> {
+    let bytes = tag.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let starts = i == 0 || (bytes[i - 1] as char).is_ascii_whitespace();
+        if starts && tag[i..].starts_with("viewBox") {
+            let after = i + "viewBox".len();
+            let boundary = after >= bytes.len() || {
+                let c = bytes[after] as char;
+                !(c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            };
+            if boundary {
+                let rest = tag[after..].trim_start();
+                if let Some(rest) = rest.strip_prefix('=') {
+                    if let Some(value) = quoted(rest.trim_start()) {
+                        let nums: Vec<f32> = value.split_whitespace().filter_map(|s| s.parse().ok()).collect();
+                        if nums.len() == 4 && nums[2] > 0.0 && nums[3] > 0.0 {
+                            return Some((nums[2], nums[3]));
+                        }
+                    }
+                }
+            }
+        }
+        i += 1;
     }
     None
 }
