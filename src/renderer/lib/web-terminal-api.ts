@@ -1221,7 +1221,7 @@ export class WebTerminalClient {
     this.socket?.close()
   }
 
-  private handleFrame(text: string, onAuthChallenge?: (hostId: string) => void): void {
+  private handleFrame(text: string, noteServerHost?: (hostId: string) => void): void {
     let frame: WebTerminalFrame
     try {
       frame = JSON.parse(text) as WebTerminalFrame
@@ -1238,7 +1238,7 @@ export class WebTerminalClient {
     }
     if (frame.type === 'authChallenge') {
       const id = frame.payload?.hostId
-      if (typeof id === 'string' && id.length > 0) onAuthChallenge?.(id)
+      if (typeof id === 'string' && id.length > 0) noteServerHost?.(id)
       return
     }
     if (frame.type === 'data') {
