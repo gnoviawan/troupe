@@ -53,6 +53,7 @@ impl State {
     /// Mounts a file for every editor tab of the visible project and drops files whose tab
     /// closed; then runs what the files asked.
     pub(crate) fn sync_editors(&mut self) {
+        self.refresh_save_shortcut();
         let mut shown = BTreeSet::new();
         for leaf in model::workspace::leaves(self.workspace.root()) {
             for tab in &leaf.tabs {

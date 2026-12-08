@@ -187,6 +187,7 @@ mod history_host;
 mod host;
 mod ids;
 mod keys;
+mod keys_route;
 mod link_previews;
 mod launch;
 #[cfg(test)]
@@ -204,6 +205,7 @@ mod model_sheet;
 #[cfg(test)]
 mod model_sheet_tests;
 mod palette;
+mod palette_launch;
 mod phone;
 mod new_project;
 mod new_project_view;

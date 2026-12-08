@@ -135,6 +135,9 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         s.fire(&id, tx);
         return true;
     }
+    if crate::keys_route::project_digit(s, key) {
+        return true;
+    }
     // Cmd+L (Ctrl+L) adds a transcript selection to the chat's composer, when no app
     // shortcut has the key (`SelectionContextLayer`).
     if ui::chat::selection::is_add_shortcut(key, s.shortcuts.platform.mac) && s.can_add_selection(tx.focused()) {
@@ -240,11 +243,7 @@ impl State {
             "colorThemePicker" => self.open_theme_picker(),
             "settings" => self.open_settings(None),
             "commandHistory" => self.open_command_history(),
-            "terminalSearch" => {
-                if !self.open_terminal_find(tx) {
-                    self.toast_later(&label);
-                }
-            }
+            "terminalSearch" => self.terminal_search_shortcut(tx),
             "newProject" => self.overlays.open(crate::rail::NEW_PROJECT),
             // React's Ctrl+T is the agent launcher, not a terminal.
             "newTerminal" => self.launcher_shortcut(),
@@ -252,15 +251,10 @@ impl State {
             "nextTerminal" => self.cycle_tab(1),
             "prevTerminal" => self.cycle_tab(-1),
             "closeTab" => self.close_active_tab(),
-            "newBrowserTab" => self.open_browser_tab(None, None),
-            "zoomIn" => self.set_zoom(self.zoom.zoom_in()),
-            "zoomOut" => self.set_zoom(self.zoom.zoom_out()),
-            "zoomReset" => self.set_zoom(ui::Zoom::DEFAULT),
-            "saveFile" => {
-                if !self.save_active_canvas() {
-                    self.toast_later(&label);
-                }
-            }
+            "newBrowserTab" if self.shortcuts.platform.desktop => self.open_browser_tab(None, None),
+            "newBrowserTab" => log::info!("[keys] browser tabs are desktop-app only"),
+            "zoomIn" | "zoomOut" | "zoomReset" => self.zoom_shortcut(id, tx),
+            "saveFile" => self.save_file_shortcut(),
             "worktreeCreate" => self.worktree_create_shortcut(),
             // F2 and Delete act on the explorer's selection while the tree has focus; elsewhere
             // they do nothing, as React's explorer keyboard hook checks the panel holds focus.
@@ -283,7 +277,7 @@ impl State {
         }
     }
 
-    fn set_zoom(&mut self, zoom: ui::Zoom) {
+    pub(crate) fn set_zoom(&mut self, zoom: ui::Zoom) {
         self.zoom = zoom;
         // Two decimals as the web client stores them, not the f32's widened digits.
         let level = (f64::from(zoom.factor()) * 100.0).round() / 100.0;
