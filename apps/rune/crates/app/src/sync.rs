@@ -256,6 +256,7 @@ impl State {
             self.new_project_link_replaced();
         }
         self.host = Some(host);
+        self.reset_host_probe();
         self.whats_new_start();
         self.begin();
         self.link_previews_tick();
@@ -354,7 +355,7 @@ impl State {
     /// The composers' agent reads (`acp/agents`, `agents/last-selected`); asked
     /// again after a reconnect. Settings can need them before a workspace shows.
     pub(crate) fn read_agents(&mut self) {
-        let down = matches!(self.status, Status::Reconnecting { .. } | Status::Halted { .. } | Status::Stopped);
+        let down = crate::connection::link_is_down(&self.status);
         if self.host.is_none() || down {
             return;
         }
@@ -371,7 +372,7 @@ impl State {
     /// `shared/lww/acp/auth-methods`. A failed read is asked again after a dropped socket,
     /// or once more when a remember is waiting. A refused read is not asked on every poll.
     fn read_auth_methods(&mut self) {
-        let down = matches!(self.status, Status::Reconnecting { .. } | Status::Halted { .. } | Status::Stopped);
+        let down = crate::connection::link_is_down(&self.status);
         if down || (self.host.is_none() && !cfg!(test)) {
             return;
         }
@@ -536,6 +537,7 @@ impl State {
                 crate::host::Fetch::FolderEmpty(path) => self.folder_emptiness(path, result),
                 crate::host::Fetch::NewProject(run) => self.new_project_answered(run, result),
                 crate::host::Fetch::HtmlPreview(tag) => self.html_preview_replied(tag, result),
+                crate::host::Fetch::HostHealth => self.host_health(result),
                 tag => self.editor_fetched(tag, result),
             }
         }
@@ -552,6 +554,7 @@ impl State {
                 }
                 let previous = self.status.clone();
                 let became_live = status == Status::Live && previous != Status::Live;
+                self.connection.note_control(&status, self.now);
                 self.status = status;
                 self.note_link_status(&previous);
                 if became_live {

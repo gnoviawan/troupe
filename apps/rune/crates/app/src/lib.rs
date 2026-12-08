@@ -213,6 +213,8 @@ mod github_view;
 mod controls_tests;
 mod history_host;
 mod host;
+#[cfg(test)]
+mod host_tests;
 mod ids;
 mod keys;
 mod link_previews;
@@ -322,6 +324,15 @@ mod term_close;
 mod term_layout;
 mod term_menu;
 mod term_select;
+mod connection;
+mod link_open;
+mod tool_strip;
+#[cfg(test)]
+mod connection_tests;
+#[cfg(test)]
+mod link_open_tests;
+#[cfg(test)]
+mod tool_strip_tests;
 mod terminal;
 mod terminal_view;
 mod theme_picker;
@@ -405,6 +416,12 @@ pub struct State {
     pub(crate) device_id: String,
     pub(crate) server: String,
     pub status: Status,
+    /// The tool strip's connection lamp: both sockets, and the offline probe.
+    pub(crate) connection: connection::Book,
+    /// The "Open in Troupe browser" menu: the URL and where it was asked for.
+    pub link_menu: Option<(String, rune::PointerPress)>,
+    /// The tool strip terminal button's shell menu.
+    pub strip_menu: Option<rune::PointerPress>,
     pub projects: projects::Model,
     pub layout: shell_layout::State,
     pub overlays: Overlays,
@@ -552,6 +569,9 @@ impl Default for State {
                 .map(|c| c.base_url.clone())
                 .unwrap_or_default(),
             status: Status::Stopped,
+            connection: connection::Book::default(),
+            link_menu: None,
+            strip_menu: None,
             projects: projects::Model::default(),
             layout: shell_layout::State::default(),
             overlays: Overlays::default(),
@@ -767,6 +787,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.pump_viewers();
     state.sync_terminal_close_setting();
     changed |= state.pump_terminals(now);
+    let (connection_changed, next_connection) = state.connection_tick();
+    changed |= connection_changed;
     state.refocus_after_close(tx);
     changed |= state.blink_flipped();
     state.sync_chats();
@@ -919,6 +941,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_picker,
         next_notify,
         next_lifecycle,
+        next_connection,
     ];
     for due in waits.into_iter().flatten() {
         tx.wake_at(due);

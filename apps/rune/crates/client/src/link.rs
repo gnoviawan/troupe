@@ -20,6 +20,8 @@ pub const SILENCE_S: f64 = 25.0;
 pub const PROBE_S: f64 = 5.0;
 /// Keepalive `ping` cadence while live, under the host's 75 s idle timeout.
 pub const PING_EVERY_S: f64 = 30.0;
+/// WebSocket close code the host sends when it stops (`CLOSE_GOING_AWAY`).
+pub const HOST_GOING_AWAY: u16 = 1001;
 
 /// Where the connection is.
 #[derive(Clone, Debug, PartialEq)]
@@ -53,6 +55,9 @@ pub enum Link {
         code: String,
         message: String,
     },
+    /// The host closed the socket on purpose ([`HOST_GOING_AWAY`]). Nothing
+    /// reconnects until [`LinkEvent::Start`] (a health probe, or the user).
+    HostOffline,
 }
 
 /// Whether a silent host is being asked if it is still there.
@@ -76,6 +81,8 @@ pub enum Status {
         code: String,
         message: String,
     },
+    /// The host stopped on purpose. The lamp can ask the user to retry.
+    HostOffline,
     Stopped,
 }
 
@@ -85,6 +92,8 @@ pub enum LinkEvent {
     Stop,
     Opened(Attempt),
     Closed(Attempt),
+    /// The host closed `socket` with [`HOST_GOING_AWAY`].
+    HostGone(Attempt),
     /// Any frame from the host on `socket`.
     Heard(Attempt),
     AuthOk(Attempt),
@@ -151,7 +160,7 @@ impl LinkMachine {
             Link::Opening { socket, .. }
             | Link::Authenticating { socket, .. }
             | Link::Live { socket, .. } => Some(socket),
-            Link::Idle | Link::Backoff { .. } | Link::Halted { .. } => None,
+            Link::Idle | Link::Backoff { .. } | Link::Halted { .. } | Link::HostOffline => None,
         }
     }
 
@@ -172,8 +181,17 @@ impl LinkMachine {
                 Effects::none()
             };
         }
+        if let LinkEvent::HostGone(s) = event {
+            return if self.socket() == Some(s) {
+                self.host_offline()
+            } else {
+                Effects::none()
+            };
+        }
         match (&mut self.state, event) {
-            (Link::Idle | Link::Halted { .. }, LinkEvent::Start) => self.open(0, now, true),
+            (Link::Idle | Link::Halted { .. } | Link::HostOffline, LinkEvent::Start) => {
+                self.open(0, now, true)
+            }
             (_, LinkEvent::Start) => Effects::none(),
             (_, LinkEvent::Stop) => {
                 let mut fx = Effects::none();
@@ -342,6 +360,21 @@ impl LinkMachine {
         fx
     }
 
+    /// The host stopped on purpose: close the socket and wait. A backoff loop
+    /// would only burn battery until someone starts the host again.
+    fn host_offline(&mut self) -> Effects<LinkEffect> {
+        let mut fx = Effects::none();
+        if let Some(socket) = self.socket() {
+            fx.push(LinkEffect::Close(socket));
+        }
+        if self.live().is_some() {
+            fx.push(LinkEffect::Down);
+        }
+        self.state = Link::HostOffline;
+        fx.push(LinkEffect::Status(Status::HostOffline));
+        fx
+    }
+
     /// The socket failed or was given up: close it and wait out the backoff.
     fn fail(&mut self, now: f64) -> Effects<LinkEffect> {
         let mut fx = Effects::none();
@@ -354,7 +387,9 @@ impl LinkMachine {
                 if now - since >= STABLE_S { 0 } else { tries }
             }
             Link::Opening { tries, .. } | Link::Authenticating { tries, .. } => tries,
-            Link::Idle | Link::Backoff { .. } | Link::Halted { .. } => return Effects::none(),
+            Link::Idle | Link::Backoff { .. } | Link::Halted { .. } | Link::HostOffline => {
+                return Effects::none();
+            }
         };
         let delay_s = self.backoff(tries);
         let due = now + delay_s;

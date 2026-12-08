@@ -89,11 +89,15 @@ impl State {
     /// resend: the host is not taking commands.
     pub(crate) fn note_link_status(&mut self, previous: &Status) {
         let next = self.status.clone();
-        let reconnecting = |status: &Status| matches!(status, Status::Reconnecting { .. });
-        if reconnecting(&next) && !reconnecting(previous) {
+        // Host-offline holds prompts the same way a reconnect does. The retry
+        // then goes HostOffline -> Connecting -> Live, so the resend has to
+        // see Connecting as well as HostOffline.
+        let holding = |status: &Status| matches!(status, Status::Reconnecting { .. } | Status::HostOffline);
+        let returned = holding(previous) || matches!(previous, Status::Connecting);
+        if holding(&next) && !holding(previous) {
             log::info!("[chat] the link is down; prompts wait to be confirmed");
             self.acp_step(Event::TransportReconnecting(true));
-        } else if next == Status::Live && reconnecting(previous) {
+        } else if next == Status::Live && returned {
             log::info!("[chat] the link is live; resending prompts that lost their reply");
             self.acp_step(Event::TransportReconnecting(false));
             self.acp_step(Event::ResendPendingPrompts(None));

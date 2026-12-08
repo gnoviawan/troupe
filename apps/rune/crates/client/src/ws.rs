@@ -69,6 +69,8 @@ pub enum Command {
     /// Cancel a pending device enrollment or rejected state: forget stored
     /// device trust for the pending host and halt the socket.
     CancelPendingDevice,
+    /// Ask again after the host stopped (`Close` 1001). No-op in any other state.
+    RetryHost,
 }
 
 /// What the machine hands the app.
@@ -285,7 +287,11 @@ impl Machine for WsClient {
                 if self.link.socket() == Some(socket) {
                     log::info!("[client] /ws closed (code {code:?})");
                 }
-                self.link_step(LinkEvent::Closed(socket), now, &mut fx);
+                if code == Some(crate::link::HOST_GOING_AWAY) {
+                    self.link_step(LinkEvent::HostGone(socket), now, &mut fx);
+                } else {
+                    self.link_step(LinkEvent::Closed(socket), now, &mut fx);
+                }
                 if self.link.socket() != Some(socket) {
                     self.reset_auth(socket);
                 }
@@ -658,6 +664,11 @@ impl WsClient {
                 self.pending_device_host = None;
                 self.auth = AuthState::Idle;
                 self.link_step(LinkEvent::Stop, now, fx);
+            }
+            Command::RetryHost => {
+                if matches!(self.link.state, crate::link::Link::HostOffline) {
+                    self.link_step(LinkEvent::Start, now, fx);
+                }
             }
         }
     }
