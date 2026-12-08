@@ -198,6 +198,7 @@ cask "$token" do
   homepage "https://github.com/gnoviawan/troupe"
 
   auto_updates true
+  depends_on macos: ">= :ventura"
 
   app "$name.app"
 EOF

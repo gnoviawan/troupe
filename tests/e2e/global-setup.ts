@@ -6,13 +6,14 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { FullConfig } from 'playwright/test'
 import { type SeededServer, serverBinaryName, startSeededServer } from './helpers'
+import { resolveServerBinary } from './seeded-server-args'
 
 /**
  * Global setup: one isolated termul-server per suite run.
  *
  * Requires (enforced, with the exact command printed on failure):
  * - `bun run build:web` — serves the freshly built web client.
- * - `cargo build --release --bin troupe-server --features standalone-server`
+ * - `troupe-server` at `TROUPE_SERVER_BIN` or `src-tauri/target/release/troupe-server`.
  *
  * Everything is throwaway: mkdtemp state dir, loopback bind, fixed port via
  * E2E_PORT (default 8188). The fake agent (tests/e2e/fake-longrun-agent.ts)
@@ -28,13 +29,13 @@ let workspaceRoot: string | null = null
 export default async function globalSetup(_config: FullConfig): Promise<() => Promise<void>> {
   const thisDir = fileURLToPath(new URL('.', import.meta.url))
   const repoRoot = join(thisDir, '..', '..')
-  const serverBinary = join(repoRoot, 'src-tauri', 'target', 'release', serverBinaryName())
+  const serverBinary = resolveServerBinary(repoRoot, serverBinaryName())
 
   if (!existsSync(serverBinary)) {
-    throw new Error(
-      `troupe-server binary missing at ${serverBinary}.\n` +
-        'Build it first: cargo build --release --bin troupe-server --features standalone-server'
-    )
+    const hint = process.env.TROUPE_SERVER_BIN?.trim()
+      ? 'Build that binary or correct/unset TROUPE_SERVER_BIN.'
+      : 'Build it first: cargo build --release --bin troupe-server --features standalone-server'
+    throw new Error(`troupe-server binary missing at ${serverBinary}.\n${hint}`)
   }
   const distWeb = join(repoRoot, 'dist-web', 'index.html')
   if (!existsSync(distWeb)) {

@@ -22,6 +22,8 @@ import { useProjectRegistry } from '@/hooks/use-project-registry'
 import {
   _resetWebAuthGateForTesting,
   checkWebAuthGate,
+  flagDeviceAuthenticated,
+  flagDeviceWaiting,
   flagWebAuthUnauthorized,
   getWebAuthGateState,
   submitWebAuthToken,
@@ -208,6 +210,20 @@ describe('web auth gate (lib)', () => {
     expect(outcome).toBe('ok')
     expect(getWebAuthGateState().status).toBe('ok')
     expect(getWebAuthToken()).toBe('fixed-token')
+  })
+
+  it('flagDeviceAuthenticated returns only the waiting state to ok without probing', () => {
+    flagDeviceAuthenticated()
+    expect(getWebAuthGateState().status).toBe('checking')
+
+    flagDeviceWaiting()
+    expect(getWebAuthGateState().status).toBe('waiting')
+    const fetchCount = fetchMock.mock.calls.length
+    flagDeviceAuthenticated()
+
+    expect(getWebAuthGateState().status).toBe('ok')
+    expect(getWebAuthGateState().submitting).toBe(false)
+    expect(fetchMock.mock.calls.length).toBe(fetchCount)
   })
 
   it('flagWebAuthUnauthorized does not stack REST probes via checkWebAuthGate while unauthorized', async () => {

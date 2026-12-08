@@ -205,7 +205,7 @@ fn admit(
     write: bool,
 ) -> Result<Arc<AutomationService>, Refusal> {
     let admitted = parts.extensions.get::<BearerVerified>().is_some()
-        || (!state.token_gated && peer.ip().is_loopback());
+        || (!state.token_gated && crate::web::capabilities::transport_peer(parts, peer).ip().is_loopback());
     if !admitted {
         tracing::warn!(target: LOG_TARGET, peer = %peer, route, "automation request refused: no verified bearer token");
         return Err(Refusal::new(

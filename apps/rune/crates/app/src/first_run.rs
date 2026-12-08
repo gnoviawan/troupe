@@ -100,8 +100,6 @@ pub struct FirstRun {
     retry_at: Option<f64>,
     /// This boot's one-time setup token (`?setup=`), for `/setup/*` only.
     setup_token: Option<String>,
-    /// The URL hash the route last followed.
-    hash: Option<String>,
     /// A submitted token waiting for its check.
     pending_token: Option<String>,
     pub(crate) config: Option<Config>,
@@ -139,18 +137,15 @@ fn number_text(value: Option<f64>) -> String {
 impl State {
     /// The web entry's boot: probe `/health` before the link starts.
     pub(crate) fn first_run_start(&mut self, mut config: Config, wake: Waker) {
-        let page = page::read();
-        if let Some(token) = page.landing_token {
+        // The router took a `#token=` landing off the URL at launch.
+        if let Some(token) = self.chat_route.landing_token.take() {
             log::info!("[first-run] took the access token from the landing link");
+            page::save_token(&token);
             config.token = Some(token);
         }
-        if page.cleared_hash {
-            self.route = crate::Route::from_hash(&page.hash);
-        }
         let f = &mut self.first_run;
-        f.setup_token = page.setup_token;
+        f.setup_token = page::setup_token();
         f.config = Some(config);
-        page::wake_on_hashchange(wake.clone());
         f.waker = Some(wake);
         f.gate = Gate::Checking;
         f.auth = AuthGate::Checking;
@@ -213,41 +208,20 @@ impl State {
         }
         self.onboarding_latch();
         self.onboarding_pick_created();
-        self.follow_hash();
         [self.first_run.retry_at, self.first_run.wizard.poll_at].into_iter().flatten().reduce(f64::min)
     }
 
-    /// The web client's hash router, both ways (see [`hash_step`]).
-    fn follow_hash(&mut self) {
-        if self.first_run.gate == Gate::Off {
-            return;
+    /// A `#token=` the URL landed on mid-session (the router took it off the URL): keep it,
+    /// and check it if the token screen is up.
+    pub(crate) fn first_run_url_token(&mut self, token: String) {
+        log::info!("[first-run] took an access token from the URL");
+        page::save_token(&token);
+        if let Some(config) = self.first_run.config.as_mut() {
+            config.token = Some(token.clone());
         }
-        let settled = self.overlays.depth() == 0 && !page::on_overlay_entry();
-        let route_hash = route_hash(&self.route);
-        match hash_step(&mut self.first_run.hash, &page::hash(), settled, &route_hash) {
-            HashStep::Stay => {}
-            HashStep::Follow(hash) => {
-                let route = crate::Route::from_hash(&hash);
-                log::info!("[app] the hash moved the route to {route:?}");
-                if route == crate::Route::Snapshots {
-                    self.open_snapshots();
-                } else {
-                    self.route = route;
-                }
-            }
-            HashStep::Write => page::set_hash(&route_hash),
-            HashStep::Token(token) => {
-                log::info!("[first-run] took an access token from the URL");
-                page::save_token(&token);
-                page::set_hash(&route_hash);
-                if let Some(config) = self.first_run.config.as_mut() {
-                    config.token = Some(token.clone());
-                }
-                if self.first_run.auth == AuthGate::Unauthorized {
-                    self.first_run.token = TextEdit::new(&token);
-                    self.submit_token();
-                }
-            }
+        if self.first_run.auth == AuthGate::Unauthorized {
+            self.first_run.token = TextEdit::new(&token);
+            self.submit_token();
         }
     }
 
@@ -646,73 +620,6 @@ impl State {
     }
 }
 
-/// What the hash router does this frame.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum HashStep {
-    Stay,
-    /// The user moved the hash: the route follows it.
-    Follow(String),
-    /// The app moved the route: the hash follows it.
-    Write,
-    /// A `#token=` landing mid-session: keep the token, take it off the URL.
-    Token(String),
-}
-
-/// The hash a route shows (`#/`, `#/snapshots`, the path a 404 named).
-pub fn route_hash(route: &crate::Route) -> String {
-    match route {
-        crate::Route::Workspace => "#/".to_owned(),
-        crate::Route::Snapshots => "#/snapshots".to_owned(),
-        crate::Route::NotFound(path) => format!("#{path}"),
-    }
-}
-
-/// One frame of the hash router. Only a settled page is read: no overlay open and the
-/// current history entry not one an overlay pushed. While an overlay closes, its back step
-/// lands on an older entry whose hash is stale; following that would undo a route the app
-/// just changed. `seen` is the hash the router last left the page at.
-pub fn hash_step(seen: &mut Option<String>, hash: &str, settled: bool, route_hash: &str) -> HashStep {
-    if !settled {
-        return HashStep::Stay;
-    }
-    if let Some(token) = hash.strip_prefix("#token=").filter(|t| !t.is_empty()) {
-        *seen = Some(route_hash.to_owned());
-        return HashStep::Token(decode(token));
-    }
-    let moved = seen.as_deref().is_some_and(|s| s != hash) && !hash.is_empty();
-    let first = seen.is_none();
-    *seen = Some(hash.to_owned());
-    if moved && !first {
-        return HashStep::Follow(hash.to_owned());
-    }
-    if crate::Route::from_hash(hash) != crate::Route::from_hash(route_hash) {
-        *seen = Some(route_hash.to_owned());
-        return HashStep::Write;
-    }
-    HashStep::Stay
-}
-
-/// `decodeURIComponent` for a token, leaving a malformed escape as it is.
-fn decode(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let hex = |b: u8| char::from(b).to_digit(16);
-        match (bytes[i], bytes.get(i + 1).and_then(|b| hex(*b)), bytes.get(i + 2).and_then(|b| hex(*b))) {
-            (b'%', Some(h), Some(l)) => {
-                out.push((h * 16 + l) as u8);
-                i += 3;
-            }
-            (b, ..) => {
-                out.push(b);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8(out).unwrap_or_else(|_| text.to_owned())
-}
-
 /// The page the web client runs in: its URL, its storage and its navigation.
 #[cfg(target_arch = "wasm32")]
 mod page {
@@ -720,43 +627,19 @@ mod page {
 
     const TOKEN_KEY: &str = "termul.webAuthToken";
 
-    pub struct Read {
-        pub setup_token: Option<String>,
-        pub landing_token: Option<String>,
-        pub hash: String,
-        pub cleared_hash: bool,
-    }
-
     fn window() -> Option<web_sys::Window> {
         web_sys::window()
     }
 
-    /// `?setup=` and a `#token=` landing; the token is moved into storage and off the URL.
-    pub fn read() -> Read {
-        let Some(location) = window().map(|w| w.location()) else {
-            return Read { setup_token: None, landing_token: None, hash: String::new(), cleared_hash: false };
-        };
-        let search = location.search().unwrap_or_default();
-        let setup_token = search
+    /// This boot's `?setup=` token. A `#token=` landing is the router's (`chat_route.rs`).
+    pub fn setup_token() -> Option<String> {
+        let search = window()?.location().search().unwrap_or_default();
+        search
             .trim_start_matches('?')
             .split('&')
             .find_map(|pair| pair.strip_prefix("setup="))
             .map(|v| js_sys::decode_uri_component(v).ok().and_then(|s| s.as_string()).unwrap_or_else(|| v.to_owned()))
-            .filter(|v| !v.is_empty());
-        let hash = location.hash().unwrap_or_default();
-        let landing_token = hash
-            .strip_prefix("#token=")
-            .map(|v| js_sys::decode_uri_component(v).ok().and_then(|s| s.as_string()).unwrap_or_else(|| v.to_owned()))
-            .filter(|v| !v.is_empty());
-        if let Some(token) = &landing_token {
-            save_token(token);
-            if let Some(history) = window().and_then(|w| w.history().ok()) {
-                let path = location.pathname().unwrap_or_else(|_| "/".into());
-                let _ = history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(&format!("{path}{search}")));
-            }
-        }
-        let cleared = landing_token.is_some();
-        Read { setup_token, landing_token, hash: if cleared { String::new() } else { hash }, cleared_hash: cleared }
+            .filter(|v| !v.is_empty())
     }
 
     pub fn save_token(token: &str) {
@@ -768,38 +651,6 @@ mod page {
 
     pub fn host() -> String {
         window().and_then(|w| w.location().hostname().ok()).unwrap_or_default()
-    }
-
-    pub fn hash() -> String {
-        window().and_then(|w| w.location().hash().ok()).unwrap_or_default()
-    }
-
-    /// Whether the current history entry is one the overlay history pushed. The count is the
-    /// session's own, not the entry's state: a reload keeps the entries of overlays that are
-    /// gone, and reading their state would never settle the hash router again.
-    pub fn on_overlay_entry() -> bool {
-        ui::overlay::history::on_sentinel_entry()
-    }
-
-    /// A hash the user changes wakes the app, so the route follows it without other input.
-    pub fn wake_on_hashchange(wake: Waker) {
-        use wasm_bindgen::JsCast;
-        let Some(w) = window() else { return };
-        let on_change = wasm_bindgen::closure::Closure::<dyn Fn()>::new(move || wake());
-        if w.add_event_listener_with_callback("hashchange", on_change.as_ref().unchecked_ref()).is_err() {
-            log::warn!("[app] no hashchange listener; the route follows the hash on the next input");
-        }
-        on_change.forget();
-    }
-
-    /// Replaces the current entry's hash: the overlay history owns the entries.
-    pub fn set_hash(hash: &str) {
-        let Some(w) = window() else { return };
-        let path = w.location().pathname().unwrap_or_else(|_| "/".into());
-        let search = w.location().search().unwrap_or_default();
-        if let Ok(history) = w.history() {
-            let _ = history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(&format!("{path}{search}{hash}")));
-        }
     }
 
     pub fn path() -> String {
@@ -852,15 +703,8 @@ mod page {
 mod page {
     use super::{Ask, Config, HttpRequest, Inbox, Reply, Waker};
 
-    pub struct Read {
-        pub setup_token: Option<String>,
-        pub landing_token: Option<String>,
-        pub hash: String,
-        pub cleared_hash: bool,
-    }
-
-    pub fn read() -> Read {
-        Read { setup_token: None, landing_token: None, hash: String::new(), cleared_hash: false }
+    pub fn setup_token() -> Option<String> {
+        None
     }
 
     pub fn save_token(_: &str) {}
@@ -868,18 +712,6 @@ mod page {
     pub fn host() -> String {
         String::new()
     }
-
-    pub fn hash() -> String {
-        String::new()
-    }
-
-    pub fn on_overlay_entry() -> bool {
-        false
-    }
-
-    pub fn wake_on_hashchange(_: Waker) {}
-
-    pub fn set_hash(_: &str) {}
 
     pub fn path() -> String {
         "/".into()

@@ -41,3 +41,136 @@ fn a_required_yes_no_and_picks() {
     let fields = [field("tags", "multi-enum", true), field("branch", "enum", true), field("note", "string", false)];
     assert_eq!(validate(&fields, &form, false), Ok(json!({ "tags": ["b"], "branch": "dev" }).as_object().unwrap().clone()));
 }
+
+#[test]
+fn long_enum_and_multi_enum_options_wrap_within_narrow_width() {
+    use model::acp;
+    use model::acp::approvals::PendingElicitation;
+    use rune::{Cx, El, Env, Runtime, col};
+
+    use super::elicitation::{Hooks, prompt};
+    use super::{Lenses, Reader};
+    use crate::overlay::root;
+
+    const LONG_LABEL: &str =
+        "Use the incremental workspace-scoped migration pipeline with automatic rollback checkpoints";
+    const LONG_DESC: &str =
+        "Preserves live terminal sessions and validates every narrow viewport breakpoint before promoting changes";
+
+    #[derive(Default)]
+    struct S {
+        acp: acp::State,
+        reader: Reader,
+        form: Form,
+    }
+
+    fn pending() -> PendingElicitation {
+        serde_json::from_value(json!({
+            "requestId": "el-wrap",
+            "agentId": "agent-1",
+            "sessionId": "s1",
+            "mode": "form",
+            "message": "Choose how to proceed",
+            "fields": [
+                {
+                    "name": "strategy",
+                    "kind": "enum",
+                    "required": true,
+                    "options": [
+                        { "value": "fast", "label": "Fast path" },
+                        { "value": "safe", "label": LONG_LABEL, "description": LONG_DESC }
+                    ]
+                },
+                {
+                    "name": "checks",
+                    "kind": "multi-enum",
+                    "required": false,
+                    "options": [
+                        { "value": "migrate", "label": LONG_LABEL, "description": LONG_DESC }
+                    ]
+                }
+            ]
+        }))
+        .unwrap()
+    }
+
+    fn view(s: &S, _cx: &mut Cx<S>) -> El {
+        let t = theme::tokens("termul", true);
+        let mut layer = Vec::new();
+        let lenses = Lenses {
+            acp: |s: &S| &s.acp,
+            reader: |s: &S| &s.reader,
+            reader_mut: |s: &mut S| &mut s.reader,
+            step: |_, _| {},
+            stop_subagent: |_, _, _| {},
+            open_file: |_, _, _| {},
+            agent_glyph: |_, t, agent_id, _, name, size| {
+                crate::agent_icon::fallback_view_or_bot(
+                    t,
+                    crate::agent_icon::AgentIconInput { agent_id: Some(agent_id), name, ..crate::agent_icon::AgentIconInput::default() },
+                    size,
+                )
+            },
+            session_glyph: |_, t, session_id, size| {
+                crate::agent_icon::fallback_view(
+                    t,
+                    crate::agent_icon::AgentIconInput { agent_id: Some(session_id), ..crate::agent_icon::AgentIconInput::default() },
+                    size,
+                )
+            },
+            edit_message: |_, _, _, _| {},
+            can_retry: |_, _| false,
+            retry: |_, _| {},
+            worktree_card: |_, _, _| None,
+            select: |_, _, _| {},
+            note_flash: |_, _| None,
+            message_sheet: |_, _, _| {},
+            keeps_notes: |_, _| false,
+            has_selection: |_, _| false,
+            save_selection: |_, _| false,
+            exit_select: |_| {},
+        };
+        let hooks = Hooks {
+            toast: |_, _| {},
+            request_link: |_, _| {},
+            form: |s: &mut S, _| &mut s.form,
+        };
+        let card = prompt(t, &pending(), &s.form, false, lenses, hooks, &mut layer);
+        root(col().w_full().padding(16.0).child(card), layer)
+    }
+
+    let mut rt = Runtime::new(S::default(), view, (360.0, 480.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+
+    // Open the enum select by clicking its trigger.
+    let (x, y) = rt.find("elicitation-field-strategy-trigger").expect("enum trigger");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+
+    let rect_of = |rt: &Runtime<S>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+            .unwrap_or_else(|| panic!("missing element {key}"))
+            .rect
+    };
+
+    let trigger = rect_of(&rt, "elicitation-field-strategy-trigger");
+    let listbox = rect_of(&rt, "elicitation-field-strategy-listbox");
+    let long_option = rect_of(&rt, "option2");
+    let multi_row = rect_of(&rt, "elicitation-field-checks-0");
+
+    assert!(
+        listbox[2] <= trigger[2] + 2.0 && listbox[0] >= 8.0 && listbox[0] + listbox[2] <= 352.0,
+        "listbox must stay within trigger ({trigger:?}) and narrow 360px window, got {listbox:?}"
+    );
+    assert!(
+        long_option[3] > 40.0,
+        "long enum option should wrap onto multiple lines instead of truncating at 32px, got {long_option:?}"
+    );
+    assert!(
+        multi_row[2] <= trigger[2] + 2.0 && multi_row[3] > 36.0,
+        "long multi-enum option should wrap onto multiple lines inside card width, got {multi_row:?}"
+    );
+}

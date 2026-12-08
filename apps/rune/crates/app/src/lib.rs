@@ -84,6 +84,15 @@ mod chat_restore_tests;
 mod chat_lifecycle_tests;
 mod chat_view;
 mod chat_status_rail;
+mod chat_strips;
+#[cfg(test)]
+mod chat_strips_tests;
+mod consent_host;
+#[cfg(test)]
+mod consent_host_tests;
+mod chat_route;
+#[cfg(test)]
+mod chat_route_tests;
 mod subagent_tick;
 #[cfg(test)]
 mod subagent_tick_tests;
@@ -319,6 +328,8 @@ impl Route {
         match hash.trim_start_matches('#') {
             "" | "/" => Route::Workspace,
             "/snapshots" => Route::Snapshots,
+            // A chat route shows the workspace; `chat_route` opens its chat.
+            path if path.starts_with("/c/") && model::chat_route::session_of(hash).is_some() => Route::Workspace,
             path => Route::NotFound(path.to_owned()),
         }
     }
@@ -332,6 +343,8 @@ pub struct Launch {
     pub route: Route,
     /// The browser device-key security state; `Ready` outside the browser.
     pub device_security: client::device::DeviceSecurityState,
+    /// The page's URL hash, for the web client's `#/c/<id>` chat route.
+    pub hash: String,
 }
 
 static LAUNCH: OnceLock<Launch> = OnceLock::new();
@@ -446,6 +459,10 @@ pub struct State {
     pub busy: project_busy::BusyUi,
     /// System notifications: what was seen, the timers and the clicks.
     pub notify: notify::NotifyUi,
+    /// The chat's agent-control strips and automation suggestion cards.
+    pub(crate) strips: chat_strips::StripsUi,
+    /// The web client's `#/c/<id>` chat route.
+    pub(crate) chat_route: chat_route::ChatRouteUi,
     /// The Import chats dialog.
     pub import_ui: import_chats::ImportChatsUi,
     /// The desktop What's New check and modal.
@@ -544,6 +561,8 @@ impl Default for State {
             worktrees: worktrees::WorktreesUi::default(),
             busy: project_busy::BusyUi::default(),
             notify: notify::NotifyUi::default(),
+            strips: chat_strips::StripsUi::default(),
+            chat_route: chat_route::ChatRouteUi::default(),
             import_ui: import_chats::ImportChatsUi::default(),
             whats_new: whats_new::WhatsNewUi::default(),
             updater: model::updater::Updater::default(),
@@ -651,6 +670,9 @@ pub fn reload(state: &mut State) {
 
 fn setup(state: &mut State, wake: Waker) {
     state.waker = Some(wake.clone());
+    if let Some(launch) = LAUNCH.get() {
+        state.chat_route_start(&launch.hash);
+    }
     state.whats_new_start();
     ui::overlay::history::install(wake.clone());
     state.chat.images = Some(chat_images::ChatImages::new(wake.clone()));
@@ -727,6 +749,9 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let (waited, next_wait) = state.fire_readvertise_waits(now);
     let (gave_up, next_arm) = state.expire_pending_arms(now);
     changed |= retried | waited | gave_up;
+    // After `pump`, so a ticket that came in this poll starts its wait now.
+    let (consent_armed, next_consent) = state.consent_arm_tick(now);
+    changed |= consent_armed;
     state.editors.now = editor_host::epoch_ms();
     state.sync_drafts(now);
     let next_saved_draft = state.composer_drafts_tick();
@@ -758,6 +783,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         state.load_snapshots();
     }
     let next_automation = state.automations_tick(now);
+    let next_suggestion = state.suggestions_tick(now);
+    changed |= state.chat_route_tick();
     let next_preview = state.automation_editor_tick(now);
     let (canvas_changed, next_canvas) = state.pump_canvases(tx);
     changed |= canvas_changed;
@@ -787,6 +814,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_retry,
         next_wait,
         next_arm,
+        next_consent,
         state.next_blink(),
         state.next_find_refresh(),
         state.next_draft_sync(),
@@ -810,6 +838,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_completion,
         next_mention_search,
         next_automation,
+        next_suggestion,
         next_preview,
         next_canvas,
         next_picker,
@@ -822,6 +851,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.workspace.sync_rename_focus(focused.as_deref());
     state.workspace.reveal_active_tabs(tx);
     state.persist_workspace();
+    // Last: the route the app moved to this poll, after the store effects wrote theirs.
+    state.chat_route_sync();
     changed
 }
 

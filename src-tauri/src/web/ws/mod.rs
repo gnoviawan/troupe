@@ -72,6 +72,7 @@ mod claude_accounts;
 mod codex_accounts;
 mod commands;
 mod devices;
+mod push;
 mod dispatch;
 mod import_session;
 mod lifecycle;
@@ -708,6 +709,8 @@ mod mcp_install_route_tests;
 #[cfg(test)]
 mod list_sessions_tests;
 #[cfg(test)]
+mod pairing_peer_tests;
+#[cfg(test)]
 mod pending_permission_tests;
 #[cfg(test)]
 mod project_binding_tests;
@@ -725,3 +728,5 @@ mod spawn_rejection_tests;
 mod ssh_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod push_tests;

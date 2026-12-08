@@ -8899,7 +8899,7 @@ dependencies = [
 
 [[package]]
 name = "termul-manager"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "aes-gcm",
  "agent-client-protocol",
@@ -8980,6 +8980,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-stream",
+ "tokio-tungstenite 0.29.0",
  "tokio-util",
  "tower",
  "tower-http",

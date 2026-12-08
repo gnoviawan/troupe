@@ -238,9 +238,6 @@ pub struct BrowserUi {
     pub(crate) pending_copy_rich: Vec<rune::ClipboardContent>,
     /// External URLs queued to open in the system browser on the next `pump_browsers(tx)`.
     pub(crate) pending_open_url: Vec<String>,
-    /// When (State::now, ms) each consent ticket first showed in a pane strip;
-    /// its answers arm [`controls::CONSENT_ARM_DELAY_MS`] later.
-    pub(crate) consent_shown: BTreeMap<String, f64>,
     /// Embedded panes drawn in the latest `view` pass; `sync_browser_panes` adds them to
     /// the visible set.
     pub(crate) embedded_now: RefCell<BTreeSet<String>>,

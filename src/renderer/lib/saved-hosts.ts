@@ -211,9 +211,10 @@ function transactionDone(transaction: IDBTransaction): Promise<void> {
 }
 
 async function openDatabase(): Promise<IDBDatabase> {
-  const request = indexedDB.open(SAVED_HOSTS_DB_NAME, 1)
+  const request = indexedDB.open(SAVED_HOSTS_DB_NAME, 2)
   request.onupgradeneeded = () => {
     const db = request.result
+    if (!db.objectStoreNames.contains('keys')) db.createObjectStore('keys')
     if (!db.objectStoreNames.contains(SAVED_HOSTS_STORE_NAME)) {
       db.createObjectStore(SAVED_HOSTS_STORE_NAME, { keyPath: 'id' })
     }

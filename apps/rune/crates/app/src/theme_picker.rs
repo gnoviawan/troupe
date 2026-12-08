@@ -3,6 +3,7 @@
 //! window; Return or a press applies it to `settings/app` (`colorTheme`, `appearanceMode`);
 //! Escape, the ✕ or a press outside put the saved theme back.
 
+use ui::overlay::ModalSurface;
 use rune::{El, TextEdit, col, el, icon, row, text, text_input};
 use serde_json::Value;
 use theme::Tokens;
@@ -277,7 +278,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         );
     }
     let panel = ui::paint::shadows(panel, &t.shadows.elevation_2xl)
-        .modal(true, |s: &mut State| s.close(KEY));
+        .modal_surface(true, |s: &mut State| s.close(KEY));
     let left = if s.layout.record.rail_expanded {
         s.width(Edge::Rail) as f32
     } else {

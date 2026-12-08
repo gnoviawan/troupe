@@ -44,6 +44,9 @@ wire_enum! {
         PairingCreate = "pairing.create",
         // Trust administration for paired devices. Only an approved
         // full-control device or the host-local operator may use these.
+        PushConfig = "push.config",
+        PushSubscribe = "push.subscribe",
+        PushUnsubscribe = "push.unsubscribe",
         DevicesList = "devices.list",
         DevicesRevoke = "devices.revoke",
         DevicesApprove = "devices.approve",
