@@ -1030,6 +1030,23 @@ fn standalone_server_config(allow_remote_writes: bool) -> Value {
 }
 
 fn standalone_web_about(allow_remote_writes: bool) -> Runtime<State> {
+    let mut rt = open_about_runtime(standalone_web_state());
+    server_config(&mut rt, allow_remote_writes);
+    rt
+}
+
+fn server_config(rt: &mut Runtime<State>, allow_remote_writes: bool) {
+    rt.update_if(move |s, _| {
+        s.about_fetched(
+            crate::settings_server::AboutFetch::ServerConfig,
+            Ok(standalone_server_config(allow_remote_writes)),
+        );
+        true
+    });
+    settle(rt);
+}
+
+fn standalone_web_state() -> State {
     let mut s = loaded();
     s.device_trust.now_ms_override = Some(1_700_000_000_000);
     s.first_run.gate = Gate::Ok;
@@ -1046,16 +1063,7 @@ fn standalone_web_about(allow_remote_writes: bool) -> Runtime<State> {
         host_local: None,
         device: None,
     });
-    let mut rt = open_about_runtime(s);
-    rt.update_if(move |s, _| {
-        s.about_fetched(
-            crate::settings_server::AboutFetch::ServerConfig,
-            Ok(standalone_server_config(allow_remote_writes)),
-        );
-        true
-    });
-    settle(&mut rt);
-    rt
+    s
 }
 
 #[test]
@@ -1371,4 +1379,76 @@ fn resolve_device_trust_fails_closed_and_follows_the_right_write_source() {
     let card = resolve_device_trust(&DeviceTrustInputs { connect_card: true, ..web });
     assert!(card.connect_card && !card.section_may_pair);
     assert!(!resolve_device_trust(&DeviceTrustInputs { connect_card: true, policy: RemotePolicy::Off, ..web }).connect_card);
+}
+
+#[test]
+fn late_server_config_after_settings_closed_mints_nothing_and_reopening_about_mints_fresh() {
+    let mut rt = open_about_runtime(standalone_web_state());
+    rt.update_if(|s, _| {
+        s.close_settings();
+        true
+    });
+    settle(&mut rt);
+    server_config(&mut rt, true);
+    assert!(!rt.state.device_trust.pairing_open, "a closed About opens no Connect another device card");
+    assert!(calls_of(&rt, WsRequestType::PairingCreate).is_empty(), "a late /server/config mints no code");
+
+    // Reopened: the card mints; its request fails; About opened again starts a fresh request.
+    rt.update_if(|s, _| {
+        s.open_settings(Some("about"));
+        true
+    });
+    settle(&mut rt);
+    server_config(&mut rt, true);
+    let (call, _) = last_call_of(&rt, WsRequestType::PairingCreate).expect("the card mints");
+    reply_err(&mut rt, call, "INTERNAL", "boom");
+    assert_eq!(rt.state.device_trust.pairing.status, model::device_trust::PairingStatus::Error);
+    let pairs = calls_of(&rt, WsRequestType::PairingCreate).len();
+    rt.update_if(|s, _| {
+        s.open_settings(Some("about"));
+        true
+    });
+    settle(&mut rt);
+    assert_eq!(calls_of(&rt, WsRequestType::PairingCreate).len(), pairs + 1, "a fresh request, not the old error");
+    assert_eq!(rt.state.device_trust.pairing.status, model::device_trust::PairingStatus::Loading);
+}
+
+#[test]
+fn hiding_and_reopening_the_pairing_panel_resets_the_access_choice_to_its_default() {
+    let mut rt = desktop_full_control_code();
+    tap(&mut rt, "device-trust-access-view-only");
+    let (_, payload) = last_call_of(&rt, WsRequestType::PairingCreate).unwrap();
+    assert_eq!(payload, json!({ "access": "view-only" }));
+    tap(&mut rt, "device-trust-pair-toggle");
+    assert!(!rt.state.device_trust.pairing_open);
+    tap(&mut rt, "device-trust-pair-toggle");
+    let (_, payload) = last_call_of(&rt, WsRequestType::PairingCreate).unwrap();
+    assert_eq!(payload, json!({ "access": "full-control" }), "a remounted panel starts at Full control");
+    assert_eq!(rt.state.device_trust.pairing.requested_access, DeviceAccess::FullControl);
+
+    // Not permitted Full control: the default narrows to View only.
+    host_remote_writes(&mut rt, false);
+    tap(&mut rt, "device-trust-pair-toggle");
+    tap(&mut rt, "device-trust-pair-toggle");
+    let (_, payload) = last_call_of(&rt, WsRequestType::PairingCreate).unwrap();
+    assert_eq!(payload, json!({ "access": "view-only" }));
+}
+
+#[test]
+fn server_policy_off_refusal_is_not_retried_until_a_resolved_input_changes() {
+    let mut rt = standalone_web_about(true);
+    let (call, _) = last_call_of(&rt, WsRequestType::PairingCreate).expect("the card mints");
+    reply_err(&mut rt, call, "REMOTE_POLICY_OFF", "off");
+    assert_eq!(rt.state.device_trust.pairing.status, model::device_trust::PairingStatus::PolicyOff);
+    let pairs = calls_of(&rt, WsRequestType::PairingCreate).len();
+    for _ in 0..3 {
+        health(&mut rt, json!({ "status": "ok", "remotePolicy": "unrestricted", "allowRemoteWrites": true }));
+    }
+    assert_eq!(calls_of(&rt, WsRequestType::PairingCreate).len(), pairs, "the same permitted policy does not retry");
+    assert_eq!(rt.state.device_trust.pairing.status, model::device_trust::PairingStatus::PolicyOff);
+
+    health(&mut rt, json!({ "status": "ok", "remotePolicy": "view-only", "allowRemoteWrites": true }));
+    assert_eq!(calls_of(&rt, WsRequestType::PairingCreate).len(), pairs + 1, "a changed input retries");
+    let (_, payload) = last_call_of(&rt, WsRequestType::PairingCreate).unwrap();
+    assert_eq!(payload, json!({ "access": "view-only" }));
 }

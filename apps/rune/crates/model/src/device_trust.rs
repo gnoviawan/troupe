@@ -392,6 +392,15 @@ impl PairingModel {
         self.error_message = None;
     }
 
+    /// The pairing panel unmounted (hidden, About left, Settings closed): drop the code like
+    /// [`Self::reset`] and the access choice too, so the next panel starts at its default
+    /// (React remounts `ServerQrPanel` with Full control, narrowed to View only when not
+    /// permitted).
+    pub fn unmount(&mut self) {
+        self.reset();
+        self.requested_access = DeviceAccess::FullControl;
+    }
+
     pub fn set_policy_off(&mut self) {
         self.generation += 1;
         self.status = PairingStatus::PolicyOff;

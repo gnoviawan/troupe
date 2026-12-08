@@ -61,6 +61,11 @@ pub struct DeviceTrustUi {
     pub gate: ThisDeviceGate,
     /// What [`State::device_trust_reconcile`] last resolved, so it acts on transitions.
     pub(crate) resolved: Option<DeviceTrustResolved>,
+    /// What device trust resolved to when the server last refused `pairing.create` with
+    /// `REMOTE_POLICY_OFF`. The refusal stands until a resolved input changes (React re-runs
+    /// the pairing effect only when a dependency changes), so a poll that confirms the same
+    /// permitted policy does not retry.
+    pub(crate) pairing_refused_under: Option<DeviceTrustResolved>,
     /// Test hook: fixed wall-clock ms for deterministic countdown and last-seen tests.
     #[cfg(test)]
     pub(crate) now_ms_override: Option<u64>,
@@ -206,14 +211,22 @@ impl State {
     /// - List not allowed: rows, `has_loaded` and any revoke confirmation clear. List allowed
     ///   again while About is open: it reloads.
     /// - Pairing not allowed: the code clears (`PolicyOff` under off, `Idle` while unresolved).
-    ///   Allowed with the panel or Connect another device card open: a panel at `PolicyOff` or
-    ///   `Idle` mints, and a code whose access differs from the permitted access re-mints
-    ///   (React re-derives `effectiveAccess`, which re-runs `pairing.create`).
+    ///   Allowed while About is open, with the panel or Connect another device card open: an
+    ///   `Idle` panel mints, a server `REMOTE_POLICY_OFF` refusal retries only once a resolved
+    ///   input changed since it, and a code whose access differs from the permitted access
+    ///   re-mints (React re-derives `effectiveAccess`, which re-runs `pairing.create`). Nothing
+    ///   opens or mints while About is closed: React's unmount cancels a late `/server/config`.
     pub(crate) fn device_trust_reconcile(&mut self) {
-        let resolved = self.device_trust_resolved();
-        let previous = self.device_trust.resolved.replace(resolved);
         let about_open = self.overlays.is_open(crate::settings_view::APP)
             && self.settings_ui.page == Some("about");
+        self.device_trust_reconcile_with(about_open);
+    }
+
+    /// [`Self::device_trust_reconcile`] with About's visibility given: About opening counts as
+    /// open before the Settings overlay itself has opened.
+    fn device_trust_reconcile_with(&mut self, about_open: bool) {
+        let resolved = self.device_trust_resolved();
+        let previous = self.device_trust.resolved.replace(resolved);
 
         if resolved.list_allowed {
             let list = &self.device_trust.list;
@@ -241,6 +254,10 @@ impl State {
             }
             self.device_trust.qr = None;
             self.device_trust.copied_until = None;
+            self.device_trust.pairing_refused_under = None;
+            return;
+        }
+        if !about_open {
             return;
         }
         if resolved.connect_card && !self.device_trust.pairing_open {
@@ -250,7 +267,11 @@ impl State {
             return;
         }
         let pairing = &self.device_trust.pairing;
-        let unminted = matches!(pairing.status, PairingStatus::Idle | PairingStatus::PolicyOff);
+        let unminted = match pairing.status {
+            PairingStatus::Idle => true,
+            PairingStatus::PolicyOff => self.device_trust.pairing_refused_under != Some(resolved),
+            _ => false,
+        };
         if unminted || pairing.effective_access != resolved.access {
             self.start_device_pairing();
         }
@@ -290,33 +311,41 @@ impl State {
 
     /// Settings → About opened: load the paired devices list once policy is resolved and
     /// permits it (never while unresolved), and open the Connect another device card.
+    /// About mounts afresh (as React remounts it): a pairing left over from an earlier visit,
+    /// failed or not, is dropped so the card mints a fresh code at the default access.
     pub(crate) fn device_trust_about_opened(&mut self) {
+        self.device_trust_unmount_pairing();
         let list = &self.device_trust.list;
         if self.device_trust_resolved().list_allowed && !list.loading && !list.refreshing {
             self.refresh_devices();
         } else if self.device_trust_policy() == RemotePolicy::Unresolved {
             log::info!("[device-trust] deferring devices.list until remote policy resolves");
         }
-        self.device_trust_reconcile();
+        self.device_trust_reconcile_with(true);
     }
 
     /// Settings closed: stop background pairing regeneration and close revoke confirm.
     pub(crate) fn device_trust_close_settings(&mut self) {
-        self.device_trust.pairing_open = false;
-        self.device_trust.pairing.reset();
-        self.device_trust.qr = None;
-        self.device_trust.copied_until = None;
+        self.device_trust_unmount_pairing();
         self.device_trust.revoke_target = None;
         self.close(REVOKE_CONFIRM);
+    }
+
+    /// The pairing panel unmounts (hidden, About reopened, Settings closed): its code, any
+    /// refusal, and its access choice go, so the next panel starts at the default selection
+    /// (React remounts `ServerQrPanel`: Full control when permitted, else View only).
+    fn device_trust_unmount_pairing(&mut self) {
+        self.device_trust.pairing_open = false;
+        self.device_trust.pairing.unmount();
+        self.device_trust.pairing_refused_under = None;
+        self.device_trust.qr = None;
+        self.device_trust.copied_until = None;
     }
 
     /// Toggle the inline pairing QR panel in Settings → About → Paired devices.
     pub(crate) fn toggle_device_pairing(&mut self) {
         if self.device_trust.pairing_open {
-            self.device_trust.pairing_open = false;
-            self.device_trust.pairing.reset();
-            self.device_trust.qr = None;
-            self.device_trust.copied_until = None;
+            self.device_trust_unmount_pairing();
         } else if self.device_trust_can_pair_from_section() {
             self.device_trust.pairing_open = true;
             self.start_device_pairing();
@@ -534,6 +563,9 @@ impl State {
                     Err(err) => {
                         if self.device_trust.pairing.apply_error(generation, Some(&err.code)) {
                             self.device_trust.qr = None;
+                            self.device_trust.pairing_refused_under =
+                                (self.device_trust.pairing.status == PairingStatus::PolicyOff)
+                                    .then(|| self.device_trust_resolved());
                             log::warn!(
                                 "[device-trust] pairing.create failed (code={})",
                                 err.code

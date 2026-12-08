@@ -320,3 +320,18 @@ fn pairing_reply_that_lands_after_reset_is_dropped() {
     assert_eq!(pairing.url, None);
     assert_eq!(pairing.status, PairingStatus::Idle);
 }
+
+#[test]
+fn pairing_unmount_drops_the_code_and_the_access_choice_but_reset_keeps_the_choice() {
+    let mut pairing = PairingModel::default();
+    pairing.requested_access = DeviceAccess::ViewOnly;
+    let generation = pairing.begin_create(DeviceAccess::ViewOnly);
+    pairing.reset();
+    assert_eq!(pairing.requested_access, DeviceAccess::ViewOnly, "a policy blip keeps the choice");
+    let generation2 = pairing.begin_create(DeviceAccess::ViewOnly);
+    assert!(generation2 > generation);
+    pairing.unmount();
+    assert_eq!(pairing.requested_access, DeviceAccess::FullControl, "a remounted panel starts at its default");
+    assert_eq!(pairing.status, PairingStatus::Idle);
+    assert!(!pairing.apply_error(generation2, Some("INTERNAL")), "a late reply after unmount is dropped");
+}
