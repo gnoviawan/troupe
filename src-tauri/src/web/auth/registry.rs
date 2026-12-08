@@ -18,6 +18,7 @@ pub enum DeviceOrigin {
     #[default]
     Paired,
     LegacyEnrolled,
+    Connect,
     Compat,
 }
 #[derive(Clone, PartialEq, Serialize, Deserialize)]

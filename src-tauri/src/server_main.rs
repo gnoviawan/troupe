@@ -103,6 +103,10 @@ fn main() -> ExitCode {
         init_tracing();
         return termul_manager_lib::server_devices::run(&raw_args[1..]);
     }
+    if raw_args.first().is_some_and(|arg| arg == "connect") {
+        init_tracing();
+        return termul_manager_lib::server_connect::run(&raw_args[1..]);
+    }
     // `--internal-mcp-plan-server`: self-spawned child of the host-injected
     // `plan` MCP tool. The agent spawns `current_exe()` with this flag
     // (the injected `McpServer::Stdio`); the child runs an rmcp MCP server over

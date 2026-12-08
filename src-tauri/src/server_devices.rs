@@ -232,6 +232,7 @@ fn output_device(device: &DevicePublic) -> DeviceOutput {
         origin: match device.origin {
             troupe_protocol::ws::DeviceOrigin::Paired => "paired",
             troupe_protocol::ws::DeviceOrigin::LegacyEnrolled => "legacy-enrolled",
+            troupe_protocol::ws::DeviceOrigin::Connect => "connect",
             troupe_protocol::ws::DeviceOrigin::Compat => "compat",
         }
         .to_string(),

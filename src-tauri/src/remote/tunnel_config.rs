@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 const ROUTES_VERSION: u32 = 1;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "mode", rename_all = "kebab-case", rename_all_fields = "camelCase")]
 pub enum TunnelMode {
     #[default]
@@ -14,9 +14,37 @@ pub enum TunnelMode {
         credentials_file: String,
         hostname: String,
     },
+    Managed {
+        tunnel_token: String,
+        hostname: String,
+    },
     External {
         url: String,
     },
+}
+
+impl std::fmt::Debug for TunnelMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Quick => f.write_str("Quick"),
+            Self::Named {
+                tunnel_id,
+                credentials_file,
+                hostname,
+            } => f
+                .debug_struct("Named")
+                .field("tunnel_id", tunnel_id)
+                .field("credentials_file", credentials_file)
+                .field("hostname", hostname)
+                .finish(),
+            Self::Managed { hostname, .. } => f
+                .debug_struct("Managed")
+                .field("tunnel_token", &"<redacted>")
+                .field("hostname", hostname)
+                .finish(),
+            Self::External { url } => f.debug_struct("External").field("url", url).finish(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -85,6 +113,15 @@ impl TunnelMode {
                     || !valid_hostname(hostname)
                 {
                     return Err("invalid named tunnel configuration".into());
+                }
+                format!("https://{hostname}")
+            }
+            Self::Managed {
+                tunnel_token,
+                hostname,
+            } => {
+                if tunnel_token.trim().is_empty() || !valid_hostname(hostname) {
+                    return Err("invalid managed tunnel configuration".into());
                 }
                 format!("https://{hostname}")
             }

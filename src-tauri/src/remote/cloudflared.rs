@@ -314,6 +314,20 @@ pub(crate) fn named_tunnel_args(
     ]
 }
 
+/// The managed Troupe Connect tunnel's arguments. The tunnel token is passed
+/// through `TUNNEL_TOKEN` in the child environment rather than argv so local
+/// process listings never expose it.
+pub(crate) fn managed_tunnel_args(port: u16, config: &std::path::Path) -> Vec<String> {
+    vec![
+        "tunnel".to_string(),
+        "--config".to_string(),
+        config.to_string_lossy().into_owned(),
+        "run".to_string(),
+        "--url".to_string(),
+        format!("http://localhost:{port}"),
+    ]
+}
+
 /// Write the isolated config: only `no-autoupdate`, nothing a named tunnel
 /// or an ingress rule could come from.
 pub(crate) fn write_isolated_config() -> Result<std::path::PathBuf, String> {
@@ -408,6 +422,22 @@ async fn start_configured_tunnel_inner(
                 uses_cloudflared: true,
             })
         }
+        TunnelMode::Managed {
+            tunnel_token,
+            hostname,
+        } => {
+            let resolved = match binary_path {
+                Some(p) => p.to_string(),
+                None => detect_cloudflared_path(),
+            };
+            let tunnel =
+                start_managed_tunnel_with_binary(port, tunnel_token, hostname, &resolved).await?;
+            Ok(TunnelStart {
+                url: tunnel.url,
+                child: Some(tunnel.child),
+                uses_cloudflared: true,
+            })
+        }
         TunnelMode::External { .. } => Ok(TunnelStart {
             url: mode
                 .public_url()?
@@ -416,6 +446,33 @@ async fn start_configured_tunnel_inner(
             uses_cloudflared: false,
         }),
     }
+}
+
+async fn start_managed_tunnel_with_binary(
+    port: u16,
+    tunnel_token: &str,
+    hostname: &str,
+    binary_path: &str,
+) -> Result<QuickTunnel, String> {
+    let config = write_isolated_config()?;
+    let args = managed_tunnel_args(port, &config);
+    let started = async {
+        let (_ready, child) = spawn_cloudflared_and_wait_with_env(
+            args,
+            &[("TUNNEL_TOKEN", tunnel_token)],
+            ScanFor::RegisteredConnection,
+            binary_path,
+        )
+        .await?;
+        log::info!("cloudflared managed tunnel connection registered for https://{hostname}");
+        Ok(QuickTunnel {
+            url: format!("https://{hostname}"),
+            child,
+        })
+    }
+    .await;
+    let _ = std::fs::remove_file(&config);
+    started
 }
 
 async fn start_named_tunnel(
@@ -476,6 +533,15 @@ async fn spawn_cloudflared_and_wait_with_binary(
     scan_for: ScanFor,
     path: &str,
 ) -> Result<(String, Child), String> {
+    spawn_cloudflared_and_wait_with_env(args, &[], scan_for, path).await
+}
+
+async fn spawn_cloudflared_and_wait_with_env(
+    args: Vec<String>,
+    extra_env: &[(&str, &str)],
+    scan_for: ScanFor,
+    path: &str,
+) -> Result<(String, Child), String> {
     let mut command = Command::new(path);
     command
         .args(args)
@@ -483,6 +549,9 @@ async fn spawn_cloudflared_and_wait_with_binary(
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
+    for (k, v) in extra_env {
+        command.env(k, v);
+    }
     configure_background_command(&mut command);
 
     let mut child = command.spawn().map_err(|e| {
