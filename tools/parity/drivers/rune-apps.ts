@@ -120,7 +120,6 @@ export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'settings.app-shortcuts',
   'settings.app-about',
   'device-trust.paired-devices',
-  'device-trust.pairing-qr',
   'phone.journey-mobile-header-palette-parity',
   'snapshots.page',
   'snapshots.create',

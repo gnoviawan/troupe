@@ -85,6 +85,11 @@ pub trait DeviceCredentialStore: Send + Sync {
     fn external_signing(&self) -> bool {
         false
     }
+
+    /// True when at least one host has a persisted enrolled credential.
+    fn has_any_credential(&self) -> bool {
+        false
+    }
 }
 
 /// A memory store, used by tests and as the browser cache's write-through copy.
@@ -133,6 +138,14 @@ impl DeviceCredentialStore for MemoryDeviceStore {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .remove(host_id);
+    }
+
+    fn has_any_credential(&self) -> bool {
+        self.records
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .values()
+            .any(|record| record.credential.is_some())
     }
 }
 
@@ -228,6 +241,17 @@ impl DeviceAuth {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .is_some()
+    }
+
+    /// True when this client already holds a persisted enrolled credential for
+    /// at least one host (so reload can authenticate over WebSocket without a
+    /// shared bearer token).
+    #[must_use]
+    pub fn has_stored_credential(&self) -> bool {
+        self.records()
+            .values()
+            .any(|record| record.credential.is_some())
+            || self.inner.store.has_any_credential()
     }
 
     fn generate_key(&self) -> Result<DeviceKeyRecord, DeviceAuthError> {
@@ -449,7 +473,11 @@ pub fn device_refusal_kind(code: &str) -> Option<RefusalKind> {
     match code {
         "DEVICE_REVOKED" | "AUTH_REVOKED" => Some(RefusalKind::Revoked),
         "DEVICE_REJECTED" | "AUTH_NOT_APPROVED" => Some(RefusalKind::Rejected),
-        "AUTH_WRONG_KEY" | "AUTH_UNKNOWN_CREDENTIAL" => Some(RefusalKind::RePair),
+        "AUTH_WRONG_KEY"
+        | "AUTH_UNKNOWN_CREDENTIAL"
+        | "PAIRING_EXPIRED"
+        | "PAIRING_INVALID"
+        | "PAIRING_CONSUMED" => Some(RefusalKind::RePair),
         "DEVICE_PENDING" => Some(RefusalKind::Pending),
         _ => None,
     }
@@ -650,6 +678,12 @@ pub mod native_file {
 
         fn clear(&self, host_id: &str) {
             clear_credential(&self.file, host_id);
+        }
+
+        fn has_any_credential(&self) -> bool {
+            credential_map(&self.file)
+                .values()
+                .any(|record| record.credential.is_some())
         }
     }
 

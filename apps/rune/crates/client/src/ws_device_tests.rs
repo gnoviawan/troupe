@@ -467,3 +467,46 @@ fn cancel_pending_during_disconnect_gap_clears_only_pending_host() {
         "unrelated host credentials must survive Cancel"
     );
 }
+
+#[test]
+fn pairing_expired_refusal_clears_secret_and_halts_and_stored_credential_check_works() {
+    let store = Arc::new(MemoryDeviceStore::new());
+    let auth = DeviceAuth::new(Arc::clone(&store) as Arc<dyn DeviceCredentialStore>);
+    assert!(!auth.has_stored_credential());
+    store.save("other-host", &other_host_record());
+    assert!(auth.has_stored_credential());
+
+    let pairing_store = Arc::new(MemoryDeviceStore::new());
+    let pairing_auth = DeviceAuth::with_pairing(
+        pairing_store.clone(),
+        Pairing {
+            code: "expired-secret".into(),
+            host_id: "host".into(),
+            fingerprint: host_fingerprint(HOST_KEY).unwrap(),
+        },
+    );
+    assert!(pairing_auth.has_pairing());
+    let mut host = Host {
+        client: WsClient::new(Config {
+            base_url: "http://host.test:8080".into(),
+            token: None,
+            device_id: "install-device".into(),
+            client_instance_id: "tab".into(),
+            seed: 7,
+            host_local: None,
+            device: Some(pairing_auth.clone()),
+        }),
+        store: pairing_store,
+        now: 0.0,
+        socket: None,
+        sent: Vec::new(),
+        closed: Vec::new(),
+    };
+    signed_connect(&mut host, false);
+    let out = host.refuse("authenticate", "PAIRING_EXPIRED");
+    assert!(
+        out.iter().any(|o| matches!(o, Output::Status(Status::Halted { code, .. }) if code == "PAIRING_EXPIRED")),
+        "expired pairing code must halt instead of looping forever"
+    );
+    assert!(!pairing_auth.has_pairing(), "expired pairing secret must be cleared");
+}

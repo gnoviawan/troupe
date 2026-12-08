@@ -349,12 +349,7 @@ fn device_row(s: &State, t: &'static Tokens, device: &DevicePublic, now_ms: u64)
         .current_device_id
         .as_deref()
         .is_some_and(|cur| cur == device.id);
-    let is_busy = s
-        .device_trust
-        .list
-        .busy_device_id
-        .as_deref()
-        .is_some_and(|busy| busy == device.id);
+    let is_busy = s.device_trust.list.is_busy(&device.id);
     let live_code = s.device_trust.list.pending_approval_codes.get(&device.id);
     let effective_code = s.effective_approval_code(&device.id);
     let row_error = s
@@ -685,12 +680,7 @@ pub(crate) fn revoke_confirm(s: &State, t: &'static Tokens, layer: &mut Vec<El>)
     } else {
         "Revoke"
     };
-    let loading = s
-        .device_trust
-        .list
-        .busy_device_id
-        .as_deref()
-        .is_some_and(|busy| busy == target.id);
+    let loading = s.device_trust.list.is_busy(&target.id);
     let dialog_error = s
         .device_trust
         .list

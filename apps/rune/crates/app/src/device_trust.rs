@@ -36,7 +36,7 @@ const QR_SCALE: usize = 8;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum DeviceTrustCall {
     PairingCreate { generation: u64 },
-    List,
+    List { generation: u64 },
     Approve(String),
     Reject(String),
     Revoke(String),
@@ -217,8 +217,8 @@ impl State {
             self.device_trust.list.set_policy_off();
             return;
         }
-        self.device_trust.list.begin_load();
-        self.send_device_trust(DeviceTrustCall::List, devices_list_command);
+        let generation = self.device_trust.list.begin_load();
+        self.send_device_trust(DeviceTrustCall::List { generation }, devices_list_command);
     }
 
     /// Read the effective 6-digit approval code for a pending device (live event
@@ -284,7 +284,7 @@ impl State {
     /// Dismiss the revoke confirmation dialog without revoking (ignored while in flight).
     pub(crate) fn cancel_revoke_device(&mut self) {
         if let Some(target) = &self.device_trust.revoke_target
-            && self.device_trust.list.busy_device_id.as_deref() == Some(target.id.as_str())
+            && self.device_trust.list.is_busy(&target.id)
         {
             return;
         }
@@ -336,13 +336,14 @@ impl State {
                     }
                 }
             }
-            DeviceTrustCall::List => match decode_devices_list_reply(result) {
+            DeviceTrustCall::List { generation } => match decode_devices_list_reply(result) {
                 Ok(devices) => {
-                    self.device_trust.list.apply_list_ok(devices);
+                    self.device_trust.list.apply_list_ok(generation, devices);
                 }
                 Err(err) => {
-                    log::warn!("[device-trust] devices.list failed (code={})", err.code);
-                    self.device_trust.list.apply_list_err(Some(&err.code));
+                    if self.device_trust.list.apply_list_err(generation, Some(&err.code)) {
+                        log::warn!("[device-trust] devices.list failed (code={})", err.code);
+                    }
                 }
             },
             DeviceTrustCall::Approve(id) => match decode_devices_approve_reply(result) {
@@ -373,8 +374,15 @@ impl State {
                 Ok(_) => {
                     log::info!("[device-trust] devices.revoke succeeded");
                     self.device_trust.list.apply_action_ok(&id);
-                    self.device_trust.revoke_target = None;
-                    self.close(REVOKE_CONFIRM);
+                    if self
+                        .device_trust
+                        .revoke_target
+                        .as_ref()
+                        .is_some_and(|target| target.id == id)
+                    {
+                        self.device_trust.revoke_target = None;
+                        self.close(REVOKE_CONFIRM);
+                    }
                     self.refresh_devices();
                 }
                 Err(err) => {

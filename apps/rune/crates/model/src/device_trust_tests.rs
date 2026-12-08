@@ -202,3 +202,61 @@ fn switching_pairing_access_clears_previous_url_immediately() {
     assert_eq!(model.url_access, Some(DeviceAccess::ViewOnly));
     assert_eq!(model.url.as_deref(), Some("https://host.example/#pair=view-secret"));
 }
+
+#[test]
+fn pairing_reset_invalidates_inflight_and_expired_regeneration_clears_url() {
+    let mut model = PairingModel::default();
+    let gen1 = model.begin_create(DeviceAccess::FullControl);
+    model.reset();
+    assert!(
+        !model.apply_reply(
+            gen1,
+            PairingCreateReply {
+                url: "https://host.example/#pair=late".into(),
+                expires_at: 200_000,
+            },
+            100_000,
+        ),
+        "late replies after reset must be discarded"
+    );
+    assert!(model.url.is_none());
+
+    let gen2 = model.begin_create(DeviceAccess::FullControl);
+    assert!(model.apply_reply(
+        gen2,
+        PairingCreateReply {
+            url: "https://host.example/#pair=expiring".into(),
+            expires_at: 200_000,
+        },
+        100_000,
+    ));
+    assert!(model.tick(200_000));
+    assert_eq!(model.remaining_ms, 0);
+    let _gen3 = model.begin_create(DeviceAccess::FullControl);
+    assert_eq!(model.status, PairingStatus::Loading);
+    assert!(model.url.is_none(), "expired URL must not stay visible during regeneration");
+    assert!(model.url_access.is_none());
+}
+
+#[test]
+fn device_list_drops_superseded_replies_and_tracks_concurrent_busy_devices() {
+    let mut list = DeviceListModel::default();
+    let gen1 = list.begin_load();
+    let gen2 = list.begin_load();
+    let d1 = sample_device("dev-1", "Phone", DeviceApproval::Approved, false, 1_000);
+    let d2 = sample_device("dev-2", "Tablet", DeviceApproval::Pending, false, 2_000);
+    assert!(list.apply_list_ok(gen2, vec![d1.clone(), d2.clone()]));
+    assert!(!list.apply_list_ok(gen1, vec![d1]), "stale list reply must not clobber newer snapshot");
+    assert!(!list.apply_list_err(gen1, Some("UNAVAILABLE")));
+    assert_eq!(list.devices.len(), 2);
+
+    list.begin_action("dev-1");
+    list.begin_action("dev-2");
+    assert!(list.is_busy("dev-1"));
+    assert!(list.is_busy("dev-2"));
+    list.apply_action_ok("dev-1");
+    assert!(!list.is_busy("dev-1"));
+    assert!(list.is_busy("dev-2"), "finishing dev-1 must not clear dev-2 busy state");
+    list.apply_action_err("dev-2", Some("FORBIDDEN"));
+    assert!(!list.is_busy("dev-2"));
+}

@@ -59,21 +59,9 @@ export const DEVICE_TRUST_SURFACES: Surface[] = [
     area: 'settings',
     title: 'Device pairing QR and access choice',
     source: { journey: 'device-trust' },
-    steps: [
-      DASHBOARD,
-      PREFERENCES,
-      step('c-about', [openAbout], see('Paired devices', 'Pair a device')),
-      step(
-        'd-pairing-qr',
-        [click(label('Pair a device', 'button'))],
-        see(
-          'Access',
-          DEVICE_TRUST_COPY_PARITY.viewOnlyLabel,
-          DEVICE_TRUST_COPY_PARITY.fullControlLabel,
-          'Copy link'
-        )
-      )
-    ]
+    blocked:
+      'seeded parity world runs a loopback-only server without a LAN listener or tunnel route (pairing.create returns PAIRING_UNAVAILABLE) and uses a 6-hour-ahead frozen clock; covered by Rune device_trust_tests.rs and React DeviceTrust.test.tsx',
+    steps: []
   },
   {
     id: 'device-trust.revoke-confirm',

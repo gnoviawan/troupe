@@ -5,7 +5,7 @@
 //! Copy strings match `src/renderer/hooks/use-device-trust.ts` (`DEVICE_TRUST_COPY`)
 //! for 1:1 parity with the React client.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use troupe_protocol::ws::{
     DeviceAccess, DeviceApproval, DeviceApprovedEvent, DevicePairedEvent, DevicePublic,
@@ -342,6 +342,8 @@ impl PairingModel {
     }
 
     pub fn reset(&mut self) {
+        // Advance generation so any in-flight `pairing.create` reply arriving after close is dropped.
+        self.generation += 1;
         self.status = PairingStatus::Idle;
         self.url = None;
         self.url_access = None;
@@ -353,6 +355,7 @@ impl PairingModel {
     }
 
     pub fn set_policy_off(&mut self) {
+        self.generation += 1;
         self.status = PairingStatus::PolicyOff;
         self.url = None;
         self.url_access = None;
@@ -365,13 +368,15 @@ impl PairingModel {
 
     /// Begin a `pairing.create` call and return the generation token used to drop stale replies.
     ///
-    /// Switching access level clears any existing URL immediately so a stale link
-    /// minted for a different permission tier can never be shown or copied.
+    /// Switching access level or regenerating after expiry clears any existing URL
+    /// immediately so a stale or expired link can never be shown or copied.
     pub fn begin_create(&mut self, effective_access: DeviceAccess) -> u64 {
         self.generation += 1;
-        let same_access = self.url.is_some() && self.url_access == Some(effective_access);
+        let same_valid_access = self.url.is_some()
+            && self.url_access == Some(effective_access)
+            && self.remaining_ms > 0;
         self.effective_access = effective_access;
-        if same_access {
+        if same_valid_access {
             self.regenerating = true;
         } else {
             self.url = None;
@@ -446,9 +451,10 @@ pub struct DeviceListModel {
     pub loading: bool,
     pub refreshing: bool,
     pub has_loaded: bool,
+    pub list_generation: u64,
     pub error_kind: Option<DeviceTrustErrorKind>,
     pub error_message: Option<&'static str>,
-    pub busy_device_id: Option<String>,
+    pub busy_device_ids: BTreeSet<String>,
     pub action_error: Option<(String, &'static str)>,
     pub current_device_id: Option<String>,
     /// Six-digit human comparison codes received via `device.paired` events.
@@ -461,7 +467,13 @@ impl DeviceListModel {
         sort_devices(&self.devices, self.current_device_id.as_deref())
     }
 
+    #[must_use]
+    pub fn is_busy(&self, device_id: &str) -> bool {
+        self.busy_device_ids.contains(device_id)
+    }
+
     pub fn set_policy_off(&mut self) {
+        self.list_generation += 1;
         self.devices.clear();
         self.loading = false;
         self.refreshing = false;
@@ -469,7 +481,8 @@ impl DeviceListModel {
         self.error_message = Some(copy::ADMIN_OFF);
     }
 
-    pub fn begin_load(&mut self) {
+    pub fn begin_load(&mut self) -> u64 {
+        self.list_generation += 1;
         if self.has_loaded {
             self.refreshing = true;
         } else {
@@ -477,39 +490,48 @@ impl DeviceListModel {
         }
         self.error_kind = None;
         self.error_message = None;
+        self.list_generation
     }
 
-    pub fn apply_list_ok(&mut self, devices: Vec<DevicePublic>) {
+    pub fn apply_list_ok(&mut self, generation: u64, devices: Vec<DevicePublic>) -> bool {
+        if generation != self.list_generation {
+            return false;
+        }
         self.has_loaded = true;
         self.loading = false;
         self.refreshing = false;
         self.error_kind = None;
         self.error_message = None;
         self.devices = devices;
+        true
     }
 
-    pub fn apply_list_err(&mut self, code: Option<&str>) {
+    pub fn apply_list_err(&mut self, generation: u64, code: Option<&str>) -> bool {
+        if generation != self.list_generation {
+            return false;
+        }
         let classified = classify_error(code, ErrorScope::Devices);
         self.loading = false;
         self.refreshing = false;
         self.error_kind = Some(classified.kind);
         self.error_message = Some(classified.message);
+        true
     }
 
     pub fn begin_action(&mut self, device_id: &str) {
-        self.busy_device_id = Some(device_id.to_owned());
+        self.busy_device_ids.insert(device_id.to_owned());
         self.action_error = None;
     }
 
     pub fn apply_action_ok(&mut self, device_id: &str) {
-        self.busy_device_id = None;
+        self.busy_device_ids.remove(device_id);
         self.action_error = None;
         self.pending_approval_codes.remove(device_id);
     }
 
     pub fn apply_action_err(&mut self, device_id: &str, code: Option<&str>) {
         let classified = classify_error(code, ErrorScope::Action);
-        self.busy_device_id = None;
+        self.busy_device_ids.remove(device_id);
         self.action_error = Some((device_id.to_owned(), classified.message));
     }
 

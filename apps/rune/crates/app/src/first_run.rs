@@ -198,12 +198,24 @@ impl State {
             let origin = setup::restart_origin(&applied.host, applied.port, &page::host());
             self.first_run_send(Ask::Restarted, HttpRequest::get(&origin));
         }
-        // A live link the host refused for its token: the token screen comes back (#907).
+        // A live link the host refused for its token or a dead pairing/device credential:
+        // the token screen comes back (#907, #2381).
         if self.first_run.gate != Gate::Off
             && matches!(self.first_run.auth, AuthGate::Ok | AuthGate::NetworkError)
-            && matches!(&self.status, client::link::Status::Halted { code, .. } if code.eq_ignore_ascii_case("unauthorized"))
+            && matches!(
+                &self.status,
+                client::link::Status::Halted { code, .. }
+                    if code.eq_ignore_ascii_case("unauthorized")
+                        || matches!(
+                            client::device::device_refusal_kind(code),
+                            Some(
+                                client::device::RefusalKind::RePair
+                                    | client::device::RefusalKind::Revoked
+                            )
+                        )
+            )
         {
-            log::warn!("[first-run] the server refused this client's token; showing the token screen");
+            log::warn!("[first-run] the server refused this client's credentials; showing the token screen");
             self.first_run.auth = AuthGate::Unauthorized;
         }
         self.onboarding_latch();
@@ -283,13 +295,13 @@ impl State {
                         self.load_wizard();
                     } else {
                         self.first_run.gate = Gate::Ok;
-                        let has_pairing = self
+                        let has_device_auth = self
                             .first_run
                             .config
                             .as_ref()
                             .and_then(|c| c.device.as_ref())
-                            .is_some_and(client::DeviceAuth::has_pairing);
-                        if has_pairing {
+                            .is_some_and(|d| d.has_pairing() || d.has_stored_credential());
+                        if has_device_auth {
                             self.first_run.auth = AuthGate::Ok;
                             self.first_run_connect();
                         } else {

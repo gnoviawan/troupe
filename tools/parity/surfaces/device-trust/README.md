@@ -10,7 +10,7 @@ Defines the Rune ↔ React parity surfaces for device trust:
 
 ## Parity checklist & matrix alignment
 
-- `settings.app-about`, `device-trust.paired-devices`, and `device-trust.pairing-qr` are registered in `SURFACES` (`tools/parity/surfaces/index.ts`) and `RUNE_SHELL_SURFACES` (`tools/parity/drivers/rune-apps.ts`).
+- `settings.app-about` and `device-trust.paired-devices` are registered in `SURFACES` (`tools/parity/surfaces/index.ts`) and `RUNE_SHELL_SURFACES` (`tools/parity/drivers/rune-apps.ts`); `device-trust.pairing-qr` is registered in `SURFACES` as `blocked` until the seeded parity world provides a LAN/tunnel route and server-aligned clock.
 - `DEVICE_TRUST_SURFACES` lives under `tools/parity/surfaces/device-trust/index.ts` and is validated by `tools/parity/__tests__/device-trust.test.ts` (including literal copy parity against `apps/rune/crates/model/src/device_trust.rs`) and `tools/parity/__tests__/surfaces.test.ts`.
 - Run the live visual matrix (writing `pair.png` frames next to each step):
 

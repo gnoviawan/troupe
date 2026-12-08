@@ -37,7 +37,7 @@ test('device-trust surfaces are registered in SURFACES and RUNE_SHELL_SURFACES',
   }
   expect(RUNE_SHELL_SURFACES.has('settings.app-about')).toBe(true)
   expect(RUNE_SHELL_SURFACES.has('device-trust.paired-devices')).toBe(true)
-  expect(RUNE_SHELL_SURFACES.has('device-trust.pairing-qr')).toBe(true)
+  expect(RUNE_SHELL_SURFACES.has('device-trust.pairing-qr')).toBe(false)
 })
 
 test('every literal copy string in DEVICE_TRUST_COPY_PARITY matches Rune model::device_trust::copy', () => {

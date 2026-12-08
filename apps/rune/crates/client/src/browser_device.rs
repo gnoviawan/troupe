@@ -129,4 +129,8 @@ impl DeviceCredentialStore for BrowserDeviceStore {
     fn external_signing(&self) -> bool {
         true
     }
+
+    fn has_any_credential(&self) -> bool {
+        self.memory.has_any_credential()
+    }
 }

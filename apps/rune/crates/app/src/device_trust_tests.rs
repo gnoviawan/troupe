@@ -14,8 +14,9 @@ use crate::first_run::Gate;
 use crate::tests::{loaded, present, runtime_with, tap};
 
 fn settle(rt: &mut Runtime<State>) {
-    rt.frame(0.016);
-    rt.frame(0.032);
+    for _ in 0..40 {
+        rt.frame(0.016);
+    }
 }
 
 fn shows(rt: &Runtime<State>, literal: &str) -> bool {
