@@ -104,10 +104,15 @@ pub enum Effect {
     DeleteProject { project_id: String },
     /// Write the device's `project-prefs` record. On failure, send
     /// `prefsWriteFailed` with `signature` so the next persist retries.
+    /// `drop_secrets` is not part of the recorded effect: the web store this
+    /// replays has no keychain. The app deletes those keys, then
+    /// [`prefs::Record::apply_env`] fills env vars onto `record`.
     WritePrefs {
         record: prefs::Record,
         #[serde(skip_serializing)]
         signature: String,
+        #[serde(skip)]
+        drop_secrets: Vec<prefs::SecretName>,
     },
     /// Run the owner's close of an overlay.
     CloseOverlay { id: String },

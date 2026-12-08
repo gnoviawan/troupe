@@ -1,0 +1,229 @@
+//! `GET|PUT|DELETE /host/project-secrets` — one project environment secret
+//! in the OS keychain.
+//!
+//! Non-secret variables stay in the `project-prefs` record. A secret's raw
+//! value is stored here, and the record keeps `[REDACTED]`. The account name
+//! is `project:<id>:env:<key>`, the same key the classic desktop uses.
+//!
+//! Every method uses the remote-write guard. A loopback peer (the Rune
+//! desktop app, and a browser on this machine) is admitted. A view-only
+//! shared-live peer and a remote peer without `--allow-remote-writes` are
+//! refused, including reads: the value is a credential.
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use axum::body::Bytes;
+use axum::extract::{ConnectInfo, Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
+use serde::{Deserialize, Serialize};
+
+use crate::secrets::{self, ProjectSecretStore, SecretError};
+use crate::web::capabilities::WriteFlags;
+use crate::web::fs_api::{check_local_only, IpcBody};
+
+const LOG_TARGET: &str = "termul::web::project_secrets";
+const PATH: &str = "/host/project-secrets";
+
+/// Store and flags for [`router`].
+#[derive(Clone)]
+pub struct RouteState {
+    pub store: Arc<dyn ProjectSecretStore>,
+    pub write_flags: WriteFlags,
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectSecretQuery {
+    pub project_id: String,
+    pub key: String,
+}
+
+#[derive(Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectSecretPut {
+    pub project_id: String,
+    pub key: String,
+    pub value: String,
+}
+
+impl std::fmt::Debug for ProjectSecretPut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProjectSecretPut")
+            .field("project_id", &self.project_id)
+            .field("key", &self.key)
+            .field("value", &"<redacted>")
+            .finish()
+    }
+}
+
+pub fn router<S>(state: RouteState) -> Router<S> {
+    Router::new()
+        .route(PATH, get(get_secret).put(put_secret).delete(delete_secret))
+        .with_state(state)
+}
+
+fn refused(peer: SocketAddr, flags: WriteFlags) -> Option<Response> {
+    check_local_only::<()>(
+        peer,
+        flags.allow_remote_writes,
+        flags.shared_live_writes_denied,
+        PATH,
+    )
+    .map(|body| (StatusCode::FORBIDDEN, Json(body)).into_response())
+}
+
+fn invalid_name() -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(IpcBody::<()>::err(
+            "project id or env key is not a safe name",
+            "INVALID_KEY",
+        )),
+    )
+        .into_response()
+}
+
+fn unavailable() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(IpcBody::<()>::err(
+            "OS keychain unavailable",
+            "KEYRING_ERROR",
+        )),
+    )
+        .into_response()
+}
+
+fn not_found(key: &str) -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        Json(IpcBody::<()>::err(
+            format!("Secret not found for key: {key}"),
+            "KEY_NOT_FOUND",
+        )),
+    )
+        .into_response()
+}
+
+fn bad_json() -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(IpcBody::<()>::err(
+            "Invalid project secret request",
+            "INVALID_KEY",
+        )),
+    )
+        .into_response()
+}
+
+/// `GET /host/project-secrets?projectId=&key=`
+pub async fn get_secret(
+    State(state): State<RouteState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Query(query): Query<ProjectSecretQuery>,
+) -> Response {
+    if let Some(response) = refused(peer, state.write_flags) {
+        return response;
+    }
+    let Some(account) = secrets::account(&query.project_id, &query.key) else {
+        return invalid_name();
+    };
+    let store = state.store.clone();
+    let key = query.key.clone();
+    let project_id = query.project_id.clone();
+    let result = match tokio::task::spawn_blocking(move || store.get(&account)).await {
+        Ok(result) => result,
+        Err(_) => return unavailable(),
+    };
+    match result {
+        Ok(Some(value)) => {
+            tracing::debug!(target: LOG_TARGET, project_id, env_key = key, "read a project env secret");
+            (StatusCode::OK, Json(IpcBody::ok(value))).into_response()
+        }
+        Ok(None) => not_found(&key),
+        Err(SecretError::NotFound) => not_found(&key),
+        Err(SecretError::Unavailable) => {
+            tracing::warn!(target: LOG_TARGET, project_id, env_key = key, "project env secret read failed");
+            unavailable()
+        }
+    }
+}
+
+/// `PUT /host/project-secrets` — store a value, then read it back.
+pub async fn put_secret(
+    State(state): State<RouteState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    body: Bytes,
+) -> Response {
+    if let Some(response) = refused(peer, state.write_flags) {
+        return response;
+    }
+    let request: ProjectSecretPut = match serde_json::from_slice(&body) {
+        Ok(request) => request,
+        Err(_) => return bad_json(),
+    };
+    let Some(account) = secrets::account(&request.project_id, &request.key) else {
+        return invalid_name();
+    };
+    let store = state.store.clone();
+    let value = request.value.clone();
+    let project_id = request.project_id.clone();
+    let key = request.key.clone();
+    let result = match tokio::task::spawn_blocking(move || store.set(&account, &value)).await {
+        Ok(result) => result,
+        Err(_) => return unavailable(),
+    };
+    match result {
+        Ok(()) => {
+            tracing::info!(target: LOG_TARGET, project_id, env_key = key, "stored a project env secret");
+            (StatusCode::OK, Json(IpcBody::ok(()))).into_response()
+        }
+        Err(_) => {
+            tracing::warn!(target: LOG_TARGET, project_id, env_key = key, "project env secret write failed");
+            unavailable()
+        }
+    }
+}
+
+/// `DELETE /host/project-secrets` — remove one secret. A missing entry succeeds.
+pub async fn delete_secret(
+    State(state): State<RouteState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    body: Bytes,
+) -> Response {
+    if let Some(response) = refused(peer, state.write_flags) {
+        return response;
+    }
+    let request: ProjectSecretQuery = match serde_json::from_slice(&body) {
+        Ok(request) => request,
+        Err(_) => return bad_json(),
+    };
+    let Some(account) = secrets::account(&request.project_id, &request.key) else {
+        return invalid_name();
+    };
+    let store = state.store.clone();
+    let project_id = request.project_id.clone();
+    let key = request.key.clone();
+    let result = match tokio::task::spawn_blocking(move || store.delete(&account)).await {
+        Ok(result) => result,
+        Err(_) => return unavailable(),
+    };
+    match result {
+        Ok(()) => {
+            tracing::info!(target: LOG_TARGET, project_id, env_key = key, "deleted a project env secret");
+            (StatusCode::OK, Json(IpcBody::ok(()))).into_response()
+        }
+        Err(_) => {
+            tracing::warn!(target: LOG_TARGET, project_id, env_key = key, "project env secret delete failed");
+            unavailable()
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "project_secrets_api_tests.rs"]
+mod tests;

@@ -1,3 +1,4 @@
+use client::http::HttpError;
 use client::ws::Command;
 use rune::{Runtime, TextEdit};
 use serde_json::{Value, json};
@@ -5,7 +6,8 @@ use troupe_protocol::ws::WsRequestType;
 
 use super::{LEAVE, PROJECT};
 use crate::State;
-use crate::tests::{present, runtime_at, tap};
+use crate::project_secrets::SecretCall;
+use crate::tests::{connected, present, projects_frame, read_reply, runtime_at, tap};
 
 fn desktop() -> Runtime<State> {
     runtime_at((1280.0, 800.0))
@@ -25,6 +27,22 @@ fn edit(rt: &mut Runtime<State>, f: impl FnOnce(&mut State)) {
 }
 
 /// The `updateProject` payloads sent, oldest first.
+fn prefs_records(rt: &Runtime<State>) -> Vec<Value> {
+    rt.state
+        .sync
+        .sent
+        .iter()
+        .filter_map(|c| match c {
+            Command::Call { kind: WsRequestType::StoreWrite, payload, .. }
+                if payload["key"].as_str().is_some_and(|k| k.ends_with("/project-prefs")) =>
+            {
+                Some(payload["value"]["data"].clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 fn updates(rt: &Runtime<State>) -> Vec<Value> {
     rt.state
         .sync
@@ -73,6 +91,121 @@ fn an_edit_shows_the_footer_and_save_sends_one_update_with_the_draft() {
     assert_eq!(p.client.default_shell.as_deref(), Some(""));
     assert!(!present(&rt, "settings-footer"), "saved");
     assert_eq!(rt.state.project_ui.env.len(), 1, "the form shows the normalized list");
+}
+
+#[test]
+fn saving_a_plain_env_var_keeps_it_in_the_project_prefs_record() {
+    let mut rt = desktop();
+    edit(&mut rt, |s| s.open_project_settings(Some("p-b"), Some("env-vars")));
+    tap(&mut rt, "add-env");
+    edit(&mut rt, |s| {
+        s.project_ui.env[0].key = TextEdit::new("PATH");
+        s.project_ui.env[0].value = TextEdit::new("/opt/bin");
+    });
+    tap(&mut rt, "save");
+    let records = prefs_records(&rt);
+    let env = records.last().and_then(|r| r["projects"]["p-b"]["envVars"].as_array()).map(|v| {
+        v.iter().map(|e| (e["key"].as_str().unwrap_or(""), e["value"].as_str().unwrap_or(""))).collect::<Vec<_>>()
+    });
+    assert_eq!(env, Some(vec![("PATH", "/opt/bin")]), "a non-secret project variable is written into project-prefs");
+}
+
+#[test]
+fn saving_a_secret_writes_a_placeholder_only_after_the_keychain_accepts_it() {
+    let mut rt = desktop();
+    edit(&mut rt, |s| {
+        s.secrets.hold = true;
+        s.open_project_settings(Some("p-b"), Some("env-vars"));
+    });
+    tap(&mut rt, "add-env");
+    edit(&mut rt, |s| {
+        s.project_ui.env[0].key = TextEdit::new("TOKEN");
+        s.project_ui.env[0].value = TextEdit::new("raw-secret");
+        s.project_ui.env[0].is_secret = Some(true);
+    });
+    tap(&mut rt, "save");
+    assert!(prefs_records(&rt).is_empty(), "the record waits for the keychain");
+    assert!(present(&rt, "settings-footer"), "the form stays dirty until the secret is stored");
+    let (call, request) = rt
+        .state
+        .secrets
+        .sent
+        .iter()
+        .find(|(call, _)| matches!(call, SecretCall::Put { .. }))
+        .expect("a keychain put")
+        .clone();
+    assert_eq!(request.body.as_ref().and_then(|body| body["value"].as_str()), Some("raw-secret"));
+    edit(&mut rt, move |s| s.project_secret_replied(call, Ok(Value::Null)));
+    let record = prefs_records(&rt).pop().expect("the record is written after the keychain accepts the secret");
+    let stored = &record["projects"]["p-b"]["envVars"][0];
+    assert_eq!(stored["key"], "TOKEN");
+    assert_eq!(stored["value"], "[REDACTED]");
+    assert_eq!(stored["isSecret"], true);
+    assert!(!record.to_string().contains("raw-secret"), "the raw secret is not in the record");
+    assert!(!present(&rt, "settings-footer"), "the form is clean once the secret is stored");
+}
+
+#[test]
+fn a_failed_secret_write_does_not_save_a_placeholder() {
+    let mut rt = desktop();
+    edit(&mut rt, |s| {
+        s.secrets.hold = true;
+        s.open_project_settings(Some("p-b"), Some("env-vars"));
+    });
+    tap(&mut rt, "add-env");
+    edit(&mut rt, |s| {
+        s.project_ui.env[0].key = TextEdit::new("TOKEN");
+        s.project_ui.env[0].value = TextEdit::new("raw-secret");
+        s.project_ui.env[0].is_secret = Some(true);
+    });
+    tap(&mut rt, "save");
+    let call = rt
+        .state
+        .secrets
+        .sent
+        .iter()
+        .find_map(|(call, _)| match call { SecretCall::Put { .. } => Some(call.clone()), _ => None })
+        .expect("a keychain put");
+    edit(&mut rt, move |s| {
+        s.project_secret_replied(call, Err(HttpError::Refused {
+            status: 503,
+            code: "KEYRING_ERROR".into(),
+            message: "OS keychain unavailable".into(),
+        }));
+    });
+    assert!(prefs_records(&rt).is_empty(), "a failed secret write does not write [REDACTED] with nothing behind it");
+    assert!(present(&rt, "settings-footer"), "the form stays dirty so the save can be tried again");
+}
+
+#[test]
+fn a_restart_fills_a_placeholder_from_the_keychain() {
+    let mut s = connected();
+    s.secrets.hold = true;
+    s.apply(read_reply(1, Value::Null));
+    s.apply(read_reply(2, Value::Null));
+    s.apply(read_reply(3, json!({
+        "projects": {
+            "p-b": {
+                "envVars": [
+                    { "key": "PATH", "value": "/opt/bin" },
+                    { "key": "TOKEN", "value": "[REDACTED]", "isSecret": true }
+                ]
+            }
+        },
+        "groups": [],
+        "order": ["p-b"]
+    })));
+    s.apply(projects_frame());
+    let vars = s.projects.store.projects.iter().find(|p| p.id == "p-b").unwrap().client.env_vars.clone().unwrap();
+    assert_eq!((vars[0].key.as_str(), vars[0].value.as_str()), ("PATH", "/opt/bin"));
+    assert_eq!(vars[1].value, "[REDACTED]");
+    let call = s.secrets.sent.iter().find_map(|(call, _)| match call {
+        SecretCall::Load { .. } => Some(call.clone()),
+        _ => None,
+    }).expect("a keychain read");
+    s.project_secret_replied(call, Ok(json!("raw-secret")));
+    let vars = s.projects.store.projects.iter().find(|p| p.id == "p-b").unwrap().client.env_vars.clone().unwrap();
+    assert_eq!(vars[1].value, "raw-secret");
 }
 
 #[test]

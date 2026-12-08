@@ -22,7 +22,7 @@ use troupe_protocol::ws::{WsError, WsRequestType, WsWatchName};
 use crate::{Host, State};
 
 const ACTIVE_PROJECT_KEY: &str = "active-project";
-const PREFS_KEY: &str = "project-prefs";
+pub(crate) const PREFS_KEY: &str = "project-prefs";
 /// The code the link fails an unledgered call with when its socket drops.
 pub(crate) const CLOSED: &str = "closed";
 
@@ -476,6 +476,7 @@ impl State {
                 crate::host::Fetch::TroupeMcp(tag) => self.troupe_mcp_fetched(tag, result),
                 crate::host::Fetch::Shells => self.shells_listed(result),
                 crate::host::Fetch::ProjectEnv { request, project, root } => self.env_read((request, project, root), result),
+                crate::host::Fetch::ProjectSecret(call) => self.project_secret_replied(call, result),
                 crate::host::Fetch::Gitignore { project, why } => self.gitignore_parsed(&project, why, result),
                 crate::host::Fetch::Mcp(effect) => self.mcp_fetched(*effect, result),
                 crate::host::Fetch::McpPoll(url) => self.mcp_polled(&url, result),
@@ -639,6 +640,7 @@ impl State {
                 self.projects_step(ProjectEvent::LoadProjectPrefs(record));
                 self.sync.prefs = Read::Read(());
                 self.release_held();
+                self.hydrate_project_secrets();
             }
             Pending::ReadRecentCommands => match result {
                 Ok(reply) => self.recent_commands_loaded(stored_value(reply)),
@@ -1179,9 +1181,8 @@ impl State {
                         Pending::Write(key),
                     );
                 }
-                Effect::WritePrefs { record, signature } => {
-                    let value = serde_json::to_value(record).unwrap_or(Value::Null);
-                    self.write(PREFS_KEY, value, Pending::WritePrefs(signature));
+                Effect::WritePrefs { record, signature, drop_secrets } => {
+                    self.commit_project_prefs(record, signature, drop_secrets);
                 }
                 Effect::UpdateProjectOnHost { project_id, patch } => {
                     let moves = patch.path.is_some();

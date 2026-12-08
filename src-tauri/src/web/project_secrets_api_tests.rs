@@ -1,0 +1,180 @@
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use axum::body::Body;
+use axum::extract::connect_info::MockConnectInfo;
+use axum::http::{Method, Request};
+use serde_json::{json, Value};
+use tower::ServiceExt;
+
+use super::{router, RouteState};
+use crate::secrets::{ProjectSecretStore, SecretError};
+use crate::web::capabilities::WriteFlags;
+
+const LOOPBACK: &str = "127.0.0.1:50000";
+const LAN: &str = "192.168.1.9:50000";
+
+#[derive(Default)]
+struct Memory {
+    map: Mutex<BTreeMap<String, String>>,
+    fail: AtomicBool,
+}
+
+impl ProjectSecretStore for Memory {
+    fn set(&self, account: &str, value: &str) -> Result<(), SecretError> {
+        if self.fail.load(Ordering::Relaxed) {
+            return Err(SecretError::Unavailable);
+        }
+        self.map
+            .lock()
+            .expect("memory store")
+            .insert(account.to_owned(), value.to_owned());
+        Ok(())
+    }
+
+    fn get(&self, account: &str) -> Result<Option<String>, SecretError> {
+        if self.fail.load(Ordering::Relaxed) {
+            return Err(SecretError::Unavailable);
+        }
+        Ok(self.map.lock().expect("memory store").get(account).cloned())
+    }
+
+    fn delete(&self, account: &str) -> Result<(), SecretError> {
+        if self.fail.load(Ordering::Relaxed) {
+            return Err(SecretError::Unavailable);
+        }
+        self.map.lock().expect("memory store").remove(account);
+        Ok(())
+    }
+}
+
+fn app(store: Arc<Memory>, flags: WriteFlags, peer: &str) -> axum::Router {
+    let peer: SocketAddr = peer.parse().unwrap();
+    router::<()>(RouteState {
+        store,
+        write_flags: flags,
+    })
+    .layer(MockConnectInfo(peer))
+}
+
+fn open() -> WriteFlags {
+    WriteFlags {
+        allow_remote_writes: false,
+        shared_live_writes_denied: false,
+    }
+}
+
+async fn send(app: axum::Router, method: Method, uri: &str, body: Option<Value>) -> (u16, Value) {
+    let request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("content-type", "application/json")
+        .body(body.map_or_else(Body::empty, |b| Body::from(b.to_string())))
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    let status = response.status().as_u16();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+#[tokio::test]
+async fn a_secret_round_trips_under_the_classic_account_and_a_failure_does_not() {
+    let store = Arc::new(Memory::default());
+    let app = app(store.clone(), open(), LOOPBACK);
+    let put = json!({ "projectId": "p-1", "key": "TOKEN", "value": "raw-secret" });
+    assert_eq!(
+        send(app.clone(), Method::PUT, "/host/project-secrets", Some(put)).await,
+        (200, json!({ "success": true, "data": null }))
+    );
+    assert_eq!(
+        store
+            .map
+            .lock()
+            .unwrap()
+            .get("project:p-1:env:TOKEN")
+            .map(String::as_str),
+        Some("raw-secret"),
+        "the keychain account is the classic desktop key"
+    );
+    assert_eq!(
+        send(
+            app.clone(),
+            Method::GET,
+            "/host/project-secrets?projectId=p-1&key=TOKEN",
+            None
+        )
+        .await,
+        (200, json!({ "success": true, "data": "raw-secret" }))
+    );
+    store.fail.store(true, Ordering::Relaxed);
+    let again = json!({ "projectId": "p-1", "key": "TOKEN", "value": "next" });
+    let (status, body) = send(
+        app.clone(),
+        Method::PUT,
+        "/host/project-secrets",
+        Some(again),
+    )
+    .await;
+    assert_eq!(status, 503);
+    assert_eq!(body["success"], false);
+    assert_eq!(body["code"], "KEYRING_ERROR");
+    assert_eq!(
+        store
+            .map
+            .lock()
+            .unwrap()
+            .get("project:p-1:env:TOKEN")
+            .map(String::as_str),
+        Some("raw-secret"),
+        "a failed write leaves the previous secret in place"
+    );
+}
+
+#[tokio::test]
+async fn a_bad_name_is_refused_and_a_remote_peer_cannot_read() {
+    let store = Arc::new(Memory::default());
+    let local = app(store.clone(), open(), LOOPBACK);
+    let (status, body) = send(
+        local,
+        Method::PUT,
+        "/host/project-secrets",
+        Some(json!({ "projectId": "a:b", "key": "TOKEN", "value": "x" })),
+    )
+    .await;
+    assert_eq!(status, 400);
+    assert_eq!(body["code"], "INVALID_KEY");
+    assert!(store.map.lock().unwrap().is_empty());
+
+    let remote = app(store, open(), LAN);
+    let (status, body) = send(
+        remote,
+        Method::GET,
+        "/host/project-secrets?projectId=p-1&key=TOKEN",
+        None,
+    )
+    .await;
+    assert_eq!(status, 403);
+    assert_eq!(body["code"], "FORBIDDEN");
+}
+
+#[tokio::test]
+async fn deleting_a_missing_secret_succeeds() {
+    let store = Arc::new(Memory::default());
+    let app = app(store, open(), LOOPBACK);
+    let (status, body) = send(
+        app,
+        Method::DELETE,
+        "/host/project-secrets",
+        Some(json!({ "projectId": "p-1", "key": "GONE" })),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(body["success"], true);
+}

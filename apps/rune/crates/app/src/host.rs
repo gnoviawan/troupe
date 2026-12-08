@@ -61,6 +61,8 @@ pub enum Fetch {
     Shells,
     /// `/fs/read` of a project's `.env` for the project settings import, with what makes it stale.
     ProjectEnv { request: u64, project: String, root: String },
+    /// `/host/project-secrets`: store, delete, or load one project env secret.
+    ProjectSecret(crate::project_secrets::SecretCall),
     /// `/worktree/parse-gitignore` for a project's worktree symlinks.
     Gitignore { project: String, why: crate::project_settings::GitignoreRead },
     /// An MCP effect of the acp model on its `/mcp-servers/*` route.

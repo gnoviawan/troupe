@@ -174,9 +174,22 @@ impl State {
         let dirs = updates.client.symlink_dirs.clone().unwrap_or_default();
         self.project_ui.env = env.iter().map(EnvRow::of).collect();
         self.project_ui.dirs = dirs.iter().map(TextEdit::new).collect();
-        self.project_ui.base = self.project_draft();
+        let draft = self.project_draft();
         self.projects_step(ProjectEvent::UpdateProject(id.clone(), updates));
+        self.projects_step(ProjectEvent::PersistProjectPrefs);
+        self.note_settings_save(draft);
         self.save_project_accounts(&id);
+    }
+
+    /// A loaded secret replaced a placeholder. Refresh a clean form so it shows the value.
+    pub(crate) fn reload_clean_form(&mut self, project_id: &str) {
+        if self.project_ui.inited.as_deref() != Some(project_id) || self.project_dirty() {
+            return;
+        }
+        let Some(project) = self.projects.store.projects.iter().find(|p| p.id == project_id).cloned() else {
+            return;
+        };
+        self.reset_project_form(&project);
     }
 
     /// `handleDiscard`.

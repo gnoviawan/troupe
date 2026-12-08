@@ -240,6 +240,7 @@ mod mcp_install_view;
 mod mcp_host;
 mod project_busy;
 mod project_icons;
+mod project_secrets;
 mod project_settings;
 mod project_settings_view;
 mod project_accounts;
@@ -435,6 +436,8 @@ pub struct State {
     pub settings_ui: settings_view::SettingsUi,
     /// The project settings window's draft and its own fields.
     pub project_ui: project_settings::ProjectSettingsUi,
+    /// Keychain calls for project environment secrets.
+    pub(crate) secrets: project_secrets::Gate,
     /// The MCP servers page, its dialogs and the host side of the registry.
     pub mcp_ui: settings_mcp::McpUi,
     pub subagents_ui: settings_subagents::SubagentsUi,
@@ -559,6 +562,7 @@ impl Default for State {
             settings: model::settings::State::default(),
             settings_ui: settings_view::SettingsUi::default(),
             project_ui: project_settings::ProjectSettingsUi::default(),
+            secrets: project_secrets::Gate::default(),
             mcp_ui: settings_mcp::McpUi::default(),
             subagents_ui: settings_subagents::SubagentsUi::default(),
             agents_ui: settings_agents::AgentsUi::default(),

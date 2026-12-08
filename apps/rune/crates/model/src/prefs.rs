@@ -1,16 +1,51 @@
 //! The device's own project preferences: what the host registry does not
 //! carry (shell, env vars, worktrees, git state, icon) plus the sidebar
-//! layout. Port of the web path of `src/renderer/lib/project-prefs.ts`.
+//! layout. Port of `src/renderer/lib/project-prefs.ts`.
 //!
 //! The app reads the `project-prefs` store key into [`State::load`] once,
-//! and writes the [`Record`] a [`State::persist`] returns, stamping
-//! `updatedAt`. The web keeps no env vars; the desktop's secure-storage path
-//! is not ported.
+//! and writes the [`Record`] a [`State::persist`] returns. The recorded
+//! effect still omits env vars, matching the web store this model replays.
+//! [`Record::apply_env`] puts them back for the host write: plain values
+//! stay, secrets become `[REDACTED]`. The app stores the raw secret in the
+//! OS keychain before that write.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::projects::{Group, Project};
+
+/// The placeholder a secret's record value is. The raw value is in the OS keychain.
+pub const REDACTED: &str = "[REDACTED]";
+
+/// One secret env var, by project and key. The value is not part of the name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SecretName {
+    pub project_id: String,
+    pub key: String,
+}
+
+/// A secret the app must store before the record is written.
+pub struct SecretPut {
+    pub project_id: String,
+    pub key: String,
+    pub value: String,
+}
+
+impl std::fmt::Debug for SecretPut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SecretPut")
+            .field("project_id", &self.project_id)
+            .field("key", &self.key)
+            .field("value", &"<redacted>")
+            .finish()
+    }
+}
+
+impl PartialEq for SecretPut {
+    fn eq(&self, other: &Self) -> bool {
+        self.project_id == other.project_id && self.key == other.key && self.value == other.value
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -61,11 +96,18 @@ impl ClientFields {
         project.client.clone()
     }
 
-    /// The record's form: worktrees lose their derived flag, env vars stay
-    /// out (the web has no secure storage).
+    /// The recorded effect's form. Env vars stay out so the replay of the web
+    /// store still matches. [`Record::apply_env`] puts them on the host write.
     fn persisted(&self) -> Self {
         Self {
             env_vars: None,
+            ..self.retained()
+        }
+    }
+
+    /// What a load keeps: env vars included, the derived worktree flag dropped.
+    fn retained(&self) -> Self {
+        Self {
             worktrees: self.worktrees.as_ref().map(|worktrees| {
                 worktrees
                     .iter()
@@ -78,6 +120,15 @@ impl ClientFields {
             ..self.clone()
         }
     }
+}
+
+/// What [`State::persist`] asks the app to write.
+pub struct Written {
+    pub record: Record,
+    /// Claimed by this write. A matching later persist writes nothing.
+    pub signature: String,
+    /// Secret keys this write removed. The app deletes them from the keychain.
+    pub drop_secrets: Vec<SecretName>,
 }
 
 /// The sidebar layout: groups and the order projects are listed in.
@@ -98,6 +149,81 @@ pub struct Record {
     pub groups: Vec<Group>,
     #[serde(default)]
     pub order: Vec<String>,
+}
+
+impl Record {
+    /// Put env vars from `known` onto this record. A secret's value becomes
+    /// [`REDACTED`]. Returns the secrets whose raw value must be in the
+    /// keychain before the record is written. A value that is already
+    /// [`REDACTED`] is left for the keychain to keep.
+    pub fn apply_env(&mut self, known: &[(String, ClientFields)]) -> Vec<SecretPut> {
+        let mut puts = Vec::new();
+        for (id, fields) in known {
+            let Some(vars) = fields.env_vars.as_ref().filter(|vars| !vars.is_empty()) else {
+                continue;
+            };
+            let Some(slot) = self.projects.get_mut(id) else {
+                continue;
+            };
+            let mut stored = Vec::with_capacity(vars.len());
+            for var in vars {
+                if var.is_secret == Some(true) {
+                    if var.value != REDACTED {
+                        puts.push(SecretPut {
+                            project_id: id.clone(),
+                            key: var.key.clone(),
+                            value: var.value.clone(),
+                        });
+                    }
+                    stored.push(EnvVar {
+                        key: var.key.clone(),
+                        value: REDACTED.to_owned(),
+                        is_secret: Some(true),
+                    });
+                } else {
+                    stored.push(var.clone());
+                }
+            }
+            slot.env_vars = Some(stored);
+        }
+        puts
+    }
+}
+
+fn secret_keys(fields: &ClientFields) -> Vec<String> {
+    fields
+        .env_vars
+        .as_ref()
+        .map(|vars| {
+            vars.iter()
+                .filter(|var| var.is_secret == Some(true))
+                .map(|var| var.key.clone())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn removed_secrets(
+    before: &[(String, Vec<String>)],
+    known: &[(String, ClientFields)],
+) -> Vec<SecretName> {
+    let mut dropped = Vec::new();
+    for (id, keys) in before {
+        let now = known
+            .iter()
+            .find(|(known_id, _)| known_id == id)
+            .map(|(_, fields)| secret_keys(fields))
+            .unwrap_or_default();
+        for key in keys {
+            if !now.iter().any(|kept| kept == key) {
+                dropped.push(SecretName {
+                    project_id: id.clone(),
+                    key: key.clone(),
+                });
+            }
+        }
+    }
+    dropped
 }
 
 /// What the device remembers, and what it last wrote.
@@ -122,7 +248,7 @@ impl State {
         self.known = record
             .projects
             .into_iter()
-            .map(|(id, fields)| (id, fields.persisted()))
+            .map(|(id, fields)| (id, fields.retained()))
             .collect();
         self.layout = Layout {
             groups: record.groups,
@@ -148,10 +274,17 @@ impl State {
 
     /// The record for the store's projects and groups and the signature it
     /// claims, or `None` when nothing it covers changed since the last write.
-    pub fn persist(&mut self, projects: &[Project], groups: &[Group]) -> Option<(Record, String)> {
+    /// The record omits env vars; the app adds them with [`Record::apply_env`].
+    pub fn persist(&mut self, projects: &[Project], groups: &[Group]) -> Option<Written> {
+        let before = self
+            .known
+            .iter()
+            .map(|(id, fields)| (id.clone(), secret_keys(fields)))
+            .collect::<Vec<_>>();
         for project in projects {
             self.remember(&project.id, ClientFields::of(project));
         }
+        let drop_secrets = removed_secrets(&before, &self.known);
         let listed: Vec<&str> = projects.iter().map(|project| project.id.as_str()).collect();
         let order: Vec<String> = listed
             .iter()
@@ -183,7 +316,11 @@ impl State {
             groups: groups.to_vec(),
             order,
         };
-        Some((record, signature))
+        Some(Written {
+            record,
+            signature,
+            drop_secrets,
+        })
     }
 
     /// The write that claimed `signature` failed: release the claim so the
