@@ -91,12 +91,22 @@ impl State {
             return None;
         }
         let pane = &self.workspace.tree().active_pane_id;
-        let leaf = model::workspace::leaves(self.workspace.root()).into_iter().find(|l| &l.id == pane)?;
-        leaf.tabs.iter().find(|tab| Some(tab.id()) == leaf.active_tab_id.as_deref()).cloned()
+        let leaf = model::workspace::leaves(self.workspace.root())
+            .into_iter()
+            .find(|l| &l.id == pane)?;
+        leaf.tabs
+            .iter()
+            .find(|tab| Some(tab.id()) == leaf.active_tab_id.as_deref())
+            .cloned()
     }
 
     fn project_name(&self, project_id: &str) -> Option<String> {
-        self.projects.store.projects.iter().find(|p| p.id == project_id).map(|p| p.name.clone())
+        self.projects
+            .store
+            .projects
+            .iter()
+            .find(|p| p.id == project_id)
+            .map(|p| p.name.clone())
     }
 
     /// One poll's notifications: settle timers, the chat snapshot, quiet terminals and the
@@ -123,7 +133,10 @@ impl State {
         );
         let step = self.notify.chat.step(snapshot, now);
         if !step.deferred.is_empty() {
-            log::info!("[notify] {} chat finished ping(s) deferred: a background command runs", step.deferred.len());
+            log::info!(
+                "[notify] {} chat finished ping(s) deferred: a background command runs",
+                step.deferred.len()
+            );
         }
         for event in step.send {
             let session_id = event.session_id();
@@ -133,7 +146,10 @@ impl State {
                 .and_then(Value::as_str)
                 .and_then(|id| self.project_name(id));
             let indexed = self.chats.get(session_id).map(|c| c.title.as_str());
-            let title = session.and_then(|s| s.title.as_deref()).filter(|t| !t.is_empty()).or(indexed);
+            let title = session
+                .and_then(|s| s.title.as_deref())
+                .filter(|t| !t.is_empty())
+                .or(indexed);
             let notice = chat::notice(&event, project.as_deref(), title);
             self.post_notice(notice);
         }
@@ -141,7 +157,10 @@ impl State {
         for terminal_id in self.notify.idle.take_quiet(now) {
             self.terminal_went_quiet(&terminal_id);
         }
-        let next = [self.notify.chat.next_due(), self.notify.idle.next_due()].into_iter().flatten().reduce(f64::min);
+        let next = [self.notify.chat.next_due(), self.notify.idle.next_due()]
+            .into_iter()
+            .flatten()
+            .reduce(f64::min);
         (changed, next)
     }
 
@@ -157,16 +176,28 @@ impl State {
         if !self.notify_setting("notifyOnTerminalIdle") {
             return;
         }
-        let Some(session) = self.terms.sessions.get(id) else { return };
+        let Some(session) = self.terms.sessions.get(id) else {
+            return;
+        };
         let active = match self.notify_active_tab() {
             Some(Tab::Terminal { terminal_id, .. }) => Some(terminal_id),
             _ => None,
         };
-        if term_notify::is_viewing(active.as_deref(), id, self.notify.focused, !self.notify.visible) {
+        if term_notify::is_viewing(
+            active.as_deref(),
+            id,
+            self.notify.focused,
+            !self.notify.visible,
+        ) {
             return;
         }
         let project = self.project_name(&session.project_id);
-        let name = self.terms.names.get(id).cloned().unwrap_or_else(|| "Terminal".to_owned());
+        let name = self
+            .terms
+            .names
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| "Terminal".to_owned());
         self.post_notice(term_notify::idle_notice(id, project.as_deref(), &name));
     }
 
@@ -175,10 +206,22 @@ impl State {
     /// pings.
     pub(crate) fn notify_terminal_exit(&mut self, id: &str, exit_code: Option<i32>) {
         self.notify.idle.clear(id);
-        let Some(session) = self.terms.sessions.get(id) else { return };
+        let Some(session) = self.terms.sessions.get(id) else {
+            return;
+        };
         let project = self.project_name(&session.project_id);
-        let name = self.terms.names.get(id).cloned().unwrap_or_else(|| "Terminal".to_owned());
-        self.post_notice(term_notify::exit_notice(id, project.as_deref(), &name, exit_code));
+        let name = self
+            .terms
+            .names
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| "Terminal".to_owned());
+        self.post_notice(term_notify::exit_notice(
+            id,
+            project.as_deref(),
+            &name,
+            exit_code,
+        ));
     }
 
     fn post_notice(&mut self, notice: Notice) {
@@ -209,7 +252,12 @@ impl State {
                 self.open_chat(&session_id);
             }
             Some(Target::Terminal(terminal_id)) => {
-                let Some(project) = self.terms.sessions.get(&terminal_id).map(|s| s.project_id.clone()) else {
+                let Some(project) = self
+                    .terms
+                    .sessions
+                    .get(&terminal_id)
+                    .map(|s| s.project_id.clone())
+                else {
                     return;
                 };
                 log::info!("[notify] a click shows its terminal");
@@ -230,7 +278,9 @@ impl State {
     /// Selects the clicked terminal's tab once its project's workspace shows; true when it
     /// did.
     fn show_pending_terminal(&mut self) -> bool {
-        let Some((project, terminal_id)) = &self.notify.pending_terminal else { return false };
+        let Some((project, terminal_id)) = &self.notify.pending_terminal else {
+            return false;
+        };
         // The user went to another project before this one showed: the click is spent.
         if self.active_project().map(|p| p.id.as_str()) != Some(project.as_str()) {
             self.notify.pending_terminal = None;
@@ -239,14 +289,20 @@ impl State {
         if self.workspace.project() != Some(project.as_str()) || !self.workspace.ready {
             return false;
         }
-        let found = model::workspace::leaves(self.workspace.root()).into_iter().find_map(|leaf| {
-            leaf.tabs.iter().find_map(|tab| match tab {
-                Tab::Terminal { id, terminal_id: t } if t == terminal_id => Some((leaf.id.clone(), id.clone(), t.clone())),
-                _ => None,
-            })
-        });
+        let found = model::workspace::leaves(self.workspace.root())
+            .into_iter()
+            .find_map(|leaf| {
+                leaf.tabs.iter().find_map(|tab| match tab {
+                    Tab::Terminal { id, terminal_id: t } if t == terminal_id => {
+                        Some((leaf.id.clone(), id.clone(), t.clone()))
+                    }
+                    _ => None,
+                })
+            });
         self.notify.pending_terminal = None;
-        let Some((pane, tab, terminal_id)) = found else { return false };
+        let Some((pane, tab, terminal_id)) = found else {
+            return false;
+        };
         self.workspace.select(&pane, &tab);
         self.terms.focused = Some(terminal_id);
         true
@@ -255,7 +311,10 @@ impl State {
 
 /// The request in `slot`, else a new one from `ask` kept there: every notice posted while the
 /// browser's permission prompt is open waits on that one prompt instead of asking again.
-pub(crate) fn shared_request<T: Clone>(slot: &RefCell<Option<T>>, ask: impl FnOnce() -> Option<T>) -> Option<T> {
+pub(crate) fn shared_request<T: Clone>(
+    slot: &RefCell<Option<T>>,
+    ask: impl FnOnce() -> Option<T>,
+) -> Option<T> {
     let mut slot = slot.borrow_mut();
     if let Some(asking) = slot.as_ref() {
         return Some(asking.clone());
@@ -288,7 +347,9 @@ mod web {
     }
 
     pub(super) fn post(notice: &Notice, clicks: Clicks, wake: Option<Waker>) {
-        let Some(window) = web_sys::window() else { return };
+        let Some(window) = web_sys::window() else {
+            return;
+        };
         // `typeof Notification === 'undefined'`: an insecure context or an old browser.
         if !js_sys::Reflect::has(&window, &"Notification".into()).unwrap_or(false) {
             return;
@@ -298,7 +359,9 @@ mod web {
             NotificationPermission::Granted => show(&notice, clicks, wake),
             NotificationPermission::Denied => {}
             _ => {
-                let asked = ASKING.with(|slot| super::shared_request(slot, || Notification::request_permission().ok()));
+                let asked = ASKING.with(|slot| {
+                    super::shared_request(slot, || Notification::request_permission().ok())
+                });
                 let Some(asked) = asked else { return };
                 wasm_bindgen_futures::spawn_local(async move {
                     let answer = wasm_bindgen_futures::JsFuture::from(asked).await;

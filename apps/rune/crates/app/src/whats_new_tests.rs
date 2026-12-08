@@ -14,7 +14,12 @@ fn a_release_answer_opens_the_modal_and_got_it_closes_it() {
     s.whats_new_fetched(Ok(release()));
     assert!(s.overlays.is_open(crate::whats_new::MODAL));
     let mut rt = runtime_with(s, (1280.0, 800.0));
-    for key in ["whats-new-modal-dialog", "release-notes", "view-on-github", "got-it"] {
+    for key in [
+        "whats-new-modal-dialog",
+        "release-notes",
+        "view-on-github",
+        "got-it",
+    ] {
         assert!(present(&rt, key), "the modal shows {key}");
     }
     crate::tests::tap(&mut rt, "got-it");

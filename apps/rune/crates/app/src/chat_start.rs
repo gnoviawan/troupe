@@ -50,14 +50,21 @@ pub(crate) fn on_start_screen(s: &State, session_id: &str) -> bool {
 /// The composer's shared-element id while it can morph (`useComposerMorph`): the start block's
 /// composer and the dock's carry the same one, so the first send flies it down.
 pub(crate) fn morph_id(s: &State, session_id: &str) -> Option<String> {
-    s.chat.start_morph.borrow().contains_key(session_id).then(|| format!("composer-start-{session_id}"))
+    s.chat
+        .start_morph
+        .borrow()
+        .contains_key(session_id)
+        .then(|| format!("composer-start-{session_id}"))
 }
 
 /// The hero exits in place on the first send: opacity 1 to 0 and scale to 0.98
 /// (`StartScreenPart`). It mounts as it is (`initial={false}`): `identity`, since a `none`
 /// insertion would make the removal instant too.
 fn exits(e: El) -> El {
-    e.transition(Transition::asymmetric(Transition::identity(), Transition::scale(0.98).combined(Transition::opacity())))
+    e.transition(Transition::asymmetric(
+        Transition::identity(),
+        Transition::scale(0.98).combined(Transition::opacity()),
+    ))
 }
 
 /// `ChatTimelineStage`: the region above the docked composer, kept across the first send so
@@ -65,12 +72,21 @@ fn exits(e: El) -> El {
 /// fades in 80 ms after the composer moved, once; later draws keep it in place.
 pub(crate) fn stage(s: &State, session_id: &str, body: El) -> El {
     let mut morph = s.chat.start_morph.borrow_mut();
-    let Some(now) = morph.get(session_id).copied() else { return body };
-    let timeline = col().key(format!("chat-timeline-{session_id}")).w_full().grow(1.0).min_h(0.0).child(body);
+    let Some(now) = morph.get(session_id).copied() else {
+        return body;
+    };
+    let timeline = col()
+        .key(format!("chat-timeline-{session_id}"))
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(body);
     // No transition otherwise: a `none` here would make the transcript's own exits instant.
     let timeline = if now == Morph::Entering {
         morph.insert(session_id.to_owned(), Morph::Done);
-        timeline.transition(Transition::offset(0.0, 8.0).combined(Transition::opacity())).enter_delay(0.08)
+        timeline
+            .transition(Transition::offset(0.0, 8.0).combined(Transition::opacity()))
+            .enter_delay(0.08)
     } else {
         timeline
     };
@@ -79,7 +95,11 @@ pub(crate) fn stage(s: &State, session_id: &str, body: El) -> El {
 
 /// The stage's own element, the same while the start screen shows and after.
 fn stage_frame(session_id: &str) -> El {
-    col().key(format!("chat-stage-{session_id}")).w_full().grow(1.0).min_h(0.0)
+    col()
+        .key(format!("chat-stage-{session_id}"))
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
 }
 
 /// `ChatStartHero`'s question: "What should we do in {project}?", or with no project
@@ -88,11 +108,18 @@ fn hero(s: &State, t: &'static Tokens, session_id: &str) -> El {
     // The live session's record, else the chat list's row (as `file_link_roots` reads them).
     let live = s.chat.acp.sessions.get(session_id).map(|x| &x.rest);
     let listed = s.chats.get(session_id);
-    let kind = live.and_then(|r| r.get("kind")).and_then(serde_json::Value::as_str).or_else(|| listed.and_then(|c| c.kind.as_deref()));
+    let kind = live
+        .and_then(|r| r.get("kind"))
+        .and_then(serde_json::Value::as_str)
+        .or_else(|| listed.and_then(|c| c.kind.as_deref()));
     if kind == Some("quick") {
         return ui::shell::launcher_question(t, "What should we do?".to_owned());
     }
-    let project_id = s.chat.acp.session_project_id(session_id).or_else(|| listed.and_then(|c| c.project_id.as_deref()));
+    let project_id = s
+        .chat
+        .acp
+        .session_project_id(session_id)
+        .or_else(|| listed.and_then(|c| c.project_id.as_deref()));
     let project = project_id.and_then(|id| s.projects.store.projects.iter().find(|p| p.id == id));
     ui::shell::launcher_heading(t, project.map_or("this folder", |p| p.name.as_str()))
 }
@@ -103,16 +130,35 @@ fn hero(s: &State, t: &'static Tokens, session_id: &str) -> El {
 /// under it, as the launcher lays it out (`composer_view::launcher`). The greeting is the
 /// stage's own child, so it exits in place when the first send swaps the transcript in.
 pub(crate) fn start_screen(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> El {
-    let greeting = exits(col().key(format!("chat-start-{session_id}")).w_full().child(hero(s, t, session_id)));
+    let greeting = exits(
+        col()
+            .key(format!("chat-start-{session_id}"))
+            .w_full()
+            .child(hero(s, t, session_id)),
+    );
     let frame = stage_frame(session_id).items_center().px(20.0);
     if phone {
         return frame.justify_center().pb(28.0).child(greeting);
     }
     let host = Host::Chat(session_id.to_owned());
     frame
-        .child(el().key(format!("chat-start-top-{session_id}")).grow(1.0).min_h(0.0))
+        .child(
+            el().key(format!("chat-start-top-{session_id}"))
+                .grow(1.0)
+                .min_h(0.0),
+        )
         .child(greeting.mb(24.0))
-        .child(col().key(format!("chat-start-composer-{session_id}")).w_full().max_w(680.0).child(crate::composer_view::composer(s, t, &host, Place::Start)))
-        .child(el().key(format!("chat-start-bottom-{session_id}")).grow(1.0).min_h(0.0))
+        .child(
+            col()
+                .key(format!("chat-start-composer-{session_id}"))
+                .w_full()
+                .max_w(680.0)
+                .child(crate::composer_view::composer(s, t, &host, Place::Start)),
+        )
+        .child(
+            el().key(format!("chat-start-bottom-{session_id}"))
+                .grow(1.0)
+                .min_h(0.0),
+        )
         .child(el().key(format!("chat-start-tabs-{session_id}")).h(44.0))
 }

@@ -140,7 +140,12 @@ impl State {
     /// held focus, focus anywhere else saves like Return. Escape and Return already closed the
     /// field, so they never reach here. True when it saved.
     pub(crate) fn chat_rename_blur_tick(&mut self, focused: Option<&str>) -> bool {
-        if !self.rail.rename.as_ref().is_some_and(|r| matches!(r.target, Paint::Chat(_))) {
+        if !self
+            .rail
+            .rename
+            .as_ref()
+            .is_some_and(|r| matches!(r.target, Paint::Chat(_)))
+        {
             self.rail.rename_focused = false;
             return false;
         }

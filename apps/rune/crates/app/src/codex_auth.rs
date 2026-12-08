@@ -22,7 +22,11 @@ pub struct CodexAuth {
 impl State {
     /// The poll. It starts once a Codex agent is configured and keeps running.
     pub(crate) fn codex_auth_tick(&mut self, now: f64) -> Option<f64> {
-        let has_codex = self.composer.agents.iter().any(|agent| codex_auth::is_codex_config(&agent.raw));
+        let has_codex = self
+            .composer
+            .agents
+            .iter()
+            .any(|agent| codex_auth::is_codex_config(&agent.raw));
         if !has_codex {
             self.codex_auth.next = None;
             return None;
@@ -35,7 +39,11 @@ impl State {
         }
         if self.codex_auth.next.is_some_and(|at| at <= now) {
             self.codex_auth.inflight = true;
-            self.call(WsRequestType::ListCodexAccounts, serde_json::json!({}), Pending::CodexAuth);
+            self.call(
+                WsRequestType::ListCodexAccounts,
+                serde_json::json!({}),
+                Pending::CodexAuth,
+            );
             return None;
         }
         self.codex_auth.next
@@ -48,7 +56,10 @@ impl State {
             Ok(Some(snapshot)) => snapshot,
             Ok(None) => return,
             Err(error) => {
-                log::warn!("[acp.codexCliAuth] Codex account list failed: {}", error.message);
+                log::warn!(
+                    "[acp.codexCliAuth] Codex account list failed: {}",
+                    error.message
+                );
                 return;
             }
         };
@@ -67,24 +78,58 @@ impl State {
             .map(|(id, session)| (id.clone(), session.agent_id.clone()))
             .collect();
         let homes = |id: &str| self.codex_home(id);
-        let groups = codex_auth::groups(&live, &sessions, &snapshot, |id| self.codex_config(id), homes);
-        let has_auth_error = self.chat.acp.prepare_chat_errors.iter().any(|(key, error)| {
-            self.codex_config(key.split('\0').next().unwrap_or_default()) && error.get("category").and_then(Value::as_str) == Some("auth")
-        });
-        let auth_busy = self.accounts_ui.sign_in.as_ref().is_some_and(|sign| sign.running());
-        let accounts = snapshot.get("accounts").and_then(Value::as_array).cloned().unwrap_or_default();
+        let groups = codex_auth::groups(
+            &live,
+            &sessions,
+            &snapshot,
+            |id| self.codex_config(id),
+            homes,
+        );
+        let has_auth_error = self
+            .chat
+            .acp
+            .prepare_chat_errors
+            .iter()
+            .any(|(key, error)| {
+                self.codex_config(key.split('\0').next().unwrap_or_default())
+                    && error.get("category").and_then(Value::as_str) == Some("auth")
+            });
+        let auth_busy = self
+            .accounts_ui
+            .sign_in
+            .as_ref()
+            .is_some_and(|sign| sign.running());
+        let accounts = snapshot
+            .get("accounts")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         for (account_id, group) in groups {
-            let account = accounts.iter().find(|row| row.get("id").and_then(Value::as_str) == Some(account_id.as_str()));
-            let Some(next) = codex_auth::auth_state(account) else { continue };
+            let account = accounts
+                .iter()
+                .find(|row| row.get("id").and_then(Value::as_str) == Some(account_id.as_str()));
+            let Some(next) = codex_auth::auth_state(account) else {
+                continue;
+            };
             let previous = self.codex_auth.baselines.get(&account_id).copied();
-            let (recorded, action) = codex_auth::decision(previous, next, auth_busy, !group.agent_ids.is_empty(), has_auth_error);
+            let (recorded, action) = codex_auth::decision(
+                previous,
+                next,
+                auth_busy,
+                !group.agent_ids.is_empty(),
+                has_auth_error,
+            );
             if let Some(recorded) = recorded {
-                self.codex_auth.baselines.insert(account_id.clone(), recorded);
+                self.codex_auth
+                    .baselines
+                    .insert(account_id.clone(), recorded);
             }
             if action == Action::None {
                 continue;
             }
-            log::info!("[acp.codexCliAuth] a Codex login changed to {next:?}; restarting the Codex agent");
+            log::info!(
+                "[acp.codexCliAuth] a Codex login changed to {next:?}; restarting the Codex agent"
+            );
             for agent_id in &group.agent_ids {
                 self.acp_step(Event::KillAgent(agent_id.clone()));
             }
@@ -96,7 +141,8 @@ impl State {
                 }
                 for session_id in &group.session_ids {
                     let tab = format!("chat-{session_id}");
-                    if let Some(pane) = model::workspace::find_pane_containing_tab(self.workspace.root(), &tab)
+                    if let Some(pane) =
+                        model::workspace::find_pane_containing_tab(self.workspace.root(), &tab)
                         && pane.active_tab_id.as_deref() == Some(tab.as_str())
                     {
                         let pane_id = pane.id.clone();
@@ -124,18 +170,41 @@ impl State {
     }
 
     fn codex_config(&self, id: &str) -> bool {
-        self.composer.agents.iter().any(|agent| agent.id == id && codex_auth::is_codex_config(&agent.raw))
+        self.composer
+            .agents
+            .iter()
+            .any(|agent| agent.id == id && codex_auth::is_codex_config(&agent.raw))
             || codex_auth::is_codex_config(&serde_json::json!({ "id": id }))
     }
 
     fn codex_home(&self, id: &str) -> Option<String> {
         if let Some(project) = id.strip_prefix("project:") {
-            return self.projects.store.projects.iter().find(|p| p.id == project).and_then(|p| {
-                p.client.env_vars.as_ref()?.iter().find(|item| item.key == "CODEX_HOME").map(|item| item.value.clone())
-            });
+            return self
+                .projects
+                .store
+                .projects
+                .iter()
+                .find(|p| p.id == project)
+                .and_then(|p| {
+                    p.client
+                        .env_vars
+                        .as_ref()?
+                        .iter()
+                        .find(|item| item.key == "CODEX_HOME")
+                        .map(|item| item.value.clone())
+                });
         }
-        self.composer.agents.iter().find(|agent| agent.id == id).and_then(|agent| {
-            agent.raw.get("env").and_then(|env| env.get("CODEX_HOME")).and_then(Value::as_str).map(str::to_owned)
-        })
+        self.composer
+            .agents
+            .iter()
+            .find(|agent| agent.id == id)
+            .and_then(|agent| {
+                agent
+                    .raw
+                    .get("env")
+                    .and_then(|env| env.get("CODEX_HOME"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
     }
 }

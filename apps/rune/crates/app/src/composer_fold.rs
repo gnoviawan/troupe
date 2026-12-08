@@ -20,7 +20,10 @@ pub(crate) enum Focus {
 
 impl Focus {
     pub(crate) fn of(focused: Option<&str>, key: &str) -> Focus {
-        match focused.and_then(|f| f.strip_prefix(key)).and_then(|rest| rest.strip_prefix('-')) {
+        match focused
+            .and_then(|f| f.strip_prefix(key))
+            .and_then(|rest| rest.strip_prefix('-'))
+        {
             Some("field") => Focus::Field,
             Some(_) => Focus::Control,
             None => Focus::Outside,
@@ -85,11 +88,20 @@ impl State {
             if moved {
                 // `Tx::focus` lands a frame after the handler asked, so the quiet mark waits for it.
                 let quiet = std::mem::take(&mut draft.quiet_focus);
-                let facts = FoldFacts { has_content: draft.has_content(), menu_open: draft.menu_open(), window_focused, quiet };
+                let facts = FoldFacts {
+                    has_content: draft.has_content(),
+                    menu_open: draft.menu_open(),
+                    window_focused,
+                    quiet,
+                };
                 open = next_open(open, Focus::of(focused, &host.key()), facts);
             }
             if open != draft.opened {
-                log::debug!("[composer] {} {}", host.key(), if open { "opens" } else { "folds" });
+                log::debug!(
+                    "[composer] {} {}",
+                    host.key(),
+                    if open { "opens" } else { "folds" }
+                );
                 draft.opened = open;
                 changed = true;
             }

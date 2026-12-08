@@ -58,7 +58,11 @@ pub fn bar(s: &State, t: &'static Tokens, id: &str) -> El {
         .child(paste)
         .child(el().w(0.5).h(24.0).fill(c.border).a11y_hidden());
     if expanded {
-        let mut lane = row().key("terminal-keys-lane").gap(6.0).py(2.0).items_center();
+        let mut lane = row()
+            .key("terminal-keys-lane")
+            .gap(6.0)
+            .py(2.0)
+            .items_center();
         for (label, bytes, name) in KEYS {
             let id = id.to_owned();
             // `variant="secondary"` at 44 px with the label in the mono face.
@@ -73,7 +77,11 @@ pub fn bar(s: &State, t: &'static Tokens, id: &str) -> El {
                 .radius(8.0)
                 .fill(c.control_fill)
                 .hover(c.control_fill_hover)
-                .child(rune::text(label).font(mono(14.0, 500.0, 20.0)).color(c.foreground))
+                .child(
+                    rune::text(label)
+                        .font(mono(14.0, 500.0, 20.0))
+                        .color(c.foreground),
+                )
                 .on_press_tx(move |s: &mut State, tx: &mut Tx| s.key_bar_write(&id, bytes, tx));
             lane = lane.child(ui::paint::shadows(key, &t.shadows.shadow_control));
         }

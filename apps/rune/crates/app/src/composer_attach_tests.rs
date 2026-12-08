@@ -15,6 +15,13 @@ use crate::State;
 use crate::composer::Host;
 use crate::tests::loaded;
 
+#[test]
+fn a_paste_of_files_does_not_also_type_the_text_beside_them() {
+    assert!(super::paste_swallows_text(1));
+    assert!(super::paste_swallows_text(2));
+    assert!(!super::paste_swallows_text(0), "text alone still types");
+}
+
 fn chat(image: bool, embed: bool) -> (State, Host) {
     let mut s = loaded();
     s.install_new_chat("chat-1", "agent-1");
@@ -30,7 +37,9 @@ fn toasts(s: &State) -> Vec<String> {
 }
 
 fn staged(s: &State, host: &Host) -> Vec<Attachment> {
-    s.draft(host).map(|d| d.attachments.clone()).unwrap_or_default()
+    s.draft(host)
+        .map(|d| d.attachments.clone())
+        .unwrap_or_default()
 }
 
 /// A scratch folder for one test, removed when it ends.
@@ -38,7 +47,8 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn new(name: &str) -> Scratch {
-        let dir = std::env::temp_dir().join(format!("troupe-attach-test-{name}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("troupe-attach-test-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("scratch dir");
         Scratch(dir)
@@ -70,10 +80,21 @@ fn a_picked_image_goes_inline_for_an_agent_that_takes_images() {
     let path = dir.file("shot.png", &png(64));
     s.attach_paths(&host, &[path]);
     let all = staged(&s, &host);
-    let [Attachment::Image { name, mime_type, base64, .. }] = all.as_slice() else {
+    let [
+        Attachment::Image {
+            name,
+            mime_type,
+            base64,
+            ..
+        },
+    ] = all.as_slice()
+    else {
         panic!("one inline image: {all:?}");
     };
-    assert_eq!((name.as_str(), mime_type.as_str()), ("shot.png", "image/png"));
+    assert_eq!(
+        (name.as_str(), mime_type.as_str()),
+        ("shot.png", "image/png")
+    );
     assert_eq!(attach::base64_bytes(base64), 64);
     assert!(toasts(&s).is_empty());
 }
@@ -87,7 +108,20 @@ fn a_picked_image_links_by_path_with_a_thumbnail_for_an_agent_without_images() {
     s.attach_paths(&host, &[path.clone(), code.clone()]);
     let attachments = staged(&s, &host);
     match &attachments[..] {
-        [Attachment::FileRef { path: p, preview_url: Some(preview), app_owned_temp: false, .. }, Attachment::FileRef { path: c, preview_url: None, mime_type, .. }] => {
+        [
+            Attachment::FileRef {
+                path: p,
+                preview_url: Some(preview),
+                app_owned_temp: false,
+                ..
+            },
+            Attachment::FileRef {
+                path: c,
+                preview_url: None,
+                mime_type,
+                ..
+            },
+        ] => {
             assert_eq!(p, &path.to_string_lossy());
             assert!(preview.starts_with("data:image/png;base64,"));
             assert_eq!(c, &code.to_string_lossy());
@@ -104,7 +138,13 @@ fn an_unreadable_picked_image_is_linked_instead_and_unsupported_files_are_refuse
     let missing = dir.0.join("gone.png");
     let zip = dir.file("a.zip", b"PK");
     s.attach_paths(&host, &[missing, zip]);
-    assert!(matches!(&staged(&s, &host)[..], [Attachment::FileRef { preview_url: None, .. }]));
+    assert!(matches!(
+        &staged(&s, &host)[..],
+        [Attachment::FileRef {
+            preview_url: None,
+            ..
+        }]
+    ));
     assert_eq!(toasts(&s), [LINKED_INSTEAD, UNSUPPORTED]);
 }
 
@@ -116,10 +156,26 @@ fn a_dropped_text_file_embeds_only_for_an_agent_that_embeds() {
     s.composer_attachment(&host, AttachAct::DropHover(true));
     assert!(s.draft(&host).is_some_and(|d| d.drop_active));
     s.composer_attachment(&host, AttachAct::Drop(vec![notes.clone()]));
-    assert!(!s.draft(&host).is_some_and(|d| d.drop_active), "the overlay hides on the drop");
+    assert!(
+        !s.draft(&host).is_some_and(|d| d.drop_active),
+        "the overlay hides on the drop"
+    );
     let all = staged(&s, &host);
-    let [Attachment::FileEmbed { text, size, mime_type, .. }] = all.as_slice() else { panic!("an embed") };
-    assert_eq!((text.as_str(), *size, mime_type.as_str()), ("# hi", 4, "text/markdown"));
+    let [
+        Attachment::FileEmbed {
+            text,
+            size,
+            mime_type,
+            ..
+        },
+    ] = all.as_slice()
+    else {
+        panic!("an embed")
+    };
+    assert_eq!(
+        (text.as_str(), *size, mime_type.as_str()),
+        ("# hi", 4, "text/markdown")
+    );
 
     let (mut s, host) = chat(true, false);
     s.composer_attachment(&host, AttachAct::Drop(vec![notes]));
@@ -134,7 +190,15 @@ fn a_dropped_image_for_an_agent_without_images_links_where_it_lies() {
     let (mut s, host) = chat(false, true);
     s.composer_attachment(&host, AttachAct::Drop(vec![shot.clone(), dir.0.clone()]));
     let all = staged(&s, &host);
-    let [Attachment::FileRef { path, app_owned_temp: false, preview_url: Some(_), .. }] = all.as_slice() else {
+    let [
+        Attachment::FileRef {
+            path,
+            app_owned_temp: false,
+            preview_url: Some(_),
+            ..
+        },
+    ] = all.as_slice()
+    else {
         panic!("a link: {all:?}");
     };
     assert_eq!(path, &shot.to_string_lossy());
@@ -144,10 +208,19 @@ fn a_dropped_image_for_an_agent_without_images_links_where_it_lies() {
 #[test]
 fn a_pasted_image_for_an_agent_without_images_is_a_temp_file_removal_deletes() {
     let (mut s, host) = chat(false, true);
-    let paste = ClipboardContent::new("").with_image(ClipboardImage::from_png(png(64)).expect("a PNG"));
+    let paste =
+        ClipboardContent::new("").with_image(ClipboardImage::from_png(png(64)).expect("a PNG"));
     assert!(s.composer_paste(&host, &paste));
     let all = staged(&s, &host);
-    let [Attachment::FileRef { path, app_owned_temp: true, name, .. }] = all.as_slice() else {
+    let [
+        Attachment::FileRef {
+            path,
+            app_owned_temp: true,
+            name,
+            ..
+        },
+    ] = all.as_slice()
+    else {
         panic!("a temp link: {all:?}");
     };
     assert_eq!(name, "pasted-image.png");
@@ -156,10 +229,17 @@ fn a_pasted_image_for_an_agent_without_images_is_a_temp_file_removal_deletes() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(&file).expect("the temp file").permissions().mode();
+        let mode = std::fs::metadata(&file)
+            .expect("the temp file")
+            .permissions()
+            .mode();
         assert_eq!(mode & 0o777, 0o600, "only its owner reads it");
     }
-    assert!(file.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("faizui-") && n.ends_with("-pasted-image.png")));
+    assert!(
+        file.file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("faizui-") && n.ends_with("-pasted-image.png"))
+    );
     s.composer_attachment(&host, AttachAct::Remove(0));
     assert!(staged(&s, &host).is_empty());
     assert!(!file.exists(), "removing it deletes the temp file");
@@ -179,7 +259,12 @@ fn removing_a_picked_file_never_deletes_it() {
 #[test]
 fn files_read_by_bytes_follow_add_files_and_toast_each_refusal_once() {
     let (mut s, host) = chat(true, true);
-    let file = |name: &str, mime: Option<&str>, size: usize| ReadFile { name: name.into(), mime: mime.map(str::to_owned), size, bytes: vec![b'a'; size.min(16)] };
+    let file = |name: &str, mime: Option<&str>, size: usize| ReadFile {
+        name: name.into(),
+        mime: mime.map(str::to_owned),
+        size,
+        bytes: vec![b'a'; size.min(16)],
+    };
     s.attach_files(
         &host,
         vec![
@@ -207,20 +292,43 @@ fn files_read_by_bytes_follow_add_files_and_toast_each_refusal_once() {
 fn the_web_refuses_an_image_for_an_agent_without_images() {
     let (mut s, host) = chat(false, true);
     s.composer.attach.no_temp_files = true;
-    s.attach_files(&host, vec![ReadFile { name: "a.png".into(), mime: Some("image/png".into()), size: 4, bytes: vec![1; 4] }]);
+    s.attach_files(
+        &host,
+        vec![ReadFile {
+            name: "a.png".into(),
+            mime: Some("image/png".into()),
+            size: 4,
+            bytes: vec![1; 4],
+        }],
+    );
     assert!(staged(&s, &host).is_empty());
     assert_eq!(toasts(&s), [NO_IMAGES]);
 }
 
 fn text_drop() -> Arrival {
-    Arrival { host: None, files: vec![ReadFile { name: "a.txt".into(), mime: Some("text/plain".into()), size: 2, bytes: b"hi".to_vec() }], failed: 0 }
+    Arrival {
+        host: None,
+        files: vec![ReadFile {
+            name: "a.txt".into(),
+            mime: Some("text/plain".into()),
+            size: 2,
+            bytes: b"hi".to_vec(),
+        }],
+        failed: 0,
+    }
 }
 
 /// A desktop-sized app showing the tabs of `chats`, the last one active.
 fn showing_chats(chats: &[&str]) -> rune::Runtime<State> {
     let mut s = crate::tests::showing_alpha();
-    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
-    s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.apply(client::ws::Output::Reply {
+        call: 7,
+        result: Ok(None),
+    });
+    s.apply(client::ws::Output::Reply {
+        call: 8,
+        result: Ok(None),
+    });
     let mut rt = rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
     rt.frame(0.0);
     for id in chats {
@@ -241,14 +349,21 @@ fn a_page_drop_lands_in_the_composer_last_used_while_it_is_shown() {
     let mut rt = showing_chats(&["chat-1"]);
     let host = Host::Chat("chat-1".into());
     let s = &mut rt.state;
-    assert!(s.composer.attach.shown.borrow().contains(&host), "the frame recorded the chat's composer");
+    assert!(
+        s.composer.attach.shown.borrow().contains(&host),
+        "the frame recorded the chat's composer"
+    );
     s.composer.attach.last_host = Some(host.clone());
     let mut arrival = text_drop();
     arrival.failed = 1;
     s.composer.attach.inbox.borrow_mut().push(arrival);
     assert!(s.drain_attachments());
     assert_eq!(staged(s, &host).len(), 1, "the files read still stage");
-    assert_eq!(toasts(s), [attach::READ_FAILED], "the one the browser could not read is reported");
+    assert_eq!(
+        toasts(s),
+        [attach::READ_FAILED],
+        "the one the browser could not read is reported"
+    );
     assert!(!s.drain_attachments(), "the inbox is empty after");
 }
 
@@ -257,7 +372,10 @@ fn a_page_drop_never_lands_in_a_hidden_chats_draft() {
     let mut rt = showing_chats(&["chat-a", "chat-b"]);
     let (a, b) = (Host::Chat("chat-a".into()), Host::Chat("chat-b".into()));
     let s = &mut rt.state;
-    assert!(!s.composer.attach.shown.borrow().contains(&a), "chat A's tab is behind chat B's");
+    assert!(
+        !s.composer.attach.shown.borrow().contains(&a),
+        "chat A's tab is behind chat B's"
+    );
     // Chat A was typed in before chat B's tab came up: its draft stays, hidden.
     s.draft_mut(&a).edit.insert("draft");
     s.composer.attach.last_host = Some(a.clone());
@@ -274,7 +392,10 @@ fn focusing_a_shown_composer_makes_it_the_one_last_used() {
     let s = &mut rt.state;
     s.composer.attach.last_host = None;
     s.note_composer_focus(Some("composer-chat-elsewhere-field"));
-    assert_eq!(s.composer.attach.last_host, None, "a composer not on screen is never recorded");
+    assert_eq!(
+        s.composer.attach.last_host, None,
+        "a composer not on screen is never recorded"
+    );
     s.note_composer_focus(Some("composer-chat-chat-1-field"));
     assert_eq!(s.composer.attach.last_host, Some(host));
 }
@@ -303,11 +424,19 @@ fn sent_temp_files_stay_for_the_turn_and_go_when_the_session_closes() {
     let (mut s, host) = chat(false, true);
     s.chat.loaded.insert("chat-1".into());
     s.attach_pasted(&host, &png(64));
-    let path = staged(&s, &host)[0].owned_temp().map(PathBuf::from).expect("a temp link");
+    let path = staged(&s, &host)[0]
+        .owned_temp()
+        .map(PathBuf::from)
+        .expect("a temp link");
     s.composer_send(&host);
     assert!(staged(&s, &host).is_empty(), "sent");
     assert!(path.exists(), "the agent reads it during the turn");
-    assert!(s.run_agent_command(model::acp::Effect::DeleteSessionTempFiles { session_id: "chat-1".into() }).is_none());
+    assert!(
+        s.run_agent_command(model::acp::Effect::DeleteSessionTempFiles {
+            session_id: "chat-1".into()
+        })
+        .is_none()
+    );
     assert!(!path.exists(), "closing the session deletes it");
     assert!(s.composer.attach.session_temps.is_empty());
 }
@@ -315,31 +444,56 @@ fn sent_temp_files_stay_for_the_turn_and_go_when_the_session_closes() {
 #[test]
 fn a_locked_composer_drops_its_drop_target_and_a_gone_attachment_closes_the_viewer() {
     let (mut s, host) = chat(true, true);
-    s.attach_files(&host, vec![ReadFile { name: "a.png".into(), mime: Some("image/png".into()), size: 4, bytes: vec![1; 4] }]);
+    s.attach_files(
+        &host,
+        vec![ReadFile {
+            name: "a.png".into(),
+            mime: Some("image/png".into()),
+            size: 4,
+            bytes: vec![1; 4],
+        }],
+    );
     s.composer_attachment(&host, AttachAct::View(0));
     assert!(s.overlays.is_open(VIEWER));
     s.draft_mut(&host).attachments.clear();
     s.attach_tick();
-    assert!(!s.overlays.is_open(VIEWER), "the viewer's attachment is gone");
+    assert!(
+        !s.overlays.is_open(VIEWER),
+        "the viewer's attachment is gone"
+    );
     assert_eq!(s.composer.attach.viewer, None);
     let launcher = Host::Launcher("p-a".into());
     s.draft_mut(&launcher).drop_active = true;
     s.composer.launching = Some(crate::launch::Launch {
         project_id: "p-a".into(),
-        pane: None, spawn: serde_json::Value::Null, worktree_progress: None, worktree: None, handoff: None, replaces: None,
+        pane: None,
+        spawn: serde_json::Value::Null,
+        worktree_progress: None,
+        worktree: None,
+        handoff: None,
+        replaces: None,
         cwd: "/w/alpha".into(),
         config_id: "cfg".into(),
         send: ui::composer::Send::Text { text: "hi".into() },
     });
     s.attach_tick();
-    assert!(!s.draft(&launcher).is_some_and(|d| d.drop_active), "a launching composer shows no drop target");
+    assert!(
+        !s.draft(&launcher).is_some_and(|d| d.drop_active),
+        "a launching composer shows no drop target"
+    );
 }
 
 #[test]
 fn a_disabled_phone_tile_never_opens_the_picker() {
     let mut s = crate::tests::showing_alpha();
-    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
-    s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.apply(client::ws::Output::Reply {
+        call: 7,
+        result: Ok(None),
+    });
+    s.apply(client::ws::Output::Reply {
+        call: 8,
+        result: Ok(None),
+    });
     let mut rt = rune::Runtime::new(s, crate::view, (390.0, 844.0), rune::Env::new(true, 1.0));
     rt.frame(0.0);
     crate::tests::tap(&mut rt, "composer-launcher-p-a-add");
@@ -347,7 +501,12 @@ fn a_disabled_phone_tile_never_opens_the_picker() {
     rt.update_if(|s, _| {
         s.composer.launching = Some(crate::launch::Launch {
             project_id: "p-a".into(),
-            pane: None, spawn: serde_json::Value::Null, worktree_progress: None, worktree: None, handoff: None, replaces: None,
+            pane: None,
+            spawn: serde_json::Value::Null,
+            worktree_progress: None,
+            worktree: None,
+            handoff: None,
+            replaces: None,
             cwd: "/w/alpha".into(),
             config_id: "cfg".into(),
             send: ui::composer::Send::Text { text: "hi".into() },
@@ -356,29 +515,57 @@ fn a_disabled_phone_tile_never_opens_the_picker() {
     });
     rt.frame(0.05);
     crate::tests::tap(&mut rt, "add-tile-files");
-    assert!(rt.state.overlays.is_open(crate::composer_sheet::ADD_SHEET), "the press did nothing, so the sheet stays");
+    assert!(
+        rt.state.overlays.is_open(crate::composer_sheet::ADD_SHEET),
+        "the press did nothing, so the sheet stays"
+    );
 }
 
 #[test]
 fn the_launcher_stages_attachments_and_its_launch_checks_the_agent() {
     let mut s = loaded();
     let host = Host::Launcher("p-a".into());
-    s.attach_files(&host, vec![ReadFile { name: "a.md".into(), mime: None, size: 2, bytes: b"hi".to_vec() }]);
-    assert_eq!(staged(&s, &host).len(), 1, "the launcher's agent is checked on Send");
+    s.attach_files(
+        &host,
+        vec![ReadFile {
+            name: "a.md".into(),
+            mime: None,
+            size: 2,
+            bytes: b"hi".to_vec(),
+        }],
+    );
+    assert_eq!(
+        staged(&s, &host).len(),
+        1,
+        "the launcher's agent is checked on Send"
+    );
 }
 
 #[test]
 fn a_launch_with_an_embedded_file_for_an_agent_that_embeds_nothing_keeps_the_draft() {
     let mut s = crate::tests::showing_alpha();
-    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
-    s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.apply(client::ws::Output::Reply {
+        call: 7,
+        result: Ok(None),
+    });
+    s.apply(client::ws::Output::Reply {
+        call: 8,
+        result: Ok(None),
+    });
     s.composer.launching = Some(crate::launch::Launch {
         project_id: "p-a".into(),
-        pane: None, spawn: serde_json::Value::Null, worktree_progress: None, worktree: None, handoff: None, replaces: None,
+        pane: None,
+        spawn: serde_json::Value::Null,
+        worktree_progress: None,
+        worktree: None,
+        handoff: None,
+        replaces: None,
         cwd: "/w/alpha".into(),
         config_id: "cfg".into(),
         send: ui::composer::Send::Blocks {
-            wire: vec![json!({ "type": "resource", "resource": { "uri": "attachment:///a.md", "mimeType": "text/markdown", "text": "hi" } })],
+            wire: vec![
+                json!({ "type": "resource", "resource": { "uri": "attachment:///a.md", "mimeType": "text/markdown", "text": "hi" } }),
+            ],
             display: None,
         },
     });
@@ -393,8 +580,18 @@ fn a_tap_on_an_image_chip_opens_the_viewer_and_remove_closes_it() {
     s.attach_files(
         &host,
         vec![
-            ReadFile { name: "a.txt".into(), mime: Some("text/plain".into()), size: 2, bytes: b"hi".to_vec() },
-            ReadFile { name: "pasted-image.png".into(), mime: Some("image/png".into()), size: 4, bytes: vec![1; 4] },
+            ReadFile {
+                name: "a.txt".into(),
+                mime: Some("text/plain".into()),
+                size: 2,
+                bytes: b"hi".to_vec(),
+            },
+            ReadFile {
+                name: "pasted-image.png".into(),
+                mime: Some("image/png".into()),
+                size: 4,
+                bytes: vec![1; 4],
+            },
         ],
     );
     s.composer_attachment(&host, AttachAct::View(0));
@@ -411,7 +608,15 @@ fn a_tap_on_an_image_chip_opens_the_viewer_and_remove_closes_it() {
 #[test]
 fn the_hover_card_follows_the_pointer_on_its_chip() {
     let (mut s, host) = chat(true, true);
-    s.attach_files(&host, vec![ReadFile { name: "a.png".into(), mime: Some("image/png".into()), size: 4, bytes: vec![1; 4] }]);
+    s.attach_files(
+        &host,
+        vec![ReadFile {
+            name: "a.png".into(),
+            mime: Some("image/png".into()),
+            size: 4,
+            bytes: vec![1; 4],
+        }],
+    );
     s.composer_attachment(&host, AttachAct::Hover(0, true));
     assert_eq!(s.draft(&host).and_then(|d| d.attachment_hover), Some(0));
     s.composer_attachment(&host, AttachAct::Hover(0, false));
@@ -426,8 +631,18 @@ fn send_carries_the_attachments_as_react_blocks() {
     s.attach_files(
         &host,
         vec![
-            ReadFile { name: "a.png".into(), mime: Some("image/png".into()), size: 3, bytes: vec![1, 2, 3] },
-            ReadFile { name: "a.md".into(), mime: None, size: 2, bytes: b"hi".to_vec() },
+            ReadFile {
+                name: "a.png".into(),
+                mime: Some("image/png".into()),
+                size: 3,
+                bytes: vec![1, 2, 3],
+            },
+            ReadFile {
+                name: "a.md".into(),
+                mime: None,
+                size: 2,
+                bytes: b"hi".to_vec(),
+            },
         ],
     );
     let sent = s.sync.sent.len();
@@ -435,7 +650,11 @@ fn send_carries_the_attachments_as_react_blocks() {
     let content: Vec<Value> = s.sync.sent[sent..]
         .iter()
         .find_map(|c| match c {
-            client::ws::Command::Call { kind: troupe_protocol::ws::WsRequestType::SendPrompt, payload, .. } => payload["content"].as_array().cloned(),
+            client::ws::Command::Call {
+                kind: troupe_protocol::ws::WsRequestType::SendPrompt,
+                payload,
+                ..
+            } => payload["content"].as_array().cloned(),
             _ => None,
         })
         .expect("a prompt");
@@ -456,27 +675,70 @@ fn a_picked_image_past_10_mb_links_without_reading_it_whole() {
     let (mut s, host) = chat(true, true);
     let big = dir.file("big.bmp", &vec![0; attach::MAX_IMAGE_BYTES + 1]);
     s.attach_paths(&host, &[big]);
-    assert!(matches!(&staged(&s, &host)[..], [Attachment::FileRef { preview_url: None, .. }]));
+    assert!(matches!(
+        &staged(&s, &host)[..],
+        [Attachment::FileRef {
+            preview_url: None,
+            ..
+        }]
+    ));
     assert_eq!(toasts(&s), [LINKED_INSTEAD]);
 }
 
 #[test]
 fn a_desktop_launch_for_an_agent_without_images_links_the_images_by_path() {
     let mut s = crate::tests::showing_alpha();
-    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
-    s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.apply(client::ws::Output::Reply {
+        call: 7,
+        result: Ok(None),
+    });
+    s.apply(client::ws::Output::Reply {
+        call: 8,
+        result: Ok(None),
+    });
     let host = Host::Launcher("p-a".into());
-    s.attach_files(&host, vec![ReadFile { name: "shot.png".into(), mime: Some("image/png".into()), size: 3, bytes: vec![1, 2, 3] }]);
-    let send = ui::composer::compose(&Default::default(), &[], None, &staged(&s, &host)).ok().flatten().expect("a send");
-    s.composer.launching =
-        Some(crate::launch::Launch { project_id: "p-a".into(), pane: None, spawn: serde_json::Value::Null, worktree_progress: None, worktree: None, handoff: None, replaces: None, cwd: "/w/alpha".into(), config_id: "cfg".into(), send });
+    s.attach_files(
+        &host,
+        vec![ReadFile {
+            name: "shot.png".into(),
+            mime: Some("image/png".into()),
+            size: 3,
+            bytes: vec![1, 2, 3],
+        }],
+    );
+    let send = ui::composer::compose(&Default::default(), &[], None, &staged(&s, &host))
+        .ok()
+        .flatten()
+        .expect("a send");
+    s.composer.launching = Some(crate::launch::Launch {
+        project_id: "p-a".into(),
+        pane: None,
+        spawn: serde_json::Value::Null,
+        worktree_progress: None,
+        worktree: None,
+        handoff: None,
+        replaces: None,
+        cwd: "/w/alpha".into(),
+        config_id: "cfg".into(),
+        send,
+    });
     s.launch_spawned(Ok(Some(json!({ "agentId": "agent-9", "capabilities": { "promptCapabilities": { "image": false } }, "authMethods": [], "hostAuthReady": false }))));
     assert!(toasts(&s).is_empty(), "no refusal: {:?}", toasts(&s));
     let launch = s.composer.launching.clone().expect("the launch goes on");
-    let ui::composer::Send::Blocks { wire, .. } = &launch.send else { panic!("blocks") };
+    let ui::composer::Send::Blocks { wire, .. } = &launch.send else {
+        panic!("blocks")
+    };
     assert_eq!(wire[0]["type"], "resource_link");
     let all = staged(&s, &host);
-    let [Attachment::FileRef { path, app_owned_temp: true, preview_url: Some(_), .. }] = all.as_slice() else {
+    let [
+        Attachment::FileRef {
+            path,
+            app_owned_temp: true,
+            preview_url: Some(_),
+            ..
+        },
+    ] = all.as_slice()
+    else {
         panic!("a temp link: {all:?}");
     };
     assert_eq!(std::fs::read(path).expect("the temp file"), [1, 2, 3]);
@@ -488,12 +750,19 @@ fn a_desktop_launch_for_an_agent_without_images_links_the_images_by_path() {
 #[test]
 fn a_transfer_file_seen_twice_attaches_once_like_data_transfer_files() {
     use super::{first_of_each, transfer_file_key};
-    assert_eq!(transfer_file_key("a.png", 12.0, "image/png", 1_700_000_000_000.0), "a.png:12:image/png:1700000000000");
+    assert_eq!(
+        transfer_file_key("a.png", 12.0, "image/png", 1_700_000_000_000.0),
+        "a.png:12:image/png:1700000000000"
+    );
     let keys = [
         transfer_file_key("a.png", 12.0, "image/png", 1.0),
         transfer_file_key("b.txt", 3.0, "text/plain", 1.0),
         transfer_file_key("a.png", 12.0, "image/png", 1.0),
         transfer_file_key("a.png", 12.0, "image/png", 2.0),
     ];
-    assert_eq!(first_of_each(&keys), [0, 1, 3], "the repeat drops; a different modification time stays");
+    assert_eq!(
+        first_of_each(&keys),
+        [0, 1, 3],
+        "the repeat drops; a different modification time stays"
+    );
 }

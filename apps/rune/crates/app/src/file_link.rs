@@ -14,25 +14,43 @@ impl State {
     /// The folders a link of `session` may resolve under: the chat's folder, then its
     /// project's root (else the chat's folder again). A quick chat, or no chat, has none; the
     /// active project never stands in for a chat's own.
-    pub(crate) fn file_link_roots(&self, session: Option<&str>) -> (Option<String>, Option<String>) {
-        let Some(id) = session else { return (None, None) };
+    pub(crate) fn file_link_roots(
+        &self,
+        session: Option<&str>,
+    ) -> (Option<String>, Option<String>) {
+        let Some(id) = session else {
+            return (None, None);
+        };
         // The live session's metadata first (a chat started here may not be listed yet), then
         // the persisted row.
         let live = self.chat.acp.sessions.get(id).map(|s| &s.rest);
-        let live_str = |key: &str| live.and_then(|r| r.get(key)).and_then(Value::as_str).map(str::to_owned);
+        let live_str = |key: &str| {
+            live.and_then(|r| r.get(key))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        };
         let listed = self.chats.get(id);
         if live.is_none() && listed.is_none() {
             return (None, None);
         }
         let kind = live_str("kind").or_else(|| listed.and_then(|c| c.kind.clone()));
-        let project_id = live_str("projectId").or_else(|| listed.and_then(|c| c.project_id.clone())).filter(|p| !p.is_empty());
+        let project_id = live_str("projectId")
+            .or_else(|| listed.and_then(|c| c.project_id.clone()))
+            .filter(|p| !p.is_empty());
         // A quick chat, or one with no project: no folder to open from.
         if kind.as_deref() == Some("quick") || project_id.is_none() {
             return (None, None);
         }
-        let cwd = live_str("cwd").or_else(|| listed.and_then(|c| c.cwd.clone())).filter(|c| !c.trim().is_empty());
-        let project = project_id.as_deref().and_then(|id| self.projects.store.projects.iter().find(|p| p.id == id));
-        let root = project.and_then(|p| p.path.clone()).filter(|p| !p.trim().is_empty()).or_else(|| cwd.clone());
+        let cwd = live_str("cwd")
+            .or_else(|| listed.and_then(|c| c.cwd.clone()))
+            .filter(|c| !c.trim().is_empty());
+        let project = project_id
+            .as_deref()
+            .and_then(|id| self.projects.store.projects.iter().find(|p| p.id == id));
+        let root = project
+            .and_then(|p| p.path.clone())
+            .filter(|p| !p.trim().is_empty())
+            .or_else(|| cwd.clone());
         (cwd, root)
     }
 
@@ -44,7 +62,12 @@ impl State {
 
     /// [`State::open_file_link`], resolved in `workspace` when it is set: a sub-agent that ran
     /// in its own checkout links its own files (`useRecordFilePathContext`).
-    pub(crate) fn open_file_link_in(&mut self, session: Option<&str>, workspace: Option<&str>, path: &str) {
+    pub(crate) fn open_file_link_in(
+        &mut self,
+        session: Option<&str>,
+        workspace: Option<&str>,
+        path: &str,
+    ) {
         log::info!("[chat] open file link");
         let (cwd, root) = self.link_roots(session, workspace);
         let paths = match file_links::candidates(path, cwd.as_deref(), root.as_deref()) {
@@ -54,13 +77,19 @@ impl State {
         let (probe, step) = Probe::start(paths);
         let request = self.chat.next_file_link;
         self.chat.next_file_link += 1;
-        self.chat.file_links.insert(request, (path.to_owned(), probe));
+        self.chat
+            .file_links
+            .insert(request, (path.to_owned(), probe));
         self.file_link_step(request, step);
     }
 
     /// The folders a link resolves in: a subagent's own checkout when it ran in one, else the
     /// chat's folder and its project's root.
-    pub(crate) fn link_roots(&self, session: Option<&str>, workspace: Option<&str>) -> (Option<String>, Option<String>) {
+    pub(crate) fn link_roots(
+        &self,
+        session: Option<&str>,
+        workspace: Option<&str>,
+    ) -> (Option<String>, Option<String>) {
         match workspace {
             Some(dir) => (Some(dir.to_owned()), Some(dir.to_owned())),
             None => self.file_link_roots(session),
@@ -95,14 +124,18 @@ impl State {
 
     /// The host's answer for a link's current candidate.
     pub(crate) fn file_link_answered(&mut self, request: u64, result: Result<Value, HttpError>) {
-        let Some((_, probe)) = self.chat.file_links.get_mut(&request) else { return };
+        let Some((_, probe)) = self.chat.file_links.get_mut(&request) else {
+            return;
+        };
         let reading = probe.reading();
         let answer = match (reading, result) {
             (false, Ok(info)) => match info.get("type").and_then(Value::as_str) {
                 Some("file") => Answer::File,
                 _ => Answer::Folder,
             },
-            (false, Err(HttpError::Refused { code, .. })) if code == "FORBIDDEN" => Answer::Forbidden,
+            (false, Err(HttpError::Refused { code, .. })) if code == "FORBIDDEN" => {
+                Answer::Forbidden
+            }
             (false, Err(_)) => Answer::Missing,
             (true, Ok(_)) => Answer::ReadOk,
             (true, Err(HttpError::Refused { message, .. })) => file_links::read_failure(&message),

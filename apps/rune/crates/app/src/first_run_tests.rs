@@ -26,25 +26,41 @@ fn defaults() -> serde_json::Value {
 #[test]
 fn a_server_in_setup_mode_shows_the_wizard_and_the_answers_go_through_its_dry_run() {
     let mut s = web();
-    s.first_run_replied(Ask::Health, Ok(json!({ "status": "ok", "setupRequired": true })));
+    s.first_run_replied(
+        Ask::Health,
+        Ok(json!({ "status": "ok", "setupRequired": true })),
+    );
     assert_eq!(s.first_run.gate, Gate::Setup);
     assert_eq!(asked(&s), [Ask::Status]);
     s.first_run_replied(Ask::Status, Ok(defaults()));
     assert_eq!(s.first_run.wizard.port.text, "8080");
     s.first_run.wizard.port = rune::TextEdit::new("70000");
     s.submit_wizard();
-    assert_eq!(s.first_run.wizard.errors.get("port").map(String::as_str), Some("Enter a whole number between 1 and 65535."));
+    assert_eq!(
+        s.first_run.wizard.errors.get("port").map(String::as_str),
+        Some("Enter a whole number between 1 and 65535.")
+    );
     assert_eq!(asked(&s), [Ask::Status], "nothing is sent with a bad port");
     s.first_run.wizard.port = rune::TextEdit::new("8195");
     s.submit_wizard();
     let (ask, request) = s.first_run.sent.last().cloned().unwrap();
     assert_eq!(ask, Ask::Validate);
-    assert_eq!(request.body.as_ref().unwrap()["port"], json!(8195), "a whole number, as the server's u16 takes it");
+    assert_eq!(
+        request.body.as_ref().unwrap()["port"],
+        json!(8195),
+        "a whole number, as the server's u16 takes it"
+    );
     s.first_run_replied(Ask::Validate, Ok(json!({ "ok": true, "fieldErrors": {} })));
     assert_eq!(s.first_run.sent.last().unwrap().0, Ask::Apply);
-    s.first_run_replied(Ask::Apply, Ok(json!({ "ok": true, "host": "0.0.0.0", "port": 8195, "webAuthToken": "secret" })));
+    s.first_run_replied(
+        Ask::Apply,
+        Ok(json!({ "ok": true, "host": "0.0.0.0", "port": 8195, "webAuthToken": "secret" })),
+    );
     let applied = s.first_run.wizard.applied.clone().expect("applied");
-    assert_eq!((applied.port, applied.token.as_deref()), (8195, Some("secret")));
+    assert_eq!(
+        (applied.port, applied.token.as_deref()),
+        (8195, Some("secret"))
+    );
 }
 
 #[test]
@@ -53,17 +69,39 @@ fn the_wizard_shows_the_servers_field_errors() {
     s.first_run_replied(Ask::Health, Ok(json!({ "setupRequired": true })));
     s.first_run_replied(Ask::Status, Ok(defaults()));
     s.submit_wizard();
-    s.first_run_replied(Ask::Validate, Ok(json!({ "ok": false, "fieldErrors": { "sessionsDir": "Not a folder" } })));
+    s.first_run_replied(
+        Ask::Validate,
+        Ok(json!({ "ok": false, "fieldErrors": { "sessionsDir": "Not a folder" } })),
+    );
     assert!(!s.first_run.wizard.submitting);
-    assert_eq!(s.first_run.wizard.errors.get("sessionsDir").map(String::as_str), Some("Not a folder"));
+    assert_eq!(
+        s.first_run
+            .wizard
+            .errors
+            .get("sessionsDir")
+            .map(String::as_str),
+        Some("Not a folder")
+    );
 }
 
 #[test]
 fn a_refused_boot_probe_shows_the_token_screen_and_a_wrong_token_says_so() {
     let mut s = web();
-    s.first_run_replied(Ask::Health, Ok(json!({ "status": "ok", "allowRemoteWrites": true })));
-    assert_eq!((s.first_run.gate, asked(&s).last().cloned()), (Gate::Ok, Some(Ask::Projects { submitted: false })));
-    let refused = || Err(HttpError::Refused { status: 401, code: "UNAUTHORIZED".into(), message: "Unauthorized".into() });
+    s.first_run_replied(
+        Ask::Health,
+        Ok(json!({ "status": "ok", "allowRemoteWrites": true })),
+    );
+    assert_eq!(
+        (s.first_run.gate, asked(&s).last().cloned()),
+        (Gate::Ok, Some(Ask::Projects { submitted: false }))
+    );
+    let refused = || {
+        Err(HttpError::Refused {
+            status: 401,
+            code: "UNAUTHORIZED".into(),
+            message: "Unauthorized".into(),
+        })
+    };
     s.first_run_replied(Ask::Projects { submitted: false }, refused());
     assert_eq!(s.first_run.auth, AuthGate::Unauthorized);
     s.submit_token();
@@ -112,7 +150,13 @@ fn a_first_run_with_no_projects_shows_onboarding_and_skip_lands_on_the_workspace
     assert!(crate::tests::present(&rt, "onboarding-project"));
     crate::tests::tap(&mut rt, "onboarding-skip");
     assert!(!rt.state.onboarding_shown());
-    assert!(rt.state.settings.get("onboardingCompletedAt").as_str().is_some_and(|at| at.ends_with('Z')));
+    assert!(
+        rt.state
+            .settings
+            .get("onboardingCompletedAt")
+            .as_str()
+            .is_some_and(|at| at.ends_with('Z'))
+    );
 }
 
 #[test]
@@ -137,9 +181,15 @@ fn the_token_screen_and_the_wizard_draw_in_place_of_the_shell() {
 fn a_halt_for_the_token_brings_the_screen_back_after_a_network_error_probe() {
     let mut s = web();
     s.first_run_replied(Ask::Health, Ok(json!({ "status": "ok" })));
-    s.first_run_replied(Ask::Projects { submitted: false }, Err(HttpError::Network("blip".into())));
+    s.first_run_replied(
+        Ask::Projects { submitted: false },
+        Err(HttpError::Network("blip".into())),
+    );
     assert_eq!(s.first_run.auth, AuthGate::NetworkError);
-    s.status = client::link::Status::Halted { code: "unauthorized".into(), message: "bad token".into() };
+    s.status = client::link::Status::Halted {
+        code: "unauthorized".into(),
+        message: "bad token".into(),
+    };
     s.first_run_tick(0.0);
     assert_eq!(s.first_run.auth, AuthGate::Unauthorized);
 }
@@ -174,10 +224,12 @@ fn the_project_steps_choices_open_the_new_project_modal_over_onboarding() {
     rt.frame(0.016);
     crate::tests::tap(&mut rt, "onboarding-create");
     assert!(rt.state.overlays.is_open(crate::rail::NEW_PROJECT));
-    assert!(crate::tests::present(&rt, "new-project-dialog"), "the modal draws over the onboarding screen");
+    assert!(
+        crate::tests::present(&rt, "new-project-dialog"),
+        "the modal draws over the onboarding screen"
+    );
     assert!(crate::tests::present(&rt, "onboarding-project"));
 }
-
 
 fn writable_status() -> serde_json::Value {
     json!({ "defaults": { "host": "0.0.0.0", "port": 8080, "sessionsDir": "/s", "projectsFile": "/p.json", "allowRemoteWrites": true, "updateChannel": "stable", "updateIntervalSecs": 21600 } })
@@ -221,7 +273,12 @@ fn resolved_policy_coerces_the_wizard_display_and_literal_submitted_payload() {
     );
 
     let mut view_only = loaded_writable_wizard(Some("view-only"));
-    let answers = view_only.first_run.wizard.answers.as_ref().expect("view-only answers");
+    let answers = view_only
+        .first_run
+        .wizard
+        .answers
+        .as_ref()
+        .expect("view-only answers");
     assert_eq!(answers.host, "0.0.0.0");
     assert!(!answers.allow_remote_writes);
     assert_eq!(
@@ -238,7 +295,12 @@ fn resolved_policy_coerces_the_wizard_display_and_literal_submitted_payload() {
     );
 
     let mut unresolved = loaded_writable_wizard(None);
-    let answers = unresolved.first_run.wizard.answers.as_ref().expect("unresolved answers");
+    let answers = unresolved
+        .first_run
+        .wizard
+        .answers
+        .as_ref()
+        .expect("unresolved answers");
     assert_eq!(answers.host, "0.0.0.0");
     assert!(answers.allow_remote_writes);
     assert_eq!(
@@ -258,8 +320,17 @@ fn resolved_policy_coerces_the_wizard_display_and_literal_submitted_payload() {
 #[test]
 fn a_later_confirmed_policy_coerces_already_loaded_answers() {
     let mut s = loaded_writable_wizard(None);
-    assert!(s.first_run.wizard.answers.as_ref().is_some_and(|a| a.allow_remote_writes));
-    s.first_run_replied(Ask::Health, Ok(json!({ "status": "ok", "remotePolicy": "view-only", "allowRemoteWrites": false })));
+    assert!(
+        s.first_run
+            .wizard
+            .answers
+            .as_ref()
+            .is_some_and(|a| a.allow_remote_writes)
+    );
+    s.first_run_replied(
+        Ask::Health,
+        Ok(json!({ "status": "ok", "remotePolicy": "view-only", "allowRemoteWrites": false })),
+    );
     let answers = s.first_run.wizard.answers.as_ref().expect("answers");
     assert_eq!(answers.host, "0.0.0.0");
     assert!(!answers.allow_remote_writes);
@@ -273,16 +344,23 @@ fn administrator_remote_policy_states() {
     assert_eq!(s.remote_policy_message(), "");
     for (policy, controls, writes, message) in [
         ("off", false, false, "Turned off by your administrator"),
-        ("view-only", true, false, "Limited to view-only by your administrator"),
+        (
+            "view-only",
+            true,
+            false,
+            "Limited to view-only by your administrator",
+        ),
         ("unrestricted", true, true, ""),
     ] {
-        s.first_run_replied(Ask::Health, Ok(json!({"status":"ok", "remotePolicy":policy})));
+        s.first_run_replied(
+            Ask::Health,
+            Ok(json!({"status":"ok", "remotePolicy":policy})),
+        );
         assert_eq!(s.remote_controls_allowed(), controls);
         assert_eq!(s.remote_writes_allowed(), writes);
         assert_eq!(s.remote_policy_message(), message);
     }
 }
-
 
 #[test]
 fn health_recovery_keeps_the_startup_connection() {
@@ -302,15 +380,36 @@ fn health_recovery_keeps_the_startup_connection() {
     for _ in 0..5 {
         s.first_run_replied(Ask::Health, Err(HttpError::Network("down".into())));
     }
-    let projects = |s: &State| asked(s).iter().filter(|ask| **ask == Ask::Projects { submitted: false }).count();
+    let projects = |s: &State| {
+        asked(s)
+            .iter()
+            .filter(|ask| **ask == Ask::Projects { submitted: false })
+            .count()
+    };
     assert_eq!(projects(&s), 1, "the startup timeout probes the token once");
-    s.first_run_replied(Ask::Projects { submitted: false }, Err(HttpError::Network("down".into())));
-    assert_eq!(s.first_run.connect_attempts, 1, "the shell opened its one startup link");
+    s.first_run_replied(
+        Ask::Projects { submitted: false },
+        Err(HttpError::Network("down".into())),
+    );
+    assert_eq!(
+        s.first_run.connect_attempts, 1,
+        "the shell opened its one startup link"
+    );
     let projects_before_recovery = projects(&s);
     s.first_run_tick(30.0);
-    s.first_run_replied(Ask::Health, Ok(json!({ "status": "ok", "remotePolicy": "view-only", "allowRemoteWrites": false })));
-    assert_eq!(projects(&s), projects_before_recovery, "health recovery does not repeat the boot probe");
-    assert_eq!(s.first_run.connect_attempts, 1, "health recovery does not replace the live startup link");
+    s.first_run_replied(
+        Ask::Health,
+        Ok(json!({ "status": "ok", "remotePolicy": "view-only", "allowRemoteWrites": false })),
+    );
+    assert_eq!(
+        projects(&s),
+        projects_before_recovery,
+        "health recovery does not repeat the boot probe"
+    );
+    assert_eq!(
+        s.first_run.connect_attempts, 1,
+        "health recovery does not replace the live startup link"
+    );
     assert_eq!(s.first_run.remote_policy.as_deref(), Some("view-only"));
     assert_eq!(s.first_run.writes, model::setup::Writes::Refused);
 }
@@ -333,10 +432,21 @@ fn failed_health_retries_preserve_the_live_startup_connection() {
     for _ in 0..5 {
         s.first_run_replied(Ask::Health, Err(HttpError::Network("down".into())));
     }
-    let projects = |s: &State| asked(s).iter().filter(|ask| **ask == Ask::Projects { submitted: false }).count();
+    let projects = |s: &State| {
+        asked(s)
+            .iter()
+            .filter(|ask| **ask == Ask::Projects { submitted: false })
+            .count()
+    };
     assert_eq!(projects(&s), 1, "the startup timeout probes the token once");
-    s.first_run_replied(Ask::Projects { submitted: false }, Err(HttpError::Network("down".into())));
-    assert_eq!(s.first_run.connect_attempts, 1, "the shell opened its one startup link");
+    s.first_run_replied(
+        Ask::Projects { submitted: false },
+        Err(HttpError::Network("down".into())),
+    );
+    assert_eq!(
+        s.first_run.connect_attempts, 1,
+        "the shell opened its one startup link"
+    );
     s.status = client::link::Status::Live;
     let auth = s.first_run.auth;
     for now in [30.0, 60.0, 90.0] {
@@ -360,9 +470,15 @@ fn policy_retry_resolves_after_startup_timeout() {
     assert_eq!(s.remote_policy_message(), "");
     let health_requests = asked(&s).iter().filter(|ask| **ask == Ask::Health).count();
     s.first_run_tick(29.0);
-    assert_eq!(asked(&s).iter().filter(|ask| **ask == Ask::Health).count(), health_requests);
+    assert_eq!(
+        asked(&s).iter().filter(|ask| **ask == Ask::Health).count(),
+        health_requests
+    );
     s.first_run_tick(30.0);
-    assert_eq!(asked(&s).iter().filter(|ask| **ask == Ask::Health).count(), health_requests + 1);
+    assert_eq!(
+        asked(&s).iter().filter(|ask| **ask == Ask::Health).count(),
+        health_requests + 1
+    );
     s.first_run_replied(Ask::Health, Ok(json!({"status":"ok"})));
     assert!(s.remote_controls_allowed());
     assert!(s.remote_writes_allowed());

@@ -59,6 +59,7 @@ pub struct AboutUi {
     /// The LAN address `/server/config` detected, kept so a policy retry can build the link.
     pub lan_host: Option<String>,
     pub allow_writes: bool,
+    pub(crate) pairing: crate::settings_pairing::PairingUi,
     pub qr: Option<rune::Pixels>,
     pub copying_log: bool,
     /// A log tail waiting for the next frame's clipboard.
@@ -88,7 +89,10 @@ fn page_location() -> (String, String) {
     #[cfg(target_arch = "wasm32")]
     {
         if let Some(location) = web_sys::window().map(|w| w.location()) {
-            return (location.origin().unwrap_or_default(), location.hostname().unwrap_or_default());
+            return (
+                location.origin().unwrap_or_default(),
+                location.hostname().unwrap_or_default(),
+            );
         }
     }
     (String::new(), String::new())
@@ -108,10 +112,16 @@ impl State {
         self.load_tunnel();
         // A save in flight keeps its form: a reload would reset the guard against a second save.
         let w = &self.first_run.wizard;
-        if !crate::settings_about::is_web(self) || w.applied.is_some() || w.submitting || matches!(self.about.load, Load::Loading) {
+        if !crate::settings_about::is_web(self)
+            || w.applied.is_some()
+            || w.submitting
+            || matches!(self.about.load, Load::Loading)
+        {
+            self.ensure_pairing();
             return;
         }
         self.load_server_config();
+        self.ensure_pairing();
     }
 
     /// The Server group's load and its Try again.
@@ -122,13 +132,20 @@ impl State {
 
     pub(crate) fn about_fetched(&mut self, tag: AboutFetch, result: Result<Value, HttpError>) {
         match tag {
-            AboutFetch::TunnelHealth | AboutFetch::TunnelStatus | AboutFetch::TunnelShare | AboutFetch::TunnelSave => self.tunnel_fetched(tag, result),
+            AboutFetch::TunnelHealth
+            | AboutFetch::TunnelStatus
+            | AboutFetch::TunnelShare
+            | AboutFetch::TunnelSave => self.tunnel_fetched(tag, result),
             AboutFetch::ServerConfig => self.server_config_loaded(result),
             AboutFetch::Apply => {
                 self.apply_replied(result);
                 // An error on a field the closed Advanced card holds opens it, so it shows.
                 let hidden = ["sessionsDir", "projectsFile", "updateIntervalSecs"];
-                if hidden.iter().any(|k| self.first_run.wizard.errors.contains_key(*k)) && !self.settings_ui.open.contains(&ADVANCED) {
+                if hidden
+                    .iter()
+                    .any(|k| self.first_run.wizard.errors.contains_key(*k))
+                    && !self.settings_ui.open.contains(&ADVANCED)
+                {
                     self.settings_ui.open.push(ADVANCED);
                 }
             }
@@ -138,7 +155,8 @@ impl State {
 
     fn server_config_loaded(&mut self, result: Result<Value, HttpError>) {
         let parsed = result.map_err(|e| e.to_string()).and_then(|data| {
-            let config = serde_json::from_value::<Answers>(data["config"].clone()).map_err(|e| e.to_string())?;
+            let config = serde_json::from_value::<Answers>(data["config"].clone())
+                .map_err(|e| e.to_string())?;
             Ok((config, data["lanHost"].as_str().map(str::to_owned)))
         });
         let (config, lan_host) = match parsed {
@@ -165,22 +183,40 @@ impl State {
         self.about.config = Some(config);
         self.refresh_connect_link();
         self.about.load = Load::Ready;
+        self.ensure_pairing();
     }
 
     /// Builds the share link when the confirmed policy allows remote access. This client's own
     /// write admission only decides what the link's warning says, never whether the link exists.
     pub(crate) fn refresh_connect_link(&mut self) {
-        if self.about.tunnel.stable_share.is_some() && self.remote_controls_allowed() { return; }
+        if self.about.tunnel.stable_share.is_some() && self.remote_controls_allowed() {
+            return;
+        }
         self.about.clear_connect_link();
-        let Some(config) = self.about.config.clone() else { return };
+        let Some(config) = self.about.config.clone() else {
+            return;
+        };
         let (origin, hostname) = page_location();
         let admits = self.first_run.writes == model::setup::Writes::Admitted;
-        self.about.allow_writes = self.remote_writes_allowed() && share::link_allows_writes(&origin, &hostname, admits, config.allow_remote_writes);
+        self.about.allow_writes = self.remote_writes_allowed()
+            && share::link_allows_writes(&origin, &hostname, admits, config.allow_remote_writes);
+        // Admission can change the access a live code is allowed to grant.
+        self.ensure_pairing();
+        // The web card asks `pairing.create` for the route. It does not keep a `#token=` share URL.
+        if crate::settings_about::is_web(self) {
+            return;
+        }
         if !connect_link_allowed(self) {
             return;
         }
         let token = self.first_run.config.as_ref().and_then(|c| c.token.clone());
-        let found = share::share_url(&origin, &hostname, Some(&config), self.about.lan_host.as_deref(), token.as_deref());
+        let found = share::share_url(
+            &origin,
+            &hostname,
+            Some(&config),
+            self.about.lan_host.as_deref(),
+            token.as_deref(),
+        );
         self.about.qr = match &found {
             Share::Ready { share_url, .. } => share::qr_modules(share_url).map(|(side, dark)| {
                 let pixels = rune::Pixels::new();
@@ -201,7 +237,9 @@ impl State {
         if self.first_run.wizard.submitting {
             return;
         }
-        let Some(answers) = self.wizard_answers() else { return };
+        let Some(answers) = self.wizard_answers() else {
+            return;
+        };
         let w = &mut self.first_run.wizard;
         w.form_error = None;
         if let Some(error) = answers.port_error() {
@@ -210,7 +248,12 @@ impl State {
         }
         w.submitting = true;
         log::info!("[ServerSection] saving the server settings");
-        let request = HttpRequest { method: Method::Post, path: "/server/config".into(), body: Some(answers.to_request()), command_id: None };
+        let request = HttpRequest {
+            method: Method::Post,
+            path: "/server/config".into(),
+            body: Some(answers.to_request()),
+            command_id: None,
+        };
         self.about_send(AboutFetch::Apply, request);
     }
 
@@ -220,14 +263,24 @@ impl State {
             return;
         }
         self.about.copying_log = true;
-        let request = HttpRequest { method: Method::Post, path: "/log/diagnostics".into(), body: Some(json!({})), command_id: None };
+        let request = HttpRequest {
+            method: Method::Post,
+            path: "/log/diagnostics".into(),
+            body: Some(json!({})),
+            command_id: None,
+        };
         self.about_send(AboutFetch::CopyLog, request);
     }
 
     fn server_log_read(&mut self, result: Result<Value, HttpError>) {
         self.about.copying_log = false;
-        match result.ok().and_then(|data| serde_json::from_value::<Context>(data).ok()) {
-            Some(context) if context.log_available && !context.log_tail.is_empty() => self.about.copy_text = Some(context.log_tail),
+        match result
+            .ok()
+            .and_then(|data| serde_json::from_value::<Context>(data).ok())
+        {
+            Some(context) if context.log_available && !context.log_tail.is_empty() => {
+                self.about.copy_text = Some(context.log_tail)
+            }
             Some(_) => {
                 log::warn!("[About] the server has no log to copy");
                 self.toast_error("Could not copy the log", "The server has no log yet.");
@@ -239,18 +292,25 @@ impl State {
         }
     }
 
-    /// Puts a read log on the clipboard.
-    pub(crate) fn about_tick(&mut self, tx: &mut Tx) {
+    /// Puts a read log on the clipboard and advances the pairing countdown.
+    pub(crate) fn about_tick(&mut self, tx: &mut Tx) -> bool {
         self.tunnel_tick(|due| tx.wake_at(due));
+        let pairing_changed = self.pairing_tick(tx);
         if let Some(log) = self.about.copy_text.take() {
             tx.copy(log);
-            self.toasts.push(self.now, ToastKind::Success, "Log contents copied", None);
+            self.toasts
+                .push(self.now, ToastKind::Success, "Log contents copied", None);
+            return true;
         }
+        pairing_changed
     }
 }
 
 fn small(t: &'static Tokens, words: &str) -> El {
-    Button::new(words).variant(ButtonVariant::Secondary).size(ButtonSize::Xs).build(t)
+    Button::new(words)
+        .variant(ButtonVariant::Secondary)
+        .size(ButtonSize::Xs)
+        .build(t)
 }
 
 fn glyph(name: &str) -> &'static rune::Icon {
@@ -261,8 +321,14 @@ fn glyph(name: &str) -> &'static rune::Icon {
 pub(crate) fn qr_panel(s: &State, t: &'static Tokens, phone: bool) -> El {
     let c = &t.colors;
     if !s.remote_controls_allowed() {
-        let message = if s.first_run.remote_policy.is_some() { s.remote_policy_message() } else { "Turned off by your administrator" };
-        return col().w_full().gap(10.0)
+        let message = if s.first_run.remote_policy.is_some() {
+            s.remote_policy_message()
+        } else {
+            "Turned off by your administrator"
+        };
+        return col()
+            .w_full()
+            .gap(10.0)
             .child(
                 row()
                     .key("server-qr-policy")
@@ -274,15 +340,40 @@ pub(crate) fn qr_panel(s: &State, t: &'static Tokens, phone: bool) -> El {
                     .fill(c.muted.alpha(0.5))
                     .border(1.0, c.border)
                     .items_start()
-                    .child(icon(glyph("AlertCircle"), 16.0).color(c.muted_foreground).mt(2.0).a11y_hidden())
-                    .child(text(message).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap().grow(1.0).min_w(0.0)),
+                    .child(
+                        icon(glyph("AlertCircle"), 16.0)
+                            .color(c.muted_foreground)
+                            .mt(2.0)
+                            .a11y_hidden(),
+                    )
+                    .child(
+                        text(message)
+                            .font(sans(12.0, 400.0, 16.0))
+                            .color(c.muted_foreground)
+                            .wrap()
+                            .grow(1.0)
+                            .min_w(0.0),
+                    ),
             )
-            .child(Button::new("Copy link").variant(ButtonVariant::Secondary)
-                .size(ButtonSize::Xs).icon(glyph("Copy")).disabled(true)
-                .build(t).key("server-copy-link").label("Copy server link")
-                .w_full().h(if phone { 44.0 } else { 32.0 }));
+            .child(
+                Button::new("Copy link")
+                    .variant(ButtonVariant::Secondary)
+                    .size(ButtonSize::Xs)
+                    .icon(glyph("Copy"))
+                    .disabled(true)
+                    .build(t)
+                    .key("server-copy-link")
+                    .label("Copy server link")
+                    .w_full()
+                    .h(if phone { 44.0 } else { 32.0 }),
+            );
     }
-    let Some(Share::Ready { share_url, display_origin, has_token }) = &s.about.share else {
+    let Some(Share::Ready {
+        share_url,
+        display_origin,
+        has_token,
+    }) = &s.about.share
+    else {
         let reason = match &s.about.share {
             Some(Share::Unavailable(reason)) => reason,
             _ => share::NO_CONFIG,
@@ -297,8 +388,20 @@ pub(crate) fn qr_panel(s: &State, t: &'static Tokens, phone: bool) -> El {
             .fill(c.muted.alpha(0.5))
             .border(1.0, c.border)
             .items_start()
-            .child(icon(glyph("AlertCircle"), 16.0).color(c.muted_foreground).mt(2.0).a11y_hidden())
-            .child(text(reason.to_string()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap().grow(1.0).min_w(0.0));
+            .child(
+                icon(glyph("AlertCircle"), 16.0)
+                    .color(c.muted_foreground)
+                    .mt(2.0)
+                    .a11y_hidden(),
+            )
+            .child(
+                text(reason.to_string())
+                    .font(sans(12.0, 400.0, 16.0))
+                    .color(c.muted_foreground)
+                    .wrap()
+                    .grow(1.0)
+                    .min_w(0.0),
+            );
     };
     let mut panel = col().key("server-qr-panel").w_full().gap(10.0);
     if let Some(qr) = &s.about.qr {
@@ -309,7 +412,14 @@ pub(crate) fn qr_panel(s: &State, t: &'static Tokens, phone: bool) -> El {
                     .padding(8.0)
                     .radius(8.0)
                     .fill(rune::Color::WHITE)
-                    .child(el().key("server-qr").role("img").label("QR code for this server's link").w(QR_SIDE).h(QR_SIDE).pixels(qr)),
+                    .child(
+                        el().key("server-qr")
+                            .role("img")
+                            .label("QR code for this server's link")
+                            .w(QR_SIDE)
+                            .h(QR_SIDE)
+                            .pixels(qr),
+                    ),
             ),
         );
     }
@@ -323,7 +433,11 @@ pub(crate) fn qr_panel(s: &State, t: &'static Tokens, phone: bool) -> El {
             .align(rune::Align::Center),
     );
     if s.first_run.remote_policy.as_deref() == Some("view-only") {
-        panel = panel.child(text(s.remote_policy_message()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
+        panel = panel.child(
+            text(s.remote_policy_message())
+                .font(sans(12.0, 400.0, 16.0))
+                .color(c.muted_foreground),
+        );
     }
     if *has_token {
         panel = panel.child(
@@ -337,8 +451,20 @@ pub(crate) fn qr_panel(s: &State, t: &'static Tokens, phone: bool) -> El {
                 .fill(c.warning.alpha(0.1))
                 .border(1.0, c.warning.alpha(0.3))
                 .items_start()
-                .child(icon(glyph("ShieldAlert"), 16.0).color(c.warning).mt(1.0).a11y_hidden())
-                .child(text(share::token_warning(s.about.allow_writes)).font(sans(12.0, 400.0, 16.0)).color(c.warning).wrap().grow(1.0).min_w(0.0)),
+                .child(
+                    icon(glyph("ShieldAlert"), 16.0)
+                        .color(c.warning)
+                        .mt(1.0)
+                        .a11y_hidden(),
+                )
+                .child(
+                    text(share::token_warning(s.about.allow_writes))
+                        .font(sans(12.0, 400.0, 16.0))
+                        .color(c.warning)
+                        .wrap()
+                        .grow(1.0)
+                        .min_w(0.0),
+                ),
         );
     }
     let url = share_url.clone();
@@ -356,13 +482,21 @@ pub(crate) fn qr_panel(s: &State, t: &'static Tokens, phone: bool) -> El {
             .on_press_tx(move |s: &mut State, tx: &mut Tx| {
                 tx.copy(url.clone());
                 log::info!("[ServerQrPanel] copied server connect link (hasToken={has_token})");
-                s.toasts.push(s.now, ToastKind::Success, "Link copied", None);
+                s.toasts
+                    .push(s.now, ToastKind::Success, "Link copied", None);
             }),
     )
 }
 
 /// A form row: the help, and the field's error under the row.
-fn form_row(t: &Tokens, key: &str, label: &str, help: &str, error: Option<&String>, control: El) -> El {
+fn form_row(
+    t: &Tokens,
+    key: &str,
+    label: &str,
+    help: &str,
+    error: Option<&String>,
+    control: El,
+) -> El {
     let row = setting(t, key, label, help, Some(control));
     match error {
         Some(message) => col().key(format!("{key}-field")).w_full().child(row).child(
@@ -390,7 +524,10 @@ fn form(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Opti
     let w = &s.first_run.wizard;
     let a = w.answers.as_ref()?;
     let err = |key: &str| w.errors.get(key);
-    let host_index = setup::HOSTS.iter().position(|(v, _)| *v == a.host).unwrap_or(0);
+    let host_index = setup::HOSTS
+        .iter()
+        .position(|(v, _)| *v == a.host)
+        .unwrap_or(0);
     let host = crate::settings_pages::select(
         s,
         t,
@@ -408,24 +545,47 @@ fn form(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Opti
     } else {
         "Safest. Nothing else on the network can connect."
     };
-    let port = field(t, &w.port, "Port", phone, false).key("server-port").on_edit(|s: &mut State| {
-        s.wizard_edited("port");
-        &mut s.first_run.wizard.port
-    });
+    let port = field(t, &w.port, "Port", phone, false)
+        .key("server-port")
+        .on_edit(|s: &mut State| {
+            s.wizard_edited("port");
+            &mut s.first_run.wizard.port
+        });
     let channel = a.update_channel.as_deref().unwrap_or("none");
-    let channel_index = setup::CHANNELS.iter().position(|(v, ..)| *v == channel).unwrap_or(0);
+    let channel_index = setup::CHANNELS
+        .iter()
+        .position(|(v, ..)| *v == channel)
+        .unwrap_or(0);
     let channels = crate::settings_pages::select(
         s,
         t,
         layer,
         ("server-channel", "Updates"),
-        &[setup::CHANNELS[0].1, setup::CHANNELS[1].1, setup::CHANNELS[2].1],
+        &[
+            setup::CHANNELS[0].1,
+            setup::CHANNELS[1].1,
+            setup::CHANNELS[2].1,
+        ],
         Some(channel_index),
         |s, i| s.wizard_set_channel(setup::CHANNELS[i].0),
     );
     let mut rows = vec![
-        form_row(t, "server-host-row", "Where can Troupe be reached?", host_help, err("host"), host),
-        form_row(t, "server-port-row", "Port", "The part after the colon in the address, like :8080.", err("port"), port),
+        form_row(
+            t,
+            "server-host-row",
+            "Where can Troupe be reached?",
+            host_help,
+            err("host"),
+            host,
+        ),
+        form_row(
+            t,
+            "server-port-row",
+            "Port",
+            "The part after the colon in the address, like :8080.",
+            err("port"),
+            port,
+        ),
     ];
     if a.host == setup::ALL {
         let toggle = ui::Switch::new(a.allow_remote_writes)
@@ -438,38 +598,96 @@ fn form(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Opti
             t,
             "server-remote-writes-row",
             "Let other devices make changes",
-            if s.remote_policy_message().is_empty() { "Off: other devices can watch terminals and browse files, but can't type or edit." } else { s.remote_policy_message() },
+            if s.remote_policy_message().is_empty() {
+                "Off: other devices can watch terminals and browse files, but can't type or edit."
+            } else {
+                s.remote_policy_message()
+            },
             err("allowRemoteWrites"),
             toggle,
         ));
     }
-    rows.push(form_row(t, "server-channel-row", "Updates", setup::CHANNELS[channel_index].2, err("updateChannel"), channels));
+    rows.push(form_row(
+        t,
+        "server-channel-row",
+        "Updates",
+        setup::CHANNELS[channel_index].2,
+        err("updateChannel"),
+        channels,
+    ));
     let stacked = |key: &str, label: &str, help: &str, error: Option<&String>, control: El| {
         let words = col()
             .w_full()
             .gap(2.0)
-            .child(text(label.to_owned()).font(sans(12.0, 500.0, 16.0)).color(t.colors.foreground))
-            .child(text(help.to_owned()).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground).wrap());
-        let mut r = col().key(key.to_owned()).role("group").label(label.to_owned()).w_full().px(16.0).py(12.0).gap(10.0).child(words).child(control);
+            .child(
+                text(label.to_owned())
+                    .font(sans(12.0, 500.0, 16.0))
+                    .color(t.colors.foreground),
+            )
+            .child(
+                text(help.to_owned())
+                    .font(sans(12.0, 400.0, 16.0))
+                    .color(t.colors.muted_foreground)
+                    .wrap(),
+            );
+        let mut r = col()
+            .key(key.to_owned())
+            .role("group")
+            .label(label.to_owned())
+            .w_full()
+            .px(16.0)
+            .py(12.0)
+            .gap(10.0)
+            .child(words)
+            .child(control);
         if let Some(message) = error {
-            r = r.child(text(message.clone()).font(sans(12.0, 400.0, 16.0)).color(t.colors.destructive).role("alert").wrap().w_full());
+            r = r.child(
+                text(message.clone())
+                    .font(sans(12.0, 400.0, 16.0))
+                    .color(t.colors.destructive)
+                    .role("alert")
+                    .wrap()
+                    .w_full(),
+            );
         }
         r
     };
-    let sessions = field(t, &w.sessions_dir, "Folder for terminal data", phone, true).on_edit(|s: &mut State| {
-        s.wizard_edited("sessionsDir");
-        &mut s.first_run.wizard.sessions_dir
-    });
-    let projects = field(t, &w.projects_file, "Projects list file", phone, true).on_edit(|s: &mut State| {
-        s.wizard_edited("projectsFile");
-        &mut s.first_run.wizard.projects_file
-    });
+    let sessions = field(t, &w.sessions_dir, "Folder for terminal data", phone, true).on_edit(
+        |s: &mut State| {
+            s.wizard_edited("sessionsDir");
+            &mut s.first_run.wizard.sessions_dir
+        },
+    );
+    let projects =
+        field(t, &w.projects_file, "Projects list file", phone, true).on_edit(|s: &mut State| {
+            s.wizard_edited("projectsFile");
+            &mut s.first_run.wizard.projects_file
+        });
     let mut advanced = vec![
-        stacked("server-sessions-dir", "Folder for terminal data", "Where Troupe keeps terminal sessions.", err("sessionsDir"), sessions),
-        stacked("server-projects-file", "Projects list file", "Where Troupe stores your project list.", err("projectsFile"), projects),
+        stacked(
+            "server-sessions-dir",
+            "Folder for terminal data",
+            "Where Troupe keeps terminal sessions.",
+            err("sessionsDir"),
+            sessions,
+        ),
+        stacked(
+            "server-projects-file",
+            "Projects list file",
+            "Where Troupe stores your project list.",
+            err("projectsFile"),
+            projects,
+        ),
     ];
     if a.update_channel.is_some() {
-        let interval = field(t, &w.interval, "How often to check for updates", phone, false).on_edit(|s: &mut State| {
+        let interval = field(
+            t,
+            &w.interval,
+            "How often to check for updates",
+            phone,
+            false,
+        )
+        .on_edit(|s: &mut State| {
             s.wizard_edited("updateIntervalSecs");
             &mut s.first_run.wizard.interval
         });
@@ -482,19 +700,52 @@ fn form(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Opti
             interval,
         ));
     }
-    let advanced = crate::settings_pages::disclosure(s, t, ADVANCED, "Advanced", "", "Where the server keeps terminal data and the project list.", advanced);
-    let mut foot = row().key("server-save-row").w_full().gap(12.0).items_center().justify_end();
+    let advanced = crate::settings_pages::disclosure(
+        s,
+        t,
+        ADVANCED,
+        "Advanced",
+        "",
+        "Where the server keeps terminal data and the project list.",
+        advanced,
+    );
+    let mut foot = row()
+        .key("server-save-row")
+        .w_full()
+        .gap(12.0)
+        .items_center()
+        .justify_end();
     if let Some(problem) = &w.form_error {
-        foot = foot.child(text(problem.clone()).font(sans(12.0, 400.0, 16.0)).color(t.colors.destructive).role("alert").wrap().grow(1.0).min_w(0.0));
+        foot = foot.child(
+            text(problem.clone())
+                .font(sans(12.0, 400.0, 16.0))
+                .color(t.colors.destructive)
+                .role("alert")
+                .wrap()
+                .grow(1.0)
+                .min_w(0.0),
+        );
     }
-    let save = Button::new(if w.submitting { "Saving…" } else { "Save and restart" })
-        .size(ButtonSize::Xs)
-        .disabled(w.submitting)
-        .build(t)
-        .key("server-save")
-        .on_press(|s: &mut State| s.submit_server_config());
+    let save = Button::new(if w.submitting {
+        "Saving…"
+    } else {
+        "Save and restart"
+    })
+    .size(ButtonSize::Xs)
+    .disabled(w.submitting)
+    .build(t)
+    .key("server-save")
+    .on_press(|s: &mut State| s.submit_server_config());
     foot = foot.child(if phone { save.h(44.0) } else { save });
-    Some(col().key("server-form").w_full().gap(12.0).child(card(t, "server-card", rows)).child(advanced).child(foot))
+    Some(
+        col()
+            .key("server-form")
+            .w_full()
+            .gap(12.0)
+            .child(card(t, "server-card", rows))
+            .child(advanced)
+            .child(foot),
+    )
 }
 
 /// The web client's Connect another device and Server groups.
@@ -502,7 +753,12 @@ pub(crate) fn groups(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec
     let c = &t.colors;
     let mut out = vec![crate::settings_tunnel::view(s, t, phone, layer)];
     if s.about.config.is_some() {
-        let panel = col().key("server-qr").w_full().px(16.0).py(12.0).child(qr_panel(s, t, phone));
+        let panel = col()
+            .key("server-qr")
+            .w_full()
+            .px(16.0)
+            .py(12.0)
+            .child(crate::settings_pairing::panel(s, t, phone));
         out.push(described(
             t,
             "connect",
@@ -523,8 +779,19 @@ pub(crate) fn groups(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec
                     .py(12.0)
                     .gap(12.0)
                     .items_center()
-                    .child(text("Could not load the server settings.").font(sans(12.0, 400.0, 16.0)).color(c.destructive).role("alert").grow(1.0).min_w(0.0))
-                    .child(small(t, "Try again").key("server-retry").on_press(|s: &mut State| s.load_server_config())),
+                    .child(
+                        text("Could not load the server settings.")
+                            .font(sans(12.0, 400.0, 16.0))
+                            .color(c.destructive)
+                            .role("alert")
+                            .grow(1.0)
+                            .min_w(0.0),
+                    )
+                    .child(
+                        small(t, "Try again")
+                            .key("server-retry")
+                            .on_press(|s: &mut State| s.load_server_config()),
+                    ),
             ],
         ),
         Load::Ready => form(s, t, phone, layer).unwrap_or_else(col),
@@ -537,11 +804,25 @@ pub(crate) fn groups(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec
                     .py(24.0)
                     .gap(8.0)
                     .center()
-                    .child(ui::Spinner::new().size(14.0).build(c.muted_foreground, false))
-                    .child(text("Loading server settings").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground)),
+                    .child(
+                        ui::Spinner::new()
+                            .size(14.0)
+                            .build(c.muted_foreground, false),
+                    )
+                    .child(
+                        text("Loading server settings")
+                            .font(sans(12.0, 400.0, 16.0))
+                            .color(c.muted_foreground),
+                    ),
             ],
         ),
     };
-    out.push(group(t, "server", "Server", vec![], vec![crate::settings_about::restart_warning(t), body]));
+    out.push(group(
+        t,
+        "server",
+        "Server",
+        vec![],
+        vec![crate::settings_about::restart_warning(t), body],
+    ));
     out
 }

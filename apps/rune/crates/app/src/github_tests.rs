@@ -1,4 +1,6 @@
-use model::github::{FilterPatch, ItemKind, ItemRef, KindFilter, MergeAction, MergeMethod, RepoSlot};
+use model::github::{
+    FilterPatch, ItemKind, ItemRef, KindFilter, MergeAction, MergeMethod, RepoSlot,
+};
 use serde_json::{Value, json};
 
 use crate::State;
@@ -15,7 +17,10 @@ fn on_alpha() -> State {
         s.apply(read_reply(call, Value::Null));
     }
     let project = s.active_project().unwrap().id.clone();
-    s.layout.record.last_column_tab_by_project.insert(project, model::shell_layout::Tab::Github);
+    s.layout
+        .record
+        .last_column_tab_by_project
+        .insert(project, model::shell_layout::Tab::Github);
     s.layout.record.side_panel_visible = true;
     s.now = 1.0;
     s
@@ -53,12 +58,20 @@ fn host(path: &str) -> Value {
             "auth": { "state": "connected", "host": "github.com", "account": "ann", "scopes": [], "tokenSource": "keyring", "missingScopes": [], "fixCommands": [] },
             "repo": { "kind": "resolved", "origin": repo(), "upstream": null },
         }),
-        "/github/items" => json!({ "repo": repo(), "items": [item(7), item(8)], "fetchedAt": "2026-11-20T10:00:00Z" }),
+        "/github/items" => {
+            json!({ "repo": repo(), "items": [item(7), item(8)], "fetchedAt": "2026-11-20T10:00:00Z" })
+        }
         "/github/item" => detail("CLEAN"),
-        "/github/checks" => json!({ "headSha": "abc", "rollup": null, "checks": [], "fetchedAt": "x" }),
-        "/github/repo-meta" => json!({ "repo": repo(), "labels": [], "assignableUsers": ["ann"], "viewer": "ann", "fetchedAt": "x" }),
+        "/github/checks" => {
+            json!({ "headSha": "abc", "rollup": null, "checks": [], "fetchedAt": "x" })
+        }
+        "/github/repo-meta" => {
+            json!({ "repo": repo(), "labels": [], "assignableUsers": ["ann"], "viewer": "ann", "fetchedAt": "x" })
+        }
         "/github/merge" => json!({ "number": 7 }),
-        "/github/comment" => json!({ "comment": { "id": "C1", "author": "ann", "isBot": false, "body": "hi", "createdAt": "x", "url": "u" } }),
+        "/github/comment" => {
+            json!({ "comment": { "id": "C1", "author": "ann", "isBot": false, "body": "hi", "createdAt": "x", "url": "u" } })
+        }
         _ => json!({ "number": 7 }),
     }
 }
@@ -69,7 +82,10 @@ fn answer_all(s: &mut State) -> Vec<(String, Value)> {
     while !s.github.unsent.is_empty() {
         for (task, request) in std::mem::take(&mut s.github.unsent) {
             let reply = host(&request.path);
-            sent.push((request.path.clone(), request.body.clone().unwrap_or_default()));
+            sent.push((
+                request.path.clone(),
+                request.body.clone().unwrap_or_default(),
+            ));
             s.github_replied(task, Ok(reply));
         }
     }
@@ -81,7 +97,12 @@ fn paths(sent: &[(String, Value)]) -> Vec<&str> {
 }
 
 fn pr() -> ItemRef {
-    ItemRef { cwd: "/w/alpha".into(), repo: RepoSlot::Origin, kind: ItemKind::Pr, number: 7 }
+    ItemRef {
+        cwd: "/w/alpha".into(),
+        repo: RepoSlot::Origin,
+        kind: ItemKind::Pr,
+        number: 7,
+    }
 }
 
 #[test]
@@ -93,10 +114,16 @@ fn the_open_panel_reads_the_context_then_the_list() {
     let sent = answer_all(&mut s);
     assert_eq!(paths(&sent), ["/github/items"]);
     assert_eq!(sent[0].1["filter"]["state"], "open");
-    assert_eq!(s.github.cache.list("/w/alpha").data.map(|l| l.items.len()), Some(2));
+    assert_eq!(
+        s.github.cache.list("/w/alpha").data.map(|l| l.items.len()),
+        Some(2)
+    );
     s.now = 60.0;
     s.github_tick();
-    assert!(s.github.unsent.is_empty(), "the list polls every two minutes, not sooner");
+    assert!(
+        s.github.unsent.is_empty(),
+        "the list polls every two minutes, not sooner"
+    );
 }
 
 #[test]
@@ -106,7 +133,13 @@ fn a_filter_change_reloads_the_list_with_that_filter() {
     answer_all(&mut s);
     s.github_tick();
     answer_all(&mut s);
-    s.github_set_filter("/w/alpha", FilterPatch { kind: Some(KindFilter::Issue), ..FilterPatch::default() });
+    s.github_set_filter(
+        "/w/alpha",
+        FilterPatch {
+            kind: Some(KindFilter::Issue),
+            ..FilterPatch::default()
+        },
+    );
     let sent = answer_all(&mut s);
     assert_eq!(sent[0].1["filter"]["kind"], "issue");
 }
@@ -123,7 +156,10 @@ fn opening_a_row_adds_its_tab_and_the_tab_reads_the_item_checks_and_meta() {
     assert_eq!(s.github_visible_item(), Some(pr()));
     s.github_tick();
     let sent = answer_all(&mut s);
-    assert_eq!(paths(&sent), ["/github/item", "/github/checks", "/github/repo-meta"]);
+    assert_eq!(
+        paths(&sent),
+        ["/github/item", "/github/checks", "/github/repo-meta"]
+    );
 }
 
 #[test]
@@ -132,15 +168,29 @@ fn merging_asks_first_and_only_the_confirm_posts_the_merge() {
     s.github_step(model::github::Event::LoadItem(pr(), None));
     answer_all(&mut s);
     s.overlays.open(MERGE_CONFIRM);
-    assert!(s.github.unsent.is_empty(), "opening the confirm posts nothing");
+    assert!(
+        s.github.unsent.is_empty(),
+        "opening the confirm posts nothing"
+    );
     s.close(MERGE_CONFIRM);
     assert!(s.github.unsent.is_empty(), "cancel posts nothing");
-    s.github_merge(&pr(), MergeAction::Merge { method: MergeMethod::Squash });
+    s.github_merge(
+        &pr(),
+        MergeAction::Merge {
+            method: MergeMethod::Squash,
+        },
+    );
     assert!(s.github_item_ui(&pr()).acting);
     let sent = answer_all(&mut s);
     assert_eq!(sent[0].0, "/github/merge");
-    assert_eq!(sent[0].1, json!({ "cwd": "/w/alpha", "repo": "origin", "number": 7, "action": { "kind": "merge", "method": "squash" } }));
-    assert!(!s.github_item_ui(&pr()).acting, "the re-read settles the merge");
+    assert_eq!(
+        sent[0].1,
+        json!({ "cwd": "/w/alpha", "repo": "origin", "number": 7, "action": { "kind": "merge", "method": "squash" } })
+    );
+    assert!(
+        !s.github_item_ui(&pr()).acting,
+        "the re-read settles the merge"
+    );
 }
 
 #[test]
@@ -150,9 +200,23 @@ fn a_comment_clears_only_once_github_accepts_it() {
     s.github_post_comment(&pr(), None);
     assert!(s.github_item_ui(&pr()).comment.posting);
     let (task, _) = s.github.unsent.remove(0);
-    s.github_replied(task, Err(client::http::HttpError::Refused { code: "GH_FAILED".into(), message: "nope".into(), status: 502 }));
+    s.github_replied(
+        task,
+        Err(client::http::HttpError::Refused {
+            code: "GH_FAILED".into(),
+            message: "nope".into(),
+            status: 502,
+        }),
+    );
     let draft = &s.github_item_ui(&pr()).comment;
-    assert_eq!((draft.body.text.as_str(), draft.error.as_deref(), draft.posting), ("hi", Some("nope"), false));
+    assert_eq!(
+        (
+            draft.body.text.as_str(),
+            draft.error.as_deref(),
+            draft.posting
+        ),
+        ("hi", Some("nope"), false)
+    );
     s.github_post_comment(&pr(), None);
     answer_all(&mut s);
     assert_eq!(s.github_item_ui(&pr()).comment.body.text, "");
@@ -169,14 +233,23 @@ fn a_picker_applies_only_the_difference_from_what_it_opened_with() {
     let sent = answer_all(&mut s);
     assert_eq!(sent[0].1["addAssignees"], json!(["ann"]));
     assert_eq!(sent[0].1["removeAssignees"], json!(["bob"]));
-    assert!(s.github.picker.is_none(), "Done closes the picker once GitHub accepts it");
+    assert!(
+        s.github.picker.is_none(),
+        "Done closes the picker once GitHub accepts it"
+    );
 }
 
 #[test]
 fn the_timeline_orders_by_time_and_drops_the_close_a_merge_implies() {
     let mut d: model::github::ItemDetail = serde_json::from_value(detail("CLEAN")).unwrap();
-    let event = |id: &str, kind: &str, at: &str| serde_json::from_value(json!({ "id": id, "kind": kind, "actor": "ann", "createdAt": at, "label": null, "assignee": null })).unwrap();
-    d.timeline = vec![event("M", "merged", "2026-11-20T10:00:00Z"), event("X", "closed", "2026-11-20T10:00:02Z"), event("R", "reopened", "2026-11-20T09:00:00Z")];
+    let event = |id: &str, kind: &str, at: &str| {
+        serde_json::from_value(json!({ "id": id, "kind": kind, "actor": "ann", "createdAt": at, "label": null, "assignee": null })).unwrap()
+    };
+    d.timeline = vec![
+        event("M", "merged", "2026-11-20T10:00:00Z"),
+        event("X", "closed", "2026-11-20T10:00:02Z"),
+        event("R", "reopened", "2026-11-20T09:00:00Z"),
+    ];
     d.comments = vec![serde_json::from_value(json!({ "id": "C", "author": "b", "isBot": false, "body": "", "createdAt": "2026-11-20T10:00:00Z", "url": "" })).unwrap()];
     let order: Vec<String> = crate::github_logic::timeline_entries(&d)
         .into_iter()
@@ -192,19 +265,38 @@ fn the_timeline_orders_by_time_and_drops_the_close_a_merge_implies() {
 fn the_merge_box_follows_githubs_merge_state() {
     let d: model::github::ItemDetail = serde_json::from_value(detail("BLOCKED")).unwrap();
     let pr = d.pr.unwrap();
-    let rules = crate::github_logic::merge_box(model::github::ItemState::Open, &pr, MergeMethod::Rebase).unwrap();
+    let rules =
+        crate::github_logic::merge_box(model::github::ItemState::Open, &pr, MergeMethod::Rebase)
+            .unwrap();
     assert!(!rules.can_merge);
-    assert_eq!(rules.reason.as_deref(), Some("Merging is blocked by required reviews or checks."));
-    assert_eq!(rules.auto_merge, Some(MergeAction::EnableAutoMerge { method: MergeMethod::Rebase }));
-    assert_eq!(crate::github_logic::merge_box(model::github::ItemState::Merged, &pr, MergeMethod::Merge), None);
+    assert_eq!(
+        rules.reason.as_deref(),
+        Some("Merging is blocked by required reviews or checks.")
+    );
+    assert_eq!(
+        rules.auto_merge,
+        Some(MergeAction::EnableAutoMerge {
+            method: MergeMethod::Rebase
+        })
+    );
+    assert_eq!(
+        crate::github_logic::merge_box(model::github::ItemState::Merged, &pr, MergeMethod::Merge),
+        None
+    );
 }
 
 #[test]
 fn small_words_match_the_web_client() {
     use crate::github_logic::*;
-    assert_eq!(done_label(&["a".into(), "b".into()], &["c".into()], "label"), "Done \u{b7} +2 \u{2212}1 labels");
+    assert_eq!(
+        done_label(&["a".into(), "b".into()], &["c".into()], "label"),
+        "Done \u{b7} +2 \u{2212}1 labels"
+    );
     assert_eq!(done_label(&["a".into()], &["a".into()], "label"), "Done");
-    assert_eq!(plain_preview("<!-- x --> **Hi** [docs](http://x) <details>y</details> `ok`"), "Hi docs ok");
+    assert_eq!(
+        plain_preview("<!-- x --> **Hi** [docs](http://x) <details>y</details> `ok`"),
+        "Hi docs ok"
+    );
     let now = crate::git_history::parse_iso("2026-11-20T10:05:00Z").unwrap();
     assert_eq!(relative_ago("2026-11-20T10:00:00Z", now), "5m ago");
     assert_eq!(relative_ago("2026-11-20T10:04:30Z", now), "just now");
@@ -212,7 +304,12 @@ fn small_words_match_the_web_client() {
 }
 
 fn issue(number: u64) -> ItemRef {
-    ItemRef { cwd: "/w/alpha".into(), repo: RepoSlot::Origin, kind: ItemKind::Issue, number }
+    ItemRef {
+        cwd: "/w/alpha".into(),
+        repo: RepoSlot::Origin,
+        kind: ItemKind::Issue,
+        number,
+    }
 }
 
 #[test]
@@ -221,8 +318,14 @@ fn an_item_overlay_opens_for_its_own_tab_only() {
     let (left, right) = (issue(5), issue(9));
     for overlay in [MERGE_CONFIRM, ITEM_MENU, STATE_BUTTON_MENU, MERGE_METHOD] {
         s.github_open_for(overlay, &left);
-        assert!(s.github_is_open_for(overlay, &left), "{overlay} is open for #5");
-        assert!(!s.github_is_open_for(overlay, &right), "#9's pane must not draw {overlay}");
+        assert!(
+            s.github_is_open_for(overlay, &left),
+            "{overlay} is open for #5"
+        );
+        assert!(
+            !s.github_is_open_for(overlay, &right),
+            "#9's pane must not draw {overlay}"
+        );
         s.close(overlay);
     }
 }
@@ -239,7 +342,10 @@ fn closing_an_item_tab_closes_the_overlay_it_left_open() {
         s.github_open_item("/w/alpha", &row);
         s.github_open_for(overlay, &pr());
         assert!(s.overlays.is_open(overlay));
-        assert!(!s.github_reap_owner(), "{overlay} stays while its tab is open");
+        assert!(
+            !s.github_reap_owner(),
+            "{overlay} stays while its tab is open"
+        );
         let (pane, tab) = model::workspace::leaves(s.workspace.root())
             .into_iter()
             .find_map(|leaf| {
@@ -249,10 +355,17 @@ fn closing_an_item_tab_closes_the_overlay_it_left_open() {
                     .map(|t| (leaf.id.clone(), t.id().to_owned()))
             })
             .expect("the item tab is open");
-        s.workspace.step(model::workspace::Event::CloseTab(pane, tab));
+        s.workspace
+            .step(model::workspace::Event::CloseTab(pane, tab));
         assert!(s.github_reap_owner(), "the overlay's tab is gone");
-        assert!(!s.overlays.is_open(overlay), "{overlay} closes with its tab");
-        assert!(!s.github_is_open_for(overlay, &pr()), "a reopened tab must not draw {overlay}");
+        assert!(
+            !s.overlays.is_open(overlay),
+            "{overlay} closes with its tab"
+        );
+        assert!(
+            !s.github_is_open_for(overlay, &pr()),
+            "a reopened tab must not draw {overlay}"
+        );
     }
 }
 
@@ -260,14 +373,21 @@ fn closing_an_item_tab_closes_the_overlay_it_left_open() {
 fn a_created_label_joins_only_the_picker_it_was_created_in() {
     let mut s = on_alpha();
     s.github_open_picker(PickerFor::Labels(issue(1)), Vec::new());
-    s.github.picker.as_mut().unwrap().create = Some((rune::TextEdit::new("foo"), "b60205", rune::TextEdit::default()));
+    s.github.picker.as_mut().unwrap().create = Some((
+        rune::TextEdit::new("foo"),
+        "b60205",
+        rune::TextEdit::default(),
+    ));
     s.github.unsent.clear();
     s.github_create_label();
     let (task, _) = s.github.unsent.remove(0);
     s.github_close_picker();
     s.github_open_picker(PickerFor::Labels(issue(2)), vec!["bug".into()]);
     s.github.unsent.clear();
-    s.github_replied(task, Ok(json!({ "label": { "name": "foo", "color": "b60205", "description": null } })));
+    s.github_replied(
+        task,
+        Ok(json!({ "label": { "name": "foo", "color": "b60205", "description": null } })),
+    );
     let picker = s.github.picker.as_ref().unwrap();
     assert_eq!(picker.selected, ["bug"]);
     assert_eq!(picker.of, PickerFor::Labels(issue(2)));
@@ -285,8 +405,18 @@ fn an_older_pickers_refused_edit_leaves_the_open_picker_alone() {
     s.github_open_picker(PickerFor::Assignees(issue(2)), Vec::new());
     s.github.picker.as_mut().unwrap().applying = true;
     s.github.unsent.clear();
-    s.github_replied(task, Err(client::http::HttpError::Refused { code: "GH_FAILED".into(), message: "no".into(), status: 502 }));
-    assert!(s.github.picker.as_ref().unwrap().applying, "the newer picker's own apply is still out");
+    s.github_replied(
+        task,
+        Err(client::http::HttpError::Refused {
+            code: "GH_FAILED".into(),
+            message: "no".into(),
+            status: 502,
+        }),
+    );
+    assert!(
+        s.github.picker.as_ref().unwrap().applying,
+        "the newer picker's own apply is still out"
+    );
 }
 
 #[test]
@@ -298,7 +428,10 @@ fn a_posted_comment_clears_only_the_text_that_was_sent() {
     let (task, _) = s.github.unsent.remove(0);
     s.github_replied(task, Ok(host("/github/comment")));
     let draft = &s.github_item_ui(&pr()).comment;
-    assert_eq!((draft.body.text.as_str(), draft.posting), ("first and more", false));
+    assert_eq!(
+        (draft.body.text.as_str(), draft.posting),
+        ("first and more", false)
+    );
 }
 
 #[test]
@@ -308,4 +441,55 @@ fn picker_fields_survive_a_picker_closed_under_them() {
     *crate::github_view::picker_query(&mut s) = rune::TextEdit::new("x");
     crate::github_view::create_name(&mut s);
     crate::github_view::create_description(&mut s);
+}
+
+#[test]
+fn a_branch_copy_tick_expires_after_one_and_a_half_seconds() {
+    let mut s = on_alpha();
+    s.now = 10.0;
+    s.github_item_ui(&pr()).branch_copied_until = Some(11.5);
+    assert!(!s.github_branch_copy_tick(), "the Check stays until 1.5 s");
+    s.now = 11.5;
+    assert!(s.github_branch_copy_tick());
+    assert!(s.github_item_ui(&pr()).branch_copied_until.is_none());
+}
+
+#[test]
+fn the_pr_header_copies_the_head_branch_name() {
+    let mut s = on_alpha();
+    s.github_tick();
+    answer_all(&mut s);
+    s.github_tick();
+    answer_all(&mut s);
+    let row = s.github.cache.list("/w/alpha").data.unwrap().items[0].clone();
+    s.github_open_item("/w/alpha", &row);
+    s.github_tick();
+    answer_all(&mut s);
+    let mut rt = crate::tests::runtime_with(s, (1280.0, 800.0));
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    let button = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("github-copy-branch"))
+        .expect("Copy branch name");
+    assert_eq!(button.label.as_deref(), Some("Copy branch name feature/x"));
+    assert_eq!(button.help.as_deref(), Some("Copy branch name"));
+    assert!(
+        (button.rect[2] - 24.0).abs() < 1.0,
+        "desktop copy control is 24 px, width {}",
+        button.rect[2]
+    );
+    crate::tests::tap(&mut rt, "github-copy-branch");
+    assert_eq!(
+        clipboard.text().as_deref().map(String::as_str),
+        Some("feature/x")
+    );
+    let copied = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some("github-copy-branch"))
+        .expect("copied");
+    assert_eq!(copied.label.as_deref(), Some("Branch name copied"));
+    assert_eq!(copied.help.as_deref(), Some("Copied"));
 }

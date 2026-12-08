@@ -14,7 +14,12 @@ use crate::State;
 /// background ones still run), its Background segment while the chat's agent holds a command
 /// list, and its Changes segment while the chat has changed files (or the panel is open). A
 /// segment fades out as it leaves.
-pub(crate) fn status_rail(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> Option<El> {
+pub(crate) fn status_rail(
+    s: &State,
+    t: &'static Tokens,
+    session_id: &str,
+    phone: bool,
+) -> Option<El> {
     let session = s.chat.acp.sessions.get(session_id)?;
     let mut layer = Vec::new();
     let mut segments = Vec::new();
@@ -56,18 +61,37 @@ pub(crate) fn status_rail(s: &State, t: &'static Tokens, session_id: &str, phone
         return None;
     }
     let running = commands.iter().filter(|c| c.running).count();
-    layer.push(live_region(session_id, ui::chat::subagents_pill::live_status(&pill, running)));
-    let rail = ui::chat::background::frame(t, &format!("chat-status-rail-{session_id}"), phone, segments, layer);
+    layer.push(live_region(
+        session_id,
+        ui::chat::subagents_pill::live_status(&pill, running),
+    ));
+    let rail = ui::chat::background::frame(
+        t,
+        &format!("chat-status-rail-{session_id}"),
+        phone,
+        segments,
+        layer,
+    );
     Some(rail.transition(rune::Transition::opacity()))
 }
 
 /// One rail segment in its keyed slot, which fades out when the segment leaves.
 fn slot(kind: &str, session_id: &str, segment: El) -> El {
-    col().key(format!("chat-status-slot-{kind}-{session_id}")).w_full().transition(rune::Transition::opacity()).child(segment)
+    col()
+        .key(format!("chat-status-slot-{kind}-{session_id}"))
+        .w_full()
+        .transition(rune::Transition::opacity())
+        .child(segment)
 }
 
 /// The Changes segment and its panel (`ChangesChip`).
-fn changes_segment(s: &State, t: &'static Tokens, session_id: &str, phone: bool, layer: &mut Vec<El>) -> Option<El> {
+fn changes_segment(
+    s: &State,
+    t: &'static Tokens,
+    session_id: &str,
+    phone: bool,
+    layer: &mut Vec<El>,
+) -> Option<El> {
     use std::rc::Rc;
     use ui::chat::changes::{Actions, Mark, Spec};
     let view = s.chat_changes(session_id)?;
@@ -78,9 +102,16 @@ fn changes_segment(s: &State, t: &'static Tokens, session_id: &str, phone: bool,
     let mark = if view.status_error.is_some() {
         Some(Mark::Failed)
     } else {
-        s.chat_changes_new(session_id, &view.changes).then_some(Mark::New)
+        s.chat_changes_new(session_id, &view.changes)
+            .then_some(Mark::New)
     };
-    let error = s.chat.changes.errors.get(session_id).cloned().or(view.status_error.clone());
+    let error = s
+        .chat
+        .changes
+        .errors
+        .get(session_id)
+        .cloned()
+        .or(view.status_error.clone());
     let spec = Spec {
         key: format!("chat-changes-{session_id}"),
         changes: &view.changes,
@@ -90,13 +121,23 @@ fn changes_segment(s: &State, t: &'static Tokens, session_id: &str, phone: bool,
         first_read: view.first_read,
         skeleton: s.changes_skeleton_shown(session_id),
         error: error.as_deref(),
-        phase: if open { s.chat.changes.phase(session_id) } else { ui::chat::changes::Phase::Idle },
+        phase: if open {
+            s.chat.changes.phase(session_id)
+        } else {
+            ui::chat::changes::Phase::Idle
+        },
         turn_active: ui::chat::turn_active(&s.chat.acp, session_id),
         // `useServerAdmitsRemoteWrites`: a read-only server hides Discard all.
         writable: s.writes_admitted(),
     };
     let id = |s: &str| s.to_owned();
-    let (a, b, c, d, e) = (id(session_id), id(session_id), id(session_id), id(session_id), id(session_id));
+    let (a, b, c, d, e) = (
+        id(session_id),
+        id(session_id),
+        id(session_id),
+        id(session_id),
+        id(session_id),
+    );
     let actions = Actions {
         open: Rc::new(move |s: &mut State, open| {
             s.chat.subagents_open = s.chat.subagents_open.take().filter(|_| !open);
@@ -114,10 +155,16 @@ fn changes_segment(s: &State, t: &'static Tokens, session_id: &str, phone: bool,
     Some(ui::chat::changes::segment(t, &spec, &actions, layer))
 }
 
-
 /// The Subagents segment (`SubagentsChip`) while the pill has rows. Opening it closes the
 /// other panels (one at a time); a row closes it and opens the subagent's panel.
-fn subagents_segment(s: &State, t: &'static Tokens, session_id: &str, pill: &Pill<'_>, phone: bool, layer: &mut Vec<El>) -> Option<El> {
+fn subagents_segment(
+    s: &State,
+    t: &'static Tokens,
+    session_id: &str,
+    pill: &Pill<'_>,
+    phone: bool,
+    layer: &mut Vec<El>,
+) -> Option<El> {
     if pill.rows.is_empty() {
         return None;
     }
@@ -133,16 +180,29 @@ fn subagents_segment(s: &State, t: &'static Tokens, session_id: &str, pill: &Pil
     let actions = Actions {
         open: Rc::new(move |s: &mut State, open: bool| s.set_subagents_open(&id, open)),
         ask: Rc::new(|s: &mut State, ask: Option<StopAsk>| {
-            log::info!("[subagents] stop confirm {}", if ask.is_some() { "asked" } else { "settled" });
+            log::info!(
+                "[subagents] stop confirm {}",
+                if ask.is_some() { "asked" } else { "settled" }
+            );
             s.chat.subagent_stop_ask = ask;
         }),
     };
-    Some(subagents_pill::segment(t, s, spec, crate::chat_view::lenses(), actions, layer))
+    Some(subagents_pill::segment(
+        t,
+        s,
+        spec,
+        crate::chat_view::lenses(),
+        actions,
+        layer,
+    ))
 }
 
 /// The rail's live region (`aria-live="polite"`): no paint, only the words it says.
 fn live_region(session_id: &str, words: String) -> El {
-    el().key(format!("chat-status-live-{session_id}")).role("status").label(words).size(0.0, 0.0)
+    el().key(format!("chat-status-live-{session_id}"))
+        .role("status")
+        .label(words)
+        .size(0.0, 0.0)
 }
 
 impl State {
@@ -164,7 +224,9 @@ impl State {
     /// and stays closed when the chat shows again (`useOpenChip`'s `available`); the hidden
     /// panel's Stop confirm goes with it (`SubagentRowStop` unmounts).
     pub(crate) fn settle_subagents_panel(&mut self) {
-        let shown = |s: &Self, id: &str| s.settings_window().is_none() && s.chat.drawn.borrow().iter().any(|d| d == id);
+        let shown = |s: &Self, id: &str| {
+            s.settings_window().is_none() && s.chat.drawn.borrow().iter().any(|d| d == id)
+        };
         if let Some(id) = self.chat.subagents_open.clone()
             && !shown(self, &id)
         {

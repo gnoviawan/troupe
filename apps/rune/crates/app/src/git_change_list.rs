@@ -38,13 +38,29 @@ fn lists<'a>(s: &'a State, cwd: &str) -> (Vec<&'a StatusDetail>, Vec<&'a StatusD
 /// `Some(id)`. The selected file always follows the row pressed last, as React's does; in
 /// the side panel only a plain click opens the Diff tab. `section` is the section's rows in
 /// order, one snapshot shared by every row of the section.
-fn press_row(tab: Option<&str>, cwd: &str, path: String, staged: bool, section: Rc<[String]>) -> impl Fn(&mut State, &mut Tx) + 'static {
+fn press_row(
+    tab: Option<&str>,
+    cwd: &str,
+    path: String,
+    staged: bool,
+    section: Rc<[String]>,
+) -> impl Fn(&mut State, &mut Tx) + 'static {
     let tab = tab.map(str::to_owned);
     let cwd = cwd.to_owned();
     move |s: &mut State, tx: &mut Tx| {
         let mods = tx.mods();
-        let click = ClickMods { shift: mods.shift, toggle: mods.cmd || mods.ctrl };
-        s.git_click_row(&surface_of(tab.as_deref()), &cwd, &path, staged, &section, click);
+        let click = ClickMods {
+            shift: mods.shift,
+            toggle: mods.cmd || mods.ctrl,
+        };
+        s.git_click_row(
+            &surface_of(tab.as_deref()),
+            &cwd,
+            &path,
+            staged,
+            &section,
+            click,
+        );
         match &tab {
             Some(id) => s.git_select_in_tab(id, cwd.clone(), path.clone(), staged),
             // `ChangesPanel`'s `onFileClick`: a Shift or Cmd/Ctrl click is a selection
@@ -68,7 +84,10 @@ pub(crate) fn row_state(s: &State, surface: &str, cwd: &str, path: &str, staged:
         && s.git.cache.selected_file.as_deref() == Some(path);
     if shown {
         RowState::Active
-    } else if s.git_selection(surface).is_some_and(|sel| sel.contains(cwd, path, staged)) {
+    } else if s
+        .git_selection(surface)
+        .is_some_and(|sel| sel.contains(cwd, path, staged))
+    {
         RowState::Selected
     } else {
         RowState::Idle
@@ -81,7 +100,15 @@ impl State {
     }
 
     /// `handleFileClick`'s selection half, on `surface`'s selection.
-    pub(crate) fn git_click_row(&mut self, surface: &str, cwd: &str, path: &str, staged: bool, section: &[String], mods: ClickMods) {
+    pub(crate) fn git_click_row(
+        &mut self,
+        surface: &str,
+        cwd: &str,
+        path: &str,
+        staged: bool,
+        section: &[String],
+        mods: ClickMods,
+    ) {
         let selection = self.git.selections.entry(surface.to_owned()).or_default();
         selection.click(cwd, path, staged, section, mods);
         let count = selection.count(cwd, staged);
@@ -92,17 +119,30 @@ impl State {
 
     /// The selection count `surface`'s section header shows.
     fn git_selection_count(&self, surface: &str, cwd: &str, staged: bool) -> usize {
-        self.git_selection(surface).map_or(0, |sel| sel.count(cwd, staged))
+        self.git_selection(surface)
+            .map_or(0, |sel| sel.count(cwd, staged))
     }
 
     /// `targetsFor` on `surface`, kept to the rows the section still has: after a write that
     /// landed only in part, the paths that left the section are not sent again. The whole
     /// section counts, not only the rows the filter shows, so a hidden selected row stays a
     /// target.
-    pub(crate) fn git_targets(&self, surface: &str, cwd: &str, path: &str, staged: bool) -> Vec<String> {
-        let targets = self.git_selection(surface).map_or_else(|| vec![path.to_owned()], |sel| sel.targets_for(cwd, path, staged));
+    pub(crate) fn git_targets(
+        &self,
+        surface: &str,
+        cwd: &str,
+        path: &str,
+        staged: bool,
+    ) -> Vec<String> {
+        let targets = self.git_selection(surface).map_or_else(
+            || vec![path.to_owned()],
+            |sel| sel.targets_for(cwd, path, staged),
+        );
         let statuses = self.git.cache.statuses(cwd);
-        targets.into_iter().filter(|t| t == path || statuses.iter().any(|f| f.staged == staged && &f.path == t)).collect()
+        targets
+            .into_iter()
+            .filter(|t| t == path || statuses.iter().any(|f| f.staged == staged && &f.path == t))
+            .collect()
     }
 
     /// `requestDiscard` from `surface`, whose selection clears once the discard lands.
@@ -114,7 +154,13 @@ impl State {
     }
 }
 
-pub(crate) fn change_list(s: &State, t: &'static Tokens, cwd: &str, touch: bool, tab: Option<&str>) -> El {
+pub(crate) fn change_list(
+    s: &State,
+    t: &'static Tokens,
+    cwd: &str,
+    touch: bool,
+    tab: Option<&str>,
+) -> El {
     let (staged, unstaged) = lists(s, cwd);
     let busy = s.git.busy();
     let surface = surface_of(tab);
@@ -122,16 +168,29 @@ pub(crate) fn change_list(s: &State, t: &'static Tokens, cwd: &str, touch: bool,
     let size = if touch { 16.0 } else { 13.0 };
     // The Git tab's rows keep keys of their own beside the side panel's.
     let kp = if tab.is_some() { "git-tab-" } else { "git-" };
-    let mut list = col().key(format!("{kp}change-list")).w_full().px(8.0).pb(8.0).gap(8.0);
+    let mut list = col()
+        .key(format!("{kp}change-list"))
+        .w_full()
+        .px(8.0)
+        .pb(8.0)
+        .gap(8.0);
     if !staged.is_empty() {
         let all: Rc<[String]> = staged.iter().map(|f| f.path.clone()).collect();
         let unstage_all = parts::action(t, "Minus", "Unstage all changes", 13.0, busy, false)
             .key(format!("{kp}unstage-all"))
             .on_press({
                 let (cwd, all, surface) = (cwd.to_owned(), all.clone(), surface.clone());
-                move |s: &mut State| s.git_index(false, cwd.clone(), all.to_vec(), Some(surface.clone()))
+                move |s: &mut State| {
+                    s.git_index(false, cwd.clone(), all.to_vec(), Some(surface.clone()))
+                }
             });
-        let header = parts::section_header(t, "Staged", staged.len(), s.git_selection_count(&surface, cwd, true), vec![unstage_all]);
+        let header = parts::section_header(
+            t,
+            "Staged",
+            staged.len(),
+            s.git_selection_count(&surface, cwd, true),
+            vec![unstage_all],
+        );
         let mut section = col().w_full().child(header);
         for file in &staged {
             let path = file.path.clone();
@@ -139,7 +198,14 @@ pub(crate) fn change_list(s: &State, t: &'static Tokens, cwd: &str, touch: bool,
                 .key(format!("{kp}unstage-{path}"))
                 .on_press({
                     let (cwd, path, surface) = (cwd.to_owned(), path.clone(), surface.clone());
-                    move |s: &mut State| s.git_index(false, cwd.clone(), s.git_targets(&surface, &cwd, &path, true), Some(surface.clone()))
+                    move |s: &mut State| {
+                        s.git_index(
+                            false,
+                            cwd.clone(),
+                            s.git_targets(&surface, &cwd, &path, true),
+                            Some(surface.clone()),
+                        )
+                    }
                 });
             let state = active(&path, true);
             section = section.child(
@@ -159,7 +225,9 @@ pub(crate) fn change_list(s: &State, t: &'static Tokens, cwd: &str, touch: bool,
                 .key(format!("{kp}discard-all"))
                 .on_press({
                     let (cwd, surface) = (cwd.to_owned(), surface.clone());
-                    move |s: &mut State| s.git_request_discard_in(&surface, cwd.clone(), discard.to_vec())
+                    move |s: &mut State| {
+                        s.git_request_discard_in(&surface, cwd.clone(), discard.to_vec())
+                    }
                 }),
         );
         actions.push(
@@ -167,11 +235,19 @@ pub(crate) fn change_list(s: &State, t: &'static Tokens, cwd: &str, touch: bool,
                 .key(format!("{kp}stage-all"))
                 .on_press({
                     let (cwd, surface) = (cwd.to_owned(), surface.clone());
-                    move |s: &mut State| s.git_index(true, cwd.clone(), stage.to_vec(), Some(surface.clone()))
+                    move |s: &mut State| {
+                        s.git_index(true, cwd.clone(), stage.to_vec(), Some(surface.clone()))
+                    }
                 }),
         );
     }
-    let header = parts::section_header(t, "Changes", unstaged.len(), s.git_selection_count(&surface, cwd, false), actions);
+    let header = parts::section_header(
+        t,
+        "Changes",
+        unstaged.len(),
+        s.git_selection_count(&surface, cwd, false),
+        actions,
+    );
     let mut section = col().w_full().child(header);
     if unstaged.is_empty() {
         let error = s.git.cache.errors(cwd).status;
@@ -192,13 +268,27 @@ pub(crate) fn change_list(s: &State, t: &'static Tokens, cwd: &str, touch: bool,
             .key(format!("{kp}stage-{path}"))
             .on_press({
                 let (cwd, path, surface) = (cwd.to_owned(), path.clone(), surface.clone());
-                move |s: &mut State| s.git_index(true, cwd.clone(), s.git_targets(&surface, &cwd, &path, false), Some(surface.clone()))
+                move |s: &mut State| {
+                    s.git_index(
+                        true,
+                        cwd.clone(),
+                        s.git_targets(&surface, &cwd, &path, false),
+                        Some(surface.clone()),
+                    )
+                }
             });
         let state = active(&path, false);
         section = section.child(
-            parts::file_row(t, &file.path, &file.status, state, touch, vec![discard, stage])
-                .key(format!("{kp}unstaged-{path}"))
-                .on_press_tx(press_row(tab, cwd, path, false, all.clone())),
+            parts::file_row(
+                t,
+                &file.path,
+                &file.status,
+                state,
+                touch,
+                vec![discard, stage],
+            )
+            .key(format!("{kp}unstaged-{path}"))
+            .on_press_tx(press_row(tab, cwd, path, false, all.clone())),
         );
     }
     list.child(section)

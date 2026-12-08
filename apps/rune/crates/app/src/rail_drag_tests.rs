@@ -19,12 +19,22 @@ fn desktop() -> Runtime<State> {
         { "sessionId": "chat-b", "projectId": "p-b", "title": "Beta chat", "lastActivityAt": 1.0 },
         { "sessionId": "chat-q", "projectId": "__unassigned__", "kind": "quick", "title": "Quick one", "lastActivityAt": 0.0 }
     ]);
-    s.apply(Output::Reply { call: 6, result: Ok(Some(chats)) });
+    s.apply(Output::Reply {
+        call: 6,
+        result: Ok(Some(chats)),
+    });
     // Alpha's records (calls 7 and 8): none saved, so a fresh tree shows.
-    s.apply(Output::Reply { call: 7, result: Ok(None) });
-    s.apply(Output::Reply { call: 8, result: Ok(None) });
+    s.apply(Output::Reply {
+        call: 7,
+        result: Ok(None),
+    });
+    s.apply(Output::Reply {
+        call: 8,
+        result: Ok(None),
+    });
     assert_eq!(s.workspace.project(), Some("p-a"));
-    s.workspace.step(WorkspaceEvent::AddEditorTab("/w/alpha/a.md".into(), None));
+    s.workspace
+        .step(WorkspaceEvent::AddEditorTab("/w/alpha/a.md".into(), None));
     let mut rt = runtime_with(s, (1280.0, 800.0));
     settle(&mut rt);
     rt
@@ -50,8 +60,15 @@ fn first_pane(rt: &Runtime<State>) -> String {
 
 /// Press the element keyed `from`, move to `to` in steps with a frame between each, run
 /// `before_release`, then release there.
-fn drag(rt: &mut Runtime<State>, from: &str, to: (f32, f32), before_release: impl FnOnce(&mut Runtime<State>)) {
-    let (x, y) = rt.find(from).unwrap_or_else(|| panic!("no element keyed {from}"));
+fn drag(
+    rt: &mut Runtime<State>,
+    from: &str,
+    to: (f32, f32),
+    before_release: impl FnOnce(&mut Runtime<State>),
+) {
+    let (x, y) = rt
+        .find(from)
+        .unwrap_or_else(|| panic!("no element keyed {from}"));
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
     rt.frame(0.016);
@@ -72,14 +89,19 @@ fn at(rt: &Runtime<State>, key: &str, fx: f32, fy: f32) -> (f32, f32) {
 }
 
 fn chat_pane(rt: &Runtime<State>, session: &str) -> Option<String> {
-    store::find_pane_containing_tab(rt.state.workspace.root(), &format!("chat-{session}")).map(|l| l.id.clone())
+    store::find_pane_containing_tab(rt.state.workspace.root(), &format!("chat-{session}"))
+        .map(|l| l.id.clone())
 }
 
 fn split_of(rt: &Runtime<State>) -> Option<(Direction, Vec<String>)> {
     match rt.state.workspace.root() {
         PaneNode::Split(split) => Some((
             split.direction,
-            split.children.iter().map(|c| store::leaves(c)[0].id.clone()).collect(),
+            split
+                .children
+                .iter()
+                .map(|c| store::leaves(c)[0].id.clone())
+                .collect(),
         )),
         PaneNode::Leaf(_) => None,
     }
@@ -98,17 +120,46 @@ fn a_rail_chat_dropped_on_each_pane_edge_splits_that_side_and_lights_the_zone() 
         let to = at(&rt, &format!("pane-content-{pane}"), fx, fy);
         let zone = format!("drop-zone-{pane}");
         drag(&mut rt, "rail-chat-chat-1", to, |rt| {
-            let target = rt.state.workspace.chat_drag.as_ref().and_then(|d| d.target.clone());
-            assert_eq!(target, Some(ui::workspace::DropTarget::Zone { pane: pane.clone(), position }), "{position:?}");
-            assert!(present(rt, &zone), "{position:?}: the zone lights up under the pointer");
+            let target = rt
+                .state
+                .workspace
+                .chat_drag
+                .as_ref()
+                .and_then(|d| d.target.clone());
+            assert_eq!(
+                target,
+                Some(ui::workspace::DropTarget::Zone {
+                    pane: pane.clone(),
+                    position
+                }),
+                "{position:?}"
+            );
+            assert!(
+                present(rt, &zone),
+                "{position:?}: the zone lights up under the pointer"
+            );
         });
-        assert!(rt.state.workspace.chat_drag.is_none(), "the drag ends with the release");
-        assert!(!present(&rt, &format!("drop-zones-{pane}")), "the zones leave with the drag");
+        assert!(
+            rt.state.workspace.chat_drag.is_none(),
+            "the drag ends with the release"
+        );
+        assert!(
+            !present(&rt, &format!("drop-zones-{pane}")),
+            "the zones leave with the drag"
+        );
         let (dir, children) = split_of(&rt).unwrap_or_else(|| panic!("{position:?}: a split"));
         assert_eq!(dir, direction, "{position:?}");
         let chat = chat_pane(&rt, "chat-1").expect("the chat has a tab");
-        assert_eq!(children[usize::from(!chat_first)], chat, "{position:?}: the chat's pane is on that side");
-        assert_eq!(rt.state.workspace.tree().active_pane_id, chat, "{position:?}: the new pane is focused");
+        assert_eq!(
+            children[usize::from(!chat_first)],
+            chat,
+            "{position:?}: the chat's pane is on that side"
+        );
+        assert_eq!(
+            rt.state.workspace.tree().active_pane_id,
+            chat,
+            "{position:?}: the new pane is focused"
+        );
         // The pane tree the device saves holds the split.
         let record = serde_json::to_value(rt.state.workspace.record().expect("a record")).unwrap();
         assert_eq!(record["paneLayout"]["type"], json!("split"), "{position:?}");
@@ -126,8 +177,16 @@ fn the_centre_or_a_tab_bar_opens_the_chat_in_that_pane_without_a_split() {
 
     let to = at(&rt, &format!("tab-bar-{pane}"), 0.9, 0.5);
     drag(&mut rt, "rail-chat-chat-2", to, |rt| {
-        let target = rt.state.workspace.chat_drag.as_ref().and_then(|d| d.target.clone());
-        assert!(matches!(target, Some(ui::workspace::DropTarget::Bar { .. })), "over the tab bar");
+        let target = rt
+            .state
+            .workspace
+            .chat_drag
+            .as_ref()
+            .and_then(|d| d.target.clone());
+        assert!(
+            matches!(target, Some(ui::workspace::DropTarget::Bar { .. })),
+            "over the tab bar"
+        );
     });
     assert!(split_of(&rt).is_none(), "a tab bar drop never splits");
     assert_eq!(chat_pane(&rt, "chat-2"), Some(pane));
@@ -151,7 +210,11 @@ fn an_open_chat_moves_from_its_own_pane_and_a_sole_tab_cannot_split_off_its_pane
     let centre = at(&rt, &format!("pane-content-{pane}"), 0.5, 0.5);
     drag(&mut rt, "rail-chat-chat-1", centre, |_| {});
     assert_eq!(chat_pane(&rt, "chat-1"), Some(pane));
-    let tabs = store::leaves(rt.state.workspace.root()).iter().flat_map(|l| l.tabs.iter()).filter(|t| t.id() == "chat-chat-1").count();
+    let tabs = store::leaves(rt.state.workspace.root())
+        .iter()
+        .flat_map(|l| l.tabs.iter())
+        .filter(|t| t.id() == "chat-chat-1")
+        .count();
     assert_eq!(tabs, 1, "one tab for the chat");
     assert!(split_of(&rt).is_none(), "the emptied pane collapsed");
 }
@@ -163,17 +226,32 @@ fn escape_a_drop_outside_the_panes_or_a_fullscreen_pane_places_nothing_and_opens
     let before = rt.state.workspace.root().clone();
     let to = at(&rt, &format!("pane-content-{pane}"), 0.9, 0.5);
     drag(&mut rt, "rail-chat-chat-1", to, |rt| {
-        rt.physical_input(PhysicalInput::Key { key: PhysicalKeyCode::Escape, mods: Mods::default(), pressed: true, repeat: false });
+        rt.physical_input(PhysicalInput::Key {
+            key: PhysicalKeyCode::Escape,
+            mods: Mods::default(),
+            pressed: true,
+            repeat: false,
+        });
         rt.frame(0.016);
-        assert!(rt.state.workspace.chat_drag.is_none(), "Escape ends the drag");
+        assert!(
+            rt.state.workspace.chat_drag.is_none(),
+            "Escape ends the drag"
+        );
     });
     assert_eq!(rt.state.workspace.root(), &before, "Escape places nothing");
-    assert_eq!(chat_pane(&rt, "chat-1"), None, "and the press opens nothing");
+    assert_eq!(
+        chat_pane(&rt, "chat-1"),
+        None,
+        "and the press opens nothing"
+    );
 
     // Released back over the rail: no target, and the press that dragged is no click.
     let (x, y) = rt.find("rail-chat-chat-1").unwrap();
     drag(&mut rt, "rail-chat-chat-1", (x, y + 60.0), |rt| {
-        assert!(rt.state.workspace.dragged_chat() == Some("chat-1"), "past the slop it drags");
+        assert!(
+            rt.state.workspace.dragged_chat() == Some("chat-1"),
+            "past the slop it drags"
+        );
     });
     assert_eq!(rt.state.workspace.root(), &before);
     assert_eq!(chat_pane(&rt, "chat-1"), None, "a drag is not a click");
@@ -186,11 +264,17 @@ fn escape_a_drop_outside_the_panes_or_a_fullscreen_pane_places_nothing_and_opens
         true
     });
     settle(&mut rt);
-    assert_eq!(rt.state.workspace.tree().fullscreen_pane_id.as_deref(), Some(pane.as_str()));
+    assert_eq!(
+        rt.state.workspace.tree().fullscreen_pane_id.as_deref(),
+        Some(pane.as_str())
+    );
     let fullscreen = rt.state.workspace.root().clone();
     let to = at(&rt, &format!("pane-content-{pane}"), 0.9, 0.5);
     drag(&mut rt, "rail-chat-chat-1", to, |rt| {
-        assert!(!present(rt, &format!("drop-zones-{pane}")), "no overlay on a fullscreen pane");
+        assert!(
+            !present(rt, &format!("drop-zones-{pane}")),
+            "no overlay on a fullscreen pane"
+        );
     });
     assert_eq!(rt.state.workspace.root(), &fullscreen, "nothing placed");
     assert_eq!(chat_pane(&rt, "chat-1"), None);
@@ -214,7 +298,10 @@ fn only_the_open_projects_rows_drag() {
         assert!(rt.find(key).is_some(), "{key} is on the rail");
         drag(&mut rt, key, to, |rt| {
             assert!(rt.state.workspace.chat_drag.is_none(), "{key}: no drag");
-            assert!(!present(rt, &format!("drop-zones-{pane}")), "{key}: no zones");
+            assert!(
+                !present(rt, &format!("drop-zones-{pane}")),
+                "{key}: no zones"
+            );
         });
         assert_eq!(rt.state.workspace.root(), &before, "{key}");
     }
@@ -232,16 +319,36 @@ fn a_placement_rejects_chats_of_no_or_another_project_and_a_gone_pane_opens_in_p
     });
     settle(&mut rt);
     assert_eq!(rt.state.workspace.root(), &before, "neither opens");
-    let toasts: Vec<String> = rt.state.toasts.visible().iter().map(|t| t.title.clone()).collect();
-    assert!(toasts.iter().any(|t| t == "A chat with no project cannot open in a pane."), "{toasts:?}");
-    assert!(toasts.iter().any(|t| t == "That chat belongs to another project."), "{toasts:?}");
+    let toasts: Vec<String> = rt
+        .state
+        .toasts
+        .visible()
+        .iter()
+        .map(|t| t.title.clone())
+        .collect();
+    assert!(
+        toasts
+            .iter()
+            .any(|t| t == "A chat with no project cannot open in a pane."),
+        "{toasts:?}"
+    );
+    assert!(
+        toasts
+            .iter()
+            .any(|t| t == "That chat belongs to another project."),
+        "{toasts:?}"
+    );
 
     rt.update_if(|s, _| {
         s.open_chat_placed("chat-1", "gone", Position::Left, "pane-dnd");
         true
     });
     settle(&mut rt);
-    assert_eq!(chat_pane(&rt, "chat-1"), Some(pane), "a gone target pane opens the chat in place");
+    assert_eq!(
+        chat_pane(&rt, "chat-1"),
+        Some(pane),
+        "a gone target pane opens the chat in place"
+    );
     assert!(split_of(&rt).is_none());
 }
 
@@ -249,20 +356,45 @@ fn a_placement_rejects_chats_of_no_or_another_project_and_a_gone_pane_opens_in_p
 fn a_placement_before_the_workspace_record_loads_changes_nothing() {
     let mut s = crate::tests::showing_alpha();
     let chat = json!({ "sessionId": "chat-1", "projectId": "p-a", "title": "First", "lastActivityAt": 0.0 });
-    s.apply(Output::Reply { call: 6, result: Ok(Some(json!([chat]))) });
-    assert!(!s.workspace_settled(), "alpha's workspace record has not arrived");
+    s.apply(Output::Reply {
+        call: 6,
+        result: Ok(Some(json!([chat]))),
+    });
+    assert!(
+        !s.workspace_settled(),
+        "alpha's workspace record has not arrived"
+    );
     let before = s.workspace.root().clone();
     let pane = first_pane_of(&s);
     s.open_chat_placed("chat-1", &pane, Position::Right, "pane-dnd");
     s.open_chat_in_split("chat-1");
-    assert_eq!(s.workspace.root(), &before, "the placeholder tree is untouched");
-    assert!(s.toasts.visible().is_empty(), "not another project's chat: no toast");
-    s.apply(Output::Reply { call: 7, result: Ok(None) });
-    s.apply(Output::Reply { call: 8, result: Ok(None) });
+    assert_eq!(
+        s.workspace.root(),
+        &before,
+        "the placeholder tree is untouched"
+    );
+    assert!(
+        s.toasts.visible().is_empty(),
+        "not another project's chat: no toast"
+    );
+    s.apply(Output::Reply {
+        call: 7,
+        result: Ok(None),
+    });
+    s.apply(Output::Reply {
+        call: 8,
+        result: Ok(None),
+    });
     assert!(s.workspace_settled());
-    assert!(store::find_pane_containing_tab(s.workspace.root(), "chat-chat-1").is_none(), "nothing was placed");
+    assert!(
+        store::find_pane_containing_tab(s.workspace.root(), "chat-chat-1").is_none(),
+        "nothing was placed"
+    );
     s.open_chat_placed("chat-1", &first_pane_of(&s), Position::Center, "pane-dnd");
-    assert!(store::find_pane_containing_tab(s.workspace.root(), "chat-chat-1").is_some(), "settled: it opens");
+    assert!(
+        store::find_pane_containing_tab(s.workspace.root(), "chat-chat-1").is_some(),
+        "settled: it opens"
+    );
 }
 
 #[test]
@@ -270,24 +402,47 @@ fn a_placement_while_a_selected_project_loads_waits_without_a_foreign_chat_toast
     let mut rt = desktop();
     let s = &mut rt.state;
     s.select_project("p-b");
-    assert_eq!(s.workspace.project(), Some("p-a"), "alpha's tree shows until beta's record arrives");
+    assert_eq!(
+        s.workspace.project(),
+        Some("p-a"),
+        "alpha's tree shows until beta's record arrives"
+    );
     assert!(!s.workspace_settled());
     let before = s.workspace.root().clone();
     let pane = first_pane_of(s);
     s.open_chat_placed("chat-b", &pane, Position::Right, "pane-dnd");
     s.open_chat_in_split("chat-b");
-    assert_eq!(s.workspace.root(), &before, "nothing placed in alpha's tree");
-    assert!(s.toasts.visible().is_empty(), "beta's own chat: no foreign-chat toast");
+    assert_eq!(
+        s.workspace.root(),
+        &before,
+        "nothing placed in alpha's tree"
+    );
+    assert!(
+        s.toasts.visible().is_empty(),
+        "beta's own chat: no foreign-chat toast"
+    );
     // Beta's workspace record, then its terminal layout (each read answered as it is sent).
     for _ in 0..2 {
-        let call = calls(s, WsRequestType::StoreRead).last().expect("beta's record read").0;
-        s.apply(Output::Reply { call, result: Ok(None) });
+        let call = calls(s, WsRequestType::StoreRead)
+            .last()
+            .expect("beta's record read")
+            .0;
+        s.apply(Output::Reply {
+            call,
+            result: Ok(None),
+        });
     }
     assert_eq!(s.workspace.project(), Some("p-b"));
     assert!(s.workspace_settled());
-    assert!(store::find_pane_containing_tab(s.workspace.root(), "chat-chat-b").is_none(), "nothing was placed");
+    assert!(
+        store::find_pane_containing_tab(s.workspace.root(), "chat-chat-b").is_none(),
+        "nothing was placed"
+    );
     s.open_chat_placed("chat-b", &first_pane_of(s), Position::Center, "pane-dnd");
-    assert!(store::find_pane_containing_tab(s.workspace.root(), "chat-chat-b").is_some(), "settled: it opens");
+    assert!(
+        store::find_pane_containing_tab(s.workspace.root(), "chat-chat-b").is_some(),
+        "settled: it opens"
+    );
     assert!(s.toasts.visible().is_empty());
 }
 
@@ -295,14 +450,26 @@ fn a_placement_while_a_selected_project_loads_waits_without_a_foreign_chat_toast
 fn a_drag_from_the_chat_peek_closes_it_but_keeps_its_row_until_the_drop() {
     let mut s = crate::tests::showing_alpha();
     let chat = json!({ "sessionId": "chat-1", "projectId": "p-a", "title": "First", "lastActivityAt": 0.0 });
-    s.apply(Output::Reply { call: 6, result: Ok(Some(json!([chat]))) });
-    s.apply(Output::Reply { call: 7, result: Ok(None) });
-    s.apply(Output::Reply { call: 8, result: Ok(None) });
+    s.apply(Output::Reply {
+        call: 6,
+        result: Ok(Some(json!([chat]))),
+    });
+    s.apply(Output::Reply {
+        call: 7,
+        result: Ok(None),
+    });
+    s.apply(Output::Reply {
+        call: 8,
+        result: Ok(None),
+    });
     s.layout.record.rail_expanded = false;
-    s.workspace.step(WorkspaceEvent::AddEditorTab("/w/alpha/a.md".into(), None));
+    s.workspace
+        .step(WorkspaceEvent::AddEditorTab("/w/alpha/a.md".into(), None));
     let mut rt = runtime_with(s, (1280.0, 800.0));
     settle(&mut rt);
-    let (x, y) = rt.find("rail-chat-chat-1").expect("the collapsed rail's chat icon");
+    let (x, y) = rt
+        .find("rail-chat-chat-1")
+        .expect("the collapsed rail's chat icon");
     rt.state.now = 10.0;
     rt.pointer_move(x, y);
     rt.frame(0.1);
@@ -311,16 +478,29 @@ fn a_drag_from_the_chat_peek_closes_it_but_keeps_its_row_until_the_drop() {
         s.rail_peek_tick(10.0 + OPEN_DELAY, None).0
     });
     rt.frame(0.2);
-    assert_eq!(rt.state.rail.peek.shown(), Some(&Target::Chats("p-a".into())), "the peek opened");
+    assert_eq!(
+        rt.state.rail.peek.shown(),
+        Some(&Target::Chats("p-a".into())),
+        "the peek opened"
+    );
     let pane = first_pane(&rt);
     let to = at(&rt, &format!("pane-content-{pane}"), 0.9, 0.5);
     drag(&mut rt, "rail-peek-chat-chat-1", to, |rt| {
-        assert!(rt.state.rail.peek.shown().is_none(), "the peek closes as the drag starts");
-        assert!(present(rt, "rail-peek-chat-chat-1"), "its row stays mounted, unseen, holding the drag");
+        assert!(
+            rt.state.rail.peek.shown().is_none(),
+            "the peek closes as the drag starts"
+        );
+        assert!(
+            present(rt, "rail-peek-chat-chat-1"),
+            "its row stays mounted, unseen, holding the drag"
+        );
         assert!(present(rt, &format!("drop-zone-{pane}")));
     });
     assert!(split_of(&rt).is_some(), "the drop split the pane");
-    assert!(!present(&rt, "rail-peek-chat-chat-1"), "the hidden peek goes with the drag");
+    assert!(
+        !present(&rt, "rail-peek-chat-chat-1"),
+        "the hidden peek goes with the drag"
+    );
 }
 
 #[test]
@@ -332,16 +512,34 @@ fn the_dragged_row_dims_and_shrinks() {
         for _ in 0..30 {
             rt.frame(0.016);
         }
-        let row = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("rail-chat-chat-1")).expect("row");
+        let row = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("rail-chat-chat-1"))
+            .expect("row");
         assert!((row.opacity - 0.5).abs() < 0.02, "opacity {}", row.opacity);
         assert!((row.scale - 0.98).abs() < 0.005, "scale {}", row.scale);
     });
-    let row = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("rail-chat-chat-1")).expect("row");
+    let row = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("rail-chat-chat-1"))
+        .expect("row");
     for _ in 0..30 {
         rt.frame(0.016);
     }
-    let after = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("rail-chat-chat-1")).expect("row");
-    assert!(after.opacity > 0.98 && (after.scale - 1.0).abs() < 0.005, "restored: {} {} (was {})", after.opacity, after.scale, row.opacity);
+    let after = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("rail-chat-chat-1"))
+        .expect("row");
+    assert!(
+        after.opacity > 0.98 && (after.scale - 1.0).abs() < 0.005,
+        "restored: {} {} (was {})",
+        after.opacity,
+        after.scale,
+        row.opacity
+    );
 }
 
 #[test]
@@ -350,14 +548,26 @@ fn a_drag_from_an_expanded_chat_peek_keeps_a_row_past_the_first_few_until_the_dr
     let chats: Vec<_> = (0..7)
         .map(|i| json!({ "sessionId": format!("chat-{i}"), "projectId": "p-a", "title": format!("Chat {i}"), "lastActivityAt": 100.0 - f64::from(i) }))
         .collect();
-    s.apply(Output::Reply { call: 6, result: Ok(Some(json!(chats))) });
-    s.apply(Output::Reply { call: 7, result: Ok(None) });
-    s.apply(Output::Reply { call: 8, result: Ok(None) });
+    s.apply(Output::Reply {
+        call: 6,
+        result: Ok(Some(json!(chats))),
+    });
+    s.apply(Output::Reply {
+        call: 7,
+        result: Ok(None),
+    });
+    s.apply(Output::Reply {
+        call: 8,
+        result: Ok(None),
+    });
     s.layout.record.rail_expanded = false;
-    s.workspace.step(WorkspaceEvent::AddEditorTab("/w/alpha/a.md".into(), None));
+    s.workspace
+        .step(WorkspaceEvent::AddEditorTab("/w/alpha/a.md".into(), None));
     let mut rt = runtime_with(s, (1280.0, 800.0));
     settle(&mut rt);
-    let (x, y) = rt.find("rail-chat-chat-0").expect("the collapsed rail's chat icon");
+    let (x, y) = rt
+        .find("rail-chat-chat-0")
+        .expect("the collapsed rail's chat icon");
     rt.state.now = 10.0;
     rt.pointer_move(x, y);
     rt.frame(0.1);
@@ -366,7 +576,10 @@ fn a_drag_from_an_expanded_chat_peek_keeps_a_row_past_the_first_few_until_the_dr
         s.rail_peek_tick(10.0 + OPEN_DELAY, None).0
     });
     rt.frame(0.2);
-    assert!(!present(&rt, "rail-peek-chat-chat-6"), "past the first rows until Show more");
+    assert!(
+        !present(&rt, "rail-peek-chat-chat-6"),
+        "past the first rows until Show more"
+    );
     rt.update_if(|s, _| {
         s.rail.peek.toggle_shown_all();
         true
@@ -375,15 +588,27 @@ fn a_drag_from_an_expanded_chat_peek_keeps_a_row_past_the_first_few_until_the_dr
     for _ in 0..40 {
         rt.frame(0.016);
     }
-    assert!(present(&rt, "rail-peek-chat-chat-6"), "shown once the peek lists every chat");
+    assert!(
+        present(&rt, "rail-peek-chat-chat-6"),
+        "shown once the peek lists every chat"
+    );
     let pane = first_pane(&rt);
     let to = at(&rt, &format!("pane-content-{pane}"), 0.1, 0.5);
     drag(&mut rt, "rail-peek-chat-chat-6", to, |rt| {
         assert!(rt.state.rail.peek.shown().is_none(), "the peek closed");
-        assert!(present(rt, "rail-peek-chat-chat-6"), "the dragged row stays for the drop");
+        assert!(
+            present(rt, "rail-peek-chat-chat-6"),
+            "the dragged row stays for the drop"
+        );
     });
-    assert!(chat_pane(&rt, "chat-6").is_some_and(|p| p != pane), "the drop split off a pane for it");
-    assert!(!rt.state.rail.drag.peek_shows_all(), "the retained expansion goes with the drag");
+    assert!(
+        chat_pane(&rt, "chat-6").is_some_and(|p| p != pane),
+        "the drop split off a pane for it"
+    );
+    assert!(
+        !rt.state.rail.drag.peek_shows_all(),
+        "the retained expansion goes with the drag"
+    );
 }
 
 /// Press `chat-1`'s row and move it by `(dx, dy)`, releasing there; returns whether the drag
@@ -391,8 +616,13 @@ fn a_drag_from_an_expanded_chat_peek_keeps_a_row_past_the_first_few_until_the_dr
 fn nudge(rt: &mut Runtime<State>, dx: f32, dy: f32) -> bool {
     let (x, y) = rt.find("rail-chat-chat-1").expect("row");
     let mut engaged = false;
-    drag(rt, "rail-chat-chat-1", (x + dx, y + dy), |rt| engaged = rt.state.workspace.dragged_chat().is_some());
-    assert!(rt.state.workspace.chat_drag.is_none(), "no drag state outlives the release");
+    drag(rt, "rail-chat-chat-1", (x + dx, y + dy), |rt| {
+        engaged = rt.state.workspace.dragged_chat().is_some()
+    });
+    assert!(
+        rt.state.workspace.chat_drag.is_none(),
+        "no drag state outlives the release"
+    );
     engaged
 }
 
@@ -402,16 +632,32 @@ fn a_diagonal_nudge_within_the_click_slop_is_a_click_not_a_drag() {
     // must not engage (it used to, and the click opened the chat as well).
     let mut rt = desktop();
     let before = rt.state.workspace.root().clone();
-    assert!(!nudge(&mut rt, 3.5, 3.5), "no drag within the per-axis slop");
-    assert!(!present(&rt, &format!("drop-zones-{}", first_pane(&rt))), "no drop zones left lit");
-    assert!(chat_pane(&rt, "chat-1").is_some(), "the press is a click and opens the chat once");
-    let tabs = store::leaves(rt.state.workspace.root()).iter().flat_map(|l| l.tabs.iter()).filter(|t| t.id() == "chat-chat-1").count();
+    assert!(
+        !nudge(&mut rt, 3.5, 3.5),
+        "no drag within the per-axis slop"
+    );
+    assert!(
+        !present(&rt, &format!("drop-zones-{}", first_pane(&rt))),
+        "no drop zones left lit"
+    );
+    assert!(
+        chat_pane(&rt, "chat-1").is_some(),
+        "the press is a click and opens the chat once"
+    );
+    let tabs = store::leaves(rt.state.workspace.root())
+        .iter()
+        .flat_map(|l| l.tabs.iter())
+        .filter(|t| t.id() == "chat-chat-1")
+        .count();
     assert_eq!(tabs, 1);
     assert_ne!(rt.state.workspace.root(), &before);
 
     // On the slop exactly (4, 0): still a click.
     let mut rt = desktop();
-    assert!(!nudge(&mut rt, 4.0, 0.0), "4 pt on one axis is still within the slop");
+    assert!(
+        !nudge(&mut rt, 4.0, 0.0),
+        "4 pt on one axis is still within the slop"
+    );
     assert!(chat_pane(&rt, "chat-1").is_some(), "a click opens the chat");
 }
 
@@ -420,6 +666,10 @@ fn a_nudge_past_the_slop_on_one_axis_drags_and_opens_nothing() {
     let mut rt = desktop();
     let before = rt.state.workspace.root().clone();
     assert!(nudge(&mut rt, 5.0, 0.0), "5 pt across drags");
-    assert_eq!(chat_pane(&rt, "chat-1"), None, "released inside the row: a drag is not a click");
+    assert_eq!(
+        chat_pane(&rt, "chat-1"),
+        None,
+        "released inside the row: a drag is not a click"
+    );
     assert_eq!(rt.state.workspace.root(), &before, "and places nothing");
 }

@@ -1,0 +1,345 @@
+use client::ws::{Command, Output};
+use client::{Config, HostLocalCredential};
+use rune::{Key, KeyEvent, Mods, Runtime, TextEdit};
+use serde_json::{Value, json};
+use troupe_protocol::ws::WsRequestType;
+
+use crate::State;
+use crate::ssh::{CLOSE_SESSION, DELETE_HOST, EDITOR, HOST_MENU};
+use crate::tests::{present, read_reply, runtime_with, showing_alpha, tap};
+
+fn profile(id: &str, group: Option<&str>, tags: &[&str], favorite: bool) -> model::ssh::Profile {
+    model::ssh::Profile {
+        id: id.into(),
+        name: id.into(),
+        host: format!("{id}.example"),
+        port: 22,
+        username: "deploy".into(),
+        auth_method: "password".into(),
+        group: group.map(str::to_owned),
+        tags: (!tags.is_empty()).then(|| tags.iter().map(|tag| (*tag).to_owned()).collect()),
+        favorite,
+        ..model::ssh::Profile::default()
+    }
+}
+
+fn library() -> Vec<model::ssh::Profile> {
+    vec![
+        profile("web", Some("Production"), &["nginx"], false),
+        profile("db", Some("Production"), &[], false),
+        profile("lab", None, &[], false),
+        profile("bastion", Some("Production"), &[], true),
+    ]
+}
+
+fn sent(s: &State, kind: WsRequestType) -> Vec<Value> {
+    s.sync
+        .sent
+        .iter()
+        .filter_map(|c| match c {
+            Command::Call {
+                kind: k, payload, ..
+            } if *k == kind => Some(payload.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn hosts_workspace(profiles: Vec<model::ssh::Profile>) -> Runtime<State> {
+    let mut s = showing_alpha();
+    let chat = json!({ "sessionId": "chat-1", "projectId": "p-a", "title": "How does the web client decide", "lastActivityAt": 0.0 });
+    s.apply(Output::Reply {
+        call: 6,
+        result: Ok(Some(json!([chat]))),
+    });
+    s.apply(read_reply(7, Value::Null));
+    s.apply(read_reply(8, Value::Null));
+    s.install_new_chat("chat-0", "agent-1");
+    s.workspace.step(model::workspace::Event::AddAgentChatTab(
+        "chat-0".into(),
+        None,
+    ));
+    s.ssh.model.set_profiles(profiles);
+    s.first_run.config = Some(Config {
+        base_url: "http://localhost".into(),
+        token: None,
+        device_id: "device".into(),
+        client_instance_id: "client".into(),
+        seed: 0,
+        host_local: Some(HostLocalCredential::new(|| None)),
+        device: None,
+    });
+    s.ssh.model.select_profile(Some("bastion"));
+    let rt = runtime_with(s, (1280.0, 800.0));
+    assert!(present(&rt, "ssh-hosts"), "the Hosts tab is showing");
+    rt
+}
+
+fn headings(rt: &Runtime<State>) -> Vec<String> {
+    rt.elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.role == "heading")
+        .filter_map(|e| e.label)
+        .collect()
+}
+
+fn focused(rt: &mut Runtime<State>) -> Option<String> {
+    let mut out = None;
+    rt.update(|_, tx| out = tx.focused().map(str::to_owned));
+    out
+}
+
+fn press(rt: &mut Runtime<State>, key: Key) {
+    rt.key(KeyEvent {
+        key,
+        mods: Mods::default(),
+    });
+    rt.frame(0.016);
+    rt.frame(0.032);
+}
+
+/// The test runtime does not install the app key hook. The real app does (`spec`).
+fn install_keys(rt: &mut Runtime<State>) {
+    rt.on_key = Some(|s, ev, tx| crate::keys::on_key(s, ev, tx));
+}
+
+fn menu_labels(rt: &Runtime<State>) -> Vec<String> {
+    rt.elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.role == "menuitem")
+        .filter_map(|e| e.label)
+        .collect()
+}
+
+#[test]
+fn hosts_are_grouped_and_a_search_hides_the_ones_that_do_not_match() {
+    let mut rt = hosts_workspace(library());
+    assert_eq!(
+        headings(&rt),
+        vec![
+            "Favorites 1".to_owned(),
+            "Production 2".to_owned(),
+            "Other hosts 1".to_owned()
+        ]
+    );
+    assert!(present(&rt, "ssh-host-search"));
+    rt.update(|s, _| s.ssh.query = TextEdit::new("nginx"));
+    rt.frame(0.016);
+    assert!(present(&rt, "ssh-host-web"));
+    assert!(!present(&rt, "ssh-host-db"));
+    assert!(!present(&rt, "ssh-host-bastion"));
+    rt.update(|s, _| s.ssh.query = TextEdit::new("zzz"));
+    rt.frame(0.016);
+    let words: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    assert!(
+        words.iter().any(|w| w == "No hosts match “zzz”."),
+        "{words:?}"
+    );
+    tap(&mut rt, "ssh-show-all-hosts");
+    assert!(rt.state.ssh.query.text.is_empty());
+    assert!(present(&rt, "ssh-host-lab"));
+}
+
+#[test]
+fn slash_focuses_search_and_escape_clears_it() {
+    let mut rt = hosts_workspace(library());
+    install_keys(&mut rt);
+    press(&mut rt, Key::Text("/".into()));
+    assert_eq!(focused(&mut rt).as_deref(), Some("ssh-host-search"));
+    assert!(
+        rt.state.ssh.query.text.is_empty(),
+        "the slash key is not typed into the field"
+    );
+    rt.update(|s, tx| {
+        s.ssh.query = TextEdit::new("db");
+        tx.focus("ssh-host-search", true);
+    });
+    rt.frame(0.016);
+    press(&mut rt, Key::Escape);
+    assert!(rt.state.ssh.query.text.is_empty());
+}
+
+#[test]
+fn slash_does_not_steal_a_key_from_a_session_tab() {
+    let mut rt = hosts_workspace(library());
+    install_keys(&mut rt);
+    rt.update(|s, _| s.ssh_connect("web"));
+    rt.frame(0.016);
+    press(&mut rt, Key::Text("/".into()));
+    assert_ne!(focused(&mut rt).as_deref(), Some("ssh-host-search"));
+    assert!(rt.state.ssh.query.text.is_empty());
+}
+
+#[test]
+fn a_host_with_a_session_offers_another_one_from_the_row_and_the_menu() {
+    let mut rt = hosts_workspace(library());
+    rt.update(|s, _| s.ssh_connect("web"));
+    rt.update(|s, _| s.ssh.model.set_active_tab(model::ssh::HOSTS_TAB));
+    rt.frame(0.016);
+    let label = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("ssh-connect-web"))
+        .and_then(|e| e.label);
+    assert_eq!(label.as_deref(), Some("Open another session"));
+    let opens = sent(&rt.state, WsRequestType::SshSessionOpen).len();
+    rt.update(|_, tx| {
+        tx.focus("ssh-host-web", true);
+    });
+    rt.frame(0.1);
+    rt.key(KeyEvent {
+        key: Key::ContextMenu,
+        mods: Mods::default(),
+    });
+    rt.frame(0.2);
+    assert!(rt.state.overlays.is_open(HOST_MENU));
+    assert_eq!(
+        menu_labels(&rt),
+        vec![
+            "Open another session".to_owned(),
+            "Edit".to_owned(),
+            "Duplicate".to_owned(),
+            "Add to favorites".to_owned(),
+            "Delete".to_owned(),
+        ]
+    );
+    let item = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.role == "menuitem" && e.label.as_deref() == Some("Open another session"))
+        .and_then(|e| e.key)
+        .expect("menu row");
+    tap(&mut rt, &item);
+    assert_eq!(
+        sent(&rt.state, WsRequestType::SshSessionOpen).len(),
+        opens + 1
+    );
+    assert!(!rt.state.overlays.is_open(HOST_MENU));
+}
+
+#[test]
+fn the_rail_menu_connects_and_has_no_favorite_row() {
+    let mut rt = hosts_workspace(library());
+    rt.update(|_, tx| {
+        tx.focus("rail-ssh-lab", true);
+    });
+    rt.frame(0.1);
+    rt.key(KeyEvent {
+        key: Key::ContextMenu,
+        mods: Mods::default(),
+    });
+    rt.frame(0.2);
+    assert_eq!(
+        menu_labels(&rt),
+        vec![
+            "Connect".to_owned(),
+            "Edit".to_owned(),
+            "Duplicate".to_owned(),
+            "Delete".to_owned()
+        ]
+    );
+    let item = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.role == "menuitem" && e.label.as_deref() == Some("Delete"))
+        .and_then(|e| e.key)
+        .unwrap();
+    tap(&mut rt, &item);
+    assert!(rt.state.overlays.is_open(DELETE_HOST));
+    assert_eq!(
+        rt.state.ssh.delete_host.as_ref().map(|(id, _)| id.as_str()),
+        Some("lab")
+    );
+}
+
+#[test]
+fn arrow_keys_move_between_the_visible_hosts() {
+    let mut rt = hosts_workspace(library());
+    rt.update(|_, tx| {
+        tx.focus("ssh-connect-bastion", true);
+    });
+    rt.frame(0.016);
+    press(&mut rt, Key::Down);
+    assert_eq!(focused(&mut rt).as_deref(), Some("ssh-connect-db"));
+    press(&mut rt, Key::Up);
+    assert_eq!(focused(&mut rt).as_deref(), Some("ssh-connect-bastion"));
+    press(&mut rt, Key::Up);
+    assert_eq!(focused(&mut rt).as_deref(), Some("ssh-host-search"));
+}
+
+#[test]
+fn delete_on_a_focused_session_tab_asks_to_close_it() {
+    let mut rt = hosts_workspace(library());
+    rt.update(|s, _| {
+        s.ssh_connect("web");
+        // A live shell asks before it ends. A tab that is still connecting closes at once.
+        let tab = s.ssh.model.active_tab.clone();
+        s.ssh
+            .model
+            .sessions
+            .iter_mut()
+            .find(|session| session.id == tab)
+            .expect("session")
+            .status = model::ssh::Status::Connected;
+    });
+    rt.frame(0.016);
+    let tab = rt.state.ssh.model.active_tab.clone();
+    let key = format!("ssh-tab-{tab}");
+    rt.update(move |_, tx| {
+        tx.focus(key, true);
+    });
+    rt.frame(0.016);
+    press(&mut rt, Key::Delete);
+    assert!(
+        rt.state.overlays.is_open(CLOSE_SESSION),
+        "a connected tab asks before it closes"
+    );
+    assert_eq!(
+        rt.state.ssh.model.pending_close.as_deref(),
+        Some(tab.as_str())
+    );
+
+    rt.update(|s, tx| {
+        s.close(CLOSE_SESSION);
+        s.ssh.model.pending_close = None;
+        tx.focus("ssh-tab-hosts", true);
+    });
+    rt.frame(0.016);
+    assert_eq!(
+        focused(&mut rt).as_deref(),
+        Some("ssh-tab-hosts"),
+        "the Hosts tab stays in the tab order"
+    );
+    press(&mut rt, Key::Delete);
+    assert!(
+        !rt.state.overlays.is_open(CLOSE_SESSION),
+        "Delete on Hosts does not ask to close it"
+    );
+}
+
+#[test]
+fn organize_saves_the_group_and_tags_and_can_clear_them() {
+    let mut s = showing_alpha();
+    let mut web = profile("web", Some("Old"), &["old"], true);
+    web.auth_method = "agent".into();
+    s.ssh.model.set_profiles(vec![web]);
+    s.ssh_edit_host(Some("web"));
+    assert!(s.overlays.is_open(EDITOR));
+    assert_eq!(s.ssh.form.group.text, "Old");
+    assert_eq!(s.ssh.form.tags.text, "old");
+    s.ssh.form.group = TextEdit::new("Databases");
+    s.ssh.form.tags = TextEdit::new(" prod, web, prod ");
+    s.ssh_save_host(false);
+    let payload = sent(&s, WsRequestType::SshSaveProfile).pop().expect("save");
+    assert_eq!(payload["profile"]["group"], "Databases");
+    assert_eq!(payload["profile"]["tags"], json!(["prod", "web"]));
+    assert_eq!(payload["profile"]["favorite"], true);
+
+    s.ssh.form.saving = false;
+    s.ssh.form.group = TextEdit::new("  ");
+    s.ssh.form.tags = TextEdit::new("");
+    s.ssh_save_host(false);
+    let cleared = sent(&s, WsRequestType::SshSaveProfile).pop().unwrap();
+    assert!(cleared["profile"].get("group").is_none(), "{cleared}");
+    assert!(cleared["profile"].get("tags").is_none(), "{cleared}");
+}

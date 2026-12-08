@@ -53,21 +53,47 @@ fn switch_back_row(t: &'static Tokens, key: &str) -> El {
 /// Settings → About's Experimental group: what this client is, and the way back.
 pub(crate) fn about_group(s: &State, t: &'static Tokens) -> El {
     let line = match s.server_version() {
-        Some(v) => format!("Experimental: the Rune client on Troupe {v}. You can switch back to the classic client at any time."),
-        None => "Experimental: the Rune client. You can switch back to the classic client at any time.".to_owned(),
+        Some(v) => format!(
+            "Experimental: the Rune client on Troupe {v}. You can switch back to the classic client at any time."
+        ),
+        None => {
+            "Experimental: the Rune client. You can switch back to the classic client at any time."
+                .to_owned()
+        }
     };
     let notice = toned_notice(t, "experimental-notice", Tone::Info, &line);
     let back = switch_back_row(t, "switch-back");
-    described(t, "experimental", "Experimental", "This client is still being built.", vec![], vec![notice, card(t, "experimental-card", vec![back])])
+    described(
+        t,
+        "experimental",
+        "Experimental",
+        "This client is still being built.",
+        vec![],
+        vec![notice, card(t, "experimental-card", vec![back])],
+    )
 }
 
 /// Settings → Experimental, the page React's Experimental mirrors: here the way back.
 pub(crate) fn experimental_page(t: &'static Tokens) -> El {
     if !OFFERED {
-        return empty_state(t, "experimental-empty", "Zap", "Nothing to try yet", "Experiments show up here when this Troupe build offers them.", None);
+        return empty_state(
+            t,
+            "experimental-empty",
+            "Zap",
+            "Nothing to try yet",
+            "Experiments show up here when this Troupe build offers them.",
+            None,
+        );
     }
     let back = switch_back_row(t, "clients-switch-back");
-    described(t, "clients", "Clients", "Applies to this device only. Other devices keep their own choice.", vec![], vec![card(t, "clients-card", vec![back])])
+    described(
+        t,
+        "clients",
+        "Clients",
+        "Applies to this device only. Other devices keep their own choice.",
+        vec![],
+        vec![card(t, "clients-card", vec![back])],
+    )
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -90,7 +116,10 @@ mod page {
         }
     }
 
-    pub fn server_version(config: Option<&client::Config>, wake: Option<rune::Waker>) -> Option<String> {
+    pub fn server_version(
+        config: Option<&client::Config>,
+        wake: Option<rune::Waker>,
+    ) -> Option<String> {
         let ask = VERSION.with(|v| match &*v.borrow() {
             Ask::Got(version) => Some(Some(version.clone())),
             Ask::Asked => Some(None),
@@ -114,7 +143,9 @@ mod page {
                         wake();
                     }
                 }
-                None => log::warn!("[client-switch] the server version is unknown; About shows none"),
+                None => {
+                    log::warn!("[client-switch] the server version is unknown; About shows none")
+                }
             }
         });
         None

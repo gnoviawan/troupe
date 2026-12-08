@@ -569,18 +569,32 @@ fn a_parked_run_opens_on_its_approval_step_and_approve_waits_for_the_message() {
     let mut s = on_parked_run();
     assert_eq!(s.automations.inspected.as_deref(), Some("gate"));
     // The steps are still loading: Approve is refused, Reject is not.
-    s.automations.unsent.retain(|(_, r)| !r.path.ends_with("/steps"));
+    s.automations
+        .unsent
+        .retain(|(_, r)| !r.path.ends_with("/steps"));
     s.automation_decide(true);
-    assert!(calls(&s).iter().all(|c| !c.ends_with("/approval")), "{:?}", calls(&s));
+    assert!(
+        calls(&s).iter().all(|c| !c.ends_with("/approval")),
+        "{:?}",
+        calls(&s)
+    );
     s.automations.unsent.clear();
     s.automations.steps = Default::default();
     s.automations_tick(3.0);
     answer_all(&mut s, &host);
     s.automation_decide(true);
-    let sent: Vec<_> = s.automations.unsent.iter().map(|(_, r)| r.clone()).collect();
+    let sent: Vec<_> = s
+        .automations
+        .unsent
+        .iter()
+        .map(|(_, r)| r.clone())
+        .collect();
     assert_eq!(sent.len(), 1, "{:?}", calls(&s));
     assert_eq!(sent[0].path, "/api/automation-runs/run-3/approval");
-    assert_eq!(sent[0].body, Some(json!({ "node_id": "gate", "approved": true })));
+    assert_eq!(
+        sent[0].body,
+        Some(json!({ "node_id": "gate", "approved": true }))
+    );
     assert_eq!(s.automations.deciding, Some(("run-3".to_owned(), true)));
     // A second press while the first is in flight sends nothing.
     s.automation_decide(false);
@@ -593,7 +607,10 @@ fn a_decision_the_run_had_moved_past_says_so_and_rereads_the_steps() {
     answer_all(&mut s, &host);
     s.automation_decide(false);
     let (tag, request) = s.automations.unsent.pop().expect("decide call");
-    assert_eq!(request.body, Some(json!({ "node_id": "gate", "approved": false })));
+    assert_eq!(
+        request.body,
+        Some(json!({ "node_id": "gate", "approved": false }))
+    );
     s.automation_replied(tag, Ok(json!(false)));
     assert_eq!(s.automations.deciding, None);
     assert!(
@@ -616,10 +633,7 @@ fn a_failed_decision_toasts_and_keeps_the_card() {
     answer_all(&mut s, &host);
     s.automation_decide(true);
     let (tag, _) = s.automations.unsent.pop().expect("decide call");
-    s.automation_replied(
-        tag,
-        Err(client::http::HttpError::Network("offline".into())),
-    );
+    s.automation_replied(tag, Err(client::http::HttpError::Network("offline".into())));
     assert_eq!(s.automations.deciding, None);
     assert!(
         s.toasts
@@ -710,7 +724,10 @@ fn secrets_list_set_and_delete_without_keeping_or_showing_a_value() {
     );
     let mut s = rt.state;
     s.automation_save_secret();
-    assert!(s.automations.secrets.draft.text.is_empty(), "the value leaves the field");
+    assert!(
+        s.automations.secrets.draft.text.is_empty(),
+        "the value leaves the field"
+    );
     let (tag, request) = s.automations.unsent.pop().expect("set");
     assert_eq!(request.path, "/api/automation-secrets");
     assert_eq!(request.method.as_str(), "PUT");
@@ -735,7 +752,10 @@ fn secrets_list_set_and_delete_without_keeping_or_showing_a_value() {
         tag,
         Err(client::http::HttpError::Network("keyring locked".into())),
     );
-    assert_eq!(s.automations.secrets.error.as_deref(), Some("keyring locked"));
+    assert_eq!(
+        s.automations.secrets.error.as_deref(),
+        Some("keyring locked")
+    );
     assert!(!s.automations.secrets.busy);
 }
 
@@ -754,7 +774,9 @@ fn a_late_reply_frees_only_its_own_decision_and_secret_write() {
     s.automations.unsent.clear();
     s.automations.secrets.busy = true;
     s.automation_replied(
-        AutoFetch::Vault(crate::automation_secrets::VaultFetch::Delete("elsewhere".into())),
+        AutoFetch::Vault(crate::automation_secrets::VaultFetch::Delete(
+            "elsewhere".into(),
+        )),
         Err(client::http::HttpError::Network("gone".into())),
     );
     assert!(s.automations.secrets.busy);
@@ -763,7 +785,9 @@ fn a_late_reply_frees_only_its_own_decision_and_secret_write() {
 
 #[test]
 fn a_large_output_is_bounded_scrolls_and_copies_whole() {
-    let big: Vec<Value> = (0..4000).map(|i| json!({ "title": format!("item {i}") })).collect();
+    let big: Vec<Value> = (0..4000)
+        .map(|i| json!({ "title": format!("item {i}") }))
+        .collect();
     let big_host = move |method: &str, path: &str| -> Value {
         if method == "GET" && path.ends_with("/steps") {
             let mut steps = fixture()["steps"].clone();
@@ -797,7 +821,11 @@ fn a_large_output_is_bounded_scrolls_and_copies_whole() {
     );
     assert!(crate::tests::present(&rt, "automation-output-cut"));
     let viewport = find(&rt, "automation-output-scroll");
-    assert!(viewport.rect[3] <= 320.0 + 0.5, "box height {}", viewport.rect[3]);
+    assert!(
+        viewport.rect[3] <= 320.0 + 0.5,
+        "box height {}",
+        viewport.rect[3]
+    );
     let before = shown.rect[1];
     let (x, y) = (
         viewport.rect[0] + viewport.rect[2] / 2.0,
@@ -811,5 +839,11 @@ fn a_large_output_is_bounded_scrolls_and_copies_whole() {
     let after = find(&rt, "automation-output-text").rect[1];
     assert!(after < before, "the output scrolls: {before} -> {after}");
     crate::tests::tap(&mut rt, "automation-output-copy");
-    assert!(rt.state.toasts.visible().iter().any(|t| t.title == "Output copied"));
+    assert!(
+        rt.state
+            .toasts
+            .visible()
+            .iter()
+            .any(|t| t.title == "Output copied")
+    );
 }

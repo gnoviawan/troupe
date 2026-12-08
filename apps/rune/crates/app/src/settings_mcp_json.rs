@@ -25,13 +25,18 @@ pub struct JsonView {
 }
 
 fn log_rejection(errors: &[String]) {
-    log::warn!("[settings.McpServersSettings] MCP server JSON rejected: {}", errors.join(" | "));
+    log::warn!(
+        "[settings.McpServersSettings] MCP server JSON rejected: {}",
+        errors.join(" | ")
+    );
 }
 
 impl State {
     /// `showJson`: the form as JSON; a blank Add form starts empty.
     pub(crate) fn mcp_show_json(&mut self) {
-        let Some(d) = &mut self.mcp_ui.dialog else { return };
+        let Some(d) = &mut self.mcp_ui.dialog else {
+            return;
+        };
         let draft = d.draft();
         let mut config = rules::unchecked_config(&draft);
         let text = match &d.editing {
@@ -45,13 +50,20 @@ impl State {
             None if json_rules::is_blank_draft(&draft) => String::new(),
             None => json_rules::server_to_json(&config),
         };
-        d.json = Some(JsonView { text: TextEdit::new(text), errors: Vec::new() });
+        d.json = Some(JsonView {
+            text: TextEdit::new(text),
+            errors: Vec::new(),
+        });
     }
 
     /// `showForm`: the JSON back into the form when it holds exactly one valid server.
     pub(crate) fn mcp_show_form(&mut self) {
-        let Some(d) = &mut self.mcp_ui.dialog else { return };
-        let Some(text) = d.json.as_ref().map(|v| v.text.text.clone()) else { return };
+        let Some(d) = &mut self.mcp_ui.dialog else {
+            return;
+        };
+        let Some(text) = d.json.as_ref().map(|v| v.text.text.clone()) else {
+            return;
+        };
         let mut draft = d.draft();
         if !text.trim().is_empty() {
             let parsed = json_rules::parse_import(&text);
@@ -86,7 +98,9 @@ impl State {
         }
         let editing = d.editing.clone();
         self.json_errors(Vec::new());
-        let explicit = editing.as_ref().and_then(|_| json_rules::json_enabled(&text));
+        let explicit = editing
+            .as_ref()
+            .and_then(|_| json_rules::json_enabled(&text));
         if editing.is_some() && json_rules::has_wrapper(&text) {
             let errors = vec![json_rules::EDIT_WRAPPER.to_owned()];
             log_rejection(&errors);
@@ -116,7 +130,9 @@ impl State {
                 self.mcp_dialog_saving();
                 self.mcp_write(Action::Add(batch.len()), Event::ImportMcpServers(batch));
             }
-            Some(_) if parsed.servers.len() != 1 => self.json_errors(vec![json_rules::EDIT_ONE.to_owned()]),
+            Some(_) if parsed.servers.len() != 1 => {
+                self.json_errors(vec![json_rules::EDIT_ONE.to_owned()])
+            }
             Some(target) => {
                 let config = parsed.servers.into_iter().next().unwrap_or_default();
                 let enabled = explicit.unwrap_or(target.get("enabled") != Some(&json!(false)));
@@ -128,7 +144,13 @@ impl State {
 }
 
 /// The JSON view of the Add and Edit dialog.
-pub fn json_dialog(t: &'static Tokens, d: &ServerDialog, view: &JsonView, height: f32, layer: &mut Vec<El>) {
+pub fn json_dialog(
+    t: &'static Tokens,
+    d: &ServerDialog,
+    view: &JsonView,
+    height: f32,
+    layer: &mut Vec<El>,
+) {
     let c = &t.colors;
     let adding = d.editing.is_none();
     let area = Textarea::new(&view.text)
@@ -138,17 +160,46 @@ pub fn json_dialog(t: &'static Tokens, d: &ServerDialog, view: &JsonView, height
         .disabled(d.saving)
         .build(t)
         .key("mcp-json")
-        .on_edit(|s: &mut State| &mut s.mcp_ui.dialog.as_mut().and_then(|d| d.json.as_mut()).expect("the JSON view is open").text);
+        .on_edit(|s: &mut State| {
+            &mut s
+                .mcp_ui
+                .dialog
+                .as_mut()
+                .and_then(|d| d.json.as_mut())
+                .expect("the JSON view is open")
+                .text
+        });
     let mut body = col()
         .key("mcp-json-view")
         .w_full()
         .gap(16.0)
         .items_stretch()
-        .child(col().key("json-field").gap(4.0).items_stretch().child(text("MCP JSON").font(sans(14.0, 400.0, 20.0)).color(c.foreground)).child(area));
+        .child(
+            col()
+                .key("json-field")
+                .gap(4.0)
+                .items_stretch()
+                .child(
+                    text("MCP JSON")
+                        .font(sans(14.0, 400.0, 20.0))
+                        .color(c.foreground),
+                )
+                .child(area),
+        );
     if !view.errors.is_empty() {
-        let mut list = col().key("json-errors").role("alert").gap(4.0).items_stretch();
+        let mut list = col()
+            .key("json-errors")
+            .role("alert")
+            .gap(4.0)
+            .items_stretch();
         for (i, e) in view.errors.iter().enumerate() {
-            list = list.child(text(e.clone()).font(mono(12.0, 400.0, 16.0)).color(c.destructive).wrap().key(format!("error-{i}")));
+            list = list.child(
+                text(e.clone())
+                    .font(mono(12.0, 400.0, 16.0))
+                    .color(c.destructive)
+                    .wrap()
+                    .key(format!("error-{i}")),
+            );
         }
         body = body.child(list);
     }
@@ -156,22 +207,54 @@ pub fn json_dialog(t: &'static Tokens, d: &ServerDialog, view: &JsonView, height
     if adding {
         body = body.child(text("Only add servers from developers you trust. A server's tools can read and change things on your behalf, and Troupe can't check what they do.").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap());
     }
-    let form = Button::new("Use the form").variant(ButtonVariant::Link).size(ButtonSize::Sm).disabled(d.saving).build(t).key("use-form").on_press(|s: &mut State| s.mcp_show_form());
-    let cancel = Button::new("Cancel").variant(ButtonVariant::Outline).size(ButtonSize::Sm).disabled(d.saving).build(t).key("cancel").on_press(|s: &mut State| s.close_mcp_dialog());
+    let form = Button::new("Use the form")
+        .variant(ButtonVariant::Link)
+        .size(ButtonSize::Sm)
+        .disabled(d.saving)
+        .build(t)
+        .key("use-form")
+        .on_press(|s: &mut State| s.mcp_show_form());
+    let cancel = Button::new("Cancel")
+        .variant(ButtonVariant::Outline)
+        .size(ButtonSize::Sm)
+        .disabled(d.saving)
+        .build(t)
+        .key("cancel")
+        .on_press(|s: &mut State| s.close_mcp_dialog());
     let save = Button::new(if d.saving { "Saving…" } else { "Save" })
         .size(ButtonSize::Sm)
         .disabled(view.text.text.trim().is_empty() || d.saving)
         .build(t)
         .key("save-json")
         .on_press(|s: &mut State| s.mcp_save_json());
-    Dialog::new("mcp-server-dialog", if adding { "Add MCP servers" } else { "Edit MCP server" })
-        .description(if adding { "Paste a Claude Desktop \"mcpServers\" config or a single server object." } else { "Edit this server as JSON. Unknown fields are dropped on save." })
-        .width(576.0)
-        .child(col().key("mcp-form-scroll").w_full().max_h((height * 0.9 - DIALOG_CHROME).max(160.0)).child(body).scroll(rune::ScrollSpec { stick_bottom: false }))
-        .footer(form)
-        .footer(cancel)
-        .footer(save)
-        .open(true)
-        .on_close(|s: &mut State| s.close_mcp_dialog())
-        .build(t, layer);
+    Dialog::new(
+        "mcp-server-dialog",
+        if adding {
+            "Add MCP servers"
+        } else {
+            "Edit MCP server"
+        },
+    )
+    .description(if adding {
+        "Paste a Claude Desktop \"mcpServers\" config or a single server object."
+    } else {
+        "Edit this server as JSON. Unknown fields are dropped on save."
+    })
+    .width(576.0)
+    .child(
+        col()
+            .key("mcp-form-scroll")
+            .w_full()
+            .max_h((height * 0.9 - DIALOG_CHROME).max(160.0))
+            .child(body)
+            .scroll(rune::ScrollSpec {
+                stick_bottom: false,
+            }),
+    )
+    .footer(form)
+    .footer(cancel)
+    .footer(save)
+    .open(true)
+    .on_close(|s: &mut State| s.close_mcp_dialog())
+    .build(t, layer);
 }

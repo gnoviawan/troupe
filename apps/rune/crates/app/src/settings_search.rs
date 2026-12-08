@@ -43,8 +43,17 @@ impl State {
     }
 
     /// `openResult`: the page, its closed disclosure opened, the row scrolled to and marked.
-    pub(crate) fn open_search_result(&mut self, w: Window, entry: &'static Entry, tx: &mut rune::Tx) {
-        log::info!("[settings] search result opens {} (row: {})", entry.page, entry.anchor.is_some());
+    pub(crate) fn open_search_result(
+        &mut self,
+        w: Window,
+        entry: &'static Entry,
+        tx: &mut rune::Tx,
+    ) {
+        log::info!(
+            "[settings] search result opens {} (row: {})",
+            entry.page,
+            entry.anchor.is_some()
+        );
         self.pick_page(w, entry.page);
         if let Some(id) = entry.reveal
             && !self.settings_ui.open.contains(&id)
@@ -59,7 +68,10 @@ impl State {
 
     /// The row a jump marks, while its two seconds last.
     pub(crate) fn settings_target(&self) -> Option<&'static str> {
-        self.settings_ui.target.filter(|(_, until)| *until > self.now).map(|(key, _)| key)
+        self.settings_ui
+            .target
+            .filter(|(_, until)| *until > self.now)
+            .map(|(key, _)| key)
     }
 
     /// Each poll: the mark goes when its two seconds are up. Returns whether it went, and when
@@ -100,22 +112,38 @@ pub(crate) fn field(s: &State, t: &'static Tokens, phone: bool) -> El {
     if query {
         input = input.pr(side);
     }
-    let mut well = row().key("field").w_full().items_center().child(input).child(
-        icon(glyph("Search"), 13.0)
-            .color(c.muted_foreground)
-            .pin(Some(11.0), Some((side - 13.0) / 2.0), None, None)
-            .a11y_hidden(),
-    );
+    let mut well = row()
+        .key("field")
+        .w_full()
+        .items_center()
+        .child(input)
+        .child(
+            icon(glyph("Search"), 13.0)
+                .color(c.muted_foreground)
+                .pin(Some(11.0), Some((side - 13.0) / 2.0), None, None)
+                .a11y_hidden(),
+        );
     if query {
         let clear_side = if phone { 44.0 } else { 24.0 };
         well = well.child(
             ui::quiet_icon_button(t, glyph("X"), "Clear search", clear_side, 13.0)
                 .key("settings-search-clear")
-                .pin(None, Some((side - clear_side) / 2.0), Some(if phone { 0.0 } else { 2.0 }), None)
+                .pin(
+                    None,
+                    Some((side - clear_side) / 2.0),
+                    Some(if phone { 0.0 } else { 2.0 }),
+                    None,
+                )
                 .on_press(|s: &mut State| s.clear_settings_search()),
         );
     }
-    row().key("settings-search-band").w_full().px(12.0).pt(4.0).pb(8.0).child(well)
+    row()
+        .key("settings-search-band")
+        .w_full()
+        .px(12.0)
+        .pt(4.0)
+        .pb(8.0)
+        .child(well)
 }
 
 /// The rail's list while searching: the count and the results, or the empty state. On a phone
@@ -139,13 +167,22 @@ pub(crate) fn results(s: &State, t: &'static Tokens, w: Window, phone: bool) -> 
                 .gap(8.0)
                 .px(8.0)
                 .py(12.0)
-                .child(text(format!("No settings match \"{query}\".")).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap())
+                .child(
+                    text(format!("No settings match \"{query}\"."))
+                        .font(sans(12.0, 400.0, 16.0))
+                        .color(c.muted_foreground)
+                        .wrap(),
+                )
                 .child(clear),
         ];
     }
     let mut out = Vec::with_capacity(hits.len() + 1);
     if !phone {
-        let count = if hits.len() == 1 { "1 result".to_owned() } else { format!("{} results", hits.len()) };
+        let count = if hits.len() == 1 {
+            "1 result".to_owned()
+        } else {
+            format!("{} results", hits.len())
+        };
         out.push(
             row()
                 .key("settings-search-count")
@@ -153,7 +190,11 @@ pub(crate) fn results(s: &State, t: &'static Tokens, w: Window, phone: bool) -> 
                 .px(8.0)
                 .pt(8.0)
                 .pb(4.0)
-                .child(text(count).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground)),
+                .child(
+                    text(count)
+                        .font(sans(12.0, 400.0, 16.0))
+                        .color(c.muted_foreground),
+                ),
         );
     }
     let all = w.pages();
@@ -169,8 +210,20 @@ pub(crate) fn results(s: &State, t: &'static Tokens, w: Window, phone: bool) -> 
             .min_w(0.0)
             .gap(2.0)
             .items_start()
-            .child(text(entry.label).font(sans(12.0, 500.0, 16.0)).color(c.secondary_foreground).single_line().truncate())
-            .child(text(place).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate());
+            .child(
+                text(entry.label)
+                    .font(sans(12.0, 500.0, 16.0))
+                    .color(c.secondary_foreground)
+                    .single_line()
+                    .truncate(),
+            )
+            .child(
+                text(place)
+                    .font(sans(12.0, 400.0, 16.0))
+                    .color(c.muted_foreground)
+                    .single_line()
+                    .truncate(),
+            );
         let mut r = row()
             .key(format!("settings-result-{i}"))
             .role("button")
@@ -184,7 +237,9 @@ pub(crate) fn results(s: &State, t: &'static Tokens, w: Window, phone: bool) -> 
             // A list row's highlight: the hover wash, and Return presses the focused result.
             .focus_highlight(c.foreground.alpha(0.04))
             .child(words)
-            .on_press_tx(move |s: &mut State, tx: &mut rune::Tx| s.open_search_result(w, entry, tx));
+            .on_press_tx(move |s: &mut State, tx: &mut rune::Tx| {
+                s.open_search_result(w, entry, tx)
+            });
         if !phone {
             r = r.w_full();
         }

@@ -29,7 +29,10 @@ use crate::worktrees::WorktreeFetch;
 pub enum Checkout {
     Current,
     /// A listed worktree's folder and branch.
-    Existing { path: String, branch: String },
+    Existing {
+        path: String,
+        branch: String,
+    },
     /// A new worktree from this base.
     New(String),
 }
@@ -74,7 +77,10 @@ impl LaunchCreate {
     /// The worktree's name and branch (`chat/<id>`, `-<suffix>` on the retry).
     pub fn names(&self) -> (String, String) {
         match (&self.suffix, self.retry) {
-            (Some(suffix), true) => (format!("{}-{suffix}", self.id), format!("chat/{}-{suffix}", self.id)),
+            (Some(suffix), true) => (
+                format!("{}-{suffix}", self.id),
+                format!("chat/{}-{suffix}", self.id),
+            ),
             _ => wt::launch_names(&self.id, self.retry),
         }
     }
@@ -85,14 +91,24 @@ pub type Picks = BTreeMap<String, LaunchPick>;
 impl State {
     fn switcher_pick(&self, project: &str) -> Option<String> {
         let p = self.project_by_id(project)?;
-        let pick = self.layout.record.worktree_pick_by_project.get(project).map(String::as_str);
+        let pick = self
+            .layout
+            .record
+            .worktree_pick_by_project
+            .get(project)
+            .map(String::as_str);
         wt::active_worktree(p, pick).map(|w| w.id.clone())
     }
 
     /// The mode and Existing pick a launcher of `project` shows (`useLaunchWorkspace`).
     pub(crate) fn effective_pick(&self, project: &str) -> (Mode, Option<String>) {
         let picked = self.switcher_pick(project);
-        let saved = self.worktrees.picks.get(project).cloned().unwrap_or_default();
+        let saved = self
+            .worktrees
+            .picks
+            .get(project)
+            .cloned()
+            .unwrap_or_default();
         let (mode, existing) = if saved.touched {
             // A read-only server can never be in New worktree (`canUseWorktree`).
             if saved.mode == Mode::New && !self.writes_admitted() {
@@ -102,7 +118,14 @@ impl State {
         } else if picked.is_some() {
             (Mode::Existing, picked.clone())
         } else {
-            (if saved.mode == Mode::Existing { Mode::Current } else { saved.mode }, None)
+            (
+                if saved.mode == Mode::Existing {
+                    Mode::Current
+                } else {
+                    saved.mode
+                },
+                None,
+            )
         };
         if mode != Mode::Existing {
             return (mode, existing);
@@ -126,19 +149,29 @@ impl State {
     }
 
     /// The strip a git project's launcher shows; None for a folder that is not a git repo.
-    pub(crate) fn launch_workspace(&self, project: &str, branch: Option<&str>) -> Option<Workspace> {
+    pub(crate) fn launch_workspace(
+        &self,
+        project: &str,
+        branch: Option<&str>,
+    ) -> Option<Workspace> {
         let p = self.project_by_id(project)?;
         if p.client.is_git_repo != Some(true) {
             return None;
         }
-        let saved = self.worktrees.picks.get(project).cloned().unwrap_or_default();
+        let saved = self
+            .worktrees
+            .picks
+            .get(project)
+            .cloned()
+            .unwrap_or_default();
         let (mode, existing) = self.effective_pick(project);
         let worktrees = p.client.worktrees.clone().unwrap_or_default();
         Some(Workspace {
             mode,
             existing,
             existing_reason: wt::existing_reason(&worktrees).map(str::to_owned),
-            new_reason: (!self.writes_admitted()).then(|| ui::base::READ_ONLY_SERVER_REASON.to_owned()),
+            new_reason: (!self.writes_admitted())
+                .then(|| ui::base::READ_ONLY_SERVER_REASON.to_owned()),
             worktrees: worktrees
                 .iter()
                 .map(|w| WorktreeChoice {
@@ -176,7 +209,11 @@ impl State {
                 pick.touched = true;
                 pick.open = None;
                 pick.mode = next;
-                pick.existing = if next == Mode::Existing { existing } else { None };
+                pick.existing = if next == Mode::Existing {
+                    existing
+                } else {
+                    None
+                };
                 pick.base_owner = (next == Mode::New).then_some(owner).flatten();
                 if next == Mode::New {
                     self.fill_base(project);
@@ -199,12 +236,16 @@ impl State {
 
     /// `canUseWorktree`: a git project on a server that admits this client's writes.
     fn can_use_worktree(&self, project: &str) -> bool {
-        self.writes_admitted() && self.project_by_id(project).is_some_and(|p| p.client.is_git_repo == Some(true))
+        self.writes_admitted()
+            && self
+                .project_by_id(project)
+                .is_some_and(|p| p.client.is_git_repo == Some(true))
     }
 
     /// The launcher's agent config.
     fn launcher_config(&self, project: &str) -> Option<String> {
-        self.shown_agent(&Host::Launcher(project.to_owned())).map(|a| a.id.clone())
+        self.shown_agent(&Host::Launcher(project.to_owned()))
+            .map(|a| a.id.clone())
     }
 
     /// `persistComposerOptions(configId, { isolationMode, baseBranch })`: the agent's next
@@ -214,10 +255,17 @@ impl State {
         if !self.can_use_worktree(project) {
             return;
         }
-        let Some(config) = self.launcher_config(project) else { return };
+        let Some(config) = self.launcher_config(project) else {
+            return;
+        };
         let (mode, _) = self.effective_pick(project);
         let worktree = mode == Mode::New;
-        let base = self.worktrees.picks.get(project).and_then(|p| p.base.clone()).filter(|_| worktree);
+        let base = self
+            .worktrees
+            .picks
+            .get(project)
+            .and_then(|p| p.base.clone())
+            .filter(|_| worktree);
         let patch = json!({ "isolationMode": if worktree { "worktree" } else { "current" }, "baseBranch": base });
         self.save_picks(config, patch);
     }
@@ -228,17 +276,23 @@ impl State {
         if project == crate::new_chat::QUICK || self.composer.launching.is_some() {
             return;
         }
-        let Some(config) = self.launcher_config(project) else { return };
+        let Some(config) = self.launcher_config(project) else {
+            return;
+        };
         match self.chat.saved_picks.get(&config) {
             Some(SavedPicks::Read(saved)) => {
                 let saved = saved.clone();
                 self.apply_launch_isolation(project, &saved);
             }
             Some(SavedPicks::Reading(_)) => {
-                self.worktrees.restore_waiting.insert(project.to_owned(), config);
+                self.worktrees
+                    .restore_waiting
+                    .insert(project.to_owned(), config);
             }
             Some(SavedPicks::Unread(_)) | None => {
-                self.worktrees.restore_waiting.insert(project.to_owned(), config.clone());
+                self.worktrees
+                    .restore_waiting
+                    .insert(project.to_owned(), config.clone());
                 self.read_saved_picks(config);
             }
         }
@@ -246,8 +300,13 @@ impl State {
 
     /// A config's saved picks landed: the launchers waiting on them restore.
     pub(crate) fn launch_isolation_read(&mut self, config: &str) {
-        let waiting: Vec<String> =
-            self.worktrees.restore_waiting.iter().filter(|(_, c)| c.as_str() == config).map(|(p, _)| p.clone()).collect();
+        let waiting: Vec<String> = self
+            .worktrees
+            .restore_waiting
+            .iter()
+            .filter(|(_, c)| c.as_str() == config)
+            .map(|(p, _)| p.clone())
+            .collect();
         for project in waiting {
             self.worktrees.restore_waiting.remove(&project);
             if self.launcher_config(&project).as_deref() == Some(config)
@@ -262,12 +321,20 @@ impl State {
     /// switcher pick is the project folder; a base the branch list no longer has falls back
     /// to the default.
     fn apply_launch_isolation(&mut self, project: &str, saved: &Value) {
-        let base = saved.get("baseBranch").and_then(Value::as_str).filter(|b| !b.is_empty());
+        let base = saved
+            .get("baseBranch")
+            .and_then(Value::as_str)
+            .filter(|b| !b.is_empty());
         let worktree = saved.get("isolationMode").and_then(Value::as_str) == Some("worktree");
         let Some(base) = base.filter(|_| worktree && self.can_use_worktree(project)) else {
             // A saved Current choice: a New pick left from before follows the switcher again
             // (a fresh launcher starts there); an Existing choice stays.
-            if self.worktrees.picks.get(project).is_some_and(|p| p.mode == Mode::New) {
+            if self
+                .worktrees
+                .picks
+                .get(project)
+                .is_some_and(|p| p.mode == Mode::New)
+            {
                 self.reset_launch_workspace(project);
             }
             return;
@@ -303,7 +370,9 @@ impl State {
 
     /// Entering New worktree fills the resolved default, except on a detached HEAD.
     fn fill_base(&mut self, project: &str) {
-        let Some(pick) = self.worktrees.picks.get_mut(project) else { return };
+        let Some(pick) = self.worktrees.picks.get_mut(project) else {
+            return;
+        };
         if pick.mode != Mode::New || pick.base.is_some() {
             return;
         }
@@ -314,7 +383,9 @@ impl State {
 
     /// `resolveBaseBranch` then the local branches, once per project.
     pub(crate) fn fetch_base(&mut self, project: &str) {
-        let Some(root) = self.project_by_id(project).and_then(|p| p.path.clone()) else { return };
+        let Some(root) = self.project_by_id(project).and_then(|p| p.path.clone()) else {
+            return;
+        };
         let pick = self.worktrees.picks.entry(project.to_owned()).or_default();
         if pick.fetched {
             return;
@@ -327,7 +398,12 @@ impl State {
             command_id: None,
         };
         if let Some(host) = &mut self.host {
-            host.request(request, Fetch::Worktree(WorktreeFetch::BaseInfo { project: project.to_owned() }));
+            host.request(
+                request,
+                Fetch::Worktree(WorktreeFetch::BaseInfo {
+                    project: project.to_owned(),
+                }),
+            );
         }
     }
 
@@ -335,7 +411,10 @@ impl State {
         let info = match result.and_then(|v| client::http::decode::<BaseInfo>(v)) {
             Ok(info) => info,
             Err(e) => {
-                log::warn!("[launcher] resolveBaseBranch failed code={}", crate::worktrees::error_code(&e));
+                log::warn!(
+                    "[launcher] resolveBaseBranch failed code={}",
+                    crate::worktrees::error_code(&e)
+                );
                 // The next New worktree pick asks again.
                 if let Some(pick) = self.worktrees.picks.get_mut(project) {
                     pick.fetched = false;
@@ -347,35 +426,65 @@ impl State {
         if let Some(pick) = self.worktrees.picks.get_mut(project) {
             pick.info = Some(info);
         }
-        let had_base = self.worktrees.picks.get(project).is_some_and(|p| p.base.is_some());
+        let had_base = self
+            .worktrees
+            .picks
+            .get(project)
+            .is_some_and(|p| p.base.is_some());
         self.fill_base(project);
         // The default base a New pick waited for is the agent's saved base too.
-        let filled = self.worktrees.picks.get(project).is_some_and(|p| p.touched && p.mode == Mode::New && p.base.is_some());
+        let filled = self
+            .worktrees
+            .picks
+            .get(project)
+            .is_some_and(|p| p.touched && p.mode == Mode::New && p.base.is_some());
         // Only for the agent that chose New, and only while the launcher still shows it.
-        let owner = self.worktrees.picks.get(project).and_then(|p| p.base_owner.clone());
+        let owner = self
+            .worktrees
+            .picks
+            .get(project)
+            .and_then(|p| p.base_owner.clone());
         if filled && !had_base && owner.is_some() && owner == self.launcher_config(project) {
             self.persist_launch_isolation(project);
         }
         if let (Some(root), Some(host)) = (root, &mut self.host) {
-            let request = HttpRequest::get(&format!("/worktree/branches?projectPath={}", ui::composer::encode_query(&root)));
-            host.request(request, Fetch::Worktree(WorktreeFetch::LaunchBranches { project: project.to_owned() }));
+            let request = HttpRequest::get(&format!(
+                "/worktree/branches?projectPath={}",
+                ui::composer::encode_query(&root)
+            ));
+            host.request(
+                request,
+                Fetch::Worktree(WorktreeFetch::LaunchBranches {
+                    project: project.to_owned(),
+                }),
+            );
         }
     }
 
-    pub(crate) fn launch_branches_replied(&mut self, project: &str, result: Result<Value, HttpError>) {
+    pub(crate) fn launch_branches_replied(
+        &mut self,
+        project: &str,
+        result: Result<Value, HttpError>,
+    ) {
         self.read_launch_branches(project, result);
         // An empty chat's first send that waited for the list goes on, read or not.
         self.resume_start_sends(project);
     }
 
     fn read_launch_branches(&mut self, project: &str, result: Result<Value, HttpError>) {
-        let Some(pick) = self.worktrees.picks.get_mut(project) else { return };
+        let Some(pick) = self.worktrees.picks.get_mut(project) else {
+            return;
+        };
         let Ok(branches) = result.and_then(|v| client::http::decode::<Vec<wt::Branch>>(v)) else {
             // The next New worktree pick asks again.
             pick.fetched = false;
             return;
         };
-        pick.branches = branches.into_iter().filter(|b| !b.is_remote).map(|b| b.name).collect();
+        pick.branches = branches
+            .into_iter()
+            .filter(|b| !b.is_remote)
+            .map(|b| b.name)
+            .collect();
         pick.branches_read = true;
         // A restored branch may be gone once the list loads: use the default then.
         if let Some(base) = &pick.base
@@ -389,7 +498,11 @@ impl State {
 
     /// Where a launch of `project` runs, or why it cannot start.
     pub(crate) fn launch_checkout(&self, project: &str) -> Result<Checkout, String> {
-        if project == crate::new_chat::QUICK || self.project_by_id(project).is_none_or(|p| p.client.is_git_repo != Some(true)) {
+        if project == crate::new_chat::QUICK
+            || self
+                .project_by_id(project)
+                .is_none_or(|p| p.client.is_git_repo != Some(true))
+        {
             return Ok(Checkout::Current);
         }
         match self.effective_pick(project) {
@@ -397,8 +510,15 @@ impl State {
             (Mode::Existing, id) => self
                 .project_by_id(project)
                 .and_then(|p| p.client.worktrees.as_ref())
-                .and_then(|ws| ws.iter().find(|w| Some(&w.id) == id.as_ref() && w.outside_project_root != Some(true)))
-                .map(|w| Checkout::Existing { path: w.path.clone(), branch: w.branch.clone() })
+                .and_then(|ws| {
+                    ws.iter().find(|w| {
+                        Some(&w.id) == id.as_ref() && w.outside_project_root != Some(true)
+                    })
+                })
+                .map(|w| Checkout::Existing {
+                    path: w.path.clone(),
+                    branch: w.branch.clone(),
+                })
                 .ok_or_else(|| "That worktree is no longer available.".to_owned()),
             (Mode::New, _) => self
                 .worktrees
@@ -413,9 +533,22 @@ impl State {
     /// Makes the launch's worktree before its agent starts: `chat/<slug>` when the caller names
     /// it (`branchSlug`), else a random id.
     pub(crate) fn begin_launch_worktree(&mut self, root: &str, base: &str, slug: Option<String>) {
-        let Some(project) = self.composer.launching.as_ref().map(|l| l.project_id.clone()) else { return };
+        let Some(project) = self
+            .composer
+            .launching
+            .as_ref()
+            .map(|l| l.project_id.clone())
+        else {
+            return;
+        };
         let progress = crate::ids::uuid();
-        let hex = |n: usize| -> String { crate::ids::uuid().chars().filter(char::is_ascii_hexdigit).take(n).collect() };
+        let hex = |n: usize| -> String {
+            crate::ids::uuid()
+                .chars()
+                .filter(char::is_ascii_hexdigit)
+                .take(n)
+                .collect()
+        };
         let suffix = slug.is_some().then(|| hex(4));
         let id = slug.unwrap_or_else(|| hex(8));
         if let Some(launch) = &mut self.composer.launching {
@@ -437,10 +570,14 @@ impl State {
     }
 
     fn send_launch_create(&mut self) {
-        let Some(c) = self.worktrees.launch.clone() else { return };
+        let Some(c) = self.worktrees.launch.clone() else {
+            return;
+        };
         let (name, branch) = c.names();
         // A fresh begin resets the card for the retry; the failed attempt's lines go.
-        self.worktrees.ops.insert(c.progress.clone(), Op::begin(Some(branch.clone())));
+        self.worktrees
+            .ops
+            .insert(c.progress.clone(), Op::begin(Some(branch.clone())));
         let request = wt::CreateRequest {
             project_path: c.root.clone(),
             name,
@@ -455,16 +592,26 @@ impl State {
             command_id: Some(crate::ids::uuid()),
         };
         log::info!("[launch] making the chat's worktree (retry: {})", c.retry);
-        self.worktree_stream(http, WorktreeFetch::Create { progress: c.progress });
+        self.worktree_stream(
+            http,
+            WorktreeFetch::Create {
+                progress: c.progress,
+            },
+        );
     }
 
     /// Whether `progress` is the launch's worktree.
     pub(crate) fn is_launch_progress(&self, progress: &str) -> bool {
-        self.worktrees.launch.as_ref().is_some_and(|c| c.progress == progress)
+        self.worktrees
+            .launch
+            .as_ref()
+            .is_some_and(|c| c.progress == progress)
     }
 
     pub(crate) fn launch_created_worktree(&mut self, result: Result<Value, HttpError>) {
-        let Some(c) = self.worktrees.launch.clone() else { return };
+        let Some(c) = self.worktrees.launch.clone() else {
+            return;
+        };
         let created = result.and_then(|v| client::http::decode::<wt::Listed>(v));
         let created = match created {
             Ok(created) => created,
@@ -487,7 +634,9 @@ impl State {
                 if let Some(op) = self.worktrees.ops.get_mut(&c.progress) {
                     op.finish(Some(why.clone()));
                 }
-                self.worktrees.failed_launch.insert(c.project.clone(), c.progress.clone());
+                self.worktrees
+                    .failed_launch
+                    .insert(c.project.clone(), c.progress.clone());
                 self.launch_ended();
                 self.toast_error(&why, "");
                 return;
@@ -507,23 +656,37 @@ impl State {
             command_id: None,
         };
         match &mut self.host {
-            Some(host) => host.request(request, Fetch::Worktree(WorktreeFetch::Include { progress: c.progress })),
+            Some(host) => host.request(
+                request,
+                Fetch::Worktree(WorktreeFetch::Include {
+                    progress: c.progress,
+                }),
+            ),
             None => self.launch_include_copied(&c.progress, Ok(Value::Null)),
         }
     }
 
-    pub(crate) fn launch_include_copied(&mut self, progress: &str, result: Result<Value, HttpError>) {
+    pub(crate) fn launch_include_copied(
+        &mut self,
+        progress: &str,
+        result: Result<Value, HttpError>,
+    ) {
         if let Some((project, _)) = self.worktrees.abandoned.remove(progress) {
             return self.reconcile_worktrees(&project);
         }
         if let Err(e) = result {
-            log::warn!("[launch] copyIncludeFiles failed code={}", crate::worktrees::error_code(&e));
+            log::warn!(
+                "[launch] copyIncludeFiles failed code={}",
+                crate::worktrees::error_code(&e)
+            );
         }
         // A reply of an earlier, called-off launch leaves the current one's slot alone.
         if !self.is_launch_progress(progress) {
             return;
         }
-        let Some(c) = self.worktrees.launch.take() else { return };
+        let Some(c) = self.worktrees.launch.take() else {
+            return;
+        };
         let Some(path) = c.path.clone() else { return };
         self.reconcile_worktrees(&c.project);
         if let Some(op) = self.worktrees.ops.get_mut(progress) {
@@ -561,13 +724,32 @@ impl State {
             body: Some(json!({ "projectPath": root, "worktreePath": path, "force": true })),
             command_id: Some(crate::ids::uuid()),
         };
-        self.worktree_request(request, WorktreeFetch::Remove { project: project.to_owned(), path: path.to_owned() });
+        self.worktree_request(
+            request,
+            WorktreeFetch::Remove {
+                project: project.to_owned(),
+                path: path.to_owned(),
+            },
+        );
     }
 
-    pub(crate) fn launch_worktree_removed(&mut self, project: &str, path: &str, result: Result<Value, HttpError>) {
+    pub(crate) fn launch_worktree_removed(
+        &mut self,
+        project: &str,
+        path: &str,
+        result: Result<Value, HttpError>,
+    ) {
         if let Err(e) = result {
-            log::warn!("[launch] could not remove the worktree of a called-off launch code={}", crate::worktrees::error_code(&e));
-            self.toast_error(&format!("Couldn't remove the unused worktree {path}. Remove it from the worktree list."), "");
+            log::warn!(
+                "[launch] could not remove the worktree of a called-off launch code={}",
+                crate::worktrees::error_code(&e)
+            );
+            self.toast_error(
+                &format!(
+                    "Couldn't remove the unused worktree {path}. Remove it from the worktree list."
+                ),
+                "",
+            );
             return;
         }
         self.reconcile_worktrees(project);
@@ -575,8 +757,16 @@ impl State {
 
     /// A closed chat's worktree card goes with it.
     pub(crate) fn forget_session_card(&mut self, session: &str) {
-        let Some(progress) = self.worktrees.session_cards.remove(session) else { return };
-        if !self.worktrees.session_cards.values().any(|p| *p == progress) && !self.is_launch_progress(&progress) {
+        let Some(progress) = self.worktrees.session_cards.remove(session) else {
+            return;
+        };
+        if !self
+            .worktrees
+            .session_cards
+            .values()
+            .any(|p| *p == progress)
+            && !self.is_launch_progress(&progress)
+        {
             self.worktrees.ops.remove(&progress);
             self.worktrees.collapsed.remove(&progress);
         }
@@ -598,20 +788,29 @@ impl State {
         let id = progress.clone();
         let open = !self.worktrees.collapsed.contains(progress);
         Some(
-            rune::col().w_full().px(4.0).py(4.0).child(ui::chat::worktree_card::card(
-                t,
-                &format!("worktree-card-{session}"),
-                &op.card(),
-                &op.lines,
-                open,
-                move |s: &mut State| s.toggle_worktree_card(&id),
-            )),
+            rune::col()
+                .w_full()
+                .px(4.0)
+                .py(4.0)
+                .child(ui::chat::worktree_card::card(
+                    t,
+                    &format!("worktree-card-{session}"),
+                    &op.card(),
+                    &op.lines,
+                    open,
+                    move |s: &mut State| s.toggle_worktree_card(&id),
+                )),
         )
     }
 
     /// The card in the launcher while its worktree is made, or after making it failed.
     pub(crate) fn launcher_worktree_card(&self, t: &'static Tokens, project: &str) -> Option<El> {
-        let progress = match self.worktrees.launch.as_ref().filter(|c| c.project == project) {
+        let progress = match self
+            .worktrees
+            .launch
+            .as_ref()
+            .filter(|c| c.project == project)
+        {
             Some(c) => &c.progress,
             None => self.worktrees.failed_launch.get(project)?,
         };
@@ -619,14 +818,18 @@ impl State {
         let id = progress.clone();
         let open = !self.worktrees.collapsed.contains(progress);
         Some(
-            rune::col().w_full().px(8.0).pt(6.0).child(ui::chat::worktree_card::card(
-                t,
-                "launcher-worktree-card",
-                &op.card(),
-                &op.lines,
-                open,
-                move |s: &mut State| s.toggle_worktree_card(&id),
-            )),
+            rune::col()
+                .w_full()
+                .px(8.0)
+                .pt(6.0)
+                .child(ui::chat::worktree_card::card(
+                    t,
+                    "launcher-worktree-card",
+                    &op.card(),
+                    &op.lines,
+                    open,
+                    move |s: &mut State| s.toggle_worktree_card(&id),
+                )),
         )
     }
 }

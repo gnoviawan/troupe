@@ -18,7 +18,11 @@ pub const KEY: &str = "close-terminal";
 /// The "Don't ask again" box.
 fn remember(t: &Tokens, checked: bool, phone: bool) -> El {
     // A phone's 44 px touch floor and 15 px text; the desktop's compact row.
-    let (min_h, size, line) = if phone { (44.0, 15.0, 22.0) } else { (24.0, 12.0, 16.0) };
+    let (min_h, size, line) = if phone {
+        (44.0, 15.0, 22.0)
+    } else {
+        (24.0, 12.0, 16.0)
+    };
     row()
         .key("close-terminal-remember")
         .role("checkbox")
@@ -29,13 +33,19 @@ fn remember(t: &Tokens, checked: bool, phone: bool) -> El {
         .min_h(min_h)
         .items_center()
         .child(ui::git::checkbox(t, checked, false))
-        .child(text("Don't ask again when closing terminals").font(sans(size, 400.0, line)).color(t.colors.muted_foreground))
+        .child(
+            text("Don't ask again when closing terminals")
+                .font(sans(size, 400.0, line))
+                .color(t.colors.muted_foreground),
+        )
         .on_press(|s: &mut State| s.terms.close_remember = !s.terms.close_remember)
 }
 
 /// The open confirm, pushed onto `layer`.
 pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
-    let Some(tab) = s.workspace.confirm_terminal.as_deref() else { return };
+    let Some(tab) = s.workspace.confirm_terminal.as_deref() else {
+        return;
+    };
     let terminal = model::workspace::leaves(s.workspace.root())
         .into_iter()
         .flat_map(|leaf| leaf.tabs.iter())
@@ -43,11 +53,15 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
             Tab::Terminal { terminal_id, .. } if t.id() == tab => Some(terminal_id.clone()),
             _ => None,
         });
-    let name = terminal.and_then(|id| s.terms.names.get(&id).cloned()).unwrap_or_else(|| "this terminal".to_owned());
+    let name = terminal
+        .and_then(|id| s.terms.names.get(&id).cloned())
+        .unwrap_or_else(|| "this terminal".to_owned());
     ConfirmDialog::new(
         KEY,
         "Close Terminal",
-        format!("Are you sure you want to close \"{name}\"? Any running processes will be terminated."),
+        format!(
+            "Are you sure you want to close \"{name}\"? Any running processes will be terminated."
+        ),
     )
     .variant(ConfirmVariant::Danger)
     .confirm_label("Close")
@@ -63,7 +77,8 @@ impl State {
     /// Keeps the workspace's terminal confirm in step with `confirmTerminalClose` (on unless
     /// the record says `false`, as its default is `true`).
     pub(crate) fn sync_terminal_close_setting(&mut self) {
-        self.workspace.confirm_terminal_close = self.settings.get("confirmTerminalClose") != &Value::Bool(false);
+        self.workspace.confirm_terminal_close =
+            self.settings.get("confirmTerminalClose") != &Value::Bool(false);
         // The confirm is an overlay, so the phone's Back (`close_top`) and the back stack
         // cancel it; a confirm that went away unanswered (a project switch) takes its box
         // and its overlay with it.

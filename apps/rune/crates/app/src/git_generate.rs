@@ -45,7 +45,10 @@ fn grouped(n: usize) -> String {
 
 /// `error.message`: the model reports failures the way `String(error)` prints them.
 fn message_of(shown: &str) -> &str {
-    ["Error: ", "AcpTransportError: "].iter().find_map(|p| shown.strip_prefix(p)).unwrap_or(shown)
+    ["Error: ", "AcpTransportError: "]
+        .iter()
+        .find_map(|p| shown.strip_prefix(p))
+        .unwrap_or(shown)
 }
 
 /// The files and the diffs as the prompt gets them (`--- BEGIN STAGED FILE ---` sections).
@@ -53,7 +56,9 @@ pub(crate) fn staged_diff(sections: &[(String, String)]) -> String {
     sections
         .iter()
         .filter(|(_, diff)| !diff.trim().is_empty())
-        .map(|(path, diff)| format!("--- BEGIN STAGED FILE: {path} ---\n{diff}\n--- END STAGED FILE: {path} ---"))
+        .map(|(path, diff)| {
+            format!("--- BEGIN STAGED FILE: {path} ---\n{diff}\n--- END STAGED FILE: {path} ---")
+        })
         .collect::<Vec<_>>()
         .join("\n\n")
         .trim()
@@ -65,26 +70,37 @@ impl State {
     pub fn git_has_usable_agent(&self) -> bool {
         let acp = &self.chat.acp;
         acp.selected_agent_config_id.as_deref().is_some_and(|id| {
-            acp.agent_configs.iter().any(|config| config.get("id").and_then(Value::as_str) == Some(id))
+            acp.agent_configs
+                .iter()
+                .any(|config| config.get("id").and_then(Value::as_str) == Some(id))
         })
     }
 
     pub fn git_staged_count(&self) -> usize {
-        self.git_cwd().map_or(0, |cwd| self.git_staged_count_in(&cwd))
+        self.git_cwd()
+            .map_or(0, |cwd| self.git_staged_count_in(&cwd))
     }
 
     pub fn git_staged_count_in(&self, cwd: &str) -> usize {
-        self.git.cache.commit_context(cwd).map_or(0, |c| c.staged_count as usize)
+        self.git
+            .cache
+            .commit_context(cwd)
+            .map_or(0, |c| c.staged_count as usize)
     }
 
     /// `canGenerate` on the panel's working copy.
     pub fn git_can_generate(&self) -> bool {
-        self.git_cwd().is_some_and(|cwd| self.git_can_generate_in(&cwd))
+        self.git_cwd()
+            .is_some_and(|cwd| self.git_can_generate_in(&cwd))
     }
 
     /// `canGenerate`.
     pub fn git_can_generate_in(&self, cwd: &str) -> bool {
-        self.git_staged_count_in(cwd) > 0 && !self.git.generating && !self.git.committing && !self.git.pushing && !self.git.mutating
+        self.git_staged_count_in(cwd) > 0
+            && !self.git.generating
+            && !self.git.committing
+            && !self.git.pushing
+            && !self.git.mutating
     }
 
     /// Whether a commit box on `cwd` is on screen: the panel's, or a Git tab's.
@@ -120,7 +136,10 @@ impl State {
         }
         let cwd = cwd.to_owned();
         if !self.git_has_usable_agent() {
-            self.toast_error("Configure and select an ACP agent before generating a commit message", "");
+            self.toast_error(
+                "Configure and select an ACP agent before generating a commit message",
+                "",
+            );
             return;
         }
         let staged = self.git_staged_count_in(&cwd);
@@ -137,7 +156,13 @@ impl State {
             self.git_generation_failed("Staged files changed. Refresh Git status and retry");
             return;
         }
-        self.git.generation = Some(Generation { token, cwd: cwd.clone(), paths: paths.clone(), waiting: paths.len(), request: None });
+        self.git.generation = Some(Generation {
+            token,
+            cwd: cwd.clone(),
+            paths: paths.clone(),
+            waiting: paths.len(),
+            request: None,
+        });
         for path in paths {
             self.git_generation_read(cwd.clone(), path, token);
         }
@@ -152,7 +177,12 @@ impl State {
 
     /// One staged diff read ended.
     pub(crate) fn git_generation_diff_read(&mut self, token: u64, cwd: &str, path: &str) {
-        let Some(run) = self.git.generation.as_mut().filter(|g| g.token == token && g.request.is_none()) else {
+        let Some(run) = self
+            .git
+            .generation
+            .as_mut()
+            .filter(|g| g.token == token && g.request.is_none())
+        else {
             // A read of a generation already settled: nothing will use it.
             return self.forget_generation_diff(cwd, path);
         };
@@ -165,7 +195,10 @@ impl State {
         let mut sections = Vec::with_capacity(run.paths.len());
         let mut failure: Option<String> = None;
         for path in &run.paths {
-            match (self.git.cache.diff(&run.cwd, path, true), self.git.cache.diff_error(&run.cwd, path, true)) {
+            match (
+                self.git.cache.diff(&run.cwd, path, true),
+                self.git.cache.diff_error(&run.cwd, path, true),
+            ) {
                 (_, Some(error)) => failure = failure.or_else(|| Some(error.to_owned())),
                 (Some(diff), None) => sections.push((path.clone(), diff.to_owned())),
                 (None, None) => failure = failure.or_else(|| Some(CHANGED.to_owned())),
@@ -179,12 +212,16 @@ impl State {
         let mut asked = run.paths.clone();
         latest.sort();
         asked.sort();
-        if !self.git_shows_box(&run.cwd) || self.git.generation_token != run.token || latest != asked {
+        if !self.git_shows_box(&run.cwd)
+            || self.git.generation_token != run.token
+            || latest != asked
+        {
             return self.git_generation_failed(CHANGED);
         }
         let diff = staged_diff(&sections);
         if diff.is_empty() {
-            return self.git_generation_failed("The staged diff is empty. Refresh Git status and retry");
+            return self
+                .git_generation_failed("The staged diff is empty. Refresh Git status and retry");
         }
         let length = diff.encode_utf16().count();
         if length > MAX_DIFF_CHARS {
@@ -204,23 +241,42 @@ impl State {
 
     /// Whether `request` is the generation's one-shot run.
     pub(crate) fn is_generation(&self, request: u64) -> bool {
-        self.git.generation.as_ref().is_some_and(|g| g.request == Some(request))
+        self.git
+            .generation
+            .as_ref()
+            .is_some_and(|g| g.request == Some(request))
     }
 
     /// The agent answered: fill the commit box, unless the repository moved meanwhile.
     pub(crate) fn git_generation_resolved(&mut self, value: &Value) {
-        let Some(run) = self.git.generation.take() else { return };
+        let Some(run) = self.git.generation.take() else {
+            return;
+        };
         self.git.generating = false;
         if !self.git_shows_box(&run.cwd) || self.git.generation_token != run.token {
-            self.toast_error("Repository changed during generation. Generated message was discarded", "");
+            self.toast_error(
+                "Repository changed during generation. Generated message was discarded",
+                "",
+            );
             return;
         }
-        let field = |key: &str| value.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
+        let field = |key: &str| {
+            value
+                .get(key)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
         let (summary, description, _) = self.git_draft_mut(&run.cwd);
         *summary = TextEdit::new(field("summary"));
         *description = TextEdit::new(field("description"));
         log::info!("[git] commit message generated");
-        self.toasts.push(self.now, ToastKind::Success, "Commit message generated", None);
+        self.toasts.push(
+            self.now,
+            ToastKind::Success,
+            "Commit message generated",
+            None,
+        );
     }
 
     /// The run failed: the model's message, as `error.message`.

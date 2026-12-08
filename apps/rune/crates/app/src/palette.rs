@@ -4,12 +4,14 @@
 //! a row's pin toggles it in the shared pinned list. Up and Down move the highlight, Return
 //! runs it, Escape or a press outside closes the palette.
 
-use ui::overlay::ModalSurface;
-use model::settings::palette::{self, Category, ChatCard, Commands, Event, Heading, QuickChat, Row};
+use model::settings::palette::{
+    self, Category, ChatCard, Commands, Event, Heading, QuickChat, Row,
+};
 use model::shortcuts::format_key_for_display;
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, icon, row, text, text_input};
 use serde_json::Value;
 use theme::Tokens;
+use ui::overlay::ModalSurface;
 use ui::type_::sans;
 
 use crate::State;
@@ -44,7 +46,11 @@ struct Early {
 
 impl PaletteUi {
     fn lit(&self, len: usize) -> usize {
-        let at = if self.focus.1 == self.query.text { self.focus.0 } else { 0 };
+        let at = if self.focus.1 == self.query.text {
+            self.focus.0
+        } else {
+            0
+        };
         at.min(len.saturating_sub(1))
     }
 
@@ -53,7 +59,13 @@ impl PaletteUi {
     }
 }
 
-fn command(id: impl Into<String>, category: Category, label: impl Into<String>, description: impl Into<String>, keywords: &[&str]) -> Row {
+fn command(
+    id: impl Into<String>,
+    category: Category,
+    label: impl Into<String>,
+    description: impl Into<String>,
+    keywords: &[&str],
+) -> Row {
     Row {
         id: id.into(),
         category,
@@ -68,7 +80,10 @@ impl State {
     /// `getShortcutLabel`: the binding as the Settings page shows it, or None when unbound.
     pub(crate) fn shortcut_label(&self, id: &str) -> Option<String> {
         let shortcut = self.shortcuts.shortcuts.get(id)?;
-        let key = shortcut.custom_key.as_deref().unwrap_or(&shortcut.default_key);
+        let key = shortcut
+            .custom_key
+            .as_deref()
+            .unwrap_or(&shortcut.default_key);
         Some(format_key_for_display(key, self.shortcuts.platform)).filter(|l| !l.is_empty())
     }
 }
@@ -77,41 +92,140 @@ impl State {
 /// tab and SSH rows are desktop-app only in React and stay out.
 pub(crate) fn rows(s: &State, phone: bool) -> Vec<Row> {
     use Category::{Navigation, Projects, Tools, Workspace};
-    let mut out = vec![command("new-terminal", Workspace, "New Terminal", "Open a new shell in the active pane", &["shell", "console", "pty", "workspace"])];
+    let mut out = vec![command(
+        "new-terminal",
+        Workspace,
+        "New Terminal",
+        "Open a new shell in the active pane",
+        &["shell", "console", "pty", "workspace"],
+    )];
     if let Some(profiles) = s.settings.get("terminalProfiles").as_array() {
         for p in profiles {
-            let field = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
+            let field = |k: &str| {
+                p.get(k)
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned()
+            };
             let (id, name, shell) = (field("id"), field("name"), field("shell"));
-            let args = p.get("args").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
-            let line = std::iter::once(if shell.is_empty() { "Default shell" } else { shell.as_str() }).chain(args).collect::<Vec<_>>().join(" ");
-            let mut row = command(format!("terminal-profile-{id}"), Workspace, format!("New Terminal: {name}"), line, &["profile", "shell", "terminal"]);
+            let args = p
+                .get("args")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str);
+            let line = std::iter::once(if shell.is_empty() {
+                "Default shell"
+            } else {
+                shell.as_str()
+            })
+            .chain(args)
+            .collect::<Vec<_>>()
+            .join(" ");
+            let mut row = command(
+                format!("terminal-profile-{id}"),
+                Workspace,
+                format!("New Terminal: {name}"),
+                line,
+                &["profile", "shell", "terminal"],
+            );
             row.keywords.extend([name, shell]);
             out.push(row);
         }
     }
     if phone {
-        out.push(command("new-project", Workspace, "New Project", "Create a new project workspace", &["project", "create", "new", "workspace", "folder"]));
+        out.push(command(
+            "new-project",
+            Workspace,
+            "New Project",
+            "Create a new project workspace",
+            &["project", "create", "new", "workspace", "folder"],
+        ));
     }
-    let mut chat = command("new-chat", Workspace, "New chat", "Start a new chat in the active pane", &["agent", "ai", "claude", "codex", "prompt", "chat", "new"]);
+    let mut chat = command(
+        "new-chat",
+        Workspace,
+        "New chat",
+        "Start a new chat in the active pane",
+        &["agent", "ai", "claude", "codex", "prompt", "chat", "new"],
+    );
     chat.shortcut = s.shortcut_label("newTerminal");
     out.push(chat);
-    out.push(command("new-quick-chat", Workspace, "New quick chat", "Start a chat that has no project", &["agent", "ai", "chat", "quick", "scratch", "no project", "new"]));
-    out.push(command("launch-agent", Workspace, "Launch Agent", "Open a CLI agent's TUI in the active pane", &["agent", "ai", "claude", "codex", "gemini", "cursor", "opencode", "cli"]));
-    out.push(command("save-snapshot", Workspace, "Save Workspace Snapshot", "Capture the current workspace layout", &["snapshot", "checkpoint", "layout", "save"]));
+    out.push(command(
+        "new-quick-chat",
+        Workspace,
+        "New quick chat",
+        "Start a chat that has no project",
+        &[
+            "agent",
+            "ai",
+            "chat",
+            "quick",
+            "scratch",
+            "no project",
+            "new",
+        ],
+    ));
+    out.push(command(
+        "launch-agent",
+        Workspace,
+        "Launch Agent",
+        "Open a CLI agent's TUI in the active pane",
+        &[
+            "agent", "ai", "claude", "codex", "gemini", "cursor", "opencode", "cli",
+        ],
+    ));
+    out.push(command(
+        "save-snapshot",
+        Workspace,
+        "Save Workspace Snapshot",
+        "Capture the current workspace layout",
+        &["snapshot", "checkpoint", "layout", "save"],
+    ));
     if !phone {
-        out.push(command("open-canvas", Workspace, "Open Canvas", "Open the project's .figcraft design document as a canvas tab", &["canvas", "figcraft", "design", "drawing", "vector"]));
+        out.push(command(
+            "open-canvas",
+            Workspace,
+            "Open Canvas",
+            "Open the project's .figcraft design document as a canvas tab",
+            &["canvas", "figcraft", "design", "drawing", "vector"],
+        ));
     }
-    let mut browser = command("new-browser-tab", Workspace, "New Browser Tab", "Open a browser tab in the active pane", &["browser", "web", "preview", "url", "tab"]);
+    let mut browser = command(
+        "new-browser-tab",
+        Workspace,
+        "New Browser Tab",
+        "Open a browser tab in the active pane",
+        &["browser", "web", "preview", "url", "tab"],
+    );
     browser.shortcut = s.shortcut_label("newBrowserTab");
     out.push(browser);
-    out.push(command("open-project-settings", Navigation, "Project Settings", "Configure the active project workspace", &["settings", "project", "configure", "config"]));
-    out.push(command("open-app-preferences", Navigation, "App Preferences", "Open global application preferences", &["preferences", "prefs", "settings", "app", "global"]));
+    out.push(command(
+        "open-project-settings",
+        Navigation,
+        "Project Settings",
+        "Configure the active project workspace",
+        &["settings", "project", "configure", "config"],
+    ));
+    out.push(command(
+        "open-app-preferences",
+        Navigation,
+        "App Preferences",
+        "Open global application preferences",
+        &["preferences", "prefs", "settings", "app", "global"],
+    ));
     out.push(command(
         "open-comu-preferences",
         Navigation,
         "Computer Use Settings",
         "Configure Troupe Comu allowed apps, cursor, and system permissions",
-        &["comu", "computer use", "desktop", "permissions", "accessibility"],
+        &[
+            "comu",
+            "computer use",
+            "desktop",
+            "permissions",
+            "accessibility",
+        ],
     ));
     for (index, p) in s.projects.store.projects.iter().enumerate() {
         let mut keywords = vec!["project".to_owned(), "switch".to_owned(), p.name.clone()];
@@ -120,26 +234,88 @@ pub(crate) fn rows(s: &State, phone: bool) -> Vec<Row> {
             id: format!("project-{}", p.id),
             category: Projects,
             label: p.name.clone(),
-            description: Some(p.path.clone().unwrap_or_else(|| "Switch active workspace project".to_owned())),
+            description: Some(
+                p.path
+                    .clone()
+                    .unwrap_or_else(|| "Switch active workspace project".to_owned()),
+            ),
             keywords: keywords.into_iter().filter(|k| !k.is_empty()).collect(),
-            shortcut: (index < 9).then(|| s.shortcut_label(&format!("project-{}", index + 1))).flatten(),
+            shortcut: (index < 9)
+                .then(|| s.shortcut_label(&format!("project-{}", index + 1)))
+                .flatten(),
         });
     }
     if s.active_project().is_some() {
-        let mut history = command("open-command-history", Tools, "Command History", "Review and reuse recent terminal commands", &["history", "recent", "terminal", "commands", "shell"]);
+        let mut history = command(
+            "open-command-history",
+            Tools,
+            "Command History",
+            "Review and reuse recent terminal commands",
+            &["history", "recent", "terminal", "commands", "shell"],
+        );
         history.shortcut = s.shortcut_label("commandHistory");
         out.push(history);
     }
-    let mut themes = command("change-color-theme", Tools, "Change Color Theme", "Preview and apply a UI color theme", &["theme", "color", "appearance", "palette", "dark", "dracula", "nord"]);
+    let mut themes = command(
+        "change-color-theme",
+        Tools,
+        "Change Color Theme",
+        "Preview and apply a UI color theme",
+        &[
+            "theme",
+            "color",
+            "appearance",
+            "palette",
+            "dark",
+            "dracula",
+            "nord",
+        ],
+    );
     themes.shortcut = s.shortcut_label("colorThemePicker");
     out.push(themes);
     if !phone {
-        out.push(command("open-shortcut-menu", Tools, "Open Shortcut Menu", "View and edit common keyboard shortcuts", &["keyboard", "shortcuts", "hotkeys", "keys"]));
+        out.push(command(
+            "open-shortcut-menu",
+            Tools,
+            "Open Shortcut Menu",
+            "View and edit common keyboard shortcuts",
+            &["keyboard", "shortcuts", "hotkeys", "keys"],
+        ));
     }
-    out.push(command("report-bug", Tools, "Report a Bug", "File a GitHub issue with diagnostics and screenshots", &["bug", "report", "issue", "github", "feedback", "diagnostics"]));
+    out.push(command(
+        "report-bug",
+        Tools,
+        "Report a Bug",
+        "File a GitHub issue with diagnostics and screenshots",
+        &[
+            "bug",
+            "report",
+            "issue",
+            "github",
+            "feedback",
+            "diagnostics",
+        ],
+    ));
     if crate::client_switch::OFFERED {
-        let (id, label) = (crate::client_switch::PALETTE_ID, crate::client_switch::LABEL);
-        out.push(command(id, Navigation, label, "Open the classic client on this device", &["classic", "react", "rune", "switch", "client", "experimental", "old"]));
+        let (id, label) = (
+            crate::client_switch::PALETTE_ID,
+            crate::client_switch::LABEL,
+        );
+        out.push(command(
+            id,
+            Navigation,
+            label,
+            "Open the classic client on this device",
+            &[
+                "classic",
+                "react",
+                "rune",
+                "switch",
+                "client",
+                "experimental",
+                "old",
+            ],
+        ));
     }
     out
 }
@@ -181,9 +357,18 @@ fn chat_rows(s: &State) -> Vec<(Heading, Row)> {
                 .filter(|c| !c.discovered)
                 .map(|c| ChatCard {
                     id: c.session_id.clone(),
-                    title: if c.title.is_empty() { UNTITLED.to_owned() } else { c.title.clone() },
-                    agent_name: s.shown_agent_name(&crate::composer::Host::Chat(c.session_id.clone())),
-                    index_model: c.model_name.clone().filter(|m| !m.is_empty()).or_else(|| c.model_id.clone()),
+                    title: if c.title.is_empty() {
+                        UNTITLED.to_owned()
+                    } else {
+                        c.title.clone()
+                    },
+                    agent_name: s
+                        .shown_agent_name(&crate::composer::Host::Chat(c.session_id.clone())),
+                    index_model: c
+                        .model_name
+                        .clone()
+                        .filter(|m| !m.is_empty())
+                        .or_else(|| c.model_id.clone()),
                     branch: match (git, &c.worktree_path) {
                         (false, _) => String::new(),
                         (true, Some(_)) => c.worktree_branch.clone().unwrap_or_default(),
@@ -200,7 +385,11 @@ fn chat_rows(s: &State) -> Vec<(Heading, Row)> {
         .filter(|c| c.is_quick())
         .map(|c| QuickChat {
             id: c.session_id.clone(),
-            title: if c.title.is_empty() { UNTITLED.to_owned() } else { c.title.clone() },
+            title: if c.title.is_empty() {
+                UNTITLED.to_owned()
+            } else {
+                c.title.clone()
+            },
             created_at: c.created_at,
         })
         .collect();
@@ -214,17 +403,37 @@ fn chat_rows(s: &State) -> Vec<(Heading, Row)> {
         shortcut: None,
     };
     let meta = |c: &ChatCard| {
-        let started_by = s
-            .chat_started_by(&c.id)
-            .or_else(|| s.chats.get(&c.id).and_then(|chat| chat.started_by.as_deref()).and_then(|parent| s.started_by_parent(parent)));
-        [c.agent_name.as_deref(), (!c.branch.is_empty()).then_some(c.branch.as_str()), started_by.as_deref()]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(" · ")
+        let started_by = s.chat_started_by(&c.id).or_else(|| {
+            s.chats
+                .get(&c.id)
+                .and_then(|chat| chat.started_by.as_deref())
+                .and_then(|parent| s.started_by_parent(parent))
+        });
+        [
+            c.agent_name.as_deref(),
+            (!c.branch.is_empty()).then_some(c.branch.as_str()),
+            started_by.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ")
     };
-    let mut out: Vec<(Heading, Row)> = chats.into_iter().map(|c| (Heading::Chats, row(format!("{CHAT}{}", c.id), &c.title, &meta(c)))).collect();
-    out.extend(quick.into_iter().map(|q| (Heading::QuickChats, row(format!("{QUICK_CHAT}{}", q.id), &q.title, "Quick chat"))));
+    let mut out: Vec<(Heading, Row)> = chats
+        .into_iter()
+        .map(|c| {
+            (
+                Heading::Chats,
+                row(format!("{CHAT}{}", c.id), &c.title, &meta(c)),
+            )
+        })
+        .collect();
+    out.extend(quick.into_iter().map(|q| {
+        (
+            Heading::QuickChats,
+            row(format!("{QUICK_CHAT}{}", q.id), &q.title, "Quick chat"),
+        )
+    }));
     out
 }
 
@@ -252,34 +461,68 @@ fn glyph(id: &str) -> &'static rune::Icon {
 fn item(s: &State, t: &'static Tokens, heading: Heading, r: &Row, index: usize, lit: bool) -> El {
     let c = &t.colors;
     let pinned = s.palette.lists.pinned_command_ids.contains(&r.id);
-    let project = r.id.strip_prefix("project-").and_then(|id| s.projects.store.projects.iter().find(|p| p.id == id));
-    let agent_command = matches!(r.id.as_str(), "new-chat" | "new-quick-chat" | "launch-agent");
+    let project =
+        r.id.strip_prefix("project-")
+            .and_then(|id| s.projects.store.projects.iter().find(|p| p.id == id));
+    let agent_command = matches!(
+        r.id.as_str(),
+        "new-chat" | "new-quick-chat" | "launch-agent"
+    );
     let first_agent = agent_command.then(|| s.composer.agents.first()).flatten();
     let badge = match (project, first_agent) {
         (Some(p), _) => crate::project_icons::view(s, t, p, 16.0),
-        (None, Some(agent)) => crate::agent_icons::view(s, t, &crate::agent_icons::config_data(agent), 16.0),
-        (None, None) => icon(glyph(&r.id), 16.0).color(if lit { c.foreground } else { c.muted_foreground }),
+        (None, Some(agent)) => {
+            crate::agent_icons::view(s, t, &crate::agent_icons::config_data(agent), 16.0)
+        }
+        (None, None) => icon(glyph(&r.id), 16.0).color(if lit {
+            c.foreground
+        } else {
+            c.muted_foreground
+        }),
     };
     if matches!(heading, Heading::Chats | Heading::QuickChats) {
         return chat_item(s, t, r, index, lit);
     }
-    let mut words = col().min_w(0.0).shrink().child(text(r.label.clone()).font(sans(12.0, 500.0, 20.0)).color(c.foreground).truncate());
+    let mut words = col().min_w(0.0).shrink().child(
+        text(r.label.clone())
+            .font(sans(12.0, 500.0, 20.0))
+            .color(c.foreground)
+            .truncate(),
+    );
     if let Some(d) = &r.description {
-        words = words.child(text(d.clone()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).truncate());
+        words = words.child(
+            text(d.clone())
+                .font(sans(12.0, 400.0, 16.0))
+                .color(c.muted_foreground)
+                .truncate(),
+        );
     }
     let left = row()
         .min_w(0.0)
         .shrink()
         .gap(10.0)
         .items_center()
-        .child(row().size(28.0, 28.0).center().radius(6.0).border(1.0, c.border).fill(c.foreground.alpha(0.03)).a11y_hidden().child(badge))
+        .child(
+            row()
+                .size(28.0, 28.0)
+                .center()
+                .radius(6.0)
+                .border(1.0, c.border)
+                .fill(c.foreground.alpha(0.03))
+                .a11y_hidden()
+                .child(badge),
+        )
         .child(words);
     let mut right = row().gap(6.0).items_center();
     if let Some(sc) = &r.shortcut {
         right = right.child(row().a11y_hidden().child(ui::kbd(t, sc.clone())));
     }
     let pin_id = r.id.clone();
-    let label = if pinned { format!("Unpin {}", r.label) } else { format!("Pin {}", r.label) };
+    let label = if pinned {
+        format!("Unpin {}", r.label)
+    } else {
+        format!("Pin {}", r.label)
+    };
     let pin_icon = theme::icons::named("Pin").expect("bundled icon");
     // Touch has no hover: the pin shows on every row of the phone palette.
     let show_pin = pinned || lit || s.palette.phone;
@@ -293,7 +536,11 @@ fn item(s: &State, t: &'static Tokens, heading: Heading, r: &Row, index: usize, 
             .radius(6.0)
             .hover(c.foreground.alpha(0.06))
             .opacity(if show_pin { 1.0 } else { 0.0 })
-            .child(icon(pin_icon, 13.0).color(if pinned || lit { c.foreground } else { c.muted_foreground }))
+            .child(icon(pin_icon, 13.0).color(if pinned || lit {
+                c.foreground
+            } else {
+                c.muted_foreground
+            }))
             .on_press(move |s: &mut State| s.toggle_pinned(&pin_id)),
     );
     let run_id = r.id.clone();
@@ -331,7 +578,10 @@ fn item(s: &State, t: &'static Tokens, heading: Heading, r: &Row, index: usize, 
 /// Picking it opens the chat; it is not a command, so it has no pin and no recent entry.
 fn chat_item(s: &State, t: &'static Tokens, r: &Row, index: usize, lit: bool) -> El {
     let c = &t.colors;
-    let session = r.id.strip_prefix(CHAT).or_else(|| r.id.strip_prefix(QUICK_CHAT)).unwrap_or_default();
+    let session =
+        r.id.strip_prefix(CHAT)
+            .or_else(|| r.id.strip_prefix(QUICK_CHAT))
+            .unwrap_or_default();
     let agent = match s.chats.get(session) {
         Some(chat) => crate::rail_live_view::chat_icon(s, t, chat, c.popover, 14.0, false),
         None => {
@@ -339,9 +589,19 @@ fn chat_item(s: &State, t: &'static Tokens, r: &Row, index: usize, lit: bool) ->
             crate::agent_icons::view(s, t, &data, 14.0)
         }
     };
-    let mut words = col().min_w(0.0).shrink().child(text(r.label.clone()).font(sans(12.0, 500.0, 20.0)).color(c.foreground).truncate());
+    let mut words = col().min_w(0.0).shrink().child(
+        text(r.label.clone())
+            .font(sans(12.0, 500.0, 20.0))
+            .color(c.foreground)
+            .truncate(),
+    );
     if let Some(d) = &r.description {
-        words = words.child(text(d.clone()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).truncate());
+        words = words.child(
+            text(d.clone())
+                .font(sans(12.0, 400.0, 16.0))
+                .color(c.muted_foreground)
+                .truncate(),
+        );
     }
     let run_id = r.id.clone();
     let mut e = row()
@@ -355,7 +615,16 @@ fn chat_item(s: &State, t: &'static Tokens, r: &Row, index: usize, lit: bool) ->
         .gap(10.0)
         .items_center()
         .radius(8.0)
-        .child(row().size(28.0, 28.0).center().radius(6.0).border(1.0, c.border).fill(c.foreground.alpha(0.03)).a11y_hidden().child(agent))
+        .child(
+            row()
+                .size(28.0, 28.0)
+                .center()
+                .radius(6.0)
+                .border(1.0, c.border)
+                .fill(c.foreground.alpha(0.03))
+                .a11y_hidden()
+                .child(agent),
+        )
         .child(words)
         .on_hover_change(move |s: &mut State, on: bool, _tx: &mut Tx| {
             if on {
@@ -370,11 +639,11 @@ fn chat_item(s: &State, t: &'static Tokens, r: &Row, index: usize, lit: bool) ->
 }
 
 fn hint(t: &Tokens, keys: &str, label: &str) -> El {
-    row()
-        .gap(6.0)
-        .items_center()
-        .child(ui::kbd(t, keys))
-        .child(text(label.to_owned()).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground))
+    row().gap(6.0).items_center().child(ui::kbd(t, keys)).child(
+        text(label.to_owned())
+            .font(sans(12.0, 400.0, 16.0))
+            .color(t.colors.muted_foreground),
+    )
 }
 
 pub fn build(s: &State, t: &'static Tokens, phone: bool, window: (f32, f32), layer: &mut Vec<El>) {
@@ -420,7 +689,12 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, window: (f32, f32), lay
         .items_center()
         .gap(8.0)
         .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
-        .child(icon(search, 16.0).color(c.foreground).opacity(0.5).a11y_hidden())
+        .child(
+            icon(search, 16.0)
+                .color(c.foreground)
+                .opacity(0.5)
+                .a11y_hidden(),
+        )
         .child(field);
     if phone {
         let x = theme::icons::named("X").expect("bundled icon");
@@ -436,9 +710,22 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, window: (f32, f32), lay
                 .on_press(|s: &mut State| s.close(KEY)),
         );
     }
-    let mut list = col().key("palette-list").role("listbox").label("Commands").w_full().px(4.0).py(4.0).items_stretch();
+    let mut list = col()
+        .key("palette-list")
+        .role("listbox")
+        .label("Commands")
+        .w_full()
+        .px(4.0)
+        .py(4.0)
+        .items_stretch();
     if shown.is_empty() {
-        list = list.child(row().key("empty").w_full().py(24.0).center().child(text("No commands found.").font(sans(14.0, 400.0, 20.0)).color(c.foreground)));
+        list = list.child(
+            row().key("empty").w_full().py(24.0).center().child(
+                text("No commands found.")
+                    .font(sans(14.0, 400.0, 20.0))
+                    .color(c.foreground),
+            ),
+        );
     }
     let mut heading = None;
     let mut group = col();
@@ -453,7 +740,13 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, window: (f32, f32), lay
                 .role("group")
                 .label(h.label())
                 .items_stretch()
-                .child(row().px(10.0).pt(8.0).pb(4.0).child(text(h.label()).font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground)));
+                .child(
+                    row().px(10.0).pt(8.0).pb(4.0).child(
+                        text(h.label())
+                            .font(sans(12.0, 500.0, 16.0))
+                            .color(c.muted_foreground),
+                    ),
+                );
         }
         group = group.child(item(s, t, *h, r, i, i == lit));
     }
@@ -470,7 +763,16 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, window: (f32, f32), lay
         .fill(c.popover)
         .border(1.0, c.border)
         .child(band)
-        .child(col().key("palette-scroll").w_full().max_h(window.1 * 0.52).child(list).scroll(rune::ScrollSpec { stick_bottom: false }));
+        .child(
+            col()
+                .key("palette-scroll")
+                .w_full()
+                .max_h(window.1 * 0.52)
+                .child(list)
+                .scroll(rune::ScrollSpec {
+                    stick_bottom: false,
+                }),
+        );
     if !phone {
         card = card.max_w(576.0).child(
             row()
@@ -487,10 +789,28 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, window: (f32, f32), lay
                 .child(hint(t, "Esc", "Close")),
         );
     }
-    let card = ui::paint::shadows(card, &t.shadows.elevation_2xl).modal_surface(true, |s: &mut State| s.close(KEY));
-    layer.push(el().key("palette-scrim").absolute(0.0, 0.0).w_full().h_full().fill(c.overlay.alpha(0.4)).backdrop_blur(4.0).a11y_hidden());
-    let placed = col().key("palette-layer").absolute(0.0, 0.0).w_full().h_full().items_center();
-    layer.push(if phone { placed.justify_end().px(12.0).pb(32.0).child(card) } else { placed.pt(window.1 * 0.07).child(card) });
+    let card = ui::paint::shadows(card, &t.shadows.elevation_2xl)
+        .modal_surface(true, |s: &mut State| s.close(KEY));
+    layer.push(
+        el().key("palette-scrim")
+            .absolute(0.0, 0.0)
+            .w_full()
+            .h_full()
+            .fill(c.overlay.alpha(0.4))
+            .backdrop_blur(4.0)
+            .a11y_hidden(),
+    );
+    let placed = col()
+        .key("palette-layer")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .items_center();
+    layer.push(if phone {
+        placed.justify_end().px(12.0).pb(32.0).child(card)
+    } else {
+        placed.pt(window.1 * 0.07).child(card)
+    });
 }
 
 impl State {
@@ -510,7 +830,9 @@ impl State {
         }
         let at = self.palette.lit(shown.len());
         match step {
-            Some(d) => self.palette.set_lit((at as isize + d).clamp(0, shown.len() as isize - 1) as usize),
+            Some(d) => self
+                .palette
+                .set_lit((at as isize + d).clamp(0, shown.len() as isize - 1) as usize),
             None => {
                 let id = shown[at].1.id.clone();
                 self.run_command(&id);
@@ -520,14 +842,19 @@ impl State {
 
     /// `executeCommand`: remember it, close the palette, then run it.
     pub(crate) fn run_command(&mut self, id: &str) {
-        if let Some(chat) = id.strip_prefix(CHAT).or_else(|| id.strip_prefix(QUICK_CHAT)) {
+        if let Some(chat) = id
+            .strip_prefix(CHAT)
+            .or_else(|| id.strip_prefix(QUICK_CHAT))
+        {
             log::info!("[palette] open chat {chat}");
             self.close(KEY);
             self.open_chat(chat);
             return;
         }
         log::info!("[palette] run {id}");
-        self.palette.lists.step(Event::AddRecentCommand(id.to_owned()));
+        self.palette
+            .lists
+            .step(Event::AddRecentCommand(id.to_owned()));
         if self.palette.recent_ready {
             self.write_recent();
         } else {
@@ -560,7 +887,10 @@ impl State {
                 if let Some(project) = id.strip_prefix("project-") {
                     self.select_project(project);
                 } else {
-                    let label = rows(self, self.palette.phone).into_iter().find(|r| r.id == id).map(|r| r.label);
+                    let label = rows(self, self.palette.phone)
+                        .into_iter()
+                        .find(|r| r.id == id)
+                        .map(|r| r.label);
                     later(self, &label.unwrap_or_else(|| id.to_owned()));
                 }
             }
@@ -599,7 +929,9 @@ impl State {
     /// `settings/recent-commands` was read (None when it is empty): the saved list, with the
     /// runs made before the read added on top and written back.
     pub(crate) fn recent_commands_loaded(&mut self, value: Option<Value>) {
-        let saved = value.and_then(|v| serde_json::from_value::<Vec<String>>(v).ok()).unwrap_or_default();
+        let saved = value
+            .and_then(|v| serde_json::from_value::<Vec<String>>(v).ok())
+            .unwrap_or_default();
         self.palette.lists.step(Event::SetRecentCommands(saved));
         let early = std::mem::take(&mut self.palette.early.runs);
         for id in &early {
@@ -614,14 +946,18 @@ impl State {
     /// The recent list could not be read: runs stay on this screen and nothing is written,
     /// so the saved list survives.
     pub(crate) fn recent_commands_unread(&mut self, code: &str) {
-        log::warn!("[palette] reading the recent commands failed: {code}; runs are not saved on this link");
+        log::warn!(
+            "[palette] reading the recent commands failed: {code}; runs are not saved on this link"
+        );
         self.palette.early.runs.clear();
     }
 
     /// `settings/pinned-commands` was read (None when it is empty): the saved list, with the
     /// pins toggled before the read replayed on top and written back.
     pub(crate) fn pinned_commands_loaded(&mut self, value: Option<Value>) {
-        let saved = value.and_then(|v| serde_json::from_value::<Vec<String>>(v).ok()).unwrap_or_default();
+        let saved = value
+            .and_then(|v| serde_json::from_value::<Vec<String>>(v).ok())
+            .unwrap_or_default();
         self.palette.lists.step(Event::SetPinned(saved));
         let early = std::mem::take(&mut self.palette.early.pins);
         for id in &early {
@@ -635,7 +971,9 @@ impl State {
 
     /// The pinned list could not be read: it is never written on this link.
     pub(crate) fn pinned_commands_unread(&mut self, code: &str) {
-        log::warn!("[palette] reading the pinned commands failed: {code}; pins are not saved on this link");
+        log::warn!(
+            "[palette] reading the pinned commands failed: {code}; pins are not saved on this link"
+        );
         self.palette.early.pins.clear();
     }
 

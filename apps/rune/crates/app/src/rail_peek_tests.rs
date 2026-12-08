@@ -4,7 +4,8 @@ use model::rail_peek::Target;
 use crate::State;
 
 fn project(id: &str) -> Project {
-    serde_json::from_value(serde_json::json!({ "id": id, "name": id, "color": "blue" })).expect("a project")
+    serde_json::from_value(serde_json::json!({ "id": id, "name": id, "color": "blue" }))
+        .expect("a project")
 }
 
 /// A collapsed rail with project `p` open.

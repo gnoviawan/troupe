@@ -20,8 +20,14 @@ fn spawned(s: &mut State, call: u64, id: &str) {
 /// A phone showing project `p-a` with terminal `pty-1` on screen.
 fn phone() -> Runtime<State> {
     let mut s = crate::tests::showing_alpha();
-    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
-    s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.apply(client::ws::Output::Reply {
+        call: 7,
+        result: Ok(None),
+    });
+    s.apply(client::ws::Output::Reply {
+        call: 8,
+        result: Ok(None),
+    });
     spawned(&mut s, 41, "pty-1");
     s.terms.names.insert("pty-1".into(), "build".into());
     let mut rt = Runtime::new(s, crate::view, (390.0, 844.0), rune::Env::new(true, 1.0));
@@ -39,39 +45,70 @@ fn sheet() -> Runtime<State> {
 }
 
 fn label(rt: &Runtime<State>, key: &str) -> Option<String> {
-    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).and_then(|e| e.label)
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+        .and_then(|e| e.label)
 }
 
 fn texts(rt: &Runtime<State>) -> Vec<String> {
-    rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect()
+    rt.elements()
+        .into_iter()
+        .filter(|e| !e.exiting)
+        .filter_map(|e| e.text)
+        .collect()
 }
 
 fn typed(rt: &mut Runtime<State>, words: &str) {
-    rt.key(KeyEvent { key: Key::Command('a'), mods: Mods::default() });
+    rt.key(KeyEvent {
+        key: Key::Command('a'),
+        mods: Mods::default(),
+    });
     for ch in words.chars() {
-        rt.key(KeyEvent { key: Key::Text(ch.to_string()), mods: Mods::default() });
+        rt.key(KeyEvent {
+            key: Key::Text(ch.to_string()),
+            mods: Mods::default(),
+        });
     }
 }
 
 fn key(rt: &mut Runtime<State>, key: Key) {
-    rt.key(KeyEvent { key, mods: Mods::default() });
+    rt.key(KeyEvent {
+        key,
+        mods: Mods::default(),
+    });
     rt.frame(0.6);
 }
 
 #[test]
 fn over_a_terminal_the_header_opens_terminal_actions_not_more() {
     let mut rt = phone();
-    assert_eq!(label(&rt, "phone-more-button").as_deref(), Some("Terminal actions"));
+    assert_eq!(
+        label(&rt, "phone-more-button").as_deref(),
+        Some("Terminal actions")
+    );
     tap(&mut rt, "phone-more-button");
-    assert!(rt.state.overlays.is_open(TERMINAL_SHEET), "the terminal sheet opens");
-    assert!(!rt.state.overlays.is_open(crate::phone::MORE), "not the header More sheet");
+    assert!(
+        rt.state.overlays.is_open(TERMINAL_SHEET),
+        "the terminal sheet opens"
+    );
+    assert!(
+        !rt.state.overlays.is_open(crate::phone::MORE),
+        "not the header More sheet"
+    );
 }
 
 #[test]
 fn away_from_a_terminal_the_header_button_is_more() {
     let mut s = crate::tests::showing_alpha();
-    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
-    s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.apply(client::ws::Output::Reply {
+        call: 7,
+        result: Ok(None),
+    });
+    s.apply(client::ws::Output::Reply {
+        call: 8,
+        result: Ok(None),
+    });
     let mut rt = crate::tests::runtime_with(s, (390.0, 844.0));
     assert_eq!(label(&rt, "phone-more-button").as_deref(), Some("More"));
     tap(&mut rt, "phone-more-button");
@@ -83,8 +120,14 @@ fn away_from_a_terminal_the_header_button_is_more() {
 fn the_sheet_lists_the_terminal_rows_in_reacts_order() {
     let rt = sheet();
     let shown = texts(&rt);
-    assert!(shown.iter().any(|t| t == "build"), "the title is the terminal's name");
-    assert!(!present(&rt, "terminal-sheet-exit-code"), "no exit code before a command has exited");
+    assert!(
+        shown.iter().any(|t| t == "build"),
+        "the title is the terminal's name"
+    );
+    assert!(
+        !present(&rt, "terminal-sheet-exit-code"),
+        "no exit code before a command has exited"
+    );
     let order = [
         "terminal-sheet-rename-row",
         "terminal-sheet-restart",
@@ -97,10 +140,22 @@ fn the_sheet_lists_the_terminal_rows_in_reacts_order() {
         "terminal-sheet-divider",
         "terminal-sheet-close",
     ];
-    let ys: Vec<f32> = order.iter().map(|k| rt.find(k).unwrap_or_else(|| panic!("no {k}")).1).collect();
-    assert!(ys.windows(2).all(|w| w[0] < w[1]), "rows top to bottom: {ys:?}");
-    assert_eq!(label(&rt, "terminal-sheet-close").as_deref(), Some("Close terminal"));
-    assert!(!shown.iter().any(|t| t == "New terminal"), "the header ✎ already is New terminal");
+    let ys: Vec<f32> = order
+        .iter()
+        .map(|k| rt.find(k).unwrap_or_else(|| panic!("no {k}")).1)
+        .collect();
+    assert!(
+        ys.windows(2).all(|w| w[0] < w[1]),
+        "rows top to bottom: {ys:?}"
+    );
+    assert_eq!(
+        label(&rt, "terminal-sheet-close").as_deref(),
+        Some("Close terminal")
+    );
+    assert!(
+        !shown.iter().any(|t| t == "New terminal"),
+        "the header ✎ already is New terminal"
+    );
 }
 
 #[test]
@@ -119,12 +174,28 @@ fn the_last_exit_code_shows_once_a_command_has_exited() {
 fn restart_starts_a_fresh_shell_and_closes_the_sheet() {
     let mut rt = sheet();
     let spawns = |rt: &Runtime<State>| {
-        rt.state.terms.sent.iter().filter(|c| matches!(c, Command::Call { kind: WebTerminalRequestType::Spawn, .. })).count()
+        rt.state
+            .terms
+            .sent
+            .iter()
+            .filter(|c| {
+                matches!(
+                    c,
+                    Command::Call {
+                        kind: WebTerminalRequestType::Spawn,
+                        ..
+                    }
+                )
+            })
+            .count()
     };
     let before = spawns(&rt);
     tap(&mut rt, "terminal-sheet-restart");
     assert_eq!(spawns(&rt), before + 1, "a new shell is asked for");
-    assert!(rt.state.terms.restarts.values().any(|old| old == "pty-1"), "to take pty-1's place");
+    assert!(
+        rt.state.terms.restarts.values().any(|old| old == "pty-1"),
+        "to take pty-1's place"
+    );
     assert!(!rt.state.overlays.is_open(TERMINAL_SHEET));
 }
 
@@ -140,11 +211,18 @@ fn command_history_opens_its_modal() {
 fn rename_saves_on_return_and_closes_the_sheet() {
     let mut rt = sheet();
     tap(&mut rt, "terminal-sheet-rename-row");
-    assert!(present(&rt, RENAME_FIELD), "the field takes the row's place");
+    assert!(
+        present(&rt, RENAME_FIELD),
+        "the field takes the row's place"
+    );
     assert_eq!(label(&rt, RENAME_FIELD).as_deref(), Some("Rename build"));
     typed(&mut rt, "  server  ");
     key(&mut rt, Key::Enter);
-    assert_eq!(rt.state.terms.names.get("pty-1").map(String::as_str), Some("server"), "trimmed");
+    assert_eq!(
+        rt.state.terms.names.get("pty-1").map(String::as_str),
+        Some("server"),
+        "trimmed"
+    );
     assert!(!rt.state.overlays.is_open(TERMINAL_SHEET));
 }
 
@@ -154,8 +232,14 @@ fn a_blank_rename_keeps_the_sheet_open_and_the_name() {
     tap(&mut rt, "terminal-sheet-rename-row");
     typed(&mut rt, "   ");
     key(&mut rt, Key::Enter);
-    assert_eq!(rt.state.terms.names.get("pty-1").map(String::as_str), Some("build"));
-    assert!(rt.state.overlays.is_open(TERMINAL_SHEET), "blank keeps the sheet open");
+    assert_eq!(
+        rt.state.terms.names.get("pty-1").map(String::as_str),
+        Some("build")
+    );
+    assert!(
+        rt.state.overlays.is_open(TERMINAL_SHEET),
+        "blank keeps the sheet open"
+    );
     assert!(!present(&rt, RENAME_FIELD), "and the row comes back");
     assert!(present(&rt, "terminal-sheet-rename-row"));
 }
@@ -166,7 +250,10 @@ fn escape_drops_the_rename_and_closes_the_sheet() {
     tap(&mut rt, "terminal-sheet-rename-row");
     typed(&mut rt, "nope");
     key(&mut rt, Key::Escape);
-    assert_eq!(rt.state.terms.names.get("pty-1").map(String::as_str), Some("build"));
+    assert_eq!(
+        rt.state.terms.names.get("pty-1").map(String::as_str),
+        Some("build")
+    );
     assert!(!rt.state.overlays.is_open(TERMINAL_SHEET));
     assert!(rt.state.phone.terminal_rename.is_none());
 }
@@ -178,7 +265,11 @@ fn closing_the_sheet_or_choosing_a_row_keeps_an_open_rename() {
     typed(&mut rt, "one");
     rt.frame(0.4);
     rt.update_if(|s, _| s.close_top());
-    assert_eq!(rt.state.terms.names.get("pty-1").map(String::as_str), Some("one"), "back closes the sheet as a blur would");
+    assert_eq!(
+        rt.state.terms.names.get("pty-1").map(String::as_str),
+        Some("one"),
+        "back closes the sheet as a blur would"
+    );
     rt.frame(0.6);
     tap(&mut rt, "phone-more-button");
     rt.frame(0.9);
@@ -186,7 +277,11 @@ fn closing_the_sheet_or_choosing_a_row_keeps_an_open_rename() {
     typed(&mut rt, "two");
     rt.frame(1.0);
     tap(&mut rt, "terminal-sheet-palette");
-    assert_eq!(rt.state.terms.names.get("pty-1").map(String::as_str), Some("two"), "another row's tap keeps it too");
+    assert_eq!(
+        rt.state.terms.names.get("pty-1").map(String::as_str),
+        Some("two"),
+        "another row's tap keeps it too"
+    );
 }
 
 #[test]
@@ -194,13 +289,19 @@ fn close_terminal_goes_through_the_close_confirm() {
     let mut rt = sheet();
     tap(&mut rt, "terminal-sheet-close");
     assert!(!rt.state.overlays.is_open(TERMINAL_SHEET));
-    assert!(present(&rt, "close-terminal-dialog"), "confirmTerminalClose is on by default: Close Terminal asks");
+    assert!(
+        present(&rt, "close-terminal-dialog"),
+        "confirmTerminalClose is on by default: Close Terminal asks"
+    );
     rt.update_if(|s, _| {
         s.confirm_terminal_close();
         true
     });
     rt.frame(0.5);
-    assert!(crate::phone_terminal_sheet::shown_terminal(&rt.state).is_none(), "the tab closed");
+    assert!(
+        crate::phone_terminal_sheet::shown_terminal(&rt.state).is_none(),
+        "the tab closed"
+    );
 }
 
 /// The app's real poll, as a frame runs it after input.
@@ -221,8 +322,16 @@ fn the_exit_code_reads_at_the_phone_text_floor() {
         true
     });
     rt.frame(0.5);
-    let line = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("Last exit code 1") && !e.exiting).expect("the exit code");
-    assert!(line.rect[3] >= 24.0, "text-xs is 15/24 on a touch phone, got a {} pt line", line.rect[3]);
+    let line = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.text.as_deref() == Some("Last exit code 1") && !e.exiting)
+        .expect("the exit code");
+    assert!(
+        line.rect[3] >= 24.0,
+        "text-xs is 15/24 on a touch phone, got a {} pt line",
+        line.rect[3]
+    );
 }
 
 #[test]
@@ -231,9 +340,15 @@ fn the_sheet_leaves_the_back_stack_once_no_terminal_shows() {
     assert!(rt.state.overlays.is_open(TERMINAL_SHEET));
     // A notification opens a chat (or a file) over the terminal without closing the sheet.
     rt.update_if(|s, _| {
-        s.workspace.step(model::workspace::Event::AddEditorTab("/w/alpha/a.md".into(), None));
+        s.workspace.step(model::workspace::Event::AddEditorTab(
+            "/w/alpha/a.md".into(),
+            None,
+        ));
         true
     });
     poll(&mut rt);
-    assert!(!rt.state.overlays.is_open(TERMINAL_SHEET), "no invisible sheet stays for Back to close");
+    assert!(
+        !rt.state.overlays.is_open(TERMINAL_SHEET),
+        "no invisible sheet stays for Back to close"
+    );
 }

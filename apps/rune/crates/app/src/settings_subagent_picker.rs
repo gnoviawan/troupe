@@ -13,10 +13,10 @@ use model::settings::subagents::{self as rules, Object};
 use rune::{El, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
+use ui::Button;
 use ui::composer::controls::{ControlAct, ModeRow, ModeView, OnControl, mode_chip};
 use ui::overlay::{Menu, MenuItem};
 use ui::type_::sans;
-use ui::Button;
 
 use crate::State;
 use crate::composer_selector_view::model_config_id;
@@ -51,11 +51,21 @@ impl State {
     pub(crate) fn subagent_tabs(&self, profile: &Object, all: &[Object]) -> Vec<(String, String)> {
         let own = profile["agentId"].as_str().unwrap_or_default();
         let pinned = rules::agent_lock_reason(profile, all).is_some();
-        let launchable = |id: &str| all.iter().any(|p| p["agentId"] == json!(id) && p.get("agentName").is_some_and(|n| !n.is_null()));
+        let launchable = |id: &str| {
+            all.iter().any(|p| {
+                p["agentId"] == json!(id) && p.get("agentName").is_some_and(|n| !n.is_null())
+            })
+        };
         self.composer
             .agents
             .iter()
-            .filter(|a| if pinned { a.id == own } else { launchable(&a.id) })
+            .filter(|a| {
+                if pinned {
+                    a.id == own
+                } else {
+                    launchable(&a.id)
+                }
+            })
             .map(|a| (a.id.clone(), a.name.clone()))
             .collect()
     }
@@ -63,22 +73,48 @@ impl State {
     /// An agent's known model list.
     pub(crate) fn subagent_catalog(&self, agent: &str) -> Option<sel::ModelCatalog> {
         let (cwd, _) = self.subagents_place();
-        sel::known_catalog(&self.chat.acp, &self.composer.selector.catalogs, &cwd, agent)
+        sel::known_catalog(
+            &self.chat.acp,
+            &self.composer.selector.catalogs,
+            &cwd,
+            agent,
+        )
     }
 
     /// An agent's known modes: its warm session's, else the options cache's, else its saved list's.
     fn subagent_modes(&self, agent: &str) -> Option<Value> {
         let (cwd, _) = self.subagents_place();
         let acp = &self.chat.acp;
-        let usable = |m: &&Value| m.get("availableModes").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+        let usable = |m: &&Value| {
+            m.get("availableModes")
+                .and_then(Value::as_array)
+                .is_some_and(|a| !a.is_empty())
+        };
         let prepared = (!cwd.is_empty())
-            .then(|| acp.prepared_sessions.get(&model::acp::State::prepare_key(agent, &cwd)))
+            .then(|| {
+                acp.prepared_sessions
+                    .get(&model::acp::State::prepare_key(agent, &cwd))
+            })
             .flatten()
             .and_then(|sid| acp.sessions.get(sid))
             .and_then(|s| s.rest.get("modes"))
             .filter(usable);
-        let cached = || acp.agent_options_cache.get(agent).and_then(|c| c.get("modes")).filter(usable);
-        let saved = || self.composer.selector.catalogs.by_config.get(agent).and_then(Option::as_ref).and_then(|c| c.get("modes")).filter(usable);
+        let cached = || {
+            acp.agent_options_cache
+                .get(agent)
+                .and_then(|c| c.get("modes"))
+                .filter(usable)
+        };
+        let saved = || {
+            self.composer
+                .selector
+                .catalogs
+                .by_config
+                .get(agent)
+                .and_then(Option::as_ref)
+                .and_then(|c| c.get("modes"))
+                .filter(usable)
+        };
         prepared.or_else(cached).or_else(saved).cloned()
     }
 
@@ -97,13 +133,23 @@ impl State {
         }
         let status = self.chat.acp.prepare_status(agent, &cwd);
         if fresh {
-            self.acp_step(Event::CancelPreparedChat(model::acp::State::prepare_key(agent, &cwd)));
+            self.acp_step(Event::CancelPreparedChat(model::acp::State::prepare_key(
+                agent, &cwd,
+            )));
         } else if status.prepared || status.preparing || status.error.is_some() {
             return;
         }
         log::info!("[subagents] starting {agent} silently to read its models");
-        self.subagents_ui.preparing.insert(model::acp::State::prepare_key(agent, &cwd), None);
-        self.acp_step(Event::PrepareChat(PrepareRequest(agent.to_owned(), cwd, None, project, Some(PrepareOptions { silent: true }))));
+        self.subagents_ui
+            .preparing
+            .insert(model::acp::State::prepare_key(agent, &cwd), None);
+        self.acp_step(Event::PrepareChat(PrepareRequest(
+            agent.to_owned(),
+            cwd,
+            None,
+            project,
+            Some(PrepareOptions { silent: true }),
+        )));
     }
 
     /// Follows a prepare this page started. An agent that went away before its `session/new`
@@ -131,13 +177,19 @@ impl State {
             }
             return true;
         }
-        let Some(started) = self.subagents_ui.preparing.remove(&key) else { return true };
-        let died = started.is_some_and(|live| acp.agent_status.get(&live) != Some(&json!("connected")));
+        let Some(started) = self.subagents_ui.preparing.remove(&key) else {
+            return true;
+        };
+        let died =
+            started.is_some_and(|live| acp.agent_status.get(&live) != Some(&json!("connected")));
         if !died {
             return true;
         }
         log::warn!("[subagents] {agent} went away before its session started");
-        self.chat.acp.prepare_chat_errors.insert(key, json!({ "category": "exited", "label": AGENT_GONE, "detail": AGENT_GONE_DETAIL }));
+        self.chat.acp.prepare_chat_errors.insert(
+            key,
+            json!({ "category": "exited", "label": AGENT_GONE, "detail": AGENT_GONE_DETAIL }),
+        );
         false
     }
 
@@ -145,12 +197,18 @@ impl State {
     /// kept prepared: when its prepared session goes away it is prepared again (the
     /// `shouldPrepare` effect, which reruns as `prepared` turns false).
     pub(crate) fn subagents_tick(&mut self) {
-        let showing = self.overlays.is_open(crate::settings_view::APP) && self.settings_page().id == crate::settings_subagents::PAGE;
+        let showing = self.overlays.is_open(crate::settings_view::APP)
+            && self.settings_page().id == crate::settings_subagents::PAGE;
         if !showing {
             return;
         }
         let ui = &self.subagents_ui;
-        let ids: Vec<String> = ui.expanded.iter().chain(ui.model_menu.iter()).cloned().collect();
+        let ids: Vec<String> = ui
+            .expanded
+            .iter()
+            .chain(ui.model_menu.iter())
+            .cloned()
+            .collect();
         for id in ids {
             let agent = self
                 .subagents_profile(&id)
@@ -177,10 +235,15 @@ impl State {
         }
         let status = self.chat.acp.prepare_status(agent, &cwd);
         if let Some(error) = status.error.as_ref() {
-            let label = PrepareError::from_value(error).map_or_else(|| "Could not start the agent".to_owned(), |e| e.label);
+            let label = PrepareError::from_value(error)
+                .map_or_else(|| "Could not start the agent".to_owned(), |e| e.label);
             return ModeField::Error(label, true);
         }
-        if !status.preparing && status.prepared { ModeField::None } else { ModeField::Loading }
+        if !status.preparing && status.prepared {
+            ModeField::None
+        } else {
+            ModeField::Loading
+        }
     }
 
     /// The model chip's menu opened or closed; opening prepares the agent and reads the lists.
@@ -189,9 +252,13 @@ impl State {
         if !open {
             return;
         }
-        let Some(view) = self.subagents_view() else { return };
+        let Some(view) = self.subagents_view() else {
+            return;
+        };
         let all = rules::profiles_of(&view);
-        let Some(profile) = all.iter().find(|p| p["id"] == json!(id)).cloned() else { return };
+        let Some(profile) = all.iter().find(|p| p["id"] == json!(id)).cloned() else {
+            return;
+        };
         for (agent, _) in self.subagent_tabs(&profile, &all) {
             self.read_catalog(&agent);
         }
@@ -204,7 +271,9 @@ impl State {
     /// another agent it moves the profile there with that model.
     pub(crate) fn subagents_pick_model(&mut self, id: &str, agent: &str, model: &str) {
         self.subagents_ui.model_menu = None;
-        let Some(profile) = self.subagents_profile(id) else { return };
+        let Some(profile) = self.subagents_profile(id) else {
+            return;
+        };
         let option = model_config_id(self.subagent_catalog(agent).as_ref());
         log::info!("[subagents] a profile picked a model");
         if profile["agentId"] == json!(agent) {
@@ -222,7 +291,10 @@ impl State {
     /// Another agent picked with no model: the profile moves to it with that agent's defaults.
     pub(crate) fn subagents_pick_agent(&mut self, id: &str, agent: &str) {
         self.subagents_ui.model_menu = None;
-        if self.subagents_profile(id).is_some_and(|p| p["agentId"] != json!(agent)) {
+        if self
+            .subagents_profile(id)
+            .is_some_and(|p| p["agentId"] != json!(agent))
+        {
             log::info!("[subagents] a profile moved to another agent");
             self.subagents_edit(id, &rules::with_agent(agent, None));
         }
@@ -243,20 +315,42 @@ impl State {
 }
 
 fn models_of(catalog: Option<&sel::ModelCatalog>) -> Vec<(String, String)> {
-    catalog.map(|c| c.options.iter().map(|m| (m.value.clone(), m.name.clone())).collect()).unwrap_or_default()
+    catalog
+        .map(|c| {
+            c.options
+                .iter()
+                .map(|m| (m.value.clone(), m.name.clone()))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// The profile's model chip (`AgentModelSelector` on the profile row): the saved model, and a
 /// menu of its agent's models, then each other agent's.
-pub(crate) fn model_chip(s: &State, t: &'static Tokens, p: &Object, all: &[Object], agent_name: &str, layer: &mut Vec<El>) -> El {
+pub(crate) fn model_chip(
+    s: &State,
+    t: &'static Tokens,
+    p: &Object,
+    all: &[Object],
+    agent_name: &str,
+    layer: &mut Vec<El>,
+) -> El {
     let c = &t.colors;
     let id = p["id"].as_str().unwrap_or_default().to_owned();
     let own = p["agentId"].as_str().unwrap_or_default().to_owned();
     let saved = p.get("model").and_then(Value::as_str);
     let own_catalog = s.subagent_catalog(&own);
-    let current = saved.map(str::to_owned).or_else(|| own_catalog.as_ref().and_then(|c| c.current_value.clone()));
+    let current = saved
+        .map(str::to_owned)
+        .or_else(|| own_catalog.as_ref().and_then(|c| c.current_value.clone()));
     let choices = rules::with_saved_model(models_of(own_catalog.as_ref()), saved);
-    let name = current.as_deref().map(|m| choices.iter().find(|(v, _)| v == m).map_or(m, |(_, n)| n.as_str()).to_owned());
+    let name = current.as_deref().map(|m| {
+        choices
+            .iter()
+            .find(|(v, _)| v == m)
+            .map_or(m, |(_, n)| n.as_str())
+            .to_owned()
+    });
     let open = s.subagents_ui.model_menu.as_deref() == Some(id.as_str());
     let label = name.clone().unwrap_or_else(|| agent_name.to_owned());
     let toggle = id.clone();
@@ -270,16 +364,27 @@ pub(crate) fn model_chip(s: &State, t: &'static Tokens, p: &Object, all: &[Objec
         .items_center()
         .radius(8.0)
         .hover(c.foreground.alpha(0.06))
-        .child(text(label).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate())
+        .child(
+            text(label)
+                .font(sans(12.0, 400.0, 16.0))
+                .color(c.muted_foreground)
+                .single_line()
+                .truncate(),
+        )
         .on_press(move |s: &mut State| s.subagents_model_menu(&toggle, !open));
-    let mut menu = Menu::new(format!("subagent-model-menu-{id}")).width(260.0).open(open).name(format!("Models for {id}")).on_close(|s: &mut State| s.subagents_ui.model_menu = None);
+    let mut menu = Menu::new(format!("subagent-model-menu-{id}"))
+        .width(260.0)
+        .open(open)
+        .name(format!("Models for {id}"))
+        .on_close(|s: &mut State| s.subagents_ui.model_menu = None);
     if choices.is_empty() {
         let (cwd, _) = s.subagents_place();
         let status = s.chat.acp.prepare_status(&own, &cwd);
         let words = if cwd.is_empty() {
             NO_PROJECT.to_owned()
         } else if let Some(e) = status.error.as_ref() {
-            PrepareError::from_value(e).map_or_else(|| "Could not start the agent".to_owned(), |e| e.label)
+            PrepareError::from_value(e)
+                .map_or_else(|| "Could not start the agent".to_owned(), |e| e.label)
         } else if status.prepared && !status.preparing {
             "This agent lists no models.".to_owned()
         } else {
@@ -288,31 +393,61 @@ pub(crate) fn model_chip(s: &State, t: &'static Tokens, p: &Object, all: &[Objec
         menu = menu.item(MenuItem::new(words).disabled(true));
         if status.error.is_some() {
             let agent = own.clone();
-            menu = menu.item(MenuItem::new("Try again").on_select(move |s: &mut State| s.subagents_prepare(&agent, true)));
+            menu = menu.item(
+                MenuItem::new("Try again")
+                    .on_select(move |s: &mut State| s.subagents_prepare(&agent, true)),
+            );
         }
     }
     for (value, model_name) in choices {
         let (pid, agent) = (id.clone(), own.clone());
         let picked = current.as_deref() == Some(value.as_str());
-        menu = menu.item(MenuItem::new(model_name).checked(picked).on_select(move |s: &mut State| s.subagents_pick_model(&pid, &agent, &value)));
+        menu = menu.item(
+            MenuItem::new(model_name)
+                .checked(picked)
+                .on_select(move |s: &mut State| s.subagents_pick_model(&pid, &agent, &value)),
+        );
     }
-    for (agent, name) in s.subagent_tabs(p, all).into_iter().filter(|(a, _)| *a != own) {
+    for (agent, name) in s
+        .subagent_tabs(p, all)
+        .into_iter()
+        .filter(|(a, _)| *a != own)
+    {
         menu = menu.separator();
         let (pid, to) = (id.clone(), agent.clone());
-        menu = menu.item(MenuItem::new(format!("Use {name}")).on_select(move |s: &mut State| s.subagents_pick_agent(&pid, &to)));
+        menu = menu.item(
+            MenuItem::new(format!("Use {name}"))
+                .on_select(move |s: &mut State| s.subagents_pick_agent(&pid, &to)),
+        );
         for (value, model_name) in models_of(s.subagent_catalog(&agent).as_ref()) {
             let (pid, to) = (id.clone(), agent.clone());
-            menu = menu.item(MenuItem::new(format!("{name} · {model_name}")).on_select(move |s: &mut State| s.subagents_pick_model(&pid, &to, &value)));
+            menu = menu.item(
+                MenuItem::new(format!("{name} · {model_name}"))
+                    .on_select(move |s: &mut State| s.subagents_pick_model(&pid, &to, &value)),
+            );
         }
     }
     menu.build(t, layer, trigger)
 }
 
 /// The Mode row's body (`ModeFieldControl`).
-pub(crate) fn mode_field(s: &State, t: &'static Tokens, p: &Object, agent_name: &str, layer: &mut Vec<El>) -> Vec<El> {
+pub(crate) fn mode_field(
+    s: &State,
+    t: &'static Tokens,
+    p: &Object,
+    agent_name: &str,
+    layer: &mut Vec<El>,
+) -> Vec<El> {
     let c = &t.colors;
     let id = p["id"].as_str().unwrap_or_default().to_owned();
-    let note = |words: &str| text(words.to_owned()).key("mode-note").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).pt(8.0).wrap();
+    let note = |words: &str| {
+        text(words.to_owned())
+            .key("mode-note")
+            .font(sans(12.0, 400.0, 16.0))
+            .color(c.muted_foreground)
+            .pt(8.0)
+            .wrap()
+    };
     match s.subagent_mode_field(p) {
         ModeField::Ready(modes) => {
             let str_of = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
@@ -322,21 +457,50 @@ pub(crate) fn mode_field(s: &State, t: &'static Tokens, p: &Object, agent_name: 
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .filter_map(|m| Some(ModeRow { id: str_of(m, "id")?, name: str_of(m, "name").unwrap_or_default(), description: str_of(m, "description") }))
+                    .filter_map(|m| {
+                        Some(ModeRow {
+                            id: str_of(m, "id")?,
+                            name: str_of(m, "name").unwrap_or_default(),
+                            description: str_of(m, "description"),
+                        })
+                    })
                     .collect(),
                 agent_name: Some(agent_name.to_owned()),
                 open: s.subagents_ui.mode_menu.as_deref() == Some(id.as_str()),
             };
-            let on: OnControl<State> = Rc::new(move |s: &mut State, act| s.subagents_mode_act(&id, act));
-            vec![row().key("mode-field").child(mode_chip(t, "subagent-profile", &view, false, &on, layer))]
+            let on: OnControl<State> =
+                Rc::new(move |s: &mut State, act| s.subagents_mode_act(&id, act));
+            vec![row().key("mode-field").child(mode_chip(
+                t,
+                "subagent-profile",
+                &view,
+                false,
+                &on,
+                layer,
+            ))]
         }
         ModeField::Loading => vec![note("Loading modes…")],
         ModeField::None => vec![note("This agent has no modes.")],
         ModeField::Error(label, retry) => {
-            let mut out = row().key("mode-error").gap(8.0).items_center().flex_wrap().child(text(label).font(sans(12.0, 400.0, 16.0)).color(c.destructive));
+            let mut out = row()
+                .key("mode-error")
+                .gap(8.0)
+                .items_center()
+                .flex_wrap()
+                .child(
+                    text(label)
+                        .font(sans(12.0, 400.0, 16.0))
+                        .color(c.destructive),
+                );
             if retry {
                 let agent = p["agentId"].as_str().unwrap_or_default().to_owned();
-                out = out.child(Button::new("Try again").size(ui::ButtonSize::Sm).build(t).key("mode-retry").on_press(move |s: &mut State| s.subagents_prepare(&agent, true)));
+                out = out.child(
+                    Button::new("Try again")
+                        .size(ui::ButtonSize::Sm)
+                        .build(t)
+                        .key("mode-retry")
+                        .on_press(move |s: &mut State| s.subagents_prepare(&agent, true)),
+                );
             }
             vec![out]
         }

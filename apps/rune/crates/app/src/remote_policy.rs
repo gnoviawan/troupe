@@ -4,7 +4,10 @@ use crate::State;
 
 impl State {
     pub(crate) fn remote_controls_allowed(&self) -> bool {
-        matches!(self.first_run.remote_policy.as_deref(), Some("unrestricted" | "view-only"))
+        matches!(
+            self.first_run.remote_policy.as_deref(),
+            Some("unrestricted" | "view-only")
+        )
     }
 
     pub(crate) fn remote_writes_allowed(&self) -> bool {

@@ -15,112 +15,102 @@
 #![forbid(unsafe_code)]
 
 mod agent_auth;
-mod chat_select;
 #[cfg(test)]
 mod agent_auth_tests;
 mod agent_host;
 mod agent_icons;
 mod agent_switch;
-mod client_switch;
-#[cfg(test)]
-mod client_switch_tests;
 #[cfg(test)]
 mod agent_switch_tests;
-#[cfg(test)]
-mod rail_archive_tests;
-#[cfg(test)]
-mod composer_selector_tests;
-#[cfg(test)]
-mod composer_accounts_tests;
-#[cfg(test)]
-mod composer_connectors_tests;
-#[cfg(test)]
-mod composer_fold_tests;
-#[cfg(test)]
-mod composer_slash_tests;
-#[cfg(test)]
-mod composer_mentions_tests;
-#[cfg(test)]
-mod limits_tests;
 mod answers;
-mod browser_host;
-mod bug_report;
 #[cfg(test)]
-mod bug_report_tests;
+mod answers_tests;
 mod automation_canvas;
 mod automation_editor;
 mod automation_editor_view;
 mod automation_fields;
 mod automation_inspector;
+mod automation_output_schema;
 mod automation_policy;
 mod automation_run_inspector;
 mod automation_run_view;
+mod automation_schedule;
 mod automation_secrets;
+mod automation_step_fields;
+mod automation_templates;
 mod automations;
 #[cfg(test)]
 mod automations_tests;
 mod automations_view;
+mod browser_host;
+mod bug_report;
 #[cfg(test)]
-mod answers_tests;
+mod bug_report_tests;
 mod canvas_host;
 #[cfg(test)]
 mod canvas_host_tests;
 mod canvas_web;
 #[cfg(test)]
 mod cards_tests;
-#[cfg(test)]
-mod plan_motion_tests;
-#[cfg(test)]
-mod elicitation_tests;
 mod chat;
 mod chat_changes;
+#[cfg(test)]
+mod chat_effects_tests;
 mod chat_images;
-mod chat_lightbox;
 mod chat_lifecycle;
+#[cfg(test)]
+mod chat_lifecycle_tests;
+mod chat_lightbox;
 mod chat_restore;
 #[cfg(test)]
 mod chat_restore_tests;
+mod chat_route;
 #[cfg(test)]
-mod chat_lifecycle_tests;
+mod chat_route_tests;
+mod chat_select;
+mod chat_snapshot;
+#[cfg(test)]
+mod chat_snapshot_tests;
 mod chat_start;
 mod chat_start_pick;
 #[cfg(test)]
 mod chat_start_pick_tests;
 #[cfg(test)]
 mod chat_start_tests;
-mod chat_view;
-mod subagent_panel_view;
-#[cfg(test)]
-mod subagent_panel_tests;
-mod composer_canvas;
-#[cfg(test)]
-mod composer_canvas_tests;
 mod chat_status_rail;
 mod chat_strips;
 #[cfg(test)]
 mod chat_strips_tests;
-mod consent_host;
+mod chat_view;
+mod client_switch;
 #[cfg(test)]
-mod consent_host_tests;
-mod chat_route;
-#[cfg(test)]
-mod chat_route_tests;
-mod subagent_tick;
-#[cfg(test)]
-mod subagent_tick_tests;
-mod command_editor;
-mod command_editor_view;
-mod command_history;
+mod client_switch_tests;
 mod codex_auth;
 #[cfg(test)]
 mod codex_auth_tests;
+mod command_editor;
+mod command_editor_view;
+mod command_history;
 mod composer;
+mod composer_accounts;
+#[cfg(test)]
+mod composer_accounts_tests;
 mod composer_agents;
 mod composer_attach;
+#[cfg(target_arch = "wasm32")]
+mod composer_attach_web;
+mod composer_canvas;
+#[cfg(test)]
+mod composer_canvas_tests;
+mod composer_connectors;
+#[cfg(test)]
+mod composer_connectors_tests;
 mod composer_drafts;
 #[cfg(test)]
 mod composer_drafts_tests;
 mod composer_fold;
+#[cfg(test)]
+mod composer_fold_tests;
 mod composer_keys;
 mod composer_mention_contexts;
 #[cfg(test)]
@@ -128,43 +118,43 @@ mod composer_mention_contexts_tests;
 #[cfg(test)]
 mod composer_mention_launcher_tests;
 mod composer_mentions;
-mod host_motion;
-#[cfg(target_arch = "wasm32")]
-mod composer_attach_web;
-mod composer_accounts;
-mod composer_connectors;
+#[cfg(test)]
+mod composer_mentions_tests;
 mod composer_selector;
 mod composer_selector_setup;
+#[cfg(test)]
+mod composer_selector_tests;
 mod composer_selector_view;
 mod composer_sheet;
 mod composer_slash;
+#[cfg(test)]
+mod composer_slash_tests;
 mod composer_view;
+mod consent_host;
+#[cfg(test)]
+mod consent_host_tests;
 mod controls;
+#[cfg(test)]
+mod controls_tests;
 mod editor_host;
+#[cfg(test)]
+mod editor_host_tests;
 mod editor_images;
-mod html_preview_host;
-mod import_chats;
-mod import_chats_view;
+#[cfg(test)]
+mod elicitation_tests;
+mod explorer_host;
+#[cfg(test)]
+mod explorer_host_tests;
 mod file_link;
 #[cfg(test)]
 mod file_link_tests;
-mod viewer_host;
-mod explorer_host;
-mod remote_hosts;
-mod remote_policy;
 mod first_run;
-mod first_run_view;
 #[cfg(test)]
 mod first_run_tests;
-mod phone_editors;
-mod phone_files;
-mod phone_recents;
-mod phone_terminal_sheet;
-mod phone_terminals;
+mod first_run_view;
+mod fs_watch;
 #[cfg(test)]
-mod explorer_host_tests;
-#[cfg(test)]
-mod editor_host_tests;
+mod fs_watch_tests;
 mod git;
 mod git_change_list;
 #[cfg(test)]
@@ -174,148 +164,176 @@ mod git_diff;
 mod git_diff_tests;
 mod git_generate;
 mod git_history;
-mod git_history_view;
 mod git_history_keys;
 #[cfg(test)]
 mod git_history_keys_tests;
+mod git_history_phone;
 #[cfg(test)]
 mod git_history_tests;
+mod git_history_view;
 #[cfg(test)]
 mod git_tests;
 mod git_view;
 mod github;
+mod github_checks_view;
 mod github_handoff;
 mod github_handoff_pr;
 mod github_handoff_view;
-mod github_checks_view;
 mod github_item_view;
 mod github_logic;
 #[cfg(test)]
 mod github_tests;
 mod github_view;
-#[cfg(test)]
-mod controls_tests;
 mod history_host;
 mod host;
+mod host_motion;
+mod html_preview_host;
 mod ids;
+mod import_chats;
+mod import_chats_view;
 mod keys;
-mod link_previews;
 mod launch;
 #[cfg(test)]
 mod launch_claim_tests;
 mod limits;
+#[cfg(test)]
+mod limits_tests;
+mod link_previews;
+mod mcp_card;
+#[cfg(test)]
+mod mcp_card_tests;
+mod mcp_catalog;
+mod mcp_host;
+mod mcp_icons;
+mod mcp_install;
+mod mcp_install_view;
+mod model_sheet;
+#[cfg(test)]
+mod model_sheet_tests;
 mod new_chat;
 #[cfg(test)]
 mod new_chat_tests;
+mod new_project;
+#[cfg(test)]
+mod new_project_tests;
+mod new_project_view;
 mod notes;
 mod notes_view;
 mod notify;
 #[cfg(test)]
 mod notify_tests;
-mod model_sheet;
-#[cfg(test)]
-mod model_sheet_tests;
 mod palette;
 mod phone;
-mod new_project;
-mod new_project_view;
+mod phone_editors;
+mod phone_files;
+mod phone_recents;
+mod phone_terminal_sheet;
+mod phone_terminals;
 #[cfg(test)]
-mod new_project_tests;
-mod rail;
-mod rail_actions;
-mod rail_archive;
-mod rail_drag;
-mod rail_project_drag;
-mod rail_forms;
-mod rail_live;
-mod rail_read;
-mod rail_live_view;
-mod rail_delete;
-mod rail_menus;
-mod rail_peek;
-mod rail_peek_view;
-mod mcp_catalog;
-mod mcp_card;
+mod plan_motion_tests;
+mod project_accounts;
 #[cfg(test)]
-mod mcp_card_tests;
-mod mcp_install;
-mod mcp_install_view;
-mod mcp_host;
+mod project_accounts_tests;
 mod project_busy;
 mod project_icons;
 mod project_settings;
 mod project_settings_view;
-mod project_accounts;
+mod rail;
+mod rail_actions;
+mod rail_archive;
 #[cfg(test)]
-mod project_accounts_tests;
+mod rail_archive_tests;
+mod rail_delete;
+mod rail_drag;
+mod rail_forms;
+mod rail_live;
+mod rail_live_view;
+mod rail_menus;
+mod rail_peek;
+mod rail_peek_view;
+mod rail_project_drag;
+mod rail_read;
 mod rail_view;
+mod remote_hosts;
+mod remote_policy;
+mod session_effects;
 mod settings;
+mod settings_about;
+#[cfg(test)]
+mod settings_about_tests;
+mod settings_accounts;
+mod settings_accounts_dialogs;
 #[cfg(target_arch = "wasm32")]
 mod settings_agent_icon_web;
 mod settings_agents;
 mod settings_agents_custom;
-mod settings_accounts;
 mod settings_browser;
 #[cfg(test)]
 mod settings_browser_tests;
 mod settings_comu;
 #[cfg(test)]
 mod settings_comu_tests;
-mod settings_troupe_mcp;
-#[cfg(test)]
-mod settings_troupe_mcp_tests;
-mod settings_policy;
-mod settings_policy_view;
-mod settings_accounts_dialogs;
 mod settings_mcp;
 mod settings_mcp_dialog;
 mod settings_mcp_json;
 mod settings_pages;
+mod settings_pairing;
+mod settings_policy;
+mod settings_policy_view;
 mod settings_profiles;
-mod settings_about;
-#[cfg(test)]
-mod settings_about_tests;
-mod settings_server;
 mod settings_search;
-mod settings_tunnel;
+mod settings_server;
 mod settings_shortcuts;
-mod updater;
-mod updater_view;
 mod settings_subagent_picker;
 mod settings_subagents;
 #[cfg(test)]
 mod settings_tests;
+mod settings_troupe_mcp;
+#[cfg(test)]
+mod settings_troupe_mcp_tests;
+mod settings_tunnel;
 mod settings_view;
 mod snapshots;
+#[cfg(test)]
+mod snapshots_tests;
 mod snapshots_view;
 mod ssh;
 mod ssh_files_view;
+mod ssh_form;
+mod ssh_hosts_view;
 mod ssh_view;
 #[cfg(test)]
-mod snapshots_tests;
+mod subagent_panel_tests;
+mod subagent_panel_view;
+mod subagent_tick;
+#[cfg(test)]
+mod subagent_tick_tests;
 mod sync;
+mod term_close;
 mod term_host;
 mod term_input;
 mod term_keys;
-mod term_close;
 mod term_layout;
 mod term_menu;
 mod term_select;
 mod terminal;
 mod terminal_view;
 mod theme_picker;
+#[cfg(test)]
+mod turn_motion_tests;
+mod updater;
+mod updater_view;
 mod view;
+mod viewer_host;
+pub mod whats_new;
 mod worktree_launch;
 #[cfg(test)]
 mod worktree_launch_tests;
-pub mod whats_new;
 mod worktree_switcher;
 mod worktrees;
-mod worktrees_view;
 #[cfg(test)]
 mod worktrees_tests;
-#[cfg(test)]
-mod turn_motion_tests;
+mod worktrees_view;
 
 use client::Config;
 use client::link::Status;
@@ -327,10 +345,10 @@ use theme::Tokens;
 use ui::overlay::{Overlays, ToastKind, Toasts};
 use ui::workspace::{Uuids, Workspace};
 
+pub use explorer_host::{Openers as ExplorerOpeners, set_openers as set_explorer_openers};
 pub use host::Host;
 pub use model::notify as notifications;
 pub use notify::{Notifier, set_notifier};
-pub use explorer_host::{Openers as ExplorerOpeners, set_openers as set_explorer_openers};
 pub use settings_about::{LogActions, set_build_version, set_log_actions, set_switch_back};
 pub use updater::{UpdaterHooks, set_updater};
 pub use view::view;
@@ -353,7 +371,9 @@ impl Route {
             "" | "/" => Route::Workspace,
             "/snapshots" => Route::Snapshots,
             // A chat route shows the workspace; `chat_route` opens its chat.
-            path if path.starts_with("/c/") && model::chat_route::session_of(hash).is_some() => Route::Workspace,
+            path if path.starts_with("/c/") && model::chat_route::session_of(hash).is_some() => {
+                Route::Workspace
+            }
             path => Route::NotFound(path.to_owned()),
         }
     }
@@ -426,6 +446,7 @@ pub struct State {
     pub(crate) editor_host: editor_host::EditorHost,
     pub explorer: ui::explorer::Explorer,
     pub(crate) explorer_host: explorer_host::ExplorerHost,
+    pub(crate) fs_watch: fs_watch::FsWatch,
     /// The git cache and the Changes panel's own state.
     pub git: git::GitUi,
     /// The git history reads and the History tab's own state.
@@ -440,6 +461,8 @@ pub struct State {
     pub project_ui: project_settings::ProjectSettingsUi,
     /// The MCP servers page, its dialogs and the host side of the registry.
     pub mcp_ui: settings_mcp::McpUi,
+    /// Resolved MCP server icons (`POST /mcp-servers/icons`).
+    pub mcp_icons: mcp_icons::Icons,
     pub subagents_ui: settings_subagents::SubagentsUi,
     pub agents_ui: settings_agents::AgentsUi,
     pub accounts_ui: settings_accounts::AccountsUi,
@@ -508,7 +531,7 @@ pub enum Edge {
 impl Default for State {
     fn default() -> Self {
         let launch = LAUNCH.get().cloned().unwrap_or_default();
-        State {
+        let mut state = State {
             remote_hosts: remote_hosts::load(),
             device_security: launch.device_security,
             remote_host: None,
@@ -557,6 +580,7 @@ impl Default for State {
             editor_host: editor_host::EditorHost::default(),
             explorer: ui::explorer::Explorer::default(),
             explorer_host: explorer_host::ExplorerHost::default(),
+            fs_watch: fs_watch::FsWatch::default(),
             git: git::GitUi::default(),
             history: git_history::HistoryUi::default(),
             github: github::GithubUi::default(),
@@ -564,6 +588,7 @@ impl Default for State {
             settings_ui: settings_view::SettingsUi::default(),
             project_ui: project_settings::ProjectSettingsUi::default(),
             mcp_ui: settings_mcp::McpUi::default(),
+            mcp_icons: mcp_icons::Icons::default(),
             subagents_ui: settings_subagents::SubagentsUi::default(),
             agents_ui: settings_agents::AgentsUi::default(),
             accounts_ui: settings_accounts::AccountsUi::default(),
@@ -593,7 +618,11 @@ impl Default for State {
             whats_new: whats_new::WhatsNewUi::default(),
             updater: model::updater::Updater::default(),
             waker: None,
-        }
+        };
+        // The Rune client draws the server's browser pane on desktop and on the
+        // web, so an agent tab opens here the way the desktop store opens it.
+        state.chat.acp.book.desktop = true;
+        state
     }
 }
 
@@ -619,11 +648,22 @@ impl State {
         self.leave_ssh_workspace_if_open();
         // A newer pick replaces the switch a deferred open waited on (`projectSwitch.request`
         // keeps only the latest `afterCommit`): its terminal or chat never opens later.
-        if self.worktrees.switcher.terminal_when_shown.as_ref().is_some_and(|(project, _)| project != id) {
+        if self
+            .worktrees
+            .switcher
+            .terminal_when_shown
+            .as_ref()
+            .is_some_and(|(project, _)| project != id)
+        {
             log::info!("[rail] deferred terminal dropped: another project was picked");
             self.worktrees.switcher.terminal_when_shown = None;
         }
-        if self.chat.open_when_shown.as_ref().is_some_and(|(project, _)| project != id) {
+        if self
+            .chat
+            .open_when_shown
+            .as_ref()
+            .is_some_and(|(project, _)| project != id)
+        {
             self.chat.open_when_shown = None;
         }
         // Leaving the active project spends a notification's pending terminal click.
@@ -651,7 +691,12 @@ impl State {
 
     /// A toast that names a placeholder: the action ports in a later unit.
     pub fn toast_later(&mut self, what: &str) {
-        self.toasts.push(self.now, ToastKind::Info, what, Some("Not in the Rune client yet"));
+        self.toasts.push(
+            self.now,
+            ToastKind::Info,
+            what,
+            Some("Not in the Rune client yet"),
+        );
     }
 
     pub fn toast_error(&mut self, title: &str, detail: &str) {
@@ -688,7 +733,9 @@ fn seed() -> u64 {
 /// Drops every connection and all view state, then connects again as at launch: the desktop
 /// menu's Reload, as a webview reload rebuilds the React client.
 pub fn reload(state: &mut State) {
-    let Some(wake) = state.waker.clone() else { return };
+    let Some(wake) = state.waker.clone() else {
+        return;
+    };
     log::info!("[app] reload");
     *state = State::default();
     setup(state, wake);
@@ -706,7 +753,9 @@ fn setup(state: &mut State, wake: Waker) {
     state.viewers.images = Some(rune::ImageCache::new(wake.clone()));
     let editor_images = editor_images::EditorImages::new(wake.clone());
     let lookup = editor_images.clone();
-    state.editors.images = Some(std::rc::Rc::new(move |file: &str, src: &str| lookup.get(file, src)));
+    state.editors.images = Some(std::rc::Rc::new(move |file: &str, src: &str| {
+        lookup.get(file, src)
+    }));
     state.editor_images = Some(editor_images);
     state.viewers.waker = Some(wake.clone());
     #[cfg(target_arch = "wasm32")]
@@ -728,6 +777,7 @@ fn setup(state: &mut State, wake: Waker) {
 fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.now = now;
     let mut changed = state.toasts.expire(now);
+    state.sweep_fs_reloads();
     for _ in 0..ui::overlay::history::take_back_presses() {
         changed |= state.close_top();
     }
@@ -745,6 +795,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.launcher_warm();
     state.link_previews_tick();
     state.project_icons_tick();
+    state.mcp_icons_tick();
     state.read_agents();
     let (mention_search_changed, next_mention_search) = state.mention_search_tick();
     changed |= mention_search_changed;
@@ -756,6 +807,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.chat_tick(tx);
     changed |= state.message_sheet_tick(now);
     changed |= state.copy_ticks_tick(now);
+    changed |= state.github_branch_copy_tick();
     state.note_composer_focus(tx.focused());
     state.notes_tick();
     changed |= state.poll_note_jump(tx);
@@ -785,8 +837,10 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_saved_draft = state.composer_drafts_tick();
     state.sync_editors();
     let next_explorer = state.sync_explorer();
+    let next_fs = state.sync_fs_watch();
     let next_git = state.git_tick();
-    let next_changes = state.chat_changes_tick();
+    let (tables_changed, next_changes) = state.chat_changes_tick();
+    changed |= tables_changed;
     changed |= state.github_reap_owner();
     let next_github = state.github_tick();
     let next_mcp = state.mcp_tick(now);
@@ -809,14 +863,16 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.history_tick();
     let next_first_run = state.first_run_tick(now);
     state.bug_report_tick(tx);
-    state.about_tick(tx);
+    changed |= state.about_tick(tx);
     if state.route == Route::Snapshots {
         state.load_snapshots();
     }
     let next_automation = state.automations_tick(now);
     let next_suggestion = state.suggestions_tick(now);
     changed |= state.chat_route_tick();
+    changed |= state.seed_open_mcp_schema();
     let next_preview = state.automation_editor_tick(now);
+    let next_runs_preview = state.schedule_preview_tick(now);
     changed |= state.terminal_sheet_tick();
     let (canvas_changed, next_canvas) = state.pump_canvases(tx);
     changed |= canvas_changed;
@@ -844,6 +900,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_html_preview,
         state.toasts.next_expiry(),
         next_retry,
+        state.next_icon_retry(),
         next_wait,
         next_arm,
         next_consent,
@@ -853,6 +910,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_git,
         next_changes,
         next_explorer,
+        next_fs,
         next_github,
         next_mcp,
         next_first_run,
@@ -874,6 +932,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_automation,
         next_suggestion,
         next_preview,
+        next_runs_preview,
         next_canvas,
         next_picker,
         next_notify,

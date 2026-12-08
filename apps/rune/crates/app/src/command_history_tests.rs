@@ -10,8 +10,14 @@ use crate::State;
 /// Project `p-a` shown, its workspace and terminal layout read (calls 7 and 8).
 fn showing() -> State {
     let mut s = crate::tests::showing_alpha();
-    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
-    s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.apply(client::ws::Output::Reply {
+        call: 7,
+        result: Ok(None),
+    });
+    s.apply(client::ws::Output::Reply {
+        call: 8,
+        result: Ok(None),
+    });
     s
 }
 
@@ -35,7 +41,12 @@ fn last_store(s: &State, kind: WsRequestType) -> (u64, Value) {
         .iter()
         .rev()
         .find_map(|c| match c {
-            WsCommand::Call { call, kind: k, payload, .. } if *k == kind => Some((*call, payload.clone())),
+            WsCommand::Call {
+                call,
+                kind: k,
+                payload,
+                ..
+            } if *k == kind => Some((*call, payload.clone())),
             _ => None,
         })
         .expect("a store call")
@@ -49,26 +60,56 @@ fn opened() -> State {
     let mut s = showing();
     s.open_command_history();
     let (call, payload) = last_store(&s, WsRequestType::StoreRead);
-    assert!(payload["key"].as_str().unwrap().ends_with("/projects/p-a/command-history"), "{payload}");
-    let list = json!([entry("npm test", "p-a", 3.0), entry("git status", "p-a", 2.0), entry("npm run build", "p-a", 1.0)]);
-    s.apply(crate::tests::read_reply(call, json!({ "_version": 1, "data": list })));
+    assert!(
+        payload["key"]
+            .as_str()
+            .unwrap()
+            .ends_with("/projects/p-a/command-history"),
+        "{payload}"
+    );
+    let list = json!([
+        entry("npm test", "p-a", 3.0),
+        entry("git status", "p-a", 2.0),
+        entry("npm run build", "p-a", 1.0)
+    ]);
+    s.apply(crate::tests::read_reply(
+        call,
+        json!({ "_version": 1, "data": list }),
+    ));
     s
 }
 
 fn shown_commands(s: &State) -> Vec<String> {
-    s.history_entries().iter().map(|e| e.command.clone()).collect()
+    s.history_entries()
+        .iter()
+        .map(|e| e.command.clone())
+        .collect()
 }
 
 #[test]
 fn the_modal_lists_this_projects_commands_and_filters_them() {
     let mut s = opened();
     assert!(s.overlays.is_open(KEY));
-    assert_eq!(shown_commands(&s), ["npm test", "git status", "npm run build"]);
+    assert_eq!(
+        shown_commands(&s),
+        ["npm test", "git status", "npm run build"]
+    );
     s.terms.history.query = rune::TextEdit::new("NPM");
-    assert_eq!(shown_commands(&s), ["npm test", "npm run build"], "case-insensitive");
-    s.terms.history.loaded.insert("p-b".into(), vec![super::Entry::parse(&entry("npm ci", "p-b", 2.5)).unwrap()]);
+    assert_eq!(
+        shown_commands(&s),
+        ["npm test", "npm run build"],
+        "case-insensitive"
+    );
+    s.terms.history.loaded.insert(
+        "p-b".into(),
+        vec![super::Entry::parse(&entry("npm ci", "p-b", 2.5)).unwrap()],
+    );
     s.terms.history.all_projects = true;
-    assert_eq!(shown_commands(&s), ["npm test", "npm ci", "npm run build"], "every read project, newest first");
+    assert_eq!(
+        shown_commands(&s),
+        ["npm test", "npm ci", "npm run build"],
+        "every read project, newest first"
+    );
 }
 
 #[test]
@@ -80,7 +121,12 @@ fn return_inserts_the_highlighted_command_at_the_active_terminal_unsent() {
         call: 41,
         result: Ok(json!({ "id": "pty-1", "shell": "bash", "cwd": "/a", "pid": 10, "cols": 80, "rows": 24, "claim": "c" })),
     });
-    s.terms.views.insert("pty-1".into(), crate::terminal::TermView::new(std::sync::Arc::new(std::sync::Mutex::new(troupe_term::Term::new(20, 4)))));
+    s.terms.views.insert(
+        "pty-1".into(),
+        crate::terminal::TermView::new(std::sync::Arc::new(std::sync::Mutex::new(
+            troupe_term::Term::new(20, 4),
+        ))),
+    );
     s.terms.sent.clear();
     s.history_key(Some(1));
     s.history_key(None);
@@ -90,11 +136,18 @@ fn return_inserts_the_highlighted_command_at_the_active_terminal_unsent() {
         .sent
         .iter()
         .filter_map(|c| match c {
-            Command::Call { kind: WebTerminalRequestType::Write, payload, .. } => Some(payload.clone()),
+            Command::Call {
+                kind: WebTerminalRequestType::Write,
+                payload,
+                ..
+            } => Some(payload.clone()),
             _ => None,
         })
         .collect();
-    assert_eq!(writes, [json!({ "terminalId": "pty-1", "data": "git status" })]);
+    assert_eq!(
+        writes,
+        [json!({ "terminalId": "pty-1", "data": "git status" })]
+    );
 }
 
 #[test]
@@ -106,13 +159,30 @@ fn clear_asks_first_then_empties_the_list_once_the_host_saved_it() {
     assert_eq!(payload["value"]["data"], json!([]));
     assert!(s.terms.history.clearing);
     s.clear_command_history();
-    assert_eq!(last_store(&s, WsRequestType::StoreWrite).0, call, "a second press while clearing sends nothing");
-    s.apply(Output::Reply { call, result: Err(WsError { code: "STORE_FULL".into(), message: "disk full".into(), details: None }) });
-    assert!(s.overlays.is_open(CONFIRM), "a failed clear keeps the confirm open");
+    assert_eq!(
+        last_store(&s, WsRequestType::StoreWrite).0,
+        call,
+        "a second press while clearing sends nothing"
+    );
+    s.apply(Output::Reply {
+        call,
+        result: Err(WsError {
+            code: "STORE_FULL".into(),
+            message: "disk full".into(),
+            details: None,
+        }),
+    });
+    assert!(
+        s.overlays.is_open(CONFIRM),
+        "a failed clear keeps the confirm open"
+    );
     assert_eq!(shown_commands(&s).len(), 3, "and the list");
     s.clear_command_history();
     let (call, _) = last_store(&s, WsRequestType::StoreWrite);
-    s.apply(Output::Reply { call, result: Ok(None) });
+    s.apply(Output::Reply {
+        call,
+        result: Ok(None),
+    });
     assert!(!s.overlays.is_open(CONFIRM));
     assert!(shown_commands(&s).is_empty());
 }

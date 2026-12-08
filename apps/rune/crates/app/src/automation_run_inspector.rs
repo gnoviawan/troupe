@@ -95,7 +95,7 @@ fn iteration_picker(t: &Tokens, loop_id: &str, lp: &LoopRun, in_body: bool, phon
             row()
                 .w_full()
                 .gap(4.0)
-                .wrap()
+                .flex_wrap()
                 .padding(4.0)
                 .radius(8.0)
                 .border(1.0, c.border)
@@ -146,7 +146,7 @@ fn approval_card(s: &State, t: &'static Tokens, run: &Run, steps: Option<&[Step]
                 .px(16.0)
                 .py(12.0)
                 .gap(8.0)
-                .wrap()
+                .flex_wrap()
                 .items_center()
                 .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
                 .child(icon(glyph("Hand"), 16.0).color(c.warning))
@@ -174,7 +174,7 @@ fn approval_card(s: &State, t: &'static Tokens, run: &Run, steps: Option<&[Step]
                 .px(16.0)
                 .py(12.0)
                 .gap(8.0)
-                .wrap()
+                .flex_wrap()
                 .items_center()
                 .child(
                     text("The message did not load, so it cannot be approved yet.")
@@ -336,7 +336,9 @@ fn output(t: &'static Tokens, step: &Step, open: bool, phone: bool) -> El {
                 .border(1.0, c.border)
                 .fill(c.background)
                 .child(content)
-                .scroll(rune::ScrollSpec { stick_bottom: false }),
+                .scroll(rune::ScrollSpec {
+                    stick_bottom: false,
+                }),
         );
     }
     section

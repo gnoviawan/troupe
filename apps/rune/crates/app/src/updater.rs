@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 
 use model::updater::{self, Channel, Phase, Step};
 use rune::Tx;
-use serde_json::json;
+use serde_json::{Value, json};
 use ui::overlay::ToastKind;
 
 use crate::State;
@@ -23,6 +23,8 @@ pub struct UpdaterHooks {
     pub download: fn(),
     /// Switches to the downloaded version: quits and starts it.
     pub install: fn(&mut State, &mut Tx),
+    /// Drops a download from the channel the user just left, so it cannot be installed.
+    pub abandon: fn(),
 }
 
 static HOOKS: OnceLock<UpdaterHooks> = OnceLock::new();
@@ -48,13 +50,58 @@ impl State {
             return;
         }
         self.set_setting(updater::CHANNEL_KEY, json!(channel.value()));
-        if channel == Channel::Off && matches!(self.updater.phase, Phase::Available { .. } | Phase::Failed { .. }) {
+        // A build found on the previous channel must not stay installable.
+        if let Some(hooks) = hooks() {
+            (hooks.abandon)();
+        }
+        self.updater.found = None;
+        if !matches!(self.updater.phase, Phase::Idle) {
             self.updater.phase = Phase::Idle;
+        }
+        log::info!("[updater] channel changed to {}", channel.value());
+        // Don't check stays a channel. Automatic checks off keeps the new channel for a manual check.
+        if self.automatic_checks_on() {
+            self.updater_check(false);
         }
     }
 
+    /// The "Check for updates automatically" switch. A missing value is on, which is the default.
+    /// The channel value `none` is a separate control and still skips every check.
+    pub fn automatic_checks_on(&self) -> bool {
+        self.settings.get("autoUpdateEnabled") != &Value::Bool(false)
+    }
+
+    /// Writes the switch. Turning it on checks now, the same as the classic app.
+    pub fn set_automatic_checks(&mut self, on: bool) {
+        if self.automatic_checks_on() == on {
+            return;
+        }
+        log::info!(
+            "[updater] automatic checks {}",
+            if on { "on" } else { "off" }
+        );
+        self.set_setting("autoUpdateEnabled", json!(on));
+        if on {
+            self.updater_auto_check();
+        }
+    }
+
+    /// A check the app starts on its own. The automatic-check switch skips it. Channel `none`
+    /// still skips every check, including one the user starts. A press on Check for updates,
+    /// and Help > Check for Updates, call [`Self::updater_check`].
+    pub fn updater_auto_check(&mut self) {
+        if !self.automatic_checks_on() {
+            log::info!("[updater] automatic checks are off; skipped");
+            return;
+        }
+        self.updater_check(false);
+    }
+
     fn updater_busy(&self) -> bool {
-        matches!(self.updater.phase, Phase::Checking | Phase::Downloading { .. })
+        matches!(
+            self.updater.phase,
+            Phase::Checking | Phase::Downloading { .. }
+        )
     }
 
     /// Check for updates (the card's button, Help > Check for Updates, the start). Off skips it.
@@ -62,7 +109,12 @@ impl State {
         let Some(manifest) = self.update_channel().manifest() else {
             log::info!("[updater] checks are off; skipped");
             if from_menu {
-                self.toasts.push(self.now, ToastKind::Info, "Update checks are off", Some("Pick a release channel in Settings, About."));
+                self.toasts.push(
+                    self.now,
+                    ToastKind::Info,
+                    "Update checks are off",
+                    Some("Pick a release channel in Settings, About."),
+                );
             }
             return;
         };
@@ -85,7 +137,10 @@ impl State {
         let (Some(hooks), Phase::Available { version }) = (hooks(), &self.updater.phase) else {
             return;
         };
-        self.updater.phase = Phase::Downloading { version: version.clone(), percent: 0 };
+        self.updater.phase = Phase::Downloading {
+            version: version.clone(),
+            percent: 0,
+        };
         (hooks.download)();
     }
 
@@ -123,7 +178,17 @@ impl State {
     /// its answer in a toast, and a found update is always announced.
     pub fn updater_report(&mut self, phase: Phase) {
         let check_ended = matches!(self.updater.phase, Phase::Checking);
-        if check_ended && matches!(phase, Phase::UpToDate | Phase::Available { .. } | Phase::Failed { step: Step::Check, .. }) {
+        if check_ended
+            && matches!(
+                phase,
+                Phase::UpToDate
+                    | Phase::Available { .. }
+                    | Phase::Failed {
+                        step: Step::Check,
+                        ..
+                    }
+            )
+        {
             self.updater.last_checked = Some(crate::ids::now_ms());
         }
         if let Phase::Available { version } | Phase::Ready { version } = &phase {

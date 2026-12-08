@@ -18,20 +18,36 @@ const CHAT: &str = "chat-1";
 /// A chat whose turn `t1` runs one tool call, through the real `poll` and `view`.
 fn chat(reduced: bool) -> Runtime<State> {
     let mut s = crate::tests::showing_alpha();
-    s.apply(Output::Reply { call: 7, result: Ok(None) });
-    s.apply(Output::Reply { call: 8, result: Ok(None) });
+    s.apply(Output::Reply {
+        call: 7,
+        result: Ok(None),
+    });
+    s.apply(Output::Reply {
+        call: 8,
+        result: Ok(None),
+    });
     s.install_new_chat(CHAT, "agent-1");
-    s.workspace.step(model::workspace::Event::AddAgentChatTab(CHAT.into(), None));
+    s.workspace
+        .step(model::workspace::Event::AddAgentChatTab(CHAT.into(), None));
     let mut slot = Some(s);
-    let spec = AppSpec { poll: Some(crate::poll), ..AppSpec::new("Troupe", (1280.0, 800.0), State::default, crate::view) };
-    let mut rt = App::new(spec).init(move || slot.take().expect("one state")).headless_runtime((1280.0, 800.0), Env::new(true, 1.0));
+    let spec = AppSpec {
+        poll: Some(crate::poll),
+        ..AppSpec::new("Troupe", (1280.0, 800.0), State::default, crate::view)
+    };
+    let mut rt = App::new(spec)
+        .init(move || slot.take().expect("one state"))
+        .headless_runtime((1280.0, 800.0), Env::new(true, 1.0));
     rt.set_system_reduced_motion(reduced);
     // The enter window runs on a fixed clock the tests step (`Reader::enter_clock`).
     rt.update_if(|s, _| {
         s.chat.reader.enter_clock = Some(0.0);
         true
     });
-    host(&mut rt, WsEventType::UserPrompt, json!({ "agentId": "agent-1", "sessionId": CHAT, "turnId": "t1", "content": [{ "type": "text", "text": "run the tests" }] }));
+    host(
+        &mut rt,
+        WsEventType::UserPrompt,
+        json!({ "agentId": "agent-1", "sessionId": CHAT, "turnId": "t1", "content": [{ "type": "text", "text": "run the tests" }] }),
+    );
     tool(&mut rt, "run-0");
     settle(&mut rt);
     rt
@@ -46,35 +62,90 @@ fn settle(rt: &mut Runtime<State>) {
 /// One `/ws` session event, applied as `pump` applies it: no input in the window caused it.
 fn host(rt: &mut Runtime<State>, kind: WsEventType, payload: Value) {
     rt.update_if(|s, _| {
-        s.apply(Output::Event(WsEvent { sid: Some(CHAT.into()), seq: 0, kind, payload }));
+        s.apply(Output::Event(WsEvent {
+            sid: Some(CHAT.into()),
+            seq: 0,
+            kind,
+            payload,
+        }));
         true
     });
 }
 
 fn tool(rt: &mut Runtime<State>, id: &str) {
-    host(rt, WsEventType::ToolCall, json!({ "agentId": "agent-1", "sessionId": CHAT, "toolCall": { "toolCallId": id, "title": "Run tests", "kind": "execute", "status": "in_progress" } }));
+    host(
+        rt,
+        WsEventType::ToolCall,
+        json!({ "agentId": "agent-1", "sessionId": CHAT, "toolCall": { "toolCallId": id, "title": "Run tests", "kind": "execute", "status": "in_progress" } }),
+    );
 }
 
 /// A thought, then narration: two steps of their own after the run.
 fn thought(rt: &mut Runtime<State>, words: &str) {
-    host(rt, WsEventType::MessageChunk, json!({ "agentId": "agent-1", "sessionId": CHAT, "role": "thought", "content": { "type": "text", "text": words } }));
+    host(
+        rt,
+        WsEventType::MessageChunk,
+        json!({ "agentId": "agent-1", "sessionId": CHAT, "role": "thought", "content": { "type": "text", "text": words } }),
+    );
 }
 
 fn narrate(rt: &mut Runtime<State>, words: &str) {
-    host(rt, WsEventType::MessageChunk, json!({ "agentId": "agent-1", "sessionId": CHAT, "role": "agent", "content": { "type": "text", "text": words } }));
+    host(
+        rt,
+        WsEventType::MessageChunk,
+        json!({ "agentId": "agent-1", "sessionId": CHAT, "role": "agent", "content": { "type": "text", "text": words } }),
+    );
 }
 
 fn key_starting(rt: &Runtime<State>, prefix: &str) -> String {
     rt.elements()
         .into_iter()
-        .filter_map(|e| e.key.filter(|k| k.starts_with(prefix) && !k.ends_with("-unblur") && !e.exiting))
+        .filter_map(|e| {
+            e.key
+                .filter(|k| k.starts_with(prefix) && !k.ends_with("-unblur") && !e.exiting)
+        })
         .next()
         .unwrap_or_else(|| panic!("an element keyed {prefix}…"))
 }
 
-fn turn_rotation(rt: &Runtime<State>) -> f32 {
+fn chevron(rt: &Runtime<State>) -> rune::Pose {
     let key = key_starting(rt, "activity-chevron-");
-    rt.presented_pose(&key).expect("the chevron is drawn").rotation()
+    rt.presented_pose(&key).expect("the chevron is drawn")
+}
+
+/// No keyed element turns a layer: a non-zero presented rotation is what opens one
+/// (`NeedsGpu::TurnedLayer`), and the web client's CPU canvas stops repainting at it. The
+/// chevron turns its glyph instead (`icon_rotation`), which every canvas draws.
+pub(crate) fn assert_no_turned_layer<S: 'static>(rt: &Runtime<S>) {
+    for key in rt
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting)
+        .filter_map(|e| e.key)
+    {
+        if let Some(pose) = rt.presented_pose(&key) {
+            assert!(
+                pose.rotation().abs() < 1e-6,
+                "{key} turns a layer by {}",
+                pose.rotation()
+            );
+        }
+    }
+    let (w, h) = rt.window_viewport();
+    let refused = rune::render::cpu_boot::Scene::new(
+        &rt.instances,
+        &rt.text.atlas,
+        &rt.images,
+        (w as u32, h as u32),
+        rt.clear_color(),
+    )
+    .srgb_blend(true)
+    .fade_stops(rt.fade_stops())
+    .needs_gpu();
+    assert_eq!(
+        refused, None,
+        "the web client's CPU canvas would refuse this frame"
+    );
 }
 
 fn header(rt: &Runtime<State>) -> String {
@@ -82,23 +153,27 @@ fn header(rt: &Runtime<State>) -> String {
 }
 
 fn body_shown(rt: &Runtime<State>) -> bool {
-    rt.elements().iter().any(|e| e.key.as_deref().is_some_and(|k| k.starts_with("activity-body-")) && !e.exiting)
+    rt.elements().iter().any(|e| {
+        e.key
+            .as_deref()
+            .is_some_and(|k| k.starts_with("activity-body-"))
+            && !e.exiting
+    })
 }
-
-const QUARTER: f32 = std::f32::consts::FRAC_PI_2;
 
 #[test]
 fn the_reader_folds_a_running_turn_and_its_chevron_turns_back_over_time() {
     let mut rt = chat(false);
     assert!(body_shown(&rt), "a running turn opens");
-    assert!((turn_rotation(&rt) - QUARTER).abs() < 1e-3, "its chevron points down");
+    assert!(!chevron(&rt).moving(), "its chevron rests pointing down");
+    assert_no_turned_layer(&rt);
     let toggle = header(&rt);
     tap(&mut rt, &toggle);
     rt.frame(0.06);
-    let turning = turn_rotation(&rt);
-    assert!(turning > 0.01 && turning < QUARTER - 0.01, "the chevron turns over time: {turning}");
+    assert!(chevron(&rt).moving(), "the chevron turns over time");
+    assert_no_turned_layer(&rt);
     settle(&mut rt);
-    assert!(turn_rotation(&rt).abs() < 1e-3, "and lands pointing right");
+    assert!(!chevron(&rt).moving(), "and lands pointing right");
     assert!(!body_shown(&rt), "the running turn stays folded");
     tool(&mut rt, "run-1");
     settle(&mut rt);
@@ -111,7 +186,11 @@ fn a_turn_folded_while_running_stays_folded_when_it_ends_with_no_reply() {
     let toggle = header(&rt);
     tap(&mut rt, &toggle);
     settle(&mut rt);
-    host(&mut rt, WsEventType::PromptComplete, json!({ "agentId": "agent-1", "sessionId": CHAT, "turnId": "t1", "stopReason": "end_turn" }));
+    host(
+        &mut rt,
+        WsEventType::PromptComplete,
+        json!({ "agentId": "agent-1", "sessionId": CHAT, "turnId": "t1", "stopReason": "end_turn" }),
+    );
     settle(&mut rt);
     assert!(!body_shown(&rt), "it ended with no reply: the pick holds");
 }
@@ -121,7 +200,7 @@ fn under_reduced_motion_the_chevron_turns_at_once() {
     let mut rt = chat(true);
     let toggle = header(&rt);
     tap(&mut rt, &toggle);
-    assert!(turn_rotation(&rt).abs() < 1e-3, "no turn under reduced motion");
+    assert!(!chevron(&rt).moving(), "no turn under reduced motion");
 }
 
 #[test]
@@ -141,18 +220,35 @@ fn the_fold_glides_shut_on_the_accordion_tween() {
     settle(&mut rt);
     let shut = row(&rt);
     assert!(shut < open - 10.0, "the turn folds: {shut} < {open}");
-    assert!(shutting > shut + 1.0, "over time, not at once: {shut} < {shutting}");
+    assert!(
+        shutting > shut + 1.0,
+        "over time, not at once: {shut} < {shutting}"
+    );
 }
 
 #[test]
 fn a_running_turn_shows_the_compaction_and_retry_line() {
     let mut rt = chat(false);
-    host(&mut rt, WsEventType::SessionInfoUpdate, json!({ "sessionId": CHAT, "compaction": { "status": "started" } }));
+    host(
+        &mut rt,
+        WsEventType::SessionInfoUpdate,
+        json!({ "sessionId": CHAT, "compaction": { "status": "started" } }),
+    );
     settle(&mut rt);
-    assert!(present(&rt, "think/Compacting context"), "the turn says Compacting context");
-    host(&mut rt, WsEventType::SessionInfoUpdate, json!({ "sessionId": CHAT, "retry": { "attempt": 2 } }));
+    assert!(
+        present(&rt, "think/Compacting context"),
+        "the turn says Compacting context"
+    );
+    host(
+        &mut rt,
+        WsEventType::SessionInfoUpdate,
+        json!({ "sessionId": CHAT, "retry": { "attempt": 2 } }),
+    );
     settle(&mut rt);
-    assert!(present(&rt, "think/Retrying, attempt 2"), "a retry wins over compaction");
+    assert!(
+        present(&rt, "think/Retrying, attempt 2"),
+        "a retry wins over compaction"
+    );
 }
 
 #[test]
@@ -166,7 +262,12 @@ fn a_long_turn_windows_its_steps() {
     }
     settle(&mut rt);
     let earlier = key_starting(&rt, "activity-earlier-");
-    let label = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(earlier.as_str())).and_then(|e| e.label).expect("a label");
+    let label = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(earlier.as_str()))
+        .and_then(|e| e.label)
+        .expect("a label");
     assert_eq!(label, "Show 50 earlier steps", "the newest 40 show");
     // The button sits above the fold of a transcript pinned to its end, so this presses it the
     // way its handler does (`Reader::show_earlier`, covered in `ui` too).
@@ -193,7 +294,12 @@ fn a_new_thought_rises_into_the_turn() {
     settle(&mut rt);
     let (rest, landed) = rt.presented(&key).expect("the step stays");
     assert!(landed > 0.999, "and lands: {landed}");
-    assert!(rect[1] > rest[1] + 0.1, "rising into place: {} > {}", rect[1], rest[1]);
+    assert!(
+        rect[1] > rest[1] + 0.1,
+        "rising into place: {} > {}",
+        rect[1],
+        rest[1]
+    );
 }
 
 #[test]
@@ -217,7 +323,9 @@ fn clock(rt: &mut Runtime<State>, ms: f64) {
 }
 
 fn opacity(rt: &Runtime<State>, key: &str) -> f32 {
-    rt.presented(key).unwrap_or_else(|| panic!("{key} is drawn")).1
+    rt.presented(key)
+        .unwrap_or_else(|| panic!("{key} is drawn"))
+        .1
 }
 
 #[test]
@@ -235,7 +343,11 @@ fn a_turn_reopened_after_the_enter_window_does_not_replay_its_steps() {
     tap(&mut rt, &toggle);
     rt.frame(0.0);
     rt.frame(0.03);
-    assert!(opacity(&rt, &key) > 0.999, "a step seen 1.5 s ago mounts in place: {}", opacity(&rt, &key));
+    assert!(
+        opacity(&rt, &key) > 0.999,
+        "a step seen 1.5 s ago mounts in place: {}",
+        opacity(&rt, &key)
+    );
 }
 
 #[test]
@@ -247,7 +359,10 @@ fn a_member_that_joined_a_folded_run_mounts_in_place_when_it_opens() {
     tap(&mut rt, "run-run-0-toggle");
     rt.frame(0.0);
     rt.frame(0.03);
-    assert!(opacity(&rt, "run-run-0-step-run-1") > 0.999, "it arrived 1.5 s ago, while the run was folded");
+    assert!(
+        opacity(&rt, "run-run-0-step-run-1") > 0.999,
+        "it arrived 1.5 s ago, while the run was folded"
+    );
 }
 
 #[test]
@@ -266,7 +381,12 @@ fn steps_leaving_the_window_go_at_once() {
     let fading: Vec<String> = rt
         .elements()
         .into_iter()
-        .filter(|e| e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("step-activity:")))
+        .filter(|e| {
+            e.exiting
+                && e.key
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with("step-activity:"))
+        })
         .filter_map(|e| e.key)
         .filter(|k| rt.presented(k).is_some_and(|(_, o)| o > 0.001))
         .collect();
@@ -277,7 +397,11 @@ fn steps_leaving_the_window_go_at_once() {
 fn launch_subagent(rt: &mut Runtime<State>) {
     let record = json!({ "id": "sub-a", "title": "Task a", "background": false, "source": "acp-rfd", "activity": "running", "end": null,
         "caps": { "stop": "session-cancel", "transcript": "none", "liveProgress": false, "usage": false } });
-    host(rt, WsEventType::ToolCall, json!({ "agentId": "agent-1", "sessionId": CHAT, "toolCall": { "toolCallId": "a", "title": "Task", "kind": "think", "status": "in_progress", "subagent": record } }));
+    host(
+        rt,
+        WsEventType::ToolCall,
+        json!({ "agentId": "agent-1", "sessionId": CHAT, "toolCall": { "toolCallId": "a", "title": "Task", "kind": "think", "status": "in_progress", "subagent": record } }),
+    );
     settle(rt);
 }
 
@@ -289,8 +413,19 @@ fn a_folded_turn_shows_its_subagents_once_its_steps_have_left() {
     tap(&mut rt, &toggle);
     rt.frame(0.06);
     let pinned = key_starting(&rt, "turn-subagents-");
-    assert!(body_shown(&rt) || rt.elements().iter().any(|e| e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("activity-body-"))), "the steps are leaving");
-    assert!(opacity(&rt, &pinned) < 0.001, "the pinned copy waits for them: {}", opacity(&rt, &pinned));
+    assert!(
+        body_shown(&rt)
+            || rt.elements().iter().any(|e| e.exiting
+                && e.key
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with("activity-body-"))),
+        "the steps are leaving"
+    );
+    assert!(
+        opacity(&rt, &pinned) < 0.001,
+        "the pinned copy waits for them: {}",
+        opacity(&rt, &pinned)
+    );
     settle(&mut rt);
     assert!(opacity(&rt, &pinned) > 0.999, "then shows");
 }
@@ -309,8 +444,15 @@ fn under_reduced_motion_a_folded_turn_shows_its_subagents_at_once() {
 #[test]
 fn a_tool_result_glides_shut() {
     let mut rt = chat(false);
-    let output = (0..12).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n");
-    host(&mut rt, WsEventType::ToolCall, json!({ "agentId": "agent-1", "sessionId": CHAT, "toolCall": { "toolCallId": "out-1", "title": "Run tests", "kind": "execute", "status": "completed", "rawOutput": output } }));
+    let output = (0..12)
+        .map(|n| format!("line {n}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    host(
+        &mut rt,
+        WsEventType::ToolCall,
+        json!({ "agentId": "agent-1", "sessionId": CHAT, "toolCall": { "toolCallId": "out-1", "title": "Run tests", "kind": "execute", "status": "completed", "rawOutput": output } }),
+    );
     settle(&mut rt);
     tap(&mut rt, "run-run-0-toggle");
     settle(&mut rt);
@@ -319,7 +461,10 @@ fn a_tool_result_glides_shut() {
     assert!(present(&rt, "tool-out-1-detail"), "the result opens");
     tap(&mut rt, "tool-out-1-toggle");
     rt.frame(0.05);
-    let leaving = rt.elements().into_iter().any(|e| e.exiting && e.key.as_deref() == Some("tool-out-1-detail"));
+    let leaving = rt
+        .elements()
+        .into_iter()
+        .any(|e| e.exiting && e.key.as_deref() == Some("tool-out-1-detail"));
     assert!(leaving, "the result leaves over the fold, not at once");
     settle(&mut rt);
     assert!(!present(&rt, "tool-out-1-detail"), "then it is gone");

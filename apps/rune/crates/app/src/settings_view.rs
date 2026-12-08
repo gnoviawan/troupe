@@ -92,7 +92,9 @@ impl State {
     fn window_page(&self, w: Window) -> &'static Page {
         match w {
             Window::App => self.settings_page(),
-            Window::Project => pages::find(&PROJECT_PAGES, self.project_ui.page.unwrap_or("general")),
+            Window::Project => {
+                pages::find(&PROJECT_PAGES, self.project_ui.page.unwrap_or("general"))
+            }
         }
     }
 
@@ -121,17 +123,26 @@ impl State {
     /// `openApp(page)`: the window on `page` (old ids follow their alias), else the first page.
     pub fn open_settings(&mut self, page: Option<&str>) {
         let id = page.map(pages::resolve_app_page);
-        self.settings_ui.page = id.and_then(|id| APP_PAGES.iter().find(|p| p.id == id)).map(|p| p.id);
+        self.settings_ui.page = id
+            .and_then(|id| APP_PAGES.iter().find(|p| p.id == id))
+            .map(|p| p.id);
         self.settings_ui.search = TextEdit::new("");
         self.settings_ui.target = None;
         self.settings_ui.shortcut_filter = TextEdit::new("");
-        log::info!("[settings] open {}", self.settings_ui.page.unwrap_or("preferences"));
+        log::info!(
+            "[settings] open {}",
+            self.settings_ui.page.unwrap_or("preferences")
+        );
         self.settings_page_opened();
         // Directly, without `forget`: keep an open terminal rename as the drawer does on blur.
         self.drawer_end_rename(true);
         self.close_drawer_raw();
         if !self.overlays.is_open(APP) {
             self.overlays.open(APP);
+        }
+        // about_opened runs before the overlay exists, so a reopen cannot mint there.
+        if self.settings_ui.page == Some("about") {
+            self.ensure_pairing();
         }
     }
 
@@ -162,13 +173,20 @@ impl State {
             self.about_opened();
         }
         if self.settings_page().id == "skills" {
-            let root = self.active_project().and_then(|p| p.path.clone()).unwrap_or_default();
+            let root = self
+                .active_project()
+                .and_then(|p| p.path.clone())
+                .unwrap_or_default();
             self.fetch_skills_for(root);
+        }
+        if self.settings_page().id == "terminal" {
+            self.fetch_shells();
         }
     }
 
     pub fn close_settings(&mut self) {
         self.stop_recording();
+        self.pairing_closed();
         self.settings_ui.custom_agent = Default::default();
         self.close(crate::settings_agents_custom::ICON_PICKER);
         self.close(crate::settings_agents_custom::ADD_DIALOG);
@@ -208,7 +226,10 @@ impl State {
     }
 
     pub(crate) fn reset_all_shortcuts(&mut self) {
-        model::shortcuts::step(&mut self.shortcuts, model::shortcuts::Event::ResetAllShortcuts);
+        model::shortcuts::step(
+            &mut self.shortcuts,
+            model::shortcuts::Event::ResetAllShortcuts,
+        );
         self.save_shortcuts();
         self.close(RESET_SHORTCUTS);
     }
@@ -225,7 +246,11 @@ fn rail_row(t: &Tokens, key: String, label: &str, glyph_name: &str, active: bool
 
 fn rail_item(t: &Tokens, key: String, label: &str, glyph_name: &str, active: bool) -> El {
     let c = &t.colors;
-    let ink = if active { c.foreground } else { c.secondary_foreground };
+    let ink = if active {
+        c.foreground
+    } else {
+        c.secondary_foreground
+    };
     let mut r = row()
         .key(key)
         .role("button")
@@ -279,20 +304,26 @@ fn rail(s: &State, t: &'static Tokens, w: Window) -> El {
                         .px(8.0)
                         .pt(16.0)
                         .pb(4.0)
-                        .child(text(group).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground)),
+                        .child(
+                            text(group)
+                                .font(sans(12.0, 400.0, 16.0))
+                                .color(c.muted_foreground),
+                        ),
                 );
             }
             last_group = page.group;
         }
         let id = page.id;
         nav = nav.child(
-            rail_row(t, format!("page-{id}"), page.label, page.icon, id == active).on_press(move |s: &mut State| s.pick_page(w, id)),
+            rail_row(t, format!("page-{id}"), page.label, page.icon, id == active)
+                .on_press(move |s: &mut State| s.pick_page(w, id)),
         );
     }
     let search = crate::settings_search::field(s, t, false);
     // `flex-col gap-1 px-3`, then the search band's `md:pt-1`.
     let mut back = col().key("back-band").px(12.0).gap(4.0).child(
-        rail_row(t, "settings-back".into(), "Back to app", "ArrowLeft", false).on_press(move |s: &mut State| s.close_window(w)),
+        rail_row(t, "settings-back".into(), "Back to app", "ArrowLeft", false)
+            .on_press(move |s: &mut State| s.close_window(w)),
     );
     if let Some(subtitle) = subtitle(s, w) {
         back = back.child(
@@ -302,8 +333,18 @@ fn rail(s: &State, t: &'static Tokens, w: Window) -> El {
                 .px(8.0)
                 .pt(8.0)
                 .pb(4.0)
-                .child(text(w.title()).font(sans(12.0, 500.0, 16.0)).color(c.foreground).truncate())
-                .child(text(subtitle).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).truncate()),
+                .child(
+                    text(w.title())
+                        .font(sans(12.0, 500.0, 16.0))
+                        .color(c.foreground)
+                        .truncate(),
+                )
+                .child(
+                    text(subtitle)
+                        .font(sans(12.0, 400.0, 16.0))
+                        .color(c.muted_foreground)
+                        .truncate(),
+                ),
         );
     }
     col()
@@ -349,9 +390,19 @@ fn phone_bar(s: &State, t: &'static Tokens, w: Window) -> El {
                 .on_press(move |s: &mut State| s.pick_page(w, id)),
         );
     }
-    let mut title = col().key("words").grow(1.0).min_w(0.0).py(8.0).child(text(w.title()).font(sans(14.0, 600.0, 20.0)).color(c.foreground).truncate());
+    let mut title = col().key("words").grow(1.0).min_w(0.0).py(8.0).child(
+        text(w.title())
+            .font(sans(14.0, 600.0, 20.0))
+            .color(c.foreground)
+            .truncate(),
+    );
     if let Some(subtitle) = subtitle(s, w) {
-        title = title.child(text(subtitle).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).truncate());
+        title = title.child(
+            text(subtitle)
+                .font(sans(12.0, 400.0, 16.0))
+                .color(c.muted_foreground)
+                .truncate(),
+        );
     }
     col()
         .key("settings-phone-bar")
@@ -368,9 +419,15 @@ fn phone_bar(s: &State, t: &'static Tokens, w: Window) -> El {
                 .items_center()
                 .child(title)
                 .child(
-                    ui::quiet_icon_button(t, glyph("X"), format!("Close {}", w.title()), 44.0, 16.0)
-                        .key("settings-close")
-                        .on_press(move |s: &mut State| s.close_window(w)),
+                    ui::quiet_icon_button(
+                        t,
+                        glyph("X"),
+                        format!("Close {}", w.title()),
+                        44.0,
+                        16.0,
+                    )
+                    .key("settings-close")
+                    .on_press(move |s: &mut State| s.close_window(w)),
                 ),
         )
         .child(crate::settings_search::field(s, t, true))
@@ -379,11 +436,22 @@ fn phone_bar(s: &State, t: &'static Tokens, w: Window) -> El {
 
 /// The page column's width in a `window_w` wide window.
 fn column_width(window_w: f32, phone: bool) -> f32 {
-    let body = if phone { window_w - 2.0 * PHONE_PAD } else { window_w - RAIL - 2.0 * PAD };
+    let body = if phone {
+        window_w - 2.0 * PHONE_PAD
+    } else {
+        window_w - RAIL - 2.0 * PAD
+    };
     body.clamp(0.0, ui::settings::COLUMN)
 }
 
-fn page_body(s: &State, t: &'static Tokens, w: Window, phone: bool, window_w: f32, layer: &mut Vec<El>) -> El {
+fn page_body(
+    s: &State,
+    t: &'static Tokens,
+    w: Window,
+    phone: bool,
+    window_w: f32,
+    layer: &mut Vec<El>,
+) -> El {
     let page = s.window_page(w);
     let mut column = col()
         .key(format!("settings-page-{}", page.id))
@@ -399,18 +467,37 @@ fn page_body(s: &State, t: &'static Tokens, w: Window, phone: bool, window_w: f3
     let width = column_width(window_w, phone);
     let groups = ui::settings::page(width, || {
         ui::settings::marking(s.settings_target(), || match page.owner {
-            Owner::Here if w == Window::Project => crate::project_settings_view::page(s, t, page.id, phone, layer),
+            Owner::Here if w == Window::Project => {
+                crate::project_settings_view::page(s, t, page.id, phone, layer)
+            }
             Owner::Here => crate::settings_pages::page(s, t, page.id, phone, layer),
             Owner::Later(unit) => vec![ui::settings::notice(
                 t,
                 "later",
-                &format!("This page is not in the Rune client yet; {unit} ports it. Open it in the web client meanwhile."),
+                &format!(
+                    "This page is not in the Rune client yet; {unit} ports it. Open it in the web client meanwhile."
+                ),
             )],
         })
     });
-    let gap = if width >= ui::settings::SPLIT_FROM { 24.0 } else { 32.0 };
-    log::debug!("[settings] page {} column {width} split {}", page.id, width >= ui::settings::SPLIT_FROM);
-    column = column.child(col().key("groups").w_full().gap(gap).items_stretch().children(groups));
+    let gap = if width >= ui::settings::SPLIT_FROM {
+        24.0
+    } else {
+        32.0
+    };
+    log::debug!(
+        "[settings] page {} column {width} split {}",
+        page.id,
+        width >= ui::settings::SPLIT_FROM
+    );
+    column = column.child(
+        col()
+            .key("groups")
+            .w_full()
+            .gap(gap)
+            .items_stretch()
+            .children(groups),
+    );
     ui::scroll_area(
         t,
         crate::settings_search::PAGE_SCROLL,
@@ -425,7 +512,14 @@ fn page_body(s: &State, t: &'static Tokens, w: Window, phone: bool, window_w: f3
     )
 }
 
-pub fn build(s: &State, t: &'static Tokens, phone: bool, (width, height): (f32, f32), titlebar: bool, layer: &mut Vec<El>) {
+pub fn build(
+    s: &State,
+    t: &'static Tokens,
+    phone: bool,
+    (width, height): (f32, f32),
+    titlebar: bool,
+    layer: &mut Vec<El>,
+) {
     let Some(w) = s.settings_window() else {
         return;
     };
@@ -452,22 +546,31 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, (width, height): (f32, 
         main = main.child(crate::project_settings_view::footer(t, phone));
     }
     frame = if phone {
-        frame.children(band()).child(phone_bar(s, t, w)).child(main.min_h(0.0))
+        frame
+            .children(band())
+            .child(phone_bar(s, t, w))
+            .child(main.min_h(0.0))
     } else {
         frame.child(rail(s, t, w)).child(main.min_w(0.0).h_full())
     };
     layer.push(frame);
     layer.extend(inner);
     if w == Window::Project {
-        let name = s.settings_project().map_or_else(|| "this project".to_owned(), |p| p.name.clone());
-        ConfirmDialog::new(LEAVE, "Unsaved changes", format!("You have unsaved changes in {name}. Leaving will discard them."))
-            .variant(ConfirmVariant::Danger)
-            .confirm_label("Leave")
-            .cancel_label("Cancel")
-            .open(s.overlays.is_open(LEAVE))
-            .on_cancel(|s: &mut State| s.close(LEAVE))
-            .on_confirm(|s: &mut State| s.leave_project_settings())
-            .build(t, layer);
+        let name = s
+            .settings_project()
+            .map_or_else(|| "this project".to_owned(), |p| p.name.clone());
+        ConfirmDialog::new(
+            LEAVE,
+            "Unsaved changes",
+            format!("You have unsaved changes in {name}. Leaving will discard them."),
+        )
+        .variant(ConfirmVariant::Danger)
+        .confirm_label("Leave")
+        .cancel_label("Cancel")
+        .open(s.overlays.is_open(LEAVE))
+        .on_cancel(|s: &mut State| s.close(LEAVE))
+        .on_confirm(|s: &mut State| s.leave_project_settings())
+        .build(t, layer);
         return;
     }
     crate::settings_profiles::editor(s, t, layer);

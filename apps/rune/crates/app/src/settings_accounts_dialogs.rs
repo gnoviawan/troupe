@@ -15,7 +15,9 @@ use ui::type_::{mono, sans};
 use ui::{Button, ButtonSize, ButtonVariant, Input};
 
 use crate::State;
-use crate::settings_accounts::{AccountsCall, Act, AgentSignIn, Target, kind, sign_in_config_id, sign_in_methods, sign_in_start};
+use crate::settings_accounts::{
+    AccountsCall, Act, AgentSignIn, Target, kind, sign_in_config_id, sign_in_methods, sign_in_start,
+};
 use crate::sync::Pending;
 
 const RENAME: &str = "account-rename";
@@ -64,14 +66,26 @@ fn clean_code(pasted: &str) -> String {
 impl State {
     pub(crate) fn accounts_open_add(&mut self, p: Provider) {
         log::info!("[settings.Accounts] {} add account", p.id());
-        self.accounts_ui.add = Some(AddFlow { provider: p, step: Step::Name, name: TextEdit::new(""), error: None, busy: false, account: None, code: TextEdit::new("") });
+        self.accounts_ui.add = Some(AddFlow {
+            provider: p,
+            step: Step::Name,
+            name: TextEdit::new(""),
+            error: None,
+            busy: false,
+            account: None,
+            code: TextEdit::new(""),
+        });
     }
 
     /// Whether `id`'s link sign-in runs in the Add dialog.
     pub(crate) fn accounts_signing_in(&self, id: &str) -> bool {
-        self.accounts_ui.sign_in.as_ref().is_some_and(|sign| sign.running() && sign.target.id == id)
+        self.accounts_ui
+            .sign_in
+            .as_ref()
+            .is_some_and(|sign| sign.running() && sign.target.id == id)
             || self.accounts_ui.add.as_ref().is_some_and(|a| {
-                (matches!(a.step, Step::Signing(_)) || matches!(a.step, Step::AgentSigning(_))) && a.account.as_ref().is_some_and(|t| t.id == id)
+                (matches!(a.step, Step::Signing(_)) || matches!(a.step, Step::AgentSigning(_)))
+                    && a.account.as_ref().is_some_and(|t| t.id == id)
             })
     }
 
@@ -81,14 +95,22 @@ impl State {
         if let Some(sign) = &self.accounts_ui.sign_in {
             return Some(sign.clone());
         }
-        self.accounts_ui.add.as_ref().and_then(|flow| match &flow.step {
-            Step::AgentSigning(sign) => Some(sign.clone()),
-            _ => None,
-        })
+        self.accounts_ui
+            .add
+            .as_ref()
+            .and_then(|flow| match &flow.step {
+                Step::AgentSigning(sign) => Some(sign.clone()),
+                _ => None,
+            })
     }
 
     fn write_agent_sign(&mut self, next: AgentSignIn) {
-        if self.accounts_ui.sign_in.as_ref().is_some_and(|sign| sign.target == next.target) {
+        if self
+            .accounts_ui
+            .sign_in
+            .as_ref()
+            .is_some_and(|sign| sign.target == next.target)
+        {
             self.accounts_ui.sign_in = Some(next);
             return;
         }
@@ -101,18 +123,31 @@ impl State {
 
     /// The flow's Cancel: a link sign-in still waiting is stopped on the host.
     pub(crate) fn accounts_close_add(&mut self) {
-        if self.accounts_ui.add.as_ref().is_some_and(|flow| matches!(&flow.step, Step::AgentSigning(sign) if sign.running())) {
+        if self
+            .accounts_ui
+            .add
+            .as_ref()
+            .is_some_and(|flow| matches!(&flow.step, Step::AgentSigning(sign) if sign.running()))
+        {
             return;
         }
-        let Some(flow) = self.accounts_ui.add.take() else { return };
+        let Some(flow) = self.accounts_ui.add.take() else {
+            return;
+        };
         if let (Step::Signing(_), Some(t)) = (&flow.step, &flow.account) {
-            self.call(WsRequestType::CancelClaudeLogin, json!({ "accountId": t.id }), Pending::Accounts(AccountsCall::Cancel(t.id.clone())));
+            self.call(
+                WsRequestType::CancelClaudeLogin,
+                json!({ "accountId": t.id }),
+                Pending::Accounts(AccountsCall::Cancel(t.id.clone())),
+            );
         }
     }
 
     /// `submitName`.
     pub(crate) fn accounts_submit_name(&mut self) {
-        let Some(flow) = &mut self.accounts_ui.add else { return };
+        let Some(flow) = &mut self.accounts_ui.add else {
+            return;
+        };
         let name = flow.name.text.trim().to_owned();
         if name.is_empty() {
             flow.error = Some("Enter a name.".into());
@@ -121,7 +156,11 @@ impl State {
         flow.busy = true;
         flow.error = None;
         let p = flow.provider;
-        self.command(kind(p, Act::Add), json!({ "name": name }), Pending::Accounts(AccountsCall::Add(p)));
+        self.command(
+            kind(p, Act::Add),
+            json!({ "name": name }),
+            Pending::Accounts(AccountsCall::Add(p)),
+        );
     }
 
     /// A row's Sign in: Claude uses the link step; Codex and Antigravity use
@@ -132,14 +171,27 @@ impl State {
             return;
         }
         let provider = target.provider;
-        self.accounts_ui.add = Some(AddFlow { provider, step: Step::Name, name: TextEdit::new(&target.name), error: None, busy: false, account: Some(target), code: TextEdit::new("") });
+        self.accounts_ui.add = Some(AddFlow {
+            provider,
+            step: Step::Name,
+            name: TextEdit::new(&target.name),
+            error: None,
+            busy: false,
+            account: Some(target),
+            code: TextEdit::new(""),
+        });
         self.accounts_start_sign_in();
     }
 
     /// The row dialog's Cancel. A running host sign-in cannot be stopped here:
     /// the provider's own sign-in window has the cancel.
     pub(crate) fn accounts_close_sign_in(&mut self) {
-        if self.accounts_ui.sign_in.as_ref().is_some_and(AgentSignIn::running) {
+        if self
+            .accounts_ui
+            .sign_in
+            .as_ref()
+            .is_some_and(AgentSignIn::running)
+        {
             return;
         }
         self.accounts_ui.sign_in = None;
@@ -161,15 +213,18 @@ impl State {
                 agent.id == canonical
                     || agent.id == "codex-acp"
                     || raw.get("templateId").and_then(Value::as_str) == Some("codex-acp")
-                    || raw.get("args").and_then(Value::as_array).is_some_and(|args| {
-                        args.iter().filter_map(Value::as_str).any(|arg| {
-                            arg == "codex-acp"
-                                || arg == "@agentclientprotocol/codex-acp"
-                                || arg.starts_with("@agentclientprotocol/codex-acp@")
-                                || arg == "@zed-industries/codex-acp"
-                                || arg.starts_with("@zed-industries/codex-acp@")
+                    || raw
+                        .get("args")
+                        .and_then(Value::as_array)
+                        .is_some_and(|args| {
+                            args.iter().filter_map(Value::as_str).any(|arg| {
+                                arg == "codex-acp"
+                                    || arg == "@agentclientprotocol/codex-acp"
+                                    || arg.starts_with("@agentclientprotocol/codex-acp@")
+                                    || arg == "@zed-industries/codex-acp"
+                                    || arg.starts_with("@zed-industries/codex-acp@")
+                            })
                         })
-                    })
             })
             .ok_or_else(|| format!("The {} agent is not set up on this host.", p.name()))?;
         let mut config = serde_json::Map::new();
@@ -184,8 +239,14 @@ impl State {
 
     /// A method button of the Codex or Antigravity sign-in step.
     pub(crate) fn accounts_pick_sign_in_method(&mut self, method: String) {
-        let Some(mut sign) = self.active_agent_sign() else { return };
-        if sign.running() || !sign_in_methods(sign.target.provider).iter().any(|(id, _)| *id == method) {
+        let Some(mut sign) = self.active_agent_sign() else {
+            return;
+        };
+        if sign.running()
+            || !sign_in_methods(sign.target.provider)
+                .iter()
+                .any(|(id, _)| *id == method)
+        {
             return;
         }
         sign.method = Some(method.clone());
@@ -197,15 +258,29 @@ impl State {
             Ok(config) => config,
             Err(message) => return self.accounts_agent_sign_failed(&target, message),
         };
-        let Some(kind) = sign_in_start(target.provider) else { return };
-        log::info!("[settings.Accounts] {} sign-in started", target.provider.id());
-        self.command(kind, json!({ "accountId": target.id, "config": config }), Pending::Accounts(AccountsCall::LoginStart(target, method)));
+        let Some(kind) = sign_in_start(target.provider) else {
+            return;
+        };
+        log::info!(
+            "[settings.Accounts] {} sign-in started",
+            target.provider.id()
+        );
+        self.command(
+            kind,
+            json!({ "accountId": target.id, "config": config }),
+            Pending::Accounts(AccountsCall::LoginStart(target, method)),
+        );
     }
 
     /// Put a failed attempt back at the row dialog's method pick, or at the Add
     /// flow's failed step (`onFailed` in the React provider wiring).
     fn accounts_agent_sign_failed(&mut self, target: &Target, message: String) {
-        if self.accounts_ui.sign_in.as_ref().is_some_and(|sign| sign.target == *target) {
+        if self
+            .accounts_ui
+            .sign_in
+            .as_ref()
+            .is_some_and(|sign| sign.target == *target)
+        {
             if let Some(sign) = &mut self.accounts_ui.sign_in {
                 sign.method = None;
                 sign.agent_id = None;
@@ -223,24 +298,49 @@ impl State {
 
     /// The sign-in agent started: register it as a spawn reply, then run the
     /// picked authenticate method through the acp model.
-    fn accounts_login_started(&mut self, target: Target, method: String, result: Result<Option<Value>, WsError>) {
+    fn accounts_login_started(
+        &mut self,
+        target: Target,
+        method: String,
+        result: Result<Option<Value>, WsError>,
+    ) {
         let reply = match result {
             Ok(Some(reply)) => reply,
-            Ok(None) => return self.accounts_agent_sign_failed(&target, "The host sent no sign-in agent.".into()),
+            Ok(None) => {
+                return self
+                    .accounts_agent_sign_failed(&target, "The host sent no sign-in agent.".into());
+            }
             Err(e) => return self.accounts_agent_sign_failed(&target, e.message),
         };
-        let Some(agent_id) = reply.get("agentId").and_then(Value::as_str).map(str::to_owned) else {
-            return self.accounts_agent_sign_failed(&target, "The host sent no sign-in agent.".into());
+        let Some(agent_id) = reply
+            .get("agentId")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+        else {
+            return self
+                .accounts_agent_sign_failed(&target, "The host sent no sign-in agent.".into());
         };
         // The acp model rejects a method the agent does not advertise without a
         // host round-trip; catch that here so the temporary agent still stops
         // and the dialog returns to its pick.
-        let advertised: Vec<&str> = reply.get("authMethods").and_then(Value::as_array).into_iter().flatten().filter_map(|m| m.get("id").and_then(Value::as_str)).collect();
+        let advertised: Vec<&str> = reply
+            .get("authMethods")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|m| m.get("id").and_then(Value::as_str))
+            .collect();
         if !advertised.is_empty() && !advertised.contains(&method.as_str()) {
             self.kill_sign_in_agent(&agent_id);
-            return self.accounts_agent_sign_failed(&target, "Cannot sign in: this authentication method is no longer advertised.".into());
+            return self.accounts_agent_sign_failed(
+                &target,
+                "Cannot sign in: this authentication method is no longer advertised.".into(),
+            );
         }
-        let mut sign = match self.active_agent_sign().filter(|sign| sign.target == target && sign.method.as_deref() == Some(method.as_str())) {
+        let mut sign = match self
+            .active_agent_sign()
+            .filter(|sign| sign.target == target && sign.method.as_deref() == Some(method.as_str()))
+        {
             Some(sign) => sign,
             None => {
                 self.kill_sign_in_agent(&agent_id);
@@ -254,7 +354,10 @@ impl State {
             Ok(spawned) => self.acp_step(Event::AgentSpawned(spawned)),
             Err(_) => {
                 self.kill_sign_in_agent(&agent_id);
-                return self.accounts_agent_sign_failed(&target, "The host sent an unreadable sign-in agent.".into());
+                return self.accounts_agent_sign_failed(
+                    &target,
+                    "The host sent an unreadable sign-in agent.".into(),
+                );
             }
         }
         self.acp_step(Event::AuthenticateAgent(agent_id, method, None));
@@ -262,23 +365,48 @@ impl State {
 
     /// Stop the temporary sign-in agent, as the React flow's `finally` does.
     fn kill_sign_in_agent(&mut self, agent_id: &str) {
-        self.run_agent_command(Effect::KillAgent { agent_id: agent_id.to_owned(), by: Killer::Quiet });
+        self.run_agent_command(Effect::KillAgent {
+            agent_id: agent_id.to_owned(),
+            by: Killer::Quiet,
+        });
     }
 
     /// The authenticate round-trip ended. Success closes a row sign-in and
     /// completes an Add flow; failure returns the row dialog to its method pick.
-    pub(crate) fn accounts_agent_auth_settled(&mut self, agent_id: &str, outcome: Result<(), String>) -> bool {
-        let Some(sign) = self.active_agent_sign().filter(|sign| sign.agent_id.as_deref() == Some(agent_id)) else { return false };
+    pub(crate) fn accounts_agent_auth_settled(
+        &mut self,
+        agent_id: &str,
+        outcome: Result<(), String>,
+    ) -> bool {
+        let Some(sign) = self
+            .active_agent_sign()
+            .filter(|sign| sign.agent_id.as_deref() == Some(agent_id))
+        else {
+            return false;
+        };
         let target = sign.target.clone();
         self.kill_sign_in_agent(agent_id);
         match outcome {
             Ok(()) => {
-                log::info!("[settings.Accounts] {} sign-in finished", target.provider.id());
-                if self.accounts_ui.sign_in.as_ref().is_some_and(|active| active.target == target) {
+                log::info!(
+                    "[settings.Accounts] {} sign-in finished",
+                    target.provider.id()
+                );
+                if self
+                    .accounts_ui
+                    .sign_in
+                    .as_ref()
+                    .is_some_and(|active| active.target == target)
+                {
                     self.accounts_ui.sign_in = None;
                     self.accounts_reload(target.provider);
                     self.accounts_usage(target.provider, true);
-                    self.toasts.push(self.now, ui::overlay::ToastKind::Success, format!("{} is signed in", target.name), None);
+                    self.toasts.push(
+                        self.now,
+                        ui::overlay::ToastKind::Success,
+                        format!("{} is signed in", target.name),
+                        None,
+                    );
                 } else if let Some(flow) = &mut self.accounts_ui.add
                     && flow.account.as_ref() == Some(&target)
                 {
@@ -293,39 +421,66 @@ impl State {
     }
 
     pub(crate) fn accounts_start_sign_in(&mut self) {
-        let Some(flow) = &mut self.accounts_ui.add else { return };
-        let Some(t) = flow.account.clone() else { return };
+        let Some(flow) = &mut self.accounts_ui.add else {
+            return;
+        };
+        let Some(t) = flow.account.clone() else {
+            return;
+        };
         if flow.provider != Provider::Claude {
             flow.step = Step::AgentSigning(AgentSignIn::new(t));
             return;
         }
         flow.step = Step::Signing(Link::Starting);
         flow.code = TextEdit::new("");
-        self.call(WsRequestType::StartClaudeLinkLogin, json!({ "accountId": t.id }), Pending::Accounts(AccountsCall::LinkStart(t.id)));
+        self.call(
+            WsRequestType::StartClaudeLinkLogin,
+            json!({ "accountId": t.id }),
+            Pending::Accounts(AccountsCall::LinkStart(t.id)),
+        );
     }
 
     /// `submit` of the link step.
     pub(crate) fn accounts_finish_link(&mut self) {
-        let Some(flow) = &mut self.accounts_ui.add else { return };
-        let Step::Signing(Link::Awaiting { url, .. }) = &flow.step else { return };
+        let Some(flow) = &mut self.accounts_ui.add else {
+            return;
+        };
+        let Step::Signing(Link::Awaiting { url, .. }) = &flow.step else {
+            return;
+        };
         let url = url.clone();
         let code = clean_code(&flow.code.text);
         if code.is_empty() {
-            flow.step = Step::Signing(Link::Awaiting { url, error: Some("Paste the code from the Claude page.".into()) });
+            flow.step = Step::Signing(Link::Awaiting {
+                url,
+                error: Some("Paste the code from the Claude page.".into()),
+            });
             return;
         }
-        let Some(t) = flow.account.clone() else { return };
+        let Some(t) = flow.account.clone() else {
+            return;
+        };
         flow.step = Step::Signing(Link::Submitting { url });
         log::info!("[claudeAccounts.finishLinkLogin] finishing a link sign-in");
-        self.command(WsRequestType::FinishClaudeLinkLogin, json!({ "accountId": t.id, "code": code }), Pending::Accounts(AccountsCall::LinkFinish(t.id)));
+        self.command(
+            WsRequestType::FinishClaudeLinkLogin,
+            json!({ "accountId": t.id, "code": code }),
+            Pending::Accounts(AccountsCall::LinkFinish(t.id)),
+        );
     }
 
     pub(crate) fn accounts_add_make_default(&mut self) {
-        let Some(t) = self.accounts_ui.add.take().and_then(|f| f.account) else { return };
+        let Some(t) = self.accounts_ui.add.take().and_then(|f| f.account) else {
+            return;
+        };
         self.accounts_make_default(t);
     }
 
-    pub(crate) fn accounts_add_answered(&mut self, call: AccountsCall, result: Result<Option<Value>, WsError>) {
+    pub(crate) fn accounts_add_answered(
+        &mut self,
+        call: AccountsCall,
+        result: Result<Option<Value>, WsError>,
+    ) {
         if let AccountsCall::Cancel(_) = call {
             return;
         }
@@ -333,12 +488,18 @@ impl State {
             self.accounts_login_started(target, method, result);
             return;
         }
-        let Some(flow) = &mut self.accounts_ui.add else { return };
+        let Some(flow) = &mut self.accounts_ui.add else {
+            return;
+        };
         let ours = |id: &str| flow.account.as_ref().is_some_and(|t| t.id == id);
         match (call, result) {
             (AccountsCall::Add(p), Ok(Some(account))) => {
                 flow.busy = false;
-                let t = Target { provider: p, id: account["id"].as_str().unwrap_or_default().to_owned(), name: account["name"].as_str().unwrap_or_default().to_owned() };
+                let t = Target {
+                    provider: p,
+                    id: account["id"].as_str().unwrap_or_default().to_owned(),
+                    name: account["name"].as_str().unwrap_or_default().to_owned(),
+                };
                 log::info!("[settings.Accounts] {} account added", p.id());
                 flow.account = Some(t);
                 self.accounts_reload(p);
@@ -346,22 +507,40 @@ impl State {
             }
             (AccountsCall::Add(p), result) => {
                 flow.busy = false;
-                let message = result.err().map_or_else(|| "The host sent no account".to_owned(), |e| e.message);
+                let message = result
+                    .err()
+                    .map_or_else(|| "The host sent no account".to_owned(), |e| e.message);
                 log::warn!("[{}Accounts.add] add failed: {message}", p.id());
                 flow.error = Some(message);
             }
-            (AccountsCall::LinkStart(id), result) if ours(&id) && flow.step == Step::Signing(Link::Starting) => match result {
-                Ok(reply) => match reply.as_ref().and_then(|r| r["url"].as_str()) {
-                    Some(url) => flow.step = Step::Signing(Link::Awaiting { url: url.to_owned(), error: None }),
-                    None => flow.step = Step::Failed("The host did not send a sign-in link.".into()),
-                },
-                Err(e) => {
-                    log::warn!("[claudeAccounts.startLinkLogin] Claude account startLinkLogin failed: {}", e.code);
-                    flow.step = Step::Failed(e.message);
+            (AccountsCall::LinkStart(id), result)
+                if ours(&id) && flow.step == Step::Signing(Link::Starting) =>
+            {
+                match result {
+                    Ok(reply) => match reply.as_ref().and_then(|r| r["url"].as_str()) {
+                        Some(url) => {
+                            flow.step = Step::Signing(Link::Awaiting {
+                                url: url.to_owned(),
+                                error: None,
+                            })
+                        }
+                        None => {
+                            flow.step = Step::Failed("The host did not send a sign-in link.".into())
+                        }
+                    },
+                    Err(e) => {
+                        log::warn!(
+                            "[claudeAccounts.startLinkLogin] Claude account startLinkLogin failed: {}",
+                            e.code
+                        );
+                        flow.step = Step::Failed(e.message);
+                    }
                 }
-            },
+            }
             (AccountsCall::LinkFinish(id), result) if ours(&id) => {
-                let Step::Signing(Link::Submitting { url }) = flow.step.clone() else { return };
+                let Step::Signing(Link::Submitting { url }) = flow.step.clone() else {
+                    return;
+                };
                 flow.code = TextEdit::new("");
                 match result {
                     Ok(_) => {
@@ -370,12 +549,20 @@ impl State {
                         self.accounts_reload(p);
                         self.accounts_usage(p, true);
                     }
-                    Err(e) if e.code == "CLAUDE_LOGIN_CODE_INCOMPLETE" => flow.step = Step::Signing(Link::Awaiting { url, error: Some(e.message) }),
+                    Err(e) if e.code == "CLAUDE_LOGIN_CODE_INCOMPLETE" => {
+                        flow.step = Step::Signing(Link::Awaiting {
+                            url,
+                            error: Some(e.message),
+                        })
+                    }
                     Err(e) if e.code == "CLAUDE_LOGIN_BUSY" => {
                         flow.step = Step::Signing(Link::Awaiting { url, error: Some("Still checking the last code. Wait a moment, then finish sign-in again.".into()) });
                     }
                     Err(e) => {
-                        log::warn!("[claudeAccounts.finishLinkLogin] Claude account finishLinkLogin failed: {}", e.code);
+                        log::warn!(
+                            "[claudeAccounts.finishLinkLogin] Claude account finishLinkLogin failed: {}",
+                            e.code
+                        );
                         flow.step = Step::Failed(e.message);
                     }
                 }
@@ -386,7 +573,9 @@ impl State {
 
     /// The projects that move to the default account when `target` goes: the ones that chose it.
     pub(crate) fn accounts_moving(&self, target: &Target) -> Vec<String> {
-        self.projects_by_account(target.provider).remove(&target.id).unwrap_or_default()
+        self.projects_by_account(target.provider)
+            .remove(&target.id)
+            .unwrap_or_default()
     }
 }
 
@@ -398,31 +587,123 @@ fn steps(t: &Tokens, step: &Step) -> El {
         Step::Done => 2,
         _ => 1,
     };
-    ["Name", "Sign in", "Done"].iter().enumerate().fold(row().key("steps").role("list").label("Steps").gap(6.0).items_center(), |r, (i, label)| {
-        let mark = if i < at { "✓".to_owned() } else { (i + 1).to_string() };
-        let dot = row().key(format!("step-{i}")).w(16.0).h(16.0).radius(8.0).items_center().justify_center().border(1.0, if i == at { c.muted_foreground } else { c.border }).fill(if i < at { c.foreground } else if i == at { c.muted } else { c.background }).child(text(mark).font(sans(9.0, 600.0, 12.0)).color(if i < at { c.background } else if i == at { c.foreground } else { c.muted_foreground }));
-        let mut r = r.child(dot).child(text(*label).font(sans(11.0, 400.0, 15.0)).color(if i <= at { c.secondary_foreground } else { c.muted_foreground }));
-        if i < 2 {
-            r = r.child(rune::el().key(format!("rule-{i}")).w(16.0).h(1.0).fill(c.border).a11y_hidden());
-        }
-        r
-    })
+    ["Name", "Sign in", "Done"].iter().enumerate().fold(
+        row()
+            .key("steps")
+            .role("list")
+            .label("Steps")
+            .gap(6.0)
+            .items_center(),
+        |r, (i, label)| {
+            let mark = if i < at {
+                "✓".to_owned()
+            } else {
+                (i + 1).to_string()
+            };
+            let dot = row()
+                .key(format!("step-{i}"))
+                .w(16.0)
+                .h(16.0)
+                .radius(8.0)
+                .items_center()
+                .justify_center()
+                .border(
+                    1.0,
+                    if i == at {
+                        c.muted_foreground
+                    } else {
+                        c.border
+                    },
+                )
+                .fill(if i < at {
+                    c.foreground
+                } else if i == at {
+                    c.muted
+                } else {
+                    c.background
+                })
+                .child(text(mark).font(sans(9.0, 600.0, 12.0)).color(if i < at {
+                    c.background
+                } else if i == at {
+                    c.foreground
+                } else {
+                    c.muted_foreground
+                }));
+            let mut r =
+                r.child(dot).child(
+                    text(*label)
+                        .font(sans(11.0, 400.0, 15.0))
+                        .color(if i <= at {
+                            c.secondary_foreground
+                        } else {
+                            c.muted_foreground
+                        }),
+                );
+            if i < 2 {
+                r = r.child(
+                    rune::el()
+                        .key(format!("rule-{i}"))
+                        .w(16.0)
+                        .h(1.0)
+                        .fill(c.border)
+                        .a11y_hidden(),
+                );
+            }
+            r
+        },
+    )
 }
 
 /// `AccountSummary`: the new account's plan, usage and default.
 fn summary(s: &State, t: &Tokens, flow: &AddFlow) -> El {
     let c = &t.colors;
     let g = s.account_group(flow.provider);
-    let id = flow.account.as_ref().map(|a| a.id.as_str()).unwrap_or_default();
+    let id = flow
+        .account
+        .as_ref()
+        .map(|a| a.id.as_str())
+        .unwrap_or_default();
     let usage = g.usage.get(id);
-    let plan_key = if flow.provider == Provider::Claude { "subscriptionType" } else { "planType" };
-    let plan = rules::plan_label(usage.and_then(|u| u[plan_key].as_str())).unwrap_or_else(|| "—".into());
+    let plan_key = if flow.provider == Provider::Claude {
+        "subscriptionType"
+    } else {
+        "planType"
+    };
+    let plan =
+        rules::plan_label(usage.and_then(|u| u[plan_key].as_str())).unwrap_or_else(|| "—".into());
     let primary = rules::claude_primary(usage);
-    let (label, value) = primary.map_or(("Usage".to_owned(), "not started".to_owned()), |m| (m.label, format!("{}% used", m.percent.round() as i64)));
-    let default_id = g.snapshot.as_ref().and_then(|v| v["defaultAccountId"].as_str()).unwrap_or_default();
-    let default_name = g.snapshot.as_ref().and_then(|v| v["accounts"].as_array()).and_then(|a| a.iter().find(|x| x["id"] == json!(default_id))).and_then(|x| x["name"].as_str());
+    let (label, value) = primary.map_or(("Usage".to_owned(), "not started".to_owned()), |m| {
+        (m.label, format!("{}% used", m.percent.round() as i64))
+    });
+    let default_id = g
+        .snapshot
+        .as_ref()
+        .and_then(|v| v["defaultAccountId"].as_str())
+        .unwrap_or_default();
+    let default_name = g
+        .snapshot
+        .as_ref()
+        .and_then(|v| v["accounts"].as_array())
+        .and_then(|a| a.iter().find(|x| x["id"] == json!(default_id)))
+        .and_then(|x| x["name"].as_str());
     let default = default_name.map_or("No".to_owned(), |n| format!("No — {n} stays default"));
-    let line = |key: &str, k: String, v: String| row().key(key.to_owned()).w_full().gap(16.0).child(text(k).font(sans(11.0, 400.0, 15.0)).color(c.muted_foreground)).child(rune::el().key("gap").grow(1.0)).child(text(v).font(sans(11.0, 400.0, 15.0)).color(c.secondary_foreground));
+    let line = |key: &str, k: String, v: String| {
+        row()
+            .key(key.to_owned())
+            .w_full()
+            .gap(16.0)
+            .child(
+                text(k)
+                    .font(sans(11.0, 400.0, 15.0))
+                    .color(c.muted_foreground),
+            )
+            .child(rune::el().key("gap").grow(1.0))
+            .child(
+                text(v)
+                    .font(sans(11.0, 400.0, 15.0))
+                    .color(c.secondary_foreground),
+            )
+    };
     col()
         .key("summary")
         .w_full()
@@ -441,20 +722,42 @@ fn header(t: &Tokens, title: &str, body: &str) -> El {
         .key("step-head")
         .w_full()
         .gap(4.0)
-        .child(text(title.to_owned()).font(sans(16.0, 600.0, 22.0)).color(t.colors.foreground).role("heading"))
-        .child(text(body.to_owned()).font(sans(14.0, 400.0, 20.0)).color(t.colors.muted_foreground).wrap())
+        .child(
+            text(title.to_owned())
+                .font(sans(16.0, 600.0, 22.0))
+                .color(t.colors.foreground)
+                .role("heading"),
+        )
+        .child(
+            text(body.to_owned())
+                .font(sans(14.0, 400.0, 20.0))
+                .color(t.colors.muted_foreground)
+                .wrap(),
+        )
 }
 
 fn error_line(t: &Tokens, key: &str, words: &str) -> El {
-    text(words.to_owned()).font(sans(12.0, 400.0, 16.0)).color(t.colors.destructive).key(key.to_owned())
+    text(words.to_owned())
+        .font(sans(12.0, 400.0, 16.0))
+        .color(t.colors.destructive)
+        .key(key.to_owned())
 }
 
 fn link_body(t: &'static Tokens, flow: &AddFlow, link: &Link, name: &str) -> Vec<El> {
     let c = &t.colors;
-    let mut out = vec![header(t, &format!("Sign in to {name}"), "Open the sign-in page in any browser and sign in. Claude then shows a code: copy it and paste it here.")];
+    let mut out = vec![header(
+        t,
+        &format!("Sign in to {name}"),
+        "Open the sign-in page in any browser and sign in. Claude then shows a code: copy it and paste it here.",
+    )];
     let (url, error) = match link {
         Link::Starting => {
-            out.push(toned_notice(t, "starting", Tone::Info, "Getting the sign-in link…"));
+            out.push(toned_notice(
+                t,
+                "starting",
+                Tone::Info,
+                "Getting the sign-in link…",
+            ));
             return out;
         }
         Link::Awaiting { url, error } => (url.clone(), error.clone()),
@@ -465,33 +768,74 @@ fn link_body(t: &'static Tokens, flow: &AddFlow, link: &Link, name: &str) -> Vec
         .key("link-actions")
         .gap(8.0)
         .flex_wrap()
-        .child(Button::new("Open sign-in page").variant(ButtonVariant::Outline).size(ButtonSize::Sm).icon(theme::icons::named("ExternalLink").expect("bundled icon")).build(t).key("open-link").on_press_tx(move |_: &mut State, tx: &mut Tx| {
-            if let Err(e) = tx.open_url(&open) {
-                log::warn!("[settings.Accounts] the sign-in page did not open: {e}");
-            }
-        }))
-        .child(Button::new("Copy link").variant(ButtonVariant::Outline).size(ButtonSize::Sm).icon(theme::icons::named("Copy").expect("bundled icon")).build(t).key("copy-link").on_press_tx(move |_: &mut State, tx: &mut Tx| tx.copy(copy.clone())));
+        .child(
+            Button::new("Open sign-in page")
+                .variant(ButtonVariant::Outline)
+                .size(ButtonSize::Sm)
+                .icon(theme::icons::named("ExternalLink").expect("bundled icon"))
+                .build(t)
+                .key("open-link")
+                .on_press_tx(move |_: &mut State, tx: &mut Tx| {
+                    if let Err(e) = tx.open_url(&open) {
+                        log::warn!("[settings.Accounts] the sign-in page did not open: {e}");
+                    }
+                }),
+        )
+        .child(
+            Button::new("Copy link")
+                .variant(ButtonVariant::Outline)
+                .size(ButtonSize::Sm)
+                .icon(theme::icons::named("Copy").expect("bundled icon"))
+                .build(t)
+                .key("copy-link")
+                .on_press_tx(move |_: &mut State, tx: &mut Tx| tx.copy(copy.clone())),
+        );
     out.push(actions);
-    out.push(text(url).font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap().key("link"));
+    out.push(
+        text(url)
+            .font(mono(12.0, 400.0, 16.0))
+            .color(c.muted_foreground)
+            .wrap()
+            .key("link"),
+    );
     let code = Input::new(&flow.code)
         .placeholder("Paste the code")
         .label("Code from the Claude page")
         .disabled(matches!(link, Link::Submitting { .. }))
         .build(t)
         .key("code")
-        .on_edit(|s: &mut State| &mut s.accounts_ui.add.as_mut().expect("the add dialog is open").code)
+        .on_edit(|s: &mut State| {
+            &mut s
+                .accounts_ui
+                .add
+                .as_mut()
+                .expect("the add dialog is open")
+                .code
+        })
         .on_input_change(|s: &mut State, _| {
-            if let Some(Step::Signing(Link::Awaiting { error, .. })) = s.accounts_ui.add.as_mut().map(|f| &mut f.step) {
+            if let Some(Step::Signing(Link::Awaiting { error, .. })) =
+                s.accounts_ui.add.as_mut().map(|f| &mut f.step)
+            {
                 *error = None;
             }
         });
-    out.push(col().key("code-field").gap(8.0).items_stretch().child(text("Code from the Claude page").font(sans(12.0, 500.0, 16.0)).color(c.foreground)).child(code));
+    out.push(
+        col()
+            .key("code-field")
+            .gap(8.0)
+            .items_stretch()
+            .child(
+                text("Code from the Claude page")
+                    .font(sans(12.0, 500.0, 16.0))
+                    .color(c.foreground),
+            )
+            .child(code),
+    );
     if let Some(e) = error {
         out.push(error_line(t, "code-error", &e));
     }
     out
 }
-
 
 /// `CodexSignInStep` and `AntigravitySignInStep`: the method buttons while no
 /// method runs, then the wait. The sign-in URL or device code itself arrives as
@@ -525,8 +869,19 @@ fn agent_sign_in_body(t: &'static Tokens, sign: &AgentSignIn) -> Vec<El> {
         let mut methods = col().key("methods").w_full().gap(8.0).items_stretch();
         for (i, (id, label)) in sign_in_methods(p).iter().enumerate() {
             let method = (*id).to_owned();
-            let variant = if i == 0 { ButtonVariant::Default } else { ButtonVariant::Secondary };
-            methods = methods.child(Button::new(*label).variant(variant).size(ButtonSize::Sm).build(t).key(format!("method-{id}")).on_press(move |s: &mut State| s.accounts_pick_sign_in_method(method.clone())));
+            let variant = if i == 0 {
+                ButtonVariant::Default
+            } else {
+                ButtonVariant::Secondary
+            };
+            methods = methods.child(
+                Button::new(*label)
+                    .variant(variant)
+                    .size(ButtonSize::Sm)
+                    .build(t)
+                    .key(format!("method-{id}"))
+                    .on_press(move |s: &mut State| s.accounts_pick_sign_in_method(method.clone())),
+            );
         }
         out.push(methods);
     } else {
@@ -535,8 +890,17 @@ fn agent_sign_in_body(t: &'static Tokens, sign: &AgentSignIn) -> Vec<El> {
                 .key("waiting")
                 .gap(8.0)
                 .items_center()
-                .child(ui::Spinner::new().size(16.0).decorative().build(t.colors.muted_foreground, false))
-                .child(text(waiting).font(sans(14.0, 400.0, 20.0)).color(t.colors.muted_foreground)),
+                .child(
+                    ui::Spinner::new()
+                        .size(16.0)
+                        .decorative()
+                        .build(t.colors.muted_foreground, false),
+                )
+                .child(
+                    text(waiting)
+                        .font(sans(14.0, 400.0, 20.0))
+                        .color(t.colors.muted_foreground),
+                ),
         );
     }
     if let Some(error) = &sign.error {
@@ -546,13 +910,19 @@ fn agent_sign_in_body(t: &'static Tokens, sign: &AgentSignIn) -> Vec<El> {
 }
 
 fn agent_sign_in_footer(t: &'static Tokens, running: bool, add_flow: bool) -> El {
-    Button::new("Cancel").variant(ButtonVariant::Ghost).size(ButtonSize::Sm).disabled(running).build(t).key("cancel").on_press(move |s: &mut State| {
-        if add_flow {
-            s.accounts_close_add();
-        } else {
-            s.accounts_close_sign_in();
-        }
-    })
+    Button::new("Cancel")
+        .variant(ButtonVariant::Ghost)
+        .size(ButtonSize::Sm)
+        .disabled(running)
+        .build(t)
+        .key("cancel")
+        .on_press(move |s: &mut State| {
+            if add_flow {
+                s.accounts_close_add();
+            } else {
+                s.accounts_close_sign_in();
+            }
+        })
 }
 
 /// A row's Codex or Antigravity sign-in dialog (`CodexSignInDialog` and
@@ -561,7 +931,14 @@ fn agent_sign_in_dialog(_s: &State, t: &'static Tokens, sign: &AgentSignIn, laye
     let running = sign.running();
     Dialog::new("account-sign-in", "")
         .width(400.0)
-        .child(col().key("agent-sign-in").w_full().gap(16.0).items_stretch().children(agent_sign_in_body(t, sign)))
+        .child(
+            col()
+                .key("agent-sign-in")
+                .w_full()
+                .gap(16.0)
+                .items_stretch()
+                .children(agent_sign_in_body(t, sign)),
+        )
         .footer(agent_sign_in_footer(t, running, false))
         .open(true)
         .on_close(|s: &mut State| s.accounts_close_sign_in())
@@ -571,15 +948,37 @@ fn agent_sign_in_dialog(_s: &State, t: &'static Tokens, sign: &AgentSignIn, laye
 /// The Add account dialog at its step.
 fn add_dialog(s: &State, t: &'static Tokens, flow: &AddFlow, layer: &mut Vec<El>) {
     let c = &t.colors;
-    let name = flow.account.as_ref().map_or_else(String::new, |a| a.name.clone());
+    let name = flow
+        .account
+        .as_ref()
+        .map_or_else(String::new, |a| a.name.clone());
     let mut body: Vec<El> = Vec::new();
     let mut footer: Vec<El> = Vec::new();
-    let cancel = |label: &str| Button::new(label).variant(ButtonVariant::Ghost).size(ButtonSize::Sm).build(t).key("cancel").on_press(|s: &mut State| s.accounts_close_add());
+    let cancel = |label: &str| {
+        Button::new(label)
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::Sm)
+            .build(t)
+            .key("cancel")
+            .on_press(|s: &mut State| s.accounts_close_add())
+    };
     match &flow.step {
         Step::Name => {
-            let article = if flow.provider.name().starts_with(['A', 'E', 'I', 'O', 'U']) { "an" } else { "a" };
-            body.push(header(t, &format!("Add {article} {} account", flow.provider.name()), "Give it a short name. Troupe shows this name, never the email."));
-            body.push(text("Name").font(sans(12.0, 500.0, 16.0)).color(c.foreground));
+            let article = if flow.provider.name().starts_with(['A', 'E', 'I', 'O', 'U']) {
+                "an"
+            } else {
+                "a"
+            };
+            body.push(header(
+                t,
+                &format!("Add {article} {} account", flow.provider.name()),
+                "Give it a short name. Troupe shows this name, never the email.",
+            ));
+            body.push(
+                text("Name")
+                    .font(sans(12.0, 500.0, 16.0))
+                    .color(c.foreground),
+            );
             let input = Input::new(&flow.name)
                 .placeholder("e.g. Work")
                 .label("Name")
@@ -587,7 +986,14 @@ fn add_dialog(s: &State, t: &'static Tokens, flow: &AddFlow, layer: &mut Vec<El>
                 .disabled(flow.busy)
                 .build(t)
                 .key("account-name")
-                .on_edit(|s: &mut State| &mut s.accounts_ui.add.as_mut().expect("the add dialog is open").name)
+                .on_edit(|s: &mut State| {
+                    &mut s
+                        .accounts_ui
+                        .add
+                        .as_mut()
+                        .expect("the add dialog is open")
+                        .name
+                })
                 .on_input_change(|s: &mut State, _| {
                     if let Some(f) = &mut s.accounts_ui.add
                         && f.name.text.chars().count() > MAX_NAME_CHARS
@@ -598,19 +1004,45 @@ fn add_dialog(s: &State, t: &'static Tokens, flow: &AddFlow, layer: &mut Vec<El>
                 });
             body.push(input);
             let g = s.account_group(flow.provider);
-            let used: Vec<String> = g.snapshot.as_ref().and_then(|v| v["accounts"].as_array()).into_iter().flatten().filter_map(|a| a["name"].as_str().map(str::to_lowercase)).collect();
-            let suggestions = NAME_SUGGESTIONS.iter().filter(|n| !used.contains(&n.to_lowercase())).fold(row().key("suggestions").gap(6.0).flex_wrap(), |r, n| {
-                r.child(Button::new(*n).variant(ButtonVariant::Secondary).size(ButtonSize::Xs).build(t).key(format!("suggest-{n}")).on_press(move |s: &mut State| {
-                    if let Some(f) = &mut s.accounts_ui.add {
-                        f.name.replace_text(*n);
-                    }
-                }))
-            });
+            let used: Vec<String> = g
+                .snapshot
+                .as_ref()
+                .and_then(|v| v["accounts"].as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(|a| a["name"].as_str().map(str::to_lowercase))
+                .collect();
+            let suggestions = NAME_SUGGESTIONS
+                .iter()
+                .filter(|n| !used.contains(&n.to_lowercase()))
+                .fold(row().key("suggestions").gap(6.0).flex_wrap(), |r, n| {
+                    r.child(
+                        Button::new(*n)
+                            .variant(ButtonVariant::Secondary)
+                            .size(ButtonSize::Xs)
+                            .build(t)
+                            .key(format!("suggest-{n}"))
+                            .on_press(move |s: &mut State| {
+                                if let Some(f) = &mut s.accounts_ui.add {
+                                    f.name.replace_text(*n);
+                                }
+                            }),
+                    )
+                });
             body.push(suggestions);
             if let Some(e) = &flow.error {
                 body.push(error_line(t, "error", e));
             }
-            let signed_in = g.snapshot.as_ref().and_then(|v| v["accounts"].as_array()).is_some_and(|a| a.iter().any(|x| Readiness::of(x, g.usage.get(x["id"].as_str().unwrap_or_default())) == Readiness::Ready));
+            let signed_in = g
+                .snapshot
+                .as_ref()
+                .and_then(|v| v["accounts"].as_array())
+                .is_some_and(|a| {
+                    a.iter().any(|x| {
+                        Readiness::of(x, g.usage.get(x["id"].as_str().unwrap_or_default()))
+                            == Readiness::Ready
+                    })
+                });
             if signed_in {
                 let words = format!(
                     "Troupe does not recommend using many {0} accounts. A separate work account is fine. Using several accounts to get past usage limits can break {1}'s terms and get your accounts suspended.",
@@ -620,39 +1052,93 @@ fn add_dialog(s: &State, t: &'static Tokens, flow: &AddFlow, layer: &mut Vec<El>
                 body.push(toned_notice(t, "second-account-notice", Tone::Info, &words));
             }
             footer.push(cancel("Cancel"));
-            footer.push(Button::new(if flow.busy { "Adding…" } else { "Continue" }).size(ButtonSize::Sm).disabled(flow.busy).build(t).key("continue").on_press(|s: &mut State| s.accounts_submit_name()));
+            footer.push(
+                Button::new(if flow.busy { "Adding…" } else { "Continue" })
+                    .size(ButtonSize::Sm)
+                    .disabled(flow.busy)
+                    .build(t)
+                    .key("continue")
+                    .on_press(|s: &mut State| s.accounts_submit_name()),
+            );
         }
         Step::Signing(link) => {
             body.extend(link_body(t, flow, link, &name));
             body.push(text("Already signed in to another account on claude.ai? Sign out there first, or open the sign-in page in a private window.").font(sans(11.0, 400.0, 17.0)).color(c.muted_foreground).wrap());
             footer.push(cancel("Cancel"));
             let submitting = matches!(link, Link::Submitting { .. });
-            footer.push(Button::new(if submitting { "Checking…" } else { "Finish sign-in" }).size(ButtonSize::Sm).disabled(!matches!(link, Link::Awaiting { .. })).build(t).key("finish").on_press(|s: &mut State| s.accounts_finish_link()));
+            footer.push(
+                Button::new(if submitting {
+                    "Checking…"
+                } else {
+                    "Finish sign-in"
+                })
+                .size(ButtonSize::Sm)
+                .disabled(!matches!(link, Link::Awaiting { .. }))
+                .build(t)
+                .key("finish")
+                .on_press(|s: &mut State| s.accounts_finish_link()),
+            );
         }
         Step::AgentSigning(sign) => {
             body.extend(agent_sign_in_body(t, sign));
             footer.push(agent_sign_in_footer(t, sign.running(), true));
         }
         Step::Done => {
-            body.push(header(t, &format!("{name} is ready"), &format!("New chats in projects that use {name} sign in with it.")));
+            body.push(header(
+                t,
+                &format!("{name} is ready"),
+                &format!("New chats in projects that use {name} sign in with it."),
+            ));
             body.push(summary(s, t, flow));
-            footer.push(Button::new("Make default").variant(ButtonVariant::Ghost).size(ButtonSize::Sm).build(t).key("make-default").on_press(|s: &mut State| s.accounts_add_make_default()));
-            footer.push(Button::new("Done").size(ButtonSize::Sm).build(t).key("done").on_press(|s: &mut State| s.accounts_ui.add = None));
+            footer.push(
+                Button::new("Make default")
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Sm)
+                    .build(t)
+                    .key("make-default")
+                    .on_press(|s: &mut State| s.accounts_add_make_default()),
+            );
+            footer.push(
+                Button::new("Done")
+                    .size(ButtonSize::Sm)
+                    .build(t)
+                    .key("done")
+                    .on_press(|s: &mut State| s.accounts_ui.add = None),
+            );
         }
         Step::Failed(reason) => {
-            body.push(header(t, "Sign-in did not finish", &format!("{reason} {name} stays in your list, signed out.")));
+            body.push(header(
+                t,
+                "Sign-in did not finish",
+                &format!("{reason} {name} stays in your list, signed out."),
+            ));
             footer.push(cancel("Close"));
-            footer.push(Button::new("Try again").size(ButtonSize::Sm).build(t).key("try-again").on_press(|s: &mut State| s.accounts_start_sign_in()));
+            footer.push(
+                Button::new("Try again")
+                    .size(ButtonSize::Sm)
+                    .build(t)
+                    .key("try-again")
+                    .on_press(|s: &mut State| s.accounts_start_sign_in()),
+            );
         }
     }
     if !matches!(flow.step, Step::Failed(_)) {
         body.insert(0, steps(t, &flow.step));
     }
-    let mut d = Dialog::new(ADD, "").width(400.0).child(col().key("add-flow").w_full().gap(16.0).items_stretch().children(body));
+    let mut d = Dialog::new(ADD, "").width(400.0).child(
+        col()
+            .key("add-flow")
+            .w_full()
+            .gap(16.0)
+            .items_stretch()
+            .children(body),
+    );
     for f in footer {
         d = d.footer(f);
     }
-    d.open(true).on_close(|s: &mut State| s.accounts_close_add()).build(t, layer);
+    d.open(true)
+        .on_close(|s: &mut State| s.accounts_close_add())
+        .build(t, layer);
 }
 
 fn rename_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
@@ -662,8 +1148,19 @@ fn rename_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .w_full()
         .gap(6.0)
         .items_stretch()
-        .child(text("Name").font(sans(12.0, 500.0, 16.0)).color(t.colors.foreground))
-        .child(Input::new(&ui.rename).placeholder("e.g. Work, Personal").label("Name").build(t).key("rename-input").on_edit(|s: &mut State| &mut s.accounts_ui.rename));
+        .child(
+            text("Name")
+                .font(sans(12.0, 500.0, 16.0))
+                .color(t.colors.foreground),
+        )
+        .child(
+            Input::new(&ui.rename)
+                .placeholder("e.g. Work, Personal")
+                .label("Name")
+                .build(t)
+                .key("rename-input")
+                .on_edit(|s: &mut State| &mut s.accounts_ui.rename),
+        );
     if let Some(e) = &ui.rename_error {
         body = body.child(error_line(t, "rename-error", e));
     }
@@ -672,8 +1169,23 @@ fn rename_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .description("Troupe shows this name instead of the email address.")
         .width(420.0)
         .child(body)
-        .footer(Button::new("Cancel").variant(ButtonVariant::Outline).size(ButtonSize::Sm).disabled(busy).build(t).key("rename-cancel").on_press(|s: &mut State| s.accounts_ui.renaming = None))
-        .footer(Button::new(if busy { "Saving…" } else { "Save" }).size(ButtonSize::Sm).disabled(busy).build(t).key("rename-save").on_press(|s: &mut State| s.accounts_submit_rename()))
+        .footer(
+            Button::new("Cancel")
+                .variant(ButtonVariant::Outline)
+                .size(ButtonSize::Sm)
+                .disabled(busy)
+                .build(t)
+                .key("rename-cancel")
+                .on_press(|s: &mut State| s.accounts_ui.renaming = None),
+        )
+        .footer(
+            Button::new(if busy { "Saving…" } else { "Save" })
+                .size(ButtonSize::Sm)
+                .disabled(busy)
+                .build(t)
+                .key("rename-save")
+                .on_press(|s: &mut State| s.accounts_submit_rename()),
+        )
         .open(true)
         .on_close(|s: &mut State| {
             if !s.accounts_ui.rename_busy {
@@ -685,26 +1197,80 @@ fn rename_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
 
 fn remove_dialog(s: &State, t: &'static Tokens, target: &Target, layer: &mut Vec<El>) {
     let c = &t.colors;
-    let who = if target.provider == Provider::Claude { "Claude Code" } else { target.provider.name() };
+    let who = if target.provider == Provider::Claude {
+        "Claude Code"
+    } else {
+        target.provider.name()
+    };
     let mut body = col().key("remove-body").w_full().gap(12.0).items_stretch();
     let moving = s.accounts_moving(target);
     if !moving.is_empty() {
         let g = s.account_group(target.provider);
-        let default_id = g.snapshot.as_ref().and_then(|v| v["defaultAccountId"].as_str()).unwrap_or_default();
-        let default_name = (default_id != target.id).then(|| g.snapshot.as_ref().and_then(|v| v["accounts"].as_array()).and_then(|a| a.iter().find(|x| x["id"] == json!(default_id))).and_then(|x| x["name"].as_str())).flatten();
+        let default_id = g
+            .snapshot
+            .as_ref()
+            .and_then(|v| v["defaultAccountId"].as_str())
+            .unwrap_or_default();
+        let default_name = (default_id != target.id)
+            .then(|| {
+                g.snapshot
+                    .as_ref()
+                    .and_then(|v| v["accounts"].as_array())
+                    .and_then(|a| a.iter().find(|x| x["id"] == json!(default_id)))
+                    .and_then(|x| x["name"].as_str())
+            })
+            .flatten();
         let list = moving.iter().enumerate().fold(
-            col().key("moving").w_full().gap(8.0).padding(12.0).radius(8.0).border(1.0, c.border).fill(c.background).items_stretch().child(text(rules::moving_text(moving.len(), default_name)).font(sans(11.0, 500.0, 15.0)).color(c.secondary_foreground)),
-            |list, (i, name)| list.child(text(name.clone()).font(sans(11.0, 400.0, 15.0)).color(c.muted_foreground).key(format!("project-{i}"))),
+            col()
+                .key("moving")
+                .w_full()
+                .gap(8.0)
+                .padding(12.0)
+                .radius(8.0)
+                .border(1.0, c.border)
+                .fill(c.background)
+                .items_stretch()
+                .child(
+                    text(rules::moving_text(moving.len(), default_name))
+                        .font(sans(11.0, 500.0, 15.0))
+                        .color(c.secondary_foreground),
+                ),
+            |list, (i, name)| {
+                list.child(
+                    text(name.clone())
+                        .font(sans(11.0, 400.0, 15.0))
+                        .color(c.muted_foreground)
+                        .key(format!("project-{i}")),
+                )
+            },
         );
         body = body.child(list);
     }
     let busy = s.accounts_ui.remove_busy;
     Dialog::new(REMOVE, format!("Remove {}?", target.name))
-        .description(format!("{who} signs out of this account on this computer. Its chat history stays."))
+        .description(format!(
+            "{who} signs out of this account on this computer. Its chat history stays."
+        ))
         .width(420.0)
         .child(body)
-        .footer(Button::new("Cancel").variant(ButtonVariant::Outline).size(ButtonSize::Sm).disabled(busy).build(t).key("remove-cancel").on_press(|s: &mut State| s.accounts_ui.removing = None))
-        .footer(Button::new(if busy { "Removing…" } else { "Remove" }).variant(ButtonVariant::Destructive).size(ButtonSize::Sm).disabled(busy).build(t).key("remove-confirm").on_press(|s: &mut State| s.accounts_confirm_remove()))
+        .footer(
+            Button::new("Cancel")
+                .variant(ButtonVariant::Outline)
+                .size(ButtonSize::Sm)
+                .disabled(busy)
+                .build(t)
+                .key("remove-cancel")
+                .on_press(|s: &mut State| s.accounts_ui.removing = None),
+        )
+        .footer(
+            Button::new(if busy { "Removing…" } else { "Remove" })
+                .variant(ButtonVariant::Destructive)
+                .size(ButtonSize::Sm)
+                .disabled(busy)
+                .build(t)
+                .key("remove-confirm")
+                .on_press(|s: &mut State| s.accounts_confirm_remove()),
+        )
         .open(true)
         .on_close(|s: &mut State| {
             if !s.accounts_ui.remove_busy {
@@ -717,19 +1283,51 @@ fn remove_dialog(s: &State, t: &'static Tokens, target: &Target, layer: &mut Vec
 fn risk_dialog(t: &'static Tokens, p: Provider, layer: &mut Vec<El>) {
     let c = &t.colors;
     let docs = p.docs_url();
-    let more = col().key("risk-more").w_full().gap(4.0).items_start().child(text(rules::SHARED_SWITCH_RISK).font(sans(14.0, 400.0, 20.0)).color(c.muted_foreground).wrap()).child(
-        Button::new("Read more").variant(ButtonVariant::Link).size(ButtonSize::Sm).build(t).key("read-more").on_press_tx(move |_: &mut State, tx: &mut Tx| {
-            if let Err(e) = tx.open_url(&docs) {
-                log::warn!("[account-provider-terms] [accounts] could not open {docs}: {e}");
-            }
-        }),
-    );
+    let more = col()
+        .key("risk-more")
+        .w_full()
+        .gap(4.0)
+        .items_start()
+        .child(
+            text(rules::SHARED_SWITCH_RISK)
+                .font(sans(14.0, 400.0, 20.0))
+                .color(c.muted_foreground)
+                .wrap(),
+        )
+        .child(
+            Button::new("Read more")
+                .variant(ButtonVariant::Link)
+                .size(ButtonSize::Sm)
+                .build(t)
+                .key("read-more")
+                .on_press_tx(move |_: &mut State, tx: &mut Tx| {
+                    if let Err(e) = tx.open_url(&docs) {
+                        log::warn!(
+                            "[account-provider-terms] [accounts] could not open {docs}: {e}"
+                        );
+                    }
+                }),
+        );
     Dialog::new(RISK, format!("Switch {} accounts automatically?", p.name()))
         .description(p.risk())
         .width(420.0)
         .child(more)
-        .footer(Button::new("Cancel").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("risk-cancel").on_press(|s: &mut State| s.accounts_risk_closed(false)))
-        .footer(Button::new("Turn on anyway").variant(ButtonVariant::Destructive).size(ButtonSize::Sm).build(t).key("risk-confirm").on_press(|s: &mut State| s.accounts_risk_closed(true)))
+        .footer(
+            Button::new("Cancel")
+                .variant(ButtonVariant::Outline)
+                .size(ButtonSize::Sm)
+                .build(t)
+                .key("risk-cancel")
+                .on_press(|s: &mut State| s.accounts_risk_closed(false)),
+        )
+        .footer(
+            Button::new("Turn on anyway")
+                .variant(ButtonVariant::Destructive)
+                .size(ButtonSize::Sm)
+                .build(t)
+                .key("risk-confirm")
+                .on_press(|s: &mut State| s.accounts_risk_closed(true)),
+        )
         .open(true)
         .on_close(|s: &mut State| s.accounts_risk_closed(false))
         .build(t, layer);

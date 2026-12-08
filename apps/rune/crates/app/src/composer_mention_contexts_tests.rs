@@ -12,7 +12,11 @@ fn prompts(s: &crate::State) -> Vec<Value> {
         .sent
         .iter()
         .filter_map(|c| match c {
-            Command::Call { kind: WsRequestType::SendPrompt, payload, .. } => Some(payload.clone()),
+            Command::Call {
+                kind: WsRequestType::SendPrompt,
+                payload,
+                ..
+            } => Some(payload.clone()),
             _ => None,
         })
         .collect()
@@ -23,7 +27,12 @@ fn tail_reads(s: &crate::State) -> Vec<(u64, Value)> {
         .sent
         .iter()
         .filter_map(|c| match c {
-            Command::Call { call, kind: WsRequestType::GetSessionPayloadTail, payload, .. } => Some((*call, payload.clone())),
+            Command::Call {
+                call,
+                kind: WsRequestType::GetSessionPayloadTail,
+                payload,
+                ..
+            } => Some((*call, payload.clone())),
             _ => None,
         })
         .collect()
@@ -37,7 +46,14 @@ fn mentioning() -> (crate::State, Host) {
     let draft = s.draft_mut(&host);
     draft.edit.insert("see @");
     let t = trigger(&draft.edit).expect("mention");
-    put_pill(&mut draft.edit, t.range, &Pill::Conversation { title: "Build fix".into(), session_id: "chat-2".into() });
+    put_pill(
+        &mut draft.edit,
+        t.range,
+        &Pill::Conversation {
+            title: "Build fix".into(),
+            session_id: "chat-2".into(),
+        },
+    );
     (s, host)
 }
 
@@ -52,7 +68,13 @@ fn payload() -> Value {
 }
 
 fn context_text(prompt: &Value) -> String {
-    prompt["content"].as_array().expect("blocks").iter().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("\n--\n")
+    prompt["content"]
+        .as_array()
+        .expect("blocks")
+        .iter()
+        .filter_map(|b| b["text"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n--\n")
 }
 
 #[test]
@@ -66,14 +88,30 @@ fn a_cold_mentioned_chat_is_read_then_its_transcript_rides_the_send() {
     s.composer_send(&host);
     assert_eq!(tail_reads(&s).len(), 1, "a second Send does not read again");
 
-    s.apply(Output::Reply { call: reads[0].0, result: Ok(Some(payload())) });
+    s.apply(Output::Reply {
+        call: reads[0].0,
+        result: Ok(Some(payload())),
+    });
     let sent = prompts(&s);
     assert_eq!(sent.len(), 1, "the send goes once the read is back");
     let text = context_text(&sent[0]);
-    assert!(text.starts_with("see (conversation: Build fix [termul-chat:chat-2])"), "{text}");
-    assert!(text.contains("<termul-conversation id=\"chat-2\" title=\"Build fix\">"), "{text}");
-    assert!(text.contains("User: Fix the build\nAgent: Fixed it."), "{text}");
-    assert_eq!(s.draft(&host).map(|d| d.edit.text.as_str()), Some(""), "the draft clears");
+    assert!(
+        text.starts_with("see (conversation: Build fix [termul-chat:chat-2])"),
+        "{text}"
+    );
+    assert!(
+        text.contains("<termul-conversation id=\"chat-2\" title=\"Build fix\">"),
+        "{text}"
+    );
+    assert!(
+        text.contains("User: Fix the build\nAgent: Fixed it."),
+        "{text}"
+    );
+    assert_eq!(
+        s.draft(&host).map(|d| d.edit.text.as_str()),
+        Some(""),
+        "the draft clears"
+    );
     assert!(s.composer.mention_reads.is_empty());
 }
 
@@ -94,12 +132,22 @@ fn an_unreadable_chat_sends_its_label_marked_unavailable() {
     let (mut s, host) = mentioning();
     s.composer_send(&host);
     let call = tail_reads(&s)[0].0;
-    let error = troupe_protocol::ws::WsError { code: "not_found".into(), message: String::new(), details: None };
-    s.apply(Output::Reply { call, result: Err(error) });
+    let error = troupe_protocol::ws::WsError {
+        code: "not_found".into(),
+        message: String::new(),
+        details: None,
+    };
+    s.apply(Output::Reply {
+        call,
+        result: Err(error),
+    });
     let sent = prompts(&s);
     assert_eq!(sent.len(), 1);
     let text = context_text(&sent[0]);
-    assert_eq!(text.trim_end(), "see (conversation: Build fix, transcript unavailable [termul-chat:chat-2])");
+    assert_eq!(
+        text.trim_end(),
+        "see (conversation: Build fix, transcript unavailable [termul-chat:chat-2])"
+    );
 }
 
 #[test]
@@ -108,9 +156,15 @@ fn an_edit_while_reading_drops_the_send_and_keeps_the_draft() {
     s.composer_send(&host);
     let call = tail_reads(&s)[0].0;
     s.draft_mut(&host).edit.insert(" more");
-    s.apply(Output::Reply { call, result: Ok(Some(payload())) });
+    s.apply(Output::Reply {
+        call,
+        result: Ok(Some(payload())),
+    });
     assert!(prompts(&s).is_empty());
-    assert!(s.draft(&host).is_some_and(|d| d.edit.text.ends_with(" more")));
+    assert!(
+        s.draft(&host)
+            .is_some_and(|d| d.edit.text.ends_with(" more"))
+    );
 }
 
 #[test]
@@ -118,17 +172,26 @@ fn an_attachment_change_while_reading_drops_the_send() {
     let (mut s, host) = mentioning();
     s.composer_send(&host);
     let call = tail_reads(&s)[0].0;
-    s.draft_mut(&host).attachments.push(ui::composer::Attachment::FileRef {
-        id: "/w/a.txt".into(),
-        name: "a.txt".into(),
-        mime_type: "text/plain".into(),
-        path: "/w/a.txt".into(),
-        preview_url: None,
-        app_owned_temp: false,
+    s.draft_mut(&host)
+        .attachments
+        .push(ui::composer::Attachment::FileRef {
+            id: "/w/a.txt".into(),
+            name: "a.txt".into(),
+            mime_type: "text/plain".into(),
+            path: "/w/a.txt".into(),
+            preview_url: None,
+            app_owned_temp: false,
+        });
+    s.apply(Output::Reply {
+        call,
+        result: Ok(Some(payload())),
     });
-    s.apply(Output::Reply { call, result: Ok(Some(payload())) });
     assert!(prompts(&s).is_empty());
-    assert_eq!(s.draft(&host).map(|d| d.attachments.len()), Some(1), "the draft is kept");
+    assert_eq!(
+        s.draft(&host).map(|d| d.attachments.len()),
+        Some(1),
+        "the draft is kept"
+    );
 }
 
 fn toast_titles(s: &crate::State) -> Vec<String> {
@@ -147,7 +210,14 @@ fn quick_launcher_waiting() -> (rune::Runtime<crate::State>, Host, u64) {
     let draft = s.draft_mut(&host);
     draft.edit.insert("see @");
     let t = trigger(&draft.edit).expect("mention");
-    put_pill(&mut draft.edit, t.range, &Pill::Conversation { title: "Build fix".into(), session_id: "chat-2".into() });
+    put_pill(
+        &mut draft.edit,
+        t.range,
+        &Pill::Conversation {
+            title: "Build fix".into(),
+            session_id: "chat-2".into(),
+        },
+    );
     s.composer_send(&host);
     let call = tail_reads(s)[0].0;
     (rt, host, call)
@@ -157,9 +227,18 @@ fn quick_launcher_waiting() -> (rune::Runtime<crate::State>, Host, u64) {
 fn a_shown_launcher_takes_the_read_back_to_its_send() {
     let (mut rt, host, call) = quick_launcher_waiting();
     let s = &mut rt.state;
-    s.apply(Output::Reply { call, result: Ok(Some(payload())) });
-    assert!(!s.composer.mention_reads.contains_key(&host), "the contexts were taken");
-    assert!(toast_titles(s).iter().any(|t| t == "No agent to start"), "the shown launcher's Send resumed");
+    s.apply(Output::Reply {
+        call,
+        result: Ok(Some(payload())),
+    });
+    assert!(
+        !s.composer.mention_reads.contains_key(&host),
+        "the contexts were taken"
+    );
+    assert!(
+        toast_titles(s).iter().any(|t| t == "No agent to start"),
+        "the shown launcher's Send resumed"
+    );
 }
 
 #[test]
@@ -171,11 +250,23 @@ fn dismissing_the_launcher_drops_its_waiting_send() {
     });
     rt.frame(0.1);
     let s = &mut rt.state;
-    s.apply(Output::Reply { call, result: Ok(Some(payload())) });
-    assert!(!s.composer.mention_reads.contains_key(&host), "a late reply resumes nothing");
+    s.apply(Output::Reply {
+        call,
+        result: Ok(Some(payload())),
+    });
+    assert!(
+        !s.composer.mention_reads.contains_key(&host),
+        "a late reply resumes nothing"
+    );
     assert!(s.composer.launching.is_none());
-    assert!(!toast_titles(s).iter().any(|t| t == "No agent to start"), "no launch was attempted");
-    assert!(s.draft(&host).is_some_and(|d| !d.edit.text.is_empty()), "the draft is kept");
+    assert!(
+        !toast_titles(s).iter().any(|t| t == "No agent to start"),
+        "no launch was attempted"
+    );
+    assert!(
+        s.draft(&host).is_some_and(|d| !d.edit.text.is_empty()),
+        "the draft is kept"
+    );
 }
 
 #[test]
@@ -183,19 +274,31 @@ fn a_second_send_with_new_attachments_supersedes_the_first_and_sends_them() {
     let (mut s, host) = mentioning();
     s.composer_send(&host);
     let call = tail_reads(&s)[0].0;
-    s.draft_mut(&host).attachments.push(ui::composer::Attachment::FileRef {
-        id: "/w/a.txt".into(),
-        name: "a.txt".into(),
-        mime_type: "text/plain".into(),
-        path: "/w/a.txt".into(),
-        preview_url: None,
-        app_owned_temp: false,
-    });
+    s.draft_mut(&host)
+        .attachments
+        .push(ui::composer::Attachment::FileRef {
+            id: "/w/a.txt".into(),
+            name: "a.txt".into(),
+            mime_type: "text/plain".into(),
+            path: "/w/a.txt".into(),
+            preview_url: None,
+            app_owned_temp: false,
+        });
     s.composer_send(&host);
-    assert!(prompts(&s).is_empty(), "the later Send still waits for the read");
-    s.apply(Output::Reply { call, result: Ok(Some(payload())) });
+    assert!(
+        prompts(&s).is_empty(),
+        "the later Send still waits for the read"
+    );
+    s.apply(Output::Reply {
+        call,
+        result: Ok(Some(payload())),
+    });
     let sent = prompts(&s);
     assert_eq!(sent.len(), 1, "the later Send goes once the read is back");
-    assert!(sent[0].to_string().contains("a.txt"), "with the current attachments: {}", sent[0]);
+    assert!(
+        sent[0].to_string().contains("a.txt"),
+        "with the current attachments: {}",
+        sent[0]
+    );
     assert!(context_text(&sent[0]).contains("User: Fix the build"));
 }

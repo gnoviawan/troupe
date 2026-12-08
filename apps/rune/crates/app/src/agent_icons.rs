@@ -10,7 +10,14 @@ use crate::composer::AgentConfig;
 
 /// `useAgentTemplateId`/`useAgentIcon` over one stored config.
 pub(crate) fn config_data(config: &AgentConfig) -> AgentIconData {
-    let text = |key: &str| config.raw.get(key).and_then(serde_json::Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned);
+    let text = |key: &str| {
+        config
+            .raw
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
     AgentIconData {
         agent_id: Some(config.id.clone()),
         template_id: text("templateId"),
@@ -38,7 +45,11 @@ pub(crate) fn agent_ref_data(s: &State, agent_id: &str, name: Option<&str>) -> A
     let config = s.composer.agents.iter().find(|config| {
         config.id == agent_id
             || config.id == registry
-            || config.raw.get("templateId").and_then(serde_json::Value::as_str) == Some(canonical)
+            || config
+                .raw
+                .get("templateId")
+                .and_then(serde_json::Value::as_str)
+                == Some(canonical)
     });
     config.map(config_data).unwrap_or_else(|| AgentIconData {
         agent_id: Some(agent_id.to_owned()),
@@ -58,7 +69,13 @@ pub(crate) fn shown_data(s: &State, host: &crate::composer::Host) -> Option<Agen
             if let Some(config) = s.composer.agents.iter().find(|agent| agent.id == target) {
                 return Some(config_data(config));
             }
-            return Some(AgentIconData { agent_id: Some(target), template_id: None, name: None, icon: None, definition_icon: None });
+            return Some(AgentIconData {
+                agent_id: Some(target),
+                template_id: None,
+                name: None,
+                icon: None,
+                definition_icon: None,
+            });
         }
         if let Some(config) = s.shown_agent(host) {
             return Some(config_data(config));
@@ -77,10 +94,24 @@ pub(crate) fn shown_data(s: &State, host: &crate::composer::Host) -> Option<Agen
 
 /// Rasterize at 2× once; Rune's mip chain keeps smaller or lower-scale draws crisp.
 pub(crate) fn view(s: &State, t: &Tokens, data: &AgentIconData, size: f32) -> El {
-    s.agent_icons.view(t, data.input(), size, 2.0, t.colors.foreground.alpha(0.8), t.dark)
+    s.agent_icons.view(
+        t,
+        data.input(),
+        size,
+        2.0,
+        t.colors.foreground.alpha(0.8),
+        t.dark,
+    )
 }
 
 /// `AgentGlyph`: `view`, ending at `Bot` instead of the letter tile when the agent has no icon.
 pub(crate) fn glyph(s: &State, t: &Tokens, data: &AgentIconData, size: f32) -> El {
-    s.agent_icons.view_or_bot(t, data.input(), size, 2.0, t.colors.foreground.alpha(0.8), t.dark)
+    s.agent_icons.view_or_bot(
+        t,
+        data.input(),
+        size,
+        2.0,
+        t.colors.foreground.alpha(0.8),
+        t.dark,
+    )
 }

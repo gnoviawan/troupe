@@ -75,7 +75,12 @@ impl State {
         b.submitting = false;
         let opened = b.opened;
         self.overlays.open(KEY);
-        let request = HttpRequest { method: Method::Post, path: "/log/diagnostics".into(), body: Some(json!({})), command_id: None };
+        let request = HttpRequest {
+            method: Method::Post,
+            path: "/log/diagnostics".into(),
+            body: Some(json!({})),
+            command_id: None,
+        };
         self.bug_send(Step::Collect(opened), request);
     }
 
@@ -89,17 +94,28 @@ impl State {
 
     /// The preview: none while the collect runs.
     pub(crate) fn bug_markdown(&self) -> Option<String> {
-        (self.bug.collect != Collect::Collecting)
-            .then(|| bug_report::markdown(&self.bug_context(), &self.bug.title.text, &self.bug.description.text, 0))
+        (self.bug.collect != Collect::Collecting).then(|| {
+            bug_report::markdown(
+                &self.bug_context(),
+                &self.bug.title.text,
+                &self.bug.description.text,
+                0,
+            )
+        })
     }
 
     pub(crate) fn bug_report_fetched(&mut self, step: Step, result: Result<Value, HttpError>) {
         match step {
             Step::Collect(opened) if opened == self.bug.opened => {
-                self.bug.collect = match result.ok().and_then(|data| serde_json::from_value::<Context>(data).ok()) {
+                self.bug.collect = match result
+                    .ok()
+                    .and_then(|data| serde_json::from_value::<Context>(data).ok())
+                {
                     Some(context) => Collect::Ready(context),
                     None => {
-                        log::warn!("[bug-report-api.collectBugReportContext] collect_bug_report_context failed");
+                        log::warn!(
+                            "[bug-report-api.collectBugReportContext] collect_bug_report_context failed"
+                        );
                         Collect::Unavailable
                     }
                 };
@@ -121,7 +137,12 @@ impl State {
         }
         self.bug.submitting = true;
         self.bug.field_error = None;
-        let body = bug_report::markdown(&self.bug_context(), &self.bug.title.text, &self.bug.description.text, 0);
+        let body = bug_report::markdown(
+            &self.bug_context(),
+            &self.bug.title.text,
+            &self.bug.description.text,
+            0,
+        );
         let request = HttpRequest {
             method: Method::Post,
             path: "/log/report-bug".into(),
@@ -134,7 +155,12 @@ impl State {
     fn bug_submitted(&mut self, result: Result<Value, HttpError>) {
         self.bug.submitting = false;
         let title = model::js_trim(&self.bug.title.text).to_owned();
-        let body = bug_report::markdown(&self.bug_context(), &self.bug.title.text, &self.bug.description.text, 0);
+        let body = bug_report::markdown(
+            &self.bug_context(),
+            &self.bug.title.text,
+            &self.bug.description.text,
+            0,
+        );
         let outcome = match result {
             Ok(data) => serde_json::from_value::<Outcome>(data).ok(),
             Err(e) => {
@@ -142,14 +168,23 @@ impl State {
                     HttpError::Refused { code, .. } => code.clone(),
                     _ => "NETWORK_ERROR".into(),
                 };
-                log::warn!("[bug-report-api.submitBugReport] submit_bug_report failed (code={code})");
+                log::warn!(
+                    "[bug-report-api.submitBugReport] submit_bug_report failed (code={code})"
+                );
                 None
             }
         };
         let (cause, reason) = match outcome {
             Some(Outcome::Submitted { issue_url }) => {
-                log::info!("[bug-report-api.submitBugReport] submit_bug_report filed issue {issue_url}");
-                self.toasts.push(self.now, ToastKind::Success, "Bug report filed", Some("The GitHub issue was created."));
+                log::info!(
+                    "[bug-report-api.submitBugReport] submit_bug_report filed issue {issue_url}"
+                );
+                self.toasts.push(
+                    self.now,
+                    ToastKind::Success,
+                    "Bug report filed",
+                    Some("The GitHub issue was created."),
+                );
                 self.close(KEY);
                 return;
             }
@@ -157,7 +192,9 @@ impl State {
             Some(Outcome::Failed { reason }) => (Cause::Failed, Some(reason)),
             None => (Cause::Transport, None),
         };
-        log_boundary(&format!("submit fell back to clipboard + prefilled issue ({cause:?})"));
+        log_boundary(&format!(
+            "submit fell back to clipboard + prefilled issue ({cause:?})"
+        ));
         let url = bug_report::issue_url(&self.bug_context(), &title, &body, true);
         self.bug.fallback = Some((body, url, cause, reason));
     }
@@ -165,7 +202,9 @@ impl State {
     /// Runs a waiting fallback: the report onto the clipboard, the prefilled issue in the
     /// browser, and the toast that says so. The dialog stays open.
     pub(crate) fn bug_report_tick(&mut self, tx: &mut Tx) {
-        let Some((body, url, cause, reason)) = self.bug.fallback.take() else { return };
+        let Some((body, url, cause, reason)) = self.bug.fallback.take() else {
+            return;
+        };
         tx.copy(body);
         let opened = match tx.open_url(&url) {
             Ok(()) => true,
@@ -176,11 +215,20 @@ impl State {
         };
         let why = bug_report::fallback_cause(cause, reason.as_deref());
         let (title, detail) = if opened {
-            ("Report copied — prefilled issue opened", format!("{why} Paste the copied report into the issue in your browser."))
+            (
+                "Report copied — prefilled issue opened",
+                format!("{why} Paste the copied report into the issue in your browser."),
+            )
         } else {
-            ("Report copied to clipboard", format!("{why} The browser could not be opened — paste the report into a new GitHub issue."))
+            (
+                "Report copied to clipboard",
+                format!(
+                    "{why} The browser could not be opened — paste the report into a new GitHub issue."
+                ),
+            )
         };
-        self.toasts.push(self.now, ToastKind::Info, title, Some(&detail));
+        self.toasts
+            .push(self.now, ToastKind::Info, title, Some(&detail));
     }
 }
 
@@ -189,7 +237,9 @@ fn glyph(name: &str) -> &'static rune::Icon {
 }
 
 fn caption(t: &Tokens, words: &str) -> El {
-    text(words.to_owned()).font(sans(12.0, 500.0, 16.0)).color(t.colors.foreground)
+    text(words.to_owned())
+        .font(sans(12.0, 500.0, 16.0))
+        .color(t.colors.foreground)
 }
 
 pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
@@ -220,12 +270,20 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
             s.bug.field_error = None;
             &mut s.bug.title
         });
-    let description = field(&b.description, "What happened?", "Steps to reproduce, what you expected, and what actually happened.")
-        .key("bug-description")
-        .h(96.0)
-        .py(8.0)
-        .on_edit(|s: &mut State| &mut s.bug.description);
-    let chevron = if b.preview_open { "ChevronUp" } else { "ChevronDown" };
+    let description = field(
+        &b.description,
+        "What happened?",
+        "Steps to reproduce, what you expected, and what actually happened.",
+    )
+    .key("bug-description")
+    .h(96.0)
+    .py(8.0)
+    .on_edit(|s: &mut State| &mut s.bug.description);
+    let chevron = if b.preview_open {
+        "ChevronUp"
+    } else {
+        "ChevronDown"
+    };
     let toggle = row()
         .key("bug-preview-toggle")
         .role("button")
@@ -239,15 +297,31 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         .fill(c.secondary.alpha(0.3))
         .hover(c.secondary.alpha(0.6))
         .border(1.0, c.border)
-        .child(text("Preview — the exact markdown sent to GitHub").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground))
+        .child(
+            text("Preview — the exact markdown sent to GitHub")
+                .font(sans(12.0, 400.0, 16.0))
+                .color(c.muted_foreground),
+        )
         .child(icon(glyph(chevron), 14.0).color(c.muted_foreground))
         .on_press(|s: &mut State| s.bug.preview_open = !s.bug.preview_open);
     let mut body = col()
         .key("bug-body")
         .w_full()
         .gap(12.0)
-        .child(col().w_full().gap(6.0).child(caption(t, "Title")).child(title))
-        .child(col().w_full().gap(6.0).child(caption(t, "What happened?")).child(description))
+        .child(
+            col()
+                .w_full()
+                .gap(6.0)
+                .child(caption(t, "Title"))
+                .child(title),
+        )
+        .child(
+            col()
+                .w_full()
+                .gap(6.0)
+                .child(caption(t, "What happened?"))
+                .child(description),
+        )
         .child(toggle);
     if b.preview_open {
         if b.collect == Collect::Unavailable {
@@ -259,7 +333,9 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
                     .w_full(),
             );
         }
-        let preview = s.bug_markdown().unwrap_or_else(|| "Collecting diagnostics…".into());
+        let preview = s
+            .bug_markdown()
+            .unwrap_or_else(|| "Collecting diagnostics…".into());
         body = body.child(
             col()
                 .key("report-markdown-preview")
@@ -269,12 +345,24 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
                 .radius(6.0)
                 .fill(c.secondary.alpha(0.3))
                 .border(1.0, c.border)
-                .child(text(preview).font(mono(11.0, 400.0, 16.0)).color(c.muted_foreground).wrap().w_full())
-                .scroll(rune::ScrollSpec { stick_bottom: false }),
+                .child(
+                    text(preview)
+                        .font(mono(11.0, 400.0, 16.0))
+                        .color(c.muted_foreground)
+                        .wrap()
+                        .w_full(),
+                )
+                .scroll(rune::ScrollSpec {
+                    stick_bottom: false,
+                }),
         );
     }
     if let Some(problem) = b.field_error {
-        body = body.child(text(problem).font(sans(12.0, 400.0, 16.0)).color(c.destructive));
+        body = body.child(
+            text(problem)
+                .font(sans(12.0, 400.0, 16.0))
+                .color(c.destructive),
+        );
     }
     let cancel = Button::new("Cancel")
         .variant(ButtonVariant::Outline)
@@ -287,12 +375,16 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
                 s.close(KEY);
             }
         });
-    let submit = Button::new(if busy { "Submitting…" } else { "Submit report" })
-        .size(ButtonSize::Sm)
-        .disabled(busy || b.collect == Collect::Collecting)
-        .build(t)
-        .key("bug-submit")
-        .on_press(|s: &mut State| s.submit_bug_report());
+    let submit = Button::new(if busy {
+        "Submitting…"
+    } else {
+        "Submit report"
+    })
+    .size(ButtonSize::Sm)
+    .disabled(busy || b.collect == Collect::Collecting)
+    .build(t)
+    .key("bug-submit")
+    .on_press(|s: &mut State| s.submit_bug_report());
     Dialog::new(KEY, "Report a bug")
         .description("Describe what went wrong. The preview below is the exact markdown sent to GitHub — nothing is filed silently.")
         .width(560.0)

@@ -23,7 +23,13 @@ const REFRESH_DEBOUNCE: f64 = 0.5;
 
 /// Focused keys inside a transcript that a selection shortcut may come from: its rows' toggles
 /// and cards, and the "Add to context" button.
-const TRANSCRIPT_KEYS: [&str; 5] = ["activity-toggle-", "run-", "chat-selection-add", "chat-selection-save-note", "md-"];
+const TRANSCRIPT_KEYS: [&str; 5] = [
+    "activity-toggle-",
+    "run-",
+    "chat-selection-add",
+    "chat-selection-save-note",
+    "md-",
+];
 
 /// What made a chat's last git read, and when the next one is due.
 #[derive(Clone, Debug, PartialEq)]
@@ -122,7 +128,12 @@ pub struct ChangesView {
 fn settled(tools: &[model::acp::types::Object]) -> usize {
     tools
         .iter()
-        .filter(|t| matches!(t.get("status").and_then(serde_json::Value::as_str), Some("completed" | "failed")))
+        .filter(|t| {
+            matches!(
+                t.get("status").and_then(serde_json::Value::as_str),
+                Some("completed" | "failed")
+            )
+        })
         .count()
 }
 
@@ -148,9 +159,19 @@ impl State {
     /// the tool calls or the git store's entries change.
     pub(crate) fn chat_changes(&self, session: &str) -> Option<Rc<ChangesView>> {
         let cwd = self.chat_cwd(session)?;
-        let tools = self.chat.acp.tool_calls.get(session).map_or(&[][..], Vec::as_slice);
+        let tools = self
+            .chat
+            .acp
+            .tool_calls
+            .get(session)
+            .map_or(&[][..], Vec::as_slice);
         let cache = &self.git.cache;
-        let key: CacheKey = (cwd.clone(), tools.len(), settled(tools), cache.status_revision());
+        let key: CacheKey = (
+            cwd.clone(),
+            tools.len(),
+            settled(tools),
+            cache.status_revision(),
+        );
         if let Some((built, view)) = self.chat.changes.cache.borrow().get(session)
             && *built == key
         {
@@ -158,18 +179,37 @@ impl State {
         }
         let errors = cache.errors(&cwd);
         let statuses = cache.statuses.get(&normalize_path(&cwd)).map(Vec::as_slice);
-        let git = changed_files::git_state(&cwd, statuses, errors.status.is_some(), cache.diff_stat(&cwd), errors.diff_stat.is_some());
+        let git = changed_files::git_state(
+            &cwd,
+            statuses,
+            errors.status.is_some(),
+            cache.diff_stat(&cwd),
+            errors.diff_stat.is_some(),
+        );
         let first_read = git == GitState::Loading;
         let changes = changed_files::chat_changed_files_in(&cwd, tools, git);
         let status_error = errors.status.filter(|_| changes.source == Source::Git);
-        let view = Rc::new(ChangesView { cwd, changes, first_read, status_error });
-        self.chat.changes.cache.borrow_mut().insert(session.to_owned(), (key, view.clone()));
+        let view = Rc::new(ChangesView {
+            cwd,
+            changes,
+            first_read,
+            status_error,
+        });
+        self.chat
+            .changes
+            .cache
+            .borrow_mut()
+            .insert(session.to_owned(), (key, view.clone()));
         Some(view)
     }
 
     /// Whether `session`'s first Git read has run [`SKELETON_DELAY`], so its skeleton shows.
     pub(crate) fn changes_skeleton_shown(&self, session: &str) -> bool {
-        self.chat.changes.first_read_since.get(session).is_some_and(|since| self.now >= since + SKELETON_DELAY)
+        self.chat
+            .changes
+            .first_read_since
+            .get(session)
+            .is_some_and(|since| self.now >= since + SKELETON_DELAY)
     }
 
     /// Times the visible chat's first Git read; returns when its skeleton is due to show.
@@ -180,71 +220,135 @@ impl State {
             ui.first_read_since.remove(session);
             return None;
         }
-        let since = *ui.first_read_since.entry(session.to_owned()).or_insert(self.now);
+        let since = *ui
+            .first_read_since
+            .entry(session.to_owned())
+            .or_insert(self.now);
         Some(since + SKELETON_DELAY).filter(|due| *due > self.now)
     }
 
     /// The segment's blue dot: changed files not looked at yet.
     pub(crate) fn chat_changes_new(&self, session: &str, changes: &ChatChangedFiles) -> bool {
-        !changes.files.is_empty() && self.chat.changes.seen.get(session).map(String::as_str) != Some(changed_files::fingerprint(&changes.files).as_str())
+        !changes.files.is_empty()
+            && self.chat.changes.seen.get(session).map(String::as_str)
+                != Some(changed_files::fingerprint(&changes.files).as_str())
     }
 
     fn mark_changes_seen(&mut self, session: &str) {
         if let Some(view) = self.chat_changes(session) {
-            self.chat.changes.seen.insert(session.to_owned(), changed_files::fingerprint(&view.changes.files));
+            self.chat.changes.seen.insert(
+                session.to_owned(),
+                changed_files::fingerprint(&view.changes.files),
+            );
         }
     }
 
     /// Each frame: closes a full-window table and lets a selection of a chat no longer shown go, releases the watches of
     /// closed chats, reads the visible chat's folder on first sight and again 0.5 s after its
     /// tool calls change or its turn ends (`useGitChangedFiles`); a Git view on that folder
-    /// counts as looking at its changes. Returns when it wants to run next.
-    pub(crate) fn chat_changes_tick(&mut self) -> Option<f64> {
-        self.table_zoom_tick();
+    /// counts as looking at its changes. Returns whether a table or its Download menu closed,
+    /// and when this tick wants to run next.
+    pub(crate) fn chat_changes_tick(&mut self) -> (bool, Option<f64>) {
+        let changed = self.table_zoom_tick();
         let visible = crate::view::active_chat_session(self);
-        if self.chat.selection.held.as_ref().is_some_and(|h| Some(&h.session) != visible.as_ref()) {
+        if self
+            .chat
+            .selection
+            .held
+            .as_ref()
+            .is_some_and(|h| Some(&h.session) != visible.as_ref())
+        {
             log::info!("[chat] selection dropped: its chat is no longer shown");
             self.chat.selection.drop_held();
         }
         self.release_closed_watches();
         // Only the visible chat's first read is timed: a chat shown no more drops its timer.
-        self.chat.changes.first_read_since.retain(|s, _| visible.as_ref() == Some(s));
+        self.chat
+            .changes
+            .first_read_since
+            .retain(|s, _| visible.as_ref() == Some(s));
         if self.status != client::link::Status::Live {
             self.chat.changes.first_read_since.clear();
-            return None;
+            return (changed, None);
         }
-        let session = visible?;
+        let Some(session) = visible else {
+            return (changed, None);
+        };
         // A closed chat's agent changes nothing more: no reads, no watch.
-        if self.chat.acp.sessions.get(&session).is_none_or(|s| s.status == SessionStatus::Closed) {
+        if self
+            .chat
+            .acp
+            .sessions
+            .get(&session)
+            .is_none_or(|s| s.status == SessionStatus::Closed)
+        {
             self.chat.changes.first_read_since.clear();
-            return None;
+            return (changed, None);
         }
         let Some(cwd) = self.chat_cwd(&session) else {
             self.chat.changes.first_read_since.clear();
-            return None;
+            return (changed, None);
         };
         let skeleton = self.time_first_read(&session);
-        let tools = self.chat.acp.tool_calls.get(&session).map_or(&[][..], Vec::as_slice);
-        let trigger = (tools.len(), settled(tools), ui::chat::turn_active(&self.chat.acp, &session));
+        let tools = self
+            .chat
+            .acp
+            .tool_calls
+            .get(&session)
+            .map_or(&[][..], Vec::as_slice);
+        let trigger = (
+            tools.len(),
+            settled(tools),
+            ui::chat::turn_active(&self.chat.acp, &session),
+        );
         let now = self.now;
         let refresh = match self.chat.changes.refreshed.get(&session) {
             Some(r) if r.cwd == cwd && r.trigger == trigger => r.due.is_some_and(|due| due <= now),
             Some(r) if r.cwd == cwd => {
                 let due = now + REFRESH_DEBOUNCE;
-                self.chat.changes.refreshed.insert(session.clone(), Refresh { cwd: cwd.clone(), trigger, due: Some(due) });
-                return [Some(due), skeleton].into_iter().flatten().reduce(f64::min);
+                self.chat.changes.refreshed.insert(
+                    session.clone(),
+                    Refresh {
+                        cwd: cwd.clone(),
+                        trigger,
+                        due: Some(due),
+                    },
+                );
+                return (
+                    changed,
+                    [Some(due), skeleton].into_iter().flatten().reduce(f64::min),
+                );
             }
             _ => true,
         };
         if refresh {
-            self.chat.changes.refreshed.insert(session.clone(), Refresh { cwd: cwd.clone(), trigger, due: None });
+            self.chat.changes.refreshed.insert(
+                session.clone(),
+                Refresh {
+                    cwd: cwd.clone(),
+                    trigger,
+                    due: None,
+                },
+            );
             self.refresh_chat_folder(&session, &cwd);
         }
-        if self.git_view_shows(&cwd) && self.chat_changes(&session).is_some_and(|v| self.chat_changes_new(&session, &v.changes)) {
+        if self.git_view_shows(&cwd)
+            && self
+                .chat_changes(&session)
+                .is_some_and(|v| self.chat_changes_new(&session, &v.changes))
+        {
             self.mark_changes_seen(&session);
         }
-        let due = self.chat.changes.refreshed.get(&session).and_then(|r| r.due);
-        [due, skeleton].into_iter().flatten().reduce(f64::min)
+        let due = self
+            .chat
+            .changes
+            .refreshed
+            .get(&session)
+            .and_then(|r| r.due);
+        (
+            changed,
+            [due, skeleton].into_iter().flatten().reduce(f64::min),
+        )
     }
 
     fn refresh_chat_folder(&mut self, session: &str, cwd: &str) {
@@ -254,7 +358,10 @@ impl State {
                 if let Some(previous) = previous.cloned() {
                     self.git_step(Event::UnwatchDiffStat(previous));
                 }
-                self.chat.changes.watched.insert(session.to_owned(), cwd.to_owned());
+                self.chat
+                    .changes
+                    .watched
+                    .insert(session.to_owned(), cwd.to_owned());
                 self.git_step(Event::WatchDiffStat(cwd.to_owned()));
             }
         }
@@ -270,7 +377,11 @@ impl State {
             .changes
             .watched
             .keys()
-            .filter(|id| sessions.get(*id).is_none_or(|s| s.status == SessionStatus::Closed))
+            .filter(|id| {
+                sessions
+                    .get(*id)
+                    .is_none_or(|s| s.status == SessionStatus::Closed)
+            })
             .cloned()
             .collect();
         for id in gone {
@@ -287,24 +398,35 @@ impl State {
     fn git_view_shows(&self, cwd: &str) -> bool {
         let key = normalize_path(cwd);
         let tab_shows = self.workspace.record().is_some()
-            && model::workspace::leaves(self.workspace.root()).into_iter().any(|leaf| {
-                leaf.tabs.iter().any(|tab| match tab {
-                    Tab::Git { id, cwd } => leaf.active_tab_id.as_deref() == Some(id.as_str()) && normalize_path(cwd) == key,
-                    _ => false,
-                })
-            });
+            && model::workspace::leaves(self.workspace.root())
+                .into_iter()
+                .any(|leaf| {
+                    leaf.tabs.iter().any(|tab| match tab {
+                        Tab::Git { id, cwd } => {
+                            leaf.active_tab_id.as_deref() == Some(id.as_str())
+                                && normalize_path(cwd) == key
+                        }
+                        _ => false,
+                    })
+                });
         if tab_shows {
             return true;
         }
-        let Some(project) = self.active_project() else { return false };
-        let sheet = self.overlays.is_open(crate::git::GIT_SHEET) && self.git_sheet_cwd().is_some_and(|c| normalize_path(&c) == key);
+        let Some(project) = self.active_project() else {
+            return false;
+        };
+        let sheet = self.overlays.is_open(crate::git::GIT_SHEET)
+            && self
+                .git_sheet_cwd()
+                .is_some_and(|c| normalize_path(&c) == key);
         if sheet {
             return true;
         }
         if self.git_cwd().is_none_or(|g| normalize_path(&g) != key) {
             return false;
         }
-        self.layout.record.side_panel_visible && self.layout.tab(&project.id) == model::shell_layout::Tab::Changes
+        self.layout.record.side_panel_visible
+            && self.layout.tab(&project.id) == model::shell_layout::Tab::Changes
     }
 
     /// Opens or closes a chat's Changes panel; opening counts its changes as seen.
@@ -322,7 +444,9 @@ impl State {
 
     /// "Discard all" asks, or its Cancel: the open chat's own phase; a running discard stays.
     pub(crate) fn set_changes_phase(&mut self, session: &str, phase: Phase) {
-        if self.chat.changes.open.as_deref() == Some(session) && self.chat.changes.phase(session) != Phase::Running {
+        if self.chat.changes.open.as_deref() == Some(session)
+            && self.chat.changes.phase(session) != Phase::Running
+        {
             self.chat.changes.phases.insert(session.to_owned(), phase);
         }
     }
@@ -339,26 +463,48 @@ impl State {
         }
         let Some(cwd) = cwd else { return };
         log::info!("[chat-changes] open the Git tab for the chat's folder");
-        self.workspace.step(model::workspace::Event::AddGitTab(cwd, None));
+        self.workspace
+            .step(model::workspace::Event::AddGitTab(cwd, None));
     }
 
     /// The confirmed Discard all: the chat's files, relative to the repository root. Only for
     /// a git folder, on a server that admits writes, with no turn running.
     pub(crate) fn discard_chat_changes(&mut self, session: &str) {
-        let Some(view) = self.chat_changes(session) else { return };
-        let busy = ui::chat::turn_active(&self.chat.acp, session) || self.chat.changes.phase(session) == Phase::Running;
-        if view.changes.source != Source::Git || view.changes.files.is_empty() || busy || !self.writes_admitted() {
+        let Some(view) = self.chat_changes(session) else {
+            return;
+        };
+        let busy = ui::chat::turn_active(&self.chat.acp, session)
+            || self.chat.changes.phase(session) == Phase::Running;
+        if view.changes.source != Source::Git
+            || view.changes.files.is_empty()
+            || busy
+            || !self.writes_admitted()
+        {
             return;
         }
         let root = view.changes.row_base.clone();
-        let paths: Vec<String> = view.changes.files.iter().map(|f| changed_files::repo_relative(&f.path, &root)).collect();
+        let paths: Vec<String> = view
+            .changes
+            .files
+            .iter()
+            .map(|f| changed_files::repo_relative(&f.path, &root))
+            .collect();
         log::info!("[chat-changes] discarding {} files", paths.len());
-        self.chat.changes.phases.insert(session.to_owned(), Phase::Running);
+        self.chat
+            .changes
+            .phases
+            .insert(session.to_owned(), Phase::Running);
         self.git_chat_discard(session.to_owned(), view.cwd.clone(), root, paths);
     }
 
     /// A discard settled: it ends that chat's own phase and records that chat's error.
-    pub(crate) fn chat_discard_settled(&mut self, session: String, cwd: String, root: String, error: Option<String>) {
+    pub(crate) fn chat_discard_settled(
+        &mut self,
+        session: String,
+        cwd: String,
+        root: String,
+        error: Option<String>,
+    ) {
         self.chat.changes.phases.remove(&session);
         match error {
             Some(error) => {
@@ -385,10 +531,22 @@ impl State {
 
     /// The transcript's selection changed. A clear while the pointer is on the button keeps it
     /// for the press; any other clear lets it and the button go.
-    pub(crate) fn transcript_selected(&mut self, session: &str, selected: Option<ui::chat::Selected>) {
+    pub(crate) fn transcript_selected(
+        &mut self,
+        session: &str,
+        selected: Option<ui::chat::Selected>,
+    ) {
         let sel = &mut self.chat.selection;
         match selected {
-            Some(s) => sel.held = Some(Held { session: session.to_owned(), context: s.context, source: s.source, dragging: s.dragging, cleared: false }),
+            Some(s) => {
+                sel.held = Some(Held {
+                    session: session.to_owned(),
+                    context: s.context,
+                    source: s.source,
+                    dragging: s.dragging,
+                    cleared: false,
+                })
+            }
             None if sel.hover && sel.held.is_some() => {
                 if let Some(held) = &mut sel.held {
                     held.cleared = true;
@@ -402,7 +560,10 @@ impl State {
     pub(crate) fn selection_button_hover(&mut self, on: bool) {
         self.chat.selection.hover = on;
         // A drag of Save to Notes leaves the chip with the selection in hand.
-        if !on && self.chat.selection.note_drag.is_none() && self.chat.selection.held.as_ref().is_some_and(|h| h.cleared) {
+        if !on
+            && self.chat.selection.note_drag.is_none()
+            && self.chat.selection.held.as_ref().is_some_and(|h| h.cleared)
+        {
             self.chat.selection.drop_held();
         }
     }
@@ -422,27 +583,42 @@ impl State {
 
     /// Whether Cmd/Ctrl+L, arriving with `focused` focused, has a selection to add.
     pub(crate) fn can_add_selection(&self, focused: Option<&str>) -> bool {
-        self.chat
-            .selection
-            .held
-            .as_ref()
-            .is_some_and(|h| !h.cleared && !h.dragging && self.selection_shown(h) && selection_focus_ok(focused, &h.session))
+        self.chat.selection.held.as_ref().is_some_and(|h| {
+            !h.cleared
+                && !h.dragging
+                && self.selection_shown(h)
+                && selection_focus_ok(focused, &h.session)
+        })
     }
 
     /// Adds the held selection to its chat's composer as a context pill at the caret.
     pub(crate) fn add_selection_context(&mut self, tx: &mut rune::Tx) -> bool {
-        let Some(held) = self.chat.selection.held.clone() else { return false };
+        let Some(held) = self.chat.selection.held.clone() else {
+            return false;
+        };
         if !self.selection_shown(&held) {
             self.chat.selection.drop_held();
             return false;
         }
         self.chat.selection.drop_held();
         self.chat.selection.hover = false;
-        let kind = if held.context.language.is_some() { "code" } else { "text" };
-        log::info!("[chat] added a selection context ({kind}, {} chars)", held.context.text.chars().count());
-        let pill = Pill::Context { text: held.context.text, language: held.context.language };
+        let kind = if held.context.language.is_some() {
+            "code"
+        } else {
+            "text"
+        };
+        log::info!(
+            "[chat] added a selection context ({kind}, {} chars)",
+            held.context.text.chars().count()
+        );
+        let pill = Pill::Context {
+            text: held.context.text,
+            language: held.context.language,
+        };
         let host = Host::Chat(held.session);
         ui::composer::field::insert_pill_at_caret(&mut self.draft_mut(&host).edit, &pill);
+        // Same as a note pill: the browse must end, or Undo revives it (#2471).
+        self.composer_changed(&host);
         tx.clear_text_selection();
         tx.focus(format!("{}-field", host.key()), true);
         true

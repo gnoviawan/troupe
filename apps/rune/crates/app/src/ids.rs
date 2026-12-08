@@ -101,7 +101,10 @@ pub fn day_start(ms: f64) -> f64 {
 /// `startOfYesterday`).
 pub fn days(now_ms: f64) -> model::phone_shell::Days {
     let today = day_start(now_ms);
-    model::phone_shell::Days { today, yesterday: day_start(today - 1.0) }
+    model::phone_shell::Days {
+        today,
+        yesterday: day_start(today - 1.0),
+    }
 }
 
 /// A date as `toLocaleDateString(undefined, { month: 'short', day: 'numeric' })` prints it
@@ -131,10 +134,16 @@ pub fn short_date(ms: f64, now_ms: f64) -> String {
 #[cfg(target_arch = "wasm32")]
 fn default_locale_string(date: &js_sys::Date, method: &str, options: &js_sys::Object) -> String {
     use wasm_bindgen::JsCast;
-    let Some(f) = js_sys::Reflect::get(date, &method.into()).ok().and_then(|f| f.dyn_into::<js_sys::Function>().ok()) else {
+    let Some(f) = js_sys::Reflect::get(date, &method.into())
+        .ok()
+        .and_then(|f| f.dyn_into::<js_sys::Function>().ok())
+    else {
         return String::new();
     };
-    f.call2(date, &wasm_bindgen::JsValue::UNDEFINED, options).ok().and_then(|v| v.as_string()).unwrap_or_default()
+    f.call2(date, &wasm_bindgen::JsValue::UNDEFINED, options)
+        .ok()
+        .and_then(|v| v.as_string())
+        .unwrap_or_default()
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -146,7 +155,9 @@ fn local<Tz: chrono::TimeZone>(ms: f64, tz: &Tz) -> Option<chrono::DateTime<Tz>>
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn clock_time_in<Tz: chrono::TimeZone>(ms: f64, tz: &Tz) -> String {
     use chrono::Timelike;
-    let Some(at) = local(ms, tz) else { return String::new() };
+    let Some(at) = local(ms, tz) else {
+        return String::new();
+    };
     let (pm, h12) = at.hour12();
     format!("{h12}:{:02} {}", at.minute(), if pm { "PM" } else { "AM" })
 }
@@ -167,10 +178,18 @@ pub(crate) fn day_start_in<Tz: chrono::TimeZone>(ms: f64, tz: &Tz) -> f64 {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn short_date_in<Tz: chrono::TimeZone>(ms: f64, now_ms: f64, tz: &Tz) -> String {
     use chrono::Datelike;
-    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    let (Some(at), Some(now)) = (local(ms, tz), local(now_ms, tz)) else { return String::new() };
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let (Some(at), Some(now)) = (local(ms, tz), local(now_ms, tz)) else {
+        return String::new();
+    };
     let name = MONTHS[at.month0() as usize];
-    if at.year() == now.year() { format!("{name} {}", at.day()) } else { format!("{name} {}, {}", at.day(), at.year()) }
+    if at.year() == now.year() {
+        format!("{name} {}", at.day())
+    } else {
+        format!("{name} {}, {}", at.day(), at.year())
+    }
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

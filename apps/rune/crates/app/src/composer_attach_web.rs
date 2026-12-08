@@ -55,12 +55,20 @@ fn pasted_files(data: &DataTransfer) -> Vec<File> {
 /// listener hears both `change` and `cancel`; whichever comes first removes the input and the
 /// listener, so neither outlives the pick.
 pub fn pick(host: Host, kind: PickKind, inbox: Inbox, wake: Waker) -> bool {
-    let Some(document) = web_sys::window().and_then(|w| w.document()) else { return false };
-    let Some(body) = document.body() else { return false };
+    let Some(document) = web_sys::window().and_then(|w| w.document()) else {
+        return false;
+    };
+    let Some(body) = document.body() else {
+        return false;
+    };
     if let Some(stale) = document.get_element_by_id(PICK_INPUT_ID) {
         stale.remove();
     }
-    let Some(input) = document.create_element("input").ok().and_then(|e| e.dyn_into::<HtmlInputElement>().ok()) else {
+    let Some(input) = document
+        .create_element("input")
+        .ok()
+        .and_then(|e| e.dyn_into::<HtmlInputElement>().ok())
+    else {
         return false;
     };
     input.set_id(PICK_INPUT_ID);
@@ -81,8 +89,12 @@ pub fn pick(host: Host, kind: PickKind, inbox: Inbox, wake: Waker) -> bool {
     let own = listener.clone();
     let mut answer = Some((host, inbox, wake));
     let on_answer = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
-        let Some((host, inbox, wake)) = answer.take() else { return };
-        let files = (event.type_() == "change").then(|| picked.files()).flatten();
+        let Some((host, inbox, wake)) = answer.take() else {
+            return;
+        };
+        let files = (event.type_() == "change")
+            .then(|| picked.files())
+            .flatten();
         if let Some(callback) = own.borrow().as_ref() {
             let f = callback.as_ref().unchecked_ref();
             let _ = picked.remove_event_listener_with_callback("change", f);
@@ -113,7 +125,9 @@ pub fn install_drop(wake: Waker) {
     if INSTALLED.with(|i| i.replace(true)) {
         return;
     }
-    let Some(window) = web_sys::window() else { return };
+    let Some(window) = web_sys::window() else {
+        return;
+    };
     let carries_files = |event: &DragEvent| {
         event.data_transfer().is_some_and(|d| {
             let types = d.types();
@@ -126,13 +140,17 @@ pub fn install_drop(wake: Waker) {
         }
     });
     let on_drop = Closure::<dyn FnMut(DragEvent)>::new(move |event: DragEvent| {
-        let Some(data) = event.data_transfer() else { return };
+        let Some(data) = event.data_transfer() else {
+            return;
+        };
         let files = transfer_files(&data);
         if files.is_empty() {
             return;
         }
         event.prevent_default();
-        let Some(wake) = WAKE.with(|w| w.borrow().clone()) else { return };
+        let Some(wake) = WAKE.with(|w| w.borrow().clone()) else {
+            return;
+        };
         read_into(None, files, DROPS.with(Rc::clone), wake);
     });
     let _ = window.add_event_listener_with_callback("dragover", over.as_ref().unchecked_ref());
@@ -147,12 +165,20 @@ pub fn install_drop(wake: Waker) {
         if !in_field {
             return;
         }
-        let Some(data) = event.clipboard_data() else { return };
+        let Some(data) = event.clipboard_data() else {
+            return;
+        };
         let files = pasted_files(&data);
         if files.is_empty() {
             return;
         }
-        let Some(wake) = WAKE.with(|w| w.borrow().clone()) else { return };
+        // `handlePaste`: files attach, and the text beside them (often the file names) does not type.
+        if crate::composer_attach::paste_swallows_text(files.len()) {
+            event.prevent_default();
+        }
+        let Some(wake) = WAKE.with(|w| w.borrow().clone()) else {
+            return;
+        };
         read_into(None, files, PASTES.with(Rc::clone), wake);
     });
     let _ = window.add_event_listener_with_callback("paste", on_paste.as_ref().unchecked_ref());
@@ -186,9 +212,17 @@ fn transfer_files(data: &DataTransfer) -> Vec<File> {
         .collect();
     let keep = first_of_each(&keys);
     if keep.len() < candidates.len() {
-        log::info!("[composer] {} repeated transfer file(s) dropped", candidates.len() - keep.len());
+        log::info!(
+            "[composer] {} repeated transfer file(s) dropped",
+            candidates.len() - keep.len()
+        );
     }
-    candidates.into_iter().enumerate().filter(|(n, _)| keep.contains(n)).map(|(_, f)| f).collect()
+    candidates
+        .into_iter()
+        .enumerate()
+        .filter(|(n, _)| keep.contains(n))
+        .map(|(_, f)| f)
+        .collect()
 }
 
 /// Reads each file's bytes up to its kind's limit (none past it, none of a type the rule
@@ -216,9 +250,18 @@ fn read_into(host: Option<Host>, files: Vec<File>, inbox: Inbox, wake: Waker) {
             } else {
                 Vec::new()
             };
-            read.push(ReadFile { name: file.name(), mime, size, bytes });
+            read.push(ReadFile {
+                name: file.name(),
+                mime,
+                size,
+                bytes,
+            });
         }
-        inbox.borrow_mut().push(Arrival { host, files: read, failed });
+        inbox.borrow_mut().push(Arrival {
+            host,
+            files: read,
+            failed,
+        });
         wake();
     });
 }

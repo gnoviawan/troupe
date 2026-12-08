@@ -28,7 +28,11 @@ pub enum StripFetch {
     /// `POST /host/comu/stop` for a chat.
     ComuStop(String),
     /// `POST /api/automation-suggestions/match` for a chat's sent prompt.
-    Match { session: String, project: String, message: String },
+    Match {
+        session: String,
+        project: String,
+        message: String,
+    },
     /// `POST /api/automation-suggestions/accept` after Create automation.
     Accept { fingerprint: String },
     /// `POST /api/automation-suggestions/dismiss` for a chat's card.
@@ -85,15 +89,25 @@ pub(crate) enum SnoozeRead {
 }
 
 fn post(path: &str, body: Value) -> HttpRequest {
-    HttpRequest { method: Method::Post, path: path.to_owned(), body: Some(body), command_id: None }
+    HttpRequest {
+        method: Method::Post,
+        path: path.to_owned(),
+        body: Some(body),
+        command_id: None,
+    }
 }
 
 /// The IANA time zone the host groups asks by (`Intl.DateTimeFormat().resolvedOptions().timeZone`).
 fn user_timezone() -> String {
     #[cfg(target_arch = "wasm32")]
     {
-        let options = js_sys::Intl::DateTimeFormat::new(&js_sys::Array::new(), &js_sys::Object::new()).resolved_options();
-        js_sys::Reflect::get(&options, &"timeZone".into()).ok().and_then(|v| v.as_string()).unwrap_or_else(|| "UTC".into())
+        let options =
+            js_sys::Intl::DateTimeFormat::new(&js_sys::Array::new(), &js_sys::Object::new())
+                .resolved_options();
+        js_sys::Reflect::get(&options, &"timeZone".into())
+            .ok()
+            .and_then(|v| v.as_string())
+            .unwrap_or_else(|| "UTC".into())
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -103,11 +117,22 @@ fn user_timezone() -> String {
 
 /// React's `${CHAT_GUTTER_X}` column around a dock, `pt` above and `pb` below it.
 fn gutter(key: String, phone: bool, pt: f32, pb: f32, child: El) -> El {
-    col().key(key).w_full().items_center().px(if phone { 16.0 } else { 20.0 }).pt(pt).pb(pb).child(col().w_full().max_w(ui::chat::COLUMN_MAX_W).child(child))
+    col()
+        .key(key)
+        .w_full()
+        .items_center()
+        .px(if phone { 16.0 } else { 20.0 })
+        .pt(pt)
+        .pb(pb)
+        .child(col().w_full().max_w(ui::chat::COLUMN_MAX_W).child(child))
 }
 
 pub(crate) fn closed(s: &State, session_id: &str) -> bool {
-    s.chat.acp.sessions.get(session_id).is_none_or(|x| x.status == model::acp::types::SessionStatus::Closed)
+    s.chat
+        .acp
+        .sessions
+        .get(session_id)
+        .is_none_or(|x| x.status == model::acp::types::SessionStatus::Closed)
 }
 
 /// The browser and Computer Use strips of an open chat, each only while its agent drives it.
@@ -119,14 +144,42 @@ pub(crate) fn strips(s: &State, t: &'static Tokens, session_id: &str, phone: boo
     if s.browser.control.session_drives_browser(session_id) {
         let stopped = s.browser.control.is_session_stopped(session_id);
         let pending = s.strips.browser_stopping.contains(session_id);
-        let strip = ui::chat::strips::strip(t, Strip::Browser, session_id, stopped, pending, phone, |s: &mut State, id| s.stop_browser_agent(id));
-        out.push(gutter(format!("browser-strip-{session_id}"), phone, 8.0, 0.0, strip));
+        let strip = ui::chat::strips::strip(
+            t,
+            Strip::Browser,
+            session_id,
+            stopped,
+            pending,
+            phone,
+            |s: &mut State, id| s.stop_browser_agent(id),
+        );
+        out.push(gutter(
+            format!("browser-strip-{session_id}"),
+            phone,
+            8.0,
+            0.0,
+            strip,
+        ));
     }
     if s.strips.comu.drives(session_id) {
         let stopped = s.strips.comu.stopped(session_id);
         let pending = s.strips.comu_stopping.contains(session_id);
-        let strip = ui::chat::strips::strip(t, Strip::Comu, session_id, stopped, pending, phone, |s: &mut State, id| s.stop_comu_agent(id));
-        out.push(gutter(format!("comu-strip-{session_id}"), phone, 8.0, 0.0, strip));
+        let strip = ui::chat::strips::strip(
+            t,
+            Strip::Comu,
+            session_id,
+            stopped,
+            pending,
+            phone,
+            |s: &mut State, id| s.stop_comu_agent(id),
+        );
+        out.push(gutter(
+            format!("comu-strip-{session_id}"),
+            phone,
+            8.0,
+            0.0,
+            strip,
+        ));
     }
     out
 }
@@ -139,14 +192,34 @@ pub(crate) fn cards(s: &State, t: &'static Tokens, session_id: &str, phone: bool
     }
     let mut out = Vec::new();
     // An overlay covering the workspace hands the card to the corner host (`showComuConsentCard`).
-    let comu = s.chat.acp.pending_comu_consents.values().find(|v| v.get("sessionId").and_then(Value::as_str) == Some(session_id));
+    let comu = s
+        .chat
+        .acp
+        .pending_comu_consents
+        .values()
+        .find(|v| v.get("sessionId").and_then(Value::as_str) == Some(session_id));
     if let Some(ticket) = comu.filter(|_| !s.strips.overlay_drawn.get()) {
         let agent = s.shown_agent_name(&Host::Chat(session_id.to_owned()));
-        let armed = ticket.get("requestId").and_then(Value::as_str).is_some_and(|id| s.consent_drawn(Surface::Chat, id));
-        let card = ui::chat::comu_consent::card(t, ticket, agent.as_deref(), phone, Place::Chat, armed, |s: &mut State, request, option| {
-            s.comu_consent_answer(Surface::Chat, request, option)
-        });
-        out.push(gutter(format!("comu-consent-dock-{session_id}"), phone, 12.0, 8.0, card));
+        let armed = ticket
+            .get("requestId")
+            .and_then(Value::as_str)
+            .is_some_and(|id| s.consent_drawn(Surface::Chat, id));
+        let card = ui::chat::comu_consent::card(
+            t,
+            ticket,
+            agent.as_deref(),
+            phone,
+            Place::Chat,
+            armed,
+            |s: &mut State, request, option| s.comu_consent_answer(Surface::Chat, request, option),
+        );
+        out.push(gutter(
+            format!("comu-consent-dock-{session_id}"),
+            phone,
+            12.0,
+            8.0,
+            card,
+        ));
     }
     if let Some(shown) = s.shown_suggestion(session_id) {
         let busy = s.strips.offers.is_busy(session_id);
@@ -155,8 +228,22 @@ pub(crate) fn cards(s: &State, t: &'static Tokens, session_id: &str, phone: bool
             later: |s: &mut State, id| s.suggestion_later(&id),
             dismiss: |s: &mut State, id| s.suggestion_dismiss(&id),
         };
-        let card = ui::chat::suggestion::card(t, session_id, &suggestion::copy(shown), busy, !s.writes_admitted(), phone, answers);
-        out.push(gutter(format!("automation-suggestion-{session_id}"), phone, 12.0, 8.0, card));
+        let card = ui::chat::suggestion::card(
+            t,
+            session_id,
+            &suggestion::copy(shown),
+            busy,
+            !s.writes_admitted(),
+            phone,
+            answers,
+        );
+        out.push(gutter(
+            format!("automation-suggestion-{session_id}"),
+            phone,
+            12.0,
+            8.0,
+            card,
+        ));
     }
     out
 }
@@ -164,7 +251,9 @@ pub(crate) fn cards(s: &State, t: &'static Tokens, session_id: &str, phone: bool
 impl State {
     fn strip_send(&mut self, request: HttpRequest, tag: StripFetch) {
         #[cfg(test)]
-        self.strips.sent.push((request.path.clone(), request.body.clone()));
+        self.strips
+            .sent
+            .push((request.path.clone(), request.body.clone()));
         if let Some(host) = &mut self.host {
             host.request(request, crate::host::Fetch::Strip(tag));
         }
@@ -176,10 +265,18 @@ impl State {
             return;
         }
         log::info!("[chat] stop agent browsing");
-        self.call(WsRequestType::BrowserStop, json!({ "sessionId": session_id }), Pending::BrowserStop(session_id));
+        self.call(
+            WsRequestType::BrowserStop,
+            json!({ "sessionId": session_id }),
+            Pending::BrowserStop(session_id),
+        );
     }
 
-    pub(crate) fn browser_stop_settled(&mut self, session_id: String, result: Result<Option<Value>, WsError>) {
+    pub(crate) fn browser_stop_settled(
+        &mut self,
+        session_id: String,
+        result: Result<Option<Value>, WsError>,
+    ) {
         self.strips.browser_stopping.remove(&session_id);
         if let Err(e) = result {
             log::warn!("[chat] browser stop failed: {}", e.code);
@@ -193,7 +290,10 @@ impl State {
             return;
         }
         log::info!("[chat] stop Computer Use");
-        self.strip_send(post("/host/comu/stop", json!({ "sessionId": session_id })), StripFetch::ComuStop(session_id));
+        self.strip_send(
+            post("/host/comu/stop", json!({ "sessionId": session_id })),
+            StripFetch::ComuStop(session_id),
+        );
     }
 
     /// `comu_session_active` and `comu_stop_changed`; true when the event was one of them.
@@ -219,30 +319,60 @@ impl State {
 
     /// `respondConsent`: the card leaves while its answer is in flight.
     pub(crate) fn respond_comu_consent(&mut self, request_id: String, option_id: String) {
-        let Some(ticket) = self.chat.acp.pending_comu_consents.remove(&request_id) else { return };
-        let session = ticket.get("sessionId").and_then(Value::as_str).unwrap_or_default();
-        let agent_id = self.chat.acp.sessions.get(session).map(|s| s.agent_id.clone()).unwrap_or_default();
+        let Some(ticket) = self.chat.acp.pending_comu_consents.remove(&request_id) else {
+            return;
+        };
+        let session = ticket
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let agent_id = self
+            .chat
+            .acp
+            .sessions
+            .get(session)
+            .map(|s| s.agent_id.clone())
+            .unwrap_or_default();
         log::info!("[comu] consent answer {option_id}");
-        let payload = json!({ "agentId": agent_id, "requestId": request_id, "optionId": option_id });
-        self.command(WsRequestType::RespondPermission, payload, Pending::ComuConsent(Box::new(ticket)));
+        let payload =
+            json!({ "agentId": agent_id, "requestId": request_id, "optionId": option_id });
+        self.command(
+            WsRequestType::RespondPermission,
+            payload,
+            Pending::ComuConsent(Box::new(ticket)),
+        );
     }
 
     /// The host's reply to a consent answer: a stale ticket stays gone, a refused one comes
     /// back and says why (`classifyConsentError`).
-    pub(crate) fn comu_consent_settled(&mut self, ticket: Value, result: Result<Option<Value>, WsError>) {
+    pub(crate) fn comu_consent_settled(
+        &mut self,
+        ticket: Value,
+        result: Result<Option<Value>, WsError>,
+    ) {
         let Err(e) = result else { return };
         log::warn!("[comu] consent answer refused: {}", e.code);
         let message = match e.code.as_str() {
             "TICKET_NOT_FOUND" | "TICKET_ALREADY_RESOLVED" | "stale" | "already_resolved" => return,
-            "TICKET_TOO_EARLY" | "rate_limited" => "Give the approval card a moment, then click again.",
+            "TICKET_TOO_EARLY" | "rate_limited" => {
+                "Give the approval card a moment, then click again."
+            }
             _ => "Could not send your Computer Use answer. Try again.",
         };
-        let request_id = ticket.get("requestId").and_then(Value::as_str).unwrap_or_default().to_owned();
+        let request_id = ticket
+            .get("requestId")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
         // The host closed the ticket while the answer was out: it stays gone.
         if self.chat.acp.closed_consents.contains(&request_id) {
             return;
         }
-        self.chat.acp.pending_comu_consents.entry(request_id).or_insert(ticket);
+        self.chat
+            .acp
+            .pending_comu_consents
+            .entry(request_id)
+            .or_insert(ticket);
         self.toast_error(message, "");
     }
 
@@ -252,7 +382,13 @@ impl State {
 
     fn shown_suggestion(&self, session_id: &str) -> Option<&Suggestion> {
         let project = self.chat.acp.session_project_id(session_id);
-        self.strips.offers.shown(session_id, project, self.suggestions_on(), &self.strips.snoozes, crate::ids::now_ms())
+        self.strips.offers.shown(
+            session_id,
+            project,
+            self.suggestions_on(),
+            &self.strips.snoozes,
+            crate::ids::now_ms(),
+        )
     }
 
     /// `useChatAutomationSuggestion`'s effect for every open chat: a prompt this client sent
@@ -262,7 +398,9 @@ impl State {
         let enabled = self.suggestions_on();
         self.suggestion_launch_settled();
         let open: BTreeSet<String> = self.open_chat_tabs().into_iter().collect();
-        self.strips.offers.reset_failed(|session| enabled && open.contains(session));
+        self.strips
+            .offers
+            .reset_failed(|session| enabled && open.contains(session));
         if enabled && !open.is_empty() && self.strips.snoozes_read != SnoozeRead::Settled {
             self.read_snoozes();
             return None;
@@ -271,15 +409,40 @@ impl State {
             if closed(self, &session_id) {
                 continue;
             }
-            let project = self.chat.acp.session_project_id(&session_id).map(str::to_owned);
-            let last = self.chat.acp.messages.get(&session_id).and_then(|m| suggestion::last_user_prompt(m));
-            let Some((message, text)) = self.strips.offers.want_match(&session_id, project.as_deref(), last, enabled) else { continue };
+            let project = self
+                .chat
+                .acp
+                .session_project_id(&session_id)
+                .map(str::to_owned);
+            let last = self
+                .chat
+                .acp
+                .messages
+                .get(&session_id)
+                .and_then(|m| suggestion::last_user_prompt(m));
+            let Some((message, text)) =
+                self.strips
+                    .offers
+                    .want_match(&session_id, project.as_deref(), last, enabled)
+            else {
+                continue;
+            };
             let project = project.unwrap_or_default();
             let body = json!({ "project_id": project, "text": text, "timezone": user_timezone() });
-            self.strip_send(post(&format!("{SUGGESTIONS}/match"), body), StripFetch::Match { session: session_id, project, message });
+            self.strip_send(
+                post(&format!("{SUGGESTIONS}/match"), body),
+                StripFetch::Match {
+                    session: session_id,
+                    project,
+                    message,
+                },
+            );
         }
         let wall = crate::ids::now_ms();
-        self.strips.snoozes.next_end(wall).map(|end| now + (end - wall) / 1000.0)
+        self.strips
+            .snoozes
+            .next_end(wall)
+            .map(|end| now + (end - wall) / 1000.0)
     }
 
     /// Create automation (`useSuggestionActions.create`): a new chat in the project seeded with
@@ -288,11 +451,16 @@ impl State {
     /// ready agent, the launcher opens with the prompt as its draft. A launch that did not
     /// start keeps the card so it can be tried again; the accept is recorded only after.
     pub(crate) fn suggestion_create(&mut self, session_id: &str) {
-        let Some((project, s)) = self.strips.offers.card(session_id).cloned() else { return };
+        let Some((project, s)) = self.strips.offers.card(session_id).cloned() else {
+            return;
+        };
         let host = Host::Launcher(project.clone());
-        let untouched = self.draft(&host).is_none_or(|d| d.attachments.is_empty() && d.edit.text.trim().is_empty());
+        let untouched = self
+            .draft(&host)
+            .is_none_or(|d| d.attachments.is_empty() && d.edit.text.trim().is_empty());
         let draft = self.draft_mut(&host);
-        draft.edit = ui::composer::field::edit_of(&ui::composer::parse_display(&suggestion::prompt(&s)));
+        draft.edit =
+            ui::composer::field::edit_of(&ui::composer::parse_display(&suggestion::prompt(&s)));
         self.composer_changed(&host);
         if untouched && self.launcher_ready(&project) && self.composer.launching.is_none() {
             self.launch_from(&host);
@@ -312,14 +480,22 @@ impl State {
         } else {
             log::info!("[automations.suggestions] opened the launcher with the build prompt");
             self.open_new_chat(Some(&project), None, "automation-suggestion");
-            self.toasts.push(self.now, ui::overlay::ToastKind::Info, "Pick an agent to build the automation", None);
+            self.toasts.push(
+                self.now,
+                ui::overlay::ToastKind::Info,
+                "Pick an agent to build the automation",
+                None,
+            );
         }
         self.suggestion_accept(session_id, &project, s.fingerprint);
     }
 
     fn suggestion_accept(&mut self, session_id: &str, project: &str, fingerprint: String) {
         let body = json!({ "project_id": project, "fingerprint": fingerprint });
-        self.strip_send(post(&format!("{SUGGESTIONS}/accept"), body), StripFetch::Accept { fingerprint });
+        self.strip_send(
+            post(&format!("{SUGGESTIONS}/accept"), body),
+            StripFetch::Accept { fingerprint },
+        );
         self.strips.offers.answered(session_id);
     }
 
@@ -329,8 +505,12 @@ impl State {
         if self.composer.launching.is_some() {
             return;
         }
-        let Some((session_id, project, fingerprint)) = self.strips.launching.take() else { return };
-        let delivered = self.draft(&Host::Launcher(project.clone())).is_none_or(|d| d.edit.text.is_empty());
+        let Some((session_id, project, fingerprint)) = self.strips.launching.take() else {
+            return;
+        };
+        let delivered = self
+            .draft(&Host::Launcher(project.clone()))
+            .is_none_or(|d| d.edit.text.is_empty());
         if delivered {
             log::info!("[automations.suggestions] the build chat started");
             self.suggestion_accept(&session_id, &project, fingerprint);
@@ -342,23 +522,40 @@ impl State {
 
     /// Not now: hidden on this device for a day.
     pub(crate) fn suggestion_later(&mut self, session_id: &str) {
-        let Some((project, s)) = self.strips.offers.card(session_id).cloned() else { return };
-        self.strips.snoozes.snooze(&project, &s.fingerprint, crate::ids::now_ms());
+        let Some((project, s)) = self.strips.offers.card(session_id).cloned() else {
+            return;
+        };
+        self.strips
+            .snoozes
+            .snooze(&project, &s.fingerprint, crate::ids::now_ms());
         self.strips.offers.answered(session_id);
         let key = suggestion::SNOOZES_STORAGE_KEY;
-        self.write(key, self.strips.snoozes.to_value(), Pending::Write(key.to_owned()));
+        self.write(
+            key,
+            self.strips.snoozes.to_value(),
+            Pending::Write(key.to_owned()),
+        );
         log::info!("[automations.suggestions] snoozed a suggestion for a day");
     }
 
     /// The saved snoozes, read once before the first match is asked.
     fn read_snoozes(&mut self) {
-        let down = matches!(self.status, client::link::Status::Reconnecting { .. } | client::link::Status::Halted { .. } | client::link::Status::Stopped);
+        let down = matches!(
+            self.status,
+            client::link::Status::Reconnecting { .. }
+                | client::link::Status::Halted { .. }
+                | client::link::Status::Stopped
+        );
         if down || self.strips.snoozes_read != SnoozeRead::Unasked {
             return;
         }
         self.strips.snoozes_read = SnoozeRead::Asked;
         let key = self.device_key(suggestion::SNOOZES_STORAGE_KEY);
-        self.call(WsRequestType::StoreRead, json!({ "key": key }), Pending::ReadSnoozes);
+        self.call(
+            WsRequestType::StoreRead,
+            json!({ "key": key }),
+            Pending::ReadSnoozes,
+        );
     }
 
     pub(crate) fn snoozes_loaded(&mut self, saved: Option<Value>) {
@@ -367,23 +564,37 @@ impl State {
         }
         self.strips.snoozes_read = SnoozeRead::Settled;
         self.strips.snoozes.restore(saved.as_ref());
-        log::info!("[automations.suggestions] restored {} snoozes", self.strips.snoozes.0.len());
+        log::info!(
+            "[automations.suggestions] restored {} snoozes",
+            self.strips.snoozes.0.len()
+        );
     }
 
     /// A lost read is asked again on the next link; any other failure starts with none.
     pub(crate) fn snoozes_unread(&mut self, code: &str) {
         log::warn!("[automations.suggestions] reading the snoozes failed: {code}");
         if self.strips.snoozes_read == SnoozeRead::Asked {
-            self.strips.snoozes_read = if code == CLOSED { SnoozeRead::Unasked } else { SnoozeRead::Settled };
+            self.strips.snoozes_read = if code == CLOSED {
+                SnoozeRead::Unasked
+            } else {
+                SnoozeRead::Settled
+            };
         }
     }
 
     /// Don't suggest this again: the host forgets the suggestion.
     pub(crate) fn suggestion_dismiss(&mut self, session_id: &str) {
-        let Some((project, s)) = self.strips.offers.card(session_id).cloned() else { return };
+        let Some((project, s)) = self.strips.offers.card(session_id).cloned() else {
+            return;
+        };
         self.strips.offers.set_busy(session_id, true);
         let body = json!({ "project_id": project, "fingerprint": s.fingerprint });
-        self.strip_send(post(&format!("{SUGGESTIONS}/dismiss"), body), StripFetch::Dismiss { session: session_id.to_owned() });
+        self.strip_send(
+            post(&format!("{SUGGESTIONS}/dismiss"), body),
+            StripFetch::Dismiss {
+                session: session_id.to_owned(),
+            },
+        );
     }
 
     pub(crate) fn strip_fetched(&mut self, tag: StripFetch, result: Result<Value, HttpError>) {
@@ -395,9 +606,23 @@ impl State {
                     self.toast_error("Could not stop Computer Use. Try again.", "");
                 }
             }
-            StripFetch::Match { session, project, message } => match result.map_err(|e| short(&e)).and_then(|v| suggestion::parse_match(&v).map_err(str::to_owned)) {
+            StripFetch::Match {
+                session,
+                project,
+                message,
+            } => match result
+                .map_err(|e| short(&e))
+                .and_then(|v| suggestion::parse_match(&v).map_err(str::to_owned))
+            {
                 Ok(hit) => {
-                    if self.strips.offers.matched(&session, &project, &message, hit, &self.strips.snoozes, crate::ids::now_ms()) {
+                    if self.strips.offers.matched(
+                        &session,
+                        &project,
+                        &message,
+                        hit,
+                        &self.strips.snoozes,
+                        crate::ids::now_ms(),
+                    ) {
                         log::info!("[automations.suggestions] a chat offers a suggestion");
                     }
                 }
@@ -408,7 +633,10 @@ impl State {
             },
             StripFetch::Accept { .. } => {
                 if let Err(e) = result {
-                    log::warn!("[automations.suggestions] launched but not recorded: {}", short(&e));
+                    log::warn!(
+                        "[automations.suggestions] launched but not recorded: {}",
+                        short(&e)
+                    );
                 }
             }
             StripFetch::Dismiss { session } => match result {

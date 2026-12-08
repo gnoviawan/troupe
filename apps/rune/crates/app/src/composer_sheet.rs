@@ -38,24 +38,45 @@ impl State {
 
 /// `SheetIconWell`: an 18-point muted glyph.
 pub(crate) fn well(t: &Tokens, glyph: &'static rune::Icon) -> El {
-    row().w(18.0).h(18.0).center().child(icon(glyph, 18.0).color(t.colors.muted_foreground))
-}
-
-/// `SheetIconWell` around a character (`@`, `/`).
-fn well_text(t: &Tokens, c: &str) -> El {
     row()
         .w(18.0)
         .h(18.0)
         .center()
-        .child(text(c.to_owned()).font(sans(16.0, 400.0, 24.0)).color(t.colors.muted_foreground))
+        .child(icon(glyph, 18.0).color(t.colors.muted_foreground))
+}
+
+/// `SheetIconWell` around a character (`@`, `/`).
+fn well_text(t: &Tokens, c: &str) -> El {
+    row().w(18.0).h(18.0).center().child(
+        text(c.to_owned())
+            .font(sans(16.0, 400.0, 24.0))
+            .color(t.colors.muted_foreground),
+    )
 }
 
 /// `SheetRow`: the well, a 15-point title over a 14-point subtitle, and a chevron for a sub-view.
-pub(crate) fn sheet_row(t: &Tokens, key: &str, well: El, title: &str, subtitle: &str, chevron: bool) -> El {
+pub(crate) fn sheet_row(
+    t: &Tokens,
+    key: &str,
+    well: El,
+    title: &str,
+    subtitle: &str,
+    chevron: bool,
+) -> El {
     let c = &t.colors;
-    let mut words = col().grow(1.0).min_w(0.0).child(text(title.to_owned()).font(sans(15.0, 400.0, 20.0)).color(c.foreground).truncate());
+    let mut words = col().grow(1.0).min_w(0.0).child(
+        text(title.to_owned())
+            .font(sans(15.0, 400.0, 20.0))
+            .color(c.foreground)
+            .truncate(),
+    );
     if !subtitle.is_empty() {
-        words = words.child(text(subtitle.to_owned()).font(sans(14.0, 400.0, 18.0)).color(c.muted_foreground).truncate());
+        words = words.child(
+            text(subtitle.to_owned())
+                .font(sans(14.0, 400.0, 18.0))
+                .color(c.muted_foreground)
+                .truncate(),
+        );
     }
     let mut e = row()
         .key(key.to_owned())
@@ -83,7 +104,12 @@ pub(crate) fn group(t: &Tokens, rows: Vec<El>) -> El {
     let mut card = col().w_full().radius(12.0).fill(c.muted).clip_rounded(12.0);
     for (n, r) in rows.into_iter().enumerate() {
         if n > 0 {
-            card = card.child(row().w_full().pl(44.0).child(row().w_full().h(0.5).fill(c.border)));
+            card = card.child(
+                row()
+                    .w_full()
+                    .pl(44.0)
+                    .child(row().w_full().h(0.5).fill(c.border)),
+            );
         }
         card = card.child(r);
     }
@@ -91,7 +117,13 @@ pub(crate) fn group(t: &Tokens, rows: Vec<El>) -> El {
 }
 
 /// `AttachTile`: an 18-point glyph over a 15-point label on a 76-point muted tile.
-fn tile(t: &Tokens, glyph: &'static rune::Icon, label: &'static str, kind: PickKind, enabled: bool) -> El {
+fn tile(
+    t: &Tokens,
+    glyph: &'static rune::Icon,
+    label: &'static str,
+    kind: PickKind,
+    enabled: bool,
+) -> El {
     let c = &t.colors;
     let tile = col()
         .key(format!("add-tile-{}", label.to_lowercase()))
@@ -104,7 +136,11 @@ fn tile(t: &Tokens, glyph: &'static rune::Icon, label: &'static str, kind: PickK
         .radius(12.0)
         .fill(c.muted)
         .child(well(t, glyph))
-        .child(text(label).font(sans(15.0, 400.0, 20.0)).color(c.foreground))
+        .child(
+            text(label)
+                .font(sans(15.0, 400.0, 20.0))
+                .color(c.foreground),
+        )
         .focusable(enabled)
         .on_press_tx(move |s: &mut State, tx: &mut Tx| {
             // A disabled tile (`canPick` / `canPickImages` false) does nothing.
@@ -124,8 +160,12 @@ fn root_view(s: &State, t: &Tokens) -> Vec<El> {
     // `canPick` and `canPickImages`: the web takes an image only for an agent that takes them.
     let host = s.composer.sheet_host.as_ref();
     let can_pick = host.is_some_and(|h| !s.composer_locked(h));
-    let can_pick_images = can_pick && host.is_some_and(|h| s.attach_caps(h).image || s.attach_caps(h).temp_files);
-    let connectors = host.map_or_else(|| "None added".to_owned(), |h| crate::composer_connectors::summary(&s.connectors(h)));
+    let can_pick_images =
+        can_pick && host.is_some_and(|h| s.attach_caps(h).image || s.attach_caps(h).temp_files);
+    let connectors = host.map_or_else(
+        || "None added".to_owned(),
+        |h| crate::composer_connectors::summary(&s.connectors(h)),
+    );
     let trigger = |key: &str, c: &'static str, title: &str, subtitle: &str| {
         sheet_row(t, key, well_text(t, c), title, subtitle, false)
             .on_press_tx(move |s: &mut State, tx: &mut Tx| s.sheet_add(c, tx))
@@ -134,23 +174,54 @@ fn root_view(s: &State, t: &Tokens) -> Vec<El> {
         row()
             .w_full()
             .gap(8.0)
-            .child(tile(t, &i::CAMERA, "Camera", PickKind::Camera, can_pick_images))
-            .child(tile(t, &i::IMAGE_ICON, "Photos", PickKind::Photos, can_pick_images))
+            .child(tile(
+                t,
+                &i::CAMERA,
+                "Camera",
+                PickKind::Camera,
+                can_pick_images,
+            ))
+            .child(tile(
+                t,
+                &i::IMAGE_ICON,
+                "Photos",
+                PickKind::Photos,
+                can_pick_images,
+            ))
             .child(tile(t, &i::FILE_TEXT, "Files", PickKind::Files, can_pick)),
         group(
             t,
             vec![
-                trigger("add-mention", "@", "Mention a file or conversation", "Attach project files or another chat as context"),
+                trigger(
+                    "add-mention",
+                    "@",
+                    "Mention a file or conversation",
+                    "Attach project files or another chat as context",
+                ),
                 trigger("add-commands", "/", "Commands", "Agent commands and skills"),
             ],
         ),
         group(
             t,
             vec![
-                sheet_row(t, "add-tools", well(t, &i::WRENCH), "Troupe tools", "Browser, canvas, automations and orchestration", true)
-                    .on_press(|s: &mut State| s.overlays.open(ADD_TOOLS)),
-                sheet_row(t, "add-connectors", well(t, &i::SERVER), "Connectors", &connectors, true)
-                    .on_press(|s: &mut State| s.open_sheet_connectors()),
+                sheet_row(
+                    t,
+                    "add-tools",
+                    well(t, &i::WRENCH),
+                    "Troupe tools",
+                    "Browser, canvas, automations and orchestration",
+                    true,
+                )
+                .on_press(|s: &mut State| s.overlays.open(ADD_TOOLS)),
+                sheet_row(
+                    t,
+                    "add-connectors",
+                    well(t, &i::SERVER),
+                    "Connectors",
+                    &connectors,
+                    true,
+                )
+                .on_press(|s: &mut State| s.open_sheet_connectors()),
             ],
         ),
     ]
@@ -161,8 +232,15 @@ fn tools_view(t: &Tokens) -> Vec<El> {
         .iter()
         .map(|tool| {
             let id = tool.id;
-            sheet_row(t, &format!("add-tool-{id}"), well(t, tool_icon(id)), tool.label, tool.description, false)
-                .on_press_tx(move |s: &mut State, tx: &mut Tx| s.sheet_add(id, tx))
+            sheet_row(
+                t,
+                &format!("add-tool-{id}"),
+                well(t, tool_icon(id)),
+                tool.label,
+                tool.description,
+                false,
+            )
+            .on_press_tx(move |s: &mut State, tx: &mut Tx| s.sheet_add(id, tx))
         })
         .collect();
     vec![group(t, rows)]
@@ -170,10 +248,16 @@ fn tools_view(t: &Tokens) -> Vec<El> {
 
 /// The sheet, when it is open.
 pub fn add_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut Vec<El>) {
-    let sub = [ADD_TOOLS, ADD_CONNECTORS].into_iter().find(|k| s.overlays.is_open(k));
+    let sub = [ADD_TOOLS, ADD_CONNECTORS]
+        .into_iter()
+        .find(|k| s.overlays.is_open(k));
     let (title, depth, body) = match sub {
         Some(ADD_TOOLS) => ("Troupe tools", 1, tools_view(t)),
-        Some(_) => ("Connectors", 1, crate::composer_connectors::sheet_view(s, t)),
+        Some(_) => (
+            "Connectors",
+            1,
+            crate::composer_connectors::sheet_view(s, t),
+        ),
         None => ("Add to chat", 0, root_view(s, t)),
     };
     let mut sheet = crate::phone::sheet(ADD_SHEET, title.to_owned(), s)

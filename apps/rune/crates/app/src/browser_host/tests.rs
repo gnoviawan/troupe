@@ -9,8 +9,7 @@ use ui::browser::KeyDisposition;
 
 use crate::State;
 
-const CHROMIUM_BANDS: &[u8] =
-    include_bytes!("../../../ui/src/browser/testdata/frame-colors.jpg");
+const CHROMIUM_BANDS: &[u8] = include_bytes!("../../../ui/src/browser/testdata/frame-colors.jpg");
 
 pub(super) fn state_with_project() -> State {
     let mut s = State::default();
@@ -33,6 +32,40 @@ pub(super) fn state_with_project() -> State {
     s.workspace.activate("proj-1", None);
     s.sync.sent.clear();
     s
+}
+
+#[test]
+fn troupe_mode_opens_an_https_link_in_a_browser_tab_and_leaves_other_links() {
+    let mut rt = crate::tests::runtime_with(state_with_project(), (800.0, 600.0));
+    rt.update_if(|s, tx| {
+        s.set_setting("linkOpenMode", json!("troupe"));
+        s.open_user_link("https://example.com/docs", tx);
+        true
+    });
+    assert!(
+        !rt.state.browser.panes.is_empty(),
+        "the https link opened a Troupe browser tab"
+    );
+    let tabs = rt.state.browser.panes.len();
+    rt.update_if(|s, tx| {
+        s.open_user_link("mailto:hi@example.com", tx);
+        true
+    });
+    assert_eq!(
+        rt.state.browser.panes.len(),
+        tabs,
+        "a mailto link stays with the system browser"
+    );
+    rt.update_if(|s, tx| {
+        s.set_setting("linkOpenMode", json!("system"));
+        s.open_user_link("https://example.com/other", tx);
+        true
+    });
+    assert_eq!(
+        rt.state.browser.panes.len(),
+        tabs,
+        "system mode does not open a Troupe browser tab"
+    );
 }
 
 #[test]
@@ -163,6 +196,137 @@ fn reconnect_reattaches_live_tabs_and_raw_events_track_agent_control() {
 }
 
 #[test]
+fn an_agent_tab_uses_the_event_project_and_falls_back_to_the_active_one() {
+    let mut s = state_with_project();
+    s.apply(Output::RawEvent {
+        sid: Some("sess-1".into()),
+        seq: 1,
+        kind: "browser_agent_tab".into(),
+        payload: json!({
+            "action": "opened",
+            "tabId": "agent-tab-other",
+            "sessionId": "sess-1",
+            "projectId": "proj-2",
+            "url": "https://example.com"
+        }),
+    });
+    assert_eq!(
+        s.browser
+            .panes
+            .get("agent-tab-other")
+            .map(|pane| pane.project_id.as_str()),
+        Some("proj-2"),
+        "the pane used the project on screen"
+    );
+    assert!(s.sync.sent.iter().any(|c| matches!(
+        c,
+        Command::RawCall { kind, payload, .. }
+            if kind == "browser_tab_attach"
+                && payload["tabId"] == "agent-tab-other"
+                && payload["projectId"] == "proj-2"
+    )));
+
+    s.sync.sent.clear();
+    s.apply(Output::RawEvent {
+        sid: Some("sess-1".into()),
+        seq: 2,
+        kind: "browser_agent_tab".into(),
+        payload: json!({
+            "action": "opened",
+            "tabId": "agent-tab-here",
+            "sessionId": "sess-1",
+            "url": "https://example.com/here"
+        }),
+    });
+    assert_eq!(
+        s.browser
+            .panes
+            .get("agent-tab-here")
+            .map(|pane| pane.project_id.as_str()),
+        Some("proj-1"),
+        "a missing project id did not use the project on screen"
+    );
+    assert!(s.sync.sent.iter().any(|c| matches!(
+        c,
+        Command::RawCall { kind, payload, .. }
+            if kind == "browser_tab_attach"
+                && payload["tabId"] == "agent-tab-here"
+                && payload["projectId"] == "proj-1"
+    )));
+}
+
+#[test]
+fn a_failed_agent_tab_attach_is_sent_again_on_the_next_open() {
+    let mut s = state_with_project();
+    let open = json!({
+        "action": "opened",
+        "tabId": "agent-tab-9",
+        "sessionId": "sess-1",
+        "projectId": "proj-1",
+        "url": "https://example.com"
+    });
+    s.apply(Output::RawEvent {
+        sid: Some("sess-1".into()),
+        seq: 1,
+        kind: "browser_agent_tab".into(),
+        payload: open.clone(),
+    });
+    let call = s.sync.sent.iter().find_map(|command| match command {
+        Command::RawCall { call, kind, .. } if kind == "browser_tab_attach" => Some(*call),
+        _ => None,
+    });
+    s.apply(Output::Reply {
+        call: call.expect("the first attach was not sent"),
+        result: Err(troupe_protocol::ws::WsError {
+            code: "closed".into(),
+            message: "gone".into(),
+            details: None,
+        }),
+    });
+    assert_eq!(
+        s.browser
+            .panes
+            .get("agent-tab-9")
+            .and_then(|pane| pane.host_tab_id.clone()),
+        None
+    );
+    assert!(
+        s.browser
+            .session
+            .tabs
+            .get("agent-tab-9")
+            .is_some_and(|tab| tab.crashed)
+    );
+    s.sync.sent.clear();
+    s.apply(Output::RawEvent {
+        sid: Some("sess-1".into()),
+        seq: 2,
+        kind: "browser_agent_tab".into(),
+        payload: open,
+    });
+    assert_eq!(
+        s.browser
+            .panes
+            .get("agent-tab-9")
+            .and_then(|pane| pane.host_tab_id.clone())
+            .as_deref(),
+        Some("agent-tab-9")
+    );
+    assert!(
+        s.browser
+            .session
+            .tabs
+            .get("agent-tab-9")
+            .is_some_and(|tab| !tab.crashed)
+    );
+    assert!(s.sync.sent.iter().any(|command| matches!(
+        command,
+        Command::RawCall { kind, payload, .. }
+            if kind == "browser_tab_attach" && payload["tabId"] == "agent-tab-9"
+    )));
+}
+
+#[test]
 fn palette_shortcut_bubbles_while_plain_keys_forward_on_browser_pane() {
     let mut s = state_with_project();
     s.open_browser_tab(None, Some("https://example.com".into()));
@@ -242,7 +406,11 @@ fn ime_on_agent_controlled_tab_is_swallowed_until_the_agent_is_stopped() {
     // Consumed (so it cannot fall through to a file editor) but never sent.
     assert!(s.browser_ime_on(focused, &preedit));
     assert!(s.browser_ime_on(focused, &commit));
-    assert!(sent_kinds(&s).is_empty(), "IME reached an agent tab: {:?}", sent_kinds(&s));
+    assert!(
+        sent_kinds(&s).is_empty(),
+        "IME reached an agent tab: {:?}",
+        sent_kinds(&s)
+    );
 
     // After Stop the user may type, as in React.
     stop_agent(&mut s, true);
@@ -265,7 +433,11 @@ fn toolbar_and_editing_actions_do_nothing_on_agent_controlled_tab() {
     s.browser_send_input(tab, json!({ "kind": "text", "text": "x" }));
     let mut tx = rune::Tx::default();
     s.browser_context_action(tab, ui::browser::ContextAction::Reload, &mut tx);
-    assert!(sent_kinds(&s).is_empty(), "agent tab was driven: {:?}", sent_kinds(&s));
+    assert!(
+        sent_kinds(&s).is_empty(),
+        "agent tab was driven: {:?}",
+        sent_kinds(&s)
+    );
 
     // Copying still works on a read-only tab.
     s.browser_clipboard(tab, "copy", None);
@@ -278,7 +450,10 @@ fn toolbar_and_editing_actions_do_nothing_on_agent_controlled_tab() {
     s.browser_navigate(tab, "https://example.com");
     assert_eq!(
         sent_kinds(&s),
-        vec!["browser_tab_history".to_owned(), "browser_tab_navigate".to_owned()]
+        vec![
+            "browser_tab_history".to_owned(),
+            "browser_tab_navigate".to_owned()
+        ]
     );
     stop_agent(&mut s, false);
     s.browser_history(tab, "reload");
@@ -308,7 +483,11 @@ fn raw_calls(s: &State, want: &str) -> Vec<(u64, serde_json::Value)> {
         .sent
         .iter()
         .filter_map(|c| match c {
-            Command::RawCall { call, kind, payload } if kind == want => Some((*call, payload.clone())),
+            Command::RawCall {
+                call,
+                kind,
+                payload,
+            } if kind == want => Some((*call, payload.clone())),
             _ => None,
         })
         .collect()
@@ -323,10 +502,16 @@ fn a_preview_shown_while_its_tab_opens_is_sent_once_the_tab_exists() {
     s.browser_show_preview("html-preview-0", "tok", 1);
     let opens = raw_calls(&s, "browser_tab_open");
     assert_eq!(opens.len(), 1, "one open");
-    assert_eq!(opens[0].1["url"], "about:blank", "the client never names the preview's own-port URL");
+    assert_eq!(
+        opens[0].1["url"], "about:blank",
+        "the client never names the preview's own-port URL"
+    );
     assert!(raw_calls(&s, "browser_tab_navigate").is_empty());
 
-    s.apply(Output::Reply { call: opens[0].0, result: Ok(Some(json!({ "tabId": "host-tab-9" }))) });
+    s.apply(Output::Reply {
+        call: opens[0].0,
+        result: Ok(Some(json!({ "tabId": "host-tab-9" }))),
+    });
     let navs = raw_calls(&s, "browser_tab_navigate");
     assert_eq!(navs.len(), 1);
     assert_eq!(navs[0].1["tabId"], "host-tab-9");
@@ -347,9 +532,15 @@ fn a_tab_opened_for_a_pane_that_closed_meanwhile_is_closed() {
     s.browser_show_preview("html-preview-0", "tok", 0);
     let (call, _) = raw_calls(&s, "browser_tab_open")[0].clone();
     s.close_browser_runtime("html-preview-0");
-    assert!(raw_calls(&s, "browser_tab_close").is_empty(), "no host tab id yet");
+    assert!(
+        raw_calls(&s, "browser_tab_close").is_empty(),
+        "no host tab id yet"
+    );
 
-    s.apply(Output::Reply { call, result: Ok(Some(json!({ "tabId": "host-tab-orphan" }))) });
+    s.apply(Output::Reply {
+        call,
+        result: Ok(Some(json!({ "tabId": "host-tab-orphan" }))),
+    });
     let closes = raw_calls(&s, "browser_tab_close");
     assert_eq!(closes.len(), 1, "the unclaimed tab is closed");
     assert_eq!(closes[0].1["tabId"], "host-tab-orphan");
@@ -366,7 +557,10 @@ fn a_url_typed_while_the_tab_opens_is_not_dropped() {
     s.browser_navigate(&tab, "127.0.0.1:8199/b");
     let opens = raw_calls(&s, "browser_tab_open");
     assert_eq!(opens.len(), 1);
-    s.apply(Output::Reply { call: opens[0].0, result: Ok(Some(json!({ "tabId": "host-tab-2" }))) });
+    s.apply(Output::Reply {
+        call: opens[0].0,
+        result: Ok(Some(json!({ "tabId": "host-tab-2" }))),
+    });
     let navs = raw_calls(&s, "browser_tab_navigate");
     assert_eq!(navs.len(), 1);
     assert_eq!(navs[0].1["url"], "http://127.0.0.1:8199/b");

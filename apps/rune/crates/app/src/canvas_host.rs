@@ -12,7 +12,10 @@ use rune::{Color, Cx, El, Tx, el};
 use serde_json::{Value, json};
 use theme::Tokens;
 use troupe_protocol::ws::{CanvasLeaseLostReason, WsError, WsRequestType, WsServerFrame};
-use ui::canvas::{Effect, LeaseLoss, NEW_CANVAS_DOC_NAME, OpenInfo, Then, canvas_doc_file, pick_canvas_doc, same_doc};
+use ui::canvas::{
+    Effect, LeaseLoss, NEW_CANVAS_DOC_NAME, OpenInfo, Then, canvas_doc_file, pick_canvas_doc,
+    same_doc,
+};
 use ui::overlay::ToastKind;
 
 use crate::State;
@@ -98,7 +101,10 @@ fn canvases_lens(s: &mut State) -> &mut ui::canvas::Canvases {
 
 fn locale_tag() -> String {
     #[cfg(target_arch = "wasm32")]
-    if let Some(lang) = web_sys::window().and_then(|w| w.navigator().language()).filter(|l| !l.is_empty()) {
+    if let Some(lang) = web_sys::window()
+        .and_then(|w| w.navigator().language())
+        .filter(|l| !l.is_empty())
+    {
         return lang;
     }
     "en-US".to_owned()
@@ -108,7 +114,10 @@ impl State {
     /// Opens the active project's first `.figcraft` document (or `design.figcraft`), matching
     /// `openProjectCanvas`.
     pub fn open_project_canvas(&mut self) {
-        let Some((project_id, path)) = self.active_project().map(|project| (project.id.clone(), project.path.clone())) else {
+        let Some((project_id, path)) = self
+            .active_project()
+            .map(|project| (project.id.clone(), project.path.clone()))
+        else {
             return;
         };
         self.leave_ssh_workspace_if_open();
@@ -122,7 +131,10 @@ impl State {
         }
         let url = format!("/fs/ls?path={}", ui::composer::encode_query(&root));
         if let Some(host) = &mut self.host {
-            host.fetch(url, Fetch::Canvas(CanvasFetch::ProjectList { project_id, root }));
+            host.fetch(
+                url,
+                Fetch::Canvas(CanvasFetch::ProjectList { project_id, root }),
+            );
         } else {
             self.canvas_host.opening_project.remove(&project_id);
             let doc_path = format!("{}/{NEW_CANVAS_DOC_NAME}", root.trim_end_matches('/'));
@@ -132,7 +144,9 @@ impl State {
 
     /// Opens a specific `.figcraft` file in the active project (e.g. from the file explorer).
     pub fn open_canvas_for_active(&mut self, doc_path: &str) {
-        let Some(project_id) = self.active_project().map(|p| p.id.clone()) else { return };
+        let Some(project_id) = self.active_project().map(|p| p.id.clone()) else {
+            return;
+        };
         self.leave_ssh_workspace_if_open();
         self.open_canvas(&project_id, doc_path);
     }
@@ -146,7 +160,9 @@ impl State {
 
     /// Saves the active pane's canvas tab if one is active; returns true when handled.
     pub(crate) fn save_active_canvas(&mut self) -> bool {
-        let Some(project_id) = self.active_canvas_project() else { return false };
+        let Some(project_id) = self.active_canvas_project() else {
+            return false;
+        };
         self.canvases.save(&project_id);
         self.run_canvas_effects();
         true
@@ -154,8 +170,13 @@ impl State {
 
     fn active_canvas_project(&self) -> Option<String> {
         let pane_id = &self.workspace.tree().active_pane_id;
-        let leaf = model::workspace::leaves(self.workspace.root()).into_iter().find(|l| &l.id == pane_id)?;
-        let tab = leaf.tabs.iter().find(|t| Some(t.id()) == leaf.active_tab_id.as_deref())?;
+        let leaf = model::workspace::leaves(self.workspace.root())
+            .into_iter()
+            .find(|l| &l.id == pane_id)?;
+        let tab = leaf
+            .tabs
+            .iter()
+            .find(|t| Some(t.id()) == leaf.active_tab_id.as_deref())?;
         match tab {
             Tab::Canvas { project_id, .. } => Some(project_id.clone()),
             _ => None,
@@ -174,7 +195,12 @@ impl State {
         self.canvases.facts.locale = locale_tag();
         self.canvases.facts.release = !cfg!(debug_assertions);
         self.canvases.facts.in_process = cfg!(not(target_arch = "wasm32"));
-        let project = self.projects.store.projects.iter().find(|p| p.id == project_id);
+        let project = self
+            .projects
+            .store
+            .projects
+            .iter()
+            .find(|p| p.id == project_id);
         let file = canvas_doc_file(
             doc_path,
             project.map(|p| p.name.as_str()),
@@ -199,20 +225,44 @@ impl State {
 
     /// Renders a `Tab::Canvas` body (desktop or phone).
     pub(crate) fn canvas_tab_body(&self, t: &'static Tokens, tab: &Tab, phone: bool) -> Option<El> {
-        let Tab::Canvas { project_id, doc_path, .. } = tab else { return None };
-        let body = ui::canvas::view::panel(self, canvases_get, canvases_lens, t, project_id, doc_path, phone, |mount_seq| {
-            self.canvas_slot_el(t, project_id, mount_seq)
-        });
+        let Tab::Canvas {
+            project_id,
+            doc_path,
+            ..
+        } = tab
+        else {
+            return None;
+        };
+        let body = ui::canvas::view::panel(
+            self,
+            canvases_get,
+            canvases_lens,
+            t,
+            project_id,
+            doc_path,
+            phone,
+            |mount_seq| self.canvas_slot_el(t, project_id, mount_seq),
+        );
         Some(body)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     fn canvas_slot_el(&self, t: &'static Tokens, project_id: &str, mount_seq: u64) -> El {
         let Some((seq, handle)) = self.canvas_host.editors.get(project_id) else {
-            return el().key(format!("canvas-slot-pending-{project_id}")).w_full().grow(1.0).min_h(0.0).fill(t.colors.background);
+            return el()
+                .key(format!("canvas-slot-pending-{project_id}"))
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .fill(t.colors.background);
         };
         if *seq != mount_seq {
-            return el().key(format!("canvas-slot-pending-{project_id}")).w_full().grow(1.0).min_h(0.0).fill(t.colors.background);
+            return el()
+                .key(format!("canvas-slot-pending-{project_id}"))
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .fill(t.colors.background);
         }
         let mark = handle.mark();
         let slot_key = troupe_canvas::slot_key(mark);
@@ -236,10 +286,16 @@ impl State {
             .fill(t.colors.background)
             .focusable(true)
             .cursor(cursor)
-            .pointer_buttons([rune::PointerButton::Middle, rune::PointerButton::Back, rune::PointerButton::Forward])
+            .pointer_buttons([
+                rune::PointerButton::Middle,
+                rune::PointerButton::Back,
+                rune::PointerButton::Forward,
+            ])
             .on_pointer_move_local(move |s: &mut State, p: rune::PointerEvent, _| {
                 if let Some((_, h)) = s.canvas_host.editors.get(&p_move) {
-                    h.input(troupe_canvas::egui::Event::PointerMoved(troupe_canvas::egui::pos2(p.x, p.y)));
+                    h.input(troupe_canvas::egui::Event::PointerMoved(
+                        troupe_canvas::egui::pos2(p.x, p.y),
+                    ));
                 }
             })
             .on_hover_change(move |s: &mut State, on: bool, _| {
@@ -260,14 +316,24 @@ impl State {
                             h.set_focused(true);
                             h.inputs([
                                 troupe_canvas::egui::Event::PointerMoved(pos),
-                                troupe_canvas::egui::Event::PointerButton { pos, button, pressed: true, modifiers },
+                                troupe_canvas::egui::Event::PointerButton {
+                                    pos,
+                                    button,
+                                    pressed: true,
+                                    modifiers,
+                                },
                             ]);
                         }
                         rune::Phase::Move => h.input(troupe_canvas::egui::Event::PointerMoved(pos)),
                         rune::Phase::Up => {
                             h.inputs([
                                 troupe_canvas::egui::Event::PointerMoved(pos),
-                                troupe_canvas::egui::Event::PointerButton { pos, button, pressed: false, modifiers },
+                                troupe_canvas::egui::Event::PointerButton {
+                                    pos,
+                                    button,
+                                    pressed: false,
+                                    modifiers,
+                                },
                             ]);
                         }
                     }
@@ -281,8 +347,18 @@ impl State {
                     h.set_focused(true);
                     h.inputs([
                         troupe_canvas::egui::Event::PointerMoved(pos),
-                        troupe_canvas::egui::Event::PointerButton { pos, button: troupe_canvas::egui::PointerButton::Secondary, pressed: true, modifiers },
-                        troupe_canvas::egui::Event::PointerButton { pos, button: troupe_canvas::egui::PointerButton::Secondary, pressed: false, modifiers },
+                        troupe_canvas::egui::Event::PointerButton {
+                            pos,
+                            button: troupe_canvas::egui::PointerButton::Secondary,
+                            pressed: true,
+                            modifiers,
+                        },
+                        troupe_canvas::egui::Event::PointerButton {
+                            pos,
+                            button: troupe_canvas::egui::PointerButton::Secondary,
+                            pressed: false,
+                            modifiers,
+                        },
                     ]);
                 }
             })
@@ -311,7 +387,15 @@ impl State {
                     && let Some(sc) = model::shortcuts::find_match(&s.shortcuts, &chord)
                     && matches!(
                         sc.id.as_str(),
-                        "commandPalette" | "commandPaletteAlt" | "settings" | "colorThemePicker" | "sidebarToggle" | "toggleFileExplorer" | "zoomIn" | "zoomOut" | "zoomReset"
+                        "commandPalette"
+                            | "commandPaletteAlt"
+                            | "settings"
+                            | "colorThemePicker"
+                            | "sidebarToggle"
+                            | "toggleFileExplorer"
+                            | "zoomIn"
+                            | "zoomOut"
+                            | "zoomReset"
                     )
                 {
                     return false;
@@ -320,7 +404,9 @@ impl State {
                     let project = p_key.clone();
                     tx.read_clipboard(move |s: &mut State, content, _| {
                         let text = content.text();
-                        if !text.is_empty() && let Some((_, h)) = s.canvas_host.editors.get(&project) {
+                        if !text.is_empty()
+                            && let Some((_, h)) = s.canvas_host.editors.get(&project)
+                        {
                             h.input(troupe_canvas::egui::Event::Paste(text.to_owned()));
                         }
                     });
@@ -350,7 +436,11 @@ impl State {
 
     #[cfg(target_arch = "wasm32")]
     fn canvas_slot_el(&self, t: &'static Tokens, project_id: &str, _mount_seq: u64) -> El {
-        el().key(format!("canvas-web-slot-{project_id}")).w_full().grow(1.0).min_h(0.0).fill(t.colors.background)
+        el().key(format!("canvas-web-slot-{project_id}"))
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .fill(t.colors.background)
     }
 
     /// Called from `view` after layout: records visible canvas tabs and positions wasm iframes
@@ -366,10 +456,15 @@ impl State {
                 if fullscreen.is_some_and(|id| id != leaf.id) {
                     continue;
                 }
-                let active = leaf.tabs.iter().find(|t| Some(t.id()) == leaf.active_tab_id.as_deref());
+                let active = leaf
+                    .tabs
+                    .iter()
+                    .find(|t| Some(t.id()) == leaf.active_tab_id.as_deref());
                 if let Some(Tab::Canvas { project_id, .. }) = active {
                     shown.insert(project_id.clone());
-                    if !covered_by_overlay && let Some(rect) = cx.layout(&format!("canvas-web-slot-{project_id}")) {
+                    if !covered_by_overlay
+                        && let Some(rect) = cx.layout(&format!("canvas-web-slot-{project_id}"))
+                    {
                         rects.insert(project_id.clone(), rect);
                     }
                 }
@@ -413,7 +508,8 @@ impl State {
             let mut inbox = Vec::new();
             let mut actions = Vec::new();
             for (project_id, (_, handle)) in &self.canvas_host.editors {
-                let is_focused = focused_key.as_deref() == Some(troupe_canvas::slot_key(handle.mark()).as_str());
+                let is_focused =
+                    focused_key.as_deref() == Some(troupe_canvas::slot_key(handle.mark()).as_str());
                 handle.set_focused(is_focused);
                 let msgs = handle.take_messages();
                 if !msgs.is_empty() {
@@ -446,7 +542,10 @@ impl State {
         }
 
         changed |= self.drain_canvas_mentions(now_ms);
-        let next_due_ms = [self.canvases.tick(now_ms), self.canvas_mention_due()].into_iter().flatten().reduce(f64::min);
+        let next_due_ms = [self.canvases.tick(now_ms), self.canvas_mention_due()]
+            .into_iter()
+            .flatten()
+            .reduce(f64::min);
         changed |= self.run_canvas_effects();
         let next_wake = next_due_ms.map(|due| self.now + ((due - now_ms).max(0.0) / 1000.0));
         (changed, next_wake)
@@ -456,7 +555,9 @@ impl State {
     pub(crate) fn canvas_ime(&mut self, ime: &rune::Ime, tx: &mut Tx) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let Some(focused) = tx.focused() else { return false };
+            let Some(focused) = tx.focused() else {
+                return false;
+            };
             for (_, handle) in self.canvas_host.editors.values() {
                 if troupe_canvas::slot_key(handle.mark()) == focused {
                     if let Some(ev) = troupe_canvas::input::ime_event(ime) {
@@ -477,7 +578,15 @@ impl State {
         match frame {
             WsServerFrame::CanvasCall(call) => {
                 let deadline = call.timeout_ms.map(|ms| now_ms + ms as f64);
-                self.canvases.gateway_call(call.call_id, &call.project_id, call.mount_seq, &call.method, &call.params, deadline, now_ms);
+                self.canvases.gateway_call(
+                    call.call_id,
+                    &call.project_id,
+                    call.mount_seq,
+                    &call.method,
+                    &call.params,
+                    deadline,
+                    now_ms,
+                );
                 self.run_canvas_effects();
             }
             WsServerFrame::CanvasLeaseLost(lost) => {
@@ -485,7 +594,8 @@ impl State {
                     CanvasLeaseLostReason::Evicted => LeaseLoss::Evicted,
                     CanvasLeaseLostReason::TakenOver => LeaseLoss::Elsewhere,
                 };
-                self.canvases.lease_lost(&lost.project_id, lost.mount_seq, reason);
+                self.canvases
+                    .lease_lost(&lost.project_id, lost.mount_seq, reason);
                 self.run_canvas_effects();
             }
             _ => {}
@@ -499,17 +609,32 @@ impl State {
     }
 
     /// Handles `/ws` replies for `canvas_mount`, `canvas_unmount` and chunked `canvas_reply`.
-    pub(crate) fn canvas_ws_reply(&mut self, pending: CanvasWsPending, result: Result<Option<Value>, WsError>) {
+    pub(crate) fn canvas_ws_reply(
+        &mut self,
+        pending: CanvasWsPending,
+        result: Result<Option<Value>, WsError>,
+    ) {
         match pending {
-            CanvasWsPending::Mount { project_id, mount_seq } => {
+            CanvasWsPending::Mount {
+                project_id,
+                mount_seq,
+            } => {
                 if let Ok(Some(ref v)) = result
                     && v.get("attached").and_then(Value::as_bool) == Some(false)
                 {
-                    let held_elsewhere = v.get("heldElsewhere").and_then(Value::as_bool).unwrap_or(false);
-                    self.canvases.mount_refused(&project_id, mount_seq, held_elsewhere);
+                    let held_elsewhere = v
+                        .get("heldElsewhere")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    self.canvases
+                        .mount_refused(&project_id, mount_seq, held_elsewhere);
                     self.run_canvas_effects();
                 } else if let Err(e) = result {
-                    log::warn!("[canvas] canvas_mount failed for {project_id}: {}: {}", e.code, e.message);
+                    log::warn!(
+                        "[canvas] canvas_mount failed for {project_id}: {}: {}",
+                        e.code,
+                        e.message
+                    );
                 }
             }
             CanvasWsPending::Unmount => {
@@ -517,7 +642,9 @@ impl State {
                     log::warn!("[canvas] canvas_unmount failed: {}: {}", e.code, e.message);
                 }
             }
-            CanvasWsPending::Reply { slice_id: Some(slice_id) } => {
+            CanvasWsPending::Reply {
+                slice_id: Some(slice_id),
+            } => {
                 let accepted = matches!(&result, Ok(Some(v)) if v.get("accepted").and_then(Value::as_bool) == Some(true));
                 if let Some(mut slice) = self.canvas_host.slices.remove(&slice_id)
                     && accepted
@@ -538,14 +665,18 @@ impl State {
         match tag {
             CanvasFetch::ProjectList { project_id, root } => {
                 self.canvas_host.opening_project.remove(&project_id);
-                let entries = match result.and_then(|v| Entry::parse_listing(&v).ok_or_else(|| HttpError::Network("unreadable directory listing".into()))) {
+                let entries = match result.and_then(|v| {
+                    Entry::parse_listing(&v)
+                        .ok_or_else(|| HttpError::Network("unreadable directory listing".into()))
+                }) {
                     Ok(entries) => entries,
                     Err(e) => {
                         self.toast_error("Could not read the project folder", &e.to_string());
                         return;
                     }
                 };
-                let picked = pick_canvas_doc(entries.iter().map(|e| (e.name.as_str(), e.dir))).unwrap_or(NEW_CANVAS_DOC_NAME);
+                let picked = pick_canvas_doc(entries.iter().map(|e| (e.name.as_str(), e.dir)))
+                    .unwrap_or(NEW_CANVAS_DOC_NAME);
                 let doc_path = format!("{}/{picked}", root.trim_end_matches('/'));
                 self.open_canvas(&project_id, &doc_path);
             }
@@ -585,23 +716,55 @@ impl State {
         for effect in effects {
             match effect {
                 Effect::Post { route, body, then } => {
-                    let project_id = body.get("projectId").and_then(Value::as_str).unwrap_or_default().to_owned();
-                    let req = HttpRequest { method: Method::Post, path: route.into(), body: Some(body), command_id: None };
+                    let project_id = body
+                        .get("projectId")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned();
+                    let req = HttpRequest {
+                        method: Method::Post,
+                        path: route.into(),
+                        body: Some(body),
+                        command_id: None,
+                    };
                     if let Some(host) = &mut self.host {
                         host.request(req, Fetch::Canvas(CanvasFetch::Post { project_id, then }));
                     } else {
-                        self.canvases.replied(&project_id, then, Err(("NETWORK_ERROR".into(), "No server".into())), epoch_ms());
+                        self.canvases.replied(
+                            &project_id,
+                            then,
+                            Err(("NETWORK_ERROR".into(), "No server".into())),
+                            epoch_ms(),
+                        );
                     }
                 }
                 Effect::Ws { kind, payload } => self.send_canvas_ws(kind, payload),
-                Effect::MountEditor { project_id, info } => self.mount_canvas_editor(&project_id, info),
-                Effect::DropEditor { project_id } => self.drop_canvas_editor(&project_id),
-                Effect::ToEditor { project_id, messages } => self.post_to_canvas_editor(&project_id, &messages),
-                Effect::ShowTab { project_id, doc_path } => {
-                    self.workspace.step(model::workspace::Event::AddCanvasTab(project_id, doc_path, None));
+                Effect::MountEditor { project_id, info } => {
+                    self.mount_canvas_editor(&project_id, info)
                 }
-                Effect::Toast { error, title, detail } => {
-                    let kind = if error { ToastKind::Error } else { ToastKind::Info };
+                Effect::DropEditor { project_id } => self.drop_canvas_editor(&project_id),
+                Effect::ToEditor {
+                    project_id,
+                    messages,
+                } => self.post_to_canvas_editor(&project_id, &messages),
+                Effect::ShowTab {
+                    project_id,
+                    doc_path,
+                } => {
+                    self.workspace.step(model::workspace::Event::AddCanvasTab(
+                        project_id, doc_path, None,
+                    ));
+                }
+                Effect::Toast {
+                    error,
+                    title,
+                    detail,
+                } => {
+                    let kind = if error {
+                        ToastKind::Error
+                    } else {
+                        ToastKind::Info
+                    };
                     self.toasts.push(self.now, kind, title, detail.as_deref());
                 }
             }
@@ -612,12 +775,27 @@ impl State {
     fn send_canvas_ws(&mut self, kind: &str, payload: Value) {
         match kind {
             "canvas_mount" => {
-                let project_id = payload.get("projectId").and_then(Value::as_str).unwrap_or_default().to_owned();
+                let project_id = payload
+                    .get("projectId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
                 let mount_seq = payload.get("mountSeq").and_then(Value::as_u64).unwrap_or(0);
-                self.call(WsRequestType::CanvasMount, payload, Pending::Canvas(CanvasWsPending::Mount { project_id, mount_seq }));
+                self.call(
+                    WsRequestType::CanvasMount,
+                    payload,
+                    Pending::Canvas(CanvasWsPending::Mount {
+                        project_id,
+                        mount_seq,
+                    }),
+                );
             }
             "canvas_unmount" => {
-                self.call(WsRequestType::CanvasUnmount, payload, Pending::Canvas(CanvasWsPending::Unmount));
+                self.call(
+                    WsRequestType::CanvasUnmount,
+                    payload,
+                    Pending::Canvas(CanvasWsPending::Unmount),
+                );
             }
             "canvas_reply" => {
                 if payload.get("ok").and_then(Value::as_bool) == Some(true)
@@ -628,11 +806,20 @@ impl State {
                     let mount_seq = payload.get("mountSeq").and_then(Value::as_u64).unwrap_or(0);
                     self.canvas_host.next_slice_id += 1;
                     let slice_id = self.canvas_host.next_slice_id;
-                    let mut slice = PendingSlice { call_id, mount_seq, result: result.to_owned(), offset: 0 };
+                    let mut slice = PendingSlice {
+                        call_id,
+                        mount_seq,
+                        result: result.to_owned(),
+                        offset: 0,
+                    };
                     self.send_next_slice(slice_id, &mut slice);
                     return;
                 }
-                self.call(WsRequestType::CanvasReply, payload, Pending::Canvas(CanvasWsPending::Reply { slice_id: None }));
+                self.call(
+                    WsRequestType::CanvasReply,
+                    payload,
+                    Pending::Canvas(CanvasWsPending::Reply { slice_id: None }),
+                );
             }
             _ => {}
         }
@@ -651,25 +838,47 @@ impl State {
         if more {
             self.canvas_host.slices.insert(
                 slice_id,
-                PendingSlice { call_id: slice.call_id, mount_seq: slice.mount_seq, result: std::mem::take(&mut slice.result), offset: slice.offset },
+                PendingSlice {
+                    call_id: slice.call_id,
+                    mount_seq: slice.mount_seq,
+                    result: std::mem::take(&mut slice.result),
+                    offset: slice.offset,
+                },
             );
         }
-        self.call(WsRequestType::CanvasReply, payload, Pending::Canvas(CanvasWsPending::Reply { slice_id: more.then_some(slice_id) }));
+        self.call(
+            WsRequestType::CanvasReply,
+            payload,
+            Pending::Canvas(CanvasWsPending::Reply {
+                slice_id: more.then_some(slice_id),
+            }),
+        );
     }
 
     fn mount_canvas_editor(&mut self, project_id: &str, info: OpenInfo) {
-        let wake = self.waker.clone().unwrap_or_else(|| std::sync::Arc::new(|| {}));
+        let wake = self
+            .waker
+            .clone()
+            .unwrap_or_else(|| std::sync::Arc::new(|| {}));
         #[cfg(not(target_arch = "wasm32"))]
         {
             let handle = troupe_canvas::Handle::mount(info.mount_seq, wake);
-            self.canvas_host.editors.insert(project_id.to_owned(), (info.mount_seq, handle));
+            self.canvas_host
+                .editors
+                .insert(project_id.to_owned(), (info.mount_seq, handle));
         }
         #[cfg(target_arch = "wasm32")]
         {
             let name = self
                 .canvases
                 .session(project_id)
-                .map(|s| s.doc_path.rsplit(['/', '\\']).next().unwrap_or(&s.doc_path).to_owned())
+                .map(|s| {
+                    s.doc_path
+                        .rsplit(['/', '\\'])
+                        .next()
+                        .unwrap_or(&s.doc_path)
+                        .to_owned()
+                })
                 .unwrap_or_else(|| NEW_CANVAS_DOC_NAME.to_owned());
             self.canvas_host.web.mount(project_id, &name, &info, wake);
         }

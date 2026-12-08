@@ -21,7 +21,11 @@ fn frame(rt: &mut Runtime<State>) {
 }
 
 fn texts(rt: &Runtime<State>) -> Vec<String> {
-    rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect()
+    rt.elements()
+        .into_iter()
+        .filter(|e| !e.exiting)
+        .filter_map(|e| e.text)
+        .collect()
 }
 
 fn shows(rt: &Runtime<State>, words: &str) -> bool {
@@ -31,39 +35,70 @@ fn shows(rt: &Runtime<State>, words: &str) -> bool {
 /// The keys of the elements under the first element keyed `key`.
 fn under(rt: &Runtime<State>, key: &str) -> Vec<String> {
     let els = rt.elements();
-    let parent = els.iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("no element keyed {key}"));
+    let parent = els
+        .iter()
+        .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+        .unwrap_or_else(|| panic!("no element keyed {key}"));
     let prefix = format!("{}/", parent.path);
-    els.iter().filter(|e| !e.exiting && e.path.starts_with(&prefix)).filter_map(|e| e.key.clone()).collect()
+    els.iter()
+        .filter(|e| !e.exiting && e.path.starts_with(&prefix))
+        .filter_map(|e| e.key.clone())
+        .collect()
 }
 
 fn press(rt: &mut Runtime<State>, key: Key) {
-    let ev = KeyEvent { key, mods: Mods::default() };
+    let ev = KeyEvent {
+        key,
+        mods: Mods::default(),
+    };
     rt.update_if(move |s, tx| crate::keys::on_key(s, &ev, tx));
     frame(rt);
 }
 
 fn active(rt: &Runtime<State>, id: &str) -> String {
-    rt.state.shortcuts.shortcuts.get(id).map(|sc| sc.active_key().to_owned()).unwrap_or_default()
+    rt.state
+        .shortcuts
+        .shortcuts
+        .get(id)
+        .map(|sc| sc.active_key().to_owned())
+        .unwrap_or_default()
 }
 
 #[test]
 fn a_custom_row_names_its_default_and_resets_alone() {
     let mut rt = page();
-    assert!(!present(&rt, "reset-sidebarToggle"), "a row on its default keys has no reset");
+    assert!(
+        !present(&rt, "reset-sidebarToggle"),
+        "a row on its default keys has no reset"
+    );
     rt.update_if(|s, _| {
         s.rebind("sidebarToggle", "f9".to_owned());
         s.rebind("zoomIn", "f8".to_owned());
         true
     });
     frame(&mut rt);
-    let default = rt.state.shortcuts.shortcuts.get("sidebarToggle").expect("the shortcut").default_key.clone();
+    let default = rt
+        .state
+        .shortcuts
+        .shortcuts
+        .get("sidebarToggle")
+        .expect("the shortcut")
+        .default_key
+        .clone();
     let platform = rt.state.shortcuts.platform;
-    assert!(shows(&rt, &format!("Default {}", format_key_for_display(&default, platform))));
+    assert!(shows(
+        &rt,
+        &format!("Default {}", format_key_for_display(&default, platform))
+    ));
     assert!(present(&rt, "reset-sidebarToggle"));
     tap(&mut rt, "reset-sidebarToggle");
     assert_eq!(active(&rt, "sidebarToggle"), default);
     assert!(!present(&rt, "reset-sidebarToggle"));
-    assert_eq!(active(&rt, "zoomIn"), "f8", "the other custom row keeps its keys");
+    assert_eq!(
+        active(&rt, "zoomIn"),
+        "f8",
+        "the other custom row keeps its keys"
+    );
     assert!(present(&rt, "reset-zoomIn"));
 }
 
@@ -74,11 +109,24 @@ fn a_conflicting_chord_shows_the_holder_and_use_anyway_binds_it() {
     assert_eq!(rt.state.keys.recording.as_deref(), Some("sidebarToggle"));
     assert!(shows(&rt, "Press keys…"));
     press(&mut rt, Key::Function(2));
-    let holder = shortcuts::find_conflicting_shortcut(&rt.state.shortcuts.shortcuts, "f2", "sidebarToggle").expect("F2 is held").label.clone();
-    assert!(shows(&rt, &format!("Conflicts with \"{holder}\". Both commands keep these keys if you use it anyway.")));
+    let holder =
+        shortcuts::find_conflicting_shortcut(&rt.state.shortcuts.shortcuts, "f2", "sidebarToggle")
+            .expect("F2 is held")
+            .label
+            .clone();
+    assert!(shows(
+        &rt,
+        &format!(
+            "Conflicts with \"{holder}\". Both commands keep these keys if you use it anyway."
+        )
+    ));
     assert!(under(&rt, "shortcut-sidebarToggle").contains(&"use-anyway".to_owned()));
     assert!(shows(&rt, "F2"), "the recorder shows the pending keys");
-    assert_ne!(active(&rt, "sidebarToggle"), "f2", "nothing binds before Use anyway");
+    assert_ne!(
+        active(&rt, "sidebarToggle"),
+        "f2",
+        "nothing binds before Use anyway"
+    );
     // The notice grows the row on a spring; tap once it has landed.
     for n in 0..20 {
         rt.frame(0.1 + f64::from(n) * 0.05);
@@ -123,8 +171,17 @@ fn leaving_the_page_drops_a_pending_conflict() {
     assert!(present(&rt, "use-anyway"));
     tap(&mut rt, "page-terminal");
     tap(&mut rt, "page-shortcuts");
-    assert_eq!((rt.state.keys.recording.as_deref(), rt.state.keys.conflict.as_ref()), (None, None));
-    assert!(!present(&rt, "use-anyway"), "no pending keys once recording stopped");
+    assert_eq!(
+        (
+            rt.state.keys.recording.as_deref(),
+            rt.state.keys.conflict.as_ref()
+        ),
+        (None, None)
+    );
+    assert!(
+        !present(&rt, "use-anyway"),
+        "no pending keys once recording stopped"
+    );
 }
 
 #[test]
@@ -162,9 +219,22 @@ fn resetting_the_recording_row_ends_its_recording() {
         true
     });
     frame(&mut rt);
-    assert_eq!((rt.state.keys.recording.as_deref(), rt.state.keys.conflict.as_ref()), (None, None));
+    assert_eq!(
+        (
+            rt.state.keys.recording.as_deref(),
+            rt.state.keys.conflict.as_ref()
+        ),
+        (None, None)
+    );
     assert!(!present(&rt, "use-anyway"));
-    let default = rt.state.shortcuts.shortcuts.get("sidebarToggle").expect("the shortcut").default_key.clone();
+    let default = rt
+        .state
+        .shortcuts
+        .shortcuts
+        .get("sidebarToggle")
+        .expect("the shortcut")
+        .default_key
+        .clone();
     assert_eq!(active(&rt, "sidebarToggle"), default);
 }
 
@@ -179,7 +249,9 @@ fn a_phone_gets_the_touch_sized_filter() {
     let field = rt
         .elements()
         .into_iter()
-        .find(|e| !e.exiting && e.path.contains("shortcut-filter") && e.key.as_deref() == Some("input"))
+        .find(|e| {
+            !e.exiting && e.path.contains("shortcut-filter") && e.key.as_deref() == Some("input")
+        })
         .expect("the filter field");
     assert_eq!(field.rect[3], 44.0, "pointer-coarse:h-11");
 }

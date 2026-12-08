@@ -31,20 +31,49 @@ use super::controls::{FilePick, FindBar};
 /// Pending `/ws` calls made by the browser pane host.
 #[derive(Clone, Debug, PartialEq)]
 pub enum BrowserWsPending {
-    Open { tab_id: String },
-    Attach { tab_id: String, host_tab_id: String },
+    Open {
+        tab_id: String,
+    },
+    Attach {
+        tab_id: String,
+        host_tab_id: String,
+    },
     /// `generation` is the pane's console generation when the navigate was sent.
-    Navigate { tab_id: String, generation: u64 },
-    History { tab_id: String },
-    Clipboard { tab_id: String, action: String },
-    Close { host_tab_id: String },
-    Resize { tab_id: String },
+    Navigate {
+        tab_id: String,
+        generation: u64,
+    },
+    History {
+        tab_id: String,
+    },
+    Clipboard {
+        tab_id: String,
+        action: String,
+    },
+    Close {
+        host_tab_id: String,
+    },
+    Resize {
+        tab_id: String,
+    },
     Input,
-    Console { tab_id: String, generation: u64 },
-    Zoom { tab_id: String },
-    Find { tab_id: String, query: String },
-    Dialog { tab_id: String },
-    FileChooser { tab_id: String },
+    Console {
+        tab_id: String,
+        generation: u64,
+    },
+    Zoom {
+        tab_id: String,
+    },
+    Find {
+        tab_id: String,
+        query: String,
+    },
+    Dialog {
+        tab_id: String,
+    },
+    FileChooser {
+        tab_id: String,
+    },
     LocalServers,
     DebugEval {
         tab_id: String,

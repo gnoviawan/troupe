@@ -16,8 +16,13 @@ use crate::State;
 impl State {
     /// Opens the viewer on `images` at `at`.
     pub(crate) fn open_lightbox(&mut self, images: Vec<ChatImage>, at: usize) {
-        let Some(viewer) = Lightbox::open(images, at) else { return };
-        log::info!("[chat] open the image viewer ({} image(s))", viewer.images.len());
+        let Some(viewer) = Lightbox::open(images, at) else {
+            return;
+        };
+        log::info!(
+            "[chat] open the image viewer ({} image(s))",
+            viewer.images.len()
+        );
         self.chat.lightbox = Some(viewer);
         self.overlays.open(LIGHTBOX);
     }
@@ -41,9 +46,15 @@ impl State {
 
     /// Saves the image the viewer shows (`saveChatImage`).
     pub(crate) fn download_chat_image(&mut self, tx: &mut rune::Tx) {
-        let Some(image) = self.chat.lightbox.as_ref().map(|v| v.current().clone()) else { return };
+        let Some(image) = self.chat.lightbox.as_ref().map(|v| v.current().clone()) else {
+            return;
+        };
         let name = media_file_name(&image);
-        let fetched = self.chat.images.as_ref().and_then(|store| store.bytes_for(image.source.key()));
+        let fetched = self
+            .chat
+            .images
+            .as_ref()
+            .and_then(|store| store.bytes_for(image.source.key()));
         if let (ImageSource::Web(url), None) = (&image.source, &fetched) {
             // No bytes to save (the browser loaded it on web): open it, as React does when
             // it cannot fetch the image.
@@ -57,28 +68,57 @@ impl State {
             return;
         };
         let mime = match &image.source {
-            ImageSource::Data(url) => url.strip_prefix("data:").and_then(|r| r.split([';', ',']).next()).unwrap_or(""),
+            ImageSource::Data(url) => url
+                .strip_prefix("data:")
+                .and_then(|r| r.split([';', ',']).next())
+                .unwrap_or(""),
             _ => "",
         };
-        save_bytes(self, "Save image".to_owned(), image_file_name(&name, mime), bytes, "Failed to download image".to_owned(), mime.to_owned(), tx);
+        save_bytes(
+            self,
+            "Save image".to_owned(),
+            image_file_name(&name, mime),
+            bytes,
+            "Failed to download image".to_owned(),
+            mime.to_owned(),
+            tx,
+        );
     }
 
     /// Saves a code block or table download (`downloadCodeFile`, `tableDataToCSV`).
-    pub(crate) fn download_markdown_text(&mut self, file: ui::markdown::Download, tx: &mut rune::Tx) {
+    pub(crate) fn download_markdown_text(
+        &mut self,
+        file: ui::markdown::Download,
+        tx: &mut rune::Tx,
+    ) {
         log::info!("[chat] downloading {}", file.filename);
-        save_bytes(self, file.title, file.filename, file.contents.into_bytes(), file.error, file.mime, tx);
+        save_bytes(
+            self,
+            file.title,
+            file.filename,
+            file.contents.into_bytes(),
+            file.error,
+            file.mime,
+            tx,
+        );
     }
 
     /// Starts the reads and fetches the chat's pictures asked for since the last poll.
     pub(crate) fn pump_chat_images(&mut self) {
-        let Some(store) = self.chat.images.clone() else { return };
+        let Some(store) = self.chat.images.clone() else {
+            return;
+        };
         let wanted = store.take_wanted();
         if wanted.files.is_empty() && wanted.web.is_empty() {
             return;
         }
         match &mut self.host {
             Some(host) => {
-                log::info!("[chat] reading {} chat image file(s), fetching {} web image(s)", wanted.files.len(), wanted.web.len());
+                log::info!(
+                    "[chat] reading {} chat image file(s), fetching {} web image(s)",
+                    wanted.files.len(),
+                    wanted.web.len()
+                );
                 for path in wanted.files {
                     host.fetch_bytes(path);
                 }
@@ -96,8 +136,14 @@ impl State {
     }
 
     /// Hands a raw read or fetch to the chat's pictures; true when it was theirs.
-    pub(crate) fn chat_image_read(&mut self, key: &str, result: &Result<Vec<u8>, (String, String)>) -> bool {
-        let Some(store) = &self.chat.images else { return false };
+    pub(crate) fn chat_image_read(
+        &mut self,
+        key: &str,
+        result: &Result<Vec<u8>, (String, String)>,
+    ) -> bool {
+        let Some(store) = &self.chat.images else {
+            return false;
+        };
         if let Err((code, _)) = result
             && store.is_reading(key)
         {
@@ -108,9 +154,21 @@ impl State {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn save_bytes(s: &mut State, title: String, name: String, bytes: Vec<u8>, error: String, mime: String, tx: &mut rune::Tx) {
+pub(crate) fn save_bytes(
+    s: &mut State,
+    title: String,
+    name: String,
+    bytes: Vec<u8>,
+    error: String,
+    mime: String,
+    tx: &mut rune::Tx,
+) {
     let _ = (s, &mime);
-    let options = rune::FileDialogOptions { title, file_name: Some(name), ..Default::default() };
+    let options = rune::FileDialogOptions {
+        title,
+        file_name: Some(name),
+        ..Default::default()
+    };
     tx.save_file(options, move |s: &mut State, answer, _tx| match answer {
         Ok(Some(dest)) => match std::fs::write(&dest, &bytes) {
             Ok(()) => log::info!("[chat] saved a chat download"),
@@ -129,7 +187,15 @@ pub(crate) fn save_bytes(s: &mut State, title: String, name: String, bytes: Vec<
 
 /// `anchorDownload`: the bytes as a blob behind a temporary `<a download>`.
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn save_bytes(s: &mut State, title: String, name: String, bytes: Vec<u8>, error: String, mime: String, _tx: &mut rune::Tx) {
+pub(crate) fn save_bytes(
+    s: &mut State,
+    title: String,
+    name: String,
+    bytes: Vec<u8>,
+    error: String,
+    mime: String,
+    _tx: &mut rune::Tx,
+) {
     let _ = title;
     use wasm_bindgen::JsCast;
     let saved = (|| -> Option<()> {
@@ -140,7 +206,8 @@ pub(crate) fn save_bytes(s: &mut State, title: String, name: String, bytes: Vec<
         let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &options).ok()?;
         let url = web_sys::Url::create_object_url_with_blob(&blob).ok()?;
         let document = web_sys::window()?.document()?;
-        let anchor: web_sys::HtmlAnchorElement = document.create_element("a").ok()?.dyn_into().ok()?;
+        let anchor: web_sys::HtmlAnchorElement =
+            document.create_element("a").ok()?.dyn_into().ok()?;
         anchor.set_href(&url);
         anchor.set_download(&name);
         anchor.set_rel("noopener");
@@ -151,7 +218,9 @@ pub(crate) fn save_bytes(s: &mut State, title: String, name: String, bytes: Vec<
         let revoke = wasm_bindgen::closure::Closure::once_into_js(move || {
             let _ = web_sys::Url::revoke_object_url(&url);
         });
-        web_sys::window()?.set_timeout_with_callback_and_timeout_and_arguments_0(revoke.unchecked_ref(), 30_000).ok()?;
+        web_sys::window()?
+            .set_timeout_with_callback_and_timeout_and_arguments_0(revoke.unchecked_ref(), 30_000)
+            .ok()?;
         Some(())
     })();
     if saved.is_none() {
@@ -167,8 +236,19 @@ pub(crate) fn opener() -> ui::chat::attachments::OnImageOpen<State> {
 
 /// The viewer, when it is open.
 pub fn layer(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
-    let Some(viewer) = s.chat.lightbox.as_ref().filter(|_| s.overlays.is_open(LIGHTBOX)) else { return };
-    let picture = s.chat.images.as_ref().and_then(|store| store.get(viewer.current().source.key()));
+    let Some(viewer) = s
+        .chat
+        .lightbox
+        .as_ref()
+        .filter(|_| s.overlays.is_open(LIGHTBOX))
+    else {
+        return;
+    };
+    let picture = s
+        .chat
+        .images
+        .as_ref()
+        .and_then(|store| store.get(viewer.current().source.key()));
     let actions = lightbox::Actions::<State> {
         close: Rc::new(State::close_lightbox),
         step: Rc::new(State::lightbox_step),

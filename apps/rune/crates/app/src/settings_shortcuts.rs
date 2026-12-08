@@ -70,7 +70,11 @@ fn shortcut_row(s: &State, t: &Tokens, shortcut: &Shortcut) -> El {
     let id = shortcut.id.clone();
     let recording = s.keys.recording.as_deref() == Some(id.as_str());
     // A conflict is pending only while its row still records.
-    let conflict = s.keys.conflict.as_ref().filter(|(cid, _, _)| recording && *cid == id);
+    let conflict = s
+        .keys
+        .conflict
+        .as_ref()
+        .filter(|(cid, _, _)| recording && *cid == id);
     let pending = conflict.map(|(_, key, _)| key.as_str());
     let customized = shortcut.custom_key.is_some();
     let shown = match pending {
@@ -90,16 +94,38 @@ fn shortcut_row(s: &State, t: &Tokens, shortcut: &Shortcut) -> El {
         .items_center()
         .focusable(true);
     keys = if recording {
-        keys.fill(c.background).border(1.0, if conflict.is_some() { c.destructive } else { c.ring })
+        keys.fill(c.background).border(
+            1.0,
+            if conflict.is_some() {
+                c.destructive
+            } else {
+                c.ring
+            },
+        )
     } else {
         keys.hover(c.foreground.alpha(0.04))
     };
     if shown.is_empty() {
-        let word = if recording { "Press keys…" } else { "Not set" };
-        keys = keys.child(text(word).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
+        let word = if recording {
+            "Press keys…"
+        } else {
+            "Not set"
+        };
+        keys = keys.child(
+            text(word)
+                .font(sans(12.0, 400.0, 16.0))
+                .color(c.muted_foreground),
+        );
     } else {
-        let ink = if customized || pending.is_some() { c.foreground } else { c.secondary_foreground };
-        for (i, part) in format_key_for_display(shown, platform).split('+').enumerate() {
+        let ink = if customized || pending.is_some() {
+            c.foreground
+        } else {
+            c.secondary_foreground
+        };
+        for (i, part) in format_key_for_display(shown, platform)
+            .split('+')
+            .enumerate()
+        {
             keys = keys.child(keycap(t, &format!("key-{i}"), part, ink));
         }
     }
@@ -110,29 +136,44 @@ fn shortcut_row(s: &State, t: &Tokens, shortcut: &Shortcut) -> El {
             s.keys.conflict = None;
         }
     });
-    let mut line = row().key("line").w_full().min_h(24.0).gap(12.0).items_center().child(
-        text(shortcut.label.clone())
-            .font(sans(12.0, 400.0, 16.0))
-            .color(c.foreground)
-            .single_line()
-            .truncate()
-            .grow(1.0)
-            .min_w(0.0),
-    );
+    let mut line = row()
+        .key("line")
+        .w_full()
+        .min_h(24.0)
+        .gap(12.0)
+        .items_center()
+        .child(
+            text(shortcut.label.clone())
+                .font(sans(12.0, 400.0, 16.0))
+                .color(c.foreground)
+                .single_line()
+                .truncate()
+                .grow(1.0)
+                .min_w(0.0),
+        );
     if customized {
         let reset_id = id.clone();
         line = line
             .child(
-                text(format!("Default {}", format_key_for_display(&shortcut.default_key, platform)))
-                    .key("default")
-                    .font(sans(12.0, 400.0, 16.0))
-                    .color(c.muted_foreground)
-                    .single_line(),
+                text(format!(
+                    "Default {}",
+                    format_key_for_display(&shortcut.default_key, platform)
+                ))
+                .key("default")
+                .font(sans(12.0, 400.0, 16.0))
+                .color(c.muted_foreground)
+                .single_line(),
             )
             .child(
-                ui::quiet_icon_button(t, glyph("RotateCcw"), format!("Reset {} shortcut to default", shortcut.label), 24.0, 13.0)
-                    .key(format!("reset-{id}"))
-                    .on_press(move |s: &mut State| s.reset_shortcut(&reset_id)),
+                ui::quiet_icon_button(
+                    t,
+                    glyph("RotateCcw"),
+                    format!("Reset {} shortcut to default", shortcut.label),
+                    24.0,
+                    13.0,
+                )
+                .key(format!("reset-{id}"))
+                .on_press(move |s: &mut State| s.reset_shortcut(&reset_id)),
             );
     }
     let mut r = col()
@@ -158,7 +199,9 @@ fn shortcut_row(s: &State, t: &Tokens, shortcut: &Shortcut) -> El {
             t,
             "conflict",
             Tone::Danger,
-            &format!("Conflicts with \"{holder}\". Both commands keep these keys if you use it anyway."),
+            &format!(
+                "Conflicts with \"{holder}\". Both commands keep these keys if you use it anyway."
+            ),
             Some(anyway),
         ));
     }
@@ -177,7 +220,12 @@ fn keycap(t: &Tokens, key: &str, part: &str, ink: rune::Color) -> El {
         .justify_center()
         .items_center()
         .border(1.0, t.colors.border)
-        .child(text(part.to_owned()).font(sans(12.0, 500.0, 16.0)).color(ink).single_line())
+        .child(
+            text(part.to_owned())
+                .font(sans(12.0, 500.0, 16.0))
+                .color(ink)
+                .single_line(),
+        )
 }
 
 pub fn shortcuts(s: &State, t: &'static Tokens, coarse: bool) -> Vec<El> {
@@ -189,7 +237,11 @@ pub fn shortcuts(s: &State, t: &'static Tokens, coarse: bool) -> Vec<El> {
         .iter()
         .map(|(_, sc)| sc)
         .filter(|sc| s.shortcuts.platform.desktop || sc.id != "newBrowserTab")
-        .filter(|sc| query.is_empty() || sc.label.to_lowercase().contains(&query) || sc.description.to_lowercase().contains(&query))
+        .filter(|sc| {
+            query.is_empty()
+                || sc.label.to_lowercase().contains(&query)
+                || sc.description.to_lowercase().contains(&query)
+        })
         .collect();
     // `SettingsFilter` and a `size="sm"` `h-8` Reset all.
     let filter = ui::settings::filter(
@@ -223,7 +275,10 @@ pub fn shortcuts(s: &State, t: &'static Tokens, coarse: bool) -> Vec<El> {
     ];
     // The toolbar leads the page: the first group draws its top hairline under it.
     ui::settings::after_lead();
-    let known: Vec<&str> = SHORTCUT_GROUPS.iter().flat_map(|(_, ids)| ids.iter().copied()).collect();
+    let known: Vec<&str> = SHORTCUT_GROUPS
+        .iter()
+        .flat_map(|(_, ids)| ids.iter().copied())
+        .collect();
     let mut groups: Vec<(&str, Vec<&Shortcut>)> = SHORTCUT_GROUPS
         .iter()
         .map(|(title, ids)| {
@@ -237,9 +292,16 @@ pub fn shortcuts(s: &State, t: &'static Tokens, coarse: bool) -> Vec<El> {
         .collect();
     groups.push((
         "Other",
-        visible.iter().filter(|sc| !known.contains(&sc.id.as_str())).copied().collect(),
+        visible
+            .iter()
+            .filter(|sc| !known.contains(&sc.id.as_str()))
+            .copied()
+            .collect(),
     ));
-    let groups: Vec<_> = groups.into_iter().filter(|(_, items)| !items.is_empty()).collect();
+    let groups: Vec<_> = groups
+        .into_iter()
+        .filter(|(_, items)| !items.is_empty())
+        .collect();
     if groups.is_empty() {
         out.push(no_match(s, t));
     }
@@ -273,7 +335,12 @@ fn no_match(s: &State, t: &Tokens) -> El {
         .gap(12.0)
         .px(16.0)
         .py(32.0)
-        .child(text(format!("No shortcuts match \"{query}\".")).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap())
+        .child(
+            text(format!("No shortcuts match \"{query}\"."))
+                .font(sans(12.0, 400.0, 16.0))
+                .color(c.muted_foreground)
+                .wrap(),
+        )
         .child(clear);
     card(t, "shortcuts-empty", vec![body])
 }

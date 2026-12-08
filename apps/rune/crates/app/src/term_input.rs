@@ -2,7 +2,7 @@
 //! them (`vim`, `htop`, `tmux`), the wheel as arrow keys on the alternate screen, pastes
 //! (bracketed when the program turned that on), and the cursor's blink, as xterm.js has them.
 
-use rune::{Drag, Phase, Tx};
+use rune::{ClipboardContent, Drag, Phase, Tx};
 use troupe_term::mouse::{Action, Button, MouseEvent, paste, report, wants_wheel};
 use troupe_term::{MouseProtocol, Term};
 
@@ -12,6 +12,8 @@ use crate::State;
 pub const BLINK: f64 = 0.6;
 /// The largest paste React sends (`MAX_CLIPBOARD_SIZE`).
 pub(crate) const MAX_PASTE: usize = 10 * 1024 * 1024;
+/// What an image paste writes: Ctrl+V, which agent CLIs take as "read the clipboard".
+pub(crate) const IMAGE_PASTE: &str = "\x16";
 
 /// The screen cell under `(x, y)` points.
 fn cell(term: &Term, cell_w: f32, cell_h: f32, x: f32, y: f32) -> (usize, usize) {
@@ -24,7 +26,14 @@ impl State {
     /// The bytes a pointer event on terminal `id` reports, when its program asked for them.
     /// A move to the cell the last report named is not reported again, as xterm.js drops
     /// equal events.
-    fn mouse_report(&mut self, id: &str, button: Button, action: Action, at: (f32, f32), mods: rune::Mods) -> Option<String> {
+    fn mouse_report(
+        &mut self,
+        id: &str,
+        button: Button,
+        action: Action,
+        at: (f32, f32),
+        mods: rune::Mods,
+    ) -> Option<String> {
         let m = self.terms.metrics();
         let view = self.terms.views.get(id)?;
         let term = view.cells.lock().ok()?;
@@ -32,9 +41,21 @@ impl State {
             return None;
         }
         let (col, row) = cell(&term, m.cell_w, m.cell_h, at.0, at.1);
-        let event = MouseEvent { button, action, col, row, shift: mods.shift, alt: mods.alt, ctrl: mods.ctrl };
+        let event = MouseEvent {
+            button,
+            action,
+            col,
+            row,
+            shift: mods.shift,
+            alt: mods.alt,
+            ctrl: mods.ctrl,
+        };
         let last = &mut self.terms.last_mouse;
-        if action == Action::Move && last.as_ref().is_some_and(|(lid, e)| lid == id && *e == event) {
+        if action == Action::Move
+            && last
+                .as_ref()
+                .is_some_and(|(lid, e)| lid == id && *e == event)
+        {
             return None;
         }
         *last = Some((id.to_owned(), event));
@@ -44,8 +65,12 @@ impl State {
     /// Whether terminal `id`'s program takes pointer events: then a drag reports instead of
     /// selecting.
     pub(crate) fn terminal_wants_mouse(&self, id: &str) -> bool {
-        let Some(view) = self.terms.views.get(id) else { return false };
-        view.cells.lock().is_ok_and(|t| t.modes().mouse != MouseProtocol::None)
+        let Some(view) = self.terms.views.get(id) else {
+            return false;
+        };
+        view.cells
+            .lock()
+            .is_ok_and(|t| t.modes().mouse != MouseProtocol::None)
     }
 
     /// A drag on a terminal whose program reports the pointer. A drag carries no modifiers
@@ -56,16 +81,29 @@ impl State {
             Phase::Move => Action::Move,
             Phase::Up => Action::Up,
         };
-        if let Some(bytes) = self.mouse_report(id, Button::Left, action, (d.x, d.y), rune::Mods::default()) {
+        if let Some(bytes) =
+            self.mouse_report(id, Button::Left, action, (d.x, d.y), rune::Mods::default())
+        {
             self.terminal_write(id, &bytes);
         }
     }
 
     /// The pointer moved with no button held: programs in any-event mode hear it.
     pub(crate) fn terminal_mouse_motion(&mut self, id: &str, x: f32, y: f32) {
-        let any = self.terms.views.get(id).and_then(|v| v.cells.lock().ok().map(|t| t.modes().mouse == MouseProtocol::Any));
+        let any = self.terms.views.get(id).and_then(|v| {
+            v.cells
+                .lock()
+                .ok()
+                .map(|t| t.modes().mouse == MouseProtocol::Any)
+        });
         if any == Some(true)
-            && let Some(bytes) = self.mouse_report(id, Button::None, Action::Move, (x, y), rune::Mods::default())
+            && let Some(bytes) = self.mouse_report(
+                id,
+                Button::None,
+                Action::Move,
+                (x, y),
+                rune::Mods::default(),
+            )
         {
             self.terminal_write(id, &bytes);
         }
@@ -75,10 +113,23 @@ impl State {
     /// older lines). True when the program took it, as xterm.js sends it: one wheel report
     /// per event while the program takes the wheel (none when it cannot be encoded), else one
     /// arrow key per event on the alternate screen. False leaves the scrollback to scroll.
-    pub(crate) fn terminal_wheel_input(&mut self, id: &str, lines: i32, e: &rune::WheelEvent) -> bool {
-        let Some(view) = self.terms.views.get(id) else { return false };
-        let Ok(term) = view.cells.lock() else { return false };
-        let (wheel, alt, app) = (wants_wheel(term.modes()), term.alt_screen(), term.modes().application_cursor_keys);
+    pub(crate) fn terminal_wheel_input(
+        &mut self,
+        id: &str,
+        lines: i32,
+        e: &rune::WheelEvent,
+    ) -> bool {
+        let Some(view) = self.terms.views.get(id) else {
+            return false;
+        };
+        let Ok(term) = view.cells.lock() else {
+            return false;
+        };
+        let (wheel, alt, app) = (
+            wants_wheel(term.modes()),
+            term.alt_screen(),
+            term.modes().application_cursor_keys,
+        );
         drop(term);
         if !wheel && !alt {
             return false;
@@ -88,7 +139,11 @@ impl State {
         }
         let up = lines > 0;
         if wheel {
-            let button = if up { Button::WheelUp } else { Button::WheelDown };
+            let button = if up {
+                Button::WheelUp
+            } else {
+                Button::WheelDown
+            };
             if let Some(bytes) = self.mouse_report(id, button, Action::Down, (e.x, e.y), e.mods) {
                 self.terminal_write(id, &bytes);
             }
@@ -107,7 +162,23 @@ impl State {
     /// Reads the clipboard and pastes it into terminal `id` (Ctrl+V, ⌘V on macOS).
     pub(crate) fn terminal_paste_clipboard(&mut self, id: &str, tx: &mut Tx) {
         let id = id.to_owned();
-        tx.read_clipboard(move |s: &mut State, content, _tx| s.terminal_paste(&id, content.text()));
+        tx.read_clipboard(move |s: &mut State, content, _tx| {
+            s.terminal_paste_content(&id, content)
+        });
+    }
+
+    /// What the clipboard holds, pasted into terminal `id`. An image comes first and sends
+    /// Ctrl+V (`\x16`) to the PTY, so agent CLIs read the clipboard themselves (React
+    /// `handleTerminalImagePaste`); otherwise its text pastes. The PTY guard applies as in
+    /// React: while the command editor owns input (`Mode::Editor`) the image sends nothing.
+    pub(crate) fn terminal_paste_content(&mut self, id: &str, content: &ClipboardContent) {
+        if content.image().is_some() {
+            log::info!("[term] image paste sent as Ctrl+V");
+            self.terms.blink_from = self.now;
+            self.terminal_write(id, IMAGE_PASTE);
+            return;
+        }
+        self.terminal_paste(id, content.text());
     }
 
     /// Pastes `text` into terminal `id`: newlines as returns, bracketed when the program
@@ -121,10 +192,15 @@ impl State {
             return;
         }
         if text.len() > MAX_PASTE {
-            log::warn!("[term] paste of {} bytes refused; the most is {MAX_PASTE}", text.len());
+            log::warn!(
+                "[term] paste of {} bytes refused; the most is {MAX_PASTE}",
+                text.len()
+            );
             return;
         }
-        let Some(view) = self.terms.views.get_mut(id) else { return };
+        let Some(view) = self.terms.views.get_mut(id) else {
+            return;
+        };
         let Ok(term) = view.cells.lock() else { return };
         let data = paste(term.modes(), text);
         drop(term);
@@ -147,7 +223,16 @@ impl State {
     /// Whether the focused cursor turned on or off since the last call: the frame redraws.
     pub(crate) fn blink_flipped(&mut self) -> bool {
         let shown = self.terms.focused.clone().and_then(|id| {
-            let blinks = self.terms.views.get(&id)?.cells.lock().ok()?.cursor().blink.unwrap_or(true);
+            let blinks = self
+                .terms
+                .views
+                .get(&id)?
+                .cells
+                .lock()
+                .ok()?
+                .cursor()
+                .blink
+                .unwrap_or(true);
             Some(self.cursor_shown(&id, blinks))
         });
         let flipped = shown != self.terms.blink_shown;

@@ -66,7 +66,12 @@ fn caption(t: &Tokens, m: Metrics, label: &str) -> El {
 
 /// A field's note under it (`text-3xs text-muted-foreground mt-0.5`).
 fn note(t: &Tokens, m: Metrics, words: String) -> El {
-    text(words).font(sans(if m.phone { 15.0 } else { MICRO }, 400.0, 18.0)).color(t.colors.muted_foreground).mt(2.0).wrap().w_full()
+    text(words)
+        .font(sans(if m.phone { 15.0 } else { MICRO }, 400.0, 18.0))
+        .color(t.colors.muted_foreground)
+        .mt(2.0)
+        .wrap()
+        .w_full()
 }
 
 /// A disclosure button (`Advanced (branch options)`, `Symlink Directories (n)`).
@@ -81,8 +86,17 @@ fn disclosure(t: &Tokens, m: Metrics, key: &str, lead: &str, label: String, open
         .min_h(m.target())
         .items_center()
         .child(icon(glyph(lead), 12.0).color(c.muted_foreground))
-        .child(text(label).font(sans(m.small(), 500.0, 16.0)).color(c.muted_foreground))
-        .child(text(if open { "\u{25bc}" } else { "\u{25b6}" }).font(sans(MICRO, 400.0, 18.0)).color(c.muted_foreground).a11y_hidden())
+        .child(
+            text(label)
+                .font(sans(m.small(), 500.0, 16.0))
+                .color(c.muted_foreground),
+        )
+        .child(
+            text(if open { "\u{25bc}" } else { "\u{25b6}" })
+                .font(sans(MICRO, 400.0, 18.0))
+                .color(c.muted_foreground)
+                .a11y_hidden(),
+        )
 }
 
 fn checkbox_row(t: &Tokens, m: Metrics, key: String, label: &str, checked: bool) -> El {
@@ -96,7 +110,11 @@ fn checkbox_row(t: &Tokens, m: Metrics, key: String, label: &str, checked: bool)
         .min_h(m.target())
         .items_center()
         .child(ui::git::checkbox(t, checked, false))
-        .child(text(label.to_owned()).font(sans(m.small(), 400.0, 16.0)).color(t.colors.foreground))
+        .child(
+            text(label.to_owned())
+                .font(sans(m.small(), 400.0, 16.0))
+                .color(t.colors.foreground),
+        )
 }
 
 /// A notice box: the error (`destructive`) or the not-a-repo warning.
@@ -112,7 +130,14 @@ fn notice(key: &str, words: &str, ink: rune::Color) -> El {
         .fill(ink.alpha(0.1))
         .border(1.0, ink.alpha(0.2))
         .child(icon(glyph("AlertTriangle"), 12.0).color(ink).mt(2.0))
-        .child(text(words.to_owned()).font(sans(12.0, 400.0, 16.0)).color(ink).wrap().grow(1.0).min_w(0.0))
+        .child(
+            text(words.to_owned())
+                .font(sans(12.0, 400.0, 16.0))
+                .color(ink)
+                .wrap()
+                .grow(1.0)
+                .min_w(0.0),
+        )
 }
 
 fn advanced(s: &State, t: &'static Tokens, m: Metrics, d: &Dialog) -> El {
@@ -132,41 +157,87 @@ fn advanced(s: &State, t: &'static Tokens, m: Metrics, d: &Dialog) -> El {
             .radius(4.0)
             .fill(if on { c.primary_fill } else { c.secondary })
             .border(1.0, if on { c.primary } else { c.border })
-            .child(text(label).font(sans(m.small(), 500.0, 16.0)).color(if on { c.primary_foreground } else { c.muted_foreground }))
+            .child(text(label).font(sans(m.small(), 500.0, 16.0)).color(if on {
+                c.primary_foreground
+            } else {
+                c.muted_foreground
+            }))
             .on_press(move |s: &mut State| s.worktree_dialog(|d| d.branch_type = which))
     };
-    let mut out = col()
-        .key("advanced-body")
-        .w_full()
-        .gap(16.0)
-        .child(
-            col()
+    let mut out = col().key("advanced-body").w_full().gap(16.0).child(
+        col().w_full().child(caption(t, m, "Branch Type")).child(
+            row()
                 .w_full()
-                .child(caption(t, m, "Branch Type"))
-                .child(row().w_full().gap(8.0).child(kind("branch-new", "New Branch", BranchType::New)).child(kind("branch-existing", "Existing Branch", BranchType::Existing))),
-        );
+                .gap(8.0)
+                .child(kind("branch-new", "New Branch", BranchType::New))
+                .child(kind(
+                    "branch-existing",
+                    "Existing Branch",
+                    BranchType::Existing,
+                )),
+        ),
+    );
     match d.branch_type {
         BranchType::Existing => out = out.child(branch_picker(s, t, m, d)),
         BranchType::New => {
             let form = d.form();
-            let branch = field(t, m, &d.new_branch, &form.branch_placeholder(), "Branch Name")
-                .key("new-branch")
-                .on_edit(|s: &mut State| &mut s.worktrees.dialog.get_or_insert_with(Dialog::default).new_branch)
-                .on_submit(|s: &mut State, _tx: &mut Tx| s.create_worktree());
-            let start = field(t, m, &d.start_ref, "HEAD, main, or a commit hash", "Start Reference")
-                .key("start-ref")
-                .on_edit(|s: &mut State| &mut s.worktrees.dialog.get_or_insert_with(Dialog::default).start_ref)
-                .on_submit(|s: &mut State, _tx: &mut Tx| s.create_worktree());
+            let branch = field(
+                t,
+                m,
+                &d.new_branch,
+                &form.branch_placeholder(),
+                "Branch Name",
+            )
+            .key("new-branch")
+            .on_edit(|s: &mut State| {
+                &mut s
+                    .worktrees
+                    .dialog
+                    .get_or_insert_with(Dialog::default)
+                    .new_branch
+            })
+            .on_submit(|s: &mut State, _tx: &mut Tx| s.create_worktree());
+            let start = field(
+                t,
+                m,
+                &d.start_ref,
+                "HEAD, main, or a commit hash",
+                "Start Reference",
+            )
+            .key("start-ref")
+            .on_edit(|s: &mut State| {
+                &mut s
+                    .worktrees
+                    .dialog
+                    .get_or_insert_with(Dialog::default)
+                    .start_ref
+            })
+            .on_submit(|s: &mut State, _tx: &mut Tx| s.create_worktree());
             let optional = |label: &str| {
                 text(format!("{label} (optional)"))
                     .font(sans(m.small(), 500.0, 16.0))
                     .color(c.muted_foreground)
-                    .spans(vec![rune::Span::new(label.len() + 1, label.len() + 11).color(c.muted_foreground.alpha(0.6))])
+                    .spans(vec![
+                        rune::Span::new(label.len() + 1, label.len() + 11)
+                            .color(c.muted_foreground.alpha(0.6)),
+                    ])
                     .mb(4.0)
             };
             out = out
-                .child(col().w_full().child(optional("Branch Name")).child(branch).child(note(t, m, form.branch_hint())))
-                .child(col().w_full().child(optional("Start Reference")).child(start).child(note(t, m, "Defaults to HEAD if not specified".into())));
+                .child(
+                    col()
+                        .w_full()
+                        .child(optional("Branch Name"))
+                        .child(branch)
+                        .child(note(t, m, form.branch_hint())),
+                )
+                .child(
+                    col()
+                        .w_full()
+                        .child(optional("Start Reference"))
+                        .child(start)
+                        .child(note(t, m, "Defaults to HEAD if not specified".into())),
+                );
         }
     }
     out
@@ -174,7 +245,10 @@ fn advanced(s: &State, t: &'static Tokens, m: Metrics, d: &Dialog) -> El {
 
 fn branch_picker(_s: &State, t: &'static Tokens, m: Metrics, d: &Dialog) -> El {
     let c = &t.colors;
-    let mut picker = col().key("branch-picker").w_full().child(caption(t, m, "Select Branch"));
+    let mut picker = col()
+        .key("branch-picker")
+        .w_full()
+        .child(caption(t, m, "Select Branch"));
     if d.branches_loading {
         return picker.child(
             row()
@@ -182,39 +256,62 @@ fn branch_picker(_s: &State, t: &'static Tokens, m: Metrics, d: &Dialog) -> El {
                 .gap(8.0)
                 .py(8.0)
                 .items_center()
-                .child(ui::Spinner::new().size(14.0).decorative().build(c.muted_foreground, false))
-                .child(text("Loading branches...").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground)),
+                .child(
+                    ui::Spinner::new()
+                        .size(14.0)
+                        .decorative()
+                        .build(c.muted_foreground, false),
+                )
+                .child(
+                    text("Loading branches...")
+                        .font(sans(12.0, 400.0, 16.0))
+                        .color(c.muted_foreground),
+                ),
         );
     }
-    let search = text_input(&d.search, sans(if m.phone { 15.0 } else { 12.0 }, 400.0, 16.0))
-        .single_line()
-        .label("Search branches")
-        .placeholder("Search branches...", c.muted_foreground)
-        .color(c.foreground)
-        .key("branch-search")
-        .w_full()
-        .min_h(m.target())
-        .pl(28.0)
-        .pr(12.0)
-        .py(4.0)
-        .radius(4.0)
-        .fill(c.secondary)
-        .border(1.0, c.border)
-        .focus_within_ring(1.0, -1.0, c.focus_ring)
-        .on_edit(|s: &mut State| &mut s.worktrees.dialog.get_or_insert_with(Dialog::default).search);
+    let search = text_input(
+        &d.search,
+        sans(if m.phone { 15.0 } else { 12.0 }, 400.0, 16.0),
+    )
+    .single_line()
+    .label("Search branches")
+    .placeholder("Search branches...", c.muted_foreground)
+    .color(c.foreground)
+    .key("branch-search")
+    .w_full()
+    .min_h(m.target())
+    .pl(28.0)
+    .pr(12.0)
+    .py(4.0)
+    .radius(4.0)
+    .fill(c.secondary)
+    .border(1.0, c.border)
+    .focus_within_ring(1.0, -1.0, c.focus_ring)
+    .on_edit(|s: &mut State| {
+        &mut s
+            .worktrees
+            .dialog
+            .get_or_insert_with(Dialog::default)
+            .search
+    });
     picker = picker
         .child(
-            row()
-                .w_full()
-                .mb(8.0)
-                .items_center()
-                .child(search)
-                .child(icon(glyph("Search"), 12.0).color(c.muted_foreground).absolute(8.0, if m.phone { 16.0 } else { 7.0 })),
+            row().w_full().mb(8.0).items_center().child(search).child(
+                icon(glyph("Search"), 12.0)
+                    .color(c.muted_foreground)
+                    .absolute(8.0, if m.phone { 16.0 } else { 7.0 }),
+            ),
         )
         .child(
-            checkbox_row(t, m, "show-remote".into(), "Show remote branches", d.show_remote)
-                .mb(8.0)
-                .on_press(|s: &mut State| s.worktree_dialog(|d| d.show_remote = !d.show_remote)),
+            checkbox_row(
+                t,
+                m,
+                "show-remote".into(),
+                "Show remote branches",
+                d.show_remote,
+            )
+            .mb(8.0)
+            .on_press(|s: &mut State| s.worktree_dialog(|d| d.show_remote = !d.show_remote)),
         );
     let rows = wt::visible_branches(&d.branches, d.show_remote, &d.search.text);
     let row_h = if m.phone { 44.0 } else { 26.0 };
@@ -222,7 +319,9 @@ fn branch_picker(_s: &State, t: &'static Tokens, m: Metrics, d: &Dialog) -> El {
         .key("branch-list")
         .w_full()
         .max_h(if m.phone { 224.0 } else { 128.0 })
-        .scroll(rune::ScrollSpec { stick_bottom: false })
+        .scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        })
         .radius(4.0)
         .border(1.0, c.border)
         .fill(c.secondary.alpha(0.5));
@@ -234,7 +333,11 @@ fn branch_picker(_s: &State, t: &'static Tokens, m: Metrics, d: &Dialog) -> El {
                 .padding(8.0)
                 .gap(6.0)
                 .center()
-                .child(text("Could not load branches.").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground))
+                .child(
+                    text("Could not load branches.")
+                        .font(sans(12.0, 400.0, 16.0))
+                        .color(c.muted_foreground),
+                )
                 .child(
                     text("Retry")
                         .key("branches-retry")
@@ -247,7 +350,13 @@ fn branch_picker(_s: &State, t: &'static Tokens, m: Metrics, d: &Dialog) -> El {
                 ),
         );
     } else if rows.is_empty() {
-        list = list.child(row().w_full().padding(8.0).center().child(text("No branches found").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground)));
+        list = list.child(
+            row().w_full().padding(8.0).center().child(
+                text("No branches found")
+                    .font(sans(12.0, 400.0, 16.0))
+                    .color(c.muted_foreground),
+            ),
+        );
     }
     for (n, b) in rows.into_iter().enumerate() {
         let picked = d.selected_branch == b.name;
@@ -262,16 +371,42 @@ fn branch_picker(_s: &State, t: &'static Tokens, m: Metrics, d: &Dialog) -> El {
             .h(row_h)
             .px(12.0)
             .items_center()
-            .child(icon(glyph("GitBranch"), 10.0).color(c.muted_foreground).mr(6.0))
-            .child(text(b.name.clone()).font(sans(m.small(), 400.0, 16.0)).color(if picked { c.foreground } else { c.muted_foreground }).single_line().truncate().grow(1.0).min_w(0.0));
+            .child(
+                icon(glyph("GitBranch"), 10.0)
+                    .color(c.muted_foreground)
+                    .mr(6.0),
+            )
+            .child(
+                text(b.name.clone())
+                    .font(sans(m.small(), 400.0, 16.0))
+                    .color(if picked {
+                        c.foreground
+                    } else {
+                        c.muted_foreground
+                    })
+                    .single_line()
+                    .truncate()
+                    .grow(1.0)
+                    .min_w(0.0),
+            );
         if picked {
             r = r.fill(c.primary.alpha(0.15));
         }
         if b.is_current {
-            r = r.child(text("current").font(sans(MICRO, 400.0, 18.0)).color(c.primary).ml(4.0));
+            r = r.child(
+                text("current")
+                    .font(sans(MICRO, 400.0, 18.0))
+                    .color(c.primary)
+                    .ml(4.0),
+            );
         }
         if b.is_remote {
-            r = r.child(text("remote").font(sans(MICRO, 400.0, 18.0)).color(c.muted_foreground).ml(4.0));
+            r = r.child(
+                text("remote")
+                    .font(sans(MICRO, 400.0, 18.0))
+                    .color(c.muted_foreground)
+                    .ml(4.0),
+            );
         }
         list = list.child(r.on_press(move |s: &mut State| s.worktree_pick_branch(name.clone())));
     }
@@ -319,17 +454,33 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         });
     let mut modal = Modal::new(NEW_WORKTREE, "New Worktree")
         .width(520.0)
-        .child(col().w_full().child(caption(t, m, "Project")).child(read_only))
+        .child(
+            col()
+                .w_full()
+                .child(caption(t, m, "Project"))
+                .child(read_only),
+        )
         .child(
             col()
                 .w_full()
                 .child(caption(t, m, "Name"))
                 .child(name)
-                .child(note(t, m, "A separate place to work. Your main project stays untouched.".into())),
+                .child(note(
+                    t,
+                    m,
+                    "A separate place to work. Your main project stays untouched.".into(),
+                )),
         )
         .child(
-            disclosure(t, m, "advanced", "GitBranch", "Advanced (branch options)".into(), d.show_advanced)
-                .on_press(|s: &mut State| s.worktree_dialog(|d| d.show_advanced = !d.show_advanced)),
+            disclosure(
+                t,
+                m,
+                "advanced",
+                "GitBranch",
+                "Advanced (branch options)".into(),
+                d.show_advanced,
+            )
+            .on_press(|s: &mut State| s.worktree_dialog(|d| d.show_advanced = !d.show_advanced)),
         );
     if d.show_advanced {
         modal = modal.child(advanced(s, t, m, d));
@@ -344,27 +495,50 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
                 .radius(4.0)
                 .fill(c.secondary.alpha(0.5))
                 .border(1.0, c.border)
-                .child(text(wt::path_preview(&root, &d.name.text)).font(mono(MICRO, 400.0, 18.0)).color(c.muted_foreground).single_line().truncate()),
+                .child(
+                    text(wt::path_preview(&root, &d.name.text))
+                        .font(mono(MICRO, 400.0, 18.0))
+                        .color(c.muted_foreground)
+                        .single_line()
+                        .truncate(),
+                ),
         ),
     );
     let dirs = project.client.symlink_dirs.clone().unwrap_or_default();
     if !dirs.is_empty() {
         let mut section = col().key("symlinks").w_full().child(
-            disclosure(t, m, "symlinks-toggle", "Link2", format!("Symlink Directories ({})", dirs.len()), d.show_symlinks)
-                .on_press(|s: &mut State| s.worktree_dialog(|d| d.show_symlinks = !d.show_symlinks)),
+            disclosure(
+                t,
+                m,
+                "symlinks-toggle",
+                "Link2",
+                format!("Symlink Directories ({})", dirs.len()),
+                d.show_symlinks,
+            )
+            .on_press(|s: &mut State| s.worktree_dialog(|d| d.show_symlinks = !d.show_symlinks)),
         );
         if d.show_symlinks {
-            let mut list = col().w_full().mt(6.0).padding(8.0).gap(4.0).radius(4.0).border(1.0, c.border).fill(c.secondary.alpha(0.3));
+            let mut list = col()
+                .w_full()
+                .mt(6.0)
+                .padding(8.0)
+                .gap(4.0)
+                .radius(4.0)
+                .border(1.0, c.border)
+                .fill(c.secondary.alpha(0.3));
             for (n, dir) in dirs.iter().enumerate() {
                 let dir_key = dir.clone();
-                list = list.child(checkbox_row(t, m, format!("symlink-{n}"), dir, d.symlinks.contains(dir)).on_press(move |s: &mut State| {
-                    let dir = dir_key.clone();
-                    s.worktree_dialog(move |d| {
-                        if !d.symlinks.remove(&dir) {
-                            d.symlinks.insert(dir);
-                        }
-                    });
-                }));
+                list = list.child(
+                    checkbox_row(t, m, format!("symlink-{n}"), dir, d.symlinks.contains(dir))
+                        .on_press(move |s: &mut State| {
+                            let dir = dir_key.clone();
+                            s.worktree_dialog(move |d| {
+                                if !d.symlinks.remove(&dir) {
+                                    d.symlinks.insert(dir);
+                                }
+                            });
+                        }),
+                );
             }
             list = list.child(note(t, m, "Checked directories will be symlinked from the project root into the worktree.".into()).mt(4.0));
             section = section.child(list);
@@ -375,16 +549,40 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         && let Some(op) = s.worktrees.ops.get(progress)
     {
         let id = progress.clone();
-        let card = ui::chat::worktree_card::card(t, "worktree-progress", &op.card(), &op.lines, !s.worktrees.collapsed.contains(progress), move |s: &mut State| s.toggle_worktree_card(&id));
-        modal = modal.child(col().w_full().radius(8.0).border(1.0, c.border).fill(c.muted.alpha(0.3)).px(8.0).py(6.0).child(card));
+        let card = ui::chat::worktree_card::card(
+            t,
+            "worktree-progress",
+            &op.card(),
+            &op.lines,
+            !s.worktrees.collapsed.contains(progress),
+            move |s: &mut State| s.toggle_worktree_card(&id),
+        );
+        modal = modal.child(
+            col()
+                .w_full()
+                .radius(8.0)
+                .border(1.0, c.border)
+                .fill(c.muted.alpha(0.3))
+                .px(8.0)
+                .py(6.0)
+                .child(card),
+        );
     }
     if let Some(error) = &d.error {
         modal = modal.child(notice("worktree-error", error, c.destructive));
     }
     if !is_git {
-        modal = modal.child(notice("not-git", "This project is not a git repository. Worktrees require a git repo.", c.warning));
+        modal = modal.child(notice(
+            "not-git",
+            "This project is not a git repository. Worktrees require a git repo.",
+            c.warning,
+        ));
     }
-    let size = if phone { ButtonSize::Default } else { ButtonSize::Sm };
+    let size = if phone {
+        ButtonSize::Default
+    } else {
+        ButtonSize::Sm
+    };
     let cancel = Button::new("Cancel")
         .variant(ButtonVariant::Ghost)
         .size(size)
@@ -394,20 +592,29 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         .on_press(|s: &mut State| s.close(NEW_WORKTREE));
     let creating = d.creating.is_some();
     let lead = if creating {
-        ui::Spinner::new().size(12.0).decorative().build(c.primary_foreground, false)
+        ui::Spinner::new()
+            .size(12.0)
+            .decorative()
+            .build(c.primary_foreground, false)
     } else {
         icon(glyph("Terminal"), 16.0).color(c.primary_foreground)
     };
     // A terminal opens only in the project on screen; another project's create just creates.
     let opens = s.active_project().is_some_and(|a| a.id == project.id);
-    let create = Button::new(if creating { "Creating..." } else if opens { "Create & open" } else { "Create" })
-        .size(size)
-        .leading(lead)
-        .disabled(!can_proceed || creating || d.name.text.trim().is_empty())
-        .build(t)
-        .key("create")
-        .min_h(m.target())
-        .on_press(|s: &mut State| s.create_worktree());
+    let create = Button::new(if creating {
+        "Creating..."
+    } else if opens {
+        "Create & open"
+    } else {
+        "Create"
+    })
+    .size(size)
+    .leading(lead)
+    .disabled(!can_proceed || creating || d.name.text.trim().is_empty())
+    .build(t)
+    .key("create")
+    .min_h(m.target())
+    .on_press(|s: &mut State| s.create_worktree());
     modal
         .footer(cancel)
         .footer(create)

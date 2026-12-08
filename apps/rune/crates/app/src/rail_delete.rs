@@ -30,14 +30,31 @@ pub(crate) fn delete_scope(chat: &model::chats::Chat, recents: bool) -> DeleteSc
 /// `QuickChatsGroup`, `OlderChatsGroup`).
 pub(crate) fn delete_copy(chat: &model::chats::Chat, scope: DeleteScope) -> (&'static str, String) {
     match scope {
-        DeleteScope::Conversation => ("Delete chat", format!("Delete “{}”? This action cannot be undone.", chat.label())),
+        DeleteScope::Conversation => (
+            "Delete chat",
+            format!("Delete “{}”? This action cannot be undone.", chat.label()),
+        ),
         // `deleteTarget.title || UNTITLED_HOST_TITLE`.
         DeleteScope::Quick | DeleteScope::Older => {
-            let title = if chat.title.is_empty() { model::chats::UNTITLED_HOST_TITLE } else { chat.title.as_str() };
-            if scope == DeleteScope::Quick {
-                ("Delete quick chat", format!("Delete “{title}”? Files the agent created in this chat’s folder are deleted too."))
+            let title = if chat.title.is_empty() {
+                model::chats::UNTITLED_HOST_TITLE
             } else {
-                ("Delete older chat", format!("Delete “{title}”? This removes the chat record. Files in the original folder are kept."))
+                chat.title.as_str()
+            };
+            if scope == DeleteScope::Quick {
+                (
+                    "Delete quick chat",
+                    format!(
+                        "Delete “{title}”? Files the agent created in this chat’s folder are deleted too."
+                    ),
+                )
+            } else {
+                (
+                    "Delete older chat",
+                    format!(
+                        "Delete “{title}”? This removes the chat record. Files in the original folder are kept."
+                    ),
+                )
             }
         }
     }

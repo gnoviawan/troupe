@@ -33,7 +33,10 @@ mod imp {
     impl Drop for Frame {
         fn drop(&mut self) {
             if let Some(window) = web_sys::window() {
-                let _ = window.remove_event_listener_with_callback("message", self._listener.as_ref().unchecked_ref());
+                let _ = window.remove_event_listener_with_callback(
+                    "message",
+                    self._listener.as_ref().unchecked_ref(),
+                );
             }
             self.iframe.remove();
         }
@@ -46,13 +49,21 @@ mod imp {
 
     impl WebCanvases {
         pub fn mount(&self, project_id: &str, doc_name: &str, info: &OpenInfo, wake: Waker) {
-            let Some(window) = web_sys::window() else { return };
-            let Some(document) = window.document() else { return };
+            let Some(window) = web_sys::window() else {
+                return;
+            };
+            let Some(document) = window.document() else {
+                return;
+            };
             let Some(body) = document.body() else { return };
             let page_origin = window.location().origin().unwrap_or_default();
             let canvas_origin = canvas_origin_of(&info.base_url, &page_origin);
-            let Ok(el) = document.create_element("iframe") else { return };
-            let Ok(iframe) = el.dyn_into::<HtmlIFrameElement>() else { return };
+            let Ok(el) = document.create_element("iframe") else {
+                return;
+            };
+            let Ok(iframe) = el.dyn_into::<HtmlIFrameElement>() else {
+                return;
+            };
 
             iframe.set_title(&format!("Canvas — {doc_name}"));
             let _ = iframe.set_attribute("allow", "clipboard-read; clipboard-write");
@@ -71,7 +82,10 @@ mod imp {
                 let expected = listener_iframe.content_window();
                 let source = event.source();
                 let same_source = match (expected, source) {
-                    (Some(a), Some(b)) => <web_sys::Window as AsRef<wasm_bindgen::JsValue>>::as_ref(&a) == <js_sys::Object as AsRef<wasm_bindgen::JsValue>>::as_ref(&b),
+                    (Some(a), Some(b)) => {
+                        <web_sys::Window as AsRef<wasm_bindgen::JsValue>>::as_ref(&a)
+                            == <js_sys::Object as AsRef<wasm_bindgen::JsValue>>::as_ref(&b)
+                    }
                     _ => false,
                 };
                 if !same_source {
@@ -88,18 +102,32 @@ mod imp {
                     wake();
                 }
             });
-            if let Err(e) = window.add_event_listener_with_callback("message", listener.as_ref().unchecked_ref()) {
+            if let Err(e) = window
+                .add_event_listener_with_callback("message", listener.as_ref().unchecked_ref())
+            {
                 log::warn!("[canvas] web addEventListener(message) failed: {e:?}");
                 return;
             }
             if let Err(e) = body.append_child(&iframe) {
                 log::warn!("[canvas] web appendChild(iframe) failed: {e:?}");
-                let _ = window.remove_event_listener_with_callback("message", listener.as_ref().unchecked_ref());
+                let _ = window.remove_event_listener_with_callback(
+                    "message",
+                    listener.as_ref().unchecked_ref(),
+                );
                 return;
             }
-            let url = build_embed_url(&info.base_url, &info.canvas_id, &info.canvas_token, &page_origin, info.mount_seq);
+            let url = build_embed_url(
+                &info.base_url,
+                &info.canvas_id,
+                &info.canvas_token,
+                &page_origin,
+                info.mount_seq,
+            );
             iframe.set_src(&url);
-            log::info!("[canvas] web iframe mounted project={project_id} mount_seq={}", info.mount_seq);
+            log::info!(
+                "[canvas] web iframe mounted project={project_id} mount_seq={}",
+                info.mount_seq
+            );
 
             self.frames.borrow_mut().insert(
                 project_id.to_owned(),
@@ -122,11 +150,19 @@ mod imp {
 
         pub fn post(&self, project_id: &str, messages: &[Value]) {
             let frames = self.frames.borrow();
-            let Some(frame) = frames.get(project_id) else { return };
-            let Some(win) = frame.iframe.content_window() else { return };
+            let Some(frame) = frames.get(project_id) else {
+                return;
+            };
+            let Some(win) = frame.iframe.content_window() else {
+                return;
+            };
             for message in messages {
-                let Ok(text) = serde_json::to_string(message) else { continue };
-                let Ok(js_obj) = js_sys::JSON::parse(&text) else { continue };
+                let Ok(text) = serde_json::to_string(message) else {
+                    continue;
+                };
+                let Ok(js_obj) = js_sys::JSON::parse(&text) else {
+                    continue;
+                };
                 if let Err(e) = win.post_message(&js_obj, &frame.canvas_origin) {
                     log::warn!("[canvas] web postMessage failed for project {project_id}: {e:?}");
                 }
@@ -153,7 +189,14 @@ mod imp {
                 let next = rects
                     .get(project_id)
                     .filter(|r| r[2] >= 1.0 && r[3] >= 1.0)
-                    .map(|r| [r[0].round() as i32, r[1].round() as i32, r[2].round() as i32, r[3].round() as i32]);
+                    .map(|r| {
+                        [
+                            r[0].round() as i32,
+                            r[1].round() as i32,
+                            r[2].round() as i32,
+                            r[3].round() as i32,
+                        ]
+                    });
                 if frame.last_rect == next {
                     continue;
                 }
@@ -171,7 +214,9 @@ mod imp {
                         let _ = style.set_property("display", "block");
                         let _ = frame.iframe.remove_attribute("tabindex");
                         let _ = frame.iframe.remove_attribute("aria-hidden");
-                        let _ = frame.iframe.set_attribute("data-canvas-frame-state", "visible");
+                        let _ = frame
+                            .iframe
+                            .set_attribute("data-canvas-frame-state", "visible");
                     }
                     None => apply_offscreen(&frame.iframe),
                 }

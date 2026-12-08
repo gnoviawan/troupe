@@ -31,6 +31,12 @@ pub struct ReadFile {
     pub bytes: Vec<u8>,
 }
 
+/// `handlePaste`: a paste that carries files attaches them, and the text beside those files
+/// does not also type into the field.
+pub(crate) fn paste_swallows_text(file_count: usize) -> bool {
+    file_count > 0
+}
+
 /// Files the web's file input or a drop on the page read, for the next poll.
 #[derive(Clone, Debug)]
 pub struct Arrival {
@@ -106,14 +112,21 @@ impl State {
 
     /// The chips' pictures for a draft, in order.
     pub(crate) fn attachment_thumbs(&self, attachments: &[Attachment]) -> Vec<Option<rune::Image>> {
-        attachments.iter().map(|a| self.composer.attach.thumbs.get(a.id()).cloned()).collect()
+        attachments
+            .iter()
+            .map(|a| self.composer.attach.thumbs.get(a.id()).cloned())
+            .collect()
     }
 
     fn push_attachments(&mut self, host: &Host, staged: Vec<Attachment>) {
         if staged.is_empty() {
             return;
         }
-        log::info!("[composer] staged {} attachment(s) in {}", staged.len(), host.key());
+        log::info!(
+            "[composer] staged {} attachment(s) in {}",
+            staged.len(),
+            host.key()
+        );
         self.composer.attach.last_host = Some(host.clone());
         self.draft_mut(host).attachments.extend(staged);
     }
@@ -125,8 +138,17 @@ impl State {
     }
 
     /// One file by `addFiles`' rule; `read` gives its bytes when the rule needs them.
-    fn stage(&mut self, caps: Caps, file: &Incoming, read: &mut dyn FnMut() -> Option<Vec<u8>>) -> Result<Attachment, &'static str> {
-        let name = if file.name.is_empty() { "file".to_owned() } else { file.name.clone() };
+    fn stage(
+        &mut self,
+        caps: Caps,
+        file: &Incoming,
+        read: &mut dyn FnMut() -> Option<Vec<u8>>,
+    ) -> Result<Attachment, &'static str> {
+        let name = if file.name.is_empty() {
+            "file".to_owned()
+        } else {
+            file.name.clone()
+        };
         match attach::plan_file(file, caps) {
             Plan::Refuse(why) => Err(why),
             Plan::Image { mime } => {
@@ -137,26 +159,53 @@ impl State {
                 }
                 let id = self.attachment_id();
                 self.keep_thumb(&id, &bytes);
-                let name = if file.name.is_empty() { "image".to_owned() } else { file.name.clone() };
-                Ok(Attachment::Image { id, name, mime_type: mime, base64: ui::composer::base64(&bytes) })
+                let name = if file.name.is_empty() {
+                    "image".to_owned()
+                } else {
+                    file.name.clone()
+                };
+                Ok(Attachment::Image {
+                    id,
+                    name,
+                    mime_type: mime,
+                    base64: ui::composer::base64(&bytes),
+                })
             }
             Plan::Link { mime, path } => {
                 let id = self.attachment_id();
-                let preview_url = (file.size <= attach::MAX_IMAGE_BYTES).then(read).flatten().map(|bytes| {
-                    self.keep_thumb(&id, &bytes);
-                    format!("data:{mime};base64,{}", ui::composer::base64(&bytes))
-                });
-                Ok(Attachment::FileRef { id, name, mime_type: mime, path, preview_url, app_owned_temp: false })
+                let preview_url = (file.size <= attach::MAX_IMAGE_BYTES)
+                    .then(read)
+                    .flatten()
+                    .map(|bytes| {
+                        self.keep_thumb(&id, &bytes);
+                        format!("data:{mime};base64,{}", ui::composer::base64(&bytes))
+                    });
+                Ok(Attachment::FileRef {
+                    id,
+                    name,
+                    mime_type: mime,
+                    path,
+                    preview_url,
+                    app_owned_temp: false,
+                })
             }
             Plan::TempLink { mime } => {
                 let bytes = read().ok_or(attach::READ_FAILED)?;
-                let path = write_temp(&bytes, &attach::safe_temp_name(&file.name)).ok_or(attach::READ_FAILED)?;
+                let path = write_temp(&bytes, &attach::safe_temp_name(&file.name))
+                    .ok_or(attach::READ_FAILED)?;
                 let id = self.attachment_id();
                 let preview_url = (bytes.len() <= attach::MAX_IMAGE_BYTES).then(|| {
                     self.keep_thumb(&id, &bytes);
                     format!("data:{mime};base64,{}", ui::composer::base64(&bytes))
                 });
-                Ok(Attachment::FileRef { id, name, mime_type: mime, path, preview_url, app_owned_temp: true })
+                Ok(Attachment::FileRef {
+                    id,
+                    name,
+                    mime_type: mime,
+                    path,
+                    preview_url,
+                    app_owned_temp: true,
+                })
             }
             Plan::Embed { mime } => {
                 let bytes = read().ok_or(attach::READ_FAILED)?;
@@ -164,7 +213,13 @@ impl State {
                     return Err(attach::TOO_LARGE);
                 }
                 let id = self.attachment_id();
-                Ok(Attachment::FileEmbed { id, name, mime_type: mime, text: String::from_utf8_lossy(&bytes).into_owned(), size: file.size })
+                Ok(Attachment::FileEmbed {
+                    id,
+                    name,
+                    mime_type: mime,
+                    text: String::from_utf8_lossy(&bytes).into_owned(),
+                    size: file.size,
+                })
             }
         }
     }
@@ -172,12 +227,19 @@ impl State {
     /// A file read or pick that lands while its empty chat starts again elsewhere: the send it
     /// would join already went, so say so rather than drop it unseen.
     fn refused_while_restarting(&mut self, host: &Host) -> bool {
-        let Host::Chat(session) = host else { return false };
+        let Host::Chat(session) = host else {
+            return false;
+        };
         if !self.restart_pending(session) {
             return false;
         }
         log::info!("[composer] a file arrived while its chat starts again; refused");
-        self.toasts.push(self.now, ui::overlay::ToastKind::Info, crate::launch::STILL_STARTING, Some("Add the file again once it opens."));
+        self.toasts.push(
+            self.now,
+            ui::overlay::ToastKind::Info,
+            crate::launch::STILL_STARTING,
+            Some("Add the file again once it opens."),
+        );
         true
     }
 
@@ -209,7 +271,12 @@ impl State {
             self.toast_error(attach::IMAGE_TOO_LARGE, "");
             return;
         }
-        let file = Incoming { name: "pasted-image.png".into(), mime: Some("image/png".into()), size: bytes.len(), path: None };
+        let file = Incoming {
+            name: "pasted-image.png".into(),
+            mime: Some("image/png".into()),
+            size: bytes.len(),
+            path: None,
+        };
         let mut once = Some(bytes.to_vec());
         match self.stage(caps, &file, &mut || once.take()) {
             Ok(a) => self.push_attachments(host, vec![a]),
@@ -230,7 +297,12 @@ impl State {
         let caps = self.attach_caps(host);
         let (mut staged, mut refusals) = (Vec::new(), Vec::new());
         for file in files {
-            let incoming = Incoming { name: file.name.clone(), mime: file.mime.clone(), size: file.size, path: None };
+            let incoming = Incoming {
+                name: file.name.clone(),
+                mime: file.mime.clone(),
+                size: file.size,
+                path: None,
+            };
             let mut bytes = Some(file.bytes);
             match self.stage(caps, &incoming, &mut || bytes.take()) {
                 Ok(a) => staged.push(a),
@@ -267,9 +339,19 @@ impl State {
                 continue;
             }
             let shown = path.to_string_lossy().into_owned();
-            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let incoming = Incoming { name, mime: None, size: meta.len() as usize, path: Some(shown) };
-            match self.stage(caps, &incoming, &mut || read_bounded(path, attach::MAX_IMAGE_BYTES)) {
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let incoming = Incoming {
+                name,
+                mime: None,
+                size: meta.len() as usize,
+                path: Some(shown),
+            };
+            match self.stage(caps, &incoming, &mut || {
+                read_bounded(path, attach::MAX_IMAGE_BYTES)
+            }) {
                 Ok(a) => staged.push(a),
                 Err(why) => refusals.push(why),
             }
@@ -294,10 +376,23 @@ impl State {
         let (mut staged, mut unsupported, mut fell) = (Vec::new(), 0, 0);
         for path in paths {
             let shown = path.to_string_lossy().into_owned();
-            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| shown.clone());
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| shown.clone());
             let link = |s: &mut State, mime: String, preview_url: Option<String>| {
                 let id = s.attachment_id();
-                (id.clone(), Attachment::FileRef { id, name: name.clone(), mime_type: mime, path: shown.clone(), preview_url, app_owned_temp: false })
+                (
+                    id.clone(),
+                    Attachment::FileRef {
+                        id,
+                        name: name.clone(),
+                        mime_type: mime,
+                        path: shown.clone(),
+                        preview_url,
+                        app_owned_temp: false,
+                    },
+                )
             };
             match attach::plan_path(&shown, image_capable) {
                 PathPlan::Unsupported => unsupported += 1,
@@ -305,7 +400,12 @@ impl State {
                     Some(bytes) => {
                         let id = self.attachment_id();
                         self.keep_thumb(&id, &bytes);
-                        staged.push(Attachment::Image { id, name: name.clone(), mime_type: mime, base64: ui::composer::base64(&bytes) });
+                        staged.push(Attachment::Image {
+                            id,
+                            name: name.clone(),
+                            mime_type: mime,
+                            base64: ui::composer::base64(&bytes),
+                        });
                     }
                     None => {
                         fell += 1;
@@ -313,8 +413,12 @@ impl State {
                     }
                 },
                 PathPlan::Link { mime, thumb } => {
-                    let bytes = thumb.then(|| read_bounded(path, attach::MAX_IMAGE_BYTES)).flatten();
-                    let preview = bytes.as_ref().map(|b| format!("data:{mime};base64,{}", ui::composer::base64(b)));
+                    let bytes = thumb
+                        .then(|| read_bounded(path, attach::MAX_IMAGE_BYTES))
+                        .flatten();
+                    let preview = bytes
+                        .as_ref()
+                        .map(|b| format!("data:{mime};base64,{}", ui::composer::base64(b)));
                     let (id, a) = link(self, mime, preview);
                     if let Some(bytes) = bytes {
                         self.keep_thumb(&id, &bytes);
@@ -343,17 +447,30 @@ impl State {
         #[cfg(target_arch = "wasm32")]
         {
             let _ = tx;
-            let Some(wake) = self.waker.clone() else { return };
-            let ok = crate::composer_attach_web::pick(host.clone(), kind, self.composer.attach.inbox.clone(), wake);
+            let Some(wake) = self.waker.clone() else {
+                return;
+            };
+            let ok = crate::composer_attach_web::pick(
+                host.clone(),
+                kind,
+                self.composer.attach.inbox.clone(),
+                wake,
+            );
             if !ok {
                 self.toast_error(attach::PICKER_FAILED, "");
             }
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let mut options = FileDialogOptions { title: "Attach files".into(), ..Default::default() };
+            let mut options = FileDialogOptions {
+                title: "Attach files".into(),
+                ..Default::default()
+            };
             if kind != PickKind::Files {
-                options = options.filter("Images", &["png", "jpg", "jpeg", "gif", "webp", "bmp", "avif", "svg"]);
+                options = options.filter(
+                    "Images",
+                    &["png", "jpg", "jpeg", "gif", "webp", "bmp", "avif", "svg"],
+                );
             }
             let host = host.clone();
             tx.open_file(options, move |s: &mut State, answer, _tx| match answer {
@@ -427,12 +544,24 @@ impl State {
         {
             return Some(active);
         }
-        shown.iter().find(|h| matches!(h, Host::Launcher(_))).or_else(|| shown.first()).cloned()
+        shown
+            .iter()
+            .find(|h| matches!(h, Host::Launcher(_)))
+            .or_else(|| shown.first())
+            .cloned()
     }
 
     /// The composer whose field has focus becomes the one last used (`tx.focused()`).
     pub(crate) fn note_composer_focus(&mut self, focused: Option<&str>) {
-        let hit = focused.and_then(|focused| self.composer.attach.shown.borrow().iter().find(|h| focused == format!("{}-field", h.key())).cloned());
+        let hit = focused.and_then(|focused| {
+            self.composer
+                .attach
+                .shown
+                .borrow()
+                .iter()
+                .find(|h| focused == format!("{}-field", h.key()))
+                .cloned()
+        });
         self.composer.attach.focused = hit.clone();
         if let Some(host) = hit {
             self.composer.attach.last_host = Some(host);
@@ -442,13 +571,21 @@ impl State {
     /// A frame's bookkeeping: a locked composer shows no drop target, and the viewer closes
     /// once its attachment is gone.
     pub(crate) fn attach_tick(&mut self) {
-        let locked: Vec<Host> =
-            self.composer.drafts.iter().filter(|(h, d)| d.drop_active && self.composer_locked(h)).map(|(h, _)| h.clone()).collect();
+        let locked: Vec<Host> = self
+            .composer
+            .drafts
+            .iter()
+            .filter(|(h, d)| d.drop_active && self.composer_locked(h))
+            .map(|(h, _)| h.clone())
+            .collect();
         for host in locked {
             self.draft_mut(&host).drop_active = false;
         }
         if let Some((host, n)) = self.composer.attach.viewer.clone()
-            && !self.draft(&host).and_then(|d| d.attachments.get(n)).is_some_and(Attachment::has_preview)
+            && !self
+                .draft(&host)
+                .and_then(|d| d.attachments.get(n))
+                .is_some_and(Attachment::has_preview)
         {
             log::info!("[composer] the viewed attachment is gone; the viewer closes");
             self.close_viewer();
@@ -457,17 +594,31 @@ impl State {
 
     /// `registerSessionTempFiles`: the app's temp files a prompt sent to `session` links.
     pub(crate) fn register_sent_temps(&mut self, session: &str, sent: &[Attachment]) {
-        let paths: Vec<String> = sent.iter().filter_map(Attachment::owned_temp).map(str::to_owned).collect();
+        let paths: Vec<String> = sent
+            .iter()
+            .filter_map(Attachment::owned_temp)
+            .map(str::to_owned)
+            .collect();
         if paths.is_empty() {
             return;
         }
-        self.composer.attach.session_temps.entry(session.to_owned()).or_default().extend(paths);
+        self.composer
+            .attach
+            .session_temps
+            .entry(session.to_owned())
+            .or_default()
+            .extend(paths);
     }
 
     /// `deleteSessionTempFiles`: the session closed, so the files its prompts linked go.
     pub(crate) fn delete_session_temps(&mut self, session: &str) {
-        let Some(paths) = self.composer.attach.session_temps.remove(session) else { return };
-        log::info!("[composer] deleting {} sent temp file(s) of a closed session", paths.len());
+        let Some(paths) = self.composer.attach.session_temps.remove(session) else {
+            return;
+        };
+        log::info!(
+            "[composer] deleting {} sent temp file(s) of a closed session",
+            paths.len()
+        );
         for path in &paths {
             delete_temp(path);
         }
@@ -479,7 +630,12 @@ impl State {
             return;
         }
         if let Some(paths) = self.composer.attach.session_temps.remove(from) {
-            self.composer.attach.session_temps.entry(to.to_owned()).or_default().extend(paths);
+            self.composer
+                .attach
+                .session_temps
+                .entry(to.to_owned())
+                .or_default()
+                .extend(paths);
         }
     }
 
@@ -490,27 +646,46 @@ impl State {
         if !self.attach_caps(host).temp_files {
             return Ok(false);
         }
-        let Some(draft) = self.draft(host) else { return Ok(false) };
+        let Some(draft) = self.draft(host) else {
+            return Ok(false);
+        };
         let mut linked = Vec::with_capacity(draft.attachments.len());
         let mut written = Vec::new();
         for a in &draft.attachments {
-            let Attachment::Image { id, name, mime_type, base64 } = a else {
+            let Attachment::Image {
+                id,
+                name,
+                mime_type,
+                base64,
+            } = a
+            else {
                 linked.push(a.clone());
                 continue;
             };
-            let path = ui::composer::base64_decode(base64).and_then(|bytes| write_temp(&bytes, &attach::safe_temp_name(name)));
+            let path = ui::composer::base64_decode(base64)
+                .and_then(|bytes| write_temp(&bytes, &attach::safe_temp_name(name)));
             let Some(path) = path else {
                 written.iter().for_each(|p: &String| delete_temp(p));
                 return Err(());
             };
             written.push(path.clone());
             let preview_url = Some(format!("data:{mime_type};base64,{base64}"));
-            linked.push(Attachment::FileRef { id: id.clone(), name: name.clone(), mime_type: mime_type.clone(), path, preview_url, app_owned_temp: true });
+            linked.push(Attachment::FileRef {
+                id: id.clone(),
+                name: name.clone(),
+                mime_type: mime_type.clone(),
+                path,
+                preview_url,
+                app_owned_temp: true,
+            });
         }
         if written.is_empty() {
             return Ok(false);
         }
-        log::info!("[composer] linked {} launcher image(s) by path for an agent without images", written.len());
+        log::info!(
+            "[composer] linked {} launcher image(s) by path for an agent without images",
+            written.len()
+        );
         self.draft_mut(host).attachments = linked;
         Ok(true)
     }
@@ -522,7 +697,11 @@ impl State {
             return;
         }
         let drafts = &self.composer.drafts;
-        attach.thumbs.retain(|id, _| drafts.values().any(|d| d.attachments.iter().any(|a| a.id() == id)));
+        attach.thumbs.retain(|id, _| {
+            drafts
+                .values()
+                .any(|d| d.attachments.iter().any(|a| a.id() == id))
+        });
     }
 
     /// A press on a chip or a drag over a composer.
@@ -538,7 +717,11 @@ impl State {
                 }
             }
             AttachAct::View(n) => {
-                if self.draft(host).and_then(|d| d.attachments.get(n)).is_some_and(Attachment::has_preview) {
+                if self
+                    .draft(host)
+                    .and_then(|d| d.attachments.get(n))
+                    .is_some_and(Attachment::has_preview)
+                {
                     self.composer.attach.viewer = Some((host.clone(), n));
                     self.overlays.open(VIEWER);
                 }
@@ -582,14 +765,21 @@ impl State {
 fn write_temp(bytes: &[u8], safe: &str) -> Option<String> {
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    let path = std::env::temp_dir().join(format!("{TEMP_PREFIX}{stamp:x}-{}-{n:x}-{safe}", std::process::id()));
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let path = std::env::temp_dir().join(format!(
+        "{TEMP_PREFIX}{stamp:x}-{}-{n:x}-{safe}",
+        std::process::id()
+    ));
     // Owner-only, and never an existing file or link at the path: the temp folder is shared.
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let written = options.open(&path).and_then(|mut f| std::io::Write::write_all(&mut f, bytes));
+    let written = options
+        .open(&path)
+        .and_then(|mut f| std::io::Write::write_all(&mut f, bytes));
     match written {
         Ok(()) => Some(path.to_string_lossy().into_owned()),
         Err(e) => {
@@ -609,7 +799,11 @@ fn write_temp(_: &[u8], _: &str) -> Option<String> {
 fn read_bounded(path: &std::path::Path, limit: usize) -> Option<Vec<u8>> {
     use std::io::Read;
     let mut bytes = Vec::new();
-    std::fs::File::open(path).ok()?.take(limit as u64 + 1).read_to_end(&mut bytes).ok()?;
+    std::fs::File::open(path)
+        .ok()?
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
     (bytes.len() <= limit).then_some(bytes)
 }
 
@@ -619,7 +813,10 @@ fn delete_temp(path: &str) {
     {
         let path = std::path::Path::new(path);
         let ours = path.parent() == Some(std::env::temp_dir().as_path())
-            && path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(TEMP_PREFIX));
+            && path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with(TEMP_PREFIX));
         if ours && let Err(e) = std::fs::remove_file(path) {
             log::warn!("[composer] could not delete an attachment's temp file: {e}");
         }
@@ -633,9 +830,13 @@ pub fn layer(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut Vec<
     if !s.overlays.is_open(VIEWER) {
         return;
     }
-    let Some((host, n)) = s.composer.attach.viewer.clone() else { return };
+    let Some((host, n)) = s.composer.attach.viewer.clone() else {
+        return;
+    };
     let Some(draft) = s.draft(&host) else { return };
-    let Some(a) = draft.attachments.get(n) else { return };
+    let Some(a) = draft.attachments.get(n) else {
+        return;
+    };
     let item = ViewerItem {
         name: attach::aria_label(a.name()),
         image: s.composer.attach.thumbs.get(a.id()).cloned(),
@@ -673,7 +874,11 @@ pub(crate) fn transfer_file_key(name: &str, size: f64, mime: &str, last_modified
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn first_of_each(keys: &[String]) -> Vec<usize> {
     let mut seen = std::collections::HashSet::new();
-    keys.iter().enumerate().filter(|(_, key)| seen.insert(key.as_str())).map(|(n, _)| n).collect()
+    keys.iter()
+        .enumerate()
+        .filter(|(_, key)| seen.insert(key.as_str()))
+        .map(|(n, _)| n)
+        .collect()
 }
 
 #[cfg(test)]

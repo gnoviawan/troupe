@@ -14,14 +14,22 @@ fn record(busy: bool, unread: bool, seq: Option<u64>) -> Value {
 
 fn watched(sessions: Value) -> State {
     let mut s = connected();
-    s.apply(Output::WatchState { watch: WsWatchName::ChatActivity, scope: String::new(), state: json!({ "sessions": sessions }) });
+    s.apply(Output::WatchState {
+        watch: WsWatchName::ChatActivity,
+        scope: String::new(),
+        state: json!({ "sessions": sessions }),
+    });
     s
 }
 
 fn delta(s: &mut State, session_id: &str, record: Value) {
     let mut delta = record;
     delta["sessionId"] = json!(session_id);
-    s.apply(Output::WatchDelta { watch: WsWatchName::ChatActivity, scope: String::new(), delta });
+    s.apply(Output::WatchDelta {
+        watch: WsWatchName::ChatActivity,
+        scope: String::new(),
+        delta,
+    });
 }
 
 /// The `mark_chat_read` calls sent so far: (call, payload).
@@ -30,7 +38,12 @@ fn marks(s: &State) -> Vec<(u64, Value)> {
         .sent
         .iter()
         .filter_map(|c| match c {
-            Command::Call { call, kind: WsRequestType::MarkChatRead, payload, .. } => Some((*call, payload.clone())),
+            Command::Call {
+                call,
+                kind: WsRequestType::MarkChatRead,
+                payload,
+                ..
+            } => Some((*call, payload.clone())),
             _ => None,
         })
         .collect()
@@ -46,17 +59,25 @@ fn show(s: &mut State, session_id: &str) {
 
 #[test]
 fn showing_an_unread_finished_chat_reports_it_read_once() {
-    let mut s = watched(json!({ "chat-2": record(false, true, Some(4)), "chat-3": record(false, true, Some(6)) }));
+    let mut s = watched(
+        json!({ "chat-2": record(false, true, Some(4)), "chat-3": record(false, true, Some(6)) }),
+    );
     s.rail_read_marker();
     assert!(payloads(&s).is_empty(), "nothing is shown yet");
     show(&mut s, "chat-2");
     s.rail_read_marker();
     s.rail_read_marker();
-    assert_eq!(payloads(&s), [json!({ "sessionId": "chat-2", "seq": 4, "logEpoch": "e1" })]);
+    assert_eq!(
+        payloads(&s),
+        [json!({ "sessionId": "chat-2", "seq": 4, "logEpoch": "e1" })]
+    );
     // A later turn end on the shown chat is reported too.
     delta(&mut s, "chat-2", record(false, true, Some(11)));
     s.rail_read_marker();
-    assert_eq!(payloads(&s)[1], json!({ "sessionId": "chat-2", "seq": 11, "logEpoch": "e1" }));
+    assert_eq!(
+        payloads(&s)[1],
+        json!({ "sessionId": "chat-2", "seq": 11, "logEpoch": "e1" })
+    );
     assert_eq!(payloads(&s).len(), 2);
 }
 
@@ -66,9 +87,18 @@ fn once_the_host_reports_it_read_switching_away_keeps_the_dot_off() {
     assert_eq!(s.chat_live_state("chat-2"), LiveState::Done);
     show(&mut s, "chat-2");
     s.rail_read_marker();
-    assert_eq!(s.chat_live_state("chat-2"), LiveState::Idle, "a shown chat hides its own dot");
+    assert_eq!(
+        s.chat_live_state("chat-2"),
+        LiveState::Idle,
+        "a shown chat hides its own dot"
+    );
     let (call, _) = marks(&s)[0];
-    s.apply(Output::Reply { call, result: Ok(Some(json!({ "sessionId": "chat-2", "seq": 4, "logEpoch": "e1" }))) });
+    s.apply(Output::Reply {
+        call,
+        result: Ok(Some(
+            json!({ "sessionId": "chat-2", "seq": 4, "logEpoch": "e1" }),
+        )),
+    });
     delta(&mut s, "chat-2", record(false, false, Some(4)));
     s.new_chat.quick = None;
     s.rail_read_marker();
@@ -78,7 +108,9 @@ fn once_the_host_reports_it_read_switching_away_keeps_the_dot_off() {
 
 #[test]
 fn a_chat_that_is_not_finished_and_unread_sends_nothing() {
-    let mut s = watched(json!({ "busy": record(true, false, None), "read": record(false, false, Some(9)) }));
+    let mut s = watched(
+        json!({ "busy": record(true, false, None), "read": record(false, false, Some(9)) }),
+    );
     for id in ["busy", "read", "unknown"] {
         show(&mut s, id);
         s.rail_read_marker();
@@ -98,7 +130,10 @@ fn an_unfocused_or_hidden_window_reads_nothing_and_catches_up() {
     assert!(payloads(&s).is_empty());
     s.notify.visible = true;
     s.rail_read_marker();
-    assert_eq!(payloads(&s), [json!({ "sessionId": "chat-2", "seq": 4, "logEpoch": "e1" })]);
+    assert_eq!(
+        payloads(&s),
+        [json!({ "sessionId": "chat-2", "seq": 4, "logEpoch": "e1" })]
+    );
 }
 
 #[test]
@@ -106,7 +141,14 @@ fn a_failed_mark_is_resent_after_a_second_while_still_unread() {
     let mut s = watched(json!({ "chat-2": record(false, true, Some(4)) }));
     show(&mut s, "chat-2");
     s.rail_read_marker();
-    let fail = |call| Output::Reply { call, result: Err(WsError { code: "TIMEOUT".into(), message: "slow".into(), details: None }) };
+    let fail = |call| Output::Reply {
+        call,
+        result: Err(WsError {
+            code: "TIMEOUT".into(),
+            message: "slow".into(),
+            details: None,
+        }),
+    };
     s.apply(fail(marks(&s)[0].0));
     assert_eq!(s.rail_read_tick(10.0), Some(11.0));
     s.rail_read_marker();
@@ -127,7 +169,14 @@ fn spent_resends_wait_for_the_next_show_or_a_newer_turn_end() {
     let mut s = watched(json!({ "chat-2": record(false, true, Some(4)) }));
     show(&mut s, "chat-2");
     s.rail_read_marker();
-    let fail = |call| Output::Reply { call, result: Err(WsError { code: "TIMEOUT".into(), message: "slow".into(), details: None }) };
+    let fail = |call| Output::Reply {
+        call,
+        result: Err(WsError {
+            code: "TIMEOUT".into(),
+            message: "slow".into(),
+            details: None,
+        }),
+    };
     let mut now = 0.0;
     for _ in 0..3 {
         s.apply(fail(marks(&s).last().unwrap().0));
@@ -141,12 +190,19 @@ fn spent_resends_wait_for_the_next_show_or_a_newer_turn_end() {
         s.rail_read_marker();
         assert_eq!(s.rail_read_tick(now), None);
     }
-    assert_eq!(marks(&s).len(), 4, "no new round while the chat stays shown");
+    assert_eq!(
+        marks(&s).len(),
+        4,
+        "no new round while the chat stays shown"
+    );
     // Shown again: one new send.
     s.new_chat.quick = None;
     s.rail_read_marker();
     show(&mut s, "chat-2");
     s.rail_read_marker();
     assert_eq!(marks(&s).len(), 5);
-    assert_eq!(payloads(&s)[4], json!({ "sessionId": "chat-2", "seq": 4, "logEpoch": "e1" }));
+    assert_eq!(
+        payloads(&s)[4],
+        json!({ "sessionId": "chat-2", "seq": 4, "logEpoch": "e1" })
+    );
 }

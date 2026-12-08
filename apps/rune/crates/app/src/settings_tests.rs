@@ -22,7 +22,9 @@ fn written(rt: &Runtime<State>) -> Vec<Value> {
                 kind: WsRequestType::StoreWrite,
                 payload,
                 ..
-            } if payload["key"] == "shared/lww/settings/app" => Some(payload["value"]["data"].clone()),
+            } if payload["key"] == "shared/lww/settings/app" => {
+                Some(payload["value"]["data"].clone())
+            }
             _ => None,
         })
         .collect()
@@ -32,6 +34,23 @@ fn open(rt: &mut Runtime<State>) {
     tap(rt, "rail-settings");
     assert_eq!(rt.state.overlays.top(), Some(APP));
     assert!(present(rt, "settings-page-preferences"));
+}
+
+#[test]
+fn open_links_in_writes_link_open_mode() {
+    let mut rt = desktop();
+    open(&mut rt);
+    assert!(
+        present(&rt, "link-open-mode"),
+        "the desktop preferences page draws the row"
+    );
+    assert!(!present(&rt, "translucent-rail") || cfg!(target_os = "macos"));
+    tap(&mut rt, "select-link-open-mode-trigger");
+    tap(&mut rt, "option1");
+    assert_eq!(
+        written(&rt).last().expect("a write")["linkOpenMode"],
+        json!("troupe")
+    );
 }
 
 #[test]
@@ -55,12 +74,18 @@ fn a_page_switch_and_a_switch_row_write_their_setting() {
     let mut rt = desktop();
     open(&mut rt);
     tap(&mut rt, "notify-terminal-idle-switch");
-    assert_eq!(written(&rt).last().expect("a write")["notifyOnTerminalIdle"], json!(false));
+    assert_eq!(
+        written(&rt).last().expect("a write")["notifyOnTerminalIdle"],
+        json!(false)
+    );
     write_reply(&mut rt, json!({ "revision": 4, "merged": false }));
     tap(&mut rt, "page-terminal");
     assert!(present(&rt, "settings-page-terminal"));
     tap(&mut rt, "terminal-font-size-inc");
-    assert_eq!(written(&rt).last().expect("a write")["terminalFontSize"], json!(15.0));
+    assert_eq!(
+        written(&rt).last().expect("a write")["terminalFontSize"],
+        json!(15.0)
+    );
 }
 
 #[test]
@@ -68,17 +93,32 @@ fn reset_waits_for_the_confirm_and_keeps_the_profiles() {
     let mut rt = desktop();
     rt.update_if(|s, _| {
         s.settings_step(model::settings::Event::UpdateSettings(
-            serde_json::from_value(json!({ "colorTheme": "nord", "terminalProfiles": [{ "id": "p" }] })).expect("a map"),
+            serde_json::from_value(
+                json!({ "colorTheme": "nord", "terminalProfiles": [{ "id": "p" }] }),
+            )
+            .expect("a map"),
         ));
         true
     });
     write_reply(&mut rt, json!({ "revision": 4, "merged": false }));
     open(&mut rt);
     tap(&mut rt, "page-about");
+    // Updates sits above Reset, so the button starts below an 800 px window.
+    rt.update_if(|_, tx| {
+        tx.scroll_into_view_in(crate::settings_search::PAGE_SCROLL, "reset-settings");
+        true
+    });
+    for _ in 0..8 {
+        rt.frame(0.05);
+    }
     let before = written(&rt).len();
     tap(&mut rt, "reset-settings");
     assert_eq!(rt.state.overlays.top(), Some(RESET_ALL));
-    assert_eq!(written(&rt).len(), before, "nothing resets before the confirm");
+    assert_eq!(
+        written(&rt).len(),
+        before,
+        "nothing resets before the confirm"
+    );
     tap(&mut rt, "confirm");
     assert!(!rt.state.overlays.is_open(RESET_ALL));
     let last = written(&rt).last().cloned().expect("the reset's write");
@@ -94,7 +134,10 @@ fn an_idle_window_pick_posts_to_the_host_route() {
         true
     });
     assert_eq!(rt.state.settings.get("agentIdleWindowSecs"), &json!(3600));
-    assert_eq!(written(&rt).last().expect("a write")["agentIdleWindowSecs"], json!(3600));
+    assert_eq!(
+        written(&rt).last().expect("a write")["agentIdleWindowSecs"],
+        json!(3600)
+    );
 }
 
 /// The `baseRevision` of each `settings/app` write, oldest first.
@@ -104,7 +147,11 @@ fn bases(rt: &Runtime<State>) -> Vec<Value> {
         .sent
         .iter()
         .filter_map(|c| match c {
-            Command::Call { kind: WsRequestType::StoreWrite, payload, .. } if payload["key"] == "shared/lww/settings/app" => {
+            Command::Call {
+                kind: WsRequestType::StoreWrite,
+                payload,
+                ..
+            } if payload["key"] == "shared/lww/settings/app" => {
                 Some(payload["baseRevision"].clone())
             }
             _ => None,
@@ -121,12 +168,20 @@ fn write_reply(rt: &mut Runtime<State>, reply: Value) {
         .iter()
         .rev()
         .find_map(|c| match c {
-            Command::Call { call, kind: WsRequestType::StoreWrite, payload, .. } if payload["key"] == "shared/lww/settings/app" => Some(*call),
+            Command::Call {
+                call,
+                kind: WsRequestType::StoreWrite,
+                payload,
+                ..
+            } if payload["key"] == "shared/lww/settings/app" => Some(*call),
             _ => None,
         })
         .expect("a settings write");
     rt.update_if(move |s, _| {
-        s.apply(client::ws::Output::Reply { call, result: Ok(Some(reply.clone())) });
+        s.apply(client::ws::Output::Reply {
+            call,
+            result: Ok(Some(reply.clone())),
+        });
         true
     });
     rt.frame(0.016);
@@ -140,12 +195,23 @@ fn quick_edits_write_one_at_a_time_and_the_last_one_lands() {
     tap(&mut rt, "terminal-font-size-inc");
     tap(&mut rt, "terminal-font-size-inc");
     tap(&mut rt, "terminal-font-size-inc");
-    assert_eq!(written(&rt).len(), 1, "the later edits wait for the first write's reply");
-    write_reply(&mut rt, json!({ "revision": 4, "merged": false, "value": { "_version": 1, "data": {} } }));
+    assert_eq!(
+        written(&rt).len(),
+        1,
+        "the later edits wait for the first write's reply"
+    );
+    write_reply(
+        &mut rt,
+        json!({ "revision": 4, "merged": false, "value": { "_version": 1, "data": {} } }),
+    );
     let records = written(&rt);
     assert_eq!(records.len(), 2, "the two waiting edits go as one write");
     assert_eq!(records[1]["terminalFontSize"], json!(17.0));
-    assert_eq!(bases(&rt)[1], json!(4), "over the revision the first write made");
+    assert_eq!(
+        bases(&rt)[1],
+        json!(4),
+        "over the revision the first write made"
+    );
     assert_eq!(rt.state.settings.get("terminalFontSize"), &json!(17.0));
 }
 
@@ -156,14 +222,31 @@ fn a_merged_reply_shows_what_the_host_kept() {
     tap(&mut rt, "ui-zoom-inc");
     let mut kept = written(&rt).last().cloned().expect("a write");
     kept["colorTheme"] = json!("nord");
-    write_reply(&mut rt, json!({ "revision": 9, "merged": true, "value": { "_version": 1, "data": kept } }));
-    assert_eq!(rt.state.settings.get("colorTheme"), &json!("nord"), "another device's theme");
-    assert_eq!(rt.state.settings.get("uiZoomLevel"), &json!(1.1), "our zoom");
-    assert_eq!(written(&rt).len(), 1, "adopting the merge writes nothing back");
+    write_reply(
+        &mut rt,
+        json!({ "revision": 9, "merged": true, "value": { "_version": 1, "data": kept } }),
+    );
+    assert_eq!(
+        rt.state.settings.get("colorTheme"),
+        &json!("nord"),
+        "another device's theme"
+    );
+    assert_eq!(
+        rt.state.settings.get("uiZoomLevel"),
+        &json!(1.1),
+        "our zoom"
+    );
+    assert_eq!(
+        written(&rt).len(),
+        1,
+        "adopting the merge writes nothing back"
+    );
 }
 
 fn rect(rt: &Runtime<State>, path: &str) -> [f32; 4] {
-    let (x, y) = rt.find(path).unwrap_or_else(|| panic!("no element at {path}"));
+    let (x, y) = rt
+        .find(path)
+        .unwrap_or_else(|| panic!("no element at {path}"));
     let leaf = path.rsplit('/').next().unwrap_or(path);
     rt.elements()
         .into_iter()
@@ -178,26 +261,59 @@ fn a_wide_window_splits_each_group_into_a_heading_column_and_its_cards() {
     let mut rt = desktop();
     open(&mut rt);
     let column = rect(&rt, "settings-page-preferences");
-    assert_eq!(column[2], 1280.0 - 240.0 - 80.0, "the column takes the body up to 1080");
+    assert_eq!(
+        column[2],
+        1280.0 - 240.0 - 80.0,
+        "the column takes the body up to 1080"
+    );
     let head = rect(&rt, "appearance/split/head");
     let card = rect(&rt, "appearance/split/body");
     assert_eq!(head[2], 240.0, "a 240 px heading column");
-    assert_eq!(card[0] - (head[0] + head[2]), 32.0, "cards start 32 px to its right");
+    assert_eq!(
+        card[0] - (head[0] + head[2]),
+        32.0,
+        "cards start 32 px to its right"
+    );
     assert!((card[1] - head[1]).abs() < 1.0, "side by side");
-    assert!(rt.find("appearance/split/head/description").is_some(), "the group's help shows");
-    assert!(!rt.find("appearance/rule").is_some(), "the first section has no hairline");
+    assert!(
+        rt.find("appearance/split/head/description").is_some(),
+        "the group's help shows"
+    );
+    assert!(
+        !rt.find("appearance/rule").is_some(),
+        "the first section has no hairline"
+    );
     assert!(rt.find("notifications/rule").is_some(), "later sections do");
     tap(&mut rt, "page-about");
-    assert!(rt.find("version/rule").is_none(), "About's first section on the desktop, Version, has no hairline");
+    assert!(
+        rt.find("version/rule").is_none(),
+        "About's first section on the desktop, Version, has no hairline"
+    );
     assert!(rt.find("experimental/rule").is_some());
     assert!(rt.find("logs/rule").is_some());
 
     tap(&mut rt, "page-terminal");
-    let words = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text.clone()).collect::<Vec<_>>();
-    assert!(!words.iter().any(|w| w == "Show options"), "the advanced card shows its summary while closed");
+    let words = rt
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting)
+        .filter_map(|e| e.text.clone())
+        .collect::<Vec<_>>();
+    assert!(
+        !words.iter().any(|w| w == "Show options"),
+        "the advanced card shows its summary while closed"
+    );
     tap(&mut rt, "terminal-advanced-head");
-    let words = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text.clone()).collect::<Vec<_>>();
-    assert!(words.iter().any(|w| w == "Hide options"), "open, the header says Hide options");
+    let words = rt
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting)
+        .filter_map(|e| e.text.clone())
+        .collect::<Vec<_>>();
+    assert!(
+        words.iter().any(|w| w == "Hide options"),
+        "open, the header says Hide options"
+    );
 }
 
 #[test]
@@ -215,33 +331,85 @@ fn the_idle_window_note_follows_the_host_source() {
     let mut rt = desktop();
     open(&mut rt);
     tap(&mut rt, "page-ai-agents");
-    let shown = |rt: &Runtime<State>| rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect::<Vec<_>>();
-    assert!(shown(&rt).iter().any(|w| w.contains("A chat closes after you leave it this long")));
-    assert!(!shown(&rt).iter().any(|w| w.contains("The server applies this window")));
+    let shown = |rt: &Runtime<State>| {
+        rt.elements()
+            .into_iter()
+            .filter(|e| !e.exiting)
+            .filter_map(|e| e.text)
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        shown(&rt)
+            .iter()
+            .any(|w| w.contains("A chat closes after you leave it this long"))
+    );
+    assert!(
+        !shown(&rt)
+            .iter()
+            .any(|w| w.contains("The server applies this window"))
+    );
     rt.update_if(|s, _| {
         s.settings_step(model::settings::Event::Loaded {
             read: model::settings::Read::Found(json!({ "appearanceMode": "dark" })),
             system_dark: true,
         });
-        s.settings_step(model::settings::Event::IdleWindowRead(Ok(model::settings::IdleWindow {
-            secs: 3600.0,
-            source: "env".into(),
-        })));
+        s.settings_step(model::settings::Event::IdleWindowRead(Ok(
+            model::settings::IdleWindow {
+                secs: 3600.0,
+                source: "env".into(),
+            },
+        )));
         true
     });
     rt.frame(0.016);
     let locked = shown(&rt);
-    assert!(locked.iter().any(|w| w.contains("Using 1 hour from server setup")), "{locked:?}");
+    assert!(
+        locked
+            .iter()
+            .any(|w| w.contains("Using 1 hour from server setup")),
+        "{locked:?}"
+    );
     rt.update_if(|s, _| {
         s.settings_step(model::settings::Event::Loaded {
             read: model::settings::Read::Found(json!({ "appearanceMode": "dark" })),
             system_dark: true,
         });
-        s.settings_step(model::settings::Event::IdleWindowRead(Err("offline".into())));
+        s.settings_step(model::settings::Event::IdleWindowRead(
+            Err("offline".into()),
+        ));
         true
     });
     rt.frame(0.016);
-    assert!(shown(&rt).iter().any(|w| w.contains("Could not read the current time")));
+    assert!(
+        shown(&rt)
+            .iter()
+            .any(|w| w.contains("Could not read the current time"))
+    );
+}
+
+#[test]
+fn the_terminal_page_lists_detected_shells_and_hides_the_renderer_row() {
+    let mut rt = desktop();
+    open(&mut rt);
+    rt.update_if(|s, _| {
+        s.settings_ui.shells = Some(vec![model::settings::project::Shell {
+            name: "zsh".into(),
+            path: "/bin/zsh".into(),
+            display_name: "Zsh".into(),
+        }]);
+        true
+    });
+    tap(&mut rt, "page-terminal");
+    assert!(
+        !present(&rt, "terminal-renderer"),
+        "Rune draws one grid, so the renderer row is absent"
+    );
+    tap(&mut rt, "select-default-shell-trigger");
+    tap(&mut rt, "option1");
+    assert_eq!(
+        written(&rt).last().expect("a write")["defaultShell"],
+        json!("/bin/zsh")
+    );
 }
 
 #[test]
@@ -249,7 +417,18 @@ fn the_agents_page_keeps_the_suggest_switch_in_the_chats_card() {
     let mut rt = desktop();
     open(&mut rt);
     tap(&mut rt, "page-ai-agents");
-    assert!(rt.find("chats/split/body/chats-card/suggest-automations").is_some(), "the switch is a row of the Chats card");
-    assert!(rt.find("settings-available-agents/split/body/agents-filter").is_some(), "the agent list sits in the Available agents section");
-    assert!(rt.find("settings-available-agents/rule").is_none(), "Available agents leads the page");
+    assert!(
+        rt.find("chats/split/body/chats-card/suggest-automations")
+            .is_some(),
+        "the switch is a row of the Chats card"
+    );
+    assert!(
+        rt.find("settings-available-agents/split/body/agents-filter")
+            .is_some(),
+        "the agent list sits in the Available agents section"
+    );
+    assert!(
+        rt.find("settings-available-agents/rule").is_none(),
+        "Available agents leads the page"
+    );
 }

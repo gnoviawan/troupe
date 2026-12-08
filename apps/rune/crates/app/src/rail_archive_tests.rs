@@ -32,7 +32,10 @@ fn desktop_with(projects: Vec<Value>) -> Runtime<State> {
         s.apply(read_reply(call, Value::Null));
     }
     s.apply(registry(projects));
-    s.apply(Output::Reply { call: 6, result: Ok(Some(json!([]))) });
+    s.apply(Output::Reply {
+        call: 6,
+        result: Ok(Some(json!([]))),
+    });
     runtime_with(s, (1280.0, 800.0))
 }
 
@@ -44,7 +47,9 @@ fn archived_desktop() -> Runtime<State> {
 }
 
 fn secondary(rt: &mut Runtime<State>, key: &str) {
-    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no element keyed {key}"));
+    let (x, y) = rt
+        .find(key)
+        .unwrap_or_else(|| panic!("no element keyed {key}"));
     rt.secondary_down(x, y);
     rt.secondary_up(x, y);
     rt.frame(0.016);
@@ -57,7 +62,9 @@ fn calls(rt: &Runtime<State>, kind: WsRequestType) -> Vec<Value> {
         .sent
         .iter()
         .filter_map(|c| match c {
-            Command::Call { kind: k, payload, .. } if *k == kind => Some(payload.clone()),
+            Command::Call {
+                kind: k, payload, ..
+            } if *k == kind => Some(payload.clone()),
             _ => None,
         })
         .collect()
@@ -66,7 +73,10 @@ fn calls(rt: &Runtime<State>, kind: WsRequestType) -> Vec<Value> {
 fn answer_last(rt: &mut Runtime<State>, result: Result<Option<Value>, WsError>) {
     let call = rt.state.sync.last_call();
     rt.update_if(move |s, _| {
-        s.apply(Output::Reply { call, result: result.clone() });
+        s.apply(Output::Reply {
+            call,
+            result: result.clone(),
+        });
         true
     });
     rt.frame(0.016);
@@ -74,7 +84,9 @@ fn answer_last(rt: &mut Runtime<State>, result: Result<Option<Value>, WsError>) 
 }
 
 fn text_shown(rt: &Runtime<State>, text: &str) -> bool {
-    rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some(text))
+    rt.elements()
+        .iter()
+        .any(|e| !e.exiting && e.text.as_deref() == Some(text))
 }
 
 #[test]
@@ -97,13 +109,19 @@ fn the_archived_section_opens_and_its_row_selects_the_project() {
     let mut rt = archived_desktop();
     assert!(present(&rt, "rail-archived-toggle"));
     assert!(text_shown(&rt, "Archived (1)"));
-    assert!(!present(&rt, "archived-project-item-p-x"), "the rows start closed");
+    assert!(
+        !present(&rt, "archived-project-item-p-x"),
+        "the rows start closed"
+    );
 
     tap(&mut rt, "rail-archived-toggle");
     assert!(rt.state.rail.show_archived);
     assert!(present(&rt, "archived-project-item-p-x"));
     tap(&mut rt, "archived-project-item-p-x");
-    assert_eq!(rt.state.active_project().map(|p| p.id.as_str()), Some("p-x"));
+    assert_eq!(
+        rt.state.active_project().map(|p| p.id.as_str()),
+        Some("p-x")
+    );
 
     tap(&mut rt, "rail-archived-toggle");
     assert!(!rt.state.rail.show_archived);
@@ -135,7 +153,10 @@ fn the_archived_menu_restores_with_is_archived_false_and_reports_a_refusal() {
     assert_eq!(rt.state.overlays.top(), Some(PROJECT_MENU));
     assert!(present(&rt, "project-menu-item0"));
     assert!(present(&rt, "project-menu-item1"));
-    assert!(!present(&rt, "project-menu-item2"), "Restore and Delete are the whole menu");
+    assert!(
+        !present(&rt, "project-menu-item2"),
+        "Restore and Delete are the whole menu"
+    );
 
     tap(&mut rt, "project-menu-item0");
     assert!(!rt.state.overlays.is_open(PROJECT_MENU));
@@ -143,12 +164,25 @@ fn the_archived_menu_restores_with_is_archived_false_and_reports_a_refusal() {
         calls(&rt, WsRequestType::UpdateProject),
         [json!({ "projectId": "p-x", "isArchived": false })]
     );
-    answer_last(&mut rt, Err(WsError { code: "project_busy".into(), message: "terminals are open".into(), details: None }));
+    answer_last(
+        &mut rt,
+        Err(WsError {
+            code: "project_busy".into(),
+            message: "terminals are open".into(),
+            details: None,
+        }),
+    );
     assert_eq!(rt.state.toasts.visible().len(), 1);
     let toast = &rt.state.toasts.visible()[0];
     assert_eq!(toast.kind, ui::overlay::toast::ToastKind::Error);
-    assert_eq!(toast.title, "Could not restore the project: terminals are open");
-    assert!(!rt.state.overlays.is_open(crate::project_busy::PROJECT_BUSY), "restore has no busy cascade");
+    assert_eq!(
+        toast.title,
+        "Could not restore the project: terminals are open"
+    );
+    assert!(
+        !rt.state.overlays.is_open(crate::project_busy::PROJECT_BUSY),
+        "restore has no busy cascade"
+    );
 }
 
 #[test]

@@ -86,7 +86,10 @@ impl HostMotion {
         }
         tx.animated();
         if let Some(opening) = fold {
-            log::debug!("[chat] a live update {} the plan: it moves on the accordion tween", if opening { "opened" } else { "folded" });
+            log::debug!(
+                "[chat] a live update {} the plan: it moves on the accordion tween",
+                if opening { "opened" } else { "folded" }
+            );
             tx.motion_curve(curve(opening));
         }
         true

@@ -9,13 +9,22 @@ use crate::tests::{present, tap};
 
 fn chat_at(size: (f32, f32)) -> Runtime<State> {
     let mut s = crate::tests::showing_alpha();
-    s.apply(Output::Reply { call: 7, result: Ok(None) });
-    s.apply(Output::Reply { call: 8, result: Ok(None) });
+    s.apply(Output::Reply {
+        call: 7,
+        result: Ok(None),
+    });
+    s.apply(Output::Reply {
+        call: 8,
+        result: Ok(None),
+    });
     let mut rt = Runtime::new(s, crate::view, size, rune::Env::new(true, 1.0));
     rt.frame(0.0);
     rt.update_if(|s, _| {
         s.install_new_chat("chat-1", "agent-1");
-        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+        s.workspace.step(model::workspace::Event::AddAgentChatTab(
+            "chat-1".into(),
+            None,
+        ));
         true
     });
     rt.frame(0.05);
@@ -49,7 +58,9 @@ fn sent(s: &State, kind: WsRequestType) -> Vec<Value> {
         .sent
         .iter()
         .filter_map(|c| match c {
-            Command::Call { kind: k, payload, .. } if *k == kind => Some(payload.clone()),
+            Command::Call {
+                kind: k, payload, ..
+            } if *k == kind => Some(payload.clone()),
             _ => None,
         })
         .collect()
@@ -59,17 +70,26 @@ fn sent(s: &State, kind: WsRequestType) -> Vec<Value> {
 fn allow_and_reject_answer_the_permission_prompt_in_the_composer() {
     let mut rt = chat_at((1280.0, 800.0));
     ask(&mut rt, permission());
-    assert!(present(&rt, "permission-perm-1"), "the prompt shows in the composer");
+    assert!(
+        present(&rt, "permission-perm-1"),
+        "the prompt shows in the composer"
+    );
     tap(&mut rt, "permission-option-allow-once");
     assert_eq!(
         sent(&rt.state, WsRequestType::RespondPermission),
         [json!({ "agentId": "agent-1", "requestId": "perm-1", "optionId": "allow-once" })]
     );
-    assert!(!present(&rt, "permission-perm-1"), "the prompt goes once answered");
+    assert!(
+        !present(&rt, "permission-perm-1"),
+        "the prompt goes once answered"
+    );
 
     ask(&mut rt, permission());
     tap(&mut rt, "permission-option-reject-once");
-    assert_eq!(sent(&rt.state, WsRequestType::RespondPermission)[1]["optionId"], "reject-once");
+    assert_eq!(
+        sent(&rt.state, WsRequestType::RespondPermission)[1]["optionId"],
+        "reject-once"
+    );
 }
 
 #[test]
@@ -79,13 +99,24 @@ fn a_refused_permission_answer_brings_the_prompt_back_with_a_toast() {
     tap(&mut rt, "permission-option-allow-once");
     let call = rt.state.sync.last_call();
     rt.update_if(|s, _| {
-        let error = WsError { code: "closed".into(), message: "socket closed".into(), details: None };
-        s.apply(Output::Reply { call, result: Err(error) });
+        let error = WsError {
+            code: "closed".into(),
+            message: "socket closed".into(),
+            details: None,
+        };
+        s.apply(Output::Reply {
+            call,
+            result: Err(error),
+        });
         true
     });
     rt.frame(0.2);
     assert!(present(&rt, "permission-perm-1"), "the prompt is back");
-    assert_eq!(rt.state.toasts.visible().len(), 1, "the user hears the answer failed");
+    assert_eq!(
+        rt.state.toasts.visible().len(),
+        1,
+        "the user hears the answer failed"
+    );
 }
 
 #[test]
@@ -105,18 +136,26 @@ fn a_question_replaces_the_composer_and_submits_the_pick() {
         }, 6] }),
     );
     assert!(present(&rt, "question-q-1"));
-    assert!(!present(&rt, "composer-chat-chat-1-tray"), "the question takes the composer's place");
+    assert!(
+        !present(&rt, "composer-chat-chat-1-tray"),
+        "the question takes the composer's place"
+    );
     tap(&mut rt, "question-submit-q-1");
-    assert!(sent(&rt.state, WsRequestType::AnswerQuestion).is_empty(), "Submit waits for a pick");
+    assert!(
+        sent(&rt.state, WsRequestType::AnswerQuestion).is_empty(),
+        "Submit waits for a pick"
+    );
     tap(&mut rt, "question-option-1");
     tap(&mut rt, "question-submit-q-1");
     assert_eq!(
         sent(&rt.state, WsRequestType::AnswerQuestion),
         [json!({ "agentId": "agent-1", "questionId": "q-1", "values": ["feature"] })]
     );
-    assert!(present(&rt, "composer-chat-chat-1-tray"), "the composer comes back");
+    assert!(
+        present(&rt, "composer-chat-chat-1-tray"),
+        "the composer comes back"
+    );
 }
-
 
 fn dispatch(activity: &str, end: Option<&str>) -> Value {
     let mut record = json!({
@@ -148,11 +187,20 @@ fn dispatch(activity: &str, end: Option<&str>) -> Value {
 #[test]
 fn the_subagent_panel_stops_a_running_subagent_through_the_host() {
     let mut rt = chat_at((1280.0, 800.0));
-    ask(&mut rt, json!({ "_onUserPrompt": [{ "agentId": "agent-1", "sessionId": "chat-1", "turnId": "t1", "blocks": [{ "type": "text", "text": "matrix subagent" }] }, 19] }));
+    ask(
+        &mut rt,
+        json!({ "_onUserPrompt": [{ "agentId": "agent-1", "sessionId": "chat-1", "turnId": "t1", "blocks": [{ "type": "text", "text": "matrix subagent" }] }, 19] }),
+    );
     ask(&mut rt, dispatch("running", None));
-    assert!(present(&rt, "subagent-row-termul-subagent:child-explore"), "the dispatch shows as a subagent row");
+    assert!(
+        present(&rt, "subagent-row-termul-subagent:child-explore"),
+        "the dispatch shows as a subagent row"
+    );
     tap(&mut rt, "subagent-row-termul-subagent:child-explore");
-    assert!(present(&rt, "subagent-panel-termul-subagent:child-explore"), "the row opens the panel");
+    assert!(
+        present(&rt, "subagent-panel-termul-subagent:child-explore"),
+        "the row opens the panel"
+    );
     tap(&mut rt, "subagent-stop-chat-1");
     assert_eq!(
         sent(&rt.state, WsRequestType::StopSubagent),
@@ -160,12 +208,24 @@ fn the_subagent_panel_stops_a_running_subagent_through_the_host() {
     );
     assert!(rt.state.chat.reader.is_stopping("child-explore"));
     ask(&mut rt, dispatch("idle", Some("cancelled")));
-    assert!(!present(&rt, "subagent-stop-chat-1"), "a stopped subagent offers no Stop");
+    assert!(
+        !present(&rt, "subagent-stop-chat-1"),
+        "a stopped subagent offers no Stop"
+    );
 }
 
 /// A key the app's own handler gets (no field has focus while a question shows).
 fn press(rt: &mut Runtime<State>, key: rune::Key) {
-    rt.update_if(|s, tx| crate::keys::on_key(s, &rune::KeyEvent { key: key.clone(), mods: rune::Mods::default() }, tx));
+    rt.update_if(|s, tx| {
+        crate::keys::on_key(
+            s,
+            &rune::KeyEvent {
+                key: key.clone(),
+                mods: rune::Mods::default(),
+            },
+            tx,
+        )
+    });
     rt.frame(0.3);
 }
 
@@ -204,9 +264,15 @@ fn escape_cancels_the_question_only_from_inside_it() {
         }, 6] }),
     );
     press(&mut rt, Key::Escape);
-    assert!(sent(&rt.state, WsRequestType::AnswerQuestion).is_empty(), "Escape outside the question keeps it");
+    assert!(
+        sent(&rt.state, WsRequestType::AnswerQuestion).is_empty(),
+        "Escape outside the question keeps it"
+    );
     tap(&mut rt, "question-option-0");
-    rt.key(rune::KeyEvent { key: Key::Escape, mods: rune::Mods::default() });
+    rt.key(rune::KeyEvent {
+        key: Key::Escape,
+        mods: rune::Mods::default(),
+    });
     rt.frame(0.3);
     assert_eq!(
         sent(&rt.state, WsRequestType::AnswerQuestion),
@@ -215,7 +281,10 @@ fn escape_cancels_the_question_only_from_inside_it() {
 }
 
 fn route(rt: &mut Runtime<State>, key: rune::Key) {
-    rt.key(rune::KeyEvent { key, mods: rune::Mods::default() });
+    rt.key(rune::KeyEvent {
+        key,
+        mods: rune::Mods::default(),
+    });
     rt.frame(0.3);
     rt.frame(0.35);
 }
@@ -227,7 +296,11 @@ fn focused(rt: &mut Runtime<State>) -> Option<String> {
 }
 
 fn texts(rt: &Runtime<State>) -> Vec<String> {
-    rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect()
+    rt.elements()
+        .into_iter()
+        .filter(|e| !e.exiting)
+        .filter_map(|e| e.text)
+        .collect()
 }
 
 fn free_question() -> Value {
@@ -246,15 +319,35 @@ fn the_question_card_minimises_to_a_bar_and_resumes() {
     let mut rt = chat_at((1280.0, 800.0));
     ask(&mut rt, free_question());
     tap(&mut rt, "question-minimize-q-1");
-    assert!(present(&rt, "question-minimized"), "the card folds to its bar");
+    assert!(
+        present(&rt, "question-minimized"),
+        "the card folds to its bar"
+    );
     assert!(!present(&rt, "question-option-0"), "its rows are gone");
-    assert!(texts(&rt).iter().any(|t| t == "Which branch?"), "the bar keeps the question");
-    assert_eq!(focused(&mut rt).as_deref(), Some("question-resume-q-1"), "focus moves to Resume");
+    assert!(
+        texts(&rt).iter().any(|t| t == "Which branch?"),
+        "the bar keeps the question"
+    );
+    assert_eq!(
+        focused(&mut rt).as_deref(),
+        Some("question-resume-q-1"),
+        "focus moves to Resume"
+    );
     press(&mut rt, rune::Key::Text("1".into()));
-    assert!(rt.state.chat.reader.picks.of("q-1").is_empty(), "a minimised card takes no digit");
+    assert!(
+        rt.state.chat.reader.picks.of("q-1").is_empty(),
+        "a minimised card takes no digit"
+    );
     tap(&mut rt, "question-resume-q-1");
-    assert!(present(&rt, "question-option-0"), "Resume brings the rows back");
-    assert_eq!(focused(&mut rt).as_deref(), Some("question-minimize-q-1"), "focus moves back to minimise");
+    assert!(
+        present(&rt, "question-option-0"),
+        "Resume brings the rows back"
+    );
+    assert_eq!(
+        focused(&mut rt).as_deref(),
+        Some("question-minimize-q-1"),
+        "focus moves back to minimise"
+    );
 }
 
 #[test]
@@ -265,15 +358,38 @@ fn arrows_move_between_rows_and_the_digit_after_the_options_focuses_other() {
     tap(&mut rt, "question-option-0");
     assert_eq!(focused(&mut rt).as_deref(), Some("question-option-0"));
     route(&mut rt, Key::Down);
-    assert_eq!(focused(&mut rt).as_deref(), Some("question-option-1"), "Down moves to the next row");
+    assert_eq!(
+        focused(&mut rt).as_deref(),
+        Some("question-option-1"),
+        "Down moves to the next row"
+    );
     route(&mut rt, Key::Up);
-    assert_eq!(focused(&mut rt).as_deref(), Some("question-option-0"), "Up moves back");
+    assert_eq!(
+        focused(&mut rt).as_deref(),
+        Some("question-option-0"),
+        "Up moves back"
+    );
     route(&mut rt, Key::Text("3".into()));
-    assert_eq!(focused(&mut rt).as_deref(), Some("question-other-q-1"), "3 focuses Other");
-    assert_eq!(rt.state.chat.reader.picks.of("q-1"), ["main"], "and picks nothing more");
+    assert_eq!(
+        focused(&mut rt).as_deref(),
+        Some("question-other-q-1"),
+        "3 focuses Other"
+    );
+    assert_eq!(
+        rt.state.chat.reader.picks.of("q-1"),
+        ["main"],
+        "and picks nothing more"
+    );
     route(&mut rt, Key::Up);
-    assert_eq!(focused(&mut rt).as_deref(), Some("question-option-1"), "Up leaves Other for the last row");
-    assert!(texts(&rt).iter().any(|t| t == "1–3"), "the pick hint counts Other");
+    assert_eq!(
+        focused(&mut rt).as_deref(),
+        Some("question-option-1"),
+        "Up leaves Other for the last row"
+    );
+    assert!(
+        texts(&rt).iter().any(|t| t == "1–3"),
+        "the pick hint counts Other"
+    );
 }
 
 /// An orchestrated child's dispatch card in chat-1, its agent `child-codex` in a worktree.
@@ -305,10 +421,20 @@ fn a_childs_permission_request_names_the_sub_agent_and_its_worktree() {
     request["_onPermissionRequest"][0]["agentId"] = json!("child-codex");
     ask(&mut rt, request);
     let shown = texts(&rt);
-    assert!(shown.iter().any(|t| t == "Codex sub-agent wants to run"), "the card names the child: {shown:?}");
+    assert!(
+        shown.iter().any(|t| t == "Codex sub-agent wants to run"),
+        "the card names the child: {shown:?}"
+    );
     assert!(shown.iter().any(|t| t == " in its worktree."));
-    assert!(present(&rt, "permission-asking"), "the head shows the child's glyph and dispatch");
-    assert!(!shown.iter().any(|t| t == "The agent is waiting for permission to run"));
+    assert!(
+        present(&rt, "permission-asking"),
+        "the head shows the child's glyph and dispatch"
+    );
+    assert!(
+        !shown
+            .iter()
+            .any(|t| t == "The agent is waiting for permission to run")
+    );
 }
 
 #[test]
@@ -323,15 +449,30 @@ fn a_phone_ignores_a_tap_on_a_permission_in_its_first_400_ms() {
     // Pin the stamp to now, so the tap below lands in the window however slow the runner.
     let now = ui::chat::subagents::now_ms();
     rt.state.chat.reader.picks.stamp_shown(&[], now);
-    rt.state.chat.reader.picks.stamp_shown(&["perm-1".to_owned()], now);
+    rt.state
+        .chat
+        .reader
+        .picks
+        .stamp_shown(&["perm-1".to_owned()], now);
     tap(&mut rt, "permission-option-allow-once");
-    assert!(sent(&rt.state, WsRequestType::RespondPermission).is_empty(), "a tap as the prompt appears is ignored");
+    assert!(
+        sent(&rt.state, WsRequestType::RespondPermission).is_empty(),
+        "a tap as the prompt appears is ignored"
+    );
     // 500 ms on screen.
     let now = ui::chat::subagents::now_ms();
     rt.state.chat.reader.picks.stamp_shown(&[], now);
-    rt.state.chat.reader.picks.stamp_shown(&["perm-1".to_owned()], now - 500.0);
+    rt.state
+        .chat
+        .reader
+        .picks
+        .stamp_shown(&["perm-1".to_owned()], now - 500.0);
     tap(&mut rt, "permission-option-allow-once");
-    assert_eq!(sent(&rt.state, WsRequestType::RespondPermission).len(), 1, "a later tap answers");
+    assert_eq!(
+        sent(&rt.state, WsRequestType::RespondPermission).len(),
+        1,
+        "a later tap answers"
+    );
 }
 
 #[test]
@@ -343,7 +484,11 @@ fn the_tap_guard_is_phone_only() {
         true
     });
     tap(&mut rt, "permission-option-allow-once");
-    assert_eq!(sent(&rt.state, WsRequestType::RespondPermission).len(), 1, "desktop answers at once");
+    assert_eq!(
+        sent(&rt.state, WsRequestType::RespondPermission).len(),
+        1,
+        "desktop answers at once"
+    );
 }
 
 #[test]

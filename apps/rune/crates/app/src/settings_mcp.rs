@@ -10,7 +10,10 @@ use model::settings::mcp::{self as rules, Object, Tone};
 use rune::{El, TextEdit, col, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
-use ui::settings::{Heading, Layout, StatusTone, card, described, empty_state, filter, group, group_with_meta, letter_tile, section, status_word, toned_notice};
+use ui::settings::{
+    Heading, Layout, StatusTone, card, described, empty_state, filter, group, group_with_meta,
+    letter_tile, section, status_word, toned_notice,
+};
 use ui::type_::{mono, sans};
 use ui::{Button, ButtonSize, ButtonVariant, Switch};
 
@@ -42,12 +45,20 @@ impl Action {
     /// The toast a failed write shows.
     pub(crate) fn failure(&self) -> &'static str {
         match self {
-            Action::Delete(_) => "Could not delete the MCP server. Your previous settings were restored.",
+            Action::Delete(_) => {
+                "Could not delete the MCP server. Your previous settings were restored."
+            }
             Action::Restore => "Could not restore the MCP server. Add it again from JSON.",
-            Action::Toggle => "Could not update the MCP server. Your previous setting was restored.",
-            Action::Add(_) => "Could not save the MCP servers. Your previous settings were restored.",
+            Action::Toggle => {
+                "Could not update the MCP server. Your previous setting was restored."
+            }
+            Action::Add(_) => {
+                "Could not save the MCP servers. Your previous settings were restored."
+            }
             Action::Edit => "Could not save the MCP server. Your previous settings were restored.",
-            Action::Install => "Troupe couldn't save the server after you approved it. Start over to try again.",
+            Action::Install => {
+                "Troupe couldn't save the server after you approved it. Start over to try again."
+            }
         }
     }
 }
@@ -98,7 +109,10 @@ pub(crate) fn id_of(server: &Object) -> &str {
 }
 
 pub(crate) fn name_of(server: &Object) -> &str {
-    server.get("name").and_then(Value::as_str).unwrap_or_default()
+    server
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
 }
 
 pub(crate) fn enabled(server: &Object) -> bool {
@@ -115,16 +129,26 @@ impl State {
     }
 
     fn probe_status(&self, id: &str) -> Option<&str> {
-        self.chat.acp.mcp_probe_status.get(id).and_then(Value::as_str)
+        self.chat
+            .acp
+            .mcp_probe_status
+            .get(id)
+            .and_then(Value::as_str)
     }
 
     fn server_status(&self, server: &Object) -> rules::Status {
         let id = id_of(server);
-        rules::status(enabled(server), self.mcp_flag(&self.chat.acp.mcp_probing, id), self.probe_status(id))
+        rules::status(
+            enabled(server),
+            self.mcp_flag(&self.chat.acp.mcp_probing, id),
+            self.probe_status(id),
+        )
     }
 
     pub(crate) fn mcp_project(&self) -> String {
-        self.active_project().map(|p| p.id.clone()).unwrap_or_default()
+        self.active_project()
+            .map(|p| p.id.clone())
+            .unwrap_or_default()
     }
 
     fn mcp_page_open(&self) -> bool {
@@ -157,13 +181,22 @@ impl State {
         if !self.mcp_page_open() || !self.chat.acp.mcp_servers_loaded {
             return;
         }
-        let shape = self.mcp_servers().iter().map(id_of).collect::<Vec<_>>().join("|");
+        let shape = self
+            .mcp_servers()
+            .iter()
+            .map(id_of)
+            .collect::<Vec<_>>()
+            .join("|");
         if self.mcp_ui.probed.as_deref() == Some(shape.as_str()) {
             return;
         }
         self.mcp_ui.probed = Some(shape);
         let project = self.mcp_project();
-        let servers: Vec<(String, bool, bool)> = self.mcp_servers().iter().map(|s| (id_of(s).to_owned(), enabled(s), rules::is_remote(s))).collect();
+        let servers: Vec<(String, bool, bool)> = self
+            .mcp_servers()
+            .iter()
+            .map(|s| (id_of(s).to_owned(), enabled(s), rules::is_remote(s)))
+            .collect();
         for (id, on, remote) in servers {
             if on {
                 self.acp_step(Event::ProbeMcpServer(id.clone()));
@@ -188,17 +221,32 @@ impl State {
         match action {
             Action::Delete(server) => {
                 log::info!("[settings.McpServersSettings] MCP server deleted; undo offered");
-                self.undo_toast(&format!("Deleted {}", name_of(&server)), Undo::McpServer(server));
+                self.undo_toast(
+                    &format!("Deleted {}", name_of(&server)),
+                    Undo::McpServer(server),
+                );
             }
-            Action::Restore => log::info!("[settings.McpServersSettings] MCP server restored by undo"),
+            Action::Restore => {
+                log::info!("[settings.McpServersSettings] MCP server restored by undo")
+            }
             Action::Toggle => {}
             Action::Add(count) => {
                 let plural = if count == 1 { "" } else { "s" };
-                self.toasts.push(self.now, ui::overlay::ToastKind::Success, format!("Added {count} MCP server{plural}"), None);
+                self.toasts.push(
+                    self.now,
+                    ui::overlay::ToastKind::Success,
+                    format!("Added {count} MCP server{plural}"),
+                    None,
+                );
                 self.close_mcp_dialog();
             }
             Action::Edit => {
-                self.toasts.push(self.now, ui::overlay::ToastKind::Success, "MCP server updated", None);
+                self.toasts.push(
+                    self.now,
+                    ui::overlay::ToastKind::Success,
+                    "MCP server updated",
+                    None,
+                );
                 self.close_mcp_dialog();
             }
             Action::Install => self.install_saved(true),
@@ -211,15 +259,26 @@ impl State {
     }
 
     pub(crate) fn toggle_mcp_server(&mut self, id: &str, next: bool) {
-        log::info!("[settings.McpServersSettings] {} {id}", if next { "enable" } else { "disable" });
-        self.mcp_write(Action::Toggle, Event::SetMcpServerEnabled(id.to_owned(), json!(next)));
+        log::info!(
+            "[settings.McpServersSettings] {} {id}",
+            if next { "enable" } else { "disable" }
+        );
+        self.mcp_write(
+            Action::Toggle,
+            Event::SetMcpServerEnabled(id.to_owned(), json!(next)),
+        );
     }
 
     /// Remove: exactly the server the page shows, at once, with Undo once the write lands.
     pub(crate) fn remove_mcp_server(&mut self, id: &str) {
-        let Some(server) = self.mcp_server(id).cloned() else { return };
+        let Some(server) = self.mcp_server(id).cloned() else {
+            return;
+        };
         self.mcp_ui.detail = None;
-        self.mcp_write(Action::Delete(server), Event::DeleteMcpServer(id.to_owned()));
+        self.mcp_write(
+            Action::Delete(server),
+            Event::DeleteMcpServer(id.to_owned()),
+        );
     }
 
     fn open_mcp_detail(&mut self, id: &str) {
@@ -269,7 +328,20 @@ pub fn page(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
             "Add a stdio, HTTP, or SSE server, or install one from the catalog below. New agent chats can then use its tools.",
             Some(add()),
         );
-        return vec![section(t, "mcp-added", Heading { title: "Added", ..Heading::default() }, Layout::Stacked, vec![], vec![empty]), later];
+        return vec![
+            section(
+                t,
+                "mcp-added",
+                Heading {
+                    title: "Added",
+                    ..Heading::default()
+                },
+                Layout::Stacked,
+                vec![],
+                vec![empty],
+            ),
+            later,
+        ];
     }
     let on = servers.iter().filter(|s| enabled(s)).count();
     let plural = if servers.len() == 1 { "" } else { "s" };
@@ -282,7 +354,10 @@ pub fn page(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
     } else {
         2
     };
-    let cards: Vec<El> = servers.iter().map(|server| server_card(s, t, server)).collect();
+    let cards: Vec<El> = servers
+        .iter()
+        .map(|server| server_card(s, t, server))
+        .collect();
     let mut grid = col().key("mcp-grid").w_full().gap(12.0).items_stretch();
     let mut cards = cards.into_iter();
     let mut line = 0;
@@ -291,7 +366,11 @@ pub fn page(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
         if chunk.is_empty() {
             break;
         }
-        let mut r = row().key(format!("line-{line}")).w_full().gap(12.0).items_stretch();
+        let mut r = row()
+            .key(format!("line-{line}"))
+            .w_full()
+            .gap(12.0)
+            .items_stretch();
         let filled = chunk.len();
         for c in chunk {
             r = r.child(c.grow(1.0).min_w(0.0));
@@ -302,13 +381,35 @@ pub fn page(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
         grid = grid.child(r);
         line += 1;
     }
-    vec![section(t, "mcp-added", Heading { title: "Added", meta: &meta, ..Heading::default() }, Layout::Stacked, vec![add()], vec![grid]), later]
+    vec![
+        section(
+            t,
+            "mcp-added",
+            Heading {
+                title: "Added",
+                meta: &meta,
+                ..Heading::default()
+            },
+            Layout::Stacked,
+            vec![add()],
+            vec![grid],
+        ),
+        later,
+    ]
 }
 
 fn switch(t: &Tokens, server: &Object) -> El {
     let (id, on) = (id_of(server).to_owned(), enabled(server));
-    let label = format!("{} {}", if on { "Disable" } else { "Enable" }, name_of(server));
-    Switch::new(on).label(label).build(t).key("switch").on_press(move |s: &mut State| s.toggle_mcp_server(&id, !on))
+    let label = format!(
+        "{} {}",
+        if on { "Disable" } else { "Enable" },
+        name_of(server)
+    );
+    Switch::new(on)
+        .label(label)
+        .build(t)
+        .key("switch")
+        .on_press(move |s: &mut State| s.toggle_mcp_server(&id, !on))
 }
 
 /// `McpServerCard`.
@@ -331,27 +432,61 @@ fn server_card(s: &State, t: &'static Tokens, server: &Object) -> El {
         .role("button")
         .focusable(true)
         .on_press(move |s: &mut State| s.open_mcp_detail(&open));
-    let head = row().key("head").w_full().gap(10.0).items_center().child(letter_tile(t, name_of(server), 32.0)).child(name).child(switch(t, server));
-    let target = text(rules::target(server).to_owned()).font(mono(12.0, 400.0, 16.0)).color(c.secondary_foreground).wrap().min_h(32.0).max_lines(2).key("target");
-    let mut foot = row().key("foot").w_full().h(24.0).gap(8.0).items_center().child(status_word(t, "status", tone(status.tone), status.label, status.pending));
+    let head = row()
+        .key("head")
+        .w_full()
+        .gap(10.0)
+        .items_center()
+        .child(letter_tile(t, name_of(server), 32.0))
+        .child(name)
+        .child(switch(t, server));
+    let target = text(rules::target(server).to_owned())
+        .font(mono(12.0, 400.0, 16.0))
+        .color(c.secondary_foreground)
+        .wrap()
+        .min_h(32.0)
+        .max_lines(2)
+        .key("target");
+    let mut foot = row()
+        .key("foot")
+        .w_full()
+        .h(24.0)
+        .gap(8.0)
+        .items_center()
+        .child(status_word(
+            t,
+            "status",
+            tone(status.tone),
+            status.label,
+            status.pending,
+        ));
     if status.tone == Tone::Success
         && let Some(tools) = s.chat.acp.mcp_tools.get(&id).and_then(Value::as_array)
     {
-        foot = foot.child(text(format!("· {}", rules::tool_count(tools.len()))).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line());
+        foot = foot.child(
+            text(format!("· {}", rules::tool_count(tools.len())))
+                .font(sans(12.0, 400.0, 16.0))
+                .color(c.muted_foreground)
+                .single_line(),
+        );
     }
     foot = foot.child(rune::el().key("spacer").grow(1.0));
     if on && probe == Some("authRequired") {
         let connecting = s.mcp_flag(&s.chat.acp.mcp_oauth_connecting, &id);
         let target = id.clone();
         foot = foot.child(
-            Button::new(if connecting { "Connecting…" } else { "Connect" })
-                .variant(ButtonVariant::Secondary)
-                .size(ButtonSize::Xs)
-                .disabled(connecting)
-                .build(t)
-                .key("connect")
-                .h(24.0)
-                .on_press(move |s: &mut State| s.connect_mcp(&target)),
+            Button::new(if connecting {
+                "Connecting…"
+            } else {
+                "Connect"
+            })
+            .variant(ButtonVariant::Secondary)
+            .size(ButtonSize::Xs)
+            .disabled(connecting)
+            .build(t)
+            .key("connect")
+            .h(24.0)
+            .on_press(move |s: &mut State| s.connect_mcp(&target)),
         );
     }
     if on && probe == Some("disconnected") && !probing {
@@ -395,7 +530,12 @@ fn detail_row(t: &Tokens, key: &str, label: &str, value: El, action: Option<El>)
         .py(10.0)
         .gap(12.0)
         .items_center()
-        .child(text(label).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).w(96.0))
+        .child(
+            text(label)
+                .font(sans(12.0, 400.0, 16.0))
+                .color(c.muted_foreground)
+                .w(96.0),
+        )
         .child(value.min_w(0.0).grow(1.0));
     if let Some(action) = action {
         r = r.child(action);
@@ -421,24 +561,72 @@ fn detail(s: &State, t: &'static Tokens, server: &Object, phone: bool) -> Vec<El
         .focusable(true)
         .gap(6.0)
         .items_center()
-        .child(rune::icon(glyph("ArrowLeft"), 14.0).color(c.secondary_foreground).a11y_hidden())
-        .child(text("MCP servers").font(sans(12.0, 500.0, 16.0)).color(c.secondary_foreground))
+        .child(
+            rune::icon(glyph("ArrowLeft"), 14.0)
+                .color(c.secondary_foreground)
+                .a11y_hidden(),
+        )
+        .child(
+            text("MCP servers")
+                .font(sans(12.0, 500.0, 16.0))
+                .color(c.secondary_foreground),
+        )
         .on_press(|s: &mut State| s.mcp_ui.detail = None);
-    let word = if on && status.tone == Tone::Success { format!("{} · offered to new chats", status.label) } else { status.label.to_owned() };
+    let word = if on && status.tone == Tone::Success {
+        format!("{} · offered to new chats", status.label)
+    } else {
+        status.label.to_owned()
+    };
     let title = col()
         .key("title")
         .min_w(0.0)
         .grow(1.0)
-        .child(text(name_of(server).to_owned()).font(sans(20.0, 500.0, 28.0)).color(c.foreground).single_line().truncate().role("heading"))
-        .child(status_word(t, "status", tone(status.tone), &word, status.pending));
-    let mut top = col().key("mcp-detail-top").w_full().gap(16.0).items_stretch().child(back).child(
-        row().key("identity").w_full().gap(12.0).items_center().child(letter_tile(t, name_of(server), 40.0)).child(title).child(switch(t, server)),
-    );
-    if let Some(name) = server.get("catalog").and_then(|c| c.get("name")).and_then(Value::as_str) {
-        top = top.child(text(format!("From the catalog · {name}")).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
+        .child(
+            text(name_of(server).to_owned())
+                .font(sans(20.0, 500.0, 28.0))
+                .color(c.foreground)
+                .single_line()
+                .truncate()
+                .role("heading"),
+        )
+        .child(status_word(
+            t,
+            "status",
+            tone(status.tone),
+            &word,
+            status.pending,
+        ));
+    let mut top = col()
+        .key("mcp-detail-top")
+        .w_full()
+        .gap(16.0)
+        .items_stretch()
+        .child(back)
+        .child(
+            row()
+                .key("identity")
+                .w_full()
+                .gap(12.0)
+                .items_center()
+                .child(letter_tile(t, name_of(server), 40.0))
+                .child(title)
+                .child(switch(t, server)),
+        );
+    if let Some(name) = server
+        .get("catalog")
+        .and_then(|c| c.get("name"))
+        .and_then(Value::as_str)
+    {
+        top = top.child(
+            text(format!("From the catalog · {name}"))
+                .font(sans(12.0, 400.0, 16.0))
+                .color(c.muted_foreground),
+        );
     }
     let small = |label: &str, icon: Option<&str>| {
-        let mut b = Button::new(label.to_owned()).variant(ButtonVariant::Secondary).size(ButtonSize::Xs);
+        let mut b = Button::new(label.to_owned())
+            .variant(ButtonVariant::Secondary)
+            .size(ButtonSize::Xs);
         if let Some(icon) = icon {
             b = b.icon(glyph(icon));
         }
@@ -447,10 +635,21 @@ fn detail(s: &State, t: &'static Tokens, server: &Object, phone: bool) -> Vec<El
     let mut actions = Vec::new();
     if probe != Some("disconnected") {
         let target = id.clone();
-        actions.push(small("Test connection", Some("RefreshCw")).disabled(probing || !on).build(t).key("test").on_press(move |s: &mut State| s.acp_step(Event::ProbeMcpServer(target.clone()))));
+        actions.push(
+            small("Test connection", Some("RefreshCw"))
+                .disabled(probing || !on)
+                .build(t)
+                .key("test")
+                .on_press(move |s: &mut State| s.acp_step(Event::ProbeMcpServer(target.clone()))),
+        );
     }
     let target = id.clone();
-    actions.push(small("Edit", Some("Edit")).build(t).key("edit").on_press(move |s: &mut State| s.open_mcp_edit(&target)));
+    actions.push(
+        small("Edit", Some("Edit"))
+            .build(t)
+            .key("edit")
+            .on_press(move |s: &mut State| s.open_mcp_edit(&target)),
+    );
     let mut connection = Vec::new();
     if on && probe == Some("authRequired") {
         let target = id.clone();
@@ -460,13 +659,25 @@ fn detail(s: &State, t: &'static Tokens, server: &Object, phone: bool) -> Vec<El
                 .w_full()
                 .gap(8.0)
                 .items_start()
-                .child(toned_notice(t, "auth", ui::settings::Tone::Warning, "This server uses OAuth. Select Connect to sign in in your browser."))
+                .child(toned_notice(
+                    t,
+                    "auth",
+                    ui::settings::Tone::Warning,
+                    "This server uses OAuth. Select Connect to sign in in your browser.",
+                ))
                 .child(
-                    small(if connecting { "Connecting…" } else { "Connect" }, Some("ExternalLink"))
-                        .disabled(connecting)
-                        .build(t)
-                        .key("connect")
-                        .on_press(move |s: &mut State| s.connect_mcp(&target)),
+                    small(
+                        if connecting {
+                            "Connecting…"
+                        } else {
+                            "Connect"
+                        },
+                        Some("ExternalLink"),
+                    )
+                    .disabled(connecting)
+                    .build(t)
+                    .key("connect")
+                    .on_press(move |s: &mut State| s.connect_mcp(&target)),
                 ),
         );
     }
@@ -482,20 +693,44 @@ fn detail(s: &State, t: &'static Tokens, server: &Object, phone: bool) -> Vec<El
                 .w_full()
                 .gap(8.0)
                 .items_start()
-                .child(toned_notice(t, "unreachable-notice", ui::settings::Tone::Danger, &body))
+                .child(toned_notice(
+                    t,
+                    "unreachable-notice",
+                    ui::settings::Tone::Danger,
+                    &body,
+                ))
                 .child(
                     small("Try again", Some("RefreshCw"))
                         .disabled(probing)
                         .build(t)
                         .key("retry")
-                        .on_press(move |s: &mut State| s.acp_step(Event::ProbeMcpServer(target.clone()))),
+                        .on_press(move |s: &mut State| {
+                            s.acp_step(Event::ProbeMcpServer(target.clone()))
+                        }),
                 ),
         );
     }
-    let mono_value = |v: &str| text(v.to_owned()).font(mono(12.0, 400.0, 16.0)).color(c.foreground).wrap();
+    let mono_value = |v: &str| {
+        text(v.to_owned())
+            .font(mono(12.0, 400.0, 16.0))
+            .color(c.foreground)
+            .wrap()
+    };
     let mut rows = vec![
-        detail_row(t, "transport", "Transport", mono_value(rules::transport_of(server)), None),
-        detail_row(t, "target", if remote { "URL" } else { "Command" }, mono_value(rules::target(server)), None),
+        detail_row(
+            t,
+            "transport",
+            "Transport",
+            mono_value(rules::transport_of(server)),
+            None,
+        ),
+        detail_row(
+            t,
+            "target",
+            if remote { "URL" } else { "Command" },
+            mono_value(rules::target(server)),
+            None,
+        ),
     ];
     if remote {
         let configured = match rules::auth_of(server) {
@@ -520,7 +755,15 @@ fn detail(s: &State, t: &'static Tokens, server: &Object, phone: bool) -> Vec<El
                 .h(24.0)
                 .on_press(move |s: &mut State| s.disconnect_mcp(&target))
         });
-        rows.push(detail_row(t, "sign-in", "Sign-in", text(sign_in).font(sans(12.0, 400.0, 16.0)).color(c.foreground), disconnect));
+        rows.push(detail_row(
+            t,
+            "sign-in",
+            "Sign-in",
+            text(sign_in)
+                .font(sans(12.0, 400.0, 16.0))
+                .color(c.foreground),
+            disconnect,
+        ));
     }
     connection.push(card(t, "connection-card", rows));
     let target = id.clone();
@@ -539,8 +782,17 @@ fn detail(s: &State, t: &'static Tokens, server: &Object, phone: bool) -> Vec<El
                 .key("words")
                 .min_w(0.0)
                 .grow(1.0)
-                .child(text("Remove server").font(sans(12.0, 500.0, 16.0)).color(c.foreground))
-                .child(text("New chats stop offering its tools. You can undo it for a few seconds.").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap()),
+                .child(
+                    text("Remove server")
+                        .font(sans(12.0, 500.0, 16.0))
+                        .color(c.foreground),
+                )
+                .child(
+                    text("New chats stop offering its tools. You can undo it for a few seconds.")
+                        .font(sans(12.0, 400.0, 16.0))
+                        .color(c.muted_foreground)
+                        .wrap(),
+                ),
         )
         .child(
             Button::new("Remove")
@@ -553,15 +805,24 @@ fn detail(s: &State, t: &'static Tokens, server: &Object, phone: bool) -> Vec<El
         );
     // The server's header sits above Connection, so Connection draws its hairline.
     ui::settings::after_lead();
-    vec![col()
-        .key("mcp-server-detail")
-        .w_full()
-        .gap(if ui::settings::split() { 24.0 } else { 32.0 })
-        .items_stretch()
-        .child(top)
-        .child(group(t, "connection", "Connection", actions, connection))
-        .child(tools(s, t, server, phone))
-        .child(described(t, "mcp-remove", "Remove", "Stop offering this server's tools to new chats.", vec![], vec![remove]))]
+    vec![
+        col()
+            .key("mcp-server-detail")
+            .w_full()
+            .gap(if ui::settings::split() { 24.0 } else { 32.0 })
+            .items_stretch()
+            .child(top)
+            .child(group(t, "connection", "Connection", actions, connection))
+            .child(tools(s, t, server, phone))
+            .child(described(
+                t,
+                "mcp-remove",
+                "Remove",
+                "Stop offering this server's tools to new chats.",
+                vec![],
+                vec![remove],
+            )),
+    ]
 }
 
 /// `ToolsGroup`: the first five, a filter once there are more, and Show all.
@@ -573,7 +834,20 @@ fn tools(s: &State, t: &'static Tokens, server: &Object, phone: bool) -> El {
     let probe = s.probe_status(id);
     let list = s.chat.acp.mcp_tools.get(id).and_then(Value::as_array);
     let note = |body: String| {
-        row().key("tools-note").w_full().px(16.0).py(12.0).radius(8.0).fill(c.card).border(1.0, c.border).child(text(body).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap())
+        row()
+            .key("tools-note")
+            .w_full()
+            .px(16.0)
+            .py(12.0)
+            .radius(8.0)
+            .fill(c.card)
+            .border(1.0, c.border)
+            .child(
+                text(body)
+                    .font(sans(12.0, 400.0, 16.0))
+                    .color(c.muted_foreground)
+                    .wrap(),
+            )
     };
     let Some(list) = list.filter(|l| !l.is_empty()) else {
         let empty = if !on {
@@ -592,12 +866,25 @@ fn tools(s: &State, t: &'static Tokens, server: &Object, phone: bool) -> El {
         return group(t, "tools", "Tools", vec![], vec![note(empty.to_owned())]);
     };
     let query = s.mcp_ui.tools_filter.text.trim().to_lowercase();
-    let field = |tool: &Value, key: &str| tool.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
+    let field = |tool: &Value, key: &str| {
+        tool.get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
     let matching: Vec<&Value> = list
         .iter()
-        .filter(|tool| query.is_empty() || field(tool, "name").to_lowercase().contains(&query) || field(tool, "description").to_lowercase().contains(&query))
+        .filter(|tool| {
+            query.is_empty()
+                || field(tool, "name").to_lowercase().contains(&query)
+                || field(tool, "description").to_lowercase().contains(&query)
+        })
         .collect();
-    let shown = if s.mcp_ui.show_all_tools || !query.is_empty() { matching.len() } else { matching.len().min(FIRST_TOOLS) };
+    let shown = if s.mcp_ui.show_all_tools || !query.is_empty() {
+        matching.len()
+    } else {
+        matching.len().min(FIRST_TOOLS)
+    };
     let hidden = matching.len() - shown;
     let mut actions = Vec::new();
     if list.len() > FIRST_TOOLS {
@@ -617,7 +904,10 @@ fn tools(s: &State, t: &'static Tokens, server: &Object, phone: bool) -> El {
     }
     let mut content = Vec::new();
     if matching.is_empty() {
-        content.push(note(format!("No tools match \"{}\".", s.mcp_ui.tools_filter.text.trim())));
+        content.push(note(format!(
+            "No tools match \"{}\".",
+            s.mcp_ui.tools_filter.text.trim()
+        )));
     } else {
         let rows = matching[..shown]
             .iter()
@@ -630,10 +920,25 @@ fn tools(s: &State, t: &'static Tokens, server: &Object, phone: bool) -> El {
                     .py(10.0)
                     .gap(12.0)
                     .items_start()
-                    .child(text(field(tool, "name")).font(mono(12.0, 400.0, 16.0)).color(c.foreground).single_line().truncate().w(176.0));
+                    .child(
+                        text(field(tool, "name"))
+                            .font(mono(12.0, 400.0, 16.0))
+                            .color(c.foreground)
+                            .single_line()
+                            .truncate()
+                            .w(176.0),
+                    );
                 let description = field(tool, "description");
                 if !description.is_empty() {
-                    r = r.child(text(description).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0).grow(1.0));
+                    r = r.child(
+                        text(description)
+                            .font(sans(12.0, 400.0, 16.0))
+                            .color(c.muted_foreground)
+                            .single_line()
+                            .truncate()
+                            .min_w(0.0)
+                            .grow(1.0),
+                    );
                 }
                 r
             })
@@ -652,7 +957,14 @@ fn tools(s: &State, t: &'static Tokens, server: &Object, phone: bool) -> El {
             ),
         );
     }
-    group_with_meta(t, "tools", "Tools", &list.len().to_string(), actions, content)
+    group_with_meta(
+        t,
+        "tools",
+        "Tools",
+        &list.len().to_string(),
+        actions,
+        content,
+    )
 }
 
 #[cfg(test)]

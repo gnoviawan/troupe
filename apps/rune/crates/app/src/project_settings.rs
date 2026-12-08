@@ -32,13 +32,21 @@ impl EnvRow {
         let value = TextEdit::new(&var.value);
         Self {
             key: TextEdit::new(&var.key),
-            value: if var.is_secret == Some(true) { value.secure() } else { value },
+            value: if var.is_secret == Some(true) {
+                value.secure()
+            } else {
+                value
+            },
             is_secret: var.is_secret,
         }
     }
 
     fn var(&self) -> EnvVar {
-        EnvVar { key: self.key.text.clone(), value: self.value.text.clone(), is_secret: self.is_secret }
+        EnvVar {
+            key: self.key.text.clone(),
+            value: self.value.text.clone(),
+            is_secret: self.is_secret,
+        }
     }
 }
 
@@ -82,7 +90,13 @@ impl State {
     pub fn open_project_settings(&mut self, project: Option<&str>, page: Option<&str>) {
         let ui = &mut self.project_ui;
         ui.target = project.map(str::to_owned);
-        ui.page = page.and_then(|id| ui::settings::pages::PROJECT_PAGES.iter().find(|p| p.id == id)).map(|p| p.id);
+        ui.page = page
+            .and_then(|id| {
+                ui::settings::pages::PROJECT_PAGES
+                    .iter()
+                    .find(|p| p.id == id)
+            })
+            .map(|p| p.id);
         self.settings_ui.search = TextEdit::new("");
         self.settings_ui.target = None;
         // Directly, without `forget`: keep an open terminal rename as the drawer does on blur.
@@ -92,7 +106,11 @@ impl State {
             log::warn!("[project-settings] no project to open settings for");
             return;
         };
-        log::info!("[project-settings] open {} on {}", p.id, self.project_ui.page.unwrap_or("general"));
+        log::info!(
+            "[project-settings] open {} on {}",
+            p.id,
+            self.project_ui.page.unwrap_or("general")
+        );
         if self.project_ui.inited.as_deref() != Some(p.id.as_str()) {
             self.reset_project_form(&p);
         }
@@ -154,20 +172,27 @@ impl State {
     }
 
     pub(crate) fn project_dirty(&self) -> bool {
-        self.project_ui.inited.is_some() && (self.project_draft() != self.project_ui.base || self.project_accounts_dirty())
+        self.project_ui.inited.is_some()
+            && (self.project_draft() != self.project_ui.base || self.project_accounts_dirty())
     }
 
     /// The project the form's fields were loaded from, while it is listed and not archived.
     fn form_project(&self) -> Option<&Project> {
         let id = self.project_ui.inited.as_deref()?;
-        self.projects.store.projects.iter().find(|p| p.id == id && p.is_archived != Some(true))
+        self.projects
+            .store
+            .projects
+            .iter()
+            .find(|p| p.id == id && p.is_archived != Some(true))
     }
 
     /// `handleSave`: one `updateProject` with the normalized draft, which the form then shows.
     /// It goes to the project the form was loaded from, never to whichever is active now.
     pub(crate) fn save_project_settings(&mut self) {
         self.project_settings_check_target();
-        let Some(id) = self.form_project().map(|p| p.id.clone()) else { return };
+        let Some(id) = self.form_project().map(|p| p.id.clone()) else {
+            return;
+        };
         let updates = self.project_draft().updates();
         log::info!("[project-settings] save {id}");
         let env = updates.client.env_vars.clone().unwrap_or_default();
@@ -217,11 +242,17 @@ impl State {
         if !self.overlays.is_open(PROJECT) {
             return;
         }
-        let resolved = self.settings_project().filter(|p| p.is_archived != Some(true)).cloned();
+        let resolved = self
+            .settings_project()
+            .filter(|p| p.is_archived != Some(true))
+            .cloned();
         match resolved {
             Some(p) if self.project_ui.inited.as_deref() == Some(p.id.as_str()) => return,
             Some(p) if self.project_ui.target.is_none() => {
-                log::info!("[project-settings] the active project is now {}; the form follows it", p.id);
+                log::info!(
+                    "[project-settings] the active project is now {}; the form follows it",
+                    p.id
+                );
                 self.close(LEAVE);
                 self.select_close();
                 self.reset_project_form(&p);
@@ -237,7 +268,12 @@ impl State {
         self.close(LEAVE);
         self.select_close();
         self.close(PROJECT);
-        self.toasts.push(self.now, ToastKind::Info, "Project was removed, settings closed.", None);
+        self.toasts.push(
+            self.now,
+            ToastKind::Info,
+            "Project was removed, settings closed.",
+            None,
+        );
     }
 
     pub(crate) fn add_env_var(&mut self) {
@@ -277,21 +313,36 @@ impl State {
         if let Some(host) = &mut self.host {
             host.fetch(
                 format!("/fs/read?path={}", ui::composer::encode_query(&path)),
-                Fetch::ProjectEnv { request, project, root },
+                Fetch::ProjectEnv {
+                    request,
+                    project,
+                    root,
+                },
             );
         }
     }
 
     /// The `.env` read: dropped when another import, a reset, another project or a new root
     /// came since.
-    pub(crate) fn env_read(&mut self, (request, project, root): (u64, String, String), result: Result<Value, HttpError>) {
+    pub(crate) fn env_read(
+        &mut self,
+        (request, project, root): (u64, String, String),
+        result: Result<Value, HttpError>,
+    ) {
         let ui = &self.project_ui;
-        if request != ui.import_request || ui.inited.as_deref() != Some(project.as_str()) || ui.path.text.trim() != root {
+        if request != ui.import_request
+            || ui.inited.as_deref() != Some(project.as_str())
+            || ui.path.text.trim() != root
+        {
             log::info!("[project-settings] a stale .env read was dropped");
             return;
         }
         let content = match result {
-            Ok(v) => v.get("content").and_then(Value::as_str).unwrap_or_default().to_owned(),
+            Ok(v) => v
+                .get("content")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
             Err(e) => {
                 let message = match e {
                     HttpError::Refused { message, .. } => message,
@@ -303,7 +354,11 @@ impl State {
         };
         let existing: Vec<EnvVar> = self.project_ui.env.iter().map(EnvRow::var).collect();
         let done = project::import(&existing, &content);
-        log::info!("[project-settings] .env import: {} rows, warning {}", done.vars.as_ref().map_or(0, Vec::len), done.warning.is_some());
+        log::info!(
+            "[project-settings] .env import: {} rows, warning {}",
+            done.vars.as_ref().map_or(0, Vec::len),
+            done.warning.is_some()
+        );
         let ui = &mut self.project_ui;
         if let Some(vars) = done.vars {
             ui.env = vars.iter().map(EnvRow::of).collect();
@@ -315,7 +370,10 @@ impl State {
     /// D5: a git project that never listed directories gets them from `.gitignore`, once.
     fn autofill_symlinks(&mut self, p: &Project) {
         let empty = p.client.symlink_dirs.as_ref().is_none_or(Vec::is_empty);
-        if p.client.is_git_repo != Some(true) || !empty || self.project_ui.autofilled.as_deref() == Some(p.id.as_str()) {
+        if p.client.is_git_repo != Some(true)
+            || !empty
+            || self.project_ui.autofilled.as_deref() == Some(p.id.as_str())
+        {
             return;
         }
         self.read_gitignore(p, GitignoreRead::AutoFill);
@@ -338,12 +396,23 @@ impl State {
             command_id: None,
         };
         if let Some(host) = &mut self.host {
-            host.request(request, Fetch::Gitignore { project: p.id.clone(), why });
+            host.request(
+                request,
+                Fetch::Gitignore {
+                    project: p.id.clone(),
+                    why,
+                },
+            );
         }
     }
 
     /// `.gitignore`'s directories that exist: the first fill sets the list, Sync adds the new ones.
-    pub(crate) fn gitignore_parsed(&mut self, project: &str, why: GitignoreRead, result: Result<Value, HttpError>) {
+    pub(crate) fn gitignore_parsed(
+        &mut self,
+        project: &str,
+        why: GitignoreRead,
+        result: Result<Value, HttpError>,
+    ) {
         if why == GitignoreRead::Sync {
             self.project_ui.syncing = false;
         }
@@ -371,7 +440,12 @@ impl State {
                 }
             }
             GitignoreRead::Sync => {
-                let mut kept: Vec<String> = ui.dirs.iter().map(|d| d.text.clone()).filter(|d| !d.is_empty()).collect();
+                let mut kept: Vec<String> = ui
+                    .dirs
+                    .iter()
+                    .map(|d| d.text.clone())
+                    .filter(|d| !d.is_empty())
+                    .collect();
                 let new: Vec<String> = found.into_iter().filter(|d| !kept.contains(d)).collect();
                 if !new.is_empty() {
                     kept.extend(new);

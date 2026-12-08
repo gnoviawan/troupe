@@ -3,10 +3,10 @@
 //! window; Return or a press applies it to `settings/app` (`colorTheme`, `appearanceMode`);
 //! Escape, the ✕ or a press outside put the saved theme back.
 
-use ui::overlay::ModalSurface;
 use rune::{El, TextEdit, col, el, icon, row, text, text_input};
 use serde_json::Value;
 use theme::Tokens;
+use ui::overlay::ModalSurface;
 use ui::shell::COLLAPSED_RAIL;
 use ui::type_::sans;
 
@@ -358,6 +358,7 @@ impl State {
             Shared::Shortcuts => self.shortcuts_loaded(value),
             Shared::PinnedCommands => self.pinned_commands_loaded(value),
             Shared::AcpAgents => self.agents_loaded(value),
+            Shared::AcpAuthMethods => self.auth_methods_loaded(value, false),
         }
     }
 
@@ -372,6 +373,7 @@ impl State {
             Shared::Shortcuts => self.shortcuts_loaded(Some(value)),
             Shared::PinnedCommands => self.pinned_commands_changed(value),
             Shared::AcpAgents => self.agents_loaded(Some(value)),
+            Shared::AcpAuthMethods => self.auth_methods_loaded(Some(value), true),
         }
     }
 }

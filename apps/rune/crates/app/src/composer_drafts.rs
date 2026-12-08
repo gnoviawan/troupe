@@ -67,7 +67,11 @@ pub(crate) fn chat_draft_key(project_id: &str, session_id: &str) -> String {
 
 /// `PersistenceKeys.lastLaunchDraft`; the quick launcher's place files it under `__unassigned__`.
 pub(crate) fn launch_draft_key(project_id: &str) -> String {
-    let project = if project_id == crate::new_chat::QUICK { UNASSIGNED } else { project_id };
+    let project = if project_id == crate::new_chat::QUICK {
+        UNASSIGNED
+    } else {
+        project_id
+    };
     format!("last-launch-draft/{project}")
 }
 
@@ -107,7 +111,11 @@ fn step(saved: &mut Saved, text: &str, now: f64) -> Step {
             }
             saved.waiting = None;
             saved.stored = Some(text.to_owned());
-            if text.is_empty() { Step::Delete } else { Step::Write(text.to_owned()) }
+            if text.is_empty() {
+                Step::Delete
+            } else {
+                Step::Write(text.to_owned())
+            }
         }
         _ => {
             saved.waiting = Some((text.to_owned(), now + DEBOUNCE));
@@ -137,7 +145,9 @@ impl State {
     /// The host's list, else the session index (a launched chat's own row), says `session`
     /// is a quick chat.
     fn is_quick_chat(&self, session: &str) -> bool {
-        self.chats.get(session).is_some_and(model::chats::Chat::is_quick)
+        self.chats
+            .get(session)
+            .is_some_and(model::chats::Chat::is_quick)
             || self
                 .chat
                 .acp
@@ -151,7 +161,8 @@ impl State {
 
     /// The draft's text as React's composer value holds it: typed text, each pill as its token.
     fn draft_text(&self, host: &Host) -> Option<String> {
-        self.draft(host).map(|d| field::doc_of(&d.edit).display_text())
+        self.draft(host)
+            .map(|d| field::doc_of(&d.edit).display_text())
     }
 
     /// Reads the saved draft of every composer on screen once, then writes each change.
@@ -169,23 +180,40 @@ impl State {
                 }
                 _ => {}
             }
-            let Some(key) = self.draft_store_key(&host) else { continue };
+            let Some(key) = self.draft_store_key(&host) else {
+                continue;
+            };
             self.read_saved_draft(host, key);
         }
         let hosts: Vec<Host> = self.composer.saved.by_host.keys().cloned().collect();
         for host in hosts {
-            if self.composer.saved.by_host.get(&host).is_some_and(|s| s.held.is_some()) {
+            if self
+                .composer
+                .saved
+                .by_host
+                .get(&host)
+                .is_some_and(|s| s.held.is_some())
+            {
                 // Held text waits for the restart; a restart that ended here gives it back.
                 if !self.restart_locked(&host)
-                    && let Some(text) = self.composer.saved.by_host.get_mut(&host).and_then(|s| s.held.take())
+                    && let Some(text) = self
+                        .composer
+                        .saved
+                        .by_host
+                        .get_mut(&host)
+                        .and_then(|s| s.held.take())
                 {
                     self.restore_saved_text(&host, &text);
                 }
                 continue;
             }
             // A composer with no draft in memory has nothing to save; never delete for it.
-            let Some(text) = self.draft_text(&host) else { continue };
-            let Some(saved) = self.composer.saved.by_host.get_mut(&host) else { continue };
+            let Some(text) = self.draft_text(&host) else {
+                continue;
+            };
+            let Some(saved) = self.composer.saved.by_host.get_mut(&host) else {
+                continue;
+            };
             if saved.reading || saved.unread || saved.seeded {
                 continue;
             }
@@ -198,7 +226,9 @@ impl State {
                 }
                 continue;
             }
-            let Some(key) = saved.key.clone() else { continue };
+            let Some(key) = saved.key.clone() else {
+                continue;
+            };
             let action = step(saved, &text, now);
             if let Some((_, due)) = saved.waiting {
                 next = Some(next.map_or(due, |n| n.min(due)));
@@ -215,7 +245,11 @@ impl State {
                 }
                 Step::Delete => {
                     log::debug!("[composer] deleting an emptied draft");
-                    self.call(WsRequestType::StoreDelete, json!({ "key": device_key }), Pending::WriteDraft(host.clone()));
+                    self.call(
+                        WsRequestType::StoreDelete,
+                        json!({ "key": device_key }),
+                        Pending::WriteDraft(host.clone()),
+                    );
                 }
             }
         }
@@ -226,7 +260,11 @@ impl State {
         let reading = key.is_some();
         if let Some(key) = &key {
             let device_key = self.device_key(key);
-            self.call(WsRequestType::StoreRead, json!({ "key": device_key }), Pending::ReadDraft(host.clone()));
+            self.call(
+                WsRequestType::StoreRead,
+                json!({ "key": device_key }),
+                Pending::ReadDraft(host.clone()),
+            );
         }
         // A retried read keeps what the first one learnt: a message Edit's `seeded`, and an
         // edit made before it, so a clear or send in between still counts.
@@ -238,8 +276,14 @@ impl State {
 
     /// A draft's write or delete came back. A failure leaves the stored copy unknown, so the
     /// next poll saves the composer's text again (once the link is back, for a dropped one).
-    pub(crate) fn saved_draft_written(&mut self, host: Host, result: Result<Option<Value>, WsError>) {
-        let Some(saved) = self.composer.saved.by_host.get_mut(&host) else { return };
+    pub(crate) fn saved_draft_written(
+        &mut self,
+        host: Host,
+        result: Result<Option<Value>, WsError>,
+    ) {
+        let Some(saved) = self.composer.saved.by_host.get_mut(&host) else {
+            return;
+        };
         saved.in_flight = false;
         if let Err(e) = result {
             log::warn!("[composer] saving a draft failed: {}", e.code);
@@ -252,9 +296,19 @@ impl State {
     /// cleared or sent meanwhile is not brought back, and the stored copy is deleted.
     pub(crate) fn saved_draft_read(&mut self, host: Host, result: Result<Option<Value>, WsError>) {
         let locked = self.restart_locked(&host);
-        let Some(saved) = self.composer.saved.by_host.get_mut(&host).filter(|s| s.reading) else { return };
+        let Some(saved) = self
+            .composer
+            .saved
+            .by_host
+            .get_mut(&host)
+            .filter(|s| s.reading)
+        else {
+            return;
+        };
         let value = match result {
-            Ok(reply) => crate::sync::stored_value(reply).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default(),
+            Ok(reply) => crate::sync::stored_value(reply)
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .unwrap_or_default(),
             Err(e) => {
                 // Unknown store state: never write over it; read again while the composer shows.
                 log::warn!("[composer] reading a saved draft failed: {}", e.code);
@@ -270,7 +324,9 @@ impl State {
             return;
         }
         let touched = saved.touched;
-        let empty = self.draft(&host).is_none_or(|d| field::doc_of(&d.edit).is_blank() && d.edit.text.is_empty());
+        let empty = self
+            .draft(&host)
+            .is_none_or(|d| field::doc_of(&d.edit).is_blank() && d.edit.text.is_empty());
         if touched || !empty {
             // Typed text stays and is written over the stored copy; a draft cleared or sent
             // meanwhile deletes it (the next poll sees "" against the stored text).
@@ -296,11 +352,17 @@ impl State {
 
     /// Fills `host`'s composer with saved text, if it is still empty.
     pub(crate) fn restore_saved_text(&mut self, host: &Host, value: &str) {
-        if self.draft(host).is_some_and(|d| !field::doc_of(&d.edit).is_blank() || !d.edit.text.is_empty()) {
+        if self
+            .draft(host)
+            .is_some_and(|d| !field::doc_of(&d.edit).is_blank() || !d.edit.text.is_empty())
+        {
             log::info!("[composer] kept a composer that has text over a saved draft");
             return;
         }
-        log::info!("[composer] restored a saved draft ({} chars)", value.chars().count());
+        log::info!(
+            "[composer] restored a saved draft ({} chars)",
+            value.chars().count()
+        );
         let draft = self.draft_mut(host);
         draft.edit = field::edit_of(&ui::composer::parse_display(value));
         let end = draft.edit.text.len();
@@ -316,7 +378,13 @@ impl State {
     /// The user edited `host`'s composer (`composer_changed`): before its saved draft is
     /// read, that edit wins over the stored copy.
     pub(crate) fn composer_draft_edited(&mut self, host: &Host) {
-        if let Some(saved) = self.composer.saved.by_host.get_mut(host).filter(|s| s.reading || s.unread) {
+        if let Some(saved) = self
+            .composer
+            .saved
+            .by_host
+            .get_mut(host)
+            .filter(|s| s.reading || s.unread)
+        {
             saved.touched = true;
         }
     }
@@ -336,14 +404,17 @@ impl State {
             return true;
         }
         let root = self.root_of(host).unwrap_or_default();
-        let listed = self.composer.skills.contains_key(&root) && !self.composer.skills_loading.contains(&root);
+        let listed = self.composer.skills.contains_key(&root)
+            && !self.composer.skills_loading.contains(&root);
         if listed {
             return true;
         }
         let known = self.skill_paths(host);
         let unresolved = self.draft(host).is_some_and(|d| {
             field::doc_of(&d.edit).pills().any(|p| match p {
-                ui::composer::Pill::Skill { name, path } => path.is_empty() && !known.iter().any(|(n, p)| n == name && !p.is_empty()),
+                ui::composer::Pill::Skill { name, path } => {
+                    path.is_empty() && !known.iter().any(|(n, p)| n == name && !p.is_empty())
+                }
                 _ => false,
             })
         });
@@ -352,7 +423,12 @@ impl State {
         }
         self.fetch_skills_for(root);
         log::info!("[composer] send waits for the skills list");
-        self.toasts.push(self.now, ui::overlay::ToastKind::Message, "Skills are still loading", Some("Try again in a moment"));
+        self.toasts.push(
+            self.now,
+            ui::overlay::ToastKind::Message,
+            "Skills are still loading",
+            Some("Try again in a moment"),
+        );
         false
     }
 }

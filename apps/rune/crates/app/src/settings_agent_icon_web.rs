@@ -13,12 +13,22 @@ const INPUT_ID: &str = "troupe-agent-icon-input";
 /// Open the browser picker; false when the document cannot host the input. One listener hears
 /// `change` and `cancel`, and whichever arrives first removes the input.
 pub fn pick_icon(inbox: IconInbox, wake: rune::Waker) -> bool {
-    let Some(document) = web_sys::window().and_then(|w| w.document()) else { return false };
-    let Some(body) = document.body() else { return false };
+    let Some(document) = web_sys::window().and_then(|w| w.document()) else {
+        return false;
+    };
+    let Some(body) = document.body() else {
+        return false;
+    };
     if let Some(stale) = document.get_element_by_id(INPUT_ID) {
         stale.remove();
     }
-    let Some(input) = document.create_element("input").ok().and_then(|e| e.dyn_into::<HtmlInputElement>().ok()) else { return false };
+    let Some(input) = document
+        .create_element("input")
+        .ok()
+        .and_then(|e| e.dyn_into::<HtmlInputElement>().ok())
+    else {
+        return false;
+    };
     input.set_id(INPUT_ID);
     input.set_type("file");
     input.set_accept(".svg,image/svg+xml");
@@ -34,8 +44,13 @@ pub fn pick_icon(inbox: IconInbox, wake: rune::Waker) -> bool {
     let own = listener.clone();
     let mut answer = Some((inbox, wake));
     let on_answer = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
-        let Some((inbox, wake)) = answer.take() else { return };
-        let file = (event.type_() == "change").then(|| picked.files()).flatten().and_then(|files| files.get(0));
+        let Some((inbox, wake)) = answer.take() else {
+            return;
+        };
+        let file = (event.type_() == "change")
+            .then(|| picked.files())
+            .flatten()
+            .and_then(|files| files.get(0));
         if let Some(callback) = own.borrow().as_ref() {
             let f = callback.as_ref().unchecked_ref();
             let _ = picked.remove_event_listener_with_callback("change", f);
@@ -49,7 +64,9 @@ pub fn pick_icon(inbox: IconInbox, wake: rune::Waker) -> bool {
         if let Some(file) = file {
             wasm_bindgen_futures::spawn_local(async move {
                 let result = match wasm_bindgen_futures::JsFuture::from(file.text()).await {
-                    Ok(text) => text.as_string().ok_or_else(|| "Failed to read the file.".to_owned()),
+                    Ok(text) => text
+                        .as_string()
+                        .ok_or_else(|| "Failed to read the file.".to_owned()),
                     Err(_) => Err("Failed to read the file.".to_owned()),
                 };
                 inbox.borrow_mut().push(result);

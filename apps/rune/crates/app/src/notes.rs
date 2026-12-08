@@ -45,11 +45,15 @@ pub struct NotesUi {
 
 impl NotesUi {
     pub fn draft_mut(&mut self, chat: &str) -> &mut TextEdit {
-        self.drafts.entry(chat.to_owned()).or_insert_with(|| TextEdit::new(""))
+        self.drafts
+            .entry(chat.to_owned())
+            .or_insert_with(|| TextEdit::new(""))
     }
 
     pub fn edit_mut(&mut self, note: &ThreadNote) -> &mut TextEdit {
-        self.edits.entry(note.id.clone()).or_insert_with(|| TextEdit::new(&note.comment))
+        self.edits
+            .entry(note.id.clone())
+            .or_insert_with(|| TextEdit::new(&note.comment))
     }
 
     pub fn is_unreadable(&self, chat: &str) -> bool {
@@ -74,7 +78,9 @@ impl State {
     /// `pruneNoteTokens` drops the pill (`use-chat-composer.ts` buildPromptParts). The read is
     /// retried (as React's next `hydrateThreadNotes` does) so a later send can resolve it.
     pub(crate) fn notes_ready_for(&mut self, chat: &str, token_text: &str) -> bool {
-        if !token_text.contains(ui::composer::doc::NOTE_START) || self.chat.notes.read.contains(chat) {
+        if !token_text.contains(ui::composer::doc::NOTE_START)
+            || self.chat.notes.read.contains(chat)
+        {
             return true;
         }
         if self.chat.notes.unreadable.contains(chat) {
@@ -84,7 +90,12 @@ impl State {
         }
         self.ensure_notes(chat);
         log::info!("[notes] send waits for the note record");
-        self.toasts.push(self.now, ToastKind::Message, "Notes are still loading", Some("Try again in a moment"));
+        self.toasts.push(
+            self.now,
+            ToastKind::Message,
+            "Notes are still loading",
+            Some("Try again in a moment"),
+        );
         false
     }
 
@@ -106,7 +117,11 @@ impl State {
         }
         self.chat.notes.reading.insert(chat.to_owned());
         let key = self.device_key(&format!("thread-notes/{chat}"));
-        self.call(WsRequestType::StoreRead, json!({ "key": key }), Pending::ReadNotes(chat.to_owned()));
+        self.call(
+            WsRequestType::StoreRead,
+            json!({ "key": key }),
+            Pending::ReadNotes(chat.to_owned()),
+        );
     }
 
     pub(crate) fn notes_tick(&mut self) {
@@ -123,17 +138,26 @@ impl State {
             self.ensure_notes(&chat);
             // `useNoteSources`: re-anchor an excerpt when its exact text shows under another
             // message id (a compacted or resent source), but never prove absence from a window.
-            let messages = self.chat.acp.messages.get(&chat).map_or(&[][..], Vec::as_slice);
+            let messages = self
+                .chat
+                .acp
+                .messages
+                .get(&chat)
+                .map_or(&[][..], Vec::as_slice);
             let complete = self.chat.acp.history_complete(&chat);
             let reanchors: Vec<(String, String)> = self
                 .notes_of(&chat)
                 .iter()
-                .filter_map(|note| match notes::resolve_source(note, messages, complete) {
-                    notes::NoteSource::Live { message_id } if note.source_message_id.as_deref() != Some(&message_id) => {
-                        Some((note.id.clone(), message_id))
-                    }
-                    _ => None,
-                })
+                .filter_map(
+                    |note| match notes::resolve_source(note, messages, complete) {
+                        notes::NoteSource::Live { message_id }
+                            if note.source_message_id.as_deref() != Some(&message_id) =>
+                        {
+                            Some((note.id.clone(), message_id))
+                        }
+                        _ => None,
+                    },
+                )
                 .collect();
             for (note_id, message_id) in reanchors {
                 self.mutate_notes(&chat, |list| {
@@ -146,12 +170,15 @@ impl State {
             // draft was written leave its composer (with their labels, not just on the wire).
             if self.chat.notes.read.contains(&chat) {
                 let host = crate::composer::Host::Chat(chat.clone());
-                let live: BTreeSet<String> = self.notes_of(&chat).iter().map(|n| n.id.clone()).collect();
+                let live: BTreeSet<String> =
+                    self.notes_of(&chat).iter().map(|n| n.id.clone()).collect();
                 if let Some(draft) = self.composer.drafts.get_mut(&host) {
                     let mut doc = ui::composer::field::doc_of(&draft.edit);
                     let before = doc.parts.len();
                     doc.parts.retain(|part| match part {
-                        ui::composer::doc::Part::Pill(ui::composer::Pill::Note { note_id, .. }) => live.contains(note_id),
+                        ui::composer::doc::Part::Pill(ui::composer::Pill::Note {
+                            note_id, ..
+                        }) => live.contains(note_id),
                         _ => true,
                     });
                     if doc.parts.len() != before {
@@ -162,7 +189,11 @@ impl State {
         }
     }
 
-    pub(crate) fn notes_loaded(&mut self, chat: String, result: Result<Option<Value>, troupe_protocol::ws::WsError>) {
+    pub(crate) fn notes_loaded(
+        &mut self,
+        chat: String,
+        result: Result<Option<Value>, troupe_protocol::ws::WsError>,
+    ) {
         self.chat.notes.reading.remove(&chat);
         match result {
             Ok(reply) => {
@@ -173,7 +204,14 @@ impl State {
                 let had_live = !live.is_empty();
                 let live_ids: BTreeSet<String> = live.iter().map(|n| n.id.clone()).collect();
                 let merged = notes::retain_newest(
-                    &[live, persisted.into_iter().filter(|n| !live_ids.contains(&n.id)).collect()].concat(),
+                    &[
+                        live,
+                        persisted
+                            .into_iter()
+                            .filter(|n| !live_ids.contains(&n.id))
+                            .collect(),
+                    ]
+                    .concat(),
                     notes::MAX_NOTES_PER_CHAT,
                 );
                 self.chat.notes.by_chat.insert(chat.clone(), merged);
@@ -196,13 +234,23 @@ impl State {
         if self.chat.notes.unreadable.contains(chat) || !self.chat.notes.read.contains(chat) {
             return;
         }
-        let Some(notes) = self.chat.notes.by_chat.get(chat).cloned() else { return };
+        let Some(notes) = self.chat.notes.by_chat.get(chat).cloned() else {
+            return;
+        };
         let value = json!({ "version": 1, "notes": notes });
         self.chat.notes.writing.insert(chat.to_owned());
-        self.write(&format!("thread-notes/{chat}"), value, Pending::WriteNotes(chat.to_owned()));
+        self.write(
+            &format!("thread-notes/{chat}"),
+            value,
+            Pending::WriteNotes(chat.to_owned()),
+        );
     }
 
-    pub(crate) fn notes_written(&mut self, chat: String, result: Result<Option<Value>, troupe_protocol::ws::WsError>) {
+    pub(crate) fn notes_written(
+        &mut self,
+        chat: String,
+        result: Result<Option<Value>, troupe_protocol::ws::WsError>,
+    ) {
         self.chat.notes.writing.remove(&chat);
         if let Err(e) = result {
             log::warn!("[notes] writing {chat} failed: {}: {}", e.code, e.message);
@@ -214,7 +262,10 @@ impl State {
     /// must not be overwritten, so callers keep the user's input.
     fn mutate_notes(&mut self, chat: &str, mutate: impl FnOnce(&mut Vec<ThreadNote>)) -> bool {
         if self.chat.notes.unreadable.contains(chat) {
-            self.toast_error("Notes unavailable", "This note record could not be read, so Rune will not overwrite it.");
+            self.toast_error(
+                "Notes unavailable",
+                "This note record could not be read, so Rune will not overwrite it.",
+            );
             // React's `update` calls `hydrateThreadNotes`, which reads again after a failure.
             self.retry_notes(chat);
             return false;
@@ -230,7 +281,14 @@ impl State {
 
     /// Quick-add's Enter: one freeform note, neutral, newest on top.
     pub(crate) fn submit_note(&mut self, chat: &str) {
-        let text = self.chat.notes.draft_mut(chat).text.clone().replace("\r\n", "\n").replace('\r', "\n");
+        let text = self
+            .chat
+            .notes
+            .draft_mut(chat)
+            .text
+            .clone()
+            .replace("\r\n", "\n")
+            .replace('\r', "\n");
         if !notes::valid_comment(&text) {
             return;
         }
@@ -247,7 +305,10 @@ impl State {
         };
         log::info!("[notes] freeform note added");
         if self.mutate_notes(chat, |list| list.insert(0, note)) {
-            self.chat.notes.drafts.insert(chat.to_owned(), TextEdit::new(""));
+            self.chat
+                .notes
+                .drafts
+                .insert(chat.to_owned(), TextEdit::new(""));
         }
     }
 
@@ -267,7 +328,9 @@ impl State {
     /// [`Self::save_selection_note`] at `index` among the chat's notes: where a drag onto the
     /// Notes panel dropped it (`addExcerptNote(…, index)`).
     pub(crate) fn save_selection_note_at(&mut self, index: usize, tx: &mut rune::Tx) -> Saved {
-        let Some(held) = self.chat.selection.held.clone() else { return Saved::Nothing };
+        let Some(held) = self.chat.selection.held.clone() else {
+            return Saved::Nothing;
+        };
         if !self.keeps_notes(&held.session) {
             return Saved::Nothing;
         }
@@ -276,7 +339,13 @@ impl State {
             return Saved::Nothing;
         }
         let is_code = held.context.language.is_some();
-        if !self.insert_excerpt_note(&held.session, &held.context.text, is_code, held.source.as_ref(), index) {
+        if !self.insert_excerpt_note(
+            &held.session,
+            &held.context.text,
+            is_code,
+            held.source.as_ref(),
+            index,
+        ) {
             return Saved::Refused;
         }
         self.chat.selection.drop_held();
@@ -287,9 +356,20 @@ impl State {
     }
 
     /// The actions sheet's Save to Notes: the whole message as an excerpt (`messageExcerpt`).
-    pub(crate) fn save_message_note(&mut self, session: &str, text: &str, is_code: bool, source: Option<&ui::chat::SelectionSource>) {
+    pub(crate) fn save_message_note(
+        &mut self,
+        session: &str,
+        text: &str,
+        is_code: bool,
+        source: Option<&ui::chat::SelectionSource>,
+    ) {
         if text.trim().is_empty() {
-            self.toasts.push(self.now, ToastKind::Error, "Could not save this message to Notes.", None);
+            self.toasts.push(
+                self.now,
+                ToastKind::Error,
+                "Could not save this message to Notes.",
+                None,
+            );
             return;
         }
         log::info!("[notes] message saved from its actions sheet");
@@ -300,14 +380,24 @@ impl State {
 
     /// One excerpt note at `index` (clamped) in `session`'s notes; false when the record
     /// refused the write.
-    fn insert_excerpt_note(&mut self, session: &str, excerpt: &str, is_code: bool, source: Option<&ui::chat::SelectionSource>, index: usize) -> bool {
+    fn insert_excerpt_note(
+        &mut self,
+        session: &str,
+        excerpt: &str,
+        is_code: bool,
+        source: Option<&ui::chat::SelectionSource>,
+        index: usize,
+    ) -> bool {
         let now = crate::ids::now_ms();
         let note = ThreadNote {
             id: crate::ids::uuid(),
             chat_id: session.to_owned(),
             kind: NoteKind::Excerpt,
             color: notes::next_excerpt_color(self.notes_of(session)),
-            excerpt: Some(notes::clamp_text(&excerpt.replace("\r\n", "\n").replace('\r', "\n"), notes::MAX_EXCERPT_CHARS)),
+            excerpt: Some(notes::clamp_text(
+                &excerpt.replace("\r\n", "\n").replace('\r', "\n"),
+                notes::MAX_EXCERPT_CHARS,
+            )),
             is_code,
             comment: String::new(),
             created_at: now,
@@ -317,7 +407,10 @@ impl State {
             source_author: source.map(|s| s.label.clone()),
             ..ThreadNote::default()
         };
-        log::info!("[notes] excerpt note added ({} chars)", note.excerpt.as_deref().unwrap_or("").chars().count());
+        log::info!(
+            "[notes] excerpt note added ({} chars)",
+            note.excerpt.as_deref().unwrap_or("").chars().count()
+        );
         self.mutate_notes(session, |list| {
             let at = index.min(list.len());
             list.insert(at, note);
@@ -342,7 +435,9 @@ impl State {
             if let Some(old) = self.chat.notes.saved_toast.take() {
                 self.toasts.dismiss(old);
             }
-            let toast = self.toasts.push(self.now, ToastKind::Message, "Saved to Notes", None);
+            let toast = self
+                .toasts
+                .push(self.now, ToastKind::Message, "Saved to Notes", None);
             self.toasts.lasts(toast, 2.0, self.now);
             self.chat.notes.saved_toast = Some(toast);
         } else {
@@ -377,7 +472,9 @@ impl State {
     }
 
     pub(crate) fn note_save_edit(&mut self, chat: &str, note_id: &str) {
-        let Some(edit) = self.chat.notes.edits.get(note_id) else { return };
+        let Some(edit) = self.chat.notes.edits.get(note_id) else {
+            return;
+        };
         let text = edit.text.clone().replace("\r\n", "\n").replace('\r', "\n");
         let now = crate::ids::now_ms();
         let saved = self.mutate_notes(chat, |list| {
@@ -392,24 +489,45 @@ impl State {
     }
 
     pub(crate) fn note_delete(&mut self, chat: &str, note_id: &str) {
-        let Some((at, note)) = self.notes_of(chat).iter().enumerate().find_map(|(i, n)| (n.id == note_id).then(|| (i, n.clone()))) else { return };
+        let Some((at, note)) = self
+            .notes_of(chat)
+            .iter()
+            .enumerate()
+            .find_map(|(i, n)| (n.id == note_id).then(|| (i, n.clone())))
+        else {
+            return;
+        };
         log::info!("[notes] note deleted");
         if !self.mutate_notes(chat, |list| list.retain(|n| n.id != note_id)) {
             return;
         }
-        let toast = self.toasts.push(self.now, ToastKind::Message, "Note deleted", Some("Undo is available for a few seconds"));
+        let toast = self.toasts.push(
+            self.now,
+            ToastKind::Message,
+            "Note deleted",
+            Some("Undo is available for a few seconds"),
+        );
         self.toasts.action(toast, "Undo");
         self.toasts.lasts(toast, UNDO_SECONDS, self.now);
-        self.chat.notes.deleted.insert(toast, (chat.to_owned(), note, at));
+        self.chat
+            .notes
+            .deleted
+            .insert(toast, (chat.to_owned(), note, at));
     }
 
     pub(crate) fn run_note_undo(&mut self, toast: u64) {
-        let Some((chat, note, at)) = self.chat.notes.deleted.remove(&toast) else { return };
+        let Some((chat, note, at)) = self.chat.notes.deleted.remove(&toast) else {
+            return;
+        };
         self.mutate_notes(&chat, |list| {
             if !list.iter().any(|n| n.id == note.id) {
                 // At the cap, make room by the oldest other note, so retention keeps this one.
                 if list.len() >= notes::MAX_NOTES_PER_CHAT
-                    && let Some(oldest) = list.iter().enumerate().min_by(|a, b| a.1.created_at.total_cmp(&b.1.created_at)).map(|(i, _)| i)
+                    && let Some(oldest) = list
+                        .iter()
+                        .enumerate()
+                        .min_by(|a, b| a.1.created_at.total_cmp(&b.1.created_at))
+                        .map(|(i, _)| i)
                 {
                     list.remove(oldest);
                 }
@@ -421,18 +539,33 @@ impl State {
 
     /// Inserts a note mention pill into its chat's composer (`requestMention`).
     pub(crate) fn mention_note(&mut self, chat: &str, note_id: &str, tx: &mut rune::Tx) {
-        let Some(note) = notes::find_note(self.notes_of(chat), note_id) else { return };
-        let pill = ui::composer::Pill::Note { title: notes::note_title(note), note_id: note.id.clone() };
+        let Some(note) = notes::find_note(self.notes_of(chat), note_id) else {
+            return;
+        };
+        let pill = ui::composer::Pill::Note {
+            title: notes::note_title(note),
+            note_id: note.id.clone(),
+        };
         let host = crate::composer::Host::Chat(chat.to_owned());
         ui::composer::field::insert_pill_at_caret(&mut self.draft_mut(&host).edit, &pill);
+        // A pill is an edit. Skip this and a history browse stays armed, so Undo
+        // back to the recalled prompt brings the browse back (#2471).
+        self.composer_changed(&host);
         tx.focus(format!("{}-field", host.key()), true);
     }
 
     /// Clicking a note well (`jumpToNote`): centre a loaded source now, else page older
     /// history in chunks of 100, up to 20 pages for one click.
     pub(crate) fn note_jump(&mut self, chat: &str, note_id: &str, _tx: &mut rune::Tx) {
-        let Some(note) = notes::find_note(self.notes_of(chat), note_id).cloned() else { return };
-        let messages = self.chat.acp.messages.get(chat).map_or(&[][..], Vec::as_slice);
+        let Some(note) = notes::find_note(self.notes_of(chat), note_id).cloned() else {
+            return;
+        };
+        let messages = self
+            .chat
+            .acp
+            .messages
+            .get(chat)
+            .map_or(&[][..], Vec::as_slice);
         let complete = self.chat.acp.history_complete(chat);
         match notes::resolve_source(&note, messages, complete) {
             notes::NoteSource::Live { message_id } => {
@@ -488,12 +621,24 @@ impl State {
             self.chat.notes.jump = None;
             return true;
         }
-        let Some((chat, target, attempt, note_id)) = self.chat.notes.jump.clone() else { return changed };
+        let Some((chat, target, attempt, note_id)) = self.chat.notes.jump.clone() else {
+            return changed;
+        };
         if self.chat.acp.loading_older(&chat) {
             return changed;
         }
-        if self.chat.acp.messages.get(&chat).is_some_and(|ms| ms.iter().any(|m| m.id == target)) {
-            let color = self.notes_of(&chat).iter().find(|n| n.id == note_id).map_or(NoteColor::Neutral, |n| n.color);
+        if self
+            .chat
+            .acp
+            .messages
+            .get(&chat)
+            .is_some_and(|ms| ms.iter().any(|m| m.id == target))
+        {
+            let color = self
+                .notes_of(&chat)
+                .iter()
+                .find(|n| n.id == note_id)
+                .map_or(NoteColor::Neutral, |n| n.color);
             self.chat.notes.jump_ready = Some((chat, target, color));
             return true;
         }
@@ -519,7 +664,10 @@ impl State {
 
     /// `openNotesTab`: Notes in the right panel of `project`, keeping focus where it is.
     pub(crate) fn open_notes_panel(&mut self, project: String) {
-        self.layout_step(model::shell_layout::Event::SetLastColumnTab(project, json!(model::shell_layout::Tab::Notes)));
+        self.layout_step(model::shell_layout::Event::SetLastColumnTab(
+            project,
+            json!(model::shell_layout::Tab::Notes),
+        ));
         self.layout_step(model::shell_layout::Event::SetSidePanelVisible(json!(true)));
     }
 }

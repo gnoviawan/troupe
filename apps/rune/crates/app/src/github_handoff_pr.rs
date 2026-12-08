@@ -40,7 +40,14 @@ pub struct PrStep {
 
 impl PrStep {
     pub fn new(work: PrWork, detail: ItemDetail, at: ItemRef) -> PrStep {
-        PrStep { work, detail, at, checkout: None, logs: HashMap::new(), waiting: 0 }
+        PrStep {
+            work,
+            detail,
+            at,
+            checkout: None,
+            logs: HashMap::new(),
+            waiting: 0,
+        }
     }
 }
 
@@ -68,15 +75,32 @@ fn reason(e: &HttpError) -> (String, String) {
     match e {
         HttpError::Refused { code, message, .. } => (code.clone(), message.clone()),
         HttpError::Network(detail) => ("NETWORK_ERROR".into(), detail.clone()),
-        HttpError::InProgress => ("COMMAND_IN_PROGRESS".into(), "the command is still running".into()),
+        HttpError::InProgress => (
+            "COMMAND_IN_PROGRESS".into(),
+            "the command is still running".into(),
+        ),
     }
 }
 
 impl State {
     /// The item's checks when they are of its current head (`checksStale` is false).
     pub(crate) fn github_current_checks(&self, at: &ItemRef) -> Option<ChecksResult> {
-        let head = self.github.cache.item(at)?.data.as_ref()?.pr.as_ref()?.head_sha.clone();
-        self.github.cache.item_checks(at)?.data.clone().filter(|c| c.head_sha == head)
+        let head = self
+            .github
+            .cache
+            .item(at)?
+            .data
+            .as_ref()?
+            .pr
+            .as_ref()?
+            .head_sha
+            .clone();
+        self.github
+            .cache
+            .item_checks(at)?
+            .data
+            .clone()
+            .filter(|c| c.head_sha == head)
     }
 
     /// The unresolved review threads of `at`'s PR.
@@ -86,14 +110,27 @@ impl State {
             .item(at)
             .and_then(|r| r.data.as_ref())
             .and_then(|d| d.pr.as_ref())
-            .map(|pr| pr.review_threads.iter().filter(|t| !t.is_resolved).cloned().collect())
+            .map(|pr| {
+                pr.review_threads
+                    .iter()
+                    .filter(|t| !t.is_resolved)
+                    .cloned()
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
     /// Resolve comments: the picker opens with every unresolved thread on.
     pub(crate) fn github_open_resolve(&mut self, at: &ItemRef) {
-        let selected = self.github_unresolved_threads(at).into_iter().map(|t| t.id).collect();
-        self.github.handoff.resolve = Some(ResolvePick { at: at.clone(), selected });
+        let selected = self
+            .github_unresolved_threads(at)
+            .into_iter()
+            .map(|t| t.id)
+            .collect();
+        self.github.handoff.resolve = Some(ResolvePick {
+            at: at.clone(),
+            selected,
+        });
         self.overlays.open(RESOLVE_DIALOG);
     }
 
@@ -112,20 +149,31 @@ impl State {
 
     /// The picker's Hand off: only the chosen threads go.
     pub(crate) fn github_confirm_resolve(&mut self) {
-        let Some(pick) = self.github.handoff.resolve.clone() else { return };
+        let Some(pick) = self.github.handoff.resolve.clone() else {
+            return;
+        };
         self.github_close_resolve();
-        let threads: Vec<ReviewThread> =
-            self.github_unresolved_threads(&pick.at).into_iter().filter(|t| pick.selected.contains(&t.id)).collect();
+        let threads: Vec<ReviewThread> = self
+            .github_unresolved_threads(&pick.at)
+            .into_iter()
+            .filter(|t| pick.selected.contains(&t.id))
+            .collect();
         if threads.is_empty() {
             return;
         }
-        self.github_handoff_with(&pick.at, Action::ResolveComments, Some(PrWork::Resolve(threads)));
+        self.github_handoff_with(
+            &pick.at,
+            Action::ResolveComments,
+            Some(PrWork::Resolve(threads)),
+        );
     }
 
     /// The launch's checkout is ready: a PR step runs first, anything else starts the agent.
     pub(crate) fn launch_checkout_ready(&mut self) {
         let seq = self.composer.launch_seq;
-        let Some(launch) = self.composer.launching.as_mut() else { return };
+        let Some(launch) = self.composer.launching.as_mut() else {
+            return;
+        };
         let cwd = launch.cwd.clone();
         let Some(step) = launch.handoff.as_mut().and_then(|h| h.pr.as_mut()) else {
             return self.launch_spawn();
@@ -137,43 +185,80 @@ impl State {
             "/github/checkout-pr",
         )];
         if let PrWork::FixCi(checks) = &step.work {
-            for job in ho::checks_to_fetch_logs(checks).iter().filter_map(|c| c.job_id) {
-                requests.push((PrFetch::Log(job), json!({ "cwd": at.cwd, "repo": at.repo.as_str(), "jobId": job }), "/github/check-log"));
+            for job in ho::checks_to_fetch_logs(checks)
+                .iter()
+                .filter_map(|c| c.job_id)
+            {
+                requests.push((
+                    PrFetch::Log(job),
+                    json!({ "cwd": at.cwd, "repo": at.repo.as_str(), "jobId": job }),
+                    "/github/check-log",
+                ));
             }
         }
         step.waiting = requests.len();
-        log::info!("[github] moving the hand-off's worktree onto the PR head ({} reads)", requests.len());
+        log::info!(
+            "[github] moving the hand-off's worktree onto the PR head ({} reads)",
+            requests.len()
+        );
         for (what, body, path) in requests {
-            let request = HttpRequest { method: Method::Post, path: path.into(), body: Some(body), command_id: None };
+            let request = HttpRequest {
+                method: Method::Post,
+                path: path.into(),
+                body: Some(body),
+                command_id: None,
+            };
             let tag = HandoffFetch { seq, what };
             match &mut self.host {
                 Some(host) => host.request(request, crate::host::Fetch::GithubHandoff(tag)),
                 #[cfg(test)]
                 None => self.github.handoff.sent.push((tag, request)),
                 #[cfg(not(test))]
-                None => self.github_handoff_fetched(tag, Err(HttpError::Network(crate::worktrees::NOT_CONNECTED.into()))),
+                None => self.github_handoff_fetched(
+                    tag,
+                    Err(HttpError::Network(crate::worktrees::NOT_CONNECTED.into())),
+                ),
             }
         }
     }
 
     /// A PR step reply. Bodies are never logged.
-    pub(crate) fn github_handoff_fetched(&mut self, tag: HandoffFetch, result: Result<Value, HttpError>) {
+    pub(crate) fn github_handoff_fetched(
+        &mut self,
+        tag: HandoffFetch,
+        result: Result<Value, HttpError>,
+    ) {
         if tag.seq != self.composer.launch_seq {
             return log::info!("[github] dropped a PR step reply of a called-off launch");
         }
-        let Some(step) = self.composer.launching.as_mut().and_then(|l| l.handoff.as_mut()).and_then(|h| h.pr.as_mut()) else {
+        let Some(step) = self
+            .composer
+            .launching
+            .as_mut()
+            .and_then(|l| l.handoff.as_mut())
+            .and_then(|h| h.pr.as_mut())
+        else {
             return;
         };
         step.waiting = step.waiting.saturating_sub(1);
         match (tag.what, result) {
             (PrFetch::Checkout, Ok(v)) => match serde_json::from_value::<CheckoutPr>(v) {
                 Ok(checkout) => step.checkout = Some(checkout),
-                Err(e) => return self.handoff_abort("BAD_REPLY", &format!("Couldn't check out the pull request: {e}")),
+                Err(e) => {
+                    return self.handoff_abort(
+                        "BAD_REPLY",
+                        &format!("Couldn't check out the pull request: {e}"),
+                    );
+                }
             },
             (PrFetch::Checkout, Err(e)) => {
                 let (code, message) = reason(&e);
                 // The host decides whether the agent can push, and says why not.
-                let why = if code == "GH_FORK_PUSH_BLOCKED" { message } else { format!("Couldn't check out the pull request: {message}") };
+                let why = if code == "GH_FORK_PUSH_BLOCKED" {
+                    message
+                } else {
+                    format!("Couldn't check out the pull request: {message}")
+                };
                 return self.handoff_abort(&code, &why);
             }
             (PrFetch::Log(job), Ok(v)) => match serde_json::from_value::<CheckLog>(v) {
@@ -182,18 +267,29 @@ impl State {
                 }
                 Err(e) => log::warn!("[github] unreadable check log reply ({:?})", e.classify()),
             },
-            (PrFetch::Log(_), Err(e)) => log::warn!("[github] a failed job's log could not be read: {}", reason(&e).0),
+            (PrFetch::Log(_), Err(e)) => log::warn!(
+                "[github] a failed job's log could not be read: {}",
+                reason(&e).0
+            ),
         }
         if step.waiting > 0 {
             return;
         }
-        let Some(checkout) = step.checkout.clone() else { return };
+        let Some(checkout) = step.checkout.clone() else {
+            return;
+        };
         let prompt = match &step.work {
             PrWork::FixCi(checks) => ho::fix_ci_prompt(&step.detail, checks, &step.logs, &checkout),
-            PrWork::Resolve(threads) => ho::resolve_comments_prompt(&step.detail, threads, &checkout),
+            PrWork::Resolve(threads) => {
+                ho::resolve_comments_prompt(&step.detail, threads, &checkout)
+            }
         };
-        let Some(launch) = self.composer.launching.as_mut() else { return };
-        launch.send = Send::Text { text: ho::render(&prompt) };
+        let Some(launch) = self.composer.launching.as_mut() else {
+            return;
+        };
+        launch.send = Send::Text {
+            text: ho::render(&prompt),
+        };
         if let Some(h) = launch.handoff.as_mut() {
             h.sends = true;
         }

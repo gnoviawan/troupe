@@ -43,12 +43,11 @@ impl State {
             return Some(Target::Chats(id.to_owned()));
         }
         let sid = key.strip_prefix("rail-chat-")?;
-        let project = self
-            .projects
-            .store
-            .projects
-            .iter()
-            .find(|p| self.rail_project_chats(p).iter().any(|c| c.session_id == sid))?;
+        let project = self.projects.store.projects.iter().find(|p| {
+            self.rail_project_chats(p)
+                .iter()
+                .any(|c| c.session_id == sid)
+        })?;
         Some(Target::Chats(project.id.clone()))
     }
 
@@ -56,12 +55,20 @@ impl State {
     /// open projects while the rail is collapsed. `focused` is the focused element's key, whose
     /// trigger opens its panel as hovering does. Returns whether a panel changed and when to run
     /// again.
-    pub(crate) fn rail_peek_tick(&mut self, now: f64, focused: Option<&str>) -> (bool, Option<f64>) {
+    pub(crate) fn rail_peek_tick(
+        &mut self,
+        now: f64,
+        focused: Option<&str>,
+    ) -> (bool, Option<f64>) {
         let collapsed = self.rail.collapsed_drawn.get();
         let mut changed = false;
         // The trigger with the focused element's own key: moving between two chat icons of one
         // project is a blur then a focus, as React's bubbled focus events make it.
-        let trigger = if collapsed { focused.and_then(|key| Some((self.focused_trigger(key)?, key.to_owned()))) } else { None };
+        let trigger = if collapsed {
+            focused.and_then(|key| Some((self.focused_trigger(key)?, key.to_owned())))
+        } else {
+            None
+        };
         self.rail.peek.focus(trigger, now);
         if !collapsed && (self.rail.peek.shown().is_some() || self.rail.peek.next().is_some()) {
             self.rail.peek.close();
@@ -78,7 +85,14 @@ impl State {
         }
         let hold = self.peek_held();
         if self.rail.peek.tick(now, hold) {
-            log::debug!("[rail] hover panel {}", if self.rail.peek.shown().is_some() { "opened" } else { "closed" });
+            log::debug!(
+                "[rail] hover panel {}",
+                if self.rail.peek.shown().is_some() {
+                    "opened"
+                } else {
+                    "closed"
+                }
+            );
             changed = true;
         }
         self.sync_stat_watches(collapsed);
@@ -89,13 +103,21 @@ impl State {
     /// (`open={peekOpen || chatMenuOpen}` in that project's `RailProjectChats`). The project
     /// card and other projects' menus hold nothing.
     fn peek_held(&self) -> bool {
-        let Some(Target::Chats(id)) = self.rail.peek.shown() else { return false };
+        let Some(Target::Chats(id)) = self.rail.peek.shown() else {
+            return false;
+        };
         if !self.overlays.is_open(crate::rail::CHAT_MENU) {
             return false;
         }
-        let Some(sid) = self.rail.chat.as_deref() else { return false };
-        let Some(project) = self.projects.store.projects.iter().find(|p| p.id == *id) else { return false };
-        self.rail_project_chats(project).iter().any(|c| c.session_id == sid)
+        let Some(sid) = self.rail.chat.as_deref() else {
+            return false;
+        };
+        let Some(project) = self.projects.store.projects.iter().find(|p| p.id == *id) else {
+            return false;
+        };
+        self.rail_project_chats(project)
+            .iter()
+            .any(|c| c.session_id == sid)
     }
 
     /// Whether `target`'s panel can still draw: its project is drawn on the rail (present and
@@ -103,12 +125,18 @@ impl State {
     /// with no cards or a hidden list).
     fn peek_target_drawable(&self, target: &Target) -> bool {
         let (Target::Chats(id) | Target::Card(id)) = target;
-        let drawn = self.projects.store.projects.iter().find(|p| p.id == *id && p.is_archived != Some(true));
+        let drawn = self
+            .projects
+            .store
+            .projects
+            .iter()
+            .find(|p| p.id == *id && p.is_archived != Some(true));
         let Some(project) = drawn else { return false };
         match target {
             Target::Card(_) => true,
             Target::Chats(_) => {
-                self.layout.record.chats_hidden_by_project.get(id) != Some(&true) && !self.rail_project_chats(project).is_empty()
+                self.layout.record.chats_hidden_by_project.get(id) != Some(&true)
+                    && !self.rail_project_chats(project).is_empty()
             }
         }
     }
@@ -116,7 +144,8 @@ impl State {
     /// The working copies the collapsed rail's project cards read their diff stat from: every
     /// open project with a path that is not known to be outside git.
     fn stat_cwds(&self) -> BTreeSet<String> {
-        let (groups, ungrouped) = crate::rail_view::layout(&self.projects.store.projects, &self.projects.store.groups);
+        let (groups, ungrouped) =
+            crate::rail_view::layout(&self.projects.store.projects, &self.projects.store.groups);
         groups
             .into_iter()
             .flat_map(|(_, members)| members)
@@ -130,12 +159,19 @@ impl State {
         if self.status != client::link::Status::Live && collapsed {
             return;
         }
-        let want = if collapsed { self.stat_cwds() } else { BTreeSet::new() };
+        let want = if collapsed {
+            self.stat_cwds()
+        } else {
+            BTreeSet::new()
+        };
         if want == self.rail.stat_watches {
             return;
         }
         let have = std::mem::take(&mut self.rail.stat_watches);
-        let (gone, added) = (have.difference(&want).count(), want.difference(&have).count());
+        let (gone, added) = (
+            have.difference(&want).count(),
+            want.difference(&have).count(),
+        );
         log::info!("[rail] diff stat watches: {added} added, {gone} released");
         for cwd in have.difference(&want) {
             self.git_step(Event::UnwatchDiffStat(cwd.clone()));

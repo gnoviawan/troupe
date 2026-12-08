@@ -19,8 +19,18 @@ impl State {
         if let Host::Chat(id) = host
             && let Some(target) = self.armed_config(id)
         {
-            let model = self.chat.acp.switch_target_session(id).and_then(|s| crate::controls::models_of(&s.rest)).and_then(|m| m.current_name());
-            let name = self.composer.agents.iter().find(|a| a.id == target).map_or(target.clone(), |a| a.name.clone());
+            let model = self
+                .chat
+                .acp
+                .switch_target_session(id)
+                .and_then(|s| crate::controls::models_of(&s.rest))
+                .and_then(|m| m.current_name());
+            let name = self
+                .composer
+                .agents
+                .iter()
+                .find(|a| a.id == target)
+                .map_or(target.clone(), |a| a.name.clone());
             return Some(format!("→ {}", model.unwrap_or(name)));
         }
         if let Host::Chat(id) = host
@@ -43,7 +53,12 @@ impl State {
         let by_id = |id: &str| agents.iter().find(|a| a.id == id);
         match host {
             Host::Chat(id) => self.chat_config_id(id).as_deref().and_then(by_id),
-            Host::Launcher(_) => self.composer.picked.as_deref().and_then(by_id).or_else(|| agents.first()),
+            Host::Launcher(_) => self
+                .composer
+                .picked
+                .as_deref()
+                .and_then(by_id)
+                .or_else(|| agents.first()),
         }
     }
 
@@ -51,7 +66,11 @@ impl State {
     /// config its history names (`stableAgentNamespace` `config:<id>`), then its index row.
     pub(crate) fn chat_config_id(&self, session_id: &str) -> Option<String> {
         let acp = &self.chat.acp;
-        let agent = acp.sessions.get(session_id).map(|s| s.agent_id.as_str()).filter(|a| !a.is_empty());
+        let agent = acp
+            .sessions
+            .get(session_id)
+            .map(|s| s.agent_id.as_str())
+            .filter(|a| !a.is_empty());
         let live = agent.and_then(|agent| {
             acp.config_to_live_agent
                 .iter()
@@ -96,8 +115,18 @@ impl State {
             },
             None => self.chat.acp.sessions.get(id)?,
         };
-        let capabilities = self.chat.acp.agents.get(&session.agent_id)?.get("capabilities")?;
-        Some(capabilities.pointer(&format!("/promptCapabilities/{name}")).and_then(Value::as_bool) == Some(true))
+        let capabilities = self
+            .chat
+            .acp
+            .agents
+            .get(&session.agent_id)?
+            .get("capabilities")?;
+        Some(
+            capabilities
+                .pointer(&format!("/promptCapabilities/{name}"))
+                .and_then(Value::as_bool)
+                == Some(true),
+        )
     }
 
     /// A paste with an image becomes an attachment (`handlePaste`, then `addFiles`): inline
@@ -120,7 +149,11 @@ impl State {
         if self.composer_locked(host) {
             return true;
         }
-        log::info!("[composer] pasted an image ({} bytes) into {}", bytes.len(), host.key());
+        log::info!(
+            "[composer] pasted an image ({} bytes) into {}",
+            bytes.len(),
+            host.key()
+        );
         self.attach_pasted(host, bytes);
         true
     }
@@ -143,7 +176,11 @@ impl State {
                 return;
             }
             log::info!("[composer] chat {session} model: {id}");
-            self.acp_step(model::acp::Event::PickModel(session.clone(), id.to_owned(), None));
+            self.acp_step(model::acp::Event::PickModel(
+                session.clone(),
+                id.to_owned(),
+                None,
+            ));
             return;
         }
         if !self.composer.agents.iter().any(|a| a.id == id) {
@@ -159,7 +196,11 @@ impl State {
             self.restore_launch_isolation(project);
         }
         let key = "agents/last-selected";
-        self.write(key, serde_json::json!({ "agentId": id, "mode": "acp" }), Pending::Write(key.to_owned()));
+        self.write(
+            key,
+            serde_json::json!({ "agentId": id, "mode": "acp" }),
+            Pending::Write(key.to_owned()),
+        );
         self.refocus_field_quietly(host, tx);
     }
 
@@ -168,9 +209,15 @@ impl State {
         if let Host::Chat(id) = host {
             if self.armed_config(id).is_some() {
                 let target = self.chat.acp.switch_target_session(id);
-                return target.and_then(|s| crate::controls::models_of(&s.rest)).map(|m| m.choices()).unwrap_or_default();
+                return target
+                    .and_then(|s| crate::controls::models_of(&s.rest))
+                    .map(|m| m.choices())
+                    .unwrap_or_default();
             }
-            return self.chat_models(id).map(|m| m.choices()).unwrap_or_default();
+            return self
+                .chat_models(id)
+                .map(|m| m.choices())
+                .unwrap_or_default();
         }
         let shown = self.shown_agent(host).map(|a| a.id.as_str());
         self.composer
@@ -194,12 +241,21 @@ impl State {
             .into_iter()
             .filter_map(|raw| {
                 let id = raw.get("id").and_then(Value::as_str)?.to_owned();
-                let name = raw.get("name").and_then(Value::as_str).unwrap_or(&id).to_owned();
+                let name = raw
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or(&id)
+                    .to_owned();
                 Some(AgentConfig { id, name, raw })
             })
             .collect();
         log::info!("[composer] {} agent configs", self.composer.agents.len());
-        let configs = self.composer.agents.iter().filter_map(|a| a.raw.as_object().cloned()).collect();
+        let configs = self
+            .composer
+            .agents
+            .iter()
+            .filter_map(|a| a.raw.as_object().cloned())
+            .collect();
         self.acp_step(model::acp::Event::AgentConfigsChanged(configs));
         self.import_agents_changed();
     }

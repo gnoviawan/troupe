@@ -43,7 +43,12 @@ fn scan_finds_user_bare_links_and_settled_agent_bare_links_only() {
             "reply https://agent.dev/x and [mine](https://explicit.dev/)",
             false,
         ),
-        message_with_id("streaming", Role::Agent, "streaming https://skip.dev/", true),
+        message_with_id(
+            "streaming",
+            Role::Agent,
+            "streaming https://skip.dev/",
+            true,
+        ),
         message_with_id("thought", Role::Thought, "https://thought.dev/", false),
     ];
     for message in &messages {
@@ -69,7 +74,11 @@ fn scanning_the_same_message_version_twice_does_not_parse_it_again() {
     let mut agent = message(Role::Agent, "reply https://agent.dev/x", true);
     scan.scan_message("chat-1", &agent, true);
     scan.scan_message("chat-1", &agent, true);
-    assert_eq!(scan.parsed(), 1, "a streaming reply has nothing to resolve yet");
+    assert_eq!(
+        scan.parsed(),
+        1,
+        "a streaming reply has nothing to resolve yet"
+    );
 
     agent.streaming = false;
     scan.scan_message("chat-1", &agent, true);
@@ -86,40 +95,74 @@ fn staying_rendered_does_not_reenter_but_leaving_and_returning_does() {
     assert_eq!(scan.take_rendered().entered.len(), 1);
 
     scan.scan_message("chat-1", &user, true);
-    assert!(scan.take_rendered().entered.is_empty(), "staying on screen does not requeue it");
-    assert!(scan.take_rendered().entered.is_empty(), "a poll before the next render keeps the active set");
+    assert!(
+        scan.take_rendered().entered.is_empty(),
+        "staying on screen does not requeue it"
+    );
+    assert!(
+        scan.take_rendered().entered.is_empty(),
+        "a poll before the next render keeps the active set"
+    );
     scan.scan_message("chat-1", &user, true);
     assert!(scan.take_rendered().entered.is_empty());
 
-    scan.scan_message("chat-1", &message_with_id("plain", Role::User, "plain", false), true);
+    scan.scan_message(
+        "chat-1",
+        &message_with_id("plain", Role::User, "plain", false),
+        true,
+    );
     let left = scan.take_rendered();
-    assert!(left.entered.is_empty(), "the plain row has no link to queue");
-    assert!(left.left.contains("https://user.dev/a"), "the link row left the visible report");
+    assert!(
+        left.entered.is_empty(),
+        "the plain row has no link to queue"
+    );
+    assert!(
+        left.left.contains("https://user.dev/a"),
+        "the link row left the visible report"
+    );
     scan.scan_message("chat-1", &user, true);
     assert!(
         scan.take_rendered().entered.contains("https://user.dev/a"),
         "returning to the row reports it again"
     );
-    assert_eq!(scan.parsed(), 3, "an unmounted row's scan entry was dropped");
+    assert_eq!(
+        scan.parsed(),
+        3,
+        "an unmounted row's scan entry was dropped"
+    );
 }
 
 #[test]
 fn mounted_scans_enter_without_replacing_the_visible_snapshot() {
     let mut scan = LinkScan::default();
-    scan.scan_message("chat-1", &message_with_id("mounted", Role::User, "https://mounted.dev/", false), false);
+    scan.scan_message(
+        "chat-1",
+        &message_with_id("mounted", Role::User, "https://mounted.dev/", false),
+        false,
+    );
     let first = scan.take_rendered();
     assert!(first.entered.contains("https://mounted.dev/"));
     assert!(first.left.is_empty());
 
-    scan.scan_message("chat-1", &message_with_id("visible", Role::User, "https://visible.dev/", false), true);
+    scan.scan_message(
+        "chat-1",
+        &message_with_id("visible", Role::User, "https://visible.dev/", false),
+        true,
+    );
     let snapshot = scan.take_rendered();
     assert!(snapshot.entered.contains("https://visible.dev/"));
-    assert!(snapshot.left.contains("https://mounted.dev/"), "the visible snapshot is authoritative");
+    assert!(
+        snapshot.left.contains("https://mounted.dev/"),
+        "the visible snapshot is authoritative"
+    );
 }
 
 #[test]
 fn five_hundred_links_never_have_more_than_four_fetches_inflight() {
-    let text = (0..500).map(|n| format!("https://l{n}.dev/")).collect::<Vec<_>>().join(" ");
+    let text = (0..500)
+        .map(|n| format!("https://l{n}.dev/"))
+        .collect::<Vec<_>>()
+        .join(" ");
     let mut scan = LinkScan::default();
     scan.scan_message("chat-1", &message(Role::User, &text, false), true);
     let rendered = scan.take_rendered().entered;
@@ -140,7 +183,10 @@ fn five_hundred_links_never_have_more_than_four_fetches_inflight() {
 
 #[test]
 fn five_hundred_visible_links_settle_without_an_eviction_refetch_loop() {
-    let text = (0..500).map(|n| format!("https://l{n}.dev/")).collect::<Vec<_>>().join(" ");
+    let text = (0..500)
+        .map(|n| format!("https://l{n}.dev/"))
+        .collect::<Vec<_>>()
+        .join(" ");
     let mut scan = LinkScan::default();
     let user = message(Role::User, &text, false);
     scan.scan_message("chat-1", &user, true);
@@ -155,7 +201,10 @@ fn five_hundred_visible_links_settle_without_an_eviction_refetch_loop() {
         let url = started[settled].clone();
         let evicted = cache.settle(&url, None);
         for old in evicted {
-            assert!(scan.active_contains(&old), "the 500-link row is still visible");
+            assert!(
+                scan.active_contains(&old),
+                "the 500-link row is still visible"
+            );
             if !scan.active_contains(&old) {
                 cache.release_attempt(&old);
             }
@@ -179,8 +228,14 @@ fn five_hundred_visible_links_settle_without_an_eviction_refetch_loop() {
 
     scan.scan_message("chat-1", &user, true);
     let scan_again = scan.take_rendered();
-    assert!(scan_again.entered.is_empty(), "staying visible is not a new mount");
-    assert!(preview_sends(&mut cache, &rendered).is_empty(), "evicted visible links do not requeue");
+    assert!(
+        scan_again.entered.is_empty(),
+        "staying visible is not a new mount"
+    );
+    assert!(
+        preview_sends(&mut cache, &rendered).is_empty(),
+        "evicted visible links do not requeue"
+    );
 }
 
 #[test]
@@ -190,17 +245,30 @@ fn leaving_the_visible_report_releases_an_evicted_attempt() {
     scan.scan_message("chat-1", &user, true);
     let rendered = scan.take_rendered().entered;
     let mut cache = LinkPreviews::default();
-    assert_eq!(preview_sends(&mut cache, &rendered), vec!["https://leaf.dev/".to_owned()]);
+    assert_eq!(
+        preview_sends(&mut cache, &rendered),
+        vec!["https://leaf.dev/".to_owned()]
+    );
     cache.settle("https://leaf.dev/", None);
     for n in 0..LinkPreviews::MAX_ENTRIES {
         let url = format!("https://other-{n}.dev/");
         cache.begin(&url);
         cache.settle(&url, None);
     }
-    assert_eq!(cache.peek("https://leaf.dev/"), link_previews::Peek::Unknown);
-    assert!(!cache.enqueue("https://leaf.dev/"), "still visible, so eviction does not requeue");
+    assert_eq!(
+        cache.peek("https://leaf.dev/"),
+        link_previews::Peek::Unknown
+    );
+    assert!(
+        !cache.enqueue("https://leaf.dev/"),
+        "still visible, so eviction does not requeue"
+    );
 
-    scan.scan_message("chat-1", &message_with_id("plain", Role::User, "plain", false), true);
+    scan.scan_message(
+        "chat-1",
+        &message_with_id("plain", Role::User, "plain", false),
+        true,
+    );
     let left = scan.take_rendered();
     assert!(left.left.contains("https://leaf.dev/"));
     for url in &left.left {
@@ -209,7 +277,10 @@ fn leaving_the_visible_report_releases_an_evicted_attempt() {
     scan.scan_message("chat-1", &user, true);
     let returned = scan.take_rendered().entered;
     assert!(returned.contains("https://leaf.dev/"));
-    assert_eq!(preview_sends(&mut cache, &returned), vec!["https://leaf.dev/".to_owned()]);
+    assert_eq!(
+        preview_sends(&mut cache, &returned),
+        vec!["https://leaf.dev/".to_owned()]
+    );
 }
 
 #[test]
@@ -219,6 +290,9 @@ fn malformed_and_null_replies_settle_as_misses_without_panicking() {
         let url = format!("https://{name}.example.com/");
         state.chat.previews.borrow_mut().begin(&url);
         state.link_preview_fetched(url.clone(), Ok(body));
-        assert_eq!(state.chat.previews.borrow().peek(&url), link_previews::Peek::Miss);
+        assert_eq!(
+            state.chat.previews.borrow().peek(&url),
+            link_previews::Peek::Miss
+        );
     }
 }

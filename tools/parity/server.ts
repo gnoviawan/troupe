@@ -10,6 +10,21 @@ import net from 'node:net'
 import path from 'node:path'
 import { seededServerArgs } from '../../tests/e2e/seeded-server-args'
 
+/** The shells whose prompt integration draws separators and status dots (`inject.rs`). */
+const INTEGRATED_SHELLS = ['/bin/bash', '/usr/bin/bash', '/bin/zsh', '/usr/bin/zsh']
+
+/**
+ * The shell the seeded server's terminals open: bash or zsh, so the terminal surfaces
+ * draw command separators and status dots whatever `$SHELL` the machine has. Without
+ * either, the frames would show no separators, so the run says so.
+ */
+function integratedShell(): string {
+  const found = INTEGRATED_SHELLS.find((shell) => existsSync(shell))
+  if (found) return found
+  console.error('[parity] no bash or zsh found: terminal surfaces will show no command separators')
+  return process.env.SHELL ?? '/bin/sh'
+}
+
 export const REPO_DIR = path.resolve(import.meta.dir, '../..')
 
 export interface TestServer {
@@ -66,6 +81,8 @@ export async function startTestServer(opts: {
   token: string
   stateDir: string
   binary?: string
+  /** `troupe-server --desktop`: host-local SSH, with profiles in `stateDir/ssh-profiles.json`. */
+  desktop?: boolean
 }): Promise<TestServer> {
   const binary = opts.binary ?? defaultServerBinary()
   await rm(opts.stateDir, { recursive: true, force: true })
@@ -76,7 +93,10 @@ export async function startTestServer(opts: {
   const home = path.join(opts.stateDir, 'home')
   await mkdir(home, { recursive: true })
   const child = Bun.spawn(
-    [binary, ...seededServerArgs({ port: opts.port, stateDir: opts.stateDir })],
+    [
+      binary,
+      ...seededServerArgs({ port: opts.port, stateDir: opts.stateDir, desktop: opts.desktop })
+    ],
     {
       env: {
         ...process.env,
@@ -85,6 +105,7 @@ export async function startTestServer(opts: {
         XDG_DATA_HOME: path.join(home, '.local/share'),
         XDG_STATE_HOME: path.join(home, '.local/state'),
         XDG_CACHE_HOME: path.join(home, '.cache'),
+        SHELL: integratedShell(),
         TROUPE_WEB_AUTH_TOKEN: opts.token,
         RUST_LOG: 'termul_manager_lib=info'
       },

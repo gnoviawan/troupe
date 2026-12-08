@@ -25,7 +25,9 @@ pub(crate) fn open_chat_tabs(s: &State) -> Vec<(String, String)> {
         .into_iter()
         .flat_map(|leaf| leaf.tabs.iter())
         .filter_map(|tab| match tab {
-            model::workspace::Tab::AgentChat { id, session_id, .. } => Some((id.clone(), session_id.clone())),
+            model::workspace::Tab::AgentChat { id, session_id, .. } => {
+                Some((id.clone(), session_id.clone()))
+            }
             _ => None,
         })
         .collect()
@@ -39,8 +41,12 @@ pub(crate) fn project_groups(s: &State, t: &'static Tokens, chats: Vec<&Chat>) -
     let now = ids::now_ms();
     let days = ids::days(now);
     let mut out = Vec::new();
-    for (i, (group, members)) in phone_shell::group_recents(&items, is_open, days).into_iter().enumerate() {
-        let heading = mobile::section(t, group.label(), None).key(format!("recents-group-{}", group.label().to_lowercase()));
+    for (i, (group, members)) in phone_shell::group_recents(&items, is_open, days)
+        .into_iter()
+        .enumerate()
+    {
+        let heading = mobile::section(t, group.label(), None)
+            .key(format!("recents-group-{}", group.label().to_lowercase()));
         out.push(if i == 0 { heading } else { heading.mt(8.0) });
         let mut list = col().w_full().role("group").label(group.label());
         for chat in members {
@@ -60,7 +66,12 @@ pub(crate) fn row_view(s: &State, t: &'static Tokens, chat: &Chat, open: bool) -
     let facts = crate::rail_live_view::chat_facts(s, chat);
     let now = ids::now_ms();
     let at = chat.created_at;
-    let time = phone_shell::created_label(at, ids::days(now), &ids::clock_time(at), &ids::short_date(at, now));
+    let time = phone_shell::created_label(
+        at,
+        ids::days(now),
+        &ids::clock_time(at),
+        &ids::short_date(at, now),
+    );
     let status = ui::shell::phone_chat_status(t, facts.state).map(|e| e.key("recent-status"));
     let on_screen = crate::phone::header_chat(s).as_deref() == Some(chat.session_id.as_str());
     let mut line = row()
@@ -72,7 +83,14 @@ pub(crate) fn row_view(s: &State, t: &'static Tokens, chat: &Chat, open: bool) -
         .gap(12.0)
         .items_center()
         .radius(22.0)
-        .child(crate::rail_live_view::chat_icon(s, t, chat, c.background, 14.0, true))
+        .child(crate::rail_live_view::chat_icon(
+            s,
+            t,
+            chat,
+            c.background,
+            14.0,
+            true,
+        ))
         .child(
             text(chat.label().to_owned())
                 .font(sans(16.0, 400.0, 24.0))
@@ -88,24 +106,37 @@ pub(crate) fn row_view(s: &State, t: &'static Tokens, chat: &Chat, open: bool) -
         )
         .children(status);
     if !time.is_empty() {
-        line = line.child(text(time).font(sans(15.0, 400.0, 20.0)).color(c.muted_foreground));
+        line = line.child(
+            text(time)
+                .font(sans(15.0, 400.0, 20.0))
+                .color(c.muted_foreground),
+        );
     }
     if on_screen {
         line = line.fill(c.secondary);
     }
     line.child(
-        mobile::icon_button(t, glyph("MoreHorizontal"), &format!("More actions for {}", chat.label()))
-            .key("actions")
-            .on_press(move |s: &mut State| {
-                s.recents_end_rename(true);
-                s.phone.chat = Some(id.clone());
-                s.overlays.open(RECENTS);
-            }),
+        mobile::icon_button(
+            t,
+            glyph("MoreHorizontal"),
+            &format!("More actions for {}", chat.label()),
+        )
+        .key("actions")
+        .on_press(move |s: &mut State| {
+            s.recents_end_rename(true);
+            s.phone.chat = Some(id.clone());
+            s.overlays.open(RECENTS);
+        }),
     )
 }
 
 /// The row actions sheet.
-pub(crate) fn actions_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut Vec<El>) {
+pub(crate) fn actions_sheet(
+    s: &State,
+    t: &'static Tokens,
+    window: (f32, f32),
+    layer: &mut Vec<El>,
+) {
     let Some(chat) = s.phone.chat.as_ref().and_then(|id| s.chats.get(id)) else {
         return;
     };
@@ -120,35 +151,55 @@ pub(crate) fn actions_sheet(s: &State, t: &'static Tokens, window: (f32, f32), l
                 let current = chat.label().to_owned();
                 mobile::sheet_row(t, glyph("Edit"), "Rename chat", false)
                     .key("recents-rename")
-                    .on_press_tx(move |s: &mut State, tx: &mut Tx| s.recents_start_rename(&current, tx))
+                    .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+                        s.recents_start_rename(&current, tx)
+                    })
             }
         });
     }
     let reference = rail_menus::chat_reference(s, &id);
     let copied = id.clone();
-    rows.push(mobile::sheet_row(t, glyph("Copy"), "Copy chat reference", false).key("recents-copy").on_press_tx(
-        move |s: &mut State, tx: &mut Tx| {
-            tx.copy(reference.clone());
-            s.close(RECENTS);
-            s.toasts.push(s.now, ui::overlay::ToastKind::Success, "Chat reference copied", Some(&copied));
-        },
-    ));
-    if let Some((tab, _)) = open_chat_tabs(s).into_iter().find(|(_, session)| *session == id) {
-        rows.push(mobile::sheet_row(t, glyph("X"), "Close chat", false).key("recents-close").on_press(move |s: &mut State| {
-            s.close(RECENTS);
-            s.recents_close_chat(&tab);
-        }));
+    rows.push(
+        mobile::sheet_row(t, glyph("Copy"), "Copy chat reference", false)
+            .key("recents-copy")
+            .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+                tx.copy(reference.clone());
+                s.close(RECENTS);
+                s.toasts.push(
+                    s.now,
+                    ui::overlay::ToastKind::Success,
+                    "Chat reference copied",
+                    Some(&copied),
+                );
+            }),
+    );
+    if let Some((tab, _)) = open_chat_tabs(s)
+        .into_iter()
+        .find(|(_, session)| *session == id)
+    {
+        rows.push(
+            mobile::sheet_row(t, glyph("X"), "Close chat", false)
+                .key("recents-close")
+                .on_press(move |s: &mut State| {
+                    s.close(RECENTS);
+                    s.recents_close_chat(&tab);
+                }),
+        );
     }
     let delete_id = id.clone();
     sheet(RECENTS, chat.label().to_owned(), s)
         .child(col().w_full().gap(0.0).items_stretch().children(rows))
         .child(el().w_full().h(0.5).fill(c.border).my(4.0))
-        .child(mobile::sheet_row(t, glyph("Trash2"), "Delete chat", true).key("recents-delete").on_press(move |s: &mut State| {
-            s.close(RECENTS);
-            s.rail.chat = Some(delete_id.clone());
-            s.overlays.open(rail::DELETE_CHAT);
-            s.rail.delete_from_recents = true;
-        }))
+        .child(
+            mobile::sheet_row(t, glyph("Trash2"), "Delete chat", true)
+                .key("recents-delete")
+                .on_press(move |s: &mut State| {
+                    s.close(RECENTS);
+                    s.rail.chat = Some(delete_id.clone());
+                    s.overlays.open(rail::DELETE_CHAT);
+                    s.rail.delete_from_recents = true;
+                }),
+        )
         .build(t, window, layer);
 }
 
@@ -187,14 +238,27 @@ impl State {
     /// A row's press: an open chat's tab shows, any other chat opens; the drawer closes.
     pub(crate) fn recents_open(&mut self, session_id: &str, open: bool) {
         self.close(DRAWER);
-        if open && let Some((tab, _)) = open_chat_tabs(self).into_iter().find(|(_, s)| s == session_id) {
+        if open
+            && let Some((tab, _)) = open_chat_tabs(self)
+                .into_iter()
+                .find(|(_, s)| s == session_id)
+        {
             self.leave_quick_view("mobile-recents");
             self.route = crate::Route::Workspace;
-            if let Some(leaf) = model::workspace::find_pane_containing_tab(self.workspace.root(), &tab) {
+            if let Some(leaf) =
+                model::workspace::find_pane_containing_tab(self.workspace.root(), &tab)
+            {
                 let pane = leaf.id.clone();
                 // A fullscreen pane would keep the active pane on itself.
-                if self.workspace.tree().fullscreen_pane_id.as_deref().is_some_and(|full| full != pane) {
-                    self.workspace.step(model::workspace::Event::ClearFullscreenPane);
+                if self
+                    .workspace
+                    .tree()
+                    .fullscreen_pane_id
+                    .as_deref()
+                    .is_some_and(|full| full != pane)
+                {
+                    self.workspace
+                        .step(model::workspace::Event::ClearFullscreenPane);
                 }
                 self.workspace.select(&pane, &tab);
             }
@@ -222,8 +286,12 @@ impl State {
     /// Ends the edit; with `commit`, stores a real new title. True when it stored one. The
     /// sheet closing commits too, as React's field does on blur.
     pub(crate) fn recents_end_rename(&mut self, commit: bool) -> bool {
-        let Some(edit) = self.phone.chat_rename.take() else { return false };
-        let Some(id) = self.phone.chat.clone() else { return false };
+        let Some(edit) = self.phone.chat_rename.take() else {
+            return false;
+        };
+        let Some(id) = self.phone.chat.clone() else {
+            return false;
+        };
         commit && self.rename_quick_chat(&id, &edit.text)
     }
 
@@ -232,15 +300,23 @@ impl State {
     pub(crate) fn rename_quick_chat(&mut self, session_id: &str, next: &str) -> bool {
         // `String.trim`, so a title of U+FEFF alone is blank and U+0085 is kept.
         let title = model::js_trim(next);
-        let Some(previous) = self.chats.get(session_id).map(|c| c.title.clone()) else { return false };
+        let Some(previous) = self.chats.get(session_id).map(|c| c.title.clone()) else {
+            return false;
+        };
         if title.is_empty() || title == previous {
             return false;
         }
         self.phone.rename_seq += 1;
         let seq = self.phone.rename_seq;
         // Only the first request in a run remembers the title the host last stored.
-        let confirmed = self.phone.renaming.get(session_id).map_or(previous, |(_, c)| c.clone());
-        self.phone.renaming.insert(session_id.to_owned(), (seq, confirmed));
+        let confirmed = self
+            .phone
+            .renaming
+            .get(session_id)
+            .map_or(previous, |(_, c)| c.clone());
+        self.phone
+            .renaming
+            .insert(session_id.to_owned(), (seq, confirmed));
         self.set_chat_title(session_id, title);
         log::info!("[phone] renaming a quick chat");
         self.call(
@@ -254,8 +330,18 @@ impl State {
     /// The host's answer to a rename of `title`. A stored title becomes the one a later
     /// refusal goes back to; a refusal puts back the title the host last stored, but only for
     /// the newest request, so an older failure never undoes a newer title.
-    pub(crate) fn chat_renamed(&mut self, session_id: &str, seq: u64, title: &str, ok: Result<(), String>) {
-        let newest = self.phone.renaming.get(session_id).is_some_and(|(n, _)| *n == seq);
+    pub(crate) fn chat_renamed(
+        &mut self,
+        session_id: &str,
+        seq: u64,
+        title: &str,
+        ok: Result<(), String>,
+    ) {
+        let newest = self
+            .phone
+            .renaming
+            .get(session_id)
+            .is_some_and(|(n, _)| *n == seq);
         match ok {
             Ok(()) => {
                 if newest {
@@ -280,7 +366,12 @@ impl State {
         if let Some(session) = self.chat.acp.sessions.get_mut(session_id) {
             session.title = Some(title.to_owned());
         }
-        if let Some(chat) = self.chats.list.iter_mut().find(|c| c.session_id == session_id) {
+        if let Some(chat) = self
+            .chats
+            .list
+            .iter_mut()
+            .find(|c| c.session_id == session_id)
+        {
             chat.title = title.to_owned();
         }
         for entry in &mut self.chat.acp.session_index {

@@ -10,6 +10,7 @@
 //! brightens the eight base colours, inverse swaps, dim halves the foreground's alpha.
 
 mod glyphs;
+pub mod interrupted;
 pub mod keys;
 mod rows;
 
@@ -85,6 +86,8 @@ pub struct Palette {
     /// The command status dot: a command that exited 0, and one that did not.
     pub succeeded: Color,
     pub failed: Color,
+    /// The line between commands (`.termul-command-separator`).
+    pub separator: Color,
 }
 
 fn rgb(r: u8, g: u8, b: u8) -> Color {
@@ -118,6 +121,7 @@ impl Palette {
             ansi,
             succeeded: t.colors.success,
             failed: t.colors.destructive,
+            separator: t.colors.border,
         }
     }
 
@@ -161,6 +165,9 @@ pub struct Screen<'a> {
     pub marks: &'a [Mark],
     /// The phone shell's 6 px padding: the status dot shrinks to fit it.
     pub compact: bool,
+    /// xterm.js `screenReaderMode`. On, the buffer text is in the accessibility tree.
+    /// Off, that text is hidden. The flag is fixed when the terminal view is created.
+    pub screen_reader: bool,
 }
 
 impl Screen<'_> {
@@ -203,6 +210,9 @@ pub fn screen(key: &str, screen: &Screen, palette: &Palette, m: &Metrics, cache:
     let cursor = term.cursor();
     let on_screen = screen.scrolled == 0 && cursor.visible;
     let mut g = grid(term.cols() as u16, m.cell_w, m.cell_h, rows).key(format!("{key}-grid")).w(width).h(height);
+    if !screen.screen_reader {
+        g = g.a11y_hidden();
+    }
     if on_screen {
         g = g.grid_caret(cursor.col.min(term.cols() - 1) as u16, cursor.row as u16);
     }
@@ -223,8 +233,18 @@ pub fn screen(key: &str, screen: &Screen, palette: &Palette, m: &Metrics, cache:
             surface = surface.child(bar(i, "line", mark, line, (mark.row + 1) as f32 * m.cell_h - 1.0, 1.0));
         }
     }
+    // The lines between commands go over the text, as xterm.js's decorations do.
+    for (row, line) in term.lines().range(screen.top()..).take(term.rows()).enumerate() {
+        if line.separator {
+            surface = surface.child(el().key(format!("{key}-separator-{row}")).absolute(0.0, row as f32 * m.cell_h).w(width).h(1.0).fill(palette.separator));
+        }
+    }
     if on_screen && (screen.blink_on || !screen.focused) {
-        surface = surface.child(cursor_box(term, screen.focused, palette, m));
+        let mut cursor = cursor_box(term, screen.focused, palette, m);
+        if !screen.screen_reader {
+            cursor = cursor.a11y_hidden();
+        }
+        surface = surface.child(cursor);
     }
     surface
 }

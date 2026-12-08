@@ -374,6 +374,57 @@ async fn legacy_terminal_auth_status_is_not_a_device() {
 }
 
 #[tokio::test]
+async fn signed_and_legacy_terminal_auth_honor_host_local_only_on_a_direct_peer() {
+    let view_only = crate::web::host_policy::RemotePolicy::ViewOnly;
+    let credential = "host-credential";
+    let cases = [
+        ("signed loopback", true, [127, 0, 0, 1], false, Some(credential), true),
+        ("signed wrong token", true, [127, 0, 0, 1], false, Some("guess"), false),
+        ("signed remote", true, [192, 168, 1, 50], false, Some(credential), false),
+        ("signed proxy", true, [0, 0, 0, 0], true, Some(credential), false),
+        ("legacy loopback", false, [127, 0, 0, 1], false, Some(credential), true),
+        ("legacy remote", false, [192, 168, 1, 50], false, Some(credential), false),
+    ];
+    for (label, signed, peer, proxied, token, expect_write) in cases {
+        let state = gate_test_state(Some("s3cret"));
+        state.web_auth.as_ref().unwrap().set_host_local_credential(
+            crate::web::auth::WebAuthToken::new(credential).unwrap(),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let challenge = crate::web::auth::challenge::Challenge::new(dir.path().to_path_buf(), "terminal/ws")
+            .unwrap()
+            .with_policy_for_test(view_only);
+        let payload = if signed {
+            let key = crate::web::auth::challenge::TestClientKey::new();
+            let mut payload = key.payload(&challenge.payload(), "token", "s3cret", None);
+            if let Some(token) = token { payload["hostLocalToken"] = json!(token); }
+            payload
+        } else {
+            let mut payload = auth_payload(Some("s3cret"));
+            if let Some(token) = token { payload["hostLocalToken"] = json!(token); }
+            payload
+        };
+        let (tx, _rx) = mpsc::channel(8);
+        let mut ctx = gate_test_ctx(false);
+        ctx.challenge = signed.then_some(challenge);
+        ctx.capability_policy = capability_policy(peer, true, false);
+        ctx.capability_policy.token_gated = true;
+        ctx.capability_policy.proxied = proxied;
+        ctx.capability_policy.remote_policy = view_only;
+        let outcome = handle(gate_request("auth", "authenticate", payload), &state, &tx, &mut ctx).await;
+        assert!(outcome.is_ok(), "{label}: {outcome:?}");
+        assert_eq!(ctx.capabilities.write, expect_write, "{label}");
+        assert!(!ctx.capabilities.host_local, "{label}: terminal carrier has no host_local flag");
+        if signed {
+            assert!(
+                matches!(ctx.principal, Some(DevicePrincipal::Device { .. })),
+                "{label}: a signed client stays a device"
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn host_local_terminal_auth_status_is_not_a_device() {
     let state = gate_test_state(Some("s3cret"));
     state.web_auth.as_ref().unwrap().set_host_local_credential(

@@ -2,7 +2,10 @@
 //! Browser, and `BrowserProjectPolicy` on the project settings window's Browser page. Edits save
 //! as they are made, through [`crate::settings_policy`].
 
-use model::browser::{APP_PREAPPROVABLE_ACTIONS, AppBrowserPolicy, BrowserActionClass, PROJECT_PREAPPROVABLE_ACTIONS, ProjectBrowserPolicy};
+use model::browser::{
+    APP_PREAPPROVABLE_ACTIONS, AppBrowserPolicy, BrowserActionClass, PROJECT_PREAPPROVABLE_ACTIONS,
+    ProjectBrowserPolicy,
+};
 use model::settings::browser::clear_message;
 use model::settings::policy::{Resource, Settled};
 use rune::{El, row, text};
@@ -58,7 +61,11 @@ impl State {
             self.close(CLEAR_CONFIRM);
             return;
         }
-        let added = settled.op.get("op").and_then(Value::as_str).is_some_and(|op| op.starts_with("add_"));
+        let added = settled
+            .op
+            .get("op")
+            .and_then(Value::as_str)
+            .is_some_and(|op| op.starts_with("add_"));
         let sent = settled.op.get("origin").and_then(Value::as_str);
         if settled.failure.is_none()
             && added
@@ -71,7 +78,12 @@ impl State {
     }
 
     pub(crate) fn browser_confirm_clear(&mut self) {
-        self.policy_edit(Kind::Browser, Which::App, CLEAR, json!({ "op": "clear_global_profile" }));
+        self.policy_edit(
+            Kind::Browser,
+            Which::App,
+            CLEAR,
+            json!({ "op": "clear_global_profile" }),
+        );
     }
 }
 
@@ -81,7 +93,10 @@ fn trimmed(s: &State, key: &str) -> Option<String> {
 }
 
 fn picked(s: &State, key: &str, actions: &[BrowserActionClass]) -> BrowserActionClass {
-    actions.get(s.policies.pick(key)).copied().unwrap_or(actions[0])
+    actions
+        .get(s.policies.pick(key))
+        .copied()
+        .unwrap_or(actions[0])
 }
 
 fn add_app_pre(s: &State) -> Option<Value> {
@@ -122,9 +137,18 @@ fn submit_project_origin(s: &mut State) {
 fn ready<P: serde::de::DeserializeOwned>(s: &State, t: &Tokens, which: Which) -> Result<P, El> {
     match &s.policies.scope(Kind::Browser, which).resource {
         Resource::Loading => Err(pv::loading(t, LOADING)),
-        Resource::Error(f) => Err(pv::failure(t, "browser-error", &crate::settings_policy::describe(Kind::Browser, f))),
-        Resource::Ready(policy) => serde_json::from_value(policy.clone())
-            .map_err(|_| pv::failure(t, "browser-error", "Troupe could not read the browser rules this host sent.")),
+        Resource::Error(f) => Err(pv::failure(
+            t,
+            "browser-error",
+            &crate::settings_policy::describe(Kind::Browser, f),
+        )),
+        Resource::Ready(policy) => serde_json::from_value(policy.clone()).map_err(|_| {
+            pv::failure(
+                t,
+                "browser-error",
+                "Troupe could not read the browser rules this host sent.",
+            )
+        }),
     }
 }
 
@@ -154,7 +178,7 @@ fn preapprovals(
                 .key("words")
                 .min_w(0.0)
                 .gap(4.0)
-                .wrap()
+                .flex_wrap()
                 .child(text(p.action.label()).font(sans(12.0, 400.0, 16.0)).color(c.foreground))
                 .child(text("on").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground))
                 .child(text(p.origin.clone()).font(mono(12.0, 400.0, 16.0)).color(c.foreground).wrap());
@@ -167,15 +191,48 @@ fn preapprovals(
         })
         .collect();
     let labels: Vec<&str> = actions.iter().map(|a| a.label()).collect();
-    let select = crate::settings_pages::select_raw(s, t, layer, action_key, "Action to pre-approve", &labels, Some(s.policies.pick(action_key)), move |s, i| {
-        s.policies.set_pick(action_key, i);
-    });
-    let select = if phone { select.w_full() } else { select.w(240.0) };
-    let field = pv::draft(s, t, origin_key, label.to_owned(), "https://example.com", disabled, phone, submit);
+    let select = crate::settings_pages::select_raw(
+        s,
+        t,
+        layer,
+        action_key,
+        "Action to pre-approve",
+        &labels,
+        Some(s.policies.pick(action_key)),
+        move |s, i| {
+            s.policies.set_pick(action_key, i);
+        },
+    );
+    let select = if phone {
+        select.w_full()
+    } else {
+        select.w(240.0)
+    };
+    let field = pv::draft(
+        s,
+        t,
+        origin_key,
+        label.to_owned(),
+        "https://example.com",
+        disabled,
+        phone,
+        submit,
+    );
     pv::editor(
         s,
         t,
-        Editor { kind: Kind::Browser, which, slot, label, description, entries, form: vec![select, field], add: Some(add), disabled, phone },
+        Editor {
+            kind: Kind::Browser,
+            which,
+            slot,
+            label,
+            description,
+            entries,
+            form: vec![select, field],
+            add: Some(add),
+            disabled,
+            phone,
+        },
     )
 }
 
@@ -218,16 +275,44 @@ pub fn app_page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>)
     ));
     let clear = Button::new("Clear agent profile")
         .variant(ButtonVariant::Secondary)
-        .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
+        .size(if phone {
+            ButtonSize::Touch
+        } else {
+            ButtonSize::Xs
+        })
         .disabled(locked)
         .build(t)
         .key("clear-agent-profile")
         .color(t.colors.destructive);
-    let clear = if locked { clear } else { clear.on_press(|s: &mut State| s.overlays.open(CLEAR_CONFIRM)) };
-    let mut logins = vec![card(t, "browser-logins-card", vec![
-        pv::switch(t, k, w, "browser-shared-profile", "Shared agent profile", "On: one agent profile for every project keeps logins between chats. Off: agents always browse logged out.", policy.global_profile_enabled, locked, |enabled| json!({ "op": "set_global_profile", "enabled": enabled })),
-        ui::settings::setting(t, "browser-clear", "Logins and site data", "Closes agent browser tabs that use the shared profile and deletes its logins and site data.", Some(clear)),
-    ])];
+    let clear = if locked {
+        clear
+    } else {
+        clear.on_press(|s: &mut State| s.overlays.open(CLEAR_CONFIRM))
+    };
+    let mut logins = vec![card(
+        t,
+        "browser-logins-card",
+        vec![
+            pv::switch(
+                t,
+                k,
+                w,
+                "browser-shared-profile",
+                "Shared agent profile",
+                "On: one agent profile for every project keeps logins between chats. Off: agents always browse logged out.",
+                policy.global_profile_enabled,
+                locked,
+                |enabled| json!({ "op": "set_global_profile", "enabled": enabled }),
+            ),
+            ui::settings::setting(
+                t,
+                "browser-clear",
+                "Logins and site data",
+                "Closes agent browser tabs that use the shared profile and deletes its logins and site data.",
+                Some(clear),
+            ),
+        ],
+    )];
     if policy.global_profile_enabled && !policy.effective_global_profile {
         logins.push(notice(t, "browser-no-profile", "This system cannot keep a shared agent profile, so agents browse logged out. It needs macOS 14 or later."));
     }
@@ -238,7 +323,11 @@ pub fn app_page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>)
 /// `ProjectBrowserSection`.
 pub fn project_page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Vec<El> {
     let Some(project) = s.settings_project().map(|p| p.id.as_str()) else {
-        return vec![notice(t, "browser-no-project", "Open a project to set its browser rules.")];
+        return vec![notice(
+            t,
+            "browser-no-project",
+            "Open a project to set its browser rules.",
+        )];
     };
     if !s.policies.holds(Some(project)) {
         return vec![pv::loading(t, LOADING)];
@@ -254,37 +343,66 @@ pub fn project_page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<
         out.push(pv::read_only_notice(t));
     }
     let ephemeral = policy.profile_mode == "ephemeral";
-    let mut signin = vec![card(t, "browser-signin-card", vec![pv::switch(
+    let mut signin = vec![card(
         t,
-        Kind::Browser,
-        Which::Project,
-        "browser-project-ephemeral",
-        "Browse logged out in this project",
-        "Agent tabs start logged out and everything they save is deleted when the chat ends. Off: agents use the shared agent profile.",
-        ephemeral,
-        locked,
-        |ephemeral| json!({ "op": "set_ephemeral", "ephemeral": ephemeral }),
-    )])];
+        "browser-signin-card",
+        vec![pv::switch(
+            t,
+            Kind::Browser,
+            Which::Project,
+            "browser-project-ephemeral",
+            "Browse logged out in this project",
+            "Agent tabs start logged out and everything they save is deleted when the chat ends. Off: agents use the shared agent profile.",
+            ephemeral,
+            locked,
+            |ephemeral| json!({ "op": "set_ephemeral", "ephemeral": ephemeral }),
+        )],
+    )];
     if policy.profile_mode == "global" && policy.effective_profile_mode == "ephemeral" {
         signin.push(notice(t, "browser-effective-ephemeral", "Agents browse logged out in this project for now: the shared agent profile is off or this system cannot keep one."));
     }
     if let Some(error) = scope.error(SWITCH) {
         signin.push(pv::failure(t, "browser-switch-error", error));
     }
-    signin.push(text("Changes on this page save as you make them.").key("footnote").font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground));
-    out.push(described(t, "browser-signin", "Sign-in", "", vec![], signin));
+    signin.push(
+        text("Changes on this page save as you make them.")
+            .key("footnote")
+            .font(sans(12.0, 400.0, 16.0))
+            .color(t.colors.muted_foreground),
+    );
+    out.push(described(
+        t,
+        "browser-signin",
+        "Sign-in",
+        "",
+        vec![],
+        signin,
+    ));
     let c = &t.colors;
     let allow = policy
         .allow_list
         .iter()
         .map(|origin| Entry {
             key: origin.clone(),
-            words: text(origin.clone()).font(mono(12.0, 400.0, 16.0)).color(c.foreground).single_line().truncate(),
+            words: text(origin.clone())
+                .font(mono(12.0, 400.0, 16.0))
+                .color(c.foreground)
+                .single_line()
+                .truncate(),
             remove_label: format!("Remove {origin}"),
             remove: json!({ "op": "remove_origin", "origin": origin }),
         })
         .collect();
-    let field = pv::draft(s, t, PROJECT_ALLOW_ORIGIN, "Allowed sites".into(), "https://example.com", locked, phone, submit_project_origin);
+    let field = pv::draft(
+        s,
+        t,
+        PROJECT_ALLOW_ORIGIN,
+        "Allowed sites".into(),
+        "https://example.com",
+        locked,
+        phone,
+        submit_project_origin,
+    );
     out.push(pv::editor(s, t, Editor {
         kind: Kind::Browser,
         which: Which::Project,
@@ -327,13 +445,17 @@ pub(crate) fn clear_confirm(s: &State, t: &'static Tokens, layer: &mut Vec<El>) 
         .map(|p| p.clear_impact)
         .unwrap_or_default();
     let clearing = s.policies.scope(Kind::Browser, Which::App).busy(CLEAR);
-    ui::overlay::ConfirmDialog::new(CLEAR_CONFIRM, "Clear agent profile", clear_message(impact.sessions, impact.projects))
-        .variant(ConfirmVariant::Danger)
-        .confirm_label("Clear profile")
-        .cancel_label("Cancel")
-        .loading(clearing)
-        .open(s.overlays.is_open(CLEAR_CONFIRM))
-        .on_confirm(|s: &mut State| s.browser_confirm_clear())
-        .on_cancel(|s: &mut State| s.close(CLEAR_CONFIRM))
-        .build(t, layer);
+    ui::overlay::ConfirmDialog::new(
+        CLEAR_CONFIRM,
+        "Clear agent profile",
+        clear_message(impact.sessions, impact.projects),
+    )
+    .variant(ConfirmVariant::Danger)
+    .confirm_label("Clear profile")
+    .cancel_label("Cancel")
+    .loading(clearing)
+    .open(s.overlays.is_open(CLEAR_CONFIRM))
+    .on_confirm(|s: &mut State| s.browser_confirm_clear())
+    .on_cancel(|s: &mut State| s.close(CLEAR_CONFIRM))
+    .build(t, layer);
 }

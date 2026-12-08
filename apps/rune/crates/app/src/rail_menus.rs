@@ -4,12 +4,14 @@
 //! `ColorPickerPopover`, `AddProjectMenu`, `GroupContextMenuContent`, `RailChatMenu`,
 //! `ProjectSidebar`'s `ConfirmDialog`s, `ChatDeleteConfirmDialog`).
 
-use ui::overlay::ModalSurface;
 use model::prefs::ClientFields;
 use model::projects::{Event as ProjectEvent, GroupUpdates, ProjectUpdates};
 use rune::{El, Tx, col, el, row, text};
 use theme::Tokens;
-use ui::overlay::{ConfirmDialog, ConfirmVariant, Dialog, DialogKind, Menu, MenuItem, at_anchor, at_point};
+use ui::overlay::ModalSurface;
+use ui::overlay::{
+    ConfirmDialog, ConfirmVariant, Dialog, DialogKind, Menu, MenuItem, at_anchor, at_point,
+};
 use ui::type_::sans;
 use ui::{Button, ButtonVariant};
 
@@ -128,7 +130,11 @@ fn project_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
         s.open_new_worktree(&worktree_id);
     });
     // `WriteGate`: on a read-only server the item says why it is off.
-    let new_worktree = if git && !admitted { new_worktree.help(ui::base::READ_ONLY_SERVER_REASON) } else { new_worktree };
+    let new_worktree = if git && !admitted {
+        new_worktree.help(ui::base::READ_ONLY_SERVER_REASON)
+    } else {
+        new_worktree
+    };
 
     // `ProjectContextMenuContent`'s shell radio group: detected shells only, checked when the
     // project's stored shell is the path, the name, or the path's basename.
@@ -151,7 +157,11 @@ fn project_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
         for shell in shells {
             let path = shell.path.clone();
             let project_id = id.clone();
-            let label = if shell.display_name.is_empty() { shell.name.clone() } else { shell.display_name.clone() };
+            let label = if shell.display_name.is_empty() {
+                shell.name.clone()
+            } else {
+                shell.display_name.clone()
+            };
             detected = detected.item(
                 MenuItem::new(label)
                     .checked(current_shell.as_deref() == Some(shell.path.as_str()))
@@ -208,38 +218,40 @@ fn project_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
         menu = menu.item(shell_item);
     }
     let menu = menu
-            .item(
-                MenuItem::new("Move to group")
-                    .icon(glyph("Folder"))
-                    .submenu(moves)
-                    .on_select(|s: &mut State| s.overlays.open(MOVE_MENU)),
-            )
-            .separator()
-            .item(
-                MenuItem::new("Switch worktree…")
-                    .icon(glyph("GitBranch"))
-                    .disabled(!git)
-                    .on_select(move |s: &mut State| {
-                        s.close(PROJECT_MENU);
-                        s.open_worktree_switcher(&switch_id);
-                    }),
-            )
-            .item(new_worktree)
-            .item(MenuItem::new("Archive").icon(glyph("Archive")).on_select(
-                move |s: &mut State| {
+        .item(
+            MenuItem::new("Move to group")
+                .icon(glyph("Folder"))
+                .submenu(moves)
+                .on_select(|s: &mut State| s.overlays.open(MOVE_MENU)),
+        )
+        .separator()
+        .item(
+            MenuItem::new("Switch worktree…")
+                .icon(glyph("GitBranch"))
+                .disabled(!git)
+                .on_select(move |s: &mut State| {
+                    s.close(PROJECT_MENU);
+                    s.open_worktree_switcher(&switch_id);
+                }),
+        )
+        .item(new_worktree)
+        .item(
+            MenuItem::new("Archive")
+                .icon(glyph("Archive"))
+                .on_select(move |s: &mut State| {
                     s.close(PROJECT_MENU);
                     s.archive_project(&archive_id);
-                },
-            ))
-            .item(
-                MenuItem::new("Delete")
-                    .icon(glyph("Trash2"))
-                    .destructive()
-                    .on_select(|s: &mut State| {
-                        s.open_from_menu(PROJECT_MENU, DELETE_PROJECT);
-                    }),
-            )
-            .on_close(|s: &mut State| s.close(PROJECT_MENU));
+                }),
+        )
+        .item(
+            MenuItem::new("Delete")
+                .icon(glyph("Trash2"))
+                .destructive()
+                .on_select(|s: &mut State| {
+                    s.open_from_menu(PROJECT_MENU, DELETE_PROJECT);
+                }),
+        )
+        .on_close(|s: &mut State| s.close(PROJECT_MENU));
     let _ = menu.build(t, layer, el());
 }
 
@@ -259,7 +271,13 @@ fn group_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
     let mut add = Menu::new(GROUP_ADD_MENU)
         .width(192.0)
         .open(s.overlays.is_open(GROUP_ADD_MENU));
-    for project in s.projects.store.projects.iter().filter(|p| p.is_archived != Some(true)) {
+    for project in s
+        .projects
+        .store
+        .projects
+        .iter()
+        .filter(|p| p.is_archived != Some(true))
+    {
         let project_id = project.id.clone();
         let target = gid.clone();
         let in_group = group.project_ids.contains(&project.id);
@@ -269,7 +287,11 @@ fn group_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
                 .on_select(move |s: &mut State| {
                     let target = (!in_group).then(|| target.clone());
                     // React keeps the submenu open after a checkbox flip.
-                    s.group_step(ProjectEvent::MoveProjectToGroup(project_id.clone(), target, None));
+                    s.group_step(ProjectEvent::MoveProjectToGroup(
+                        project_id.clone(),
+                        target,
+                        None,
+                    ));
                 }),
         );
     }
@@ -279,7 +301,10 @@ fn group_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
             .icon(glyph("FolderPlus"))
             .on_select_tx(move |s: &mut State, tx: &mut Tx| {
                 s.close(GROUP_MENU);
-                s.browse_folder(crate::new_project::PickFor::GroupImport(import_group.clone()), tx);
+                s.browse_folder(
+                    crate::new_project::PickFor::GroupImport(import_group.clone()),
+                    tx,
+                );
             }),
     );
 
@@ -347,7 +372,12 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
     // Only a quick chat takes a local title (`rename_session`); React's quick list passes `onRename`.
     let rename = chat.is_quick().then(|| chat.session_id.clone());
     let (id_copy, id) = (chat.session_id.clone(), chat.session_id.clone());
-    let (split_id, reveal_cwd, terminal_cwd, copy_cwd) = (chat.session_id.clone(), cwd.clone(), cwd.clone(), cwd.clone());
+    let (split_id, reveal_cwd, terminal_cwd, copy_cwd) = (
+        chat.session_id.clone(),
+        cwd.clone(),
+        cwd.clone(),
+        cwd.clone(),
+    );
     let mut menu = Menu::new(CHAT_MENU)
         .width(224.0)
         .at(s.rail.at)
@@ -357,20 +387,27 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
             // `ReloadChatMenuItem`: disabled with its reason as the hint.
             let blocked = s.chat.acp.reload_blocked_reason(&chat.session_id);
             let reload = chat.session_id.clone();
-            let item = MenuItem::new("Reload this chat").icon(glyph("RefreshCw")).disabled(blocked.is_some()).on_select(move |s: &mut State| {
-                s.close(CHAT_MENU);
-                s.reload_chat(&reload);
-            });
+            let item = MenuItem::new("Reload this chat")
+                .icon(glyph("RefreshCw"))
+                .disabled(blocked.is_some())
+                .on_select(move |s: &mut State| {
+                    s.close(CHAT_MENU);
+                    s.reload_chat(&reload);
+                });
             match blocked {
                 Some(reason) => item.help(reason),
                 None => item,
             }
         });
     if project.is_some() {
-        menu = menu.item(MenuItem::new("Open in split").icon(glyph("Columns2")).on_select(move |s: &mut State| {
-            s.close(CHAT_MENU);
-            s.open_chat_in_split(&split_id);
-        }));
+        menu = menu.item(
+            MenuItem::new("Open in split")
+                .icon(glyph("Columns2"))
+                .on_select(move |s: &mut State| {
+                    s.close(CHAT_MENU);
+                    s.open_chat_in_split(&split_id);
+                }),
+        );
     }
     menu = menu.separator();
     if let Some(project) = project {
@@ -381,7 +418,8 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
                 .on_select(move |s: &mut State| {
                     s.close(CHAT_MENU);
                     if let Some(cwd) = &terminal_cwd
-                        && s.open_terminal_at(&project, cwd.clone()) == crate::worktree_switcher::TerminalOpen::NoPane
+                        && s.open_terminal_at(&project, cwd.clone())
+                            == crate::worktree_switcher::TerminalOpen::NoPane
                     {
                         s.toast_error("No active pane", "Open a pane first, then try again.");
                     }
@@ -442,10 +480,12 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
         )
         .separator();
     let menu = match rename {
-        Some(rename) => menu.item(MenuItem::new("Rename").icon(glyph("Edit")).on_select_tx(move |s: &mut State, tx: &mut Tx| {
-            s.close(CHAT_MENU);
-            s.start_rename(Paint::Chat(rename.clone()), tx);
-        })),
+        Some(rename) => menu.item(MenuItem::new("Rename").icon(glyph("Edit")).on_select_tx(
+            move |s: &mut State, tx: &mut Tx| {
+                s.close(CHAT_MENU);
+                s.start_rename(Paint::Chat(rename.clone()), tx);
+            },
+        )),
         None => menu,
     };
     let menu = menu
@@ -560,7 +600,13 @@ fn colour_picker(s: &State, t: &Tokens, layer: &mut Vec<El>) {
     match s.rail.at {
         Some(at) => at_point(COLOUR, at, panel, layer),
         // Opened from the project row's "More actions" dropdown: under that button.
-        None => at_anchor(PROJECT_MENU_TRIGGER, ui::overlay::Placement::BottomEnd, 4.0, panel, layer),
+        None => at_anchor(
+            PROJECT_MENU_TRIGGER,
+            ui::overlay::Placement::BottomEnd,
+            4.0,
+            panel,
+            layer,
+        ),
     }
 }
 
@@ -676,7 +722,11 @@ pub fn add_menu(s: &State, t: &Tokens, layer: &mut Vec<El>, trigger: El) -> El {
                 s.close(ADD_MENU);
                 s.open_import_chats();
             });
-        let item = if admitted { item } else { item.help(ui::base::READ_ONLY_SERVER_REASON) };
+        let item = if admitted {
+            item
+        } else {
+            item.help(ui::base::READ_ONLY_SERVER_REASON)
+        };
         menu = menu.separator().item(item);
     }
     menu.on_close(|s: &mut State| s.close(ADD_MENU)).build(

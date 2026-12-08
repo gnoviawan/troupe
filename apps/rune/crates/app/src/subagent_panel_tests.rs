@@ -16,17 +16,29 @@ const SECOND: &str = "termul-subagent:child-review";
 
 fn chat() -> Runtime<State> {
     let mut s = crate::tests::showing_alpha();
-    s.apply(Output::Reply { call: 7, result: Ok(None) });
-    s.apply(Output::Reply { call: 8, result: Ok(None) });
+    s.apply(Output::Reply {
+        call: 7,
+        result: Ok(None),
+    });
+    s.apply(Output::Reply {
+        call: 8,
+        result: Ok(None),
+    });
     let mut rt = Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
     rt.frame(0.0);
     rt.update_if(|s, _| {
         s.install_new_chat("chat-1", "agent-1");
-        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+        s.workspace.step(model::workspace::Event::AddAgentChatTab(
+            "chat-1".into(),
+            None,
+        ));
         true
     });
     rt.frame(0.05);
-    step(&mut rt, json!({ "_onUserPrompt": [{ "agentId": "agent-1", "sessionId": "chat-1", "turnId": "t1", "blocks": [{ "type": "text", "text": "map the router" }] }, 19] }));
+    step(
+        &mut rt,
+        json!({ "_onUserPrompt": [{ "agentId": "agent-1", "sessionId": "chat-1", "turnId": "t1", "blocks": [{ "type": "text", "text": "map the router" }] }, 19] }),
+    );
     rt
 }
 
@@ -70,7 +82,11 @@ fn chunk(text: &str, role: &str, sender: Option<&str>, seq: u64) -> Value {
 }
 
 fn texts(rt: &Runtime<State>) -> Vec<String> {
-    rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect()
+    rt.elements()
+        .into_iter()
+        .filter(|e| !e.exiting)
+        .filter_map(|e| e.text)
+        .collect()
 }
 
 fn has_text(rt: &Runtime<State>, needle: &str) -> bool {
@@ -78,12 +94,19 @@ fn has_text(rt: &Runtime<State>, needle: &str) -> bool {
 }
 
 fn key(rt: &mut Runtime<State>, key: Key) {
-    rt.key(KeyEvent { key, mods: Mods::default() });
+    rt.key(KeyEvent {
+        key,
+        mods: Mods::default(),
+    });
     rt.frame(0.3);
 }
 
 fn panel_open(rt: &Runtime<State>) -> Option<String> {
-    rt.state.chat.reader.subagent_panel("chat-1").map(str::to_owned)
+    rt.state
+        .chat
+        .reader
+        .subagent_panel("chat-1")
+        .map(str::to_owned)
 }
 
 fn working_first() -> Runtime<State> {
@@ -105,7 +128,10 @@ fn working_first() -> Runtime<State> {
             "_meta": { "claudeCode": { "parentToolUseId": FIRST } },
         } }, 22] }),
     );
-    step(&mut rt, chunk("Check the tests too", "user", Some("Claude"), 23));
+    step(
+        &mut rt,
+        chunk("Check the tests too", "user", Some("Claude"), 23),
+    );
     step(&mut rt, chunk("On it.", "agent", None, 24));
     rt
 }
@@ -115,25 +141,60 @@ fn the_panel_reads_like_a_chat_with_its_follow_ups_and_tool_calls() {
     let mut rt = working_first();
     tap(&mut rt, &format!("subagent-row-{FIRST}"));
     assert!(present(&rt, &format!("subagent-panel-{FIRST}")));
-    let meta = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(&format!("subagent-meta-{FIRST}"))).and_then(|e| e.text);
-    assert_eq!(meta.as_deref(), Some("Explore · sonnet · 1 tool · 12.5k tok"), "the role, model, tool count and tokens");
-    assert!(has_text(&rt, "Workspace") && has_text(&rt, "/w/troupe-sub") && has_text(&rt, "troupe/sub/explore"), "{:?}", texts(&rt));
+    let meta = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(&format!("subagent-meta-{FIRST}")))
+        .and_then(|e| e.text);
+    assert_eq!(
+        meta.as_deref(),
+        Some("Explore · sonnet · 1 tool · 12.5k tok"),
+        "the role, model, tool count and tokens"
+    );
+    assert!(
+        has_text(&rt, "Workspace")
+            && has_text(&rt, "/w/troupe-sub")
+            && has_text(&rt, "troupe/sub/explore"),
+        "{:?}",
+        texts(&rt)
+    );
     assert!(has_text(&rt, "Found 3 routes."), "the subagent's own text");
-    assert!(has_text(&rt, "Check the tests too") && has_text(&rt, "Claude"), "the parent's follow-up, under its sender");
+    assert!(
+        has_text(&rt, "Check the tests too") && has_text(&rt, "Claude"),
+        "the parent's follow-up, under its sender"
+    );
     assert!(has_text(&rt, "On it."), "the next text after the follow-up");
-    assert!(present(&rt, "tool-child-read"), "its tool call between its messages");
+    assert!(
+        present(&rt, "tool-child-read"),
+        "its tool call between its messages"
+    );
     let steps: Vec<String> = rt
         .elements()
         .into_iter()
         .filter_map(|e| e.key)
-        .filter(|k| k.starts_with(&format!("subagent-step-{FIRST}-")) && !k.ends_with("-more") || k == "tool-child-read")
+        .filter(|k| {
+            k.starts_with(&format!("subagent-step-{FIRST}-")) && !k.ends_with("-more")
+                || k == "tool-child-read"
+        })
         .collect();
-    let read = steps.iter().position(|k| k == "tool-child-read").expect("the read");
+    let read = steps
+        .iter()
+        .position(|k| k == "tool-child-read")
+        .expect("the read");
     // Each message is keyed by its own seq (5 for the follow-up), not its place in the list,
     // so retention dropping an earlier message moves no other one's expansion.
-    let follow_up = steps.iter().position(|k| k == &format!("subagent-step-{FIRST}-s5")).expect("the follow-up, keyed by its seq");
-    assert!(read < follow_up, "the read sits between the first text and the follow-up: {steps:?}");
-    assert!(!has_text(&rt, "The result shows here when it finishes."), "a live transcript needs no note");
+    let follow_up = steps
+        .iter()
+        .position(|k| k == &format!("subagent-step-{FIRST}-s5"))
+        .expect("the follow-up, keyed by its seq");
+    assert!(
+        read < follow_up,
+        "the read sits between the first text and the follow-up: {steps:?}"
+    );
+    assert!(
+        !has_text(&rt, "The result shows here when it finishes."),
+        "a live transcript needs no note"
+    );
 }
 
 #[test]
@@ -159,37 +220,79 @@ fn a_settled_run_shows_its_result_and_diff() {
     });
     let mut call = dispatch(FIRST, "Explore the router", extra, 20);
     call["_onToolCall"][0]["toolCall"]["status"] = json!("completed");
-    call["_onToolCall"][0]["toolCall"]["content"] = json!([{ "type": "content", "content": { "type": "text", "text": "Mapped 3 routes." } }]);
+    call["_onToolCall"][0]["toolCall"]["content"] =
+        json!([{ "type": "content", "content": { "type": "text", "text": "Mapped 3 routes." } }]);
     step(&mut rt, call);
     tap(&mut rt, &format!("subagent-row-{FIRST}"));
-    assert!(has_text(&rt, "The agent reports only this subagent's result, not its steps.") || has_text(&rt, "reports only this subagent's result"), "{:?}", texts(&rt));
-    assert!(present(&rt, &format!("subagent-result-section-{FIRST}")), "the result section");
+    assert!(
+        has_text(
+            &rt,
+            "The agent reports only this subagent's result, not its steps."
+        ) || has_text(&rt, "reports only this subagent's result"),
+        "{:?}",
+        texts(&rt)
+    );
+    assert!(
+        present(&rt, &format!("subagent-result-section-{FIRST}")),
+        "the result section"
+    );
     assert!(has_text(&rt, "Mapped 3 routes."));
     assert!(present(&rt, "subagent-panel-diff"));
-    assert!(has_text(&rt, "3 files changed") && has_text(&rt, "+42") && has_text(&rt, "\u{2212}7"), "{:?}", texts(&rt));
+    assert!(
+        has_text(&rt, "3 files changed") && has_text(&rt, "+42") && has_text(&rt, "\u{2212}7"),
+        "{:?}",
+        texts(&rt)
+    );
 }
 
 #[test]
 fn escape_closes_and_up_down_step_between_subagents() {
     let mut rt = working_first();
-    step(&mut rt, dispatch(SECOND, "Review the router", json!({}), 30));
+    step(
+        &mut rt,
+        dispatch(SECOND, "Review the router", json!({}), 30),
+    );
     tap(&mut rt, &format!("subagent-row-{FIRST}"));
-    assert!(has_text(&rt, "Subagent of this chat · 1 of 2"), "{:?}", texts(&rt));
+    assert!(
+        has_text(&rt, "Subagent of this chat · 1 of 2"),
+        "{:?}",
+        texts(&rt)
+    );
     tap(&mut rt, &format!("subagent-prompt-{FIRST}-more"));
     key(&mut rt, Key::Down);
-    assert_eq!(panel_open(&rt).as_deref(), Some(FIRST), "in the panel's body the arrows stay the body's");
+    assert_eq!(
+        panel_open(&rt).as_deref(),
+        Some(FIRST),
+        "in the panel's body the arrows stay the body's"
+    );
     rt.update_if(|_, tx| {
         tx.focus("subagent-close-chat-1", false);
         true
     });
     rt.frame(0.1);
     key(&mut rt, Key::Down);
-    assert_eq!(panel_open(&rt).as_deref(), Some(SECOND), "Down from the panel's chrome opens the next subagent");
+    assert_eq!(
+        panel_open(&rt).as_deref(),
+        Some(SECOND),
+        "Down from the panel's chrome opens the next subagent"
+    );
     assert!(has_text(&rt, "Subagent of this chat · 2 of 2"));
-    let focused = rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key).unwrap_or_default();
-    assert!(!focused.starts_with("composer-"), "focus stays in the panel after a step, not {focused}");
+    let focused = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.focused)
+        .and_then(|e| e.key)
+        .unwrap_or_default();
+    assert!(
+        !focused.starts_with("composer-"),
+        "focus stays in the panel after a step, not {focused}"
+    );
     key(&mut rt, Key::Down);
-    assert_eq!(panel_open(&rt).as_deref(), Some(SECOND), "nothing after the last");
+    assert_eq!(
+        panel_open(&rt).as_deref(),
+        Some(SECOND),
+        "nothing after the last"
+    );
     key(&mut rt, Key::Up);
     assert_eq!(panel_open(&rt).as_deref(), Some(FIRST), "Up steps back");
     // Back keeps one key across siblings, so focus on it survives a step too.
@@ -200,8 +303,16 @@ fn escape_closes_and_up_down_step_between_subagents() {
     rt.frame(0.1);
     key(&mut rt, Key::Down);
     assert_eq!(panel_open(&rt).as_deref(), Some(SECOND));
-    let focused = rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key);
-    assert_eq!(focused.as_deref(), Some("subagent-back-chat-1"), "focus stays on Back");
+    let focused = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.focused)
+        .and_then(|e| e.key);
+    assert_eq!(
+        focused.as_deref(),
+        Some("subagent-back-chat-1"),
+        "focus stays on Back"
+    );
     key(&mut rt, Key::Escape);
     assert_eq!(panel_open(&rt), None, "Escape closes the panel");
 }
@@ -210,32 +321,67 @@ fn escape_closes_and_up_down_step_between_subagents() {
 fn a_nested_subagent_opens_over_its_parent_and_back_returns() {
     let mut rt = working_first();
     let nested = "termul-subagent:child-nested";
-    step(&mut rt, dispatch(nested, "Read the tests", json!({ "parent": FIRST }), 25));
+    step(
+        &mut rt,
+        dispatch(nested, "Read the tests", json!({ "parent": FIRST }), 25),
+    );
     tap(&mut rt, &format!("subagent-row-{FIRST}"));
-    assert!(present(&rt, &format!("subagent-row-{nested}")), "the nested subagent shows as a row in its parent's work");
+    assert!(
+        present(&rt, &format!("subagent-row-{nested}")),
+        "the nested subagent shows as a row in its parent's work"
+    );
     tap(&mut rt, &format!("subagent-row-{nested}"));
-    assert!(present(&rt, &format!("subagent-panel-{nested}")), "its panel opens over the parent's");
+    assert!(
+        present(&rt, &format!("subagent-panel-{nested}")),
+        "its panel opens over the parent's"
+    );
     assert_eq!(rt.state.chat.reader.subagent_stack("chat-1"), [FIRST]);
     tap(&mut rt, "subagent-back-chat-1");
-    assert_eq!(panel_open(&rt).as_deref(), Some(FIRST), "Back returns to the parent");
+    assert_eq!(
+        panel_open(&rt).as_deref(),
+        Some(FIRST),
+        "Back returns to the parent"
+    );
     tap(&mut rt, "subagent-back-chat-1");
-    assert_eq!(panel_open(&rt), None, "Back from the first closes the panel");
+    assert_eq!(
+        panel_open(&rt),
+        None,
+        "Back from the first closes the panel"
+    );
 }
 
 #[test]
 fn previous_and_next_walk_only_the_group_the_row_sat_in() {
     let mut rt = working_first();
-    step(&mut rt, dispatch(SECOND, "Review the router", json!({}), 30));
+    step(
+        &mut rt,
+        dispatch(SECOND, "Review the router", json!({}), 30),
+    );
     // The agent's own narration ends the group (`TurnSteps` splits at narration).
-    step(&mut rt, json!({ "_onMessageChunk": [{ "agentId": "agent-1", "sessionId": "chat-1", "role": "agent", "content": { "type": "text", "text": "Now the docs." } }, 40] }));
+    step(
+        &mut rt,
+        json!({ "_onMessageChunk": [{ "agentId": "agent-1", "sessionId": "chat-1", "role": "agent", "content": { "type": "text", "text": "Now the docs." } }, 40] }),
+    );
     let later = "termul-subagent:child-docs";
     step(&mut rt, dispatch(later, "Read the docs", json!({}), 41));
     tap(&mut rt, &format!("subagent-row-{SECOND}"));
-    assert!(has_text(&rt, "Subagent of this chat · 2 of 2"), "a subagent past the narration is not a sibling: {:?}", texts(&rt));
+    assert!(
+        has_text(&rt, "Subagent of this chat · 2 of 2"),
+        "a subagent past the narration is not a sibling: {:?}",
+        texts(&rt)
+    );
     tap(&mut rt, &format!("subagent-row-{later}"));
-    assert!(has_text(&rt, "Subagent of this chat") && !has_text(&rt, " of 2"), "a lone row has no place to step: {:?}", texts(&rt));
+    assert!(
+        has_text(&rt, "Subagent of this chat") && !has_text(&rt, " of 2"),
+        "a lone row has no place to step: {:?}",
+        texts(&rt)
+    );
     key(&mut rt, Key::Up);
-    assert_eq!(panel_open(&rt).as_deref(), Some(later), "nothing to step to");
+    assert_eq!(
+        panel_open(&rt).as_deref(),
+        Some(later),
+        "nothing to step to"
+    );
 }
 
 /// The status pill lists nested subagents too: opened from there, with no panel under it, a
@@ -244,20 +390,31 @@ fn previous_and_next_walk_only_the_group_the_row_sat_in() {
 fn a_nested_subagent_opened_from_the_pill_shows() {
     let mut rt = working_first();
     let nested = "termul-subagent:child-nested";
-    step(&mut rt, dispatch(nested, "Read the tests", json!({ "parent": FIRST }), 25));
+    step(
+        &mut rt,
+        dispatch(nested, "Read the tests", json!({ "parent": FIRST }), 25),
+    );
     rt.update_if(|s, _| {
-        s.chat.reader.open_subagent("chat-1", nested, &[FIRST.to_owned(), nested.to_owned()]);
+        s.chat
+            .reader
+            .open_subagent("chat-1", nested, &[FIRST.to_owned(), nested.to_owned()]);
         true
     });
     rt.frame(0.1);
-    assert!(present(&rt, &format!("subagent-panel-{nested}")), "the nested subagent's panel shows");
+    assert!(
+        present(&rt, &format!("subagent-panel-{nested}")),
+        "the nested subagent's panel shows"
+    );
 }
 
 /// Trimming the chat's tool calls can drop an old sibling: Previous and the count skip it.
 #[test]
 fn a_sibling_the_chat_no_longer_holds_is_skipped() {
     let mut rt = working_first();
-    step(&mut rt, dispatch(SECOND, "Review the router", json!({}), 30));
+    step(
+        &mut rt,
+        dispatch(SECOND, "Review the router", json!({}), 30),
+    );
     tap(&mut rt, &format!("subagent-row-{SECOND}"));
     assert!(has_text(&rt, "Subagent of this chat · 2 of 2"));
     rt.update_if(|s, _| {
@@ -267,7 +424,11 @@ fn a_sibling_the_chat_no_longer_holds_is_skipped() {
     });
     rt.frame(0.1);
     assert!(present(&rt, &format!("subagent-panel-{SECOND}")));
-    assert!(!has_text(&rt, " of 2"), "the dropped sibling is not counted: {:?}", texts(&rt));
+    assert!(
+        !has_text(&rt, " of 2"),
+        "the dropped sibling is not counted: {:?}",
+        texts(&rt)
+    );
 }
 
 /// Trimming dropped the root dispatch but kept a plain tool between it and a nested subagent:
@@ -276,7 +437,10 @@ fn a_sibling_the_chat_no_longer_holds_is_skipped() {
 fn a_nested_subagent_whose_ancestors_were_trimmed_still_shows() {
     let mut rt = working_first();
     let nested = "termul-subagent:child-nested";
-    step(&mut rt, dispatch(nested, "Read the tests", json!({ "parent": "mid" }), 25));
+    step(
+        &mut rt,
+        dispatch(nested, "Read the tests", json!({ "parent": "mid" }), 25),
+    );
     rt.update_if(|s, _| {
         let calls = s.chat.acp.tool_calls.get_mut("chat-1").expect("calls");
         calls.retain(|c| c.get("toolCallId").and_then(Value::as_str) != Some(FIRST));
@@ -286,7 +450,10 @@ fn a_nested_subagent_whose_ancestors_were_trimmed_still_shows() {
         true
     });
     rt.frame(0.1);
-    assert!(present(&rt, &format!("subagent-panel-{nested}")), "the nested subagent's panel shows");
+    assert!(
+        present(&rt, &format!("subagent-panel-{nested}")),
+        "the nested subagent's panel shows"
+    );
 }
 
 /// Back skips a parent panel the chat no longer holds (the tool-call window dropped it) and
@@ -300,12 +467,24 @@ fn back_skips_parents_the_chat_no_longer_holds() {
     r.nest_subagent("chat-1", "b");
     r.open_subagent("chat-1", "c", &["c".into()]);
     r.back_subagent("chat-1", |id| id == "a");
-    assert_eq!(r.subagent_panel("chat-1"), Some("a"), "the dropped parent b is skipped");
-    assert_eq!(r.subagent_siblings("chat-1"), ["a".to_owned()], "with a's own list");
+    assert_eq!(
+        r.subagent_panel("chat-1"),
+        Some("a"),
+        "the dropped parent b is skipped"
+    );
+    assert_eq!(
+        r.subagent_siblings("chat-1"),
+        ["a".to_owned()],
+        "with a's own list"
+    );
     r.nest_subagent("chat-1", "a");
     r.open_subagent("chat-1", "c", &[]);
     r.back_subagent("chat-1", |_| false);
-    assert_eq!(r.subagent_panel("chat-1"), None, "no held parent: the panel closes");
+    assert_eq!(
+        r.subagent_panel("chat-1"),
+        None,
+        "no held parent: the panel closes"
+    );
 }
 
 /// Tool-call ids are only unique within a session: expanding a prompt in one chat leaves the
@@ -326,12 +505,26 @@ fn escape_closes_the_panel_of_the_chat_on_screen() {
     s.chat.reader.open_subagent("chat-1", "a", &[]);
     s.chat.reader.open_subagent("chat-q", "b", &[]);
     s.new_chat.quick = Some(crate::new_chat::QuickView::Chat("chat-q".into()));
-    let escape = KeyEvent { key: Key::Escape, mods: Mods::default() };
+    let escape = KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    };
     assert!(s.subagent_key(&escape, None));
-    assert_eq!(s.chat.reader.subagent_panel("chat-q"), None, "the quick chat's panel closes");
-    assert_eq!(s.chat.reader.subagent_panel("chat-1"), Some("a"), "the hidden workspace chat's stays");
+    assert_eq!(
+        s.chat.reader.subagent_panel("chat-q"),
+        None,
+        "the quick chat's panel closes"
+    );
+    assert_eq!(
+        s.chat.reader.subagent_panel("chat-1"),
+        Some("a"),
+        "the hidden workspace chat's stays"
+    );
     s.new_chat.quick = Some(crate::new_chat::QuickView::Launcher);
-    assert!(!s.subagent_key(&escape, None), "the quick launcher hides the workspace too");
+    assert!(
+        !s.subagent_key(&escape, None),
+        "the quick launcher hides the workspace too"
+    );
     assert_eq!(s.chat.reader.subagent_panel("chat-1"), Some("a"));
 }
 
@@ -341,22 +534,44 @@ fn escape_closes_the_panel_of_the_chat_on_screen() {
 fn back_closes_the_phone_panel() {
     for phone in [true, false] {
         let mut s = crate::tests::showing_alpha();
-        s.apply(Output::Reply { call: 7, result: Ok(None) });
-        s.apply(Output::Reply { call: 8, result: Ok(None) });
+        s.apply(Output::Reply {
+            call: 7,
+            result: Ok(None),
+        });
+        s.apply(Output::Reply {
+            call: 8,
+            result: Ok(None),
+        });
         s.install_new_chat("chat-1", "agent-1");
-        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+        s.workspace.step(model::workspace::Event::AddAgentChatTab(
+            "chat-1".into(),
+            None,
+        ));
         s.chat.motion.observe_phone(phone);
         s.chat.reader.open_subagent("chat-1", "a", &[]);
         s.sync_subagent_sheet();
-        assert_eq!(s.overlays.is_open(crate::subagent_panel_view::SUBAGENT_SHEET), phone, "on the back stack only on the phone ({phone})");
+        assert_eq!(
+            s.overlays
+                .is_open(crate::subagent_panel_view::SUBAGENT_SHEET),
+            phone,
+            "on the back stack only on the phone ({phone})"
+        );
         if phone {
             assert!(s.close_top(), "Back pops the top overlay");
-            assert_eq!(s.chat.reader.subagent_panel("chat-1"), None, "and the panel closes");
+            assert_eq!(
+                s.chat.reader.subagent_panel("chat-1"),
+                None,
+                "and the panel closes"
+            );
             s.chat.reader.open_subagent("chat-1", "a", &[]);
             s.sync_subagent_sheet();
             s.chat.reader.close_subagent("chat-1");
             s.sync_subagent_sheet();
-            assert!(!s.overlays.is_open(crate::subagent_panel_view::SUBAGENT_SHEET), "closed by its own button: off the stack");
+            assert!(
+                !s.overlays
+                    .is_open(crate::subagent_panel_view::SUBAGENT_SHEET),
+                "closed by its own button: off the stack"
+            );
         }
     }
 }
@@ -367,13 +582,26 @@ fn back_closes_the_phone_panel() {
 fn a_prompt_that_wraps_past_three_lines_clamps() {
     let mut rt = chat();
     let prompt = "Map every route in the router, list each handler with its file and line, note which ones read the session, and flag any that skip the auth guard so we can fix them.";
-    assert!(prompt.chars().count() < 240 && prompt.lines().count() == 1, "short by the old heuristic");
-    step(&mut rt, dispatch(FIRST, "Map the routes", json!({ "prompt": prompt }), 20));
+    assert!(
+        prompt.chars().count() < 240 && prompt.lines().count() == 1,
+        "short by the old heuristic"
+    );
+    step(
+        &mut rt,
+        dispatch(FIRST, "Map the routes", json!({ "prompt": prompt }), 20),
+    );
     tap(&mut rt, &format!("subagent-row-{FIRST}"));
     rt.frame(0.4);
     rt.frame(0.5);
-    assert!(rt.state.chat.reader.subagent_prompt_width().is_some(), "the panel reported its width");
-    assert!(has_text(&rt, "Show full prompt"), "the wrapped prompt clamps: {:?}", texts(&rt));
+    assert!(
+        rt.state.chat.reader.subagent_prompt_width().is_some(),
+        "the panel reported its width"
+    );
+    assert!(
+        has_text(&rt, "Show full prompt"),
+        "the wrapped prompt clamps: {:?}",
+        texts(&rt)
+    );
 }
 
 #[test]
@@ -387,10 +615,24 @@ fn a_plan_call_is_no_step_but_still_counts_as_a_tool() {
         } }, 25] }),
     );
     tap(&mut rt, &format!("subagent-row-{FIRST}"));
-    assert!(present(&rt, "tool-child-read"), "an ordinary call is a step");
-    assert!(!present(&rt, "tool-child-plan"), "`buildTimeline` drops a plan call: the plan lives in the plan panel");
-    let meta = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(&format!("subagent-meta-{FIRST}"))).and_then(|e| e.text);
-    assert_eq!(meta.as_deref(), Some("Explore · sonnet · 2 tools · 12.5k tok"), "`subagentToolCount` counts every child call");
+    assert!(
+        present(&rt, "tool-child-read"),
+        "an ordinary call is a step"
+    );
+    assert!(
+        !present(&rt, "tool-child-plan"),
+        "`buildTimeline` drops a plan call: the plan lives in the plan panel"
+    );
+    let meta = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(&format!("subagent-meta-{FIRST}")))
+        .and_then(|e| e.text);
+    assert_eq!(
+        meta.as_deref(),
+        Some("Explore · sonnet · 2 tools · 12.5k tok"),
+        "`subagentToolCount` counts every child call"
+    );
 }
 
 #[test]
@@ -398,7 +640,16 @@ fn the_header_actions_are_44px_touch_slots() {
     let mut rt = working_first();
     tap(&mut rt, &format!("subagent-row-{FIRST}"));
     for key in ["subagent-back-chat-1", "subagent-close-chat-1"] {
-        let rect = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("no {key}")).rect;
-        assert_eq!((rect[2], rect[3]), (44.0, 44.0), "{key}: React's IconActionButton default slot");
+        let rect = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+            .unwrap_or_else(|| panic!("no {key}"))
+            .rect;
+        assert_eq!(
+            (rect[2], rect[3]),
+            (44.0, 44.0),
+            "{key}: React's IconActionButton default slot"
+        );
     }
 }

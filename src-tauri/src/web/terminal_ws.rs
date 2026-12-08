@@ -721,15 +721,21 @@ async fn handle(
                     }
                 }
             }
+            // Same rule as `/ws`: a signed v2 authenticate may carry the
+            // host-local credential. It grants the desktop write exception
+            // only for a direct loopback peer (`direct_desktop`).
             let host_credential = state.web_auth.as_ref().is_some_and(|gate| {
                 gate.accepts_host_local(request.payload["hostLocalToken"].as_str().unwrap_or(""))
             });
             ctx.authed = true;
-            ctx.capabilities = ctx.capability_policy.resolve(!v2 && host_credential);
+            ctx.capabilities = ctx.capability_policy.resolve(host_credential);
             let pending_signed = signed.as_ref().is_some_and(|(device, _)| {
                 matches!(device.approval, crate::web::auth::registry::Approval::Pending)
             });
-            if signed.as_ref().is_some_and(|(device, _)| matches!(device.access, crate::web::auth::registry::Access::ViewOnly)) || pending_signed {
+            let limited = signed.as_ref().is_some_and(|(device, _)| {
+                matches!(device.access, crate::web::auth::registry::Access::ViewOnly)
+            }) || pending_signed;
+            if limited && !ctx.capability_policy.direct_desktop(host_credential) {
                 ctx.capabilities.write = false;
                 ctx.capabilities.host_local = false;
             }

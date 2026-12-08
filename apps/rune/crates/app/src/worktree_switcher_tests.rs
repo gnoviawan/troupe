@@ -40,7 +40,11 @@ fn git_project(s: &mut State, worktrees: Vec<Worktree>, symlinks: Option<Vec<Str
 
 fn desktop() -> Runtime<State> {
     let mut s = loaded();
-    git_project(&mut s, vec![wt("w2", "feat-two", TWO), wt("w1", "feat-one", ONE)], None);
+    git_project(
+        &mut s,
+        vec![wt("w2", "feat-two", TWO), wt("w1", "feat-one", ONE)],
+        None,
+    );
     runtime_with(s, (1280.0, 800.0))
 }
 
@@ -58,7 +62,10 @@ fn open(rt: &mut Runtime<State>) {
 }
 
 fn key(rt: &mut Runtime<State>, key: Key) {
-    rt.key(KeyEvent { key, mods: Mods::default() });
+    rt.key(KeyEvent {
+        key,
+        mods: Mods::default(),
+    });
     frame(rt);
 }
 
@@ -69,11 +76,22 @@ fn typed(rt: &mut Runtime<State>, text: &str) {
 }
 
 fn pick(rt: &Runtime<State>) -> Option<String> {
-    rt.state.layout.record.worktree_pick_by_project.get("p-a").cloned()
+    rt.state
+        .layout
+        .record
+        .worktree_pick_by_project
+        .get("p-a")
+        .cloned()
 }
 
 fn sent(rt: &Runtime<State>, path: &str) -> Vec<HttpRequest> {
-    rt.state.worktrees.sent.iter().filter(|r| r.path == path).cloned().collect()
+    rt.state
+        .worktrees
+        .sent
+        .iter()
+        .filter(|r| r.path == path)
+        .cloned()
+        .collect()
 }
 
 fn reply(rt: &mut Runtime<State>, tag: WorktreeFetch, result: Result<Value, HttpError>) {
@@ -90,7 +108,10 @@ fn the_switcher_lists_working_copies_and_picks_one() {
     open(&mut rt);
     assert!(present(&rt, "worktree-switcher-content"));
     assert!(present(&rt, "option-0") && present(&rt, "option-1") && present(&rt, "option-2"));
-    assert_eq!(rt.state.worktrees.switcher.highlight, 0, "the project folder is picked");
+    assert_eq!(
+        rt.state.worktrees.switcher.highlight, 0,
+        "the project folder is picked"
+    );
     tap(&mut rt, "option-2");
     assert_eq!(pick(&rt).as_deref(), Some(ONE));
     assert!(rt.state.worktrees.switcher.open.is_none());
@@ -100,7 +121,10 @@ fn the_switcher_lists_working_copies_and_picks_one() {
     open(&mut rt);
     assert_eq!(rt.state.worktrees.switcher.highlight, 2);
     key(&mut rt, Key::Down);
-    assert_eq!(rt.state.worktrees.switcher.highlight, 0, "the highlight wraps");
+    assert_eq!(
+        rt.state.worktrees.switcher.highlight, 0,
+        "the highlight wraps"
+    );
     key(&mut rt, Key::Enter);
     assert_eq!(pick(&rt), None, "the project folder clears the pick");
 }
@@ -109,7 +133,10 @@ fn the_switcher_lists_working_copies_and_picks_one() {
 fn the_branch_chip_opens_the_switcher() {
     let mut rt = desktop();
     rt.update_if(|s, _| {
-        s.layout.record.worktree_pick_by_project.insert("p-a".into(), TWO.into());
+        s.layout
+            .record
+            .worktree_pick_by_project
+            .insert("p-a".into(), TWO.into());
         true
     });
     frame(&mut rt);
@@ -121,14 +148,21 @@ fn the_branch_chip_opens_the_switcher() {
 fn the_branch_chip_does_not_also_select_its_project() {
     let mut rt = desktop();
     rt.update_if(|s, _| {
-        s.layout.record.worktree_pick_by_project.insert("p-a".into(), TWO.into());
+        s.layout
+            .record
+            .worktree_pick_by_project
+            .insert("p-a".into(), TWO.into());
         s.select_project("p-b");
         true
     });
     frame(&mut rt);
     tap(&mut rt, "worktree-branch");
     assert_eq!(rt.state.worktrees.switcher.open.as_deref(), Some("p-a"));
-    assert_eq!(rt.state.active_project().map(|p| p.id.as_str()), Some("p-b"), "the chip stops at the switcher");
+    assert_eq!(
+        rt.state.active_project().map(|p| p.id.as_str()),
+        Some("p-b"),
+        "the chip stops at the switcher"
+    );
 }
 
 #[test]
@@ -151,7 +185,14 @@ fn a_query_filters_and_offers_a_new_worktree() {
     assert_eq!(body["branch"], json!("new-idea"));
     assert_eq!(body["isNewBranch"], json!(true));
     assert!(rt.state.projects.store.is_worktree_operation_locked);
-    let progress = rt.state.worktrees.switcher.creating.clone().expect("a create").progress;
+    let progress = rt
+        .state
+        .worktrees
+        .switcher
+        .creating
+        .clone()
+        .expect("a create")
+        .progress;
 
     let made = "/w/alpha/.termul/worktrees/new-idea";
     reply(
@@ -160,13 +201,20 @@ fn a_query_filters_and_offers_a_new_worktree() {
         Ok(json!({"name": "new-idea", "branch": "new-idea", "path": made, "headCommit": "c"})),
     );
     assert!(!rt.state.projects.store.is_worktree_operation_locked);
-    assert!(rt.state.worktrees.switcher.open.is_none(), "a create closes the switcher");
+    assert!(
+        rt.state.worktrees.switcher.open.is_none(),
+        "a create closes the switcher"
+    );
     assert!(rt.state.worktrees.ops.is_empty());
     assert_eq!(pick(&rt), None, "picked once listed, not before");
     let request = rt.state.worktrees.list_reads["p-a"];
     reply(
         &mut rt,
-        WorktreeFetch::List { project: "p-a".into(), root: "/w/alpha".into(), request },
+        WorktreeFetch::List {
+            project: "p-a".into(),
+            root: "/w/alpha".into(),
+            request,
+        },
         Ok(json!([
             {"name": "one", "branch": "feat-one", "path": ONE, "headCommit": "a"},
             {"name": "two", "branch": "feat-two", "path": TWO, "headCommit": "b"},
@@ -185,17 +233,39 @@ fn the_switcher_refuses_an_existing_name_and_a_failed_create_toasts() {
         true
     });
     frame(&mut rt);
-    assert_eq!(rt.state.worktrees.switcher.error.as_deref(), Some("A worktree for branch \"feat-one\" already exists"));
+    assert_eq!(
+        rt.state.worktrees.switcher.error.as_deref(),
+        Some("A worktree for branch \"feat-one\" already exists")
+    );
     assert!(sent(&rt, "/worktree/create").is_empty());
 
     rt.update_if(|s, _| {
         s.switcher_create("fresh");
         true
     });
-    let progress = rt.state.worktrees.switcher.creating.clone().expect("a create").progress;
-    reply(&mut rt, WorktreeFetch::Create { progress }, Err(HttpError::Refused { status: 500, code: "GIT_ERROR".into(), message: "boom".into() }));
+    let progress = rt
+        .state
+        .worktrees
+        .switcher
+        .creating
+        .clone()
+        .expect("a create")
+        .progress;
+    reply(
+        &mut rt,
+        WorktreeFetch::Create { progress },
+        Err(HttpError::Refused {
+            status: 500,
+            code: "GIT_ERROR".into(),
+            message: "boom".into(),
+        }),
+    );
     assert!(!rt.state.projects.store.is_worktree_operation_locked);
-    assert_eq!(rt.state.worktrees.switcher.open.as_deref(), Some("p-a"), "a failed create keeps the switcher");
+    assert_eq!(
+        rt.state.worktrees.switcher.open.as_deref(),
+        Some("p-a"),
+        "a failed create keeps the switcher"
+    );
     assert_eq!(rt.state.toasts.visible().len(), 1);
 }
 
@@ -209,12 +279,26 @@ fn a_created_worktree_links_the_symlink_folders() {
         s.switcher_create("linked");
         true
     });
-    let progress = rt.state.worktrees.switcher.creating.clone().expect("a create").progress;
+    let progress = rt
+        .state
+        .worktrees
+        .switcher
+        .creating
+        .clone()
+        .expect("a create")
+        .progress;
     let made = "/w/alpha/.termul/worktrees/linked";
-    reply(&mut rt, WorktreeFetch::Create { progress }, Ok(json!({"name": "linked", "branch": "linked", "path": made, "headCommit": "c"})));
+    reply(
+        &mut rt,
+        WorktreeFetch::Create { progress },
+        Ok(json!({"name": "linked", "branch": "linked", "path": made, "headCommit": "c"})),
+    );
     let links = sent(&rt, "/worktree/create-symlinks");
     assert_eq!(links.len(), 1);
-    assert_eq!(links[0].body.clone().unwrap_or_default()["symlinkDirs"], json!(["node_modules"]));
+    assert_eq!(
+        links[0].body.clone().unwrap_or_default()["symlinkDirs"],
+        json!(["node_modules"])
+    );
 }
 
 #[test]
@@ -267,7 +351,10 @@ fn a_rows_terminal_opens_in_that_working_copy() {
 fn a_newer_project_pick_drops_the_deferred_terminal() {
     let mut rt = desktop();
     rt.update_if(|s, _| {
-        assert!(matches!(s.open_terminal_at("p-b", "/w/beta".into()), crate::worktree_switcher::TerminalOpen::Deferred));
+        assert!(matches!(
+            s.open_terminal_at("p-b", "/w/beta".into()),
+            crate::worktree_switcher::TerminalOpen::Deferred
+        ));
         true
     });
     assert!(rt.state.worktrees.switcher.terminal_when_shown.is_some());
@@ -275,7 +362,10 @@ fn a_newer_project_pick_drops_the_deferred_terminal() {
         s.select_project("p-b");
         true
     });
-    assert!(rt.state.worktrees.switcher.terminal_when_shown.is_some(), "the switch it waits on keeps it");
+    assert!(
+        rt.state.worktrees.switcher.terminal_when_shown.is_some(),
+        "the switch it waits on keeps it"
+    );
     rt.update_if(|s, _| {
         s.select_project("p-c");
         true
@@ -287,7 +377,10 @@ fn a_newer_project_pick_drops_the_deferred_terminal() {
         true
     });
     frame(&mut rt);
-    assert!(rt.state.terms.sessions.spawning.is_empty(), "no terminal opens later in beta");
+    assert!(
+        rt.state.terms.sessions.spawning.is_empty(),
+        "no terminal opens later in beta"
+    );
 }
 
 #[test]
@@ -299,13 +392,25 @@ fn a_read_only_server_disables_new_worktree_in_the_launcher() {
         true
     });
     frame(&mut rt);
-    let ws = rt.state.launch_workspace("p-a", Some("main")).expect("a git project");
-    assert_eq!(ws.new_reason.as_deref(), Some(ui::base::READ_ONLY_SERVER_REASON));
+    let ws = rt
+        .state
+        .launch_workspace("p-a", Some("main"))
+        .expect("a git project");
+    assert_eq!(
+        ws.new_reason.as_deref(),
+        Some(ui::base::READ_ONLY_SERVER_REASON)
+    );
     rt.update_if(|s, _| {
-        s.launch_workspace_act(&crate::composer::Host::Launcher("p-a".into()), ui::composer::view::WorkspaceAct::Mode(ui::composer::view::Mode::New));
+        s.launch_workspace_act(
+            &crate::composer::Host::Launcher("p-a".into()),
+            ui::composer::view::WorkspaceAct::Mode(ui::composer::view::Mode::New),
+        );
         true
     });
-    assert_eq!(rt.state.effective_pick("p-a").0, ui::composer::view::Mode::Current);
+    assert_eq!(
+        rt.state.effective_pick("p-a").0,
+        ui::composer::view::Mode::Current
+    );
 }
 
 #[test]
@@ -319,7 +424,13 @@ fn a_chats_relative_file_link_resolves_in_its_worktree() {
     });
     let (cwd, root) = rt.state.file_link_roots(Some("chat-w"));
     let got = model::file_links::candidates("./src/a.rs", cwd.as_deref(), root.as_deref());
-    assert_eq!(got, Ok(vec![format!("{ONE}/src/a.rs"), "/w/alpha/src/a.rs".to_owned()]));
+    assert_eq!(
+        got,
+        Ok(vec![
+            format!("{ONE}/src/a.rs"),
+            "/w/alpha/src/a.rs".to_owned()
+        ])
+    );
     assert_eq!(rt.state.file_link_roots(None), (None, None));
     let got = model::file_links::candidates("/abs/x.rs", cwd.as_deref(), root.as_deref());
     assert_eq!(got, Err(model::file_links::Failure::NotFound));
@@ -331,8 +442,14 @@ fn open_in_split_moves_the_chat_beside_the_active_pane() {
     // Alpha's workspace and terminal records (calls 8 and 9, after the layout write): placement
     // waits for the settled tree.
     rt.update_if(|s, _| {
-        s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
-        s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
+        s.apply(client::ws::Output::Reply {
+            call: 8,
+            result: Ok(None),
+        });
+        s.apply(client::ws::Output::Reply {
+            call: 9,
+            result: Ok(None),
+        });
         true
     });
     assert!(rt.state.workspace_settled(), "alpha's tree has loaded");
@@ -343,20 +460,31 @@ fn open_in_split_moves_the_chat_beside_the_active_pane() {
     frame(&mut rt);
     // A second tab in the chat's pane, so the chat can split off it.
     rt.update_if(|s, _| {
-        s.workspace.step(model::workspace::Event::AddEditorTab("/w/alpha/a.md".into(), None));
+        s.workspace.step(model::workspace::Event::AddEditorTab(
+            "/w/alpha/a.md".into(),
+            None,
+        ));
         true
     });
-    let before = model::workspace::find_pane_containing_tab(rt.state.workspace.root(), "chat-chat-1").map(|l| l.id.clone());
+    let before =
+        model::workspace::find_pane_containing_tab(rt.state.workspace.root(), "chat-chat-1")
+            .map(|l| l.id.clone());
     let panes = model::workspace::leaves(rt.state.workspace.root()).len();
     rt.update_if(|s, _| {
         s.open_chat_in_split("chat-1");
         true
     });
     frame(&mut rt);
-    let after = model::workspace::find_pane_containing_tab(rt.state.workspace.root(), "chat-chat-1").map(|l| l.id.clone());
+    let after =
+        model::workspace::find_pane_containing_tab(rt.state.workspace.root(), "chat-chat-1")
+            .map(|l| l.id.clone());
     assert!(after.is_some(), "the chat tab is open");
     assert_ne!(after, before, "the chat moved to another pane");
-    assert_eq!(model::workspace::leaves(rt.state.workspace.root()).len(), panes + 1, "a new split");
+    assert_eq!(
+        model::workspace::leaves(rt.state.workspace.root()).len(),
+        panes + 1,
+        "a new split"
+    );
 }
 
 #[test]
@@ -369,9 +497,20 @@ fn a_newer_choice_or_a_failed_listing_does_not_lose_the_pick_order() {
             s.switcher_create(name);
             true
         });
-        let progress = rt.state.worktrees.switcher.creating.clone().expect("a create").progress;
+        let progress = rt
+            .state
+            .worktrees
+            .switcher
+            .creating
+            .clone()
+            .expect("a create")
+            .progress;
         let path = format!("/w/alpha/.termul/worktrees/{name}");
-        reply(rt, WorktreeFetch::Create { progress }, Ok(json!({"name": name, "branch": name, "path": path, "headCommit": "c"})));
+        reply(
+            rt,
+            WorktreeFetch::Create { progress },
+            Ok(json!({"name": name, "branch": name, "path": path, "headCommit": "c"})),
+        );
     };
     let listing = json!([
         {"name": "one", "branch": "feat-one", "path": ONE, "headCommit": "a"},
@@ -380,14 +519,30 @@ fn a_newer_choice_or_a_failed_listing_does_not_lose_the_pick_order() {
     // A failed listing leaves the pick waiting for the next one.
     create(&mut rt, "fresh");
     let request = rt.state.worktrees.list_reads["p-a"];
-    reply(&mut rt, WorktreeFetch::List { project: "p-a".into(), root: "/w/alpha".into(), request }, Err(HttpError::Network("down".into())));
+    reply(
+        &mut rt,
+        WorktreeFetch::List {
+            project: "p-a".into(),
+            root: "/w/alpha".into(),
+            request,
+        },
+        Err(HttpError::Network("down".into())),
+    );
     assert!(rt.state.worktrees.switcher.pending_pick.is_some());
     rt.update_if(|s, _| {
         s.reconcile_worktrees("p-a");
         true
     });
     let request = rt.state.worktrees.list_reads["p-a"];
-    reply(&mut rt, WorktreeFetch::List { project: "p-a".into(), root: "/w/alpha".into(), request }, Ok(listing.clone()));
+    reply(
+        &mut rt,
+        WorktreeFetch::List {
+            project: "p-a".into(),
+            root: "/w/alpha".into(),
+            request,
+        },
+        Ok(listing.clone()),
+    );
     assert_eq!(pick(&rt).as_deref(), Some(made));
 
     // A key pressed before the listing lands wins over the created worktree.
@@ -403,7 +558,15 @@ fn a_newer_choice_or_a_failed_listing_does_not_lose_the_pick_order() {
     let mut later = listing.clone();
     later.as_array_mut().expect("a list").push(json!({"name": "later", "branch": "later", "path": "/w/alpha/.termul/worktrees/later", "headCommit": "d"}));
     let request = rt.state.worktrees.list_reads["p-a"];
-    reply(&mut rt, WorktreeFetch::List { project: "p-a".into(), root: "/w/alpha".into(), request }, Ok(later));
+    reply(
+        &mut rt,
+        WorktreeFetch::List {
+            project: "p-a".into(),
+            root: "/w/alpha".into(),
+            request,
+        },
+        Ok(later),
+    );
     assert_eq!(pick(&rt), None);
 }
 
@@ -411,21 +574,42 @@ fn a_newer_choice_or_a_failed_listing_does_not_lose_the_pick_order() {
 fn a_choice_made_while_the_create_runs_is_kept() {
     let mut rt = desktop();
     rt.update_if(|s, _| {
-        s.layout.record.worktree_pick_by_project.insert("p-a".into(), ONE.into());
+        s.layout
+            .record
+            .worktree_pick_by_project
+            .insert("p-a".into(), ONE.into());
         s.open_worktree_switcher("p-a");
         s.switcher_create("mid");
         s.worktree_switch_shortcut("worktreeSwitchRoot");
         true
     });
-    let progress = rt.state.worktrees.switcher.creating.clone().expect("a create").progress;
+    let progress = rt
+        .state
+        .worktrees
+        .switcher
+        .creating
+        .clone()
+        .expect("a create")
+        .progress;
     let made = "/w/alpha/.termul/worktrees/mid";
-    reply(&mut rt, WorktreeFetch::Create { progress }, Ok(json!({"name": "mid", "branch": "mid", "path": made, "headCommit": "c"})));
-    assert!(!rt.state.projects.store.is_worktree_operation_locked, "the create still settles");
+    reply(
+        &mut rt,
+        WorktreeFetch::Create { progress },
+        Ok(json!({"name": "mid", "branch": "mid", "path": made, "headCommit": "c"})),
+    );
+    assert!(
+        !rt.state.projects.store.is_worktree_operation_locked,
+        "the create still settles"
+    );
     assert!(rt.state.worktrees.switcher.pending_pick.is_none());
     let request = rt.state.worktrees.list_reads["p-a"];
     reply(
         &mut rt,
-        WorktreeFetch::List { project: "p-a".into(), root: "/w/alpha".into(), request },
+        WorktreeFetch::List {
+            project: "p-a".into(),
+            root: "/w/alpha".into(),
+            request,
+        },
         Ok(json!([{"name": "mid", "branch": "mid", "path": made, "headCommit": "c"}])),
     );
     assert_eq!(pick(&rt), None, "the root choice stays");

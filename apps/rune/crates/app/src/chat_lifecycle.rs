@@ -59,7 +59,11 @@ impl State {
         let request = RESUME_BASE + ui.resume_seq;
         ui.resumes.insert(request, session_id.to_owned());
         log::info!("[chat] resume a stopped chat");
-        self.acp_step(Event::OpenHistorySession(model::acp::OpenHistoryRequest(session_id.to_owned(), None, request)));
+        self.acp_step(Event::OpenHistorySession(model::acp::OpenHistoryRequest(
+            session_id.to_owned(),
+            None,
+            request,
+        )));
     }
 
     /// Whether an action answer is a resume's.
@@ -69,9 +73,20 @@ impl State {
 
     /// A resume's open finished: a chat still stopped records why.
     pub(crate) fn resume_settled(&mut self, request: u64) {
-        let Some(session_id) = self.chat.lifecycle.resumes.remove(&request) else { return };
-        if self.chat.acp.sessions.get(&session_id).is_some_and(|s| s.status == SessionStatus::Closed) {
-            self.acp_step(Event::MarkResumeFailed(session_id, RESUME_FAILED_REASON.to_owned()));
+        let Some(session_id) = self.chat.lifecycle.resumes.remove(&request) else {
+            return;
+        };
+        if self
+            .chat
+            .acp
+            .sessions
+            .get(&session_id)
+            .is_some_and(|s| s.status == SessionStatus::Closed)
+        {
+            self.acp_step(Event::MarkResumeFailed(
+                session_id,
+                RESUME_FAILED_REASON.to_owned(),
+            ));
         }
     }
 
@@ -82,20 +97,35 @@ impl State {
         if self.chat.lifecycle.resumes.remove(&request).is_none() {
             return false;
         }
-        self.toasts.push(self.now, ui::overlay::ToastKind::Error, "Could not resume this chat. Try again.", None);
+        self.toasts.push(
+            self.now,
+            ui::overlay::ToastKind::Error,
+            "Could not resume this chat. Try again.",
+            None,
+        );
         true
     }
 
     /// Whether a stopped chat offers Retry: its resume failed (Retry reopens it), or its last
     /// user turn can go again on a new process (`canOfferRetry` with `retryCrashedSession`).
     pub(crate) fn can_retry_stopped(&self, session_id: &str) -> bool {
-        let Some(session) = self.chat.acp.sessions.get(session_id) else { return false };
+        let Some(session) = self.chat.acp.sessions.get(session_id) else {
+            return false;
+        };
         if session.turn_busy() || self.chat.acp.is_retrying_crashed(session_id) {
             return false;
         }
         match session.status {
-            SessionStatus::Closed if model::acp::queries::is_resume_failure_error(session.last_error.as_ref().and_then(Option::as_deref)) => true,
-            SessionStatus::Closed | SessionStatus::Error => self.last_user_blocks(session_id).is_some(),
+            SessionStatus::Closed
+                if model::acp::queries::is_resume_failure_error(
+                    session.last_error.as_ref().and_then(Option::as_deref),
+                ) =>
+            {
+                true
+            }
+            SessionStatus::Closed | SessionStatus::Error => {
+                self.last_user_blocks(session_id).is_some()
+            }
             _ => false,
         }
     }
@@ -103,9 +133,13 @@ impl State {
     /// The Retry of a stopped chat: a failed resume reopens; otherwise the chat starts again
     /// on a new process and its last prompt goes again.
     pub(crate) fn retry_stopped(&mut self, session_id: &str) {
-        let Some(session) = self.chat.acp.sessions.get(session_id) else { return };
+        let Some(session) = self.chat.acp.sessions.get(session_id) else {
+            return;
+        };
         let resume_failed = session.status == SessionStatus::Closed
-            && model::acp::queries::is_resume_failure_error(session.last_error.as_ref().and_then(Option::as_deref));
+            && model::acp::queries::is_resume_failure_error(
+                session.last_error.as_ref().and_then(Option::as_deref),
+            );
         let error = session.last_error.clone().flatten();
         if resume_failed {
             self.chat.reader.dismissed_error.remove(session_id);
@@ -133,7 +167,9 @@ impl State {
             .and_then(|messages| model::acp::queries::last_own_user_prompt_blocks(messages))
             .map(<[serde_json::Value]>::to_vec)
             .unwrap_or_default();
-        let Some(canvas) = self.retry_canvas(session_id, true, &display) else { return };
+        let Some(canvas) = self.retry_canvas(session_id, true, &display) else {
+            return;
+        };
         // The wire is built now from the last prompt; the model uses it if that prompt is still
         // the last one once the chat reopens.
         let wire = self
@@ -144,17 +180,28 @@ impl State {
             .and_then(|messages| model::acp::queries::last_own_user_prompt_blocks(messages))
             .map(|display| model::acp::RetryWire {
                 display: display.to_vec(),
-                wire: ui::composer::retry_wire_blocks_with_notes(display, &[], self.notes_of(session_id), canvas.as_ref()),
+                wire: ui::composer::retry_wire_blocks_with_notes(
+                    display,
+                    &[],
+                    self.notes_of(session_id),
+                    canvas.as_ref(),
+                ),
             });
         // A prompt that was only a deleted note's pill leaves nothing to send: say so and keep
         // the error notice, as the live Retry does.
         if wire.as_ref().is_some_and(|retry| retry.wire.is_empty()) {
-            self.toast_error("Nothing left to retry", "The prompt only mentioned a note that was deleted.");
+            self.toast_error(
+                "Nothing left to retry",
+                "The prompt only mentioned a note that was deleted.",
+            );
             return;
         }
         self.chat.reader.dismissed_error.remove(session_id);
         if let Some(error) = error {
-            self.chat.reader.dismissed_error.insert(session_id.to_owned(), error);
+            self.chat
+                .reader
+                .dismissed_error
+                .insert(session_id.to_owned(), error);
         }
         self.acp_step(Event::RetryCrashedSession(session_id.to_owned(), wire));
     }
@@ -162,10 +209,16 @@ impl State {
     /// The stopped dock's action: Sign in for a signed-out Codex chat opens the launcher;
     /// Retry after a failed resume; otherwise Resume chat.
     pub(crate) fn stopped_action(&mut self, session_id: &str) {
-        let Some(session) = self.chat.acp.sessions.get(session_id) else { return };
+        let Some(session) = self.chat.acp.sessions.get(session_id) else {
+            return;
+        };
         let error = session.last_error.as_ref().and_then(Option::as_deref);
         if error == Some(CODEX_SIGNED_OUT) {
-            let project = self.chat.acp.session_project_id(session_id).map(str::to_owned);
+            let project = self
+                .chat
+                .acp
+                .session_project_id(session_id)
+                .map(str::to_owned);
             return self.open_new_chat(project.as_deref(), None, "stopped-chat-sign-in");
         }
         self.resume_stopped_chat(session_id);
@@ -173,7 +226,11 @@ impl State {
 
     /// The stopped dock's New chat: a new chat in the chat's project.
     pub(crate) fn stopped_new_chat(&mut self, session_id: &str) {
-        let project = self.chat.acp.session_project_id(session_id).map(str::to_owned);
+        let project = self
+            .chat
+            .acp
+            .session_project_id(session_id)
+            .map(str::to_owned);
         self.open_new_chat(project.as_deref(), None, "stopped-chat");
     }
 
@@ -184,8 +241,14 @@ impl State {
         }
         let (agents, commands) = self.chat.acp.reload_background_work(session_id);
         if agents > 0 || commands > 0 {
-            log::info!("[acp.reloadChat] Reload asks to confirm: {agents} background agents and {commands} background commands running");
-            self.chat.lifecycle.reload_confirm = Some(ReloadConfirm { session_id: session_id.to_owned(), agents, commands });
+            log::info!(
+                "[acp.reloadChat] Reload asks to confirm: {agents} background agents and {commands} background commands running"
+            );
+            self.chat.lifecycle.reload_confirm = Some(ReloadConfirm {
+                session_id: session_id.to_owned(),
+                agents,
+                commands,
+            });
             self.overlays.open(RELOAD_CONFIRM);
             return;
         }
@@ -195,8 +258,13 @@ impl State {
     /// The confirm's answer: Reload anyway reloads; anything else drops the request.
     pub(crate) fn settle_reload_confirm(&mut self, reload: bool) {
         self.overlays.close(RELOAD_CONFIRM);
-        let Some(request) = self.chat.lifecycle.reload_confirm.take() else { return };
-        let running = format!("{} background agents and {} background commands running", request.agents, request.commands);
+        let Some(request) = self.chat.lifecycle.reload_confirm.take() else {
+            return;
+        };
+        let running = format!(
+            "{} background agents and {} background commands running",
+            request.agents, request.commands
+        );
         if reload {
             log::info!("[acp.reloadChat] Reload confirmed with {running}");
             self.acp_step(Event::ReloadChat(request.session_id));
@@ -223,17 +291,27 @@ impl State {
                 .find(|(_, live)| live.as_str() == Some(session.agent_id.as_str()))
                 .map(|(key, _)| key.split('\0').next().unwrap_or_default().to_owned())
         })?;
-        let version = acp.pending_restart_versions.get(&config).and_then(Value::as_str)?.to_owned();
+        let version = acp
+            .pending_restart_versions
+            .get(&config)
+            .and_then(Value::as_str)?
+            .to_owned();
         Some((config, version))
     }
 
     /// The banner's Open new chat: a new chat with the same agent in the chat's folder.
     pub(crate) fn open_pending_restart_chat(&mut self, session_id: &str) {
-        let Some((config, _)) = self.pending_restart(session_id) else { return };
+        let Some((config, _)) = self.pending_restart(session_id) else {
+            return;
+        };
         if self.pending_restart_opening(&config) {
             return;
         }
-        let project = self.chat.acp.session_project_id(session_id).map(str::to_owned);
+        let project = self
+            .chat
+            .acp
+            .session_project_id(session_id)
+            .map(str::to_owned);
         self.open_new_chat(project.as_deref(), None, "pending-restart");
         // The launcher shows at once for the project on screen; another project shows it once
         // that project is on screen, and the banner says "Opening…" until then.
@@ -245,7 +323,11 @@ impl State {
     /// Whether the banner's Open new chat for `config` is still waiting on its launcher: a
     /// launcher another New chat replaced no longer counts.
     pub(crate) fn pending_restart_opening(&self, config: &str) -> bool {
-        self.chat.lifecycle.opening.get(config).is_some_and(|project| self.new_chat.when_shown.as_ref() == Some(project))
+        self.chat
+            .lifecycle
+            .opening
+            .get(config)
+            .is_some_and(|project| self.new_chat.when_shown.as_ref() == Some(project))
     }
 
     /// Notes when the link went down and when each chat's prompt started waiting, for the
@@ -264,7 +346,13 @@ impl State {
             .acp
             .prompt_command_states
             .keys()
-            .filter(|id| self.chat.acp.sessions.get(*id).is_some_and(|s| s.active_turn))
+            .filter(|id| {
+                self.chat
+                    .acp
+                    .sessions
+                    .get(*id)
+                    .is_some_and(|s| s.active_turn)
+            })
             .cloned()
             .collect();
         let ui = &mut self.chat.lifecycle;
@@ -273,12 +361,19 @@ impl State {
             ui.unconfirmed_since.entry(id).or_insert(now);
         }
         let pill = self.transport_pill_shown().is_some();
-        let reconcile: std::collections::BTreeSet<String> =
-            self.chat.lifecycle.unconfirmed_since.keys().filter(|id| self.reconcile_shown(id).is_some()).cloned().collect();
+        let reconcile: std::collections::BTreeSet<String> = self
+            .chat
+            .lifecycle
+            .unconfirmed_since
+            .keys()
+            .filter(|id| self.reconcile_shown(id).is_some())
+            .cloned()
+            .collect();
         let waiting = self.new_chat.when_shown.clone();
         let ui = &mut self.chat.lifecycle;
         let before = ui.opening.len();
-        ui.opening.retain(|_, project| waiting.as_ref() == Some(project));
+        ui.opening
+            .retain(|_, project| waiting.as_ref() == Some(project));
         let opened = ui.opening.len() != before;
         let changed = opened || pill != ui.pill_shown || reconcile != ui.reconcile_shown;
         ui.pill_shown = pill;
@@ -296,7 +391,10 @@ impl State {
     /// The reconnect pill: the link has been down past the grace, or the host is offline.
     pub(crate) fn transport_pill_shown(&self) -> Option<bool> {
         let since = self.chat.lifecycle.down_since?;
-        let host_offline = matches!(self.status, client::link::Status::Halted { .. } | client::link::Status::Stopped);
+        let host_offline = matches!(
+            self.status,
+            client::link::Status::Halted { .. } | client::link::Status::Stopped
+        );
         (host_offline || self.now - since >= RECONNECT_GRACE_S).then_some(host_offline)
     }
 
@@ -322,6 +420,10 @@ impl State {
 impl crate::chat::ChatUi {
     /// The request of the resume in flight for `session_id`.
     pub(crate) fn lifecycle_resume_for_test(&self, session_id: &str) -> Option<u64> {
-        self.lifecycle.resumes.iter().find(|(_, s)| *s == session_id).map(|(r, _)| *r)
+        self.lifecycle
+            .resumes
+            .iter()
+            .find(|(_, s)| *s == session_id)
+            .map(|(r, _)| *r)
     }
 }
