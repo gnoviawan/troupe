@@ -23,9 +23,22 @@ pub struct StartPick {
     pub existing: Option<String>,
     pub base: Option<String>,
     pub open: Option<StripMenu>,
+    /// The base came from the base menu: it is kept as picked. A restored base is checked
+    /// against the branch list instead, which can be older than the menu's choices.
+    pub base_picked: bool,
 }
 
 pub type StartPicks = BTreeMap<String, StartPick>;
+
+/// A first send waiting for its project's branch list: the project, and the draft's text and
+/// attachments at Send. It goes on only while the draft still holds those and no pick was made
+/// meanwhile; otherwise the user sends again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StartWaiting {
+    pub project: String,
+    pub text: String,
+    pub attachments: Vec<String>,
+}
 
 /// Where an empty chat runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -114,22 +127,29 @@ impl State {
         self.worktrees.picks.get(project).is_some_and(|p| p.branches_read)
     }
 
-    /// The first sends that waited for `project`'s branch list go on, unless their draft
-    /// changed meanwhile (the user sends again then).
+    /// What an empty chat's Send would capture now: its project, the draft's text and its
+    /// attachments.
+    fn start_capture(&self, session: &str, project: &str) -> StartWaiting {
+        let draft = self.draft(&crate::composer::Host::Chat(session.to_owned()));
+        StartWaiting {
+            project: project.to_owned(),
+            text: draft.map(|d| d.edit.text.clone()).unwrap_or_default(),
+            attachments: draft.map(|d| d.attachments.iter().map(|a| a.id().to_owned()).collect()).unwrap_or_default(),
+        }
+    }
+
+    /// The first sends that waited for `project`'s branch list go on, unless their draft's text
+    /// or attachments changed meanwhile (the user sends again then).
     pub(crate) fn resume_start_sends(&mut self, project: &str) {
-        let waiting: Vec<(String, String)> = self
-            .worktrees
-            .start_waiting
-            .iter()
-            .filter(|(_, (p, _))| p == project)
-            .map(|(session, (_, text))| (session.clone(), text.clone()))
-            .collect();
-        for (session, text) in waiting {
+        let waiting: Vec<(String, StartWaiting)> =
+            self.worktrees.start_waiting.iter().filter(|(_, w)| w.project == project).map(|(s, w)| (s.clone(), w.clone())).collect();
+        for (session, captured) in waiting {
             self.worktrees.start_waiting.remove(&session);
-            let host = crate::composer::Host::Chat(session.clone());
-            if self.draft(&host).map(|d| d.edit.text.as_str()) != Some(text.as_str()) {
+            if self.start_capture(&session, project) != captured {
+                log::info!("[chat-start] a waiting first send was dropped: its draft changed");
                 continue;
             }
+            let host = crate::composer::Host::Chat(session.clone());
             self.worktrees.start_resuming = Some(session);
             self.composer_send(&host);
             self.worktrees.start_resuming = None;
@@ -154,6 +174,7 @@ impl State {
             let mut pick = pick.clone();
             if pick.mode == Mode::New {
                 pick.base = match pick.base {
+                    Some(base) if pick.base_picked => Some(base),
                     Some(base) => Some(self.live_base(project, base)),
                     None => self.default_base(project),
                 };
@@ -161,7 +182,7 @@ impl State {
             return (pick, true);
         }
         if let Some(base) = self.restored_new(session, project) {
-            return (StartPick { mode: Mode::New, existing: None, base: Some(base), open: None }, true);
+            return (StartPick { mode: Mode::New, base: Some(base), ..StartPick::default() }, true);
         }
         let pick = match self.here(session, project) {
             Here::Worktree(id) => StartPick { mode: Mode::Existing, existing: Some(id), ..StartPick::default() },
@@ -206,6 +227,10 @@ impl State {
             return;
         }
         let (mut pick, _) = self.start_pick(session, &project);
+        if !matches!(act, WorkspaceAct::Open(_)) && self.worktrees.start_waiting.remove(session).is_some() {
+            // A new pick drops the send that waited on the old one: the user sends again.
+            log::info!("[chat-start] a waiting first send was dropped: the pick changed");
+        }
         let admitted = self.writes_admitted();
         match act {
             WorkspaceAct::Open(menu) => {
@@ -244,6 +269,7 @@ impl State {
             WorkspaceAct::Base(base) => {
                 pick.open = None;
                 pick.base = Some(base);
+                pick.base_picked = true;
             }
         }
         log::info!("[chat-start] an empty chat picked {:?}", pick.mode);
@@ -321,9 +347,9 @@ impl State {
         }
         if new_base.is_some() && !self.branches_read(&project) {
             // A restored base may be gone: read the branch list first, then send again.
-            let text = self.draft(&crate::composer::Host::Chat(session.to_owned())).map(|d| d.edit.text.clone()).unwrap_or_default();
+            let captured = self.start_capture(session, &project);
             log::info!("[chat-start] an empty chat's new worktree waits for the branch list");
-            self.worktrees.start_waiting.insert(session.to_owned(), (project.clone(), text));
+            self.worktrees.start_waiting.insert(session.to_owned(), captured);
             self.fetch_base(&project);
             return StartSend::Blocked;
         }
@@ -355,6 +381,7 @@ impl State {
     /// is closed and forgotten (`discardEmptyChat`).
     pub(crate) fn chat_start_replaced(&mut self, old: &str, new: &str) {
         let host = crate::composer::Host::Chat(old.to_owned());
+        let held = self.composer.saved.by_host.get_mut(&host).and_then(|s| s.held.take());
         let draft = self.draft_mut(&host);
         draft.edit.clear();
         let sent = std::mem::take(&mut draft.attachments);
@@ -362,6 +389,10 @@ impl State {
         self.workspace.step(model::workspace::Event::RemapAgentChatSession(old.to_owned(), new.to_owned(), None));
         self.worktrees.start_picks.remove(old);
         self.composer.replaced.insert(old.to_owned(), new.to_owned());
+        if let Some(text) = held {
+            // A saved draft that came back after Send is not lost with the old chat.
+            self.restore_saved_text(&crate::composer::Host::Chat(new.to_owned()), &text);
+        }
         log::info!("[chat-start] the new chat took the empty chat's tab");
         self.acp_step(model::acp::Event::CloseSession(old.to_owned()));
         self.acp_step(model::acp::Event::DeleteHistorySession(old.to_owned()));

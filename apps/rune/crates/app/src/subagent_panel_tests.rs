@@ -129,7 +129,9 @@ fn the_panel_reads_like_a_chat_with_its_follow_ups_and_tool_calls() {
         .filter(|k| k.starts_with(&format!("subagent-step-{FIRST}-")) && !k.ends_with("-more") || k == "tool-child-read")
         .collect();
     let read = steps.iter().position(|k| k == "tool-child-read").expect("the read");
-    let follow_up = steps.iter().position(|k| k.ends_with("-1")).expect("the follow-up");
+    // Each message is keyed by its own seq (5 for the follow-up), not its place in the list,
+    // so retention dropping an earlier message moves no other one's expansion.
+    let follow_up = steps.iter().position(|k| k == &format!("subagent-step-{FIRST}-s5")).expect("the follow-up, keyed by its seq");
     assert!(read < follow_up, "the read sits between the first text and the follow-up: {steps:?}");
     assert!(!has_text(&rt, "The result shows here when it finishes."), "a live transcript needs no note");
 }

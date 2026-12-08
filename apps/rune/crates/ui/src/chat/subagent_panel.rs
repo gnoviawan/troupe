@@ -225,7 +225,9 @@ fn steps<S: 'static>(ctx: &Ctx<S>, s: &S, tool: &Object, parent_turn: ParentTurn
         .iter()
         .enumerate()
         .map(|(n, m)| {
-            let key = format!("subagent-step-{id}-{n}");
+            // Keyed by the message's own seq, so a message dropped by retention moves no other
+            // one's expansion; a message without a seq falls back to its place.
+            let key = if m.seq < f64::MAX { format!("subagent-step-{id}-s{}", m.seq) } else { format!("subagent-step-{id}-n{n}") };
             let body = match m.sender {
                 Some(_) => prompt_turn(ctx.t, key.clone(), m.text, m.sender.or(Some(agent_name)), reader.is_subagent_prompt_open(&key), ctx.lenses),
                 None => markdown::prose(ctx.t, &key, m.text, running && Some(n) == last_agent, &ctx.hooks),

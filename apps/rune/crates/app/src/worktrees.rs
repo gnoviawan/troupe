@@ -141,8 +141,8 @@ pub struct WorktreesUi {
     /// to config.
     pub restore_waiting: BTreeMap<String, String>,
     /// Empty chats whose first send makes a worktree and waits for their project's branch
-    /// list, by session: the project and the draft's text at Send.
-    pub start_waiting: BTreeMap<String, (String, String)>,
+    /// list, by session, with what the Send captured.
+    pub start_waiting: BTreeMap<String, crate::chat_start_pick::StartWaiting>,
     /// The empty chat whose waiting send is running again: it does not wait twice.
     pub start_resuming: Option<String>,
 }

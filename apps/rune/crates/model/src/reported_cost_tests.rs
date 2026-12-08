@@ -18,8 +18,22 @@ fn formats_like_intl_en_us() {
     assert_eq!(format(0.42, "GBP"), "£0.42");
     assert_eq!(format(150.0, "JPY"), "¥150");
     assert_eq!(format(0.5, "JPY"), "¥0.5");
-    assert_eq!(format(15000.0, "IDR"), "IDR\u{a0}15,000.00");
+    assert_eq!(format(15000.0, "IDR"), "IDR\u{a0}15,000");
     assert_eq!(format(1.0, "KWD"), "KWD\u{a0}1.000");
+}
+
+/// Each code's fraction digits as Chromium's `Intl` gives them: four for the unit-of-account
+/// funds, none for MGA, UYI and IQD, three for the dinars it keeps at three.
+#[test]
+fn fraction_digits_follow_chromium_intl() {
+    assert_eq!(format(1.0, "CLF"), "CLF\u{a0}1.0000");
+    assert_eq!(format(1.5, "UYW"), "UYW\u{a0}1.5000");
+    assert_eq!(format(1.0, "MGA"), "MGA\u{a0}1");
+    assert_eq!(format(1.25, "MGA"), "MGA\u{a0}1.25");
+    assert_eq!(format(3.0, "UYI"), "UYI\u{a0}3");
+    assert_eq!(format(1.0, "IQD"), "IQD\u{a0}1");
+    assert_eq!(format(2.0, "HUF"), "HUF\u{a0}2");
+    assert_eq!(format(1.0, "USD"), "$1.00", "two digits stay the default");
 }
 
 /// Intl rounds the decimal number, not `amount * 10000`: `0.00015 * 10000` is

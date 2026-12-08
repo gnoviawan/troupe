@@ -290,3 +290,69 @@ fn a_late_file_read_lands_in_the_replacement() {
     let new = Host::Chat("chat-9".into());
     assert_eq!(s.draft(&new).map(|d| d.attachments.len()), Some(1), "the file is in the new chat's composer");
 }
+
+/// A send that waits for the branch list goes on only as it was pressed: a file added
+/// meanwhile, or a new pick, drops it, and the user sends again.
+#[test]
+fn a_waiting_send_is_dropped_when_its_files_or_pick_change() {
+    for change in ["file", "pick"] {
+        let mut s = empty_chat("/w/alpha");
+        saved_new(&mut s, "gone");
+        send(&mut s);
+        assert!(s.worktrees.start_waiting.contains_key("chat-1"), "the send waits ({change})");
+        match change {
+            "file" => s.attach_files(&host(), vec![crate::composer_attach::ReadFile { name: "a.md".into(), mime: None, size: 2, bytes: b"hi".to_vec() }]),
+            _ => s.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::Existing)),
+        }
+        base_info(&mut s);
+        branches(&mut s);
+        assert!(s.worktrees.launch.is_none() && s.composer.launching.is_none(), "nothing starts after the {change} changed");
+        assert_eq!(s.draft(&host()).map(|d| d.edit.text.as_str()), Some("go"), "the draft stays to send again ({change})");
+    }
+}
+
+/// A base picked from the menu is kept, even when the branch list read earlier does not have
+/// it yet (a branch made after the list was read).
+#[test]
+fn a_picked_base_is_kept_over_an_older_branch_list() {
+    let mut s = empty_chat("/w/alpha");
+    s.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::New));
+    base_info(&mut s);
+    branches(&mut s);
+    s.launch_workspace_act(&host(), WorkspaceAct::Base("fresh".into()));
+    assert_eq!(strip(&s).base.as_deref(), Some("fresh"), "the pick is not swapped for the default");
+    send(&mut s);
+    assert_eq!(s.worktrees.launch.clone().map(|c| c.base).as_deref(), Some("fresh"));
+}
+
+/// A saved draft read that lands after an attachment-only Send is not part of that send and
+/// is not lost with the old chat: it fills the replacement's composer, or comes back to the
+/// old one when the restart fails.
+#[test]
+fn a_saved_draft_landing_during_the_restart_is_kept() {
+    for restart_fails in [false, true] {
+        let mut s = empty_chat("/w/alpha");
+        s.composer.attach.shown.borrow_mut().push(host());
+        s.composer_drafts_tick();
+        assert!(s.composer.saved.by_host.get(&host()).is_some_and(|d| d.reading), "the saved draft is being read");
+        s.attach_files(&host(), vec![crate::composer_attach::ReadFile { name: "a.md".into(), mime: None, size: 2, bytes: b"hi".to_vec() }]);
+        s.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::Existing));
+        s.composer_send(&host());
+        assert!(s.composer_locked(&host()), "the chat starts again ({restart_fails})");
+        s.saved_draft_read(host(), Ok(Some(json!({ "revision": 3, "value": model::persistence::stored(json!("left over")) }))));
+        assert_eq!(s.draft(&host()).map(|d| d.edit.text.as_str()), Some(""), "nothing lands in the locked composer");
+        let launch = s.composer.launching.clone().expect("the restart");
+        assert!(!format!("{:?}", launch.send).contains("left over"), "the captured send is unchanged");
+        if restart_fails {
+            s.launch_spawned(Err(troupe_protocol::ws::WsError { code: "INTERNAL".into(), message: "no agent".into(), details: None }));
+            assert!(!s.composer_locked(&host()), "the restart is over");
+            s.composer_drafts_tick();
+            assert_eq!(s.draft(&host()).map(|d| d.edit.text.as_str()), Some("left over"), "the text comes back to the chat");
+        } else {
+            s.launch_spawned(Ok(Some(json!({ "agentId": "agent-2", "capabilities": { "promptCapabilities": { "embeddedContext": true } } }))));
+            s.launch_created("agent-2".into(), Ok(Some(json!({ "sessionId": "chat-9" }))));
+            let new = Host::Chat("chat-9".into());
+            assert_eq!(s.draft(&new).map(|d| d.edit.text.as_str()), Some("left over"), "the text is in the new chat's composer");
+        }
+    }
+}

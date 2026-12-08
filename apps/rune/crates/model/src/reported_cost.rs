@@ -46,11 +46,13 @@ fn symbol(code: &str) -> Option<&'static str> {
     })
 }
 
-/// The currency's minor digits (ISO 4217), which `Intl` uses as the minimum.
+/// The currency's fraction digits as `Intl.NumberFormat` gives them (Chromium's CLDR data),
+/// which it uses as the minimum.
 fn minor_digits(code: &str) -> usize {
     match code {
-        "JPY" | "KRW" | "VND" | "CLP" | "ISK" | "UGX" | "XAF" | "XOF" | "PYG" | "RWF" | "KMF" | "GNF" | "DJF" | "VUV" | "XPF" | "BIF" => 0,
-        "BHD" | "IQD" | "JOD" | "KWD" | "LYD" | "OMR" | "TND" => 3,
+        "AFN" | "ALL" | "BIF" | "CLP" | "COP" | "DJF" | "GNF" | "HUF" | "IDR" | "IQD" | "IRR" | "ISK" | "JPY" | "KMF" | "KPW" | "KRW" | "LAK" | "LBP" | "MGA" | "MMK" | "PKR" | "PYG" | "RSD" | "RWF" | "SLL" | "SOS" | "SYP" | "UGX" | "UYI" | "VND" | "VUV" | "XAF" | "XOF" | "XPF" | "YER" => 0,
+        "BHD" | "JOD" | "KWD" | "LYD" | "OMR" | "TND" => 3,
+        "CLF" | "UYW" => 4,
         _ => 2,
     }
 }
