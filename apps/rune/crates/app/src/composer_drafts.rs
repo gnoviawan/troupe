@@ -366,6 +366,7 @@ impl State {
                 "[composer] seeded chat unmounted; resetting draft suppression for {}",
                 host.key()
             );
+            self.cleanup_draft_attachments(host);
             self.composer.saved.by_host.remove(host);
             self.composer.drafts.remove(host);
         }

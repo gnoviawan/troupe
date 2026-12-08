@@ -595,6 +595,22 @@ impl State {
         self.composer.attach.thumbs.remove(removed.id());
     }
 
+    /// Cleans up app-owned temp files and cached thumbnails for every attachment on `host`
+    /// before discarding the draft on seeded chat unmount.
+    pub(crate) fn cleanup_draft_attachments(&mut self, host: &Host) {
+        let Some(draft) = self.composer.drafts.get_mut(host) else {
+            return;
+        };
+        let removed: Vec<_> = draft.attachments.drain(..).collect();
+        draft.attachment_hover = None;
+        for attachment in removed {
+            if let Some(path) = attachment.owned_temp() {
+                delete_temp(path);
+            }
+            self.composer.attach.thumbs.remove(attachment.id());
+        }
+    }
+
     pub(crate) fn close_viewer(&mut self) {
         self.composer.attach.viewer = None;
         self.close(VIEWER);

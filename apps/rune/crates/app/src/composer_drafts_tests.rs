@@ -257,6 +257,19 @@ fn closing_and_reopening_a_chat_after_a_message_edit_resumes_draft_saving() {
 
     s.composer_draft_seeded(&host);
     type_text(&mut s, &host, "the edited message");
+    let temp_file = std::env::temp_dir().join(format!("faizui-seeded-unmount-{}.png", std::process::id()));
+    std::fs::write(&temp_file, [137_u8, 80, 78, 71]).expect("write temp file");
+    let temp_path = temp_file.to_string_lossy().into_owned();
+    s.draft_mut(&host).attachments.push(Attachment::FileRef {
+        id: "att-seeded-1".into(),
+        name: "shot.png".into(),
+        mime_type: "image/png".into(),
+        path: temp_path.clone(),
+        preview_url: None,
+        app_owned_temp: true,
+    });
+    assert!(std::path::Path::new(&temp_path).exists(), "owned temp file exists while staged");
+
     // While the tab stays open (even behind another tab when not drawn), suppression holds.
     s.composer.attach.shown.borrow_mut().clear();
     s.now = 1.0;
@@ -266,7 +279,7 @@ fn closing_and_reopening_a_chat_after_a_message_edit_resumes_draft_saving() {
         "backgrounding an open tab keeps edit-seed suppression"
     );
 
-    // Closing the chat tab unmounts the panel: the unsent edit seed is dropped without saving.
+    // Closing the chat tab unmounts the panel: the unsent edit seed and temp files are cleaned up.
     let tab_id = model::workspace::leaves(s.workspace.root())
         .into_iter()
         .flat_map(|leaf| leaf.tabs.iter())
@@ -286,6 +299,8 @@ fn closing_and_reopening_a_chat_after_a_message_edit_resumes_draft_saving() {
         "closing a seeded chat never writes the edited message"
     );
     assert_eq!(text(&s, &host), "", "unmounting discards the edit seed");
+    assert!(!std::path::Path::new(&temp_path).exists(), "unmounting unlinks owned temp attachments");
+    assert!(s.composer.attach.thumbs.is_empty(), "unmounting clears cached attachment thumbnails");
 
     // Reopening the same chat starts a fresh mount that reads once and saves new drafts again.
     s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
