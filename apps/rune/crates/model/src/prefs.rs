@@ -25,6 +25,7 @@ pub struct SecretName {
 }
 
 /// A secret the app must store before the record is written.
+#[derive(Clone)]
 pub struct SecretPut {
     pub project_id: String,
     pub key: String,

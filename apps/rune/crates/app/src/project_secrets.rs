@@ -37,9 +37,17 @@ struct Batch {
     generation: u64,
     signature: String,
     record: Record,
+    puts: Vec<SecretPut>,
     drops: Vec<SecretName>,
     left: usize,
     failed: bool,
+}
+
+/// A secret value already in the keychain. A later prefs write does not store it again.
+struct Held {
+    project_id: String,
+    key: String,
+    value: String,
 }
 
 struct FormHold {
@@ -53,6 +61,8 @@ pub(crate) struct Gate {
     form: Option<FormHold>,
     /// The latest commit refused to write. The settings form stays dirty.
     refused: bool,
+    /// Secrets whose current value is already in the keychain.
+    held: Vec<Held>,
     /// Tests keep a batch without a connected host and finish it themselves.
     #[cfg(test)]
     pub(crate) hold: bool,
@@ -72,7 +82,10 @@ impl State {
         self.secrets.batch = None;
         self.secrets.refused = false;
         let generation = self.secrets.generation;
-        let puts = dedupe(record.apply_env(&self.projects.prefs.known));
+        let puts = unchanged_secrets(
+            dedupe(record.apply_env(&self.projects.prefs.known)),
+            &self.secrets.held,
+        );
         let connected = self.host.is_some();
         #[cfg(test)]
         let hold = self.secrets.hold;
@@ -104,6 +117,7 @@ impl State {
             generation,
             signature,
             record,
+            puts: puts.clone(),
             drops,
             left,
             failed: false,
@@ -232,6 +246,7 @@ impl State {
             return;
         };
         let value = value.to_owned();
+        let mut filled = false;
         if let Some((_, fields)) = self
             .projects
             .prefs
@@ -239,7 +254,7 @@ impl State {
             .iter_mut()
             .find(|(id, _)| id == project_id)
         {
-            fill_secret(fields, key, &value);
+            filled |= fill_secret(fields, key, &value);
         }
         for project in self
             .projects
@@ -248,7 +263,10 @@ impl State {
             .iter_mut()
             .filter(|project| project.id == project_id)
         {
-            fill_secret(&mut project.client, key, &value);
+            filled |= fill_secret(&mut project.client, key, &value);
+        }
+        if filled {
+            note_held(&mut self.secrets, project_id, key, &value);
         }
         self.reload_clean_form(project_id);
     }
@@ -260,21 +278,35 @@ impl State {
         key: &str,
         result: Result<Value, HttpError>,
     ) {
-        let Some(batch) = &mut self.secrets.batch else {
-            return;
+        let remembered = {
+            let Some(batch) = &mut self.secrets.batch else {
+                return;
+            };
+            if batch.generation != generation {
+                return;
+            }
+            let remembered = if let Err(error) = &result {
+                log::warn!(
+                    "[project-secrets] could not store {key} for project {project_id}: {}",
+                    code_of(error)
+                );
+                batch.failed = true;
+                None
+            } else {
+                batch
+                    .puts
+                    .iter()
+                    .find(|put| put.project_id == project_id && put.key == key)
+                    .map(|put| put.value.clone())
+            };
+            batch.left = batch.left.saturating_sub(1);
+            let done = batch.left == 0;
+            (remembered, done)
         };
-        if batch.generation != generation {
-            return;
+        if let Some(value) = remembered.0 {
+            note_held(&mut self.secrets, project_id, key, &value);
         }
-        if let Err(error) = &result {
-            log::warn!(
-                "[project-secrets] could not store {key} for project {project_id}: {}",
-                code_of(error)
-            );
-            batch.failed = true;
-        }
-        batch.left = batch.left.saturating_sub(1);
-        if batch.left > 0 {
+        if !remembered.1 {
             return;
         }
         let batch = self.secrets.batch.take().expect("batch");
@@ -313,6 +345,7 @@ impl State {
                 drop.key,
                 drop.project_id
             );
+            forget_held(&mut self.secrets, &drop.project_id, &drop.key);
             self.secret_http(
                 delete_request(&drop.project_id, &drop.key),
                 SecretCall::Drop {
@@ -333,15 +366,48 @@ impl State {
     }
 }
 
-fn fill_secret(fields: &mut ClientFields, key: &str, value: &str) {
+fn fill_secret(fields: &mut ClientFields, key: &str, value: &str) -> bool {
     let Some(vars) = fields.env_vars.as_mut() else {
-        return;
+        return false;
     };
+    let mut filled = false;
     for var in vars {
         if var.key == key && var.is_secret == Some(true) && var.value == REDACTED {
             var.value = value.to_owned();
+            filled = true;
         }
     }
+    filled
+}
+
+fn unchanged_secrets(puts: Vec<SecretPut>, held: &[Held]) -> Vec<SecretPut> {
+    puts.into_iter()
+        .filter(|put| {
+            !held.iter().any(|known| {
+                known.project_id == put.project_id && known.key == put.key && known.value == put.value
+            })
+        })
+        .collect()
+}
+
+fn note_held(gate: &mut Gate, project_id: &str, key: &str, value: &str) {
+    if let Some(slot) = gate
+        .held
+        .iter_mut()
+        .find(|known| known.project_id == project_id && known.key == key)
+    {
+        slot.value = value.to_owned();
+    } else {
+        gate.held.push(Held {
+            project_id: project_id.to_owned(),
+            key: key.to_owned(),
+            value: value.to_owned(),
+        });
+    }
+}
+
+fn forget_held(gate: &mut Gate, project_id: &str, key: &str) {
+    gate.held.retain(|known| known.project_id != project_id || known.key != key);
 }
 
 fn dedupe(puts: Vec<SecretPut>) -> Vec<SecretPut> {
@@ -405,7 +471,54 @@ fn code_of(error: &HttpError) -> String {
 
 #[cfg(test)]
 mod tests {
+    use model::prefs::EnvVar;
+    use model::projects::{Event as ProjectEvent, Project};
+
     use super::*;
+
+    fn project_with(value: &str) -> Project {
+        Project {
+            id: "p-1".into(),
+            name: "One".into(),
+            color: "blue".into(),
+            path: None,
+            is_active: None,
+            is_default: None,
+            is_archived: None,
+            client: ClientFields {
+                env_vars: Some(vec![EnvVar {
+                    key: "TOKEN".into(),
+                    value: value.into(),
+                    is_secret: Some(true),
+                }]),
+                ..ClientFields::default()
+            },
+        }
+    }
+
+    #[test]
+    fn a_prefs_write_does_not_store_a_secret_that_was_just_loaded() {
+        let mut s = crate::State::default();
+        s.secrets.hold = true;
+        s.projects.store.projects = vec![project_with(REDACTED)];
+        s.project_secret_replied(
+            SecretCall::Load { project_id: "p-1".into(), key: "TOKEN".into() },
+            Ok(json!("raw-secret")),
+        );
+        s.secrets.sent.clear();
+        s.projects_step(ProjectEvent::PersistProjectPrefs);
+        assert!(
+            s.secrets.sent.iter().all(|(call, _)| !matches!(call, SecretCall::Put { .. })),
+            "a layout write does not re-store a loaded secret"
+        );
+        s.projects.store.projects[0].client.env_vars.as_mut().unwrap()[0].value = "next".into();
+        s.secrets.sent.clear();
+        s.projects_step(ProjectEvent::PersistProjectPrefs);
+        assert!(
+            s.secrets.sent.iter().any(|(call, _)| matches!(call, SecretCall::Put { .. })),
+            "an edited secret is stored"
+        );
+    }
 
     #[test]
     fn a_delete_names_the_secret_in_the_query() {
