@@ -363,6 +363,13 @@ impl State {
                 self.toasts.push(self.now, ui::overlay::ToastKind::Info, "The agent is still loading", Some("Send again once it's ready."));
                 return StartSend::Blocked;
             }
+            if config.is_some() {
+                // The list was read and no longer has this chat's agent: it cannot start again
+                // in the picked place, and sending in place would drop the pick.
+                log::warn!("[chat-start] an empty chat's agent is not in the agent list; the first send was kept");
+                self.toast_error("This chat's agent is no longer available", "Pick another agent, then send again.");
+                return StartSend::Blocked;
+            }
             log::warn!("[chat-start] an empty chat has no agent config; sent in place");
             return StartSend::Normal(send);
         };

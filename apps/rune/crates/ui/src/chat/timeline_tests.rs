@@ -138,3 +138,21 @@ fn the_agents_subagent_start_call_folds_into_the_host_card_for_its_run() {
     let RowKind::Activity(a) = &out[1].kind else { panic!("{:?}", out[1]) };
     assert_eq!(a.items, [Item::Tool(1), Item::Tool(2), Item::Tool(3), Item::Tool(4)]);
 }
+
+/// The emptiness shortcut agrees with the full build: a user prompt, a thought, or an agent
+/// reply with text always makes a row; an agent message with no text alone does not count.
+#[test]
+fn a_visible_message_always_makes_a_row() {
+    let cases: Vec<(Vec<ChatMessage>, bool)> = vec![
+        (vec![message("u", "user", "hi", 1.0, 1.0)], true),
+        (vec![message("a", "agent", "Fixed it.", 1.0, 1.0)], true),
+        (vec![message("t", "thought", "thinking", 1.0, 1.0)], true),
+        (vec![message("e", "agent", "", 1.0, 1.0)], false),
+    ];
+    for (messages, visible) in cases {
+        assert_eq!(super::timeline::has_visible_message(&messages), visible, "{messages:?}");
+        if visible {
+            assert!(!rows(&messages, &[], &[], false).is_empty(), "the full build agrees: {messages:?}");
+        }
+    }
+}

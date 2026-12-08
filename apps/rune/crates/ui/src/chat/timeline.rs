@@ -127,6 +127,16 @@ pub fn turn_text(messages: &[ChatMessage], turn: &[usize]) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("\n\n"))
 }
 
+/// Whether `messages` alone give the timeline a row, without building it: a user prompt, a
+/// thought, or an agent message with text or media always shows (as its bubble, as its turn's
+/// final text, or inside the turn's activity).
+pub fn has_visible_message(messages: &[ChatMessage]) -> bool {
+    messages.iter().any(|m| match m.role {
+        Role::User | Role::Thought => true,
+        Role::Agent => has_substantive_text(m) || has_media(m),
+    })
+}
+
 fn has_substantive_text(message: &ChatMessage) -> bool {
     message.blocks.iter().any(|b| {
         b.get("type").and_then(Value::as_str) == Some("text")

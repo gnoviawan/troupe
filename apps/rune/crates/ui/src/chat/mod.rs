@@ -684,7 +684,7 @@ pub fn timeline_empty(acp_state: &acp::State, session_id: &str) -> bool {
     }
     // A user prompt or an agent switch is always a row: a chat with history answers without
     // building its timeline, which the transcript builds again on the same frame.
-    if !switches.is_empty() || messages.iter().any(|m| m.role == model::acp::types::Role::User) {
+    if !switches.is_empty() || timeline::has_visible_message(messages) {
         return false;
     }
     rows(messages, tools, switches, active).is_empty()
