@@ -154,7 +154,9 @@ impl State {
         let before = std::mem::replace(&mut self.chat.restore.open, open);
         let closed: Vec<String> = before.difference(&self.chat.restore.open).cloned().collect();
         for session in &closed {
-            self.composer_unmount_seeded(&crate::composer::Host::Chat(session.clone()));
+            let host = crate::composer::Host::Chat(session.clone());
+            self.invalidate_pending_attach_reads(&host);
+            self.composer_unmount_seeded(&host);
             let restore = &mut self.chat.restore;
             let pending = restore.opens.len();
             restore.opens.retain(|_, why| !matches!(why, Why::Restore(id) if id == session));

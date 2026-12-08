@@ -27,13 +27,13 @@ thread_local! {
     static DROPS: Inbox = Rc::default();
     /// Files pasted into a focused Rune field, stamped with the composer focused at paste time.
     static PASTES: Inbox = Rc::default();
-    static FOCUSED: Rc<RefCell<Option<Host>>> = Rc::default();
+    static FOCUSED: Rc<RefCell<Option<(Host, u64)>>> = Rc::default();
     static WAKE: RefCell<Option<Waker>> = const { RefCell::new(None) };
     static INSTALLED: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Updates the composer field currently holding focus, so `paste` captures it synchronously.
-pub fn set_focused(host: Option<Host>) {
+/// Updates the composer field currently holding focus and its mount epoch, so `paste` captures both synchronously.
+pub fn set_focused(host: Option<(Host, u64)>) {
     FOCUSED.with(|f| *f.borrow_mut() = host);
 }
 
@@ -57,10 +57,10 @@ fn pasted_files(data: &DataTransfer) -> Vec<File> {
     all
 }
 
-/// Opens the browser's file picker for `host`; false when no input could be made. One
+/// Opens the browser's file picker for `target`; false when no input could be made. One
 /// listener hears both `change` and `cancel`; whichever comes first removes the input and the
 /// listener, so neither outlives the pick.
-pub fn pick(host: Host, kind: PickKind, inbox: Inbox, wake: Waker) -> bool {
+pub fn pick(target: (Host, u64), kind: PickKind, inbox: Inbox, wake: Waker) -> bool {
     let Some(document) = web_sys::window().and_then(|w| w.document()) else { return false };
     let Some(body) = document.body() else { return false };
     if let Some(stale) = document.get_element_by_id(PICK_INPUT_ID) {
@@ -85,9 +85,9 @@ pub fn pick(host: Host, kind: PickKind, inbox: Inbox, wake: Waker) -> bool {
     let listener: Listener = Rc::default();
     let picked = input.clone();
     let own = listener.clone();
-    let mut answer = Some((host, inbox, wake));
+    let mut answer = Some((target, inbox, wake));
     let on_answer = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
-        let Some((host, inbox, wake)) = answer.take() else { return };
+        let Some((target, inbox, wake)) = answer.take() else { return };
         let files = (event.type_() == "change").then(|| picked.files()).flatten();
         if let Some(callback) = own.borrow().as_ref() {
             let f = callback.as_ref().unchecked_ref();
@@ -101,7 +101,7 @@ pub fn pick(host: Host, kind: PickKind, inbox: Inbox, wake: Waker) -> bool {
             own.borrow_mut().take();
         });
         if let Some(files) = files {
-            read_into(Some(host), list(&files), inbox, wake);
+            read_into(Some(target), list(&files), inbox, wake);
         }
     });
     let f = on_answer.as_ref().unchecked_ref();
@@ -204,10 +204,14 @@ fn transfer_files(data: &DataTransfer) -> Vec<File> {
 
 /// Reads each file's bytes up to its kind's limit (none past it, none of a type the rule
 /// refuses), then hands them over.
-fn read_into(host: Option<Host>, files: Vec<File>, inbox: Inbox, wake: Waker) {
+fn read_into(target: Option<(Host, u64)>, files: Vec<File>, inbox: Inbox, wake: Waker) {
     if files.is_empty() {
         return;
     }
+    let (host, epoch) = match target {
+        Some((h, e)) => (Some(h), e),
+        None => (None, 0),
+    };
     wasm_bindgen_futures::spawn_local(async move {
         let mut read = Vec::with_capacity(files.len());
         let mut failed = 0;
@@ -229,7 +233,7 @@ fn read_into(host: Option<Host>, files: Vec<File>, inbox: Inbox, wake: Waker) {
             };
             read.push(ReadFile { name: file.name(), mime, size, bytes });
         }
-        inbox.borrow_mut().push(Arrival { host, files: read, failed });
+        inbox.borrow_mut().push(Arrival { host, epoch, files: read, failed });
         wake();
     });
 }

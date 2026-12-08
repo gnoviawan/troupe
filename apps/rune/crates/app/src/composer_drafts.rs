@@ -34,6 +34,8 @@ pub(crate) struct Saved {
     pub(crate) key: Option<String>,
     /// The read is out: nothing is written until it lands.
     pub(crate) reading: bool,
+    /// Monotonic sequence number of the active `StoreRead`, so stale replies from an earlier mount are ignored.
+    pub(crate) read_seq: u64,
     /// A message Edit seeded this chat's composer: its draft is not saved.
     pub(crate) seeded: bool,
     /// The read failed: it is asked again at `retry_at` (keeping `seeded` and `touched`).
@@ -59,6 +61,7 @@ pub(crate) struct Saved {
 pub(crate) struct SavedDrafts {
     pub(crate) by_host: BTreeMap<Host, Saved>,
     pub(crate) mounted: std::collections::BTreeSet<Host>,
+    pub(crate) next_read_seq: u64,
 }
 
 /// `PersistenceKeys.chatDraft`.
@@ -175,6 +178,7 @@ impl State {
             .cloned()
             .collect();
         for host in &unmounted {
+            self.invalidate_pending_attach_reads(host);
             self.composer_unmount_seeded(host);
         }
         let now = self.now;
@@ -243,15 +247,19 @@ impl State {
 
     fn read_saved_draft(&mut self, host: Host, key: Option<String>) {
         let reading = key.is_some();
+        let mut seq = 0;
         if let Some(key) = &key {
+            self.composer.saved.next_read_seq += 1;
+            seq = self.composer.saved.next_read_seq;
             let device_key = self.device_key(key);
-            self.call(WsRequestType::StoreRead, json!({ "key": device_key }), Pending::ReadDraft(host.clone()));
+            self.call(WsRequestType::StoreRead, json!({ "key": device_key }), Pending::ReadDraft(host.clone(), seq));
         }
         // A retried read keeps what the first one learnt: a message Edit's `seeded`, and an
         // edit made before it, so a clear or send in between still counts.
         let saved = self.composer.saved.by_host.entry(host).or_default();
         saved.key = key;
         saved.reading = reading;
+        saved.read_seq = seq;
         saved.unread = false;
     }
 
@@ -266,12 +274,25 @@ impl State {
         }
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn saved_draft_read(&mut self, host: Host, result: Result<Option<Value>, WsError>) {
+        self.saved_draft_read_seq(host, None, result);
+    }
+
     /// The saved draft came back: it fills a composer that is still empty and untouched. Text
     /// typed while the read was out stays and is written over the stored copy; a draft
     /// cleared or sent meanwhile is not brought back, and the stored copy is deleted.
-    pub(crate) fn saved_draft_read(&mut self, host: Host, result: Result<Option<Value>, WsError>) {
+    pub(crate) fn saved_draft_read_seq(&mut self, host: Host, seq: Option<u64>, result: Result<Option<Value>, WsError>) {
         let locked = self.restart_locked(&host);
-        let Some(saved) = self.composer.saved.by_host.get_mut(&host).filter(|s| s.reading) else { return };
+        let Some(saved) = self
+            .composer
+            .saved
+            .by_host
+            .get_mut(&host)
+            .filter(|s| s.reading && seq.is_none_or(|seq| s.read_seq == seq))
+        else {
+            return;
+        };
         let value = match result {
             Ok(reply) => crate::sync::stored_value(reply).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default(),
             Err(e) => {
@@ -366,6 +387,7 @@ impl State {
                 "[composer] seeded chat unmounted; resetting draft suppression for {}",
                 host.key()
             );
+            self.invalidate_pending_attach_reads(host);
             self.cleanup_draft_attachments(host);
             self.composer.saved.by_host.remove(host);
             self.composer.drafts.remove(host);

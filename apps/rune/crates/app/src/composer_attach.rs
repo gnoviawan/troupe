@@ -32,10 +32,12 @@ pub struct ReadFile {
 }
 
 /// Files the web's file input or a drop on the page read, for the next poll.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Arrival {
     /// The composer that asked; a page drop names none and goes to the last one used.
     pub host: Option<Host>,
+    /// Mount epoch captured when the read started, invalidated if `host` unmounts meanwhile.
+    pub epoch: u64,
     pub files: Vec<ReadFile>,
     /// Files the browser could not read.
     pub failed: usize,
@@ -64,8 +66,10 @@ pub struct AttachUi {
     pub last_host: Option<Host>,
     /// The composer whose field has focus now: a paste of files on the web lands only here.
     pub focused: Option<Host>,
-    /// Shared mirror of `focused` read synchronously at `paste` event time before async reads.
-    pub paste_target: Rc<RefCell<Option<Host>>>,
+    /// Shared mirror of `(focused, mount_epoch)` read synchronously at `paste` event time before async reads.
+    pub paste_target: Rc<RefCell<Option<(Host, u64)>>>,
+    /// Monotonic mount epoch per composer host, incremented when a chat panel unmounts so pending async reads drop.
+    pub mount_epochs: BTreeMap<Host, u64>,
     /// The composers the last frame drew, in drawing order: a page drop only lands in one.
     pub shown: RefCell<Vec<Host>>,
     /// The temp files each chat's sent prompts link (`registerSessionTempFiles`): the agent
@@ -76,9 +80,9 @@ pub struct AttachUi {
     pub no_temp_files: bool,
 }
 
-/// Captures the composer focused when a web `paste` event fires, before async file reads run.
+/// Captures the composer and its mount epoch when a web `paste` event fires, before async file reads run.
 #[cfg_attr(not(any(test, target_arch = "wasm32")), allow(dead_code))]
-pub fn capture_paste_host(target: &Rc<RefCell<Option<Host>>>) -> Option<Host> {
+pub fn capture_paste_host(target: &Rc<RefCell<Option<(Host, u64)>>>) -> Option<(Host, u64)> {
     target.borrow().clone()
 }
 
@@ -352,7 +356,8 @@ impl State {
         {
             let _ = tx;
             let Some(wake) = self.waker.clone() else { return };
-            let ok = crate::composer_attach_web::pick(host.clone(), kind, self.composer.attach.inbox.clone(), wake);
+            let target = (host.clone(), self.host_mount_epoch(host));
+            let ok = crate::composer_attach_web::pick(target, kind, self.composer.attach.inbox.clone(), wake);
             if !ok {
                 self.toast_error(attach::PICKER_FAILED, "");
             }
@@ -375,6 +380,20 @@ impl State {
         }
     }
 
+    pub(crate) fn host_mount_epoch(&self, host: &Host) -> u64 {
+        self.composer.attach.mount_epochs.get(host).copied().unwrap_or(0)
+    }
+
+    /// Invalidates any in-flight async file reads targeting `host` when its chat panel unmounts,
+    /// while leaving mounted background chats untouched.
+    pub(crate) fn invalidate_pending_attach_reads(&mut self, host: &Host) {
+        let next = self.host_mount_epoch(host) + 1;
+        self.composer.attach.mount_epochs.insert(host.clone(), next);
+        if self.composer.attach.focused.as_ref() == Some(host) {
+            self.set_focused_composer(None);
+        }
+    }
+
     /// Files the web's input or a page drop read since the last poll.
     pub(crate) fn drain_attachments(&mut self) -> bool {
         #[allow(unused_mut)]
@@ -388,6 +407,15 @@ impl State {
         }
         let any = !arrivals.is_empty();
         for arrival in arrivals {
+            if let Some(target) = &arrival.host
+                && arrival.epoch != self.host_mount_epoch(target)
+            {
+                log::info!(
+                    "[composer] ignored late attachment read for unmounted {}",
+                    target.key()
+                );
+                continue;
+            }
             let Some(host) = arrival.host.or_else(|| self.drop_host()) else {
                 log::info!("[composer] a dropped file found no composer");
                 self.toast_error(attach::NO_COMPOSER, "");
@@ -404,25 +432,38 @@ impl State {
 
     /// Files pasted on the web go to the composer whose field had focus when the paste fired
     /// (`arrival.host`, captured before async `File.array_buffer()` reads); a paste into any
-    /// other field attaches nothing.
+    /// other field attaches nothing, and a target that unmounted before the read settled is ignored.
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     pub(crate) fn pasted_arrivals(&mut self, pasted: Vec<Arrival>) -> Vec<Arrival> {
         let mut out = Vec::new();
         for mut arrival in pasted {
-            match arrival
-                .host
-                .take()
-                .or_else(|| self.composer.attach.focused.clone())
-            {
-                Some(host) => {
+            let resolved = match arrival.host.take() {
+                Some(host) => Some((host, arrival.epoch)),
+                None => self
+                    .composer
+                    .attach
+                    .focused
+                    .clone()
+                    .map(|host| {
+                        let epoch = self.host_mount_epoch(&host);
+                        (host, epoch)
+                    }),
+            };
+            match resolved {
+                Some((host, epoch)) if epoch == self.host_mount_epoch(&host) => {
                     log::info!(
                         "[composer] pasted {} file(s) into {}",
                         arrival.files.len(),
                         host.key()
                     );
                     arrival.host = Some(host);
+                    arrival.epoch = epoch;
                     out.push(arrival);
                 }
+                Some((host, _)) => log::info!(
+                    "[composer] ignored pasted files for unmounted {}",
+                    host.key()
+                ),
                 None => log::info!("[composer] pasted files outside a composer; ignored"),
             }
         }
@@ -448,10 +489,11 @@ impl State {
     }
 
     pub(crate) fn set_focused_composer(&mut self, hit: Option<Host>) {
+        let stamped = hit.as_ref().map(|h| (h.clone(), self.host_mount_epoch(h)));
         self.composer.attach.focused = hit.clone();
-        *self.composer.attach.paste_target.borrow_mut() = hit.clone();
+        *self.composer.attach.paste_target.borrow_mut() = stamped.clone();
         #[cfg(target_arch = "wasm32")]
-        crate::composer_attach_web::set_focused(hit.clone());
+        crate::composer_attach_web::set_focused(stamped);
         if let Some(host) = hit {
             self.composer.attach.last_host = Some(host);
         }
