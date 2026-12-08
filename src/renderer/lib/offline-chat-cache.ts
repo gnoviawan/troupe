@@ -213,6 +213,60 @@ export function createOfflineChatCache(
         }
       })
     },
+    /** Delete every cached chat belonging to `hostId`, leaving other hosts intact. */
+    deleteHost(hostId: string): Promise<void> {
+      return enqueue(async () => {
+        for (const [k, row] of memory.entries()) {
+          if (row.hostId === hostId) memory.delete(k)
+        }
+        try {
+          const db = await backend()
+          const rows = (await db.all()).filter((row) => row.hostId === hostId)
+          for (const row of rows) {
+            await db.delete(row.hostId, row.chatId)
+          }
+        } catch {
+          fallback()
+        }
+      })
+    },
+    /** List cached chats for `hostId` ordered by most recently accessed first. */
+    listHost(
+      hostId: string
+    ): Promise<Array<{ chatId: string; payload: unknown; accessed: number }>> {
+      return enqueue(async () => {
+        const byChat = new Map<string, OfflineChat>()
+        if (!memoryOnly) {
+          try {
+            const rows = await (await backend()).all()
+            for (const row of rows) {
+              if (row.hostId === hostId) byChat.set(row.chatId, row)
+            }
+          } catch {
+            fallback()
+          }
+        }
+        for (const row of memory.values()) {
+          if (row.hostId === hostId) {
+            const existing = byChat.get(row.chatId)
+            if (!existing || row.accessed >= existing.accessed) byChat.set(row.chatId, row)
+          }
+        }
+        const results: Array<{ chatId: string; payload: unknown; accessed: number }> = []
+        for (const row of [...byChat.values()].sort((a, b) => b.accessed - a.accessed)) {
+          try {
+            results.push({
+              chatId: row.chatId,
+              payload: JSON.parse(row.json) as unknown,
+              accessed: row.accessed
+            })
+          } catch {
+            // Skip corrupt entries without hiding valid cached chats.
+          }
+        }
+        return results
+      })
+    },
     put(hostId: string, chatId: string, payload: unknown): Promise<boolean> {
       return enqueue(async () => {
         try {
