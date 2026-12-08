@@ -37,7 +37,7 @@ import {
 } from '@shared/types/ipc.types'
 import { WS_ERROR_CODES } from '@shared/types/web-protocol.types'
 import { AcpTransportError, COMMAND_IN_PROGRESS_CODE } from '../acp-transport/types'
-import { getActiveHostBaseUrl } from '../active-host-route'
+import { getActiveHostBaseUrl } from '../active-host-base'
 import { runCommand } from '../command-engine'
 
 import { isTauriContext } from '../tauri-runtime'

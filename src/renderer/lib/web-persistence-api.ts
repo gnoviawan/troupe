@@ -133,15 +133,15 @@ export class WebStoreSocket {
       if (this.socket?.readyState === WebSocket.OPEN && this.authed) return
       if (this.connecting) return this.connecting
     }
-    const targetUrl =
+    const connectPromise =
       this.explicitUrl || getActiveHostId() === 'local'
-        ? this.wsUrl
-        : await resolveActiveHostWsUrl('/ws', this.wsUrl)
-    this.connecting = this.open(targetUrl)
+        ? this.open(this.wsUrl)
+        : resolveActiveHostWsUrl('/ws', this.wsUrl).then((targetUrl) => this.open(targetUrl))
+    this.connecting = connectPromise
     try {
-      await this.connecting
+      await connectPromise
     } finally {
-      this.connecting = null
+      if (this.connecting === connectPromise) this.connecting = null
     }
   }
 

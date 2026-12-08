@@ -159,15 +159,17 @@ describe('saved-host transport routing after switchHost reload', () => {
       expect.objectContaining({ headers: undefined })
     )
 
-    // Store socket (no explicit URL) connects to Host B's /ws without Host A's bearer token.
+    // Store socket (no explicit URL) connects to Host B's /ws without Host A's bearer token,
+    // and coalesces concurrent connect() calls into one socket while resolving routes.
     const countBeforeStore = RecordingWebSocket.instances.length
     const storeSocket = new WebStoreSocket({
       WebSocketImpl: RecordingWebSocket as unknown as typeof WebSocket
     })
-    const storeConnect = storeSocket.connect()
+    const storeConnect = Promise.all([storeSocket.connect(), storeSocket.connect()])
     await vi.waitFor(() =>
       expect(RecordingWebSocket.instances.length).toBeGreaterThan(countBeforeStore)
     )
+    expect(RecordingWebSocket.instances.length).toBe(countBeforeStore + 1)
     const storeWs = RecordingWebSocket.instances.at(-1)!
     expect(storeWs.url).toBe('wss://host-b.example.com/ws')
     storeWs.onopen?.()

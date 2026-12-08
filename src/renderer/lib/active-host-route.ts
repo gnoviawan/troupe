@@ -1,28 +1,19 @@
+import {
+  __resetActiveHostRouteForTesting,
+  getActiveHostBaseUrl,
+  isSamePageOrigin,
+  setActiveHostBaseUrl
+} from './active-host-base'
 import { getActiveHostId } from './host-context'
 import { lastSuccessfulRouteUrl, planRouteRace } from './route-racer'
 import { normalizeRouteUrl, type SavedHost, savedHostsStore } from './saved-hosts'
 import { isTauriContext } from './tauri-context'
 
-let activeHostBase: { hostId: string; url: string } | null = null
-
-/** Record the winning HTTP(S) base URL for `hostId` during this page session. */
-export function setActiveHostBaseUrl(hostId: string, baseUrl: string | null): void {
-  if (!hostId || hostId === 'local' || !baseUrl) {
-    if (!hostId || activeHostBase?.hostId === hostId) activeHostBase = null
-    return
-  }
-  const normalized = normalizeRouteUrl(baseUrl)
-  if (!normalized) return
-  activeHostBase = { hostId, url: normalized }
-}
-
-/** Synchronous base URL if a winning route for the active remote host is known. */
-export function getActiveHostBaseUrl(): string | null {
-  if (isTauriContext()) return null
-  const activeId = getActiveHostId()
-  if (activeId === 'local') return null
-  if (activeHostBase?.hostId === activeId) return activeHostBase.url
-  return null
+export {
+  __resetActiveHostRouteForTesting,
+  getActiveHostBaseUrl,
+  isSamePageOrigin,
+  setActiveHostBaseUrl
 }
 
 /** Resolve the saved host that this web page should connect to. */
@@ -49,7 +40,8 @@ export async function resolveActiveHostBaseUrl(epoch?: number): Promise<string |
   if (isTauriContext()) return null
   const activeId = getActiveHostId()
   if (activeId === 'local') return null
-  if (activeHostBase?.hostId === activeId) return activeHostBase.url
+  const cached = getActiveHostBaseUrl()
+  if (cached) return cached
   const host = await savedHostsStore().getHost(activeId)
   if (!host) return null
   const pageProtocol = typeof window === 'undefined' ? undefined : window.location.protocol
@@ -58,7 +50,7 @@ export async function resolveActiveHostBaseUrl(epoch?: number): Promise<string |
     lastSuccessfulUrl: epoch === undefined ? null : lastSuccessfulRouteUrl(host, epoch)
   })
   const first = plan.candidates[0]?.route.url ?? null
-  if (first) activeHostBase = { hostId: activeId, url: first }
+  if (first) setActiveHostBaseUrl(activeId, first)
   return first
 }
 
@@ -83,18 +75,4 @@ export async function resolveActiveHostWsUrl(
   const base = await resolveActiveHostBaseUrl(epoch)
   if (!base) return fallbackUrl
   return wsUrlForBaseUrl(base, pathname) ?? fallbackUrl
-}
-
-/** True when `url` (http/https/ws/wss) matches `window.location.origin`. */
-export function isSamePageOrigin(url: string): boolean {
-  if (typeof window === 'undefined' || !window.location?.origin) return true
-  const pageOrigin = normalizeRouteUrl(window.location.origin)
-  if (!pageOrigin) return true
-  const targetOrigin = normalizeRouteUrl(url)
-  return targetOrigin !== null && targetOrigin === pageOrigin
-}
-
-/** Test seam: clear the cached winning route URL between tests. */
-export function __resetActiveHostRouteForTesting(): void {
-  activeHostBase = null
 }

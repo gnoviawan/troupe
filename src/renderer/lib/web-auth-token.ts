@@ -24,7 +24,7 @@ import './device-pairing'
  * persistence, terminal) inherits the warning.
  */
 
-import { getActiveHostBaseUrl, isSamePageOrigin } from './active-host-route'
+import { getActiveHostBaseUrl, isSamePageOrigin } from './active-host-base'
 import { logFrontendError } from './log-api'
 
 const STORAGE_KEY = 'termul.webAuthToken'
