@@ -157,18 +157,32 @@ fn a_visible_message_always_makes_a_row() {
     }
 }
 
-/// The shortcut agrees with the full build for tool calls too: a visible call makes a row, a
-/// plan-tool-only chat shows none, and an empty agent message alone shows none.
+/// The idle emptiness check agrees with the full build: a visible tool makes a row, a
+/// plan-tool-only chat shows none, an empty agent message shows none, a streaming empty tail
+/// keeps its row, and a streaming empty message followed by another empty one does not.
 #[test]
-fn a_visible_tool_makes_a_row_and_a_hidden_one_does_not() {
+fn the_idle_emptiness_check_agrees_with_the_full_build() {
     let plan: Object = serde_json::from_value(json!({ "toolCallId": "p", "title": "plan", "status": "completed", "seq": 1.0, "timestamp": 1.0, "planTool": true })).unwrap();
     let read = tool("r", 1.0, 1.0, "completed");
-    let empty = vec![message("e", "agent", "", 1.0, 1.0)];
-    let mut live = message("l", "agent", "", 1.0, 1.0);
-    live.streaming = true;
-    for (messages, tools, visible) in [(vec![], vec![read], true), (vec![], vec![plan.clone()], false), (empty, vec![plan], false), (vec![live], vec![], true)] {
-        let shortcut = super::timeline::has_visible_message(&messages) || super::timeline::has_visible_tool(&tools);
-        assert_eq!(shortcut, visible, "{tools:?}");
-        assert_eq!(!rows(&messages, &tools, &[], false).is_empty(), visible, "the full build agrees: {tools:?}");
+    let empty = |id: &str, seq: f64| message(id, "agent", "", seq, seq);
+    let live = |id: &str, seq: f64| {
+        let mut m = empty(id, seq);
+        m.streaming = true;
+        m
+    };
+    let cases: Vec<(Vec<ChatMessage>, Vec<Object>)> = vec![
+        (vec![], vec![read]),
+        (vec![], vec![plan.clone()]),
+        (vec![empty("e", 1.0)], vec![plan]),
+        (vec![live("l", 1.0)], vec![]),
+        (vec![live("l", 1.0), empty("e", 2.0)], vec![]),
+        (vec![message("u", "user", "hi", 1.0, 1.0)], vec![]),
+    ];
+    for (messages, tools) in cases {
+        assert_eq!(
+            super::timeline::idle_rows_empty(&messages, &tools, &[]),
+            rows(&messages, &tools, &[], false).is_empty(),
+            "{messages:?} {tools:?}"
+        );
     }
 }

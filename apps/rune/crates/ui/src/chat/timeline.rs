@@ -153,9 +153,21 @@ pub fn has_visible_tool(tools: &[Object]) -> bool {
 pub fn has_visible_message(messages: &[ChatMessage]) -> bool {
     messages.iter().any(|m| match m.role {
         Role::User | Role::Thought => true,
-        // A streaming message keeps its row even while still empty (the live tail).
-        Role::Agent => has_substantive_text(m) || has_media(m) || m.streaming,
+        Role::Agent => has_substantive_text(m) || has_media(m),
     })
+}
+
+/// Whether an idle session's timeline has no row, mostly without building it: a visible
+/// message, a kept tool call or a switch always makes one. Only a streaming message (a live
+/// tail keeps its row only at the end of its turn) needs the full build to tell.
+pub fn idle_rows_empty(messages: &[ChatMessage], tools: &[Object], switches: &[Value]) -> bool {
+    if !switches.is_empty() || has_visible_message(messages) || has_visible_tool(tools) {
+        return false;
+    }
+    if messages.iter().any(|m| m.streaming) {
+        return rows(messages, tools, switches, false).is_empty();
+    }
+    true
 }
 
 fn has_substantive_text(message: &ChatMessage) -> bool {

@@ -183,3 +183,4 @@ fn a_relative_link_resolves_in_the_subagent_checkout_else_the_chats_folders() {
     assert_eq!(first(s.link_roots(Some("chat-w"), Some("/w/troupe-sub"))).as_deref(), Some("/w/troupe-sub/src/router.rs"));
     assert_eq!(first(s.link_roots(Some("chat-w"), None)).as_deref(), Some(format!("{ONE}/src/router.rs").as_str()), "no workspace: the chat's folder");
 }
+
