@@ -167,6 +167,55 @@ async fn a_bad_name_is_refused_and_a_remote_peer_cannot_read() {
 }
 
 #[tokio::test]
+async fn an_escaped_secret_is_stored_and_a_huge_body_is_refused() {
+    let store = Arc::new(Memory::default());
+    let app = app(store.clone(), open(), LOOPBACK);
+    let put = r#"{"projectId":"p-1","key":"TOKEN","value":"a\"b"}"#;
+    assert_eq!(
+        send(
+            app.clone(),
+            Method::PUT,
+            "/host/project-secrets",
+            Some(serde_json::from_str(put).unwrap()),
+        )
+        .await
+        .0,
+        200
+    );
+    assert_eq!(
+        store
+            .map
+            .lock()
+            .unwrap()
+            .get("project:p-1:env:TOKEN")
+            .map(String::as_str),
+        Some("a\"b")
+    );
+    let huge = format!(
+        "{{\"projectId\":\"p-1\",\"key\":\"TOKEN\",\"value\":\"{}\"}}",
+        "x".repeat(100_000)
+    );
+    let request = Request::builder()
+        .method(Method::PUT)
+        .uri("/host/project-secrets")
+        .header("content-type", "application/json")
+        .body(Body::from(huge))
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status().as_u16(), 400);
+    assert_eq!(
+        store
+            .map
+            .lock()
+            .unwrap()
+            .get("project:p-1:env:TOKEN")
+            .map(String::as_str),
+        Some("a\"b"),
+        "an oversized body does not replace the stored secret"
+    );
+}
+
+#[tokio::test]
 async fn a_view_only_device_cannot_read_a_secret() {
     let store = Arc::new(Memory::default());
     store

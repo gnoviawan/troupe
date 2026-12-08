@@ -84,9 +84,6 @@ pub(crate) struct Gate {
     /// Secret calls sent and not yet answered.
     inflight: usize,
     told_drop: bool,
-    /// Project count for the prefs write in flight. Kept off the batch so a log
-    /// never reads a value that sits next to a secret.
-    pending_projects: usize,
     /// Tests keep a batch without a connected host and finish it themselves.
     #[cfg(test)]
     pub(crate) hold: bool,
@@ -192,10 +189,7 @@ impl State {
             return;
         }
         if self.host.is_none() {
-            log::info!(
-                "[project-secrets] not connected; {} secret placeholder(s) stay unloaded",
-                loads.len()
-            );
+            log::info!("[project-secrets] not connected; secret placeholders stay unloaded");
         }
         for (project_id, key) in loads {
             let path = format!(
@@ -354,9 +348,6 @@ impl State {
         if !remembered.1 {
             return;
         }
-        // Copied before `take`. The batch holds secret values, so a count read
-        // from it would be logged cleartext.
-        let n = self.secrets.pending_projects;
         let batch = self.secrets.batch.take().expect("batch");
         if batch.failed {
             if self.secrets.queued.is_none() {
@@ -370,7 +361,7 @@ impl State {
             }
             return;
         }
-        log::info!("[project-prefs] writing {n} project(s) after secrets were stored");
+        log::info!("[project-prefs] writing project prefs after secrets were stored");
         self.write_prefs_record(batch.record, batch.signature, batch.drops);
         self.apply_saved_form();
     }
@@ -384,8 +375,7 @@ impl State {
             drops,
         } = queued;
         if puts.is_empty() {
-            let n = record.projects.len();
-            log::info!("[project-prefs] writing {n} project(s)");
+            log::info!("[project-prefs] writing project prefs");
             self.write_prefs_record(record, signature, drops);
             self.apply_saved_form();
             self.flush_secret_queue();
@@ -402,9 +392,8 @@ impl State {
             );
             return;
         }
+        log::info!("[project-secrets] storing secrets before the project prefs write");
         let left = puts.len();
-        log::info!("[project-secrets] storing {left} secret(s) before the project prefs write");
-        self.secrets.pending_projects = record.projects.len();
         self.secrets.batch = Some(Batch {
             generation,
             signature,

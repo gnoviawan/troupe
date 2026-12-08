@@ -133,27 +133,143 @@ const MAX_SECRET_BYTES: usize = 16 * 1024;
 /// A decoded secret of 16 KiB can expand to six bytes per character (`\u00XX`).
 const MAX_BODY_BYTES: usize = MAX_SECRET_BYTES * 6 + 1024;
 
-/// Read the three string fields and reject a name the keychain account builder
-/// would not accept. `serde_json::Value` cannot build any other type.
+/// Read the three string fields. This does not call `serde_json::from_slice`.
+/// A name the keychain account builder rejects is refused, and the decoded
+/// value is capped.
 fn parsed_put(body: &[u8]) -> Option<ProjectSecretPut> {
-    // Bound the body before parse. The value itself is capped again below.
-    // `serde_json::Value` builds no trait object. CodeQL still flags
-    // `from_slice` of a request body; see the PR proof.
     if body.len() > MAX_BODY_BYTES {
         return None;
     }
-    let value: serde_json::Value = serde_json::from_slice(body).ok()?;
-    let project_id = value.get("projectId")?.as_str()?.to_owned();
-    let key = value.get("key")?.as_str()?.to_owned();
-    let stored = value.get("value")?.as_str()?;
+    let text = std::str::from_utf8(body).ok()?;
+    let mut parser = JsonObject::new(text);
+    let fields = parser.strings()?;
+    let project_id = fields.get("projectId")?.clone();
+    let key = fields.get("key")?.clone();
+    let stored = fields.get("value")?.clone();
     if stored.len() > MAX_SECRET_BYTES || secrets::account(&project_id, &key).is_none() {
         return None;
     }
     Some(ProjectSecretPut {
         project_id,
         key,
-        value: stored.to_owned(),
+        value: stored,
     })
+}
+
+/// A JSON object whose values are strings. Other shapes are rejected.
+struct JsonObject<'a> {
+    text: &'a str,
+    at: usize,
+}
+
+impl<'a> JsonObject<'a> {
+    fn new(text: &'a str) -> Self {
+        Self { text, at: 0 }
+    }
+
+    fn strings(&mut self) -> Option<std::collections::BTreeMap<String, String>> {
+        self.skip();
+        self.eat(b'{')?;
+        let mut fields = std::collections::BTreeMap::new();
+        loop {
+            self.skip();
+            if self.eat(b'}').is_some() {
+                break;
+            }
+            let name = self.string()?;
+            self.skip();
+            self.eat(b':')?;
+            self.skip();
+            let value = self.string()?;
+            fields.insert(name, value);
+            self.skip();
+            if self.eat(b',').is_some() {
+                continue;
+            }
+            self.eat(b'}')?;
+            break;
+        }
+        self.skip();
+        if self.at != self.text.len() {
+            return None;
+        }
+        Some(fields)
+    }
+
+    fn skip(&mut self) {
+        while let Some(byte) = self.text.as_bytes().get(self.at).copied() {
+            if !matches!(byte, b' ' | b'\n' | b'\r' | b'\t') {
+                break;
+            }
+            self.at += 1;
+        }
+    }
+
+    fn eat(&mut self, byte: u8) -> Option<()> {
+        if self.text.as_bytes().get(self.at).copied() == Some(byte) {
+            self.at += 1;
+            Some(())
+        } else {
+            None
+        }
+    }
+
+    fn string(&mut self) -> Option<String> {
+        self.eat(b'"')?;
+        let mut out = String::new();
+        while self.at < self.text.len() {
+            let ch = self.text[self.at..].chars().next()?;
+            self.at += ch.len_utf8();
+            match ch {
+                '"' => return Some(out),
+                '\\' => out.push(self.escape()?),
+                ch if (ch as u32) < 0x20 => return None,
+                ch => out.push(ch),
+            }
+        }
+        None
+    }
+
+    fn escape(&mut self) -> Option<char> {
+        let ch = self.text[self.at..].chars().next()?;
+        self.at += ch.len_utf8();
+        match ch {
+            '"' | '\\' | '/' => Some(ch),
+            'b' => Some('\u{0008}'),
+            'f' => Some('\u{000c}'),
+            'n' => Some('\n'),
+            'r' => Some('\r'),
+            't' => Some('\t'),
+            'u' => self.unicode(),
+            _ => None,
+        }
+    }
+
+    fn unicode(&mut self) -> Option<char> {
+        let code = self.hex4()?;
+        if (0xD800..=0xDBFF).contains(&code) {
+            if self.eat(b'\\').is_none() || self.eat(b'u').is_none() {
+                return None;
+            }
+            let low = self.hex4()?;
+            if !(0xDC00..=0xDFFF).contains(&low) {
+                return None;
+            }
+            let combined = 0x10000 + (((code - 0xD800) << 10) | (low - 0xDC00));
+            return char::from_u32(combined);
+        }
+        if (0xDC00..=0xDFFF).contains(&code) {
+            return None;
+        }
+        char::from_u32(code)
+    }
+
+    fn hex4(&mut self) -> Option<u32> {
+        let hex = self.text.get(self.at..self.at + 4)?;
+        let code = u32::from_str_radix(hex, 16).ok()?;
+        self.at += 4;
+        Some(code)
+    }
 }
 
 fn bad_json() -> Response {
