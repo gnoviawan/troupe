@@ -614,8 +614,10 @@ fn new_tab_menu<S: 'static>(ctx: &Ctx<'_, S>, pane: &str, layer: &mut Vec<El>) -
     if let Some(label) = new_tab.browser_shortcut.clone().filter(|_| active) {
         browser = browser.shortcut(label);
     }
+    // `min-w-56`: the rows set the width, so a long shortcut (`Ctrl+Shift+Alt+T`) never cuts
+    // a label to "New termi…".
     Menu::new(format!("new-tab-menu-{pane}"))
-        .width(224.0)
+        .min_width(224.0)
         .item(chat)
         .item(terminal)
         .item(

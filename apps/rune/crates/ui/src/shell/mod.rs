@@ -19,7 +19,7 @@ pub use parts::{
 };
 pub use rail_marks::{agent_stack, chat_status_dot, crash_mark, needs_you_pill, phone_chat_status, rail_chat_trail, running_mark, status_dot_fill};
 pub use rail::{
-    nav_row, project_badge, project_color, project_row, rail_button, rail_header, section_header,
+    nav_row, project_badge, project_color, project_row, rail_button, rail_header, section_divider, section_header,
 };
 
 /// Height of the shared top row (`h-11`).

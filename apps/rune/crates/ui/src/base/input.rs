@@ -78,7 +78,9 @@ pub(crate) fn field(
         .w_full()
         .fill(c.card)
         .border(1.0, if disabled { c.border } else { c.border.alpha(0.6) })
-        .focus_ring(2.0, -1.0, c.focus_ring)
+        // A text field matches `:focus-visible` on any focus, a click or a dialog's autofocus
+        // included, so the edge shows whenever the caret is in it, not only after Tab.
+        .focus_within_ring(2.0, -1.0, c.focus_ring)
         .disabled(disabled);
     if invalid {
         e = e.invalid(true);

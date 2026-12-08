@@ -180,9 +180,15 @@ pub fn launcher_question(t: &Tokens, question: String) -> El {
                 .label("Troupe"),
         )
         .child(
+            // `break-words text-center tracking-[-0.015em]`: a long project name wraps onto a
+            // centred second line instead of running past a 320 px phone's edges.
             text(question)
-                .font(sans(22.0, 400.0, 28.0))
+                .key("launcher-question")
+                .font(sans(22.0, 400.0, 28.0).tracking(-0.015 * 22.0))
                 .color(t.colors.foreground)
-                .role("heading"),
+                .role("heading")
+                .wrap_anywhere()
+                .align(rune::Align::Center)
+                .w_full(),
         )
 }
