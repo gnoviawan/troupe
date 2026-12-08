@@ -1,3 +1,5 @@
+import { getActiveHostId, hostKey, hostStorageKey } from './host-context'
+import { offlineChatCache } from './offline-chat-cache'
 /** Desktop ACP history persistence boundary. */
 
 import { UNASSIGNED_PROJECT_ID } from '@shared/types/web-projects.types'
@@ -754,6 +756,7 @@ export function queueSessionPayloadSave(id: string, payload: SessionPayload): Pr
 
 /** Delete is ordered with writes and supersedes every stale pending save for the session. */
 export function queueSessionPayloadDelete(id: string): Promise<void> {
+  invalidatePayloadReads(id)
   deletedSessionIds.add(id)
   payloadCache.delete(id)
   pinnedPayloads.delete(id)
@@ -805,9 +808,24 @@ export async function saveSessionIndex(_entries: SessionIndexEntry[]): Promise<v
 const payloadCache = new Map<string, SessionPayload>()
 const pinnedPayloads = new Set<string>()
 
-function touchPayload(id: string, payload: SessionPayload): void {
+function touchPayload(id: string, payload: SessionPayload, persist = true): void {
   payloadCache.delete(id)
   payloadCache.set(id, payload)
+  if (!persist && getActiveHostId() !== 'local') void offlineChatCache.touch(getActiveHostId(), id)
+  if (persist && getActiveHostId() !== 'local') {
+    const host = getActiveHostId()
+    void offlineChatCache.put(host, id, payload).then((durable) => {
+      if (!durable) return
+      try {
+        const key = hostKey(sessionPayloadKey(id), host)
+        const legacy = localStorage.getItem(key)
+        if (legacy === JSON.stringify(payload)) localStorage.removeItem(key)
+      } catch {
+        /* Storage can be disabled. */
+      }
+    })
+  }
+
   evictInactivePayloads()
 }
 
@@ -859,7 +877,7 @@ export function unpinSessionPayload(id: string): void {
 
 export function getCachedSessionPayload(id: string): SessionPayload | undefined {
   const payload = payloadCache.get(id)
-  if (payload) touchPayload(id, payload)
+  if (payload) touchPayload(id, payload, false)
   return payload
 }
 
@@ -867,21 +885,69 @@ export function setCachedSessionPayload(id: string, payload: SessionPayload): vo
   touchPayload(id, payload)
 }
 
+const activePayloadReads = new Set<{ id: string; deleted: boolean }>()
+function invalidatePayloadReads(id: string): void {
+  for (const read of activePayloadReads) if (read.id === id) read.deleted = true
+}
 export async function loadSessionPayload(id: string): Promise<SessionPayload | null> {
+  const read = { id, deleted: false }
+  activePayloadReads.add(read)
+  try {
+    return await readSessionPayload(id, read)
+  } finally {
+    activePayloadReads.delete(read)
+  }
+}
+async function readSessionPayload(
+  id: string,
+  read: { deleted: boolean }
+): Promise<SessionPayload | null> {
+  const requestHost = getActiveHostId()
+  const offlinePayload = async (): Promise<SessionPayload | null> => {
+    const cached = getCachedSessionPayload(id)
+    if (cached) return cached
+    if (requestHost === 'local') return null
+    let stored = (await offlineChatCache.get(requestHost, id)) as SessionPayload | null
+    if (read.deleted) return null
+    let legacyCopy = false
+    if (!stored) {
+      try {
+        const legacy = localStorage.getItem(hostStorageKey(localStorage, sessionPayloadKey(id)))
+        if (legacy) {
+          stored = JSON.parse(legacy) as SessionPayload
+          legacyCopy = true
+        }
+      } catch {
+        /* Corrupt legacy copies are ignored. */
+      }
+    }
+    if (stored?.metadata?.id !== id || !Array.isArray(stored.messages)) return null
+    touchPayload(id, stored, legacyCopy)
+    return stored
+  }
   const transport = getAcpTransport()
   const mode = transport.historyMode?.()
   if (mode === 'server' && transport.getSessionPayload) {
-    const payload = withPlanFences(id, await transport.getSessionPayload(id))
-    if (payload) touchPayload(id, payload)
-    return payload
+    try {
+      const fetched = await transport.getSessionPayload(id)
+      if (read.deleted) return null
+      const payload = withPlanFences(id, fetched)
+      if (payload) touchPayload(id, payload)
+      return payload
+    } catch {
+      return offlinePayload()
+    }
   }
-  const cached = payloadCache.get(id)
+  const cached = await offlinePayload()
+  if (read.deleted) return null
   if (cached) {
-    touchPayload(id, cached)
+    touchPayload(id, cached, false)
     return cached
   }
   if (mode === 'live_only') return null
-  const payload = withPlanFences(id, await acpHistoryApi.get(id))
+  const fetched = await acpHistoryApi.get(id)
+  if (read.deleted) return null
+  const payload = withPlanFences(id, fetched)
   if (payload) touchPayload(id, payload)
   return payload
 }
@@ -891,19 +957,27 @@ export async function loadSessionPayload(id: string): Promise<SessionPayload | n
  * in place (pin and plan fences kept). `null` in server and `live_only` modes.
  */
 export async function reloadSessionPayloadFromHost(id: string): Promise<SessionPayload | null> {
-  const transport = getAcpTransport()
-  const mode = transport.historyMode?.()
-  if ((mode === 'server' && transport.getSessionPayload) || mode === 'live_only') return null
-  const stale = payloadCache.get(id)
-  if (stale) rememberPlanFences(id, stale)
-  const payload = withPlanFences(id, await acpHistoryApi.get(id))
-  if (payload) touchPayload(id, payload)
-  void logFrontendError({
-    level: 'info',
-    source: 'acp.historyPersistence',
-    message: `Re-read session ${id.slice(0, 8)}… from the host: the cached copy ended at seq ${stale?.metadata.lastSeq ?? 'unknown'}, the host is at seq ${payload?.metadata.lastSeq ?? 'unknown'}`
-  })
-  return payload
+  const read = { id, deleted: false }
+  activePayloadReads.add(read)
+  try {
+    const transport = getAcpTransport()
+    const mode = transport.historyMode?.()
+    if ((mode === 'server' && transport.getSessionPayload) || mode === 'live_only') return null
+    const stale = payloadCache.get(id)
+    if (stale) rememberPlanFences(id, stale)
+    const fetched = await acpHistoryApi.get(id)
+    if (read.deleted) return null
+    const payload = withPlanFences(id, fetched)
+    if (payload) touchPayload(id, payload)
+    void logFrontendError({
+      level: 'info',
+      source: 'acp.historyPersistence',
+      message: `Re-read session ${id.slice(0, 8)}… from the host: the cached copy ended at seq ${stale?.metadata.lastSeq ?? 'unknown'}, the host is at seq ${payload?.metadata.lastSeq ?? 'unknown'}`
+    })
+    return payload
+  } finally {
+    activePayloadReads.delete(read)
+  }
 }
 
 /**
@@ -1025,6 +1099,15 @@ export async function saveSessionPayload(id: string, payload: SessionPayload): P
 }
 
 export async function deleteSessionPayload(id: string): Promise<void> {
+  invalidatePayloadReads(id)
+  if (getActiveHostId() !== 'local') void offlineChatCache.delete(getActiveHostId(), id)
+  if (getActiveHostId() !== 'local') {
+    try {
+      localStorage.removeItem(hostStorageKey(localStorage, sessionPayloadKey(id)))
+    } catch {
+      /* Best effort offline eviction. */
+    }
+  }
   payloadCache.delete(id)
   pinnedPayloads.delete(id)
   planFences.delete(id)
