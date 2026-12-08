@@ -28,6 +28,7 @@ type OnPick<S> = Rc<dyn Fn(&mut S, &Item, &mut Tx)>;
 type OnIndex<S> = Rc<dyn Fn(&mut S, usize)>;
 type OnFlag<S> = Rc<dyn Fn(&mut S, bool)>;
 type OnAdd<S> = Rc<dyn Fn(&mut S, &str, &mut Tx)>;
+type OnWidth<S> = Rc<dyn Fn(&mut S, f32, &mut Tx)>;
 use super::queue::OnQueue;
 type OnAttachment<S> = Rc<dyn Fn(&mut S, AttachAct)>;
 
@@ -63,6 +64,9 @@ pub struct Hooks<S> {
     /// ArrowUp and ArrowDown prompt recall, before `key` (`useComposerPromptHistory`); the view
     /// skips it on the phone and while the field is disabled.
     pub history: OnKey<S>,
+    /// The field's laid-out width in points, after layout. Prompt recall reads it to tell a
+    /// soft-wrapped line from the first and last visual line.
+    pub field_width: OnWidth<S>,
     pub paste: OnPaste<S>,
     pub pick: OnPick<S>,
     pub hover: OnIndex<S>,
@@ -103,6 +107,7 @@ impl<S> Clone for Hooks<S> {
             changed: self.changed.clone(),
             key: self.key.clone(),
             history: self.history.clone(),
+            field_width: self.field_width.clone(),
             paste: self.paste.clone(),
             pick: self.pick.clone(),
             hover: self.hover.clone(),
@@ -261,23 +266,30 @@ fn pill_look(t: &Tokens, id: &str) -> PillStyle {
     PillStyle::default().bg(c.muted).fg(ink).icon(glyph)
 }
 
+/// The desktop composer field's text style (14 px on a 22.75 line). Prompt recall measures
+/// soft wraps with this same style.
+pub fn chat_field_style() -> rune::TextStyle {
+    sans(14.0, 400.0, 22.75)
+}
+
 fn field<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>) -> El {
     let c = &t.colors;
     // The editor's min and max height (`CHAT_START_INPUT_*`, 26 to 78 in a chat,
     // `COMPOSER_PHONE_INPUT_*`); 14 px text on 1.625 lines, 16 px on the phone.
     // Opens on focus: up to six lines (`COMPOSER_FOLD_MAX_HEIGHT`).
     let (min_h, max_h, font) = match (spec.place, spec.fold) {
-        (Place::Start, _) => (40.0, 160.0, sans(14.0, 400.0, 22.75)),
-        (Place::Chat, Fold::Off) => (26.0, 78.0, sans(14.0, 400.0, 22.75)),
-        (Place::Chat, _) => (26.0, 22.75 * 6.0, sans(14.0, 400.0, 22.75)),
+        (Place::Start, _) => (40.0, 160.0, chat_field_style()),
+        (Place::Chat, Fold::Off) => (26.0, 78.0, chat_field_style()),
+        (Place::Chat, _) => (26.0, 22.75 * 6.0, chat_field_style()),
         (Place::Phone, _) => (24.0, 120.0, sans(16.0, 400.0, 24.0)),
     };
-    let (edit, change, key, paste, submit) = (
+    let (edit, change, key, paste, submit, field_width) = (
         hooks.edit.clone(),
         hooks.changed.clone(),
         field_keys(spec, hooks),
         hooks.paste.clone(),
         hooks.send.clone(),
+        hooks.field_width.clone(),
     );
     let input = text_input(spec.edit, font)
         .key(format!("{}-field", spec.key))
@@ -291,6 +303,7 @@ fn field<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>) -> El {
         .on_input_key(move |s: &mut S, k, tx| key(s, k, tx))
         .on_input_paste(move |s: &mut S, content, tx| paste(s, content, tx))
         .on_submit(move |s: &mut S, tx| submit(s, tx))
+        .on_layout_tx(move |s: &mut S, rect, tx| field_width(s, rect[2], tx))
         .disabled(spec.disabled);
     rune::auto_grow(input, 1, 8).min_h(min_h).max_h(max_h)
 }

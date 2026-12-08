@@ -167,6 +167,9 @@ mod imp {
         media: (Sender<MediaFetched>, Receiver<MediaFetched>),
         streamed: (Sender<Streamed>, Receiver<Streamed>),
         previews: PreviewShared,
+        /// A live link starts the socket thread. Tests that only need the composer enabled
+        /// hold a quiet host and start no thread.
+        live: bool,
     }
 
     impl Host {
@@ -237,7 +240,34 @@ mod imp {
                 lock(&(previews.0)).closed = true;
             }
             log::info!("[app] connecting to {url}");
-            Host { commands, outputs, config, wake, fetched, media: mpsc::channel(), streamed: mpsc::channel(), previews }
+            Host { commands, outputs, config, wake, fetched, media: mpsc::channel(), streamed: mpsc::channel(), previews, live: true }
+        }
+
+        /// A host object that starts no socket thread and sends no HTTP. Tests use it so the
+        /// composer field is enabled (`host` is set) without opening a connection.
+        #[cfg(test)]
+        pub fn quiet() -> Host {
+            let previews = PreviewShared::default();
+            lock(&previews.0).closed = true;
+            Host {
+                commands: mpsc::channel().0,
+                outputs: mpsc::channel().1,
+                config: Config {
+                    base_url: "http://127.0.0.1:9".into(),
+                    token: None,
+                    device_id: "test".into(),
+                    client_instance_id: "test".into(),
+                    seed: 1,
+                    host_local: None,
+                    device: None,
+                },
+                wake: std::sync::Arc::new(|| {}),
+                fetched: mpsc::channel(),
+                media: mpsc::channel(),
+                streamed: mpsc::channel(),
+                previews,
+                live: false,
+            }
         }
 
         /// GETs `path` off the window's thread; the answer comes back through [`Host::fetched`].
@@ -248,6 +278,9 @@ mod imp {
         /// Sends `request` off the window's thread; the answer comes back through
         /// [`Host::fetched`].
         pub fn request(&mut self, request: HttpRequest, tag: Fetch) {
+            if !self.live {
+                return;
+            }
             if matches!(&tag, Fetch::LinkPreview(_)) {
                 let (jobs, notify) = &*self.previews;
                 let mut queue = lock(jobs);
@@ -285,6 +318,9 @@ mod imp {
         /// POSTs `request` to a streaming route off the window's thread: each frame comes back
         /// through [`Host::streamed`] as it arrives, the outcome through [`Host::fetched`].
         pub fn stream(&mut self, request: HttpRequest, tag: Fetch) {
+            if !self.live {
+                return;
+            }
             let (config, wake, done) = (self.config.clone(), self.wake.clone(), self.fetched.0.clone());
             let frames = self.streamed.0.clone();
             let failed = tag.clone();
@@ -315,6 +351,9 @@ mod imp {
         /// Reads `path`'s raw bytes off the window's thread; they come back through
         /// [`Host::media_fetched`].
         pub fn fetch_bytes(&mut self, path: String) {
+            if !self.live {
+                return;
+            }
             let (config, wake, done) = (self.config.clone(), self.wake.clone(), self.media.0.clone());
             let asked = path.clone();
             let spawned = thread::Builder::new().name("troupe-media".into()).spawn(move || {
@@ -333,6 +372,9 @@ mod imp {
         /// Fetches a chat image's `https:` address; the bytes come back through
         /// [`Host::media_fetched`] under the address.
         pub fn fetch_web_image(&mut self, url: String) {
+            if !self.live {
+                return;
+            }
             let (wake, done) = (self.wake.clone(), self.media.0.clone());
             let asked = url.clone();
             let spawned = thread::Builder::new().name("troupe-web-image".into()).spawn(move || {
@@ -357,6 +399,9 @@ mod imp {
         }
 
         pub fn send(&mut self, command: ws::Command) {
+            if !self.live {
+                return;
+            }
             if self.commands.send(command).is_err() {
                 log::warn!("[app] the /ws thread is gone; command dropped");
             }
