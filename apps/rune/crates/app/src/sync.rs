@@ -244,6 +244,7 @@ impl State {
             self.new_project_link_replaced();
         }
         self.host = Some(host);
+        self.fs_watch_reset();
         self.whats_new_start();
         self.begin();
         self.link_previews_tick();
@@ -465,6 +466,7 @@ impl State {
                 crate::host::Fetch::Listing { dir, root } => self.listing_read(dir, &root, result),
                 crate::host::Fetch::MentionSearch { host, id, root } => self.mention_searched(&host, id, &root, result),
                 tag @ (crate::host::Fetch::ExplorerList(_) | crate::host::Fetch::ExplorerOp(_) | crate::host::Fetch::ExplorerSearch(_)) => self.explorer_fetched(tag, result),
+                crate::host::Fetch::FsWatch(tag) => self.fs_watch_fetched(tag, result),
                 crate::host::Fetch::Git(task) => self.git_replied(task, result),
                 crate::host::Fetch::Github(task) => self.github_replied(task, result),
                 crate::host::Fetch::GithubHandoff(tag) => self.github_handoff_fetched(tag, result),
@@ -561,9 +563,14 @@ impl State {
             } => self.browser_screencast_frame(&scope, &state),
             Output::WatchState { watch: WsWatchName::ChatActivity, state, .. } => self.chat_activity_watched(Some(state), None),
             Output::WatchDelta { watch: WsWatchName::ChatActivity, delta, .. } => self.chat_activity_watched(None, Some(delta)),
+            Output::WatchState { watch: WsWatchName::Fs, scope, .. } => self.fs_watch_frame(&scope, None),
+            Output::WatchDelta { watch: WsWatchName::Fs, scope, delta } => self.fs_watch_frame(&scope, Some(delta)),
             Output::WatchState { watch: WsWatchName::Ssh, state, .. } => self.ssh_watched(Some(state), None),
             Output::WatchDelta { watch: WsWatchName::Ssh, delta, .. } => self.ssh_watched(None, Some(delta)),
-            Output::WatchRefused { watch, error, .. } => {
+            Output::WatchRefused { watch, error, scope } => {
+                if watch == WsWatchName::Fs {
+                    self.fs_watch_refused(&scope);
+                }
                 log::warn!(
                     "[app] watch {watch:?} refused: {}: {}",
                     error.code,

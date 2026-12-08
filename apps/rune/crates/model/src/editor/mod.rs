@@ -143,6 +143,8 @@ pub struct Doc {
     loads: u64,
     /// A draft to reconcile once the read lands.
     pending_draft: Option<Draft>,
+    /// A watch-driven reload is reading the disk: the buffer's version when it asked.
+    refreshing: Option<(u64, u64)>,
 }
 
 impl Doc {
@@ -162,6 +164,7 @@ impl Doc {
             bom: false,
             loads: 0,
             pending_draft: draft,
+            refreshing: None,
         }
     }
 
@@ -234,6 +237,12 @@ pub enum Event {
     Close { path: String },
     /// The tab was renamed through the explorer.
     Rename { from: String, to: String },
+    /// `reloadFile`: the file changed on disk; read it again with the buffer still shown.
+    /// Unless `force`d, a dirty buffer is left alone; a draft conflict always is.
+    Refresh { path: String, force: bool },
+    /// The [`Event::Refresh`] read answered. The buffer takes the disk text only if it did
+    /// not change meanwhile; a failed read keeps it.
+    Refreshed { path: String, result: Result<Read, (String, String)> },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -251,6 +260,8 @@ pub enum Effect {
     ReadBack { path: String, content: String },
     /// "File changed externally" with Reload and Overwrite.
     ExternalChange { path: String },
+    /// `GET /fs/read?path=` for an [`Event::Refresh`]; answer with [`Event::Refreshed`].
+    Refresh { path: String },
     Log { level: Level, message: String },
 }
 
@@ -352,6 +363,31 @@ pub fn step(docs: &mut Docs, event: Event, now: f64) -> Vec<Effect> {
             doc.external_conflict = false;
             doc.load = Load::Loading;
             vec![Effect::Read { path }]
+        }
+        Event::Refresh { path, force } => {
+            let Some(doc) = docs.docs.get_mut(&path) else {
+                return Vec::new();
+            };
+            if doc.load != Load::Ready || doc.draft_conflict.is_some() || (doc.is_dirty() && !force) {
+                return Vec::new();
+            }
+            doc.refreshing = Some(doc.version());
+            vec![Effect::Refresh { path }]
+        }
+        Event::Refreshed { path, result } => {
+            let Some(doc) = docs.docs.get_mut(&path) else {
+                return Vec::new();
+            };
+            let asked = doc.refreshing.take();
+            match result {
+                Ok(read) if asked == Some(doc.version()) && doc.load == Load::Ready => {
+                    // Read as a reload, so the caret stays where it was.
+                    doc.load = Load::Loading;
+                    load(doc, read)
+                }
+                Ok(_) => vec![log(Level::Info, format!("editor kept edits made during a reload of {}", name(&path)))],
+                Err((code, _)) => vec![log(Level::Warn, format!("editor reload of {} failed ({code})", name(&path)))],
+            }
         }
         Event::Close { path } => {
             docs.docs.remove(&path);

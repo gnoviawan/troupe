@@ -138,6 +138,7 @@ mod file_link;
 mod file_link_tests;
 mod viewer_host;
 mod explorer_host;
+mod fs_watch;
 mod remote_hosts;
 mod remote_policy;
 mod first_run;
@@ -153,6 +154,8 @@ mod phone_terminals;
 mod explorer_host_tests;
 #[cfg(test)]
 mod editor_host_tests;
+#[cfg(test)]
+mod fs_watch_tests;
 mod git;
 mod git_change_list;
 #[cfg(test)]
@@ -414,6 +417,8 @@ pub struct State {
     pub(crate) editor_host: editor_host::EditorHost,
     pub explorer: ui::explorer::Explorer,
     pub(crate) explorer_host: explorer_host::ExplorerHost,
+    /// The `fs` watches and the refreshes their changes asked for.
+    pub(crate) fs_watch: fs_watch::FsWatch,
     /// The git cache and the Changes panel's own state.
     pub git: git::GitUi,
     /// The git history reads and the History tab's own state.
@@ -770,6 +775,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_saved_draft = state.composer_drafts_tick();
     state.sync_editors();
     let next_explorer = state.sync_explorer();
+    let next_fs_watch = state.fs_watch_tick(now);
     let next_git = state.git_tick();
     let next_changes = state.chat_changes_tick();
     changed |= state.github_reap_owner();
@@ -837,6 +843,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_git,
         next_changes,
         next_explorer,
+        next_fs_watch,
         next_github,
         next_mcp,
         next_first_run,

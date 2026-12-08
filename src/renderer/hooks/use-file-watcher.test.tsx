@@ -198,6 +198,20 @@ describe('useFileWatcher', () => {
       expect(mocks.removeTab).not.toHaveBeenCalled()
     })
 
+    it("forces the reload when the dirty file's toast Reload is pressed", () => {
+      setOpenedFile('/project/notes.md', { isDirty: true })
+      mocks.consumeEditorSelfSave.mockReturnValue(false)
+
+      render(<WatcherHost />)
+      mocks.handlers.changed?.({ type: 'change', path: '/project/notes.md' })
+
+      const options = mocks.toast.mock.calls[0]?.[1] as { action: { onClick: () => void } }
+      options.action.onClick()
+
+      // A plain reloadFile returns early on a dirty buffer, so Reload did nothing.
+      expect(mocks.reloadFile).toHaveBeenCalledWith('/project/notes.md', { force: true })
+    })
+
     it('does not close the tab when a non-unlink event reaches the delete handler', () => {
       // Defense in depth: even if a 'change' event were delivered to the
       // delete subscription, it must never close an open tab. Git refresh and

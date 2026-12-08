@@ -260,3 +260,55 @@ fn a_reload_changes_the_version_even_though_the_revision_restarts() {
     assert_eq!(docs.docs[PATH].editor.revision(), before.1);
     assert_ne!(docs.docs[PATH].version(), before);
 }
+
+#[test]
+fn a_disk_change_reloads_a_clean_buffer_in_place_and_keeps_the_caret() {
+    let mut docs = Docs::default();
+    open(&mut docs, None, read("one\ntwo\n", 1.0));
+    docs.docs.get_mut(PATH).unwrap().editor.apply(Command::Move { motion: troupe_editor::Motion::DocEnd, extend: false }, 0.0);
+    let caret = docs.docs[PATH].editor.selection();
+    let fx = step(&mut docs, Event::Refresh { path: PATH.into(), force: false }, 2.0);
+    assert_eq!(fx, [Effect::Refresh { path: PATH.into() }]);
+    assert_eq!(docs.docs[PATH].load, Load::Ready, "the buffer stays on screen while it reads");
+    step(&mut docs, Event::Refreshed { path: PATH.into(), result: Ok(read("one\ntwo\nthree\n", 3.0)) }, 3.0);
+    let doc = &docs.docs[PATH];
+    assert_eq!(doc.editor.text(), "one\ntwo\nthree\n");
+    assert!(!doc.is_dirty());
+    assert_eq!(doc.hash.as_deref(), Some(sha256_hex("one\ntwo\nthree\n").as_str()), "the next save checks the new text");
+    assert_eq!(doc.modified_at, 3.0);
+    assert_eq!(doc.editor.selection(), caret);
+}
+
+#[test]
+fn a_disk_change_leaves_a_dirty_or_conflicted_buffer_alone_unless_forced() {
+    let mut docs = Docs::default();
+    open(&mut docs, None, read("a", 1.0));
+    type_text(&mut docs, "b");
+    assert!(step(&mut docs, Event::Refresh { path: PATH.into(), force: false }, 2.0).is_empty());
+    let fx = step(&mut docs, Event::Refresh { path: PATH.into(), force: true }, 2.0);
+    assert_eq!(fx, [Effect::Refresh { path: PATH.into() }], "Reload on the toast discards the edits");
+    step(&mut docs, Event::Refreshed { path: PATH.into(), result: Ok(read("disk", 3.0)) }, 3.0);
+    assert_eq!(docs.docs[PATH].editor.text(), "disk");
+
+    let mut docs = Docs::default();
+    open(&mut docs, Some(Draft { content: "draft".into(), saved_at: 0.0 }), read("a", 1.0));
+    assert!(docs.docs[PATH].draft_conflict.is_some());
+    assert!(step(&mut docs, Event::Refresh { path: PATH.into(), force: true }, 2.0).is_empty());
+}
+
+#[test]
+fn a_disk_change_does_not_replace_edits_typed_while_it_read_and_a_failed_read_keeps_the_buffer() {
+    let mut docs = Docs::default();
+    open(&mut docs, None, read("a", 1.0));
+    step(&mut docs, Event::Refresh { path: PATH.into(), force: false }, 2.0);
+    type_text(&mut docs, "b");
+    step(&mut docs, Event::Refreshed { path: PATH.into(), result: Ok(read("disk", 3.0)) }, 3.0);
+    assert_eq!(docs.docs[PATH].editor.text(), "ab");
+
+    let mut docs = Docs::default();
+    open(&mut docs, None, read("a", 1.0));
+    step(&mut docs, Event::Refresh { path: PATH.into(), force: false }, 2.0);
+    step(&mut docs, Event::Refreshed { path: PATH.into(), result: Err(("NOT_FOUND".into(), "gone".into())) }, 3.0);
+    let doc = &docs.docs[PATH];
+    assert_eq!((doc.editor.text().as_str(), &doc.load), ("a", &Load::Ready));
+}

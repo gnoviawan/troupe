@@ -69,7 +69,8 @@ export function useFileWatcher(): void {
             action: {
               label: 'Reload',
               onClick: () => {
-                void useEditorStore.getState().reloadFile(path)
+                // Forced: a plain reload leaves a dirty buffer alone, so Reload did nothing.
+                void useEditorStore.getState().reloadFile(path, { force: true })
               }
             }
           })

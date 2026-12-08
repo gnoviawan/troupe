@@ -155,6 +155,7 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
                     Some(Box::new(move |s: &mut State| {
                         s.run_undo(id);
                         s.run_note_undo(id);
+                        s.run_fs_watch_reload(id);
                         s.run_refusal_toast(id);
                     }) as Box<dyn Fn(&mut State)>)
                 },

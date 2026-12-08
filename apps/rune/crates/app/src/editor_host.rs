@@ -206,6 +206,7 @@ impl State {
                         self.workspace.bulk_close_failed(bulk.token);
                     }
                 }
+                Effect::Refresh { path } => self.fs_watch_fetch(crate::fs_watch::WatchFetch::Read(path)),
                 Effect::Log { level, message } => match level {
                     Level::Error => log::error!("[editor] {message}"),
                     Level::Warn => log::warn!("[editor] {message}"),
@@ -234,6 +235,9 @@ impl State {
             }
             Fetch::FileWrite { path, content } => {
                 let result = result.map(|_| ()).map_err(refusal);
+                if result.is_ok() {
+                    self.fs_watch_self_saved(&path);
+                }
                 self.editors.step(Event::Written { path, content, result });
             }
             Fetch::FileReadBack { path, content } => {
