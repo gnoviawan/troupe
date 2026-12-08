@@ -216,6 +216,14 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     // The reply carries the one-time plaintext pairing code, so not even a
     // receipt may retain it; the redemption itself remains single-use.
     ("pairing.create", CommandClass::command(Replay::Never)),
+    ("push.config", CommandClass::read()),
+    ("push.subscribe", CommandClass::idempotent()),
+    ("push.unsubscribe", CommandClass::idempotent()),
+    ("devices.list", CommandClass::read()),
+    ("devices.revoke", CommandClass::idempotent()),
+    // The approval comparison code must not be retained even in a receipt.
+    ("devices.approve", CommandClass::command(Replay::Never)),
+    ("devices.reject", CommandClass::idempotent()),
     (
         "authenticate_agent",
         CommandClass::command(Replay::ReceiptOnly),

@@ -42,6 +42,15 @@ wire_enum! {
         // A trusted full-control device or host-local operator mints a
         // short-lived single-use pairing URL.
         PairingCreate = "pairing.create",
+        // Trust administration for paired devices. Only an approved
+        // full-control device or the host-local operator may use these.
+        PushConfig = "push.config",
+        PushSubscribe = "push.subscribe",
+        PushUnsubscribe = "push.unsubscribe",
+        DevicesList = "devices.list",
+        DevicesRevoke = "devices.revoke",
+        DevicesApprove = "devices.approve",
+        DevicesReject = "devices.reject",
         // ACP agent-advertised `authenticate` method (e.g. `pi_terminal_login`).
         // Post-auth request routed to `AcpManager::authenticate` on the host.
         AuthenticateAgent = "authenticate_agent",
@@ -351,6 +360,7 @@ wire_enum! {
         Heartbeat = "heartbeat",
         QuestionRequest = "question_request",
         QuestionCancelled = "question_cancelled",
+        PermissionResolved = "permission_resolved",
         ElicitationRequest = "elicitation_request",
         McpInstallRequest = "mcp_install_request",
         McpInstallResolved = "mcp_install_resolved",
@@ -362,6 +372,8 @@ wire_enum! {
         AuthChallenge = "authChallenge",
         RoutesChanged = "routes.changed",
         DevicePaired = "device.paired",
+        DeviceApproved = "device.approved",
+        DeviceRevoked = "device.revoked",
     }
 }
 

@@ -1,4 +1,4 @@
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 
 /**
  * CLI args for the suite's isolated termul-server. Every persisted path is
@@ -23,4 +23,14 @@ export function seededServerArgs(opts: { port: number; stateDir: string }): stri
     '--store-file',
     join(opts.stateDir, 'store.json')
   ]
+}
+
+export function resolveServerBinary(
+  repoRoot: string,
+  binName: string,
+  overridePath = process.env.TROUPE_SERVER_BIN
+): string {
+  const trimmed = overridePath?.trim()
+  if (trimmed) return resolve(repoRoot, trimmed)
+  return join(repoRoot, 'src-tauri', 'target', 'release', binName)
 }

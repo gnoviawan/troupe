@@ -9,9 +9,11 @@
  * take the previous channel's "update available" toast down.
  */
 
-import { act, render, screen } from '@testing-library/react'
-import { Toaster } from 'sonner'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Toaster } from '@/components/ui/sonner'
 
 vi.mock('@/lib/tauri-runtime', () => ({
   isTauriContext: () => true
@@ -189,5 +191,69 @@ describe('useUpdateToast with the real sonner Toaster', () => {
 
     expect(screen.queryByText('Open download page')).toBeNull()
     expect(screen.queryByText('Nightly update available')).toBeNull()
+  })
+
+  it('gh-2210: packs wrapped update-ready toast rows at the top with content-start', () => {
+    render(<Harness />)
+    setState({ updateAvailable: true, version: VERSION, downloaded: true, downloadProgress: 100 })
+    settle()
+
+    const toastEl = screen.getByText('Update ready to install').closest('[data-sonner-toast]')
+    if (!(toastEl instanceof HTMLElement)) {
+      throw new Error('update ready toast not rendered')
+    }
+
+    expect(toastEl.classList.contains('flex-wrap')).toBe(true)
+    expect(toastEl.classList.contains('content-start')).toBe(true)
+  })
+
+  it('gh-2210: overrides sonner expanded height lock and enforces a min-width floor', () => {
+    const sonnerBaseCss = readFileSync(
+      join(process.cwd(), 'node_modules/sonner/dist/styles.css'),
+      'utf8'
+    )
+    const troupeSonnerCss = readFileSync(
+      join(process.cwd(), 'src/renderer/components/ui/sonner.css'),
+      'utf8'
+    )
+    const styleEl = document.createElement('style')
+    styleEl.textContent = `${sonnerBaseCss}\n${troupeSonnerCss}`
+    document.head.appendChild(styleEl)
+
+    // Hidden/minimized WebView2 mount (innerWidth === 0): sonner measures an
+    // oversized height on first layout and stores it in --initial-height.
+    const rectSpy = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        const height = this.hasAttribute('data-sonner-toast') ? 615 : 0
+        return DOMRect.fromRect({ x: 0, y: 0, width: 356, height })
+      })
+
+    try {
+      render(<Harness />)
+      setState({ updateAvailable: true, version: VERSION, downloaded: true, downloadProgress: 100 })
+      settle()
+
+      const toastEl = screen.getByText('Update ready to install').closest('[data-sonner-toast]')
+      const toasterEl = toastEl?.closest('[data-sonner-toaster]')
+      if (!(toastEl instanceof HTMLElement) || !(toasterEl instanceof HTMLElement)) {
+        throw new Error('update ready toast not rendered inside toaster')
+      }
+
+      expect(toastEl.style.getPropertyValue('--initial-height')).toBe('615px')
+
+      act(() => {
+        fireEvent.mouseEnter(toasterEl)
+      })
+      expect(toastEl.getAttribute('data-mounted')).toBe('true')
+      expect(toastEl.getAttribute('data-expanded')).toBe('true')
+
+      const computed = window.getComputedStyle(toastEl)
+      expect(computed.height).toBe('auto')
+      expect(computed.minWidth).toBe('280px')
+    } finally {
+      rectSpy.mockRestore()
+      styleEl.remove()
+    }
   })
 })

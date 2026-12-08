@@ -96,6 +96,16 @@ export function clientsSummary(clients: TroupeMcpClient[]): string | null {
     .join(' · ')
 }
 
+/** Human-friendly message when the host cannot be reached over HTTP. */
+export const SERVER_UNREACHABLE_ERROR =
+  'Could not reach Troupe. Check that the server is running and try again.'
+
+/** Turn an IPC/HTTP failure into words suited for the Settings → Troupe MCP banner. */
+export function describeTroupeMcpError(failure: { code: string; error: string }): string {
+  if (failure.code === 'NETWORK_ERROR') return SERVER_UNREACHABLE_ERROR
+  return failure.error
+}
+
 /**
  * The newest successful list_projects call: the prompt's own check, so the
  * page can say the connection works.

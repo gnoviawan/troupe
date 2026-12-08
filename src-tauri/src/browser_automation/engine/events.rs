@@ -102,7 +102,6 @@ pub enum TabEvent {
     },
     /// The engine closed held dialog `id` itself (the page navigated,
     /// reloaded or went back), without an answer from the core.
-    #[cfg_attr(not(unix), allow(dead_code, reason = "only the hosted Chromium engine reports it"))]
     DialogClosed {
         id: u64,
     },

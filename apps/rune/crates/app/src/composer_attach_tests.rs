@@ -484,3 +484,16 @@ fn a_desktop_launch_for_an_agent_without_images_links_the_images_by_path() {
     s.remove_attachment(&host, 0);
     assert!(!std::path::Path::new(path).exists());
 }
+
+#[test]
+fn a_transfer_file_seen_twice_attaches_once_like_data_transfer_files() {
+    use super::{first_of_each, transfer_file_key};
+    assert_eq!(transfer_file_key("a.png", 12.0, "image/png", 1_700_000_000_000.0), "a.png:12:image/png:1700000000000");
+    let keys = [
+        transfer_file_key("a.png", 12.0, "image/png", 1.0),
+        transfer_file_key("b.txt", 3.0, "text/plain", 1.0),
+        transfer_file_key("a.png", 12.0, "image/png", 1.0),
+        transfer_file_key("a.png", 12.0, "image/png", 2.0),
+    ];
+    assert_eq!(first_of_each(&keys), [0, 1, 3], "the repeat drops; a different modification time stays");
+}

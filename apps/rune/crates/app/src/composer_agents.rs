@@ -102,8 +102,17 @@ impl State {
 
     /// A paste with an image becomes an attachment (`handlePaste`, then `addFiles`): inline
     /// when the agent takes images (10 MB at most), else a temp file linked by path on the
-    /// desktop; the web refuses it. Text pastes as usual.
+    /// desktop; the web refuses it. Copied files come first and attach as a drop does
+    /// (`dataTransferFiles`, then `addFiles`). Text pastes as usual.
     pub(crate) fn composer_paste(&mut self, host: &Host, content: &ClipboardContent) -> bool {
+        let files = content.files();
+        if !files.is_empty() {
+            if !self.composer_locked(host) {
+                log::info!("[composer] pasted {} file(s)", files.len());
+                self.attach_dropped(host, files);
+            }
+            return true;
+        }
         let Some(image) = content.image() else {
             return false;
         };

@@ -28,6 +28,7 @@ mod chain;
 mod chain_tests;
 mod clamp;
 mod close;
+mod comu_consent;
 #[cfg(test)]
 mod close_tests;
 pub mod controls;
@@ -168,6 +169,13 @@ pub struct State {
     pub pending_elicitations: BTreeMap<String, PendingElicitation>,
     /// The host's browser consent tickets, keyed by request id.
     pub pending_browser_consents: BTreeMap<String, Value>,
+    /// The host's Computer Use consent tickets, keyed by request id (`pendingConsents`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pending_comu_consents: BTreeMap<String, Value>,
+    /// Host tickets closed lately, newest last: an answer still out for one must not bring its
+    /// card back (`ticketGenerations`).
+    #[serde(skip)]
+    pub closed_consents: std::collections::VecDeque<String>,
     /// Per agent: `idle`, `spawning`, `connected` or `error`.
     pub agent_status: BTreeMap<String, Value>,
     /// Per session, the count and stop reason of the turns that closed.
@@ -547,6 +555,7 @@ pub fn step(state: &mut State, event: Event, env: &mut Env<'_>) -> Vec<Effect> {
         Event::SessionInfoUpdate(event) => state.on_session_info_update(event, &mut fx),
         Event::UsageUpdate(event) => state.on_usage_update(event, env),
         Event::PermissionRequest(event, seq) => state.on_permission_request(event, seq, &mut fx),
+        Event::PermissionResolved(event) => state.on_permission_resolved(event),
         Event::QuestionRequest(event, seq) => state.on_question_request(event, seq),
         Event::QuestionCancelled(event) => state.on_question_cancelled(event),
         Event::ElicitationRequest(event, seq) => state.on_elicitation_request(event, seq),

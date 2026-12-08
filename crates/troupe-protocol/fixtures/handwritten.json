@@ -121,6 +121,23 @@
   },
   {
     "file": "ws-event.json",
+    "name": "permission_resolved",
+    "_handwritten": true,
+    "source": "src-tauri/src/acp/events.rs PermissionResolvedEvent",
+    "frame": {
+      "sid": "sess-fixture",
+      "seq": 8,
+      "type": "permission_resolved",
+      "payload": {
+        "agentId": "agent-fixture",
+        "sessionId": "sess-fixture",
+        "requestId": "perm-fixture",
+        "answeredBy": "claude-code"
+      }
+    }
+  },
+  {
+    "file": "ws-event.json",
     "name": "models_update",
     "_handwritten": true,
     "source": "src-tauri/src/acp/events.rs ModelsUpdateEvent",
@@ -1551,6 +1568,89 @@
           }
         ]
       }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "push.config",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/push.rs",
+    "frame": {
+      "id": "push-fixture",
+      "type": "push.config",
+      "payload": {}
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "push.subscribe",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/push.rs",
+    "frame": {
+      "id": "push-fixture",
+      "type": "push.subscribe",
+      "payload": {
+        "subscription": {
+          "endpoint": "https://8.8.8.8/push",
+          "keys": {
+            "p256dh": "BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU",
+            "auth": "AAAAAAAAAAAAAAAAAAAAAA"
+          }
+        },
+        "origin": "https://phone.example",
+        "hideContent": true
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "push.unsubscribe",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/push.rs",
+    "frame": {
+      "id": "push-fixture",
+      "type": "push.unsubscribe",
+      "payload": {
+        "id": "subscription-1"
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "push.config",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/push.rs",
+    "frame": {
+      "id": "push-fixture",
+      "ok": true,
+      "payload": {
+        "publicKey": "public-key",
+        "supported": true
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "push.subscribe",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/push.rs",
+    "frame": {
+      "id": "push-fixture",
+      "ok": true,
+      "payload": {
+        "id": "subscription-1"
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "push.unsubscribe",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/push.rs",
+    "frame": {
+      "id": "push-fixture",
+      "ok": true,
+      "payload": {}
     }
   }
 ]

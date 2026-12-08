@@ -290,3 +290,29 @@ fn the_shown_page_reads_again_every_five_seconds_and_a_hidden_one_does_not() {
     assert_eq!(rt.state.troupe_mcp_tick(later), None);
     assert_eq!(reads(&rt), first + 1, "a hidden page does not poll");
 }
+
+#[test]
+fn losing_the_server_after_a_good_load_shows_try_again_and_clears_listening() {
+    let mut rt = open_page();
+    rt.state.server = "http://127.0.0.1:8343".into();
+    answer(&mut rt, status(true, false, true, false));
+    assert!(says(&rt, "Listening on this server"));
+
+    rt.state.troupe_mcp_reload();
+    rt.state.troupe_mcp_fetched(
+        latest(&rt),
+        Err(HttpError::Network("Failed to fetch".into())),
+    );
+    redraw(&mut rt);
+
+    assert!(!says(&rt, "Failed to fetch"));
+    assert!(says(&rt, "Could not reach Troupe"));
+    assert!(present(&rt, "troupe-mcp-retry"));
+    assert!(!says(&rt, "Listening on this server"));
+    assert!(says(&rt, "Server unreachable"));
+
+    tap(&mut rt, "troupe-mcp-retry");
+    answer(&mut rt, status(true, false, true, false));
+    assert!(says(&rt, "Listening on this server"));
+    assert!(!says(&rt, "Could not reach Troupe"));
+}

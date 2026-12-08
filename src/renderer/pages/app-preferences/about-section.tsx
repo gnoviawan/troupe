@@ -25,7 +25,6 @@ import { isAurUpdateMode, type UpdateChannel } from '@/lib/tauri-updater-api'
 import { cn } from '@/lib/utils'
 import { useReportBugStore } from '@/stores/report-bug-store'
 import { useUpdaterActions, useUpdaterState } from '@/stores/updater-store'
-import { ExperimentalGroup } from './experimental-group'
 import { ServerSection } from './server-section'
 
 const CHANNELS: Array<{ value: UpdateChannel; label: string; description: string }> = [
@@ -55,7 +54,6 @@ export function AboutSection({ onResetAll }: { onResetAll: () => void }): React.
             <VersionCard isAurUpdater={isAurUpdater} />
           </SettingsGroup>
           <UpdatesGroup isAurUpdater={isAurUpdater} />
-          <ExperimentalGroup />
         </>
       ) : (
         <>

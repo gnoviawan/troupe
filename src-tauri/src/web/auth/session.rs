@@ -1,8 +1,10 @@
 //! Memory-only HTTP challenge and device session authority.
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, net::SocketAddr, sync::Arc};
 use parking_lot::Mutex;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
 use subtle::ConstantTimeEq;
+use crate::web::capabilities::WriteFlags;
+use crate::web::host_policy::RemotePolicy;
 use super::{challenge::{Challenge, now}, principal::{RemoteAuth, state_refusal}, registry::Device};
 
 struct Session {
@@ -40,7 +42,26 @@ impl Sessions {
         let nonce = B64.encode([bytes.as_slice(), tag.as_ref()].concat());
         Ok(serde_json::json!({"hostId":auth.host().id,"nonce":nonce,"expiresAt":expires}))
     }
+    #[cfg(test)]
     pub fn issue(&self, payload: &serde_json::Value) -> Result<serde_json::Value, &'static str> {
+        self.issue_for(
+            payload,
+            SocketAddr::from(([0, 0, 0, 0], 0)),
+            WriteFlags {
+                allow_remote_writes: false,
+                shared_live_writes_denied: false,
+            },
+            crate::web::host_policy::current(),
+        )
+    }
+
+    pub fn issue_for(
+        &self,
+        payload: &serde_json::Value,
+        write_peer: SocketAddr,
+        write_flags: WriteFlags,
+        policy: RemotePolicy,
+    ) -> Result<serde_json::Value, &'static str> {
         let nonce = payload["nonce"].as_str().ok_or("AUTH_REPLAY")?;
         let bytes = B64.decode(nonce).map_err(|_| "AUTH_INVALID_SIGNATURE")?;
         if bytes.len() != 56 { return Err("AUTH_INVALID_SIGNATURE"); }
@@ -48,7 +69,8 @@ impl Sessions {
         let expires = u64::from_be_bytes(bytes[16..24].try_into().unwrap());
         if now() >= expires { return Err("AUTH_EXPIRED"); }
         let dir = self.dir.lock().clone().ok_or("AUTH_UNAVAILABLE")?;
-        let mut challenge = Challenge::http(dir, nonce.to_owned(), expires).map_err(|e| e.code())?;
+        let mut challenge = Challenge::http(dir, nonce.to_owned(), expires, write_peer, write_flags, policy)
+            .map_err(|e| e.code())?;
         payload["deviceId"].as_str().filter(|id| !id.is_empty()).ok_or("AUTH_INVALID_REQUEST")?;
         let (device, _) = challenge.authenticate(payload).map_err(|e| match e {
             super::challenge::Error::Revoked => "DEVICE_REVOKED",
@@ -72,6 +94,10 @@ impl Sessions {
         log::info!("Signed HTTP device session issued");
         Ok(serde_json::json!({"session":token,"expiresAt":expires}))
     }
+    pub fn drop_device(&self, device_id: &str) {
+        self.sessions.lock().retain(|session| session.device_id != device_id);
+    }
+
     pub fn resolve(&self, token: &str) -> Result<Device, &'static str> {
         self.resolve_at(token, now())
     }

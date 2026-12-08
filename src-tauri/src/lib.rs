@@ -10,7 +10,6 @@ pub mod automation;
 // TROUPE_* environment variables with the TERMUL_* names as a fallback.
 pub mod brand_env;
 mod browser_automation;
-#[cfg(unix)]
 mod browser_host;
 mod browser_tab_manager;
 mod browser_tab_permissions;
@@ -44,6 +43,11 @@ mod junction;
 // Removes a leftover pre-rename (0.4.x) install on Windows startup (#2156).
 mod legacy_uninstall;
 mod logging;
+// Renames a macOS bundle still installed as "Termul Manager.app" to
+// "Troupe.app" at start; pure decisions tested on every CI platform.
+mod macos_bundle_name;
+#[cfg(test)]
+mod macos_bundle_name_tests;
 pub mod mcp_catalog;
 mod media_bytes;
 mod migrations;
@@ -1239,6 +1243,15 @@ pub fn run() {
     // Before Tauri builds anything: a device that chose Rune starts it and ends here, with no
     // window (rune_handoff).
     let context: tauri::Context<tauri::Wry> = app_context();
+    // Before rune_handoff, which hands the Rune child this binary's path: a
+    // bundle still named "Termul Manager.app" is renamed and started again
+    // from "Troupe.app", and this process ends here.
+    let app_identifier = context.config().identifier.clone();
+    let bundle_rename = macos_bundle_name::apply(&app_identifier);
+    if bundle_rename.ends_startup() {
+        macos_bundle_name::record_without_logger(&bundle_rename, &app_identifier);
+        return;
+    }
     let updater_pubkey = context
         .config()
         .plugins
@@ -1249,6 +1262,8 @@ pub fn run() {
     if let rune_handoff::Startup::Exit =
         rune_handoff::at_startup(&context.config().identifier, updater_pubkey)
     {
+        // The logger never starts on this path.
+        macos_bundle_name::record_without_logger(&bundle_rename, &app_identifier);
         return;
     }
     // Before any webview exists: the engines read these at creation.
@@ -1388,6 +1403,7 @@ pub fn run() {
                     "[perimeter] WebView2 debug port left enabled by the dev opt-in; any local process can drive this app. Debug builds only."
                 );
             }
+            macos_bundle_name::log_outcome(&bundle_rename, &app_identifier);
             if webkit_dmabuf_disabled {
                 log::info!(
                     "[webkit] {}=1 set: proprietary NVIDIA module with a Wayland session (issue #2400)",

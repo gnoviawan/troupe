@@ -61,8 +61,14 @@ pub(crate) enum Pending {
     ReadRecentCommands,
     /// This device's diff layout (`git/diff-view-mode`).
     ReadDiffMode,
+    /// This device's automation suggestion snoozes.
+    ReadSnoozes,
     /// Mention recents for one `(project, cwd)` partition; `legacy` reads the unscoped key.
     ReadMentionRecents { partition: String, legacy: bool },
+    /// A composer's saved draft (`chat-draft/…`, `last-launch-draft/…`).
+    ReadDraft(crate::composer::Host),
+    /// A saved draft's write or delete.
+    WriteDraft(crate::composer::Host),
     WriteShared(Shared),
     ListChats,
     /// An index reload the ACP store asked for (`RefreshSessionIndex`).
@@ -129,6 +135,10 @@ pub(crate) enum Pending {
     ChatRead { session_id: String, point: model::chat_activity::TurnEnd, attempt: usize },
     /// A browser consent answer, with the ticket to restore if the host refuses it.
     BrowserConsent(Box<Value>),
+    /// A Computer Use consent answer, with the ticket a refusal puts back.
+    ComuConsent(Box<Value>),
+    /// The chat strip's Stop of a session's agent browser.
+    BrowserStop(String),
     /// An agent, session or switch command the model sent; its reply goes back to the model.
     Agent(Box<model::acp::Effect>),
     /// The launcher's `spawn_agent`, by the launch's number (`ComposerUi::launch_seq`).
@@ -462,6 +472,7 @@ impl State {
                 crate::host::Fetch::Settings(tag) => self.idle_replied(tag, result),
                 crate::host::Fetch::Policy(tag) => self.policy_fetched(tag, result),
                 crate::host::Fetch::ComuPermissions(tag) => self.comu_permissions_fetched(tag, result),
+                crate::host::Fetch::Strip(tag) => self.strip_fetched(tag, result),
                 crate::host::Fetch::TroupeMcp(tag) => self.troupe_mcp_fetched(tag, result),
                 crate::host::Fetch::Shells => self.shells_listed(result),
                 crate::host::Fetch::ProjectEnv { request, project, root } => self.env_read((request, project, root), result),
@@ -559,13 +570,27 @@ impl State {
                     error.message
                 );
             }
+            Output::Authenticated(reply) => self.remote_authenticated(&reply),
             Output::Reply { call, result } => self.reply(call, result),
-            Output::Event(event) => self.chat_event(event),
-            Output::Subscribed(reply) => self.replay_mcp_installs(&reply.session_id, reply.pending_mcp_installs),
-            Output::Snapshot(snapshot) => self.replay_mcp_installs(&snapshot.session_id, snapshot.pending_mcp_installs),
+            Output::Event(event) => {
+                self.remote_routes_changed(&event);
+                self.chat_event(event);
+            }
+            Output::Subscribed(reply) => {
+                self.comu_recovered(&reply.session_id, reply.comu_state.as_ref());
+                self.replay_mcp_installs(&reply.session_id, reply.pending_mcp_installs);
+            }
+            Output::Snapshot(snapshot) => {
+                self.comu_recovered(&snapshot.session_id, snapshot.comu_state.as_ref());
+                self.replay_mcp_installs(&snapshot.session_id, snapshot.pending_mcp_installs);
+            }
             Output::RawEvent {
                 sid, kind, payload, ..
-            } => self.browser_raw_event(sid, &kind, payload),
+            } => {
+                if !self.comu_raw_event(&kind, &payload) {
+                    self.browser_raw_event(sid, &kind, payload);
+                }
+            }
             Output::Unhandled(frame) => self.canvas_ws_frame(*frame),
             _ => {}
         }
@@ -623,7 +648,13 @@ impl State {
                 Ok(reply) => self.diff_mode_loaded(stored_value(reply)),
                 Err(e) => self.diff_mode_unread(&e.code),
             },
+            Pending::ReadSnoozes => match result {
+                Ok(reply) => self.snoozes_loaded(stored_value(reply)),
+                Err(e) => self.snoozes_unread(&e.code),
+            },
             Pending::ReadMentionRecents { partition, legacy } => self.mention_recents_read(partition, legacy, result),
+            Pending::ReadDraft(host) => self.saved_draft_read(host, result),
+            Pending::WriteDraft(host) => self.saved_draft_written(host, result),
             Pending::ReadShared(shared) => match result {
                 Ok(reply) => {
                     let revision = reply
@@ -718,6 +749,8 @@ impl State {
             Pending::StopSubagent(id) => self.subagent_stop_settled(id, result),
             Pending::ChatRead { session_id, point, attempt } => self.chat_read_replied(session_id, point, attempt, result),
             Pending::BrowserConsent(ticket) => self.browser_consent_settled(*ticket, result),
+            Pending::ComuConsent(ticket) => self.comu_consent_settled(*ticket, result),
+            Pending::BrowserStop(session_id) => self.browser_stop_settled(session_id, result),
             Pending::Control(effect) => self.control_settled(*effect, result),
             Pending::ComposerOptions(effect) => self.composer_options_read(*effect, result),
             Pending::SavedPicks(config_id) => self.saved_picks_read(config_id, result),
@@ -1168,6 +1201,8 @@ impl State {
                     }
                 }
                 Effect::DeleteProject { project_id } => self.delete_project(&project_id),
+                Effect::NavigateToChat { session_id, replace_if_on } => self.chat_route_navigate(&session_id, replace_if_on.as_deref()),
+                Effect::ClearChatRoute => self.chat_route_clear(),
                 other => log::info!("[app] effect not wired in the shell yet: {other:?}"),
             }
         }

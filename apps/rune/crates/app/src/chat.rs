@@ -128,6 +128,7 @@ fn action(kind: WsEventType) -> Option<&'static str> {
         WsEventType::ModelsUpdate => "_onModelsUpdate",
         WsEventType::ConfigOptionsUpdate => "_onConfigOptionsUpdate",
         WsEventType::PermissionRequest => "_onPermissionRequest",
+        WsEventType::PermissionResolved => "_onPermissionResolved",
         WsEventType::QuestionRequest => "_onQuestionRequest",
         WsEventType::QuestionCancelled => "_onQuestionCancelled",
         WsEventType::ElicitationRequest => "_onElicitationRequest",
@@ -321,7 +322,7 @@ impl State {
             let ns = meta.get("stableAgentNamespace").and_then(Value::as_str)?;
             ns.strip_prefix("config:").map(|id| json!(id))
         });
-        for (key, value) in [("agentConfigId", config), ("projectId", meta.get("projectId").cloned()), ("cwd", meta.get("cwd").cloned())] {
+        for (key, value) in [("agentConfigId", config), ("projectId", meta.get("projectId").cloned()), ("cwd", meta.get("cwd").cloned()), ("kind", meta.get("kind").cloned())] {
             if let Some(value) = value.filter(|v| !v.is_null()) {
                 entry.entry(key).or_insert(value);
             }
@@ -363,7 +364,7 @@ impl State {
         self.follow_session(session_id);
     }
 
-    fn install_chat(&mut self, session_id: &str, meta: Value) {
+    pub(crate) fn install_chat(&mut self, session_id: &str, meta: Value) {
         self.chat.requested.insert(session_id.to_owned());
         let payload = json!({ "messages": [], "toolCalls": [], "metadata": meta });
         self.chat_payload(session_id.to_owned(), Ok(Some(payload)));
