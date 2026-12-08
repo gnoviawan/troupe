@@ -5,6 +5,15 @@ import { useSettingsModalStore } from '@/stores/settings-modal-store'
 import { ComposerConnectorsButton, ComposerWorktreeLabel } from './ComposerFoot'
 import type { ConnectorsHost } from './connectors-menu-model'
 
+const icons = vi.hoisted(() => ({
+  byId: (_id: string): string | undefined => undefined,
+  byName: (_name: string): string | undefined => undefined
+}))
+
+vi.mock('@/hooks/use-mcp-server-icons', () => ({
+  useMcpServerIcons: () => icons
+}))
+
 const servers = [
   { id: 'gh', name: 'GitHub', enabled: true },
   { id: 'mobbin', name: 'mobbin', enabled: false },
@@ -46,8 +55,25 @@ async function openConnectors(): Promise<void> {
 describe('ComposerConnectorsButton (Composer V2 foot row)', () => {
   beforeEach(() => {
     useSettingsModalStore.setState({ view: null, appPage: null })
+    icons.byId = () => undefined
+    icons.byName = () => undefined
   })
   afterEach(() => cleanup())
+
+  it('shows a resolved icon for a server with no brand logo', async () => {
+    icons.byId = (id) => (id === 'linear' ? 'data:image/png;base64,QQ' : undefined)
+    renderButton('chat-current')
+    const button = screen.getByRole('button', { name: 'Connectors, 2 on' })
+    expect(button.querySelector('[data-connector-logo="github"]')).not.toBeNull()
+    expect(button.querySelector('[data-connector-icon="Linear"]')).toHaveAttribute(
+      'src',
+      'data:image/png;base64,QQ'
+    )
+    await openConnectors()
+    expect(
+      screen.getByRole('menuitemcheckbox', { name: 'Linear' }).querySelector('img')
+    ).toHaveAttribute('src', 'data:image/png;base64,QQ')
+  })
 
   it('shows a logo for a known server and a letter tile for the rest', () => {
     renderButton('chat-current')

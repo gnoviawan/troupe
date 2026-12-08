@@ -99,6 +99,53 @@ function NotionLogo({ size }: { size: number }): React.JSX.Element {
   )
 }
 
+/** First letter of a connector name, the tile for a server with no known logo. */
+function connectorInitial(name: string): string {
+  return Array.from(name.trim())[0]?.toUpperCase() ?? '?'
+}
+
+/**
+ * A server's mark: the built-in brand, else the host's `data:` icon, else the
+ * letter tile. Brand logos stay ahead of a resolved icon.
+ */
+export function ConnectorMark({
+  name,
+  size,
+  src
+}: {
+  name: string
+  size: 14 | 16 | 18
+  src?: string
+}): React.JSX.Element {
+  const brand = connectorBrand(name)
+  if (brand) return <ConnectorLogo brand={brand} size={size} />
+  const box = size === 14 ? 'size-3.5' : size === 16 ? 'size-4' : 'size-[18px]'
+  if (src?.startsWith('data:image/')) {
+    return (
+      <img
+        src={src}
+        alt=""
+        width={size}
+        height={size}
+        draggable={false}
+        data-connector-icon={name}
+        className={cn(box, 'shrink-0 rounded object-contain')}
+      />
+    )
+  }
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        'flex shrink-0 select-none items-center justify-center rounded bg-muted text-xs font-semibold leading-none text-muted-foreground',
+        box
+      )}
+    >
+      {connectorInitial(name)}
+    </span>
+  )
+}
+
 /** A connector's brand logo; monochrome marks take the text colour. */
 export function ConnectorLogo({
   brand,

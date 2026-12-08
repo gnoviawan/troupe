@@ -19,7 +19,15 @@ pub struct Icons {
     by_id: BTreeMap<String, Option<String>>,
     /// The server list and theme the in-flight or stored answer belongs to.
     fingerprint: String,
+    /// The list a failed ask was for. Empty when the last ask succeeded.
+    failed: String,
+    /// `State::now` before a failed ask may run again.
+    retry_at: f64,
 }
+
+/// A failed icon request waits this long. The poll runs every frame, so a
+/// cleared fingerprint alone would ask again on the next frame.
+const RETRY_AFTER: f64 = 5.0;
 
 /// Lowercase, and every character outside `[a-z0-9_-]` becomes `_`.
 /// Agents mangle a server name into `mcp__<server>__tool` the same way.
@@ -127,6 +135,25 @@ impl Icons {
     pub(crate) fn uri(&self, id: &str) -> Option<&str> {
         self.by_id.get(id).and_then(|uri| uri.as_deref())
     }
+
+    /// True when this list is not the one in flight or already stored, and a
+    /// previous failure of the same list has waited out its retry.
+    fn due(&self, next: &str, now: f64) -> bool {
+        if next == self.fingerprint {
+            return false;
+        }
+        !(next == self.failed && now < self.retry_at)
+    }
+
+    /// Drop the in-flight mark so a later poll asks again, after `RETRY_AFTER`.
+    fn note_failure(&mut self, asked: &str, now: f64) {
+        if asked != self.fingerprint {
+            return;
+        }
+        self.fingerprint.clear();
+        self.failed = asked.to_owned();
+        self.retry_at = now + RETRY_AFTER;
+    }
 }
 
 impl State {
@@ -143,10 +170,11 @@ impl State {
             return;
         }
         let next = fingerprint(&self.chat.acp.mcp_servers, &self.chat.acp.mcp_server_info, self.dark);
-        if next == self.mcp_icons.fingerprint {
+        if !self.mcp_icons.due(&next, self.now) {
             return;
         }
         self.mcp_icons.fingerprint = next.clone();
+        self.mcp_icons.failed.clear();
         if self.chat.acp.mcp_servers.is_empty() {
             self.mcp_icons.by_id.clear();
             return;
@@ -174,13 +202,17 @@ impl State {
             Ok(data) => data,
             Err(error) => {
                 log::warn!("[mcp_icons] icon resolve failed: {error}");
+                self.mcp_icons.note_failure(&fingerprint, self.now);
                 return;
             }
         };
         let Some(icons) = parsed(&data) else {
             log::warn!("[mcp_icons] icon resolve had an unreadable body");
+            self.mcp_icons.note_failure(&fingerprint, self.now);
             return;
         };
+        self.mcp_icons.failed.clear();
+        self.mcp_icons.retry_at = 0.0;
         let found = icons.values().filter(|uri| uri.is_some()).count();
         log::info!("[mcp_icons] resolved {found} of {} servers", icons.len());
         self.mcp_icons.by_id = icons;

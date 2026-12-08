@@ -3,6 +3,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ToolCall, ToolCallStatus } from '@/lib/acp-api'
 import { ToolCallCard } from './ToolCallCard'
 
+const mcpIcons = vi.hoisted(() => ({
+  byId: (_id: string): string | undefined => undefined,
+  byName: (_name: string): string | undefined => undefined
+}))
+
+vi.mock('@/hooks/use-mcp-server-icons', () => ({
+  useMcpServerIcons: () => mcpIcons
+}))
+
 vi.mock('framer-motion', async () => {
   const actual = await vi.importActual<typeof import('framer-motion')>('framer-motion')
   return {
@@ -451,6 +460,22 @@ describe('ToolCallCard MCP tools', () => {
     kind: 'other',
     status: 'completed',
     ...partial
+  })
+
+  it('uses the server icon for another MCP server and keeps the plug for a miss', () => {
+    mcpIcons.byName = (name) => (name === 'wonder' ? 'data:image/png;base64,QQ' : undefined)
+    const { container, rerender } = render(
+      <Card toolCall={mcp({ title: 'mcp__wonder__get_element_tree' })} />
+    )
+    expect(screen.getByText('wonder')).toBeInTheDocument()
+    expect(container.querySelector('[data-mcp-icon="wonder"]')).toHaveAttribute(
+      'src',
+      'data:image/png;base64,QQ'
+    )
+    expect(container.querySelector('[data-termul-icon="Plug"]')).not.toBeInTheDocument()
+    mcpIcons.byName = () => undefined
+    rerender(<Card toolCall={mcp({ title: 'mcp__wonder__get_element_tree' })} />)
+    expect(container.querySelector('[data-termul-icon="Plug"]')).toBeInTheDocument()
   })
 
   it('titles a Troupe tool in words with its own icon', () => {

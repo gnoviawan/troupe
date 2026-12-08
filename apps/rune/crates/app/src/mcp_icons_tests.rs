@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde_json::json;
 
-use super::{normalize, parsed, request_body, uri_for};
+use super::{Icons, normalize, parsed, request_body, uri_for};
 
 #[test]
 fn names_normalize_the_way_agents_mangle_them() {
@@ -62,6 +62,20 @@ fn the_request_carries_no_headers_and_echoes_server_info() {
     assert_eq!(body["servers"][0]["catalogName"], "io.linear/mcp");
     assert_eq!(body["servers"][0]["serverInfo"]["websiteUrl"], "https://linear.app");
     assert!(body["servers"][0].get("url").is_some());
+}
+
+#[test]
+fn a_failed_ask_waits_before_it_retries() {
+    let mut icons = Icons::default();
+    let list = "lin|http|https://mcp.linear.app|";
+    assert!(icons.due(list, 10.0));
+    icons.fingerprint = list.to_owned();
+    assert!(!icons.due(list, 10.0), "an ask in flight is not sent again");
+    icons.note_failure(list, 10.0);
+    assert!(icons.fingerprint.is_empty());
+    assert!(!icons.due(list, 14.0), "the same list waits out the retry");
+    assert!(icons.due(list, 15.0), "five seconds later the list is asked again");
+    assert!(icons.due("other", 11.0), "a different list does not wait");
 }
 
 #[test]
