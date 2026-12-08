@@ -78,10 +78,13 @@ mod chat_images;
 mod chat_lightbox;
 mod chat_lifecycle;
 mod chat_restore;
+mod chat_snapshot;
 #[cfg(test)]
 mod chat_restore_tests;
 #[cfg(test)]
 mod chat_lifecycle_tests;
+#[cfg(test)]
+mod chat_snapshot_tests;
 mod chat_start;
 mod chat_start_pick;
 #[cfg(test)]

@@ -503,8 +503,10 @@ impl State {
                 if let Status::Halted { code, message } = &status {
                     log::warn!("[app] the server refused this client: {code}: {message}");
                 }
-                let became_live = status == Status::Live && self.status != Status::Live;
+                let previous = self.status.clone();
+                let became_live = status == Status::Live && previous != Status::Live;
                 self.status = status;
+                self.note_link_status(&previous);
                 if became_live {
                     self.selector_reconnected();
                     self.agents_link_live();
@@ -580,10 +582,9 @@ impl State {
                 self.comu_recovered(&reply.session_id, reply.comu_state.as_ref());
                 self.replay_mcp_installs(&reply.session_id, reply.pending_mcp_installs);
             }
-            Output::Snapshot(snapshot) => {
-                self.comu_recovered(&snapshot.session_id, snapshot.comu_state.as_ref());
-                self.replay_mcp_installs(&snapshot.session_id, snapshot.pending_mcp_installs);
-            }
+            Output::Snapshot(snapshot) => self.install_snapshot(snapshot),
+            Output::Degraded { session_id } => self.session_degraded(&session_id),
+            Output::SessionLost { session_id, error } => self.session_lost(&session_id, &error),
             Output::RawEvent {
                 sid, kind, payload, ..
             } => {
