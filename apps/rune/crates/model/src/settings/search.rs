@@ -26,8 +26,8 @@ pub enum Runtime {
     Any,
     Desktop,
     Web,
-    /// A row this client does not draw yet: the macOS translucent sidebar, "Open links in" and
-    /// automatic update checks. React's entry stays here, word for word, for when it lands.
+    /// A row this client does not draw yet: the macOS translucent sidebar, "Open links in",
+    /// automatic update checks and paired devices. React's entry stays here, word for word, for when it lands.
     Unported,
 }
 

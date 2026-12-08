@@ -26,7 +26,7 @@ const fn inside(entry: Entry, id: &'static str) -> Entry {
     Entry { reveal: Some(id), ..entry }
 }
 
-pub const APP: [Entry; 57] = [
+pub const APP: [Entry; 58] = [
     // Troupe MCP
     e(
         "troupe-mcp",
@@ -223,6 +223,16 @@ pub const APP: [Entry; 57] = [
     on(
         e(
             "about",
+            "Paired devices",
+            "Approve, reject, or revoke devices paired with this Troupe host.",
+            &["devices", "pair", "approve", "reject", "revoke", "trust", "remote", "phone"],
+            None,
+        ),
+        Runtime::Unported,
+    ),
+    on(
+        e(
+            "about",
             "Connect another device",
             "Scan a QR code to open this Troupe server on a phone or tablet.",
             &["qr", "qrcode", "barcode", "phone", "mobile", "tablet", "scan", "connect", "link"],
@@ -305,7 +315,7 @@ pub const PROJECT: [Entry; 11] = [
 
 /// `appPrefSearchIndex()`: the entries whose rows this runtime draws. The web client has no
 /// updater; the desktop app has no server form; no client here draws the translucent sidebar,
-/// "Open links in" or automatic update checks yet.
+/// "Open links in", automatic update checks or paired devices yet.
 pub fn app(web: bool) -> Vec<&'static Entry> {
     APP.iter()
         .filter(|entry| match entry.runtime {
