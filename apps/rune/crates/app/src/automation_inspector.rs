@@ -107,9 +107,12 @@ fn kind_select(
     pick: impl Fn(&mut State, usize) + Clone + 'static,
 ) -> El {
     let c = &t.colors;
+    // The closed control's accessible name is the current option. The mirror
+    // folds a select's value into that name, and the parity step clicks it.
+    // The caption above the control stays the field name (`Runs`, `Schedule`).
     let select = Select::new(key, options)
         .value(Some(value))
-        .label(label)
+        .label(options[value])
         .width(if phone { 280.0 } else { 296.0 })
         .wrap_options(true)
         .touch(phone)
