@@ -6,10 +6,10 @@ use std::sync::{Arc, Mutex};
 use axum::body::Body;
 use axum::extract::connect_info::MockConnectInfo;
 use axum::http::{Method, Request};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tower::ServiceExt;
 
-use super::{router, RouteState};
+use super::{RouteState, router};
 use crate::secrets::{ProjectSecretStore, SecretError};
 use crate::web::capabilities::WriteFlags;
 

@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::secrets::{self, ProjectSecretStore, SecretError};
 use crate::web::capabilities::WriteFlags;
-use crate::web::fs_api::{check_local_only, IpcBody};
+use crate::web::fs_api::{IpcBody, check_local_only};
 
 const LOG_TARGET: &str = "termul::web::project_secrets";
 const PATH: &str = "/host/project-secrets";
@@ -109,6 +109,25 @@ fn not_found(key: &str) -> Response {
         .into_response()
 }
 
+const MAX_SECRET_BYTES: usize = 16 * 1024;
+
+/// Read the three string fields and reject a name the keychain account builder
+/// would not accept. `serde_json::Value` cannot build any other type.
+fn parsed_put(body: &[u8]) -> Option<ProjectSecretPut> {
+    let value: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let project_id = value.get("projectId")?.as_str()?.to_owned();
+    let key = value.get("key")?.as_str()?.to_owned();
+    let stored = value.get("value")?.as_str()?;
+    if stored.len() > MAX_SECRET_BYTES || secrets::account(&project_id, &key).is_none() {
+        return None;
+    }
+    Some(ProjectSecretPut {
+        project_id,
+        key,
+        value: stored.to_owned(),
+    })
+}
+
 fn bad_json() -> Response {
     (
         StatusCode::BAD_REQUEST,
@@ -162,9 +181,8 @@ pub async fn put_secret(
     if let Some(response) = refused(peer, state.write_flags) {
         return response;
     }
-    let request: ProjectSecretPut = match serde_json::from_slice(&body) {
-        Ok(request) => request,
-        Err(_) => return bad_json(),
+    let Some(request) = parsed_put(&body) else {
+        return bad_json();
     };
     let Some(account) = secrets::account(&request.project_id, &request.key) else {
         return invalid_name();

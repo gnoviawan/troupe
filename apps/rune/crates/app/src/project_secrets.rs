@@ -63,6 +63,9 @@ pub(crate) struct Gate {
     refused: bool,
     /// Secrets whose current value is already in the keychain.
     held: Vec<Held>,
+    /// Project count for the prefs write in flight. Kept off the batch so a log
+    /// never reads a value that sits next to a secret.
+    pending_projects: usize,
     /// Tests keep a batch without a connected host and finish it themselves.
     #[cfg(test)]
     pub(crate) hold: bool,
@@ -108,11 +111,9 @@ impl State {
             );
             return;
         }
-        log::info!(
-            "[project-secrets] storing {} secret(s) before the project prefs write",
-            puts.len()
-        );
         let left = puts.len();
+        log::info!("[project-secrets] storing {left} secret(s) before the project prefs write");
+        self.secrets.pending_projects = record.projects.len();
         self.secrets.batch = Some(Batch {
             generation,
             signature,
@@ -201,8 +202,11 @@ impl State {
             })
             .unwrap_or_default();
         self.projects_step(ProjectEvent::ForgetProjectPrefs(project_id.to_owned()));
+        if !keys.is_empty() {
+            let n = keys.len();
+            log::info!("[project-secrets] deleting {n} secret(s) for a deleted project");
+        }
         for key in keys {
-            log::info!("[project-secrets] deleting secret {key} for deleted project {project_id}");
             self.secret_http(
                 delete_request(project_id, &key),
                 SecretCall::Drop {
@@ -225,10 +229,10 @@ impl State {
                 project_id,
                 key,
             } => self.put_finished(generation, &project_id, &key, result),
-            SecretCall::Drop { project_id, key } => {
+            SecretCall::Drop { .. } => {
                 if let Err(error) = result {
                     log::warn!(
-                        "[project-secrets] could not delete {key} for project {project_id}: {}",
+                        "[project-secrets] could not delete a secret: {}",
                         code_of(&error)
                     );
                 }
@@ -238,11 +242,11 @@ impl State {
 
     fn loaded_secret(&mut self, project_id: &str, key: &str, result: Result<Value, HttpError>) {
         let Ok(value) = result else {
-            log::warn!("[project-secrets] could not load {key} for project {project_id}");
+            log::warn!("[project-secrets] could not load a secret");
             return;
         };
         let Some(value) = value.as_str() else {
-            log::warn!("[project-secrets] secret {key} for project {project_id} was not text");
+            log::warn!("[project-secrets] a secret was not text");
             return;
         };
         let value = value.to_owned();
@@ -287,7 +291,7 @@ impl State {
             }
             let remembered = if let Err(error) = &result {
                 log::warn!(
-                    "[project-secrets] could not store {key} for project {project_id}: {}",
+                    "[project-secrets] could not store a secret: {}",
                     code_of(error)
                 );
                 batch.failed = true;
@@ -323,7 +327,7 @@ impl State {
         if let Some(hold) = self.secrets.form.take() {
             self.project_ui.base = hold.draft;
         }
-        let n = batch.record.projects.len();
+        let n = self.secrets.pending_projects;
         log::info!("[project-prefs] writing {n} project(s) after secrets were stored");
         self.write_prefs_record(batch.record, batch.signature);
         self.send_drops(&batch.drops);
@@ -339,12 +343,11 @@ impl State {
     }
 
     fn send_drops(&mut self, drops: &[SecretName]) {
+        if !drops.is_empty() {
+            let n = drops.len();
+            log::info!("[project-secrets] deleting {n} removed secret(s)");
+        }
         for drop in drops {
-            log::info!(
-                "[project-secrets] deleting removed secret {} for project {}",
-                drop.key,
-                drop.project_id
-            );
             forget_held(&mut self.secrets, &drop.project_id, &drop.key);
             self.secret_http(
                 delete_request(&drop.project_id, &drop.key),
@@ -384,7 +387,9 @@ fn unchanged_secrets(puts: Vec<SecretPut>, held: &[Held]) -> Vec<SecretPut> {
     puts.into_iter()
         .filter(|put| {
             !held.iter().any(|known| {
-                known.project_id == put.project_id && known.key == put.key && known.value == put.value
+                known.project_id == put.project_id
+                    && known.key == put.key
+                    && known.value == put.value
             })
         })
         .collect()
@@ -407,7 +412,8 @@ fn note_held(gate: &mut Gate, project_id: &str, key: &str, value: &str) {
 }
 
 fn forget_held(gate: &mut Gate, project_id: &str, key: &str) {
-    gate.held.retain(|known| known.project_id != project_id || known.key != key);
+    gate.held
+        .retain(|known| known.project_id != project_id || known.key != key);
 }
 
 fn dedupe(puts: Vec<SecretPut>) -> Vec<SecretPut> {
@@ -502,20 +508,34 @@ mod tests {
         s.secrets.hold = true;
         s.projects.store.projects = vec![project_with(REDACTED)];
         s.project_secret_replied(
-            SecretCall::Load { project_id: "p-1".into(), key: "TOKEN".into() },
+            SecretCall::Load {
+                project_id: "p-1".into(),
+                key: "TOKEN".into(),
+            },
             Ok(json!("raw-secret")),
         );
         s.secrets.sent.clear();
         s.projects_step(ProjectEvent::PersistProjectPrefs);
         assert!(
-            s.secrets.sent.iter().all(|(call, _)| !matches!(call, SecretCall::Put { .. })),
+            s.secrets
+                .sent
+                .iter()
+                .all(|(call, _)| !matches!(call, SecretCall::Put { .. })),
             "a layout write does not re-store a loaded secret"
         );
-        s.projects.store.projects[0].client.env_vars.as_mut().unwrap()[0].value = "next".into();
+        s.projects.store.projects[0]
+            .client
+            .env_vars
+            .as_mut()
+            .unwrap()[0]
+            .value = "next".into();
         s.secrets.sent.clear();
         s.projects_step(ProjectEvent::PersistProjectPrefs);
         assert!(
-            s.secrets.sent.iter().any(|(call, _)| matches!(call, SecretCall::Put { .. })),
+            s.secrets
+                .sent
+                .iter()
+                .any(|(call, _)| matches!(call, SecretCall::Put { .. })),
             "an edited secret is stored"
         );
     }
