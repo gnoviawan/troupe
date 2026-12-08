@@ -66,6 +66,8 @@ pub enum Command {
         kind: String,
         payload: Value,
     },
+    /// Ask again after the host stopped (`Close` 1001). No-op in any other state.
+    RetryHost,
 }
 
 /// What the machine hands the app.
@@ -270,7 +272,11 @@ impl Machine for WsClient {
                 if self.link.socket() == Some(socket) {
                     log::info!("[client] /ws closed (code {code:?})");
                 }
-                self.link_step(LinkEvent::Closed(socket), now, &mut fx);
+                if code == Some(crate::link::HOST_GOING_AWAY) {
+                    self.link_step(LinkEvent::HostGone(socket), now, &mut fx);
+                } else {
+                    self.link_step(LinkEvent::Closed(socket), now, &mut fx);
+                }
                 if self.link.socket() != Some(socket) {
                     self.reset_auth(socket);
                 }
@@ -613,6 +619,11 @@ impl WsClient {
                             result: Err(error),
                         }));
                     }
+                }
+            }
+            Command::RetryHost => {
+                if matches!(self.link.state, crate::link::Link::HostOffline) {
+                    self.link_step(LinkEvent::Start, now, fx);
                 }
             }
         }

@@ -123,6 +123,7 @@ pub(crate) fn build(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
                 s.request_link_open(&url);
             }
         }),
+        on_link_secondary: Some(std::rc::Rc::new(|s, url, at, _tx| s.open_link_menu(url, at))),
         ..Hooks::default()
     };
     let notes_body = if let Some(markdown) = notes.notes.clone().filter(|n| !n.trim().is_empty()) {

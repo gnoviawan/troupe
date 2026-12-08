@@ -32,6 +32,7 @@ fn hooks() -> Hooks<State> {
                 s.request_link_open(&url);
             }
         }),
+        on_link_secondary: Some(Rc::new(|s, url, at, _tx| s.open_link_menu(url, at))),
         ..Hooks::default()
     }
 }

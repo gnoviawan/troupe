@@ -131,11 +131,17 @@ impl State {
     /// (`handleCreateTerminalInPane`): a login shell in the active working copy (the active
     /// tab's worktree, else the switcher pick, else the project folder).
     pub(crate) fn new_terminal(&mut self, pane: Option<String>) {
+        self.open_terminal(pane, None);
+    }
+
+    /// A new terminal in the active working copy. `shell` is a detected shell
+    /// path; `None` lets the host resolve the saved default.
+    pub(crate) fn open_terminal(&mut self, pane: Option<String>, shell: Option<String>) {
         self.leave_ssh_workspace_if_open();
         // No working copy path: the spawn's own default folder, as `getDefaultCwdForProject`.
         let Ok(cwd) = self.working_copy_cwd("Opening a terminal") else { return };
         self.leave_quick_view("new-terminal");
-        self.spawn_terminal_in(pane, cwd);
+        self.spawn_terminal_with(pane, cwd, shell);
     }
 
     /// Asks the host for a shell in the visible project's folder; the spawn's call, when a
@@ -235,7 +241,8 @@ impl State {
             },
             Output::Reply { call, result } if self.terms.sessions.restoring.contains_key(&call) => self.terminal_restored(call, result),
             Output::Reply { result: Err(e), .. } => log::warn!("[term] request failed: {} {}", e.code, e.message),
-            Output::Reply { .. } | Output::Status(_) | Output::Data { .. } | Output::Replay { .. } => {}
+            Output::Status(status) => self.connection.note_terminal(&status, self.now),
+            Output::Reply { .. } | Output::Data { .. } | Output::Replay { .. } => {}
             Output::Attached(attached) => log::info!("[term] attached {} (pid {})", attached.id, attached.pid),
             Output::Lost { terminal_id, error } => {
                 log::warn!("[term] lost {terminal_id}: {}", error.code);

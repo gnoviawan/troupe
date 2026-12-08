@@ -50,8 +50,8 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, touch: bool) -> Option
         .cursor(if view.hover.is_some() { Cursor::Pointer } else { Cursor::Text })
         .on_drag({
             let id = id.clone();
-            move |s: &mut State, d, _tx| {
-                s.terminal_drag(&id, d);
+            move |s: &mut State, d, tx| {
+                s.terminal_drag(&id, d, tx);
             }
         })
         .on_pointer_move_local({

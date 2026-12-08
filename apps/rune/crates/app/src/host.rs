@@ -89,6 +89,8 @@ pub enum Fetch {
     HtmlPreview(crate::html_preview_host::HtmlFetch),
     /// `POST /project/icon` for a project's logo, with the path it was asked for.
     ProjectIcon { project: String, path: String },
+    /// `GET /health` while a socket is host-offline.
+    HostHealth,
 }
 
 pub type Fetched = (Fetch, Result<Value, HttpError>);

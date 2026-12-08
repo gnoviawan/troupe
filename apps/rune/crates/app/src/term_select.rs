@@ -91,7 +91,7 @@ impl State {
     /// A drag on terminal `id`'s screen: a press starts a selection by the unit its click count
     /// names, a move extends it, and a click that selected nothing clears it and opens the link
     /// under it, if any.
-    pub(crate) fn terminal_drag(&mut self, id: &str, d: &Drag) -> bool {
+    pub(crate) fn terminal_drag(&mut self, id: &str, d: &Drag, tx: &mut rune::Tx) -> bool {
         let m = self.terms.metrics();
         self.terms.focused = Some(id.to_owned());
         if self.terminal_wants_mouse(id) {
@@ -120,7 +120,7 @@ impl State {
                         if let Some(link) = link_at(term.lines(), under) {
                             drop(term);
                             log::info!("[term] link clicked in {id}");
-                            self.request_link_open(&link.url);
+                            self.open_terminal_url(&link.url, tx);
                         }
                     }
                 }

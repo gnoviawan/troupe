@@ -340,7 +340,7 @@ impl State {
     /// The composers' agent reads (`acp/agents`, `agents/last-selected`); asked
     /// again after a reconnect. Settings can need them before a workspace shows.
     pub(crate) fn read_agents(&mut self) {
-        let down = matches!(self.status, Status::Reconnecting { .. } | Status::Halted { .. } | Status::Stopped);
+        let down = crate::connection::link_is_down(&self.status);
         if self.host.is_none() || down || self.composer.agents_asked {
             return;
         }
@@ -490,6 +490,7 @@ impl State {
                 crate::host::Fetch::FolderEmpty(path) => self.folder_emptiness(path, result),
                 crate::host::Fetch::NewProject(run) => self.new_project_answered(run, result),
                 crate::host::Fetch::HtmlPreview(tag) => self.html_preview_replied(tag, result),
+                crate::host::Fetch::HostHealth => self.host_health(result),
                 tag => self.editor_fetched(tag, result),
             }
         }
@@ -504,6 +505,7 @@ impl State {
                     log::warn!("[app] the server refused this client: {code}: {message}");
                 }
                 let became_live = status == Status::Live && self.status != Status::Live;
+                self.connection.note_control(&status, self.now);
                 self.status = status;
                 if became_live {
                     self.selector_reconnected();
