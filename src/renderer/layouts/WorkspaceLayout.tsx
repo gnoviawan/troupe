@@ -2,6 +2,7 @@ import type { ShellInfo } from '@shared/types/ipc.types'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { CanvasMountLayer } from '@/components/canvas/CanvasMountLayer'
+import { DevicePendingScreen } from '@/components/DevicePendingScreen'
 import { Onboarding } from '@/components/onboarding/Onboarding'
 import { useOnboardingGate } from '@/components/onboarding/onboarding-gate'
 import { ShellFrame } from '@/components/shell/ShellFrame'
@@ -209,6 +210,9 @@ export default function WorkspaceLayout(): React.JSX.Element {
 
   // Show loading state while projects are loading.
   if (!isLoaded) {
+    if (webAuthGate.status === 'waiting' || webAuthGate.status === 'rejected') {
+      return <DevicePendingScreen />
+    }
     // #854: a token-gated server refusing our (absent/rotated) token shows
     // the token-entry screen INSTEAD of the Loading state — the missing UX
     // that made the web client hang forever on an installed PWA.
@@ -278,6 +282,14 @@ export default function WorkspaceLayout(): React.JSX.Element {
   // fresh iframe under a session the store still calls ready would show an
   // empty document that autosave could write over the file. Sits BEFORE the
   // mobile branch so web/PWA users get the same re-surface.
+  if (webAuthGate.status === 'waiting' || webAuthGate.status === 'rejected') {
+    return (
+      <>
+        <DevicePendingScreen />
+        <CanvasMountLayer key="canvas-mount-layer" />
+      </>
+    )
+  }
   if (webAuthGate.status === 'unauthorized') {
     return (
       <>

@@ -15,6 +15,7 @@ vi.mock('../device-credential-store', () => ({
 vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn() }))
 vi.mock('@/lib/web-auth-gate', () => ({
   flagDeviceAuthenticated: vi.fn(),
+  flagDeviceRejected: vi.fn(),
   flagDeviceWaiting: vi.fn(),
   flagWebAuthUnauthorized: vi.fn(),
   getWebAuthGateState: () => ({ status: 'ok', submitting: false })

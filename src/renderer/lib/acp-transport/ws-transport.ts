@@ -5,7 +5,7 @@ import {
   pollDeviceApproval
 } from '../device-auth'
 import { type DeviceChallenge, deviceSecurityState } from '../device-credential'
-import { flagDeviceAuthenticated, flagDeviceWaiting } from '../web-auth-gate'
+import { flagDeviceAuthenticated, flagDeviceRejected, flagDeviceWaiting } from '../web-auth-gate'
 /**
  * Web/server ACP transport (Story 1.6): the multiplexed `/ws` client —
  * request/reply by `id`, events with `seq` dedup + gap-fill, cursor
@@ -2566,6 +2566,7 @@ export class WsAcpTransport implements AcpTransport {
           ) {
             this.tokenHalted = true
             flagWebAuthUnauthorized('WsAcpTransport')
+            if (refusalKind === 'rejected') flagDeviceRejected('WsAcpTransport')
           } else {
             this.protocolHalted = refusal
             if (refusal.code === WS_ERROR_CODES.PROTOCOL_VERSION_MISMATCH)
@@ -3625,9 +3626,11 @@ export class WsAcpTransport implements AcpTransport {
           (auth as AcpAuthenticateReply & { device?: { approval: string } }).device?.approval ===
           'pending'
         ) {
+          const approvalCode =
+            (auth as AcpAuthenticateReply & { approvalCode?: string }).approvalCode ?? undefined
           void pollDeviceApproval(
             () => this.sendWhenOpen<{ approval: string }>('get_auth_status', {}),
-            flagDeviceWaiting,
+            () => flagDeviceWaiting(approvalCode),
             undefined,
             () => !this.disposed
           ).then(
@@ -3636,6 +3639,9 @@ export class WsAcpTransport implements AcpTransport {
               if (!(error instanceof DeviceApprovalRefusal)) return
               await this.deviceAuth.refused(error.code)
               this.haltTokenReconnect('DeviceApproval')
+              if (deviceRefusalKind(error.code) === 'rejected') {
+                flagDeviceRejected('DeviceApproval')
+              }
             }
           )
           return
@@ -3696,6 +3702,9 @@ export class WsAcpTransport implements AcpTransport {
             ['revoked', 'rejected', 're-pair'].includes(deviceRefusalKind(err.code) ?? ''))
         ) {
           this.haltTokenReconnect('WsAcpTransport')
+          if (deviceRefusalKind(err.code) === 'rejected') {
+            flagDeviceRejected('WsAcpTransport')
+          }
           // Rethrow (still inside the halted state): `openSocket`'s
           // `onmessage` catch forwards the refusal to whoever awaited
           // `connect()`, and the WS `onclose` that follows is a no-op —

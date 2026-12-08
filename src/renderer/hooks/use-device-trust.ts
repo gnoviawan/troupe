@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { ADMIN_OFF_MESSAGE, ADMIN_VIEW_ONLY_MESSAGE } from '@/hooks/use-server-remote-policy'
 import { type AcpTransport, getAcpTransport } from '@/lib/acp-transport'
 import { logFrontendError } from '@/lib/log-api'
+import { flagWebAuthUnauthorized, useWebAuthGate } from '@/lib/web-auth-gate'
 
 /**
  * Shared copy for device-trust UI (pairing QR, paired devices list, and the
@@ -738,5 +739,74 @@ export function useDeviceList({
     approve,
     reject,
     revoke
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Pending / rejected state for THIS browser
+// ---------------------------------------------------------------------------
+
+export interface UseDevicePendingOptions {
+  transport?: Partial<AcpTransport>
+  onPairAgain?: () => void
+}
+
+export interface DevicePendingState {
+  status: 'waiting' | 'rejected' | 'other'
+  approvalCode: string | null
+  cancelling: boolean
+  cancel: () => Promise<void>
+  pairAgain: () => Promise<void>
+}
+
+export function useDevicePendingState({
+  transport: transportOverride,
+  onPairAgain
+}: UseDevicePendingOptions = {}): DevicePendingState {
+  const gate = useWebAuthGate()
+  const [cancelling, setCancelling] = useState(false)
+  const transportRef = useRef(transportOverride)
+  transportRef.current = transportOverride
+  const onPairAgainRef = useRef(onPairAgain)
+  onPairAgainRef.current = onPairAgain
+
+  const cancel = useCallback(async () => {
+    setCancelling(true)
+    try {
+      const transport = transportRef.current ?? getAcpTransport()
+      if (typeof transport.cancelPendingDevice === 'function') {
+        await transport.cancelPendingDevice()
+      } else {
+        flagWebAuthUnauthorized('DevicePendingCancelled')
+      }
+      void logFrontendError({
+        level: 'info',
+        source: 'useDevicePendingState',
+        message: 'pending device pairing cancelled; credential forgotten'
+      })
+    } finally {
+      setCancelling(false)
+    }
+  }, [])
+
+  const pairAgain = useCallback(async () => {
+    const transport = transportRef.current ?? getAcpTransport()
+    if (typeof transport.cancelPendingDevice === 'function') {
+      await transport.cancelPendingDevice()
+    } else {
+      flagWebAuthUnauthorized('DevicePairAgain')
+    }
+    onPairAgainRef.current?.()
+  }, [])
+
+  const status: DevicePendingState['status'] =
+    gate.status === 'waiting' ? 'waiting' : gate.status === 'rejected' ? 'rejected' : 'other'
+
+  return {
+    status,
+    approvalCode: gate.approvalCode ?? null,
+    cancelling,
+    cancel,
+    pairAgain
   }
 }

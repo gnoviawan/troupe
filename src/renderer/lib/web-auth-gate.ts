@@ -35,15 +35,23 @@ import { logFrontendError } from './log-api'
 import { isTauriContext } from './tauri-runtime'
 import { setWebAuthToken } from './web-auth-token'
 
-export type WebAuthGateStatus = 'checking' | 'ok' | 'unauthorized' | 'network-error' | 'waiting'
+export type WebAuthGateStatus =
+  | 'checking'
+  | 'ok'
+  | 'unauthorized'
+  | 'network-error'
+  | 'waiting'
+  | 'rejected'
 
 interface WebAuthGateState {
   status: WebAuthGateStatus
   /** True while a user-submitted token is being verified by the server. */
   submitting: boolean
+  /** Six-digit human comparison code shown while `status === 'waiting'`. */
+  approvalCode: string | null
 }
 
-let gateState: WebAuthGateState = { status: 'checking', submitting: false }
+let gateState: WebAuthGateState = { status: 'checking', submitting: false, approvalCode: null }
 
 const subscribers = new Set<() => void>()
 
@@ -94,7 +102,7 @@ export function flagWebAuthUnauthorized(source: string): void {
     source: 'web-auth-gate',
     message: `web auth gate flagged unauthorized by ${source}; showing the token-entry screen`
   })
-  setState({ status: 'unauthorized', submitting: false })
+  setState({ status: 'unauthorized', submitting: false, approvalCode: null })
   // `checkWebAuthGate` early-returns while the status is `ok`/`unauthorized`,
   // so no extra REST probe fires on this WS refusal path; the user's next
   // `submitWebAuthToken` performs its own probe and decides ok vs invalid.
@@ -216,7 +224,7 @@ export async function submitWebAuthToken(token: string): Promise<'ok' | 'invalid
 
 /** @internal Reset for tests. */
 export function _resetWebAuthGateForTesting(): void {
-  gateState = { status: 'checking', submitting: false }
+  gateState = { status: 'checking', submitting: false, approvalCode: null }
   probeInFlight = false
   probeGeneration = 0
 }
@@ -241,8 +249,31 @@ export function useWebAuthGateOk(): boolean {
   return gate.status === 'ok' || gate.status === 'network-error'
 }
 
-export function flagDeviceWaiting(): void {
-  setState({ status: 'waiting' })
+export function flagDeviceWaiting(approvalCode?: string | null): void {
+  const nextCode =
+    approvalCode === undefined
+      ? gateState.approvalCode
+      : approvalCode && approvalCode.length > 0
+        ? approvalCode
+        : null
+  setState({ status: 'waiting', submitting: false, approvalCode: nextCode })
+}
+
+/**
+ * A pending device was explicitly rejected by a trusted operator. Halts
+ * workspace bootstrap and surfaces the rejected screen with a Pair again
+ * action instead of the generic token prompt.
+ */
+export function flagDeviceRejected(source = 'DeviceApproval'): void {
+  if (isTauriContext()) return
+  void logFrontendError({
+    level: 'warn',
+    source: 'web-auth-gate',
+    message: `device pairing rejected by ${source}; showing the rejected screen`
+  })
+  probeInFlight = false
+  probeGeneration += 1
+  setState({ status: 'rejected', submitting: false, approvalCode: null })
 }
 
 /**
@@ -254,5 +285,5 @@ export function flagDeviceAuthenticated(): void {
   if (gateState.status !== 'waiting') return
   probeInFlight = false
   probeGeneration += 1
-  setState({ status: 'ok', submitting: false })
+  setState({ status: 'ok', submitting: false, approvalCode: null })
 }
