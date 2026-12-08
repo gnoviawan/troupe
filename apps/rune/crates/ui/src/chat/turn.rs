@@ -38,6 +38,11 @@ pub const REVEAL_BLUR: f32 = 2.0;
 pub const REVEAL_STAGGER: f32 = 0.04;
 pub const REVEAL_MAX_STAGGER_STEPS: usize = 3;
 
+/// Whether a chevron turns a layer, which the web client's CPU canvas cannot draw. None does:
+/// [`chevron`] turns its glyph (`icon_rotation`) on every build. `subagent_tick_tests` still
+/// reads this; drop it with that read.
+pub const TURNS: bool = false;
+
 fn ease() -> Easing {
     let [x1, y1, x2, y2] = EASE;
     Easing::cubic(x1, y1, x2, y2)

@@ -86,6 +86,12 @@ pub(crate) fn assert_no_turned_layer<S: 'static>(rt: &Runtime<S>) {
             assert!(pose.rotation().abs() < 1e-6, "{key} turns a layer by {}", pose.rotation());
         }
     }
+    let (w, h) = rt.window_viewport();
+    let refused = rune::render::cpu_boot::Scene::new(&rt.instances, &rt.text.atlas, &rt.images, (w as u32, h as u32), rt.clear_color())
+        .srgb_blend(true)
+        .fade_stops(rt.fade_stops())
+        .needs_gpu();
+    assert_eq!(refused, None, "the web client's CPU canvas would refuse this frame");
 }
 
 fn header(rt: &Runtime<State>) -> String {
