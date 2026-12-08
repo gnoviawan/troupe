@@ -106,6 +106,7 @@ impl State {
     /// About opened: the web client reads the server's answers each time, as the page mounts.
     pub(crate) fn about_opened(&mut self) {
         self.load_tunnel();
+        self.device_trust_about_opened();
         // A save in flight keeps its form: a reload would reset the guard against a second save.
         let w = &self.first_run.wizard;
         if !crate::settings_about::is_web(self) || w.applied.is_some() || w.submitting || matches!(self.about.load, Load::Loading) {
@@ -259,6 +260,9 @@ fn glyph(name: &str) -> &'static rune::Icon {
 
 /// `ServerQrPanel`: the QR, the address, the token warning and Copy link; or why there is none.
 pub(crate) fn qr_panel(s: &State, t: &'static Tokens, phone: bool) -> El {
+    if s.device_trust_secure_context_required() {
+        return crate::device_trust_view::secure_context_notice(t);
+    }
     let c = &t.colors;
     if !s.remote_controls_allowed() {
         let message = if s.first_run.remote_policy.is_some() { s.remote_policy_message() } else { "Turned off by your administrator" };

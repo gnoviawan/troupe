@@ -177,6 +177,8 @@ pub(crate) enum Pending {
     LimitResume(Box<crate::limits::ResumeCall>),
     /// A project's GitHub chat links read or write.
     GithubLinks(crate::github_handoff::LinksCall),
+    /// A device-trust administration call (`pairing.create`, `devices.*`).
+    DeviceTrust(crate::device_trust::DeviceTrustCall),
 }
 
 /// A device read: not answered yet, or answered (`None` when the key is empty).
@@ -396,10 +398,15 @@ impl State {
         self.request(kind, payload, pending, true);
     }
 
-    fn request(&mut self, kind: WsRequestType, payload: Value, pending: Pending, ledgered: bool) {
+    pub(crate) fn next_ws_call_id(&mut self, pending: Pending) -> CallId {
         self.sync.next_call += 1;
         let call = self.sync.next_call;
         self.sync.pending.insert(call, pending);
+        call
+    }
+
+    fn request(&mut self, kind: WsRequestType, payload: Value, pending: Pending, ledgered: bool) {
+        let call = self.next_ws_call_id(pending);
         self.send(Command::Call {
             call,
             kind,
@@ -502,6 +509,7 @@ impl State {
             Output::Status(status) => {
                 if let Status::Halted { code, message } = &status {
                     log::warn!("[app] the server refused this client: {code}: {message}");
+                    self.device_trust_status_halted(code);
                 }
                 let became_live = status == Status::Live && self.status != Status::Live;
                 self.status = status;
@@ -570,10 +578,15 @@ impl State {
                     error.message
                 );
             }
-            Output::Authenticated(reply) => self.remote_authenticated(&reply),
+            Output::Authenticated(reply) => {
+                self.device_trust_authenticated(&reply);
+                self.remote_authenticated(&reply);
+            }
+            Output::DeviceWaiting { approval_code } => self.device_trust_waiting(approval_code),
             Output::Reply { call, result } => self.reply(call, result),
             Output::Event(event) => {
                 self.remote_routes_changed(&event);
+                self.device_trust_event(&event);
                 self.chat_event(event);
             }
             Output::Subscribed(reply) => {
@@ -776,6 +789,7 @@ impl State {
             Pending::AccountChip(call) => self.account_chip_answered(*call, result),
             Pending::LimitResume(call) => self.limit_resume_answered(*call, result),
             Pending::GithubLinks(call) => self.github_links_replied(call, result),
+            Pending::DeviceTrust(call) => self.device_trust_replied(call, result),
             Pending::AgentAuthRedirect(agent_id) => self.agent_auth_redirect_settled(agent_id, result),
             Pending::ListChats => self.chats_listed(result),
             Pending::IndexReload(effect) => self.index_reloaded(*effect, result),

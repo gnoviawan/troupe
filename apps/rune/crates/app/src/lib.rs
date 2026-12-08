@@ -125,6 +125,11 @@ mod composer_sheet;
 mod composer_slash;
 mod composer_view;
 mod controls;
+mod device_trust;
+mod device_trust_gate_view;
+#[cfg(test)]
+mod device_trust_tests;
+mod device_trust_view;
 mod editor_host;
 mod editor_images;
 mod html_preview_host;
@@ -429,6 +434,7 @@ pub struct State {
     pub agent_auth: agent_auth::AgentAuthUi,
     pub(crate) remote_hosts: model::remote::SavedHosts,
     pub device_security: client::device::DeviceSecurityState,
+    pub device_trust: device_trust::DeviceTrustUi,
     pub(crate) remote_host: Option<model::remote::SavedHost>,
     pub(crate) remote_epoch: model::remote::ConnectivityEpoch,
     pub(crate) sync: sync::Sync,
@@ -486,6 +492,7 @@ impl Default for State {
         State {
             remote_hosts: remote_hosts::load(),
             device_security: launch.device_security,
+            device_trust: device_trust::DeviceTrustUi::default(),
             remote_host: None,
             remote_epoch: model::remote::ConnectivityEpoch::new(
                 launch.config.as_ref().map_or(1, |config| config.seed),
@@ -777,6 +784,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_completion = state.pump_command_editors(tx);
     state.history_tick();
     let next_first_run = state.first_run_tick(now);
+    let next_device_trust = state.device_trust_tick(now, tx);
     state.bug_report_tick(tx);
     state.about_tick(tx);
     if state.route == Route::Snapshots {
@@ -824,6 +832,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_github,
         next_mcp,
         next_first_run,
+        next_device_trust,
         next_catalog,
         next_troupe_mcp,
         next_accounts,

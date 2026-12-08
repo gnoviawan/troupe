@@ -167,6 +167,7 @@ impl State {
     pub fn close_settings(&mut self) {
         self.keys.recording = None;
         self.settings_ui.custom_agent = Default::default();
+        self.device_trust_close_settings();
         self.close(crate::settings_agents_custom::ICON_PICKER);
         self.close(crate::settings_agents_custom::ADD_DIALOG);
         self.close(APP);
@@ -473,6 +474,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, (width, height): (f32, 
     crate::settings_mcp_dialog::paste_dialog(s, t, layer);
     crate::mcp_install_view::install_dialog(s, t, phone, height, layer);
     crate::settings_browser::clear_confirm(s, t, layer);
+    crate::device_trust_view::revoke_confirm(s, t, layer);
     ConfirmDialog::new(
         RESET_ALL,
         "Reset all settings?",

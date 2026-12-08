@@ -279,6 +279,7 @@ pub fn about(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) ->
         out.extend(experimental(t).or_else(|| crate::client_switch::OFFERED.then(|| crate::client_switch::about_group(s, t))));
     }
     if !web { out.push(crate::settings_tunnel::view(s, t, phone, layer)); }
+    out.push(crate::device_trust_view::devices_group(s, t, phone));
     out.push(logs(s, t, web, layer));
     out.push(reset(t));
     out

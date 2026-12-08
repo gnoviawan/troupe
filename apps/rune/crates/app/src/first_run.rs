@@ -283,7 +283,18 @@ impl State {
                         self.load_wizard();
                     } else {
                         self.first_run.gate = Gate::Ok;
-                        self.first_run_send(Ask::Projects { submitted: false }, HttpRequest::get("/projects"));
+                        let has_pairing = self
+                            .first_run
+                            .config
+                            .as_ref()
+                            .and_then(|c| c.device.as_ref())
+                            .is_some_and(client::DeviceAuth::has_pairing);
+                        if has_pairing {
+                            self.first_run.auth = AuthGate::Ok;
+                            self.first_run_connect();
+                        } else {
+                            self.first_run_send(Ask::Projects { submitted: false }, HttpRequest::get("/projects"));
+                        }
                     }
                 }
             }
