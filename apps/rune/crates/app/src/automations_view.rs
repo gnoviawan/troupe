@@ -538,6 +538,8 @@ fn diagram(s: &State, t: &'static Tokens, detail: &Detail, phone: bool) -> El {
         dimmed: &|_| false,
         now_ms: now_ms(),
         offset_min: offset_min(),
+        editing: false,
+        phone,
     };
     let (cards, wires) = cards_and_wires(s, t, &a.graph, &a.trigger, &a.layout, &marks);
     let canvas = Canvas::new("automation-diagram", diagram_lens, ignore, look(t))
@@ -551,6 +553,12 @@ fn diagram(s: &State, t: &'static Tokens, detail: &Detail, phone: bool) -> El {
         .border(1.0, t.colors.border)
         .clip_rounded(12.0)
         .child(canvas)
+        .child(crate::automation_editor::toolbar::diagram_toolbar(
+            t,
+            "automation-diagram",
+            diagram_lens,
+            phone,
+        ))
 }
 
 fn run_list(t: &Tokens, runs: Option<&Vec<Run>>) -> El {

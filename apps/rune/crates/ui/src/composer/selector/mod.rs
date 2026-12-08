@@ -58,6 +58,23 @@ pub struct ContextSummaryView {
     pub conversation_used: f64,
     pub conversation_size: f64,
     pub percent: f64,
+    /// The whole window (`totalSize`), setup included.
+    pub total_size: f64,
+    /// The reported cost, formatted, for the row's hover text.
+    pub cost: Option<String>,
+}
+
+impl ContextSummaryView {
+    /// The row's `title`: "Context window: 200K tokens. 150K remaining. Reported cost: $0.12."
+    pub fn title(&self) -> String {
+        let remaining = (self.conversation_size - self.conversation_used).max(0.0);
+        let cost = self.cost.as_ref().map(|c| format!(" Reported cost: {c}.")).unwrap_or_default();
+        format!(
+            "Context window: {} tokens. {} remaining.{cost}",
+            super::controls::token_count(self.total_size),
+            super::controls::token_count(remaining)
+        )
+    }
 }
 
 /// Everything the desktop selector chip and `SelectorPanelV2` popover draw.

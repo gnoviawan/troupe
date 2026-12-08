@@ -289,7 +289,7 @@ fn name_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .radius(4.0)
         .fill(c.secondary)
         .border(1.0, c.border)
-        .focus_ring(1.0, 0.0, c.focus_ring)
+        .focus_within_ring(1.0, -1.0, c.focus_ring)
         .autofocus()
         .on_edit(|s: &mut State| &mut s.ssh.name)
         .on_submit(|s: &mut State, _tx: &mut Tx| s.sftp_submit_name());
@@ -324,7 +324,7 @@ fn file_editor(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .radius(4.0)
         .fill(c.terminal_bg)
         .border(1.0, c.border)
-        .focus_ring(1.0, 0.0, c.focus_ring)
+        .focus_within_ring(1.0, -1.0, c.focus_ring)
         .autofocus()
         .on_edit(|s: &mut State| &mut s.ssh.file_text);
     let footer = row()

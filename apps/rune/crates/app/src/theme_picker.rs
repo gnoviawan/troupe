@@ -148,7 +148,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         .radius(6.0)
         .fill(c.secondary.alpha(0.5))
         .border(1.0, c.border)
-        .focus_ring(1.0, 0.0, c.focus_ring)
+        .focus_within_ring(1.0, -1.0, c.focus_ring)
         .autofocus()
         .on_submit(|s: &mut State, _tx: &mut rune::Tx| s.picker_key(None))
         .on_input_key(|s: &mut State, key: &rune::KeyEvent, _tx: &mut rune::Tx| {

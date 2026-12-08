@@ -124,7 +124,7 @@ pub fn panel_field(t: &Tokens, edit: &TextEdit, placeholder: &str, coarse: bool)
         .radius(8.0)
         .fill(c.card)
         .border(1.0, c.border.alpha(0.6))
-        .focus_ring(2.0, -1.0, c.focus_ring)
+        .focus_within_ring(1.0, -1.0, c.focus_ring)
 }
 
 /// A quiet icon button: a muted glyph and a faint foreground wash on hover. Size stays at the

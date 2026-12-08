@@ -14,12 +14,13 @@ use crate::{DRAWER, State};
 /// The rename field's key.
 pub const RENAME_FIELD: &str = "drawer-terminal-rename";
 
-/// The section the drawer's list shows (`MobileSection`; Files and GitHub open their own sheets).
+/// The section the drawer's list shows (`MobileSection`; GitHub opens its own sheet).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Section {
     #[default]
     Chats,
     Terminals,
+    Editors,
 }
 
 /// One terminal row: its pane, its tab and its PTY.
@@ -150,13 +151,15 @@ fn rename_field(t: &Tokens, edit: &TextEdit, spoken: &str) -> El {
 }
 
 impl State {
-    /// The ☰ button: the drawer opens on the active tab's section (a terminal's is Terminals).
+    /// The ☰ button: the drawer opens on the active tab's section (`sectionForTab`): a
+    /// terminal's is Terminals, an editor, diff, browser or canvas tab's is Editors.
     pub(crate) fn open_drawer(&mut self) {
-        let on_terminal = matches!(
-            model::workspace::query(&self.workspace.store, model::workspace::Query::GetActiveTab),
-            model::workspace::Reply::Tab(Some(Tab::Terminal { .. }))
-        );
-        self.phone.section = if on_terminal { Section::Terminals } else { Section::Chats };
+        let active = model::workspace::query(&self.workspace.store, model::workspace::Query::GetActiveTab);
+        self.phone.section = match active {
+            model::workspace::Reply::Tab(Some(Tab::Terminal { .. })) => Section::Terminals,
+            model::workspace::Reply::Tab(Some(ref tab)) if crate::phone_editors::is_editor_kind(tab) => Section::Editors,
+            _ => Section::Chats,
+        };
         self.drawer_end_rename(true);
         self.overlays.open(DRAWER);
     }

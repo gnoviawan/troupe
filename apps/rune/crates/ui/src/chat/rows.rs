@@ -22,6 +22,10 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
     let last = n + 1 == ctx.rows.len();
     let body = match &r.kind {
         RowKind::User(i) => messages.get(*i).map(|m| {
+            // A host wake is a timeline event, not the user's bubble (`ChatMessage`).
+            if let Some(update) = model::acp::subagent_update::parse(&m.blocks) {
+                return super::subagent_update::event(ctx.t, s, &m.id, &update, &message_text(m), ctx.lenses);
+            }
             scan_message(ctx, m);
             user(ctx, s, &m.id, &message_text(m), &m.blocks, last)
         }),
@@ -601,18 +605,20 @@ fn step<S: 'static>(ctx: &Ctx<S>, s: &S, item: &Item, active: bool, live_tail: b
 }
 
 /// `ToolCallCard` for `tool`, with the reader's open result and full diffs.
-fn tool_card<S: 'static>(ctx: &Ctx<S>, s: &S, tool: &model::acp::types::Object) -> El {
+pub(super) fn tool_card<S: 'static>(ctx: &Ctx<S>, s: &S, tool: &model::acp::types::Object) -> El {
     let key = format!("tool-{}", tool_id(tool));
     let lenses = ctx.lenses;
     let reader = (lenses.reader)(s);
     let expanded = |n: usize| reader.is_diff_open(&format!("{key}-diff-{n}"));
     let (toggled, expand) = (key.clone(), key.clone());
     let session = ctx.session.clone();
+    // A subagent panel's tool cards open files in the subagent's own checkout.
+    let workspace = ctx.hooks.chat_media.as_ref().and_then(|m| m.workspace.clone());
     let actions = tool_call::Actions {
         toggle: Box::new(move |s: &mut S| (lenses.reader_mut)(s).toggle_tool(&toggled)),
         expand_diff: Rc::new(move |s: &mut S, n| (lenses.reader_mut)(s).open_diff(format!("{expand}-diff-{n}"))),
         open_file: Some(Rc::new(move |s: &mut S, path: String, line: Option<usize>| {
-            (lenses.open_file)(s, &session, line.map_or_else(|| path.clone(), |l| format!("{path}:{l}")))
+            (lenses.open_file)(s, &session, workspace.as_deref(), line.map_or_else(|| path.clone(), |l| format!("{path}:{l}")))
         })),
         open_image: ctx.hooks.chat_media.as_ref().map(|m| m.open.clone()),
     };

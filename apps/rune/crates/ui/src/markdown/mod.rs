@@ -133,11 +133,14 @@ pub struct ChatMedia<S> {
     pub open: crate::chat::attachments::OnImageOpen<S>,
     /// The chat's folder: a relative image path reads from it.
     pub cwd: Option<String>,
+    /// A subagent's own checkout, while its panel shows: its file links resolve there
+    /// (`useRecordFilePathContext`).
+    pub workspace: Option<String>,
 }
 
 impl<S> Clone for ChatMedia<S> {
     fn clone(&self) -> Self {
-        ChatMedia { open: self.open.clone(), cwd: self.cwd.clone() }
+        ChatMedia { open: self.open.clone(), cwd: self.cwd.clone(), workspace: self.workspace.clone() }
     }
 }
 

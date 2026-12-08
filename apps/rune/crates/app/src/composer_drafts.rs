@@ -49,6 +49,9 @@ pub(crate) struct Saved {
     pub(crate) in_flight: bool,
     /// The text waiting for its write, and when the write is due (`State::now` seconds).
     pub(crate) waiting: Option<(String, f64)>,
+    /// Text the read brought back while the chat was starting again elsewhere: it goes to the
+    /// replacement's composer, or back here once the restart ends without one.
+    pub(crate) held: Option<String>,
 }
 
 /// Every composer's saved draft, by composer.
@@ -171,6 +174,15 @@ impl State {
         }
         let hosts: Vec<Host> = self.composer.saved.by_host.keys().cloned().collect();
         for host in hosts {
+            if self.composer.saved.by_host.get(&host).is_some_and(|s| s.held.is_some()) {
+                // Held text waits for the restart; a restart that ended here gives it back.
+                if !self.restart_locked(&host)
+                    && let Some(text) = self.composer.saved.by_host.get_mut(&host).and_then(|s| s.held.take())
+                {
+                    self.restore_saved_text(&host, &text);
+                }
+                continue;
+            }
             // A composer with no draft in memory has nothing to save; never delete for it.
             let Some(text) = self.draft_text(&host) else { continue };
             let Some(saved) = self.composer.saved.by_host.get_mut(&host) else { continue };
@@ -239,6 +251,7 @@ impl State {
     /// typed while the read was out stays and is written over the stored copy; a draft
     /// cleared or sent meanwhile is not brought back, and the stored copy is deleted.
     pub(crate) fn saved_draft_read(&mut self, host: Host, result: Result<Option<Value>, WsError>) {
+        let locked = self.restart_locked(&host);
         let Some(saved) = self.composer.saved.by_host.get_mut(&host).filter(|s| s.reading) else { return };
         let value = match result {
             Ok(reply) => crate::sync::stored_value(reply).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default(),
@@ -264,16 +277,39 @@ impl State {
             log::info!("[composer] kept the composer changed while the saved draft was read");
             return;
         }
+        if locked {
+            // The chat's Send already went to its restart: the text is not part of it, and the
+            // old chat's draft is cleared once the replacement opens. Hold it for that one.
+            log::info!("[composer] held a saved draft read while the chat starts again");
+            if let Some(saved) = self.composer.saved.by_host.get_mut(&host) {
+                saved.held = Some(value);
+            }
+            return;
+        }
+        self.restore_saved_text(&host, &value);
+    }
+
+    /// Whether `host` is a chat starting again elsewhere, so its composer is locked.
+    fn restart_locked(&self, host: &Host) -> bool {
+        matches!(host, Host::Chat(session) if self.restart_pending(session))
+    }
+
+    /// Fills `host`'s composer with saved text, if it is still empty.
+    pub(crate) fn restore_saved_text(&mut self, host: &Host, value: &str) {
+        if self.draft(host).is_some_and(|d| !field::doc_of(&d.edit).is_blank() || !d.edit.text.is_empty()) {
+            log::info!("[composer] kept a composer that has text over a saved draft");
+            return;
+        }
         log::info!("[composer] restored a saved draft ({} chars)", value.chars().count());
-        let draft = self.draft_mut(&host);
-        draft.edit = field::edit_of(&ui::composer::parse_display(&value));
+        let draft = self.draft_mut(host);
+        draft.edit = field::edit_of(&ui::composer::parse_display(value));
         let end = draft.edit.text.len();
         draft.edit.set_caret(end);
-        self.composer_changed(&host);
+        self.composer_changed(host);
         // A skill pill's path comes from the project's skills list, which is otherwise only
         // listed when `/` is typed: list it now so the restored draft can be sent.
         if value.contains(ui::composer::doc::SKILL_START) {
-            self.fetch_skills_for(self.root_of(&host).unwrap_or_default());
+            self.fetch_skills_for(self.root_of(host).unwrap_or_default());
         }
     }
 
