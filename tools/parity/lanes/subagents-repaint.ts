@@ -1,8 +1,9 @@
 /**
  * The #2523 lane: the Rune web client keeps painting while a chat's subagents run. It sends
  * `matrix subagent` (two subagents that run for a minute) and takes a frame 5 s and 20 s after
- * Send. Both must show the chat, not the launcher the frame before Send showed, and they must
- * differ (the rows' elapsed time moves on). React runs the same steps for the pair images.
+ * Send. Each must paint the first running row's title where the client places it (the mirror's
+ * box in Rune), so a launcher still up at 5 s fails even when the chat paints by 20 s, and the
+ * two must differ (the rows' elapsed time moves on). React runs the same steps for the pairs.
  *
  *   bun tools/parity/lanes/subagents-repaint.ts --server-bin <troupe-server> --dist <dist-web>
  *
@@ -10,7 +11,6 @@
  * stall.
  */
 
-import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { type Browser, chromium } from 'playwright'
@@ -18,6 +18,7 @@ import { MATRIX_PROMPTS, SUBAGENTS } from '../agent/matrix-agent'
 import { REFERENCE_ARGS } from '../drivers/chromium'
 import { PARK_POINT } from '../drivers/driver'
 import { runeWebArgs } from '../drivers/rune-web'
+import { type Image, readPng } from '../png'
 import { REPO_DIR } from '../server'
 import { createWorld } from '../world'
 import { type Client, inReact, inRune, type LaneOptions, shot, writePairs } from './kit'
@@ -39,26 +40,85 @@ const options: LaneOptions = {
   device: 'subagents-repaint'
 }
 
+interface Box {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** Where the client places `text`: Rune's mirror element, React's DOM text. */
+async function boxOf(client: Client, text: string): Promise<Box | null> {
+  if (client.name === 'react')
+    return client.page.getByText(text, { exact: true }).first().boundingBox()
+  return client.page.evaluate((want) => {
+    const root = document.querySelector('[data-rune-a11y]')
+    let best: DOMRect | null = null
+    for (const el of root?.querySelectorAll('*') ?? []) {
+      if ((el.textContent ?? '').replace(/\s+/g, ' ').trim() !== want) continue
+      const r = el.getBoundingClientRect()
+      if (r.width > 0 && r.height > 0 && (!best || r.width * r.height < best.width * best.height))
+        best = r
+    }
+    return best && { x: best.x, y: best.y, width: best.width, height: best.height }
+  }, text)
+}
+
+/** How many pixels of `box` differ between two frames of one size. */
+function changed(a: Image, b: Image, box: Box): number {
+  let n = 0
+  for (
+    let y = Math.max(0, Math.floor(box.y));
+    y < Math.min(a.height, Math.ceil(box.y + box.height));
+    y++
+  ) {
+    for (
+      let x = Math.max(0, Math.floor(box.x));
+      x < Math.min(a.width, Math.ceil(box.x + box.width));
+      x++
+    ) {
+      const i = (y * a.width + x) * 4
+      if (
+        a.data[i] !== b.data[i] ||
+        a.data[i + 1] !== b.data[i + 1] ||
+        a.data[i + 2] !== b.data[i + 2]
+      )
+        n++
+    }
+  }
+  return n
+}
+
 /** Runs the steps; returns what failed (empty when the frames kept up). */
 async function run(client: Client): Promise<string[]> {
   const failed: string[] = []
   const frame = async (name: string) => {
     await client.page.mouse.move(PARK_POINT.x, PARK_POINT.y)
     await shot(client, options.root, name)
-    return readFileSync(path.join(options.root, `${client.name}-${name}.png`))
+    return readPng(path.join(options.root, `${client.name}-${name}.png`))
   }
+  const title = SUBAGENTS[0].title
   await client.page.waitForTimeout(1500)
   if (!(await client.sees('What should we do in alpha?', 15_000))) failed.push('no start screen')
   const before = await frame('0-before')
   const sent = Date.now()
   await client.send(MATRIX_PROMPTS.subagent)
-  if (!(await client.sees(SUBAGENTS[0].title, 10_000))) failed.push('no running row')
+  if (!(await client.sees(title, 10_000))) failed.push('no running row')
+  // The row's title painted where the client places it: the launcher shows nothing there.
+  const painted = async (name: string, shown: Image) => {
+    const box = await boxOf(client, title)
+    if (!box) failed.push(`the ${name} frame has no running row to look at`)
+    else if (changed(before, shown, box) < 20)
+      failed.push(`the ${name} frame does not paint the running row`)
+  }
   await client.page.waitForTimeout(Math.max(0, sent + 5_000 - Date.now()))
   const at5 = await frame('1-5s')
+  await painted('5 s', at5)
   await client.page.waitForTimeout(Math.max(0, sent + 20_000 - Date.now()))
   const at20 = await frame('2-20s')
-  if (at5.equals(before)) failed.push('the 5 s frame is the frame before Send')
-  if (at20.equals(at5)) failed.push('the 20 s frame is the 5 s frame')
+  await painted('20 s', at20)
+  if (changed(at5, at20, { x: 0, y: 0, width: at5.width, height: at5.height }) === 0)
+    failed.push('the 20 s frame is the 5 s frame')
   for (const f of failed) console.log(`${client.name}: ${f}`)
   return failed
 }
