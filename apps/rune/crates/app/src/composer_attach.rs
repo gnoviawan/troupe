@@ -31,6 +31,12 @@ pub struct ReadFile {
     pub bytes: Vec<u8>,
 }
 
+/// `handlePaste`: a paste that carries files attaches them, and the text beside those files
+/// does not also type into the field.
+pub(crate) fn paste_swallows_text(file_count: usize) -> bool {
+    file_count > 0
+}
+
 /// Files the web's file input or a drop on the page read, for the next poll.
 #[derive(Clone, Debug)]
 pub struct Arrival {
