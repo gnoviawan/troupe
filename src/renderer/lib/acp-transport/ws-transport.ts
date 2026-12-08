@@ -3441,13 +3441,13 @@ export class WsAcpTransport implements AcpTransport {
     if (
       !host ||
       typeof host.id !== 'string' ||
+      !host.id ||
       typeof host.displayName !== 'string' ||
       typeof host.publicSpki !== 'string' ||
       typeof host.generation !== 'number'
     ) {
       return
     }
-    this.activateHost(host.id)
     const routes = Array.isArray(reply.routes) ? (reply.routes as Route[]) : []
     void savedHostsStore()
       .upsertHost(
@@ -3501,18 +3501,22 @@ export class WsAcpTransport implements AcpTransport {
   ): void {
     if (!adopted && !isTauriContext()) {
       const host = (auth as { host?: { id?: unknown } }).host
-      if (!host || typeof host.id !== 'string') {
-        if (getActiveHostId() !== 'local') {
-          void logFrontendError({
-            level: 'warn',
-            source: 'WsAcpTransport',
-            message: 'Host identity missing from authentication reply; remote namespace refused'
-          })
-          this.dispose()
-          throw new AcpTransportError('closed', 'Host identity missing from authentication reply')
-        }
-        this.activateHost('local')
+      const replyHostId = typeof host?.id === 'string' && host.id ? host.id : null
+      const challengeHostId =
+        typeof this.deviceChallenge?.hostId === 'string' && this.deviceChallenge.hostId
+          ? this.deviceChallenge.hostId
+          : null
+      const hostId = replyHostId ?? challengeHostId
+      if (!hostId && getActiveHostId() !== 'local') {
+        void logFrontendError({
+          level: 'warn',
+          source: 'WsAcpTransport',
+          message: 'Host identity missing from authentication reply; remote namespace refused'
+        })
+        this.dispose()
+        throw new AcpTransportError('closed', 'Host identity missing from authentication reply')
       }
+      this.activateHost(hostId ?? 'local')
     }
     this.noteAuthenticatedHost(auth)
     if (this.deviceAuth.hasCredential) flagDeviceAuthenticated()

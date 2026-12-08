@@ -47,6 +47,8 @@ interface HostConn {
 class FakeHost {
   conns: HostConn[] = []
   hostId?: string
+  partialHostId?: string
+  challengeHostId?: string
   authPayloads: Array<Record<string, unknown>> = []
   hold = new Set<string>()
   private held: Array<{ conn: HostConn; id: string; type: string }> = []
@@ -74,6 +76,28 @@ class FakeHost {
   }
 
   greet(conn: HostConn): void {
+    if (this.challengeHostId) {
+      conn.emit({
+        type: 'events',
+        events: [
+          { sid: null, seq: 0, type: 'auth_required', payload: {} },
+          {
+            sid: null,
+            seq: 0,
+            type: 'authChallenge',
+            payload: {
+              version: 2,
+              hostId: this.challengeHostId,
+              publicSpki: 'spki-challenge',
+              nonce: 'nonce-1',
+              carrier: 'ws',
+              expiresAt: Date.now() + 30_000
+            }
+          }
+        ]
+      })
+      return
+    }
     conn.emit({ sid: null, seq: 0, type: 'auth_required', payload: {} })
   }
 
@@ -92,9 +116,18 @@ class FakeHost {
           ok: true,
           payload: {
             historyMode: 'live_only',
-            ...(this.hostId
-              ? { host: { id: this.hostId, displayName: 'Host', publicSpki: 'key', generation: 1 } }
-              : {})
+            ...(this.partialHostId
+              ? { host: { id: this.partialHostId } }
+              : this.hostId
+                ? {
+                    host: {
+                      id: this.hostId,
+                      displayName: 'Host',
+                      publicSpki: 'key',
+                      generation: 1
+                    }
+                  }
+                : {})
           }
         })
         return
@@ -595,5 +628,126 @@ describe('WsAcpTransport saved-host routes', () => {
     expect(host.authPayloads).toHaveLength(1)
     expect(host.authPayloads[0]).toMatchObject({ token: 'dev' })
     transport.dispose()
+  })
+
+  it('activates challenge hostId on unsigned legacy auth when reply omits host (plain-http LAN parity)', async () => {
+    // Plain-http LAN lacks WebCrypto subtle -> deviceSecurityState() === 'secureContextRequired'.
+    vi.stubGlobal('crypto', { randomUUID: crypto.randomUUID.bind(crypto) })
+    const host = new FakeHost()
+    host.challengeHostId = 'lan-host-1'
+    const originalLocation = window.location
+    const reload = vi.fn()
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...originalLocation, reload }
+    })
+
+    try {
+      const initial = new WsAcpTransport({
+        url: 'ws://192.168.1.20:8080/ws',
+        WebSocketImpl: class extends ProbeSocket {
+          constructor(url: string) {
+            super(host, url)
+          }
+        } as unknown as typeof WebSocket
+      })
+      try {
+        await initial.connect()
+        expect(getActiveHostId()).toBe('lan-host-1')
+        expect(reload).toHaveBeenCalledTimes(0)
+        expect(host.authPayloads[0]).not.toHaveProperty('version')
+      } finally {
+        initial.dispose()
+      }
+
+      // Restored after reload on the same host: connects cleanly with no throw or reload loop.
+      __resetHostAuthenticationForTesting()
+      setActiveHostId('lan-host-1')
+      const restored = new WsAcpTransport({
+        url: 'ws://192.168.1.20:8080/ws',
+        WebSocketImpl: class extends ProbeSocket {
+          constructor(url: string) {
+            super(host, url)
+          }
+        } as unknown as typeof WebSocket
+      })
+      try {
+        await restored.connect()
+        expect(getActiveHostId()).toBe('lan-host-1')
+        expect(reload).toHaveBeenCalledTimes(0)
+        expect(host.conns[1].closedByClient).toBe(false)
+      } finally {
+        restored.dispose()
+      }
+
+      // Restored on lan-host-1, server challenge now identifies lan-host-2: triggers reload to lan-host-2.
+      __resetHostAuthenticationForTesting()
+      setActiveHostId('lan-host-1')
+      host.challengeHostId = 'lan-host-2'
+      const switched = new WsAcpTransport({
+        url: 'ws://192.168.1.20:8080/ws',
+        WebSocketImpl: class extends ProbeSocket {
+          constructor(url: string) {
+            super(host, url)
+          }
+        } as unknown as typeof WebSocket
+      })
+      try {
+        await expect(switched.connect()).rejects.toMatchObject({ code: 'closed' })
+        expect(reload).toHaveBeenCalledTimes(1)
+        expect(sessionStorage.getItem('troupe.activeHostId')).toBe('lan-host-2')
+      } finally {
+        switched.dispose()
+      }
+    } finally {
+      vi.unstubAllGlobals()
+      Object.defineProperty(window, 'location', { configurable: true, value: originalLocation })
+    }
+  })
+
+  it('activates host id even when reply carries a partial host object without full v2 metadata', async () => {
+    const host = new FakeHost()
+    host.partialHostId = 'partial-host-1'
+    const originalLocation = window.location
+    const reload = vi.fn()
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...originalLocation, reload }
+    })
+
+    const initial = new WsAcpTransport({
+      url: 'ws://origin.test/ws',
+      WebSocketImpl: class extends ProbeSocket {
+        constructor(url: string) {
+          super(host, url)
+        }
+      } as unknown as typeof WebSocket
+    })
+    try {
+      await initial.connect()
+      expect(getActiveHostId()).toBe('partial-host-1')
+      expect(reload).toHaveBeenCalledTimes(0)
+    } finally {
+      initial.dispose()
+    }
+
+    __resetHostAuthenticationForTesting()
+    setActiveHostId('other-host')
+    const mismatched = new WsAcpTransport({
+      url: 'ws://origin.test/ws',
+      WebSocketImpl: class extends ProbeSocket {
+        constructor(url: string) {
+          super(host, url)
+        }
+      } as unknown as typeof WebSocket
+    })
+    try {
+      await expect(mismatched.connect()).rejects.toMatchObject({ code: 'closed' })
+      expect(reload).toHaveBeenCalledTimes(1)
+      expect(sessionStorage.getItem('troupe.activeHostId')).toBe('partial-host-1')
+    } finally {
+      mismatched.dispose()
+      Object.defineProperty(window, 'location', { configurable: true, value: originalLocation })
+    }
   })
 })

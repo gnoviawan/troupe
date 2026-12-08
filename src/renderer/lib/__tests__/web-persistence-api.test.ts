@@ -320,6 +320,62 @@ describe('createWebPersistenceApi', () => {
     expect(read).toMatchObject({ success: true, data: ['p1'] })
   })
 
+  it('ignores authChallenge frames that arrive after authentication', async () => {
+    FakeStoreSocket.authHost = null
+    FakeStoreSocket.authChallengeHost = 'remote-A'
+    setActiveHostId('remote-A')
+
+    const tracked: FakeStoreSocket[] = []
+    class TrackedSocket extends FakeStoreSocket {
+      constructor(url: string) {
+        super(url)
+        tracked.push(this)
+      }
+    }
+    const storeSocket = new WebStoreSocket({
+      WebSocketImpl: TrackedSocket as unknown as typeof WebSocket,
+      deviceId: DEVICE
+    })
+    await storeSocket.connect()
+    const internals = storeSocket as unknown as { challengeHostId: string | null }
+    expect(internals.challengeHostId).toBe('remote-A')
+
+    // Post-auth standalone and batched authChallenge frames must not overwrite challengeHostId.
+    tracked[0].emit({
+      sid: null,
+      seq: 0,
+      type: 'authChallenge',
+      payload: {
+        version: 2,
+        hostId: 'spoofed-B',
+        publicSpki: 'spki',
+        nonce: 'n',
+        carrier: 'ws',
+        expiresAt: 1
+      }
+    })
+    tracked[0].emit({
+      type: 'events',
+      events: [
+        {
+          sid: null,
+          seq: 0,
+          type: 'authChallenge',
+          payload: {
+            version: 2,
+            hostId: 'spoofed-C',
+            publicSpki: 'spki',
+            nonce: 'n',
+            carrier: 'ws',
+            expiresAt: 1
+          }
+        }
+      ]
+    })
+    expect(internals.challengeHostId).toBe('remote-A')
+    tracked[0].close()
+  })
+
   it('returns IpcResult for CAS authentication failures, including debounced writes', async () => {
     await api.read('ssh/profiles')
     vi.spyOn(WebStoreSocket.prototype, 'connect').mockRejectedValue({

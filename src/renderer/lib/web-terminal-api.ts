@@ -128,6 +128,8 @@ interface TerminalTracker {
 
 export class WebTerminalClient {
   private socket: WebSocket | null = null
+  private authed = false
+  private challengeHostId: string | null = null
   private connecting: Promise<void> | null = null
   /** Reject fn for the in-flight `connect()` promise (executor pattern), so
    * `forceReconnect` can settle it when tearing down a CONNECTING socket —
@@ -418,8 +420,9 @@ export class WebTerminalClient {
     if (this.socket?.readyState === this.WebSocketImpl.OPEN) return Promise.resolve()
     this.connecting = new Promise<void>((resolve, reject) => {
       const socket = new this.WebSocketImpl(this.url)
-      let challengeHostId: string | null = null
       this.socket = socket
+      this.authed = false
+      this.challengeHostId = null
       this.connectingReject = reject
       // Story 10 (F1): a fresh connect (initial or manual). Reconnect-cycle
       // attempts run with reconnectAttempt >= 1 and were already signalled
@@ -452,7 +455,11 @@ export class WebTerminalClient {
         } catch {
           // ignore — already closed
         }
-        if (this.socket === socket) this.socket = null
+        if (this.socket === socket) {
+          this.socket = null
+          this.authed = false
+          this.challengeHostId = null
+        }
         this.connecting = null
         this.connectingReject = null
         this.rejectPending('Terminal websocket connect timed out')
@@ -482,7 +489,8 @@ export class WebTerminalClient {
               if (!isTauriContext()) {
                 const host = (reply.data as { host?: { id?: unknown } } | undefined)?.host
                 const hostId =
-                  (typeof host?.id === 'string' && host.id ? host.id : null) ?? challengeHostId
+                  (typeof host?.id === 'string' && host.id ? host.id : null) ??
+                  (this.socket === socket ? this.challengeHostId : null)
                 if (!hostId && getActiveHostId() !== 'local') {
                   void logFrontendError({
                     level: 'warn',
@@ -557,10 +565,12 @@ export class WebTerminalClient {
       }
       socket.onmessage = (event) =>
         this.handleFrame(String(event.data), (hostId) => {
-          challengeHostId = hostId
+          if (this.socket === socket && !this.authed) this.challengeHostId = hostId
         })
       socket.onerror = () => {
         this.clearConnectTimer()
+        this.authed = false
+        this.challengeHostId = null
         this.connecting = null
         this.connectingReject = null
         reject(new Error('Terminal websocket connection failed'))
@@ -568,6 +578,8 @@ export class WebTerminalClient {
       socket.onclose = (event?: { code?: number }) => {
         this.clearConnectTimer()
         this.clearStableTimer()
+        this.authed = false
+        this.challengeHostId = null
         this.connecting = null
         this.connectingReject = null
         this.socket = null
@@ -585,6 +597,7 @@ export class WebTerminalClient {
    * connect().
    */
   private finishConnect(socket: WebSocket, resolve: () => void): void {
+    this.authed = true
     // The reconnect retry budget clears ONLY after the connection has stayed up
     // `RECONNECT_STABLE_MS` (socket open AND the web auth handshake complete
     // AND stable). Resetting on open or on handshake completion would let a
@@ -1237,8 +1250,10 @@ export class WebTerminalClient {
       return
     }
     if (frame.type === 'authChallenge') {
-      const id = frame.payload?.hostId
-      if (typeof id === 'string' && id.length > 0) noteServerHost?.(id)
+      if (!this.authed) {
+        const id = frame.payload?.hostId
+        if (typeof id === 'string' && id.length > 0) noteServerHost?.(id)
+      }
       return
     }
     if (frame.type === 'data') {
@@ -1580,6 +1595,8 @@ export class WebTerminalClient {
     // without rejecting the in-flight promise.
     const inflightReject = this.connectingReject
     this.socket = null
+    this.authed = false
+    this.challengeHostId = null
     this.connecting = null
     this.connectingReject = null
     this.clearConnectTimer()

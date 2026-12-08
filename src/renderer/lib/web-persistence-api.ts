@@ -75,6 +75,7 @@ interface PendingDebounceEntry {
 export class WebStoreSocket {
   private socket: WebSocket | null = null
   private authed = false
+  private challengeHostId: string | null = null
   private connecting: Promise<void> | null = null
   /**
    * AD-15: the host refused `authenticate` with `protocol_version_mismatch` /
@@ -175,20 +176,23 @@ export class WebStoreSocket {
       const ws = new this.wsCtor(this.wsUrl)
       this.socket = ws
       this.authed = false
-      let challengeHostId: string | null = null
+      this.challengeHostId = null
       const acceptChallenge = (payload: unknown) => {
-        if (!payload || typeof payload !== 'object') return
+        if (this.socket !== ws || this.authed || !payload || typeof payload !== 'object') return
         const id = (payload as { hostId?: unknown }).hostId
-        if (typeof id === 'string' && id.length > 0) challengeHostId = id
+        if (typeof id === 'string' && id.length > 0) this.challengeHostId = id
       }
 
       ws.onopen = () => {
-        void this.authenticate(() => challengeHostId).then(() => {
-          this.authed = true
-          clearProtocolMismatchLatch()
-          this.startKeepAlive()
-          settleOk()
-        }, settleErr)
+        void this.authenticate(() => (this.socket === ws ? this.challengeHostId : null)).then(
+          () => {
+            this.authed = true
+            clearProtocolMismatchLatch()
+            this.startKeepAlive()
+            settleOk()
+          },
+          settleErr
+        )
       }
 
       ws.onmessage = (ev) => {
@@ -203,14 +207,16 @@ export class WebStoreSocket {
 
         if (obj.type === 'auth_required') return
         if (obj.type === 'authChallenge') {
-          acceptChallenge(obj.payload)
+          if (!this.authed) acceptChallenge(obj.payload)
           return
         }
         if (obj.type === 'events' && Array.isArray(obj.events)) {
-          for (const inner of obj.events) {
-            if (inner && typeof inner === 'object') {
-              const event = inner as Record<string, unknown>
-              if (event.type === 'authChallenge') acceptChallenge(event.payload)
+          if (!this.authed) {
+            for (const inner of obj.events) {
+              if (inner && typeof inner === 'object') {
+                const event = inner as Record<string, unknown>
+                if (event.type === 'authChallenge') acceptChallenge(event.payload)
+              }
             }
           }
           return
@@ -241,6 +247,7 @@ export class WebStoreSocket {
         this.stopKeepAlive()
         this.socket = null
         this.authed = false
+        this.challengeHostId = null
         if (ev?.code === HOST_GOING_AWAY_CLOSE_CODE) this.hostOffline = true
         this.rejectAll({ code: 'WS_ERROR', message: 'WebSocket closed' })
         settleErr({ code: 'WS_ERROR', message: 'WebSocket closed' })
@@ -328,6 +335,7 @@ export class WebStoreSocket {
             reject(err)
             return
           }
+          this.authed = true
           resolve()
         },
         reject: (err) => {
