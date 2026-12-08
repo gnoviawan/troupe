@@ -22,12 +22,18 @@ import {
 import {
   clearDeviceCredential,
   listDeviceCredentialHostIds,
-  loadDeviceCredential
+  loadDeviceCredential,
+  saveDeviceCredential
 } from './device-credential-store'
 import { getActiveHostId } from './host-context'
+import { logFrontendError } from './log-api'
 import { isTauriContext } from './tauri-runtime'
 import { flagDeviceTrustRefusal } from './web-auth-gate'
-import { authHeader } from './web-auth-token'
+import { authHeader, setSharedTokenMigrated } from './web-auth-token'
+
+export type DeviceAuthChannel = 'ws' | 'http' | 'terminal'
+
+const ALL_DEVICE_CHANNELS: readonly DeviceAuthChannel[] = ['ws', 'http', 'terminal']
 
 const CHALLENGE_PATH = '/api/auth/session/challenge'
 const SESSION_PATH = '/api/auth/session'
@@ -66,8 +72,15 @@ export class DeviceSessionError extends Error {
 
 const sessions = new Map<string, CachedSession>()
 const inFlight = new Map<string, Promise<string | null>>()
+const authenticatedChannels = new Map<string, Set<DeviceAuthChannel>>()
 let discoveredOriginHostId: string | null = null
 let handlingRefusal = false
+
+function applySharedTokenMigrationFlag(migrated: boolean): void {
+  if (typeof setSharedTokenMigrated === 'function') {
+    setSharedTokenMigrated(migrated)
+  }
+}
 
 function originBase(): string {
   if (isTauriContext()) return ''
@@ -193,6 +206,8 @@ export async function handleDeviceSessionRefusal(
   }
   const kind = deviceRefusalKind(code)
   if ((kind === 'revoked' || kind === 'rejected' || kind === 're-pair') && hostId) {
+    authenticatedChannels.delete(hostId)
+    applySharedTokenMigrationFlag(false)
     if (discoveredOriginHostId === hostId) discoveredOriginHostId = null
     try {
       await clearDeviceCredential(hostId)
@@ -312,7 +327,72 @@ async function exchangeChallenge(
     hostId: challenge.hostId,
     deviceId: record.deviceId
   })
+  if (record.migrated) applySharedTokenMigrationFlag(true)
+  await markDeviceChannelAuthenticated(challenge.hostId, 'http')
   return reply.session
+}
+
+/**
+ * Record that `channel` authenticated to `hostId` using a verified v2 device
+ * credential. Once all three web channels (`ws`, `http`, `terminal`) have
+ * authenticated with a real enrolled credential, clears the legacy shared
+ * token from browser storage and stops persisting/sending it.
+ *
+ * Compatibility/legacy enrollments (no WebCrypto / no enrolled credential)
+ * never satisfy this check and keep their shared token intact.
+ */
+export async function markDeviceChannelAuthenticated(
+  hostId: string,
+  channel: DeviceAuthChannel
+): Promise<boolean> {
+  if (!hostId || hostId === 'local' || !canUseDeviceSession()) return false
+  const record = await loadDeviceCredential(hostId).catch(() => undefined)
+  if (!isEnrolledRecord(record)) return false
+  if (record.migrated) {
+    applySharedTokenMigrationFlag(true)
+  }
+  let channels = authenticatedChannels.get(hostId)
+  if (!channels) {
+    channels = new Set()
+    authenticatedChannels.set(hostId, channels)
+  }
+  channels.add(channel)
+  if (!ALL_DEVICE_CHANNELS.every((required) => channels.has(required))) {
+    return false
+  }
+  applySharedTokenMigrationFlag(true)
+  if (!record.migrated && typeof saveDeviceCredential === 'function') {
+    try {
+      await saveDeviceCredential(hostId, { ...record, migrated: true })
+    } catch {
+      // Non-fatal: shared token is already cleared for this session/storage.
+    }
+  }
+  void logFrontendError({
+    level: 'info',
+    source: 'device-session',
+    message: 'Cleared legacy shared web auth token after all device channels migrated'
+  })
+  return true
+}
+
+/** Forget any cached memory-only session and migration tracking for `hostId` (or all hosts). */
+export function clearDeviceSession(hostId?: string): void {
+  if (hostId) {
+    sessions.delete(hostId)
+    authenticatedChannels.delete(hostId)
+    if (discoveredOriginHostId === hostId) discoveredOriginHostId = null
+  } else {
+    sessions.clear()
+    authenticatedChannels.clear()
+    discoveredOriginHostId = null
+  }
+}
+
+/** Reset shared-token migration suppression when a host credential is revoked. */
+export function resetDeviceMigrationState(hostId?: string): void {
+  clearDeviceSession(hostId)
+  applySharedTokenMigrationFlag(false)
 }
 
 /**
@@ -473,21 +553,12 @@ export async function hasHttpAuth(): Promise<boolean> {
   return Boolean(authHeader()?.Authorization)
 }
 
-/** Forget any cached memory-only session for `hostId` (or all hosts). */
-export function clearDeviceSession(hostId?: string): void {
-  if (hostId) {
-    sessions.delete(hostId)
-    if (discoveredOriginHostId === hostId) discoveredOriginHostId = null
-  } else {
-    sessions.clear()
-    discoveredOriginHostId = null
-  }
-}
-
 /** @internal Reset all in-memory session caches and dedupe locks for tests. */
 export function __resetDeviceSessionsForTesting(): void {
   sessions.clear()
   inFlight.clear()
+  authenticatedChannels.clear()
   discoveredOriginHostId = null
   handlingRefusal = false
+  applySharedTokenMigrationFlag(false)
 }

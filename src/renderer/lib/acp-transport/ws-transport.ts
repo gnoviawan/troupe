@@ -7,6 +7,7 @@ import {
   validDeviceChallenge
 } from '../device-auth'
 import { type DeviceChallenge, deviceSecurityState } from '../device-credential'
+import { markDeviceChannelAuthenticated, resetDeviceMigrationState } from '../device-session'
 import { activateAuthenticatedHost, getActiveHostId, switchHost } from '../host-context'
 import { isTauriContext } from '../tauri-runtime'
 import { flagDeviceAuthenticated, flagDeviceWaiting } from '../web-auth-gate'
@@ -2519,6 +2520,13 @@ export class WsAcpTransport implements AcpTransport {
         if (refusal) {
           await this.deviceAuth.refused(refusal.code)
           const refusalKind = deviceRefusalKind(refusal.code)
+          if (
+            refusalKind === 'revoked' ||
+            refusalKind === 'rejected' ||
+            refusalKind === 're-pair'
+          ) {
+            resetDeviceMigrationState(savedHost.id)
+          }
           if (refusalKind === 'pending') {
             flagDeviceWaiting()
             throw refusal
@@ -3505,7 +3513,16 @@ export class WsAcpTransport implements AcpTransport {
       this.activateHost(hostId ?? 'local')
     }
     this.noteAuthenticatedHost(auth)
-    if (this.deviceAuth.hasCredential) flagDeviceAuthenticated()
+    if (this.deviceAuth.hasCredential) {
+      flagDeviceAuthenticated()
+      const host = (auth as { host?: { id?: unknown } }).host
+      const deviceHostId =
+        (typeof host?.id === 'string' && host.id ? host.id : null) ??
+        this.deviceChallenge?.hostId ??
+        this.activeSavedHost?.id ??
+        null
+      if (deviceHostId) void markDeviceChannelAuthenticated(deviceHostId, 'ws')
+    }
     this.negotiatedHistoryMode = auth?.historyMode ?? 'live_only'
     this.runtimePolicy = auth?.runtimePolicy ?? null
     this.authed = true
@@ -3588,7 +3605,7 @@ export class WsAcpTransport implements AcpTransport {
             ? await this.deviceAuth.payload(challenge, this.authenticateToken())
             : buildAuthenticatePayload(this.authenticateToken())
         )
-        await this.deviceAuth.enrolled(auth)
+        if (challenge) await this.deviceAuth.enrolled(auth)
         if (this.deviceAuth.hasCredential)
           this.authenticateRoutePayload = ({ challenge }) =>
             this.deviceAuth.payload(challenge as DeviceChallenge, null, true)
@@ -3615,7 +3632,15 @@ export class WsAcpTransport implements AcpTransport {
       } catch (err) {
         if (err instanceof AcpTransportError) {
           await this.deviceAuth.refused(err.code)
-          if (deviceRefusalKind(err.code) === 'pending') flagDeviceWaiting()
+          const refusalKind = deviceRefusalKind(err.code)
+          if (
+            refusalKind === 'revoked' ||
+            refusalKind === 'rejected' ||
+            refusalKind === 're-pair'
+          ) {
+            resetDeviceMigrationState(this.deviceChallenge?.hostId ?? this.activeSavedHost?.id)
+          }
+          if (refusalKind === 'pending') flagDeviceWaiting()
         }
         if (err instanceof Error && err.message === 'HostKeyChanged') {
           this.tokenHalted = true

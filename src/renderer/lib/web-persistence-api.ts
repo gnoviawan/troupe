@@ -44,7 +44,8 @@ import {
   canUseDeviceSession,
   handleDeviceSessionRefusal,
   hasStoredDeviceCredential,
-  isDeviceTrustErrorCode
+  isDeviceTrustErrorCode,
+  markDeviceChannelAuthenticated
 } from './device-session'
 import { logFrontendError } from './log-api'
 import { STORE_VALUE_MAX_BYTES, STORED_VALUE_VERSION, storedValueBytes } from './persistence-trim'
@@ -363,6 +364,7 @@ export class WebStoreSocket {
               return
             }
             this.authed = true
+            if (signedHostId) void markDeviceChannelAuthenticated(signedHostId, 'ws')
             resolve()
           },
           reject: (err) => {

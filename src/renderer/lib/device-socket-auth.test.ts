@@ -29,10 +29,20 @@ vi.mock('./web-protocol-reload', () => ({
 
 import { WS_PROTOCOL_VERSION } from '@shared/types/web-protocol.types'
 import { type DeviceCredential, deviceDigest } from './device-credential'
-import { __resetDeviceSessionsForTesting } from './device-session'
+import {
+  __resetDeviceSessionsForTesting,
+  getDeviceSession,
+  markDeviceChannelAuthenticated
+} from './device-session'
 import { __resetHostAuthenticationForTesting, setActiveHostId } from './host-context'
+import { logFrontendError } from './log-api'
 import { _resetWebAuthGateForTesting, getWebAuthGateState } from './web-auth-gate'
-import { clearWebAuthToken, setWebAuthToken } from './web-auth-token'
+import {
+  clearWebAuthToken,
+  getWebAuthToken,
+  isSharedTokenMigrated,
+  setWebAuthToken
+} from './web-auth-token'
 import { WebStoreSocket } from './web-persistence-api'
 import { WebTerminalClient } from './web-terminal-api'
 
@@ -389,5 +399,122 @@ describe('store and terminal socket device-credential authentication', () => {
     await expect(storeSocket.connect()).rejects.toMatchObject({ code: 'DEVICE_REVOKED' })
     await vi.waitFor(() => expect(credentialRecords.has('host-a')).toBe(false))
     expect(getWebAuthGateState()).toMatchObject({ status: 'unauthorized', reason: 'revoked' })
+  })
+
+  it('clears and stops persisting the shared token once all three channels authenticate with a device credential', async () => {
+    await seedCredential('host-a', 'dev-1', 'mig-cred-1')
+    setActiveHostId('host-a')
+    setWebAuthToken('legacy-shared-secret')
+    expect(window.localStorage.getItem('termul.webAuthToken')).toBe('legacy-shared-secret')
+
+    // 1) Store/WS channel authenticates with device credential -> token still kept (1/3)
+    MockAuthSocket.openFrames = [
+      {
+        type: 'authChallenge',
+        payload: {
+          version: 2,
+          hostId: 'host-a',
+          publicSpki: 'aG9zdC1zcGtp',
+          carrier: 'ws',
+          nonce: 'mig-ws-nonce',
+          expiresAt: Date.now() + 30_000
+        }
+      }
+    ]
+    const storeSocket = new WebStoreSocket({
+      url: 'ws://test/ws',
+      WebSocketImpl: MockAuthSocket as unknown as typeof WebSocket
+    })
+    await storeSocket.connect()
+    expect(window.localStorage.getItem('termul.webAuthToken')).toBe('legacy-shared-secret')
+    expect(isSharedTokenMigrated()).toBe(false)
+
+    // 2) HTTP channel authenticates via /api/auth/session -> token still kept (2/3)
+    const now = Date.now()
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ hostId: 'host-a', nonce: 'http-n', expiresAt: now + 30_000 }))
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ session: 'mig-http-session', expiresAt: now + 300_000 }))
+      )
+    vi.stubGlobal('fetch', fetchMock)
+    expect(await getDeviceSession()).toBe('mig-http-session')
+    expect(window.localStorage.getItem('termul.webAuthToken')).toBe('legacy-shared-secret')
+    expect(isSharedTokenMigrated()).toBe(false)
+
+    // 3) Terminal channel authenticates with device credential -> 3/3 migrated!
+    MockAuthSocket.openFrames = [
+      {
+        type: 'authChallenge',
+        payload: {
+          version: 2,
+          hostId: 'host-a',
+          publicSpki: 'aG9zdC1zcGtp',
+          carrier: 'terminal/ws',
+          nonce: 'mig-term-nonce',
+          expiresAt: Date.now() + 30_000
+        }
+      }
+    ]
+    MockAuthSocket.replyFactory = (req) => ({
+      id: req.id,
+      success: true,
+      data: {
+        version: 2,
+        host: { id: 'host-a', displayName: 'Host', publicSpki: 'aG9zdC1zcGtp', generation: 1 },
+        device: { id: 'dev-1', approval: 'approved', access: 'full-control' },
+        capabilities: { write: true, hostLocal: false }
+      }
+    })
+    const terminalClient = new WebTerminalClient(
+      'ws://test/terminal/ws',
+      MockAuthSocket as unknown as typeof WebSocket
+    )
+    try {
+      await terminalClient.connect()
+      await vi.waitFor(() => expect(isSharedTokenMigrated()).toBe(true))
+      expect(window.localStorage.getItem('termul.webAuthToken')).toBeNull()
+      expect(getWebAuthToken()).toBeNull()
+
+      // Old bookmark #token= fragment is stripped without persisting once migrated.
+      window.history.replaceState({}, '', '/#token=legacy-shared-secret')
+      expect(getWebAuthToken()).toBeNull()
+      expect(window.location.hash).toBe('')
+      expect(window.localStorage.getItem('termul.webAuthToken')).toBeNull()
+
+      // Never log any token, credential, or session.
+      const loggedText = JSON.stringify(vi.mocked(logFrontendError).mock.calls)
+      expect(loggedText).not.toContain('legacy-shared-secret')
+      expect(loggedText).not.toContain('mig-cred-1')
+      expect(loggedText).not.toContain('mig-http-session')
+    } finally {
+      terminalClient.dispose()
+    }
+  })
+
+  it('keeps the shared token for compatibility/legacy enrollments without WebCrypto', async () => {
+    vi.stubGlobal('crypto', {
+      getRandomValues: webcrypto.getRandomValues.bind(webcrypto)
+    })
+    setActiveHostId('host-a')
+    setWebAuthToken('compat-shared-token')
+
+    // Even if channels connect (compat v1 path) or markDeviceChannelAuthenticated is called,
+    // shared token must be kept in storage.
+    expect(await markDeviceChannelAuthenticated('host-a', 'ws')).toBe(false)
+    expect(await markDeviceChannelAuthenticated('host-a', 'http')).toBe(false)
+    expect(await markDeviceChannelAuthenticated('host-a', 'terminal')).toBe(false)
+
+    const storeSocket = new WebStoreSocket({
+      url: 'ws://test/ws',
+      WebSocketImpl: MockAuthSocket as unknown as typeof WebSocket
+    })
+    await storeSocket.connect()
+
+    expect(isSharedTokenMigrated()).toBe(false)
+    expect(window.localStorage.getItem('termul.webAuthToken')).toBe('compat-shared-token')
+    expect(getWebAuthToken()).toBe('compat-shared-token')
   })
 })

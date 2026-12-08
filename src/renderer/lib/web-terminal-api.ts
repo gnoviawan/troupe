@@ -41,7 +41,8 @@ import {
   canUseDeviceSession,
   handleDeviceSessionRefusal,
   hasStoredDeviceCredential,
-  isDeviceTrustErrorCode
+  isDeviceTrustErrorCode,
+  markDeviceChannelAuthenticated
 } from './device-session'
 import {
   activateAuthenticatedHost,
@@ -556,6 +557,7 @@ export class WebTerminalClient {
                     return
                   }
                 }
+                if (signedHostId) void markDeviceChannelAuthenticated(signedHostId, 'terminal')
                 this.finishConnect(socket, resolve)
                 return
               }

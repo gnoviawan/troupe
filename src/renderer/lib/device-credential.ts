@@ -14,6 +14,8 @@ export interface DeviceCredential {
   credential?: string
   /** Server-assigned registry id for this key on this host. */
   deviceId?: string
+  /** True once all channels migrated to this device credential and cleared the legacy shared token. */
+  migrated?: boolean
 }
 
 export type DeviceSecurityState = 'ready' | 'secureContextRequired'
