@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use model::prefs::Worktree;
 use model::worktrees as wt;
-use serde_json::json;
+use serde_json::{Value, json};
 use ui::composer::Send;
 use ui::composer::view::{Mode, StripMenu, Workspace, WorkspaceAct, WorktreeChoice};
 
@@ -353,7 +353,7 @@ impl State {
             self.fetch_base(&project);
             return StartSend::Blocked;
         }
-        let config = self.chat_config_id(session);
+        let config = self.restart_config_id(session);
         let found = config.as_ref().and_then(|id| self.composer.agents.iter().find(|a| &a.id == id).map(|a| (a.id.clone(), a.raw.clone())));
         let Some((config_id, stored)) = found else {
             if config.is_some() && !self.composer.agents_read {
@@ -378,6 +378,15 @@ impl State {
             return StartSend::Blocked;
         }
         let spawn = json!({ "config": crate::launch::spawn_config(&stored), "projectId": project });
+        match self.shown_restart_picks(session, &config_id) {
+            Some(picks) => {
+                log::info!("[chat-start] an empty chat keeps the options on screen");
+                self.composer.restart_shown.insert(session.to_owned(), picks);
+            }
+            None => {
+                self.composer.restart_shown.remove(session);
+            }
+        }
         let launch = Launch { project_id: project, config_id, cwd, send, pane: None, spawn, worktree_progress: None, worktree, handoff: None, replaces: Some(session.to_owned()) };
         log::info!(
             "[chat-start] an empty chat starts again ({})",
@@ -412,4 +421,102 @@ impl State {
         self.acp_step(model::acp::Event::CloseSession(old.to_owned()));
         self.acp_step(model::acp::Event::DeleteHistorySession(old.to_owned()));
     }
+
+    /// The agent the restart starts: an armed switch's target when that agent is listed,
+    /// otherwise the chat's own (`chatConfigId`).
+    fn restart_config_id(&self, session: &str) -> Option<String> {
+        if let Some(armed) = self.armed_config(session)
+            && self.composer.agents.iter().any(|agent| agent.id == armed)
+        {
+            return Some(armed);
+        }
+        self.chat_config_id(session)
+    }
+
+    /// `shownOptions` then `optionsToPending`: what the empty chat's chips show, so the new
+    /// session does not fall back to the agent's saved record.
+    fn shown_restart_picks(&self, session: &str, config_id: &str) -> Option<Value> {
+        let sess = self.chat.acp.sessions.get(session)?;
+        let pending = sess.rest.get("switching").and_then(|sw| sw.get("pendingOptions")).filter(|p| p.is_object());
+        let (models, modes, options) = if self.armed_config(session).as_deref() == Some(config_id) {
+            let cache = self.chat.acp.agent_options_cache.get(config_id);
+            (
+                cache.and_then(|c| c.get("models")).filter(|v| !v.is_null()).cloned(),
+                cache.and_then(|c| c.get("modes")).filter(|v| !v.is_null()).cloned(),
+                cache.and_then(|c| c.get("configOptions")).and_then(Value::as_array).cloned().unwrap_or_default(),
+            )
+        } else {
+            (
+                sess.rest.get("models").filter(|v| !v.is_null()).cloned(),
+                sess.rest.get("modes").filter(|v| !v.is_null()).cloned(),
+                sess.rest.get("configOptions").and_then(Value::as_array).cloned().unwrap_or_default(),
+            )
+        };
+        let (models, modes, options) = overlay_pending(models, modes, options, pending);
+        picks_of(models.as_ref(), modes.as_ref(), &options)
+    }
+}
+
+/// Paint `pendingOptions` on the lists the chips read (`overlayPendingLauncherOptions`).
+fn overlay_pending(mut models: Option<Value>, mut modes: Option<Value>, mut options: Vec<Value>, pending: Option<&Value>) -> (Option<Value>, Option<Value>, Vec<Value>) {
+    let Some(pending) = pending else {
+        return (models, modes, options);
+    };
+    if let Some(id) = pending.get("modelId").and_then(Value::as_str).filter(|id| !id.is_empty()) {
+        if let Some(map) = models.as_mut().and_then(Value::as_object_mut) {
+            map.insert("currentModelId".into(), json!(id));
+        }
+        for option in &mut options {
+            if option.get("category").and_then(Value::as_str) != Some(model::selector::MODEL_CATEGORY) {
+                continue;
+            }
+            let listed = model::selector::flatten_config_option_values(option).iter().any(|entry| entry.value == id);
+            if listed {
+                option["currentValue"] = json!(id);
+            }
+        }
+    }
+    if let Some(id) = pending.get("modeId").and_then(Value::as_str).filter(|id| !id.is_empty())
+        && let Some(map) = modes.as_mut().and_then(Value::as_object_mut)
+    {
+        map.insert("currentModeId".into(), json!(id));
+    }
+    if let Some(values) = pending.get("configValues").and_then(Value::as_object) {
+        for option in &mut options {
+            let Some(id) = option.get("id").and_then(Value::as_str) else { continue };
+            let Some(stored) = values.get(id).and_then(Value::as_str) else { continue };
+            if let Some(wire) = model::selector::wire_config_value(option, stored) {
+                option["currentValue"] = wire;
+            }
+        }
+    }
+    (models, modes, options)
+}
+
+/// `optionsToPending`: the displayed model, mode and option values.
+fn picks_of(models: Option<&Value>, modes: Option<&Value>, options: &[Value]) -> Option<Value> {
+    let usable: Vec<Value> = options.iter().filter(|option| model::selector::is_usable_config_option(option)).cloned().collect();
+    let part = model::selector::partition_config_options(&usable);
+    let modes = modes.filter(|modes| modes.get("availableModes").and_then(Value::as_array).is_some_and(|list| !list.is_empty()));
+    let mut shown = Vec::new();
+    if let Some(model) = part.model.clone() {
+        shown.push(model);
+    }
+    if let Some(thought) = part.thought_level.clone() {
+        shown.push(thought);
+    }
+    shown.extend(model::selector::filter_duplicate_mode_config_options(part.rest, modes));
+    let mut config_values = serde_json::Map::new();
+    for option in &shown {
+        if let (Some(id), Some(stored)) = (option.get("id").and_then(Value::as_str), model::selector::stored_config_value(option)) {
+            config_values.insert(id.to_owned(), Value::String(stored));
+        }
+    }
+    let (model_option, _) = model::selector::resolve_model_option(part.model, models);
+    let model_id = model_option.as_ref().and_then(|option| option.get("currentValue")).and_then(Value::as_str).filter(|id| !id.is_empty());
+    let mode_id = modes.and_then(|modes| modes.get("currentModeId")).and_then(Value::as_str).filter(|id| !id.is_empty());
+    if model_id.is_none() && mode_id.is_none() && config_values.is_empty() {
+        return None;
+    }
+    Some(json!({ "modelId": model_id, "modeId": mode_id, "configValues": config_values }))
 }

@@ -152,6 +152,10 @@ pub fn install_drop(wake: Waker) {
         if files.is_empty() {
             return;
         }
+        // `handlePaste`: files attach, and the text beside them (often the file names) does not type.
+        if crate::composer_attach::paste_swallows_text(files.len()) {
+            event.prevent_default();
+        }
         let Some(wake) = WAKE.with(|w| w.borrow().clone()) else { return };
         read_into(None, files, PASTES.with(Rc::clone), wake);
     });

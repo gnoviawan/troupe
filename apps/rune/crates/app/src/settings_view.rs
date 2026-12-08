@@ -133,6 +133,10 @@ impl State {
         if !self.overlays.is_open(APP) {
             self.overlays.open(APP);
         }
+        // about_opened runs before the overlay exists, so a reopen cannot mint there.
+        if self.settings_ui.page == Some("about") {
+            self.ensure_pairing();
+        }
     }
 
     /// Reads what the shown page lists, once per window.
@@ -169,6 +173,7 @@ impl State {
 
     pub fn close_settings(&mut self) {
         self.stop_recording();
+        self.pairing_closed();
         self.settings_ui.custom_agent = Default::default();
         self.close(crate::settings_agents_custom::ICON_PICKER);
         self.close(crate::settings_agents_custom::ADD_DIALOG);
