@@ -49,14 +49,40 @@ fn a_selection_highlights_the_other_copies_and_not_itself() {
 
 #[test]
 fn a_rust_lifetime_does_not_hide_the_closing_paren() {
-    let text = "fn f(x: &'a str) {}";
+    let text = "fn f<'a>(x: &'a str) {}";
     let open = text.find('(').unwrap() + 1;
-    let hit = bracket(text, open).expect("opener");
+    let lex = Lex::for_language(Some("rust"));
+    let hit = bracket_with(text, open, lex).expect("opener");
+    assert!(hit.matched, "{hit:?}");
+    assert_eq!(hit.mate.map(|r| &text[r]), Some(")"));
+}
+
+#[test]
+fn a_rust_char_literal_hides_its_bracket() {
+    let text = "fn f() { let c = '('; }";
+    let open = text.find('(').unwrap() + 1;
+    let hit = bracket_with(text, open, Lex::for_language(Some("rust"))).expect("opener");
+    assert!(hit.matched, "{hit:?}");
+    assert_eq!(hit.mate.map(|r| &text[r]), Some(")"));
+}
+
+#[test]
+fn an_apostrophe_in_prose_does_not_hide_the_closing_paren() {
+    let text = "(don't) it's";
+    let hit = bracket_with(text, 1, Lex::for_language(Some("markdown"))).expect("opener");
     assert!(hit.matched, "{hit:?}");
     assert_eq!(
-        hit.mate.map(|r| text[r.start..r.end].chars().next()),
-        Some(Some(')'))
+        hit.mate,
+        Some(text.find(')').unwrap()..text.find(')').unwrap() + 1)
     );
+}
+
+#[test]
+fn a_javascript_single_quoted_string_hides_the_bracket_inside_it() {
+    let text = "f('a (b)')";
+    let hit = bracket_with(text, 2, Lex::for_language(Some("javascript"))).expect("opener");
+    assert!(hit.matched, "{hit:?}");
+    assert_eq!(hit.mate, Some(text.len() - 1..text.len()));
 }
 
 #[test]

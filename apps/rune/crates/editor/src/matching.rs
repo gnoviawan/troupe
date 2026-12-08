@@ -13,6 +13,18 @@ const SCAN: usize = 10_000;
 const MAX_QUERY: usize = 200;
 const MAX_COPIES: usize = 100;
 
+/// How a `'` is read. A second apostrophe on the line is not enough: that pairs
+/// two Rust lifetimes, or `don't` with `it's`, and hides the brackets between them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Apos {
+    /// A `'` starts a string when another `'` closes it on this line.
+    String,
+    /// A `'` starts a string only for a char literal, `'x'` or `'\x'`.
+    Char,
+    /// A `'` is an apostrophe. It never starts a string.
+    Skip,
+}
+
 /// Which comments a language uses outside strings. JavaScript private names (`#field`)
 /// are not comments, so `#` is a comment only for languages that use it that way.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,6 +32,7 @@ pub struct Lex {
     hash_line: bool,
     slash_line: bool,
     block: bool,
+    apos: Apos,
 }
 
 impl Lex {
@@ -30,6 +43,7 @@ impl Lex {
             hash_line: false,
             slash_line: true,
             block: true,
+            apos: Apos::String,
         }
     }
 
@@ -41,6 +55,7 @@ impl Lex {
             hash_line: false,
             slash_line: false,
             block: false,
+            apos: Apos::Skip,
         }
     }
 
@@ -54,16 +69,25 @@ impl Lex {
                 hash_line: true,
                 slash_line: false,
                 block: false,
+                apos: Apos::String,
             },
             Some("css") => Self {
                 hash_line: false,
                 slash_line: false,
                 block: true,
+                apos: Apos::String,
             },
             Some("scss") => Self {
                 hash_line: false,
                 slash_line: true,
                 block: true,
+                apos: Apos::String,
+            },
+            Some("rust") => Self {
+                hash_line: false,
+                slash_line: true,
+                block: true,
+                apos: Apos::Char,
             },
             Some("markdown" | "html" | "json") | None => Self::plain(),
             _ => Self::c_like(),
@@ -203,6 +227,35 @@ fn scan(chars: &[char], zones: &[Zone], at: usize, dir: i32) -> Option<Bracket> 
     })
 }
 
+/// Whether a `'` at `open` starts a string for `lex`.
+fn apos_opens(chars: &[char], open: usize, lex: Lex) -> bool {
+    match lex.apos {
+        Apos::Skip => false,
+        Apos::String => quote_closes_on_line(chars, open),
+        Apos::Char => is_char_literal(chars, open),
+    }
+}
+
+/// `'x'` or `'\x'` (`'\n'`, `'\''`, `'\\'`), closed before the next line break.
+fn is_char_literal(chars: &[char], open: usize) -> bool {
+    let Some(&next) = chars.get(open + 1) else {
+        return false;
+    };
+    if next == '\n' || next == '\'' {
+        return false;
+    }
+    if next == '\\' {
+        let Some(&esc) = chars.get(open + 2) else {
+            return false;
+        };
+        if esc == '\n' {
+            return false;
+        }
+        return chars.get(open + 3) == Some(&'\'');
+    }
+    chars.get(open + 2) == Some(&'\'')
+}
+
 /// Whether `chars[open]` has an unescaped mate before the next line break.
 fn quote_closes_on_line(chars: &[char], open: usize) -> bool {
     let quote = chars[open];
@@ -239,9 +292,8 @@ fn zones(chars: &[char], lex: Lex) -> Vec<Zone> {
                     stack.push(Zone::Block);
                 } else if lex.hash_line && chars[i] == '#' {
                     stack.push(Zone::Line);
-                } else if chars[i] == '\'' && !quote_closes_on_line(chars, i) {
-                    // A lifetime (`'a`) or an apostrophe. A character literal (`'a'`)
-                    // has its closer on this line and is a string, below.
+                } else if chars[i] == '\'' && !apos_opens(chars, i, lex) {
+                    // A lifetime, or an apostrophe that is not a char literal.
                 } else if matches!(chars[i], '\'' | '"' | '`') {
                     stack.push(Zone::Str(chars[i]));
                 }
