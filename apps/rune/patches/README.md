@@ -8,6 +8,7 @@ patch series on top of that rev.
 |---|---|---|
 | `0001-web-a11y-menu-tooltip-combobox-roles.patch` | The web mirror gives menus and tooltips their ARIA role and container, and mirrors a combobox trigger as `role="combobox"` with its name | Drafted, not filed |
 | `0002-web-a11y-terminal-grid-rows.patch` | The web mirror reads a `grid` (a terminal screen) as one text line per non-blank row, as the native tree's text runs | Drafted below, not filed |
+| `0003-text-input-centres-a-single-line.patch` | A single-line text field taller than its line centres the line, as a web `<input>` does, instead of drawing it at the top of its box | Drafted below, not filed |
 
 Cargo still builds the pinned rev until a fork carries the series: CI checks that the
 series applies, and local runs use it through a `[patch]` of the scratch clone.
@@ -49,3 +50,21 @@ as a `text` item at its row's rect in the row's font (`GridRow::reading` gives t
 the test `mirrors_a_terminal_grids_rows_as_lines_of_text`. Rune sources such as `a11y.rs` are
 CRLF, so `scripts/rune/apply-patches.mjs` runs `git am --keep-cr` and this folder's
 `.gitattributes` keeps patches byte for byte.
+
+### 0003: a single-line text field draws its line at the top of its box
+
+At `9d4b463`, a `text_input(...).single_line()` with a fixed height taller than its line draws
+the line at the top of its content box. `Measurement::place` (`runtime/anchor.rs`) copies the
+padding-plus-border insets from layout, and the caret (`selection/caret.rs`), selection, hit
+testing and paint all place the line at `top + inset[1]`. A web `<input>` centres its line, so
+every app has to pad each field by hand for each height it uses. Repro: a 200x32 single-line
+field in a 12/16 style; when it is focused, `Runtime::elements()` gives its caret at the field's
+top (0 pt above, 16 pt below). Suggested fix, which Troupe carries as a patch: in `place`, give a
+single-line input's spare height (`h - inset[1] - inset[3] - style.line_px()`, when positive)
+half to `inset[1]` and half to `inset[3]`. A field whose line fills its box and a multi-line
+field (a textarea fills from the top) keep their insets. Tests:
+`runtime/single_line_centre_tests.rs` (`a_tall_single_line_field_centres_its_line`,
+`a_single_line_field_its_line_fills_is_unchanged`, `a_multi_line_field_keeps_its_line_at_the_top`).
+At the pinned rev, `cargo test -p rune --lib runtime::` (skipping the GPU-backed render, pixel-snap
+and paint-build tests, which crash without a GPU) passes 910 tests with the patch and 907 without
+it, and no test fails in either run.

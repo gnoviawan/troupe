@@ -13,6 +13,7 @@ mod cell;
 pub mod links;
 pub mod mouse;
 mod perform;
+mod separators;
 pub mod search;
 pub mod selection;
 mod status;
@@ -135,3 +136,5 @@ fn clamp(cols: u16, rows: u16) -> (usize, usize) {
 mod term_tests;
 #[cfg(test)]
 mod status_tests;
+#[cfg(test)]
+mod separators_tests;
