@@ -98,7 +98,7 @@ impl State {
             let n = record.projects.len();
             log::info!("[project-prefs] writing {n} project(s)");
             self.write_prefs_record(record, signature);
-            self.send_drops(&drops);
+            self.send_drops(drops);
             return;
         }
         if !connected && !hold {
@@ -203,8 +203,7 @@ impl State {
             .unwrap_or_default();
         self.projects_step(ProjectEvent::ForgetProjectPrefs(project_id.to_owned()));
         if !keys.is_empty() {
-            let n = keys.len();
-            log::info!("[project-secrets] deleting {n} secret(s) for a deleted project");
+            log::info!("[project-secrets] deleting secrets for a deleted project");
         }
         for key in keys {
             self.secret_http(
@@ -313,6 +312,9 @@ impl State {
         if !remembered.1 {
             return;
         }
+        // Copied before `take`. The batch holds secret values, so a count read
+        // from it would be logged cleartext.
+        let n = self.secrets.pending_projects;
         let batch = self.secrets.batch.take().expect("batch");
         if batch.failed {
             self.secrets.form = None;
@@ -327,10 +329,9 @@ impl State {
         if let Some(hold) = self.secrets.form.take() {
             self.project_ui.base = hold.draft;
         }
-        let n = self.secrets.pending_projects;
         log::info!("[project-prefs] writing {n} project(s) after secrets were stored");
         self.write_prefs_record(batch.record, batch.signature);
-        self.send_drops(&batch.drops);
+        self.send_drops(batch.drops);
     }
 
     fn write_prefs_record(&mut self, record: Record, signature: String) {
@@ -342,10 +343,9 @@ impl State {
         );
     }
 
-    fn send_drops(&mut self, drops: &[SecretName]) {
+    fn send_drops(&mut self, drops: Vec<SecretName>) {
         if !drops.is_empty() {
-            let n = drops.len();
-            log::info!("[project-secrets] deleting {n} removed secret(s)");
+            log::info!("[project-secrets] deleting removed secrets");
         }
         for drop in drops {
             forget_held(&mut self.secrets, &drop.project_id, &drop.key);

@@ -114,6 +114,12 @@ const MAX_SECRET_BYTES: usize = 16 * 1024;
 /// Read the three string fields and reject a name the keychain account builder
 /// would not accept. `serde_json::Value` cannot build any other type.
 fn parsed_put(body: &[u8]) -> Option<ProjectSecretPut> {
+    // Bound the body before parse. The value itself is capped again below.
+    // `serde_json::Value` builds no trait object. CodeQL still flags
+    // `from_slice` of a request body; see the PR proof.
+    if body.len() > MAX_SECRET_BYTES + 512 {
+        return None;
+    }
     let value: serde_json::Value = serde_json::from_slice(body).ok()?;
     let project_id = value.get("projectId")?.as_str()?.to_owned();
     let key = value.get("key")?.as_str()?.to_owned();
