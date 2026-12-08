@@ -39,9 +39,17 @@ import { getAcpTransport, resolveWsUrl } from './acp-transport'
 import { HOST_GOING_AWAY_CLOSE_CODE, probeHostHealth } from './acp-transport/host-offline'
 import { HANDSHAKE_TIMEOUT_MS } from './acp-transport/ws-transport-timing'
 import { findUnresolvedCommand, openCommand, resolveCommand } from './command-journal'
+import { buildDeviceCredentialPayload, SocketChallengeWaiter } from './device-auth'
+import {
+  canUseDeviceSession,
+  handleDeviceSessionRefusal,
+  hasStoredDeviceCredential,
+  isDeviceTrustErrorCode
+} from './device-session'
 import { logFrontendError } from './log-api'
 import { STORE_VALUE_MAX_BYTES, STORED_VALUE_VERSION, storedValueBytes } from './persistence-trim'
 import { deepEqual, isRecord, SharedWatchTracker } from './shared-key-watch'
+import { flagDeviceWaiting, flagWebAuthUnauthorized } from './web-auth-gate'
 import { getWebAuthToken } from './web-auth-token'
 import { buildAuthenticatePayload, getDeviceId } from './web-client-identity'
 import { clearProtocolMismatchLatch, handleProtocolVersionMismatch } from './web-protocol-reload'
@@ -177,22 +185,23 @@ export class WebStoreSocket {
       this.socket = ws
       this.authed = false
       this.challengeHostId = null
+      const challengeWaiter = new SocketChallengeWaiter()
       const acceptChallenge = (payload: unknown) => {
         if (this.socket !== ws || this.authed || !payload || typeof payload !== 'object') return
         const id = (payload as { hostId?: unknown }).hostId
         if (typeof id === 'string' && id.length > 0) this.challengeHostId = id
+        challengeWaiter.accept(payload)
       }
 
       ws.onopen = () => {
-        void this.authenticate(() => (this.socket === ws ? this.challengeHostId : null)).then(
-          () => {
-            this.authed = true
-            clearProtocolMismatchLatch()
-            this.startKeepAlive()
-            settleOk()
-          },
-          settleErr
-        )
+        void this.authenticate(ws, challengeWaiter, () =>
+          this.socket === ws ? this.challengeHostId : null
+        ).then(() => {
+          this.authed = true
+          clearProtocolMismatchLatch()
+          this.startKeepAlive()
+          settleOk()
+        }, settleErr)
       }
 
       ws.onmessage = (ev) => {
@@ -239,11 +248,13 @@ export class WebStoreSocket {
       }
 
       ws.onerror = () => {
+        challengeWaiter.cancel()
         this.rejectAll({ code: 'WS_ERROR', message: 'WebSocket error' })
         settleErr({ code: 'WS_ERROR', message: 'WebSocket error' })
       }
 
       ws.onclose = (ev?: { code?: number }) => {
+        challengeWaiter.cancel()
         this.stopKeepAlive()
         this.socket = null
         this.authed = false
@@ -260,6 +271,7 @@ export class WebStoreSocket {
       // (including the authenticate request) settles with `WS_TIMEOUT`.
       handshakeTimer = setTimeout(() => {
         if (settled) return
+        challengeWaiter.cancel()
         const err: StoreError = {
           code: 'WS_TIMEOUT',
           message: 'persistence socket handshake timed out'
@@ -288,67 +300,125 @@ export class WebStoreSocket {
     })
   }
 
-  private authenticate(getChallengeHostId: () => string | null): Promise<void> {
+  private authenticate(
+    ws: WebSocket,
+    challengeWaiter: SocketChallengeWaiter,
+    getChallengeHostId: () => string | null
+  ): Promise<void> {
     return new Promise<void>((resolve, reject) => {
-      const id = randomUUID()
+      const sendAuthenticate = (
+        payload: Record<string, unknown>,
+        signedHostId: string | null
+      ): void => {
+        if (this.socket !== ws) {
+          reject({ code: 'WS_ERROR', message: 'WebSocket closed' })
+          return
+        }
+        const id = randomUUID()
+        const frame: WsRequest = { id, type: 'authenticate', payload }
+        this.pending.set(id, {
+          resolve: (reply) => {
+            const approval = (reply as { device?: { approval?: unknown } } | undefined)?.device
+              ?.approval
+            if (signedHostId && approval === 'pending') {
+              flagDeviceWaiting()
+              try {
+                ws.close()
+              } catch {
+                /* already closing */
+              }
+              reject({ code: 'DEVICE_PENDING', message: 'device is waiting for approval' })
+              return
+            }
+            const host = (reply as { host?: { id?: string } } | undefined)?.host
+            const hostId =
+              (typeof host?.id === 'string' && host.id ? host.id : null) ?? getChallengeHostId()
+            if (!isTauriContext() && !hostId && getActiveHostId() !== 'local') {
+              const err = {
+                code: 'HOST_ID_REQUIRED',
+                message: 'Authenticated server did not identify the selected remote host'
+              }
+              this.halted = err
+              this.authed = false
+              this.stopKeepAlive()
+              this.socket?.close()
+              this.rejectAll(err)
+              reject(err)
+              return
+            }
+            if (!isTauriContext() && !activateAuthenticatedHost(hostId ?? 'local')) {
+              const err = { code: 'closed', message: 'Host changed; reloading client' }
+              this.halted = err
+              void logFrontendError({
+                level: 'warn',
+                source: 'WebStoreSocket.handshake',
+                message: 'Authenticated host changed; stopping persistence transport before reload'
+              })
+              this.authed = false
+              this.stopKeepAlive()
+              this.socket?.close()
+              this.rejectAll(err)
+              switchHost(hostId ?? 'local')
+              reject(err)
+              return
+            }
+            this.authed = true
+            resolve()
+          },
+          reject: (err) => {
+            reject(err)
+            if (isDeviceTrustErrorCode(err.code)) {
+              void handleDeviceSessionRefusal(getChallengeHostId(), err.code, 'WebStoreSocket')
+              if (err.code !== 'DEVICE_PENDING') {
+                this.haltHandshake(err)
+              }
+            } else if (
+              err.code === WS_ERROR_CODES.PROTOCOL_VERSION_MISMATCH ||
+              err.code === WS_ERROR_CODES.INVALID_CLIENT_IDENTITY
+            ) {
+              this.haltHandshake(err)
+            }
+          }
+        })
+        ws.send(JSON.stringify(frame))
+      }
+
       // CAP-1 interim gate: present the resolved web auth token (URL #token=
       // fragment → localStorage), falling back to the legacy 'dev' placeholder that
-      // ungated servers accept. Mirrors WsAcpTransport's auth_required handling.
-      // A carrier that is its own auth boundary (the desktop Channel) passes
-      // `authToken: () => null` and presents none.
-      const frame: WsRequest = {
-        id,
-        type: 'authenticate',
-        payload: buildAuthenticatePayload(this.authToken(), this.deviceId)
+      // ungated servers accept. A carrier that is its own auth boundary (the
+      // desktop Channel) passes `authToken: () => null` and presents none.
+      if (!canUseDeviceSession()) {
+        sendAuthenticate(buildAuthenticatePayload(this.authToken(), this.deviceId), null)
+        return
       }
-      this.pending.set(id, {
-        resolve: (reply) => {
-          const host = (reply as { host?: { id?: string } } | undefined)?.host
-          const hostId =
-            (typeof host?.id === 'string' && host.id ? host.id : null) ?? getChallengeHostId()
-          if (!isTauriContext() && !hostId && getActiveHostId() !== 'local') {
-            const err = {
-              code: 'HOST_ID_REQUIRED',
-              message: 'Authenticated server did not identify the selected remote host'
+      void (async () => {
+        try {
+          if (await hasStoredDeviceCredential()) {
+            const challenge = await challengeWaiter.wait()
+            if (this.socket !== ws) {
+              reject({ code: 'WS_ERROR', message: 'WebSocket closed' })
+              return
             }
-            this.halted = err
-            this.authed = false
-            this.stopKeepAlive()
-            this.socket?.close()
-            this.rejectAll(err)
-            reject(err)
+            if (challenge) {
+              const signed = await buildDeviceCredentialPayload(challenge)
+              if (signed) {
+                sendAuthenticate(signed, challenge.hostId)
+                return
+              }
+            }
+          }
+          sendAuthenticate(buildAuthenticatePayload(this.authToken(), this.deviceId), null)
+        } catch (err) {
+          if (err instanceof Error && err.message === 'HostKeyChanged') {
+            const refusal = { code: 'HostKeyChanged', message: 'HostKeyChanged' }
+            reject(refusal)
+            flagWebAuthUnauthorized('HostKeyChanged')
+            this.haltHandshake(refusal)
             return
           }
-          if (!isTauriContext() && !activateAuthenticatedHost(hostId ?? 'local')) {
-            const err = { code: 'closed', message: 'Host changed; reloading client' }
-            this.halted = err
-            void logFrontendError({
-              level: 'warn',
-              source: 'WebStoreSocket.handshake',
-              message: 'Authenticated host changed; stopping persistence transport before reload'
-            })
-            this.authed = false
-            this.stopKeepAlive()
-            this.socket?.close()
-            this.rejectAll(err)
-            switchHost(hostId ?? 'local')
-            reject(err)
-            return
-          }
-          this.authed = true
-          resolve()
-        },
-        reject: (err) => {
-          if (
-            err.code === WS_ERROR_CODES.PROTOCOL_VERSION_MISMATCH ||
-            err.code === WS_ERROR_CODES.INVALID_CLIENT_IDENTITY
-          ) {
-            this.haltHandshake(err)
-          }
-          reject(err)
+          reject({ code: 'WS_ERROR', message: err instanceof Error ? err.message : String(err) })
         }
-      })
-      this.socket?.send(JSON.stringify(frame))
+      })()
     })
   }
 

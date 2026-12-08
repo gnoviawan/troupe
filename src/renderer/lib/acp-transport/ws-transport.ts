@@ -1,8 +1,10 @@
 import {
+  DEVICE_CHALLENGE_WAIT_MS,
   DeviceApprovalRefusal,
   DeviceAuth,
   deviceRefusalKind,
-  pollDeviceApproval
+  pollDeviceApproval,
+  validDeviceChallenge
 } from '../device-auth'
 import { type DeviceChallenge, deviceSecurityState } from '../device-credential'
 import { activateAuthenticatedHost, getActiveHostId, switchHost } from '../host-context'
@@ -226,7 +228,7 @@ const FALLBACK_SEND_PROMPT_INACTIVITY_MS = 3_600_000
 const HEARTBEAT_INTERVAL_MS = 30_000
 
 const ANTIGRAVITY_USAGE_CHECK_TIMEOUT_MS = 90_000
-const DEVICE_CHALLENGE_WAIT_MS = 2_000
+/** Maximum time to wait for a v2 server's `authChallenge` before legacy fallback. */
 
 type Pending = {
   resolve: (value: unknown) => void
@@ -3218,25 +3220,9 @@ export class WsAcpTransport implements AcpTransport {
     return deviceSecurityState() === 'ready' && typeof indexedDB !== 'undefined'
   }
 
-  private validDeviceChallenge(payload: unknown): DeviceChallenge | null {
-    if (!payload || typeof payload !== 'object') return null
-    const challenge = payload as Partial<DeviceChallenge>
-    if (
-      challenge.version !== 2 ||
-      typeof challenge.hostId !== 'string' ||
-      typeof challenge.publicSpki !== 'string' ||
-      typeof challenge.carrier !== 'string' ||
-      typeof challenge.nonce !== 'string' ||
-      typeof challenge.expiresAt !== 'number'
-    ) {
-      return null
-    }
-    return challenge as DeviceChallenge
-  }
-
   private acceptDeviceChallenge(payload: unknown): void {
     if (this.authed || this.deviceChallengeFailure) return
-    const challenge = this.validDeviceChallenge(payload)
+    const challenge = validDeviceChallenge(payload)
     if (!challenge) {
       this.deviceChallengeFailure = new Error('InvalidDeviceChallenge')
     } else if (

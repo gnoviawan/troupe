@@ -19,6 +19,50 @@ export type DeviceRefusalKind = 'revoked' | 'rejected' | 're-pair' | 'pending'
 /** Bounded wait for the server's pre-auth `authChallenge` frame on v2 sockets. */
 export const DEVICE_CHALLENGE_WAIT_MS = 2_000
 
+/** Waiter for a single socket's pre-auth `authChallenge` frame. */
+export class SocketChallengeWaiter {
+  private challenge: DeviceChallenge | null = null
+  private readonly waiters = new Set<() => void>()
+
+  accept(payload: unknown): DeviceChallenge | null {
+    const parsed = validDeviceChallenge(payload)
+    if (!parsed) return null
+    this.challenge = parsed
+    this.wakeAll()
+    return parsed
+  }
+
+  get current(): DeviceChallenge | null {
+    return this.challenge
+  }
+
+  cancel(): void {
+    this.wakeAll()
+  }
+
+  async wait(timeoutMs = DEVICE_CHALLENGE_WAIT_MS): Promise<DeviceChallenge | null> {
+    if (this.challenge) return this.challenge
+    await new Promise<void>((resolve) => {
+      let finished = false
+      const finish = () => {
+        if (finished) return
+        finished = true
+        clearTimeout(timer)
+        this.waiters.delete(finish)
+        resolve()
+      }
+      const timer = setTimeout(finish, timeoutMs)
+      this.waiters.add(finish)
+    })
+    return this.challenge
+  }
+
+  private wakeAll(): void {
+    for (const wake of this.waiters) wake()
+    this.waiters.clear()
+  }
+}
+
 /** Validate a wire `authChallenge` payload before trusting any field. */
 export function validDeviceChallenge(payload: unknown): DeviceChallenge | null {
   if (!payload || typeof payload !== 'object') return null
