@@ -140,7 +140,7 @@ function PushNotificationsCardInner(): React.JSX.Element {
             checked={status.hideContent}
             disabled={hideContentDisabled}
             onChange={(event) => void handleHideContentChange(event.target.checked)}
-            className="h-4 w-4 rounded border-border bg-input accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+            className="h-4 w-4 rounded border-border bg-input accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:cursor-not-allowed disabled:opacity-50"
           />
         </SettingsRow>
       </SettingsCard>
