@@ -276,7 +276,7 @@ impl Menu {
         }
         let frame = popover_surface(t, frame, 12.0);
         match self.close {
-            Some(close) => close.modal(frame),
+            Some(close) => close.surface(frame),
             None => frame,
         }
     }

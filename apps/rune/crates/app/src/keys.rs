@@ -4,6 +4,7 @@
 //! `settings/keyboard-shortcuts` record, so a rebinding survives a reload and reaches the React
 //! client too.
 
+use ui::overlay::ModalSurface;
 use model::shortcuts::{
     self, Event, KeyEvent as Chord, Platform, Shortcuts, find_conflicting_shortcut,
     format_key_for_display,
@@ -498,7 +499,7 @@ pub fn build(s: &State, t: &'static Tokens, height: f32, layer: &mut Vec<El>) {
                     stick_bottom: false,
                 }),
         )
-        .modal(true, |s: &mut State| s.close(MENU));
+        .modal_surface(true, |s: &mut State| s.close(MENU));
     layer.push(
         rune::el()
             .key("shortcut-menu-scrim")

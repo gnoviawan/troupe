@@ -5837,6 +5837,7 @@ dependencies = [
  "chrono",
  "client",
  "dirs",
+ "iana-time-zone",
  "image",
  "js-sys",
  "log",

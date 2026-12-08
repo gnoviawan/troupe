@@ -33,14 +33,27 @@ where
         let secret = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
         Some(Arc::new(WebAuth::new(crate::web::auth::WebAuthToken::new(secret)?)))
     }));
-    match auth {
+    let r = match auth {
         Some(auth) => {
             let dir = remote_dir.or_else(|| auth.challenge_dir.get().cloned());
             if let Some(dir) = &dir { crate::web::host_secrets::protect_auth_dir(dir); }
             r.layer(middleware::from_fn_with_state((auth, flags, legacy_gate, dir), web_auth_gate))
         }
         None => r,
+    };
+    r.layer(middleware::from_fn(effective_peer))
+}
+
+async fn effective_peer(mut request: Request, next: Next) -> Response {
+    if matches!(request.uri().path(), "/ws" | "/terminal/ws") {
+        return next.run(request).await;
     }
+    if let Some(info) = request.extensions().get::<ConnectInfo<SocketAddr>>().copied() {
+        request.extensions_mut().insert(capabilities::TransportPeer(info.0));
+        let peer = capabilities::effective_peer(info.0, request.headers());
+        request.extensions_mut().insert(ConnectInfo(peer));
+    }
+    next.run(request).await
 }
 
 /// Exact paths that never require the token: the liveness probe, both WS
@@ -137,6 +150,7 @@ async fn web_auth_gate_with_policy(
     if matches!(request.uri().path(), "/api/auth/session/challenge" | "/api/auth/session") {
         let peer = request.extensions().get::<ConnectInfo<SocketAddr>>().map(|p| p.0)
             .unwrap_or_else(|| SocketAddr::from(([127,0,0,1],0)));
+        let peer = capabilities::effective_peer(peer, request.headers());
         let result = if let Err(code) = session_admission(peer, capabilities::names_a_proxy(request.headers()), policy) {
             Err(code)
         } else if request.method() != axum::http::Method::POST {
@@ -149,7 +163,7 @@ async fn web_auth_gate_with_policy(
         } else {
             match tokio::time::timeout(std::time::Duration::from_secs(5), axum::body::to_bytes(request.into_body(), 16_384)).await {
                 Ok(Ok(bytes)) => match serde_json::from_slice(&bytes) {
-                    Ok(payload) => auth.sessions.issue(&payload),
+                    Ok(payload) => auth.sessions.issue_for(&payload, peer, flags, policy),
                     _ => Err("AUTH_INVALID_REQUEST"),
                 },
                 _ => Err("AUTH_INVALID_REQUEST"),

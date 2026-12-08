@@ -364,7 +364,7 @@ impl State {
         self.follow_session(session_id);
     }
 
-    fn install_chat(&mut self, session_id: &str, meta: Value) {
+    pub(crate) fn install_chat(&mut self, session_id: &str, meta: Value) {
         self.chat.requested.insert(session_id.to_owned());
         let payload = json!({ "messages": [], "toolCalls": [], "metadata": meta });
         self.chat_payload(session_id.to_owned(), Ok(Some(payload)));
