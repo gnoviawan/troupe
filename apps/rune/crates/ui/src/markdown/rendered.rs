@@ -84,7 +84,13 @@ fn rendered_text_with_cell_breaks(raw: &str, cell_break: Option<char>) -> Render
                 if in_code == 0 && !t.trim().is_empty() {
                     outside_code = true;
                 }
-                out.push(&t, in_code > 0);
+                match cell_break {
+                    // A newline in a cell's own text (`&#10;`) stays in its cell. Streamdown's
+                    // `textContent` keeps it there. A raw newline would end the row and drop
+                    // the cells after it (#2479).
+                    Some(break_) if in_cell > 0 && t.contains('\n') => out.push(&t.replace('\n', &break_.to_string()), in_code > 0),
+                    _ => out.push(&t, in_code > 0),
+                }
             }
             Event::SoftBreak if in_image == 0 => out.push(" ", false),
             Event::HardBreak if in_image == 0 => line_break(&mut out, in_cell > 0, cell_break),

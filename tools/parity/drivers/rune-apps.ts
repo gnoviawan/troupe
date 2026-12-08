@@ -99,8 +99,10 @@ export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'terminal.strip-shells',
   'terminal.open',
   'chat.transcript',
+  'chat.table-download',
   'composer.mention',
   'composer.slash',
+  'composer.history',
   'composer.add-menu',
   'git.changes',
   'git.diff',
@@ -113,6 +115,8 @@ export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'git.history',
   'git.history-scope',
   'git.history-author',
+  'git.history-filter',
+  'git.history-empty',
   'git.commit-diff',
   'terminal.session-interrupted',
   'terminal.command-separators',
@@ -130,7 +134,8 @@ export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'snapshots.create',
   'snapshots.delete',
   'snapshots.restore',
-  'dialogs.report-bug'
+  'dialogs.report-bug',
+  'automations.inspector-fields'
 ])
 
 const RUNE_UNIT_BY_AREA: Record<AreaId, string> = {

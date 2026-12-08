@@ -19,6 +19,10 @@ use crate::sync::Pending;
 
 /// Overlay keys.
 pub const EDITOR: &str = "ssh-host-editor";
+/// The host row's menu (`SSHHostRow` and the rail's `SSHPanel` context menu).
+pub const HOST_MENU: &str = "ssh-host-menu";
+/// The key the menu anchors to when it opens from the row's More button.
+pub const HOST_MENU_TRIGGER: &str = "ssh-host-menu-trigger";
 pub const DELETE_HOST: &str = "ssh-delete-host";
 pub const CLOSE_SESSION: &str = "ssh-close-session";
 pub const REMOTE_CONFIRM: &str = "ssh-remote-confirm";
@@ -81,14 +85,30 @@ pub struct HostForm {
     pub key_path: TextEdit,
     pub password: TextEdit,
     pub passphrase: TextEdit,
+    /// Organize: the host's group, empty for none.
+    pub group: TextEdit,
+    /// Organize: comma-separated tags.
+    pub tags: TextEdit,
     pub error: Option<String>,
     pub saving: bool,
+}
+
+/// The open host menu: the host id, the secondary-press point (none when it opened from More),
+/// and `rail` for the sidebar menu, which has no favorite row.
+pub struct HostMenu {
+    pub id: String,
+    pub at: Option<rune::PointerPress>,
+    pub rail: bool,
 }
 
 #[derive(Default)]
 pub struct SshUi {
     pub model: model::ssh::State,
     pub form: HostForm,
+    /// The host library's search (`SSHHostsView`). Not stored: it is the view's own field.
+    pub query: TextEdit,
+    /// The host whose menu is open, where it opened, and whether it is the rail's shorter menu.
+    pub host_menu: Option<HostMenu>,
     /// The credential prompt's field and its "save to keychain" box.
     pub secret: TextEdit,
     pub save_secret: bool,
@@ -475,66 +495,6 @@ impl State {
         log::info!("[ssh] opening a session for host {profile_id}");
         let effects = self.ssh.model.open_session(&tab, profile_id);
         self.ssh_run(effects);
-    }
-
-    pub(crate) fn ssh_edit_host(&mut self, profile_id: Option<&str>) {
-        let profile = profile_id.and_then(|id| self.ssh.model.profile(id).cloned());
-        let form = &mut self.ssh.form;
-        *form = HostForm::default();
-        match &profile {
-            Some(p) => {
-                form.id = Some(p.id.clone());
-                form.name = edit(&p.name);
-                form.host = edit(&p.host);
-                form.port = edit(&p.port.to_string());
-                form.username = edit(&p.username);
-                form.auth = p.auth_method.clone();
-                form.key_path = edit(p.private_key_path.as_deref().unwrap_or_default());
-            }
-            None => {
-                form.port = edit("22");
-                form.auth = "key".into();
-            }
-        }
-        self.overlays.open(EDITOR);
-    }
-
-    /// Saves the editor's host; `connect` opens a session once it is saved.
-    pub(crate) fn ssh_save_host(&mut self, connect: bool) {
-        let form = &mut self.ssh.form;
-        let text = |e: &TextEdit| e.text.trim().to_owned();
-        let (host, username) = (text(&form.host), text(&form.username));
-        let Ok(port) = text(&form.port).parse::<u16>().map_err(drop).and_then(|p| if p == 0 { Err(()) } else { Ok(p) }) else {
-            form.error = Some("Port must be a number from 1 to 65535.".into());
-            return;
-        };
-        if host.is_empty() || username.is_empty() {
-            form.error = Some("Enter the host address and the username.".into());
-            return;
-        }
-        let existing = form.id.as_deref().and_then(|id| self.ssh.model.profile(id)).cloned();
-        let id = form.id.clone().unwrap_or_else(|| format!("ssh-{:x}", (self.now * 1000.0) as u64));
-        let name = Some(text(&form.name)).filter(|n| !n.is_empty()).unwrap_or_else(|| host.clone());
-        let key_path = Some(text(&form.key_path)).filter(|k| !k.is_empty() && form.auth == "key");
-        let profile = Profile {
-            id,
-            name,
-            host,
-            port,
-            username,
-            auth_method: form.auth.clone(),
-            private_key_path: key_path,
-            ..existing.unwrap_or_default()
-        };
-        let password = (form.auth == "password").then(|| form.password.text.clone());
-        let passphrase = (form.auth == "key").then(|| form.passphrase.text.clone());
-        let payload = model::ssh::save_payload(&profile, password.as_deref(), passphrase.as_deref());
-        // The typed secrets leave the form with the request.
-        form.password = TextEdit::default();
-        form.passphrase = TextEdit::default();
-        form.error = None;
-        form.saving = true;
-        self.call(WsRequestType::SshSaveProfile, payload, Pending::Ssh(Call::Save { profile: Box::new(profile), connect }));
     }
 
     /// Opens the delete confirm for this host, capturing which one it is.

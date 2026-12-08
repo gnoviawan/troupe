@@ -2,9 +2,51 @@
 //! the server is the page's own origin. The device id and the web token live in `localStorage`
 //! under the React client's keys (`termul.deviceId`, `termul.webAuthToken`), so both clients
 //! sign in as the same device. A hash route that names no screen shows "Page not found"; a
-//! chat route (`#/c/<sessionId>`) opens that chat.
+//! chat route (`#/c/<sessionId>`) opens that chat. A fragment query
+//! `hostLocalToken` is the desktop server's host-local credential, the same
+//! name React reads, and it is not part of the route.
 
 #![forbid(unsafe_code)]
+
+/// `hostLocalToken` from a page fragment (`#hostLocalToken=…` or `#/c/id&hostLocalToken=…`).
+/// Empty is absent. The token is not a route.
+#[must_use]
+pub fn host_local_token(hash: &str) -> Option<String> {
+    let body = hash.trim_start_matches('#');
+    for pair in body.split('&') {
+        let Some((key, value)) = pair.split_once('=') else { continue };
+        if key == "hostLocalToken" {
+            let value = value.trim();
+            if !value.is_empty() {
+                return Some(value.to_owned());
+            }
+        }
+    }
+    None
+}
+
+/// The hash with `hostLocalToken` removed, so the route parser does not treat the token as a path.
+#[must_use]
+pub fn hash_without_host_local(hash: &str) -> String {
+    let body = hash.trim_start_matches('#');
+    let kept: Vec<&str> = body.split('&').filter(|pair| !pair.starts_with("hostLocalToken=")).filter(|pair| !pair.is_empty()).collect();
+    if kept.is_empty() { String::new() } else { format!("#{}", kept.join("&")) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{hash_without_host_local, host_local_token};
+
+    #[test]
+    fn the_fragment_token_is_read_and_removed_from_the_route() {
+        assert_eq!(host_local_token("#hostLocalToken=abc"), Some("abc".into()));
+        assert_eq!(host_local_token("#/c/chat-1&hostLocalToken=abc"), Some("abc".into()));
+        assert_eq!(host_local_token("#hostLocalToken="), None);
+        assert_eq!(host_local_token("#/"), None);
+        assert_eq!(hash_without_host_local("#hostLocalToken=abc"), "");
+        assert_eq!(hash_without_host_local("#/c/chat-1&hostLocalToken=abc"), "#/c/chat-1");
+    }
+}
 
 #[cfg(target_arch = "wasm32")]
 mod page {
@@ -55,7 +97,9 @@ mod page {
         let location = window.location();
         let origin = location.origin().unwrap_or_default();
         let hash = location.hash().unwrap_or_default();
-        let pairing = client::device::pairing_from_fragment(&hash).ok().flatten();
+        let host_token = super::host_local_token(&hash);
+        let route_hash = super::hash_without_host_local(&hash);
+        let pairing = client::device::pairing_from_fragment(&route_hash).ok().flatten();
         if pairing.is_some() {
             // Pairing secrets live in the fragment exactly once. Consume it before any
             // route sync or copy/paste can replay it, as the React client does.
@@ -63,7 +107,7 @@ mod page {
                 let _ = history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(&location.pathname().unwrap_or_default()));
             }
         }
-        let route = if pairing.is_some() { Route::default() } else { Route::from_hash(&hash) };
+        let route = if pairing.is_some() { Route::default() } else { Route::from_hash(&route_hash) };
         let seed = u64::from_str_radix(&random_hex(2), 16).unwrap_or(1);
         let secure = window.is_secure_context() && client::browser_device::available();
         Launch {
@@ -73,7 +117,7 @@ mod page {
                 device_id: device_id(storage.as_ref()),
                 client_instance_id: format!("rune-web-{}", random_hex(2)),
                 seed,
-                host_local: None,
+                host_local: host_token.map(|token| client::HostLocalCredential::new(move || Some(token.clone()))),
                 device: secure.then(|| {
                     let store = client::browser_device::BrowserDeviceStore::new();
                     match pairing {
@@ -88,7 +132,7 @@ mod page {
             } else {
                 client::device::DeviceSecurityState::SecureContextRequired
             },
-            hash,
+            hash: route_hash,
         }
     }
 }

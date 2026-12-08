@@ -332,14 +332,15 @@ impl State {
         commits
             .iter()
             .filter(|c| filters.author.as_ref().is_none_or(|a| &c.author == a))
-            .filter(|c| {
-                query.is_empty()
-                    || c.subject.to_lowercase().contains(&query)
-                    || c.author.to_lowercase().contains(&query)
-                    || c.hash.starts_with(&query)
-            })
+            .filter(|c| query.is_empty() || matches_commit_query(c, &query))
             .collect()
     }
+}
+
+/// `matchesCommitQuery`: subject, author, any part of the short or full hash, or a ref name.
+pub(crate) fn matches_commit_query(commit: &Commit, query: &str) -> bool {
+    let has = |value: &str| value.to_lowercase().contains(query);
+    has(&commit.subject) || has(&commit.author) || has(&commit.hash) || has(&commit.short_hash) || commit.refs.iter().any(|r| has(r))
 }
 
 /// `describeRef`: a ref's label and whether it is HEAD's.

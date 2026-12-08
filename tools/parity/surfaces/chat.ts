@@ -10,7 +10,8 @@ import {
   see,
   step,
   txt,
-  wait
+  wait,
+  wheel
 } from './dsl'
 
 const NO_OPTIONS =
@@ -76,6 +77,22 @@ export const CHAT: Surface[] = [
         [click(css('[data-streamdown="table-toolbar"] button[aria-label="View fullscreen"]'))],
         see('Table')
       )
+    ]
+  },
+  {
+    id: 'chat.table-download',
+    area: 'chat',
+    title: 'Table download menu',
+    source: { journey: 'starter' },
+    steps: [
+      DASHBOARD,
+      step('b-open', [openChat, wait(1500)], CHAT_SETTLED),
+      step(
+        'c-scroll',
+        [wheel(txt('Where else is the chat route parsed?', false), -2800), wait(500)],
+        see('WorkspaceDashboard')
+      ),
+      step('d-menu', [click(label('Download table'))], see('CSV', 'Markdown'))
     ]
   },
   {

@@ -44,7 +44,16 @@ pub(crate) fn fields_of(draft: &Draft, id: &str) -> Fields {
                 set(&mut f.a, expr);
                 set(&mut f.b, timezone);
             }
-            _ => {}
+            Trigger::Schedule {
+                schedule: Schedule::At { at },
+            } => set(
+                &mut f.a,
+                &model::automations::format::local_input(
+                    *at,
+                    crate::automations_view::offset_min(),
+                ),
+            ),
+            Trigger::Manual => {}
         }
         return f;
     }
@@ -211,6 +220,16 @@ pub fn trigger_of(kind: &str) -> Trigger {
             },
         },
         _ => Trigger::Manual,
+    }
+}
+
+/// A fresh "Once" schedule: the start of this minute, plus one hour (`newSchedule('at')`).
+pub fn trigger_at(now_ms: f64) -> Trigger {
+    let now = (now_ms as i64).div_euclid(60_000) * 60_000;
+    Trigger::Schedule {
+        schedule: Schedule::At {
+            at: now + 3_600_000,
+        },
     }
 }
 
