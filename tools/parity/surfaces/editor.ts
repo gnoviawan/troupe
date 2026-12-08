@@ -1,6 +1,6 @@
 import type { Surface } from '../types'
 import { resetAlpha } from '../world'
-import { click, css, DASHBOARD, label, press, see, step, txt, type } from './dsl'
+import { click, css, DASHBOARD, label, press, see, step, txt, type, wait } from './dsl'
 import { openExplorer } from './explorer'
 
 const OPEN_APP = [
@@ -30,7 +30,7 @@ export const EDITOR: Surface[] = [
     steps: [
       DASHBOARD,
       step('b-tree', [openExplorer], see('logo.svg')),
-      step('c-preview', [click(txt('logo.svg'))], see('Preview', 'Source'))
+      step('c-preview', [click(txt('logo.svg')), wait(1500)], see('Preview', 'Source'))
     ]
   },
   {
