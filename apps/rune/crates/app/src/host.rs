@@ -27,6 +27,8 @@ pub enum Fetch {
     ReleaseNotes,
     /// `/fs/read` of a file an editor tab opened.
     FileRead(String),
+    /// `/fs/read` of a clean editor file the filesystem watch saw change.
+    FileRefresh(String),
     /// `/fs/info` or `/fs/read` of a chat file link's candidate, by request.
     FileLink(u64),
     /// `/fs/write` of an editor's buffer.

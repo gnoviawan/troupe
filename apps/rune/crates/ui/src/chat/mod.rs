@@ -655,13 +655,22 @@ pub fn transcript<S: 'static>(
 }
 
 /// The keys a visible-row report names for `range`: each row's own key, plus, inside an
-/// Activity row, its narration messages' ids and thought runs' keys (the parents of the
-/// Markdown drawn in it, as `md-{key}`).
-pub(crate) fn visible_row_keys(rows: &[Row], range: std::ops::Range<usize>, messages: &[acp::types::ChatMessage]) -> Vec<String> {
+/// open Activity row, its narration messages' ids and thought runs' keys (the parents of the
+/// Markdown drawn in it, as `md-{key}`). A folded Activity row draws only its header, so its
+/// inner keys are not visible and a table Download menu opened from them closes (#2479).
+pub(crate) fn visible_row_keys(
+    rows: &[Row],
+    range: std::ops::Range<usize>,
+    messages: &[acp::types::ChatMessage],
+    activity_open: &[bool],
+) -> Vec<String> {
     let mut keys = Vec::new();
-    for row in range.filter_map(|n| rows.get(n)) {
+    for (n, row) in range.filter_map(|n| rows.get(n).map(|row| (n, row))) {
         keys.push(row.key.clone());
         let RowKind::Activity(activity) = &row.kind else { continue };
+        if !activity_open.get(n).copied().unwrap_or(true) {
+            continue;
+        }
         for item in &activity.items {
             match item {
                 Item::Message(n) => keys.extend(messages.get(*n).map(|m| m.id.clone())),
@@ -753,7 +762,15 @@ pub fn transcript_on<S: 'static>(
             if range.start == 0 && !range.is_empty() && (lenses.reader)(s).is_away(&visible.session) {
                 (lenses.step)(s, acp::Event::LoadOlderMessages(visible.session.clone(), OLDER_PAGE));
             }
-            let keys = visible_row_keys(&visible.rows, range.clone(), visible.messages(s));
+            let open: Vec<bool> = visible
+                .rows
+                .iter()
+                .map(|row| match &row.kind {
+                    RowKind::Activity(activity) => (lenses.reader)(s).is_open(&row.key, activity),
+                    _ => true,
+                })
+                .collect();
+            let keys = visible_row_keys(&visible.rows, range.clone(), visible.messages(s), &open);
             let changed = visible.hooks.visible_rows.clone().is_some_and(|report| report(s, &visible.session, keys));
             let Some(scan) = visible.hooks.link_scan.clone() else {
                 return changed;

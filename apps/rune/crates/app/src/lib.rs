@@ -78,10 +78,13 @@ mod chat_images;
 mod chat_lightbox;
 mod chat_lifecycle;
 mod chat_restore;
+mod chat_snapshot;
 #[cfg(test)]
 mod chat_restore_tests;
 #[cfg(test)]
 mod chat_lifecycle_tests;
+#[cfg(test)]
+mod chat_snapshot_tests;
 mod chat_start;
 mod chat_start_pick;
 #[cfg(test)]
@@ -147,6 +150,9 @@ mod file_link;
 mod file_link_tests;
 mod viewer_host;
 mod explorer_host;
+mod fs_watch;
+#[cfg(test)]
+mod fs_watch_tests;
 mod remote_hosts;
 mod remote_policy;
 mod first_run;
@@ -288,6 +294,8 @@ mod snapshots;
 mod snapshots_view;
 mod ssh;
 mod ssh_files_view;
+mod ssh_form;
+mod ssh_hosts_view;
 mod ssh_view;
 #[cfg(test)]
 mod snapshots_tests;
@@ -424,6 +432,7 @@ pub struct State {
     pub(crate) editor_host: editor_host::EditorHost,
     pub explorer: ui::explorer::Explorer,
     pub(crate) explorer_host: explorer_host::ExplorerHost,
+    pub(crate) fs_watch: fs_watch::FsWatch,
     /// The git cache and the Changes panel's own state.
     pub git: git::GitUi,
     /// The git history reads and the History tab's own state.
@@ -556,6 +565,7 @@ impl Default for State {
             editor_host: editor_host::EditorHost::default(),
             explorer: ui::explorer::Explorer::default(),
             explorer_host: explorer_host::ExplorerHost::default(),
+            fs_watch: fs_watch::FsWatch::default(),
             git: git::GitUi::default(),
             history: git_history::HistoryUi::default(),
             github: github::GithubUi::default(),
@@ -727,6 +737,7 @@ fn setup(state: &mut State, wake: Waker) {
 fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.now = now;
     let mut changed = state.toasts.expire(now);
+    state.sweep_fs_reloads();
     for _ in 0..ui::overlay::history::take_back_presses() {
         changed |= state.close_top();
     }
@@ -755,6 +766,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.chat_tick(tx);
     changed |= state.message_sheet_tick(now);
     changed |= state.copy_ticks_tick(now);
+    changed |= state.github_branch_copy_tick();
     state.note_composer_focus(tx.focused());
     state.notes_tick();
     changed |= state.poll_note_jump(tx);
@@ -784,8 +796,10 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_saved_draft = state.composer_drafts_tick();
     state.sync_editors();
     let next_explorer = state.sync_explorer();
+    let next_fs = state.sync_fs_watch();
     let next_git = state.git_tick();
-    let next_changes = state.chat_changes_tick();
+    let (tables_changed, next_changes) = state.chat_changes_tick();
+    changed |= tables_changed;
     changed |= state.github_reap_owner();
     let next_github = state.github_tick();
     let next_mcp = state.mcp_tick(now);
@@ -851,6 +865,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_git,
         next_changes,
         next_explorer,
+        next_fs,
         next_github,
         next_mcp,
         next_first_run,
