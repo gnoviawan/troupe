@@ -226,7 +226,7 @@ fn list_row(t: &Tokens, a: &Automation, selected: bool) -> El {
     let mut meta = row()
         .w_full()
         .gap(12.0)
-        .wrap()
+        .flex_wrap()
         .child(text(next).font(TEXT_XS).color(c.muted_foreground));
     meta = meta.child(match &a.last_run {
         Some(last) => {
@@ -349,7 +349,7 @@ fn detail_body(s: &State, t: &'static Tokens, detail: &Detail, phone: bool) -> E
             row()
                 .w_full()
                 .gap(8.0)
-                .wrap()
+                .flex_wrap()
                 .items_center()
                 .child(
                     row()
@@ -497,7 +497,7 @@ fn issues(t: &Tokens, detail: &Detail) -> El {
                 .color(c.destructive),
         )
         .children(detail.issues.iter().map(|issue| {
-            let mut line = row().grow(1.0).min_w(0.0).wrap();
+            let mut line = row().grow(1.0).min_w(0.0).flex_wrap();
             if let Some(node) = &issue.node_id {
                 line = line.child(
                     text(format!("{}: ", label(node)))

@@ -529,7 +529,7 @@ fn attachments<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>, la
             .gap(6.0)
             .pt(10.0)
             .px(10.0)
-            .wrap()
+            .flex_wrap()
             .children(chips),
     )
 }

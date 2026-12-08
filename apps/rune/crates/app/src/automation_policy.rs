@@ -73,7 +73,7 @@ pub(crate) fn policy_card(t: &Tokens, detail: &Detail, approving: bool) -> El {
                 });
             }
             row()
-                .wrap()
+                .flex_wrap()
                 .child(plain(label(&agent.node_id)))
                 .child(text(words).font(TEXT_SM).color(c.muted_foreground))
         }))
@@ -86,7 +86,7 @@ pub(crate) fn policy_card(t: &Tokens, detail: &Detail, approving: bool) -> El {
             .gap(4.0)
             .children(entries.into_iter().map(|(node, items)| {
                 row()
-                    .wrap()
+                    .flex_wrap()
                     .gap(4.0)
                     .items_center()
                     .child(plain(label(node)))
@@ -133,7 +133,7 @@ pub(crate) fn policy_card(t: &Tokens, detail: &Detail, approving: bool) -> El {
                     None => format!(" on {} (not configured)", call.server_id),
                     Some(name) => format!(" on {name} ({})", call.server_id),
                 };
-                row().wrap().child(plain(label(&call.node_id))).child(
+                row().flex_wrap().child(plain(label(&call.node_id))).child(
                     text(format!(" · calls MCP tool {}{on}", call.tool))
                         .font(TEXT_SM)
                         .color(c.muted_foreground),
