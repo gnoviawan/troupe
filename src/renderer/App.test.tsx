@@ -33,13 +33,16 @@ vi.mock('@/lib/web-setup-gate', () => ({
 // mount in a file re-publishes 'checking' and renders AppEffects twice, later
 // mounts do not. Hold it at one state so every test mounts the same way.
 vi.mock('@/lib/web-auth-gate', () => {
-  const gate = { status: 'checking', submitting: false }
+  const gate = { status: 'checking', submitting: false, approvalCode: null }
   return {
     useWebAuthGate: () => gate,
     useWebAuthGateOk: () => false,
     getWebAuthGateState: () => gate,
     checkWebAuthGate: vi.fn(),
     submitWebAuthToken: vi.fn(async () => 'ok'),
+    flagDeviceAuthenticated: vi.fn(),
+    flagDeviceRejected: vi.fn(),
+    flagDeviceWaiting: vi.fn(),
     flagWebAuthUnauthorized: vi.fn(),
     isUnauthorizedResult: vi.fn(() => false),
     _resetWebAuthGateForTesting: vi.fn()
