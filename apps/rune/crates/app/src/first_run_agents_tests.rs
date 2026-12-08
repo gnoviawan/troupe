@@ -287,6 +287,9 @@ fn landing_saves_and_remembers_a_catalog_only_pick() {
         true
     });
     assert!(rt.state.composer.agents.iter().any(|a| a.id == "acp-registry:codex-acp"), "the pick is saved");
+    assert_eq!(rt.state.composer.picked, None, "remembered only once the save lands, as React awaits it");
+    let call = agent_write_call(&rt.state);
+    reply_to(&mut rt, call, Ok(json!({ "revision": 2 })));
     assert_eq!(rt.state.composer.picked.as_deref(), Some("acp-registry:codex-acp"), "and remembered for new chats");
     let remembered = rt.state.sync.sent.iter().any(|c| {
         matches!(c, Command::Call { kind: WsRequestType::StoreWrite, payload, .. }
@@ -304,4 +307,32 @@ fn an_agent_sign_in_prompt_draws_over_onboarding() {
     let rt = runtime(s);
     assert!(present(&rt, "onboarding-agents"));
     assert!(present(&rt, "browser-body"), "the sign-in prompt shows over the step");
+}
+
+/// `landOnboarding`: a failed save is logged, onboarding still finishes, and nothing is
+/// remembered, so new chats do not point at a config that was rolled back.
+#[test]
+fn a_failed_landing_save_remembers_nothing_and_still_finishes() {
+    let mut s = on_agents_step();
+    agents_read_empty(&mut s);
+    s.acp_catalog_fetched(Ok(codex_ready_catalog()));
+    let codex = s.account_group_mut(Provider::Codex);
+    codex.loading = false;
+    codex.snapshot = Some(json!({ "defaultAccountId": "c1", "accounts": [{ "id": "c1", "name": "Home", "signedIn": true }] }));
+    let mut rt = runtime(s);
+    tap(&mut rt, "onboarding-continue");
+    rt.update_if(|s, _| {
+        s.finish_onboarding(None);
+        true
+    });
+    let call = agent_write_call(&rt.state);
+    reply_to(&mut rt, call, Err(WsError { code: "IO".into(), message: "disk full".into(), details: None }));
+    assert!(!rt.state.onboarding_shown(), "onboarding still finishes");
+    assert!(rt.state.composer.agents.is_empty(), "the config rolls back");
+    assert_eq!(rt.state.composer.picked, None, "and no rolled-back agent is remembered");
+    let remembered = rt.state.sync.sent.iter().any(|c| {
+        matches!(c, Command::Call { kind: WsRequestType::StoreWrite, payload, .. }
+            if payload["key"].as_str().is_some_and(|k| k.ends_with("agents/last-selected")))
+    });
+    assert!(!remembered, "agents/last-selected is not written");
 }

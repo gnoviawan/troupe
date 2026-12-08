@@ -37,6 +37,8 @@ pub struct AgentsStep {
     pub guides: BTreeSet<String>,
     /// A Codex or Antigravity sign-in waiting for its config's save (`await saveSupportedAgentConfig`).
     pub(crate) sign_in_after_save: Option<Target>,
+    /// The landing pick waiting for its config's save; remembered only once it is saved.
+    pub(crate) remember_after_save: Option<String>,
 }
 
 /// Where a catalog-only config's save stands.
@@ -172,29 +174,37 @@ impl State {
         if self.composer.agents.iter().any(|a| a.id == config.id) { Saved::Pending } else { Saved::Failed }
     }
 
-    /// An onboarding save settled. A sign-in waiting on it opens now, or not at all.
+    /// An onboarding save settled. A sign-in or a landing pick waiting on it goes ahead now,
+    /// or not at all.
     pub(crate) fn onboarding_saved(&mut self, sign_in: bool, result: &Result<(), String>) {
-        if !sign_in {
-            return;
-        }
-        let target = self.first_run.agents_step.sign_in_after_save.take();
-        if let (Some(target), Ok(())) = (target, result) {
-            self.accounts_sign_in(target);
+        let step = &mut self.first_run.agents_step;
+        if sign_in {
+            if let (Some(target), Ok(())) = (step.sign_in_after_save.take(), result) {
+                self.accounts_sign_in(target);
+            }
+        } else if let (Some(id), Ok(())) = (step.remember_after_save.take(), result) {
+            self.onboarding_remember(id);
         }
     }
 
-    /// `landOnboarding`: the chosen agent is saved and remembered for new chats before the
-    /// launcher opens. A failed save is logged and does not hold the user in onboarding.
-    pub(crate) fn onboarding_land_agent(&mut self) {
-        let Some(picked) = self.first_run.agent.clone() else { return };
-        let Some(entry) = self.onboarding_entries().into_iter().find(|e| rules::serves(e, &picked)) else { return };
-        if self.onboarding_save_config(&entry.id, false) == Saved::Failed {
-            return;
-        }
-        let id = entry.config.as_ref().map_or(entry.config_id.clone(), |c| c.id.clone());
+    /// `rememberNewChatAgent`: the launcher starts new chats on the pick.
+    fn onboarding_remember(&mut self, id: String) {
         self.composer.picked = Some(id.clone());
         let key = "agents/last-selected";
         self.write(key, json!({ "agentId": id, "mode": "acp" }), Pending::Write(key.to_owned()));
+    }
+
+    /// `landOnboarding`: the chosen agent is saved, then remembered for new chats once the save
+    /// lands. A failed save is logged, remembers nothing, and does not hold the user in onboarding.
+    pub(crate) fn onboarding_land_agent(&mut self) {
+        let Some(picked) = self.first_run.agent.clone() else { return };
+        let Some(entry) = self.onboarding_entries().into_iter().find(|e| rules::serves(e, &picked)) else { return };
+        let id = entry.config.as_ref().map_or(entry.config_id.clone(), |c| c.id.clone());
+        match self.onboarding_save_config(&entry.id, false) {
+            Saved::Already => self.onboarding_remember(id),
+            Saved::Pending => self.first_run.agents_step.remember_after_save = Some(id),
+            Saved::Failed => {}
+        }
     }
 
     /// An install from a row answered: the catalog reads again, so the row turns ready.
