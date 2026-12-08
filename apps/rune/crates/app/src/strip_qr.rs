@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use theme::Tokens;
 use troupe_protocol::ws::WsRequestType;
 use ui::overlay::{Placement, ToastKind, at_anchor};
+use ui::settings::segmented;
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
@@ -279,12 +280,19 @@ pub(crate) fn body(s: &State, t: &'static Tokens) -> El {
             .color(c.muted_foreground),
         Face::PolicyOff => policy_off(t),
         Face::Unavailable => failure(
+            s,
             t,
             "Pairing is unavailable until a LAN listener or tunnel is running.",
             true,
         ),
-        Face::NotAllowed => failure(t, "This device isn't allowed to pair new devices.", false),
+        Face::NotAllowed => failure(
+            s,
+            t,
+            "This device isn't allowed to pair new devices.",
+            false,
+        ),
         Face::Network => failure(
+            s,
             t,
             "Could not reach the server to create a pairing code.",
             true,
@@ -308,15 +316,19 @@ fn policy_off(t: &'static Tokens) -> El {
         .child(copy_button(t, true, "Copy link"))
 }
 
-fn failure(t: &'static Tokens, message: &str, retry: bool) -> El {
+fn failure(s: &State, t: &'static Tokens, message: &str, retry: bool) -> El {
     let c = &t.colors;
-    let mut col = col().w_full().gap(10.0).child(banner(
-        "strip-qr-error",
-        message,
-        c.destructive,
-        c.destructive.alpha(0.1),
-        c.destructive.alpha(0.3),
-    ));
+    let mut col = col()
+        .w_full()
+        .gap(10.0)
+        .child(access_row(s, t))
+        .child(banner(
+            "strip-qr-error",
+            message,
+            c.destructive,
+            c.destructive.alpha(0.1),
+            c.destructive.alpha(0.3),
+        ));
     if retry {
         col = col.child(
             Button::new("Try again")
@@ -420,50 +432,46 @@ fn ready(s: &State, t: &'static Tokens) -> El {
     ))
 }
 
+/// The same sunk Access control the About card uses (`SettingsSegmented`).
 fn access_row(s: &State, t: &'static Tokens) -> El {
-    let chosen = s.chosen_access();
-    let full_off = !s.remote_writes_allowed();
+    let full = s.remote_writes_allowed();
+    let chosen = usize::from(s.chosen_access() == Access::FullControl);
+    let locked = s.strip_qr.face() == Face::NotAllowed;
+    let selector = segmented(
+        t,
+        "strip-qr-access",
+        "Device access",
+        &[("View only", None), ("Full control", None)],
+        chosen,
+        false,
+        move |idx, item| {
+            if locked || (idx == 1 && !full) {
+                item.disabled(true).opacity(0.45)
+            } else {
+                let next = if idx == 1 {
+                    Access::FullControl
+                } else {
+                    Access::ViewOnly
+                };
+                item.on_press(move |s: &mut State| {
+                    s.strip_qr.access = Some(next);
+                    s.mint_strip_pairing();
+                })
+            }
+        },
+    );
     row()
-        .key("strip-qr-access")
+        .key("strip-qr-access-row")
         .w_full()
         .items_center()
         .justify_between()
+        .gap(8.0)
         .child(
             text("Access")
                 .font(sans(12.0, 500.0, 16.0))
                 .color(t.colors.foreground),
         )
-        .child(access_button(
-            t,
-            "View only",
-            chosen == Access::ViewOnly,
-            false,
-            Access::ViewOnly,
-        ))
-        .child(access_button(
-            t,
-            "Full control",
-            chosen == Access::FullControl,
-            full_off,
-            Access::FullControl,
-        ))
-}
-
-fn access_button(t: &'static Tokens, label: &str, on: bool, disabled: bool, access: Access) -> El {
-    let mut button = Button::new(label).size(ButtonSize::Xs);
-    button = if on {
-        button.variant(ButtonVariant::Secondary)
-    } else {
-        button.variant(ButtonVariant::Ghost)
-    };
-    let mut button = button.build(t).disabled(disabled);
-    if !disabled {
-        button = button.on_press(move |s: &mut State| {
-            s.strip_qr.access = Some(access);
-            s.mint_strip_pairing();
-        });
-    }
-    button
+        .child(selector)
 }
 
 fn copy_button(t: &'static Tokens, disabled: bool, label: &str) -> El {
