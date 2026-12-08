@@ -56,7 +56,10 @@ impl State {
                             self.raw_call(
                                 "browser_tab_navigate",
                                 payload,
-                                Pending::Browser(BrowserWsPending::Navigate { tab_id: tab_id.clone(), generation }),
+                                Pending::Browser(BrowserWsPending::Navigate {
+                                    tab_id: tab_id.clone(),
+                                    generation,
+                                }),
                             );
                         }
                         if let Some(tab_val) = v.get("tab")
@@ -64,11 +67,22 @@ impl State {
                                 serde_json::from_value::<BrowserTabView>(tab_val.clone())
                         {
                             view.tab_id = tab_id.clone();
-                            step_session(
-                                &mut self.browser.session,
-                                SessionEvent::ApplyView(view),
-                                now_u64(),
-                            );
+                            // A newer loopback navigation that is already showing the
+                            // offline page must keep its url. Applying the open's page
+                            // would replace it with the url the open started on.
+                            let keep_offline = self
+                                .browser
+                                .session
+                                .tabs
+                                .get(&tab_id)
+                                .is_some_and(|t| t.load_error.is_some() && t.url != view.url);
+                            if !keep_offline {
+                                step_session(
+                                    &mut self.browser.session,
+                                    SessionEvent::ApplyView(view),
+                                    now_u64(),
+                                );
+                            }
                         }
                         log::info!("[browser] opened host tab");
                         self.sync_browser_watch(&tab_id, true);
@@ -224,6 +238,7 @@ impl State {
                 self.browser_debug_eval_reply(&tab_id, &expression, result);
             }
             BrowserWsPending::LocalServers => self.browser_local_servers_reply(result),
+            BrowserWsPending::CheckPort(probe) => self.browser_port_probe_reply(probe, result),
             // Capture, injection and outbox replies return early through
             // `browser_capture_ws_reply`; these arms only document that routing.
             BrowserWsPending::AnnotationInject { .. }

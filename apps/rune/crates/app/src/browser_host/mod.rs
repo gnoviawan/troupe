@@ -7,6 +7,7 @@ mod chrome;
 mod console_gate;
 mod controls;
 mod debug_console;
+mod offline;
 mod replies;
 mod start_page;
 mod state;
@@ -64,7 +65,7 @@ impl State {
             .step(WorkspaceEvent::AddBrowserTab(tab_id.clone(), pane));
         log::info!("[browser] opened pane tab");
         if !initial_url.is_empty() {
-            self.request_browser_open(&tab_id, &initial_url);
+            self.browser_open_user_url(&tab_id, &initial_url);
         } else {
             self.browser_refresh_local_servers();
         }
@@ -160,15 +161,26 @@ impl State {
 
     /// Polls the console of a pane's host tab (`browser_tab_console`).
     pub(crate) fn request_browser_console(&mut self, tab_id: &str) {
-        let Some(rt) = self.browser.panes.get(tab_id) else { return };
-        let Some(host_tab_id) = rt.host_tab_id.clone() else { return };
+        let Some(rt) = self.browser.panes.get(tab_id) else {
+            return;
+        };
+        let Some(host_tab_id) = rt.host_tab_id.clone() else {
+            return;
+        };
         let cursor = rt.console_cursor;
         let generation = rt.console_generation;
-        let payload = self.browser_tab_payload(tab_id, &host_tab_id, json!({ "cursor": cursor, "limit": 200 }));
+        let payload = self.browser_tab_payload(
+            tab_id,
+            &host_tab_id,
+            json!({ "cursor": cursor, "limit": 200 }),
+        );
         self.raw_call(
             "browser_tab_console",
             payload,
-            Pending::Browser(BrowserWsPending::Console { tab_id: tab_id.to_owned(), generation }),
+            Pending::Browser(BrowserWsPending::Console {
+                tab_id: tab_id.to_owned(),
+                generation,
+            }),
         );
     }
 
@@ -186,7 +198,10 @@ impl State {
                 self.raw_call(
                     "browser_tab_navigate",
                     payload,
-                    Pending::Browser(BrowserWsPending::Navigate { tab_id: tab_id.to_owned(), generation }),
+                    Pending::Browser(BrowserWsPending::Navigate {
+                        tab_id: tab_id.to_owned(),
+                        generation,
+                    }),
                 );
             }
             None if rt.opening => rt.queued_nav = Some(nav),
@@ -237,7 +252,7 @@ impl State {
             rt.url_dirty = false;
             rt.status_note = None;
         }
-        self.browser_navigate_with(tab_id, json!({ "url": url }), &url);
+        self.browser_open_user_url(tab_id, &url);
     }
 
     pub(super) fn request_browser_open(&mut self, tab_id: &str, url: &str) {
@@ -326,7 +341,7 @@ impl State {
                     .map(|t| t.url.clone())
                     .filter(|u| !u.is_empty())
             {
-                self.request_browser_open(tab_id, &url);
+                self.browser_open_user_url(tab_id, &url);
             }
             return;
         };
@@ -482,7 +497,8 @@ impl State {
             if let Some(epoch) = view_epoch {
                 let newest = rt.console_epoch.map_or(epoch, |seen| seen.max(epoch));
                 rt.console_epoch = Some(newest);
-                rt.console.retain(|entry| entry.epoch.is_some_and(|entry_epoch| entry_epoch >= newest));
+                rt.console
+                    .retain(|entry| entry.epoch.is_some_and(|entry_epoch| entry_epoch >= newest));
                 rt.reload_view(&updated_url, epoch);
             }
             if !rt.url_dirty && !updated_url.is_empty() {
@@ -786,5 +802,7 @@ impl State {
 mod annotate_keys_tests;
 #[cfg(test)]
 mod controls_tests;
+#[cfg(test)]
+mod offline_tests;
 #[cfg(test)]
 mod tests;
