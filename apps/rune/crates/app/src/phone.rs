@@ -250,6 +250,17 @@ pub(crate) fn header_chat(s: &State) -> Option<String> {
     }
 }
 
+/// The drawer's Git history button. It stays, disabled, when the project has no folder
+/// (`MobileShellDrawer`'s `disabled={!activeProject?.path}`).
+fn git_history_button(t: &'static Tokens, path: Option<&str>) -> El {
+    let button = mobile::icon_button(t, glyph("History"), "Git history").key("drawer-git-history");
+    if path.is_some_and(|path| !path.trim().is_empty()) {
+        button.on_press(|s: &mut State| s.drawer_open_git_history())
+    } else {
+        button.disabled(true).opacity(0.5)
+    }
+}
+
 /// The full-screen drawer.
 fn drawer(s: &State, t: &'static Tokens) -> El {
     let c = &t.colors;
@@ -407,10 +418,6 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
         };
         list = list.child(ui::write_gate(t, !admitted, button).w_full());
     }
-    let foot = |name: &str, label: &str, what: &'static str| {
-        mobile::icon_button(t, glyph(name), label)
-            .on_press(move |s: &mut State| s.toast_later(what))
-    };
     // The section's primary pill: New chat, New terminal on the Terminals list, Browse files
     // on the Editors list.
     let (pill_key, pill_glyph, pill_label) = match section {
@@ -466,7 +473,7 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
             s.open_settings(None);
         }))
         .child(mobile::icon_button(t, glyph("Camera"), "Snapshots").key("drawer-snapshots").on_press(|s: &mut State| s.open_snapshots()))
-        .child(foot("History", "Git history", "Git history"))
+        .child(git_history_button(t, project.and_then(|p| p.path.as_deref())))
         .child(
             mobile::icon_button(t, glyph("CalendarClock"), "Automations")
                 .key("drawer-automations")
