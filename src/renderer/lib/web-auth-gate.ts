@@ -33,8 +33,18 @@ import { useSyncExternalStore } from 'react'
 import { getJson } from './ipc/http'
 import { logFrontendError } from './log-api'
 import { isTauriContext } from './tauri-runtime'
-import { hasConnectSession } from './troupe-connect/client'
 import { setWebAuthToken } from './web-auth-token'
+
+function hasStoredConnectSession(): boolean {
+  try {
+    const raw = globalThis.localStorage?.getItem('troupe.connect.session.v1')
+    if (!raw) return false
+    const parsed = JSON.parse(raw) as { sessionToken?: unknown }
+    return typeof parsed?.sessionToken === 'string' && parsed.sessionToken.length > 0
+  } catch {
+    return false
+  }
+}
 
 export type WebAuthGateStatus = 'checking' | 'ok' | 'unauthorized' | 'network-error' | 'waiting'
 
@@ -113,7 +123,7 @@ export function flagWebAuthUnauthorized(source: string): void {
  * fetches. Never throws.
  */
 export function checkWebAuthGate(): void {
-  if (initialDevicePairing || hasConnectSession()) {
+  if (initialDevicePairing || hasStoredConnectSession()) {
     setState({ status: 'ok' })
     return
   }

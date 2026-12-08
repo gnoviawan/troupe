@@ -345,7 +345,7 @@ describe('Troupe Connect Full-Stack E2E (real troupe-server + blind E2EE relay +
           HOME: h1.homeDir,
           XDG_STATE_HOME: join(h1.hostRoot, 'state')
         },
-        stdio: ['ignore', 'pipe', 'pipe']
+        stdio: 'ignore'
       }
     )
     childProcs.push(daemon)

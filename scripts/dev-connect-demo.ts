@@ -15,7 +15,7 @@
  */
 
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, openSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { startConnectServer } from '../infra/connect/src/server'
 
@@ -239,7 +239,8 @@ const allowedOrigins = [
   `http://127.0.0.1:${CONNECT_PORT}`
 ].join(',')
 
-function spawnHostDaemon(dirs: ReturnType<typeof prepareHostDirs>, port: number, label: string) {
+function spawnHostDaemon(dirs: ReturnType<typeof prepareHostDirs>, port: number, _label: string) {
+  const logFd = openSync(join(dirs.hostRoot, 'server.log'), 'a')
   const proc = spawn(
     TROUPE_SERVER_BIN,
     [
@@ -260,13 +261,9 @@ function spawnHostDaemon(dirs: ReturnType<typeof prepareHostDirs>, port: number,
         HOME: dirs.homeDir,
         XDG_STATE_HOME: join(dirs.hostRoot, 'state')
       },
-      stdio: ['ignore', 'pipe', 'pipe']
+      stdio: ['ignore', logFd, logFd]
     }
   )
-  proc.stderr?.on('data', (chunk: Buffer) => {
-    const line = chunk.toString('utf8').trim()
-    if (line) console.log(`[${label}] ${line}`)
-  })
   childProcs.push(proc)
   return proc
 }
