@@ -111,6 +111,8 @@ export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'git.history',
   'git.history-scope',
   'git.history-author',
+  'git.history-filter',
+  'git.history-empty',
   'git.commit-diff',
   'github.panel',
   'palette.open',

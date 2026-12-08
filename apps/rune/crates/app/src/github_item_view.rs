@@ -146,7 +146,6 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &model::workspace::Tab, phon
     Some(root)
 }
 
-#[allow(clippy::too_many_arguments)]
 /// `BranchRef` when `copyable`: the head branch name, then Check for 1.5 s.
 fn copy_branch_button(t: &'static Tokens, s: &State, at: &ItemRef, name: &str, phone: bool) -> El {
     let key = model::github::item_key(&at.cwd, at.repo, at.number);
@@ -175,6 +174,7 @@ fn copy_branch_button(t: &'static Tokens, s: &State, at: &ItemRef, name: &str, p
         .on_press_tx(move |s: &mut State, tx: &mut Tx| s.github_copy_branch(&at, &name, tx))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn header(s: &State, t: &'static Tokens, at: &ItemRef, data: &ItemDetail, refreshing: bool, ui_state: &crate::github::ItemUi, phone: bool, layer: &mut Vec<El>) -> El {
     let c = &t.colors;
     let item = &data.item;
