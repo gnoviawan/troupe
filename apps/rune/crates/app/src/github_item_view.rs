@@ -147,6 +147,34 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &model::workspace::Tab, phon
 }
 
 #[allow(clippy::too_many_arguments)]
+/// `BranchRef` when `copyable`: the head branch name, then Check for 1.5 s.
+fn copy_branch_button(t: &'static Tokens, s: &State, at: &ItemRef, name: &str, phone: bool) -> El {
+    let key = model::github::item_key(&at.cwd, at.repo, at.number);
+    let copied = s.github.items.get(&key).and_then(|ui| ui.branch_copied_until).is_some_and(|until| until > s.now);
+    let c = &t.colors;
+    let side = if phone { 44.0 } else { 24.0 };
+    let (mark, label, help, ink) = if copied {
+        (glyph("Check"), "Branch name copied".to_owned(), "Copied", c.success)
+    } else {
+        (glyph("Copy"), format!("Copy branch name {name}"), "Copy branch name", c.muted_foreground)
+    };
+    let (name, at) = (name.to_owned(), at.clone());
+    row()
+        .key("github-copy-branch")
+        .role("button")
+        .label(label)
+        .help(help.to_owned())
+        .w(side)
+        .h(side)
+        .center()
+        .radius(6.0)
+        .hover(c.foreground.alpha(0.03))
+        .focusable(true)
+        .focus_ring(2.0, 0.0, c.focus_ring)
+        .child(icon(mark, 14.0).color(ink).a11y_hidden())
+        .on_press_tx(move |s: &mut State, tx: &mut Tx| s.github_copy_branch(&at, &name, tx))
+}
+
 fn header(s: &State, t: &'static Tokens, at: &ItemRef, data: &ItemDetail, refreshing: bool, ui_state: &crate::github::ItemUi, phone: bool, layer: &mut Vec<El>) -> El {
     let c = &t.colors;
     let item = &data.item;
@@ -197,6 +225,7 @@ fn header(s: &State, t: &'static Tokens, at: &ItemRef, data: &ItemDetail, refres
                 .child(row().gap(4.0).items_center().min_w(0.0)
                     .child(icon(glyph("GitBranch"), 14.0).color(c.muted_foreground))
                     .child(code(&pr.head_ref_name))
+                    .child(copy_branch_button(t, s, at, &pr.head_ref_name, phone))
                     .child(small(t, "\u{2192}").label("into".to_owned()))
                     .child(code(&pr.base_ref_name)))
                 .children(ui::base::diff_stat_counts::diff_stat_counts(t, pr.additions, pr.deletions, false, sans(12.0, 400.0, 16.0)))
