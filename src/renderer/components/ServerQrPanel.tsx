@@ -48,7 +48,7 @@ export function ServerQrPanel({
   onRetry,
   allowWrites,
   defaultAccess,
-  remotePolicy = 'unrestricted',
+  remotePolicy = 'unresolved',
   createPairing
 }: ServerQrPanelProps): React.JSX.Element {
   const canFullControl = allowWrites && remotePolicy === 'unrestricted'
@@ -115,6 +115,14 @@ export function ServerQrPanel({
             Try again
           </Button>
         )}
+      </div>
+    )
+  }
+
+  if (remotePolicy === 'unresolved') {
+    return (
+      <div className="flex items-center justify-center py-6">
+        <Spinner label="Checking remote access policy" />
       </div>
     )
   }

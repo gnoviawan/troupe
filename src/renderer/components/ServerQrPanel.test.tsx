@@ -50,8 +50,20 @@ describe('ServerQrPanel', () => {
     vi.restoreAllMocks()
   })
 
+  it('fails closed in a loading state when remotePolicy is omitted or unresolved', () => {
+    const { rerender } = render(<ServerQrPanel allowWrites={true} />)
+    expect(screen.getByLabelText('Checking remote access policy')).toBeInTheDocument()
+    expect(mockCreatePairing).not.toHaveBeenCalled()
+    expect(screen.queryByRole('radio', { name: 'Full control' })).toBeNull()
+    expect(screen.queryByTestId('server-qr')).toBeNull()
+
+    rerender(<ServerQrPanel allowWrites={true} remotePolicy="unresolved" />)
+    expect(screen.getByLabelText('Checking remote access policy')).toBeInTheDocument()
+    expect(mockCreatePairing).not.toHaveBeenCalled()
+  })
+
   it('renders a pairing QR from pairing.create without printing the pairing secret in visible text', async () => {
-    render(<ServerQrPanel allowWrites={true} />)
+    render(<ServerQrPanel allowWrites={true} remotePolicy="unrestricted" />)
 
     const qr = await screen.findByTestId('server-qr')
     expect(mockCreatePairing).toHaveBeenCalledWith('full-control')
@@ -65,7 +77,7 @@ describe('ServerQrPanel', () => {
   })
 
   it('allows switching between Full control and View only and requests matching access', async () => {
-    render(<ServerQrPanel allowWrites={true} />)
+    render(<ServerQrPanel allowWrites={true} remotePolicy="unrestricted" />)
     await screen.findByTestId('server-qr')
     expect(mockCreatePairing).toHaveBeenLastCalledWith('full-control')
 
@@ -89,7 +101,7 @@ describe('ServerQrPanel', () => {
         expiresAt: baseNow + 123_000
       })
 
-    render(<ServerQrPanel allowWrites={true} />)
+    render(<ServerQrPanel allowWrites={true} remotePolicy="unrestricted" />)
     await act(async () => {
       await Promise.resolve()
     })
@@ -120,7 +132,7 @@ describe('ServerQrPanel', () => {
       url: 'http://10.0.0.5:8080/#pair=secret-view-code&host=h1&key=k1',
       expiresAt: Date.now() + 120_000
     })
-    render(<ServerQrPanel allowWrites={false} />)
+    render(<ServerQrPanel allowWrites={false} remotePolicy="unrestricted" />)
 
     await screen.findByTestId('server-qr')
     expect(mockCreatePairing).toHaveBeenCalledWith('view-only')
@@ -145,7 +157,7 @@ describe('ServerQrPanel', () => {
 
   it('shows clear error states for administrator-off, not-allowed, and network failures', async () => {
     mockCreatePairing.mockRejectedValueOnce(new AcpTransportError('REMOTE_POLICY_OFF', 'off'))
-    const first = render(<ServerQrPanel allowWrites={true} />)
+    const first = render(<ServerQrPanel allowWrites={true} remotePolicy="unrestricted" />)
     expect(await screen.findByText('Turned off by your administrator')).toBeInTheDocument()
     expect(screen.queryByTestId('server-qr')).toBeNull()
     expect(screen.getByRole('button', { name: 'Copy server link' })).toBeDisabled()
@@ -154,7 +166,7 @@ describe('ServerQrPanel', () => {
     mockCreatePairing.mockRejectedValueOnce(
       new AcpTransportError('PAIRING_NOT_AUTHORIZED', 'forbidden')
     )
-    const second = render(<ServerQrPanel allowWrites={false} />)
+    const second = render(<ServerQrPanel allowWrites={false} remotePolicy="unrestricted" />)
     expect(
       await screen.findByText("This device isn't allowed to pair new devices.")
     ).toBeInTheDocument()
@@ -162,7 +174,7 @@ describe('ServerQrPanel', () => {
     second.unmount()
 
     mockCreatePairing.mockRejectedValueOnce(new AcpTransportError('closed', 'socket closed'))
-    const third = render(<ServerQrPanel allowWrites={true} />)
+    const third = render(<ServerQrPanel allowWrites={true} remotePolicy="unrestricted" />)
     expect(
       await screen.findByText('Could not reach the server to create a pairing code.')
     ).toBeInTheDocument()
@@ -171,11 +183,20 @@ describe('ServerQrPanel', () => {
   })
 
   it('shows loading spinner and external retryable error states', () => {
-    const { rerender } = render(<ServerQrPanel loading allowWrites={false} />)
+    const { rerender } = render(
+      <ServerQrPanel loading allowWrites={false} remotePolicy="unrestricted" />
+    )
     expect(screen.getByLabelText('Loading server address')).toBeInTheDocument()
 
     const onRetry = vi.fn()
-    rerender(<ServerQrPanel error="Could not load." onRetry={onRetry} allowWrites={false} />)
+    rerender(
+      <ServerQrPanel
+        error="Could not load."
+        onRetry={onRetry}
+        allowWrites={false}
+        remotePolicy="unrestricted"
+      />
+    )
     expect(screen.getByText('Could not load.')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(onRetry).toHaveBeenCalledTimes(1)
@@ -185,7 +206,7 @@ describe('ServerQrPanel', () => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined })
     const exec = vi.fn(() => true)
     document.execCommand = exec
-    render(<ServerQrPanel allowWrites={false} />)
+    render(<ServerQrPanel allowWrites={false} remotePolicy="unrestricted" />)
 
     await screen.findByTestId('server-qr')
     fireEvent.click(screen.getByRole('button', { name: 'Copy server link' }))
@@ -198,7 +219,7 @@ describe('ServerQrPanel', () => {
   it('shows an error when the Clipboard API and the HTTP fallback both fail', async () => {
     writeTextMock.mockRejectedValue(new Error('denied'))
     document.execCommand = vi.fn(() => false)
-    render(<ServerQrPanel allowWrites={false} />)
+    render(<ServerQrPanel allowWrites={false} remotePolicy="unrestricted" />)
 
     await screen.findByTestId('server-qr')
     fireEvent.click(screen.getByRole('button', { name: 'Copy server link' }))

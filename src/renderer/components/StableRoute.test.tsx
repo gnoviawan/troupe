@@ -121,7 +121,13 @@ describe('Stable tunnel address', () => {
       url: 'https://troupe.example.com/#pair=private&host=h1&key=k1',
       expiresAt: Date.now() + 120_000
     })
-    render(<ServerQrPanel allowWrites={false} createPairing={createPairing} />)
+    render(
+      <ServerQrPanel
+        allowWrites={false}
+        remotePolicy="unrestricted"
+        createPairing={createPairing}
+      />
+    )
     await waitFor(() =>
       expect(screen.getByTestId('qr').getAttribute('data-value')).toBe(
         'https://troupe.example.com/#pair=private&host=h1&key=k1'

@@ -29,7 +29,7 @@ import { useIsStandaloneServer } from '@/hooks/use-is-standalone-server'
 import { useServerAdmitsRemoteWrites } from '@/hooks/use-server-admits-remote-writes'
 import { useServerRemotePolicy } from '@/hooks/use-server-remote-policy'
 import type { AcpTransport } from '@/lib/acp-transport'
-import { isTauriContext } from '@/lib/tauri-runtime'
+import { isTauriContext, type ServerRemotePolicy } from '@/lib/tauri-runtime'
 import { cn } from '@/lib/utils'
 import { useRemoteStatus } from '@/stores/remote-status-store'
 
@@ -63,9 +63,8 @@ export function DevicesSection({ transport }: DevicesSectionProps = {}): React.J
   const remoteStatus = useRemoteStatus()
   const sectionVisible = useSettingsSectionVisible()
   const serverPolicy = useServerRemotePolicy()
-  const effectivePolicy = isDesktop
-    ? (remoteStatus?.remotePolicy ??
-      (serverPolicy === 'unresolved' ? 'unrestricted' : serverPolicy))
+  const effectivePolicy: ServerRemotePolicy = isDesktop
+    ? (remoteStatus?.remotePolicy ?? 'unresolved')
     : serverPolicy
   const {
     devices,
@@ -112,7 +111,7 @@ export function DevicesSection({ transport }: DevicesSectionProps = {}): React.J
       admitsWrites &&
       isApprovedFullControlDevice
   const pairAllowWrites = isDesktop
-    ? effectivePolicy === 'unrestricted' && (remoteStatus ? remoteStatus.allowWrites : true)
+    ? effectivePolicy === 'unrestricted' && Boolean(remoteStatus?.allowWrites)
     : effectivePolicy === 'unrestricted' && admitsWrites
 
   const handleApprove = async (device: DevicePublic): Promise<void> => {

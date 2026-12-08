@@ -73,7 +73,7 @@ async function defaultCreatePairing(access: DeviceAccess): Promise<PairingCreate
 export function useDevicePairing({
   enabled = true,
   access,
-  remotePolicy = 'unrestricted',
+  remotePolicy = 'unresolved',
   createPairing
 }: UseDevicePairingOptions): DevicePairingState {
   const effectiveAccess: DeviceAccess = remotePolicy === 'view-only' ? 'view-only' : access
@@ -407,7 +407,7 @@ export interface DeviceListState {
 
 export function useDeviceList({
   enabled = true,
-  remotePolicy = 'unrestricted',
+  remotePolicy = 'unresolved',
   transport: transportOverride
 }: UseDeviceListOptions = {}): DeviceListState {
   const store = useSyncExternalStore(
@@ -449,7 +449,9 @@ export function useDeviceList({
   const load = useCallback(async () => {
     if (!enabled) return
     if (remotePolicy === 'unresolved') {
+      loadSeqRef.current += 1
       if (!mountedRef.current) return
+      setRawDevices([])
       setLoading(true)
       setRefreshing(false)
       setErrorKind(null)
@@ -457,6 +459,7 @@ export function useDeviceList({
       return
     }
     if (remotePolicy === 'off') {
+      loadSeqRef.current += 1
       if (!mountedRef.current) return
       setRawDevices([])
       setLoading(false)
@@ -586,6 +589,7 @@ export function useDeviceList({
 
   const approve = useCallback(
     async (deviceId: string, approvalCode: string, access: DeviceAccess): Promise<boolean> => {
+      if (remotePolicy === 'unresolved' || remotePolicy === 'off') return false
       const transport = getTransport()
       if (typeof transport.approveDevice !== 'function') return false
       const approveDevice = transport.approveDevice.bind(transport)
@@ -593,27 +597,29 @@ export function useDeviceList({
         approveDevice(deviceId, approvalCode, access)
       )
     },
-    [getTransport, runAction]
+    [remotePolicy, getTransport, runAction]
   )
 
   const reject = useCallback(
     async (deviceId: string): Promise<boolean> => {
+      if (remotePolicy === 'unresolved' || remotePolicy === 'off') return false
       const transport = getTransport()
       if (typeof transport.rejectDevice !== 'function') return false
       const rejectDevice = transport.rejectDevice.bind(transport)
       return runAction(deviceId, 'devices.reject', '', () => rejectDevice(deviceId))
     },
-    [getTransport, runAction]
+    [remotePolicy, getTransport, runAction]
   )
 
   const revoke = useCallback(
     async (deviceId: string): Promise<boolean> => {
+      if (remotePolicy === 'unresolved' || remotePolicy === 'off') return false
       const transport = getTransport()
       if (typeof transport.revokeDevice !== 'function') return false
       const revokeDevice = transport.revokeDevice.bind(transport)
       return runAction(deviceId, 'devices.revoke', '', () => revokeDevice(deviceId))
     },
-    [getTransport, runAction]
+    [remotePolicy, getTransport, runAction]
   )
 
   const resolvedTransport = getTransport()

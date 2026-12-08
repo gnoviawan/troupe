@@ -3,6 +3,7 @@ import type {
   DevicePublic,
   PairingCreateReply
 } from '@shared/types/generated/protocol'
+import type { RemoteStatus } from '@shared/types/ipc.types'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DevicePendingScreen } from '@/components/DevicePendingScreen'
@@ -19,14 +20,17 @@ import {
 } from '@/lib/web-auth-gate'
 import { DevicesSection } from '@/pages/app-preferences/devices-section'
 
-const { tauriRef, standaloneRef, admitsWritesRef, remotePolicyRef } = vi.hoisted(() => ({
-  tauriRef: { current: false },
-  standaloneRef: { current: false },
-  admitsWritesRef: { current: true },
-  remotePolicyRef: {
-    current: 'unrestricted' as 'unrestricted' | 'view-only' | 'off' | 'unresolved'
-  }
-}))
+const { tauriRef, standaloneRef, admitsWritesRef, remotePolicyRef, remoteStatusRef } = vi.hoisted(
+  () => ({
+    tauriRef: { current: false },
+    standaloneRef: { current: false },
+    admitsWritesRef: { current: true },
+    remotePolicyRef: {
+      current: 'unrestricted' as 'unrestricted' | 'view-only' | 'off' | 'unresolved'
+    },
+    remoteStatusRef: { current: null as RemoteStatus | null }
+  })
+)
 
 vi.mock('@/lib/tauri-runtime', () => ({
   isTauriContext: () => tauriRef.current
@@ -41,7 +45,7 @@ vi.mock('@/hooks/use-server-admits-remote-writes', () => ({
 }))
 
 vi.mock('@/stores/remote-status-store', () => ({
-  useRemoteStatus: () => null
+  useRemoteStatus: () => remoteStatusRef.current
 }))
 
 vi.mock('@/hooks/use-server-remote-policy', async () => {
@@ -197,6 +201,17 @@ const REVOKED_DEVICE: DevicePublic = {
   revoked: true
 }
 
+const DESKTOP_RUNNING_STATUS: RemoteStatus = {
+  running: true,
+  url: 'http://127.0.0.1:5123',
+  port: 5123,
+  bindMode: 'localhost',
+  bindHost: '127.0.0.1',
+  tunnelUrl: null,
+  allowWrites: true,
+  remotePolicy: 'unrestricted'
+}
+
 describe('Device trust UI (d8)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -204,6 +219,7 @@ describe('Device trust UI (d8)', () => {
     standaloneRef.current = false
     admitsWritesRef.current = true
     remotePolicyRef.current = 'unrestricted'
+    remoteStatusRef.current = null
     _resetDeviceTrustStoreForTesting()
     _resetWebAuthGateForTesting()
   })
@@ -229,7 +245,13 @@ describe('Device trust UI (d8)', () => {
           expiresAt: NOW + 122_000
         })
 
-      render(<ServerQrPanel allowWrites={true} createPairing={createPairing} />)
+      render(
+        <ServerQrPanel
+          allowWrites={true}
+          remotePolicy="unrestricted"
+          createPairing={createPairing}
+        />
+      )
       await act(async () => {
         await Promise.resolve()
       })
@@ -264,7 +286,13 @@ describe('Device trust UI (d8)', () => {
         expiresAt: NOW + 120_000
       }))
 
-      render(<ServerQrPanel allowWrites={true} createPairing={createPairing} />)
+      render(
+        <ServerQrPanel
+          allowWrites={true}
+          remotePolicy="unrestricted"
+          createPairing={createPairing}
+        />
+      )
       await screen.findByTestId('pairing-qr')
       expect(createPairing).toHaveBeenLastCalledWith('full-control')
 
@@ -291,7 +319,9 @@ describe('Device trust UI (d8)', () => {
         })
         .mockReturnValueOnce(viewOnlyPromise)
 
-      render(<ServerQrPanel allowWrites createPairing={createPairing} />)
+      render(
+        <ServerQrPanel allowWrites remotePolicy="unrestricted" createPairing={createPairing} />
+      )
       await waitFor(() =>
         expect(screen.getByTestId('pairing-qr')).toHaveAttribute(
           'data-value',
@@ -335,30 +365,48 @@ describe('Device trust UI (d8)', () => {
       expect(screen.queryByTestId('pairing-qr')).toBeNull()
     })
 
-    it('maps REMOTE_POLICY_OFF, PAIRING_NOT_AUTHORIZED, and network errors to clear copy', async () => {
+    it('maps REMOTE_POLICY_OFF, PAIRING_NOT_AUTHORIZED, PAIRING_UNAVAILABLE, and network errors to clear copy', async () => {
       const policyOff = vi
         .fn()
         .mockRejectedValueOnce(new AcpTransportError('REMOTE_POLICY_OFF', 'off'))
-      const first = render(<ServerQrPanel allowWrites={true} createPairing={policyOff} />)
+      const first = render(
+        <ServerQrPanel allowWrites={true} remotePolicy="unrestricted" createPairing={policyOff} />
+      )
       expect(await screen.findByText('Turned off by your administrator')).toBeInTheDocument()
       first.unmount()
 
       const forbidden = vi
         .fn()
         .mockRejectedValueOnce(new AcpTransportError('PAIRING_NOT_AUTHORIZED', 'nope'))
-      const second = render(<ServerQrPanel allowWrites={true} createPairing={forbidden} />)
+      const second = render(
+        <ServerQrPanel allowWrites={true} remotePolicy="unrestricted" createPairing={forbidden} />
+      )
       expect(
         await screen.findByText("This device isn't allowed to pair new devices.")
       ).toBeInTheDocument()
       second.unmount()
 
+      const unavailable = vi
+        .fn()
+        .mockRejectedValueOnce(new AcpTransportError('PAIRING_UNAVAILABLE', 'no listener'))
+      const third = render(
+        <ServerQrPanel allowWrites={true} remotePolicy="unrestricted" createPairing={unavailable} />
+      )
+      expect(
+        await screen.findByText('Pairing is unavailable until a LAN listener or tunnel is running.')
+      ).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
+      third.unmount()
+
       const network = vi.fn().mockRejectedValueOnce(new AcpTransportError('closed', 'dropped'))
-      const third = render(<ServerQrPanel allowWrites={true} createPairing={network} />)
+      const fourth = render(
+        <ServerQrPanel allowWrites={true} remotePolicy="unrestricted" createPairing={network} />
+      )
       expect(
         await screen.findByText('Could not reach the server to create a pairing code.')
       ).toBeInTheDocument()
       expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
-      third.unmount()
+      fourth.unmount()
     })
   })
 
@@ -516,8 +564,41 @@ describe('Device trust UI (d8)', () => {
       await waitFor(() => expect(transport.listDevices).toHaveBeenCalledTimes(3))
     })
 
+    it('fails closed on desktop while remote_server_status is unresolved, then renders Pair a device and approve/reject/revoke after unrestricted resolves', async () => {
+      tauriRef.current = true
+      remoteStatusRef.current = null
+      recordPendingApprovalCode(PENDING_PHONE.id, '482910')
+      const transport = makeFakeTransport([PENDING_PHONE, APPROVED_TABLET])
+      const { rerender } = render(<DevicesSection transport={transport} />)
+
+      // Before remote_server_status resolves: loading state only, no listDevices call,
+      // no Pair a device button, and no Approve/Reject/Revoke controls.
+      expect(screen.getByLabelText('Loading paired devices')).toBeInTheDocument()
+      expect(transport.listDevices).not.toHaveBeenCalled()
+      expect(screen.queryByRole('button', { name: 'Pair a device' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Reject' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Revoke' })).toBeNull()
+      expect(screen.queryByText('Turned off by your administrator')).toBeNull()
+
+      // After remote_server_status resolves with unrestricted: controls and device rows appear.
+      remoteStatusRef.current = DESKTOP_RUNNING_STATUS
+      rerender(<DevicesSection transport={transport} />)
+
+      const pendingRow = await screen.findByTestId(`device-row-${PENDING_PHONE.id}`)
+      expect(within(pendingRow).getByRole('button', { name: 'Approve' })).toBeEnabled()
+      expect(within(pendingRow).getByRole('button', { name: 'Reject' })).toBeEnabled()
+      const approvedRow = screen.getByTestId(`device-row-${APPROVED_TABLET.id}`)
+      expect(within(approvedRow).getByRole('button', { name: 'Revoke' })).toBeEnabled()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Pair a device' }))
+      expect(await screen.findByTestId('pairing-qr')).toBeInTheDocument()
+      expect(transport.createPairing).toHaveBeenCalledWith('full-control')
+    })
+
     it('works on desktop (Tauri) and offers an inline Pair a device QR panel', async () => {
       tauriRef.current = true
+      remoteStatusRef.current = DESKTOP_RUNNING_STATUS
       const transport = makeFakeTransport([APPROVED_TABLET])
       render(<DevicesSection transport={transport} />)
 

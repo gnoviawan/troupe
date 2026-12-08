@@ -3,10 +3,12 @@ import { AlertCircle, Monitor } from '@/components/icons'
 import { ServerQrPanel } from '@/components/ServerQrPanel'
 import { ToolStrip } from '@/components/shell/tool-strip/ToolStrip'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
-import { remotePolicyAdminText, useServerRemotePolicy } from '@/hooks/use-server-remote-policy'
+import { remotePolicyAdminText } from '@/hooks/use-server-remote-policy'
 import { useTunnelAddress } from '@/hooks/use-tunnel-address'
 import { remoteServerApi } from '@/lib/api'
+import type { ServerRemotePolicy } from '@/lib/tauri-runtime'
 import { cn } from '@/lib/utils'
 import { TunnelAddressSettings } from '@/pages/app-preferences/server-section'
 import { useRemoteStatus, useRemoteStatusStore } from '@/stores/remote-status-store'
@@ -31,8 +33,8 @@ export function RemoteAccessPopover(): React.JSX.Element {
   const [allowWritesChoice, setAllowWritesChoice] = useState(false)
 
   const isRunning = remoteStatus?.running ?? false
-  const serverPolicy = useServerRemotePolicy()
-  const remotePolicy = remoteStatus?.remotePolicy ?? serverPolicy
+  // Fail closed until `remote_server_status` resolves the authoritative policy.
+  const remotePolicy: ServerRemotePolicy = remoteStatus?.remotePolicy ?? 'unresolved'
   const remotePolicyText = remotePolicyAdminText(remotePolicy)
   const remoteWritesLocked = remotePolicy !== 'unrestricted'
   const allowWrites = remoteWritesLocked
@@ -40,7 +42,8 @@ export function RemoteAccessPopover(): React.JSX.Element {
     : isRunning
       ? (remoteStatus?.allowWrites ?? false)
       : allowWritesChoice
-  // Tunnel readiness check: pairing QR is enabled once the public tunnel is up.
+  // Non-blocking tunnel status hint: `pairing.create` chooses LAN or tunnel
+  // authoritatively (or returns PAIRING_UNAVAILABLE) regardless of tunnelUrl.
   const tunnelUrl = remoteStatus?.tunnelUrl ?? null
   // Track whether a tunnel URL was ever seen this session so the popover can
   // distinguish "Starting tunnel…" (never connected) from "Tunnel
@@ -127,7 +130,12 @@ export function RemoteAccessPopover(): React.JSX.Element {
             />
           </div>
 
-          {remotePolicyText ? (
+          {remotePolicy === 'unresolved' ? (
+            <div role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
+              <Spinner size={12} decorative />
+              <span>Checking remote access status…</span>
+            </div>
+          ) : remotePolicyText ? (
             <p className="text-xs text-muted-foreground">{remotePolicyText}</p>
           ) : null}
 
@@ -155,26 +163,24 @@ export function RemoteAccessPopover(): React.JSX.Element {
             </div>
           )}
 
-          {isRunning && tunnelUrl && (
+          {isRunning && (
             <div className="space-y-2">
               <ServerQrPanel
-                enabled={open && isRunning && Boolean(tunnelUrl)}
+                enabled={open && isRunning}
                 allowWrites={allowWrites}
                 remotePolicy={remotePolicy}
               />
               <p className="text-[11px] text-muted-foreground">
-                {tunnel.loading || tunnel.error
-                  ? 'Check the tunnel address settings for restart behavior.'
-                  : tunnel.saved.mode === 'quick'
-                    ? 'This address changes every time the tunnel restarts'
-                    : 'This address stays the same across restarts'}
+                {tunnelUrl
+                  ? tunnel.loading || tunnel.error
+                    ? 'Check the tunnel address settings for restart behavior.'
+                    : tunnel.saved.mode === 'quick'
+                      ? 'This address changes every time the tunnel restarts'
+                      : 'This address stays the same across restarts'
+                  : sawUrl
+                    ? 'Tunnel disconnected — toggle off and on to retry'
+                    : 'Starting tunnel…'}
               </p>
-            </div>
-          )}
-
-          {isRunning && !tunnelUrl && (
-            <div className="flex items-center justify-center text-xs text-muted-foreground py-2">
-              {sawUrl ? 'Tunnel disconnected — toggle off and on to retry' : 'Starting tunnel…'}
             </div>
           )}
         </div>

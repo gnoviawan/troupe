@@ -11,7 +11,7 @@ import {
   loadDeviceCredential,
   saveDeviceCredential
 } from './device-credential-store'
-import { initialDevicePairing } from './device-pairing'
+import { clearInitialDevicePairing, getInitialDevicePairing } from './device-pairing'
 import { buildAuthenticatePayload } from './web-client-identity'
 
 export type DeviceRefusalKind = 'revoked' | 'rejected' | 're-pair' | 'pending'
@@ -52,7 +52,7 @@ function terminalApprovalRefusalCode(error: unknown): string | null {
 
 export class DeviceAuth {
   private pairing =
-    (typeof location === 'undefined' ? null : consumePairingFragment()) ?? initialDevicePairing
+    (typeof location === 'undefined' ? null : consumePairingFragment()) ?? getInitialDevicePairing()
   private record?: DeviceCredential
   private hostId?: string
 
@@ -119,13 +119,18 @@ export class DeviceAuth {
     }
     this.record = undefined
     this.pairing = null
+    clearInitialDevicePairing()
   }
 
   async refused(code: string): Promise<void> {
     const kind = deviceRefusalKind(code)
-    if ((kind === 'revoked' || kind === 'rejected' || kind === 're-pair') && this.hostId) {
-      await clearDeviceCredential(this.hostId)
-      this.record = undefined
+    if (kind === 'revoked' || kind === 'rejected' || kind === 're-pair') {
+      if (this.hostId) {
+        await clearDeviceCredential(this.hostId)
+        this.record = undefined
+      }
+      this.pairing = null
+      clearInitialDevicePairing()
     }
   }
 
@@ -139,6 +144,7 @@ export class DeviceAuth {
     if (reply.credential) {
       this.record.credential = reply.credential
       this.pairing = null
+      clearInitialDevicePairing()
       changed = true
     }
     if (changed) await saveDeviceCredential(this.hostId, this.record)

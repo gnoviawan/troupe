@@ -1,4 +1,4 @@
-import { initialDevicePairing } from './device-pairing'
+import { clearInitialDevicePairing, getInitialDevicePairing } from './device-pairing'
 /**
  * Web auth bootstrap gate (issue #854): missing or wrong token hangs the web
  * client on "Loading..." forever.
@@ -135,6 +135,8 @@ export function flagWebAuthUnauthorized(source: string): void {
     source: 'web-auth-gate',
     message: `web auth gate flagged unauthorized by ${source}; showing the token-entry screen`
   })
+  initialPairingConsumed = true
+  clearInitialDevicePairing()
   writePersistedApprovalCode(null)
   setState({ status: 'unauthorized', submitting: false, approvalCode: null })
   // `checkWebAuthGate` early-returns while the status is `ok`/`unauthorized`,
@@ -154,10 +156,6 @@ export function flagWebAuthUnauthorized(source: string): void {
  * fetches. Never throws.
  */
 export function checkWebAuthGate(): void {
-  if (initialDevicePairing) {
-    setState({ status: 'ok' })
-    return
-  }
   if (isTauriContext()) {
     setState({ status: 'ok' })
     return
@@ -168,6 +166,14 @@ export function checkWebAuthGate(): void {
     gateState.status === 'waiting' ||
     gateState.status === 'rejected'
   ) {
+    return
+  }
+  // Only allow the page-load `#pair=` shortcut on the first QR boot before any
+  // device-trust verdict; a workspace remount after waiting/rejected/cancel
+  // must never reset the gate back to `ok`.
+  if (!initialPairingConsumed && getInitialDevicePairing()) {
+    initialPairingConsumed = true
+    setState({ status: 'ok' })
     return
   }
   if (probeInFlight) return
@@ -220,6 +226,7 @@ export function checkWebAuthGate(): void {
 
 let probeInFlight = false
 let probeGeneration = 0
+let initialPairingConsumed = false
 
 /**
  * Store a user-entered token (same persistence as the `#token=` fragment
@@ -266,9 +273,11 @@ export async function submitWebAuthToken(token: string): Promise<'ok' | 'invalid
 /** @internal Reset for tests. */
 export function _resetWebAuthGateForTesting(): void {
   writePersistedApprovalCode(null)
+  clearInitialDevicePairing()
   gateState = { status: 'checking', submitting: false, approvalCode: null }
   probeInFlight = false
   probeGeneration = 0
+  initialPairingConsumed = false
 }
 
 /** Non-React state read (event handlers, tests, non-React callers). */
@@ -301,6 +310,7 @@ export function flagDeviceWaiting(approvalCode?: string | null): void {
   if (approvalCode !== undefined) {
     writePersistedApprovalCode(nextCode)
   }
+  initialPairingConsumed = true
   probeInFlight = false
   probeGeneration += 1
   setState({ status: 'waiting', submitting: false, approvalCode: nextCode })
@@ -318,6 +328,8 @@ export function flagDeviceRejected(source = 'DeviceApproval'): void {
     source: 'web-auth-gate',
     message: `device pairing rejected by ${source}; showing the rejected screen`
   })
+  initialPairingConsumed = true
+  clearInitialDevicePairing()
   writePersistedApprovalCode(null)
   probeInFlight = false
   probeGeneration += 1
@@ -331,6 +343,8 @@ export function flagDeviceRejected(source = 'DeviceApproval'): void {
  */
 export function flagDeviceAuthenticated(): void {
   if (gateState.status !== 'waiting') return
+  initialPairingConsumed = true
+  clearInitialDevicePairing()
   writePersistedApprovalCode(null)
   probeInFlight = false
   probeGeneration += 1
