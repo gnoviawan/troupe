@@ -151,6 +151,16 @@ pub(crate) fn bind(hooks: &mut Hooks<State>) {
     hooks.on_link_secondary = Some(Rc::new(|s, url, at, _tx| s.open_link_menu(url, at)));
 }
 
+/// React opens a Troupe browser tab only in the desktop app. The web client
+/// sends a `troupe` setting to the system browser.
+pub(crate) fn troupe_browser_on(web_client: bool) -> bool {
+    !web_client
+}
+
+pub(crate) fn troupe_browser_here() -> bool {
+    troupe_browser_on(cfg!(target_arch = "wasm32"))
+}
+
 impl State {
     fn link_mode(&self) -> &str {
         match self.settings.get("linkOpenMode").as_str() {
@@ -187,7 +197,13 @@ impl State {
     }
 
     fn open_where_setting_says(&mut self, url: &str, tx: Option<&mut Tx>, from_terminal: bool) {
-        if self.link_mode() == "troupe" && is_web_page(url) && self.try_troupe_browser(url) {
+        // React's web client has no Troupe browser, so a troupe setting still
+        // opens the system browser there (`canOpenInTroupeBrowser`).
+        if self.link_mode() == "troupe"
+            && troupe_browser_here()
+            && is_web_page(url)
+            && self.try_troupe_browser(url)
+        {
             return;
         }
         let Some(tx) = tx else { return };
