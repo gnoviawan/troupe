@@ -27,6 +27,9 @@ const FULL_WARNING: &str = "This single-use link grants full control: prompt age
 const VIEW_WARNING: &str = "This single-use link grants view-only access to live sessions on this server. Share it only with devices you trust.";
 const QR_SIDE: f32 = 160.0;
 const QR_SCALE: usize = 8;
+/// Host pairing lifetime (`PAIRING_TTL_MS` in the server). A client clock ahead of the host
+/// makes `expires_at` look past, and a zero lifetime would mint a new code on every reply.
+const PAIRING_TTL_MS: u64 = 120_000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Status {
@@ -356,7 +359,10 @@ impl State {
             return;
         }
         let now_ms = unix_ms();
-        let ttl = reply.expires_at.saturating_sub(now_ms);
+        let computed = reply.expires_at.saturating_sub(now_ms);
+        // The code was just minted. If this clock is ahead of the host, `expires_at` is already
+        // past and the next tick would mint again at once. Keep one host lifetime from receipt.
+        let ttl = if computed < 1_000 { PAIRING_TTL_MS } else { computed };
         let origin = display_origin(&reply.url);
         self.about.pairing.qr = qr_pixels(&reply.url);
         self.about.pairing.display_origin = Some(origin);

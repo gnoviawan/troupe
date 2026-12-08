@@ -248,6 +248,33 @@ fn a_network_error_offers_try_again_and_a_refusal_does_not() {
 }
 
 #[test]
+fn a_reply_already_expired_on_this_clock_stays_for_one_lifetime() {
+    let mut rt = open_about();
+    load(&mut rt, false);
+    let call = pairing_calls(&rt)[0].0;
+    answer(
+        &mut rt,
+        call,
+        Ok(Some(
+            json!({ "url": "https://troupe.example/#pair=skew&host=h&key=k", "expiresAt": 1 }),
+        )),
+    );
+    assert_eq!(pairing_calls(&rt).len(), 1);
+    assert_eq!(rt.state.about.pairing.ttl_ms, 120_000);
+    assert!(rt.state.about.pairing.url.is_some());
+    rt.update_if(|s, tx| {
+        s.about_tick(tx);
+        true
+    });
+    assert_eq!(
+        pairing_calls(&rt).len(),
+        1,
+        "a past expires_at does not mint another code"
+    );
+    assert!(shows(&rt, "Expires in 2:00"));
+}
+
+#[test]
 fn an_expired_code_mints_another() {
     let mut rt = open_about();
     load(&mut rt, false);
