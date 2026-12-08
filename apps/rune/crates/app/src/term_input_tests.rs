@@ -96,3 +96,31 @@ fn a_default_encoded_report_past_column_95_is_not_sent_and_moves_report_once_per
     assert_eq!(s.mouse_report("pty-1", Button::None, Action::Move, (at(3.0).0 + 2.0, 3.0), none), None, "same cell");
     assert!(s.mouse_report("pty-1", Button::None, Action::Move, at(4.0), none).is_some(), "next cell");
 }
+
+fn png() -> rune::ClipboardContent {
+    let bytes = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x01\0\0\0\x01".to_vec();
+    rune::ClipboardContent::new("").with_image(rune::ClipboardImage::from_png(bytes).expect("a PNG"))
+}
+
+/// React `ConnectedTerminal.tsx:427-445` and `editor-keys.ts:321-330`: an image on the
+/// clipboard sends Ctrl+V (`\x16`) to the PTY, so agent CLIs read the clipboard themselves.
+#[test]
+fn pasting_an_image_sends_ctrl_v_so_agent_clis_read_the_clipboard() {
+    let mut s = live(b"$ ");
+    s.terminal_paste_content("pty-1", &png());
+    assert_eq!(writes(&s), ["\x16"], "the image itself never goes to the PTY");
+    s.terminal_paste_content("pty-1", &rune::ClipboardContent::new("ls"));
+    assert_eq!(writes(&s)[1..], ["ls".to_owned()], "text still pastes as text");
+    s.terminal_paste_content("pty-1", &rune::ClipboardContent::new(""));
+    assert_eq!(writes(&s).len(), 2, "an empty clipboard sends nothing");
+}
+
+/// The command editor is mounted at a prompt: an image still goes to the PTY as Ctrl+V
+/// (`handleTerminalImagePaste` ignores the editor), text goes into the editor.
+#[test]
+fn an_image_pasted_at_the_command_editor_still_reaches_the_pty() {
+    let mut s = live(b"$ ");
+    s.terms.editor.lines.insert("pty-1".into(), model::terminal::line::Line::new(""));
+    s.terminal_paste_content("pty-1", &png());
+    assert_eq!(writes(&s), ["\x16"]);
+}

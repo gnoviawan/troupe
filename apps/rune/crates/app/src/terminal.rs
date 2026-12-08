@@ -16,6 +16,10 @@ use serde_json::{Value, json};
 use troupe_protocol::terminal::{SpawnedTerminal, TerminalKind, TerminalSpawnOptions, WebTerminalEventPayload, WebTerminalRequestType};
 use ui::terminal::{Metrics, RowCache};
 
+/// File paths in output open on Cmd/Ctrl+click.
+#[path = "term_paths.rs"]
+pub(crate) mod paths;
+
 use crate::State;
 use crate::term_host::{Cells, TermEvent, TermHost};
 

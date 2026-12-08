@@ -402,7 +402,7 @@ impl State {
         }
         if key.is_command('v') && !key.mods.shift {
             let id = id.to_owned();
-            tx.read_clipboard(move |s: &mut State, content, _tx| s.command_paste(&id, content.text()));
+            tx.read_clipboard(move |s: &mut State, content, _tx| s.terminal_paste_content(&id, content));
             return true;
         }
         if let Some(chord) = crate::keys::chord(key, self.shortcuts.platform)
