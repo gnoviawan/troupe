@@ -2578,7 +2578,7 @@ export class WsAcpTransport implements AcpTransport {
       ? { hostId: savedHost.id, publicSpki: savedHost.publicSpki }
       : null
     const canAuthenticateRoutes = !!(this.routeProbe || this.authenticateRoutePayload)
-    if (savedHost && canAuthenticateRoutes) {
+    if (savedHost && savedHost.routes.length > 0 && canAuthenticateRoutes) {
       try {
         await this.openRacedSocket(savedHost)
       } catch (error) {
@@ -2649,7 +2649,12 @@ export class WsAcpTransport implements AcpTransport {
     this.activeRoute = null
     this.clearStandbyMonitor()
     let directSocketUrl = this.wsUrl
-    if (savedHost && !this.explicitUrl && getActiveHostId() !== 'local') {
+    if (
+      savedHost &&
+      savedHost.routes.length > 0 &&
+      !this.explicitUrl &&
+      getActiveHostId() !== 'local'
+    ) {
       this.offlineTargetHost = savedHost
       const origin =
         typeof window === 'undefined' ? null : normalizeRouteUrl(window.location.origin)

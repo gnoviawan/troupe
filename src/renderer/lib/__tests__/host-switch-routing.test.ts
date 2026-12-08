@@ -24,6 +24,18 @@ import { authHeader, clearWebAuthToken, setWebAuthToken } from '../web-auth-toke
 import { WebStoreSocket } from '../web-persistence-api'
 import { WebTerminalClient } from '../web-terminal-api'
 
+vi.mock('../device-credential-store', () => {
+  const records = new Map<string, unknown>()
+  return {
+    loadDeviceCredential: vi.fn(async (hostId: string) => records.get(hostId)),
+    saveDeviceCredential: vi.fn(async (hostId: string, record: unknown) => {
+      records.set(hostId, record)
+    }),
+    clearDeviceCredential: vi.fn(async (hostId: string) => {
+      records.delete(hostId)
+    })
+  }
+})
 vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn(() => Promise.resolve()) }))
 vi.mock('@/lib/web-auth-gate', () => ({
   flagDeviceAuthenticated: vi.fn(),
@@ -320,5 +332,60 @@ describe('saved-host transport routing after switchHost reload', () => {
     })
     await vi.advanceTimersByTimeAsync(ROUTE_FALLBACK_DELAY_MS + 50)
     expect(await deadPromise).toBeNull()
+  })
+
+  it('falls back to the page-origin socket on reload when the active saved host advertised no routes (loopback server)', async () => {
+    stubOrigin('http://127.0.0.1:8188/')
+    const store = savedHostsStore()
+    await store.upsertHost(
+      { id: 'host-loopback', displayName: 'Loopback', publicSpki: 'spki-loop', generation: 1 },
+      []
+    )
+    setActiveHostId('host-loopback')
+
+    const routeProbe = vi.fn()
+    const transport = new WsAcpTransport({
+      WebSocketImpl: RecordingWebSocket as unknown as typeof WebSocket,
+      routeProbe
+    })
+
+    const connectPromise = transport.connect()
+    await vi.waitFor(() => expect(RecordingWebSocket.instances.length).toBe(1))
+    const ws = RecordingWebSocket.instances[0]
+    expect(ws.url).toBe('ws://127.0.0.1:8188/ws')
+    expect(routeProbe).not.toHaveBeenCalled()
+
+    ws.onopen?.()
+    ws.onmessage?.({
+      data: JSON.stringify({ sid: null, seq: 0, type: 'auth_required', payload: {} })
+    })
+    ws.onmessage?.({
+      data: JSON.stringify({
+        sid: null,
+        seq: 0,
+        type: 'authChallenge',
+        payload: {
+          version: 2,
+          hostId: 'host-loopback',
+          publicSpki: 'spki-loop',
+          carrier: 'ws',
+          nonce: 'server-nonce',
+          expiresAt: Date.now() + 30_000
+        }
+      })
+    })
+    await vi.waitFor(() => expect(ws.sent.length).toBeGreaterThan(0))
+    const authFrame = JSON.parse(ws.sent[0]) as { id: string }
+    ws.onmessage?.({
+      data: JSON.stringify({
+        id: authFrame.id,
+        ok: true,
+        payload: { host: { id: 'host-loopback' } }
+      })
+    })
+    await connectPromise
+
+    expect(transport.getConnectionState()).toBe('connected')
+    transport.dispose()
   })
 })
