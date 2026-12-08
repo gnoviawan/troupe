@@ -7,6 +7,9 @@ mod group;
 #[cfg(test)]
 #[path = "notice_tests.rs"]
 mod notice_tests;
+#[cfg(test)]
+#[path = "filter_tests.rs"]
+mod filter_tests;
 pub mod pages;
 
 pub use group::{COLUMN, Heading, Layout, SPLIT_FROM, after_lead, column_width, described, group, group_with_meta, is_target, mark, marking, page, section, split, split_heading, split_row};
@@ -306,6 +309,8 @@ pub fn filter(
         .color(c.foreground)
         .w_full()
         .h(if coarse { 44.0 } else { 32.0 })
+        // A Rune field draws its line at the top of its box; this centres it as `<input>` does.
+        .py(if coarse { 10.0 } else { 8.0 })
         .pl(32.0)
         .pr(if coarse { 44.0 } else { 32.0 })
         .radius(6.0)
