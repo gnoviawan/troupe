@@ -37,6 +37,8 @@ pub enum Shared {
     PinnedCommands,
     /// `acp/agents`: the agent configs (the selector's setup saves one).
     AcpAgents,
+    /// `acp/auth-methods`: the sign-in method remembered per agent config.
+    AcpAuthMethods,
 }
 
 impl Shared {
@@ -46,6 +48,7 @@ impl Shared {
             Shared::Shortcuts => "shared/lww/settings/keyboard-shortcuts",
             Shared::PinnedCommands => "shared/lww/settings/pinned-commands",
             Shared::AcpAgents => "shared/lww/acp/agents",
+            Shared::AcpAuthMethods => "shared/lww/acp/auth-methods",
         }
     }
 }
@@ -177,6 +180,8 @@ pub(crate) enum Pending {
     LimitResume(Box<crate::limits::ResumeCall>),
     /// A project's GitHub chat links read or write.
     GithubLinks(crate::github_handoff::LinksCall),
+    /// `pairing.create` for Settings → About → Connect another device. The number is the mint generation.
+    Pairing(u64),
 }
 
 /// A device read: not answered yet, or answered (`None` when the key is empty).
@@ -202,6 +207,13 @@ pub struct Sync {
     writing: HashSet<Shared>,
     /// The newest value written while its key had a write on the wire; it goes next.
     queued: HashMap<Shared, Value>,
+    /// `AcpAuthMethods` has a read on the wire.
+    auth_methods_reading: bool,
+    /// A read of `AcpAuthMethods` failed for a reason other than a dropped socket.
+    /// The next remember asks once more. A poll does not.
+    auth_methods_gave_up: bool,
+    /// A remember arrived before the key had a revision. The book is written after the read.
+    auth_methods_pending: bool,
     /// A project `add_project` created, selected when its registry row lands.
     select_when_listed: Option<String>,
     /// The project a `set_default_project` is in flight for; one at a time.
@@ -254,6 +266,8 @@ impl State {
     pub(crate) fn begin(&mut self) {
         self.status = Status::Connecting;
         self.composer.agents_asked = false;
+        self.sync.auth_methods_reading = false;
+        self.sync.auth_methods_gave_up = false;
         self.selector_reconnected();
         // Agent-level facts (spawn, disconnect, browser and sign-in prompts)
         // arrive on this watch rather than on a session log. Settings can start
@@ -341,14 +355,38 @@ impl State {
     /// again after a reconnect. Settings can need them before a workspace shows.
     pub(crate) fn read_agents(&mut self) {
         let down = matches!(self.status, Status::Reconnecting { .. } | Status::Halted { .. } | Status::Stopped);
-        if self.host.is_none() || down || self.composer.agents_asked {
+        if self.host.is_none() || down {
             return;
         }
-        self.composer.agents_asked = true;
-        self.call(WsRequestType::StoreRead, json!({ "key": Shared::AcpAgents.host_key() }), Pending::ReadAgents);
-        self.call(WsRequestType::GetAcpAgentOverlay, json!({}), Pending::ReadAgentOverlay);
-        let key = self.device_key("agents/last-selected");
-        self.call(WsRequestType::StoreRead, json!({ "key": key }), Pending::ReadLastAgent);
+        if !self.composer.agents_asked {
+            self.composer.agents_asked = true;
+            self.call(WsRequestType::StoreRead, json!({ "key": Shared::AcpAgents.host_key() }), Pending::ReadAgents);
+            self.call(WsRequestType::GetAcpAgentOverlay, json!({}), Pending::ReadAgentOverlay);
+            let key = self.device_key("agents/last-selected");
+            self.call(WsRequestType::StoreRead, json!({ "key": key }), Pending::ReadLastAgent);
+        }
+        self.read_auth_methods();
+    }
+
+    /// `shared/lww/acp/auth-methods`. A failed read is asked again after a dropped socket,
+    /// or once more when a remember is waiting. A refused read is not asked on every poll.
+    fn read_auth_methods(&mut self) {
+        let down = matches!(self.status, Status::Reconnecting { .. } | Status::Halted { .. } | Status::Stopped);
+        if down || (self.host.is_none() && !cfg!(test)) {
+            return;
+        }
+        if self.sync.revisions.contains_key(&Shared::AcpAuthMethods)
+            || self.sync.auth_methods_reading
+            || self.sync.auth_methods_gave_up
+        {
+            return;
+        }
+        self.sync.auth_methods_reading = true;
+        self.call(
+            WsRequestType::StoreRead,
+            json!({ "key": Shared::AcpAuthMethods.host_key() }),
+            Pending::ReadShared(Shared::AcpAuthMethods),
+        );
     }
 
     /// A read the dropped socket failed (`closed`) is asked again once the link is live.
@@ -459,9 +497,11 @@ impl State {
             match tag {
                 crate::host::Fetch::Skills(root) => self.skills_listed(root, result),
                 crate::host::Fetch::AcpCatalog => self.acp_catalog_fetched(result),
+                crate::host::Fetch::FactoryKey => self.factory_key_fetched(result),
                 crate::host::Fetch::ReleaseNotes => self.whats_new_fetched(result),
                 crate::host::Fetch::LinkPreview(url) => self.link_preview_fetched(url, result),
                 crate::host::Fetch::ProjectIcon { project, path } => self.project_icon_fetched(project, path, result),
+                crate::host::Fetch::McpIcons(fingerprint) => self.mcp_icons_fetched(fingerprint, result),
                 crate::host::Fetch::Listing { dir, root } => self.listing_read(dir, &root, result),
                 crate::host::Fetch::MentionSearch { host, id, root } => self.mention_searched(&host, id, &root, result),
                 tag @ (crate::host::Fetch::ExplorerList(_) | crate::host::Fetch::ExplorerOp(_) | crate::host::Fetch::ExplorerSearch(_)) => self.explorer_fetched(tag, result),
@@ -503,8 +543,10 @@ impl State {
                 if let Status::Halted { code, message } = &status {
                     log::warn!("[app] the server refused this client: {code}: {message}");
                 }
-                let became_live = status == Status::Live && self.status != Status::Live;
+                let previous = self.status.clone();
+                let became_live = status == Status::Live && previous != Status::Live;
                 self.status = status;
+                self.note_link_status(&previous);
                 if became_live {
                     self.selector_reconnected();
                     self.agents_link_live();
@@ -563,12 +605,17 @@ impl State {
             Output::WatchDelta { watch: WsWatchName::ChatActivity, delta, .. } => self.chat_activity_watched(None, Some(delta)),
             Output::WatchState { watch: WsWatchName::Ssh, state, .. } => self.ssh_watched(Some(state), None),
             Output::WatchDelta { watch: WsWatchName::Ssh, delta, .. } => self.ssh_watched(None, Some(delta)),
-            Output::WatchRefused { watch, error, .. } => {
+            Output::WatchState { watch: WsWatchName::Fs, scope, state } => self.fs_state(&scope, &state),
+            Output::WatchDelta { watch: WsWatchName::Fs, scope, delta } => self.fs_delta(&scope, &delta),
+            Output::WatchRefused { watch, scope, error } => {
                 log::warn!(
                     "[app] watch {watch:?} refused: {}: {}",
                     error.code,
                     error.message
                 );
+                if watch == WsWatchName::Fs {
+                    self.fs_ended(&scope);
+                }
             }
             Output::Authenticated(reply) => self.remote_authenticated(&reply),
             Output::Reply { call, result } => self.reply(call, result),
@@ -580,15 +627,12 @@ impl State {
                 self.comu_recovered(&reply.session_id, reply.comu_state.as_ref());
                 self.replay_mcp_installs(&reply.session_id, reply.pending_mcp_installs);
             }
-            Output::Snapshot(snapshot) => {
-                self.comu_recovered(&snapshot.session_id, snapshot.comu_state.as_ref());
-                self.replay_mcp_installs(&snapshot.session_id, snapshot.pending_mcp_installs);
-            }
-            Output::RawEvent {
-                sid, kind, payload, ..
-            } => {
+            Output::Snapshot(snapshot) => self.install_snapshot(snapshot),
+            Output::Degraded { session_id } => self.session_degraded(&session_id),
+            Output::SessionLost { session_id, error } => self.session_lost(&session_id, &error),
+            Output::RawEvent { sid, seq, kind, payload } => {
                 if !self.comu_raw_event(&kind, &payload) {
-                    self.browser_raw_event(sid, &kind, payload);
+                    self.browser_raw_event(sid, seq, &kind, payload);
                 }
             }
             Output::Unhandled(frame) => self.canvas_ws_frame(*frame),
@@ -663,6 +707,10 @@ impl State {
                         .and_then(Value::as_u64)
                         .unwrap_or(0);
                     self.sync.revisions.insert(shared, revision);
+                    if shared == Shared::AcpAuthMethods {
+                        self.sync.auth_methods_reading = false;
+                        self.sync.auth_methods_gave_up = false;
+                    }
                     self.shared_loaded(shared, stored_value(reply));
                 }
                 Err(e) => {
@@ -670,6 +718,12 @@ impl State {
                     match shared {
                         Shared::AppSettings => self.settings_loaded(Err(e.code.clone())),
                         Shared::PinnedCommands => self.pinned_commands_unread(&e.code),
+                        Shared::AcpAuthMethods => {
+                            self.sync.auth_methods_reading = false;
+                            if e.code != CLOSED {
+                                self.sync.auth_methods_gave_up = true;
+                            }
+                        }
                         Shared::Shortcuts | Shared::AcpAgents => {}
                     }
                 }
@@ -713,7 +767,7 @@ impl State {
                         // The selector's setup screen shows the failure itself.
                         self.selector_agents_saved(Err(e.message.clone()));
                         self.agents_saved(Err(e.message.clone()));
-                    } else {
+                    } else if shared != Shared::AcpAuthMethods {
                         self.toast_error("Failed to save the setting", &e.message);
                     }
                 }
@@ -776,6 +830,7 @@ impl State {
             Pending::AccountChip(call) => self.account_chip_answered(*call, result),
             Pending::LimitResume(call) => self.limit_resume_answered(*call, result),
             Pending::GithubLinks(call) => self.github_links_replied(call, result),
+            Pending::Pairing(generation) => self.pairing_replied(generation, result),
             Pending::AgentAuthRedirect(agent_id) => self.agent_auth_redirect_settled(agent_id, result),
             Pending::ListChats => self.chats_listed(result),
             Pending::IndexReload(effect) => self.index_reloaded(*effect, result),
@@ -1119,12 +1174,39 @@ impl State {
         self.sync.revisions.contains_key(&shared)
     }
 
+    /// A remember is waiting, or a newer write is queued behind one on the wire.
+    pub(crate) fn auth_methods_held(&self) -> bool {
+        self.sync.auth_methods_pending || self.sync.queued.contains_key(&Shared::AcpAuthMethods)
+    }
+
+    /// The key now has a revision, so a remember that waited can be written.
+    pub(crate) fn release_held_auth_methods(&mut self) -> bool {
+        if !self.sync.auth_methods_pending || !self.sync.revisions.contains_key(&Shared::AcpAuthMethods) {
+            return false;
+        }
+        self.sync.auth_methods_pending = false;
+        true
+    }
+
+    /// Records that `shared` was read at `revision`, so a later write is allowed.
+    #[cfg(test)]
+    pub(crate) fn test_shared_read(&mut self, shared: Shared, revision: u64) {
+        self.sync.revisions.insert(shared, revision);
+    }
+
     /// Writes a shared key over the revision this client read; a key never read stays
     /// unwritten, so defaults cannot overwrite what another device saved.
     /// While the key has a write on the wire the value waits, and a newer one replaces it.
     pub(crate) fn write_shared(&mut self, shared: Shared, data: Value) {
         let Some(&base) = self.sync.revisions.get(&shared) else {
-            log::warn!("[app] not writing {}: it was never read", shared.host_key());
+            if shared == Shared::AcpAuthMethods {
+                log::info!("[app] holding auth methods until the key is read");
+                self.sync.auth_methods_pending = true;
+                self.sync.auth_methods_gave_up = false;
+                self.read_auth_methods();
+            } else {
+                log::warn!("[app] not writing {}: it was never read", shared.host_key());
+            }
             return;
         };
         if self.sync.writing.contains(&shared) {

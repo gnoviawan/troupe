@@ -78,6 +78,7 @@ pub fn body(
                 !has_project,
             )
             .key("rail-automations")
+            .label("Open automations")
             .on_press(|s: &mut State| s.open_automations()),
         );
 
@@ -501,7 +502,8 @@ fn chats_toggle(t: &'static Tokens, project: &Project, lead: El, open: bool, hov
         .child(
             icon(glyph("ChevronRight"), 14.0)
                 .color(c.muted_foreground)
-                .rotate(if open { std::f32::consts::FRAC_PI_2 } else { 0.0 })
+                .key(format!("project-chats-chevron-{}", project.id))
+                .icon_rotation(if open { std::f32::consts::FRAC_PI_2 } else { 0.0 })
                 .a11y_hidden(),
         )
         .on_press(move |s: &mut State| s.toggle_project_chats(&id));

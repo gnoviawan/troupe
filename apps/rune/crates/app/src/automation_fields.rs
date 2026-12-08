@@ -62,7 +62,16 @@ pub(crate) fn fields_of(draft: &Draft, id: &str) -> Fields {
                 set(&mut f.a, expr);
                 set(&mut f.b, timezone);
             }
-            _ => {}
+            Trigger::Schedule {
+                schedule: Schedule::At { at },
+            } => set(
+                &mut f.a,
+                &model::automations::format::local_input(
+                    *at,
+                    crate::automations_view::offset_min(),
+                ),
+            ),
+            Trigger::Manual => {}
         }
         return f;
     }
@@ -242,6 +251,16 @@ pub fn trigger_of(kind: &str) -> Trigger {
     }
 }
 
+/// A fresh "Once" schedule: the start of this minute, plus one hour (`newSchedule('at')`).
+pub fn trigger_at(now_ms: f64) -> Trigger {
+    let now = (now_ms as i64).div_euclid(60_000) * 60_000;
+    Trigger::Schedule {
+        schedule: Schedule::At {
+            at: now + 3_600_000,
+        },
+    }
+}
+
 pub fn set_method(spec: &mut NodeSpec, to: HttpMethod) {
     if let NodeSpec::Http { method, .. } = spec {
         *method = to;
@@ -320,3 +339,72 @@ pub fn remove_pair(spec: &mut NodeSpec, index: usize) {
         _ => {}
     }
 }
+
+impl crate::State {
+    /// A choice the inspector makes at once (a method, an operator, a trigger kind, or pair add/remove).
+    pub fn automation_set_spec(&mut self, id: &str, change: impl FnOnce(&mut NodeSpec)) {
+        self.automation_commit_fields();
+        let Some(node) = self
+            .automations
+            .editor
+            .as_ref()
+            .and_then(|e| e.draft.doc.graph.node(id))
+        else {
+            return;
+        };
+        let mut spec = node.spec.clone();
+        change(&mut spec);
+        if spec != node.spec {
+            let id = id.to_owned();
+            if self.edit_apply(
+                vec![model::automations::Op::UpdateNode {
+                    id: id.clone(),
+                    label: None,
+                    spec: Some(spec),
+                }],
+                model::automations::draft::LayoutPatch::new(),
+            ) {
+                if let Some(editor) = self.automations.editor.as_mut()
+                    && editor.inspected.as_deref() == Some(id.as_str())
+                {
+                    editor.fields = fields_of(&editor.draft, &id);
+                }
+                self.sync_inspected_schema_json(&id);
+            }
+        }
+    }
+
+    pub fn automation_toggle_menu(&mut self, id: &'static str) {
+        let Some(editor) = self.automations.editor.as_mut() else {
+            return;
+        };
+        editor.menu = if editor.menu == Some(id) {
+            None
+        } else {
+            Some(id)
+        };
+    }
+
+    pub fn automation_close_menu(&mut self) {
+        if let Some(editor) = self.automations.editor.as_mut() {
+            editor.menu = None;
+        }
+    }
+
+    pub fn automation_set_trigger(&mut self, trigger: Trigger) {
+        let same = self
+            .automations
+            .editor
+            .as_ref()
+            .is_none_or(|e| e.draft.doc.trigger == trigger);
+        if !same
+            && self.edit_apply(
+                vec![model::automations::Op::SetTrigger { trigger }],
+                model::automations::draft::LayoutPatch::new(),
+            )
+        {
+            self.automation_inspect(Some(TRIGGER.to_owned()));
+        }
+    }
+}
+

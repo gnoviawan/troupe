@@ -358,6 +358,7 @@ impl State {
             Shared::Shortcuts => self.shortcuts_loaded(value),
             Shared::PinnedCommands => self.pinned_commands_loaded(value),
             Shared::AcpAgents => self.agents_loaded(value),
+            Shared::AcpAuthMethods => self.auth_methods_loaded(value, false),
         }
     }
 
@@ -372,6 +373,7 @@ impl State {
             Shared::Shortcuts => self.shortcuts_loaded(Some(value)),
             Shared::PinnedCommands => self.pinned_commands_changed(value),
             Shared::AcpAgents => self.agents_loaded(Some(value)),
+            Shared::AcpAuthMethods => self.auth_methods_loaded(Some(value), true),
         }
     }
 }

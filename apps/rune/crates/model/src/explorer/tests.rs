@@ -400,6 +400,17 @@ fn delete_on_a_row_outside_the_selection_takes_only_that_row_and_many_list_a_cou
 }
 
 #[test]
+fn a_watch_refresh_relists_the_root_and_open_folders_only() {
+    let mut x = tree();
+    let fx = step(&mut x, Event::Press("/p/src".into()));
+    assert!(fx.contains(&Effect::List("/p/src".into())));
+    step(&mut x, Event::Listed { dir: "/p/src".into(), result: Ok(vec![file("/p/src/a.rs")]) });
+    let fx = step(&mut x, Event::RefreshDirs(vec!["/p".into(), "/p/src".into(), "/p/other".into()]));
+    let lists: Vec<&str> = fx.iter().filter_map(|e| match e { Effect::List(d) => Some(d.as_str()), _ => None }).collect();
+    assert_eq!(lists, ["/p", "/p/src"]);
+}
+
+#[test]
 fn the_rename_key_renames_only_a_single_selection() {
     let mut x = open_tree();
     step(&mut x, Event::Select("/p/README.md".into()));

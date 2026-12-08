@@ -117,6 +117,13 @@ fn shift_f10_on_a_chat_row_opens_its_menu() {
     assert_eq!(rt.state.rail.chat.as_deref(), Some("chat-1"));
 }
 
+/// React names this control "Open automations" (`RailBody`); the row still reads Automations.
+#[test]
+fn the_automations_row_uses_the_react_accessible_name() {
+    let rt = with_chats(1);
+    assert_eq!(label(&rt, "rail-automations").as_deref(), Some("Open automations"));
+}
+
 #[test]
 fn the_context_menu_key_on_a_project_row_opens_its_menu() {
     let mut rt = with_chats(2);
@@ -180,4 +187,31 @@ fn the_collapsed_footer_puts_settings_in_the_bottom_corner() {
         .map(|k| rect(&rt, k)[1])
         .collect();
     assert!(ys.windows(2).all(|w| w[0] < w[1]), "top to bottom: shortcuts, themes, bug, settings: {ys:?}");
+}
+
+fn chats_chevron(rt: &Runtime<State>) -> rune::Pose {
+    rt.presented_pose("project-chats-chevron-p-a").expect("the chats chevron is drawn")
+}
+
+#[test]
+fn an_open_projects_chevron_turns_its_glyph_not_a_layer_the_web_canvas_cannot_draw() {
+    let mut rt = with_chats(3);
+    // The chevron shows while the pointer is on its row.
+    rt.update(|s, _| s.rail.hovered_project = Some("p-a".into()));
+    rt.frame(0.016);
+    assert_eq!(listed(&rt), 3, "the project's chats are open");
+    assert!(!chats_chevron(&rt).moving(), "its chevron rests pointing down");
+    assert!(chats_chevron(&rt).rotation().abs() < 1e-6, "by turning its glyph, not a layer");
+    crate::turn_motion_tests::assert_no_turned_layer(&rt);
+    let (x, y) = rt.find("project-chats-toggle-p-a").expect("the toggle");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    assert!(chats_chevron(&rt).moving(), "folding turns the chevron back over time");
+    crate::turn_motion_tests::assert_no_turned_layer(&rt);
+    for _ in 0..30 {
+        rt.frame(0.05);
+    }
+    assert!(!chats_chevron(&rt).moving(), "and it lands");
+    assert_eq!(listed(&rt), 0);
 }

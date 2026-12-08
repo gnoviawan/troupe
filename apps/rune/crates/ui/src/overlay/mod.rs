@@ -27,6 +27,7 @@
 //! ```
 
 pub mod command;
+pub mod datetime;
 pub mod dialog;
 pub mod floating;
 pub mod history;
@@ -48,6 +49,7 @@ use rune::{Align, Color, El, Side, el};
 use theme::Tokens;
 
 pub use command::{Command, CommandItem};
+pub use datetime::{DateTimeField, Minute};
 pub use dialog::{ConfirmDialog, ConfirmVariant, Dialog, DialogKind};
 pub use floating::{HoverCard, Placement, Popover, Tooltip, at_anchor, at_point};
 pub use menu::{Menu, MenuEntry, MenuItem};

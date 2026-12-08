@@ -484,6 +484,10 @@ pub struct Shown<'a> {
     pub now: f64,
     /// Pictures for image results, from the chat's image cache.
     pub images: Option<&'a crate::markdown::Images>,
+    /// The other MCP server this call ran on, when the row should use that server's icon.
+    pub mcp_server: Option<String>,
+    /// That server's resolved icon, when the host has one and it has decoded.
+    pub mcp_image: Option<rune::Image>,
 }
 
 /// The card for `tool` keyed `key`.
@@ -533,7 +537,12 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
     // turns (the runtime holds it still under reduced motion and off screen).
     let mark = match in_background {
         Some(_) => crate::Spinner::new().size(13.0).decorative().build(c.muted_foreground, false).key(format!("{key}-spinner")),
-        None => icon(glyph(tool), 13.0).color(if failed { c.destructive } else { c.muted_foreground }),
+        None => match shown.mcp_server.as_deref().and_then(|name| {
+            crate::composer::connectors::server_logo(t, name, shown.mcp_image.as_ref(), 14.0)
+        }) {
+            Some(mark) => mark,
+            None => icon(glyph(tool), 13.0).color(if failed { c.destructive } else { c.muted_foreground }),
+        },
     };
     let mut line = row().grow(1.0).min_w(0.0).min_h(28.0).gap(8.0).items_center().child(mark);
     let (words, hover, name) = if let Some(bg) = in_background {

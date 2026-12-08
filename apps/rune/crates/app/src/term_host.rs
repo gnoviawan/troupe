@@ -56,8 +56,8 @@ impl Feed {
         let cells = self.cells(id)?;
         let mut replies = Vec::new();
         if reset && let Ok(mut term) = cells.lock() {
-            let (cols, rows) = (term.cols() as u16, term.rows() as u16);
-            *term = Term::new(cols, rows);
+            let (cols, rows, scrollback) = (term.cols() as u16, term.rows() as u16, term.scrollback());
+            *term = Term::with_scrollback(cols, rows, scrollback);
         }
         for slice in bytes.chunks(16 * 1024) {
             let Ok(mut term) = cells.lock() else { return None };
@@ -180,8 +180,8 @@ mod imp {
             self.events.try_iter().collect()
         }
 
-        pub fn open(&mut self, id: &str, cols: u16, rows: u16) -> Cells {
-            open(&self.shared, id, cols, rows)
+        pub fn open(&mut self, id: &str, cols: u16, rows: u16, scrollback: usize) -> Cells {
+            open(&self.shared, id, cols, rows, scrollback)
         }
 
         pub fn forget(&mut self, id: &str) {
@@ -285,8 +285,8 @@ mod imp {
             events
         }
 
-        pub fn open(&mut self, id: &str, cols: u16, rows: u16) -> Cells {
-            open(&self.shared, id, cols, rows)
+        pub fn open(&mut self, id: &str, cols: u16, rows: u16, scrollback: usize) -> Cells {
+            open(&self.shared, id, cols, rows, scrollback)
         }
 
         pub fn forget(&mut self, id: &str) {
@@ -315,10 +315,15 @@ mod imp {
     }
 }
 
-/// The cells of terminal `id`, made at `cols` x `rows` the first time.
-fn open(shared: &Shared, id: &str, cols: u16, rows: u16) -> Cells {
+/// The cells of terminal `id`, made at `cols` x `rows` with `scrollback` lines the first time.
+/// A later open keeps the buffer the terminal already has.
+fn open(shared: &Shared, id: &str, cols: u16, rows: u16, scrollback: usize) -> Cells {
     let mut map = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    map.entry(id.to_owned()).or_insert_with(|| Arc::new(Mutex::new(Term::new(cols, rows)))).clone()
+    map.entry(id.to_owned()).or_insert_with(|| Arc::new(Mutex::new(Term::with_scrollback(cols, rows, scrollback)))).clone()
 }
+
+#[cfg(test)]
+#[path = "term_host_tests.rs"]
+mod tests;
 
 pub use imp::TermHost;

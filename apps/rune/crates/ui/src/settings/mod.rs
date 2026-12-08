@@ -113,7 +113,9 @@ pub fn setting_stacked(t: &Tokens, key: &str, label: &str, description: &str, co
         .gap(10.0)
         .items_stretch()
         .child(words)
-        .child(row().key("control").w_full().gap(8.0).items_center().child(control));
+        // `min_w(0)` lets a wrapping control stay inside the card. The default minimum is
+        // the control's content width, which is wider than a narrow card.
+        .child(row().key("control").w_full().min_w(0.0).gap(8.0).items_center().child(control));
     mark(t, key, r)
 }
 

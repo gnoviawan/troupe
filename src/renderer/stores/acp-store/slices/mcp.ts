@@ -22,6 +22,7 @@ import {
 } from '@/lib/acp-mcp-persistence'
 import { logFrontendError } from '@/lib/log-api'
 import { pendingFromRequest } from '@/lib/mcp-install-request'
+import { forgetServerInfo, rememberServerInfo } from '@/lib/mcp-server-icons'
 import { syncSharedKey } from '@/lib/shared-key-sync'
 import { randomUUID } from '@/lib/uuid'
 import { forgetAnswering, noteAnswering } from '../pending-permission-sync'
@@ -203,6 +204,7 @@ function reprobeEditedServer(
   get: Parameters<McpSliceCreator>[1],
   server: StoredMcpServer
 ): void {
+  forgetServerInfo(server.id)
   set((s) => {
     const { [server.id]: _stale, ...mcpProbeStatus } = s.mcpProbeStatus
     return {
@@ -453,6 +455,7 @@ export const createMcpSlice: McpSliceCreator = (set, get) => ({
       deletionCounts.set(id, mcpServerDeletionCount(id) + 1)
       oauthFlows.get(id)?.abort()
       oauthFlows.delete(id)
+      forgetServerInfo(id)
       set((s) => ({
         ...withoutProbeState(s, id),
         mcpOAuthConnected: omitKey(s.mcpOAuthConnected, id),
@@ -474,6 +477,9 @@ export const createMcpSlice: McpSliceCreator = (set, get) => ({
       const result: ProbeResult = await acpApi.probeMcpServer(probeConfigOf(server))
       const stale = settleStaleProbe(set, get, server, deleted)
       if (stale) return stale
+      if (result.status === 'connected') {
+        rememberServerInfo(id, (result as { serverInfo?: unknown }).serverInfo)
+      }
       set((s) => ({
         mcpProbeStatus: { ...s.mcpProbeStatus, [id]: result.status },
         mcpTools: { ...s.mcpTools, [id]: result.tools },
