@@ -30,6 +30,11 @@ pub struct EditorImages {
 }
 
 impl EditorImages {
+    /// The SVG buffer as a drawing (`SvgPreview`'s blob image).
+    pub fn raster_svg(&self, text: &str) -> Image {
+        self.cache.svg(text.as_bytes(), 512.0, 2.0)
+    }
+
     pub fn new(wake: Waker) -> Rc<Self> {
         Rc::new(EditorImages {
             cache: ImageCache::new(wake),

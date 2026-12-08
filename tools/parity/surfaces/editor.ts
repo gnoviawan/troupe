@@ -23,6 +23,17 @@ export const EDITOR: Surface[] = [
     steps: OPEN_APP
   },
   {
+    id: 'editor.svg',
+    area: 'editor',
+    title: 'SVG preview',
+    source: { journey: 'starter' },
+    steps: [
+      DASHBOARD,
+      step('b-tree', [openExplorer], see('logo.svg')),
+      step('c-preview', [click(txt('logo.svg'))], see('Preview', 'Source'))
+    ]
+  },
+  {
     id: 'editor.markdown',
     area: 'editor',
     title: 'Markdown editor',

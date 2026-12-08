@@ -28,7 +28,7 @@ use troupe_editor::highlight::Highlights;
 use troupe_editor::{Command, Selection};
 
 pub use keys::Outcome;
-pub use markdown::is_markdown;
+pub use markdown::{is_markdown, is_svg};
 pub use model::editor::html_preview::Mode as HtmlMode;
 pub use view::{LINE, PreviewHost, surface_key, view, view_with};
 pub(crate) use view::unavailable;
@@ -135,7 +135,9 @@ pub struct Pane {
     pub reveal: bool,
     /// A Markdown file: it has the toolbar's Preview / Source switch.
     pub markdown: bool,
-    /// Drawn as a document (`markdown`), not as source.
+    /// An SVG file: the same Preview / Source switch, preview by default.
+    pub svg: bool,
+    /// Drawn as a document (`markdown` or `svg`), not as source.
     pub preview: bool,
     /// An HTML file: it has the toolbar's Preview / Split / Source switch.
     pub html: bool,
@@ -162,7 +164,8 @@ impl Pane {
             page: 20,
             reveal: false,
             markdown: is_markdown(path),
-            preview: is_markdown(path),
+            svg: is_svg(path),
+            preview: is_markdown(path) || is_svg(path),
             html: model::editor::html_preview::is_html(path),
             html_mode: HtmlMode::default(),
             blocks: RefCell::new(None),
@@ -204,6 +207,8 @@ pub struct Editors {
     pub lines: BTreeMap<String, usize>,
     /// The app's picture for a Markdown image, by file path and source as written.
     pub images: Option<Images>,
+    /// The app's raster of an SVG buffer (`ImageCache::svg`).
+    pub svg: Option<std::rc::Rc<dyn Fn(&str) -> rune::Image>>,
     /// Shared Markdown outline settings (`toc-settings-store`).
     pub toc: TocSettings,
     /// The app's Save file binding, which saves the buffer before any editor key sees it.

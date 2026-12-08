@@ -95,7 +95,7 @@ impl State {
                     file_path: path.clone(),
                     cursor_position: Cursor { line: 1, col: 1 },
                     scroll_top: 0.0,
-                    view_mode: if ui::editor::is_markdown(path) { ViewMode::Preview } else { ViewMode::Code },
+                    view_mode: if ui::editor::is_markdown(path) || ui::editor::is_svg(path) { ViewMode::Preview } else { ViewMode::Code },
                     is_dirty: false,
                     draft_content: None,
                     last_modified: 0.0,
@@ -322,7 +322,7 @@ impl State {
                 continue;
             };
             let preview = self.editors.previewing(path);
-            if ui::editor::is_markdown(path) && (file.view_mode != ViewMode::Code) != preview {
+            if (ui::editor::is_markdown(path) || ui::editor::is_svg(path)) && (file.view_mode != ViewMode::Code) != preview {
                 file.view_mode = if preview { ViewMode::Preview } else { ViewMode::Code };
                 changed = true;
             }

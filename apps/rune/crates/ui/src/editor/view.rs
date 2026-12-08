@@ -114,6 +114,8 @@ pub fn view_with<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Toke
     };
     if pane.markdown {
         body = body.child(super::markdown::toolbar(t, lens, path, pane.preview, shell, editors.toc.open));
+    } else if pane.svg {
+        body = body.child(super::markdown::svg_toolbar(t, lens, path, pane.preview, shell));
     } else if pane.html {
         body = body.child(super::markdown::html_toolbar(t, lens, path, pane.html_mode, shell));
     } else {
@@ -126,7 +128,16 @@ pub fn view_with<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Toke
     let lines = doc.editor.len_lines();
     let gutter = gutter_width(lines);
     let (keyed, measured, dragged_path) = (path.to_owned(), path.to_owned(), path.to_owned());
-    let viewport = if preview { super::markdown::preview(s, get, lens, t, path) } else { code_viewport(get, lens, t, path, lines, gutter) };
+    let viewport = if pane.svg && preview {
+        let text = doc.editor.text();
+        let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+        let image = editors.svg.as_ref().map(|raster| raster(&text));
+        super::markdown::svg_preview(t, name, image.as_ref())
+    } else if preview {
+        super::markdown::preview(s, get, lens, t, path)
+    } else {
+        code_viewport(get, lens, t, path, lines, gutter)
+    };
     let mut surface = col()
         .key(surface_key(path))
         .role("textbox")

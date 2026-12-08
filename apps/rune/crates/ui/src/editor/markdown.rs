@@ -271,7 +271,7 @@ impl Editors {
     /// Shows `path` as a document (true) or as source.
     pub fn set_preview(&mut self, path: &str, preview: bool) {
         if let Some(pane) = self.panes.get_mut(path) {
-            pane.preview = preview && pane.markdown;
+            pane.preview = preview && (pane.markdown || pane.svg);
         }
     }
 
@@ -311,5 +311,47 @@ impl Editors {
 /// Whether `path` opens in the Markdown editor (`textPreviewForPath`).
 #[must_use]
 pub fn is_markdown(path: &str) -> bool {
-    path.rsplit(['/', '\\']).next().and_then(|n| n.rsplit_once('.')).is_some_and(|(stem, ext)| !stem.is_empty() && ext.eq_ignore_ascii_case("md"))
+    extension_is(path, "md")
+}
+
+/// Whether `path` opens as an SVG preview (`textPreviewForPath` kind `svg`).
+#[must_use]
+pub fn is_svg(path: &str) -> bool {
+    extension_is(path, "svg")
+}
+
+fn extension_is(path: &str, want: &str) -> bool {
+    path.rsplit(['/', '\\']).next().and_then(|n| n.rsplit_once('.')).is_some_and(|(stem, ext)| !stem.is_empty() && ext.eq_ignore_ascii_case(want))
+}
+
+/// The SVG file's preview: the drawing centered, as an `<img>` of the buffer (`SvgPreview`).
+/// Scripts in the file do not run. `image` is the raster the app made from `text`.
+pub(super) fn svg_preview(t: &'static Tokens, name: &str, image: Option<&rune::Image>) -> El {
+    let mut picture = el().key("svg-preview").role("img").label(name.to_owned());
+    if let Some(image) = image
+        && let Some([w, h]) = image.size()
+    {
+        picture = picture.size(w as f32, h as f32).pixels(image.pixels());
+    }
+    col()
+        .key("svg-preview-frame")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .fill(t.colors.background)
+        .padding(16.0)
+        .center()
+        .child(picture)
+}
+
+/// Preview / Source for an SVG, without the Markdown outline (`VIEW_MODES` `preview`, `code`).
+pub(super) fn svg_toolbar<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, preview: bool, shell: Shell) -> El {
+    let picked = path.to_owned();
+    let switch = crate::Segmented::new("View mode", &["Preview", "Source"], usize::from(!preview)).build(
+        t,
+        &format!("editor-view-mode-{path}"),
+        false,
+        move |s: &mut S, i| lens(s).set_preview(&picked, i == 0),
+    );
+    bar(t, lens, path, switch, shell, None)
 }
