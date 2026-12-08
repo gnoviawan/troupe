@@ -69,6 +69,9 @@ impl State {
             }
         };
         let found = matches!(outcome, Ok(Some(_)));
+        if let (Effect::ReadSessionPayload { session_id, .. }, Ok(Some(payload))) = (&effect, &outcome) {
+            self.cache_session_payload(session_id, payload);
+        }
         self.acp_step(Event::SessionPayloadRead(effect, outcome));
         if let Some(session_id) = opened.filter(|_| found) {
             self.follow_history(&session_id);

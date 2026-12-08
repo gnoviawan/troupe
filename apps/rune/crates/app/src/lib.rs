@@ -135,6 +135,11 @@ mod file_link;
 mod file_link_tests;
 mod viewer_host;
 mod explorer_host;
+mod host_switcher;
+mod host_switcher_view;
+mod offline_host_view;
+#[cfg(test)]
+mod host_switcher_tests;
 mod remote_hosts;
 mod remote_policy;
 mod first_run;
@@ -428,6 +433,8 @@ pub struct State {
     /// The browser-auth paste-back and device-code prompts.
     pub agent_auth: agent_auth::AgentAuthUi,
     pub(crate) remote_hosts: model::remote::SavedHosts,
+    pub(crate) offline_chats: model::remote_cache::OfflineChatCache,
+    pub host_switcher: host_switcher::HostSwitcherUi,
     pub device_security: client::device::DeviceSecurityState,
     pub(crate) remote_host: Option<model::remote::SavedHost>,
     pub(crate) remote_epoch: model::remote::ConnectivityEpoch,
@@ -483,8 +490,13 @@ pub enum Edge {
 impl Default for State {
     fn default() -> Self {
         let launch = LAUNCH.get().cloned().unwrap_or_default();
+        let mut host_switcher = host_switcher::HostSwitcherUi::default();
+        host_switcher.device_auth = launch.config.as_ref().and_then(|c| c.device.clone());
+        host_switcher.is_local_supervised = launch.config.as_ref().is_some_and(|c| c.host_local.is_some());
         State {
             remote_hosts: remote_hosts::load(),
+            offline_chats: remote_hosts::load_offline_chats(),
+            host_switcher,
             device_security: launch.device_security,
             remote_host: None,
             remote_epoch: model::remote::ConnectivityEpoch::new(
@@ -668,7 +680,36 @@ pub fn reload(state: &mut State) {
     setup(state, wake);
 }
 
+/// Drops every connection and all view state without killing host PTYs, then connects to the
+/// target host config (Rune's native equivalent of React's reload-on-switch `switchHost`).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn reload_for_host(
+    state: &mut State,
+    wake: Waker,
+    active_host_id: String,
+    is_local_supervised: bool,
+    config: Option<Config>,
+) {
+    log::info!("[app] reload for host {active_host_id}");
+    let desktop = state.host_switcher.is_desktop;
+    *state = State::default();
+    state.host_switcher.is_desktop = desktop;
+    state.host_switcher.active_host_id = active_host_id;
+    state.host_switcher.is_local_supervised = is_local_supervised;
+    state.host_switcher.device_auth = config.as_ref().and_then(|c| c.device.clone());
+    if let Some(config) = &config {
+        state.server = config.base_url.clone();
+        state.device_id = config.device_id.clone();
+    }
+    setup_with_config(state, wake, config);
+}
+
 fn setup(state: &mut State, wake: Waker) {
+    let config = LAUNCH.get().and_then(|l| l.config.clone());
+    setup_with_config(state, wake, config);
+}
+
+fn setup_with_config(state: &mut State, wake: Waker, config: Option<Config>) {
     state.waker = Some(wake.clone());
     if let Some(launch) = LAUNCH.get() {
         state.chat_route_start(&launch.hash);
@@ -685,7 +726,7 @@ fn setup(state: &mut State, wake: Waker) {
     state.viewers.waker = Some(wake.clone());
     #[cfg(target_arch = "wasm32")]
     composer_attach_web::install_drop(wake.clone());
-    if let Some(config) = LAUNCH.get().and_then(|l| l.config.clone()) {
+    if let Some(config) = config {
         // The web client asks `/health` first: a server in setup mode or one that refuses its
         // token shows a first-run screen before the link starts.
         if cfg!(target_arch = "wasm32") {

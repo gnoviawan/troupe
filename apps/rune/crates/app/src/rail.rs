@@ -207,6 +207,8 @@ impl State {
                 }
             }
             crate::theme_picker::KEY => self.picker_closed(),
+            crate::host_switcher::KEY => self.host_switcher_closed(),
+            crate::host_switcher::REMOVE_CONFIRM => self.host_remove_closed(),
             crate::keys::MENU | crate::settings_view::APP => self.keys.recording = None,
             crate::settings_view::SELECT => self.settings_ui.select = None,
             crate::project_settings::PROJECT => self.project_ui.import_request += 1,

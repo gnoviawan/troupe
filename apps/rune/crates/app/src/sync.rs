@@ -423,6 +423,7 @@ impl State {
                     self.composer.namespaces.insert(session_id, namespace);
                 }
                 self.chats.replace(list);
+                self.cache_listed_chats();
             }
             Ok(Some(Err(e))) => log::warn!("[app] unreadable chat list: {e}"),
             Ok(None) => self.chats.replace(Vec::new()),
