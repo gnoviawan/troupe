@@ -182,9 +182,15 @@ const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 
-/// Format a Unix-ms timestamp relative to `now_ms`, falling back to `Mon D, YYYY` (UTC).
+/// Format a Unix-ms timestamp relative to `now_ms`, delegating dates older than
+/// 24 hours to `format_date` (so the app can format in the local time zone /
+/// locale, matching React's `toLocaleDateString`).
 #[must_use]
-pub fn format_device_last_seen(timestamp_ms: u64, now_ms: u64) -> String {
+pub fn format_device_last_seen_with(
+    timestamp_ms: u64,
+    now_ms: u64,
+    format_date: impl FnOnce(u64) -> String,
+) -> String {
     if timestamp_ms == 0 {
         return "Unknown".to_owned();
     }
@@ -198,10 +204,21 @@ pub fn format_device_last_seen(timestamp_ms: u64, now_ms: u64) -> String {
     if diff < 86_400_000 {
         return format!("{}h ago", diff / 3_600_000);
     }
-    let days = (timestamp_ms / 86_400_000) as i64;
-    let (year, month, day) = civil_from_days(days);
-    let mon = MONTHS.get((month.saturating_sub(1)) as usize).copied().unwrap_or("Jan");
-    format!("{mon} {day}, {year}")
+    format_date(timestamp_ms)
+}
+
+/// Format a Unix-ms timestamp relative to `now_ms`, falling back to `Mon D, YYYY` (UTC).
+#[must_use]
+pub fn format_device_last_seen(timestamp_ms: u64, now_ms: u64) -> String {
+    format_device_last_seen_with(timestamp_ms, now_ms, |ms| {
+        let days = (ms / 86_400_000) as i64;
+        let (year, month, day) = civil_from_days(days);
+        let mon = MONTHS
+            .get((month.saturating_sub(1)) as usize)
+            .copied()
+            .unwrap_or("Jan");
+        format!("{mon} {day}, {year}")
+    })
 }
 
 /// Howard Hinnant's civil-from-days algorithm (UTC, Unix epoch 1970-01-01 = 0).
@@ -262,6 +279,8 @@ pub struct PairingModel {
     pub requested_access: DeviceAccess,
     pub effective_access: DeviceAccess,
     pub url: Option<String>,
+    /// The access level that minted `url`, so switching access never exposes a stale link.
+    pub url_access: Option<DeviceAccess>,
     pub expires_at_ms: Option<u64>,
     pub remaining_ms: u64,
     pub regenerating: bool,
@@ -277,6 +296,7 @@ impl std::fmt::Debug for PairingModel {
             .field("requested_access", &self.requested_access)
             .field("effective_access", &self.effective_access)
             .field("url", &self.url.as_ref().map(|_| "<redacted>"))
+            .field("url_access", &self.url_access)
             .field("expires_at_ms", &self.expires_at_ms)
             .field("remaining_ms", &self.remaining_ms)
             .field("regenerating", &self.regenerating)
@@ -294,6 +314,7 @@ impl Default for PairingModel {
             requested_access: DeviceAccess::FullControl,
             effective_access: DeviceAccess::FullControl,
             url: None,
+            url_access: None,
             expires_at_ms: None,
             remaining_ms: 0,
             regenerating: false,
@@ -323,6 +344,7 @@ impl PairingModel {
     pub fn reset(&mut self) {
         self.status = PairingStatus::Idle;
         self.url = None;
+        self.url_access = None;
         self.expires_at_ms = None;
         self.remaining_ms = 0;
         self.regenerating = false;
@@ -333,6 +355,7 @@ impl PairingModel {
     pub fn set_policy_off(&mut self) {
         self.status = PairingStatus::PolicyOff;
         self.url = None;
+        self.url_access = None;
         self.expires_at_ms = None;
         self.remaining_ms = 0;
         self.regenerating = false;
@@ -341,12 +364,20 @@ impl PairingModel {
     }
 
     /// Begin a `pairing.create` call and return the generation token used to drop stale replies.
+    ///
+    /// Switching access level clears any existing URL immediately so a stale link
+    /// minted for a different permission tier can never be shown or copied.
     pub fn begin_create(&mut self, effective_access: DeviceAccess) -> u64 {
         self.generation += 1;
+        let same_access = self.url.is_some() && self.url_access == Some(effective_access);
         self.effective_access = effective_access;
-        if self.url.is_some() {
+        if same_access {
             self.regenerating = true;
         } else {
+            self.url = None;
+            self.url_access = None;
+            self.expires_at_ms = None;
+            self.remaining_ms = 0;
             self.status = PairingStatus::Loading;
             self.regenerating = false;
         }
@@ -363,6 +394,7 @@ impl PairingModel {
         self.remaining_ms = reply.expires_at.saturating_sub(now_ms);
         self.expires_at_ms = Some(reply.expires_at);
         self.url = Some(reply.url);
+        self.url_access = Some(self.effective_access);
         self.regenerating = false;
         self.error_kind = None;
         self.error_message = None;
@@ -377,6 +409,7 @@ impl PairingModel {
         }
         let classified = classify_error(code, ErrorScope::Pairing);
         self.url = None;
+        self.url_access = None;
         self.expires_at_ms = None;
         self.remaining_ms = 0;
         self.regenerating = false;

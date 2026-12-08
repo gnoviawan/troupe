@@ -3,9 +3,9 @@
  * pairing QR/code panel, revoke confirmation dialog, and full-screen pending
  * approval / rejected gates.
  *
- * Kept under `tools/parity/surfaces/device-trust/` so `tools/parity/surfaces/index.ts`
- * retains exact inventory parity with `src/renderer/` on `dev` until the React
- * half (unit d8) merges into `dev`.
+ * Uses `journey` sources so these surfaces register in `SURFACES` and
+ * `RUNE_SHELL_SURFACES` without conflicting with `inventory.ts`'s static
+ * `src/renderer/` scan before the companion React PR (#2527) merges into `dev`.
  */
 
 import type { Surface } from '../../types'
@@ -41,7 +41,7 @@ export const DEVICE_TRUST_SURFACES: Surface[] = [
     id: 'device-trust.paired-devices',
     area: 'settings',
     title: 'Paired devices list in Settings → About',
-    source: { screen: 'settings', name: 'app:about-paired-devices' },
+    source: { journey: 'device-trust' },
     steps: [
       DASHBOARD,
       PREFERENCES,
@@ -58,7 +58,7 @@ export const DEVICE_TRUST_SURFACES: Surface[] = [
     id: 'device-trust.pairing-qr',
     area: 'settings',
     title: 'Device pairing QR and access choice',
-    source: { screen: 'settings', name: 'app:about-pairing-qr' },
+    source: { journey: 'device-trust' },
     steps: [
       DASHBOARD,
       PREFERENCES,
@@ -79,7 +79,7 @@ export const DEVICE_TRUST_SURFACES: Surface[] = [
     id: 'device-trust.revoke-confirm',
     area: 'settings',
     title: 'Revoke paired device confirm dialog',
-    source: { overlay: ['pages/app-preferences/devices-section.tsx'] },
+    source: { journey: 'device-trust' },
     blocked:
       'requires an approved paired device row in the seeded host; covered by Rune device_trust_tests.rs and React DeviceTrust.test.tsx',
     steps: []
@@ -88,7 +88,7 @@ export const DEVICE_TRUST_SURFACES: Surface[] = [
     id: 'device-trust.pending-approval',
     area: 'dialogs',
     title: 'Waiting for approval full-screen gate',
-    source: { screen: 'gate', name: 'DevicePendingScreen' },
+    source: { journey: 'device-trust' },
     blocked:
       'the seeded matrix client signs in as an already-authorized device; covered by Rune device_trust_tests.rs and React DeviceTrust.test.tsx',
     steps: []
@@ -97,7 +97,7 @@ export const DEVICE_TRUST_SURFACES: Surface[] = [
     id: 'device-trust.rejected',
     area: 'dialogs',
     title: 'This device was not approved full-screen gate',
-    source: { screen: 'gate', name: 'DeviceRejectedScreen' },
+    source: { journey: 'device-trust' },
     blocked:
       'requires an operator to reject a pending pairing request; covered by Rune device_trust_tests.rs and React DeviceTrust.test.tsx',
     steps: []

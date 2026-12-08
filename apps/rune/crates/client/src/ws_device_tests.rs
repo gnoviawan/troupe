@@ -6,7 +6,10 @@ use std::sync::Arc;
 use rune_core::machine::Attempt;
 use serde_json::{Value, json};
 
-use crate::device::{DeviceAuth, DeviceCredentialStore, MemoryDeviceStore, host_fingerprint, Pairing};
+use crate::device::{
+    DeviceAuth, DeviceCredentialStore, DeviceKeyRecord, MemoryDeviceStore, Pairing,
+    host_fingerprint,
+};
 use crate::link::Status;
 use crate::machine::{Config, Effect, Event, Machine, SocketEvent};
 use crate::ws::{Command, Output, WsClient};
@@ -394,5 +397,73 @@ fn device_pending_refusal_keeps_the_credential_shows_waiting_and_reconnects() {
     assert!(
         !out.iter().any(|output| matches!(output, Output::Status(Status::Halted { .. }))),
         "pending is not a terminal trust refusal"
+    );
+}
+
+fn other_host_record() -> DeviceKeyRecord {
+    DeviceKeyRecord {
+        private_pkcs8: "other-private-key".into(),
+        public_spki: "other-public-spki".into(),
+        host_public_spki: Some(HOST_KEY.into()),
+        credential: Some("other-host-credential".into()),
+        device_id: Some("other-device-id".into()),
+    }
+}
+
+#[test]
+fn cancel_pending_after_rejection_close_preserves_other_hosts_credentials() {
+    let mut host = paired_host();
+    host.store.save("other-host", &other_host_record());
+
+    signed_connect(&mut host, false);
+    host.reply("authenticate", success("pending"));
+    assert!(host.store.load("host").is_some());
+    assert!(host.store.load("other-host").is_some());
+
+    // Host rejects the pending device on status poll -> fatal halt closes the socket and resets auth to Idle.
+    host.now = 1.0;
+    host.step(Event::Tick);
+    let out = host.reply(
+        "get_auth_status",
+        json!({"deviceId":"registry-device","approval":"rejected","access":"full-control"}),
+    );
+    assert!(
+        out.iter().any(|o| matches!(o, Output::Status(Status::Halted { code, .. }) if code == "DEVICE_REJECTED"))
+    );
+    host.close();
+
+    // User clicks "Pair again" while auth is Idle -> must never wipe other hosts.
+    host.step(Event::Command(Command::CancelPendingDevice));
+    assert!(host.store.load("host").is_none(), "rejected host cleared");
+    assert_eq!(
+        host.store.load("other-host").and_then(|r| r.credential),
+        Some("other-host-credential".into()),
+        "unrelated host credentials must survive Pair again"
+    );
+}
+
+#[test]
+fn cancel_pending_during_disconnect_gap_clears_only_pending_host() {
+    let mut host = paired_host();
+    host.store.save("other-host", &other_host_record());
+
+    signed_connect(&mut host, false);
+    host.reply("authenticate", success("pending"));
+    assert!(host.store.load("host").is_some());
+    assert!(host.store.load("other-host").is_some());
+
+    // Socket drops while waiting for approval -> reset_auth transitions auth to Idle.
+    host.close();
+
+    // User clicks "Cancel" during the reconnect gap -> clears only the pending host.
+    host.step(Event::Command(Command::CancelPendingDevice));
+    assert!(
+        host.store.load("host").is_none(),
+        "pending host credential cleared even after socket close"
+    );
+    assert_eq!(
+        host.store.load("other-host").and_then(|r| r.credential),
+        Some("other-host-credential".into()),
+        "unrelated host credentials must survive Cancel"
     );
 }

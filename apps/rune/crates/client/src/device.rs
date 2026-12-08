@@ -382,13 +382,9 @@ impl DeviceAuth {
         }
     }
 
-    /// Forget every cached host credential and any pending pairing secret.
-    pub fn clear_all(&self) {
-        let keys: Vec<String> = self.records().keys().cloned().collect();
-        for host_id in keys {
-            self.inner.store.clear(&host_id);
-        }
-        self.records().clear();
+    /// Forget any in-memory one-time pairing secret without touching stored
+    /// credentials for any host.
+    pub fn clear_pending_pairing(&self) {
         *self
             .inner
             .pairing

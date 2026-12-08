@@ -140,4 +140,65 @@ fn formats_last_seen_buckets() {
     assert_eq!(format_device_last_seen(now - 5 * 60_000, now), "5m ago");
     assert_eq!(format_device_last_seen(now - 3 * 3_600_000, now), "3h ago");
     assert_eq!(format_device_last_seen(1_700_000_000_000, 1_700_200_000_000), "Nov 14, 2023");
+    assert_eq!(
+        format_device_last_seen_with(1_700_000_000_000, 1_700_200_000_000, |_| "Local Date".into()),
+        "Local Date"
+    );
+}
+
+#[test]
+fn switching_pairing_access_clears_previous_url_immediately() {
+    let mut model = PairingModel::default();
+    let gen1 = model.begin_create(DeviceAccess::FullControl);
+    assert!(model.apply_reply(
+        gen1,
+        PairingCreateReply {
+            url: "https://host.example/#pair=full-secret".into(),
+            expires_at: 200_000,
+        },
+        100_000,
+    ));
+    assert_eq!(model.status, PairingStatus::Ready);
+    assert_eq!(model.url_access, Some(DeviceAccess::FullControl));
+
+    // Same-access regeneration preserves the matching-access URL while refreshing.
+    let gen2 = model.begin_create(DeviceAccess::FullControl);
+    assert!(model.regenerating);
+    assert_eq!(model.status, PairingStatus::Ready);
+    assert_eq!(model.url_access, Some(DeviceAccess::FullControl));
+    assert!(model.url.is_some());
+
+    // Downgrading to ViewOnly clears the stale FullControl URL immediately.
+    let gen3 = model.begin_create(DeviceAccess::ViewOnly);
+    assert_ne!(gen3, gen2);
+    assert_eq!(model.status, PairingStatus::Loading);
+    assert!(!model.regenerating);
+    assert!(model.url.is_none());
+    assert!(model.url_access.is_none());
+    assert!(model.expires_at_ms.is_none());
+    assert_eq!(model.remaining_ms, 0);
+
+    // A stale FullControl reply from gen2 is rejected.
+    assert!(!model.apply_reply(
+        gen2,
+        PairingCreateReply {
+            url: "https://host.example/#pair=stale-full".into(),
+            expires_at: 300_000,
+        },
+        110_000,
+    ));
+    assert!(model.url.is_none());
+
+    // The matching ViewOnly reply populates url and url_access.
+    assert!(model.apply_reply(
+        gen3,
+        PairingCreateReply {
+            url: "https://host.example/#pair=view-secret".into(),
+            expires_at: 300_000,
+        },
+        110_000,
+    ));
+    assert_eq!(model.status, PairingStatus::Ready);
+    assert_eq!(model.url_access, Some(DeviceAccess::ViewOnly));
+    assert_eq!(model.url.as_deref(), Some("https://host.example/#pair=view-secret"));
 }

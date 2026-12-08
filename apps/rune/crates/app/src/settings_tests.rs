@@ -75,6 +75,20 @@ fn reset_waits_for_the_confirm_and_keeps_the_profiles() {
     write_reply(&mut rt, json!({ "revision": 4, "merged": false }));
     open(&mut rt);
     tap(&mut rt, "page-about");
+    // About includes Paired devices and Logs above Reset; scroll to the Reset card at 1280x800.
+    let viewport = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("settings-page-scroll") && !e.exiting)
+        .expect("settings-page-scroll");
+    let (sx, sy) = (
+        viewport.rect[0] + viewport.rect[2] / 2.0,
+        viewport.rect[1] + 40.0,
+    );
+    rt.wheel(sx, sy, -800.0);
+    for _ in 0..30 {
+        rt.frame(0.016);
+    }
     let before = written(&rt).len();
     tap(&mut rt, "reset-settings");
     assert_eq!(rt.state.overlays.top(), Some(RESET_ALL));

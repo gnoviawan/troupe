@@ -7,7 +7,8 @@
 
 use model::device_trust::{
     DeviceDisplayState, DeviceTrustErrorKind, PairingStatus, copy, device_display_state,
-    format_device_access, format_device_last_seen, format_device_state, format_pairing_countdown,
+    format_device_access, format_device_last_seen_with, format_device_state,
+    format_pairing_countdown,
 };
 use rune::{El, col, el, icon, row, text, text_input};
 use theme::Tokens;
@@ -190,7 +191,10 @@ pub(crate) fn pairing_panel(s: &State, t: &'static Tokens, phone: bool) -> El {
         return box_el;
     }
 
-    if pairing.status != PairingStatus::Ready || pairing.url.is_none() {
+    if pairing.status != PairingStatus::Ready
+        || pairing.url.is_none()
+        || pairing.url_access != Some(pairing.effective_access)
+    {
         return col()
             .key("device-trust-pairing-loading")
             .w_full()
@@ -398,7 +402,9 @@ fn device_row(s: &State, t: &'static Tokens, device: &DevicePublic, now_ms: u64)
         "{} · {} · Last seen {}",
         device.platform,
         format_device_access(device.access),
-        format_device_last_seen(device.last_seen, now_ms)
+        format_device_last_seen_with(device.last_seen, now_ms, |ms| {
+            crate::ids::short_date_with_year(ms as f64)
+        })
     );
     let mut details = col()
         .grow(1.0)
@@ -450,6 +456,7 @@ fn device_row(s: &State, t: &'static Tokens, device: &DevicePublic, now_ms: u64)
                 .get(&device.id)
                 .unwrap_or(&empty_edit);
             let dev_id = device.id.clone();
+            let dev_id_change = device.id.clone();
             text_input(edit, mono(12.0, 400.0, 16.0))
                 .single_line()
                 .key(format!("device-manual-code-{}", device.id))
@@ -464,6 +471,7 @@ fn device_row(s: &State, t: &'static Tokens, device: &DevicePublic, now_ms: u64)
                 .border(1.0, c.input)
                 .disabled(is_busy)
                 .on_edit(move |s: &mut State| s.manual_code_edit(&dev_id))
+                .on_input_change(move |s: &mut State, _| s.sanitize_manual_code(&dev_id_change))
         };
         details = details.child(row().pt(4.0).items_center().gap(8.0).child(code_control));
     }
@@ -683,13 +691,29 @@ pub(crate) fn revoke_confirm(s: &State, t: &'static Tokens, layer: &mut Vec<El>)
         .busy_device_id
         .as_deref()
         .is_some_and(|busy| busy == target.id);
-    ConfirmDialog::new(REVOKE_CONFIRM, title, message)
+    let dialog_error = s
+        .device_trust
+        .list
+        .action_error
+        .as_ref()
+        .and_then(|(id, msg)| (id == &target.id).then_some(*msg));
+    let mut dialog = ConfirmDialog::new(REVOKE_CONFIRM, title, message)
         .variant(ConfirmVariant::Danger)
         .confirm_label(confirm_label)
         .cancel_label("Cancel")
         .loading(loading)
         .open(s.overlays.is_open(REVOKE_CONFIRM))
         .on_cancel(|s: &mut State| s.cancel_revoke_device())
-        .on_confirm(|s: &mut State| s.confirm_revoke_device())
-        .build(t, layer);
+        .on_confirm(|s: &mut State| s.confirm_revoke_device());
+    if let Some(err_msg) = dialog_error {
+        dialog = dialog.extra(
+            text(err_msg)
+                .key("device-revoke-dialog-error")
+                .role("alert")
+                .font(sans(12.0, 400.0, 16.0))
+                .color(t.colors.destructive)
+                .wrap(),
+        );
+    }
+    dialog.build(t, layer);
 }

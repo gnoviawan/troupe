@@ -256,6 +256,10 @@ pub struct WsClient {
     watches: BTreeMap<WatchKey, WatchSync>,
     ledger: Ledger<WsRequestType>,
     auth: AuthState,
+    /// Host id of the active/last pending or rejected device-auth attempt so
+    /// `Command::CancelPendingDevice` stays scoped to this host even after the
+    /// socket closes and `auth` resets to `Idle`.
+    pending_device_host: Option<String>,
 }
 
 impl Machine for WsClient {
@@ -311,6 +315,7 @@ impl WsClient {
             sessions: BTreeMap::new(),
             watches: BTreeMap::new(),
             auth: AuthState::Idle,
+            pending_device_host: None,
         }
     }
 
@@ -429,6 +434,7 @@ impl WsClient {
         if payload.get("deviceId").is_none() {
             payload["deviceId"] = json!(self.config.device_id);
         }
+        self.pending_device_host = Some(challenge.host_id.clone());
         self.auth = AuthState::Device {
             socket,
             challenge,
@@ -628,12 +634,18 @@ impl WsClient {
             }
             Command::CancelPendingDevice => {
                 if let Some(device) = &self.config.device {
-                    match &self.auth {
-                        AuthState::WaitingApproval { host_id, .. } => device.clear_host(host_id),
-                        AuthState::Device { challenge, .. } => device.clear_host(&challenge.host_id),
-                        _ => device.clear_all(),
+                    let target_host = match &self.auth {
+                        AuthState::WaitingApproval { host_id, .. } => Some(host_id.clone()),
+                        AuthState::Device { challenge, .. } => Some(challenge.host_id.clone()),
+                        _ => self.pending_device_host.clone(),
+                    };
+                    if let Some(host_id) = target_host {
+                        device.clear_host(&host_id);
+                    } else {
+                        device.clear_pending_pairing();
                     }
                 }
+                self.pending_device_host = None;
                 self.auth = AuthState::Idle;
                 self.link_step(LinkEvent::Stop, now, fx);
             }
@@ -930,6 +942,7 @@ impl WsClient {
                 .filter(|code| !code.is_empty())
                 .map(str::to_owned);
             let next_poll = now + DEVICE_APPROVAL_POLL_S;
+            self.pending_device_host = Some(challenge.host_id.clone());
             self.auth = AuthState::WaitingApproval {
                 socket,
                 host_id: challenge.host_id,
@@ -960,6 +973,7 @@ impl WsClient {
         let mut up = Effects::none();
         self.link_step(LinkEvent::AuthOk(socket), now, &mut up);
         if self.link.live() == Some(socket) {
+            self.pending_device_host = None;
             fx.push(Effect::Output(Output::Authenticated(reply)));
         } else {
             self.history = before;

@@ -152,8 +152,13 @@ impl State {
 
     /// Switch the pairing panel between View only and Full control and mint a fresh code.
     pub(crate) fn set_device_pairing_access(&mut self, access: DeviceAccess) {
+        let changed = self.device_trust.pairing.requested_access != access;
         self.device_trust.pairing.requested_access = access;
-        self.device_trust.copied_until = None;
+        if changed {
+            self.device_trust.qr = None;
+            self.device_trust.copy_url = None;
+            self.device_trust.copied_until = None;
+        }
         if self.device_trust.pairing_open {
             self.start_device_pairing();
         }
@@ -164,6 +169,8 @@ impl State {
         if self.device_trust_secure_context_required() {
             self.device_trust.pairing.reset();
             self.device_trust.qr = None;
+            self.device_trust.copy_url = None;
+            self.device_trust.copied_until = None;
             log::info!("[device-trust] pairing blocked: secure context required");
             return;
         }
@@ -171,6 +178,8 @@ impl State {
         if policy.as_deref() == Some("off") {
             self.device_trust.pairing.set_policy_off();
             self.device_trust.qr = None;
+            self.device_trust.copy_url = None;
+            self.device_trust.copied_until = None;
             return;
         }
         let can_full = self.device_trust_can_full_control();
@@ -179,6 +188,11 @@ impl State {
             .pairing
             .resolve_access(can_full, policy.as_deref());
         let generation = self.device_trust.pairing.begin_create(access);
+        if self.device_trust.pairing.url.is_none() {
+            self.device_trust.qr = None;
+            self.device_trust.copy_url = None;
+            self.device_trust.copied_until = None;
+        }
         self.send_device_trust(DeviceTrustCall::PairingCreate { generation }, move |call| {
             pairing_create_command(call, access)
         });
@@ -186,6 +200,11 @@ impl State {
 
     /// Queue the active pairing URL for clipboard copy on the next tick.
     pub(crate) fn copy_pairing_link(&mut self) {
+        if self.device_trust.pairing.status != PairingStatus::Ready
+            || self.device_trust.pairing.url_access != Some(self.device_trust.pairing.effective_access)
+        {
+            return;
+        }
         let Some(url) = self.device_trust.pairing.url.clone() else {
             return;
         };
@@ -227,6 +246,16 @@ impl State {
             .or_insert_with(|| TextEdit::new(""))
     }
 
+    /// Keep a manual approval code input constrained to digits and at most 6 characters.
+    pub(crate) fn sanitize_manual_code(&mut self, device_id: &str) {
+        if let Some(edit) = self.device_trust.manual_codes.get_mut(device_id) {
+            let cleaned = sanitize_digits(&edit.text);
+            if edit.text != cleaned {
+                *edit = TextEdit::new(cleaned);
+            }
+        }
+    }
+
     /// Approve a pending device once a 6-digit comparison code is present.
     pub(crate) fn approve_device(&mut self, device_id: &str, access: DeviceAccess) {
         let code = self.effective_approval_code(device_id);
@@ -251,12 +280,18 @@ impl State {
 
     /// Stage an approved device for revoke confirmation — never sends `devices.revoke` directly.
     pub(crate) fn request_revoke_device(&mut self, device: DevicePublic) {
+        self.device_trust.list.action_error = None;
         self.device_trust.revoke_target = Some(device);
         self.overlays.open(REVOKE_CONFIRM);
     }
 
-    /// Dismiss the revoke confirmation dialog without revoking.
+    /// Dismiss the revoke confirmation dialog without revoking (ignored while in flight).
     pub(crate) fn cancel_revoke_device(&mut self) {
+        if let Some(target) = &self.device_trust.revoke_target
+            && self.device_trust.list.busy_device_id.as_deref() == Some(target.id.as_str())
+        {
+            return;
+        }
         self.device_trust.revoke_target = None;
         self.close(REVOKE_CONFIRM);
     }

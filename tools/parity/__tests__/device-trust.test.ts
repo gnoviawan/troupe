@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { RUNE_SHELL_SURFACES } from '../drivers/rune-apps'
+import { SURFACES } from '../surfaces'
 import { DEVICE_TRUST_COPY_PARITY, DEVICE_TRUST_SURFACES } from '../surfaces/device-trust'
 import { AREA_WEIGHTS } from '../weights'
 
@@ -29,8 +30,14 @@ test('device-trust parity surfaces have unique ids, weighted areas, and driven o
   }
 })
 
-test('settings.app-about is enabled in RUNE_SHELL_SURFACES for paired devices parity', () => {
+test('device-trust surfaces are registered in SURFACES and RUNE_SHELL_SURFACES', () => {
+  const registeredIds = new Set(SURFACES.map((surface) => surface.id))
+  for (const surface of DEVICE_TRUST_SURFACES) {
+    expect(registeredIds.has(surface.id), surface.id).toBe(true)
+  }
   expect(RUNE_SHELL_SURFACES.has('settings.app-about')).toBe(true)
+  expect(RUNE_SHELL_SURFACES.has('device-trust.paired-devices')).toBe(true)
+  expect(RUNE_SHELL_SURFACES.has('device-trust.pairing-qr')).toBe(true)
 })
 
 test('every literal copy string in DEVICE_TRUST_COPY_PARITY matches Rune model::device_trust::copy', () => {

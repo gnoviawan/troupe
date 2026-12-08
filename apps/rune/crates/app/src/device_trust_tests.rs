@@ -561,3 +561,115 @@ fn manual_six_digit_code_enables_approve_when_no_live_event_was_received() {
         })
     );
 }
+
+#[test]
+fn switching_pairing_access_clears_old_qr_and_blocks_copying_stale_link() {
+    let mut rt = desktop_about();
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    let (list_call, _) = last_call_of(&rt, WsRequestType::DevicesList).unwrap();
+    reply_ok(&mut rt, list_call, json!([]));
+
+    tap(&mut rt, "device-trust-pair-toggle");
+    let (call1, _) = last_call_of(&rt, WsRequestType::PairingCreate).unwrap();
+    let now_ms = 1_700_000_000_000_u64;
+    reply_ok(
+        &mut rt,
+        call1,
+        json!({
+            "url": "https://troupe.example/#pair=full-control-secret&host=host-1&key=fp-1",
+            "expiresAt": now_ms + 120_000,
+        }),
+    );
+    assert!(present(&rt, "device-trust-pairing-qr"));
+    assert!(present(&rt, "device-trust-pairing-copy"));
+
+    // Downgrade from Full control -> View only: old QR and Copy link must vanish immediately.
+    tap(&mut rt, "device-trust-access-view-only");
+    let (call2, payload2) = last_call_of(&rt, WsRequestType::PairingCreate).unwrap();
+    assert_ne!(call2, call1);
+    assert_eq!(payload2, json!({ "access": "view-only" }));
+    assert!(!present(&rt, "device-trust-pairing-qr"), "stale full-control QR must not stay visible");
+    assert!(!present(&rt, "device-trust-pairing-copy"), "stale full-control copy button must not stay enabled");
+    assert!(present(&rt, "device-trust-pairing-loading"));
+    assert!(rt.state.device_trust.qr.is_none());
+    assert!(rt.state.device_trust.pairing.url.is_none());
+
+    // Attempting to copy while the View-only code is in flight must never copy the stale link.
+    rt.update_if(|s, tx| {
+        s.copy_pairing_link();
+        s.device_trust_tick(1.0, tx);
+        true
+    });
+    assert!(clipboard.text().is_none(), "stale full-control URL must never be copied");
+
+    // Once View-only reply lands, QR and Copy link appear for the new view-only URL.
+    reply_ok(
+        &mut rt,
+        call2,
+        json!({
+            "url": "https://troupe.example/#pair=view-only-secret&host=host-1&key=fp-1",
+            "expiresAt": now_ms + 120_000,
+        }),
+    );
+    assert!(present(&rt, "device-trust-pairing-qr"));
+    tap(&mut rt, "device-trust-pairing-copy");
+    rt.update_if(|s, tx| {
+        s.device_trust_tick(2.0, tx);
+        true
+    });
+    assert_eq!(
+        clipboard.text().as_deref().map(String::as_str),
+        Some("https://troupe.example/#pair=view-only-secret&host=host-1&key=fp-1")
+    );
+}
+
+#[test]
+fn failed_revoke_keeps_confirm_dialog_open_and_shows_visible_error_copy() {
+    let mut rt = desktop_about();
+    let now_ms = 1_700_000_000_000_u64;
+    let (list_call, _) = last_call_of(&rt, WsRequestType::DevicesList).unwrap();
+    reply_ok(
+        &mut rt,
+        list_call,
+        json!([
+            {
+                "id": "dev-other",
+                "name": "Desk Linux",
+                "platform": "Linux",
+                "firstSeen": now_ms - 600_000,
+                "lastSeen": now_ms - 180_000,
+                "access": "view-only",
+                "approval": "approved",
+                "revoked": false
+            }
+        ]),
+    );
+
+    tap(&mut rt, "device-revoke-dev-other");
+    assert!(rt.state.overlays.is_open(REVOKE_CONFIRM));
+    assert!(!present(&rt, "device-revoke-dialog-error"));
+
+    // Forbidden error keeps dialog open and renders exact React/Rune error copy inside the modal.
+    tap(&mut rt, "confirm");
+    let (revoke_call1, _) = last_call_of(&rt, WsRequestType::DevicesRevoke).unwrap();
+    reply_err(&mut rt, revoke_call1, "DEVICE_MANAGEMENT_FORBIDDEN", "nope");
+    assert!(rt.state.overlays.is_open(REVOKE_CONFIRM));
+    assert!(present(&rt, "device-revoke-dialog-error"));
+    assert!(shows(&rt, "This device isn't allowed to manage paired devices."));
+
+    // Generic error updates the visible error inside the open confirm dialog.
+    tap(&mut rt, "confirm");
+    let (revoke_call2, _) = last_call_of(&rt, WsRequestType::DevicesRevoke).unwrap();
+    assert_ne!(revoke_call2, revoke_call1);
+    reply_err(&mut rt, revoke_call2, "INTERNAL", "boom");
+    assert!(rt.state.overlays.is_open(REVOKE_CONFIRM));
+    assert!(present(&rt, "device-revoke-dialog-error"));
+    assert!(shows(&rt, "Could not update device trust. Try again."));
+
+    // A successful retry closes the dialog.
+    tap(&mut rt, "confirm");
+    let (revoke_call3, _) = last_call_of(&rt, WsRequestType::DevicesRevoke).unwrap();
+    reply_ok(&mut rt, revoke_call3, json!({ "deviceId": "dev-other", "revoked": true }));
+    assert!(!rt.state.overlays.is_open(REVOKE_CONFIRM));
+}

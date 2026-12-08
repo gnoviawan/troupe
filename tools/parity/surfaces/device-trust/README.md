@@ -10,11 +10,12 @@ Defines the Rune ↔ React parity surfaces for device trust:
 
 ## Parity checklist & matrix alignment
 
-- `settings.app-about` (where `Paired devices` mounts in both React and Rune) is already registered in `RUNE_SHELL_SURFACES` (`tools/parity/drivers/rune-apps.ts`).
-- `DEVICE_TRUST_SURFACES` lives under `tools/parity/surfaces/device-trust/index.ts` and is validated by `tools/parity/__tests__/device-trust.test.ts` against `apps/rune/crates/model/src/device_trust.rs` without altering `tools/parity/surfaces/index.ts` before unit d8 (React) merges into `dev`.
-- Once d8 merges into `dev`, run the live visual matrix for both default and administrator-off policies:
+- `settings.app-about`, `device-trust.paired-devices`, and `device-trust.pairing-qr` are registered in `SURFACES` (`tools/parity/surfaces/index.ts`) and `RUNE_SHELL_SURFACES` (`tools/parity/drivers/rune-apps.ts`).
+- `DEVICE_TRUST_SURFACES` lives under `tools/parity/surfaces/device-trust/index.ts` and is validated by `tools/parity/__tests__/device-trust.test.ts` (including literal copy parity against `apps/rune/crates/model/src/device_trust.rs`) and `tools/parity/__tests__/surfaces.test.ts`.
+- Run the live visual matrix (writing `pair.png` frames next to each step):
 
 ```sh
 bun run parity:matrix --only settings.app-about --client rune-web --against react
-TROUPE_REMOTE_POLICY=off bun run parity:matrix --only settings.app-about --client rune-web --against react
+bun run parity:matrix --only device-trust.paired-devices --client rune-web --against react
+TROUPE_REMOTE_POLICY=off bun run parity:matrix --only device-trust.paired-devices --client rune-web --against react
 ```
