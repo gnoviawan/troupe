@@ -32,7 +32,6 @@ function ServerQrPopoverInner(): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const tunnel = useTunnelAddress(open)
   const [config, setConfig] = useState<ServerSetupAnswers | null>(null)
-  const [lanHost, setLanHost] = useState<string | undefined>(undefined)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
@@ -51,7 +50,6 @@ function ServerQrPopoverInner(): React.JSX.Element {
         if (cancelled) return
         if (res.success) {
           setConfig(res.data.config)
-          setLanHost(res.data.lanHost)
           setLoading(false)
         } else {
           void logFrontendError({
@@ -101,13 +99,11 @@ function ServerQrPopoverInner(): React.JSX.Element {
           <div>
             <h4 className="font-medium text-sm text-foreground">Connect another device</h4>
             <p className="text-xs text-muted-foreground mt-1">
-              Scan the QR code to open this Troupe server on a phone or tablet.
+              Scan the QR code to pair a phone or tablet with this Troupe server.
             </p>
           </div>
           <ServerQrPanel
-            shareUrl={tunnel.shareUrl}
-            config={config}
-            lanHost={lanHost}
+            enabled={open}
             loading={loading || (tunnel.loading && !tunnel.error)}
             error={error ?? tunnel.error}
             onRetry={() => {

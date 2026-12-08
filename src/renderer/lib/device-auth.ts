@@ -109,6 +109,18 @@ export class DeviceAuth {
     return !!this.record?.credential
   }
 
+  get deviceId(): string | null {
+    return this.record?.deviceId ?? null
+  }
+
+  async forgetPending(): Promise<void> {
+    if (this.hostId) {
+      await clearDeviceCredential(this.hostId)
+    }
+    this.record = undefined
+    this.pairing = null
+  }
+
   async refused(code: string): Promise<void> {
     const kind = deviceRefusalKind(code)
     if ((kind === 'revoked' || kind === 'rejected' || kind === 're-pair') && this.hostId) {

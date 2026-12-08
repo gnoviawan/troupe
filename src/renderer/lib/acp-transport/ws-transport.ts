@@ -35,7 +35,16 @@ import type {
   CodexAccountUsage,
   RemovedCodexAccount
 } from '@shared/types/codex-accounts.types'
-import type { AuthHost, Route } from '@shared/types/generated/protocol'
+import type {
+  AuthHost,
+  DeviceAccess,
+  DevicePublic,
+  DevicesListReply,
+  DevicesRejectReply,
+  DevicesRevokeReply,
+  PairingCreateReply,
+  Route
+} from '@shared/types/generated/protocol'
 import type {
   McpCatalogIconPayload,
   McpCatalogPage,
@@ -459,6 +468,7 @@ export class WsAcpTransport implements AcpTransport {
   private readonly savedHostProvider: SavedHostProvider
   private readonly routeProbe?: RouteProbe<WebSocket>
   private readonly deviceAuth = new DeviceAuth()
+  private authenticatedDeviceId: string | null = null
   private deviceChallenge: DeviceChallenge | null = null
   private deviceChallengePin: { hostId: string; publicSpki: string } | null = null
   private deviceChallengeFailure: Error | null = null
@@ -2094,6 +2104,40 @@ export class WsAcpTransport implements AcpTransport {
     return reply.status
   }
 
+  async createPairing(access: DeviceAccess): Promise<PairingCreateReply> {
+    return this.request<PairingCreateReply>('pairing.create', { access })
+  }
+
+  async listDevices(): Promise<DevicesListReply> {
+    return this.request<DevicesListReply>('devices.list', {})
+  }
+
+  async approveDevice(
+    deviceId: string,
+    approvalCode: string,
+    access: DeviceAccess
+  ): Promise<DevicePublic> {
+    return this.request<DevicePublic>('devices.approve', { deviceId, approvalCode, access })
+  }
+
+  async rejectDevice(deviceId: string): Promise<DevicesRejectReply> {
+    return this.request<DevicesRejectReply>('devices.reject', { deviceId })
+  }
+
+  async revokeDevice(deviceId: string): Promise<DevicesRevokeReply> {
+    return this.request<DevicesRevokeReply>('devices.revoke', { deviceId })
+  }
+
+  getAuthenticatedDeviceId(): string | null {
+    return this.authenticatedDeviceId ?? this.deviceAuth.deviceId
+  }
+
+  async cancelPendingDevice(): Promise<void> {
+    await this.deviceAuth.forgetPending()
+    this.authenticatedDeviceId = null
+    this.haltTokenReconnect('DevicePendingCancelled')
+  }
+
   // --- Internals -----------------------------------------------------------
 
   private resolveSavedHost(): SavedHost | null | Promise<SavedHost | null> {
@@ -3473,9 +3517,13 @@ export class WsAcpTransport implements AcpTransport {
 
   /** Post-authentication setup shared by the origin socket and an adopted route winner. */
   private finishAuthenticatedHandshake(auth: {
+    device?: { id?: unknown }
     historyMode?: HistoryMode
     runtimePolicy?: AcpRuntimePolicy
   }): void {
+    if (typeof auth.device?.id === 'string' && auth.device.id.length > 0) {
+      this.authenticatedDeviceId = auth.device.id
+    }
     if (this.deviceAuth.hasCredential) flagDeviceAuthenticated()
     this.noteAuthenticatedHost(auth)
     this.negotiatedHistoryMode = auth?.historyMode ?? 'live_only'
@@ -3511,8 +3559,17 @@ export class WsAcpTransport implements AcpTransport {
   }
 
   private async handleEvent(evt: WsEvent): Promise<void> {
-    if ((evt.type as string) === 'authChallenge') return
-    if ((evt.type as string) === 'routes.changed') {
+    const eventType = evt.type as string
+    if (eventType === 'authChallenge') return
+    if (
+      eventType === 'device.paired' ||
+      eventType === 'device.approved' ||
+      eventType === 'device.revoked'
+    ) {
+      this.emitLocal(eventType, evt.payload)
+      return
+    }
+    if (eventType === 'routes.changed') {
       const host = this.activeSavedHost
       const routes = (evt.payload as { routes?: unknown } | undefined)?.routes
       if (host && Array.isArray(routes)) {

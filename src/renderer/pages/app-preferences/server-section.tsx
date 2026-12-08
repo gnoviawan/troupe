@@ -55,7 +55,6 @@ export function ServerSection(): React.JSX.Element | null {
 
 function ServerSectionInner(): React.JSX.Element {
   const [config, setConfig] = useState<ServerSetupAnswers | null>(null)
-  const [lanHost, setLanHost] = useState<string | undefined>(undefined)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
@@ -80,7 +79,6 @@ function ServerSectionInner(): React.JSX.Element {
         if (cancelled) return
         if (res.success) {
           setConfig(res.data.config)
-          setLanHost(res.data.lanHost)
           setLoading(false)
         } else {
           void logFrontendError({
@@ -132,9 +130,6 @@ function ServerSectionInner(): React.JSX.Element {
           </p>
           <div id={rowId('server-qr')} className={cn('scroll-mt-4 px-4 py-3', SETTINGS_CARD_CLASS)}>
             <ServerQrPanel
-              shareUrl={tunnel.shareUrl}
-              config={config}
-              lanHost={lanHost}
               allowWrites={allowWrites}
               remotePolicy={remotePolicy === 'unresolved' ? 'off' : remotePolicy}
             />
