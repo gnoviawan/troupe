@@ -517,7 +517,9 @@ fn issues(t: &Tokens, detail: &Detail) -> El {
                     line.child(
                         text(issue.message.clone())
                             .font(TEXT_XS)
-                            .color(c.destructive),
+                            .color(c.destructive)
+                            .wrap()
+                            .shrink(),
                     ),
                 )
         }))

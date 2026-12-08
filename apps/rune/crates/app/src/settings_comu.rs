@@ -212,7 +212,14 @@ pub fn app_page(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
                 .build(t)
                 .key(key.to_owned())
         };
-        let mut actions = row().key("permission-actions").gap(8.0).flex_wrap().items_center();
+        let mut actions = row()
+            .key("permission-actions")
+            .w_full()
+            .min_w(0.0)
+            .shrink()
+            .gap(8.0)
+            .flex_wrap()
+            .items_center();
         if let Some(p) = status.filter(|p| p.platform == "macos") {
             if !p.accessibility_granted {
                 let b = button("Grant Accessibility", "grant-accessibility", ButtonVariant::Secondary, "ShieldCheck");

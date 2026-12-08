@@ -101,10 +101,20 @@ fn blank_comments_and_strings(src: &str) -> String {
         }
         if b[i] == b'/' && b.get(i + 1) == Some(&b'*') {
             i += 2;
-            while i + 1 < b.len() && !(b[i] == b'*' && b[i + 1] == b'/') {
+            let mut depth = 1;
+            while i + 1 < b.len() && depth > 0 {
+                if b[i] == b'/' && b[i + 1] == b'*' {
+                    depth += 1;
+                    i += 2;
+                    continue;
+                }
+                if b[i] == b'*' && b[i + 1] == b'/' {
+                    depth -= 1;
+                    i += 2;
+                    continue;
+                }
                 i += 1;
             }
-            i = (i + 2).min(b.len());
             continue;
         }
         if is_string_start(b, i) {
@@ -132,6 +142,13 @@ fn char_end(b: &[u8], start: usize) -> usize {
                 i += 1;
             }
             i = (i + 1).min(b.len());
+        } else if b.get(i) == Some(&b'x') {
+            i += 1;
+            let mut n = 0;
+            while n < 2 && i < b.len() && b[i].is_ascii_hexdigit() {
+                i += 1;
+                n += 1;
+            }
         } else if i < b.len() {
             i += 1;
         }
@@ -238,12 +255,15 @@ fn the_scanner_ignores_text_wrap_and_nested_calls() {
         // row().wrap()
         text("only").wrap()
         let note = "row().wrap()";
+        /* outer /* inner */ row().wrap() */
+        row().child(text(format!("{}", '\x61'))).wrap()
+        row().child('\n').wrap()
     "#;
     let lines: Vec<usize> = row_wrap_offsets(src)
         .into_iter()
         .map(|o| line_of(src, o))
         .collect();
-    assert_eq!(lines, vec![2], "{lines:?}");
+    assert_eq!(lines, vec![2, 11, 12], "{lines:?}");
 }
 
 /// Production views. `automation_inspector.rs` still has one `row().wrap()`; PR #2556
@@ -352,6 +372,80 @@ fn wrap_leaves_a_row_on_one_line_and_flex_wrap_breaks_it() {
             "a wrapped chip stays inside the row: chip {r:?} line {line:?}"
         );
     }
+}
+
+/// A narrow control row must give the actions row a bounded width. `flex_wrap` then
+/// breaks the buttons. Without `min_w(0)` the row stays as wide as the buttons.
+#[test]
+fn wrapped_actions_stay_inside_a_narrow_control() {
+    fn view(_: &(), _: &mut Cx<()>) -> El {
+        let actions = row()
+            .key("actions")
+            .w_full()
+            .min_w(0.0)
+            .shrink()
+            .gap(8.0)
+            .flex_wrap()
+            .children((0..3).map(|i| row().key(format!("btn-{i}")).w(50.0).h(20.0)));
+        // The window stretches the root. `items_start` keeps the 120-point card.
+        rune::col().w_full().items_start().child(
+            rune::col()
+                .key("card")
+                .w(120.0)
+                .child(row().key("control").w_full().min_w(0.0).child(actions)),
+        )
+    }
+    let mut rt = Runtime::new((), view, (240.0, 160.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let rect = |key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+            .unwrap_or_else(|| panic!("{key} drawn"))
+            .rect
+    };
+    let buttons: Vec<[f32; 4]> = (0..3).map(|i| rect(&format!("btn-{i}"))).collect();
+    let control = rect("control");
+    let min_y = buttons.iter().map(|r| r[1]).fold(f32::MAX, f32::min);
+    let max_y = buttons.iter().map(|r| r[1]).fold(f32::MIN, f32::max);
+    assert!(max_y - min_y > 8.0, "the buttons wrap: {buttons:?}");
+    for r in &buttons {
+        assert!(
+            r[0] + r[2] <= control[0] + control[2] + 0.5,
+            "a button stays inside the control: button {r:?} control {control:?}"
+        );
+    }
+}
+
+/// `flex_wrap` moves whole children. A long message wraps only when the text itself wraps
+/// and can shrink to the row.
+#[test]
+fn a_long_message_wraps_inside_its_row() {
+    fn view(_: &(), _: &mut Cx<()>) -> El {
+        rune::col().w_full().items_start().child(
+            row()
+                .key("line")
+                .w(48.0)
+                .child(text("one two three four").key("message").wrap().shrink()),
+        )
+    }
+    let mut rt = Runtime::new((), view, (160.0, 120.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let message = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("message") && !e.exiting)
+        .expect("message drawn");
+    assert!(
+        message.rect[3] > 24.0,
+        "the message uses more than one line: {:?}",
+        message.rect
+    );
+    assert!(
+        message.rect[0] + message.rect[2] <= 48.5,
+        "the message stays inside the 48-point row: {:?}",
+        message.rect
+    );
 }
 
 fn labels() -> Vec<Label> {
