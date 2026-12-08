@@ -25,7 +25,12 @@ the HTTP status.
 
 **Authentication.** When the host is configured with a token, every operation \
 marked with `bearerAuth` needs `Authorization: Bearer <token>`. The token is \
-never accepted in the query string. Without a configured token the gate is off.
+never accepted in the query string. Without a configured token the gate is off. \
+Standalone `/server/devices*` control operations instead use a direct-loopback \
+mutual HMAC-SHA256 challenge-response keyed by the owner-only host-local \
+credential (`x-troupe-control-client-nonce`, `x-troupe-control-server-nonce`, \
+`x-troupe-control-client-proof`); the raw host-local credential is never \
+transmitted.
 
 **Writes.** Operations that change host state accept loopback peers only, \
 unless the server runs with `--allow-remote-writes`. The desktop shared-live \
@@ -125,6 +130,24 @@ pub fn document() -> Value {
                     "type": "http",
                     "scheme": "bearer",
                     "description": "The host's web auth token. Enforced only when the host has one configured.",
+                },
+                "hostLocalClientNonce": {
+                    "type": "apiKey",
+                    "in": "header",
+                    "name": crate::server_devices_proof::CLIENT_NONCE,
+                    "description": "64-character hex client nonce (32 random bytes) for direct-loopback device control. Send alone on `GET /server/devices` (without `x-troupe-control-client-proof`) to request `{ serverNonce, serverProof }`, where `serverProof` is HMAC-SHA256 over `troupe-control-server\\n<clientNonce>\\n<serverNonce>` keyed by the owner-only host-local credential. The raw host-local credential is never transmitted.",
+                },
+                "hostLocalServerNonce": {
+                    "type": "apiKey",
+                    "in": "header",
+                    "name": crate::server_devices_proof::SERVER_NONCE,
+                    "description": "Single-use 64-character hex server nonce returned by the `GET /server/devices` challenge, bound to the matching client nonce and valid for 30 seconds.",
+                },
+                "hostLocalClientProof": {
+                    "type": "apiKey",
+                    "in": "header",
+                    "name": crate::server_devices_proof::CLIENT_PROOF,
+                    "description": "Hex HMAC-SHA256 over `troupe-control-client\\n<serverNonce>\\n<clientNonce>` keyed by the owner-only host-local credential, sent only from a direct loopback peer after verifying `serverProof`. The raw host-local credential is never transmitted.",
                 },
             },
             "responses": {
@@ -339,10 +362,24 @@ fn envelope_schema() -> Value {
 }
 
 fn security(route: &ApiRoute) -> Value {
-    if route.requires_token() {
-        json!([{ "bearerAuth": [] }])
-    } else {
-        json!([])
+    match route.security {
+        super::Security::HostLocalChallengeOrProof => json!([
+            {
+                "hostLocalClientNonce": [],
+            },
+            {
+                "hostLocalClientNonce": [],
+                "hostLocalServerNonce": [],
+                "hostLocalClientProof": [],
+            },
+        ]),
+        super::Security::HostLocal => json!([{
+            "hostLocalClientNonce": [],
+            "hostLocalServerNonce": [],
+            "hostLocalClientProof": [],
+        }]),
+        super::Security::Automatic if route.requires_token() => json!([{ "bearerAuth": [] }]),
+        super::Security::Automatic => json!([]),
     }
 }
 

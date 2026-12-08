@@ -709,6 +709,8 @@ mod mcp_install_route_tests;
 #[cfg(test)]
 mod list_sessions_tests;
 #[cfg(test)]
+mod pairing_peer_tests;
+#[cfg(test)]
 mod pending_permission_tests;
 #[cfg(test)]
 mod project_binding_tests;

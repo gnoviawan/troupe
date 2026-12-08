@@ -78,6 +78,12 @@ pub mod onboard;
 // Unconditionally compiled so its tests run under default `cargo test`;
 // only the standalone CLI wiring in `server_main.rs` is gated by `standalone-server`.
 pub mod server_qr;
+// Owner-only `troupe-server devices` CLI + loopback control routes.
+// Unconditionally compiled so its tests run under default `cargo test`; only
+// the standalone CLI dispatch in `server_main.rs` is feature-gated.
+pub mod server_devices;
+pub(crate) mod server_devices_control;
+pub(crate) mod server_devices_proof;
 mod shell_paths;
 mod skills;
 mod ssh;
@@ -2168,6 +2174,13 @@ pub fn run() {
             let pairing_routes: Arc<dyn web::sink::PairingRouteProvider> = remote_state.clone();
             ws_relay.set_pairing_route_provider(Some(pairing_routes));
             app.manage(remote_state);
+            ws_relay.set_push_state_dir(app_data_dir.clone());
+            app.manage(Arc::new(tokio::sync::Mutex::new(Some(
+                web::push::lifecycle::PushDispatcherLease::start_on(
+                    &app_data_dir,
+                    tauri::async_runtime::handle().inner(),
+                ),
+            ))));
 
             // Register default migrations
             migrations::register_default_migrations(migration_manager.as_ref());
@@ -2607,6 +2620,9 @@ pub fn run() {
             let remote_state = app_handle
                 .try_state::<Arc<RemoteServerState>>()
                 .map(|state| state.inner().clone());
+            let push_dispatcher = app_handle
+                .try_state::<Arc<tokio::sync::Mutex<Option<web::push::lifecycle::PushDispatcherLease>>>>()
+                .map(|state| state.inner().clone());
 
             let acp_manager = app_handle
                 .try_state::<Arc<AcpManager>>()
@@ -2637,6 +2653,11 @@ pub fn run() {
                 }
                 if let Some(remote_state) = remote_state {
                     let _ = remote_state.stop().await;
+                }
+                if let Some(push_dispatcher) = push_dispatcher {
+                    if let Some(lease) = push_dispatcher.lock().await.take() {
+                        lease.stop().await;
+                    }
                 }
                 if let Some(ws_channel_host) = &ws_channel_host {
                     ws_channel_host.drain().await;

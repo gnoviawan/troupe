@@ -1,7 +1,8 @@
 //! The Rune web client's wasm entry. The page is served by the Troupe server it talks to, so
 //! the server is the page's own origin. The device id and the web token live in `localStorage`
 //! under the React client's keys (`termul.deviceId`, `termul.webAuthToken`), so both clients
-//! sign in as the same device. A hash route that names no screen shows "Page not found".
+//! sign in as the same device. A hash route that names no screen shows "Page not found"; a
+//! chat route (`#/c/<sessionId>`) opens that chat.
 
 #![forbid(unsafe_code)]
 
@@ -54,8 +55,17 @@ mod page {
         let location = window.location();
         let origin = location.origin().unwrap_or_default();
         let hash = location.hash().unwrap_or_default();
-        let route = Route::from_hash(&hash);
+        let pairing = client::device::pairing_from_fragment(&hash).ok().flatten();
+        if pairing.is_some() {
+            // Pairing secrets live in the fragment exactly once. Consume it before any
+            // route sync or copy/paste can replay it, as the React client does.
+            if let Ok(history) = window.history() {
+                let _ = history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(&location.pathname().unwrap_or_default()));
+            }
+        }
+        let route = if pairing.is_some() { Route::default() } else { Route::from_hash(&hash) };
         let seed = u64::from_str_radix(&random_hex(2), 16).unwrap_or(1);
+        let secure = window.is_secure_context() && client::browser_device::available();
         Launch {
             config: Some(client::Config {
                 base_url: origin,
@@ -64,8 +74,21 @@ mod page {
                 client_instance_id: format!("rune-web-{}", random_hex(2)),
                 seed,
                 host_local: None,
+                device: secure.then(|| {
+                    let store = client::browser_device::BrowserDeviceStore::new();
+                    match pairing {
+                        Some(pairing) => client::DeviceAuth::with_pairing(store, pairing),
+                        None => client::DeviceAuth::new(store),
+                    }
+                }),
             }),
             route,
+            device_security: if secure {
+                client::device::DeviceSecurityState::Ready
+            } else {
+                client::device::DeviceSecurityState::SecureContextRequired
+            },
+            hash,
         }
     }
 }

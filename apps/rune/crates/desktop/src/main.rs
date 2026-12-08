@@ -61,10 +61,11 @@ fn main() {
         paths.data_dir.display(),
         log_file.display()
     );
-    let route = Route::from_hash(&std::env::var("TROUPE_ROUTE").unwrap_or_default());
+    let hash = std::env::var("TROUPE_ROUTE").unwrap_or_default();
+    let route = Route::from_hash(&hash);
     if rune::is_headless() {
         log::info!("[startup] headless run; no server");
-        build(Launch { config: None, route }, None, &paths).run();
+        build(Launch { config: None, route, hash, device_security: Default::default() }, None, &paths).run();
         return;
     }
     rune::set_app_id("troupe-rune");
@@ -95,7 +96,7 @@ fn main() {
         }
     };
     log::info!("[startup] server {:?} at {}", started.mode, launcher::redact_url(&started.config.base_url));
-    let app = build(Launch { config: Some(started.config), route }, started.control.as_ref(), &paths);
+    let app = build(Launch { config: Some(started.config), route, hash, device_security: Default::default() }, started.control.as_ref(), &paths);
     let _tray = services::tray(app.handle());
     *CONTROL.lock().unwrap_or_else(|e| e.into_inner()) = started.control;
     // Rune ends the process right after the quit hooks, so the server stops in its last step.

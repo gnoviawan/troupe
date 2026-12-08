@@ -4,6 +4,7 @@
 //! a new worktree named by the search. The `worktreeSwitchRoot`/`Next`/`Prev` keys move the
 //! same pick. The rows are `model::working_copies`.
 
+use ui::overlay::ModalSurface;
 use client::http::{HttpError, HttpRequest, Method};
 use model::shell_layout::Event as LayoutEvent;
 use model::working_copies::{self as wc, WorkspaceRow};
@@ -441,7 +442,7 @@ pub fn layer(s: &State, t: &'static Tokens, collapsed: bool, layer: &mut Vec<El>
         .child(body)
         .focus_return(format!("project-item-{project}"));
     let surface = ui::paint::shadows(surface.radius(12.0).fill(c.popover).border(1.0, c.border), &t.shadows.elevation_lg)
-        .modal(true, |s: &mut State| s.close_worktree_switcher());
+        .modal_surface(true, |s: &mut State| s.close_worktree_switcher());
     let anchor = format!("project-item-{project}");
     let surface = if collapsed {
         surface.anchored(&anchor, Side::Right, Align::Start, 4.0)

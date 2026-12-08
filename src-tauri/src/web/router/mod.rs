@@ -484,6 +484,10 @@ pub fn router(
         // (`every_registered_route_is_public_or_gated`) scans this file's
         // source for route-registration literals.
         r = r.route("/server/config", get(server_config_get).post(server_config_post));
+        r = r.route("/server/devices", get(crate::server_devices::control_devices_list));
+        r = r.route("/server/devices/approve", post(crate::server_devices::control_devices_approve));
+        r = r.route("/server/devices/reject", post(crate::server_devices::control_devices_reject));
+        r = r.route("/server/devices/revoke", post(crate::server_devices::control_devices_revoke));
         r = r.route("/server/tunnel", post(server_tunnel_post));
         r = r.route("/server/tunnel/status", post(server_tunnel_status));
         r = r.route("/server/tunnel/share", post(server_tunnel_share));
@@ -746,6 +750,10 @@ pub fn router_with_static(
     // register only when a `ServerAdminContext` is present (gh-1105).
     if server_admin.is_some() {
         r = r.route("/server/config", get(server_config_get).post(server_config_post));
+        r = r.route("/server/devices", get(crate::server_devices::control_devices_list));
+        r = r.route("/server/devices/approve", post(crate::server_devices::control_devices_approve));
+        r = r.route("/server/devices/reject", post(crate::server_devices::control_devices_reject));
+        r = r.route("/server/devices/revoke", post(crate::server_devices::control_devices_revoke));
         r = r.route("/server/tunnel", post(server_tunnel_post));
         r = r.route("/server/tunnel/status", post(server_tunnel_status));
         r = r.route("/server/tunnel/share", post(server_tunnel_share));

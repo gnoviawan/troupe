@@ -26,8 +26,6 @@ use crate::sync::Pending;
 pub const MORE_MENU_PREFIX: &str = "browser-more-";
 /// Overlay key prefix of a tab's zoom pill popover (`BrowserZoomControl`).
 pub const ZOOM_POPOVER_PREFIX: &str = "browser-zoom-";
-/// `CONSENT_ARM_DELAY_MS`: the host's 750 ms answer floor plus 50, in seconds.
-pub const CONSENT_ARM_DELAY: f64 = 0.8;
 /// `ZOOM_PRESETS` of the zoom pill.
 pub const ZOOM_PRESETS: [f64; 4] = [0.75, 1.0, 1.25, 1.5];
 
@@ -668,32 +666,11 @@ impl State {
         Some((browser_tab_id.clone(), ticket))
     }
 
-    /// Whether the strip's answers for `request_id` accept presses yet.
-    pub(crate) fn browser_consent_armed(&self, request_id: &str) -> bool {
-        self.browser
-            .consent_shown
-            .get(request_id)
-            .is_some_and(|shown| self.now - shown >= CONSENT_ARM_DELAY)
-    }
-
-    /// Notes when the hosted ticket first showed; returns how long until it arms.
-    pub(super) fn browser_track_consent(&mut self) -> Option<std::time::Duration> {
-        let hosted = self
-            .browser_consent_host()
-            .and_then(|(_, t)| t.get("requestId").and_then(Value::as_str).map(str::to_owned));
-        let pending = &self.chat.acp.pending_browser_consents;
-        self.browser.consent_shown.retain(|id, _| pending.contains_key(id));
-        let id = hosted?;
-        let now = self.now;
-        let shown = *self.browser.consent_shown.entry(id).or_insert(now);
-        let left = shown + CONSENT_ARM_DELAY - now;
-        (left > 0.0).then(|| std::time::Duration::from_secs_f64(left + 0.02))
-    }
-
-    /// An answer pressed on the strip: ignored until the buttons arm.
-    pub(crate) fn browser_consent_answer(&mut self, request_id: String, option_id: String) {
-        if !self.browser_consent_armed(&request_id) {
-            log::info!("[browser] consent answer before the strip armed; ignored");
+    /// An answer pressed on the strip or the in-chat card: ignored until that surface's
+    /// buttons arm.
+    pub(crate) fn browser_consent_answer(&mut self, surface: crate::consent_host::Surface, request_id: String, option_id: String) {
+        if !self.consent_armed(surface, &request_id) {
+            log::info!("[browser] consent answer before the card armed; ignored");
             return;
         }
         self.respond_browser_consent(request_id, option_id);

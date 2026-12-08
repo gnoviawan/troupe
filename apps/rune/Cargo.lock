@@ -630,20 +630,24 @@ dependencies = [
 name = "client"
 version = "0.0.1"
 dependencies = [
+ "base64 0.22.1",
  "js-sys",
  "log",
  "model",
+ "ring",
  "rune-core",
  "rustls",
  "rustls-platform-verifier",
  "serde",
  "serde_json",
+ "tempfile",
  "troupe-protocol",
  "tungstenite",
  "ureq",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1988,8 +1992,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ff2abc00be7fca6ebc474524697ae276ad847ad0a6b3faa4bcb027e9a4614ad0"
 dependencies = [
  "cfg-if",
+ "js-sys",
  "libc",
  "wasi",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -5837,6 +5843,7 @@ dependencies = [
  "chrono",
  "client",
  "dirs",
+ "iana-time-zone",
  "image",
  "js-sys",
  "log",

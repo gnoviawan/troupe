@@ -1,3 +1,10 @@
+import {
+  activateAuthenticatedHost,
+  authenticatedHostReady,
+  getActiveHostId,
+  switchHost
+} from './host-context'
+import { isTauriContext } from './tauri-runtime'
 /**
  * Persistence facade over the host store (issue #613, scoped in #1073).
  *
@@ -68,6 +75,7 @@ interface PendingDebounceEntry {
 export class WebStoreSocket {
   private socket: WebSocket | null = null
   private authed = false
+  private challengeHostId: string | null = null
   private connecting: Promise<void> | null = null
   /**
    * AD-15: the host refused `authenticate` with `protocol_version_mismatch` /
@@ -168,14 +176,23 @@ export class WebStoreSocket {
       const ws = new this.wsCtor(this.wsUrl)
       this.socket = ws
       this.authed = false
+      this.challengeHostId = null
+      const acceptChallenge = (payload: unknown) => {
+        if (this.socket !== ws || this.authed || !payload || typeof payload !== 'object') return
+        const id = (payload as { hostId?: unknown }).hostId
+        if (typeof id === 'string' && id.length > 0) this.challengeHostId = id
+      }
 
       ws.onopen = () => {
-        void this.authenticate().then(() => {
-          this.authed = true
-          clearProtocolMismatchLatch()
-          this.startKeepAlive()
-          settleOk()
-        }, settleErr)
+        void this.authenticate(() => (this.socket === ws ? this.challengeHostId : null)).then(
+          () => {
+            this.authed = true
+            clearProtocolMismatchLatch()
+            this.startKeepAlive()
+            settleOk()
+          },
+          settleErr
+        )
       }
 
       ws.onmessage = (ev) => {
@@ -189,6 +206,21 @@ export class WebStoreSocket {
         const obj = parsed as Record<string, unknown>
 
         if (obj.type === 'auth_required') return
+        if (obj.type === 'authChallenge') {
+          if (!this.authed) acceptChallenge(obj.payload)
+          return
+        }
+        if (obj.type === 'events' && Array.isArray(obj.events)) {
+          if (!this.authed) {
+            for (const inner of obj.events) {
+              if (inner && typeof inner === 'object') {
+                const event = inner as Record<string, unknown>
+                if (event.type === 'authChallenge') acceptChallenge(event.payload)
+              }
+            }
+          }
+          return
+        }
 
         // Reply frame: { id, ok, payload | err }.
         if (typeof obj.id === 'string' && typeof obj.ok === 'boolean') {
@@ -215,6 +247,7 @@ export class WebStoreSocket {
         this.stopKeepAlive()
         this.socket = null
         this.authed = false
+        this.challengeHostId = null
         if (ev?.code === HOST_GOING_AWAY_CLOSE_CODE) this.hostOffline = true
         this.rejectAll({ code: 'WS_ERROR', message: 'WebSocket closed' })
         settleErr({ code: 'WS_ERROR', message: 'WebSocket closed' })
@@ -255,7 +288,7 @@ export class WebStoreSocket {
     })
   }
 
-  private authenticate(): Promise<void> {
+  private authenticate(getChallengeHostId: () => string | null): Promise<void> {
     return new Promise<void>((resolve, reject) => {
       const id = randomUUID()
       // CAP-1 interim gate: present the resolved web auth token (URL #token=
@@ -269,7 +302,42 @@ export class WebStoreSocket {
         payload: buildAuthenticatePayload(this.authToken(), this.deviceId)
       }
       this.pending.set(id, {
-        resolve: () => resolve(),
+        resolve: (reply) => {
+          const host = (reply as { host?: { id?: string } } | undefined)?.host
+          const hostId =
+            (typeof host?.id === 'string' && host.id ? host.id : null) ?? getChallengeHostId()
+          if (!isTauriContext() && !hostId && getActiveHostId() !== 'local') {
+            const err = {
+              code: 'HOST_ID_REQUIRED',
+              message: 'Authenticated server did not identify the selected remote host'
+            }
+            this.halted = err
+            this.authed = false
+            this.stopKeepAlive()
+            this.socket?.close()
+            this.rejectAll(err)
+            reject(err)
+            return
+          }
+          if (!isTauriContext() && !activateAuthenticatedHost(hostId ?? 'local')) {
+            const err = { code: 'closed', message: 'Host changed; reloading client' }
+            this.halted = err
+            void logFrontendError({
+              level: 'warn',
+              source: 'WebStoreSocket.handshake',
+              message: 'Authenticated host changed; stopping persistence transport before reload'
+            })
+            this.authed = false
+            this.stopKeepAlive()
+            this.socket?.close()
+            this.rejectAll(err)
+            switchHost(hostId ?? 'local')
+            reject(err)
+            return
+          }
+          this.authed = true
+          resolve()
+        },
         reject: (err) => {
           if (
             err.code === WS_ERROR_CODES.PROTOCOL_VERSION_MISMATCH ||
@@ -605,7 +673,12 @@ export function createWebPersistenceApi(opts?: {
         kind = 'store_cas_write'
         intent = `${hostKey}|${JSON.stringify(expected)}|${JSON.stringify(wrapped)}`
         payload.expected = expected
-        payload.commandId = casCommandId(kind, intent, writeOpts?.commandId)
+        const prepared = await toResult(async () => {
+          await socket.connect()
+          if (!isTauriContext()) await authenticatedHostReady()
+          payload.commandId = casCommandId(kind, intent, writeOpts?.commandId)
+        })
+        if (!prepared.success) return prepared
       }
       watchTracker.sendStarted(hostKey, { exists: true, data })
       const result = await toResult(() => socket.request<StoreWriteReply>('store_write', payload))
@@ -650,7 +723,12 @@ export function createWebPersistenceApi(opts?: {
         kind = 'store_cas_delete'
         intent = `${hostKey}|${JSON.stringify(expected)}`
         payload.expected = expected
-        payload.commandId = casCommandId(kind, intent, undefined)
+        const prepared = await toResult(async () => {
+          await socket.connect()
+          if (!isTauriContext()) await authenticatedHostReady()
+          payload.commandId = casCommandId(kind, intent, undefined)
+        })
+        if (!prepared.success) return prepared
       }
       watchTracker.sendStarted(hostKey, { exists: false })
       const result = await toResult(() => socket.request('store_delete', payload))
