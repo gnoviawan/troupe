@@ -59,9 +59,71 @@ pub struct DeviceTrustUi {
     pub revoke_target: Option<DevicePublic>,
     /// Full-screen gate for THIS device when pending approval or rejected.
     pub gate: ThisDeviceGate,
+    /// What [`State::device_trust_reconcile`] last resolved, so it acts on transitions.
+    pub(crate) resolved: Option<DeviceTrustResolved>,
     /// Test hook: fixed wall-clock ms for deterministic countdown and last-seen tests.
     #[cfg(test)]
     pub(crate) now_ms_override: Option<u64>,
+}
+
+/// Every input that decides what device trust may show and do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DeviceTrustInputs {
+    /// Administrator policy from `/health` (`Unresolved` until it confirms a known value).
+    pub policy: RemotePolicy,
+    /// A web client (browser, or the desktop's own web gate) rather than the desktop host.
+    pub web: bool,
+    /// Desktop: the host's remote-writes setting as the latest tunnel poll read it.
+    pub host_allows_writes: bool,
+    /// Web: this client's write admission, narrowed by `/server/config` when it has loaded
+    /// (React `shareLinkAllowsWrites`).
+    pub web_link_allows_writes: bool,
+    /// `/health` says this is a standalone server.
+    pub standalone: bool,
+    /// The web Connect another device card is shown (`/server/config` loaded).
+    pub connect_card: bool,
+    /// The access level the pairing selector asks for.
+    pub requested_access: DeviceAccess,
+}
+
+/// What device trust may do for a set of [`DeviceTrustInputs`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DeviceTrustResolved {
+    pub policy: RemotePolicy,
+    pub web: bool,
+    /// `devices.list` and the row actions may run.
+    pub list_allowed: bool,
+    /// `pairing.create` may run.
+    pub pairing_allowed: bool,
+    /// The selector may offer Full control (React `canFullControl`).
+    pub can_full_control: bool,
+    /// The access a pairing code may carry now (React `effectiveAccess`).
+    pub access: DeviceAccess,
+    /// The Connect another device card is shown and owns pairing.
+    pub connect_card: bool,
+    /// Web: Paired devices may offer its own Pair a device toggle, before the check on this
+    /// device's own row (React `canPairFromSection`).
+    pub section_may_pair: bool,
+}
+
+/// Resolve device trust from its inputs. Pure, and fails closed: anything but a confirmed
+/// `view-only` or `unrestricted` policy allows nothing, and Full control needs `unrestricted`
+/// plus the host's (desktop) or the share link's (web) write admission.
+pub(crate) fn resolve_device_trust(inputs: &DeviceTrustInputs) -> DeviceTrustResolved {
+    let allowed = inputs.policy.allows_device_trust();
+    let writes = if inputs.web { inputs.web_link_allows_writes } else { inputs.host_allows_writes };
+    let can_full_control = inputs.policy == RemotePolicy::Unrestricted && writes;
+    let access = if can_full_control { inputs.requested_access } else { DeviceAccess::ViewOnly };
+    DeviceTrustResolved {
+        policy: inputs.policy,
+        web: inputs.web,
+        list_allowed: allowed,
+        pairing_allowed: allowed,
+        can_full_control,
+        access,
+        connect_card: allowed && inputs.connect_card,
+        section_may_pair: allowed && inputs.web && !inputs.standalone && !inputs.connect_card && can_full_control,
+    }
 }
 
 fn build_qr_pixels(url: &str) -> Option<rune::Pixels> {
@@ -96,63 +158,100 @@ impl State {
         RemotePolicy::from_wire(self.first_run.remote_policy.as_deref())
     }
 
-    /// Whether the pairing panel may offer Full control (React `ServerQrPanel` `canFullControl`).
-    /// Fails closed whenever policy is unresolved, off, or view-only. The desktop also needs the
-    /// host to admit remote writes (`remoteStatus.allowWrites`); the web Connect another device
-    /// card follows `shareLinkAllowsWrites`, and Paired devices on a shared-live web client
-    /// follows this client's own write admission.
-    pub(crate) fn device_trust_can_full_control(&self) -> bool {
-        if self.device_trust_policy() != RemotePolicy::Unrestricted {
-            return false;
-        }
-        if !crate::settings_about::is_web(self) {
-            return self.about.host_allows_writes;
-        }
+    /// The raw device-trust inputs as they stand now, for [`resolve_device_trust`].
+    pub(crate) fn device_trust_inputs(&self) -> DeviceTrustInputs {
+        let web = crate::settings_about::is_web(self);
         let admits = self.first_run.writes == Writes::Admitted;
-        match &self.about.config {
+        let web_link_allows_writes = match &self.about.config {
             Some(config) => {
                 let (origin, hostname) = crate::settings_server::page_location();
                 share::link_allows_writes(&origin, &hostname, admits, config.allow_remote_writes)
             }
             None => admits,
+        };
+        DeviceTrustInputs {
+            policy: self.device_trust_policy(),
+            web,
+            host_allows_writes: self.about.host_allows_writes,
+            web_link_allows_writes,
+            standalone: self.first_run.standalone_server,
+            // React `ServerSection` renders `ServerQrPanel` once `/server/config` has loaded.
+            connect_card: web && self.about.config.is_some(),
+            requested_access: self.device_trust.pairing.requested_access,
         }
     }
 
-    /// Whether Settings → About shows the web Connect another device card, which pairs
-    /// through `pairing.create` (React `ServerSection` renders `ServerQrPanel` once
-    /// `/server/config` has loaded).
-    pub(crate) fn device_trust_connect_card(&self) -> bool {
-        crate::settings_about::is_web(self) && self.about.config.is_some()
+    pub(crate) fn device_trust_resolved(&self) -> DeviceTrustResolved {
+        resolve_device_trust(&self.device_trust_inputs())
     }
 
-    /// The Connect another device card became visible: mint its single-use pairing code.
-    pub(crate) fn device_trust_connect_card_shown(&mut self) {
-        if !self.device_trust_connect_card() || self.device_trust.pairing_open {
-            return;
-        }
-        self.device_trust.pairing_open = true;
-        self.start_device_pairing();
+    /// Whether the pairing panel may offer Full control (React `ServerQrPanel` `canFullControl`).
+    pub(crate) fn device_trust_can_full_control(&self) -> bool {
+        self.device_trust_resolved().can_full_control
     }
 
-    /// The host's remote-writes setting arrived (`/server/tunnel/share` `remoteWrites`, React
-    /// `remoteStatus.allowWrites`). Not `/health` `allowRemoteWrites`, which is this peer's own
-    /// write admission and is always true over loopback.
+    /// The host's remote-writes setting as the latest tunnel poll read it (`/server/tunnel/share`
+    /// `remoteWrites`, React `remoteStatus.allowWrites`); `false` whenever a poll could not read
+    /// it. Not `/health` `allowRemoteWrites`, which is this peer's own write admission and is
+    /// always true over loopback.
     pub(crate) fn device_trust_host_writes_updated(&mut self, allows: bool) {
         self.about.host_allows_writes = allows;
-        self.device_trust_access_inputs_changed();
+        self.device_trust_reconcile();
     }
 
-    /// An input to the Full control choice may have changed: a live pairing panel whose code no
-    /// longer matches the effective permitted access mints a fresh one (React re-derives
-    /// `effectiveAccess`, which re-runs `pairing.create`). Keyed off the resolved access, not
-    /// any single flag, so callers invoke it after every policy, write-setting or config update.
-    pub(crate) fn device_trust_access_inputs_changed(&mut self) {
-        let pairing = &self.device_trust.pairing;
-        if !self.device_trust.pairing_open || pairing.status == PairingStatus::Idle {
+    /// The one place device trust reacts to its inputs (policy, host writes, write admission,
+    /// standalone, server config, About opening). Callers change an input, then call this;
+    /// it is idempotent, so calling it when nothing changed does nothing.
+    ///
+    /// - List not allowed: rows, `has_loaded` and any revoke confirmation clear. List allowed
+    ///   again while About is open: it reloads.
+    /// - Pairing not allowed: the code clears (`PolicyOff` under off, `Idle` while unresolved).
+    ///   Allowed with the panel or Connect another device card open: a panel at `PolicyOff` or
+    ///   `Idle` mints, and a code whose access differs from the permitted access re-mints
+    ///   (React re-derives `effectiveAccess`, which re-runs `pairing.create`).
+    pub(crate) fn device_trust_reconcile(&mut self) {
+        let resolved = self.device_trust_resolved();
+        let previous = self.device_trust.resolved.replace(resolved);
+        let about_open = self.overlays.is_open(crate::settings_view::APP)
+            && self.settings_ui.page == Some("about");
+
+        if resolved.list_allowed {
+            let list = &self.device_trust.list;
+            let became_allowed = previous.is_none_or(|p| !p.list_allowed);
+            if about_open && became_allowed && !list.loading && !list.refreshing {
+                self.refresh_devices();
+            }
+        } else {
+            match resolved.policy {
+                RemotePolicy::Off => self.device_trust.list.set_policy_off(),
+                _ => self.device_trust.list.clear(),
+            }
+            if self.device_trust.revoke_target.take().is_some() || self.overlays.is_open(REVOKE_CONFIRM) {
+                self.close(REVOKE_CONFIRM);
+            }
+        }
+
+        if !resolved.pairing_allowed {
+            let pairing = &mut self.device_trust.pairing;
+            match resolved.policy {
+                RemotePolicy::Off if pairing.status != PairingStatus::PolicyOff => pairing.set_policy_off(),
+                RemotePolicy::Off => {}
+                _ if pairing.status != PairingStatus::Idle || pairing.url.is_some() => pairing.reset(),
+                _ => {}
+            }
+            self.device_trust.qr = None;
+            self.device_trust.copied_until = None;
             return;
         }
-        let access = pairing.resolve_access(self.device_trust_can_full_control(), self.device_trust_policy());
-        if pairing.effective_access != access {
+        if resolved.connect_card && !self.device_trust.pairing_open {
+            self.device_trust.pairing_open = true;
+        }
+        if !self.device_trust.pairing_open {
+            return;
+        }
+        let pairing = &self.device_trust.pairing;
+        let unminted = matches!(pairing.status, PairingStatus::Idle | PairingStatus::PolicyOff);
+        if unminted || pairing.effective_access != resolved.access {
             self.start_device_pairing();
         }
     }
@@ -162,14 +261,11 @@ impl State {
     /// standalone server (whose Connect another device card pairs) and this device is an
     /// approved full-control device under an unrestricted policy.
     pub(crate) fn device_trust_can_pair_from_section(&self) -> bool {
-        let policy = self.device_trust_policy();
-        if !crate::settings_about::is_web(self) {
-            return policy.allows_device_trust();
+        let resolved = self.device_trust_resolved();
+        if !resolved.web {
+            return resolved.pairing_allowed;
         }
-        if self.first_run.standalone_server
-            || self.device_trust_connect_card()
-            || !self.device_trust_can_full_control()
-        {
+        if !resolved.section_may_pair {
             return false;
         }
         let list = &self.device_trust.list;
@@ -192,65 +288,16 @@ impl State {
         self.send(build(call));
     }
 
-    /// React to `/health` resolving or changing `first_run.remote_policy`.
-    pub(crate) fn device_trust_policy_updated(&mut self) {
-        let about_open = self.overlays.is_open(crate::settings_view::APP)
-            && self.settings_ui.page == Some("about");
-        match self.device_trust_policy() {
-            RemotePolicy::Off => {
-                self.device_trust.list.set_policy_off();
-                self.device_trust.pairing.set_policy_off();
-                self.device_trust.qr = None;
-                self.device_trust.copied_until = None;
-                self.device_trust.revoke_target = None;
-                self.close(REVOKE_CONFIRM);
-            }
-            RemotePolicy::Unresolved => {
-                self.device_trust.pairing.reset();
-                self.device_trust.qr = None;
-                self.device_trust.copied_until = None;
-                self.device_trust.revoke_target = None;
-                self.close(REVOKE_CONFIRM);
-            }
-            RemotePolicy::ViewOnly | RemotePolicy::Unrestricted => {
-                if about_open {
-                    if !self.device_trust.list.has_loaded
-                        && !self.device_trust.list.loading
-                        && !self.device_trust.list.refreshing
-                    {
-                        self.refresh_devices();
-                    }
-                    if self.device_trust.pairing_open
-                        && self.device_trust.pairing.status == PairingStatus::Idle
-                    {
-                        self.start_device_pairing();
-                    }
-                }
-                // A ready code minted under the old policy (e.g. Full control before a switch
-                // to view-only) is replaced so the QR and Copy link match the selector.
-                self.device_trust_access_inputs_changed();
-            }
-        }
-    }
-
-    /// Settings → About opened: load the paired devices list only once policy is resolved and permits it.
+    /// Settings → About opened: load the paired devices list once policy is resolved and
+    /// permits it (never while unresolved), and open the Connect another device card.
     pub(crate) fn device_trust_about_opened(&mut self) {
-        match self.device_trust_policy() {
-            RemotePolicy::Off => {
-                self.device_trust.list.set_policy_off();
-            }
-            RemotePolicy::Unresolved => {
-                // Fail closed until `/health` resolves: never issue `devices.list`.
-                log::info!("[device-trust] deferring devices.list until remote policy resolves");
-            }
-            RemotePolicy::ViewOnly | RemotePolicy::Unrestricted => {
-                if self.device_trust.list.loading || self.device_trust.list.refreshing {
-                    return;
-                }
-                self.refresh_devices();
-            }
+        let list = &self.device_trust.list;
+        if self.device_trust_resolved().list_allowed && !list.loading && !list.refreshing {
+            self.refresh_devices();
+        } else if self.device_trust_policy() == RemotePolicy::Unresolved {
+            log::info!("[device-trust] deferring devices.list until remote policy resolves");
         }
-        self.device_trust_connect_card_shown();
+        self.device_trust_reconcile();
     }
 
     /// Settings closed: stop background pairing regeneration and close revoke confirm.

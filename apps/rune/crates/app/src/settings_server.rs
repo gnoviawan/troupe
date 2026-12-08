@@ -59,8 +59,8 @@ pub struct AboutUi {
     /// The LAN address `/server/config` detected, kept so a policy retry can build the link.
     pub lan_host: Option<String>,
     pub allow_writes: bool,
-    /// The host admits remote writes (`/health` `allowRemoteWrites`), React's desktop
-    /// `remoteStatus.allowWrites`; false until `/health` says so.
+    /// The host's remote-writes setting (`/server/tunnel/share` `remoteWrites`), React's desktop
+    /// `remoteStatus.allowWrites`; false until a tunnel poll reads it and after any poll that cannot.
     pub host_allows_writes: bool,
     pub qr: Option<rune::Pixels>,
     pub copying_log: bool,
@@ -169,8 +169,7 @@ impl State {
         self.about.config = Some(config);
         self.refresh_connect_link();
         self.about.load = Load::Ready;
-        self.device_trust_access_inputs_changed();
-        self.device_trust_connect_card_shown();
+        self.device_trust_reconcile();
     }
 
     /// Builds the share link when the confirmed policy allows remote access. This client's own

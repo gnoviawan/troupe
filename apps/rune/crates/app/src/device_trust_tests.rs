@@ -37,10 +37,25 @@ fn open_about_runtime(state: State) -> Runtime<State> {
     rt
 }
 
+/// The desktop host's own config: it carries the host-local credential the tunnel poll reads
+/// the host's remote-writes setting with.
+fn host_config() -> client::Config {
+    client::Config {
+        base_url: "http://127.0.0.1:1".into(),
+        token: None,
+        device_id: "d".into(),
+        client_instance_id: "i".into(),
+        seed: 0,
+        host_local: Some(client::HostLocalCredential::new(|| Some("host-proof".into()))),
+        device: None,
+    }
+}
+
 fn desktop_about() -> Runtime<State> {
     let mut s = loaded();
     s.device_trust.now_ms_override = Some(1_700_000_000_000);
     s.first_run.remote_policy = Some("unrestricted".into());
+    s.first_run.config = Some(host_config());
     s.about.host_allows_writes = true;
     open_about_runtime(s)
 }
@@ -734,7 +749,7 @@ fn unresolved_remote_policy_fails_closed_until_health_resolves() {
     // Explicit "unresolved" string also stays closed.
     rt.update_if(|s, _| {
         s.first_run.remote_policy = Some("unresolved".into());
-        s.device_trust_policy_updated();
+        s.device_trust_reconcile();
         true
     });
     settle(&mut rt);
@@ -1132,4 +1147,228 @@ fn ready_full_control_code_is_reminted_view_only_when_policy_turns_view_only() {
     let settled = calls_of(&rt, WsRequestType::PairingCreate).len();
     health(&mut rt, json!({ "status": "ok", "remotePolicy": "view-only", "allowRemoteWrites": true }));
     assert_eq!(calls_of(&rt, WsRequestType::PairingCreate).len(), settled);
+}
+
+fn device_row(id: &str) -> Value {
+    json!({
+        "id": id,
+        "name": "Phone",
+        "platform": "iOS",
+        "firstSeen": 1_000,
+        "lastSeen": 2_000,
+        "access": "view-only",
+        "approval": "approved",
+        "revoked": false,
+        "origin": "paired",
+        "compat": false,
+        "requiresTokenRotation": false,
+    })
+}
+
+fn pairing_ready(rt: &mut Runtime<State>, secret: &str) {
+    let (call, _) = last_call_of(rt, WsRequestType::PairingCreate).expect("pairing.create sent");
+    reply_ok(
+        rt,
+        call,
+        json!({
+            "url": format!("https://troupe.example/#pair={secret}&host=host-1&key=fp-1"),
+            "expiresAt": 1_700_000_000_000_u64 + 120_000,
+        }),
+    );
+}
+
+#[test]
+fn policy_off_then_view_only_then_unrestricted_reloads_the_list_and_mints_fresh_codes() {
+    let mut rt = standalone_web_about(true);
+    let (list_call, _) = last_call_of(&rt, WsRequestType::DevicesList).expect("devices.list on open");
+    reply_ok(&mut rt, list_call, json!([device_row("dev-a")]));
+    assert!(rt.state.device_trust.list.has_loaded);
+    assert_eq!(rt.state.device_trust.list.devices.len(), 1);
+    rt.update_if(|s, _| {
+        s.set_device_pairing_access(DeviceAccess::ViewOnly);
+        true
+    });
+    settle(&mut rt);
+    pairing_ready(&mut rt, "view-secret-1");
+    assert!(present(&rt, "device-trust-pairing-qr"));
+
+    // Off: rows and the loaded mark clear, and pairing shows the administrator notice.
+    let lists = calls_of(&rt, WsRequestType::DevicesList).len();
+    let pairs = calls_of(&rt, WsRequestType::PairingCreate).len();
+    health(&mut rt, json!({ "status": "ok", "remotePolicy": "off", "allowRemoteWrites": true }));
+    assert!(rt.state.device_trust.list.devices.is_empty());
+    assert!(!rt.state.device_trust.list.has_loaded, "a cleared list is not a loaded list");
+    assert_eq!(rt.state.device_trust.pairing.status, model::device_trust::PairingStatus::PolicyOff);
+    assert!(!present(&rt, "device-trust-pairing-qr"));
+    assert!(present(&rt, "device-trust-policy-off"));
+    assert_eq!(calls_of(&rt, WsRequestType::DevicesList).len(), lists);
+    assert_eq!(calls_of(&rt, WsRequestType::PairingCreate).len(), pairs);
+
+    // View only again: the list reloads and a fresh View only code mints.
+    health(&mut rt, json!({ "status": "ok", "remotePolicy": "view-only", "allowRemoteWrites": true }));
+    assert_eq!(calls_of(&rt, WsRequestType::DevicesList).len(), lists + 1, "Paired devices reloads");
+    assert_eq!(calls_of(&rt, WsRequestType::PairingCreate).len(), pairs + 1, "a fresh code mints");
+    let (_, payload) = last_call_of(&rt, WsRequestType::PairingCreate).unwrap();
+    assert_eq!(payload, json!({ "access": "view-only" }));
+    assert!(!present(&rt, "device-trust-policy-off"));
+    let (list_call, _) = last_call_of(&rt, WsRequestType::DevicesList).unwrap();
+    reply_ok(&mut rt, list_call, json!([device_row("dev-a")]));
+    assert!(rt.state.device_trust.list.has_loaded);
+    assert!(present(&rt, "device-trust-refresh"), "Refresh is offered again");
+    pairing_ready(&mut rt, "view-secret-2");
+    assert!(present(&rt, "device-trust-pairing-qr"));
+
+    // Off again, then straight to unrestricted with Full control requested: the list reloads
+    // and the fresh code carries Full control.
+    health(&mut rt, json!({ "status": "ok", "remotePolicy": "off", "allowRemoteWrites": true }));
+    rt.update_if(|s, _| {
+        s.device_trust.pairing.requested_access = DeviceAccess::FullControl;
+        true
+    });
+    health(&mut rt, json!({ "status": "ok", "remotePolicy": "unrestricted", "allowRemoteWrites": true }));
+    assert_eq!(calls_of(&rt, WsRequestType::DevicesList).len(), lists + 2);
+    let (_, payload) = last_call_of(&rt, WsRequestType::PairingCreate).unwrap();
+    assert_eq!(payload, json!({ "access": "full-control" }));
+
+    // View only -> unrestricted keeps the list (still permitted) and re-mints at the new access.
+    let (list_call, _) = last_call_of(&rt, WsRequestType::DevicesList).unwrap();
+    reply_ok(&mut rt, list_call, json!([device_row("dev-a")]));
+    pairing_ready(&mut rt, "full-secret");
+    health(&mut rt, json!({ "status": "ok", "remotePolicy": "view-only", "allowRemoteWrites": true }));
+    let (_, payload) = last_call_of(&rt, WsRequestType::PairingCreate).unwrap();
+    assert_eq!(payload, json!({ "access": "view-only" }));
+    pairing_ready(&mut rt, "view-secret-3");
+    let pairs = calls_of(&rt, WsRequestType::PairingCreate).len();
+    health(&mut rt, json!({ "status": "ok", "remotePolicy": "unrestricted", "allowRemoteWrites": true }));
+    assert_eq!(calls_of(&rt, WsRequestType::DevicesList).len(), lists + 2, "no reload while still permitted");
+    assert_eq!(calls_of(&rt, WsRequestType::PairingCreate).len(), pairs + 1);
+    let (_, payload) = last_call_of(&rt, WsRequestType::PairingCreate).unwrap();
+    assert_eq!(payload, json!({ "access": "full-control" }));
+}
+
+fn tunnel_reply(rt: &mut Runtime<State>, tag: crate::settings_server::AboutFetch, result: Result<Value, client::http::HttpError>) {
+    rt.update_if(move |s, _| {
+        s.about_fetched(tag.clone(), result.clone());
+        true
+    });
+    settle(rt);
+}
+
+/// Desktop About with a Ready Full control code after a poll read `remoteWrites: true`.
+fn desktop_full_control_code() -> Runtime<State> {
+    use crate::settings_server::AboutFetch;
+    let mut s = loaded();
+    s.device_trust.now_ms_override = Some(1_700_000_000_000);
+    s.first_run.remote_policy = Some("unrestricted".into());
+    s.first_run.config = Some(host_config());
+    let mut rt = open_about_runtime(s);
+    tunnel_reply(&mut rt, AboutFetch::TunnelHealth, Ok(json!({ "status": "ok", "remotePolicy": "unrestricted" })));
+    tunnel_reply(&mut rt, AboutFetch::TunnelStatus, Ok(json!({ "tunnelMode": { "mode": "quick" } })));
+    assert!(rt.state.about.tunnel.share_pending, "the poll reads the host setting");
+    tunnel_reply(&mut rt, AboutFetch::TunnelShare, Ok(json!({ "remoteWrites": true })));
+    assert!(rt.state.about.host_allows_writes);
+    tap(&mut rt, "device-trust-pair-toggle");
+    let (_, payload) = last_call_of(&rt, WsRequestType::PairingCreate).unwrap();
+    assert_eq!(payload, json!({ "access": "full-control" }));
+    pairing_ready(&mut rt, "full-secret");
+    assert!(present(&rt, "device-trust-pairing-qr"));
+    rt
+}
+
+fn assert_downgraded_to_view_only(rt: &Runtime<State>, pairs_before: usize, why: &str) {
+    assert!(!rt.state.about.host_allows_writes, "{why}: Full control fails closed");
+    assert_eq!(calls_of(rt, WsRequestType::PairingCreate).len(), pairs_before + 1, "{why}: a fresh code mints");
+    let (_, payload) = last_call_of(rt, WsRequestType::PairingCreate).unwrap();
+    assert_eq!(payload, json!({ "access": "view-only" }), "{why}");
+    assert!(!present(rt, "device-trust-pairing-qr"), "{why}: the Full control QR is gone");
+    assert!(!present(rt, "device-trust-pairing-copy"), "{why}: Copy link cannot hand it out");
+    assert!(rt.state.device_trust.pairing.url.is_none(), "{why}");
+}
+
+#[test]
+fn desktop_poll_without_the_host_local_credential_downgrades_full_control() {
+    let mut rt = desktop_full_control_code();
+    let pairs = calls_of(&rt, WsRequestType::PairingCreate).len();
+    rt.update_if(|s, _| {
+        if let Some(config) = s.first_run.config.as_mut() {
+            config.host_local = Some(client::HostLocalCredential::new(|| None));
+        }
+        s.load_tunnel();
+        true
+    });
+    settle(&mut rt);
+    assert_downgraded_to_view_only(&rt, pairs, "credential lost");
+}
+
+#[test]
+fn desktop_poll_whose_status_or_health_read_fails_downgrades_full_control() {
+    use crate::settings_server::AboutFetch;
+    use client::http::HttpError;
+    let failures: [(&str, AboutFetch, Result<Value, HttpError>); 3] = [
+        ("status fails", AboutFetch::TunnelStatus, Err(HttpError::Network("down".into()))),
+        ("status config error", AboutFetch::TunnelStatus, Ok(json!({ "tunnelConfigError": "bad" }))),
+        ("health fails", AboutFetch::TunnelHealth, Err(HttpError::Network("down".into()))),
+    ];
+    for (why, failing, result) in failures {
+        let mut rt = desktop_full_control_code();
+        let pairs = calls_of(&rt, WsRequestType::PairingCreate).len();
+        rt.update_if(|s, _| {
+            s.load_tunnel();
+            true
+        });
+        if failing == AboutFetch::TunnelStatus {
+            tunnel_reply(&mut rt, AboutFetch::TunnelHealth, Ok(json!({ "status": "ok", "remotePolicy": "unrestricted" })));
+            tunnel_reply(&mut rt, AboutFetch::TunnelStatus, result);
+        } else {
+            tunnel_reply(&mut rt, AboutFetch::TunnelStatus, Ok(json!({ "tunnelMode": { "mode": "quick" } })));
+            tunnel_reply(&mut rt, AboutFetch::TunnelHealth, result);
+        }
+        assert!(!rt.state.about.tunnel.share_pending, "{why}: no share read ran");
+        if failing == AboutFetch::TunnelHealth {
+            // Health failing also leaves the policy unresolved, which closes pairing outright.
+            assert!(!rt.state.about.host_allows_writes, "{why}");
+            assert!(!present(&rt, "device-trust-pairing-qr"), "{why}");
+            assert!(rt.state.device_trust.pairing.url.is_none(), "{why}");
+        } else {
+            assert_downgraded_to_view_only(&rt, pairs, why);
+        }
+    }
+}
+
+#[test]
+fn resolve_device_trust_fails_closed_and_follows_the_right_write_source() {
+    use crate::device_trust::{DeviceTrustInputs, resolve_device_trust};
+    use model::device_trust::RemotePolicy;
+    let base = DeviceTrustInputs {
+        policy: RemotePolicy::Unrestricted,
+        web: false,
+        host_allows_writes: true,
+        web_link_allows_writes: false,
+        standalone: false,
+        connect_card: false,
+        requested_access: DeviceAccess::FullControl,
+    };
+    let r = resolve_device_trust(&base);
+    assert!(r.list_allowed && r.pairing_allowed && r.can_full_control);
+    assert_eq!(r.access, DeviceAccess::FullControl);
+    for policy in [RemotePolicy::Off, RemotePolicy::Unresolved] {
+        let r = resolve_device_trust(&DeviceTrustInputs { policy, ..base });
+        assert!(!r.list_allowed && !r.pairing_allowed && !r.can_full_control);
+        assert_eq!(r.access, DeviceAccess::ViewOnly);
+    }
+    let r = resolve_device_trust(&DeviceTrustInputs { policy: RemotePolicy::ViewOnly, ..base });
+    assert!(r.list_allowed && r.pairing_allowed && !r.can_full_control);
+    assert_eq!(r.access, DeviceAccess::ViewOnly);
+    let r = resolve_device_trust(&DeviceTrustInputs { host_allows_writes: false, ..base });
+    assert_eq!(r.access, DeviceAccess::ViewOnly, "desktop follows the host setting");
+    let web = DeviceTrustInputs { web: true, ..base };
+    assert_eq!(resolve_device_trust(&web).access, DeviceAccess::ViewOnly, "web ignores the host setting");
+    let web = DeviceTrustInputs { web_link_allows_writes: true, ..web };
+    let r = resolve_device_trust(&web);
+    assert_eq!(r.access, DeviceAccess::FullControl);
+    assert!(r.section_may_pair);
+    assert!(!resolve_device_trust(&DeviceTrustInputs { standalone: true, ..web }).section_may_pair);
+    let card = resolve_device_trust(&DeviceTrustInputs { connect_card: true, ..web });
+    assert!(card.connect_card && !card.section_may_pair);
+    assert!(!resolve_device_trust(&DeviceTrustInputs { connect_card: true, policy: RemotePolicy::Off, ..web }).connect_card);
 }

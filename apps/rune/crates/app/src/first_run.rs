@@ -265,7 +265,7 @@ impl State {
     fn set_write_admission(&mut self, writes: Writes) {
         self.first_run.writes = writes;
         self.refresh_connect_link();
-        self.device_trust_access_inputs_changed();
+        self.device_trust_reconcile();
     }
 
     /// React's resolved-policy coercion: unresolved and unrestricted answers stay as entered;
@@ -299,7 +299,7 @@ impl State {
                 self.first_run.standalone_server =
                     body["status"] == json!("ok") && body["standaloneServer"] == json!(true);
                 self.coerce_remote_policy_answers();
-                self.device_trust_policy_updated();
+                // `set_write_admission` reconciles device trust once both inputs are in.
                 let writes = if body["status"] == json!("ok") && body["allowRemoteWrites"] == json!(true) {
                     Writes::Admitted
                 } else {

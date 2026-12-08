@@ -513,11 +513,22 @@ impl DeviceListModel {
         self.busy_device_ids.contains(device_id)
     }
 
-    pub fn set_policy_off(&mut self) {
+    /// Policy no longer permits the list: drop its rows and its loaded mark, so the next
+    /// permitted load starts fresh (React's disabled query has no data).
+    pub fn clear(&mut self) {
         self.list_generation += 1;
         self.devices.clear();
+        self.has_loaded = false;
         self.loading = false;
         self.refreshing = false;
+        self.busy_device_ids.clear();
+        self.action_error = None;
+        self.error_kind = None;
+        self.error_message = None;
+    }
+
+    pub fn set_policy_off(&mut self) {
+        self.clear();
         self.error_kind = Some(DeviceTrustErrorKind::PolicyOff);
         self.error_message = Some(copy::ADMIN_OFF);
     }
