@@ -18,6 +18,9 @@ struct Auth {
     reply: WsReply,
     access: ConnectionAccess,
     watch_code: String,
+    /// `get_auth_status` answer: `ok` for a signed device, otherwise the error code.
+    status_code: String,
+    signed_device: bool,
 }
 
 async fn authenticate(
@@ -54,6 +57,15 @@ async fn authenticate(
     let frame = json!({"id":"auth","type":"authenticate","payload":payload}).to_string();
     assert!(dispatch_connection_text(&frame, &mut conn, &env, &exec).await);
     let reply = next_reply(&mut rx, "auth").await;
+    let status = json!({"id":"status","type":"get_auth_status","payload":{}}).to_string();
+    assert!(dispatch_connection_text(&status, &mut conn, &env, &exec).await);
+    let status = next_reply(&mut rx, "status").await;
+    let status_code = if status.ok {
+        "ok".to_string()
+    } else {
+        status.err.map(|err| err.code).unwrap_or_default()
+    };
+    let signed_device = conn.principal.as_ref().is_some_and(|principal| principal.signed_device().is_some());
     let watch =
         json!({"id":"watch","type":"watch","payload":{"watch":"ssh","scope":""}}).to_string();
     assert!(dispatch_connection_text(&watch, &mut conn, &env, &exec).await);
@@ -67,6 +79,8 @@ async fn authenticate(
         reply,
         access: conn.access,
         watch_code,
+        status_code,
+        signed_device,
     }
 }
 
@@ -129,6 +143,8 @@ async fn signed_and_legacy_paths_grant_host_local_only_to_a_direct_desktop_peer(
         signed_desktop.watch_code, "forbidden",
         "the SSH watch is admitted"
     );
+    assert!(signed_desktop.signed_device, "host-local does not replace the device principal");
+    assert_eq!(signed_desktop.status_code, "ok", "a signed host-local socket can still read its approval");
 
     let signed_wrong = signed([127, 0, 0, 1], false, false, view_only, Some("guess")).await;
     assert!(signed_wrong.reply.ok, "{:?}", signed_wrong.reply);
@@ -165,6 +181,8 @@ async fn signed_and_legacy_paths_grant_host_local_only_to_a_direct_desktop_peer(
     assert!(legacy_desktop.reply.ok, "{:?}", legacy_desktop.reply);
     assert!(legacy_desktop.access.capabilities().host_local);
     assert!(legacy_desktop.access.capabilities().write);
+    assert!(!legacy_desktop.signed_device);
+    assert_eq!(legacy_desktop.status_code, "AUTH_NOT_A_DEVICE");
     assert_ne!(legacy_desktop.watch_code, "forbidden");
 
     let legacy_remote = authenticate(

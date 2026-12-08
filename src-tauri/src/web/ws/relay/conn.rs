@@ -561,18 +561,16 @@ fn pre_auth_reply(request: &WsRequest, conn: &mut ConnState, env: &HandlerEnv) -
     });
     conn.access.restrict_signed_device(limited, host_credential);
     let caps = conn.access.capabilities();
-    // A verified host-local grant is the desktop operator, including when the
-    // same socket also signed in as a device. A remote signed device never
-    // has `caps.host_local`, so it stays a device principal.
-    let principal = if caps.host_local {
-        DevicePrincipal::HostLocal { device_id: validated.device_id.clone() }
-    } else if let Some((device, _)) = &signed {
+    // A signed socket stays a device even when it also proved host-local.
+    // Host-local is a capability (`caps.host_local`), not a replacement
+    // principal: approval polling and revocation still see the device.
+    let principal = if let Some((device, _)) = &signed {
         DevicePrincipal::Device {
             device_id: device.id.clone(),
             access: device.access.clone(),
             approval: device.approval.clone(),
         }
-    } else if conn.access.carrier() == Carrier::Ipc {
+    } else if caps.host_local || conn.access.carrier() == Carrier::Ipc {
         DevicePrincipal::HostLocal { device_id: validated.device_id.clone() }
     } else {
         DevicePrincipal::Legacy { device_id: validated.device_id.clone() }
