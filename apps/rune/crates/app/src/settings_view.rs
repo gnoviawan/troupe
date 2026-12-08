@@ -134,6 +134,9 @@ impl State {
 
     /// Reads what the shown page lists, once per window.
     pub(crate) fn settings_page_opened(&mut self) {
+        if self.settings_page().id == "preferences" {
+            self.push_refresh_env();
+        }
         if self.settings_page().id == crate::settings_mcp::PAGE {
             self.mcp_page_opened();
         }

@@ -4,11 +4,12 @@
 use client::ws::{AuthenticatedReply, Command, Output};
 use model::notify::{Notice, Target};
 use model::workspace::Tab;
+use rune::Runtime;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{AuthHost, PushKeys, PushSubscription, WsError, WsRequestType};
 
 use crate::State;
-use crate::tests::{read_reply, showing_alpha};
+use crate::tests::{loaded, present, read_reply, runtime_with, showing_alpha, tap};
 use crate::push::{
     DeviceApproval, HIDDEN_BODY_FINISHED, HIDDEN_BODY_NEEDS_YOU, HIDDEN_TITLE, MSG_DENIED,
     MSG_INSECURE, MSG_IOS_NOT_INSTALLED, MSG_NOT_APPROVED, MSG_POLICY_OFF, MSG_REJECTED,
@@ -414,4 +415,162 @@ fn native_notifications_show_details_when_hide_content_is_off() {
             target: Some(Target::Chat("s1".into())),
         }]
     );
+}
+
+fn open_preferences(s: State) -> Runtime<State> {
+    let mut rt = runtime_with(s, (1280.0, 2000.0));
+    rt.update_if(|s, _| {
+        s.open_settings(Some("preferences"));
+        true
+    });
+    rt.frame(0.016);
+    rt.frame(0.032);
+    rt
+}
+
+fn shows(rt: &Runtime<State>, words: &str) -> bool {
+    rt.elements()
+        .into_iter()
+        .filter(|e| !e.exiting)
+        .filter_map(|e| e.text)
+        .any(|t| t.contains(words))
+}
+
+fn element_by_key(rt: &Runtime<State>, key: &str) -> Option<rune::ElementInfo> {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+}
+
+#[test]
+fn settings_notifications_renders_all_web_states_with_exact_wording() {
+    // 1. Ready (Off): toggle enabled, hide content checked by default.
+    let mut s = loaded();
+    s.push.env = web_env();
+    s.push.approval = DeviceApproval::Approved;
+    s.first_run.remote_policy = Some("unrestricted".into());
+    let mut rt = open_preferences(s);
+    assert!(shows(&rt, "Push notifications on this device"));
+    assert!(shows(&rt, "Hide message content"));
+    let toggle = element_by_key(&rt, "push-notifications-switch").expect("push toggle");
+    assert!(toggle.focusable, "enabled toggle is focusable");
+    assert_eq!(toggle.label.as_deref(), Some("Push notifications on this device"));
+    let hide = element_by_key(&rt, "push-hide-content").expect("hide content checkbox");
+    assert!(hide.focusable, "enabled checkbox is focusable");
+    assert_eq!(hide.label.as_deref(), Some("Hide message content"));
+    assert!(rt.state.push.hide_content, "hideContent defaults to true");
+
+    // User gesture on checkbox flips hideContent to false.
+    tap(&mut rt, "push-hide-content");
+    assert!(!rt.state.push.hide_content);
+
+    // User gesture on toggle sends push.config.
+    let before = rt.state.sync.sent.len();
+    tap(&mut rt, "push-notifications-switch");
+    assert_eq!(rt.state.push_status(), PushStatus::Subscribing);
+    assert!(
+        rt.state.sync.sent[before..]
+            .iter()
+            .any(|c| matches!(c, Command::Call { kind: WsRequestType::PushConfig, .. }))
+    );
+
+    // 2. Insecure context: exact wording & disabled switch (tap sends nothing).
+    let mut s = loaded();
+    s.push.env = web_env();
+    s.push.env.secure_context = false;
+    s.push.approval = DeviceApproval::Approved;
+    s.first_run.remote_policy = Some("unrestricted".into());
+    let mut rt = open_preferences(s);
+    assert!(shows(
+        &rt,
+        "Notifications need a secure (HTTPS) address. Open Troupe through your tunnel address or HTTPS to turn them on."
+    ));
+    let before = rt.state.sync.sent.len();
+    tap(&mut rt, "push-notifications-switch");
+    assert_eq!(rt.state.sync.sent.len(), before);
+    assert_eq!(rt.state.push_status(), PushStatus::Insecure);
+
+    // 3. iOS not installed: exact wording & disabled switch.
+    let mut s = loaded();
+    s.push.env = web_env();
+    s.push.env.is_ios = true;
+    s.push.env.is_standalone = false;
+    s.push.env.push_manager = false;
+    s.push.approval = DeviceApproval::Approved;
+    s.first_run.remote_policy = Some("unrestricted".into());
+    let mut rt = open_preferences(s);
+    assert!(shows(
+        &rt,
+        "On iPhone and iPad, add Troupe to your Home Screen first, then turn on notifications here."
+    ));
+    let before = rt.state.sync.sent.len();
+    tap(&mut rt, "push-notifications-switch");
+    assert_eq!(rt.state.sync.sent.len(), before);
+    assert_eq!(rt.state.push_status(), PushStatus::IosNotInstalled);
+
+    // 4. Policy off: disabled with reason.
+    let mut s = loaded();
+    s.push.env = web_env();
+    s.push.approval = DeviceApproval::Approved;
+    s.first_run.remote_policy = Some("off".into());
+    let mut rt = open_preferences(s);
+    assert!(shows(&rt, "Turned off by your administrator"));
+    let before = rt.state.sync.sent.len();
+    tap(&mut rt, "push-notifications-switch");
+    assert_eq!(rt.state.sync.sent.len(), before);
+    tap(&mut rt, "push-hide-content");
+    assert!(rt.state.push.hide_content, "hideContent stays locked when policy is off");
+
+    // 5. Device not approved: disabled with reason.
+    let mut s = loaded();
+    s.push.env = web_env();
+    s.push.approval = DeviceApproval::Pending;
+    s.first_run.remote_policy = Some("unrestricted".into());
+    let mut rt = open_preferences(s);
+    assert!(shows(&rt, MSG_NOT_APPROVED));
+    let before = rt.state.sync.sent.len();
+    tap(&mut rt, "push-notifications-switch");
+    assert_eq!(rt.state.sync.sent.len(), before);
+}
+
+#[test]
+fn settings_notifications_on_native_hides_push_manager_and_keeps_hide_content() {
+    let mut s = loaded();
+    s.push.env.is_web = false;
+    let mut rt = open_preferences(s);
+    assert!(
+        !present(&rt, "push-notifications-switch"),
+        "native desktop must not pretend PushManager exists"
+    );
+    assert!(shows(&rt, "Hide message content"));
+    let hide = element_by_key(&rt, "push-hide-content").expect("hide content checkbox");
+    assert!(hide.focusable);
+    assert!(rt.state.push.hide_content);
+    tap(&mut rt, "push-hide-content");
+    assert!(!rt.state.push.hide_content);
+}
+
+#[test]
+fn launch_deep_link_opens_the_target_chat_in_workspace() {
+    let mut s = native_chat_state();
+    s.chats.is_loaded = true;
+    s.push_deep_link_start("?host=host-1&chat=s1");
+    assert!(s.chat_route.pending.is_none(), "waits for host identity");
+
+    s.apply(Output::Authenticated(AuthenticatedReply {
+        host: Some(AuthHost {
+            id: "host-1".into(),
+            public_spki: "spki-1".into(),
+            display_name: "Studio".into(),
+            generation: 1,
+        }),
+        ..Default::default()
+    }));
+    assert_eq!(s.chat_route.pending.as_deref(), Some("s1"));
+    assert!(s.chat_route_tick(), "tick opens the deep-linked chat");
+    let opened = model::workspace::leaves(s.workspace.root())
+        .into_iter()
+        .flat_map(|leaf| leaf.tabs.iter())
+        .any(|tab| matches!(tab, Tab::AgentChat { session_id, .. } if session_id == "s1"));
+    assert!(opened, "deep link opened chat s1 in workspace");
 }

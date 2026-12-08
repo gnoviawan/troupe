@@ -190,6 +190,7 @@ mod notify;
 #[cfg(test)]
 mod notify_tests;
 mod push;
+mod push_view;
 #[cfg(test)]
 mod push_tests;
 mod model_sheet;
