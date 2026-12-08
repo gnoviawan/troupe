@@ -38,6 +38,8 @@ pub(crate) struct FsWatch {
     held: Option<String>,
     rearm_at: Option<f64>,
     attempts: u32,
+    /// The project whose watch we stopped re-arming. Cleared when another project is active.
+    gave_up: Option<String>,
     /// The first state frame has arrived.
     seen: bool,
     dirs: BTreeSet<String>,
@@ -87,6 +89,7 @@ impl State {
             return;
         }
         self.fs_watch.attempts = 0;
+        self.fs_watch.gave_up = None;
         let first = !self.fs_watch.seen;
         self.fs_watch.seen = true;
         if first {
@@ -143,6 +146,7 @@ impl State {
         let attempt = self.fs_watch.attempts as usize;
         if attempt >= REARM.len() {
             log::warn!("[fs-watch] gave up re-arming project {scope}");
+            self.fs_watch.gave_up = Some(scope.to_owned());
             self.fs_watch.held = None;
             self.fs_watch.rearm_at = None;
             return;
@@ -156,6 +160,13 @@ impl State {
 
     fn sync_fs_subscription(&mut self) {
         let want = self.fs_project();
+        if self.fs_watch.gave_up.is_some() && self.fs_watch.gave_up != want {
+            self.fs_watch.gave_up = None;
+            self.fs_watch.attempts = 0;
+        }
+        if self.fs_watch.gave_up.is_some() {
+            return;
+        }
         // A re-arm waits only while the same project is still the one on screen.
         // `held == want` is also true when both are empty, and that must not
         // keep a watch of a project the user already left.

@@ -329,6 +329,38 @@ fn an_ended_watch_rearms_and_a_refusal_does_too() {
 }
 
 #[test]
+fn a_watch_that_keeps_ending_stops_after_three_rearms() {
+    let mut s = State::default();
+    activate(&mut s, "p-a", "/w/alpha");
+    s.now = 0.0;
+    s.sync_fs_watch();
+    let ended = || Output::WatchDelta {
+        watch: WsWatchName::Fs,
+        scope: "p-a".into(),
+        delta: json!({ "ended": true, "reason": "gone" }),
+    };
+    for _ in 0..3 {
+        s.apply(ended());
+        let at = s.sync_fs_watch().expect("a re-arm time");
+        s.now = at;
+        s.sync_fs_watch();
+    }
+    s.apply(ended());
+    let count = |s: &State| {
+        s.sync.sent.iter().filter(|c| matches!(c, Command::Watch { watch: WsWatchName::Fs, scope } if scope == "p-a")).count()
+    };
+    let stopped = count(&s);
+    assert_eq!(stopped, 4, "the first watch plus three re-arms");
+    s.now += 120.0;
+    s.sync_fs_watch();
+    s.sync_fs_watch();
+    assert_eq!(count(&s), stopped, "giving up stays given up");
+    activate(&mut s, "p-b", "/w/beta");
+    s.sync_fs_watch();
+    assert!(s.sync.sent.iter().any(|c| matches!(c, Command::Watch { watch: WsWatchName::Fs, scope } if scope == "p-b")));
+}
+
+#[test]
 fn a_backslash_path_matches_the_open_folder_and_the_editor() {
     let mut s = State::default();
     activate(&mut s, "p-a", "/w/alpha");
