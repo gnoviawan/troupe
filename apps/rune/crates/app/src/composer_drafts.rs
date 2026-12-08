@@ -58,6 +58,7 @@ pub(crate) struct Saved {
 #[derive(Debug, Default)]
 pub(crate) struct SavedDrafts {
     pub(crate) by_host: BTreeMap<Host, Saved>,
+    pub(crate) mounted: std::collections::BTreeSet<Host>,
 }
 
 /// `PersistenceKeys.chatDraft`.
