@@ -11,6 +11,7 @@
  * right) under the root. It checks nothing itself: look at the frames.
  */
 
+import { existsSync, readdirSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { type Browser, chromium } from 'playwright'
@@ -50,6 +51,8 @@ const WIDTHS = options.phone
     ]
 /** The seeded chat's title starts with these words. */
 const CHAT = 'How does the web'
+/** Text only the seeded chat's transcript shows (the rail's title does not), so a frame waits for it. */
+const TRANSCRIPT = 'Where else is the chat route parsed?'
 
 async function run(client: Client): Promise<void> {
   for (const [width, height] of WIDTHS) {
@@ -67,12 +70,21 @@ async function run(client: Client): Promise<void> {
     console.log(`${client.name}: could not open the chat: ${error}`)
     return
   }
-  await client.sees('web client', 20_000)
+  if (!(await client.sees(TRANSCRIPT, 30_000))) {
+    console.log(`${client.name}: the chat's transcript never showed; no chat frames`)
+    return
+  }
   for (const [width, height] of WIDTHS) {
     await client.page.setViewportSize({ width, height })
     await client.page.waitForTimeout(800)
     await shot(client, options.root, `${width}-b-chat`)
   }
+}
+
+// Frames from an earlier run in the same root would pair with this run's: start clean.
+const earlier = existsSync(options.root) ? readdirSync(options.root, { withFileTypes: true }) : []
+for (const file of earlier.filter((f) => f.isFile())) {
+  if (/^(react|rune|pair)-.*\.png$/.test(file.name)) rmSync(path.join(options.root, file.name))
 }
 
 const world = await createWorld({
