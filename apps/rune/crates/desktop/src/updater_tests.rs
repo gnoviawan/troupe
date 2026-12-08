@@ -212,3 +212,23 @@ fn the_marker_is_not_swapped_in() {
     swap_in(&exe, &staging).unwrap();
     assert!(!dir.path().join(".troupe-rune-update").exists());
 }
+
+#[test]
+fn the_repeat_check_waits_between_twelve_and_fourteen_hours() {
+    let twelve = std::time::Duration::from_secs(12 * 60 * 60);
+    let two_hours_ms = 2 * 60 * 60 * 1000;
+    assert_eq!(periodic_delay(0), twelve);
+    assert_eq!(periodic_delay(two_hours_ms), twelve, "the stagger wraps, so 14 hours is not included");
+    assert_eq!(periodic_delay(two_hours_ms - 1), twelve + std::time::Duration::from_millis(two_hours_ms - 1));
+    let top = periodic_delay(u64::MAX);
+    assert!(top >= twelve && top < twelve + std::time::Duration::from_secs(2 * 60 * 60));
+}
+
+#[test]
+fn abandon_forgets_a_ready_install_and_invalidates_an_in_flight_check() {
+    let started = epoch();
+    *lock(&READY) = Some(Ready::Standalone { staging: PathBuf::from("/tmp/troupe-rune-update-test") });
+    abandon();
+    assert!(lock(&READY).is_none());
+    assert!(!still_current(started), "a check that started before the channel change is dropped");
+}

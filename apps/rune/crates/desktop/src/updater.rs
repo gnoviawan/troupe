@@ -14,6 +14,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -31,6 +32,9 @@ pub const UPDATER_PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYy
 pub const UPDATE_WAIT_ENV: &str = "TROUPE_RUNE_UPDATE_WAIT";
 /// The first check's delay after the window opens.
 const START_CHECK_DELAY: Duration = Duration::from_secs(8);
+/// The classic app's `BASE_CHECK_INTERVAL_MS`: 12 hours, plus up to 2 hours (`CHECK_STAGGER_MS`).
+const BASE_CHECK: Duration = Duration::from_secs(12 * 60 * 60);
+const CHECK_STAGGER: Duration = Duration::from_secs(2 * 60 * 60);
 /// A standalone download's folder beside the exe is `.update-<version>`.
 const STAGING_PREFIX: &str = ".update-";
 /// Written into a staging folder when the updater makes it; cleanup removes only folders that
@@ -83,6 +87,11 @@ struct Found {
     source: Source,
 }
 
+/// Bumped when the channel changes, so a check or download already running cannot install
+/// the build it found on the previous channel.
+static EPOCH: AtomicU64 = AtomicU64::new(0);
+static PERIODIC: AtomicBool = AtomicBool::new(false);
+
 static MODE: OnceLock<Mode> = OnceLock::new();
 static HANDLE: Mutex<Option<AppHandle<State>>> = Mutex::new(None);
 static FOUND: Mutex<Option<Found>> = Mutex::new(None);
@@ -132,7 +141,54 @@ pub fn install(data_dir: &Path, classic: Option<Classic>) {
         remove_leftovers(exe);
     }
     let _ = MODE.set(mode);
-    troupe_app::set_updater(UpdaterHooks { version: current_version, check, download, install: install_now });
+    troupe_app::set_updater(UpdaterHooks { version: current_version, check, download, install: install_now, abandon });
+}
+
+/// How long to wait before the next automatic check. `jitter_ms` is any value; the wait is
+/// 12 hours plus `jitter_ms` modulo 2 hours, the classic app's 12 to 14 hour range.
+pub fn periodic_delay(jitter_ms: u64) -> Duration {
+    let span = CHECK_STAGGER.as_millis() as u64;
+    BASE_CHECK + Duration::from_millis(jitter_ms % span.max(1))
+}
+
+fn epoch() -> u64 {
+    EPOCH.load(Ordering::Relaxed)
+}
+
+fn still_current(started: u64) -> bool {
+    started == epoch()
+}
+
+/// Forgets a download from the channel the user left.
+pub fn abandon() {
+    EPOCH.fetch_add(1, Ordering::Relaxed);
+    let found = lock(&FOUND).take();
+    let ready = lock(&READY).take();
+    if found.is_some() || ready.is_some() {
+        log::info!("[updater] dropped a download from the previous channel");
+    }
+}
+
+fn jitter_ms() -> u64 {
+    let mut buf = [0u8; 8];
+    let _ = getrandom::fill(&mut buf);
+    u64::from_le_bytes(buf)
+}
+
+/// Checks again on the classic interval. Channel `none` and the automatic-check switch skip
+/// the check inside `updater_auto_check`.
+fn schedule_periodic() {
+    if PERIODIC.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    std::thread::spawn(|| {
+        loop {
+            let wait = periodic_delay(jitter_ms());
+            log::info!("[updater] next automatic check in {}s", wait.as_secs());
+            std::thread::sleep(wait);
+            post(|s| s.updater_auto_check());
+        }
+    });
 }
 
 /// Hands the updater the app, and checks once the window has settled.
@@ -145,6 +201,7 @@ pub fn attach(handle: AppHandle<State>) {
         std::thread::sleep(START_CHECK_DELAY);
         post(|s| s.updater_auto_check());
     });
+    schedule_periodic();
 }
 
 fn post(f: impl FnOnce(&mut State) + Send + 'static) {
@@ -196,6 +253,7 @@ pub fn compare(manifest: &troupe_update::Manifest, platform: &str, current: &str
 }
 
 fn check(manifest_url: &'static str) {
+    let started = epoch();
     std::thread::spawn(move || {
         let source = Source::pick(manifest_url, |name| std::env::var(name).ok());
         let result = (|| {
@@ -204,6 +262,10 @@ fn check(manifest_url: &'static str) {
             let current = current_version();
             Ok::<_, anyhow::Error>(compare(&manifest, platform, &current)?.map(|asset| (manifest.version, asset)))
         })();
+        if !still_current(started) {
+            log::info!("[updater] check dropped; the channel changed");
+            return;
+        }
         match result {
             Ok(Some((version, asset))) => {
                 log::info!("[updater] Rune {version} is available");
@@ -220,6 +282,7 @@ fn check(manifest_url: &'static str) {
 }
 
 fn download() {
+    let started = epoch();
     let Some(found) = lock(&FOUND).take() else { return };
     let Some(mode) = MODE.get().cloned() else { return };
     std::thread::spawn(move || {
@@ -231,7 +294,15 @@ fn download() {
                 post(move |s| s.updater_progress(p));
             }
         });
+        if !still_current(started) {
+            log::info!("[updater] download dropped; the channel changed");
+            return;
+        }
         let result = bytes.and_then(|bytes| place(&mode, &found.version, &found.asset, &bytes, &public_key()?));
+        if !still_current(started) {
+            log::info!("[updater] download dropped; the channel changed");
+            return;
+        }
         match result {
             Ok(ready) => {
                 log::info!("[updater] Rune {} is ready to install", found.version);

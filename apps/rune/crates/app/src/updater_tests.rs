@@ -29,6 +29,27 @@ fn checks_are_skipped_when_the_channel_is_off() {
 }
 
 #[test]
+fn a_channel_change_forgets_a_downloaded_build() {
+    let mut s = State::default();
+    s.updater.phase = Phase::Ready { version: "9.9.9".into() };
+    s.updater.found = Some("9.9.9".into());
+    s.set_update_channel(Channel::Off);
+    assert_eq!(s.update_channel(), Channel::Off);
+    assert_eq!(s.updater.phase, Phase::Idle, "Install and restart is gone");
+    assert!(s.updater.found.is_none());
+}
+
+#[test]
+fn an_automatic_check_stays_off_when_the_switch_is_off_during_a_channel_change() {
+    let mut s = State::default();
+    s.set_automatic_checks(false);
+    s.updater.phase = Phase::Available { version: "9.9.9".into() };
+    s.set_update_channel(Channel::Off);
+    assert_eq!(s.updater.phase, Phase::Idle);
+    assert!(!s.automatic_checks_on());
+}
+
+#[test]
 fn stable_cannot_be_picked_yet() {
     let mut s = State::default();
     s.set_update_channel(Channel::Stable);
