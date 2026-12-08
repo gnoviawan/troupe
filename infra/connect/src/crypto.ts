@@ -1,0 +1,240 @@
+const P256_ALG: EcKeyGenParams = { name: 'ECDSA', namedCurve: 'P-256' }
+const P256_SIGN: EcdsaParams = { name: 'ECDSA', hash: 'SHA-256' }
+const SPKI_P256_PREFIX = new Uint8Array([
+  0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a,
+  0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00
+])
+
+export function toBase64Url(bytes: Uint8Array): string {
+  let binary = ''
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]!)
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '')
+}
+
+export function fromBase64Url(input: string): Uint8Array {
+  const padded = input.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((input.length + 3) % 4)
+  const binary = atob(padded)
+  const out = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i)
+  return out
+}
+
+export function encodeJsonB64Url(value: unknown): string {
+  return toBase64Url(new TextEncoder().encode(JSON.stringify(value)))
+}
+
+export function decodeJsonB64Url<T>(encoded: string): T {
+  const text = new TextDecoder().decode(fromBase64Url(encoded))
+  return JSON.parse(text) as T
+}
+
+export function randomToken(byteLen = 32): string {
+  const bytes = new Uint8Array(byteLen)
+  crypto.getRandomValues(bytes)
+  return toBase64Url(bytes)
+}
+
+export function randomSixDigitCode(): string {
+  const buf = new Uint32Array(1)
+  crypto.getRandomValues(buf)
+  return String(buf[0]! % 1_000_000).padStart(6, '0')
+}
+
+export async function sha256B64Url(input: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input))
+  return toBase64Url(new Uint8Array(digest))
+}
+
+export function isValidP256Spki(publicSpki: string): boolean {
+  try {
+    const der = fromBase64Url(publicSpki)
+    if (der.length !== 91) return false
+    for (let i = 0; i < SPKI_P256_PREFIX.length; i++) {
+      if (der[i] !== SPKI_P256_PREFIX[i]) return false
+    }
+    return der[26] === 0x04
+  } catch {
+    return false
+  }
+}
+
+export interface SerializedP256KeyPair {
+  privatePkcs8: string
+  publicSpki: string
+}
+
+export async function generateP256KeyPair(): Promise<SerializedP256KeyPair> {
+  const pair = await crypto.subtle.generateKey(P256_ALG, true, ['sign', 'verify'])
+  const pkcs8 = await crypto.subtle.exportKey('pkcs8', pair.privateKey)
+  const spki = await crypto.subtle.exportKey('spki', pair.publicKey)
+  return {
+    privatePkcs8: toBase64Url(new Uint8Array(pkcs8)),
+    publicSpki: toBase64Url(new Uint8Array(spki))
+  }
+}
+
+export async function importP256PrivateKey(privatePkcs8: string): Promise<CryptoKey> {
+  return crypto.subtle.importKey('pkcs8', fromBase64Url(privatePkcs8), P256_ALG, false, ['sign'])
+}
+
+export async function importP256PublicKey(publicSpki: string): Promise<CryptoKey> {
+  if (!isValidP256Spki(publicSpki)) {
+    throw new Error('Invalid P-256 SPKI public key')
+  }
+  return crypto.subtle.importKey('spki', fromBase64Url(publicSpki), P256_ALG, false, ['verify'])
+}
+
+export async function signP256Transcript(
+  privatePkcs8: string,
+  transcript: string
+): Promise<string> {
+  const key = await importP256PrivateKey(privatePkcs8)
+  const sig = await crypto.subtle.sign(P256_SIGN, key, new TextEncoder().encode(transcript))
+  return toBase64Url(new Uint8Array(sig))
+}
+
+export async function verifyP256Transcript(
+  publicSpki: string,
+  transcript: string,
+  signatureB64Url: string
+): Promise<boolean> {
+  try {
+    if (!isValidP256Spki(publicSpki)) return false
+    const sig = fromBase64Url(signatureB64Url)
+    if (sig.length !== 64) return false
+    const key = await importP256PublicKey(publicSpki)
+    return await crypto.subtle.verify(P256_SIGN, key, sig, new TextEncoder().encode(transcript))
+  } catch {
+    return false
+  }
+}
+
+export function hostAttestationTranscript(
+  hostId: string,
+  githubUserId: number,
+  timestampMs: number
+): string {
+  return `troupe-connect-host-v1\n${hostId}\n${githubUserId}\n${timestampMs}`
+}
+
+export function hostRelayAuthTranscript(hostId: string, timestampMs: number): string {
+  return `troupe-connect-relay-host-v1\n${hostId}\n${timestampMs}`
+}
+
+export interface DpopClaims {
+  jti: string
+  htm: string
+  htu: string
+  iat: number
+  publicSpki: string
+}
+
+export async function createDpopHeader(privatePkcs8: string, claims: DpopClaims): Promise<string> {
+  const encoded = encodeJsonB64Url(claims)
+  const sig = await signP256Transcript(privatePkcs8, `troupe-connect-dpop-v1\n${encoded}`)
+  return `${encoded}.${sig}`
+}
+
+export async function parseAndVerifyDpopHeader(
+  headerValue: string,
+  expectedMethod: string,
+  expectedPath: string,
+  nowMs: number,
+  skewMs: number
+): Promise<DpopClaims | null> {
+  const parts = headerValue.split('.')
+  if (parts.length !== 2) return null
+  const [encoded, sig] = parts
+  if (!encoded || !sig) return null
+  let claims: DpopClaims
+  try {
+    claims = decodeJsonB64Url<DpopClaims>(encoded)
+  } catch {
+    return null
+  }
+  if (
+    !claims ||
+    typeof claims.jti !== 'string' ||
+    claims.jti.length < 8 ||
+    claims.htm !== expectedMethod.toUpperCase() ||
+    claims.htu !== expectedPath ||
+    typeof claims.iat !== 'number' ||
+    Math.abs(nowMs - claims.iat) > skewMs ||
+    typeof claims.publicSpki !== 'string'
+  ) {
+    return null
+  }
+  const ok = await verifyP256Transcript(
+    claims.publicSpki,
+    `troupe-connect-dpop-v1\n${encoded}`,
+    sig
+  )
+  return ok ? claims : null
+}
+
+export interface EnrollmentGrantClaims {
+  version: 1
+  issuerUrl: string
+  githubUserId: number
+  githubLogin: string
+  hostId: string
+  devicePublicSpki: string
+  issuedAtMs: number
+  expiresAtMs: number
+}
+
+export async function signEnrollmentGrant(
+  issuerPrivatePkcs8: string,
+  claims: EnrollmentGrantClaims
+): Promise<string> {
+  const encoded = encodeJsonB64Url(claims)
+  const sig = await signP256Transcript(issuerPrivatePkcs8, `troupe-connect-grant-v1\n${encoded}`)
+  return `${encoded}.${sig}`
+}
+
+export async function verifyEnrollmentGrant(
+  issuerPublicSpki: string,
+  grantToken: string
+): Promise<EnrollmentGrantClaims | null> {
+  const parts = grantToken.split('.')
+  if (parts.length !== 2) return null
+  const [encoded, sig] = parts
+  if (!encoded || !sig) return null
+  const ok = await verifyP256Transcript(
+    issuerPublicSpki,
+    `troupe-connect-grant-v1\n${encoded}`,
+    sig
+  )
+  if (!ok) return null
+  try {
+    return decodeJsonB64Url<EnrollmentGrantClaims>(encoded)
+  } catch {
+    return null
+  }
+}
+
+export async function signHmacSha256Hex(secret: string, body: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  )
+  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(body)))
+  return Array.from(sig, (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+export async function verifyHmacSha256Hex(
+  secret: string,
+  body: string,
+  expectedHex: string
+): Promise<boolean> {
+  const computed = await signHmacSha256Hex(secret, body)
+  if (computed.length !== expectedHex.length) return false
+  let diff = 0
+  for (let i = 0; i < computed.length; i++) {
+    diff |= computed.charCodeAt(i) ^ expectedHex.charCodeAt(i)
+  }
+  return diff === 0
+}

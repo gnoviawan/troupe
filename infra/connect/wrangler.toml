@@ -1,0 +1,28 @@
+name = "troupe-connect"
+main = "src/worker.ts"
+compatibility_date = "2026-05-22"
+
+[vars]
+DEFAULT_MAX_HOSTS = "3"
+PRO_MAX_HOSTS = "15"
+TEAM_MAX_HOSTS = "50"
+CONNECT_PUBLIC_URL = "https://connect.usetroupe.dev"
+APP_PUBLIC_URL = "https://app.usetroupe.dev"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "troupe-connect"
+database_id = "replace-with-cloudflare-d1-id"
+migrations_dir = "migrations"
+
+[durable_objects]
+bindings = [
+  { name = "RELAY_ROOMS", class_name = "RelayHostRoom" }
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RelayHostRoom"]
+
+[triggers]
+crons = ["*/5 * * * *"]

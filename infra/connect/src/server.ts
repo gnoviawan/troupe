@@ -1,0 +1,137 @@
+import { type ConnectRuntime, createConnectRuntime, handleConnectHttp } from './app'
+import { hostRelayAuthTranscript, verifyP256Transcript } from './crypto'
+import { RelayRoomHub } from './relay-room'
+import { SqliteConnectStore } from './store'
+import { createTunnelProvider, reapIdleTunnels, type TunnelProvider } from './tunnels'
+import { type ConnectConfig, DPOP_SKEW_MS } from './types'
+
+export type RelayWsData =
+  | { role: 'host'; hostId: string }
+  | { role: 'client'; hostId: string; target: '/ws' | '/terminal/ws'; channelId?: string }
+
+export interface RunningConnectServer {
+  port: number
+  url: string
+  runtime: ConnectRuntime
+  stop: () => void
+}
+
+export async function startConnectServer(input: {
+  port?: number
+  hostname?: string
+  dbPath?: string
+  config: ConnectConfig
+  tunnels?: TunnelProvider
+  now?: () => number
+  fetchImpl?: typeof fetch
+}): Promise<RunningConnectServer> {
+  const store = new SqliteConnectStore(input.dbPath ?? ':memory:')
+  const relayHub = new RelayRoomHub()
+  const tunnels = input.tunnels ?? createTunnelProvider(input.config)
+  const runtime = await createConnectRuntime({
+    config: input.config,
+    store,
+    tunnels,
+    relayHub,
+    now: input.now,
+    fetchImpl: input.fetchImpl
+  })
+
+  const reaperTimer = setInterval(() => {
+    const nowMs = runtime.now ? runtime.now() : Date.now()
+    void reapIdleTunnels(store, tunnels, nowMs)
+  }, 60_000)
+
+  const server = Bun.serve<RelayWsData>({
+    port: input.port ?? 0,
+    hostname: input.hostname ?? '127.0.0.1',
+    async fetch(request, srv) {
+      const url = new URL(request.url)
+      const upgrade = request.headers.get('Upgrade')?.toLowerCase()
+      if (upgrade === 'websocket' && url.pathname.startsWith('/v1/relay/')) {
+        const rest = url.pathname.slice('/v1/relay/'.length)
+        const slash = rest.indexOf('/')
+        if (slash !== -1) {
+          const hostId = decodeURIComponent(rest.slice(0, slash))
+          const suffix = rest.slice(slash)
+          if (suffix === '/host') {
+            const host = store.getHost(hostId)
+            const ts = Number(url.searchParams.get('ts') ?? '0')
+            const sig = url.searchParams.get('sig') ?? ''
+            const nowMs = runtime.now ? runtime.now() : Date.now()
+            if (!host || !ts || !sig || Math.abs(nowMs - ts) > DPOP_SKEW_MS) {
+              return new Response('Unauthorized host relay auth', { status: 401 })
+            }
+            const ok = await verifyP256Transcript(
+              host.publicSpki,
+              hostRelayAuthTranscript(hostId, ts),
+              sig
+            )
+            if (!ok) {
+              return new Response('Invalid host relay signature', { status: 401 })
+            }
+            const upgraded = srv.upgrade(request, { data: { role: 'host', hostId } })
+            if (upgraded) return undefined
+            return new Response('WebSocket upgrade failed', { status: 500 })
+          }
+          if (suffix === '/ws' || suffix === '/terminal/ws') {
+            if (!relayHub.isHostConnected(hostId)) {
+              return new Response('Host relay tunnel offline', { status: 502 })
+            }
+            const upgraded = srv.upgrade(request, {
+              data: { role: 'client', hostId, target: suffix }
+            })
+            if (upgraded) return undefined
+            return new Response('WebSocket upgrade failed', { status: 500 })
+          }
+        }
+      }
+      return handleConnectHttp(runtime, request)
+    },
+    websocket: {
+      open(ws) {
+        if (ws.data.role === 'host') {
+          relayHub.room(ws.data.hostId).attachHost(ws)
+        } else {
+          const channelId = relayHub.room(ws.data.hostId).attachClient(ws, ws.data.target)
+          if (channelId) ws.data.channelId = channelId
+        }
+      },
+      message(ws, message) {
+        const payload =
+          typeof message === 'string'
+            ? message
+            : new Uint8Array(message.buffer, message.byteOffset, message.byteLength)
+        if (ws.data.role === 'host') {
+          relayHub.room(ws.data.hostId).onHostMessage(payload)
+        } else if (ws.data.channelId) {
+          relayHub.room(ws.data.hostId).onClientMessage(ws.data.channelId, payload)
+        }
+      },
+      close(ws) {
+        if (ws.data.role === 'host') {
+          relayHub.room(ws.data.hostId).detachHost(ws)
+        } else if (ws.data.channelId) {
+          relayHub.room(ws.data.hostId).detachClient(ws.data.channelId)
+        }
+      }
+    }
+  })
+
+  const actualPort = server.port ?? input.port ?? 8787
+  const baseUrl = `http://${input.hostname ?? '127.0.0.1'}:${actualPort}`
+  if (!input.config.connectPublicUrl) {
+    runtime.config.connectPublicUrl = baseUrl
+  }
+
+  return {
+    port: actualPort,
+    url: baseUrl,
+    runtime,
+    stop: () => {
+      clearInterval(reaperTimer)
+      server.stop(true)
+      store.close()
+    }
+  }
+}
