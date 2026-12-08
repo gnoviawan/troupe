@@ -254,3 +254,126 @@ describe('Rune web startup ordering', () => {
     expect(await gateWebGpu({}, 50, () => {})).toBe(false)
   })
 })
+
+describe('Rune web push bridge', () => {
+  const installPushBridge = new Function(`${block('pushBridge')}\nreturn installPushBridge`)() as (
+    global: Record<string, unknown>
+  ) => {
+    detectJson: () => string
+    requestPermission: () => Promise<string>
+    existingSubscriptionJson: () => Promise<string | null>
+    subscribe: (vapidPublicKey: string) => Promise<string>
+    unsubscribe: () => Promise<string>
+  }
+
+  test('detectJson reports secure context, iOS standalone, SW, PushManager and permission without prompting', () => {
+    let prompted = false
+    const fake: Record<string, unknown> = {
+      isSecureContext: true,
+      PushManager: function PushManager() {},
+      Notification: {
+        permission: 'default',
+        requestPermission: async () => {
+          prompted = true
+          return 'granted'
+        }
+      },
+      navigator: {
+        userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)',
+        standalone: false,
+        serviceWorker: {}
+      },
+      location: { origin: 'https://troupe.example' }
+    }
+    const bridge = installPushBridge(fake)
+    const detected = JSON.parse(bridge.detectJson())
+    expect(detected).toEqual({
+      secureContext: true,
+      isIos: true,
+      isStandalone: false,
+      serviceWorker: true,
+      pushManager: true,
+      notification: true,
+      permission: 'default',
+      origin: 'https://troupe.example'
+    })
+    expect(prompted).toBe(false)
+  })
+
+  test('subscribe registers /sw.js with root scope and returns base64url keys', async () => {
+    const registered: Array<{ url: string; scope: string }> = []
+    let subscribedOpts: Record<string, unknown> | undefined
+    const p256dh = new Uint8Array(65).fill(4)
+    const auth = new Uint8Array(16).fill(7)
+    const fakeSub = {
+      endpoint: 'https://push.example/v1/abc',
+      expirationTime: null,
+      getKey: (name: string) => (name === 'p256dh' ? p256dh.buffer : auth.buffer),
+      unsubscribe: async () => true
+    }
+    const reg = {
+      pushManager: {
+        getSubscription: async () => null,
+        subscribe: async (opts: Record<string, unknown>) => {
+          subscribedOpts = opts
+          return fakeSub
+        }
+      }
+    }
+    const fake: Record<string, unknown> = {
+      isSecureContext: true,
+      PushManager: function PushManager() {},
+      Notification: {
+        permission: 'default',
+        requestPermission: async () => 'granted'
+      },
+      navigator: {
+        userAgent: 'Mozilla/5.0 Chrome/130',
+        serviceWorker: {
+          getRegistration: async () => null,
+          register: async (url: string, opts: { scope: string }) => {
+            registered.push({ url, scope: opts.scope })
+            return reg
+          },
+          ready: Promise.resolve(reg)
+        }
+      },
+      location: { origin: 'https://troupe.example' }
+    }
+    const bridge = installPushBridge(fake)
+    const reply = JSON.parse(await bridge.subscribe('AQID'))
+    expect(registered).toEqual([{ url: '/sw.js', scope: '/' }])
+    expect(subscribedOpts?.userVisibleOnly).toBe(true)
+    expect(Array.from(subscribedOpts?.applicationServerKey as Uint8Array)).toEqual([1, 2, 3])
+    expect(reply.ok).toBe(true)
+    expect(reply.origin).toBe('https://troupe.example')
+    expect(reply.subscription.endpoint).toBe('https://push.example/v1/abc')
+    expect(reply.subscription.keys.p256dh).not.toContain('=')
+    expect(reply.subscription.keys.auth).not.toContain('=')
+  })
+
+  test('subscribe fails cleanly when notification permission is denied', async () => {
+    const fake: Record<string, unknown> = {
+      isSecureContext: true,
+      PushManager: function PushManager() {},
+      Notification: {
+        permission: 'default',
+        requestPermission: async () => 'denied'
+      },
+      navigator: {
+        userAgent: 'Mozilla/5.0 Chrome/130',
+        serviceWorker: {
+          getRegistration: async () => null,
+          register: async () => {
+            throw new Error('must not register when denied')
+          }
+        }
+      },
+      location: { origin: 'https://troupe.example' }
+    }
+    const bridge = installPushBridge(fake)
+    const reply = JSON.parse(await bridge.subscribe('AQID'))
+    expect(reply.ok).toBe(false)
+    expect(reply.code).toBe('denied')
+  })
+})

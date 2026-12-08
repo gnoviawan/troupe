@@ -189,6 +189,9 @@ mod notes_view;
 mod notify;
 #[cfg(test)]
 mod notify_tests;
+mod push;
+#[cfg(test)]
+mod push_tests;
 mod model_sheet;
 #[cfg(test)]
 mod model_sheet_tests;
@@ -345,6 +348,8 @@ pub struct Launch {
     pub device_security: client::device::DeviceSecurityState,
     /// The page's URL hash, for the web client's `#/c/<id>` chat route.
     pub hash: String,
+    /// The page's URL query string, for push notification deep links (`?host=...&chat=...`).
+    pub search: String,
 }
 
 static LAUNCH: OnceLock<Launch> = OnceLock::new();
@@ -459,6 +464,8 @@ pub struct State {
     pub busy: project_busy::BusyUi,
     /// System notifications: what was seen, the timers and the clicks.
     pub notify: notify::NotifyUi,
+    /// Web Push subscription state, notification privacy preference, and launch deep link.
+    pub push: push::PushUi,
     /// The chat's agent-control strips and automation suggestion cards.
     pub(crate) strips: chat_strips::StripsUi,
     /// The web client's `#/c/<id>` chat route.
@@ -561,6 +568,7 @@ impl Default for State {
             worktrees: worktrees::WorktreesUi::default(),
             busy: project_busy::BusyUi::default(),
             notify: notify::NotifyUi::default(),
+            push: push::PushUi::default(),
             strips: chat_strips::StripsUi::default(),
             chat_route: chat_route::ChatRouteUi::default(),
             import_ui: import_chats::ImportChatsUi::default(),
@@ -672,6 +680,7 @@ fn setup(state: &mut State, wake: Waker) {
     state.waker = Some(wake.clone());
     if let Some(launch) = LAUNCH.get() {
         state.chat_route_start(&launch.hash);
+        state.push_start(&launch.search);
     }
     state.whats_new_start();
     ui::overlay::history::install(wake.clone());
@@ -743,6 +752,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.prune_thumbs();
     let (notified, next_notify) = state.notify_tick(now, tx.window_visible());
     changed |= notified;
+    changed |= state.push_tick();
     let (lifecycle, next_lifecycle) = state.lifecycle_tick(now);
     changed |= lifecycle;
     let (retried, next_retry) = state.fire_retries(now);

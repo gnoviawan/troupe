@@ -230,11 +230,184 @@ async function installDeviceBridge() {
 }
 // END deviceBridge
 
+// Web Push bridge: reuses the React client's root service worker (/sw.js, scope /) so Rune
+// never registers a second worker. Passive detection never prompts; permission and PushManager
+// subscription run only on explicit user gesture from Settings -> Preferences -> Notifications.
+// BEGIN pushBridge
+function installPushBridge(global = globalThis) {
+    const SW_URL = '/sw.js';
+    const SW_SCOPE = '/';
+    const b64urlEncode = (bytes) => {
+        const arr = new Uint8Array(bytes);
+        let binary = '';
+        for (let i = 0; i < arr.length; i += 1) binary += String.fromCharCode(arr[i]);
+        return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+    };
+    const b64urlNormalize = (text) =>
+        typeof text === 'string' ? text.replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '') : '';
+    const b64urlDecode = (text) => {
+        const normalized = String(text || '').replaceAll('-', '+').replaceAll('_', '/');
+        const pad = normalized.length % 4 === 0 ? '' : '='.repeat(4 - (normalized.length % 4));
+        const raw = atob(normalized + pad);
+        const out = new Uint8Array(raw.length);
+        for (let i = 0; i < raw.length; i += 1) out[i] = raw.charCodeAt(i);
+        return out;
+    };
+    const isIos = () => {
+        const nav = global.navigator;
+        if (!nav) return false;
+        const ua = String(nav.userAgent || '');
+        if (/iPad|iPhone|iPod/i.test(ua)) return true;
+        return nav.platform === 'MacIntel' && Number(nav.maxTouchPoints || 0) > 1;
+    };
+    const isStandalone = () => {
+        const nav = global.navigator;
+        if (nav?.standalone === true) return true;
+        try {
+            return Boolean(global.matchMedia?.('(display-mode: standalone)')?.matches);
+        } catch {
+            return false;
+        }
+    };
+    const extractSubscription = (sub) => {
+        if (!sub || typeof sub.endpoint !== 'string' || !sub.endpoint) return null;
+        let p256dh = '';
+        let auth = '';
+        try {
+            const p = typeof sub.getKey === 'function' ? sub.getKey('p256dh') : null;
+            const a = typeof sub.getKey === 'function' ? sub.getKey('auth') : null;
+            if (p) p256dh = b64urlEncode(p);
+            if (a) auth = b64urlEncode(a);
+        } catch {}
+        if (!p256dh || !auth) {
+            const json = typeof sub.toJSON === 'function' ? sub.toJSON() : null;
+            if (!p256dh) p256dh = b64urlNormalize(json?.keys?.p256dh);
+            if (!auth) auth = b64urlNormalize(json?.keys?.auth);
+        }
+        if (!p256dh || !auth) return null;
+        const exp = typeof sub.expirationTime === 'number' && Number.isFinite(sub.expirationTime)
+            ? Math.floor(sub.expirationTime)
+            : null;
+        return { endpoint: sub.endpoint, expirationTime: exp, keys: { p256dh, auth } };
+    };
+    const getRegistration = async () => {
+        const sw = global.navigator?.serviceWorker;
+        if (!sw || typeof sw.getRegistration !== 'function') return null;
+        return (await sw.getRegistration(SW_SCOPE)) || (await sw.getRegistration()) || null;
+    };
+    const detect = () => {
+        const nav = global.navigator;
+        const hasNotification = typeof global.Notification !== 'undefined';
+        const permission = hasNotification ? String(global.Notification.permission || 'default') : 'unsupported';
+        return {
+            secureContext: Boolean(global.isSecureContext),
+            isIos: isIos(),
+            isStandalone: isStandalone(),
+            serviceWorker: Boolean(nav && 'serviceWorker' in nav && nav.serviceWorker),
+            pushManager: Boolean('PushManager' in global && global.PushManager),
+            notification: hasNotification,
+            permission,
+            origin: String(global.location?.origin || ''),
+        };
+    };
+
+    const bridge = {
+        detectJson() {
+            return JSON.stringify(detect());
+        },
+        async requestPermission() {
+            if (typeof global.Notification === 'undefined') return 'unsupported';
+            const current = String(global.Notification.permission || 'default');
+            if (current === 'granted' || current === 'denied') return current;
+            if (typeof global.Notification.requestPermission !== 'function') return 'unsupported';
+            try {
+                return String((await global.Notification.requestPermission()) || 'default');
+            } catch {
+                return 'denied';
+            }
+        },
+        async existingSubscriptionJson() {
+            try {
+                const reg = await getRegistration();
+                if (!reg?.pushManager || typeof reg.pushManager.getSubscription !== 'function') return null;
+                const sub = await reg.pushManager.getSubscription();
+                const parsed = extractSubscription(sub);
+                if (!parsed) return null;
+                return JSON.stringify({ subscription: parsed, origin: String(global.location?.origin || '') });
+            } catch {
+                return null;
+            }
+        },
+        async subscribe(vapidPublicKey) {
+            try {
+                const env = detect();
+                if (!env.secureContext) {
+                    return JSON.stringify({ ok: false, code: 'insecure', message: 'Secure context required' });
+                }
+                if (env.isIos && !env.isStandalone) {
+                    return JSON.stringify({ ok: false, code: 'ios', message: 'Add to Home Screen required' });
+                }
+                if (!env.serviceWorker || !env.pushManager || !env.notification) {
+                    return JSON.stringify({ ok: false, code: 'unsupported', message: 'Web Push is not supported' });
+                }
+                const permission = await bridge.requestPermission();
+                if (permission !== 'granted') {
+                    return JSON.stringify({ ok: false, code: 'denied', message: 'Notification permission was denied' });
+                }
+                const sw = global.navigator.serviceWorker;
+                let reg = (await getRegistration()) || (await sw.register(SW_URL, { scope: SW_SCOPE }));
+                if (sw.ready) {
+                    try { reg = (await sw.ready) || reg; } catch {}
+                }
+                if (!reg?.pushManager) {
+                    return JSON.stringify({ ok: false, code: 'unsupported', message: 'PushManager is unavailable' });
+                }
+                let sub = typeof reg.pushManager.getSubscription === 'function'
+                    ? await reg.pushManager.getSubscription()
+                    : null;
+                if (!sub) {
+                    sub = await reg.pushManager.subscribe({
+                        userVisibleOnly: true,
+                        applicationServerKey: b64urlDecode(vapidPublicKey),
+                    });
+                }
+                const parsed = extractSubscription(sub);
+                if (!parsed) {
+                    return JSON.stringify({ ok: false, code: 'invalid', message: 'Incomplete push subscription' });
+                }
+                return JSON.stringify({ ok: true, subscription: parsed, origin: env.origin });
+            } catch (error) {
+                return JSON.stringify({ ok: false, code: 'failed', message: String(error?.message || error || 'Subscribe failed') });
+            }
+        },
+        async unsubscribe() {
+            try {
+                const reg = await getRegistration();
+                const sub = reg?.pushManager && typeof reg.pushManager.getSubscription === 'function'
+                    ? await reg.pushManager.getSubscription()
+                    : null;
+                const unsubscribed = sub && typeof sub.unsubscribe === 'function' ? await sub.unsubscribe() : false;
+                return JSON.stringify({ ok: true, unsubscribed: Boolean(unsubscribed) });
+            } catch (error) {
+                return JSON.stringify({ ok: false, message: String(error?.message || error || 'Unsubscribe failed') });
+            }
+        },
+    };
+    global.TROUPE_PUSH = bridge;
+    return bridge;
+}
+// END pushBridge
+
 try {
     try {
         await installDeviceBridge();
     } catch (error) {
         console.warn('troupe: device credential storage is unavailable', error);
+    }
+    try {
+        installPushBridge(globalThis);
+    } catch (error) {
+        console.warn('troupe: web push bridge is unavailable', error);
     }
     await startPage({
         init,

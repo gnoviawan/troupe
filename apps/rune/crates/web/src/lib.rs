@@ -54,6 +54,7 @@ mod page {
         let storage = window.local_storage().ok().flatten();
         let location = window.location();
         let origin = location.origin().unwrap_or_default();
+        let search = location.search().unwrap_or_default();
         let hash = location.hash().unwrap_or_default();
         let pairing = client::device::pairing_from_fragment(&hash).ok().flatten();
         if pairing.is_some() {
@@ -89,6 +90,7 @@ mod page {
                 client::device::DeviceSecurityState::SecureContextRequired
             },
             hash,
+            search,
         }
     }
 }
