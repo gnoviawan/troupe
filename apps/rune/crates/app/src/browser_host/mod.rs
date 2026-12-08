@@ -326,6 +326,9 @@ impl State {
         if self.browser_read_only(tab_id) {
             return;
         }
+        if action == "back" && self.browser_back_from_offline(tab_id) {
+            return;
+        }
         let Some(host_tab_id) = self
             .browser
             .panes
@@ -440,8 +443,22 @@ impl State {
         };
         view.tab_id = tab_id.to_owned();
         if self.offline_keeps_url(tab_id, &view.url) {
-            log::info!("[browser] keeping the offline page; the host view is another address");
+            log::info!("[browser] keeping the offline page; the host view is the page it already showed");
             return;
+        }
+        let replaced_offline = self.browser.session.tabs.get(tab_id).is_some_and(|tab| {
+            tab.load_error.is_some() && tab.url != view.url
+        });
+        if replaced_offline {
+            log::info!("[browser] a host navigation replaced the offline page");
+            step_session(
+                &mut self.browser.session,
+                SessionEvent::SetLoadError(tab_id.to_owned(), None),
+                now_u64(),
+            );
+            if let Some(rt) = self.browser.panes.get_mut(tab_id) {
+                rt.stale_host_url = None;
+            }
         }
         let updated_url = view.url.clone();
         let view_epoch = view.epoch;

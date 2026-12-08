@@ -281,3 +281,91 @@ fn a_host_update_for_the_old_page_does_not_replace_the_offline_url() {
     });
     assert_eq!(nav.as_deref(), Some("http://localhost:9"));
 }
+
+fn offline_on_example(s: &mut State) -> String {
+    s.now = 1.0;
+    s.open_browser_tab(None, Some("https://example.com".into()));
+    let tab = s.browser.focused.clone().expect("tab");
+    let open = s
+        .sync
+        .sent
+        .iter()
+        .find_map(|c| match c {
+            Command::RawCall { call, kind, .. } if kind == "browser_tab_open" => Some(*call),
+            _ => None,
+        })
+        .expect("open");
+    s.apply(Output::Reply {
+        call: open,
+        result: Ok(Some(json!({
+            "tabId": "host-tab-1",
+            "tab": {
+                "tabId": "host-tab-1",
+                "url": "https://example.com",
+                "title": "Example",
+                "loading": false,
+                "agentControlled": false,
+                "epoch": 1
+            }
+        }))),
+    });
+    s.sync.sent.clear();
+    s.browser_navigate(&tab, "localhost:9");
+    accept_local_probe(s, false);
+    tab
+}
+
+#[test]
+fn back_from_the_offline_page_returns_to_the_previous_address() {
+    let mut s = state_with_project();
+    let tab = offline_on_example(&mut s);
+    s.sync.sent.clear();
+    s.browser_history(&tab, "back");
+    assert_eq!(s.browser.session.tabs[&tab].url, "https://example.com");
+    assert!(s.browser.session.tabs[&tab].load_error.is_none());
+    let kinds: Vec<_> = s
+        .sync
+        .sent
+        .iter()
+        .filter_map(|c| match c {
+            Command::RawCall { kind, payload, .. } => Some((
+                kind.clone(),
+                payload["url"].as_str().unwrap_or("").to_owned(),
+                payload["action"].as_str().unwrap_or("").to_owned(),
+            )),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        kinds.iter().any(|(k, url, _)| *k == "browser_tab_navigate" && url == "https://example.com"),
+        "back restores the previous page: {kinds:?}"
+    );
+    assert!(
+        kinds.iter().all(|(k, _, action)| !(*k == "browser_tab_history" && action == "back")),
+        "back does not walk the host history past that page: {kinds:?}"
+    );
+}
+
+#[test]
+fn a_new_host_navigation_leaves_the_offline_page() {
+    let mut s = state_with_project();
+    let tab = offline_on_example(&mut s);
+    s.apply(Output::WatchDelta {
+        watch: troupe_protocol::ws::WsWatchName::BrowserScreencast,
+        scope: "host-tab-1".into(),
+        delta: json!({
+            "event": "tab_updated",
+            "tab": {
+                "tabId": "host-tab-1",
+                "url": "https://landed.example/next",
+                "title": "Next",
+                "loading": false,
+                "agentControlled": false,
+                "epoch": 3
+            }
+        }),
+    });
+    assert_eq!(s.browser.session.tabs[&tab].url, "https://landed.example/next");
+    assert!(s.browser.session.tabs[&tab].load_error.is_none());
+    assert_eq!(s.browser.panes[&tab].url_edit.text, "https://landed.example/next");
+}

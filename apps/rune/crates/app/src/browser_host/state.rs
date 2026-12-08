@@ -196,6 +196,10 @@ pub struct PaneRuntime {
     pub probe_inflight: bool,
     /// `State::now` (seconds) when the offline page may probe again.
     pub next_probe_at: f64,
+    /// The address the host was already showing when the offline page opened.
+    /// A later view of that same address is stale. Any other address is a
+    /// real navigation (Back, a redirect, an agent) and replaces the page.
+    pub stale_host_url: Option<String>,
 }
 
 impl PaneRuntime {
@@ -242,6 +246,7 @@ impl PaneRuntime {
             probe_seq: 0,
             probe_inflight: false,
             next_probe_at: 0.0,
+            stale_host_url: None,
         }
     }
 }

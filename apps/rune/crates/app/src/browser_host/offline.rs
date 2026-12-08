@@ -39,15 +39,40 @@ fn host_is_local(host: &str) -> bool {
 }
 
 impl State {
-    /// The offline page is waiting on `tab_id`'s own address, and `host_url`
-    /// is a different page the host still holds. Applying that view would
-    /// put the old address back, and the next probe would load it.
+    /// The host view is the page it was already showing when the offline
+    /// page opened. A different address is a new navigation and is applied.
     pub(super) fn offline_keeps_url(&self, tab_id: &str, host_url: &str) -> bool {
-        self.browser
-            .session
-            .tabs
+        let Some(stale) = self
+            .browser
+            .panes
             .get(tab_id)
-            .is_some_and(|tab| tab.load_error.is_some() && tab.url != host_url)
+            .and_then(|rt| rt.stale_host_url.clone())
+        else {
+            return false;
+        };
+        self.browser.session.tabs.get(tab_id).is_some_and(|tab| {
+            tab.load_error.is_some() && host_url == stale
+        })
+    }
+
+    /// React's Back while the offline page is up: return to `previousUrl`
+    /// instead of walking the host history past the page it never left.
+    pub(super) fn browser_back_from_offline(&mut self, tab_id: &str) -> bool {
+        let Some(prev) = self.browser.session.tabs.get(tab_id).and_then(|tab| {
+            if tab.load_error.is_some() {
+                tab.previous_url.clone()
+            } else {
+                None
+            }
+        }) else {
+            return false;
+        };
+        log::info!("[browser] back leaves the offline page for the previous address");
+        if let Some(rt) = self.browser.panes.get_mut(tab_id) {
+            rt.stale_host_url = None;
+        }
+        self.browser_navigate(tab_id, &prev);
+        true
     }
 
     /// Probes `port` before opening or reloading `url` on `tab_id`.
@@ -163,10 +188,25 @@ impl State {
     }
 
     fn show_port_offline(&mut self, probe: &PortProbe) {
+        let has_host = self
+            .browser
+            .panes
+            .get(&probe.tab_id)
+            .is_some_and(|rt| rt.host_tab_id.is_some());
+        let stale = if has_host {
+            self.browser
+                .session
+                .tabs
+                .get(&probe.tab_id)
+                .and_then(|tab| tab.previous_url.clone())
+        } else {
+            None
+        };
         if let Some(rt) = self.browser.panes.get_mut(&probe.tab_id) {
             rt.queued_nav = None;
             rt.status_note = None;
             rt.next_probe_at = self.now + REPROBE_SECS;
+            rt.stale_host_url = stale;
         }
         step_session(
             &mut self.browser.session,
