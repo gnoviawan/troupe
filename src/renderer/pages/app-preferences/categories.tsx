@@ -101,6 +101,14 @@ const APP_PREF_CATEGORIES: SettingsCategory[] = [
     icon: <Monitor size={RAIL_ICON_SIZE} />
   },
   {
+    id: 'troupe-connect',
+    group: 'App',
+    label: 'Troupe Connect',
+    description:
+      'Sign in with GitHub once to reach your connected computers and repositories from any browser or phone.',
+    icon: <Globe size={RAIL_ICON_SIZE} />
+  },
+  {
     id: 'troupe-mcp',
     group: 'App',
     label: 'Troupe MCP',

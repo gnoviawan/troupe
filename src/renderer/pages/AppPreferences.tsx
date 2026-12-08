@@ -37,6 +37,7 @@ import { SkillsSection } from './app-preferences/skills-section'
 import { SubagentsSection } from './app-preferences/subagents-section'
 import { TerminalProfilesSection } from './app-preferences/terminal-profiles-section'
 import { TerminalSection } from './app-preferences/terminal-section'
+import { TroupeConnectSection } from './app-preferences/troupe-connect-section'
 import { TroupeMcpSection } from './app-preferences/troupe-mcp-section'
 
 export function AppPreferencesModal(): React.JSX.Element {
@@ -169,6 +170,7 @@ export function AppPreferencesModal(): React.JSX.Element {
           <McpServersSection />
           <BrowserSection />
           <ComuSection />
+          <TroupeConnectSection />
           <TroupeMcpSection />
           <ShortcutsSection
             shortcuts={shortcuts}

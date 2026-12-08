@@ -11,6 +11,7 @@ import { remoteServerApi } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { TunnelAddressSettings } from '@/pages/app-preferences/server-section'
 import { useRemoteStatus, useRemoteStatusStore } from '@/stores/remote-status-store'
+import { useSettingsModalStore } from '@/stores/settings-modal-store'
 
 /**
  * Tool strip popover for remote agent access (desktop shared-live host only).
@@ -212,6 +213,18 @@ export function RemoteAccessPopover(): React.JSX.Element {
               {sawUrl ? 'Tunnel disconnected — toggle off and on to retry' : 'Starting tunnel…'}
             </div>
           )}
+
+          <div className="border-t-[0.5px] border-border pt-2.5">
+            <Button
+              type="button"
+              variant="secondary"
+              size="xs"
+              className="w-full"
+              onClick={() => useSettingsModalStore.getState().openApp('troupe-connect')}
+            >
+              Open Troupe Connect
+            </Button>
+          </div>
         </div>
       </PopoverContent>
     </Popover>

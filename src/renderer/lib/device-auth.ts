@@ -12,6 +12,7 @@ import {
   saveDeviceCredential
 } from './device-credential-store'
 import { initialDevicePairing } from './device-pairing'
+import { hasConnectSession, requestConnectEnrollmentGrant } from './troupe-connect/client'
 import { buildAuthenticatePayload } from './web-client-identity'
 
 export type DeviceRefusalKind = 'revoked' | 'rejected' | 're-pair' | 'pending'
@@ -74,13 +75,21 @@ export class DeviceAuth {
         this.pairing.fingerprint !== (await hostFingerprint(challenge.publicSpki)))
     )
       throw new Error('HostKeyChanged')
+    const canMintConnectGrant = hasConnectSession()
     if (!this.record) {
-      if (alternate) throw new Error('Device credential required')
+      if (alternate && !canMintConnectGrant) throw new Error('Device credential required')
       this.record = await generateDeviceKey()
       this.record.hostPublicSpki = challenge.publicSpki
       await saveDeviceCredential(challenge.hostId, this.record)
     }
-    const secret = this.record.credential ?? this.pairing?.code ?? (alternate ? null : token)
+    let connectGrant: string | null = null
+    if (!this.record.credential && !this.pairing?.code && canMintConnectGrant) {
+      connectGrant = await requestConnectEnrollmentGrant(this.record, challenge.hostId).catch(
+        () => null
+      )
+    }
+    const secret =
+      this.record.credential ?? this.pairing?.code ?? connectGrant ?? (alternate ? null : token)
     if (!secret) throw new Error('Device credential required')
     return {
       ...buildAuthenticatePayload(
@@ -94,7 +103,9 @@ export class DeviceAuth {
         ? { credential: secret }
         : this.pairing
           ? { pairingCode: secret }
-          : { token: secret })
+          : connectGrant
+            ? { connectGrant: secret }
+            : { token: secret })
     }
   }
 

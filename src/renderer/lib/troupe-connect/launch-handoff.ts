@@ -1,0 +1,172 @@
+/**
+ * Composer launch handoff for Troupe Connect (`#2386`):
+ *
+ * 1. Cross-computer launch: when the user picks another linked computer in the
+ *    Composer strip, stashes a short-lived `CrossHostLaunchIntent` in
+ *    `sessionStorage` and switches the active host (`switchHost`). Once the
+ *    destination host authenticates and agents load, `consumePendingCrossHostLaunch`
+ *    provisions the selected GitHub repo (if any) and starts the chat.
+ * 2. Auto-clone ("Download & start"): when the user picks an uncloned GitHub
+ *    repository on the current computer, mints a 1-hour single-repo ephemeral
+ *    GitHub token from Troupe Connect and calls `projects.ensure_repo` over the
+ *    encrypted `/ws` channel so zero credentials touch disk or `.git/config`.
+ */
+
+import type {
+  EnsureGithubRepoReply,
+  EphemeralGithubCloneToken
+} from '@shared/types/generated/protocol'
+import { getActiveHostId, switchHost } from '@/lib/host-context'
+import { logFrontendError } from '@/lib/log-api'
+import { useProjectStore } from '@/stores/project-store'
+import { ensureGithubRepoOnActiveHost, mintRepoCloneToken } from './client'
+import {
+  type CrossHostLaunchIntent,
+  saveCrossHostLaunchIntent,
+  takeCrossHostLaunchIntent,
+  useTroupeConnectStore
+} from './store'
+
+const SOURCE = 'troupe-connect.launchHandoff'
+
+function log(level: 'info' | 'warn' | 'error', message: string): void {
+  void logFrontendError({ level, source: SOURCE, message })
+}
+
+/** Resolves the current host ID (either remote `activeHostId` or linked local `hostStatus.hostId`). */
+export function resolveCurrentConnectHostId(): string {
+  const active = getActiveHostId()
+  if (active !== 'local') return active
+  return useTroupeConnectStore.getState().hostStatus?.hostId ?? 'local'
+}
+
+/** True when Composer's selected computer differs from the currently connected host. */
+export function resolveDifferentTargetHostId(): string | null {
+  const { composerTargetHostId, hostStatus } = useTroupeConnectStore.getState()
+  if (!composerTargetHostId) return null
+  const active = getActiveHostId()
+  if (composerTargetHostId === active) return null
+  if (hostStatus?.hostId && composerTargetHostId === hostStatus.hostId) return null
+  return composerTargetHostId
+}
+
+async function waitForProjectListed(projectId: string, timeoutMs = 2000): Promise<boolean> {
+  if (useProjectStore.getState().projects.some((p) => p.id === projectId)) {
+    return true
+  }
+  return new Promise((resolve) => {
+    const unsub = useProjectStore.subscribe((state) => {
+      if (state.projects.some((p) => p.id === projectId)) {
+        clearTimeout(timer)
+        unsub()
+        resolve(true)
+      }
+    })
+    const timer = setTimeout(() => {
+      unsub()
+      resolve(false)
+    }, timeoutMs)
+  })
+}
+
+/**
+ * Provisions a GitHub repo on the active host (`~/Troupe/<owner>/<repo>`),
+ * minting a 1-hour single-repo ephemeral GitHub clone token if signed into
+ * Troupe Connect. Selects the registered project in `useProjectStore`.
+ */
+export async function provisionGithubRepoForLaunch(input: {
+  repoFullName: string
+  baseBranch?: string | null
+}): Promise<EnsureGithubRepoReply> {
+  const state = useTroupeConnectStore.getState()
+  let ephemeralCloneToken: EphemeralGithubCloneToken | undefined
+  let cloneBaseUrl: string | undefined
+
+  if (state.session) {
+    try {
+      const minted = await mintRepoCloneToken(state.session, input.repoFullName)
+      ephemeralCloneToken = minted.token
+      cloneBaseUrl = minted.cloneBaseUrl
+    } catch (err) {
+      log(
+        'warn',
+        `Could not mint ephemeral clone token for ${input.repoFullName}, proceeding unauthenticated: ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      )
+    }
+  }
+
+  log('info', `Ensuring GitHub repository ${input.repoFullName} on active host`)
+  const reply = await ensureGithubRepoOnActiveHost({
+    repoFullName: input.repoFullName,
+    baseBranch: input.baseBranch ?? undefined,
+    createWorktree: false,
+    ephemeralCloneToken,
+    cloneBaseUrl
+  })
+
+  await waitForProjectListed(reply.projectId)
+  useProjectStore.getState().selectProject(reply.projectId)
+  log(
+    'info',
+    `Repository ${input.repoFullName} ready as project ${reply.projectId} (cloned=${reply.cloned})`
+  )
+  return reply
+}
+
+/**
+ * Provisions `composerTargetRepo` if one is selected in `useTroupeConnectStore`,
+ * clearing the selection once the project is registered.
+ */
+export async function provisionSelectedComposerRepo(options?: {
+  baseBranch?: string | null
+}): Promise<EnsureGithubRepoReply | null> {
+  const { composerTargetRepo, setComposerTargetRepo } = useTroupeConnectStore.getState()
+  if (!composerTargetRepo) return null
+  const reply = await provisionGithubRepoForLaunch({
+    repoFullName: composerTargetRepo.fullName,
+    baseBranch: options?.baseBranch ?? composerTargetRepo.defaultBranch
+  })
+  setComposerTargetRepo(null)
+  return reply
+}
+
+/**
+ * Saves a cross-computer launch intent in `sessionStorage` and switches the
+ * browser/client to `targetHostId`.
+ */
+export function handoffLaunchToComputer(input: {
+  targetHostId: string
+  baseBranch: string | null
+  createWorktree: boolean
+  promptText: string
+  configId: string | null
+}): void {
+  const { composerTargetRepo, setComposerTargetHostId, setComposerTargetRepo } =
+    useTroupeConnectStore.getState()
+  const intent: CrossHostLaunchIntent = {
+    targetHostId: input.targetHostId,
+    repoFullName: composerTargetRepo?.fullName ?? null,
+    baseBranch: input.baseBranch ?? composerTargetRepo?.defaultBranch ?? null,
+    createWorktree: input.createWorktree,
+    promptText: input.promptText,
+    configId: input.configId,
+    createdAtMs: Date.now()
+  }
+  saveCrossHostLaunchIntent(intent)
+  setComposerTargetHostId(null)
+  setComposerTargetRepo(null)
+  log(
+    'info',
+    `Handing off chat launch to linked computer ${input.targetHostId} (repo=${intent.repoFullName ?? 'active'})`
+  )
+  switchHost(input.targetHostId)
+}
+
+/** Pops any pending cross-host launch intent targeted at the active host. */
+export function popPendingLaunchForActiveHost(): CrossHostLaunchIntent | null {
+  const active = getActiveHostId()
+  if (!active || active === 'local') return null
+  return takeCrossHostLaunchIntent(active)
+}

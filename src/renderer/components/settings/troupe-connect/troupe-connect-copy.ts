@@ -1,0 +1,28 @@
+import type { FleetHostRecord } from '@/lib/troupe-connect/client'
+
+export const TROUPE_CONNECT_PAGE_ID = 'troupe-connect'
+
+export const TROUPE_CONNECT_ANCHORS = {
+  account: 'troupe-connect-account',
+  thisComputer: 'troupe-connect-this-computer',
+  fleet: 'troupe-connect-fleet',
+  e2eeOnly: 'troupe-connect-e2ee-only',
+  workspaceFolder: 'troupe-connect-workspace-folder',
+  serverUrl: 'troupe-connect-server-url'
+} as const
+
+export function humanFleetStatus(
+  host: Pick<FleetHostRecord, 'online' | 'routes' | 'e2eeOnly'>
+): string {
+  if (!host.online) return 'Offline'
+  const hasDirect = host.routes.some((r) => r.kind === 'lan' || r.kind === 'tailnet')
+  if (hasDirect && typeof location !== 'undefined' && location.protocol === 'http:') {
+    return 'Online · Same Wi-Fi'
+  }
+  return host.e2eeOnly ? 'Online · Encrypted relay' : 'Online · Cloud'
+}
+
+export function planSummaryLabel(plan: string, activeHosts: number, maxHosts: number): string {
+  const tier = plan === 'pro' ? 'Pro' : plan === 'team' ? 'Team' : 'Free'
+  return `${tier} · ${activeHosts} of ${maxHosts} computers`
+}

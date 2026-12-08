@@ -61,6 +61,7 @@ import { useTerminalExitNotification } from './hooks/use-terminal-exit-notificat
 import { useTerminalIdleNotification } from './hooks/use-terminal-idle-notification'
 import { useTerminalRestore } from './hooks/use-terminal-restore'
 import { useTranslucentRailSync } from './hooks/use-translucent-rail'
+import { useTroupeConnectBoot } from './hooks/use-troupe-connect-boot'
 import { useAppliedUiZoomSync } from './hooks/use-ui-zoom'
 import { useUpdateCheck } from './hooks/use-updater'
 import { useVisibilityState } from './hooks/use-visibility-state'
@@ -153,6 +154,7 @@ function AppEffects(): null {
   // inert under prefers-reduced-motion. Wheel input only — touch, keyboard,
   // and scrollbar drags stay native. Mounted on both roots for parity.
   useSmoothWheelScroll()
+  useTroupeConnectBoot()
   // Desktop-only: block devtools/view-source shortcuts (F12, Ctrl+Shift+I/J/C,
   // Ctrl+U) in production. Web/remote (App.tsx) must never mount this hook.
   usePreventDevToolsShortcuts()

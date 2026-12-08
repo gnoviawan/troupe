@@ -1,0 +1,14 @@
+# Cloudflare Pages configuration for the hosted Troupe browser client (`app.usetroupe.dev`).
+#
+# Build command (from repository root):
+#   VITE_TROUPE_CONNECT_URL=https://connect.usetroupe.dev bun run build:web
+#
+# Output directory:
+#   ../../dist-web
+
+name = "troupe-app-web"
+compatibility_date = "2026-04-01"
+pages_build_output_dir = "../../dist-web"
+
+[vars]
+VITE_TROUPE_CONNECT_URL = "https://connect.usetroupe.dev"
