@@ -53,6 +53,8 @@ mod automation_editor_view;
 mod automation_fields;
 mod automation_inspector;
 mod automation_policy;
+mod automation_schedule;
+mod automation_step_fields;
 mod automation_run_inspector;
 mod automation_run_view;
 mod automation_secrets;
@@ -78,10 +80,16 @@ mod chat_images;
 mod chat_lightbox;
 mod chat_lifecycle;
 mod chat_restore;
+mod chat_snapshot;
+mod session_effects;
 #[cfg(test)]
 mod chat_restore_tests;
 #[cfg(test)]
 mod chat_lifecycle_tests;
+#[cfg(test)]
+mod chat_snapshot_tests;
+#[cfg(test)]
+mod chat_effects_tests;
 mod chat_start;
 mod chat_start_pick;
 #[cfg(test)]
@@ -174,6 +182,7 @@ mod git_diff;
 mod git_diff_tests;
 mod git_generate;
 mod git_history;
+mod git_history_phone;
 mod git_history_view;
 mod git_history_keys;
 #[cfg(test)]
@@ -510,7 +519,7 @@ pub enum Edge {
 impl Default for State {
     fn default() -> Self {
         let launch = LAUNCH.get().cloned().unwrap_or_default();
-        State {
+        let mut state = State {
             remote_hosts: remote_hosts::load(),
             device_security: launch.device_security,
             remote_host: None,
@@ -595,7 +604,11 @@ impl Default for State {
             whats_new: whats_new::WhatsNewUi::default(),
             updater: model::updater::Updater::default(),
             waker: None,
-        }
+        };
+        // The Rune client draws the server's browser pane on desktop and on the
+        // web, so an agent tab opens here the way the desktop store opens it.
+        state.chat.acp.book.desktop = true;
+        state
     }
 }
 
@@ -822,6 +835,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_suggestion = state.suggestions_tick(now);
     changed |= state.chat_route_tick();
     let next_preview = state.automation_editor_tick(now);
+    let next_runs_preview = state.schedule_preview_tick(now);
     changed |= state.terminal_sheet_tick();
     let (canvas_changed, next_canvas) = state.pump_canvases(tx);
     changed |= canvas_changed;
@@ -879,6 +893,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_automation,
         next_suggestion,
         next_preview,
+        next_runs_preview,
         next_canvas,
         next_picker,
         next_notify,

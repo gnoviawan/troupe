@@ -296,7 +296,7 @@ pub fn list_row(t: &Tokens, item: &ListItem, active: bool, updated: &str, touch:
         )
         .child(meta);
     if !item.labels.is_empty() {
-        let mut chips = row().w_full().gap(4.0).items_center().wrap();
+        let mut chips = row().w_full().gap(4.0).items_center().flex_wrap();
         for label in item.labels.iter().take(MAX_ROW_LABELS) {
             chips = chips.child(label_chip(t, label, false));
         }

@@ -711,9 +711,7 @@ impl State {
             return;
         };
         log::info!("[chat] opening an external link the user confirmed");
-        if let Err(e) = tx.open_url(&url) {
-            log::warn!("[chat] could not open the confirmed link: {e}");
-        }
+        self.open_user_link(&url, tx);
     }
 }
 

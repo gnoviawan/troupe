@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 
 use model::updater::{self, Channel, Phase, Step};
 use rune::Tx;
-use serde_json::json;
+use serde_json::{Value, json};
 use ui::overlay::ToastKind;
 
 use crate::State;
@@ -51,6 +51,35 @@ impl State {
         if channel == Channel::Off && matches!(self.updater.phase, Phase::Available { .. } | Phase::Failed { .. }) {
             self.updater.phase = Phase::Idle;
         }
+    }
+
+    /// The "Check for updates automatically" switch. A missing value is on, which is the default.
+    /// The channel value `none` is a separate control and still skips every check.
+    pub fn automatic_checks_on(&self) -> bool {
+        self.settings.get("autoUpdateEnabled") != &Value::Bool(false)
+    }
+
+    /// Writes the switch. Turning it on checks now, the same as the classic app.
+    pub fn set_automatic_checks(&mut self, on: bool) {
+        if self.automatic_checks_on() == on {
+            return;
+        }
+        log::info!("[updater] automatic checks {}", if on { "on" } else { "off" });
+        self.set_setting("autoUpdateEnabled", json!(on));
+        if on {
+            self.updater_auto_check();
+        }
+    }
+
+    /// A check the app starts on its own. The automatic-check switch skips it. Channel `none`
+    /// still skips every check, including one the user starts. A press on Check for updates,
+    /// and Help > Check for Updates, call [`Self::updater_check`].
+    pub fn updater_auto_check(&mut self) {
+        if !self.automatic_checks_on() {
+            log::info!("[updater] automatic checks are off; skipped");
+            return;
+        }
+        self.updater_check(false);
     }
 
     fn updater_busy(&self) -> bool {

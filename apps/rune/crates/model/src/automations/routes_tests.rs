@@ -92,3 +92,17 @@ fn a_secret_route_s_body_never_prints() {
     .route();
     assert!(format!("{plain:?}").contains("body: None"));
 }
+
+#[test]
+fn preview_schedule_posts_the_schedule_to_the_host_route() {
+    let route = Call::PreviewSchedule {
+        schedule: Schedule::At { at: 5 },
+    }
+    .route();
+    assert_eq!(route.method, Method::Post);
+    assert_eq!(route.path, "/api/automations/preview-schedule");
+    assert_eq!(
+        route.body,
+        Some(json!({ "schedule": { "kind": "at", "at": 5 } }))
+    );
+}

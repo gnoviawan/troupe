@@ -7,6 +7,19 @@ use serde_json::json;
 use crate::State;
 
 #[test]
+fn automatic_checks_default_on_and_the_switch_can_turn_them_off() {
+    let mut s = State::default();
+    assert!(s.automatic_checks_on(), "a missing value is on");
+    s.set_automatic_checks(false);
+    assert!(!s.automatic_checks_on());
+    assert_eq!(s.settings.get("autoUpdateEnabled"), &json!(false));
+    s.updater_auto_check();
+    assert_eq!(s.updater.phase, Phase::Idle, "an automatic check does not start while the switch is off");
+    s.set_automatic_checks(true);
+    assert!(s.automatic_checks_on());
+}
+
+#[test]
 fn checks_are_skipped_when_the_channel_is_off() {
     let mut s = State::default();
     s.settings_step(model::settings::Event::UpdateSetting(model::updater::CHANNEL_KEY.into(), json!("none")));

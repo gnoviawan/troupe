@@ -90,6 +90,7 @@ export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'theme.picker',
   'shortcuts.menu',
   'phone.drawer',
+  'phone.journey-mobile-git-history-layout',
   'phone.header-more',
   'phone.project-sheet',
   'phone.recents-actions',
@@ -100,6 +101,7 @@ export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'chat.table-download',
   'composer.mention',
   'composer.slash',
+  'composer.history',
   'composer.add-menu',
   'git.changes',
   'git.diff',
@@ -131,7 +133,8 @@ export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'snapshots.create',
   'snapshots.delete',
   'snapshots.restore',
-  'dialogs.report-bug'
+  'dialogs.report-bug',
+  'automations.inspector-fields'
 ])
 
 const RUNE_UNIT_BY_AREA: Record<AreaId, string> = {

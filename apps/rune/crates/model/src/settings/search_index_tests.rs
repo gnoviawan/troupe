@@ -53,17 +53,22 @@ fn each_runtime_lists_only_the_rows_it_draws() {
     let labels = |web| app(web).into_iter().map(|e| e.label).collect::<Vec<_>>();
     let desktop = labels(false);
     let web = labels(true);
-    for only_desktop in ["Check for updates", "Release channel"] {
+    for only_desktop in ["Check for updates", "Release channel", "Open links in", "Check for updates automatically"] {
         assert!(desktop.contains(&only_desktop) && !web.contains(&only_desktop), "{only_desktop}");
     }
     for only_web in ["Connect another device", "Tunnel address", "Server", "Server version"] {
         assert!(web.contains(&only_web) && !desktop.contains(&only_web), "{only_web}");
     }
-    // Rows this client does not draw yet never show as a result that leads nowhere.
-    for unported in ["Translucent sidebar", "Open links in", "Check for updates automatically", "Paired devices", "Renderer"] {
-        assert!(!desktop.contains(&unported) && !web.contains(&unported), "{unported}");
-    }
-    assert_eq!(APP.iter().filter(|e| e.runtime == Runtime::Any).count() + 2, desktop.len());
+    // Paired devices and the terminal renderer are still not drawn. The translucent sidebar is macOS desktop only.
+    assert!(!desktop.contains(&"Paired devices") && !web.contains(&"Paired devices"));
+    assert!(!desktop.contains(&"Renderer") && !web.contains(&"Renderer"));
+    assert!(!web.contains(&"Translucent sidebar"));
+    assert!(super::listed(false, true).iter().any(|e| e.label == "Translucent sidebar"));
+    assert!(!super::listed(false, false).iter().any(|e| e.label == "Translucent sidebar"));
+    assert_eq!(cfg!(target_os = "macos"), desktop.contains(&"Translucent sidebar"));
+    let drawn = APP.iter().filter(|e| e.runtime != Runtime::Unported).count();
+    let hidden_here = usize::from(!cfg!(target_os = "macos"));
+    assert_eq!(desktop.len() + web.iter().filter(|l| !desktop.contains(l)).count(), drawn - hidden_here);
     assert_eq!(project().len(), PROJECT.len());
 }
 

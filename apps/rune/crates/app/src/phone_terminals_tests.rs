@@ -321,3 +321,90 @@ fn a_rename_is_kept_when_a_direct_drawer_close_happens() {
     assert_eq!(s.terms.names.get("pty-1").map(String::as_str), Some("logs"));
     assert!(s.phone.rename.is_none(), "no abandoned edit is left to save later");
 }
+
+/// A phone with alpha's workspace on screen and the drawer open.
+fn history_phone() -> Runtime<State> {
+    let mut s = crate::tests::showing_alpha();
+    s.apply(crate::tests::read_reply(7, serde_json::Value::Null));
+    s.apply(crate::tests::read_reply(8, serde_json::Value::Null));
+    assert!(s.workspace.ready, "the history tab can show only once the workspace is on screen");
+    let mut rt = crate::tests::runtime_with(s, (390.0, 844.0));
+    tap(&mut rt, "phone-menu");
+    rt.frame(0.3);
+    rt
+}
+
+fn history_ids(s: &State) -> Vec<String> {
+    model::workspace::leaves(s.workspace.root())
+        .into_iter()
+        .flat_map(|leaf| leaf.tabs.clone())
+        .filter_map(|tab| match tab {
+            model::workspace::Tab::GitHistory { id, .. } => Some(id),
+            _ => None,
+        })
+        .collect()
+}
+
+fn shown_text(rt: &Runtime<State>) -> Vec<String> {
+    rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect()
+}
+
+fn opacity_of(rt: &Runtime<State>, key: &str) -> f32 {
+    rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).map(|e| e.opacity).expect(key)
+}
+
+fn active_tab_id(s: &State) -> Option<String> {
+    let pane = s.workspace.tree().active_pane_id.clone();
+    model::workspace::leaves(s.workspace.root()).into_iter().find(|leaf| leaf.id == pane).and_then(|leaf| leaf.active_tab_id.clone())
+}
+
+#[test]
+fn the_drawer_git_history_button_opens_the_history_view_and_a_repeat_reuses_it() {
+    let mut rt = history_phone();
+    assert!(present(&rt, "drawer-git-history"));
+    assert!((opacity_of(&rt, "drawer-git-history") - 1.0).abs() < 0.01, "a project with a folder keeps the button usable");
+    rt.update_if(|s, _| {
+        s.new_chat.quick = Some(crate::new_chat::QuickView::Chat("q-1".into()));
+        s.route = crate::Route::Snapshots;
+        s.workspace.store.tree.fullscreen_pane_id = Some("elsewhere".into());
+        true
+    });
+    rt.frame(0.016);
+    tap(&mut rt, "drawer-git-history");
+    assert!(!rt.state.overlays.is_open(crate::DRAWER), "the drawer closes");
+    assert!(rt.state.new_chat.quick.is_none(), "a quick chat would hide the tab");
+    assert_eq!(rt.state.route, crate::Route::Workspace, "Snapshots would hide the tab");
+    assert!(rt.state.workspace.tree().fullscreen_pane_id.is_none(), "a fullscreen pane would keep hiding the history tab");
+    let ids = history_ids(&rt.state);
+    assert_eq!(ids, ["git-history-/w/alpha".to_owned()]);
+    assert_eq!(active_tab_id(&rt.state).as_deref(), Some("git-history-/w/alpha"));
+    let lines = shown_text(&rt);
+    assert!(lines.iter().any(|line| line.contains("Loading history")), "the history view shows");
+    assert!(!lines.iter().any(|line| line == "Not in the Rune client yet"), "the button no longer toasts a placeholder");
+
+    tap(&mut rt, "phone-menu");
+    rt.frame(0.3);
+    tap(&mut rt, "drawer-git-history");
+    assert_eq!(history_ids(&rt.state), ["git-history-/w/alpha".to_owned()], "a second press activates the same tab");
+    assert_eq!(active_tab_id(&rt.state).as_deref(), Some("git-history-/w/alpha"));
+}
+
+#[test]
+fn the_git_history_button_stays_disabled_when_the_project_has_no_folder() {
+    let mut rt = history_phone();
+    rt.update_if(|s, _| {
+        let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
+        project.path = None;
+        true
+    });
+    // Opacity eases to the disabled 0.5. A single frame is still on the way.
+    for _ in 0..8 {
+        rt.frame(0.05);
+    }
+    assert!(present(&rt, "drawer-git-history"));
+    let opacity = opacity_of(&rt, "drawer-git-history");
+    assert!((opacity - 0.5).abs() < 0.01, "no folder dims the button, opacity {opacity}");
+    tap(&mut rt, "drawer-git-history");
+    assert!(history_ids(&rt.state).is_empty(), "no folder, so no history tab");
+    assert!(rt.state.overlays.is_open(crate::DRAWER), "the disabled button does not close the drawer");
+}

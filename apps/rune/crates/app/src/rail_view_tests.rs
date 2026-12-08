@@ -117,6 +117,13 @@ fn shift_f10_on_a_chat_row_opens_its_menu() {
     assert_eq!(rt.state.rail.chat.as_deref(), Some("chat-1"));
 }
 
+/// React names this control "Open automations" (`RailBody`); the row still reads Automations.
+#[test]
+fn the_automations_row_uses_the_react_accessible_name() {
+    let rt = with_chats(1);
+    assert_eq!(label(&rt, "rail-automations").as_deref(), Some("Open automations"));
+}
+
 #[test]
 fn the_context_menu_key_on_a_project_row_opens_its_menu() {
     let mut rt = with_chats(2);

@@ -78,6 +78,7 @@ pub fn body(
                 !has_project,
             )
             .key("rail-automations")
+            .label("Open automations")
             .on_press(|s: &mut State| s.open_automations()),
         );
 
