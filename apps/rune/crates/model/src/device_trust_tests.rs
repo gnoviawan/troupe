@@ -260,3 +260,46 @@ fn device_list_drops_superseded_replies_and_tracks_concurrent_busy_devices() {
     list.apply_action_err("dev-2", Some("FORBIDDEN"));
     assert!(!list.is_busy("dev-2"));
 }
+
+#[test]
+fn unresolved_remote_policy_fails_closed() {
+    assert_eq!(RemotePolicy::from_wire(None), RemotePolicy::Unresolved);
+    assert_eq!(RemotePolicy::from_wire(Some("unresolved")), RemotePolicy::Unresolved);
+    assert_eq!(RemotePolicy::from_wire(Some("unknown")), RemotePolicy::Unresolved);
+    assert_eq!(RemotePolicy::from_wire(Some("off")), RemotePolicy::Off);
+    assert_eq!(RemotePolicy::from_wire(Some("view-only")), RemotePolicy::ViewOnly);
+    assert_eq!(RemotePolicy::from_wire(Some("unrestricted")), RemotePolicy::Unrestricted);
+
+    assert!(!RemotePolicy::Unresolved.allows_device_trust());
+    assert!(!RemotePolicy::Off.allows_device_trust());
+    assert!(RemotePolicy::ViewOnly.allows_device_trust());
+    assert!(RemotePolicy::Unrestricted.allows_device_trust());
+
+    let model = PairingModel::default();
+    assert_eq!(model.resolve_access(true, RemotePolicy::Unresolved), DeviceAccess::ViewOnly);
+    assert_eq!(model.resolve_access(true, RemotePolicy::Off), DeviceAccess::ViewOnly);
+    assert_eq!(model.resolve_access(true, RemotePolicy::ViewOnly), DeviceAccess::ViewOnly);
+    assert_eq!(model.resolve_access(true, RemotePolicy::Unrestricted), DeviceAccess::FullControl);
+}
+
+#[test]
+fn this_device_gate_clear_waiting_and_recovery_transitions() {
+    let mut gate = ThisDeviceGate::default();
+    gate.enter_waiting(Some("654321".into()));
+    gate.clear_waiting();
+    assert_eq!(gate, ThisDeviceGate::None);
+
+    gate.enter_rejected();
+    gate.clear_waiting();
+    assert_eq!(gate, ThisDeviceGate::Rejected);
+
+    gate.enter_host_key_changed();
+    gate.clear_waiting();
+    assert_eq!(gate, ThisDeviceGate::HostKeyChanged);
+    gate.clear_on_authenticated();
+    assert_eq!(gate, ThisDeviceGate::None);
+
+    gate.enter_auth_unavailable();
+    gate.clear_on_authenticated();
+    assert_eq!(gate, ThisDeviceGate::None);
+}

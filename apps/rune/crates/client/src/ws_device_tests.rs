@@ -510,3 +510,34 @@ fn pairing_expired_refusal_clears_secret_and_halts_and_stored_credential_check_w
     );
     assert!(!pairing_auth.has_pairing(), "expired pairing secret must be cleared");
 }
+
+#[test]
+fn host_key_changed_recovery_clears_only_mismatched_host_and_preserves_other_hosts() {
+    let mut host = paired_host();
+    host.store.save(
+        "host",
+        &DeviceKeyRecord {
+            host_public_spki: Some("stale-host-public-spki".into()),
+            credential: Some("stale-host-credential".into()),
+            ..other_host_record()
+        },
+    );
+    host.store.save("other-host", &other_host_record());
+
+    host.open();
+    let out = host.frame(json!({"type":"events","events":[auth_required(),challenge()]}));
+    assert!(
+        out.iter().any(|o| matches!(o, Output::Status(Status::Halted { code, .. }) if code == "HOST_KEY_CHANGED")),
+        "mismatched host key must halt with HOST_KEY_CHANGED"
+    );
+    assert!(host.sent.is_empty(), "must not send authenticate when host key changed");
+
+    // User clicks "Clear saved trust and enter token" -> clears ONLY the mismatched host.
+    host.step(Event::Command(Command::CancelPendingDevice));
+    assert!(host.store.load("host").is_none(), "mismatched host trust cleared");
+    assert_eq!(
+        host.store.load("other-host").and_then(|r| r.credential),
+        Some("other-host-credential".into()),
+        "unrelated host credentials must survive HOST_KEY_CHANGED recovery"
+    );
+}

@@ -670,3 +670,198 @@ fn failed_revoke_keeps_confirm_dialog_open_and_shows_visible_error_copy() {
     reply_ok(&mut rt, revoke_call3, json!({ "deviceId": "dev-other", "revoked": true }));
     assert!(!rt.state.overlays.is_open(REVOKE_CONFIRM));
 }
+
+#[test]
+fn unresolved_remote_policy_fails_closed_until_health_resolves() {
+    let mut s = loaded();
+    s.device_trust.now_ms_override = Some(1_700_000_000_000);
+    // Unresolved (None) on desktop before /health resolves.
+    s.first_run.remote_policy = None;
+    let mut rt = open_about_runtime(s);
+
+    assert!(present(&rt, "device-trust-policy-unresolved"));
+    assert!(shows(&rt, "Checking remote access status…"));
+    assert!(!present(&rt, "device-trust-pair-toggle"));
+    assert!(!present(&rt, "device-trust-refresh"));
+    assert!(!present(&rt, "device-trust-pairing-qr"));
+    assert!(calls_of(&rt, WsRequestType::DevicesList).is_empty());
+    assert!(calls_of(&rt, WsRequestType::PairingCreate).is_empty());
+
+    // Even programmatic pairing/list/approve/reject/revoke calls must fail closed while unresolved.
+    let sample = troupe_protocol::ws::DevicePublic {
+        id: "dev-1".into(),
+        name: "Phone".into(),
+        platform: "iOS".into(),
+        first_seen: 1_000,
+        last_seen: 2_000,
+        access: DeviceAccess::FullControl,
+        approval: DeviceApproval::Approved,
+        revoked: false,
+        origin: troupe_protocol::ws::DeviceOrigin::Paired,
+        compat: false,
+        requires_token_rotation: false,
+    };
+    rt.update_if(move |s, _| {
+        s.device_trust.list.pending_approval_codes.insert("dev-p".into(), "123456".into());
+        s.toggle_device_pairing();
+        s.start_device_pairing();
+        s.refresh_devices();
+        s.approve_device("dev-p", DeviceAccess::FullControl);
+        s.reject_device("dev-p");
+        s.request_revoke_device(sample.clone());
+        s.confirm_revoke_device();
+        true
+    });
+    settle(&mut rt);
+    assert!(calls_of(&rt, WsRequestType::DevicesList).is_empty());
+    assert!(calls_of(&rt, WsRequestType::PairingCreate).is_empty());
+    assert!(calls_of(&rt, WsRequestType::DevicesApprove).is_empty());
+    assert!(calls_of(&rt, WsRequestType::DevicesReject).is_empty());
+    assert!(calls_of(&rt, WsRequestType::DevicesRevoke).is_empty());
+    assert!(!rt.state.overlays.is_open(REVOKE_CONFIRM));
+
+    // Explicit "unresolved" string also stays closed.
+    rt.update_if(|s, _| {
+        s.first_run.remote_policy = Some("unresolved".into());
+        s.device_trust_policy_updated();
+        true
+    });
+    settle(&mut rt);
+    assert!(present(&rt, "device-trust-policy-unresolved"));
+    assert!(calls_of(&rt, WsRequestType::DevicesList).is_empty());
+
+    // Once /health resolves to unrestricted, Paired devices loads and unlocks Pair a device.
+    rt.update_if(|s, _| {
+        s.about_fetched(
+            crate::settings_server::AboutFetch::TunnelHealth,
+            Ok(json!({ "status": "ok", "remotePolicy": "unrestricted" })),
+        );
+        true
+    });
+    settle(&mut rt);
+    assert!(!present(&rt, "device-trust-policy-unresolved"));
+    assert!(present(&rt, "device-trust-pair-toggle"));
+    assert_eq!(calls_of(&rt, WsRequestType::DevicesList).len(), 1);
+
+    // If policy instead resolves to "off", it locks down to the admin-off notice.
+    let mut s_off = loaded();
+    s_off.first_run.remote_policy = None;
+    let mut rt_off = open_about_runtime(s_off);
+    assert!(present(&rt_off, "device-trust-policy-unresolved"));
+    rt_off.update_if(|s, _| {
+        s.about_fetched(
+            crate::settings_server::AboutFetch::TunnelHealth,
+            Ok(json!({ "status": "ok", "remotePolicy": "off" })),
+        );
+        true
+    });
+    settle(&mut rt_off);
+    assert!(present(&rt_off, "device-trust-policy-off"));
+    assert!(shows(&rt_off, "Turned off by your administrator"));
+    assert!(calls_of(&rt_off, WsRequestType::DevicesList).is_empty());
+}
+
+#[test]
+fn tokenless_device_auth_unavailable_shows_recovery_screen_and_reaches_token_gate() {
+    let mut s = loaded();
+    s.first_run.gate = Gate::Ok;
+    s.first_run.auth = AuthGate::Ok;
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+
+    rt.update_if(|s, _| {
+        s.apply(Output::Status(Status::Halted {
+            code: "DEVICE_AUTH_UNAVAILABLE".into(),
+            message: "the device credential could not sign this challenge".into(),
+        }));
+        true
+    });
+    settle(&mut rt);
+
+    assert!(present(&rt, "device-auth-unavailable-screen"));
+    assert!(shows(&rt, "Device sign-in unavailable"));
+    assert!(present(&rt, "device-recovery-enter-token"));
+
+    tap(&mut rt, "device-recovery-enter-token");
+    assert!(!present(&rt, "device-auth-unavailable-screen"));
+    assert!(present(&rt, "token-gate"));
+    assert!(shows(&rt, "Server access token required"));
+    assert!(
+        !rt.state
+            .sync
+            .sent
+            .iter()
+            .any(|c| matches!(c, Command::CancelPendingDevice)),
+        "auth-unavailable recovery must not clear credentials for other hosts"
+    );
+}
+
+#[test]
+fn tokenless_host_key_changed_shows_recovery_screen_and_clears_only_that_host_for_token_gate() {
+    let mut s = loaded();
+    s.first_run.gate = Gate::Ok;
+    s.first_run.auth = AuthGate::Ok;
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+
+    rt.update_if(|s, _| {
+        s.apply(Output::Status(Status::Halted {
+            code: "HOST_KEY_CHANGED".into(),
+            message: "the host key changed; pair this device again".into(),
+        }));
+        true
+    });
+    settle(&mut rt);
+
+    assert!(present(&rt, "device-host-key-changed-screen"));
+    assert!(shows(&rt, "Host key changed"));
+    assert!(present(&rt, "device-recovery-enter-token"));
+
+    tap(&mut rt, "device-recovery-enter-token");
+    assert!(!present(&rt, "device-host-key-changed-screen"));
+    assert!(present(&rt, "token-gate"));
+    assert!(shows(&rt, "Server access token required"));
+    assert!(
+        rt.state
+            .sync
+            .sent
+            .iter()
+            .any(|c| matches!(c, Command::CancelPendingDevice)),
+        "host-key-changed recovery clears only that host's pinned trust"
+    );
+}
+
+#[test]
+fn terminal_non_rejection_halt_clears_stale_waiting_gate_to_reveal_recovery() {
+    for code in ["DEVICE_REVOKED", "AUTH_UNKNOWN_CREDENTIAL", "PAIRING_EXPIRED"] {
+        let mut s = loaded();
+        s.first_run.gate = Gate::Ok;
+        s.first_run.auth = AuthGate::Ok;
+        let mut rt = runtime_with(s, (1280.0, 800.0));
+
+        rt.update_if(|s, _| {
+            s.apply(Output::DeviceWaiting {
+                approval_code: Some("904217".into()),
+            });
+            true
+        });
+        settle(&mut rt);
+        assert!(present(&rt, "device-pending-screen"), "waiting gate visible before halt ({code})");
+
+        rt.update_if(move |s, _| {
+            s.apply(Output::Status(Status::Halted {
+                code: code.into(),
+                message: "terminal failure".into(),
+            }));
+            true
+        });
+        settle(&mut rt);
+
+        assert!(
+            !present(&rt, "device-pending-screen"),
+            "stale waiting gate must clear on terminal halt ({code})"
+        );
+        assert!(
+            present(&rt, "token-gate"),
+            "token/re-pair recovery screen must be revealed after terminal halt ({code})"
+        );
+    }
+}

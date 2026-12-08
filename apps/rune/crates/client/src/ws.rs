@@ -402,6 +402,7 @@ impl WsClient {
             Ok(payload) => payload,
             Err(DeviceAuthError::HostKeyChanged) => {
                 log::warn!("[client] host key changed for {}", challenge.host_id);
+                self.pending_device_host = Some(challenge.host_id.clone());
                 self.link_step(
                     LinkEvent::AuthRefused {
                         socket,

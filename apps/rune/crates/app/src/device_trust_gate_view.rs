@@ -157,5 +157,119 @@ pub(crate) fn gate_screen(s: &State, t: &'static Tokens, phone: bool) -> Option<
                     .child(body),
             )
         }
+        ThisDeviceGate::HostKeyChanged => {
+            let body = col()
+                .role("alert")
+                .w_full()
+                .max_w(384.0)
+                .gap(16.0)
+                .items_center()
+                .child(
+                    row()
+                        .size(48.0, 48.0)
+                        .radius(ui::paint::PILL)
+                        .fill(c.destructive.alpha(0.1))
+                        .center()
+                        .a11y_hidden()
+                        .child(icon(glyph("ShieldAlert"), 24.0).color(c.destructive)),
+                )
+                .child(
+                    col()
+                        .w_full()
+                        .gap(6.0)
+                        .items_center()
+                        .child(
+                            text(copy::HOST_KEY_CHANGED_TITLE)
+                                .font(sans(18.0, 600.0, 28.0))
+                                .color(c.foreground)
+                                .role("heading"),
+                        )
+                        .child(
+                            text(copy::HOST_KEY_CHANGED_DESCRIPTION)
+                                .font(sans(14.0, 400.0, 20.0))
+                                .color(c.muted_foreground)
+                                .wrap()
+                                .w_full()
+                                .align(rune::Align::Center),
+                        ),
+                )
+                .child(
+                    Button::new("Clear saved trust and enter token")
+                        .variant(ButtonVariant::Default)
+                        .size(ButtonSize::Sm)
+                        .build(t)
+                        .key("device-recovery-enter-token")
+                        .w_full()
+                        .h(btn_h)
+                        .on_press(|s: &mut State| s.recover_from_host_key_changed()),
+                );
+            Some(
+                col()
+                    .key("device-host-key-changed-screen")
+                    .w_full()
+                    .h_full()
+                    .fill(c.background)
+                    .px(24.0)
+                    .center()
+                    .child(body),
+            )
+        }
+        ThisDeviceGate::AuthUnavailable => {
+            let body = col()
+                .role("alert")
+                .w_full()
+                .max_w(384.0)
+                .gap(16.0)
+                .items_center()
+                .child(
+                    row()
+                        .size(48.0, 48.0)
+                        .radius(ui::paint::PILL)
+                        .fill(c.warning.alpha(0.12))
+                        .center()
+                        .a11y_hidden()
+                        .child(icon(glyph("ShieldAlert"), 24.0).color(c.warning)),
+                )
+                .child(
+                    col()
+                        .w_full()
+                        .gap(6.0)
+                        .items_center()
+                        .child(
+                            text(copy::AUTH_UNAVAILABLE_TITLE)
+                                .font(sans(18.0, 600.0, 28.0))
+                                .color(c.foreground)
+                                .role("heading"),
+                        )
+                        .child(
+                            text(copy::AUTH_UNAVAILABLE_DESCRIPTION)
+                                .font(sans(14.0, 400.0, 20.0))
+                                .color(c.muted_foreground)
+                                .wrap()
+                                .w_full()
+                                .align(rune::Align::Center),
+                        ),
+                )
+                .child(
+                    Button::new("Enter access token")
+                        .variant(ButtonVariant::Default)
+                        .size(ButtonSize::Sm)
+                        .build(t)
+                        .key("device-recovery-enter-token")
+                        .w_full()
+                        .h(btn_h)
+                        .on_press(|s: &mut State| s.recover_from_auth_unavailable()),
+                );
+            Some(
+                col()
+                    .key("device-auth-unavailable-screen")
+                    .w_full()
+                    .h_full()
+                    .fill(c.background)
+                    .px(24.0)
+                    .center()
+                    .child(body),
+            )
+        }
     }
 }

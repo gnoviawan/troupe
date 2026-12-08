@@ -16,7 +16,9 @@ use client::device_trust::{
     devices_reject_command, devices_revoke_command, pairing_create_command,
 };
 use client::ws::{AuthenticatedReply, Command};
-use model::device_trust::{DeviceListModel, PairingModel, PairingStatus, ThisDeviceGate};
+use model::device_trust::{
+    DeviceListModel, PairingModel, PairingStatus, RemotePolicy, ThisDeviceGate,
+};
 use model::setup::{AuthGate, Writes, share};
 use rune::{TextEdit, Tx};
 use serde_json::Value;
@@ -88,18 +90,16 @@ impl State {
         self.device_security == DeviceSecurityState::SecureContextRequired
     }
 
-    /// Effective administrator policy for device trust (`None` means unrestricted/unresolved).
-    pub(crate) fn device_trust_policy(&self) -> Option<&str> {
-        match self.first_run.remote_policy.as_deref() {
-            Some("off") => Some("off"),
-            Some("view-only") => Some("view-only"),
-            _ => None,
-        }
+    /// Effective administrator policy for device trust.
+    /// Returns `RemotePolicy::Unresolved` until `/health` confirms a known value.
+    pub(crate) fn device_trust_policy(&self) -> RemotePolicy {
+        RemotePolicy::from_wire(self.first_run.remote_policy.as_deref())
     }
 
     /// Whether the pairing panel may offer Full control.
+    /// Fails closed whenever policy is unresolved, off, or view-only.
     pub(crate) fn device_trust_can_full_control(&self) -> bool {
-        if matches!(self.device_trust_policy(), Some("off" | "view-only")) {
+        if self.device_trust_policy() != RemotePolicy::Unrestricted {
             return false;
         }
         if !crate::settings_about::is_web(self) {
@@ -113,16 +113,61 @@ impl State {
         self.send(build(call));
     }
 
-    /// Settings → About opened: load the paired devices list when policy allows.
+    /// React to `/health` resolving or changing `first_run.remote_policy`.
+    pub(crate) fn device_trust_policy_updated(&mut self) {
+        let about_open = self.overlays.is_open(crate::settings_view::APP)
+            && self.settings_ui.page == Some("about");
+        match self.device_trust_policy() {
+            RemotePolicy::Off => {
+                self.device_trust.list.set_policy_off();
+                self.device_trust.pairing.set_policy_off();
+                self.device_trust.qr = None;
+                self.device_trust.copied_until = None;
+                self.device_trust.revoke_target = None;
+                self.close(REVOKE_CONFIRM);
+            }
+            RemotePolicy::Unresolved => {
+                self.device_trust.pairing.reset();
+                self.device_trust.qr = None;
+                self.device_trust.copied_until = None;
+                self.device_trust.revoke_target = None;
+                self.close(REVOKE_CONFIRM);
+            }
+            RemotePolicy::ViewOnly | RemotePolicy::Unrestricted => {
+                if about_open {
+                    if !self.device_trust.list.has_loaded
+                        && !self.device_trust.list.loading
+                        && !self.device_trust.list.refreshing
+                    {
+                        self.refresh_devices();
+                    }
+                    if self.device_trust.pairing_open
+                        && self.device_trust.pairing.status == PairingStatus::Idle
+                    {
+                        self.start_device_pairing();
+                    }
+                }
+            }
+        }
+    }
+
+    /// Settings → About opened: load the paired devices list only once policy is resolved and permits it.
     pub(crate) fn device_trust_about_opened(&mut self) {
-        if self.device_trust_policy() == Some("off") {
-            self.device_trust.list.set_policy_off();
-            return;
+        match self.device_trust_policy() {
+            RemotePolicy::Off => {
+                self.device_trust.list.set_policy_off();
+            }
+            RemotePolicy::Unresolved => {
+                // Fail closed until `/health` resolves: never issue `devices.list`.
+                log::info!("[device-trust] deferring devices.list until remote policy resolves");
+            }
+            RemotePolicy::ViewOnly | RemotePolicy::Unrestricted => {
+                if self.device_trust.list.loading || self.device_trust.list.refreshing {
+                    return;
+                }
+                self.refresh_devices();
+            }
         }
-        if self.device_trust.list.loading || self.device_trust.list.refreshing {
-            return;
-        }
-        self.refresh_devices();
     }
 
     /// Settings closed: stop background pairing regeneration and close revoke confirm.
@@ -142,7 +187,7 @@ impl State {
             self.device_trust.pairing.reset();
             self.device_trust.qr = None;
             self.device_trust.copied_until = None;
-        } else {
+        } else if self.device_trust_policy().allows_device_trust() {
             self.device_trust.pairing_open = true;
             self.start_device_pairing();
         }
@@ -170,18 +215,28 @@ impl State {
             log::info!("[device-trust] pairing blocked: secure context required");
             return;
         }
-        let policy = self.device_trust_policy().map(str::to_owned);
-        if policy.as_deref() == Some("off") {
-            self.device_trust.pairing.set_policy_off();
-            self.device_trust.qr = None;
-            self.device_trust.copied_until = None;
-            return;
+        let policy = self.device_trust_policy();
+        match policy {
+            RemotePolicy::Off => {
+                self.device_trust.pairing.set_policy_off();
+                self.device_trust.qr = None;
+                self.device_trust.copied_until = None;
+                return;
+            }
+            RemotePolicy::Unresolved => {
+                self.device_trust.pairing.reset();
+                self.device_trust.qr = None;
+                self.device_trust.copied_until = None;
+                log::info!("[device-trust] pairing blocked: remote policy unresolved");
+                return;
+            }
+            RemotePolicy::ViewOnly | RemotePolicy::Unrestricted => {}
         }
         let can_full = self.device_trust_can_full_control();
         let access = self
             .device_trust
             .pairing
-            .resolve_access(can_full, policy.as_deref());
+            .resolve_access(can_full, policy);
         let generation = self.device_trust.pairing.begin_create(access);
         if self.device_trust.pairing.url.is_none() {
             self.device_trust.qr = None;
@@ -194,7 +249,8 @@ impl State {
 
     /// Copy the active pairing URL to the clipboard directly inside the click gesture.
     pub(crate) fn copy_pairing_link(&mut self, tx: &mut Tx) {
-        if self.device_trust.pairing.status != PairingStatus::Ready
+        if !self.device_trust_policy().allows_device_trust()
+            || self.device_trust.pairing.status != PairingStatus::Ready
             || self.device_trust.pairing.url_access != Some(self.device_trust.pairing.effective_access)
         {
             return;
@@ -213,9 +269,15 @@ impl State {
 
     /// Fetch the paired devices list via `devices.list`.
     pub(crate) fn refresh_devices(&mut self) {
-        if self.device_trust_policy() == Some("off") {
-            self.device_trust.list.set_policy_off();
-            return;
+        match self.device_trust_policy() {
+            RemotePolicy::Off => {
+                self.device_trust.list.set_policy_off();
+                return;
+            }
+            RemotePolicy::Unresolved => {
+                return;
+            }
+            RemotePolicy::ViewOnly | RemotePolicy::Unrestricted => {}
         }
         let generation = self.device_trust.list.begin_load();
         self.send_device_trust(DeviceTrustCall::List { generation }, devices_list_command);
@@ -254,6 +316,9 @@ impl State {
 
     /// Approve a pending device once a 6-digit comparison code is present.
     pub(crate) fn approve_device(&mut self, device_id: &str, access: DeviceAccess) {
+        if !self.device_trust_policy().allows_device_trust() {
+            return;
+        }
         let code = self.effective_approval_code(device_id);
         if code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) {
             return;
@@ -267,6 +332,9 @@ impl State {
 
     /// Reject a pending device immediately via `devices.reject`.
     pub(crate) fn reject_device(&mut self, device_id: &str) {
+        if !self.device_trust_policy().allows_device_trust() {
+            return;
+        }
         self.device_trust.list.begin_action(device_id);
         let id = device_id.to_owned();
         self.send_device_trust(DeviceTrustCall::Reject(id.clone()), move |call| {
@@ -276,6 +344,9 @@ impl State {
 
     /// Stage an approved device for revoke confirmation — never sends `devices.revoke` directly.
     pub(crate) fn request_revoke_device(&mut self, device: DevicePublic) {
+        if !self.device_trust_policy().allows_device_trust() {
+            return;
+        }
         self.device_trust.list.action_error = None;
         self.device_trust.revoke_target = Some(device);
         self.overlays.open(REVOKE_CONFIRM);
@@ -294,6 +365,11 @@ impl State {
 
     /// Confirm revocation from the dialog and send `devices.revoke`.
     pub(crate) fn confirm_revoke_device(&mut self) {
+        if !self.device_trust_policy().allows_device_trust() {
+            self.device_trust.revoke_target = None;
+            self.close(REVOKE_CONFIRM);
+            return;
+        }
         let Some(target) = self.device_trust.revoke_target.clone() else {
             self.close(REVOKE_CONFIRM);
             return;
@@ -417,11 +493,72 @@ impl State {
         self.device_trust.gate.enter_rejected();
     }
 
-    /// Inspect a `Status::Halted` refusal code for terminal device rejection.
+    /// Inspect a `Status::Halted` refusal code for terminal device failures.
+    ///
+    /// - `HOST_KEY_CHANGED` -> explicit host-key-changed recovery gate.
+    /// - `DEVICE_AUTH_UNAVAILABLE` -> explicit device-auth-unavailable recovery gate.
+    /// - `Rejected` -> explicit rejected gate.
+    /// - Any other terminal halt clears a stale `Waiting` gate so the underlying
+    ///   token / re-pair recovery screen is never obscured.
     pub(crate) fn device_trust_status_halted(&mut self, code: &str) {
-        if device_refusal_kind(code) == Some(RefusalKind::Rejected) {
-            self.device_trust_rejected();
+        if code == "HOST_KEY_CHANGED" {
+            log::warn!("[device-trust] host key changed; showing recovery screen");
+            self.device_trust.gate.enter_host_key_changed();
+            if self.first_run.gate != Gate::Off {
+                self.first_run.auth = AuthGate::Unauthorized;
+            }
+            return;
         }
+        if code == "DEVICE_AUTH_UNAVAILABLE" {
+            log::warn!("[device-trust] device authentication unavailable; showing recovery screen");
+            self.device_trust.gate.enter_auth_unavailable();
+            if self.first_run.gate != Gate::Off {
+                self.first_run.auth = AuthGate::Unauthorized;
+            }
+            return;
+        }
+        match device_refusal_kind(code) {
+            Some(RefusalKind::Rejected) => {
+                self.device_trust_rejected();
+            }
+            Some(RefusalKind::Revoked | RefusalKind::RePair) => {
+                log::warn!("[device-trust] terminal device halt ({code}); clearing stale waiting gate");
+                self.device_trust.gate.clear_waiting();
+                if self.first_run.gate != Gate::Off
+                    && matches!(self.first_run.auth, AuthGate::Ok | AuthGate::NetworkError)
+                {
+                    self.first_run.auth = AuthGate::Unauthorized;
+                }
+            }
+            _ => {
+                self.device_trust.gate.clear_waiting();
+                if code.eq_ignore_ascii_case("unauthorized")
+                    && self.first_run.gate != Gate::Off
+                    && matches!(self.first_run.auth, AuthGate::Ok | AuthGate::NetworkError)
+                {
+                    self.first_run.auth = AuthGate::Unauthorized;
+                }
+            }
+        }
+    }
+
+    /// Clear ONLY the mismatched host's saved trust record after a `HOST_KEY_CHANGED`
+    /// halt and move to the access-token / re-pair gate.
+    pub(crate) fn recover_from_host_key_changed(&mut self) {
+        log::info!("[device-trust] clearing mismatched host trust and opening token/re-pair screen");
+        self.send(Command::CancelPendingDevice);
+        self.device_trust.gate = ThisDeviceGate::None;
+        self.first_run.token_error = None;
+        self.first_run.auth = AuthGate::Unauthorized;
+    }
+
+    /// Leave the `DEVICE_AUTH_UNAVAILABLE` recovery screen and open the access-token
+    /// screen without touching credentials stored for other hosts.
+    pub(crate) fn recover_from_auth_unavailable(&mut self) {
+        log::info!("[device-trust] leaving auth-unavailable screen for token/re-pair entry");
+        self.device_trust.gate = ThisDeviceGate::None;
+        self.first_run.token_error = None;
+        self.first_run.auth = AuthGate::Unauthorized;
     }
 
     /// Cancel pending approval: forget stored device trust and leave the waiting screen.

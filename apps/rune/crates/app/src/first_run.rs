@@ -206,6 +206,8 @@ impl State {
                 &self.status,
                 client::link::Status::Halted { code, .. }
                     if code.eq_ignore_ascii_case("unauthorized")
+                        || code == "DEVICE_AUTH_UNAVAILABLE"
+                        || code == "HOST_KEY_CHANGED"
                         || matches!(
                             client::device::device_refusal_kind(code),
                             Some(
@@ -280,8 +282,18 @@ impl State {
     fn health_replied(&mut self, result: Result<Value, HttpError>) {
         match result {
             Ok(body) => {
-                self.first_run.remote_policy = Some(body["remotePolicy"].as_str().unwrap_or("unrestricted").to_owned());
+                if body["status"] == json!("ok") {
+                    self.first_run.remote_policy = match body.get("remotePolicy").and_then(Value::as_str) {
+                        Some("off") => Some("off".into()),
+                        Some("view-only") => Some("view-only".into()),
+                        Some("unrestricted") | None => Some("unrestricted".into()),
+                        Some(_) => Some("unresolved".into()),
+                    };
+                } else {
+                    self.first_run.remote_policy = None;
+                }
                 self.coerce_remote_policy_answers();
+                self.device_trust_policy_updated();
                 let writes = if body["status"] == json!("ok") && body["allowRemoteWrites"] == json!(true) {
                     Writes::Admitted
                 } else {

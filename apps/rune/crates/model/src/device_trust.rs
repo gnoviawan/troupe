@@ -49,6 +49,43 @@ pub mod copy {
     pub const SECURE_CONTEXT_TITLE: &str = "Secure connection required for device pairing";
     pub const SECURE_CONTEXT_DESCRIPTION: &str =
         "Open Troupe over HTTPS or localhost to create a device key and pair this browser. Plain HTTP LAN pages cannot use WebCrypto device keys.";
+    pub const CHECKING_REMOTE_POLICY: &str = "Checking remote access status…";
+    pub const HOST_KEY_CHANGED_TITLE: &str = "Host key changed";
+    pub const HOST_KEY_CHANGED_DESCRIPTION: &str =
+        "This server's identity key no longer matches the device credential saved for it. Only continue if you reinstalled or reset this server. Pair this device again from a trusted device or enter the server access token.";
+    pub const AUTH_UNAVAILABLE_TITLE: &str = "Device sign-in unavailable";
+    pub const AUTH_UNAVAILABLE_DESCRIPTION: &str =
+        "This device doesn't have a valid credential for this Troupe host. Scan a new pairing QR code from a trusted device or enter the server access token.";
+}
+
+/// Authoritative administrator remote-access policy for device trust.
+///
+/// `Unresolved` fails closed until `/health` confirms the host's policy so
+/// neither pairing nor device-management actions can run before resolution.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RemotePolicy {
+    #[default]
+    Unresolved,
+    Off,
+    ViewOnly,
+    Unrestricted,
+}
+
+impl RemotePolicy {
+    #[must_use]
+    pub fn from_wire(raw: Option<&str>) -> Self {
+        match raw {
+            Some("off") => Self::Off,
+            Some("view-only") => Self::ViewOnly,
+            Some("unrestricted") => Self::Unrestricted,
+            _ => Self::Unresolved,
+        }
+    }
+
+    #[must_use]
+    pub fn allows_device_trust(self) -> bool {
+        matches!(self, Self::ViewOnly | Self::Unrestricted)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -327,9 +364,10 @@ impl Default for PairingModel {
 
 impl PairingModel {
     /// Resolve effective access against host write capability and administrator policy.
+    /// Fails closed to `ViewOnly` whenever policy is not explicitly `Unrestricted`.
     #[must_use]
-    pub fn resolve_access(&self, can_full_control: bool, remote_policy: Option<&str>) -> DeviceAccess {
-        if !can_full_control || remote_policy == Some("view-only") {
+    pub fn resolve_access(&self, can_full_control: bool, remote_policy: RemotePolicy) -> DeviceAccess {
+        if !can_full_control || remote_policy != RemotePolicy::Unrestricted {
             DeviceAccess::ViewOnly
         } else {
             self.requested_access
@@ -551,7 +589,7 @@ impl DeviceListModel {
     }
 }
 
-/// Full-screen approval gate for THIS client when pending approval or rejected.
+/// Full-screen approval / device-trust recovery gate for THIS client.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum ThisDeviceGate {
     #[default]
@@ -561,6 +599,8 @@ pub enum ThisDeviceGate {
         cancelling: bool,
     },
     Rejected,
+    HostKeyChanged,
+    AuthUnavailable,
 }
 
 impl ThisDeviceGate {
@@ -580,8 +620,27 @@ impl ThisDeviceGate {
         *self = Self::Rejected;
     }
 
-    pub fn clear_on_authenticated(&mut self) {
+    pub fn enter_host_key_changed(&mut self) {
+        *self = Self::HostKeyChanged;
+    }
+
+    pub fn enter_auth_unavailable(&mut self) {
+        *self = Self::AuthUnavailable;
+    }
+
+    /// Clear a stale Waiting gate when a terminal non-rejection failure halts
+    /// the link so underlying token/re-pair recovery is not obscured.
+    pub fn clear_waiting(&mut self) {
         if matches!(self, Self::Waiting { .. }) {
+            *self = Self::None;
+        }
+    }
+
+    pub fn clear_on_authenticated(&mut self) {
+        if matches!(
+            self,
+            Self::Waiting { .. } | Self::HostKeyChanged | Self::AuthUnavailable
+        ) {
             *self = Self::None;
         }
     }
