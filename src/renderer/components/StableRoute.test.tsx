@@ -114,24 +114,32 @@ describe('Stable tunnel address', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(retry).toHaveBeenCalledOnce()
   })
-  it('uses the saved stable URL for QR and share copy', async () => {
+  it('uses the pairing URL from pairing.create for QR and share copy without printing the secret', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    const createPairing = vi.fn().mockResolvedValue({
+      url: 'https://troupe.example.com/#pair=private&host=h1&key=k1',
+      expiresAt: Date.now() + 120_000
+    })
     render(
       <ServerQrPanel
-        config={null}
         allowWrites={false}
-        shareUrl="https://troupe.example.com#token=private"
+        remotePolicy="unrestricted"
+        createPairing={createPairing}
       />
     )
-    expect(screen.getByTestId('qr').getAttribute('data-value')).toBe(
-      'https://troupe.example.com#token=private'
+    await waitFor(() =>
+      expect(screen.getByTestId('qr').getAttribute('data-value')).toBe(
+        'https://troupe.example.com/#pair=private&host=h1&key=k1'
+      )
     )
-    expect(screen.getByText('https://troupe.example.com')).toBeTruthy()
+    expect(screen.getByText('https://troupe.example.com/')).toBeTruthy()
     expect(document.body.textContent).not.toContain('private')
     fireEvent.click(screen.getByRole('button', { name: 'Copy server link' }))
     await waitFor(() =>
-      expect(writeText).toHaveBeenCalledWith('https://troupe.example.com#token=private')
+      expect(writeText).toHaveBeenCalledWith(
+        'https://troupe.example.com/#pair=private&host=h1&key=k1'
+      )
     )
   })
 })

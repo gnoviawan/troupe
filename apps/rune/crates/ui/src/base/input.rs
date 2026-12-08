@@ -1,6 +1,6 @@
 //! `Input` (`components/ui/input.tsx`): a 40 px single-line field on `card` with a quiet 60 %
-//! `border` hairline that steps up to `field-border` on hover; focus turns it `focus-ring` with
-//! a 1 px ring outside. 14 px text on a desktop pointer, 16 px and 44 px tall on a coarse one
+//! `border` hairline that steps up to `field-border` on hover; focus turns that 1 px hairline
+//! `focus-ring`. 14 px text on a desktop pointer, 16 px and 44 px tall on a coarse one
 //! (`pointer-coarse:`), so iOS does not zoom.
 
 use rune::{El, TextEdit, text_input};
@@ -78,7 +78,10 @@ pub(crate) fn field(
         .w_full()
         .fill(c.card)
         .border(1.0, if disabled { c.border } else { c.border.alpha(0.6) })
-        .focus_ring(2.0, -1.0, c.focus_ring)
+        // A text field matches `:focus-visible` on any focus, a click or a dialog's autofocus
+        // included, so the edge shows whenever the caret is in it, not only after Tab. It is the
+        // 1 px hairline itself (`FIELD_FOCUS_CLASS`), drawn over the border.
+        .focus_within_ring(1.0, -1.0, c.focus_ring)
         .disabled(disabled);
     if invalid {
         e = e.invalid(true);

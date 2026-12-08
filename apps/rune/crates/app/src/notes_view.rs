@@ -126,7 +126,7 @@ fn note_card(s: &State, t: &'static Tokens, chat: &str, note: &ThreadNote, phone
             .radius(8.0)
             .fill(c.card)
             .border(1.0, c.field_border)
-            .focus_ring(1.0, 0.0, c.focus_ring)
+            .focus_within_ring(1.0, -1.0, c.focus_ring)
             .on_edit(rune::edit_access(move |s: &mut State| s.chat.notes.edits.entry(edit_id.clone()).or_insert_with(|| rune::TextEdit::new(""))));
         let save_chat = edit_chat.clone();
         let save_id = id.clone();

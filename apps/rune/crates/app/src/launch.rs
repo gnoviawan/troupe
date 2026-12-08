@@ -78,6 +78,7 @@ impl Launch {
 
 impl State {
     pub(crate) fn launch_from(&mut self, host: &Host) {
+        self.note_explicit_send(host);
         let Host::Launcher(project_id) = host else { return };
         if self.composer.launching.is_some() {
             // One launch at a time: say so instead of dropping the Send.
@@ -92,10 +93,23 @@ impl State {
         if !self.skills_ready_for(host, &token_text) {
             return;
         }
+        if self.launch_target_moved(host) {
+            // The agent or checkout changed while a read the Send waited on was out (a canvas
+            // layer or a mentioned chat): the user sends again with the new pick.
+            log::info!("[launch] the launcher's agent or checkout changed while its Send waited; dropped");
+            self.drop_send_reads(host);
+            return;
+        }
+        // The canvas first: its reads keep their result, while taking the mentioned chats'
+        // contexts uses them up, so they must not be taken for a send that still waits.
+        if self.canvas_waiting(host, &token_text) {
+            return;
+        }
         let chats = match self.mention_contexts(host, &token_text) {
             crate::composer_mention_contexts::MentionContexts::Ready(chats) => chats,
             crate::composer_mention_contexts::MentionContexts::Waiting => return,
         };
+        let Some(chats) = self.with_canvas_contexts(host, &token_text, chats) else { return };
         let Some(draft) = self.draft(host) else { return };
         let doc = field::doc_of(&draft.edit);
         // A skill pill keeps only its name in the field: its path comes from the skills list.

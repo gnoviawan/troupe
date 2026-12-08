@@ -227,8 +227,12 @@ impl State {
                 }
                 self.mcp_ui.paste = crate::settings_mcp_dialog::PasteUi::default();
             }
-            crate::phone::MORE | crate::phone::PROJECTS | crate::phone::RECENTS => {
+            crate::phone::MORE | crate::phone::PROJECTS | crate::phone::RECENTS | crate::phone_terminal_sheet::TERMINAL_SHEET => {
                 self.phone.drag = ui::overlay::SheetDrag::default();
+                if key == crate::phone_terminal_sheet::TERMINAL_SHEET {
+                    // Its rename field ends as a blur would: a real new name is kept.
+                    self.terminal_sheet_end_rename(true);
+                }
                 if key == crate::phone::RECENTS {
                     // Its rename field ends as a blur would: a real new title is kept.
                     self.recents_end_rename(true);

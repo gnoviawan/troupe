@@ -1,18 +1,24 @@
 import { create } from 'zustand'
+import { hostStorageKey } from '@/lib/host-context'
 
 /** "Not now" hides a suggestion of one project on this device for a day. */
 export const SNOOZE_MS = 24 * 60 * 60 * 1000
 const STORAGE_KEY = 'termul.automation-suggestion-snoozes'
 
 type Snoozes = Record<string, number>
+let memoryFallback: Snoozes | undefined
 
 function snoozeKey(projectId: string, fingerprint: string): string {
   return `${projectId}:${fingerprint}`
 }
 
 function load(): Snoozes {
+  const fallback = memoryFallback
+  if (fallback) return unexpired(fallback, Date.now())
   try {
-    const raw = globalThis.localStorage?.getItem(STORAGE_KEY)
+    const raw = globalThis.localStorage?.getItem(
+      hostStorageKey(globalThis.localStorage, STORAGE_KEY)
+    )
     const parsed: unknown = raw ? JSON.parse(raw) : {}
     if (typeof parsed !== 'object' || parsed === null) return {}
     return Object.fromEntries(
@@ -37,17 +43,23 @@ interface SnoozeState {
 
 export const useSuggestionSnoozes = create<SnoozeState>((set) => ({
   until: load(),
-  snooze: (projectId, fingerprint, now = Date.now()) =>
+  snooze: (projectId, fingerprint, now = Date.now()) => {
     set((state) => {
       const until = unexpired(state.until, now)
       until[snoozeKey(projectId, fingerprint)] = now + SNOOZE_MS
       try {
-        globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(until))
+        globalThis.localStorage.setItem(
+          hostStorageKey(globalThis.localStorage, STORAGE_KEY),
+          JSON.stringify(until)
+        )
+        memoryFallback = undefined
       } catch {
-        // Storage full or blocked: the snooze still holds for this session.
+        // Retain the failed write for this page.
+        memoryFallback = until
       }
       return { until }
     })
+  }
 }))
 
 export function isSnoozed(

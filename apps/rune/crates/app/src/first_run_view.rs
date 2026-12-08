@@ -78,7 +78,7 @@ fn field(t: &Tokens, edit: &rune::TextEdit, name: &str, mono_font: bool) -> El {
         .radius(6.0)
         .fill(c.background)
         .border(1.0, c.input)
-        .focus_ring(1.0, 0.0, c.focus_ring)
+        .focus_within_ring(1.0, -1.0, c.focus_ring)
 }
 
 fn wizard(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
@@ -346,7 +346,7 @@ fn token_gate(s: &State, t: &'static Tokens, phone: bool) -> El {
         .radius(6.0)
         .fill(c.background)
         .border(1.0, c.input)
-        .focus_ring(1.0, 0.0, c.focus_ring)
+        .focus_within_ring(1.0, -1.0, c.focus_ring)
         .autofocus()
         .on_edit(|s: &mut State| &mut s.first_run.token)
         .on_submit(|s: &mut State, _tx: &mut Tx| s.submit_token());

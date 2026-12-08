@@ -773,3 +773,41 @@ fn a_send_while_another_launch_runs_says_so_and_keeps_that_launch() {
     assert_eq!(s.composer.launching.as_ref().map(|l| l.project_id.as_str()), Some("p-a"), "alpha's launch goes on");
     assert_eq!(s.sync.sent.len(), sent, "nothing is spawned");
 }
+
+/// The desktop composer's raised card sits flush with the tray's top and sides, so the two
+/// read as one rounded shape with the foot row under it (`COMPOSER_TRAY_CLASS`).
+#[test]
+fn the_raised_card_is_flush_with_the_tray() {
+    let mut s = crate::tests::showing_alpha();
+    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    let mut rt = rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
+    rt.frame(0.0);
+    let (tray, _) = rt.presented("composer-launcher-p-a-tray").expect("the tray");
+    let (card, _) = rt.presented("composer-launcher-p-a-card").expect("the raised card");
+    // Presented rects are [x, y, width, height].
+    assert!((card[0] - tray[0]).abs() <= 1.0 && (card[1] - tray[1]).abs() <= 1.0, "no inset: tray {tray:?}, card {card:?}");
+    assert!((card[2] - tray[2]).abs() <= 2.0, "as wide as the tray: tray {tray:?}, card {card:?}");
+    assert!(card[3] < tray[3] - 30.0, "the foot row stays under the card");
+}
+
+/// A running turn lights the desktop composer along the raised card's top and sides too: the
+/// card is opaque and flush with the tray, so the tray's own beam would only show by the foot.
+#[test]
+fn a_running_turn_lights_the_flush_card_too() {
+    let mut s = crate::tests::showing_alpha();
+    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.install_new_chat("chat-1", "agent-1");
+    s.chat.acp.sessions.get_mut("chat-1").expect("the chat").active_turn = true;
+    s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+    let mut rt = rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
+    rt.frame(0.0);
+    let keys: Vec<String> = rt.elements().into_iter().filter_map(|e| e.key).filter(|k| k.contains("beam") && !k.contains("sweep") && !k.contains("cover")).collect();
+    let card_beam = keys.iter().find(|k| k.ends_with("-card-beam")).unwrap_or_else(|| panic!("no beam on the card: {keys:?}"));
+    let card_key = card_beam.trim_end_matches("-beam");
+    let (beam, _) = rt.presented(card_beam).expect("drawn");
+    let (card, _) = rt.presented(card_key).expect("the card");
+    assert_eq!(beam, card, "the card's beam spans the card");
+    assert!(keys.iter().any(|k| k.ends_with("-beam") && !k.ends_with("-card-beam")), "the tray keeps its beam for the foot row: {keys:?}");
+}

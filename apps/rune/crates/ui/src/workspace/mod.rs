@@ -23,6 +23,8 @@ mod chrome_tests;
 #[cfg(test)]
 mod dnd_tests;
 #[cfg(test)]
+mod new_tab_menu_tests;
+#[cfg(test)]
 mod tab_scroll_tests;
 
 use std::collections::{BTreeMap, BTreeSet};

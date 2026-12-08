@@ -33,7 +33,7 @@ fn field(t: &Tokens, edit: &TextEdit, placeholder: &str, label: &str, phone: boo
         .radius(4.0)
         .fill(c.secondary)
         .border(1.0, c.border)
-        .focus_ring(1.0, 0.0, c.focus_ring);
+        .focus_within_ring(1.0, -1.0, c.focus_ring);
     if phone { e.h(44.0) } else { e }
 }
 

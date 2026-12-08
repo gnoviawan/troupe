@@ -1,4 +1,4 @@
-//! The composer's document: text and the six pill types, and the sentinel-token display
+//! The composer's document: text and its pill types, and the sentinel-token display
 //! string `lib/composer/doc-to-prompt.ts` makes of it (`docToDisplayText`). The display string
 //! is what the transcript shows for a sent message and what the wire builder reads.
 
@@ -45,6 +45,9 @@ pub enum Pill {
     Tool { id: String },
     /// A thread note, by its display title and id (`termul-note`).
     Note { title: String, note_id: String },
+    /// Layers on the project's Troupe Canvas (`canvasPill`): what the pill shows and the node
+    /// ids as decimal text, in pick order.
+    Canvas { label: String, ids: Vec<String> },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,6 +77,7 @@ impl Pill {
             Pill::Conversation { title, session_id } => conversation_token(title, session_id),
             Pill::Tool { id } => format!("{TOOL_START}{id}{TOOL_END}"),
             Pill::Note { title, note_id } => note_token(title, note_id),
+            Pill::Canvas { label, ids } => model::canvas_mention::token(&model::canvas_mention::CanvasRef { label: label.clone(), ids: ids.clone() }),
         }
     }
 
@@ -93,6 +97,7 @@ impl Pill {
             }
             Pill::Tool { id } => super::wire::tool(id).map_or_else(|| id.clone(), |t| t.label.to_owned()),
             Pill::Note { title, .. } => title.clone(),
+            Pill::Canvas { label, .. } => label.clone(),
         }
     }
 }
@@ -243,6 +248,7 @@ fn token_at(rest: &str) -> Option<(Pill, usize)> {
         CONV_START => (CONV_END, CONV_START.len_utf8()),
         TOOL_START => (TOOL_END, TOOL_START.len_utf8()),
         NOTE_START => (NOTE_END, NOTE_START.len_utf8()),
+        model::canvas_mention::TOKEN_START => (model::canvas_mention::TOKEN_END, model::canvas_mention::TOKEN_START.len_utf8()),
         _ => return None,
     };
     let end = after(rest, body_at, end_char)?;
@@ -288,6 +294,10 @@ fn token_at(rest: &str) -> Option<(Pill, usize)> {
             Some((title, id)) if !title.is_empty() && is_note_id(id) => Pill::Note { title: title.into(), note_id: id.into() },
             _ => return None,
         },
+        model::canvas_mention::TOKEN_START => {
+            let r = model::canvas_mention::decode(inner)?;
+            Pill::Canvas { label: r.label, ids: r.ids }
+        }
         _ => return None,
     };
     Some((pill, len))

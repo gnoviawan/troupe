@@ -145,13 +145,19 @@ pub fn body(
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .child(nav)
-        .child(el().h(22.0));
+        .child(nav);
     crate::worktree_switcher::layer(s, t, collapsed, layer);
     crate::rail_peek_view::layer(s, t, layer);
     if collapsed {
-        body = body.child(projects);
+        // The Projects header becomes `RailSectionDivider`, whose 12 px top pad stands in for
+        // 12 of the 22 px over the expanded header, so the project rows keep their y.
+        body = body
+            .child(el().h(10.0))
+            .child(shell::section_divider(t))
+            .child(el().h(2.0))
+            .child(projects);
     } else {
+        body = body.child(el().h(22.0));
         let add = shell::rail_button(
             t,
             &i::PLUS,
@@ -232,12 +238,14 @@ pub fn body(
         .on_press(|s: &mut State| s.overlays.open(keys::MENU)),
     ];
     let footer = if collapsed {
+        // `flex-col-reverse` (`RailFooter`): Settings sits in the bottom corner, the shortcuts
+        // menu on top.
         col()
             .w_full()
             .items_center()
             .gap(6.0)
             .pb(10.0)
-            .children(footer_items)
+            .children(footer_items.into_iter().rev())
     } else {
         row()
             .w_full()
@@ -718,11 +726,14 @@ fn chat_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, peek: bool) 
         .focus_ring(2.0, 0.0, c.focus_ring)
         .child(crate::rail_live_view::chat_icon(s, t, chat, surface, 12.0, false))
         .child(
+            // `fade-end` (`menus.md`): a long title fades over its last 24 px instead of
+            // ending in "…", so two similar titles stay readable.
             text(chat.label().to_owned())
+                .key("rail-chat-title")
                 .font(sans(12.0, 400.0, 16.0))
                 .color(c.secondary_foreground)
                 .single_line()
-                .truncate()
+                .truncate_fade_width(2.0)
                 .min_w(0.0)
                 .grow(1.0),
         )

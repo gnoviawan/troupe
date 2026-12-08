@@ -492,7 +492,9 @@ impl State {
                 return;
             }
         };
-        let wire = ui::composer::retry_wire_blocks_with_notes(&display, &framed, self.notes_of(session_id));
+        // `retryWireBlocks` reads the mentioned canvas layers again; Retry runs once they are back.
+        let Some(canvas) = self.retry_canvas(session_id, false, &display) else { return };
+        let wire = ui::composer::retry_wire_blocks_with_notes(&display, &framed, self.notes_of(session_id), canvas.as_ref());
         if wire.is_empty() {
             self.toast_error("Nothing left to retry", "The prompt only mentioned a note that was deleted.");
             return;

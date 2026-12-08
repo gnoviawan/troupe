@@ -124,3 +124,60 @@ fn the_context_menu_key_on_a_project_row_opens_its_menu() {
     assert!(rt.state.overlays.is_open(crate::rail::PROJECT_MENU));
     assert_eq!(rt.state.rail.project.as_deref(), Some("p-b"));
 }
+
+fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
+    rt.presented(key).unwrap_or_else(|| panic!("{key} is not on screen")).0
+}
+
+fn collapse(rt: &mut Runtime<State>) {
+    rt.update(|s, _| s.layout.record.rail_expanded = false);
+    rt.frame(0.0);
+    rt.settle_all();
+    rt.frame(0.0);
+}
+
+/// `RailSectionDivider`: collapsed, the Projects header becomes a 20x1 line centred on the
+/// icon column, and the project rows stay at the y the expanded rail gives them (227, as the
+/// web client's collapsed rail measures).
+#[test]
+fn the_collapsed_rail_divides_the_nav_from_the_projects_and_keeps_their_rows_in_place() {
+    let mut rt = with_chats(1);
+    let expanded = rect(&rt, "project-item-p-a");
+    collapse(&mut rt);
+    let line = rect(&rt, "rail-section-divider-line");
+    assert_eq!([line[0], line[2], line[3]], [18.0, 20.0, 1.0], "20x1, centred on x 28: {line:?}");
+    let nav = rect(&rt, "rail-automations");
+    let row = rect(&rt, "project-item-p-a");
+    assert!(nav[1] + nav[3] < line[1] && line[1] + line[3] < row[1], "between the nav and the projects");
+    assert_eq!(row[1], expanded[1], "the rows keep their y");
+    assert_eq!(row[1], 227.0);
+}
+
+/// Paper 1BU1 (`ProjectIconItem`): the open project is plain on the collapsed rail; only its
+/// accessible name says it is the active one.
+#[test]
+fn the_open_project_is_plain_on_the_collapsed_rail() {
+    let mut rt = with_chats(1);
+    collapse(&mut rt);
+    let row = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.label.as_deref().is_some_and(|l| l.starts_with("Project: alpha")))
+        .expect("alpha's row");
+    assert_eq!(row.label.as_deref(), Some("Project: alpha (active)"));
+    assert_eq!(row.fill, rune::Color::TRANSPARENT, "no keycap or wash on the open project");
+}
+
+/// `RailFooter`'s `flex-col-reverse`: collapsed, Settings sits in the bottom corner and the
+/// keyboard shortcuts button on top; expanded, Settings leads the row.
+#[test]
+fn the_collapsed_footer_puts_settings_in_the_bottom_corner() {
+    let mut rt = with_chats(1);
+    assert!(rect(&rt, "rail-settings")[0] < rect(&rt, "rail-shortcuts")[0]);
+    collapse(&mut rt);
+    let ys: Vec<f32> = ["rail-shortcuts", "rail-color-themes", "rail-report-bug", "rail-settings"]
+        .iter()
+        .map(|k| rect(&rt, k)[1])
+        .collect();
+    assert!(ys.windows(2).all(|w| w[0] < w[1]), "top to bottom: shortcuts, themes, bug, settings: {ys:?}");
+}

@@ -158,6 +158,14 @@ pub struct ComposerUi {
     /// Transcript reads a Send of `@conversation` pills waits on, by composer.
     pub(crate) mention_reads: BTreeMap<Host, crate::composer_mention_contexts::MentionRead>,
     pub(crate) mention_read_seq: u64,
+    /// The latest explicit Send's number, by composer. A canvas or transcript read records
+    /// the Send it serves; one left from an older Send neither resumes nor sends.
+    pub(crate) send_numbers: BTreeMap<Host, u64>,
+    /// What each launcher's latest explicit Send was pressed with (its agent and checkout):
+    /// a Send resuming by itself goes only if they still hold.
+    pub(crate) send_targets: BTreeMap<Host, Option<String>>,
+    /// The `@` menu's canvas listing and the canvas layers a Send waits on.
+    pub(crate) canvas: crate::composer_canvas::CanvasMentions,
     /// The running launch's mentioned-chat contexts, for its image relink.
     pub(crate) launch_chats: Option<ui::composer::ChatContexts>,
     pub agents: Vec<AgentConfig>,
@@ -344,7 +352,8 @@ impl State {
                 };
                 let searching = self.draft(host).map(|d| d.mention_search.matches.as_slice()).unwrap_or(&[]);
                 let recents = self.mention_recents(host);
-                menu::mention_sections(&panel, root.as_deref(), &chats, &notes, &trigger.query, listing, searching, recents)
+                let canvas = self.canvas_menu(host);
+                menu::mention_sections(&panel, root.as_deref(), &chats, &notes, &trigger.query, listing, searching, recents, canvas)
             }
         }
     }
@@ -366,6 +375,10 @@ impl State {
             }
             (TriggerKind::Mention, Panel::Notes) => {
                 (Some("Notes".to_owned()), String::new(), "No notes match. Try another title.")
+            }
+            (TriggerKind::Mention, Panel::Canvas) => {
+                let empty = if trigger.query.trim().is_empty() { menu::CANVAS_EMPTY } else { menu::CANVAS_NO_MATCH };
+                (Some("Canvas".to_owned()), String::new(), empty)
             }
             (TriggerKind::Mention, Panel::Explorer(dir)) => {
                 let empty = if file_searching { mention_empty } else { "Nothing matches. Try another name." };
@@ -488,7 +501,7 @@ impl State {
             Key::Left | Key::Backspace if plain && query_empty && can_back => self.panel_back(host),
             Key::Right if plain => match items.get(view.highlight) {
                 Some(item)
-                    if matches!(item.row, Row::Conversations | Row::Notes | Row::Explorer | Row::Dir(_)) =>
+                    if matches!(item.row, Row::Conversations | Row::Notes | Row::Explorer | Row::Canvas | Row::Dir(_)) =>
                 {
                     self.composer_pick(host, item, tx)
                 }
@@ -536,6 +549,11 @@ impl State {
                 title: note.title.clone(),
                 note_id: note.id.clone(),
             },
+            Row::CanvasLayer(pick) => {
+                log::info!("[composer] mention picked canvas {} ({} id(s))", if pick.selection { "selection" } else { "layer" }, pick.ids.len());
+                Pill::Canvas { label: pick.label.clone(), ids: pick.ids.clone() }
+            }
+            Row::Canvas => return self.drill(host, Panel::Canvas, tx),
             Row::Conversations => return self.drill(host, Panel::Conversations, tx),
             Row::Notes => return self.drill(host, Panel::Notes, tx),
             Row::Explorer => {
@@ -561,6 +579,9 @@ impl State {
     fn drill(&mut self, host: &Host, panel: Panel, tx: &mut Tx) {
         if let Panel::Explorer(dir) = &panel {
             self.read_listing(host, dir.clone());
+        }
+        if crate::composer_canvas::is_canvas(&panel) {
+            self.read_canvas_listing(host);
         }
         let draft = self.draft_mut(host);
         if let Some(t) = field::trigger(&draft.edit).filter(|t| !t.query.is_empty()) {
@@ -714,6 +735,7 @@ impl State {
 
     /// Send a chat's draft through the model (`ChatInputBar.submit`).
     pub fn composer_send(&mut self, host: &Host) {
+        self.note_explicit_send(host);
         let Host::Chat(session) = host else {
             self.launch_from(host);
             return;
@@ -731,10 +753,16 @@ impl State {
         if !self.notes_ready_for(session, &token_text) || !self.skills_ready_for(host, &token_text) {
             return;
         }
+        // The canvas first: its reads keep their result, while taking the mentioned chats'
+        // contexts uses them up, so they must not be taken for a send that still waits.
+        if self.canvas_waiting(host, &token_text) {
+            return;
+        }
         let chats = match self.mention_contexts(host, &token_text) {
             MentionContexts::Ready(chats) => chats,
             MentionContexts::Waiting => return,
         };
+        let Some(chats) = self.with_canvas_contexts(host, &token_text, chats) else { return };
         let send = match self.compose_chat_send(session, chats.as_ref()) {
             Ok(Some(send)) => send,
             Ok(None) => return,
@@ -984,6 +1012,7 @@ fn pill_kind(pill: &Pill) -> &'static str {
         Pill::Conversation { .. } => "conversation",
         Pill::Tool { .. } => "tool",
         Pill::Note { .. } => "note",
+        Pill::Canvas { .. } => "canvas",
     }
 }
 

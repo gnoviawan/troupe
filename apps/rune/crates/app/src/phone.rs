@@ -39,6 +39,8 @@ pub struct PhoneUi {
     pub rename: Option<(String, TextEdit)>,
     /// The recents sheet's rename field, while it is open.
     pub chat_rename: Option<TextEdit>,
+    /// The terminal actions sheet's rename field and the terminal it renames, while open.
+    pub terminal_rename: Option<(String, TextEdit)>,
     /// Numbers the quick chat renames, so only the newest one rolls back.
     pub rename_seq: u64,
     /// Renames in flight: the newest request's number and the title the host last stored.
@@ -121,11 +123,7 @@ pub fn frame(s: &State, t: &'static Tokens, main: El, width: f32) -> El {
         ))
         .children((!folded).then(|| attention_pill(t, attention)).flatten())
         .child(new_button(s, t))
-        .child(
-            mobile::icon_button(t, glyph("MoreHorizontal"), "More")
-                .key("phone-more-button")
-                .on_press(|s: &mut State| s.overlays.open(MORE)),
-        );
+        .child(crate::phone_terminal_sheet::more_button(s, t));
     let mut frame = col().w_full().h_full().child(header).child(main);
     if s.overlays.is_open(DRAWER) {
         frame = frame.child(drawer(s, t));
@@ -301,7 +299,9 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
                 .key("drawer-close")
                 .on_press(|s: &mut State| s.close(DRAWER)),
         );
-    let terminals = s.phone.section == Section::Terminals;
+    let section = s.phone.section;
+    let terminals = section == Section::Terminals;
+    let editors = section == Section::Editors;
     let tab = |name: &str, label: &str, on: bool| {
         let mut e = row()
             .role("tab")
@@ -325,12 +325,9 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
         .padding(4.0)
         .radius(26.0)
         .fill(c.secondary)
-        .child(tab("MessageSquare", "Chats", !terminals).key("drawer-tab-chats").on_press(|s: &mut State| s.drawer_section(Section::Chats)))
+        .child(tab("MessageSquare", "Chats", section == Section::Chats).key("drawer-tab-chats").on_press(|s: &mut State| s.drawer_section(Section::Chats)))
         .child(tab("TerminalSquare", "Terminals", terminals).key("drawer-tab-terminals").on_press(|s: &mut State| s.drawer_section(Section::Terminals)))
-        .child(tab("FileCode", "Files", false).on_press(|s: &mut State| {
-            s.close(DRAWER);
-            s.open_files();
-        }))
+        .child(tab("FileCode", "Editors", editors).key("drawer-tab-editors").on_press(|s: &mut State| s.drawer_section(Section::Editors)))
         .child(tab("Github", "GitHub", false).on_press(|s: &mut State| {
             s.close(DRAWER);
             s.overlays.open(crate::github::GITHUB_SHEET);
@@ -414,17 +411,25 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
         mobile::icon_button(t, glyph(name), label)
             .on_press(move |s: &mut State| s.toast_later(what))
     };
-    // The section's primary pill: New chat, or New terminal on the Terminals list.
-    let (pill_key, pill_label) = if terminals { ("drawer-new-terminal", "New terminal") } else { ("drawer-new-chat", "New chat") };
+    // The section's primary pill: New chat, New terminal on the Terminals list, Browse files
+    // on the Editors list.
+    let (pill_key, pill_glyph, pill_label) = match section {
+        Section::Terminals => ("drawer-new-terminal", "Plus", "New terminal"),
+        Section::Editors => ("drawer-browse-files", "Folder2", "Browse files"),
+        Section::Chats => ("drawer-new-chat", "Plus", "New chat"),
+    };
     let new_chat = row()
         .h(36.0)
         .px(14.0)
         .gap(8.0)
         .items_center()
+        .key(format!("{pill_key}-fill"))
         .radius(6.0)
-        .fill(c.primary)
+        // `Button`'s default variant: `bg-primary-fill` (the solid fill white text reads on), not
+        // the `primary` text colour.
+        .fill(c.primary_fill)
         .child(
-            icon(glyph("Plus"), 16.0)
+            icon(glyph(pill_glyph), 16.0)
                 .color(c.primary_foreground)
                 .a11y_hidden(),
         )
@@ -436,14 +441,17 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
     // The pill draws at 36 px; its press area is the 44 px touch floor (React's `::after`
     // hit-slop).
     let new_chat = row().key(pill_key).role("button").label(pill_label).h(TOUCH).items_center().child(new_chat);
-    let new_chat = if !terminals {
-        new_chat.on_press(|s: &mut State| s.open_new_chat(None, None, "menu"))
-    } else if project.is_some() {
-        new_chat.on_press(|s: &mut State| s.drawer_new_terminal())
-    } else {
-        new_chat.disabled(true).opacity(0.5)
+    let new_chat = match section {
+        Section::Chats => new_chat.on_press(|s: &mut State| s.open_new_chat(None, None, "menu")),
+        _ if project.is_none() => new_chat.disabled(true).opacity(0.5),
+        Section::Terminals => new_chat.on_press(|s: &mut State| s.drawer_new_terminal()),
+        Section::Editors => new_chat.on_press(|s: &mut State| s.drawer_browse_files()),
     };
-    let list = if terminals { crate::phone_terminals::list(s, t) } else { list };
+    let list = match section {
+        Section::Terminals => crate::phone_terminals::list(s, t),
+        Section::Editors => crate::phone_editors::list(s, t),
+        Section::Chats => list,
+    };
     let footer = row()
         .key("drawer-footer")
         .w_full()
@@ -476,7 +484,7 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
         .fill(c.background)
         .child(head)
         .child(tabs)
-        .child(if terminals { el() } else { search })
+        .child(if section == Section::Chats { search } else { el() })
         .child(
             col()
                 .w_full()
@@ -503,6 +511,7 @@ pub fn sheets(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut Vec
             MORE => more_sheet(s, t, window, layer),
             PROJECTS => projects_sheet(s, t, window, layer),
             RECENTS => crate::phone_recents::actions_sheet(s, t, window, layer),
+            crate::phone_terminal_sheet::TERMINAL_SHEET => crate::phone_terminal_sheet::actions_sheet(s, t, window, layer),
             crate::composer_sheet::ADD_SHEET => crate::composer_sheet::add_sheet(s, t, window, layer),
             crate::model_sheet::MODEL_SHEET => crate::model_sheet::model_sheet(s, t, window, layer),
             ui::explorer::FILES => crate::phone_files::files_sheet(s, t, window, layer),

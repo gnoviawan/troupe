@@ -1,9 +1,12 @@
 import { beforeEach, describe, expect, type Mock, vi } from 'vitest'
+import { migrateHostStorage, setActiveHostId } from './host-context'
+import { offlineChatCache } from './offline-chat-cache'
 
 const { mockTransport, mockHistoryApi } = vi.hoisted(() => {
   // `deleteSession` is optional on the transport interface (WS-only) — the
   // mock mirrors that so tests can exercise its absence.
   const mockTransport: {
+    connect: Mock
     historyMode: Mock
     listPersistedSessions: Mock
     openPersistedSession: Mock
@@ -11,8 +14,8 @@ const { mockTransport, mockHistoryApi } = vi.hoisted(() => {
     getSessionPayloadTail: Mock
     deleteSession?: Mock
   } = {
-    historyMode: vi.fn(() => 'tauri_store' as const),
     connect: vi.fn(),
+    historyMode: vi.fn(() => 'tauri_store' as const),
     listPersistedSessions: vi.fn(),
     openPersistedSession: vi.fn(),
     getSessionPayload: vi.fn(),
@@ -1527,4 +1530,82 @@ describe('serialized save/delete/close barriers', () => {
     )
     consoleError.mockRestore()
   })
+})
+
+describe('server-first host payload reads', () => {
+  it('uses the current host payload instead of a stale offline transcript', async () => {
+    setActiveHostId('server-first')
+    mockTransport.historyMode.mockReturnValue('server')
+    setCachedSessionPayload('c1', payload('c1', [msg('assistant', 'stale offline')]))
+    mockTransport.getSessionPayload.mockResolvedValueOnce(
+      payload('c1', [msg('assistant', 'current host')])
+    )
+    expect((await loadSessionPayload('c1'))?.messages[0].blocks).toEqual([
+      { type: 'text', text: 'current host' }
+    ])
+    expect(mockTransport.getSessionPayload).toHaveBeenCalledWith('c1')
+    setActiveHostId('local')
+  })
+  it('uses the offline transcript when the host read fails', async () => {
+    setActiveHostId('server-failed')
+    mockTransport.historyMode.mockReturnValue('server')
+    setCachedSessionPayload('c1', payload('c1', [msg('assistant', 'offline fallback')]))
+    mockTransport.getSessionPayload.mockRejectedValueOnce(new Error('unreachable'))
+    expect((await loadSessionPayload('c1'))?.messages[0].blocks).toEqual([
+      { type: 'text', text: 'offline fallback' }
+    ])
+    setActiveHostId('local')
+  })
+})
+
+describe('persisted legacy payload ownership', () => {
+  it('migrates retained legacy payload only for its recorded owner before reading', async () => {
+    const old = payload('c-legacy-failed', [msg('assistant', 'retained legacy')])
+    localStorage.setItem('troupe-legacy-host', 'failed-copy-owner')
+    localStorage.setItem('acp/sessions/c-legacy-failed', JSON.stringify(old))
+    setActiveHostId('failed-copy-foreign')
+    expect(await loadSessionPayload('c-legacy-failed')).toBeNull()
+    setActiveHostId('failed-copy-owner')
+    vi.stubGlobal('navigator', {
+      locks: { request: async (_name: string, callback: () => void) => callback() }
+    })
+    await migrateHostStorage(localStorage, 'acp/sessions/c-legacy-failed')
+    expect((await loadSessionPayload('c-legacy-failed'))?.messages[0].blocks).toEqual([
+      { type: 'text', text: 'retained legacy' }
+    ])
+    localStorage.removeItem('troupe-legacy-host')
+    localStorage.removeItem('acp/sessions/c-legacy-failed')
+    setActiveHostId('local')
+  })
+})
+
+it('reading a memory payload updates recency without writing its snapshot again', () => {
+  setActiveHostId('recency-only-host')
+  const write = vi.spyOn(offlineChatCache, 'put')
+  setCachedSessionPayload('c1', payload('c1', [msg('assistant', 'seq 10')]))
+  write.mockClear()
+  expect(getCachedSessionPayload('c1')?.messages[0].blocks).toEqual([
+    { type: 'text', text: 'seq 10' }
+  ])
+  expect(write).not.toHaveBeenCalled()
+  write.mockRestore()
+  setActiveHostId('local')
+})
+
+it('does not reinstall a full payload whose read preceded deletion', async () => {
+  setActiveHostId('delete-race')
+  mockTransport.historyMode.mockReturnValue('server')
+  let finish!: (value: SessionPayload) => void
+  mockTransport.getSessionPayload.mockReturnValueOnce(
+    new Promise<SessionPayload>((resolve) => {
+      finish = resolve
+    })
+  )
+  mockTransport.deleteSession = vi.fn(async () => true)
+  const reading = loadSessionPayload('deleted-chat')
+  await deleteSessionPayload('deleted-chat')
+  finish(payload('deleted-chat', [msg('assistant', 'must stay deleted')]))
+  expect(await reading).toBeNull()
+  expect(getCachedSessionPayload('deleted-chat')).toBeUndefined()
+  setActiveHostId('local')
 })

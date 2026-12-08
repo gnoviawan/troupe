@@ -39,6 +39,6 @@ mod queue_tests;
 mod serialize_tests;
 
 pub use doc::{Doc, Part, Pill, context_preview, conversation_title_text, is_js_space, js_trim, parse_display};
-pub use send::{Attachment, ChatContexts, MissingSkillPath, Send, compose, file_url, guess_mime_type, has_pill_tokens, retry_skills, retry_wire_blocks, retry_wire_blocks_with_notes};
+pub use send::{Attachment, ChatContexts, MissingSkillPath, Send, compose, file_url, guess_mime_type, has_pill_tokens, retry_skills, retry_wire_blocks, retry_wire_blocks_with_notes, CanvasRetry};
 pub use uri::{base64, base64_decode, encode_uri_component as encode_query};
 pub use wire::{Context, Gap, create_context};

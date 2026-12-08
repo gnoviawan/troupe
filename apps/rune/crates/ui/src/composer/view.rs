@@ -246,8 +246,13 @@ fn pill_look(t: &Tokens, id: &str) -> PillStyle {
         Some(Pill::Context { .. } | Pill::Conversation { .. }) => &i::MESSAGE_SQUARE,
         Some(Pill::Tool { id }) => tool_icon(&id),
         Some(Pill::Note { .. }) => &i::NOTE,
+        Some(Pill::Canvas { .. }) => &i::LAYERS,
         None => &i::FILE_TEXT,
     };
+    // `CanvasChip`: primary ink on a primary/10 tint.
+    if matches!(pill_of(id), Some(Pill::Canvas { .. })) {
+        return PillStyle::default().bg(c.primary.alpha(0.1)).fg(c.primary).icon(glyph);
+    }
     let ink = if matches!(pill_of(id), Some(Pill::Skill { .. })) {
         c.primary
     } else {
@@ -562,13 +567,15 @@ fn menu_row<S: 'static>(t: &'static Tokens, key: &str, n: usize, item: &Item, li
             matches!(item.row, Row::Conversations),
         ),
         Row::Explorer => (Some(&i::FOLDER), c.muted_foreground, true),
+        Row::Canvas => (Some(&i::CANVAS), c.muted_foreground, true),
+        Row::CanvasLayer(_) => (Some(&i::LAYERS), c.muted_foreground, false),
         Row::Dir(_) => (Some(&i::FOLDER), c.muted_foreground, true),
         Row::UseFolder(_) => (Some(&i::FOLDER), c.muted_foreground, false),
         Row::File(_) => (Some(&i::FILE), c.muted_foreground, false),
         Row::Config { .. } | Row::Mode { .. } => (Some(&i::SLIDERS), c.muted_foreground, false),
     };
     let dimmed = matches!(&item.row, Row::Dir(e) | Row::File(e) if e.ignored);
-    let tile = matches!(item.row, Row::Conversations | Row::Notes | Row::Explorer);
+    let tile = matches!(item.row, Row::Conversations | Row::Notes | Row::Explorer | Row::Canvas);
     let mut e = row()
         .key(format!("{key}-row-{n}"))
         .w_full()
@@ -788,9 +795,12 @@ pub fn composer<S: 'static>(t: &'static Tokens, mut spec: Spec, hooks: &Hooks<S>
     };
     let toolbar = toolbar.child(end);
     let mut card = col().key(format!("{}-card", spec.key)).w_full();
-    // `ComposerBeamShell`: the light runs round the phone's card, or the desktop tray below.
-    if spec.busy && spec.place == Place::Phone {
-        card = card.child(super::beam::beam(t, &spec.key, 20.0, c.popover));
+    // `ComposerBeamShell`: the light runs round the card, under its content. On the desktop the
+    // card is flush with the tray's top and sides and opaque, so it carries its own beam there;
+    // the tray's beam below still lights the foot row.
+    if spec.busy {
+        let key = if spec.place == Place::Phone { spec.key.to_string() } else { format!("{}-card", spec.key) };
+        card = card.child(super::beam::beam(t, &key, 20.0, c.popover));
     }
     let queue = super::queue::QueueSpec { key: &spec.key, rows: &spec.queue, open: spec.queue_open, phone: spec.place == Place::Phone, announcement: &spec.queue_announcement };
     if let Some(queue) = super::queue::queue_panel(t, &queue, &hooks.queue) {
@@ -813,7 +823,8 @@ pub fn composer<S: 'static>(t: &'static Tokens, mut spec: Spec, hooks: &Hooks<S>
             Foot::Chat { .. } | Foot::Quick => card.key(format!("{}-tray", spec.key)),
         }
     } else {
-        let card = shadows(card.radius(14.0).fill(c.popover), &t.shadows.shadow_control);
+        // Flush with the tray's top and sides: the tray's radius, no inset (`COMPOSER_RAISED_CLASS`).
+        let card = shadows(card.radius(20.0).fill(c.popover), &t.shadows.shadow_control);
         let foot = row()
             .key(format!("{}-foot", spec.key))
             .w_full()
@@ -830,8 +841,6 @@ pub fn composer<S: 'static>(t: &'static Tokens, mut spec: Spec, hooks: &Hooks<S>
             .radius(20.0)
             .border(0.5, c.border)
             .fill(c.card)
-            .px(6.0)
-            .pt(6.0)
             .children(spec.busy.then(|| super::beam::beam(t, &spec.key, 20.0, c.card)))
             .child(card)
             .child(foot)

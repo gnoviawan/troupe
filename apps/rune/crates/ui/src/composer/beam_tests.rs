@@ -63,3 +63,24 @@ fn the_beam_spans_the_surface_and_turns_about_its_centre() {
     // In flow, the card still starts inside the tray's padding: the beam takes no room.
     assert_eq!(rect("card")[..2], [6.0, 6.0]);
 }
+
+/// What the web client's CPU canvas would say of the tray's frame: `Some` means it refuses the
+/// frame and the last one stays up (#2523).
+fn cpu_refusal() -> Option<rune::render::cpu_boot::NeedsGpu> {
+    let mut rt = rune::Runtime::new((), tray, (800.0, 400.0), rune::Env::new(true, 1.0));
+    // An app blends in sRGB unless it opts out (`App::srgb_blend`); Troupe doesn't.
+    rt.set_srgb_blend(true);
+    // Mid-lap: the sweep is turned.
+    for _ in 0..10 {
+        rt.frame(0.05);
+    }
+    rune::render::cpu_boot::Scene::new(&rt.instances, &rt.text.atlas, &rt.images, (800, 400), rt.clear_color())
+        .srgb_blend(rt.srgb_blend())
+        .fade_stops(rt.fade_stops())
+        .needs_gpu()
+}
+
+#[test]
+fn the_cpu_canvas_draws_the_beam() {
+    assert_eq!(cpu_refusal(), None, "a running turn's composer must not stall the web's CPU canvas");
+}

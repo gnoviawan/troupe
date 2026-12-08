@@ -209,7 +209,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
             .radius(6.0)
             .fill(c.background)
             .border(1.0, c.input)
-            .focus_ring(1.0, 0.0, c.focus_ring)
+            .focus_within_ring(1.0, -1.0, c.focus_ring)
     };
     let title = field(&b.title, "Title", "Short summary of the bug")
         .single_line()
