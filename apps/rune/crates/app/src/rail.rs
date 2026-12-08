@@ -146,6 +146,10 @@ impl State {
             self.overlays.open(crate::project_settings::LEAVE);
             return true;
         }
+        if self.overlays.top() == Some(crate::ssh::FILE_EDITOR) && self.sftp_file_dirty() {
+            self.overlays.open(crate::ssh::UNSAVED_FILE);
+            return true;
+        }
         // Back on the busy dialog is Keep project; a resend in flight holds it, and the next
         // waiting request keeps the dialog up.
         if self.overlays.top() == Some(crate::project_busy::PROJECT_BUSY) {
@@ -178,6 +182,10 @@ impl State {
             crate::ssh::EDITOR => {
                 self.ssh.form.password = TextEdit::default();
                 self.ssh.form.passphrase = TextEdit::default();
+            }
+            crate::ssh::FILE_EDITOR => {
+                self.ssh.file_saving = false;
+                self.ssh.model.set_editing_file(None);
             }
             PROJECT_MENU | MOVE_MENU | SHELL_MENU => r.at = r.at.filter(|_| self.overlays.is_open(COLOUR)),
             COLOUR => r.paint = None,

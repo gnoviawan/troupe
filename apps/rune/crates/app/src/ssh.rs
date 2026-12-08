@@ -43,9 +43,12 @@ pub enum Call {
     Transfer { conn: String, remote: String, local: String, upload: bool },
     /// A remote change: the toast for a failure (`Couldn't ...`) and for success.
     Changed { conn: String, what: String, done: String },
-    Read { conn: String, path: String, name: String },
-    Write { conn: String, path: String },
+    Read { conn: String, path: String, name: String, request: u64 },
+    Write { conn: String, path: String, content: String },
 }
+
+#[path = "ssh_sftp_editor.rs"]
+pub(crate) mod sftp_editor;
 
 /// A destructive SFTP action waiting for its confirm, with its target captured when it opened.
 #[derive(Clone, Debug, PartialEq)]
@@ -102,6 +105,8 @@ pub struct SshUi {
     pub naming: Option<(NameKind, String, Option<Entry>)>,
     pub name: TextEdit,
     pub file_text: TextEdit,
+    pub file_saving: bool,
+    pub open_request: u64,
     attempts: u64,
 }
 
@@ -352,31 +357,12 @@ impl State {
                 }
                 self.sftp_refresh(&conn);
             }
-            Call::Read { conn, path, name } => match (failed, data.as_str()) {
-                (None, Some(content)) => {
-                    let file = model::ssh::EditingFile {
-                        connection_id: conn,
-                        path,
-                        name,
-                        content: content.to_owned(),
-                        original_content: content.to_owned(),
-                    };
-                    self.ssh.file_text = edit(content);
-                    self.ssh.model.set_editing_content(content);
-                    self.ssh.model.set_editing_file(Some(file));
-                    self.overlays.open(FILE_EDITOR);
-                }
-                (failed, _) => self.toast_error(&format!("Couldn't open {name}"), &failed.map(|f| f.1).unwrap_or_default()),
-            },
-            Call::Write { conn, path } => match failed {
-                Some((_, message)) => self.toast_error("Couldn't save the file", &message),
-                None => {
-                    if let Some(file) = self.ssh.model.editing_file.as_mut().filter(|f| f.connection_id == conn && f.path == path) {
-                        file.original_content = file.content.clone();
-                    }
-                    self.toasts.push(self.now, ToastKind::Success, format!("Saved {}", sftp::local_file_name(&path)), None);
-                }
-            },
+            Call::Read { conn, path, name, request } => {
+                self.sftp_read_settled(conn, path, name, request, failed, data.as_str());
+            }
+            Call::Write { conn, path, content } => {
+                self.sftp_write_settled(conn, path, content, failed);
+            }
         }
     }
 
@@ -646,9 +632,7 @@ impl State {
         if entry.is_dir() {
             self.sftp_list(conn, &entry.path);
         } else {
-            let payload = json!({ "request": { "connectionId": conn, "remotePath": entry.path } });
-            let call = Call::Read { conn: conn.to_owned(), path: entry.path.clone(), name: entry.name.clone() };
-            self.call(WsRequestType::SftpReadFile, payload, Pending::Ssh(call));
+            self.sftp_open_file(conn, entry);
         }
     }
 
@@ -771,19 +755,6 @@ impl State {
             (NameKind::Rename, None) => return,
         };
         self.command(kind, payload, Pending::Ssh(Call::Changed { conn, what, done }));
-    }
-
-    pub(crate) fn sftp_save_file(&mut self) {
-        let Some(file) = self.ssh.model.editing_file.as_mut() else { return };
-        file.content = self.ssh.file_text.text.clone();
-        let (conn, path, content) = (file.connection_id.clone(), file.path.clone(), file.content.clone());
-        let payload = json!({ "request": { "connectionId": conn, "remotePath": path, "content": content } });
-        self.call(WsRequestType::SftpWriteFile, payload, Pending::Ssh(Call::Write { conn, path }));
-    }
-
-    pub(crate) fn sftp_close_file(&mut self) {
-        self.ssh.model.set_editing_file(None);
-        self.close(FILE_EDITOR);
     }
 }
 
