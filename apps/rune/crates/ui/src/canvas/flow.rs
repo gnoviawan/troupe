@@ -677,8 +677,14 @@ impl Canvases {
         }
         let answered = s.bridge.as_mut().map(Bridge::take_answered).unwrap_or_default();
         for (ticket, reply) in answered {
-            if let Some(Waiter::Gateway { call_id, mount_seq }) = s.waiting.remove(&ticket) {
-                self.effects.push(Effect::Ws { kind: "canvas_reply", payload: gateway_reply(call_id, mount_seq, &reply) });
+            match s.waiting.remove(&ticket) {
+                Some(Waiter::Gateway { call_id, mount_seq }) => {
+                    self.effects.push(Effect::Ws { kind: "canvas_reply", payload: gateway_reply(call_id, mount_seq, &reply) });
+                }
+                // A composer read the editor will never answer now: it gets the closed reply at
+                // once, as React resolves pending local calls with CANVAS_CLOSED on disposal.
+                Some(Waiter::Local { tag }) => self.local_answers.push((project_id.to_owned(), tag, reply)),
+                _ => {}
             }
         }
         let Some(s) = self.sessions.get_mut(project_id) else { return };

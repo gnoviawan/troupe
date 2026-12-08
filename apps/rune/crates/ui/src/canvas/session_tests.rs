@@ -291,3 +291,19 @@ fn a_cancelled_local_call_leaves_nothing_and_drops_its_late_reply() {
     c.editor_messages("p1", &[json!({"id": id, "ok": true, "result": "{}", "mountSeq": 3})], 2_000.0);
     assert!(c.take_local_answers().is_empty(), "the late reply is dropped");
 }
+
+/// The editor goes away while a composer read waits on it: the read is answered closed at once,
+/// not left for the composer's deadline (React resolves pending calls with CANVAS_CLOSED).
+#[test]
+fn a_released_editor_answers_its_local_calls_closed() {
+    let mut c = Canvases::default();
+    open_to_ready(&mut c, "p1", "/proj/design.figcraft", 3);
+    assert_eq!(c.local_call("p1", "node.get", "{}", 9), None);
+    let _ = c.take_effects();
+    c.lease_lost("p1", 3, super::LeaseLoss::Evicted);
+    let answers = c.take_local_answers();
+    assert_eq!(answers.len(), 1, "{answers:?}");
+    assert_eq!((answers[0].0.as_str(), answers[0].1), ("p1", 9));
+    assert!(matches!(answers[0].2, super::bridge::Reply::Err { code: Code::Closed, .. }), "{:?}", answers[0].2);
+    assert_eq!(c.local_calls_waiting(), 0);
+}

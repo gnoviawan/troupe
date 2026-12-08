@@ -541,3 +541,117 @@ fn the_canvas_panel_starts_no_file_search() {
     s.draft_mut(&host).edit.insert("her");
     assert_eq!(s.mention_search_scope(&host), None);
 }
+
+/// A chat whose last turn mentions layer 20, so Retry reads it first.
+fn with_canvas_turn(s: &mut State, id: &str) {
+    let pill = Pill::Canvas { label: "Foundation".into(), ids: vec!["20".into()] }.token();
+    let message = serde_json::from_value(json!({
+        "id": id, "role": "user", "blocks": [{ "type": "text", "text": format!("tweak {pill}") }], "streaming": false, "timestamp": 1.0
+    }))
+    .expect("a message");
+    s.chat.acp.messages.entry("chat-1".into()).or_default().push(message);
+}
+
+/// Retry is bound to the turn it was pressed on: a later turn with the same text is not it,
+/// so the read's reply starts nothing.
+#[test]
+fn a_retry_read_is_bound_to_its_turn() {
+    let (mut s, _) = chat(true);
+    with_canvas_turn(&mut s, "turn:t0");
+    s.retry_last_turn("chat-1");
+    let layer = to_editor(&mut s);
+    assert_eq!(layer.len(), 1, "Retry reads the layer first");
+    with_canvas_turn(&mut s, "turn:t1");
+    reply(&mut s, layer[0].1, LAYER);
+    assert!(prompts(&s).is_empty(), "nothing is sent for the newer turn");
+    assert!(to_editor(&mut s).is_empty(), "and no read starts for it");
+}
+
+/// The launcher's agent changes while its Send waits for the canvas: the Send does not go
+/// with the agent picked after it.
+#[test]
+fn a_launcher_send_keeps_the_agent_it_was_pressed_with() {
+    let mut s = crate::tests::showing_alpha();
+    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    open_canvas(&mut s);
+    s.composer.picked_read = true;
+    let host = Host::Launcher(PROJECT.into());
+    s.draft_mut(&host).edit.insert("tweak @");
+    with_pill(&mut s, &host, &["20"]);
+    s.composer.attach.shown.borrow_mut().push(host.clone());
+    s.composer_send(&host);
+    let layer = to_editor(&mut s);
+    assert_eq!(layer.len(), 1);
+    s.composer.picked = Some("another-agent".into());
+    reply(&mut s, layer[0].1, LAYER);
+    assert!(!s.toasts.visible().iter().any(|t| t.title == "No agent to start"), "no launch with the later pick");
+}
+
+/// A closed Canvas panel drops its listing: an editor reload reads nothing for it.
+#[test]
+fn a_closed_canvas_panel_is_not_read_again_on_reload() {
+    let (mut s, host) = chat(true);
+    pick(&mut s, &host, "Canvas");
+    let inspect = to_editor(&mut s)[0].1;
+    reply(&mut s, inspect, DOCUMENT);
+    let _ = to_editor(&mut s);
+    s.draft_mut(&host).panel = ui::composer::menu::Panel::Root;
+    s.canvases.editor_messages(PROJECT, &[json!({ "method": "event.ready", "params": "{}", "mountSeq": 4 })], 3_000.0);
+    s.drain_canvas_mentions(crate::editor_host::epoch_ms());
+    finish_mount(&mut s);
+    s.drain_canvas_mentions(crate::editor_host::epoch_ms());
+    assert!(!to_editor(&mut s).iter().any(|(m, ..)| m == "document.inspect"), "no read for the closed panel");
+}
+
+/// Reading the panel again replaces the listing's unanswered calls instead of leaving them
+/// waiting in the editor.
+#[test]
+fn a_replaced_listing_releases_its_calls() {
+    let (mut s, host) = chat(true);
+    pick(&mut s, &host, "Canvas");
+    assert_eq!(s.canvases.local_calls_waiting(), 1, "the first inspect waits");
+    s.read_canvas_listing(&host);
+    assert_eq!(s.canvases.local_calls_waiting(), 1, "only the new inspect waits");
+}
+
+/// A new explicit Send while a two-layer read is half answered reads both layers again: the
+/// answered one may have changed since.
+#[test]
+fn a_new_send_does_not_reuse_a_half_answered_read() {
+    let (mut s, host) = chat(true);
+    with_pill(&mut s, &host, &["20", "12"]);
+    s.composer_send(&host);
+    let calls = to_editor(&mut s);
+    assert_eq!(calls.len(), 2);
+    reply(&mut s, calls[0].1, LAYER);
+    s.composer_send(&host);
+    assert_eq!(to_editor(&mut s).len(), 2, "both layers are read again");
+    assert_eq!(s.canvases.local_calls_waiting(), 2, "the old read's unanswered call is released");
+}
+
+/// A live Retry left waiting when the chat stopped is dropped by the stopped Retry that sends
+/// the same turn, so its late reply cannot send it twice.
+#[test]
+fn a_stopped_retry_drops_the_live_retry_left_waiting() {
+    let (mut s, _) = chat(true);
+    with_canvas_turn(&mut s, "turn:t0");
+    s.retry_last_turn("chat-1");
+    let live = to_editor(&mut s);
+    assert_eq!(live.len(), 1);
+    let session = s.chat.acp.sessions.get_mut("chat-1").expect("the chat");
+    session.status = model::acp::types::SessionStatus::Error;
+    session.last_error = Some(Some("the agent crashed".into()));
+    s.retry_stopped("chat-1");
+    let stopped = to_editor(&mut s);
+    reply(&mut s, stopped[0].1, LAYER);
+    assert_eq!(s.canvases.local_calls_waiting(), 0, "the live Retry's read is dropped with its call");
+    // The restarted chat is idle again when the live Retry's reply lands.
+    let session = s.chat.acp.sessions.get_mut("chat-1").expect("the chat");
+    session.status = model::acp::types::SessionStatus::Active;
+    session.last_error = None;
+    let sent = s.sync.sent.len();
+    reply(&mut s, live[0].1, LAYER);
+    assert_eq!(s.sync.sent.len(), sent, "the live Retry's late reply sends nothing");
+    assert!(to_editor(&mut s).is_empty());
+}
