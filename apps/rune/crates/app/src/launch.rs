@@ -90,6 +90,13 @@ impl State {
         if !self.skills_ready_for(host, &token_text) {
             return;
         }
+        if self.launch_target_moved(host) {
+            // The agent or checkout changed while a read the Send waited on was out (a canvas
+            // layer or a mentioned chat): the user sends again with the new pick.
+            log::info!("[launch] the launcher's agent or checkout changed while its Send waited; dropped");
+            self.drop_send_reads(host);
+            return;
+        }
         // The canvas first: its reads keep their result, while taking the mentioned chats'
         // contexts uses them up, so they must not be taken for a send that still waits.
         if self.canvas_waiting(host, &token_text) {

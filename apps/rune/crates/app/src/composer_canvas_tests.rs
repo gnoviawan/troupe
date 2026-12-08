@@ -714,3 +714,43 @@ fn the_phone_close_button_drops_the_launchers_send() {
     assert!(rt.state.workspace.launcher_pane().is_none(), "the close button closed the launcher");
     reopen_and_answer(&mut rt, call);
 }
+
+/// The launcher's agent changes while its Send waits for a mentioned chat's transcript (the
+/// canvas already answered): the Send does not launch with the later agent, nor read the
+/// canvas again for it.
+#[test]
+fn a_launcher_send_waiting_on_a_transcript_keeps_its_agent() {
+    let mut s = crate::tests::showing_alpha();
+    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    open_canvas(&mut s);
+    s.composer.picked_read = true;
+    let host = Host::Launcher(PROJECT.into());
+    s.draft_mut(&host).edit.insert("tweak @");
+    with_pill(&mut s, &host, &["20"]);
+    with_chat_mention(&mut s, &host);
+    s.composer.attach.shown.borrow_mut().push(host.clone());
+    s.composer_send(&host);
+    let layer = to_editor(&mut s);
+    reply(&mut s, layer[0].1, LAYER);
+    let tail = *transcript_reads(&s).first().expect("then the mentioned chat is read");
+    s.composer.picked = Some("another-agent".into());
+    s.apply(client::ws::Output::Reply { call: tail, result: Ok(Some(transcript())) });
+    assert!(to_editor(&mut s).is_empty(), "no canvas read for the later agent");
+    assert!(!s.toasts.visible().iter().any(|t| t.title == "No agent to start"), "no launch with the later agent");
+}
+
+/// A Retry is bound to the blocks its turn showed when pressed: if that turn's blocks change
+/// while the layer is read, the reply sends nothing.
+#[test]
+fn a_retry_read_is_bound_to_its_turns_blocks() {
+    let (mut s, _) = chat(true);
+    with_canvas_turn(&mut s, "turn:t0");
+    s.retry_last_turn("chat-1");
+    let layer = to_editor(&mut s);
+    assert_eq!(layer.len(), 1);
+    let turn = s.chat.acp.messages.get_mut("chat-1").and_then(|m| m.last_mut()).expect("the turn");
+    turn.blocks.push(json!({ "type": "resource_link", "uri": "file:///w/b.txt", "name": "b.txt" }));
+    reply(&mut s, layer[0].1, LAYER);
+    assert!(prompts(&s).is_empty(), "nothing is sent for the changed turn");
+}

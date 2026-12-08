@@ -161,6 +161,9 @@ pub struct ComposerUi {
     /// The latest explicit Send's number, by composer. A canvas or transcript read records
     /// the Send it serves; one left from an older Send neither resumes nor sends.
     pub(crate) send_numbers: BTreeMap<Host, u64>,
+    /// What each launcher's latest explicit Send was pressed with (its agent and checkout):
+    /// a Send resuming by itself goes only if they still hold.
+    pub(crate) send_targets: BTreeMap<Host, Option<String>>,
     /// The `@` menu's canvas listing and the canvas layers a Send waits on.
     pub(crate) canvas: crate::composer_canvas::CanvasMentions,
     /// The running launch's mentioned-chat contexts, for its image relink.

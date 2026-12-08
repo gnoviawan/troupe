@@ -443,7 +443,18 @@ impl State {
     pub(crate) fn note_explicit_send(&mut self, host: &Host) {
         if !self.composer.canvas.resuming {
             *self.composer.send_numbers.entry(host.clone()).or_default() += 1;
+            if matches!(host, Host::Launcher(_)) {
+                let target = self.read_target(&Reader::Send(host.clone()));
+                self.composer.send_targets.insert(host.clone(), target);
+            }
         }
+    }
+
+    /// A launcher's Send running again by itself (a canvas or transcript read came back) whose
+    /// agent or checkout changed since it was pressed: it does not launch with the later pick.
+    pub(crate) fn launch_target_moved(&self, host: &Host) -> bool {
+        self.composer.canvas.resuming
+            && self.composer.send_targets.get(host).is_some_and(|pressed| *pressed != self.read_target(&Reader::Send(host.clone())))
     }
 
     /// The latest explicit Send's number in `host`.
@@ -513,10 +524,13 @@ impl State {
     fn read_target(&self, reader: &Reader) -> Option<String> {
         let messages = |session: &str| self.chat.acp.messages.get(session).map_or(&[][..], Vec::as_slice);
         match reader {
-            Reader::Retry(session) => {
-                messages(session).iter().rev().find(|m| model::acp::subagent_update::is_user_turn(m)).map(|m| m.id.clone())
+            // A Retry is bound to its turn and to the blocks that turn showed when it was pressed,
+            // which it sends again: either changing drops the read.
+            Reader::Retry(session) => messages(session).iter().rev().find(|m| model::acp::subagent_update::is_user_turn(m)).map(turn_key),
+            Reader::RetryStopped(session) => {
+                let id = model::acp::queries::last_own_user_prompt_id(messages(session))?;
+                messages(session).iter().find(|m| m.id == id).map(turn_key)
             }
-            Reader::RetryStopped(session) => model::acp::queries::last_own_user_prompt_id(messages(session)).map(str::to_owned),
             Reader::Send(Host::Launcher(project)) => Some(format!("{:?}|{:?}", self.composer.picked, self.launch_checkout(project))),
             Reader::Send(Host::Chat(_)) => None,
         }
@@ -617,6 +631,11 @@ impl State {
         let sends = self.composer.canvas.sends.values().filter(|r| r.ready.is_none()).map(|r| r.since);
         listings.chain(sends).reduce(f64::min).map(|since| since + READ_TIMEOUT_MS)
     }
+}
+
+/// A turn's identity for a Retry: its message id and the blocks it sends again.
+fn turn_key(message: &model::acp::types::ChatMessage) -> String {
+    format!("{}|{}", message.id, serde_json::to_string(&message.blocks).unwrap_or_default())
 }
 
 /// Whether `panel` is the Canvas panel.
