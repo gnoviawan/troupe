@@ -164,6 +164,8 @@ fn an_svg_preview_uses_the_files_own_size() {
         super::svg_points(r#"<svg width="100%" height="100%" viewBox="0 0 40 20"></svg>"#),
         (40.0, 20.0)
     );
+    assert_eq!(super::svg_points(r#"<svg viewBox="0 0 8000 8000"></svg>"#), (300.0, 150.0));
+    assert_eq!(super::svg_points(r#"<svg width="10€" height="10"></svg>"#), (300.0, 10.0));
 }
 
 #[test]
