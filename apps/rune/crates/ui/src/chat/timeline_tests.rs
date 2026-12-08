@@ -156,3 +156,19 @@ fn a_visible_message_always_makes_a_row() {
         }
     }
 }
+
+/// The shortcut agrees with the full build for tool calls too: a visible call makes a row, a
+/// plan-tool-only chat shows none, and an empty agent message alone shows none.
+#[test]
+fn a_visible_tool_makes_a_row_and_a_hidden_one_does_not() {
+    let plan: Object = serde_json::from_value(json!({ "toolCallId": "p", "title": "plan", "status": "completed", "seq": 1.0, "timestamp": 1.0, "planTool": true })).unwrap();
+    let read = tool("r", 1.0, 1.0, "completed");
+    let empty = vec![message("e", "agent", "", 1.0, 1.0)];
+    let mut live = message("l", "agent", "", 1.0, 1.0);
+    live.streaming = true;
+    for (messages, tools, visible) in [(vec![], vec![read], true), (vec![], vec![plan.clone()], false), (empty, vec![plan], false), (vec![live], vec![], true)] {
+        let shortcut = super::timeline::has_visible_message(&messages) || super::timeline::has_visible_tool(&tools);
+        assert_eq!(shortcut, visible, "{tools:?}");
+        assert_eq!(!rows(&messages, &tools, &[], false).is_empty(), visible, "the full build agrees: {tools:?}");
+    }
+}

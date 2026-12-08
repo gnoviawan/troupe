@@ -46,10 +46,7 @@ impl State {
     /// in its own checkout links its own files (`useRecordFilePathContext`).
     pub(crate) fn open_file_link_in(&mut self, session: Option<&str>, workspace: Option<&str>, path: &str) {
         log::info!("[chat] open file link");
-        let (cwd, root) = match workspace {
-            Some(dir) => (Some(dir.to_owned()), Some(dir.to_owned())),
-            None => self.file_link_roots(session),
-        };
+        let (cwd, root) = self.link_roots(session, workspace);
         let paths = match file_links::candidates(path, cwd.as_deref(), root.as_deref()) {
             Ok(paths) => paths,
             Err(failure) => return self.file_link_failed(path, failure),
@@ -59,6 +56,15 @@ impl State {
         self.chat.next_file_link += 1;
         self.chat.file_links.insert(request, (path.to_owned(), probe));
         self.file_link_step(request, step);
+    }
+
+    /// The folders a link resolves in: a subagent's own checkout when it ran in one, else the
+    /// chat's folder and its project's root.
+    pub(crate) fn link_roots(&self, session: Option<&str>, workspace: Option<&str>) -> (Option<String>, Option<String>) {
+        match workspace {
+            Some(dir) => (Some(dir.to_owned()), Some(dir.to_owned())),
+            None => self.file_link_roots(session),
+        }
     }
 
     fn file_link_step(&mut self, request: u64, step: Step) {

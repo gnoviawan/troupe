@@ -685,10 +685,9 @@ pub fn timeline_empty(acp_state: &acp::State, session_id: &str) -> bool {
     }
     // A user prompt or an agent switch is always a row: a chat with history answers without
     // building its timeline, which the transcript builds again on the same frame.
-    if !switches.is_empty() || timeline::has_visible_message(messages) {
-        return false;
-    }
-    rows(messages, tools, switches, active).is_empty()
+    // A visible message, tool call or switch always makes a row; with none, no row can show
+    // (each row comes from one of them), so the timeline is never built here.
+    !(!switches.is_empty() || timeline::has_visible_message(messages) || timeline::has_visible_tool(tools))
 }
 
 /// [`transcript`], on the phone shell when `phone`.

@@ -171,3 +171,15 @@ fn a_subagent_tool_card_link_resolves_in_its_own_checkout() {
     open(&mut s, "chat-a", Some("/w/troupe-sub"), "/w/troupe-sub/src/router.rs".into());
     assert_eq!(toasts(&s), ["Failed to open file from chat."], "the subagent's checkout looks it up");
 }
+
+/// A relative tool-card path resolves first in the subagent's checkout when the panel has one,
+/// and in the chat's own folder (then its project root) when it has none.
+#[test]
+fn a_relative_link_resolves_in_the_subagent_checkout_else_the_chats_folders() {
+    let s = state();
+    let first = |roots: (Option<String>, Option<String>)| {
+        model::file_links::candidates("src/router.rs", roots.0.as_deref(), roots.1.as_deref()).expect("candidates").first().cloned()
+    };
+    assert_eq!(first(s.link_roots(Some("chat-w"), Some("/w/troupe-sub"))).as_deref(), Some("/w/troupe-sub/src/router.rs"));
+    assert_eq!(first(s.link_roots(Some("chat-w"), None)).as_deref(), Some(format!("{ONE}/src/router.rs").as_str()), "no workspace: the chat's folder");
+}
