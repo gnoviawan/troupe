@@ -395,6 +395,67 @@ fn more_offers_close_chat_over_a_chat_and_close_tab_over_other_tabs() {
 }
 
 #[test]
+fn the_chats_tab_carries_the_attention_badge_and_empty_copy() {
+    let s = seeded(&[("c1", Some("p-a"), 1.0), ("c2", Some("p-a"), 2.0)], json!({ "c1": needs_you("p-a"), "c2": needs_you("p-a") }));
+    let mut rt = runtime_with(s, PHONE);
+    open_drawer(&mut rt);
+    assert_eq!(label(&rt, "drawer-tab-chats"), "Chats, 2 need you");
+    assert!(present(&rt, "drawer-attention-badge"));
+    let empty = seeded(&[], json!({}));
+    let mut rt = runtime_with(empty, PHONE);
+    open_drawer(&mut rt);
+    assert_eq!(label(&rt, "drawer-tab-chats"), "Chats");
+    assert!(texts(&rt).iter().any(|t| t.contains("No chats yet")));
+}
+
+#[test]
+fn a_search_can_be_cleared_and_says_when_nothing_matches() {
+    let s = seeded(&[("c1", Some("p-a"), 1.0)], json!({}));
+    let mut rt = runtime_with(s, PHONE);
+    open_drawer(&mut rt);
+    rt.update_if(|s, _| {
+        s.phone.query = rune::TextEdit::new("zzzz");
+        true
+    });
+    rt.frame(0.016);
+    assert!(texts(&rt).iter().any(|t| t.contains("No chats match this search.")));
+    assert!(present(&rt, "drawer-clear-search"));
+    tap(&mut rt, "drawer-clear-search");
+    assert!(rt.state.phone.query.text.is_empty());
+    assert!(!present(&rt, "drawer-clear-search"));
+}
+
+#[test]
+fn the_projects_sheet_greys_archived_projects_and_has_an_empty_line() {
+    let mut s = showing_alpha();
+    s.projects.store.projects.push(model::projects::Project {
+        id: "p-arch".into(),
+        name: "Old".into(),
+        color: "#888".into(),
+        path: Some("/w/old".into()),
+        is_active: None,
+        is_default: None,
+        is_archived: Some(true),
+        client: Default::default(),
+    });
+    let mut rt = runtime_with(s, PHONE);
+    rt.update_if(|s, _| {
+        s.overlays.open(crate::phone::PROJECTS);
+        true
+    });
+    rt.frame(0.016);
+    assert!(present(&rt, "sheet-project-p-arch"), "an archived project stays in the sheet");
+    tap(&mut rt, "sheet-project-p-arch");
+    assert_eq!(rt.state.active_project().map(|p| p.id.as_str()), Some("p-a"), "an archived project does not switch");
+    rt.update_if(|s, _| {
+        s.projects.store.projects.clear();
+        true
+    });
+    rt.frame(0.016);
+    assert!(texts(&rt).iter().any(|t| t.contains("No projects available")));
+}
+
+#[test]
 fn a_rename_and_its_rollback_retitle_the_open_chat_tab() {
     let mut s = seeded(&[("q1", None, 1.0)], json!({}));
     let session = json!({

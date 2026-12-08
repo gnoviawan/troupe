@@ -722,3 +722,54 @@ fn a_failed_make_default_does_not_restart_follower_chats() {
     );
     assert!(calls(&rt, WsRequestType::KillAgent).is_empty());
 }
+
+fn words(rt: &Runtime<State>) -> Vec<String> {
+    rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect()
+}
+
+#[test]
+fn an_antigravity_sign_in_says_it_is_starting_until_the_agent_is_up() {
+    let mut rt = opened();
+    with_agent_configs(&mut rt);
+    edit(&mut rt, |s| {
+        s.accounts_sign_in(super::Target {
+            provider: model::settings::accounts::Provider::Antigravity,
+            id: "default".into(),
+            name: "Default".into(),
+        });
+    });
+    tap(&mut rt, "method-oauth-personal");
+    assert!(words(&rt).iter().any(|w| w.contains("Starting Antigravity")), "{:?}", words(&rt));
+    assert!(rt.state.accounts_ui.sign_in.as_ref().is_some_and(|sign| !sign.started));
+    let (start, _) = last(&rt, WsRequestType::StartAntigravityAccountLogin);
+    reply(&mut rt, start, Ok(spawn_reply("login-agent-ag", "oauth-personal")));
+    assert!(rt.state.accounts_ui.sign_in.as_ref().is_some_and(|sign| sign.started));
+    assert!(words(&rt).iter().any(|w| w.contains("Waiting for the sign-in in your browser")));
+}
+
+#[test]
+fn check_usage_asks_the_host_and_shows_the_time() {
+    let mut rt = opened();
+    with_agent_configs(&mut rt);
+    edit(&mut rt, |s| {
+        let g = s.account_group_mut(model::settings::accounts::Provider::Antigravity);
+        g.snapshot = Some(json!({
+            "accounts": [{ "id": "personal", "name": "Personal", "builtin": false, "signedIn": true }],
+            "defaultAccountId": "personal",
+            "projectAccounts": {},
+            "chatAccounts": {},
+            "autoSwitch": false
+        }));
+        g.usage.insert("personal".into(), json!({ "accountId": "personal", "status": "not_checked", "windows": [] }));
+    });
+    assert!(present(&rt, "check-usage-personal"));
+    tap(&mut rt, "check-usage-personal");
+    let (call, payload) = last(&rt, WsRequestType::CheckAntigravityUsage);
+    assert_eq!(payload["accountId"], json!("personal"));
+    assert_eq!(payload["config"]["configId"], json!("acp-registry:antigravity-acp"));
+    assert!(words(&rt).iter().any(|w| w.contains("Reading usage")));
+    let checked = json!({ "accountId": "personal", "status": "ok", "checkedAt": 1_700_000_000_000.0, "message": "Google AI Pro", "windows": [] });
+    reply(&mut rt, call, Ok(checked));
+    assert!(words(&rt).iter().any(|w| w.starts_with("Checked ")), "{:?}", words(&rt));
+    assert!(words(&rt).iter().any(|w| w == "Google AI Pro"));
+}

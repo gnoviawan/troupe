@@ -302,6 +302,7 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
     let section = s.phone.section;
     let terminals = section == Section::Terminals;
     let editors = section == Section::Editors;
+    let attention = attention_count(s);
     let tab = |name: &str, label: &str, on: bool| {
         let mut e = row()
             .role("tab")
@@ -317,6 +318,24 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
         }
         e
     };
+    let chats_label = if attention == 0 {
+        "Chats".to_owned()
+    } else {
+        let verb = if attention == 1 { "needs" } else { "need" };
+        format!("Chats, {attention} {verb} you")
+    };
+    let mut chats_tab = tab("MessageSquare", &chats_label, section == Section::Chats);
+    if attention > 0 {
+        chats_tab = chats_tab.child(
+            text(phone_shell::attention_pill_text(attention))
+                .font(sans(10.0, 600.0, 12.0))
+                .color(c.primary_foreground)
+                .px(4.0)
+                .radius(8.0)
+                .fill(c.warning)
+                .key("drawer-attention-badge"),
+        );
+    }
     let tabs = row()
         .key("drawer-tabs")
         .role("tablist")
@@ -325,17 +344,17 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
         .padding(4.0)
         .radius(26.0)
         .fill(c.secondary)
-        .child(tab("MessageSquare", "Chats", section == Section::Chats).key("drawer-tab-chats").on_press(|s: &mut State| s.drawer_section(Section::Chats)))
+        .child(chats_tab.key("drawer-tab-chats").on_press(|s: &mut State| s.drawer_section(Section::Chats)))
         .child(tab("TerminalSquare", "Terminals", terminals).key("drawer-tab-terminals").on_press(|s: &mut State| s.drawer_section(Section::Terminals)))
         .child(tab("FileCode", "Editors", editors).key("drawer-tab-editors").on_press(|s: &mut State| s.drawer_section(Section::Editors)))
         .child(tab("Github", "GitHub", false).on_press(|s: &mut State| {
             s.close(DRAWER);
             s.overlays.open(crate::github::GITHUB_SHEET);
         }));
-    let search = el()
-        .key("drawer-search")
-        .mx(8.0)
-        .mt(12.0)
+    let has_query = !s.phone.query.text.trim().is_empty();
+    let field = el()
+        .grow(1.0)
+        .min_w(0.0)
         .child(
             text_input(&s.phone.query, sans(16.0, 400.0, 24.0))
                 .single_line()
@@ -355,6 +374,14 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
                 .a11y_hidden()
                 .child(icon(glyph("Search"), 14.0).color(c.muted_foreground)),
         );
+    let mut search = row().key("drawer-search").mx(8.0).mt(12.0).gap(4.0).items_center().child(field);
+    if has_query {
+        search = search.child(
+            mobile::icon_button(t, glyph("X"), "Clear search")
+                .key("drawer-clear-search")
+                .on_press(|s: &mut State| s.phone.query = rune::TextEdit::new("")),
+        );
+    }
     let query = s.phone.query.text.trim().to_lowercase();
     let hit = |chat: &&Chat| query.is_empty() || chat.label().to_lowercase().contains(&query);
     let mut list = col()
@@ -363,23 +390,42 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
         .label("Recents")
         .w_full()
         .pt(8.0);
+    let catalog = project.map(|p| s.chats.of_project(&p.id).count()).unwrap_or(0) + s.chats.quick().count();
     let recents: Vec<&Chat> = project
         .map(|p| s.chats.of_project(&p.id).filter(hit).collect())
         .unwrap_or_default();
-    let spaced = !recents.is_empty();
-    list = list.children(crate::phone_recents::project_groups(s, t, recents));
-    let new_quick = mobile::icon_button(t, glyph("Plus"), "New quick chat")
-        .key("drawer-new-quick")
-        .on_press(|s: &mut State| s.open_new_quick_chat("mobile-drawer-quick"));
-    list = list.child(
-        mobile::section(t, "Quick chats", Some(new_quick)).mt(if spaced { 12.0 } else { 0.0 }),
-    );
-    // Newest created first, as the project Recents (`timeKey: 'createdAt'`): reopening a
-    // quick chat never moves it.
     let mut quick: Vec<&Chat> = s.chats.quick().filter(hit).collect();
     quick.sort_by(|a, b| b.created_at.total_cmp(&a.created_at));
-    for chat in quick {
-        list = list.child(crate::phone_recents::row_view(s, t, chat, false));
+    if recents.is_empty() && quick.is_empty() {
+        let words = if catalog == 0 {
+            "No chats yet. Start one with the New chat button."
+        } else {
+            "No chats match this search."
+        };
+        list = list.child(
+            text(words)
+                .font(sans(14.0, 400.0, 20.0))
+                .color(c.muted_foreground)
+                .wrap()
+                .w_full()
+                .px(16.0)
+                .py(24.0)
+                .key("drawer-empty"),
+        );
+    } else {
+        let spaced = !recents.is_empty();
+        list = list.children(crate::phone_recents::project_groups(s, t, recents));
+        let new_quick = mobile::icon_button(t, glyph("Plus"), "New quick chat")
+            .key("drawer-new-quick")
+            .on_press(|s: &mut State| s.open_new_quick_chat("mobile-drawer-quick"));
+        list = list.child(
+            mobile::section(t, "Quick chats", Some(new_quick)).mt(if spaced { 12.0 } else { 0.0 }),
+        );
+        // Newest created first, as the project Recents (`timeKey: 'createdAt'`): reopening a
+        // quick chat never moves it.
+        for chat in quick {
+            list = list.child(crate::phone_recents::row_view(s, t, chat, false));
+        }
     }
     // `ImportChatsButton`: none without a working copy; a read-only server shows it off,
     // with the reason.
@@ -655,15 +701,23 @@ fn projects_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut
     let c = &t.colors;
     let active = s.active_project().map(|p| p.id.clone());
     let mut rows = Vec::new();
-    for project in s
-        .projects
-        .store
-        .projects
-        .iter()
-        .filter(|p| p.is_archived != Some(true))
-    {
+    if s.projects.store.projects.is_empty() {
+        rows.push(
+            text("No projects available. Add one to get started.")
+                .font(sans(14.0, 400.0, 20.0))
+                .color(c.muted_foreground)
+                .wrap()
+                .w_full()
+                .px(12.0)
+                .py(16.0)
+                .key("sheet-projects-empty"),
+        );
+    }
+    for project in &s.projects.store.projects {
+        let archived = project.is_archived == Some(true);
         let current = active.as_deref() == Some(project.id.as_str());
         let default = project.is_default == Some(true);
+        let ink = if archived { c.disabled_foreground } else { c.foreground };
         let mut line = row()
             .key(format!("sheet-project-{}", project.id))
             .role("button")
@@ -679,7 +733,7 @@ fn projects_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut
             .child(
                 text(project.name.clone())
                     .font(sans(16.0, 400.0, 24.0))
-                    .color(c.foreground)
+                    .color(ink)
                     .grow(1.0)
                     .truncate(),
             );
@@ -704,10 +758,14 @@ fn projects_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut
             );
         }
         let id = project.id.clone();
-        line = line.on_press(move |s: &mut State| {
-            s.close(PROJECTS);
-            s.select_project(&id);
-        });
+        if archived || current {
+            line = line.disabled(true);
+        } else {
+            line = line.on_press(move |s: &mut State| {
+                s.close(PROJECTS);
+                s.select_project(&id);
+            });
+        }
         let mut actions = row().gap(4.0).items_center();
         // Project settings act on the active project only, so the gear sits on its row.
         if current {
@@ -721,7 +779,7 @@ fn projects_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut
         }
         // Set as host default: hidden on the default and on a project with no folder (the
         // host would refuse it).
-        if !default && project.path.as_deref().is_some_and(|p| !p.is_empty()) {
+        if !archived && !default && project.path.as_deref().is_some_and(|p| !p.is_empty()) {
             let target = project.id.clone();
             let busy = s.sync.defaulting.is_some();
             let setting = s.sync.defaulting.as_deref() == Some(project.id.as_str());

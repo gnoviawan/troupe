@@ -75,6 +75,10 @@ pub struct Draft {
     pub selector_api_key: TextEdit,
     pub selector_gateway_url: TextEdit,
     pub selector_gateway_key: TextEdit,
+    /// The Factory API key form (`FactoryApiKeyForm`) is open, and a save is in flight.
+    pub factory_key_open: bool,
+    pub factory_key_saving: bool,
+    pub factory_key: TextEdit,
     /// A chat's docked composer opened on focus (`useComposerFold`): two rows until focus
     /// leaves it empty or a send folds it.
     pub opened: bool,
@@ -120,6 +124,9 @@ impl Default for Draft {
             selector_api_key: crate::composer_selector::fresh_search(),
             selector_gateway_url: crate::composer_selector::fresh_search(),
             selector_gateway_key: crate::composer_selector::fresh_search(),
+            factory_key_open: false,
+            factory_key_saving: false,
+            factory_key: crate::composer_selector::fresh_search(),
             opened: false,
             quiet_focus: false,
             mention_search: MentionSearch::default(),
@@ -844,6 +851,7 @@ impl State {
             api_key_edit: field(|d| &mut d.selector_api_key, host.clone()),
             gateway_url_edit: field(|d| &mut d.selector_gateway_url, host.clone()),
             gateway_key_edit: field(|d| &mut d.selector_gateway_key, host.clone()),
+            factory_key_edit: field(|d| &mut d.factory_key, host.clone()),
         }
     }
 

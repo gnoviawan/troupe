@@ -2,7 +2,7 @@
 //! (the chat window and time limits), Keyboard shortcuts and About. Every control writes
 //! `settings/app` through `model::settings`, as `useUpdateAppSetting` does.
 
-use model::settings::{Event, Timeout};
+use model::settings::{Event, IdleNote, Timeout};
 use rune::{El, col, icon, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
@@ -597,40 +597,49 @@ fn agents(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Ve
     );
     // `AcpAgentsSettings` heads the page, as in React.
     let available = crate::settings_agents::available(s, t, phone, layer);
+    let mut chat_rows = vec![card(
+        t,
+        "chats-card",
+        vec![
+            setting(
+                t,
+                "agent-idle-window",
+                "Close idle chats after",
+                "A chat closes after you leave it this long. A running answer or a waiting question keeps it open.",
+                Some(idle_select),
+            ),
+            toggle(
+                s,
+                t,
+                "suggest-automations",
+                "Suggest automations from repeated chats",
+                "Offer to schedule something you ask on several days.",
+                "suggestAutomations",
+            ),
+        ],
+    )];
+    match s.settings.idle_note() {
+        IdleNote::Locked { secs } => {
+            let words = format!(
+                "Using {} from server setup. This menu applies after a restart without that setup.",
+                model::settings::format_idle_window(*secs)
+            );
+            chat_rows.push(notice(t, "idle-window-note", &words));
+        }
+        IdleNote::Failed => chat_rows.push(notice(
+            t,
+            "idle-window-note",
+            "Could not read the current time. Your choice is still saved.",
+        )),
+        IdleNote::Clear => {}
+    }
     let chats = described(
         t,
         "chats",
         "Chats",
         "Idle cleanup and automation suggestions.",
         vec![],
-        vec![
-            card(
-                t,
-                "chats-card",
-                vec![
-                    setting(
-                        t,
-                        "agent-idle-window",
-                        "Close idle chats after",
-                        "A chat with no turn running and no open view closes after this long. Reopen it from the rail.",
-                        Some(idle_select),
-                    ),
-                    toggle(
-                        s,
-                        t,
-                        "suggest-automations",
-                        "Suggest automations from repeated chats",
-                        "Offer to schedule something you ask on several days.",
-                        "suggestAutomations",
-                    ),
-                ],
-            ),
-            notice(
-                t,
-                "idle-window-note",
-                "The server applies this window to every device that uses it.",
-            ),
-        ],
+        chat_rows,
     );
     let limit = |key: &'static str,
                  label: &str,

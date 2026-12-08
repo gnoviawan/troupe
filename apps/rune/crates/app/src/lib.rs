@@ -111,6 +111,7 @@ mod subagent_tick_tests;
 mod command_editor;
 mod command_editor_view;
 mod command_history;
+mod codex_auth;
 mod composer;
 mod composer_agents;
 mod composer_attach;
@@ -440,6 +441,7 @@ pub struct State {
     pub subagents_ui: settings_subagents::SubagentsUi,
     pub agents_ui: settings_agents::AgentsUi,
     pub accounts_ui: settings_accounts::AccountsUi,
+    pub(crate) codex_auth: codex_auth::CodexAuth,
     /// The Browser and Computer Use pages' policy scopes, drafts and picks.
     pub policies: settings_policy::PoliciesUi,
     /// The Computer Use page's OS permissions check.
@@ -563,6 +565,7 @@ impl Default for State {
             subagents_ui: settings_subagents::SubagentsUi::default(),
             agents_ui: settings_agents::AgentsUi::default(),
             accounts_ui: settings_accounts::AccountsUi::default(),
+            codex_auth: codex_auth::CodexAuth::default(),
             policies: settings_policy::PoliciesUi::default(),
             comu_perms: settings_comu::PermissionsUi::default(),
             troupe_mcp: settings_troupe_mcp::TroupeMcpUi::default(),
@@ -788,6 +791,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_catalog = state.catalog_tick(now);
     let next_troupe_mcp = state.troupe_mcp_tick(now);
     let next_accounts = state.accounts_tick(now);
+    let next_codex_auth = state.codex_auth_tick(now);
     let next_chips = state.account_chips_tick(now);
     let next_limits = state.limits_tick(now);
     let (target_ended, next_target) = state.settings_target_tick(now);
@@ -853,6 +857,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_catalog,
         next_troupe_mcp,
         next_accounts,
+        next_codex_auth,
         next_chips,
         next_limits,
         next_target,

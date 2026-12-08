@@ -28,6 +28,9 @@ mod chain;
 mod chain_tests;
 mod clamp;
 mod close;
+pub mod codex_auth;
+#[cfg(test)]
+mod codex_auth_tests;
 mod comu_consent;
 #[cfg(test)]
 mod close_tests;

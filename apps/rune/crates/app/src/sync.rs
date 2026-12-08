@@ -159,6 +159,8 @@ pub(crate) enum Pending {
     Agents(crate::settings_agents::AgentsCall),
     /// An Accounts page read or change.
     Accounts(crate::settings_accounts::AccountsCall),
+    /// The Codex CLI auth poll's account list.
+    CodexAuth,
     /// A loopback redirect pasted into an agent browser-auth prompt.
     AgentAuthRedirect(String),
     /// The empty list the history's Clear wrote for a project.
@@ -480,6 +482,7 @@ impl State {
                 crate::host::Fetch::Mcp(effect) => self.mcp_fetched(*effect, result),
                 crate::host::Fetch::McpPoll(url) => self.mcp_polled(&url, result),
                 crate::host::Fetch::BugReport(step) => self.bug_report_fetched(step, result),
+                crate::host::Fetch::FactoryKey { host, config_id } => self.factory_key_saved(host, config_id, result),
                 crate::host::Fetch::About(tag) => self.about_fetched(tag, result),
                 crate::host::Fetch::Catalog(tag) => self.catalog_fetched(tag, result),
                 crate::host::Fetch::Automation(tag) => self.automation_replied(tag, result),
@@ -771,6 +774,7 @@ impl State {
             Pending::Subagents(call) => self.subagents_answered(call, result),
             Pending::Agents(call) => self.agents_answered(call, result),
             Pending::Accounts(call) => self.accounts_answered(call, result),
+            Pending::CodexAuth => self.codex_auth_listed(result),
             Pending::Selector(call) => self.selector_replied(call, result),
             Pending::SessionCommand(effect) => self.session_command_settled(*effect, result),
             Pending::AccountChip(call) => self.account_chip_answered(*call, result),

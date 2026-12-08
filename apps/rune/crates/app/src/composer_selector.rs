@@ -294,6 +294,18 @@ impl State {
                     self.selector_sign_in(host, &config_id, &method_id, Some(input));
                 }
             }
+            SelectorAct::OpenFactoryKey { .. } => {
+                let draft = self.draft_mut(host);
+                draft.factory_key_open = true;
+                draft.factory_key = crate::composer_selector::fresh_search();
+            }
+            SelectorAct::CancelFactoryKey => {
+                let draft = self.draft_mut(host);
+                draft.factory_key_open = false;
+                draft.factory_key_saving = false;
+                draft.factory_key = crate::composer_selector::fresh_search();
+            }
+            SelectorAct::SaveFactoryKey { config_id } => self.save_factory_key(host, &config_id),
         }
     }
 

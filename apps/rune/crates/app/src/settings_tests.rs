@@ -211,6 +211,40 @@ fn a_narrow_window_keeps_groups_stacked() {
 }
 
 #[test]
+fn the_idle_window_note_follows_the_host_source() {
+    let mut rt = desktop();
+    open(&mut rt);
+    tap(&mut rt, "page-ai-agents");
+    let shown = |rt: &Runtime<State>| rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect::<Vec<_>>();
+    assert!(shown(&rt).iter().any(|w| w.contains("A chat closes after you leave it this long")));
+    assert!(!shown(&rt).iter().any(|w| w.contains("The server applies this window")));
+    rt.update_if(|s, _| {
+        s.settings_step(model::settings::Event::Loaded {
+            read: model::settings::Read::Found(json!({ "appearanceMode": "dark" })),
+            system_dark: true,
+        });
+        s.settings_step(model::settings::Event::IdleWindowRead(Ok(model::settings::IdleWindow {
+            secs: 3600.0,
+            source: "env".into(),
+        })));
+        true
+    });
+    rt.frame(0.016);
+    let locked = shown(&rt);
+    assert!(locked.iter().any(|w| w.contains("Using 1 hour from server setup")), "{locked:?}");
+    rt.update_if(|s, _| {
+        s.settings_step(model::settings::Event::Loaded {
+            read: model::settings::Read::Found(json!({ "appearanceMode": "dark" })),
+            system_dark: true,
+        });
+        s.settings_step(model::settings::Event::IdleWindowRead(Err("offline".into())));
+        true
+    });
+    rt.frame(0.016);
+    assert!(shown(&rt).iter().any(|w| w.contains("Could not read the current time")));
+}
+
+#[test]
 fn the_agents_page_keeps_the_suggest_switch_in_the_chats_card() {
     let mut rt = desktop();
     open(&mut rt);

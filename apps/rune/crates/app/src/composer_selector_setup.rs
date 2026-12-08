@@ -4,6 +4,7 @@
 //! models, and run the sign-in it asks for. Typed keys go to the host only; they are never
 //! logged or kept after the press.
 
+use client::http::{HttpError, HttpRequest, Method};
 use model::acp::{Event, PrepareOptions, PrepareRequest};
 use model::selector::{self as sel, PrepareError, SaveState, SetupPhase};
 use serde_json::{Value, json};
@@ -128,6 +129,68 @@ impl State {
         }
     }
 
+    /// Save the Factory key on the host, then detach the live agent and prepare again.
+    pub(crate) fn save_factory_key(&mut self, host: &Host, config_id: &str) {
+        let Some(draft) = self.draft(host) else { return };
+        if draft.factory_key_saving {
+            return;
+        }
+        let key = model::js_trim(&draft.factory_key.text).to_owned();
+        if key.is_empty() {
+            return;
+        }
+        let Some(config) = self.composer.agents.iter().find(|a| a.id == config_id).map(|a| a.raw.clone()) else {
+            self.toast_error("Factory API key could not be stored.", "");
+            return;
+        };
+        self.draft_mut(host).factory_key_saving = true;
+        let request = HttpRequest {
+            method: Method::Post,
+            path: "/acp/factory-key".into(),
+            body: Some(json!({ "config": config, "key": key })),
+            command_id: None,
+        };
+        match &mut self.host {
+            Some(link) => link.request(request, crate::host::Fetch::FactoryKey { host: host.clone(), config_id: config_id.to_owned() }),
+            None => {
+                self.draft_mut(host).factory_key_saving = false;
+                self.toast_error("Factory API key could not be stored.", "");
+            }
+        }
+    }
+
+    /// The Factory key save answered. The key itself is never logged.
+    pub(crate) fn factory_key_saved(&mut self, host: Host, config_id: String, result: Result<serde_json::Value, HttpError>) {
+        if let Some(draft) = self.composer.drafts.get_mut(&host) {
+            draft.factory_key_saving = false;
+        }
+        match result {
+            Ok(_) => {
+                if let Some(draft) = self.composer.drafts.get_mut(&host) {
+                    draft.factory_key_open = false;
+                    draft.factory_key = crate::composer_selector::fresh_search();
+                }
+                let cwd = self.selector_ctx(&host).cwd;
+                self.chat.acp.detach_for_new_credentials(&config_id, &cwd);
+                if let Some(project) = self.project_of(&host) {
+                    self.acp_step(Event::RenewAgentCredentials(config_id.clone(), project));
+                }
+                log::info!("[composer] a Factory API key was stored");
+                self.selector_setup_prepare(&host, &config_id, true);
+            }
+            Err(error) => {
+                log::warn!("[AgentLauncher.handleSaveFactoryKey] Factory key validation or storage failed");
+                let message = match &error {
+                    HttpError::Refused { message, .. } => message.clone(),
+                    HttpError::Network(detail) => detail.clone(),
+                    HttpError::InProgress => error.to_string(),
+                };
+                let message = if message.is_empty() { "Factory API key could not be stored.".to_owned() } else { message };
+                self.toast_error(&message, "");
+            }
+        }
+    }
+
     /// A sign-in method pressed (`handleAuthMethod`), with the typed key or gateway when the
     /// method takes one. Only `agent` methods (or untyped ones) reach `authenticate`.
     pub(crate) fn selector_sign_in(&mut self, host: &Host, config_id: &str, method_id: &str, input: Option<Value>) {
@@ -227,6 +290,9 @@ impl State {
             api_key_edit: &draft.selector_api_key,
             gateway_url_edit: &draft.selector_gateway_url,
             gateway_key_edit: &draft.selector_gateway_key,
+            factory_open: draft.factory_key_open,
+            factory_saving: draft.factory_key_saving,
+            factory_key_edit: &draft.factory_key,
         })
     }
 

@@ -13,7 +13,6 @@ use serde_json::{Value, json};
 use theme::Tokens;
 use troupe_protocol::ws::{WsError, WsRequestType};
 use ui::overlay::{Menu, MenuItem, ToastKind};
-use ui::settings::{card, setting};
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
@@ -34,6 +33,8 @@ pub struct Group {
     pub error: Option<String>,
     pub refreshing: bool,
     pub saving_auto: bool,
+    /// Antigravity accounts whose "Check usage" round-trip is in flight.
+    pub checking: BTreeSet<String>,
     /// How many list reads went out.
     pub list_asked: u64,
     /// Chat picks the host applied, as (list reads out at the ack, chat, Account or `None`
@@ -107,13 +108,16 @@ pub struct AgentSignIn {
     pub method: Option<String>,
     /// The sign-in agent the host spawned, while authenticate runs.
     pub agent_id: Option<String>,
+    /// True once the host has spawned the sign-in agent. Antigravity shows
+    /// "Starting…" until then (`onStarted` in `signInAntigravityAccount`).
+    pub started: bool,
     /// Why the last attempt failed, back at the method pick.
     pub error: Option<String>,
 }
 
 impl AgentSignIn {
     pub fn new(target: Target) -> Self {
-        Self { target, method: None, agent_id: None, error: None }
+        Self { target, method: None, agent_id: None, started: false, error: None }
     }
 
     pub fn running(&self) -> bool {
@@ -141,6 +145,8 @@ pub enum AccountsCall {
     /// `set_project_*_account` from the project window's Save, for the project and the pick's
     /// revision (`ProjectAccountsUi::revision`).
     ProjectChoice(Provider, String, u64),
+    /// `check_antigravity_usage` for one account.
+    CheckUsage(String),
 }
 
 fn index(p: Provider) -> usize {
@@ -245,6 +251,29 @@ impl State {
     pub(crate) fn accounts_usage(&mut self, p: Provider, force: bool) {
         self.account_group_mut(p).refreshing = true;
         self.call(kind(p, Act::Usage), json!({ "force": force }), Pending::Accounts(AccountsCall::Usage(p)));
+    }
+
+    /// One Antigravity account's "Check usage" (`check_antigravity_usage`).
+    pub(crate) fn accounts_check_usage(&mut self, id: String) {
+        let p = Provider::Antigravity;
+        if self.account_group(p).checking.contains(&id) {
+            return;
+        }
+        let name = usage::account_name(self.account_group(p).snapshot.as_ref(), &id);
+        let config = match self.provider_sign_in_config(p) {
+            Ok(config) => config,
+            Err(message) => {
+                self.toasts.push(self.now, ToastKind::Error, format!("Could not check the usage of {name}: {message}"), None);
+                return;
+            }
+        };
+        self.account_group_mut(p).checking.insert(id.clone());
+        log::info!("[antigravity-usage] check started");
+        self.call(
+            WsRequestType::CheckAntigravityUsage,
+            json!({ "accountId": id, "config": config }),
+            Pending::Accounts(AccountsCall::CheckUsage(id)),
+        );
     }
 
     /// The five-minute usage poll while the page shows.
@@ -395,6 +424,23 @@ impl State {
                 g.refreshing = false;
                 if let Ok(Some(reply)) = result {
                     g.usage = reply["usage"].as_array().into_iter().flatten().filter_map(|u| Some((u["accountId"].as_str()?.to_owned(), u.clone()))).collect();
+                }
+            }
+            AccountsCall::CheckUsage(id) => {
+                self.account_group_mut(Provider::Antigravity).checking.remove(&id);
+                let name = usage::account_name(self.account_group(Provider::Antigravity).snapshot.as_ref(), &id);
+                match result {
+                    Ok(Some(read)) => {
+                        let key = read["accountId"].as_str().unwrap_or(&id).to_owned();
+                        self.account_group_mut(Provider::Antigravity).usage.insert(key, read);
+                    }
+                    Ok(None) => {
+                        self.toasts.push(self.now, ToastKind::Error, format!("Could not check the usage of {name}"), Some("The host sent no usage."));
+                    }
+                    Err(e) => {
+                        log::warn!("[antigravityAccounts.checkUsage] check failed: {}", e.code);
+                        self.toasts.push(self.now, ToastKind::Error, format!("Could not check the usage of {name}: {}", e.message), None);
+                    }
                 }
             }
             AccountsCall::Default(target, followers) => {
@@ -689,92 +735,18 @@ fn account_row(s: &State, t: &'static Tokens, p: Provider, account: &Value, laye
         return claude_body(s, t, &target, usage, tone, &projects, out);
     }
     let now = crate::editor_host::epoch_ms();
-    rules::meters(p, usage).iter().enumerate().fold(out, |out, (i, m)| out.child(meter(t, format!("meter-{i}"), m, now).pl(38.0)))
-}
-
-/// The automatic switching card, or the second-account hint (`AccountGroupFooter`).
-fn footer(t: &'static Tokens, p: Provider, count: usize, auto: bool, saving: bool) -> El {
-    let c = &t.colors;
-    if count >= 2 {
-        let switch = ui::base::Switch::new(auto).label("Switch accounts automatically").disabled(saving).build(t).key("auto-switch").on_press(move |s: &mut State| s.accounts_auto_switch(p, !auto));
-        let words = format!("When a chat reaches its account's limit, move it to another signed-in account. Off by default, because {}'s terms may not allow it.", p.company());
-        return card(t, &format!("{}-auto-switch-card", p.id()), vec![setting(t, &format!("{}-auto-switch", p.id()), "Switch accounts automatically", &words, Some(switch))]);
+    let mut out = rules::meters(p, usage).iter().enumerate().fold(out, |out, (i, m)| out.child(meter(t, format!("meter-{i}"), m, now).pl(38.0)));
+    if p == Provider::Antigravity
+        && let Some(check) = usage::usage_check(t, &id, &name, usage, readiness, g.checking.contains(&id), now)
+    {
+        out = out.child(check);
     }
-    row()
-        .key(format!("{}-second-account-hint", p.id()))
-        .pt(12.0)
-        .gap(8.0)
-        .items_start()
-        .child(rune::icon(glyph("KeyRound"), 12.0).color(c.muted_foreground).mt(2.0).a11y_hidden())
-        .child(text("Add a second account to keep work and personal apart.").font(sans(11.0, 400.0, 17.0)).color(c.muted_foreground).wrap())
-}
-
-/// `ProviderGroupHeader` and the group under it.
-fn provider_group(s: &State, t: &'static Tokens, p: Provider, layer: &mut Vec<El>) -> El {
-    let c = &t.colors;
-    let g = s.account_group(p);
-    let failed = !g.loading && (g.error.is_some() || g.snapshot.is_none());
-    let accounts: Vec<Value> = g.snapshot.as_ref().and_then(|snap| snap["accounts"].as_array().cloned()).unwrap_or_default();
-    let logo = row()
-        .size(20.0, 20.0)
-        .center()
-        .radius(6.0)
-        .fill(c.foreground.alpha(0.06))
-        .a11y_hidden()
-        .child(crate::agent_icons::view(s, t, &provider_data(p), 14.0));
-    let mut head = row().key("head").w_full().min_h(28.0).gap(8.0).items_center().flex_wrap().child(logo).child(text(p.heading()).font(sans(14.0, 500.0, 20.0)).color(c.foreground).role("heading"));
-    if g.snapshot.is_some() && !failed {
-        head = head.child(text(rules::count_text(accounts.len())).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).key("count"));
-    }
-    head = head.child(rune::el().key("spacer").grow(1.0));
-    let checked = if p == Provider::Claude && !failed { rules::oldest_check(g.usage.values()) } else { None };
-    let status = if g.refreshing { Some("Updating…".to_owned()) } else { checked.map(|at| rules::format_checked(at, crate::editor_host::epoch_ms())) };
-    if let Some(words) = status {
-        head = head.child(text(words).font(sans(11.0, 400.0, 15.0)).color(c.muted_foreground).key("checked"));
-    }
-    if p == Provider::Claude && !failed {
-        head = head.child(ui::quiet_icon_button(t, glyph("RefreshCw"), format!("Refresh {} usage", p.heading()), 24.0, 13.0).key("refresh").disabled(g.refreshing).on_press(move |s: &mut State| s.accounts_usage(p, true)));
-    }
-    if !failed {
-        head = head.child(Button::new("Add account").variant(ButtonVariant::Outline).size(ButtonSize::Xs).icon(glyph("Plus")).build(t).key("add-account").on_press(move |s: &mut State| s.accounts_open_add(p)));
-    }
-    let out = col().key(format!("{}-accounts", p.id())).role("group").label(p.heading()).w_full().gap(12.0).items_stretch().child(head);
-    if g.loading {
-        return out.child(text(format!("Loading {} accounts…", p.name())).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).key("loading"));
-    }
-    if failed {
-        let why = g.error.as_ref().map(|e| format!("{e}. ")).unwrap_or_default();
-        let words = col()
-            .key("words")
-            .grow(1.0)
-            .min_w(0.0)
-            .gap(2.0)
-            .child(text(format!("{} accounts are not available right now", p.name())).font(sans(12.0, 500.0, 16.0)).color(c.foreground))
-            .child(text(format!("{why}Chats keep using the account they started with.")).font(sans(11.0, 400.0, 15.0)).color(c.muted_foreground).wrap());
-        let retry = Button::new("Try again").variant(ButtonVariant::Outline).size(ButtonSize::Xs).icon(glyph("RotateCcw")).build(t).key("retry").on_press(move |s: &mut State| s.accounts_reload(p));
-        return out.child(row().key("failed").w_full().py(16.0).gap(12.0).items_center().child(rune::icon(glyph("WifiOff"), 16.0).color(c.muted_foreground).a11y_hidden()).child(words).child(retry));
-    }
-    let rows = accounts.iter().fold(col().key("rows").w_full().px(16.0).radius(8.0).fill(c.card).border(1.0, c.border).items_stretch(), |rows, a| rows.child(account_row(s, t, p, a, layer)));
-    let auto = g.snapshot.as_ref().and_then(|snap| snap["autoSwitch"].as_bool()).unwrap_or(false);
-    out.child(rows).child(footer(t, p, accounts.len(), auto, g.saving_auto))
-}
-
-/// The page.
-pub fn page(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Vec<El> {
-    let c = &t.colors;
-    let mut out: Vec<El> = Provider::ALL.iter().map(|p| provider_group(s, t, *p, layer)).collect();
-    out.push(
-        row()
-            .key("per-project-note")
-            .mt(24.0)
-            .gap(6.0)
-            .items_center()
-            .child(rune::icon(glyph("Info"), 12.0).color(c.muted_foreground).a11y_hidden())
-            .child(text("Choose an account per project in Project settings → Accounts.").font(sans(11.0, 400.0, 15.0)).color(c.muted_foreground)),
-    );
-    crate::settings_accounts_dialogs::dialogs(s, t, layer);
     out
 }
+
+#[path = "settings_accounts_usage.rs"]
+mod usage;
+pub use usage::page;
 
 #[cfg(test)]
 #[path = "settings_accounts_tests.rs"]

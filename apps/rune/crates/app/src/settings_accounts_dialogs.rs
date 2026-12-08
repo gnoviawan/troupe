@@ -147,7 +147,7 @@ impl State {
 
     /// The stored launch config as `start_*_account_login` wants it. Only the
     /// spawn fields cross the wire; the account's own home is set on the host.
-    fn provider_sign_in_config(&self, p: Provider) -> Result<Value, String> {
+    pub(crate) fn provider_sign_in_config(&self, p: Provider) -> Result<Value, String> {
         let canonical = sign_in_config_id(p);
         let stored = self
             .composer
@@ -189,6 +189,7 @@ impl State {
             return;
         }
         sign.method = Some(method.clone());
+        sign.started = false;
         sign.error = None;
         let target = sign.target.clone();
         self.write_agent_sign(sign);
@@ -208,6 +209,7 @@ impl State {
             if let Some(sign) = &mut self.accounts_ui.sign_in {
                 sign.method = None;
                 sign.agent_id = None;
+                sign.started = false;
                 sign.error = Some(message);
             }
             return;
@@ -246,6 +248,7 @@ impl State {
             }
         };
         sign.agent_id = Some(agent_id.clone());
+        sign.started = true;
         self.write_agent_sign(sign);
         match serde_json::from_value::<model::acp::agents::AgentSpawnedEvent>(reply) {
             Ok(spawned) => self.acp_step(Event::AgentSpawned(spawned)),
@@ -496,14 +499,26 @@ fn link_body(t: &'static Tokens, flow: &AddFlow, link: &Link, name: &str) -> Vec
 fn agent_sign_in_body(t: &'static Tokens, sign: &AgentSignIn) -> Vec<El> {
     let p = sign.target.provider;
     let name = sign.target.name.as_str();
-    let description = match (p, sign.method.as_deref()) {
-        (Provider::Codex, None) => "Codex accounts use a ChatGPT login. Sign in with the browser, or use a device code on another device.".to_owned(),
-        (Provider::Codex, Some("chat-gpt")) => "Your browser opened ChatGPT. Sign in with the account you want to add, then come back here.".to_owned(),
-        (Provider::Codex, Some(_)) => "Enter the code from the sign-in window on any device, then come back here.".to_owned(),
-        (Provider::Antigravity, None) => "Antigravity accounts use a Google login. Sign in with a Google account, or with Gemini Enterprise for a work account.".to_owned(),
-        (Provider::Antigravity, Some("oauth-personal")) => "The sign-in window opened Google. Sign in with the account you want to add, then come back here.".to_owned(),
-        (Provider::Antigravity, Some(_)) => "The sign-in window opened Google. Sign in with your Gemini Enterprise account, then come back here.".to_owned(),
-        _ => String::new(),
+    let starting = p == Provider::Antigravity && sign.method.is_some() && !sign.started;
+    let description = if starting {
+        "Antigravity is starting. Your browser opens the Google sign-in page as soon as it is ready.".to_owned()
+    } else {
+        match (p, sign.method.as_deref()) {
+            (Provider::Codex, None) => "Codex accounts use a ChatGPT login. Sign in with the browser, or use a device code on another device.".to_owned(),
+            (Provider::Codex, Some("chat-gpt")) => "Your browser opened ChatGPT. Sign in with the account you want to add, then come back here.".to_owned(),
+            (Provider::Codex, Some(_)) => "Enter the code from the sign-in window on any device, then come back here.".to_owned(),
+            (Provider::Antigravity, None) => "Antigravity accounts use a Google login. Sign in with a Google account, or with Gemini Enterprise for a work account.".to_owned(),
+            (Provider::Antigravity, Some("oauth-personal")) => "The sign-in window opened Google. Sign in with the account you want to add, then come back here.".to_owned(),
+            (Provider::Antigravity, Some(_)) => "The sign-in window opened Google. Sign in with your Gemini Enterprise account, then come back here.".to_owned(),
+            _ => String::new(),
+        }
+    };
+    let waiting = if starting {
+        "Starting Antigravity… this can take up to a minute on Windows."
+    } else if p == Provider::Antigravity {
+        "Waiting for the sign-in in your browser…"
+    } else {
+        "Waiting for the sign-in…"
     };
     let mut out = vec![header(t, &format!("Sign in to {name}"), &description)];
     if sign.method.is_none() {
@@ -521,7 +536,7 @@ fn agent_sign_in_body(t: &'static Tokens, sign: &AgentSignIn) -> Vec<El> {
                 .gap(8.0)
                 .items_center()
                 .child(ui::Spinner::new().size(16.0).decorative().build(t.colors.muted_foreground, false))
-                .child(text("Waiting for the sign-in…").font(sans(14.0, 400.0, 20.0)).color(t.colors.muted_foreground)),
+                .child(text(waiting).font(sans(14.0, 400.0, 20.0)).color(t.colors.muted_foreground)),
         );
     }
     if let Some(error) = &sign.error {
