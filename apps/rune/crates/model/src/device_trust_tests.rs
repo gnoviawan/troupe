@@ -335,3 +335,41 @@ fn pairing_unmount_drops_the_code_and_the_access_choice_but_reset_keeps_the_choi
     assert_eq!(pairing.status, PairingStatus::Idle);
     assert!(!pairing.apply_error(generation2, Some("INTERNAL")), "a late reply after unmount is dropped");
 }
+
+#[test]
+fn a_reply_already_expired_on_this_clock_keeps_one_host_lifetime() {
+    // This device's clock runs ahead of the host: `expiresAt` is already past on receipt.
+    let mut pairing = PairingModel::default();
+    let generation = pairing.begin_create(DeviceAccess::ViewOnly);
+    assert!(pairing.apply_reply(
+        generation,
+        PairingCreateReply { url: "https://host.example/#pair=skew".into(), expires_at: 1 },
+        500_000,
+    ));
+    assert_eq!(pairing.remaining_ms, PAIRING_TTL_MS);
+    assert_eq!(pairing.expires_at_ms, Some(500_000 + PAIRING_TTL_MS));
+    assert!(!pairing.tick(500_000), "a past expiresAt does not regenerate at once");
+    assert!(!pairing.tick(500_000 + PAIRING_TTL_MS - 1));
+    assert!(pairing.tick(500_000 + PAIRING_TTL_MS), "it expires one host lifetime after receipt");
+}
+
+#[test]
+fn a_clock_behind_the_host_never_outlives_the_host_lifetime() {
+    let mut pairing = PairingModel::default();
+    let generation = pairing.begin_create(DeviceAccess::ViewOnly);
+    assert!(pairing.apply_reply(
+        generation,
+        PairingCreateReply { url: "https://host.example/#pair=late".into(), expires_at: 1_000_000 },
+        280_000,
+    ));
+    assert_eq!(pairing.remaining_ms, PAIRING_TTL_MS, "720 s by this clock is capped at the host's 120 s");
+    assert!(pairing.tick(280_000 + PAIRING_TTL_MS));
+}
+
+#[test]
+fn pairing_lifetime_follows_the_host_clock_within_one_lifetime() {
+    assert_eq!(pairing_lifetime_ms(200_000, 100_000), 100_000);
+    assert_eq!(pairing_lifetime_ms(100_500, 100_000), PAIRING_TTL_MS, "under a second left reads as skew");
+    assert_eq!(pairing_lifetime_ms(50_000, 100_000), PAIRING_TTL_MS);
+    assert_eq!(pairing_lifetime_ms(900_000, 100_000), PAIRING_TTL_MS);
+}

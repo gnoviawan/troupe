@@ -289,6 +289,8 @@ mod settings_profiles;
 mod settings_about;
 #[cfg(test)]
 mod settings_about_tests;
+#[cfg(test)]
+mod settings_pairing_tests;
 mod settings_server;
 mod settings_search;
 mod settings_tunnel;

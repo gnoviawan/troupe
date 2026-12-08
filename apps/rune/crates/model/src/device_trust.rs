@@ -297,6 +297,21 @@ pub fn sort_devices(devices: &[DevicePublic], current_device_id: Option<&str>) -
     out
 }
 
+/// The host's pairing lifetime (`PAIRING_TTL_MS` on the server). A code's countdown never
+/// exceeds it, whatever `expiresAt` says on this device's clock.
+pub const PAIRING_TTL_MS: u64 = 120_000;
+
+/// How long a just-minted code stays on this device's clock. `expires_at` is the host's clock:
+/// a client clock ahead of the host sees it already past (less than a second left), and a zero
+/// countdown would mint again on every reply, so the code keeps one host lifetime from receipt.
+/// A client clock behind the host is capped at one host lifetime, so the code is never shown
+/// past the host's own expiry.
+#[must_use]
+pub fn pairing_lifetime_ms(expires_at: u64, now_ms: u64) -> u64 {
+    let computed = expires_at.saturating_sub(now_ms);
+    if computed < 1_000 { PAIRING_TTL_MS } else { computed.min(PAIRING_TTL_MS) }
+}
+
 /// Lifecycle of the pairing QR/code panel.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PairingStatus {
@@ -318,6 +333,8 @@ pub struct PairingModel {
     pub url: Option<String>,
     /// The access level that minted `url`, so switching access never exposes a stale link.
     pub url_access: Option<DeviceAccess>,
+    /// When the code expires on THIS device's clock (receipt time plus
+    /// [`pairing_lifetime_ms`]), not the host's raw `expiresAt`.
     pub expires_at_ms: Option<u64>,
     pub remaining_ms: u64,
     pub regenerating: bool,
@@ -443,8 +460,9 @@ impl PairingModel {
         if generation != self.generation {
             return false;
         }
-        self.remaining_ms = reply.expires_at.saturating_sub(now_ms);
-        self.expires_at_ms = Some(reply.expires_at);
+        let lifetime = pairing_lifetime_ms(reply.expires_at, now_ms);
+        self.remaining_ms = lifetime;
+        self.expires_at_ms = Some(now_ms.saturating_add(lifetime));
         self.url = Some(reply.url);
         self.url_access = Some(self.effective_access);
         self.regenerating = false;
