@@ -101,8 +101,8 @@ pub struct ChatUi {
     retries: Vec<(f64, String, u64)>,
     /// Prompt resends the model asked for: (due on the frame clock, session, generation).
     prompt_resends: Vec<(f64, String, u64)>,
-    /// The Factory key read in flight (`ReadFactoryKeyStatus`), answered by its HTTP reply.
-    pub(crate) factory_key: Option<model::acp::Effect>,
+    /// Factory key reads in flight (`ReadFactoryKeyStatus`). One HTTP reply answers every one.
+    pub(crate) factory_key: Vec<model::acp::Effect>,
     /// One-shot timers the model started (`StartOneShotTimer`): (due on the frame clock, the
     /// effect `OneShotTimerDue` hands back).
     pub(crate) oneshot_timers: Vec<(f64, Effect)>,

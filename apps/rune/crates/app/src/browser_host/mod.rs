@@ -594,38 +594,62 @@ impl State {
 
     /// Show the agent's tab: a pane, an attach, and a workspace tab.
     /// `project_id` is the event's project. An empty or missing id uses the project on screen.
+    /// A pane that already has a host tab is only shown again. A pane whose attach failed
+    /// has no host tab, so the next open attaches it again.
     pub(crate) fn open_agent_browser_tab(&mut self, tab_id: &str, url: Option<&str>, project_id: Option<&str>) {
-        if tab_id.is_empty() || self.browser.panes.contains_key(tab_id) {
-            if !tab_id.is_empty() {
-                let project = self.browser.panes.get(tab_id).map(|pane| pane.project_id.clone()).unwrap_or_default();
-                self.workspace.step(WorkspaceEvent::OpenAgentBrowserTab(
-                    tab_id.to_owned(),
-                    (!project.is_empty()).then_some(project),
-                ));
-            }
+        if tab_id.is_empty() {
             return;
         }
-        let session_id = self.browser.control.agent_tab_session(tab_id).map(str::to_owned);
+        let known = self.browser.panes.get(tab_id).map(|pane| pane.host_tab_id.is_some());
         let project_id = project_id
             .filter(|id| !id.is_empty())
             .map(str::to_owned)
+            .or_else(|| {
+                self.browser
+                    .panes
+                    .get(tab_id)
+                    .map(|pane| pane.project_id.clone())
+                    .filter(|id| !id.is_empty())
+            })
             .or_else(|| self.active_project().map(|project| project.id.clone()))
             .unwrap_or_default();
+        if known == Some(true) {
+            self.workspace.step(WorkspaceEvent::OpenAgentBrowserTab(
+                tab_id.to_owned(),
+                (!project_id.is_empty()).then_some(project_id),
+            ));
+            return;
+        }
+        let session_id = self.browser.control.agent_tab_session(tab_id).map(str::to_owned);
         let url = url.unwrap_or("").to_owned();
-        step_session(
-            &mut self.browser.session,
-            SessionEvent::CreateTab(tab_id.to_owned(), url.clone()),
-            now_u64(),
-        );
-        step_session(
-            &mut self.browser.session,
-            SessionEvent::SetAgentControlled(tab_id.to_owned(), true),
-            now_u64(),
-        );
-        let mut rt = PaneRuntime::new(project_id.clone(), &url);
-        rt.session_id = session_id;
-        rt.host_tab_id = Some(tab_id.to_owned());
-        self.browser.panes.insert(tab_id.to_owned(), rt);
+        if known.is_none() {
+            step_session(
+                &mut self.browser.session,
+                SessionEvent::CreateTab(tab_id.to_owned(), url.clone()),
+                now_u64(),
+            );
+            step_session(
+                &mut self.browser.session,
+                SessionEvent::SetAgentControlled(tab_id.to_owned(), true),
+                now_u64(),
+            );
+            let mut rt = PaneRuntime::new(project_id.clone(), &url);
+            rt.session_id = session_id;
+            rt.host_tab_id = Some(tab_id.to_owned());
+            self.browser.panes.insert(tab_id.to_owned(), rt);
+        } else if let Some(rt) = self.browser.panes.get_mut(tab_id) {
+            rt.host_tab_id = Some(tab_id.to_owned());
+            rt.project_id = project_id.clone();
+            rt.watching = false;
+            rt.has_frame = false;
+        }
+        if known.is_some() {
+            step_session(
+                &mut self.browser.session,
+                SessionEvent::SetCrashed(tab_id.to_owned(), false),
+                now_u64(),
+            );
+        }
         let attach = self.browser_tab_payload(tab_id, tab_id, json!({}));
         self.raw_call(
             "browser_tab_attach",

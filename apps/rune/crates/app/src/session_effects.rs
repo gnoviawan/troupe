@@ -60,20 +60,25 @@ impl State {
         }
     }
 
-    /// `GET /acp/factory-key`. The reply continues the sign-in that asked.
+    /// `GET /acp/factory-key`. One request answers every sign-in that is waiting.
     fn read_factory_key(&mut self, effect: Effect) {
+        let first = self.chat.factory_key.is_empty();
         log::info!("[chat] reading whether the host stores a Factory key");
-        self.chat.factory_key = Some(effect);
-        if let Some(host) = &mut self.host {
-            host.fetch("/acp/factory-key".to_owned(), crate::host::Fetch::FactoryKey);
+        self.chat.factory_key.push(effect);
+        if first {
+            if let Some(host) = &mut self.host {
+                host.fetch("/acp/factory-key".to_owned(), crate::host::Fetch::FactoryKey);
+            }
         }
     }
 
     /// The Factory key status arrived. `None` when the host could not say.
+    /// Every sign-in that was waiting gets the same answer.
     pub(crate) fn factory_key_fetched(&mut self, result: Result<Value, client::http::HttpError>) {
-        let Some(effect) = self.chat.factory_key.take() else {
+        let waiting = std::mem::take(&mut self.chat.factory_key);
+        if waiting.is_empty() {
             return;
-        };
+        }
         let stored = match result {
             Ok(body) => body
                 .get("configured")
@@ -84,26 +89,44 @@ impl State {
                 None
             }
         };
-        self.acp_step(Event::FactoryKeyStatus(effect, stored));
+        for effect in waiting {
+            self.acp_step(Event::FactoryKeyStatus(effect, stored));
+        }
     }
 
-    /// A remembered-method read. Entries already in memory stay: a remember
-    /// that has not reached the host yet must not be replaced by the older copy.
-    pub(crate) fn auth_methods_loaded(&mut self, data: Option<Value>) {
-        let Some(map) = data.and_then(|value| value.as_object().cloned()) else {
-            return;
-        };
-        let book = &mut self.chat.acp.book.remembered_auth_methods;
-        for (config, method) in map {
-            let config = config.trim();
-            let Some(method) = method.as_str().map(str::trim).filter(|method| !method.is_empty()) else {
-                continue;
-            };
-            if config.is_empty() {
-                continue;
+    /// A remembered-method read.
+    ///
+    /// `authoritative` is a host merge after this client's revision moved. Those values
+    /// replace methods this client did not change. The first read does not: a remember
+    /// that has not reached the host yet stays. A remember that waited for the revision
+    /// is written after the read.
+    pub(crate) fn auth_methods_loaded(&mut self, data: Option<Value>, authoritative: bool) {
+        let replace = authoritative && !self.auth_methods_held();
+        if let Some(map) = data.and_then(|value| value.as_object().cloned()) {
+            let book = &mut self.chat.acp.book.remembered_auth_methods;
+            if replace {
+                book.clear();
             }
-            book.entry(config.to_owned()).or_insert_with(|| method.to_owned());
+            for (config, method) in map {
+                let config = config.trim();
+                let Some(method) = method.as_str().map(str::trim).filter(|method| !method.is_empty()) else {
+                    continue;
+                };
+                if config.is_empty() {
+                    continue;
+                }
+                if replace {
+                    book.insert(config.to_owned(), method.to_owned());
+                } else {
+                    book.entry(config.to_owned()).or_insert_with(|| method.to_owned());
+                }
+            }
+            log::info!("[chat] {} remembered auth methods", book.len());
         }
-        log::info!("[chat] {} remembered auth methods", book.len());
+        if !self.release_held_auth_methods() {
+            return;
+        }
+        let data = serde_json::to_value(&self.chat.acp.book.remembered_auth_methods).unwrap_or(Value::Null);
+        self.write_shared(Shared::AcpAuthMethods, data);
     }
 }
