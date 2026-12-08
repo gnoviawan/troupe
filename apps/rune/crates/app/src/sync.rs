@@ -563,12 +563,17 @@ impl State {
             Output::WatchDelta { watch: WsWatchName::ChatActivity, delta, .. } => self.chat_activity_watched(None, Some(delta)),
             Output::WatchState { watch: WsWatchName::Ssh, state, .. } => self.ssh_watched(Some(state), None),
             Output::WatchDelta { watch: WsWatchName::Ssh, delta, .. } => self.ssh_watched(None, Some(delta)),
-            Output::WatchRefused { watch, error, .. } => {
+            Output::WatchState { watch: WsWatchName::Fs, scope, state } => self.fs_state(&scope, &state),
+            Output::WatchDelta { watch: WsWatchName::Fs, scope, delta } => self.fs_delta(&scope, &delta),
+            Output::WatchRefused { watch, scope, error } => {
                 log::warn!(
                     "[app] watch {watch:?} refused: {}: {}",
                     error.code,
                     error.message
                 );
+                if watch == WsWatchName::Fs {
+                    self.fs_ended(&scope);
+                }
             }
             Output::Authenticated(reply) => self.remote_authenticated(&reply),
             Output::Reply { call, result } => self.reply(call, result),
