@@ -36,6 +36,29 @@ pub(super) fn state_with_project() -> State {
 }
 
 #[test]
+fn troupe_mode_opens_an_https_link_in_a_browser_tab_and_leaves_other_links() {
+    let mut rt = crate::tests::runtime_with(state_with_project(), (800.0, 600.0));
+    rt.update_if(|s, tx| {
+        s.set_setting("linkOpenMode", json!("troupe"));
+        s.open_user_link("https://example.com/docs", tx);
+        true
+    });
+    assert!(!rt.state.browser.panes.is_empty(), "the https link opened a Troupe browser tab");
+    let tabs = rt.state.browser.panes.len();
+    rt.update_if(|s, tx| {
+        s.open_user_link("mailto:hi@example.com", tx);
+        true
+    });
+    assert_eq!(rt.state.browser.panes.len(), tabs, "a mailto link stays with the system browser");
+    rt.update_if(|s, tx| {
+        s.set_setting("linkOpenMode", json!("system"));
+        s.open_user_link("https://example.com/other", tx);
+        true
+    });
+    assert_eq!(rt.state.browser.panes.len(), tabs, "system mode does not open a Troupe browser tab");
+}
+
+#[test]
 fn opening_browser_tab_and_navigating_sends_open_watch_and_decodes_frame() {
     let mut s = state_with_project();
     s.open_browser_tab(None, Some("127.0.0.1:8199/test".into()));
