@@ -9,15 +9,13 @@
  *   2. Troupe Connect control plane + blind E2EE relay (`http://localhost:8787`)
  *      with 1-click local preview sign-in (`@gnoviawan`, Free plan max 3 computers).
  *   3. Two live linked `troupe-server` computers + one pending 6-digit headless request:
- *      - `Home Mac Studio` (`127.0.0.1:4123`, `Online · Cloud`)
+ *      - `Home Mac Studio` (`http://localhost:5173`, serves `dist-web/` + `/ws` directly, `Online · Cloud`)
  *      - `Cloud Ubuntu VPS` (`127.0.0.1:4124`, `--e2ee-only`, `Online · Encrypted relay`)
  *      - `Office Mac Mini` (pending 6-digit headless verification request)
- *   4. Web gateway (`http://localhost:5173`) serving `dist-web/` and proxying same-origin
- *      HTTP + `/ws` + `/terminal/ws` to `Home Mac Studio` (`127.0.0.1:4123`).
  */
 
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { startConnectServer } from '../infra/connect/src/server'
 
@@ -28,9 +26,8 @@ const DEMO_ROOT = '/tmp/troupe-connect-live-demo'
 
 const GIT_PORT = 8788
 const CONNECT_PORT = 8787
-const HOST1_PORT = 4123
+const HOST1_WEB_PORT = 5173
 const HOST2_PORT = 4124
-const WEB_PORT = 5173
 
 if (!existsSync(TROUPE_SERVER_BIN)) {
   console.error(`Missing binary: ${TROUPE_SERVER_BIN}`)
@@ -139,7 +136,7 @@ const connectServer = await startConnectServer({
   dbPath: join(DEMO_ROOT, 'connect.sqlite'),
   config: {
     connectPublicUrl: connectUrl,
-    appPublicUrl: `http://localhost:${WEB_PORT}`,
+    appPublicUrl: `http://localhost:${HOST1_WEB_PORT}`,
     defaultMaxHosts: 3,
     proMaxHosts: 15,
     teamMaxHosts: 50,
@@ -236,8 +233,8 @@ runConnectCli(3, [
 
 const childProcs: ReturnType<typeof spawn>[] = []
 const allowedOrigins = [
-  `http://localhost:${WEB_PORT}`,
-  `http://127.0.0.1:${WEB_PORT}`,
+  `http://localhost:${HOST1_WEB_PORT}`,
+  `http://127.0.0.1:${HOST1_WEB_PORT}`,
   `http://localhost:${CONNECT_PORT}`,
   `http://127.0.0.1:${CONNECT_PORT}`
 ].join(',')
@@ -257,6 +254,7 @@ function spawnHostDaemon(dirs: ReturnType<typeof prepareHostDirs>, port: number,
       allowedOrigins
     ],
     {
+      cwd: REPO_ROOT,
       env: {
         ...process.env,
         HOME: dirs.homeDir,
@@ -273,7 +271,8 @@ function spawnHostDaemon(dirs: ReturnType<typeof prepareHostDirs>, port: number,
   return proc
 }
 
-spawnHostDaemon(host1, HOST1_PORT, 'Home Mac Studio')
+// Host 1 (`Home Mac Studio`) listens directly on 127.0.0.1:5173 and serves `dist-web/` natively!
+spawnHostDaemon(host1, HOST1_WEB_PORT, 'Home Mac Studio')
 spawnHostDaemon(host2, HOST2_PORT, 'Cloud Ubuntu VPS')
 
 async function waitForHealth(port: number): Promise<void> {
@@ -290,9 +289,9 @@ async function waitForHealth(port: number): Promise<void> {
   throw new Error(`Host on port ${port} did not become healthy`)
 }
 
-await Promise.all([waitForHealth(HOST1_PORT), waitForHealth(HOST2_PORT)])
+await Promise.all([waitForHealth(HOST1_WEB_PORT), waitForHealth(HOST2_PORT)])
 
-// Seed `gnoviawan/troupe` on Home Mac Studio so it starts with 1 active project ready!
+// Seed `gnoviawan/troupe` on Home Mac Studio so it boots directly into an active workspace!
 const seedTokenRes = await fetch(`${connectUrl}/v1/github/repo-token`, {
   method: 'POST',
   headers: {
@@ -302,7 +301,7 @@ const seedTokenRes = await fetch(`${connectUrl}/v1/github/repo-token`, {
   body: JSON.stringify({ repoFullName: 'gnoviawan/troupe' })
 })
 const seedToken = (await seedTokenRes.json()) as { token: string; expiresAtMs: number }
-await fetch(`http://127.0.0.1:${HOST1_PORT}/projects/ensure-repo`, {
+await fetch(`http://127.0.0.1:${HOST1_WEB_PORT}/projects/ensure-repo`, {
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({
@@ -312,103 +311,6 @@ await fetch(`http://127.0.0.1:${HOST1_PORT}/projects/ensure-repo`, {
     ephemeralCloneToken: { token: seedToken.token, expiresAtMs: seedToken.expiresAtMs },
     cloneBaseUrl: gitBaseUrl
   })
-})
-
-// 4. Web UI + same-origin reverse-proxy gateway on :5173 -> Home Mac Studio (:4123)
-interface ProxyWsData {
-  upstreamUrl: string
-  upstream?: WebSocket
-  queue: Array<string | Uint8Array>
-}
-
-const webGateway = Bun.serve<ProxyWsData>({
-  port: WEB_PORT,
-  hostname: '0.0.0.0',
-  async fetch(req, srv) {
-    const url = new URL(req.url)
-    const upgrade = req.headers.get('upgrade')?.toLowerCase()
-    if (upgrade === 'websocket') {
-      const upstreamUrl = `ws://127.0.0.1:${HOST1_PORT}${url.pathname}${url.search}`
-      const ok = srv.upgrade(req, { data: { upstreamUrl, queue: [] } })
-      return ok ? undefined : new Response('WS upgrade failed', { status: 500 })
-    }
-
-    if (req.method === 'GET' || req.method === 'HEAD') {
-      if (url.pathname === '/' || url.pathname === '/index.html') {
-        return new Response(Bun.file(join(DIST_WEB_DIR, 'index.html')))
-      }
-      const rel = url.pathname.replace(/^\/+/, '')
-      if (!rel.includes('..')) {
-        const candidate = join(DIST_WEB_DIR, rel)
-        if (existsSync(candidate) && statSync(candidate).isFile()) {
-          return new Response(Bun.file(candidate))
-        }
-      }
-    }
-
-    const upstreamHttp = `http://127.0.0.1:${HOST1_PORT}${url.pathname}${url.search}`
-    const headers = new Headers(req.headers)
-    headers.set('host', `127.0.0.1:${HOST1_PORT}`)
-    const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : await req.arrayBuffer()
-    return fetch(upstreamHttp, {
-      method: req.method,
-      headers,
-      body,
-      redirect: 'manual'
-    })
-  },
-  websocket: {
-    open(clientWs) {
-      const upstream = new WebSocket(clientWs.data.upstreamUrl)
-      upstream.binaryType = 'arraybuffer'
-      clientWs.data.upstream = upstream
-
-      upstream.onopen = () => {
-        for (const item of clientWs.data.queue) {
-          upstream.send(item)
-        }
-        clientWs.data.queue.length = 0
-      }
-      upstream.onmessage = (ev) => {
-        if (typeof ev.data === 'string') {
-          clientWs.send(ev.data)
-        } else if (ev.data instanceof ArrayBuffer) {
-          clientWs.send(new Uint8Array(ev.data))
-        }
-      }
-      upstream.onclose = () => {
-        try {
-          clientWs.close()
-        } catch {
-          // ignore
-        }
-      }
-      upstream.onerror = () => {
-        try {
-          clientWs.close()
-        } catch {
-          // ignore
-        }
-      }
-    },
-    message(clientWs, msg) {
-      const payload =
-        typeof msg === 'string' ? msg : new Uint8Array(msg.buffer, msg.byteOffset, msg.byteLength)
-      const upstream = clientWs.data.upstream
-      if (upstream && upstream.readyState === WebSocket.OPEN) {
-        upstream.send(payload)
-      } else {
-        clientWs.data.queue.push(payload)
-      }
-    },
-    close(clientWs) {
-      try {
-        clientWs.data.upstream?.close()
-      } catch {
-        // ignore
-      }
-    }
-  }
 })
 
 const fleet = (await (
@@ -422,17 +324,20 @@ const pendingInfo = fleet.pendingRequests[0]
 
 console.log('\n============================================================')
 console.log('Troupe Connect Live End-to-End Stack is READY!')
-console.log(`  App Web Preview : http://localhost:${WEB_PORT}`)
+console.log(`  App Web Preview : http://localhost:${HOST1_WEB_PORT}`)
 console.log(`  Connect Relay   : http://localhost:${CONNECT_PORT}`)
-console.log(`  Host 1 (Mac)    : http://127.0.0.1:${HOST1_PORT} (Home Mac Studio)`)
+console.log(`  Host 1 (Mac)    : http://127.0.0.1:${HOST1_WEB_PORT} (Home Mac Studio)`)
 console.log(`  Host 2 (VPS)    : http://127.0.0.1:${HOST2_PORT} (Cloud Ubuntu VPS - E2EE Only)`)
 if (pendingInfo) {
   console.log(`  Pending Server  : ${pendingInfo.displayName} (6-digit code: ${pendingInfo.code})`)
 }
 console.log('============================================================\n')
 
+// Keep the supervisor process alive while child `troupe-server` daemons + Bun HTTP servers run
+const keepAliveTimer = setInterval(() => {}, 60_000)
+
 const shutdown = () => {
-  webGateway.stop(true)
+  clearInterval(keepAliveTimer)
   connectServer.stop()
   gitServer.stop(true)
   for (const p of childProcs) {
