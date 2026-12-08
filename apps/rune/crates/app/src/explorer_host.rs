@@ -28,6 +28,10 @@ pub struct ExplorerHost {
     geometry: RefCell<Geometry>,
     /// The git statuses the explorer's decorations were built from, and their root.
     decorated: Option<(String, Vec<model::git::StatusDetail>)>,
+    /// Whether `/ws` was live on the last explorer sync, to retry a failed root on reconnect.
+    was_live: bool,
+    /// Whether the desktop inline name field (`NAME_KEY`) has held focus since opening.
+    inline_focused: bool,
 }
 
 /// The desktop shell's openers for the row menu: a file in its default app, and a row shown
