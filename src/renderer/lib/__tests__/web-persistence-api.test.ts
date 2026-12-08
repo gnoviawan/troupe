@@ -74,6 +74,7 @@ class FakeStoreSocket {
   closed = false
   /** Handshake stall injection: 'upgrade' never opens; 'authenticate' never answers. */
   static authHost: string | null = 'store-test-host'
+  static authChallengeHost: string | null = null
   static stall: 'none' | 'upgrade' | 'authenticate' = 'none'
   /** When set, every non-auth request replies with this error. */
   failCode: string | null = null
@@ -115,6 +116,27 @@ class FakeStoreSocket {
       }
       this.deviceId = req.payload.deviceId as string
       this.clientInstanceId = req.payload.clientInstanceId as string
+      if (FakeStoreSocket.authChallengeHost) {
+        this.emit({
+          type: 'events',
+          events: [
+            { sid: null, seq: 0, type: 'auth_required', payload: {} },
+            {
+              sid: null,
+              seq: 0,
+              type: 'authChallenge',
+              payload: {
+                version: 2,
+                hostId: FakeStoreSocket.authChallengeHost,
+                publicSpki: 'spki-test',
+                nonce: 'nonce-test',
+                carrier: 'ws',
+                expiresAt: Date.now() + 30_000
+              }
+            }
+          ]
+        })
+      }
       this.emit({
         id: req.id,
         ok: true,
@@ -252,6 +274,7 @@ describe('createWebPersistenceApi', () => {
   beforeEach(() => {
     __resetHostAuthenticationForTesting()
     FakeStoreSocket.authHost = 'store-test-host'
+    FakeStoreSocket.authChallengeHost = null
     sockets = []
     host.clear()
     hostLog.length = 0
@@ -284,6 +307,17 @@ describe('createWebPersistenceApi', () => {
     expect(result).toMatchObject({ success: false, code: 'HOST_ID_REQUIRED' })
     expect(hostLog).toEqual([])
     expect(sessionStorage.getItem('troupe-host:remote-A:termul.commandJournal')).toBeNull()
+  })
+
+  it('uses hostId from pre-auth authChallenge when legacy authenticate reply omits host', async () => {
+    FakeStoreSocket.authHost = null
+    FakeStoreSocket.authChallengeHost = 'remote-A'
+    setActiveHostId('remote-A')
+    await api.read('ssh/profiles')
+    const write = await api.write('ssh/profiles', ['p1'], { expected: null })
+    expect(write.success).toBe(true)
+    const read = await api.read('ssh/profiles')
+    expect(read).toMatchObject({ success: true, data: ['p1'] })
   })
 
   it('returns IpcResult for CAS authentication failures, including debounced writes', async () => {

@@ -175,9 +175,15 @@ export class WebStoreSocket {
       const ws = new this.wsCtor(this.wsUrl)
       this.socket = ws
       this.authed = false
+      let challengeHostId: string | null = null
+      const acceptChallenge = (payload: unknown) => {
+        if (!payload || typeof payload !== 'object') return
+        const id = (payload as { hostId?: unknown }).hostId
+        if (typeof id === 'string' && id.length > 0) challengeHostId = id
+      }
 
       ws.onopen = () => {
-        void this.authenticate().then(() => {
+        void this.authenticate(() => challengeHostId).then(() => {
           this.authed = true
           clearProtocolMismatchLatch()
           this.startKeepAlive()
@@ -196,6 +202,19 @@ export class WebStoreSocket {
         const obj = parsed as Record<string, unknown>
 
         if (obj.type === 'auth_required') return
+        if (obj.type === 'authChallenge') {
+          acceptChallenge(obj.payload)
+          return
+        }
+        if (obj.type === 'events' && Array.isArray(obj.events)) {
+          for (const inner of obj.events) {
+            if (inner && typeof inner === 'object') {
+              const event = inner as Record<string, unknown>
+              if (event.type === 'authChallenge') acceptChallenge(event.payload)
+            }
+          }
+          return
+        }
 
         // Reply frame: { id, ok, payload | err }.
         if (typeof obj.id === 'string' && typeof obj.ok === 'boolean') {
@@ -262,7 +281,7 @@ export class WebStoreSocket {
     })
   }
 
-  private authenticate(): Promise<void> {
+  private authenticate(getChallengeHostId: () => string | null): Promise<void> {
     return new Promise<void>((resolve, reject) => {
       const id = randomUUID()
       // CAP-1 interim gate: present the resolved web auth token (URL #token=
@@ -278,7 +297,8 @@ export class WebStoreSocket {
       this.pending.set(id, {
         resolve: (reply) => {
           const host = (reply as { host?: { id?: string } } | undefined)?.host
-          const hostId = typeof host?.id === 'string' && host.id ? host.id : null
+          const hostId =
+            (typeof host?.id === 'string' && host.id ? host.id : null) ?? getChallengeHostId()
           if (!isTauriContext() && !hostId && getActiveHostId() !== 'local') {
             const err = {
               code: 'HOST_ID_REQUIRED',

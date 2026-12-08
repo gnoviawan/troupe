@@ -3090,4 +3090,43 @@ describe('WebTerminalClient authenticated-host gate', () => {
       Object.defineProperty(window, 'location', { configurable: true, value: originalLocation })
     }
   })
+
+  it('uses hostId from pre-auth authChallenge when legacy terminal authenticate reply omits host', async () => {
+    ensureClientIdentity()
+    __resetHostAuthenticationForTesting()
+    setActiveHostId('A')
+    authenticateHostId = null
+
+    class ChallengeWS extends FakeWebSocket {
+      override send(data: string): void {
+        const req = JSON.parse(data) as { type: string }
+        if (req.type === 'authenticate') {
+          this.onmessage?.({
+            data: JSON.stringify({
+              type: 'authChallenge',
+              payload: {
+                version: 2,
+                hostId: 'A',
+                publicSpki: 'spki-a',
+                nonce: 'nonce-a',
+                carrier: 'terminal/ws',
+                expiresAt: Date.now() + 30_000
+              }
+            })
+          } as MessageEvent)
+        }
+        super.send(data)
+      }
+    }
+
+    const client = new WebTerminalClient(
+      'ws://test/terminal/ws',
+      ChallengeWS as unknown as typeof WebSocket
+    )
+    try {
+      await expect(client.connect()).resolves.toBeUndefined()
+    } finally {
+      client.dispose()
+    }
+  })
 })

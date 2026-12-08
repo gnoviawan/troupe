@@ -418,6 +418,7 @@ export class WebTerminalClient {
     if (this.socket?.readyState === this.WebSocketImpl.OPEN) return Promise.resolve()
     this.connecting = new Promise<void>((resolve, reject) => {
       const socket = new this.WebSocketImpl(this.url)
+      let challengeHostId: string | null = null
       this.socket = socket
       this.connectingReject = reject
       // Story 10 (F1): a fresh connect (initial or manual). Reconnect-cycle
@@ -480,7 +481,8 @@ export class WebTerminalClient {
             if (reply.success) {
               if (!isTauriContext()) {
                 const host = (reply.data as { host?: { id?: unknown } } | undefined)?.host
-                const hostId = typeof host?.id === 'string' && host.id ? host.id : null
+                const hostId =
+                  (typeof host?.id === 'string' && host.id ? host.id : null) ?? challengeHostId
                 if (!hostId && getActiveHostId() !== 'local') {
                   void logFrontendError({
                     level: 'warn',
@@ -553,7 +555,10 @@ export class WebTerminalClient {
           })
         )
       }
-      socket.onmessage = (event) => this.handleFrame(String(event.data))
+      socket.onmessage = (event) =>
+        this.handleFrame(String(event.data), (hostId) => {
+          challengeHostId = hostId
+        })
       socket.onerror = () => {
         this.clearConnectTimer()
         this.connecting = null
@@ -1216,7 +1221,7 @@ export class WebTerminalClient {
     this.socket?.close()
   }
 
-  private handleFrame(text: string): void {
+  private handleFrame(text: string, onAuthChallenge?: (hostId: string) => void): void {
     let frame: WebTerminalFrame
     try {
       frame = JSON.parse(text) as WebTerminalFrame
@@ -1229,6 +1234,11 @@ export class WebTerminalClient {
       clearTimeout(pending.timer)
       this.pending.delete(frame.id)
       pending.resolve(frame as WebTerminalReply<unknown>)
+      return
+    }
+    if (frame.type === 'authChallenge') {
+      const id = frame.payload?.hostId
+      if (typeof id === 'string' && id.length > 0) onAuthChallenge?.(id)
       return
     }
     if (frame.type === 'data') {
