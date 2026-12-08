@@ -165,6 +165,9 @@ impl State {
             let root = self.active_project().and_then(|p| p.path.clone()).unwrap_or_default();
             self.fetch_skills_for(root);
         }
+        if self.settings_page().id == "terminal" {
+            self.fetch_shells();
+        }
     }
 
     pub fn close_settings(&mut self) {

@@ -2,7 +2,7 @@
 //! (the chat window and time limits), Keyboard shortcuts and About. Every control writes
 //! `settings/app` through `model::settings`, as `useUpdateAppSetting` does.
 
-use model::settings::{Event, Timeout};
+use model::settings::{project, Event, Timeout};
 use rune::{El, col, icon, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
@@ -406,12 +406,11 @@ fn terminal(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Vec<El> {
             ],
         )],
     );
-    let shell = s.settings.str("defaultShell");
-    let shells: Vec<&str> = if shell.is_empty() {
-        vec!["System default"]
-    } else {
-        vec!["System default", shell]
-    };
+    let stored = s.settings.str("defaultShell");
+    let value = project::shell_value(stored, s.shells());
+    let options = project::shell_options(&value, s.shells(), "System default");
+    let labels: Vec<&str> = options.iter().map(|o| o.label.as_str()).collect();
+    let chosen = options.iter().position(|o| o.value == value);
     let new_terminals = described(
         t,
         "new-terminals",
@@ -432,11 +431,14 @@ fn terminal(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Vec<El> {
                         t,
                         layer,
                         ("default-shell", "Default shell"),
-                        &shells,
-                        Some(usize::from(!shell.is_empty())),
+                        &labels,
+                        chosen,
                         |s, i| {
-                            if i == 0 {
-                                s.set_setting("defaultShell", json!(""));
+                            let stored = s.settings.str("defaultShell");
+                            let value = project::shell_value(stored, s.shells());
+                            let options = project::shell_options(&value, s.shells(), "System default");
+                            if let Some(picked) = options.get(i) {
+                                s.set_setting("defaultShell", json!(project::shell_from_value(&picked.value)));
                             }
                         },
                     )),
@@ -449,13 +451,21 @@ fn terminal(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Vec<El> {
                         "Screen reader mode",
                         "Makes terminal output readable by screen readers. Can repeat typed characters in some setups. Changes apply to new terminals.",
                         on,
-                        move |e| e.on_press(move |s: &mut State| s.set_setting("terminalScreenReaderMode", json!(!on))),
+                        move |e| {
+                            e.on_press(move |s: &mut State| {
+                                let next = !on;
+                                log::info!(
+                                    "[settings] terminal screen reader mode {}; applies to new terminals only",
+                                    if next { "enabled" } else { "disabled" }
+                                );
+                                s.set_setting("terminalScreenReaderMode", json!(next));
+                            })
+                        },
                     )
                 },
             ],
         )],
     );
-    const RENDERERS: [(&str, &str); 3] = [("auto", "Auto"), ("webgl", "WebGL"), ("dom", "DOM")];
     const BUFFERS: [(u64, &str); 5] = [
         (1000, "1,000 lines"),
         (5000, "5,000 lines"),
@@ -463,14 +473,13 @@ fn terminal(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Vec<El> {
         (25000, "25,000 lines"),
         (50000, "50,000 lines"),
     ];
-    let renderer = s.settings.str("terminalRenderer");
-    let renderer_at = RENDERERS.iter().position(|(v, _)| *v == renderer);
     let buffer = number(s, "terminalBufferSize").unwrap_or(10000.0) as u64;
     let buffer_at = BUFFERS.iter().position(|(v, _)| *v == buffer);
     let refresh = s.settings.get("automaticCompletionRefresh") != &Value::Bool(false);
+    // Rune draws one grid. The React renderer menu (Auto / WebGL / DOM) does not change it,
+    // so the row is not shown. The stored `terminalRenderer` key is left as it is.
     let summary = format!(
-        "{} renderer · {} · completion refresh {}",
-        renderer_at.map_or("Auto", |i| RENDERERS[i].1),
+        "{} · completion refresh {}",
         buffer_at.map_or_else(|| format!("{buffer} lines"), |i| BUFFERS[i].1.to_owned()),
         if refresh { "on" } else { "off" }
     );
@@ -479,26 +488,9 @@ fn terminal(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Vec<El> {
         t,
         "terminal-advanced",
         "Advanced",
-        "Renderer, scrollback history, and command completions.",
+        "Scrollback history and command completions.",
         &summary,
         vec![
-            setting(
-                t,
-                "terminal-renderer",
-                "Renderer",
-                "WebGL is fastest. Auto falls back to DOM when WebGL is not available. Applies to new terminals.",
-                Some(select(
-                    s,
-                    t,
-                    layer,
-                    ("terminal-renderer", "Renderer"),
-                    &RENDERERS.map(|(_, l)| l),
-                    renderer_at,
-                    |s, i| {
-                        s.set_setting("terminalRenderer", json!(RENDERERS[i].0));
-                    },
-                )),
-            ),
             setting(
                 t,
                 "terminal-scrollback",
