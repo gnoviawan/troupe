@@ -593,7 +593,8 @@ impl State {
     }
 
     /// Show the agent's tab: a pane, an attach, and a workspace tab.
-    pub(crate) fn open_agent_browser_tab(&mut self, tab_id: &str, url: Option<&str>) {
+    /// `project_id` is the event's project. An empty or missing id uses the project on screen.
+    pub(crate) fn open_agent_browser_tab(&mut self, tab_id: &str, url: Option<&str>, project_id: Option<&str>) {
         if tab_id.is_empty() || self.browser.panes.contains_key(tab_id) {
             if !tab_id.is_empty() {
                 let project = self.browser.panes.get(tab_id).map(|pane| pane.project_id.clone()).unwrap_or_default();
@@ -605,7 +606,11 @@ impl State {
             return;
         }
         let session_id = self.browser.control.agent_tab_session(tab_id).map(str::to_owned);
-        let project_id = self.active_project().map(|project| project.id.clone()).unwrap_or_default();
+        let project_id = project_id
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+            .or_else(|| self.active_project().map(|project| project.id.clone()))
+            .unwrap_or_default();
         let url = url.unwrap_or("").to_owned();
         step_session(
             &mut self.browser.session,

@@ -43,9 +43,12 @@ impl State {
                 self.set_browser_stopped(&session_id, stopped);
                 None
             }
-            Effect::OpenAgentBrowserTab { tab_id, url } => {
-                log::info!("[browser] opening agent tab {tab_id}");
-                self.open_agent_browser_tab(&tab_id, url.as_deref());
+            Effect::OpenAgentBrowserTab { tab_id, url, project_id } => {
+                log::info!(
+                    "[browser] opening agent tab {tab_id} in project {}",
+                    project_id.as_deref().unwrap_or("active")
+                );
+                self.open_agent_browser_tab(&tab_id, url.as_deref(), project_id.as_deref());
                 None
             }
             Effect::CloseAgentBrowserTab { tab_id } => {
