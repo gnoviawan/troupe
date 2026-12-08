@@ -134,12 +134,13 @@ fn agent_event_lazy(
         .or_else(|| payload.get("sessionId").and_then(|value| value.as_str()))
         .filter(|value| !value.is_empty())
         .map(str::to_owned);
+    let chat_title = chat_title().and_then(|title| super::payload::sanitize_title(&title));
     Some(Event {
         id,
         host_id: None,
         state_dir,
         chat,
-        chat_title: chat_title(),
+        chat_title,
         kind,
         created: now(),
         excluded_device: None,

@@ -813,3 +813,115 @@ async fn cross_host_state_dir_event_is_ignored() {
     assert_eq!(dispatcher.process_due().await, 0);
     assert_eq!(sender.sent().len(), 0);
 }
+
+#[tokio::test]
+async fn device_sends_map_removes_entries_after_rate_window_passes() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    add_device(&auth, "phone-a", Access::FullControl, Approval::Approved);
+    add_device(&auth, "phone-b", Access::FullControl, Approval::Approved);
+    subscribe_device(&auth, "phone-a", Access::FullControl, "https://8.8.8.8/a", true);
+    subscribe_device(&auth, "phone-b", Access::FullControl, "https://8.8.8.8/b", true);
+
+    let sender = FakeSender::delivered();
+    let clock = FakeClock::new(1_000);
+    let dispatcher = Dispatcher::with_parts(
+        auth,
+        sender,
+        clock.clone(),
+        policy_unrestricted(),
+        DispatcherConfig {
+            device_rate_limit: 5,
+            device_rate_window_ms: 60_000,
+            ..DispatcherConfig::default()
+        },
+    );
+
+    dispatcher.enqueue(make_event("e1", Kind::TurnFinished, Some("c1"), 1_000));
+    assert_eq!(dispatcher.process_due().await, 2);
+    assert_eq!(dispatcher.device_sends_len(), 2);
+
+    // Still inside the rate window -> entries remain tracked.
+    clock.set(60_999);
+    assert_eq!(dispatcher.process_due().await, 0);
+    assert_eq!(dispatcher.device_sends_len(), 2);
+
+    // Once the rate window passes, empty deques are removed from device_sends.
+    clock.set(61_000);
+    assert_eq!(dispatcher.process_due().await, 0);
+    assert_eq!(dispatcher.device_sends_len(), 0);
+}
+
+#[tokio::test]
+async fn queued_jobs_never_carry_oversized_chat_title_and_short_payload_is_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    let host_id = auth.host().id.clone();
+    add_device(&auth, "phone", Access::FullControl, Approval::Approved);
+    subscribe_device(&auth, "phone", Access::FullControl, "https://8.8.8.8/p", false);
+
+    let sender = FakeSender::delivered();
+    let clock = FakeClock::new(10_000);
+    let dispatcher = Dispatcher::with_parts(
+        auth,
+        sender.clone(),
+        clock,
+        policy_unrestricted(),
+        DispatcherConfig::default(),
+    );
+
+    // 100 KB title via event conversion -> queued job carries at most 120 chars.
+    let mut converted = super::events::agent_event(
+        Some("chat-big"),
+        crate::acp::events::EVENT_PROMPT_COMPLETE,
+        &serde_json::json!({ "stopReason": "end_turn", "turnId": "turn-100kb" }),
+        Some("A".repeat(100 * 1024)),
+    )
+    .expect("converted event");
+    converted.created = 10_000;
+    dispatcher.enqueue(converted);
+
+    // Direct 100 KB Event enqueue is also bounded before storing in the queue.
+    dispatcher.enqueue(Event {
+        id: "direct-100kb".to_string(),
+        host_id: None,
+        state_dir: None,
+        chat: Some("chat-big-2".to_string()),
+        chat_title: Some("B".repeat(100 * 1024)),
+        kind: Kind::TurnFinished,
+        created: 10_000,
+        excluded_device: None,
+    });
+
+    // Short title via event conversion -> payload matches exact expected JSON.
+    let mut short = super::events::agent_event(
+        Some("chat-9"),
+        crate::acp::events::EVENT_PERMISSION_REQUEST,
+        &serde_json::json!({ "requestId": "perm-short" }),
+        Some("  Fix\nlogin\tbug  ".to_string()),
+    )
+    .expect("short event");
+    short.created = 10_000;
+    dispatcher.enqueue(short);
+
+    let queued_titles = dispatcher.queued_chat_titles();
+    assert_eq!(queued_titles.len(), 3);
+    let expected_a = format!("{}…", "A".repeat(119));
+    let expected_b = format!("{}…", "B".repeat(119));
+    assert_eq!(queued_titles[0].as_deref(), Some(expected_a.as_str()));
+    assert_eq!(queued_titles[1].as_deref(), Some(expected_b.as_str()));
+    assert_eq!(queued_titles[2].as_deref(), Some("Fix login bug"));
+    for title in queued_titles.iter().flatten() {
+        assert!(title.chars().count() <= 120);
+    }
+
+    assert_eq!(dispatcher.process_due().await, 3);
+    let sent = sender.sent();
+    assert_eq!(sent.len(), 3);
+    assert_eq!(
+        String::from_utf8(sent[2].payload.clone()).unwrap(),
+        format!(
+            r#"{{"v":1,"eventId":"perm-short","hostId":"{host_id}","chatId":"chat-9","kind":"permission-needed","url":"/?chat=chat-9","title":"Fix login bug","body":"Approval needed"}}"#
+        )
+    );
+}

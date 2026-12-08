@@ -133,3 +133,17 @@ pub(crate) fn is_active_for(state_dir: &Path) -> bool {
     let key = normalized_state_dir(state_dir);
     active_hosts().lock().contains_key(&key)
 }
+
+#[cfg(test)]
+pub(crate) fn active_snapshot_for(state_dir: &Path) -> Option<(usize, Arc<dyn Listener>)> {
+    let key = normalized_state_dir(state_dir);
+    active_hosts()
+        .lock()
+        .get(&key)
+        .and_then(|entry| {
+            entry
+                .dispatcher
+                .as_ref()
+                .map(|dispatcher| (entry.refs, Arc::clone(dispatcher)))
+        })
+}

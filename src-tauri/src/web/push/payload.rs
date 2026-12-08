@@ -43,32 +43,43 @@ fn percent_encode_query_value(input: &str) -> String {
     out
 }
 
-fn sanitize_title(raw: &str) -> Option<String> {
+pub(crate) fn sanitize_title(raw: &str) -> Option<String> {
     let mut collapsed = String::with_capacity(raw.len().min(VISIBLE_TITLE_MAX_CHARS * 4));
+    let mut char_count = 0usize;
     let mut pending_space = false;
+    let mut truncated = false;
     for ch in raw.chars() {
         if ch.is_control() || ch.is_whitespace() {
-            if !collapsed.is_empty() {
+            if char_count > 0 {
                 pending_space = true;
             }
-        } else {
-            if pending_space {
-                collapsed.push(' ');
-                pending_space = false;
-            }
-            collapsed.push(ch);
+            continue;
         }
+        if pending_space {
+            if char_count == VISIBLE_TITLE_MAX_CHARS {
+                truncated = true;
+                break;
+            }
+            collapsed.push(' ');
+            char_count += 1;
+            pending_space = false;
+        }
+        if char_count == VISIBLE_TITLE_MAX_CHARS {
+            truncated = true;
+            break;
+        }
+        collapsed.push(ch);
+        char_count += 1;
     }
-    if collapsed.is_empty() {
+    if char_count == 0 {
         return None;
     }
-    let count = collapsed.chars().count();
-    if count <= VISIBLE_TITLE_MAX_CHARS {
+    if !truncated {
         return Some(collapsed);
     }
-    let mut truncated: String = collapsed.chars().take(VISIBLE_TITLE_MAX_CHARS - 1).collect();
-    truncated.push('…');
-    Some(truncated)
+    collapsed.pop();
+    collapsed.push('…');
+    Some(collapsed)
 }
 
 pub fn build(host_id: &str, event: &Event, hide_content: bool) -> Payload {

@@ -267,6 +267,15 @@ impl DispatcherState {
         }
         self.seen.insert(key, expires_at);
     }
+
+    fn prune_device_sends(&mut self, window_start: u64) {
+        self.device_sends.retain(|_, sends| {
+            while sends.front().is_some_and(|ts| *ts <= window_start) {
+                sends.pop_front();
+            }
+            !sends.is_empty()
+        });
+    }
 }
 
 pub type PolicyFn = Arc<dyn Fn() -> RemotePolicy + Send + Sync>;
@@ -346,6 +355,21 @@ impl Dispatcher {
         self.state.lock().queue.len()
     }
 
+    #[cfg(test)]
+    pub(crate) fn device_sends_len(&self) -> usize {
+        self.state.lock().device_sends.len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn queued_chat_titles(&self) -> Vec<Option<String>> {
+        self.state
+            .lock()
+            .queue
+            .iter()
+            .map(|job| job.event.chat_title.clone())
+            .collect()
+    }
+
     pub fn next_wakeup_ms(&self) -> Option<u64> {
         self.state
             .lock()
@@ -355,7 +379,7 @@ impl Dispatcher {
             .min()
     }
 
-    pub fn enqueue(&self, event: Event) {
+    pub fn enqueue(&self, mut event: Event) {
         if let Some(dir) = event.state_dir.as_deref() {
             if normalized_state_dir(dir) != self.auth.normalized_dir() {
                 return;
@@ -420,10 +444,17 @@ impl Dispatcher {
             return;
         }
 
+        // Bound the title once before cloning into per-subscription jobs.
+        event.chat_title = event
+            .chat_title
+            .as_deref()
+            .and_then(payload::sanitize_title);
+
         let mut queued_any = false;
         {
             let mut state = self.state.lock();
             state.seen.retain(|_, exp| *exp > now_ms);
+            state.prune_device_sends(now_ms.saturating_sub(self.config.device_rate_window_ms));
             let mut admitted_devices = HashSet::new();
             let mut skipped_devices = HashSet::new();
 
@@ -584,6 +615,7 @@ impl Dispatcher {
             let now_ms = self.clock.now_ms();
             let mut job = {
                 let mut state = self.state.lock();
+                state.prune_device_sends(now_ms.saturating_sub(self.config.device_rate_window_ms));
                 let Some(idx) = state
                     .queue
                     .iter()
@@ -617,22 +649,24 @@ impl Dispatcher {
                 let mut state = self.state.lock();
                 if self.config.device_rate_limit > 0 {
                     let window_start = now_ms.saturating_sub(self.config.device_rate_window_ms);
-                    let entry = state
+                    state.prune_device_sends(window_start);
+                    let limited_earliest = state
                         .device_sends
-                        .entry(job.subscription.device_id.clone())
-                        .or_default();
-                    while entry.front().is_some_and(|ts| *ts <= window_start) {
-                        entry.pop_front();
-                    }
-                    if entry.len() >= self.config.device_rate_limit {
-                        let earliest = entry.front().copied().unwrap_or(now_ms);
+                        .get(&job.subscription.device_id)
+                        .filter(|sends| sends.len() >= self.config.device_rate_limit)
+                        .map(|sends| sends.front().copied().unwrap_or(now_ms));
+                    if let Some(earliest) = limited_earliest {
                         let retry_at = earliest
                             .saturating_add(self.config.device_rate_window_ms)
                             .max(now_ms.saturating_add(1));
                         state.stats.rate_limited += 1;
                         Some(retry_at)
                     } else {
-                        entry.push_back(now_ms);
+                        state
+                            .device_sends
+                            .entry(job.subscription.device_id.clone())
+                            .or_default()
+                            .push_back(now_ms);
                         None
                     }
                 } else {

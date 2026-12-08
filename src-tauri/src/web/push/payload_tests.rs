@@ -146,3 +146,24 @@ fn oversized_payload_truncates_title_and_body_to_at_most_3072_bytes() {
     let encrypted = super::crypto::encrypt(&bytes, pub_bytes.as_bytes(), &[7u8; 16]);
     assert!(encrypted.is_ok());
 }
+
+#[test]
+fn payload_builder_enforces_120_char_title_bound_as_defense_and_preserves_exact_boundary() {
+    let exact_120 = format!("  {}   \n", "x".repeat(120));
+    let built_exact = build(
+        "host-1",
+        &sample_event(Kind::TurnFinished, Some("chat-1"), Some(&exact_120)),
+        false,
+    );
+    assert_eq!(built_exact.title, "x".repeat(120));
+    assert_eq!(built_exact.title.chars().count(), 120);
+
+    let over_120 = "y".repeat(100 * 1024);
+    let built_over = build(
+        "host-1",
+        &sample_event(Kind::TurnFinished, Some("chat-1"), Some(&over_120)),
+        false,
+    );
+    assert_eq!(built_over.title.chars().count(), 120);
+    assert_eq!(built_over.title, format!("{}…", "y".repeat(119)));
+}

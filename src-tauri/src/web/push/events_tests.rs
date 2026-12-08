@@ -184,3 +184,36 @@ fn fan_out_and_pairing_publish_to_registered_listener() {
         .iter()
         .any(|(host, dev)| host == &auth.host().id && dev == &device.id));
 }
+
+#[test]
+fn agent_event_sanitizes_and_truncates_oversized_chat_title_once() {
+    let huge = format!("  \n\t{}  ", "A".repeat(100 * 1024));
+    let event = events::agent_event(
+        Some("chat-1"),
+        EVENT_PROMPT_COMPLETE,
+        &json!({ "stopReason": "end_turn", "turnId": "turn-huge" }),
+        Some(huge),
+    )
+    .expect("turn finished event");
+    let title = event.chat_title.expect("sanitized title");
+    assert_eq!(title.chars().count(), 120);
+    assert_eq!(title, format!("{}…", "A".repeat(119)));
+
+    let short = events::agent_event(
+        Some("chat-1"),
+        EVENT_PERMISSION_REQUEST,
+        &json!({ "requestId": "req-short" }),
+        Some("  Fix\nlogin\tbug  ".to_string()),
+    )
+    .expect("permission event");
+    assert_eq!(short.chat_title.as_deref(), Some("Fix login bug"));
+
+    let blank = events::agent_event(
+        Some("chat-1"),
+        EVENT_QUESTION_REQUEST,
+        &json!({ "questionId": "q-blank" }),
+        Some("  \r\n\t ".to_string()),
+    )
+    .expect("question event");
+    assert_eq!(blank.chat_title, None);
+}
