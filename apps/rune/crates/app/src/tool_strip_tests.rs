@@ -31,17 +31,17 @@ fn the_preferred_shell_is_default_and_listed_first() {
     }
 }
 
+/// React shows New browser tab on desktop and the connection lamp on the web client.
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn the_strip_opens_a_browser_tab_and_names_a_live_connection() {
+fn the_desktop_strip_opens_a_browser_tab_and_hides_the_lamp() {
     let mut rt = runtime_at((1280.0, 800.0));
     assert!(present(&rt, "tool-strip-browser"), "New browser tab");
-    assert!(present(&rt, "connection-lamp"));
-    let label = rt
-        .elements()
-        .iter()
-        .find(|e| e.key.as_deref() == Some("connection-lamp"))
-        .and_then(|e| e.label.clone());
-    assert_eq!(label.as_deref(), Some("Connected"));
+    assert!(!present(&rt, "connection-lamp"), "the desktop app hides the lamp");
+    rt.update(|s, _| {
+        s.connection.note_control(&Status::HostOffline, s.now);
+        s.retry_host_offline();
+    });
     tap(&mut rt, "tool-strip-browser");
     let browser = model::workspace::leaves(rt.state.workspace.root())
         .into_iter()
@@ -50,9 +50,19 @@ fn the_strip_opens_a_browser_tab_and_names_a_live_connection() {
     assert!(browser, "the strip opened a browser tab");
 }
 
+/// React shows the connection lamp on the web client and hides New browser tab.
+#[cfg(target_arch = "wasm32")]
 #[test]
-fn the_lamp_offers_a_retry_when_the_host_is_offline() {
+fn the_web_strip_shows_the_lamp_and_hides_the_browser_button() {
     let mut rt = runtime_at((1280.0, 800.0));
+    assert!(!present(&rt, "tool-strip-browser"), "the web client hides New browser tab");
+    assert!(present(&rt, "connection-lamp"));
+    let label = rt
+        .elements()
+        .iter()
+        .find(|e| e.key.as_deref() == Some("connection-lamp"))
+        .and_then(|e| e.label.clone());
+    assert_eq!(label.as_deref(), Some("Connected"));
     rt.update(|s, _| {
         s.connection.note_control(&Status::HostOffline, s.now);
         s.status = Status::HostOffline;

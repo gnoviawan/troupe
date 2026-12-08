@@ -1,7 +1,8 @@
 //! The shell's right-edge tool strip (`ShellToolStrip`).
 //!
-//! The bottom group opens a terminal (right-click: pick the shell) and a browser
-//! tab, then the web client's connection lamp.
+//! The bottom group opens a terminal (right-click: pick the shell). New browser
+//! tab is desktop only, as in React. The connection lamp is the web client's,
+//! as in React.
 
 use model::settings::project::Shell;
 use model::shell_layout::{Event as LayoutEvent, Tab};
@@ -13,6 +14,7 @@ use ui::overlay::{Menu, MenuItem};
 use ui::shell::{self, TOOL_STRIP, TOP_ROW};
 
 use crate::State;
+#[cfg(target_arch = "wasm32")]
 use crate::connection::{self, Channel};
 
 pub const SHELL_MENU: &str = "tool-strip-shells";
@@ -178,19 +180,7 @@ pub(crate) fn strip(s: &State, t: &'static Tokens, under_caption: bool) -> El {
         s.shortcut_label("worktreeOpenTerminal").as_deref(),
         Some("Right-click for other shells"),
     );
-    let browser_tip = tip(
-        "New browser tab",
-        s.shortcut_label("newBrowserTab").as_deref(),
-        None,
-    );
-    let (control, terminal) = s.connection.shown(s.now);
-    let tone = match connection::worst(control, terminal) {
-        Channel::Connected => shell::LampTone::Connected,
-        Channel::Connecting | Channel::Reconnecting => shell::LampTone::Busy,
-        Channel::Disconnected => shell::LampTone::Down,
-        Channel::HostOffline => shell::LampTone::Offline,
-    };
-    col()
+    let mut strip = col()
         .key("tool-strip")
         .role("toolbar")
         .label("Tools")
@@ -220,8 +210,16 @@ pub(crate) fn strip(s: &State, t: &'static Tokens, under_caption: bool) -> El {
                     s.open_terminal(None, shell);
                 })
                 .on_secondary_press(|s: &mut State, at, _| s.open_strip_shell_menu(at)),
-        )
-        .child(
+        );
+    // React draws New browser tab only in the desktop app.
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let browser_tip = tip(
+            "New browser tab",
+            s.shortcut_label("newBrowserTab").as_deref(),
+            None,
+        );
+        strip = strip.child(
             shell::tool_button(t, &i::GLOBE, "New browser tab", false, !tabs, None)
                 .key("tool-strip-browser")
                 .help(browser_tip)
@@ -229,8 +227,19 @@ pub(crate) fn strip(s: &State, t: &'static Tokens, under_caption: bool) -> El {
                     log::info!("[shell] strip opens a browser tab");
                     s.open_browser_tab(None, None);
                 }),
-        )
-        .child(
+        );
+    }
+    // React's connection lamp is the web client. The desktop app hides it.
+    #[cfg(target_arch = "wasm32")]
+    {
+        let (control, terminal) = s.connection.shown(s.now);
+        let tone = match connection::worst(control, terminal) {
+            Channel::Connected => shell::LampTone::Connected,
+            Channel::Connecting | Channel::Reconnecting => shell::LampTone::Busy,
+            Channel::Disconnected => shell::LampTone::Down,
+            Channel::HostOffline => shell::LampTone::Offline,
+        };
+        strip = strip.child(
             shell::connection_lamp(
                 t,
                 tone,
@@ -239,7 +248,9 @@ pub(crate) fn strip(s: &State, t: &'static Tokens, under_caption: bool) -> El {
                 ui::base::shimmer_text::reduced_motion(),
             )
             .on_press(|s: &mut State| s.retry_host_offline()),
-        )
+        );
+    }
+    strip
 }
 
 /// The terminal button's shell menu, when a right-click opened it.
