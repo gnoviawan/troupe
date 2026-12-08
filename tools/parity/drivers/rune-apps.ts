@@ -97,6 +97,7 @@ export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'phone.drawer-editors',
   'terminal.new-tab-menu',
   'chat.transcript',
+  'chat.table-download',
   'composer.mention',
   'composer.slash',
   'composer.add-menu',

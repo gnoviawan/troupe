@@ -79,6 +79,21 @@ export const CHAT: Surface[] = [
     ]
   },
   {
+    id: 'chat.table-download',
+    area: 'chat',
+    title: 'Table download menu',
+    source: { journey: 'starter' },
+    steps: [
+      DASHBOARD,
+      step('b-open', [openChat, wait(1500)], CHAT_SETTLED),
+      step(
+        'c-menu',
+        [click(label('Download table'))],
+        see('CSV', 'Markdown')
+      )
+    ]
+  },
+  {
     id: 'chat.delete-confirm',
     area: 'chat',
     title: 'Delete chat confirm',
