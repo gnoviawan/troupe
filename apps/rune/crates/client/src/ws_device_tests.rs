@@ -282,8 +282,12 @@ fn pairing_enrollment_sends_the_pairing_code_and_stores_the_reply() {
 fn pending_enrollment_polls_status_then_closes_for_a_fresh_credential_auth() {
     let mut host = paired_host();
     signed_connect(&mut host, false);
-    let out = host.reply("authenticate", success("pending"));
-    assert!(out.contains(&Output::DeviceWaiting));
+    let mut pending = success("pending");
+    pending["approvalCode"] = json!("482913");
+    let out = host.reply("authenticate", pending);
+    assert!(out.contains(&Output::DeviceWaiting {
+        approval_code: Some("482913".into()),
+    }));
     assert!(!out.contains(&Output::Status(Status::Live)));
 
     host.now = 1.0;
@@ -385,7 +389,7 @@ fn device_pending_refusal_keeps_the_credential_shows_waiting_and_reconnects() {
     host.step(Event::Socket(SocketEvent::Opened(socket)));
     host.frame(challenge());
     let out = host.refuse("authenticate", "DEVICE_PENDING");
-    assert!(out.contains(&Output::DeviceWaiting));
+    assert!(out.contains(&Output::DeviceWaiting { approval_code: None }));
     assert!(host.store.load("host").is_some());
     assert!(
         !out.iter().any(|output| matches!(output, Output::Status(Status::Halted { .. }))),

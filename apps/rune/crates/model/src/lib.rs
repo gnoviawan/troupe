@@ -19,6 +19,7 @@ pub mod chats;
 pub mod compact;
 pub mod comu_control;
 pub mod consent_arm;
+pub mod device_trust;
 pub mod editor;
 pub mod explorer;
 pub mod file_links;

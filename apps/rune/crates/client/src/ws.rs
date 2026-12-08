@@ -13,7 +13,7 @@ use rune_core::machine::{Attempt, Effects};
 use serde_json::{Value, json};
 use troupe_protocol::version::WS_PROTOCOL_VERSION;
 use troupe_protocol::ws::{
-    AcpAuthenticatePayload, AcpRuntimePolicy, AuthChallenge, AuthHost,
+    AcpAuthenticatePayload, AcpRuntimePolicy, AuthChallenge, AuthDevice, AuthHost,
     HistoryMode, Route, SessionSnapshotEvent, SessionSubscribeReply, WsError, WsErrorCode,
     WsEvent, WsEventType, WsReply, WsRequest, WsRequestType, WsServerFrame, WsWatchName,
     WsWatchRevision,
@@ -66,18 +66,23 @@ pub enum Command {
         kind: String,
         payload: Value,
     },
+    /// Cancel a pending device enrollment or rejected state: forget stored
+    /// device trust for the pending host and halt the socket.
+    CancelPendingDevice,
 }
 
 /// What the machine hands the app.
 /// The `authenticate` reply as the host answered it. Legacy answers carry only
-/// history and policy; a v2 device answer also carries the public host identity
-/// and its advertised routes. No credential material is part of this type.
+/// history and policy; a v2 device answer also carries the public host identity,
+/// the authenticated device projection, and its advertised routes. No credential
+/// material is part of this type.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AuthenticatedReply {
     pub history_mode: Option<HistoryMode>,
     pub runtime_policy: Option<AcpRuntimePolicy>,
     pub protocol_version: Option<u32>,
     pub host: Option<AuthHost>,
+    pub device: Option<AuthDevice>,
     pub routes: Option<Vec<Route>>,
 }
 
@@ -86,7 +91,11 @@ pub enum Output {
     Status(Status),
     Authenticated(AuthenticatedReply),
     /// Device enrollment is pending host approval; polling continues.
-    DeviceWaiting,
+    /// `approval_code` is the six-digit human comparison code when returned at
+    /// enrollment.
+    DeviceWaiting {
+        approval_code: Option<String>,
+    },
     /// A session event in seq order, each seq once, or an agent-level event
     /// (`sid` null, `seq` 0).
     Event(WsEvent),
@@ -148,6 +157,7 @@ struct AuthenticatedReplyWire {
     runtime_policy: Option<AcpRuntimePolicy>,
     protocol_version: Option<u32>,
     host: Option<AuthHost>,
+    device: Option<AuthDevice>,
     routes: Option<Vec<Route>>,
 }
 
@@ -158,6 +168,7 @@ impl From<AuthenticatedReplyWire> for AuthenticatedReply {
             runtime_policy: reply.runtime_policy,
             protocol_version: reply.protocol_version,
             host: reply.host,
+            device: reply.device,
             routes: reply.routes,
         }
     }
@@ -615,6 +626,17 @@ impl WsClient {
                     }
                 }
             }
+            Command::CancelPendingDevice => {
+                if let Some(device) = &self.config.device {
+                    match &self.auth {
+                        AuthState::WaitingApproval { host_id, .. } => device.clear_host(host_id),
+                        AuthState::Device { challenge, .. } => device.clear_host(&challenge.host_id),
+                        _ => device.clear_all(),
+                    }
+                }
+                self.auth = AuthState::Idle;
+                self.link_step(LinkEvent::Stop, now, fx);
+            }
         }
     }
 
@@ -806,7 +828,9 @@ impl WsClient {
                     }
                     let refusal = device_refusal_kind(&e.code);
                     if device && matches!(refusal, Some(RefusalKind::Pending)) {
-                        fx.push(Effect::Output(Output::DeviceWaiting));
+                        fx.push(Effect::Output(Output::DeviceWaiting {
+                            approval_code: None,
+                        }));
                     }
                     let fatal = matches!(
                         refusal,
@@ -900,13 +924,18 @@ impl WsClient {
             .and_then(|device| device.get("approval"))
             .and_then(Value::as_str);
         if approval == Some("pending") {
+            let approval_code = raw
+                .get("approvalCode")
+                .and_then(Value::as_str)
+                .filter(|code| !code.is_empty())
+                .map(str::to_owned);
             let next_poll = now + DEVICE_APPROVAL_POLL_S;
             self.auth = AuthState::WaitingApproval {
                 socket,
                 host_id: challenge.host_id,
                 next_poll,
             };
-            fx.push(Effect::Output(Output::DeviceWaiting));
+            fx.push(Effect::Output(Output::DeviceWaiting { approval_code }));
             fx.push(Effect::WakeAt(next_poll));
             return false;
         }

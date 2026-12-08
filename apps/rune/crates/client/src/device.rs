@@ -219,6 +219,17 @@ impl DeviceAuth {
         self.record(host_id).is_some_and(|record| record.credential.is_some())
     }
 
+    /// True while a one-time pairing secret from the landing URL has not been
+    /// redeemed or cleared yet.
+    #[must_use]
+    pub fn has_pairing(&self) -> bool {
+        self.inner
+            .pairing
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_some()
+    }
+
     fn generate_key(&self) -> Result<DeviceKeyRecord, DeviceAuthError> {
         if !self.inner.store.external_signing() {
             return generate_device_key();
@@ -354,9 +365,35 @@ impl DeviceAuth {
         if !matches!(device_refusal_kind(code), Some(RefusalKind::Revoked | RefusalKind::Rejected | RefusalKind::RePair)) {
             return;
         }
+        self.clear_host(host_id);
+    }
+
+    /// Forget the stored credential and any in-memory pairing secret for `host_id`.
+    pub fn clear_host(&self, host_id: &str) {
         self.inner.store.clear(host_id);
-        self.records()
-            .remove(host_id);
+        self.records().remove(host_id);
+        let mut pairing = self
+            .inner
+            .pairing
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if pairing.as_ref().is_some_and(|p| p.host_id == host_id) {
+            *pairing = None;
+        }
+    }
+
+    /// Forget every cached host credential and any pending pairing secret.
+    pub fn clear_all(&self) {
+        let keys: Vec<String> = self.records().keys().cloned().collect();
+        for host_id in keys {
+            self.inner.store.clear(&host_id);
+        }
+        self.records().clear();
+        *self
+            .inner
+            .pairing
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
     }
 
     /// A route payload factory for this host. It never captures the shared token.

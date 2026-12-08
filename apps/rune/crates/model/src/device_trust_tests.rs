@@ -1,0 +1,143 @@
+use troupe_protocol::ws::{
+    DeviceAccess, DeviceApproval, DeviceApprovedEvent, DeviceOrigin, DevicePairedEvent,
+    DevicePublic, DeviceRevokedEvent, PairingCreateReply,
+};
+
+use super::*;
+
+fn sample_device(
+    id: &str,
+    name: &str,
+    approval: DeviceApproval,
+    revoked: bool,
+    last_seen: u64,
+) -> DevicePublic {
+    DevicePublic {
+        id: id.into(),
+        name: name.into(),
+        platform: "macOS".into(),
+        first_seen: 1_000,
+        last_seen,
+        access: DeviceAccess::FullControl,
+        approval,
+        revoked,
+        origin: DeviceOrigin::Paired,
+        compat: false,
+        requires_token_rotation: false,
+    }
+}
+
+#[test]
+fn pairing_countdown_and_expiry_regeneration_signal() {
+    assert_eq!(format_pairing_countdown(120_000), "Expires in 2:00");
+    assert_eq!(format_pairing_countdown(65_001), "Expires in 1:06");
+    assert_eq!(format_pairing_countdown(5_000), "Expires in 0:05");
+    assert_eq!(format_pairing_countdown(0), "Expires in 0:00");
+
+    let mut pairing = PairingModel::default();
+    let gen1 = pairing.begin_create(DeviceAccess::FullControl);
+    assert_eq!(pairing.status, PairingStatus::Loading);
+    assert!(pairing.apply_reply(
+        gen1,
+        PairingCreateReply {
+            url: "https://troupe.example/#pair=secret-code&host=h1&key=fp".into(),
+            expires_at: 200_000,
+        },
+        80_000,
+    ));
+    assert_eq!(pairing.status, PairingStatus::Ready);
+    assert_eq!(pairing.remaining_ms, 120_000);
+    assert_eq!(pairing.display_origin().as_deref(), Some("https://troupe.example/"));
+    assert!(!pairing.tick(199_000));
+    assert_eq!(pairing.remaining_ms, 1_000);
+    assert!(pairing.tick(200_000), "expiry returns true so caller regenerates");
+    assert_eq!(pairing.remaining_ms, 0);
+}
+
+#[test]
+fn pairing_drops_stale_generations_and_classifies_policy_off() {
+    let mut pairing = PairingModel::default();
+    let gen1 = pairing.begin_create(DeviceAccess::FullControl);
+    let gen2 = pairing.begin_create(DeviceAccess::ViewOnly);
+    assert!(!pairing.apply_reply(
+        gen1,
+        PairingCreateReply {
+            url: "https://stale.example/#pair=old".into(),
+            expires_at: 100_000,
+        },
+        10_000,
+    ));
+    assert!(pairing.apply_error(gen2, Some("REMOTE_POLICY_OFF")));
+    assert_eq!(pairing.status, PairingStatus::PolicyOff);
+    assert_eq!(pairing.error_message, Some("Turned off by your administrator"));
+}
+
+#[test]
+fn sorts_devices_by_state_current_device_and_last_seen() {
+    let devices = vec![
+        sample_device("revoked", "Old", DeviceApproval::Approved, true, 9_000),
+        sample_device("approved-old", "Mac", DeviceApproval::Approved, false, 2_000),
+        sample_device("approved-cur", "ThisMac", DeviceApproval::Approved, false, 1_000),
+        sample_device("approved-new", "iPad", DeviceApproval::Approved, false, 5_000),
+        sample_device("pending", "Phone", DeviceApproval::Pending, false, 500),
+        sample_device("rejected", "Guest", DeviceApproval::Rejected, false, 8_000),
+    ];
+    let sorted = sort_devices(&devices, Some("approved-cur"));
+    let ids: Vec<&str> = sorted.iter().map(|d| d.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        vec!["pending", "approved-cur", "approved-new", "approved-old", "rejected", "revoked"]
+    );
+}
+
+#[test]
+fn live_events_record_and_clear_pending_approval_codes() {
+    let mut list = DeviceListModel::default();
+    let dev = sample_device("dev-p", "Phone", DeviceApproval::Pending, false, 1_000);
+    list.on_device_paired(&DevicePairedEvent {
+        device: dev,
+        approval_code: Some("482913".into()),
+        legacy: false,
+    });
+    assert_eq!(list.pending_approval_codes.get("dev-p").map(String::as_str), Some("482913"));
+
+    list.on_device_approved(&DeviceApprovedEvent {
+        device_id: "dev-p".into(),
+        access: DeviceAccess::FullControl,
+    });
+    assert!(!list.pending_approval_codes.contains_key("dev-p"));
+
+    list.pending_approval_codes.insert("dev-r".into(), "111222".into());
+    list.on_device_revoked(&DeviceRevokedEvent {
+        device_id: "dev-r".into(),
+    });
+    assert!(!list.pending_approval_codes.contains_key("dev-r"));
+}
+
+#[test]
+fn this_device_gate_preserves_code_across_pending_repolls_and_clears_on_auth() {
+    let mut gate = ThisDeviceGate::default();
+    gate.enter_waiting(Some("123456".into()));
+    gate.enter_waiting(None);
+    assert_eq!(
+        gate,
+        ThisDeviceGate::Waiting {
+            approval_code: Some("123456".into()),
+            cancelling: false,
+        }
+    );
+    gate.clear_on_authenticated();
+    assert_eq!(gate, ThisDeviceGate::None);
+    gate.enter_rejected();
+    assert_eq!(gate, ThisDeviceGate::Rejected);
+}
+
+#[test]
+fn formats_last_seen_buckets() {
+    let now = 1_700_000_000_000_u64;
+    assert_eq!(format_device_last_seen(0, now), "Unknown");
+    assert_eq!(format_device_last_seen(now - 30_000, now), "Just now");
+    assert_eq!(format_device_last_seen(now - 5 * 60_000, now), "5m ago");
+    assert_eq!(format_device_last_seen(now - 3 * 3_600_000, now), "3h ago");
+    assert_eq!(format_device_last_seen(1_700_000_000_000, 1_700_200_000_000), "Nov 14, 2023");
+}
