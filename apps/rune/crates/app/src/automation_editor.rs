@@ -229,6 +229,9 @@ impl State {
         editor.preview_due = Some((editor.draft.pending_rev, now + PREVIEW_DELAY));
         if let Some(id) = editor.inspected.clone() {
             editor.fields = fields_of(&editor.draft, &id);
+            if let Some(spec) = editor.draft.doc.graph.node(&id).map(|node| node.spec.clone()) {
+                crate::automation_step_fields::sync_schema_json(&mut editor.step, &spec);
+            }
         }
     }
 
@@ -397,15 +400,31 @@ impl State {
         let mut spec = node.spec.clone();
         change(&mut spec);
         if spec != node.spec {
+            let id = id.to_owned();
             self.edit_apply(
                 vec![Op::UpdateNode {
-                    id: id.to_owned(),
+                    id: id.clone(),
                     label: None,
                     spec: Some(spec),
                 }],
                 LayoutPatch::new(),
             );
+            self.sync_inspected_schema_json(&id);
         }
+    }
+
+    /// The schema JSON box shows the spec after a kind change, Add field, or undo.
+    fn sync_inspected_schema_json(&mut self, id: &str) {
+        let Some(editor) = self.automations.editor.as_mut() else {
+            return;
+        };
+        if editor.inspected.as_deref() != Some(id) {
+            return;
+        }
+        let Some(spec) = editor.draft.doc.graph.node(id).map(|node| node.spec.clone()) else {
+            return;
+        };
+        crate::automation_step_fields::sync_schema_json(&mut editor.step, &spec);
     }
 
     pub fn automation_toggle_menu(&mut self, id: &'static str) {

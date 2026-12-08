@@ -190,9 +190,12 @@ pub fn apply(spec: &mut NodeSpec, step: &StepFields) {
             if let Some(ms) = timeout_ms_of(&step.timeout.text, mcp_timeout_problem) {
                 *timeout_ms = ms;
             }
+            // An empty value is not stored. Schema rows start empty so each
+            // property has a field; `set_argument` drops those the same way.
             *arguments = step
                 .args
                 .iter()
+                .filter(|(_, value)| !value.text.is_empty())
                 .map(|(name, value)| NamedTemplate {
                     name: name.text.clone(),
                     value: value.text.clone(),
@@ -500,6 +503,17 @@ pub fn tool_input_schema(
                 .find(|item| item.get("name").and_then(|n| n.as_str()) == Some(tool))
         })
         .and_then(|tool| tool.get("inputSchema").cloned())
+}
+
+/// The JSON box follows a schema edit made outside that box (kind, Add field, undo).
+pub fn sync_schema_json(step: &mut StepFields, spec: &NodeSpec) {
+    let NodeSpec::Agent { output_schema, .. } = spec else {
+        return;
+    };
+    let text = serde_json::to_string_pretty(output_schema).unwrap_or_default();
+    if step.schema_json.text != text {
+        step.schema_json = TextEdit::new(text);
+    }
 }
 
 /// Adds a value row for each schema property that the step does not already store.

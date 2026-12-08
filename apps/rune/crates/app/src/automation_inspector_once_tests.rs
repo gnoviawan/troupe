@@ -416,4 +416,76 @@ fn an_open_template_hole_lists_trigger_and_a_schema_field_is_labeled() {
     assert!(present(&rt, "automation-mcp-schema-title"));
     assert!(has(&rt, "title"));
     assert!(has(&rt, "The name"));
+    rt.update_if(|s, _| {
+        s.automation_commit_fields();
+        true
+    });
+    match spec_of(&rt, "alert") {
+        NodeSpec::McpTool { arguments, .. } => assert!(
+            arguments.iter().all(|arg| !arg.value.is_empty()),
+            "empty schema rows are not stored: {arguments:?}"
+        ),
+        other => panic!("expected mcp tool, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_schema_kind_change_survives_the_next_commit_and_undo() {
+    let mut rt = inspecting("extract");
+    rt.update_if(|s, _| {
+        s.automation_set_spec("extract", |spec| {
+            if let NodeSpec::Agent { output_schema, .. } = spec {
+                *output_schema = json!({ "type": "array" });
+            }
+        });
+        true
+    });
+    match spec_of(&rt, "extract") {
+        NodeSpec::Agent { output_schema, .. } => assert_eq!(output_schema["type"], "array"),
+        other => panic!("expected agent, got {other:?}"),
+    }
+    assert!(rt
+        .state
+        .automations
+        .editor
+        .as_ref()
+        .unwrap()
+        .step
+        .schema_json
+        .text
+        .contains("array"));
+    rt.update_if(|s, _| {
+        s.automation_commit_fields();
+        true
+    });
+    match spec_of(&rt, "extract") {
+        NodeSpec::Agent { output_schema, .. } => assert_eq!(output_schema["type"], "array"),
+        other => panic!("expected agent, got {other:?}"),
+    }
+    rt.update_if(|s, _| {
+        s.automation_undo();
+        true
+    });
+    match spec_of(&rt, "extract") {
+        NodeSpec::Agent { output_schema, .. } => assert_eq!(output_schema["type"], "object"),
+        other => panic!("expected agent, got {other:?}"),
+    }
+    assert!(rt
+        .state
+        .automations
+        .editor
+        .as_ref()
+        .unwrap()
+        .step
+        .schema_json
+        .text
+        .contains("object"));
+    rt.update_if(|s, _| {
+        s.automation_commit_fields();
+        true
+    });
+    match spec_of(&rt, "extract") {
+        NodeSpec::Agent { output_schema, .. } => assert_eq!(output_schema["type"], "object"),
+        other => panic!("expected agent, got {other:?}"),
+    }
 }
