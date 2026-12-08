@@ -242,6 +242,10 @@ impl State {
         self.close(DRAWER);
         self.leave_ssh_workspace_if_open();
         self.leave_quick_view("drawer-git-history");
+        // A fullscreen pane would keep the active pane on itself, as a terminal row avoids.
+        if self.workspace.tree().fullscreen_pane_id.is_some() {
+            self.workspace.step(model::workspace::Event::ClearFullscreenPane);
+        }
         log::info!("[phone] opening git history");
         self.workspace.step(model::workspace::Event::AddGitHistoryTab(cwd, None));
         self.route = crate::Route::Workspace;

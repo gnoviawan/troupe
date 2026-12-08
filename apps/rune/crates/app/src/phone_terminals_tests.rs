@@ -366,6 +366,7 @@ fn the_drawer_git_history_button_opens_the_history_view_and_a_repeat_reuses_it()
     rt.update_if(|s, _| {
         s.new_chat.quick = Some(crate::new_chat::QuickView::Chat("q-1".into()));
         s.route = crate::Route::Snapshots;
+        s.workspace.store.tree.fullscreen_pane_id = Some("elsewhere".into());
         true
     });
     rt.frame(0.016);
@@ -373,6 +374,7 @@ fn the_drawer_git_history_button_opens_the_history_view_and_a_repeat_reuses_it()
     assert!(!rt.state.overlays.is_open(crate::DRAWER), "the drawer closes");
     assert!(rt.state.new_chat.quick.is_none(), "a quick chat would hide the tab");
     assert_eq!(rt.state.route, crate::Route::Workspace, "Snapshots would hide the tab");
+    assert!(rt.state.workspace.tree().fullscreen_pane_id.is_none(), "a fullscreen pane would keep hiding the history tab");
     let ids = history_ids(&rt.state);
     assert_eq!(ids, ["git-history-/w/alpha".to_owned()]);
     assert_eq!(active_tab_id(&rt.state).as_deref(), Some("git-history-/w/alpha"));
