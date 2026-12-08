@@ -250,6 +250,11 @@ impl State {
             }
             return false;
         }
+        // A reopen leaves the card Idle until this tick: about_opened ran before the overlay existed.
+        if self.about.pairing.status == Status::Idle && self.about.config.is_some() {
+            self.ensure_pairing();
+            return true;
+        }
         let mut changed = false;
         if self.about.pairing.copied_until > 0.0 {
             if self.now >= self.about.pairing.copied_until {

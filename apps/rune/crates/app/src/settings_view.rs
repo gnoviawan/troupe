@@ -133,6 +133,10 @@ impl State {
         if !self.overlays.is_open(APP) {
             self.overlays.open(APP);
         }
+        // about_opened runs before the overlay exists, so a reopen cannot mint there.
+        if self.settings_ui.page == Some("about") {
+            self.ensure_pairing();
+        }
     }
 
     /// Reads what the shown page lists, once per window.

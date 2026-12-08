@@ -320,3 +320,21 @@ fn leaving_about_drops_the_pairing_secret() {
     });
     assert!(rt.state.about.pairing.url.is_none());
 }
+
+#[test]
+fn reopening_about_during_a_save_still_mints_a_code() {
+    let mut rt = open_about();
+    load(&mut rt, false);
+    let before = pairing_calls(&rt).len();
+    rt.update_if(|s, _| {
+        s.close_settings();
+        s.first_run.wizard.submitting = true;
+        s.open_settings(Some("about"));
+        true
+    });
+    assert!(
+        pairing_calls(&rt).len() > before,
+        "the card mints after the settings overlay is open"
+    );
+    assert_ne!(rt.state.about.pairing.status, crate::settings_pairing::Status::Idle);
+}
