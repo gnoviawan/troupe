@@ -29,9 +29,10 @@ export async function probeHostHealth(baseUrl?: string | null): Promise<boolean>
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), HOST_OFFLINE_PROBE_TIMEOUT_MS)
   try {
+    const headers = authHeader(origin)
     const res = await fetch(`${origin}/health`, {
       method: 'GET',
-      headers: authHeader(),
+      ...(headers ? { headers } : {}),
       cache: 'no-store',
       signal: controller.signal
     })

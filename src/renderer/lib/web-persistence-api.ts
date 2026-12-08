@@ -38,7 +38,11 @@ import { randomUUID } from '@/lib/uuid'
 import { getAcpTransport, resolveWsUrl } from './acp-transport'
 import { HOST_GOING_AWAY_CLOSE_CODE, probeHostHealth } from './acp-transport/host-offline'
 import { HANDSHAKE_TIMEOUT_MS } from './acp-transport/ws-transport-timing'
-import { resolveActiveHostBaseUrl, resolveActiveHostWsUrl } from './active-host-route'
+import {
+  isSamePageOrigin,
+  resolveActiveHostBaseUrl,
+  resolveActiveHostWsUrl
+} from './active-host-route'
 import { findUnresolvedCommand, openCommand, resolveCommand } from './command-journal'
 import { logFrontendError } from './log-api'
 import { STORE_VALUE_MAX_BYTES, STORED_VALUE_VERSION, storedValueBytes } from './persistence-trim'
@@ -191,16 +195,17 @@ export class WebStoreSocket {
         if (typeof id === 'string' && id.length > 0) this.challengeHostId = id
       }
 
+      const allowPageToken = this.explicitUrl || isSamePageOrigin(targetUrl)
       ws.onopen = () => {
-        void this.authenticate(() => (this.socket === ws ? this.challengeHostId : null)).then(
-          () => {
-            this.authed = true
-            clearProtocolMismatchLatch()
-            this.startKeepAlive()
-            settleOk()
-          },
-          settleErr
-        )
+        void this.authenticate(
+          () => (this.socket === ws ? this.challengeHostId : null),
+          allowPageToken
+        ).then(() => {
+          this.authed = true
+          clearProtocolMismatchLatch()
+          this.startKeepAlive()
+          settleOk()
+        }, settleErr)
       }
 
       ws.onmessage = (ev) => {
@@ -296,18 +301,22 @@ export class WebStoreSocket {
     })
   }
 
-  private authenticate(getChallengeHostId: () => string | null): Promise<void> {
+  private authenticate(
+    getChallengeHostId: () => string | null,
+    allowPageToken = true
+  ): Promise<void> {
     return new Promise<void>((resolve, reject) => {
       const id = randomUUID()
       // CAP-1 interim gate: present the resolved web auth token (URL #token=
       // fragment → localStorage), falling back to the legacy 'dev' placeholder that
       // ungated servers accept. Mirrors WsAcpTransport's auth_required handling.
       // A carrier that is its own auth boundary (the desktop Channel) passes
-      // `authToken: () => null` and presents none.
+      // `authToken: () => null` and presents none. Never send the page origin's
+      // legacy bearer token to another saved host's route.
       const frame: WsRequest = {
         id,
         type: 'authenticate',
-        payload: buildAuthenticatePayload(this.authToken(), this.deviceId)
+        payload: buildAuthenticatePayload(allowPageToken ? this.authToken() : null, this.deviceId)
       }
       this.pending.set(id, {
         resolve: (reply) => {

@@ -12,7 +12,7 @@ import {
   setActiveHostId
 } from '../host-context'
 import { selectBestRouteForDesktopBrowser } from '../host-management'
-import { serverBase } from '../ipc/http'
+import { getJson, serverBase } from '../ipc/http'
 import { ROUTE_FALLBACK_DELAY_MS } from '../route-racer'
 import {
   __resetSavedHostsForTesting,
@@ -20,6 +20,7 @@ import {
   type SavedHost,
   savedHostsStore
 } from '../saved-hosts'
+import { authHeader, clearWebAuthToken, setWebAuthToken } from '../web-auth-token'
 import { WebStoreSocket } from '../web-persistence-api'
 import { WebTerminalClient } from '../web-terminal-api'
 
@@ -96,6 +97,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  clearWebAuthToken()
   vi.useRealTimers()
   vi.unstubAllGlobals()
   __resetActiveHostRouteForTesting()
@@ -116,7 +118,8 @@ describe('saved-host transport routing after switchHost reload', () => {
       [{ url: 'https://host-b.example.com', kind: 'tunnel', source: 'advertised' }]
     )
 
-    // Simulate reload after switchHost('host-b') on a page served by Host A.
+    // Simulate reload after switchHost('host-b') on a page served by Host A with A's bearer token.
+    setWebAuthToken('host-a-secret')
     setActiveHostId('host-b')
 
     const probedRoutes: string[] = []
@@ -139,8 +142,24 @@ describe('saved-host transport routing after switchHost reload', () => {
     expect(getActiveHostId()).toBe('host-b')
     expect(window.location.reload).not.toHaveBeenCalled()
     expect(serverBase()).toBe('https://host-b.example.com')
+    // Host A's page-origin bearer token must never be sent to Host B REST routes.
+    expect(authHeader()).toBeUndefined()
+    const fetchMock = vi.fn(
+      async () =>
+        ({
+          ok: true,
+          status: 200,
+          json: async () => ({ success: true, data: { ok: true } })
+        }) as unknown as Response
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    await getJson('/api/status')
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://host-b.example.com/api/status',
+      expect.objectContaining({ headers: undefined })
+    )
 
-    // Store socket (no explicit URL) connects to Host B's /ws, not Host A's origin.
+    // Store socket (no explicit URL) connects to Host B's /ws without Host A's bearer token.
     const countBeforeStore = RecordingWebSocket.instances.length
     const storeSocket = new WebStoreSocket({
       WebSocketImpl: RecordingWebSocket as unknown as typeof WebSocket
@@ -153,6 +172,7 @@ describe('saved-host transport routing after switchHost reload', () => {
     expect(storeWs.url).toBe('wss://host-b.example.com/ws')
     storeWs.onopen?.()
     await vi.waitFor(() => expect(storeWs.sent.length).toBeGreaterThan(0))
+    expect(storeWs.sent[0]).not.toContain('host-a-secret')
     const authFrame = JSON.parse(storeWs.sent[0]) as { id: string }
     storeWs.onmessage?.({
       data: JSON.stringify({ id: authFrame.id, ok: true, payload: { host: { id: 'host-b' } } })
@@ -160,7 +180,7 @@ describe('saved-host transport routing after switchHost reload', () => {
     await storeConnect
     storeWs.close()
 
-    // Terminal socket (no explicit URL) connects to Host B's /terminal/ws, not Host A's origin.
+    // Terminal socket (no explicit URL) connects to Host B's /terminal/ws without Host A's bearer token.
     const countBeforeTerm = RecordingWebSocket.instances.length
     const terminalClient = new WebTerminalClient(
       undefined,
@@ -174,6 +194,7 @@ describe('saved-host transport routing after switchHost reload', () => {
     expect(termWs.url).toBe('wss://host-b.example.com/terminal/ws')
     termWs.onopen?.()
     await vi.waitFor(() => expect(termWs.sent.length).toBeGreaterThan(0))
+    expect(termWs.sent[0]).not.toContain('host-a-secret')
     const termAuth = JSON.parse(termWs.sent[0]) as { id: string }
     termWs.onmessage?.({
       data: JSON.stringify({

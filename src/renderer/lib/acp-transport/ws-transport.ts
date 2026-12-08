@@ -131,6 +131,7 @@ import {
 } from '@/lib/web-protocol-reload'
 import { webServerMcpProbe } from '@/lib/web-server-api'
 import {
+  isSamePageOrigin,
   resolveSelectedSavedHost,
   setActiveHostBaseUrl,
   wsUrlForBaseUrl
@@ -459,6 +460,7 @@ export class WsAcpTransport implements AcpTransport {
   private hasAuthenticatedOnce = false
   private firstUnreachableAt: number | null = null
   private offlineTargetHost: SavedHost | null = null
+  private currentDirectSocketUrl: string | null = null
   private readonly explicitUrl: boolean
   private readonly hostProbe = new HostOfflineMonitor(
     () => this.onHostAnswered(),
@@ -1242,6 +1244,13 @@ export class WsAcpTransport implements AcpTransport {
    * overrides this with `null` (the process boundary is the auth).
    */
   protected authenticateToken(): string | null {
+    if (
+      !this.explicitUrl &&
+      this.currentDirectSocketUrl &&
+      !isSamePageOrigin(this.currentDirectSocketUrl)
+    ) {
+      return null
+    }
     return getWebAuthToken() ?? 'dev'
   }
 
@@ -2600,6 +2609,7 @@ export class WsAcpTransport implements AcpTransport {
         setActiveHostBaseUrl(savedHost.id, target.url)
       }
     }
+    this.currentDirectSocketUrl = directSocketUrl
     await new Promise<void>((resolve, reject) => {
       let settled = false
       let authTimer: ReturnType<typeof setTimeout> | null = null

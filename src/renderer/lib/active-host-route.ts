@@ -85,6 +85,15 @@ export async function resolveActiveHostWsUrl(
   return wsUrlForBaseUrl(base, pathname) ?? fallbackUrl
 }
 
+/** True when `url` (http/https/ws/wss) matches `window.location.origin`. */
+export function isSamePageOrigin(url: string): boolean {
+  if (typeof window === 'undefined' || !window.location?.origin) return true
+  const pageOrigin = normalizeRouteUrl(window.location.origin)
+  if (!pageOrigin) return true
+  const targetOrigin = normalizeRouteUrl(url)
+  return targetOrigin !== null && targetOrigin === pageOrigin
+}
+
 /** Test seam: clear the cached winning route URL between tests. */
 export function __resetActiveHostRouteForTesting(): void {
   activeHostBase = null

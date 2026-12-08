@@ -35,7 +35,11 @@ import {
   jitteredBackoffMs,
   RECONNECT_STABLE_MS
 } from './acp-transport/ws-transport-timing'
-import { resolveActiveHostBaseUrl, resolveActiveHostWsUrl } from './active-host-route'
+import {
+  isSamePageOrigin,
+  resolveActiveHostBaseUrl,
+  resolveActiveHostWsUrl
+} from './active-host-route'
 import {
   createWebCommandEditorTransport,
   type WebSessionRequestContext
@@ -575,11 +579,12 @@ export class WebTerminalClient {
               )
             }
           })
+          const token = this.explicitUrl || isSamePageOrigin(targetUrl) ? getWebAuthToken() : null
           socket.send(
             JSON.stringify({
               id: authId,
               type: 'authenticate',
-              payload: buildAuthenticatePayload(getWebAuthToken())
+              payload: buildAuthenticatePayload(token)
             })
           )
         }

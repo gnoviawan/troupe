@@ -24,6 +24,7 @@ import './device-pairing'
  * persistence, terminal) inherits the warning.
  */
 
+import { getActiveHostBaseUrl, isSamePageOrigin } from './active-host-route'
 import { logFrontendError } from './log-api'
 
 const STORAGE_KEY = 'termul.webAuthToken'
@@ -185,8 +186,14 @@ export function clearWebAuthToken(): void {
   safeLocalStorage()?.removeItem(STORAGE_KEY)
 }
 
-/** The `Authorization` header to merge into gated REST calls (absent when no token). */
-export function authHeader(): Record<string, string> | undefined {
+/**
+ * The `Authorization` header to merge into gated REST calls (absent when no
+ * token, or when targeting a non-page-origin saved host route so the page
+ * origin's legacy bearer token is never leaked to another saved host).
+ */
+export function authHeader(targetBaseUrl?: string | null): Record<string, string> | undefined {
+  const target = targetBaseUrl ?? getActiveHostBaseUrl()
+  if (target && !isSamePageOrigin(target)) return undefined
   const token = getWebAuthToken()
   return token ? { Authorization: `Bearer ${token}` } : undefined
 }

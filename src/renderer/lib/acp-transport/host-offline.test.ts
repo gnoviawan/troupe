@@ -34,6 +34,19 @@ describe('probeHostHealth', () => {
     }
   })
 
+  it('never sends the page-origin bearer token when probing a different saved host origin', async () => {
+    const fetchMock = stubHealth([true])
+    setWebAuthToken('host-a-secret')
+    try {
+      expect(await probeHostHealth('https://host-b.example.com')).toBe(true)
+      const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+      expect(url).toBe('https://host-b.example.com/health')
+      expect(init.headers).toBeUndefined()
+    } finally {
+      clearWebAuthToken()
+    }
+  })
+
   it('is true for a 2xx answer and false for an error status or a network failure', async () => {
     stubHealth([true])
     expect(await probeHostHealth()).toBe(true)
