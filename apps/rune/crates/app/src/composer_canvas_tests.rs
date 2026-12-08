@@ -490,3 +490,54 @@ fn an_open_canvas_panel_reads_the_editor_again_after_a_reload() {
     assert!(again.iter().any(|(m, ..)| m == "document.inspect"), "the panel reads the reloaded editor: {again:?}");
     assert_eq!(s.menu_view(&host).map(|m| m.sections[0].notice.clone()), Some(Some("Loading…".to_owned())), "not the old listing");
 }
+
+/// A second Send of the same draft while the mentioned chat is still read does not reuse the
+/// canvas result the first Send finished: it reads the canvas as it is now.
+#[test]
+fn a_second_send_reads_the_canvas_again() {
+    let (mut s, host) = chat(true);
+    with_pill(&mut s, &host, &["20"]);
+    with_chat_mention(&mut s, &host);
+    s.composer_send(&host);
+    let layer = to_editor(&mut s);
+    reply(&mut s, layer[0].1, LAYER);
+    assert!(!transcript_reads(&s).is_empty(), "the first Send waits for the mentioned chat");
+    s.composer_send(&host);
+    assert_eq!(to_editor(&mut s).len(), 1, "the second Send reads the layer again");
+}
+
+/// The launcher is dismissed and opened again within one frame, before any tick sees it
+/// hidden: the Send it left waiting still never runs.
+#[test]
+fn a_launcher_dismissed_and_reopened_in_one_frame_does_not_send() {
+    let mut s = crate::tests::showing_alpha();
+    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    open_canvas(&mut s);
+    s.composer.picked_read = true;
+    s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+    s.open_new_chat(Some(PROJECT), None, "test");
+    assert!(s.workspace.launcher_pane().is_some(), "the launcher is open");
+    let host = Host::Launcher(PROJECT.into());
+    s.draft_mut(&host).edit.insert("tweak @");
+    with_pill(&mut s, &host, &["20"]);
+    s.composer.attach.shown.borrow_mut().push(host.clone());
+    s.composer_send(&host);
+    let layer = to_editor(&mut s);
+    assert_eq!(layer.len(), 1, "the launcher's Send reads the layer first");
+    assert!(s.close_launcher_overlay(), "Escape dismisses the launcher");
+    s.open_new_chat(Some(PROJECT), None, "test");
+    s.drop_unshown_launcher_reads();
+    reply(&mut s, layer[0].1, LAYER);
+    assert!(!s.toasts.visible().iter().any(|t| t.title == "No agent to start"), "the dismissed launcher's Send does not run");
+}
+
+/// Typing in the Canvas panel filters the editor's layers only: it starts no project file
+/// search.
+#[test]
+fn the_canvas_panel_starts_no_file_search() {
+    let (mut s, host) = chat(true);
+    pick(&mut s, &host, "Canvas");
+    s.draft_mut(&host).edit.insert("her");
+    assert_eq!(s.mention_search_scope(&host), None);
+}

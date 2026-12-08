@@ -227,6 +227,12 @@ impl State {
         };
         let resuming = self.composer.canvas.resuming;
         let send = self.send_number(&host);
+        // A result an earlier Send finished is that Send's: a new explicit Send reads the
+        // canvas as it is now (it may have changed or closed since).
+        if !resuming && self.composer.canvas.sends.get(reader).is_some_and(|r| r.ready.is_some() && r.send != send) {
+            log::info!("[mention] a new Send reads the mentioned canvas layers again");
+            self.composer.canvas.sends.remove(reader);
+        }
         if let Some(read) = self.composer.canvas.sends.get_mut(reader).filter(|r| r.token_text == token_text) {
             // The user's Send takes the draft's attachments as they are now; a Send that runs
             // again by itself keeps those of the user's last one.
