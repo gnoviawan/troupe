@@ -3,7 +3,7 @@
 
 use model::automations::draft::Draft;
 use model::automations::{
-    ConditionOp, HttpMethod, MergeMode, NodeSpec, Schedule, TRIGGER, Trigger,
+    ConditionOp, HttpMethod, MergeMode, NamedTemplate, NodeSpec, Schedule, TRIGGER, Trigger,
 };
 use rune::TextEdit;
 
@@ -15,6 +15,24 @@ pub struct Fields {
     pub a: TextEdit,
     pub b: TextEdit,
     pub c: TextEdit,
+    pub pairs: Vec<(TextEdit, TextEdit)>,
+}
+
+fn pairs_of(items: &[NamedTemplate]) -> Vec<(TextEdit, TextEdit)> {
+    items
+        .iter()
+        .map(|item| (TextEdit::new(&item.name), TextEdit::new(&item.value)))
+        .collect()
+}
+
+fn templates_of(pairs: &[(TextEdit, TextEdit)]) -> Vec<NamedTemplate> {
+    pairs
+        .iter()
+        .map(|(name, value)| NamedTemplate {
+            name: name.text.clone(),
+            value: value.text.clone(),
+        })
+        .collect()
 }
 
 fn ms_text(ms: u64, unit: f64) -> String {
@@ -55,6 +73,7 @@ pub(crate) fn fields_of(draft: &Draft, id: &str) -> Fields {
     match &node.spec {
         NodeSpec::Http {
             url,
+            headers,
             allowed_hosts,
             body,
             ..
@@ -62,6 +81,7 @@ pub(crate) fn fields_of(draft: &Draft, id: &str) -> Fields {
             set(&mut f.a, url);
             set(&mut f.b, &allowed_hosts.join(", "));
             set(&mut f.c, body.as_deref().unwrap_or_default());
+            f.pairs = pairs_of(headers);
         }
         NodeSpec::Agent {
             agent_id,
@@ -99,7 +119,10 @@ pub(crate) fn fields_of(draft: &Draft, id: &str) -> Fields {
             set(&mut f.a, server_id);
             set(&mut f.b, tool);
         }
-        NodeSpec::Transform { .. } | NodeSpec::Merge { .. } => {}
+        NodeSpec::Transform { fields } => {
+            f.pairs = pairs_of(fields);
+        }
+        NodeSpec::Merge { .. } => {}
     }
     f
 }
@@ -117,11 +140,13 @@ pub(crate) fn spec_from(spec: &NodeSpec, f: &Fields) -> NodeSpec {
     match &mut spec {
         NodeSpec::Http {
             url,
+            headers,
             allowed_hosts,
             body,
             ..
         } => {
             *url = a;
+            *headers = templates_of(&f.pairs);
             *allowed_hosts = b
                 .split(',')
                 .map(str::trim)
@@ -180,7 +205,10 @@ pub(crate) fn spec_from(spec: &NodeSpec, f: &Fields) -> NodeSpec {
             *server_id = a;
             *tool = b;
         }
-        NodeSpec::Transform { .. } | NodeSpec::Merge { .. } => {}
+        NodeSpec::Transform { fields } => {
+            *fields = templates_of(&f.pairs);
+        }
+        NodeSpec::Merge { .. } => {}
     }
     spec
 }
@@ -247,5 +275,48 @@ pub fn condition_op_label(op: ConditionOp) -> &'static str {
         ConditionOp::Gt => "is greater than",
         ConditionOp::Lt => "is less than",
         ConditionOp::Exists => "exists",
+    }
+}
+
+/// Empty or duplicate names across a `NamedTemplates` list (`nameErrors` in `checks.ts`).
+pub fn name_errors(pairs: &[(TextEdit, TextEdit)]) -> Vec<Option<String>> {
+    pairs
+        .iter()
+        .enumerate()
+        .map(|(index, (name, _))| {
+            let trimmed = name.text.trim();
+            if trimmed.is_empty() {
+                return Some("Needs a name".to_owned());
+            }
+            pairs[..index]
+                .iter()
+                .any(|(earlier, _)| earlier.text.trim() == trimmed)
+                .then(|| format!("{trimmed} is already used"))
+        })
+        .collect()
+}
+
+pub fn add_pair(spec: &mut NodeSpec) {
+    let empty = NamedTemplate {
+        name: String::new(),
+        value: String::new(),
+    };
+    match spec {
+        NodeSpec::Transform { fields } => fields.push(empty),
+        NodeSpec::Http { headers, .. } => headers.push(empty),
+        _ => {}
+    }
+}
+
+pub fn remove_pair(spec: &mut NodeSpec, index: usize) {
+    let remove = |items: &mut Vec<NamedTemplate>| {
+        if index < items.len() {
+            items.remove(index);
+        }
+    };
+    match spec {
+        NodeSpec::Transform { fields } => remove(fields),
+        NodeSpec::Http { headers, .. } => remove(headers),
+        _ => {}
     }
 }

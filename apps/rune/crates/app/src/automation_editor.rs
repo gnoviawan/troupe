@@ -340,15 +340,19 @@ impl State {
         };
         let mut spec = node.spec.clone();
         change(&mut spec);
-        if spec != node.spec {
-            self.edit_apply(
+        if spec != node.spec
+            && self.edit_apply(
                 vec![Op::UpdateNode {
                     id: id.to_owned(),
                     label: None,
                     spec: Some(spec),
                 }],
                 LayoutPatch::new(),
-            );
+            )
+            && let Some(editor) = self.automations.editor.as_mut()
+            && editor.inspected.as_deref() == Some(id)
+        {
+            editor.fields = fields_of(&editor.draft, id);
         }
     }
 
