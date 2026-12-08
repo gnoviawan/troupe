@@ -141,3 +141,10 @@ fn switch_toasts_say_what_the_choice_did() {
     );
     assert_eq!(chat_switch_toast(ChatSwitch::Lost, None).map(|t| t.0), Some(ToastLevel::Info));
 }
+
+#[test]
+fn non_ascii_timestamps_return_none_without_panicking() {
+    assert_eq!(chrono_like_parse("2026-11-29T12:00:0é"), None);
+    assert_eq!(chrono_like_parse("aé0-11-29T12:00:00Z"), None);
+    assert_eq!(chrono_like_parse("2026-11-29T12:00:00+é0:00"), None);
+}

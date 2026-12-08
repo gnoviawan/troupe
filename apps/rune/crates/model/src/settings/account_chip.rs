@@ -215,6 +215,9 @@ pub(crate) fn iso_ms(text: Option<&str>) -> Option<f64> {
 
 /// A minimal ISO-8601 (`YYYY-MM-DDTHH:MM:SS[.fff](Z|±HH:MM)`) parse to epoch ms.
 fn chrono_like_parse(text: &str) -> Option<f64> {
+    if !text.is_ascii() {
+        return None;
+    }
     let b = text.as_bytes();
     if b.len() < 19 || b[4] != b'-' || b[7] != b'-' || !(b[10] == b'T' || b[10] == b' ') {
         return None;

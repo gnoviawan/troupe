@@ -32,3 +32,14 @@ fn links_classify_as_files_urls_or_fragments() {
     assert_eq!(classify("https://reactrouter.com/x"), LinkTarget::Url("https://reactrouter.com/x".into()));
     assert_eq!(classify("#usage"), LinkTarget::Fragment("usage".into()));
 }
+
+#[test]
+fn non_ascii_after_leading_letter_or_backslash_does_not_panic() {
+    assert_eq!(classify("aé.md"), LinkTarget::File("aé.md".into()));
+    assert_eq!(classify("a🚀/app.rs#L7"), LinkTarget::File("a🚀/app.rs:7".into()));
+    assert_eq!(found("open a🚀/app.rs and a—/not_a_path"), ["a🚀/app.rs"]);
+    assert_eq!(
+        link_file_paths(r"escaped \é and \🚀 before a🚀/app.rs"),
+        r"escaped \é and \🚀 before [a🚀/app.rs](termul-file:a🚀/app.rs)"
+    );
+}
