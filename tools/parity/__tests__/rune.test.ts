@@ -72,6 +72,8 @@ test('the Rune shell surfaces exist and run; every other surface waits on a name
   expect(drawer && runePending(drawer)).toBeUndefined()
   const files = SURFACES.find((s) => s.id === 'phone.files')
   expect(files && runePending(files)?.unit).toBe('R8')
+  const hostSwitcher = SURFACES.find((s) => s.id === 'remote.host-switcher')
+  expect(hostSwitcher && runePending(hostSwitcher)).toBeUndefined()
 })
 
 test('serveRuneClient serves the build and forwards the rest, upgrades included, to the server', async () => {
