@@ -82,7 +82,28 @@ fn a_terminal_url_follows_open_links_in_and_does_not_ask() {
 }
 
 #[test]
+fn the_troupe_browser_menu_is_desktop_only() {
+    let mut rt = runtime_at((1280.0, 800.0));
+    rt.update(|s, _| {
+        s.open_link_menu(
+            "https://example.com/a",
+            rune::PointerPress { x: 10.0, y: 10.0 },
+        );
+    });
+    if crate::link_open::troupe_browser_here() {
+        assert!(rt.state.link_menu.is_some(), "the desktop app offers the menu");
+        return;
+    }
+    assert!(rt.state.link_menu.is_none(), "the web client has no Troupe browser menu");
+    assert!(!rt.state.open_in_troupe_browser("https://example.com/a"));
+    assert!(rt.state.browser.session.tabs.is_empty());
+}
+
+#[test]
 fn open_in_troupe_browser_puts_the_url_on_a_new_tab() {
+    if !crate::link_open::troupe_browser_here() {
+        return;
+    }
     let mut s = loaded();
     assert!(s.open_in_troupe_browser("https://example.com/a"));
     let url = s

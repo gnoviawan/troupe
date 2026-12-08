@@ -172,7 +172,12 @@ impl State {
     }
 
     /// A right-click on an http(s) link, or on text that is exactly one URL.
+    /// The desktop app offers a Troupe browser tab. The web client has none
+    /// (`canOpenInTroupeBrowser` is the Tauri app).
     pub(crate) fn open_link_menu(&mut self, url: &str, at: PointerPress) {
+        if !troupe_browser_here() {
+            return;
+        }
         let Some(url) = browsable_url(url) else {
             return;
         };
@@ -219,6 +224,9 @@ impl State {
 
     /// Open `url` in a new Troupe browser tab. False, with a toast, when no pane can hold it.
     pub(crate) fn open_in_troupe_browser(&mut self, url: &str) -> bool {
+        if !troupe_browser_here() {
+            return false;
+        }
         let Some(url) = browsable_url(url).or_else(|| is_web_page(url).then(|| url.to_owned()))
         else {
             return false;
