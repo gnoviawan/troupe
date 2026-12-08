@@ -109,10 +109,18 @@ impl State {
     /// About opened: the web client reads the server's answers each time, as the page mounts.
     pub(crate) fn about_opened(&mut self) {
         self.load_tunnel();
-        self.device_trust_about_opened();
         // A save in flight keeps its form: a reload would reset the guard against a second save.
         let w = &self.first_run.wizard;
-        if !crate::settings_about::is_web(self) || w.applied.is_some() || w.submitting || matches!(self.about.load, Load::Loading) {
+        let reload = crate::settings_about::is_web(self) && w.applied.is_none() && !w.submitting;
+        if reload {
+            // React remounts `ServerSection` with no config: the cached one may be stale (remote
+            // writes turned off elsewhere), so device trust waits for this visit's reply before
+            // the Connect another device card mints.
+            self.about.config = None;
+            self.about.clear_connect_link();
+        }
+        self.device_trust_about_opened();
+        if !reload || matches!(self.about.load, Load::Loading) {
             return;
         }
         self.load_server_config();

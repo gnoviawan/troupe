@@ -1409,7 +1409,85 @@ fn late_server_config_after_settings_closed_mints_nothing_and_reopening_about_mi
         true
     });
     settle(&mut rt);
+    assert_eq!(calls_of(&rt, WsRequestType::PairingCreate).len(), pairs, "nothing mints before this visit's config");
+    server_config(&mut rt, true);
     assert_eq!(calls_of(&rt, WsRequestType::PairingCreate).len(), pairs + 1, "a fresh request, not the old error");
+    assert_eq!(rt.state.device_trust.pairing.status, model::device_trust::PairingStatus::Loading);
+}
+
+#[test]
+fn reopening_about_waits_for_the_fresh_server_config_before_minting() {
+    let mut rt = standalone_web_about(true);
+    let (_, payload) = last_call_of(&rt, WsRequestType::PairingCreate).expect("the card mints");
+    assert_eq!(payload, json!({ "access": "full-control" }));
+    pairing_ready(&mut rt, "first-secret");
+    rt.update_if(|s, _| {
+        s.close_settings();
+        true
+    });
+    settle(&mut rt);
+    let pairs = calls_of(&rt, WsRequestType::PairingCreate).len();
+
+    // Remote writes turned off elsewhere; About reopens with the cached config still saying on.
+    rt.update_if(|s, _| {
+        s.open_settings(Some("about"));
+        true
+    });
+    settle(&mut rt);
+    assert!(rt.state.about.config.is_none(), "the cached config is dropped on remount");
+    assert!(!rt.state.device_trust.pairing_open, "no card before the fresh config");
+    assert!(!shows(&rt, "Connect another device"));
+    assert_eq!(calls_of(&rt, WsRequestType::PairingCreate).len(), pairs, "nothing mints from the stale config");
+    let config_requests = rt
+        .state
+        .about
+        .sent
+        .iter()
+        .filter(|(tag, _)| matches!(tag, crate::settings_server::AboutFetch::ServerConfig))
+        .count();
+    assert_eq!(config_requests, 2, "reopening About requests /server/config again");
+
+    server_config(&mut rt, false);
+    let creates = calls_of(&rt, WsRequestType::PairingCreate);
+    assert_eq!(creates.len(), pairs + 1, "one code, minted after the reply");
+    assert!(
+        creates[pairs..].iter().all(|(_, p)| *p == json!({ "access": "view-only" })),
+        "no Full control code is ever requested after the reopen"
+    );
+}
+
+#[test]
+fn leaving_about_for_another_settings_page_stops_the_expiry_remint_and_returning_mints_fresh() {
+    let mut rt = standalone_web_about(true);
+    pairing_ready(&mut rt, "about-secret");
+    assert!(rt.state.device_trust.pairing_open);
+    rt.update_if(|s, _| {
+        s.pick_page(crate::settings_view::Window::App, "preferences");
+        true
+    });
+    settle(&mut rt);
+    assert!(!rt.state.device_trust.pairing_open, "the panel unmounts with About");
+    assert!(rt.state.device_trust.qr.is_none());
+    let pairs = calls_of(&rt, WsRequestType::PairingCreate).len();
+
+    // Past expiry, still in Settings on another page: no replacement code.
+    rt.update_if(|s, tx| {
+        s.device_trust.now_ms_override = Some(1_700_000_000_000 + 130_000);
+        s.device_trust_tick(130.0, tx);
+        true
+    });
+    settle(&mut rt);
+    assert_eq!(calls_of(&rt, WsRequestType::PairingCreate).len(), pairs, "no re-mint while About is hidden");
+
+    // Back to About: a fresh code once this visit's config arrives.
+    rt.update_if(|s, _| {
+        s.pick_page(crate::settings_view::Window::App, "about");
+        true
+    });
+    settle(&mut rt);
+    assert_eq!(calls_of(&rt, WsRequestType::PairingCreate).len(), pairs);
+    server_config(&mut rt, true);
+    assert_eq!(calls_of(&rt, WsRequestType::PairingCreate).len(), pairs + 1, "returning to About mints afresh");
     assert_eq!(rt.state.device_trust.pairing.status, model::device_trust::PairingStatus::Loading);
 }
 

@@ -324,6 +324,14 @@ impl State {
         self.device_trust_reconcile_with(true);
     }
 
+    /// Settings moved from About to another page: About's sections unmount (React hides them),
+    /// so the pairing panel stops its expiry re-mint; returning to About mints afresh.
+    pub(crate) fn device_trust_left_about(&mut self) {
+        self.device_trust_unmount_pairing();
+        self.device_trust.revoke_target = None;
+        self.close(REVOKE_CONFIRM);
+    }
+
     /// Settings closed: stop background pairing regeneration and close revoke confirm.
     pub(crate) fn device_trust_close_settings(&mut self) {
         self.device_trust_unmount_pairing();

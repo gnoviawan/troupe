@@ -100,6 +100,9 @@ impl State {
         log::info!("[settings] page {id}");
         match w {
             Window::App => {
+                if self.settings_ui.page == Some("about") && id != "about" {
+                    self.device_trust_left_about();
+                }
                 self.settings_ui.page = Some(id);
                 self.stop_recording();
                 self.settings_page_opened();
@@ -121,6 +124,9 @@ impl State {
     /// `openApp(page)`: the window on `page` (old ids follow their alias), else the first page.
     pub fn open_settings(&mut self, page: Option<&str>) {
         let id = page.map(pages::resolve_app_page);
+        if self.settings_ui.page == Some("about") && id != Some("about") && self.overlays.is_open(APP) {
+            self.device_trust_left_about();
+        }
         self.settings_ui.page = id.and_then(|id| APP_PAGES.iter().find(|p| p.id == id)).map(|p| p.id);
         self.settings_ui.search = TextEdit::new("");
         self.settings_ui.target = None;
