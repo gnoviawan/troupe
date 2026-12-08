@@ -1,0 +1,347 @@
+//! Onboarding's "Check your agents" step (`onboarding/AgentsStep.tsx` and `AgentSetupRow.tsx`):
+//! every agent in the host catalog with what it still needs, the one action that moves it
+//! toward ready (Install, Sign in, Get Node.js or uv, How to install), "Check again", and the
+//! short list behind "Show all N agents". The rules are `model::setup::agents`; this module
+//! reads the catalog and the account lists, runs the actions and draws the step.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use model::selector::SupportedEntry;
+use model::settings::accounts::{Provider, Readiness};
+use model::settings::project_accounts::default_account;
+use model::setup::agents::{self as rules, Action, SignIn, Tone};
+use rune::{El, Tx, col, icon, row, text};
+use serde_json::{Value, json};
+use theme::Tokens;
+use troupe_protocol::ws::{WsError, WsRequestType};
+use ui::overlay::ToastKind;
+use ui::settings::{StatusTone, status_word};
+use ui::type_::sans;
+use ui::{Button, ButtonSize, ButtonVariant};
+
+use crate::State;
+use crate::first_run_view::{back, frame, touch};
+use crate::settings_accounts::Target;
+use crate::settings_agents::AgentsCall;
+use crate::sync::Pending;
+
+/// The step's own state: the catalog read it waits on, the toggle, and each row's run.
+#[derive(Default)]
+pub struct AgentsStep {
+    /// A catalog read from this step is out (`checking`).
+    pub checking: bool,
+    pub show_all: bool,
+    /// Rows running an install, by agent id, with the word they show meanwhile.
+    pub busy: BTreeMap<String, String>,
+    /// Rows whose "How to install" guide is open, by agent id.
+    pub guides: BTreeSet<String>,
+}
+
+fn glyph(name: &str) -> &'static rune::Icon {
+    theme::icons::named(name).unwrap_or(&theme::icons::X)
+}
+
+/// The provider whose default account a row's sign-in reads (`useProviderSignIn`).
+fn provider_of(agent_id: &str) -> Option<Provider> {
+    match agent_id {
+        "claude-acp" => Some(Provider::Claude),
+        "codex-acp" => Some(Provider::Codex),
+        "antigravity-acp" => Some(Provider::Antigravity),
+        _ => None,
+    }
+}
+
+impl State {
+    /// The step opened: a fresh catalog and every account list.
+    pub(crate) fn onboarding_agents_opened(&mut self) {
+        self.onboarding_check_agents();
+    }
+
+    /// "Check again" (`recheck` and `signIn.reload`).
+    pub(crate) fn onboarding_check_agents(&mut self) {
+        self.refresh_acp_catalog();
+        self.first_run.agents_step.checking = self.composer.selector.acp_catalog_asked;
+        for p in Provider::ALL {
+            let unread = self.account_group(p).snapshot.is_none();
+            self.account_group_mut(p).loading = unread;
+            self.accounts_reload(p);
+        }
+    }
+
+    /// The catalog read answered.
+    pub(crate) fn onboarding_catalog_settled(&mut self) {
+        self.first_run.agents_step.checking = false;
+    }
+
+    /// The step's rows: the host catalog over the saved configs.
+    pub(crate) fn onboarding_entries(&self) -> Vec<SupportedEntry> {
+        self.agent_entries()
+    }
+
+    /// `signIn.of`: a list still loading is Checking; a failed list or one with no default
+    /// account says nothing, so the row stays Ready.
+    fn onboarding_sign_in(&self, agent_id: &str) -> Option<SignIn> {
+        let group = self.account_group(provider_of(agent_id)?);
+        if group.loading && group.snapshot.is_none() {
+            return Some(SignIn::Checking);
+        }
+        if group.error.is_some() {
+            return None;
+        }
+        let account = default_account(group.snapshot.as_ref()?)?;
+        Some(match Readiness::of(account, None) {
+            Readiness::Ready => SignIn::Ready,
+            Readiness::SignedOut => SignIn::SignedOut,
+            Readiness::Unconfirmed => SignIn::Unconfirmed,
+        })
+    }
+
+    /// `signIn.providerOf`: the default account a row's Sign in acts on.
+    fn onboarding_account(&self, agent_id: &str) -> Option<Target> {
+        let provider = provider_of(agent_id)?;
+        let account = default_account(self.account_group(provider).snapshot.as_ref()?)?;
+        let id = account.get("id").and_then(Value::as_str)?.to_owned();
+        let name = account.get("name").and_then(Value::as_str).unwrap_or_default().to_owned();
+        Some(Target { provider, id, name })
+    }
+
+    fn onboarding_status(&self, entry: &SupportedEntry) -> rules::Status {
+        rules::status(entry, self.onboarding_sign_in(&entry.id))
+    }
+
+    /// A row's action.
+    fn onboarding_act(&mut self, agent_id: &str, act: Action, tx: &mut Tx) {
+        match act {
+            Action::Install => {
+                if self.first_run.agents_step.busy.contains_key(agent_id) {
+                    return;
+                }
+                self.first_run.agents_step.busy.insert(agent_id.to_owned(), "Installing…".to_owned());
+                self.command(WsRequestType::InstallAcpAgent, json!({ "agentId": agent_id }), Pending::Agents(AgentsCall::Onboarding(agent_id.to_owned())));
+            }
+            Action::SignIn => {
+                if let Some(target) = self.onboarding_account(agent_id) {
+                    self.accounts_sign_in(target);
+                }
+            }
+            Action::GetRuntime(runtime) => {
+                if tx.open_url(runtime.help_url()).is_err() {
+                    log::warn!("[onboarding] Could not open the {} download page", runtime.name());
+                }
+            }
+            Action::HowToInstall => {
+                let guides = &mut self.first_run.agents_step.guides;
+                if !guides.remove(agent_id) {
+                    guides.insert(agent_id.to_owned());
+                }
+            }
+        }
+    }
+
+    /// An install from a row answered: the catalog reads again, so the row turns ready.
+    pub(crate) fn onboarding_installed(&mut self, agent_id: &str, result: Result<Option<Value>, WsError>) {
+        self.first_run.agents_step.busy.remove(agent_id);
+        match result {
+            Ok(_) => {
+                log::info!("[onboarding] An agent installed");
+                self.onboarding_check_agents();
+            }
+            Err(e) => {
+                log::warn!("[onboarding] An agent install failed");
+                let name = self.onboarding_entries().into_iter().find(|e| e.id == agent_id).map_or_else(|| agent_id.to_owned(), |e| e.agent_name);
+                self.toasts.push(self.now, ToastKind::Error, format!("Could not install {name}: {}", e.message), None);
+            }
+        }
+    }
+}
+
+fn tone(t: Tone) -> StatusTone {
+    match t {
+        Tone::Success => StatusTone::Success,
+        Tone::Warning => StatusTone::Warning,
+        Tone::Muted => StatusTone::Muted,
+    }
+}
+
+/// `AgentSetupRow`: one pick-one option card. Only a ready agent can be chosen.
+fn agent_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, chosen: bool, phone: bool) -> El {
+    let c = &t.colors;
+    let status = s.onboarding_status(entry);
+    let busy = s.first_run.agents_step.busy.get(&entry.id);
+    let word = busy.map_or_else(|| rules::word(status), |label| rules::Word::busy(label));
+    let selectable = status == rules::Status::Ready;
+    let icon_data = ui::agent_icon::AgentIconData {
+        agent_id: Some(entry.config_id.clone()),
+        template_id: Some(entry.id.clone()),
+        name: Some(entry.agent_name.clone()),
+        icon: entry.config.as_ref().and_then(|c| c.icon.clone()),
+        definition_icon: None,
+    };
+    let tile = row().key("icon").size(32.0, 32.0).center().radius(8.0).fill(c.muted).child(crate::agent_icons::view(s, t, &icon_data, 16.0));
+    let words = col()
+        .key("words")
+        .grow(1.0)
+        .min_w(0.0)
+        .child(text(entry.agent_name.clone()).font(sans(12.0, 500.0, 16.0)).color(c.foreground).single_line().truncate())
+        .child(text(rules::detail(entry, status)).key("detail").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate());
+    let lead = row().key("lead").grow(1.0).min_w(192.0).gap(12.0).items_center().child(tile).child(words);
+    let mut end = row().key("end").gap(12.0).items_center().child(status_word(t, "status", tone(word.tone), &word.label, word.pending));
+    let has_account = s.onboarding_account(&entry.id).is_some();
+    if let Some(act) = rules::action(status, busy.is_some(), has_account) {
+        let id = entry.id.clone();
+        let variant = if matches!(act, Action::Install | Action::SignIn) { ButtonVariant::Secondary } else { ButtonVariant::Ghost };
+        let mut button = Button::new(act.label()).variant(variant).size(ButtonSize::Xs).build(t).key(format!("onboarding-agent-action-{}", entry.id));
+        if let Action::GetRuntime(_) = act {
+            button = button.child(icon(glyph("ExternalLink"), 12.0).color(c.foreground).ml(4.0));
+        }
+        if act == Action::HowToInstall {
+            button = button.label(format!("How to install {}", entry.agent_name));
+        }
+        end = end.child(touch(button.on_press_tx(move |s: &mut State, tx| s.onboarding_act(&id, act, tx)), phone));
+    }
+    let check = row().key("check").size(16.0, 16.0).center();
+    end = end.child(if chosen { check.child(icon(glyph("Check"), 14.0).color(c.foreground).label("Default")) } else { check });
+    let mut card = col()
+        .key(format!("agent-{}", entry.id))
+        .role("option")
+        .label(entry.agent_name.clone())
+        .w_full()
+        .radius(8.0)
+        .clip_rounded(8.0)
+        .fill(if chosen { c.foreground.alpha(0.03) } else { c.card })
+        .border(1.0, if chosen { c.foreground.alpha(0.12) } else { c.border })
+        .child(row().w_full().min_h(56.0).flex_wrap().px(12.0).py(10.0).gap(12.0).items_center().child(lead).child(end));
+    if s.first_run.agents_step.guides.contains(&entry.id) && status == rules::Status::ManualInstall {
+        let command = rules::manual_command(entry, s.composer.selector.acp_catalog.as_ref());
+        card = card.child(
+            text(rules::manual_guide(entry, command.as_deref()))
+                .key("guide")
+                .font(sans(12.0, 400.0, 16.0))
+                .color(c.muted_foreground)
+                .wrap()
+                .w_full()
+                .pt(12.0)
+                .pb(12.0)
+                .pr(12.0)
+                .pl(56.0)
+                .border_sides([1.0, 0.0, 0.0, 0.0], c.border.alpha(0.6)),
+        );
+    }
+    if selectable {
+        let config_id = entry.config_id.clone();
+        card = card.hover(c.foreground.alpha(0.03)).on_press(move |s: &mut State| s.first_run.agent = Some(config_id.clone()));
+    }
+    card
+}
+
+/// The step: its group of rows, then Back and Continue.
+pub(crate) fn step(s: &State, t: &'static Tokens, phone: bool) -> El {
+    let c = &t.colors;
+    let ui = &s.first_run.agents_step;
+    let entries = s.onboarding_entries();
+    let saved: Vec<String> = s.composer.agents.iter().map(|a| a.id.clone()).collect();
+    let (featured, rest) = rules::featured(&entries, &saved);
+    let ready: Vec<&SupportedEntry> = entries.iter().filter(|e| s.onboarding_status(e) == rules::Status::Ready).collect();
+    let chosen = rules::chosen(&ready, s.first_run.agent.as_deref());
+    let loading = ui.checking && entries.is_empty();
+    let check_again = Button::new("Check again")
+        .variant(ButtonVariant::Ghost)
+        .size(ButtonSize::Xs)
+        .icon(glyph("RefreshCw"))
+        .disabled(ui.checking)
+        .build(t)
+        .key("onboarding-check-again")
+        .on_press(|s: &mut State| s.onboarding_check_agents());
+    let head = row()
+        .key("head")
+        .w_full()
+        .min_h(28.0)
+        .gap(12.0)
+        .items_center()
+        .justify_between()
+        .child(text(rules::heading(loading, ready.len())).key("onboarding-agents-heading").font(sans(14.0, 500.0, 20.0)).color(c.foreground).role("heading"))
+        .child(touch(check_again, phone));
+    let body = if loading {
+        row()
+            .key("onboarding-agents-loading")
+            .w_full()
+            .min_h(56.0)
+            .px(12.0)
+            .py(10.0)
+            .gap(12.0)
+            .items_center()
+            .justify_between()
+            .radius(8.0)
+            .fill(c.card)
+            .border(1.0, c.border)
+            .child(text("Looking for agents on this computer").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground))
+            .child(status_word(t, "status", StatusTone::Muted, "Checking…", true))
+    } else {
+        let mut list = col().key("onboarding-agents-list").w_full().gap(8.0).role("listbox").label("Agents");
+        let visible = featured.iter().chain(if ui.show_all { rest.iter() } else { [].iter() });
+        for &i in visible {
+            let entry = &entries[i];
+            list = list.child(agent_row(s, t, entry, chosen.is_some_and(|c| c.config_id == entry.config_id), phone));
+        }
+        list
+    };
+    let mut content = col().w_full().gap(12.0).child(head).child(body);
+    if !rest.is_empty() {
+        let toggle = text(rules::toggle_label(ui.show_all, entries.len()))
+            .key("onboarding-show-all")
+            .role("button")
+            .font(sans(12.0, 400.0, 19.5))
+            .color(c.muted_foreground)
+            .on_press(|s: &mut State| s.first_run.agents_step.show_all = !s.first_run.agents_step.show_all);
+        content = content.child(touch(toggle, phone));
+    }
+    let mut end = row().flex_wrap().gap(8.0).items_center().justify_end();
+    if !ui.checking && chosen.is_none() {
+        end = end
+            .child(text("Install or sign in to one agent to continue").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground))
+            .child(touch(
+                Button::new("Set up later")
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Sm)
+                    .build(t)
+                    .key("onboarding-later")
+                    .on_press(|s: &mut State| {
+                        s.first_run.agent = None;
+                        log::info!("[onboarding] Agent chosen: none");
+                        s.onboarding_step(2);
+                    }),
+                phone,
+            ));
+    }
+    let next = chosen.map_or("Continue".to_owned(), |a| format!("Continue with {}", a.agent_name));
+    let chosen_id = chosen.map(|a| (a.config_id.clone(), a.id.clone()));
+    end = end.child(touch(
+        Button::new(next)
+            .size(ButtonSize::Sm)
+            .disabled(chosen.is_none())
+            .build(t)
+            .key("onboarding-continue")
+            .on_press(move |s: &mut State| {
+                if let Some((config_id, id)) = chosen_id.clone() {
+                    log::info!("[onboarding] Agent chosen: {id}");
+                    s.first_run.agent = Some(config_id);
+                    s.onboarding_step(2);
+                }
+            }),
+        phone,
+    ));
+    let footer = row().w_full().justify_between().items_center().child(back(t, 0, phone)).child(end);
+    frame(
+        t,
+        1,
+        "Check your agents",
+        "Troupe runs the coding agents you already use. Pick the one new chats start with. You can add more later.",
+        true,
+        content,
+        footer,
+    )
+}
+
+#[cfg(test)]
+#[path = "first_run_agents_tests.rs"]
+mod tests;

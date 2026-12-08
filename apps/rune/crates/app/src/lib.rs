@@ -160,6 +160,7 @@ mod git_history_tests;
 #[cfg(test)]
 mod git_tests;
 mod git_view;
+mod first_run_agents;
 mod github;
 mod github_handoff;
 mod github_handoff_pr;

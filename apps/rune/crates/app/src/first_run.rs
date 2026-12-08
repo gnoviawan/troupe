@@ -94,6 +94,8 @@ pub struct FirstRun {
     pub agent: Option<String>,
     /// The project the project step picked: one created from its new project modal.
     pub project: Option<String>,
+    /// The agents step's catalog read, toggle and row runs.
+    pub agents_step: crate::first_run_agents::AgentsStep,
     /// The projects there were when the step opened the modal; a new one becomes the pick.
     known_projects: Option<Vec<String>>,
     probes: u32,
@@ -582,6 +584,9 @@ impl State {
     pub(crate) fn onboarding_step(&mut self, step: usize) {
         self.first_run.step = step.min(setup::STEPS.len() - 1);
         log::info!("[onboarding] Step {} ({})", self.first_run.step + 1, setup::STEPS[self.first_run.step]);
+        if self.first_run.step == 1 {
+            self.onboarding_agents_opened();
+        }
     }
 
     /// The project step's two choices open the new project modal over onboarding.

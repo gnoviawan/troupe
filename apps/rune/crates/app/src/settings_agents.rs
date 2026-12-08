@@ -66,6 +66,8 @@ pub enum AgentsCall {
     /// The registry opt-in an update's click carries, by config.
     OptIn(String),
     Install(String),
+    /// An install from onboarding's agents step, by agent id.
+    Onboarding(String),
 }
 
 /// `upsertAgentConfig` for the custom-agent dialog's append-or-replace write.
@@ -148,6 +150,7 @@ impl State {
                 let step = self.agents_ui.updates.opted_in(&config_id, result);
                 self.agents_run(step);
             }
+            AgentsCall::Onboarding(agent_id) => self.onboarding_installed(&agent_id, result),
             AgentsCall::Install(config_id) => {
                 let result = result.map_err(|e| e.message);
                 let step = self.agents_ui.updates.installed(&config_id, result);
