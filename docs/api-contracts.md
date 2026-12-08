@@ -1007,6 +1007,16 @@ OAuth requests still name the project they act for, resolved through `ProjectReg
 - The web redirect URI is always `http://127.0.0.1:{port}/oauth/callback`, because authorization servers accept plain http only on loopback. When the server listens on all interfaces or on loopback, a browser on the host reaches `GET /oauth/callback` directly. A browser on another device lands on a page that does not load, and the user pastes that address into `complete`. Both paths exchange the code with the session kept from `start` (same PKCE verifier and client id). Pending flows expire after 5 minutes.
 - OAuth tokens stay keyed by server URL and are host-global (`acp/mcp_oauth.rs`): a token is the host's credential for that URL, not a project's. `status` and `disconnect` validate the project but read and delete the one URL-keyed token.
 - Automation `mcp_tool` steps read the same host list on every host. The desktop OAuth/probe commands (`acp_mcp_oauth_*`, `acp_probe_mcp_server`) read no server list and write none: they take the server URL / config only (a successful OAuth start still stores the token and a disconnect deletes it, in the host token store). `POST /mcp-servers/probe` is unchanged.
+
+#### MCP server icons (gh-2533)
+
+`POST /mcp-servers/icons` and the desktop `mcp_server_icons_resolve` command take `{servers: [{id, type?, url?, catalogName?, serverInfo?}], theme?: 'light'|'dark'}` and reply `{icons: {<id>: {dataUri, source} | null}}`, one entry per id (at most 64 servers are resolved; the rest answer `null`). `null` means no icon was found and the client shows the letter tile. `source` is `declared`, `registry`, `website`, `origin` or `domain`.
+
+- Sources, best first: the server's `serverInfo.icons` (made for `theme` first), its MCP Registry icon (`catalogName`), the favicon of `serverInfo.websiteUrl`, of the URL's host, then of the host's registrable domain from the Public Suffix List (`mcp.example.com` → `example.com`).
+- A declared `https` icon or website counts only when it is on the server's own registrable domain; a stdio server has no URL, so its declared icons count as is. A server on `localhost`, a `.local`/`.internal` name or a private address causes no network request: only an inline `data:image/…;base64` icon counts.
+- The request carries no headers, env or OAuth token, and only the URL's host is used. Icon requests send no credentials or cookies. Bytes are sniffed (PNG, JPEG, WebP, GIF, SVG; ICO for favicons); the declared type is advisory. Icons are returned as `data:` URIs.
+- Answers are cached on the host (in memory and under `mcp-catalog/server-icons/`): a found icon for 7 days, a miss for 1 day.
+- `POST /mcp-servers/probe` replies carry an optional `serverInfo: {title?, websiteUrl?, icons?}` when the server sent one in `initialize`; the client passes it back here.
 - `--project-root` (and `$TERMUL_PROJECT_ROOT`) are removed options: still parsed for one minor release with a startup warning, they only seed one in-memory project while the registry has no usable project. No flag, no seed; the onboard wizard no longer asks for a root.
 
 ### Host offline

@@ -722,6 +722,8 @@ pub(super) fn context_summary(t: &Tokens, usage: &ContextSummaryView, touch: boo
     let c = &t.colors;
     let h = if touch { 44.0 } else { 32.0 };
     row()
+        .key("selector-context-summary")
+        .help(usage.title())
         .w_full()
         .min_h(h)
         .px(12.0)

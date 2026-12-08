@@ -35,7 +35,7 @@ pub fn classify(url: &str) -> LinkTarget {
         let rest = rest.strip_prefix("localhost").unwrap_or(rest);
         return LinkTarget::File(percent_decode(rest));
     }
-    let drive = url.len() > 2 && url.as_bytes()[0].is_ascii_alphabetic() && &url[1..2] == ":";
+    let drive = url.len() > 2 && url.as_bytes()[0].is_ascii_alphabetic() && url.as_bytes()[1] == b':';
     if !drive && has_scheme(url) {
         return LinkTarget::Url(url.to_owned());
     }
@@ -272,7 +272,8 @@ fn link_line(line: &str, out: &mut String) {
     let mut i = 0;
     while i < bytes.len() {
         let skip = match bytes[i] {
-            b'\\' => Some((i + 2).min(bytes.len())),
+            // The escape covers the whole next character, which may be wider than a byte.
+            b'\\' => Some(line[i + 1..].chars().next().map_or(bytes.len(), |c| i + 1 + c.len_utf8())),
             b'`' => {
                 let n = bytes[i..].iter().take_while(|&&b| b == b'`').count();
                 let ticks = &line[i..i + n];

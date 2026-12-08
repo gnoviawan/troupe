@@ -176,7 +176,7 @@ fn lenses() -> Lenses<S> {
             acp::step(&mut s.acp, e, &mut acp::Env { now: 0.0, ids: &mut NoIds, server_history: true });
         },
         stop_subagent: |s: &mut S, session, id| s.stopped.push((session, id)),
-        open_file: |_: &mut S, _, _| {},
+        open_file: |_: &mut S, _, _, _| {},
         agent_glyph: |_, t, _, _, _, size| crate::agent_icon::bot(t, size),
         session_glyph: |_, t, _, size| crate::agent_icon::bot(t, size),
         edit_message: |_: &mut S, _, _, _| {},

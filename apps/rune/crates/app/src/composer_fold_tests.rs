@@ -73,6 +73,10 @@ fn type_text(rt: &mut Runtime<State>, text: &str, t: &mut f64) {
 #[test]
 fn a_docked_chat_composer_rests_on_one_line_and_opens_on_focus() {
     let mut rt = crate::composer_accounts_tests::claude_chat();
+    rt.update_if(|s, _| {
+        crate::tests::with_history(s, "chat-1");
+        true
+    });
     let mut t = 10.0;
     tick(&mut rt, &mut t);
     assert!(one_line(&rt), "at rest the field sits on the toolbar's line: {:?}", rows(&rt));

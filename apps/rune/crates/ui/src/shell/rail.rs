@@ -116,15 +116,15 @@ pub fn project_badge(t: &Tokens, name: &str, color: &str) -> El {
 }
 
 /// A project row: `lead` (the 16 px project icon, or its chats chevron) and name, then
-/// `trailing` (the row's actions). The collapsed rail shows the lead alone, on the keycap
-/// surface when `active`. A press on the picked worktree's branch runs `on_branch` (the
+/// `trailing` (the row's actions). The collapsed rail shows the lead alone, plain whether or
+/// not it is `active`. A press on the picked worktree's branch runs `on_branch` (the
 /// worktree switcher).
 #[allow(clippy::too_many_arguments)]
 pub fn project_row<S: 'static>(
     t: &Tokens,
     name: &str,
     lead: El,
-    active: bool,
+    _active: bool,
     collapsed: bool,
     trailing: Option<El>,
     worktree: Option<&str>,
@@ -148,11 +148,8 @@ pub fn project_row<S: 'static>(
     }
     let e = row_shell(t, &format!("Project: {name}"), collapsed, false).child(badge);
     if collapsed {
-        return if active {
-            e.fill(c.row_hover)
-        } else {
-            e
-        };
+        // `ProjectIconItem`: the open project is plain on the collapsed rail too (Paper 1BU1).
+        return e;
     }
     let e = match worktree {
         // `RailWorktreeBranch`: the name keeps its width, the branch takes what is left.
@@ -234,6 +231,19 @@ pub fn rail_header(t: &Tokens, collapsed: bool, toggle: Option<El>) -> El {
             .child(row().mr(16.0).child(toggle)),
         _ => header.child(el().grow(1.0).h_full().window_drag()),
     }
+}
+
+/// `RailSectionDivider`: on the collapsed rail a section header becomes a 40 px row, 12 px of
+/// it on top, holding a 20x1 `border` line centred on the icon column.
+pub fn section_divider(t: &Tokens) -> El {
+    row()
+        .key("rail-section-divider")
+        .w_full()
+        .h(40.0)
+        .pt(12.0)
+        .center()
+        .a11y_hidden()
+        .child(el().key("rail-section-divider-line").w(20.0).h(1.0).fill(t.colors.border))
 }
 
 /// A rail section title (Projects, Quick chats) in 12 px medium muted ink, with its action

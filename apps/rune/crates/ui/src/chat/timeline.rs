@@ -127,6 +127,49 @@ pub fn turn_text(messages: &[ChatMessage], turn: &[usize]) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("\n\n"))
 }
 
+fn tool_ids(tools: &[Object]) -> std::collections::HashSet<&str> {
+    tools.iter().map(tool_id).collect()
+}
+
+/// Whether the timeline leaves `tool` out: a restored summary, a plan tool, a child of a call
+/// it holds (shown in its parent), or the agent's `subagent_start` whose run has its own card.
+fn hidden_tool(tool: &Object, ids: &std::collections::HashSet<&str>) -> bool {
+    tool.get("restoredSummary") == Some(&Value::Bool(true))
+        || model::acp::is_plan_tool(tool)
+        || str_field(tool, "parentToolCallId").is_some_and(|p| ids.contains(p))
+        || super::tool_results::subagent_start_run_id(tool).is_some_and(|run| ids.contains(super::tool_results::subagent_dispatch_id(&run).as_str()))
+}
+
+/// Whether `tools` alone give the timeline a row: any call it does not leave out shows in its
+/// turn's activity.
+pub fn has_visible_tool(tools: &[Object]) -> bool {
+    let ids = tool_ids(tools);
+    tools.iter().any(|tool| !hidden_tool(tool, &ids))
+}
+
+/// Whether `messages` alone give the timeline a row, without building it: a user prompt, a
+/// thought, or an agent message with text or media always shows (as its bubble, as its turn's
+/// final text, or inside the turn's activity).
+pub fn has_visible_message(messages: &[ChatMessage]) -> bool {
+    messages.iter().any(|m| match m.role {
+        Role::User | Role::Thought => true,
+        Role::Agent => has_substantive_text(m) || has_media(m),
+    })
+}
+
+/// Whether an idle session's timeline has no row, mostly without building it: a visible
+/// message, a kept tool call or a switch always makes one. Only a streaming message (a live
+/// tail keeps its row only at the end of its turn) needs the full build to tell.
+pub fn idle_rows_empty(messages: &[ChatMessage], tools: &[Object], switches: &[Value]) -> bool {
+    if !switches.is_empty() || has_visible_message(messages) || has_visible_tool(tools) {
+        return false;
+    }
+    if messages.iter().any(|m| m.streaming) {
+        return rows(messages, tools, switches, false).is_empty();
+    }
+    true
+}
+
 fn has_substantive_text(message: &ChatMessage) -> bool {
     message.blocks.iter().any(|b| {
         b.get("type").and_then(Value::as_str) == Some("text")
@@ -173,22 +216,14 @@ fn build(messages: &[ChatMessage], tools: &[Object], switches: &[Value]) -> Vec<
         ts: f64,
         order: usize,
     }
-    let ids: std::collections::HashSet<&str> = tools.iter().map(tool_id).collect();
+    let ids = tool_ids(tools);
     let mut stamped: Vec<Stamped> = messages
         .iter()
         .enumerate()
         .map(|(i, m)| Stamped { entry: Entry::Message(i), seq: m.seq, ts: m.timestamp, order: i })
         .collect();
     for (i, tool) in tools.iter().enumerate() {
-        if tool.get("restoredSummary") == Some(&Value::Bool(true)) || model::acp::is_plan_tool(tool) {
-            continue;
-        }
-        if str_field(tool, "parentToolCallId").is_some_and(|p| ids.contains(p)) {
-            continue;
-        }
-        // The agent's `subagent_start` call and the host's card for the run it launched are one
-        // sub-agent: the card stands for both.
-        if super::tool_results::subagent_start_run_id(tool).is_some_and(|run| ids.contains(super::tool_results::subagent_dispatch_id(&run).as_str())) {
+        if hidden_tool(tool, &ids) {
             continue;
         }
         stamped.push(Stamped {

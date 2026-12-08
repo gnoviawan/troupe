@@ -153,14 +153,14 @@ fn the_subagent_panel_stops_a_running_subagent_through_the_host() {
     assert!(present(&rt, "subagent-row-termul-subagent:child-explore"), "the dispatch shows as a subagent row");
     tap(&mut rt, "subagent-row-termul-subagent:child-explore");
     assert!(present(&rt, "subagent-panel-termul-subagent:child-explore"), "the row opens the panel");
-    tap(&mut rt, "subagent-stop-termul-subagent:child-explore");
+    tap(&mut rt, "subagent-stop-chat-1");
     assert_eq!(
         sent(&rt.state, WsRequestType::StopSubagent),
         [json!({ "agentId": "agent-1", "rootSessionId": "chat-1", "subagentId": "child-explore" })]
     );
     assert!(rt.state.chat.reader.is_stopping("child-explore"));
     ask(&mut rt, dispatch("idle", Some("cancelled")));
-    assert!(!present(&rt, "subagent-stop-termul-subagent:child-explore"), "a stopped subagent offers no Stop");
+    assert!(!present(&rt, "subagent-stop-chat-1"), "a stopped subagent offers no Stop");
 }
 
 /// A key the app's own handler gets (no field has focus while a question shows).

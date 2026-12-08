@@ -44,25 +44,18 @@ pub(super) const CELL_ROW: char = '\u{f0002}';
 fn rendered_text_with_cell_breaks(raw: &str, cell_break: Option<char>) -> Rendered {
     let src = agent_prose(raw, false);
     let mut out = Out { cell_sep: if cell_break.is_some() { CELL_SPLIT } else { '\t' }, row_mark: cell_break.map(|_| CELL_ROW), ..Out::default() };
-    let mut depth = 0usize;
-    let (mut top_blocks, mut code_blocks, mut in_code, mut in_image, mut in_cell) = (0usize, 0usize, 0usize, 0usize, 0usize);
+    let (mut code_blocks, mut in_code, mut in_image, mut in_cell) = (0usize, 0usize, 0usize, 0usize);
     let mut outside_code = false;
     let options = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS;
     for event in Parser::new_ext(&src, options) {
         match event {
             Event::Start(tag) => {
-                if depth == 0 {
-                    top_blocks += 1;
-                }
-                depth += 1;
                 match tag {
                     Tag::Paragraph => out.block(2),
                     Tag::CodeBlock(_) => {
                         out.block(1);
                         in_code += 1;
-                        if depth == 1 {
-                            code_blocks += 1;
-                        }
+                        code_blocks += 1;
                     }
                     Tag::TableCell => {
                         in_cell += 1;
@@ -74,7 +67,6 @@ fn rendered_text_with_cell_breaks(raw: &str, cell_break: Option<char>) -> Render
                 }
             }
             Event::End(tag) => {
-                depth = depth.saturating_sub(1);
                 match tag {
                     TagEnd::Paragraph => out.block(2),
                     TagEnd::CodeBlock => {
@@ -102,7 +94,9 @@ fn rendered_text_with_cell_breaks(raw: &str, cell_break: Option<char>) -> Render
         }
     }
     let text = out.text.trim().to_owned();
-    let is_code = !text.is_empty() && top_blocks == 1 && code_blocks == 1 && !outside_code;
+    // `messageExcerpt`: the only code block's text is the whole bubble's, wherever it sits
+    // (a quote or list around it adds no text).
+    let is_code = !text.is_empty() && code_blocks == 1 && !outside_code;
     Rendered { text, is_code }
 }
 

@@ -31,6 +31,7 @@ use crate::mcp_catalog::{
     McpCatalogSearchRequest, McpCatalogStatus, PlanReply, PlanRequest,
 };
 use crate::link_preview::LinkPreview;
+use crate::mcp_server_icon::{McpServerIconsReply, McpServerIconsRequest};
 use crate::project_icon::ProjectIcon;
 use crate::skills::files::SkillFileEntry;
 use crate::skills::{AgentSkillContent, AgentSkillSummary};
@@ -405,6 +406,10 @@ pub static ROUTES: &[ApiRoute] = &[
     ApiRoute::post("/mcp-servers/probe", Tag::McpServers, "Connect to an MCP server and list its tools")
         .json::<McpServerConfig>()
         .ipc::<ProbeResult>(),
+    ApiRoute::post("/mcp-servers/icons", Tag::McpServers, "Resolve icons for MCP servers")
+        .json::<McpServerIconsRequest>()
+        .ipc::<McpServerIconsReply>()
+        .describe("Takes each server's type, URL, catalog name and probed `serverInfo`; never its headers or env. Fetches only public https addresses, without credentials. Icons are `data:` URIs; `null` means none was found."),
     ApiRoute::post("/mcp-servers/oauth/start", Tag::McpServers, "Start an MCP OAuth flow")
         .json::<OAuthStartRequest>()
         .ipc::<OAuthStartResponse>(),

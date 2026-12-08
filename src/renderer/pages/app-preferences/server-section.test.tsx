@@ -11,13 +11,22 @@ import type { ServerSetupAnswers } from '@shared/types/server-setup.types'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { api, tauriRef, remotePolicyRef, retryServerRemotePolicyMock } = vi.hoisted(() => ({
-  api: { getServerConfig: vi.fn(), validate: vi.fn(), applyServerConfig: vi.fn() },
-  tauriRef: { current: false },
-  remotePolicyRef: {
-    current: 'unrestricted' as 'unrestricted' | 'view-only' | 'off' | 'unresolved'
-  },
-  retryServerRemotePolicyMock: vi.fn()
+const { api, tauriRef, remotePolicyRef, retryServerRemotePolicyMock, createPairingMock } =
+  vi.hoisted(() => ({
+    api: { getServerConfig: vi.fn(), validate: vi.fn(), applyServerConfig: vi.fn() },
+    tauriRef: { current: false },
+    remotePolicyRef: {
+      current: 'unrestricted' as 'unrestricted' | 'view-only' | 'off' | 'unresolved'
+    },
+    retryServerRemotePolicyMock: vi.fn(),
+    createPairingMock: vi.fn()
+  }))
+
+vi.mock('@/lib/acp-transport', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/acp-transport')>()),
+  getAcpTransport: () => ({
+    createPairing: (access: string) => createPairingMock(access)
+  })
 }))
 
 vi.mock('@/lib/tauri-runtime', () => ({
@@ -62,6 +71,10 @@ beforeEach(() => {
     success: true,
     data: { config: CONFIG, lanHost: '192.168.1.42' }
   })
+  createPairingMock.mockResolvedValue({
+    url: 'http://192.168.1.42:8080/#pair=code-1&host=h1&key=k1',
+    expiresAt: Date.now() + 120_000
+  })
   api.validate.mockResolvedValue({ success: true, data: { ok: true, fieldErrors: {} } })
   api.applyServerConfig.mockResolvedValue({
     success: true,
@@ -93,8 +106,10 @@ describe('ServerSection', () => {
     // The public-bind config surfaces the remote-writes question.
     expect(screen.getByRole('switch', { name: 'Let other devices make changes' })).toBeChecked()
     expect(screen.getByText('Connect another device')).toBeInTheDocument()
-    expect(screen.getByTestId('server-qr').getAttribute('data-value')).toBe(
-      'http://192.168.1.42:8080/'
+    await waitFor(() =>
+      expect(screen.getByTestId('server-qr').getAttribute('data-value')).toBe(
+        'http://192.168.1.42:8080/#pair=code-1&host=h1&key=k1'
+      )
     )
   })
 
@@ -116,7 +131,7 @@ describe('ServerSection', () => {
     ).toBeGreaterThan(0)
     expect(screen.getByRole('switch', { name: 'Let other devices make changes' })).toBeDisabled()
     expect(screen.getByRole('switch', { name: 'Let other devices make changes' })).not.toBeChecked()
-    expect(screen.getByRole('button', { name: 'Copy server link' })).toBeEnabled()
+    expect(await screen.findByRole('button', { name: 'Copy server link' })).toBeEnabled()
   })
 
   it('renders disabled remote controls with the exact off administrator text', async () => {
@@ -166,31 +181,30 @@ it.each([
   if (copy) expect(screen.getAllByText(copy).length).toBeGreaterThan(0)
 })
 
-it('shares the auxiliary Named token on a fresh host-local mount', async () => {
+it('renders the pairing URL from pairing.create when a Named tunnel is active', async () => {
   remotePolicyRef.current = 'unrestricted'
   api.getServerConfig.mockResolvedValue({ success: true, data: { config: CONFIG } })
-  window.sessionStorage.setItem('troupe.hostLocalToken', 'host-proof')
+  createPairingMock.mockResolvedValue({
+    url: 'https://troupe.example.com/#pair=named-pair-code&host=h1&key=k1',
+    expiresAt: Date.now() + 120_000
+  })
   const writeText = vi.fn().mockResolvedValue(undefined)
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (url: string) => ({
+    vi.fn(async () => ({
       ok: true,
       json: async () => ({
         success: true,
-        data: url.endsWith('/share')
-          ? {
-              tunnel: 'https://troupe.example.com#token=auxiliary-token'
-            }
-          : {
-              tunnelMode: {
-                mode: 'named',
-                tunnelId: 'abc',
-                credentialsFile: '/host/c.json',
-                hostname: 'troupe.example.com'
-              },
-              tunnel: 'https://troupe.example.com'
-            }
+        data: {
+          tunnelMode: {
+            mode: 'named',
+            tunnelId: 'abc',
+            credentialsFile: '/host/c.json',
+            hostname: 'troupe.example.com'
+          },
+          tunnel: 'https://troupe.example.com'
+        }
       })
     }))
   )
@@ -198,12 +212,14 @@ it('shares the auxiliary Named token on a fresh host-local mount', async () => {
   await waitFor(() =>
     expect(screen.getByTestId('server-qr')).toHaveAttribute(
       'data-value',
-      'https://troupe.example.com#token=auxiliary-token'
+      'https://troupe.example.com/#pair=named-pair-code&host=h1&key=k1'
     )
   )
   fireEvent.click(screen.getByRole('button', { name: /Copy.*link/i }))
   await waitFor(() =>
-    expect(writeText).toHaveBeenCalledWith('https://troupe.example.com#token=auxiliary-token')
+    expect(writeText).toHaveBeenCalledWith(
+      'https://troupe.example.com/#pair=named-pair-code&host=h1&key=k1'
+    )
   )
   window.sessionStorage.clear()
   vi.unstubAllGlobals()

@@ -82,7 +82,19 @@ mod chat_restore;
 mod chat_restore_tests;
 #[cfg(test)]
 mod chat_lifecycle_tests;
+mod chat_start;
+mod chat_start_pick;
+#[cfg(test)]
+mod chat_start_pick_tests;
+#[cfg(test)]
+mod chat_start_tests;
 mod chat_view;
+mod subagent_panel_view;
+#[cfg(test)]
+mod subagent_panel_tests;
+mod composer_canvas;
+#[cfg(test)]
+mod composer_canvas_tests;
 mod chat_status_rail;
 mod chat_strips;
 #[cfg(test)]
@@ -141,20 +153,28 @@ mod first_run;
 mod first_run_view;
 #[cfg(test)]
 mod first_run_tests;
+mod phone_editors;
 mod phone_files;
 mod phone_recents;
+mod phone_terminal_sheet;
 mod phone_terminals;
 #[cfg(test)]
 mod explorer_host_tests;
 #[cfg(test)]
 mod editor_host_tests;
 mod git;
+mod git_change_list;
+#[cfg(test)]
+mod git_change_list_tests;
 mod git_diff;
 #[cfg(test)]
 mod git_diff_tests;
 mod git_generate;
 mod git_history;
 mod git_history_view;
+mod git_history_keys;
+#[cfg(test)]
+mod git_history_keys_tests;
 #[cfg(test)]
 mod git_history_tests;
 #[cfg(test)]
@@ -253,6 +273,7 @@ mod settings_about;
 #[cfg(test)]
 mod settings_about_tests;
 mod settings_server;
+mod settings_search;
 mod settings_tunnel;
 mod settings_shortcuts;
 mod updater;
@@ -724,6 +745,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= mention_search_changed;
     state.custom_agent_icon_tick();
     state.subagents_tick();
+    state.sync_subagent_sheet();
     state.approval_guard_tick(tx.window_visible());
     state.agent_auth_tick(tx);
     changed |= state.chat_tick(tx);
@@ -754,6 +776,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= consent_armed;
     state.editors.now = editor_host::epoch_ms();
     state.sync_drafts(now);
+    state.drop_unshown_launcher_reads();
     let next_saved_draft = state.composer_drafts_tick();
     state.sync_editors();
     let next_explorer = state.sync_explorer();
@@ -767,6 +790,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_accounts = state.accounts_tick(now);
     let next_chips = state.account_chips_tick(now);
     let next_limits = state.limits_tick(now);
+    let (target_ended, next_target) = state.settings_target_tick(now);
+    changed |= target_ended;
     let (clock_changed, next_clock) = state.subagent_clock_tick(now, tx.window_visible());
     changed |= clock_changed;
     let next_compact = state.compact_tick(now);
@@ -786,6 +811,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_suggestion = state.suggestions_tick(now);
     changed |= state.chat_route_tick();
     let next_preview = state.automation_editor_tick(now);
+    changed |= state.terminal_sheet_tick();
     let (canvas_changed, next_canvas) = state.pump_canvases(tx);
     changed |= canvas_changed;
     changed |= state.pump_browsers(tx);
@@ -829,6 +855,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_accounts,
         next_chips,
         next_limits,
+        next_target,
         next_clock,
         next_compact,
         next_launch_hold,

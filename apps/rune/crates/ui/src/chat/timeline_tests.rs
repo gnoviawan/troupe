@@ -138,3 +138,51 @@ fn the_agents_subagent_start_call_folds_into_the_host_card_for_its_run() {
     let RowKind::Activity(a) = &out[1].kind else { panic!("{:?}", out[1]) };
     assert_eq!(a.items, [Item::Tool(1), Item::Tool(2), Item::Tool(3), Item::Tool(4)]);
 }
+
+/// The emptiness shortcut agrees with the full build: a user prompt, a thought, or an agent
+/// reply with text always makes a row; an agent message with no text alone does not count.
+#[test]
+fn a_visible_message_always_makes_a_row() {
+    let cases: Vec<(Vec<ChatMessage>, bool)> = vec![
+        (vec![message("u", "user", "hi", 1.0, 1.0)], true),
+        (vec![message("a", "agent", "Fixed it.", 1.0, 1.0)], true),
+        (vec![message("t", "thought", "thinking", 1.0, 1.0)], true),
+        (vec![message("e", "agent", "", 1.0, 1.0)], false),
+    ];
+    for (messages, visible) in cases {
+        assert_eq!(super::timeline::has_visible_message(&messages), visible, "{messages:?}");
+        if visible {
+            assert!(!rows(&messages, &[], &[], false).is_empty(), "the full build agrees: {messages:?}");
+        }
+    }
+}
+
+/// The idle emptiness check agrees with the full build: a visible tool makes a row, a
+/// plan-tool-only chat shows none, an empty agent message shows none, a streaming empty tail
+/// keeps its row, and a streaming empty message followed by another empty one does not.
+#[test]
+fn the_idle_emptiness_check_agrees_with_the_full_build() {
+    let plan: Object = serde_json::from_value(json!({ "toolCallId": "p", "title": "plan", "status": "completed", "seq": 1.0, "timestamp": 1.0, "planTool": true })).unwrap();
+    let read = tool("r", 1.0, 1.0, "completed");
+    let empty = |id: &str, seq: f64| message(id, "agent", "", seq, seq);
+    let live = |id: &str, seq: f64| {
+        let mut m = empty(id, seq);
+        m.streaming = true;
+        m
+    };
+    let cases: Vec<(Vec<ChatMessage>, Vec<Object>)> = vec![
+        (vec![], vec![read]),
+        (vec![], vec![plan.clone()]),
+        (vec![empty("e", 1.0)], vec![plan]),
+        (vec![live("l", 1.0)], vec![]),
+        (vec![live("l", 1.0), empty("e", 2.0)], vec![]),
+        (vec![message("u", "user", "hi", 1.0, 1.0)], vec![]),
+    ];
+    for (messages, tools) in cases {
+        assert_eq!(
+            super::timeline::idle_rows_empty(&messages, &tools, &[]),
+            rows(&messages, &tools, &[], false).is_empty(),
+            "{messages:?} {tools:?}"
+        );
+    }
+}
