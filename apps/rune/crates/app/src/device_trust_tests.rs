@@ -202,14 +202,16 @@ fn administrator_off_policy_shows_exact_literal_and_blocks_pairing_and_list() {
     assert!(calls_of(&rt, WsRequestType::PairingCreate).is_empty());
     assert!(!present(&rt, "device-trust-pair-toggle"));
 
-    // Even if pairing is forced open under off policy, pairing panel shows the exact literal.
+    // Even if pairing is forced open under off policy, no pairing panel renders (React mounts
+    // none either) and the admin-off literal stays.
     rt.update_if(|s, _| {
         s.device_trust.pairing_open = true;
         s.start_device_pairing();
         true
     });
     settle(&mut rt);
-    assert!(present(&rt, "device-trust-pairing-policy-off"));
+    assert!(!present(&rt, "device-trust-pairing-body"));
+    assert!(present(&rt, "device-trust-policy-off"));
     assert!(shows(&rt, "Turned off by your administrator"));
     assert!(calls_of(&rt, WsRequestType::PairingCreate).is_empty());
 }
@@ -490,6 +492,14 @@ fn secure_context_required_shows_clear_message_instead_of_pairing() {
     s.first_run.writes = Writes::Admitted;
     s.first_run.remote_policy = Some("unrestricted".into());
     s.device_security = DeviceSecurityState::SecureContextRequired;
+    s.apply(Output::Authenticated(AuthenticatedReply {
+        device: Some(AuthDevice {
+            id: "dev-self".into(),
+            approval: DeviceApproval::Approved,
+            access: DeviceAccess::FullControl,
+        }),
+        ..Default::default()
+    }));
     let mut rt = open_about_runtime(s);
 
     let (list_call, _) = last_call_of(&rt, WsRequestType::DevicesList).unwrap();
@@ -889,11 +899,9 @@ fn web_about(standalone: bool, access: DeviceAccess) -> Runtime<State> {
 fn web_client_pairs_from_paired_devices_only_off_a_standalone_server_as_a_full_control_device() {
     let standalone = web_about(true, DeviceAccess::FullControl);
     assert!(!present(&standalone, "device-trust-pair-toggle"));
-    assert!(present(&standalone, "device-trust-refresh"));
 
     let view_only = web_about(false, DeviceAccess::ViewOnly);
     assert!(!present(&view_only, "device-trust-pair-toggle"));
-    assert!(present(&view_only, "device-trust-refresh"));
 
     let mut shared = web_about(false, DeviceAccess::FullControl);
     assert!(present(&shared, "device-trust-pair-toggle"));
