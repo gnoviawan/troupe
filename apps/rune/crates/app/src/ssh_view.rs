@@ -124,6 +124,7 @@ pub fn workspace(s: &State, t: &'static Tokens, caption: f32) -> El {
 fn tab_chip(t: &Tokens, id: &str, label: &str, active: bool, status: Option<rune::Color>, closable: bool) -> El {
     let c = &t.colors;
     let tab = id.to_owned();
+    let close_tab = id.to_owned();
     let mut chip = row()
         .key(format!("ssh-tab-{id}"))
         .role("tab")
@@ -134,7 +135,16 @@ fn tab_chip(t: &Tokens, id: &str, label: &str, active: bool, status: Option<rune
         .items_center()
         .radius(6.0)
         .hover(c.row_hover)
-        .on_press(move |s: &mut State| s.ssh.model.set_active_tab(&tab));
+        .focusable(closable)
+        .on_press(move |s: &mut State| s.ssh.model.set_active_tab(&tab))
+        .on_key(move |s: &mut State, key, _tx| {
+            // React's session tab: Delete asks to close the focused tab.
+            if closable && key.key == rune::Key::Delete && key.mods == rune::Mods::default() {
+                s.ssh_request_close(&close_tab);
+                return true;
+            }
+            false
+        });
     if active {
         chip = chip.fill(c.secondary);
     }

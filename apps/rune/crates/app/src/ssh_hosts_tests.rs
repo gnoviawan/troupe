@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::WsRequestType;
 
 use crate::State;
-use crate::ssh::{DELETE_HOST, EDITOR, HOST_MENU};
+use crate::ssh::{CLOSE_SESSION, DELETE_HOST, EDITOR, HOST_MENU};
 use crate::tests::{present, read_reply, runtime_with, showing_alpha, tap};
 
 fn profile(id: &str, group: Option<&str>, tags: &[&str], favorite: bool) -> model::ssh::Profile {
@@ -265,6 +265,27 @@ fn arrow_keys_move_between_the_visible_hosts() {
     assert_eq!(focused(&mut rt).as_deref(), Some("ssh-connect-bastion"));
     press(&mut rt, Key::Up);
     assert_eq!(focused(&mut rt).as_deref(), Some("ssh-host-search"));
+}
+
+#[test]
+fn delete_on_a_focused_session_tab_asks_to_close_it() {
+    let mut rt = hosts_workspace(library());
+    rt.update(|s, _| {
+        s.ssh_connect("web");
+        // A live shell asks before it ends. A tab that is still connecting closes at once.
+        let tab = s.ssh.model.active_tab.clone();
+        s.ssh.model.sessions.iter_mut().find(|session| session.id == tab).expect("session").status = model::ssh::Status::Connected;
+    });
+    rt.frame(0.016);
+    let tab = rt.state.ssh.model.active_tab.clone();
+    let key = format!("ssh-tab-{tab}");
+    rt.update(move |_, tx| {
+        tx.focus(key, true);
+    });
+    rt.frame(0.016);
+    press(&mut rt, Key::Delete);
+    assert!(rt.state.overlays.is_open(CLOSE_SESSION), "a connected tab asks before it closes");
+    assert_eq!(rt.state.ssh.model.pending_close.as_deref(), Some(tab.as_str()));
 }
 
 #[test]
