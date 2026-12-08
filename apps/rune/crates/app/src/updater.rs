@@ -23,6 +23,8 @@ pub struct UpdaterHooks {
     pub download: fn(),
     /// Switches to the downloaded version: quits and starts it.
     pub install: fn(&mut State, &mut Tx),
+    /// Drops a download from the channel the user just left, so it cannot be installed.
+    pub abandon: fn(),
 }
 
 static HOOKS: OnceLock<UpdaterHooks> = OnceLock::new();
@@ -48,8 +50,18 @@ impl State {
             return;
         }
         self.set_setting(updater::CHANNEL_KEY, json!(channel.value()));
-        if channel == Channel::Off && matches!(self.updater.phase, Phase::Available { .. } | Phase::Failed { .. }) {
+        // A build found on the previous channel must not stay installable.
+        if let Some(hooks) = hooks() {
+            (hooks.abandon)();
+        }
+        self.updater.found = None;
+        if !matches!(self.updater.phase, Phase::Idle) {
             self.updater.phase = Phase::Idle;
+        }
+        log::info!("[updater] channel changed to {}", channel.value());
+        // Don't check stays a channel. Automatic checks off keeps the new channel for a manual check.
+        if self.automatic_checks_on() {
+            self.updater_check(false);
         }
     }
 

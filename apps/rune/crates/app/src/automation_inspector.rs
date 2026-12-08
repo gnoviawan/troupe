@@ -178,6 +178,7 @@ fn inspected_id(s: &State) -> String {
 }
 
 pub(crate) fn inspector(
+    s: &State,
     t: &'static Tokens,
     ed: &EditorUi,
     phone: bool,
@@ -340,6 +341,12 @@ pub(crate) fn inspector(
                     },
                 ))
                 .child(field(t, "URL", &f.a, "automation-field-a", lens_a))
+                .child(crate::automation_templates::url_suggestions(
+                    t,
+                    &ed.draft.doc.graph,
+                    id,
+                    &f.a,
+                ))
                 .child(field(
                     t,
                     "Allowed hosts",
@@ -351,7 +358,13 @@ pub(crate) fn inspector(
             NodeSpec::Agent { .. } => body
                 .child(field(t, "Agent", &f.a, "automation-field-a", lens_a))
                 .child(field(t, "Model", &f.c, "automation-field-c", lens_c))
-                .child(area(t, "Prompt", &f.b, "automation-field-b", lens_b)),
+                .child(area(t, "Prompt", &f.b, "automation-field-b", lens_b))
+                .child(crate::automation_templates::prompt_help(
+                    t,
+                    &ed.draft.doc.graph,
+                    id,
+                    &f.b,
+                )),
             NodeSpec::Condition { op, .. } => body
                 .child(field(t, "Left", &f.a, "automation-field-a", lens_a))
                 .child(choices(
@@ -418,7 +431,26 @@ pub(crate) fn inspector(
                 .color(c.muted_foreground),
             ),
         };
-        body = crate::automation_step_fields::after_kind(t, &ed.step, ed.saving, &node.spec, body);
+        let schema = match &node.spec {
+            NodeSpec::McpTool {
+                server_id, tool, ..
+            } => crate::automation_step_fields::tool_input_schema(
+                &s.chat.acp.mcp_tools,
+                server_id,
+                tool,
+            ),
+            _ => None,
+        };
+        body = crate::automation_step_fields::after_kind(
+            t,
+            &ed.step,
+            ed.saving,
+            &node.spec,
+            schema.as_ref(),
+            layer,
+            ed,
+            body,
+        );
         body = body.child(
             Button::new("Apply")
                 .variant(ButtonVariant::Outline)
@@ -433,7 +465,23 @@ pub(crate) fn inspector(
             body,
         )
     };
-    if !issues.is_empty() {
+    if issues.is_empty() {
+        let issue_name = if id == TRIGGER {
+            "Trigger".to_owned()
+        } else {
+            ed.draft
+                .doc
+                .graph
+                .node(id)
+                .map(|node| node.label.clone())
+                .unwrap_or_default()
+        };
+        body = body.child(
+            text(format!("No issues on {issue_name}."))
+                .font(TEXT_XS)
+                .color(c.muted_foreground),
+        );
+    } else {
         body = body.children(
             issues
                 .into_iter()

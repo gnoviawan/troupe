@@ -95,6 +95,8 @@ pub enum Fetch {
     ProjectIcon { project: String, path: String },
     /// `GET /health` while a socket is host-offline.
     HostHealth,
+    /// `POST /mcp-servers/icons`, tagged with the server-list fingerprint it was asked for.
+    McpIcons(String),
 }
 
 /// `/health` is bare JSON. [`client::http::parse_body`] rejects it as "not a Troupe body".
