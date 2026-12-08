@@ -84,6 +84,7 @@ impl State {
         ui.target = project.map(str::to_owned);
         ui.page = page.and_then(|id| ui::settings::pages::PROJECT_PAGES.iter().find(|p| p.id == id)).map(|p| p.id);
         self.settings_ui.search = TextEdit::new("");
+        self.settings_ui.target = None;
         // Directly, without `forget`: keep an open terminal rename as the drawer does on blur.
         self.drawer_end_rename(true);
         self.close_drawer_raw();

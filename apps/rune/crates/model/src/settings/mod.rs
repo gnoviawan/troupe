@@ -26,6 +26,8 @@ pub mod profiles;
 pub mod project_accounts;
 pub mod project;
 pub mod routes;
+pub mod search;
+pub mod search_index;
 pub mod subagents;
 pub mod troupe_mcp;
 

@@ -107,6 +107,38 @@ fn the_context_ring_shows_once_the_conversation_uses_the_window() {
     assert!(present(&rt, "composer-chat-chat-1-context-card"), "the ring opens the context card");
 }
 
+/// `ContextUsageIndicator`: a meaningful reported cost adds "Reported cost" to the card, and the
+/// selector's Context row names it in its hover text (`ContextSummary`).
+#[test]
+fn the_context_card_shows_the_reported_cost() {
+    let mut rt = chat_with_options();
+    let usage = |used: f64, amount: f64| {
+        json!({ "_onUsageUpdate": { "agentId": "agent-1", "sessionId": "chat-1", "used": used, "size": 200000.0,
+            "cost": { "amount": amount, "currency": "USD" } } })
+    };
+    rt.update_if(|s, _| {
+        s.acp_step(serde_json::from_value(json!({ "_onUserPrompt": [{ "agentId": "agent-1", "sessionId": "chat-1", "turnId": "t1", "blocks": [{ "type": "text", "text": "hi" }] }, 3] })).expect("prompt"));
+        s.acp_step(serde_json::from_value(usage(18000.0, 0.0)).expect("usage"));
+        s.acp_step(serde_json::from_value(usage(66000.0, 0.0)).expect("usage"));
+        true
+    });
+    rt.frame(0.2);
+    tap(&mut rt, "composer-chat-chat-1-context");
+    assert!(present(&rt, "composer-chat-chat-1-context-card"));
+    assert!(!present(&rt, "composer-chat-chat-1-context-cost"), "a zero cost is not shown");
+    rt.update_if(|s, _| {
+        s.acp_step(serde_json::from_value(usage(70000.0, 0.4215)).expect("usage"));
+        true
+    });
+    rt.frame(0.2);
+    assert!(present(&rt, "composer-chat-chat-1-context-cost"), "a reported cost shows under the card");
+    let texts: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect();
+    assert!(texts.iter().any(|t| t == "Reported cost"));
+    assert!(texts.iter().any(|t| t == "$0.4215"), "formatted as Intl en-US with up to 4 digits: {texts:?}");
+    let summary = rt.state.usage_view(&crate::composer::Host::Chat("chat-1".into())).expect("usage").summary();
+    assert_eq!(summary.title(), "Context window: 200K tokens. 130K remaining. Reported cost: $0.4215.");
+}
+
 #[test]
 fn picks_merge_into_the_saved_record_like_the_web_client() {
     let saved = json!({ "modelId": "a", "configValues": { "effort": "low", "speed": "fast" }, "modelValues": { "a": { "effort": "low" }, "b": { "effort": "high" } } });

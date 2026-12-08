@@ -613,7 +613,8 @@ fn phone_launcher_overlay(s: &State, t: &'static Tokens, project: &model::projec
         .key(format!("agent-launcher-close-{pane}"))
         .pin(None, Some(8.0), Some(8.0), None)
         .on_press(|s: &mut State| {
-            s.workspace.hide_launcher();
+            // As Escape does: the Sends the launcher left waiting go with it.
+            s.hide_workspace_launcher();
         });
     col()
         .key(ui::workspace::launcher_key(&pane))

@@ -100,6 +100,8 @@ mod setup_error_tests;
 mod spawn_env;
 mod splice;
 pub mod subagent;
+#[cfg(test)]
+mod subagent_tests;
 pub mod subagent_update;
 #[cfg(test)]
 mod subagent_update_tests;

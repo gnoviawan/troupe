@@ -6,7 +6,7 @@
 
 use std::rc::Rc;
 
-use rune::{Color, Drag, El, LineCap, MagnifyEvent, Phase, Shape, Tx, WheelEvent, canvas, el};
+use rune::{Color, Drag, El, LineCap, MagnifyEvent, Phase, Shape, Tx, WheelEvent, canvas, el, row};
 
 use crate::camera::Camera;
 use crate::edge;
@@ -16,6 +16,8 @@ const DRAG_THRESHOLD: f32 = 3.0;
 pub const HANDLE: f32 = 10.0;
 /// The square that selects an edge, over its middle.
 const WIRE_HIT: f32 = 16.0;
+/// The room an inline "+" takes (`size-5` on an edge, 18 px on a port).
+const INSERT: f32 = 20.0;
 /// Room the edge drawing keeps around its curves, for the stroke.
 const INK_PAD: f32 = 4.0;
 
@@ -26,6 +28,28 @@ pub type OnEvent<S> = fn(&mut S, FlowEvent, &mut Tx);
 pub enum Selection {
     Card(String),
     Wire(String),
+    /// The cards a box drawn with the Select tool held whole.
+    Cards(Vec<String>),
+}
+
+impl Selection {
+    /// Whether the card `id` is selected, alone or in a box.
+    pub fn has_card(&self, id: &str) -> bool {
+        match self {
+            Selection::Card(card) => card == id,
+            Selection::Cards(cards) => cards.iter().any(|c| c == id),
+            Selection::Wire(_) => false,
+        }
+    }
+}
+
+/// What a background drag does in edit mode on a desktop (`FlowToolbar`'s `Tool`): Select
+/// draws a box that selects cards, Pan moves the camera.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tool {
+    #[default]
+    Select,
+    Pan,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -45,6 +69,11 @@ enum Gesture {
         start: [f32; 2],
         end: [f32; 2],
     },
+    /// A selection box, corners in canvas points.
+    Marquee {
+        start: [f32; 2],
+        end: [f32; 2],
+    },
 }
 
 #[derive(Debug, Default)]
@@ -56,6 +85,11 @@ pub struct FlowState {
     pub size: [f32; 2],
     /// The first view is placed (`Camera::start`); later layouts keep the camera.
     pub started: bool,
+    pub tool: Tool,
+    /// The box the cards cover at the last layout, for Fit to view.
+    pub content: Option<[f32; 4]>,
+    /// The edge under the pointer, which offers its insert button.
+    pub hovered: Option<String>,
 }
 
 impl FlowState {
@@ -74,6 +108,33 @@ impl FlowState {
             _ => None,
         }
     }
+
+    /// The selection box being drawn, `[x, y, w, h]` in canvas points.
+    pub fn marquee(&self) -> Option<[f32; 4]> {
+        match self.gesture {
+            Gesture::Marquee { start, end } => Some(span(start, end)),
+            _ => None,
+        }
+    }
+
+    /// Drops an edge being drawn (Escape); true when there was one.
+    pub fn cancel_connect(&mut self) -> bool {
+        let drawing = matches!(self.gesture, Gesture::Connect { .. });
+        if drawing {
+            self.gesture = Gesture::Idle;
+        }
+        drawing
+    }
+}
+
+/// The box between two corners.
+fn span(a: [f32; 2], b: [f32; 2]) -> [f32; 4] {
+    [
+        a[0].min(b[0]),
+        a[1].min(b[1]),
+        (a[0] - b[0]).abs(),
+        (a[1] - b[1]).abs(),
+    ]
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -99,6 +160,9 @@ pub struct OutPort {
     pub color: Color,
     /// Drawn right of the handle (an `error` port's name).
     pub label: Option<El>,
+    /// The "+" an open output offers in edit mode (`CardNodeView`), drawn right of the
+    /// handle behind a short stub.
+    pub add: Option<El>,
 }
 
 pub struct Card {
@@ -123,6 +187,9 @@ pub struct Wire {
     pub dash: Option<[f32; 2]>,
     /// Drawn over the curve's middle.
     pub label: Option<El>,
+    /// The "+" that inserts a step (`PortEdgeView`), given the curve's middle in canvas points
+    /// and drawn there in place of the label while the edge is hovered or selected.
+    pub insert: Option<Box<dyn FnOnce([f32; 2]) -> El>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -132,6 +199,26 @@ pub struct Look {
     pub handle_border: Color,
     /// The edge being drawn.
     pub preview: Color,
+    /// The stub between an open output and its "+" (`bg-field-border`).
+    pub stub: Color,
+}
+
+/// React Flow's selection box colour, rgb(0, 89, 220) (`--xy-selection-background-color`).
+fn marquee_tint() -> Color {
+    let linear = |byte: f32| {
+        let c = byte / 255.0;
+        if c <= 0.040_45 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    Color {
+        r: linear(0.0),
+        g: linear(89.0),
+        b: linear(220.0),
+        a: 1.0,
+    }
 }
 
 pub struct Canvas<S> {
@@ -141,6 +228,7 @@ pub struct Canvas<S> {
     look: Look,
     editable: bool,
     wheel_pans: bool,
+    marquee: bool,
     readable: f32,
     cards: Vec<Card>,
     wires: Vec<Wire>,
@@ -164,6 +252,7 @@ impl<S: 'static> Canvas<S> {
             look,
             editable: false,
             wheel_pans: false,
+            marquee: false,
             readable: 0.75,
             cards: Vec::new(),
             wires: Vec::new(),
@@ -180,6 +269,13 @@ impl<S: 'static> Canvas<S> {
     /// takes a pinch or Ctrl + wheel).
     pub fn wheel_pans(mut self, on: bool) -> Self {
         self.wheel_pans = on;
+        self
+    }
+
+    /// With the Select tool, a background drag draws a selection box (`selectionOnDrag`, the
+    /// desktop editor); otherwise it pans.
+    pub fn marquee(mut self, on: bool) -> Self {
+        self.marquee = on;
         self
     }
 
@@ -207,10 +303,12 @@ impl<S: 'static> Canvas<S> {
             look,
             editable,
             wheel_pans,
+            marquee,
             readable,
             cards,
             wires,
         } = self;
+        let boxes = editable && marquee && state.tool == Tool::Select;
         let moving = state.moving().map(|(id, by)| (id.to_owned(), by));
         let place = |card: &Card| match &moving {
             Some((id, by)) if *id == card.id => [card.at[0] + by[0], card.at[1] + by[1]],
@@ -255,7 +353,9 @@ impl<S: 'static> Canvas<S> {
                 dash: wire.dash,
             });
             let mid = edge::midpoint(&curve);
-            if let Some(label) = wire.label {
+            let offer = editable && (selected || state.hovered.as_deref() == Some(&wire.key));
+            let insert = wire.insert.filter(|_| offer).map(|f| f(mid));
+            if let Some(label) = wire.label.filter(|_| insert.is_none()) {
                 overlays.push(
                     el().absolute(mid[0] - 60.0, mid[1] - 10.0)
                         .size(120.0, 20.0)
@@ -264,16 +364,40 @@ impl<S: 'static> Canvas<S> {
                         .a11y_hidden(),
                 );
             }
-            let id = wire.key.clone();
-            overlays.push(
-                el().key(format!("{key}-wire-{}", wire.key))
-                    .absolute(mid[0] - WIRE_HIT / 2.0, mid[1] - WIRE_HIT / 2.0)
-                    .size(WIRE_HIT, WIRE_HIT)
-                    .label(format!("Edge {}", wire.key))
-                    .on_press_tx(move |s: &mut S, tx| {
-                        select(s, lens, on, Some(Selection::Wire(id.clone())), tx)
-                    }),
-            );
+            let (id, hover) = (wire.key.clone(), wire.key.clone());
+            let mut hit = el()
+                .key(format!("{key}-wire-{}", wire.key))
+                .absolute(mid[0] - WIRE_HIT / 2.0, mid[1] - WIRE_HIT / 2.0)
+                .size(WIRE_HIT, WIRE_HIT)
+                .label(format!("Edge {}", wire.key))
+                .on_press_tx(move |s: &mut S, tx| {
+                    select(s, lens, on, Some(Selection::Wire(id.clone())), tx)
+                });
+            if editable {
+                hit = hit.on_hover_change(move |s: &mut S, on: bool, _| {
+                    let st = lens(s);
+                    if on {
+                        st.hovered = Some(hover.clone());
+                    } else if st.hovered.as_deref() == Some(&hover) {
+                        st.hovered = None;
+                    }
+                });
+            }
+            overlays.push(hit);
+            if let Some(insert) = insert {
+                let hover = wire.key.clone();
+                overlays.push(
+                    el().absolute(mid[0] - INSERT / 2.0, mid[1] - INSERT / 2.0)
+                        .size(INSERT, INSERT)
+                        .center()
+                        .on_hover_change(move |s: &mut S, on: bool, _| {
+                            if on {
+                                lens(s).hovered = Some(hover.clone());
+                            }
+                        })
+                        .child(insert),
+                );
+            }
         }
         if let Gesture::Connect { start, end, .. } = &state.gesture {
             curves.push(Stroke {
@@ -312,7 +436,16 @@ impl<S: 'static> Canvas<S> {
                     });
                 }
                 node = node.child(dot);
-                if let Some(label) = port.label {
+                if let Some(add) = port.add.filter(|_| editable) {
+                    node = node.child(
+                        row()
+                            .absolute(w + 5.0, port.y - INSERT / 2.0)
+                            .h(INSERT)
+                            .items_center()
+                            .child(el().size(12.0, 1.0).fill(look.stub).a11y_hidden())
+                            .child(add),
+                    );
+                } else if let Some(label) = port.label {
                     node = node.child(
                         el().absolute(w + HANDLE / 2.0 + 3.0, port.y - 8.0)
                             .h(16.0)
@@ -329,6 +462,17 @@ impl<S: 'static> Canvas<S> {
             world.push(node);
         }
         world.extend(overlays);
+        if let Some([x, y, w, h]) = state.marquee() {
+            let tint = marquee_tint();
+            world.push(
+                el().key(format!("{key}-marquee"))
+                    .absolute(x, y)
+                    .size(w, h)
+                    .fill(tint.alpha(0.08))
+                    .border(1.0, tint.alpha(0.8))
+                    .a11y_hidden(),
+            );
+        }
 
         let content = bounds(&rects);
         let anchor_y = rects.first().map_or(0.0, |(_, r)| r[1] + r[3] / 2.0);
@@ -349,6 +493,7 @@ impl<S: 'static> Canvas<S> {
             .on_layout(move |s: &mut S, r: [f32; 4]| {
                 let st = lens(s);
                 st.size = [r[2], r[3]];
+                st.content = content;
                 if !st.started && r[2] > 0.0 && r[3] > 0.0 {
                     if let Some(content) = content {
                         st.camera.start(content, anchor_y, st.size, readable);
@@ -356,7 +501,13 @@ impl<S: 'static> Canvas<S> {
                     st.started = true;
                 }
             })
-            .on_drag(move |s: &mut S, d: &mut Drag, tx| pan(s, lens, on, d, tx))
+            .on_drag(move |s: &mut S, d: &mut Drag, tx| {
+                if boxes {
+                    select_box(s, lens, on, d, tx, &rects);
+                } else {
+                    pan(s, lens, on, d, tx);
+                }
+            })
             .on_wheel(move |s: &mut S, e: WheelEvent, tx| {
                 let camera = &lens(s).camera;
                 if e.mods.ctrl || e.mods.cmd {
@@ -455,6 +606,54 @@ fn ink(strokes: &[Stroke]) -> Option<El> {
             .size(b[2] - b[0] + 2.0 * INK_PAD, b[3] - b[1] + 2.0 * INK_PAD)
             .a11y_hidden(),
     )
+}
+
+/// The Select tool's box: drawn from the press, it selects the cards it holds whole
+/// (`SelectionMode.Full`); a press that does not travel clears the selection.
+fn select_box<S>(
+    s: &mut S,
+    lens: Lens<S>,
+    on: OnEvent<S>,
+    d: &mut Drag,
+    tx: &mut Tx,
+    rects: &[(String, [f32; 4])],
+) {
+    let st = lens(s);
+    let start = st.camera.to_canvas([d.start_x, d.start_y]);
+    match d.phase {
+        Phase::Down => st.gesture = Gesture::Marquee { start, end: start },
+        Phase::Move => {
+            if let Gesture::Marquee { end, .. } = &mut st.gesture {
+                *end = st.camera.to_canvas([d.start_x + d.dx, d.start_y + d.dy]);
+            }
+        }
+        Phase::Up => {
+            let gesture = std::mem::take(&mut st.gesture);
+            if d.cancelled() {
+                return;
+            }
+            let Gesture::Marquee { start, end } = gesture else {
+                return;
+            };
+            if !travelled(d) {
+                select(s, lens, on, None, tx);
+                return;
+            }
+            let [x, y, w, h] = span(start, end);
+            let held: Vec<String> = rects
+                .iter()
+                .filter(|(_, r)| {
+                    r[0] >= x && r[1] >= y && r[0] + r[2] <= x + w && r[1] + r[3] <= y + h
+                })
+                .map(|(id, _)| id.clone())
+                .collect();
+            let selection = match held.len() {
+                0 => None,
+                _ => Some(Selection::Cards(held)),
+            };
+            select(s, lens, on, selection, tx);
+        }
+    }
 }
 
 fn travelled(d: &Drag) -> bool {

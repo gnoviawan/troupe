@@ -563,7 +563,7 @@ fn a_launched_chat_keeps_naming_its_own_agent() {
         project_id: "p-a".into(),
         pane: None,
         spawn: serde_json::Value::Null,
-        worktree_progress: None, worktree: None, handoff: None,
+        worktree_progress: None, worktree: None, handoff: None, replaces: None,
         cwd: "/w".into(),
         config_id: "cfg-b".into(),
         send: ui::composer::Send::Text { text: "go".into() },
@@ -665,7 +665,7 @@ fn launching_in_alpha(s: &mut crate::State) {
         project_id: "p-a".into(),
         pane: None,
         spawn: serde_json::Value::Null,
-        worktree_progress: None, worktree: None, handoff: None,
+        worktree_progress: None, worktree: None, handoff: None, replaces: None,
         cwd: "/w/alpha".into(),
         config_id: "cfg".into(),
         send: ui::composer::Send::Text { text: "go".into() },
@@ -746,6 +746,8 @@ fn the_launcher_composer_flies_down_into_the_new_chat() {
     let (launcher, _) = rt.presented("composer-launcher-p-a-tray").expect("the launcher's composer shows");
     rt.update_if(|s, _| {
         s.install_new_chat("chat-1", "agent-1");
+        // A launched chat carries its first prompt, so it opens on its transcript.
+        crate::tests::with_history(s, "chat-1");
         s.composer.morphed.insert("chat-1".into(), "p-a".into());
         s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
         true

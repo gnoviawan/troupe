@@ -70,7 +70,27 @@ export const SETTINGS: Surface[] = [
     area: 'settings',
     title: 'App preferences: Preferences',
     source: { overlay: ['components/settings/SettingsWindow.tsx'] },
-    steps: [DASHBOARD, PREFERENCES]
+    steps: [
+      DASHBOARD,
+      PREFERENCES,
+      // The rail's search: results with their count, then the empty state.
+      step(
+        'c-search',
+        [click(css('input[aria-label="Search settings"]')), type('scrollback')],
+        see('1 result', 'Scrollback')
+      ),
+      // The result opens Terminal with its closed Advanced card open and the row marked.
+      step(
+        'd-search-open',
+        [click(css('nav button:has-text("Scrollback")'))],
+        see('Lines kept in terminal history. More lines use more memory. Applies to new terminals.')
+      ),
+      step(
+        'e-search-empty',
+        [click(css('input[aria-label="Search settings"]')), type('zzqx')],
+        see('No settings match "scrollbackzzqx".')
+      )
+    ]
   },
   pref(
     'preferences',
@@ -92,7 +112,32 @@ export const SETTINGS: Surface[] = [
   ]),
   pref('browser', 'Browser', "Browser rules aren't available on this host."),
   pref('troupe-mcp', 'Troupe MCP', 'Let other AI apps use Troupe'),
-  pref('shortcuts', 'Keyboard shortcuts', 'Reset all'),
+  {
+    ...pref('shortcuts', 'Keyboard shortcuts', 'Reset all'),
+    steps: [
+      ...pref('shortcuts', 'Keyboard shortcuts', 'Reset all').steps,
+      step(
+        'd-filter-empty',
+        [click(css('input[aria-label="Filter shortcuts"]')), type('zzqx')],
+        see('No shortcuts match "zzqx".')
+      ),
+      step(
+        'e-filter-cleared',
+        [click(css('button:has-text("Clear filter")'))],
+        see('Show or hide projects')
+      ),
+      // F2 belongs to Rename file: the row holds it under a conflict notice.
+      step(
+        'f-conflict',
+        [click(css('[aria-label="Record Show or hide projects shortcut"]')), press('F2')],
+        see(
+          'Conflicts with "Rename file". Both commands keep these keys if you use it anyway.',
+          'Use anyway'
+        )
+      ),
+      step('g-use-anyway', [click(css('button:has-text("Use anyway")'))], see('Default'))
+    ]
+  },
   // Run this scenario with TROUPE_REMOTE_POLICY=off and =view-only; the
   // seeded server inherits the policy and both clients must paint its literal notice.
   pref(
