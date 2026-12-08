@@ -97,6 +97,7 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
         // Onboarding's project step opens the new project modal over its screen.
         crate::rail_forms::build(s, t, phone, window.1, layer);
         crate::new_project_view::build_picker(s, t, phone, window.1, layer);
+        toaster(s, t, layer);
         return root.child(banded(screen, caption));
     }
     if let Route::NotFound(path) = &s.route {
@@ -143,6 +144,13 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     s.sync_browser_panes(cx, phone);
     // Above every overlay, under the toasts (`ComuConsentCardHost`, z-60).
     crate::consent_host::corner(s, t, phone, window, overlay, layer);
+    toaster(s, t, layer);
+    root
+}
+
+/// The toasts, above every overlay. Like React's `<Toaster />`, which `App.tsx` mounts outside
+/// the setup gate and the router, they draw over the first-run screens too.
+fn toaster(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     layer.push(
         row()
             .key("toaster-layer")
@@ -161,7 +169,6 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
                 },
             )),
     );
-    root
 }
 
 fn workspace(s: &mut State) -> &mut ui::workspace::Workspace {

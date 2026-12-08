@@ -141,6 +141,9 @@ fn install_runs_on_the_host_and_reads_the_catalog_again() {
     assert!(rt.state.first_run.agents_step.busy.is_empty());
     assert!(present(&rt, "onboarding-agent-action-codex-acp"), "Install comes back after a failure");
     assert!(rt.state.toasts.visible().iter().any(|t| t.title == "Could not install Codex: disk full"));
+    // `App.tsx` mounts the Toaster outside the router, so the toast draws over onboarding.
+    assert!(present(&rt, "toaster"), "the toaster draws over the onboarding screen");
+    assert!(shows(&rt, "Could not install Codex: disk full"));
 }
 
 #[test]
