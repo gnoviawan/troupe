@@ -1,11 +1,38 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { _resetNotificationEventDedupeForTesting } from '@/lib/chat-notify'
+import {
+  _resetNotificationEventDedupeForTesting,
+  recordPushNotificationEventId
+} from '@/lib/chat-notify'
 import { openAgentChatInOwnProject } from '@/lib/open-agent-chat'
 import { sendDesktopNotification } from '@/lib/tauri-notification-api'
 import { mockProject, seedAppSettingsStore, seedProjectStore } from '@/lib/test-utils/store'
 import { type AcpSession, useAcpStore } from '@/stores/acp-store'
 import { DEFERRED_FINISH_SETTLE_MS, useAgentChatNotification } from './use-agent-chat-notification'
+import { useChatNotifications } from './use-chat-notifications'
+
+const acpListeners = vi.hoisted(() => new Map<string, Set<(payload: unknown) => void>>())
+
+vi.mock('@/lib/acp-api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/acp-api')>()
+  return {
+    ...actual,
+    acpApi: {
+      ...actual.acpApi,
+      onEvent: (name: string, cb: (payload: unknown) => void) => {
+        let set = acpListeners.get(name)
+        if (!set) {
+          set = new Set()
+          acpListeners.set(name, set)
+        }
+        set.add(cb)
+        return () => {
+          set?.delete(cb)
+        }
+      }
+    }
+  }
+})
 
 vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn(() => Promise.resolve()) }))
 vi.mock('@/lib/open-agent-chat', () => ({ openAgentChatInOwnProject: vi.fn() }))
@@ -35,6 +62,7 @@ function session(overrides: Partial<AcpSession> = {}): AcpSession {
 describe('useAgentChatNotification', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    acpListeners.clear()
     _resetNotificationEventDedupeForTesting()
     vi.spyOn(document, 'hasFocus').mockReturnValue(false)
     seedAppSettingsStore({
@@ -65,8 +93,83 @@ describe('useAgentChatNotification', () => {
 
     expect(sendDesktopNotification).toHaveBeenCalledTimes(1)
     expect(sendDesktopNotification).toHaveBeenCalledWith('My Project', 'Deploy — finished', {
+      tag: 'turn-1',
       onClick: expect.any(Function)
     })
+  })
+
+  it('suppresses turn-finished notification when Web Push already recorded the same turnId', () => {
+    renderHook(() => useAgentChatNotification())
+    recordPushNotificationEventId('turn-1')
+
+    act(() => {
+      useAcpStore.setState({
+        sessions: { s1: session({ activeTurn: false, openTurnId: null }) },
+        turnEndNotices: { s1: { seq: 1, stopReason: 'end_turn' } },
+        promptQueues: { s1: [] }
+      })
+    })
+
+    expect(sendDesktopNotification).not.toHaveBeenCalled()
+  })
+
+  it('dedupes turn-finished across both useChatNotifications and useAgentChatNotification and with Web Push', () => {
+    const originalVisibility = document.visibilityState
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      value: 'hidden'
+    })
+    try {
+      renderHook(() => {
+        useChatNotifications()
+        useAgentChatNotification()
+      })
+
+      // Local-only turn finish: both hooks see turn-1, only ONE notification shows.
+      act(() => {
+        for (const cb of acpListeners.get('acp:prompt_complete') ?? []) {
+          cb({ agentId: 'agent-1', sessionId: 's1', stopReason: 'end_turn', turnId: 'turn-1' })
+        }
+        useAcpStore.setState({
+          sessions: { s1: session({ activeTurn: false, openTurnId: null }) },
+          turnEndNotices: { s1: { seq: 1, stopReason: 'end_turn' } },
+          promptQueues: { s1: [] }
+        })
+      })
+
+      expect(sendDesktopNotification).toHaveBeenCalledTimes(1)
+      expect(sendDesktopNotification).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.any(String),
+        expect.objectContaining({ tag: 'turn-1' })
+      )
+
+      // Push arrived first for turn-2: NEITHER hook shows a local notification.
+      vi.mocked(sendDesktopNotification).mockClear()
+      recordPushNotificationEventId('turn-2')
+      act(() => {
+        useAcpStore.setState({
+          sessions: { s1: session({ activeTurn: true, openTurnId: 'turn-2' }) }
+        })
+      })
+      act(() => {
+        for (const cb of acpListeners.get('acp:prompt_complete') ?? []) {
+          cb({ agentId: 'agent-1', sessionId: 's1', stopReason: 'end_turn', turnId: 'turn-2' })
+        }
+        useAcpStore.setState({
+          sessions: { s1: session({ activeTurn: false, openTurnId: null }) },
+          turnEndNotices: { s1: { seq: 2, stopReason: 'end_turn' } },
+          promptQueues: { s1: [] }
+        })
+      })
+
+      expect(sendDesktopNotification).not.toHaveBeenCalled()
+    } finally {
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        value: originalVisibility
+      })
+    }
   })
 
   it('sends one notification for a new permission request', () => {
@@ -168,6 +271,7 @@ describe('useAgentChatNotification', () => {
       })
       expect(sendDesktopNotification).toHaveBeenCalledTimes(1)
       expect(sendDesktopNotification).toHaveBeenCalledWith('My Project', 'Deploy — finished', {
+        tag: 'turn-1',
         onClick: expect.any(Function)
       })
     })

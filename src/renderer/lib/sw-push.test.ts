@@ -268,11 +268,17 @@ describe('public/sw.js Web Push handlers', () => {
     expect(worker.openWindow).toHaveBeenCalledWith('/?host=host-1&chat=chat-9')
   })
 
-  it('notificationclick falls back to / when notification data has only an external URL', async () => {
-    const worker = loadPushWorker([])
-
-    await worker.fireNotificationClick({ url: 'https://evil.example/x' })
-
-    expect(worker.openWindow).toHaveBeenCalledWith('/')
+  it('notificationclick never trusts data.url and falls back to / for backslash, protocol-relative, and external URLs', async () => {
+    for (const craftedUrl of [
+      '/\\evil.example/x',
+      '//evil.example',
+      'https://evil.example',
+      'https://evil.example/x'
+    ]) {
+      const worker = loadPushWorker([])
+      await worker.fireNotificationClick({ url: craftedUrl })
+      expect(worker.openWindow).toHaveBeenCalledTimes(1)
+      expect(worker.openWindow).toHaveBeenCalledWith('/')
+    }
   })
 })

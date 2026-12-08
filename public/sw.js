@@ -425,7 +425,10 @@ function parsePushPayload(data) {
   }
 }
 
-/** Rebuild a safe same-origin relative deep link from notification data. */
+/**
+ * Rebuild a safe same-origin relative deep link strictly from validated ids.
+ * Never trusts `data.url` from notification payloads.
+ */
 function resolveClickDeepLink(data) {
   if (data && typeof data === 'object') {
     if (typeof data.hostId === 'string' && data.hostId.length > 0) {
@@ -436,9 +439,6 @@ function resolveClickDeepLink(data) {
         chatId,
         url: buildPushDeepLink(data.hostId, chatId)
       }
-    }
-    if (typeof data.url === 'string' && data.url.startsWith('/') && !data.url.startsWith('//')) {
-      return { hostId: null, chatId: null, url: data.url }
     }
   }
   return { hostId: null, chatId: null, url: '/' }

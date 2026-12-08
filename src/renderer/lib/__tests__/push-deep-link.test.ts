@@ -7,15 +7,23 @@ import {
   parsePushDeepLinkMessage
 } from '../push-deep-link'
 
-const { hostIdRef, hostListeners, openAgentChatMock, navigateToChatMock, sessionsRef, tauriRef } =
-  vi.hoisted(() => ({
-    hostIdRef: { current: null as string | null },
-    hostListeners: new Set<(hostId: string | null) => void>(),
-    openAgentChatMock: vi.fn(),
-    navigateToChatMock: vi.fn(),
-    sessionsRef: { current: {} as Record<string, { id: string }> },
-    tauriRef: { current: false }
-  }))
+const {
+  hostIdRef,
+  hostListeners,
+  openAgentChatMock,
+  navigateToChatMock,
+  navigateToWorkspaceRootMock,
+  sessionsRef,
+  tauriRef
+} = vi.hoisted(() => ({
+  hostIdRef: { current: null as string | null },
+  hostListeners: new Set<(hostId: string | null) => void>(),
+  openAgentChatMock: vi.fn(),
+  navigateToChatMock: vi.fn(),
+  navigateToWorkspaceRootMock: vi.fn(),
+  sessionsRef: { current: {} as Record<string, { id: string }> },
+  tauriRef: { current: false }
+}))
 
 vi.mock('../log-api', () => ({
   logFrontendError: vi.fn(() => Promise.resolve())
@@ -42,7 +50,8 @@ vi.mock('../open-agent-chat', () => ({
 }))
 
 vi.mock('../router-navigate', () => ({
-  navigateToChatSession: (chatId: string) => navigateToChatMock(chatId)
+  navigateToChatSession: (chatId: string) => navigateToChatMock(chatId),
+  navigateToWorkspaceRoot: () => navigateToWorkspaceRootMock()
 }))
 
 vi.mock('@/stores/acp-store', () => ({
@@ -65,6 +74,7 @@ function makeDeps(overrides: Partial<PushDeepLinkDeps> = {}): PushDeepLinkDeps {
     hasCachedSession: () => false,
     openCachedChat: vi.fn(),
     navigateToChat: vi.fn(),
+    openHostHome: vi.fn(),
     ...overrides
   }
 }
@@ -98,6 +108,18 @@ describe('push deep link helpers', () => {
       parsePushDeepLinkMessage({
         type: 'troupe:push-navigate',
         url: 'https://evil.example/?host=host-1&chat=chat-9'
+      })
+    ).toBeNull()
+    expect(
+      parsePushDeepLinkMessage({
+        type: 'troupe:push-navigate',
+        url: '/\\evil.example/?host=host-1&chat=chat-9'
+      })
+    ).toBeNull()
+    expect(
+      parsePushDeepLinkMessage({
+        type: 'troupe:push-navigate',
+        url: '//evil.example/?host=host-1&chat=chat-9'
       })
     ).toBeNull()
     expect(parsePushDeepLinkMessage({ type: 'other', hostId: 'h', chatId: 'c' })).toBeNull()
@@ -150,6 +172,40 @@ describe('push deep link helpers', () => {
     expect(deps.switchToSavedHost).toHaveBeenCalledWith('host-saved', 'chat-9')
     expect(deps.openCachedChat).not.toHaveBeenCalled()
     expect(deps.navigateToChat).not.toHaveBeenCalled()
+  })
+
+  it('switches to the saved host for a host-only device-paired deep link on another host', async () => {
+    const deps = makeDeps({
+      getAuthenticatedHostId: () => 'host-a',
+      hasSavedHost: async (id) => id === 'host-b'
+    })
+
+    const outcome = await handlePushDeepLink({ hostId: 'host-b', chatId: null }, deps)
+
+    expect(outcome).toBe('switched-host')
+    expect(deps.switchToSavedHost).toHaveBeenCalledWith('host-b', null)
+    expect(deps.openHostHome).not.toHaveBeenCalled()
+    expect(deps.navigateToChat).not.toHaveBeenCalled()
+  })
+
+  it('opens the host home for a host-only device-paired deep link matching the current host', async () => {
+    const deps = makeDeps({ getAuthenticatedHostId: () => 'host-b' })
+
+    const outcome = await handlePushDeepLink({ hostId: 'host-b', chatId: null }, deps)
+
+    expect(outcome).toBe('opened-host')
+    expect(deps.openHostHome).toHaveBeenCalledTimes(1)
+    expect(deps.navigateToChat).not.toHaveBeenCalled()
+  })
+
+  it('refuses a host-only device-paired deep link for an unknown host', async () => {
+    const deps = makeDeps({ getAuthenticatedHostId: () => 'host-a' })
+
+    const outcome = await handlePushDeepLink({ hostId: 'host-unknown', chatId: null }, deps)
+
+    expect(outcome).toBe('host-mismatch')
+    expect(deps.switchToSavedHost).not.toHaveBeenCalled()
+    expect(deps.openHostHome).not.toHaveBeenCalled()
   })
 })
 

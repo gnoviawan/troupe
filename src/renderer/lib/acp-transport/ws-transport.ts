@@ -2122,9 +2122,7 @@ export class WsAcpTransport implements AcpTransport {
   }
 
   getAuthenticatedHostId(): string | null {
-    return (
-      this.authenticatedHostId ?? this.activeSavedHost?.id ?? this.deviceChallenge?.hostId ?? null
-    )
+    return this.authenticatedHostId ?? (this.authed ? (this.activeSavedHost?.id ?? null) : null)
   }
 
   onAuthenticatedHostChange(listener: (hostId: string | null) => void): () => void {

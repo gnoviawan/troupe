@@ -2,7 +2,7 @@ import { getAcpTransport } from './acp-transport'
 import { getActiveHostId, switchHost } from './host-context'
 import { logFrontendError } from './log-api'
 import { openAgentChatInOwnProject } from './open-agent-chat'
-import { navigateToChatSession } from './router-navigate'
+import { navigateToChatSession, navigateToWorkspaceRoot } from './router-navigate'
 import { normalizeRouteUrl, savedHostsStore } from './saved-hosts'
 
 export const LAST_HOST_ID_STORAGE_KEY = 'troupe.lastHostId'
@@ -24,6 +24,7 @@ export interface PushDeepLinkTarget {
 
 export type PushDeepLinkOutcome =
   | 'opened-cached'
+  | 'opened-host'
   | 'navigated'
   | 'offline-missing'
   | 'switched-host'
@@ -36,12 +37,13 @@ export interface PushDeepLinkDeps {
   getStoredHostId: () => string | null
   findSavedHostIdForOrigin: (origin: string) => Promise<string | null>
   hasSavedHost: (hostId: string) => Promise<boolean>
-  switchToSavedHost: (hostId: string, chatId: string) => void
+  switchToSavedHost: (hostId: string, chatId: string | null) => void
   origin: string
   isOnline: () => boolean
   hasCachedSession: (chatId: string) => boolean
   openCachedChat: (chatId: string) => void
   navigateToChat: (chatId: string) => void
+  openHostHome: () => void
 }
 
 /** Parse `?host=<hostId>&chat=<chatId>` from a location search string. */
@@ -73,12 +75,21 @@ export function parsePushDeepLinkMessage(data: unknown): PushDeepLinkTarget | nu
       : null
 
   if ((!hostId || !chatId) && typeof record.url === 'string') {
-    if (record.url.startsWith('/') && !record.url.startsWith('//')) {
-      const queryIndex = record.url.indexOf('?')
-      if (queryIndex >= 0) {
-        const parsed = parsePushDeepLinkFromSearch(record.url.slice(queryIndex))
-        hostId = hostId ?? parsed?.hostId ?? null
-        chatId = chatId ?? parsed?.chatId ?? null
+    const raw = record.url
+    if (raw.startsWith('/') && !raw.startsWith('//') && !raw.includes('\\')) {
+      try {
+        const base =
+          typeof window !== 'undefined' && window.location?.origin
+            ? window.location.origin
+            : 'https://troupe.invalid'
+        const resolved = new URL(raw, base)
+        if (resolved.origin === base && resolved.search) {
+          const parsed = parsePushDeepLinkFromSearch(resolved.search)
+          hostId = hostId ?? parsed?.hostId ?? null
+          chatId = chatId ?? parsed?.chatId ?? null
+        }
+      } catch {
+        // Malformed URL — ignore.
       }
     }
   }
@@ -127,16 +138,16 @@ export async function resolveCurrentHostId(
 }
 
 /**
- * Open the target chat when the deep link belongs to the current host, or
- * switch to the matching saved host (reloading onto that host with the deep
- * link params intact) when `target.hostId` is a known saved host.
+ * Resolve the target host first — switching to a matching saved host when the
+ * deep link names another saved host — then open the target chat, or open the
+ * host home when the deep link is host-only (e.g. `device-paired`).
  * Offline: opens the cached session immediately if present in memory.
  */
 export async function handlePushDeepLink(
   target: PushDeepLinkTarget,
   deps: PushDeepLinkDeps
 ): Promise<PushDeepLinkOutcome> {
-  if (!target.chatId) return 'no-chat'
+  if (!target.hostId && !target.chatId) return 'no-chat'
 
   if (target.hostId) {
     const currentHostId = await resolveCurrentHostId(deps)
@@ -154,10 +165,15 @@ export async function handlePushDeepLink(
       void logFrontendError({
         level: 'info',
         source: 'push-deep-link',
-        message: 'Push deep link targets an unknown host; refusing to open chat'
+        message: 'Push deep link targets an unknown host; refusing to open target'
       })
       return 'host-mismatch'
     }
+  }
+
+  if (!target.chatId) {
+    deps.openHostHome()
+    return 'opened-host'
   }
 
   if (deps.hasCachedSession(target.chatId)) {
@@ -212,12 +228,13 @@ export function createBrowserPushDeepLinkDeps(
         return false
       }
     },
-    switchToSavedHost: (hostId: string, chatId: string) => {
+    switchToSavedHost: (hostId: string, chatId: string | null) => {
       if (typeof window !== 'undefined') {
         try {
           const url = new URL(window.location.href)
           url.searchParams.set('host', hostId)
-          url.searchParams.set('chat', chatId)
+          if (chatId) url.searchParams.set('chat', chatId)
+          else url.searchParams.delete('chat')
           window.history.replaceState(window.history.state, '', url.href)
         } catch {
           // Proceed with host switch even if history replacement is restricted.
@@ -233,6 +250,9 @@ export function createBrowserPushDeepLinkDeps(
     },
     navigateToChat: (chatId: string) => {
       navigateToChatSession(chatId)
+    },
+    openHostHome: () => {
+      navigateToWorkspaceRoot()
     }
   }
 }
