@@ -655,3 +655,62 @@ fn a_stopped_retry_drops_the_live_retry_left_waiting() {
     assert_eq!(s.sync.sent.len(), sent, "the live Retry's late reply sends nothing");
     assert!(to_editor(&mut s).is_empty());
 }
+
+/// A project launcher, on screen in a runtime of `size`, whose Send waits for layer 20: the
+/// runtime and the editor call's id.
+fn launcher_waiting(size: (f32, f32)) -> (rune::Runtime<State>, u64) {
+    let mut s = crate::tests::showing_alpha();
+    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    open_canvas(&mut s);
+    s.composer.picked_read = true;
+    s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+    s.open_new_chat(Some(PROJECT), None, "test");
+    let host = Host::Launcher(PROJECT.into());
+    s.draft_mut(&host).edit.insert("tweak @");
+    with_pill(&mut s, &host, &["20"]);
+    let mut rt = crate::tests::runtime_with(s, size);
+    rt.frame(0.0);
+    assert!(rt.state.composer.attach.shown.borrow().contains(&host), "the launcher is drawn");
+    rt.state.composer_send(&host);
+    let layer = to_editor(&mut rt.state);
+    assert_eq!(layer.len(), 1, "the launcher's Send reads the layer first");
+    (rt, layer[0].1)
+}
+
+fn reopen_and_answer(rt: &mut rune::Runtime<State>, call: u64) {
+    rt.update_if(|s, _| {
+        s.open_new_chat(Some(PROJECT), None, "test");
+        true
+    });
+    assert!(rt.state.workspace.launcher_pane().is_some(), "the launcher is open again");
+    reply(&mut rt.state, call, LAYER);
+    assert!(!rt.state.toasts.visible().iter().any(|t| t.title == "No agent to start"), "the dismissed launcher's Send does not run");
+}
+
+/// Escape (the app's key handler) dismisses the launcher and the launcher opens again within the
+/// same runtime update, before any poll: the Send it left waiting still does not run.
+#[test]
+fn escape_and_reopen_before_a_poll_drop_the_launchers_send() {
+    let (mut rt, call) = launcher_waiting((1280.0, 800.0));
+    rt.update_if(|s, tx| {
+        let escape = rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() };
+        assert!(crate::keys::on_key(s, &escape, tx), "Escape is handled");
+        assert!(s.workspace.launcher_pane().is_none(), "Escape closed the launcher");
+        s.open_new_chat(Some(PROJECT), None, "test");
+        true
+    });
+    assert!(rt.state.workspace.launcher_pane().is_some(), "the launcher is open again");
+    reply(&mut rt.state, call, LAYER);
+    assert!(!rt.state.toasts.visible().iter().any(|t| t.title == "No agent to start"), "the dismissed launcher's Send does not run");
+}
+
+/// The phone launcher's close button drops its Send the same way.
+#[test]
+fn the_phone_close_button_drops_the_launchers_send() {
+    let (mut rt, call) = launcher_waiting((390.0, 844.0));
+    let pane = rt.state.workspace.tree().active_pane_id.clone();
+    crate::tests::tap(&mut rt, &format!("agent-launcher-close-{pane}"));
+    assert!(rt.state.workspace.launcher_pane().is_none(), "the close button closed the launcher");
+    reopen_and_answer(&mut rt, call);
+}
