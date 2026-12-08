@@ -544,14 +544,25 @@ pub(crate) fn frame(t: &Tokens, index: usize, heading: &str, body: &str, wide: b
 }
 
 pub(crate) fn back(t: &Tokens, to: usize, phone: bool) -> El {
+    back_unless(t, to, phone, false)
+}
+
+/// Back, off while `busy` (`ProjectStep`'s `disabled={busy}` while landing).
+fn back_unless(t: &Tokens, to: usize, phone: bool, busy: bool) -> El {
     touch(
         Button::new("Back")
             .variant(ButtonVariant::Ghost)
             .size(ButtonSize::Sm)
             .icon(glyph("ArrowLeft"))
+            .disabled(busy)
             .build(t)
             .key("onboarding-back")
-            .on_press(move |s: &mut State| s.onboarding_step(to)),
+            .on_press(move |s: &mut State| {
+                // A disabled button still takes the press: the landing guards it here.
+                if !s.first_run.landing {
+                    s.onboarding_step(to);
+                }
+            }),
         phone,
     )
 }
@@ -646,6 +657,6 @@ fn project(s: &State, t: &'static Tokens, phone: bool) -> El {
                 }),
             phone,
         ));
-    let footer = row().w_full().justify_between().items_center().child(back(t, 1, phone)).child(end);
+    let footer = row().w_full().justify_between().items_center().child(back_unless(t, 1, phone, landing)).child(end);
     frame(t, 2, "Where should agents work?", "Pick a folder. Agents start in it, and every chat shows what changed.", false, choices, footer)
 }

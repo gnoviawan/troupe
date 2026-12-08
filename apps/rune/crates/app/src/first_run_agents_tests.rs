@@ -383,3 +383,28 @@ fn landing_waits_for_the_save_before_opening_the_launcher() {
     assert!(!rt.state.onboarding_shown(), "then it lands");
     assert_eq!(rt.state.composer.picked.as_deref(), Some("acp-registry:codex-acp"), "on the chosen agent");
 }
+
+/// `ProjectStep.tsx`: Back is off while landing (`disabled={busy}`), so the pick cannot change
+/// while its save is out.
+#[test]
+fn back_is_off_while_the_landing_waits_for_its_save() {
+    let mut s = on_agents_step();
+    agents_read_empty(&mut s);
+    s.acp_catalog_fetched(Ok(codex_ready_catalog()));
+    let codex = s.account_group_mut(Provider::Codex);
+    codex.loading = false;
+    codex.snapshot = Some(json!({ "defaultAccountId": "c1", "accounts": [{ "id": "c1", "name": "Home", "signedIn": true }] }));
+    let mut rt = runtime(s);
+    tap(&mut rt, "onboarding-continue");
+    rt.update_if(|s, _| {
+        s.finish_onboarding(None);
+        true
+    });
+    rt.frame(0.05);
+    tap(&mut rt, "onboarding-back");
+    assert_eq!(rt.state.first_run.step, 2, "Back does nothing while landing");
+    let call = agent_write_call(&rt.state);
+    reply_to(&mut rt, call, Ok(json!({ "revision": 2 })));
+    assert!(!rt.state.onboarding_shown());
+    assert_eq!(rt.state.composer.picked.as_deref(), Some("acp-registry:codex-acp"));
+}
