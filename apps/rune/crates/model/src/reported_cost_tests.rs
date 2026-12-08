@@ -64,3 +64,29 @@ fn only_a_positive_finite_amount_with_a_currency_is_meaningful() {
     assert_eq!(reported(Some(&cost(0.25, "USD"))).as_deref(), Some("$0.25"));
     assert_eq!(reported(Some(&cost(0.0, "USD"))), None);
 }
+
+/// en-US symbols as Chromium's `Intl` prints them, with the no-break space the franc
+/// symbols take before the number; a code with no symbol (XXX) keeps code, space, number.
+#[test]
+fn symbols_and_their_spacing_follow_chromium_intl() {
+    assert_eq!(format(1.0, "XCD"), "EC$1.00");
+    assert_eq!(format(1.0, "XAF"), "FCFA\u{a0}1");
+    assert_eq!(format(1.0, "XOF"), "F\u{202f}CFA\u{a0}1");
+    assert_eq!(format(1.0, "XPF"), "CFPF\u{a0}1");
+    assert_eq!(format(1.0, "XXX"), "XXX\u{a0}1.00");
+    assert_eq!(format(1.0, "USD"), "$1.00");
+}
+
+/// A code Intl rejects falls back to `${amount} ${currency}`, with JavaScript's number text.
+#[test]
+fn the_fallback_prints_the_amount_as_javascript_does() {
+    assert_eq!(format(1e-7, "DOLLARS"), "1e-7 DOLLARS");
+    assert_eq!(format(1.5, "DOLLARS"), "1.5 DOLLARS");
+    assert_eq!(format(2.0, "U$"), "2 U$");
+    assert_eq!(format(0.000001, "DOLLARS"), "0.000001 DOLLARS");
+    assert_eq!(format(1.5e21, "DOLLARS"), "1.5e+21 DOLLARS");
+    assert_eq!(format(1e21, "DOLLARS"), "1e+21 DOLLARS");
+    assert_eq!(format(123456789012345680000.0, "DOLLARS"), "123456789012345680000 DOLLARS");
+    assert_eq!(format(0.1234, "DOLLARS"), "0.1234 DOLLARS");
+    assert_eq!(format(1234.5678, "DOLLARS"), "1234.5678 DOLLARS");
+}

@@ -97,6 +97,8 @@ const world = await createWorld({
   binary: values['server-bin']
 })
 let browser: Browser | undefined
+// Frames from an earlier run (a rerun with --only) are never paired with this run's.
+const started = Date.now()
 try {
   browser = await chromium.launch({ args: runeWebArgs(REFERENCE_ARGS) })
   const results: Array<[string, string[]]> = []
@@ -111,7 +113,7 @@ try {
   process.exitCode = pass ? 0 : 1
 } finally {
   try {
-    writePairs(options.root)
+    writePairs(options.root, started)
   } finally {
     try {
       await browser?.close()

@@ -354,7 +354,15 @@ impl State {
             return StartSend::Blocked;
         }
         let config = self.chat_config_id(session);
-        let Some((config_id, stored)) = config.and_then(|id| self.composer.agents.iter().find(|a| a.id == id).map(|a| (a.id.clone(), a.raw.clone()))) else {
+        let found = config.as_ref().and_then(|id| self.composer.agents.iter().find(|a| &a.id == id).map(|a| (a.id.clone(), a.raw.clone())));
+        let Some((config_id, stored)) = found else {
+            if config.is_some() && !self.composer.agents_read {
+                // The agent's settings are still being read: starting again needs them, and
+                // sending in place would drop the pick. The draft stays.
+                log::info!("[chat-start] an empty chat's first send waits for the agent's settings");
+                self.toasts.push(self.now, ui::overlay::ToastKind::Info, "The agent is still loading", Some("Send again once it's ready."));
+                return StartSend::Blocked;
+            }
             log::warn!("[chat-start] an empty chat has no agent config; sent in place");
             return StartSend::Normal(send);
         };

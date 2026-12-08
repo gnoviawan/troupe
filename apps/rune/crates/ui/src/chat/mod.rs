@@ -134,8 +134,9 @@ pub struct Reader {
     subagent_siblings: BTreeMap<String, Vec<String>>,
     /// The panel the next subagent open stacks over, set by a row inside a panel.
     subagent_nesting: Option<(String, String)>,
-    /// Subagent prompts (the task and follow-ups) the reader expanded, by turn key.
-    subagent_prompts: BTreeSet<String>,
+    /// Subagent prompts (the task and follow-ups) the reader expanded, by session and turn key:
+    /// tool-call ids are only unique within their session.
+    subagent_prompts: BTreeSet<(String, String)>,
     /// Subagents a stop was sent for, until their record leaves running.
     stopping: BTreeSet<String>,
     /// Tool call cards whose result the reader opened, by card key.
@@ -232,15 +233,18 @@ impl Reader {
         self.subagent_panels.insert(session_id.to_owned(), tool_call_id.to_owned());
     }
 
-    /// Back: the panel this one opened from, with its list, or the chat from the first.
-    pub fn back_subagent(&mut self, session_id: &str) {
-        match self.subagent_stacks.get_mut(session_id).and_then(Vec::pop) {
-            Some((parent, siblings)) => {
+    /// Back: the nearest panel this one opened from that the chat still `holds`, with its
+    /// list, or the chat when none is left.
+    pub fn back_subagent(&mut self, session_id: &str, holds: impl Fn(&str) -> bool) {
+        while let Some((parent, siblings)) = self.subagent_stacks.get_mut(session_id).and_then(Vec::pop) {
+            if holds(&parent) {
                 self.subagent_panels.insert(session_id.to_owned(), parent);
                 self.subagent_siblings.insert(session_id.to_owned(), siblings);
+                return;
             }
-            None => self.close_subagent(session_id),
+            log::info!("[subagents] Back skipped a panel the chat no longer holds");
         }
+        self.close_subagent(session_id);
     }
 
     /// The panels under the open one, oldest first.
@@ -262,13 +266,14 @@ impl Reader {
     }
 
     /// Whether the panel's prompt turn `key` shows in full (`PromptTurn`'s Show full prompt).
-    pub fn is_subagent_prompt_open(&self, key: &str) -> bool {
-        self.subagent_prompts.contains(key)
+    pub fn is_subagent_prompt_open(&self, session_id: &str, key: &str) -> bool {
+        self.subagent_prompts.contains(&(session_id.to_owned(), key.to_owned()))
     }
 
-    pub fn toggle_subagent_prompt(&mut self, key: &str) {
-        if !self.subagent_prompts.remove(key) {
-            self.subagent_prompts.insert(key.to_owned());
+    pub fn toggle_subagent_prompt(&mut self, session_id: &str, key: &str) {
+        let entry = (session_id.to_owned(), key.to_owned());
+        if !self.subagent_prompts.remove(&entry) {
+            self.subagent_prompts.insert(entry);
         }
     }
 
@@ -657,7 +662,15 @@ pub fn timeline_empty(acp_state: &acp::State, session_id: &str) -> bool {
     let tools = acp_state.tool_calls.get(session_id).map_or(&[][..], Vec::as_slice);
     let switches = acp_state.agent_switches.get(session_id).map_or(&[][..], Vec::as_slice);
     let active = turn_active(acp_state, session_id);
-    !active && rows(messages, tools, switches, active).is_empty()
+    if active {
+        return false;
+    }
+    // A user prompt or an agent switch is always a row: a chat with history answers without
+    // building its timeline, which the transcript builds again on the same frame.
+    if !switches.is_empty() || messages.iter().any(|m| m.role == model::acp::types::Role::User) {
+        return false;
+    }
+    rows(messages, tools, switches, active).is_empty()
 }
 
 /// [`transcript`], on the phone shell when `phone`.

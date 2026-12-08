@@ -356,3 +356,18 @@ fn a_saved_draft_landing_during_the_restart_is_kept() {
         }
     }
 }
+
+/// The agent's settings are still being read: a pick that starts the chat again cannot go yet,
+/// so the first send waits and says so instead of sending in place without the pick.
+#[test]
+fn a_restart_waits_for_the_agents_settings() {
+    let mut s = empty_chat("/w/alpha");
+    s.composer.agents.clear();
+    s.composer.agents_read = false;
+    s.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::Existing));
+    send(&mut s);
+    assert!(calls(&s, WsRequestType::SendPrompt).is_empty() && s.composer.launching.is_none(), "nothing is sent in place");
+    assert_eq!(s.draft(&host()).map(|d| d.edit.text.as_str()), Some("go"), "the draft stays");
+    let titles: Vec<String> = s.toasts.visible().iter().map(|t| t.title.clone()).collect();
+    assert!(titles.contains(&"The agent is still loading".to_owned()), "{titles:?}");
+}

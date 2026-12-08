@@ -288,3 +288,49 @@ fn a_nested_subagent_whose_ancestors_were_trimmed_still_shows() {
     rt.frame(0.1);
     assert!(present(&rt, &format!("subagent-panel-{nested}")), "the nested subagent's panel shows");
 }
+
+/// Back skips a parent panel the chat no longer holds (the tool-call window dropped it) and
+/// lands on the nearest one it still has, or closes when none is left.
+#[test]
+fn back_skips_parents_the_chat_no_longer_holds() {
+    let mut r = ui::chat::Reader::default();
+    r.open_subagent("chat-1", "a", &["a".into()]);
+    r.nest_subagent("chat-1", "a");
+    r.open_subagent("chat-1", "b", &["b".into()]);
+    r.nest_subagent("chat-1", "b");
+    r.open_subagent("chat-1", "c", &["c".into()]);
+    r.back_subagent("chat-1", |id| id == "a");
+    assert_eq!(r.subagent_panel("chat-1"), Some("a"), "the dropped parent b is skipped");
+    assert_eq!(r.subagent_siblings("chat-1"), ["a".to_owned()], "with a's own list");
+    r.nest_subagent("chat-1", "a");
+    r.open_subagent("chat-1", "c", &[]);
+    r.back_subagent("chat-1", |_| false);
+    assert_eq!(r.subagent_panel("chat-1"), None, "no held parent: the panel closes");
+}
+
+/// Tool-call ids are only unique within a session: expanding a prompt in one chat leaves the
+/// same-keyed prompt in another chat collapsed.
+#[test]
+fn a_prompt_expanded_in_one_chat_stays_collapsed_in_another() {
+    let mut r = ui::chat::Reader::default();
+    r.toggle_subagent_prompt("chat-1", "subagent-prompt-review-1");
+    assert!(r.is_subagent_prompt_open("chat-1", "subagent-prompt-review-1"));
+    assert!(!r.is_subagent_prompt_open("chat-2", "subagent-prompt-review-1"));
+}
+
+/// With a quick chat over the workspace, an unfocused Escape closes the quick chat's panel,
+/// not the hidden workspace chat's; any other quick view closes neither.
+#[test]
+fn escape_closes_the_panel_of_the_chat_on_screen() {
+    let mut s = crate::tests::loaded();
+    s.chat.reader.open_subagent("chat-1", "a", &[]);
+    s.chat.reader.open_subagent("chat-q", "b", &[]);
+    s.new_chat.quick = Some(crate::new_chat::QuickView::Chat("chat-q".into()));
+    let escape = KeyEvent { key: Key::Escape, mods: Mods::default() };
+    assert!(s.subagent_key(&escape, None));
+    assert_eq!(s.chat.reader.subagent_panel("chat-q"), None, "the quick chat's panel closes");
+    assert_eq!(s.chat.reader.subagent_panel("chat-1"), Some("a"), "the hidden workspace chat's stays");
+    s.new_chat.quick = Some(crate::new_chat::QuickView::Launcher);
+    assert!(!s.subagent_key(&escape, None), "the quick launcher hides the workspace too");
+    assert_eq!(s.chat.reader.subagent_panel("chat-1"), Some("a"));
+}

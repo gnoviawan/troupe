@@ -40,8 +40,11 @@ fn symbol(code: &str) -> Option<&'static str> {
         "VND" => "₫",
         "TWD" => "NT$",
         "PHP" => "₱",
-        "XAF" => "FCFA",
-        "XOF" => "F\u{202f}CFA",
+        "XCD" => "EC$",
+        // Symbols Intl sets apart from the number with a no-break space.
+        "XAF" => "FCFA\u{a0}",
+        "XOF" => "F\u{202f}CFA\u{a0}",
+        "XPF" => "CFPF\u{a0}",
         _ => return None,
     })
 }
@@ -78,8 +81,29 @@ fn js_number(n: f64) -> String {
         "NaN".to_owned()
     } else if n.is_infinite() {
         if n > 0.0 { "Infinity" } else { "-Infinity" }.to_owned()
+    } else if n == 0.0 {
+        "0".to_owned()
     } else {
-        crate::acp::js::string_of(serde_json::Number::from_f64(n).map(serde_json::Value::Number).as_ref())
+        // `Number.prototype.toString`: the shortest round-trip digits, written plainly for a
+        // decimal exponent in -6..21 and in exponent form outside it (`1e-7`, `1e+21`).
+        let sci = format!("{:e}", n.abs());
+        let (mantissa, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
+        let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+        let k = digits.len() as i32;
+        let point = exp.parse::<i32>().unwrap_or(0) + 1;
+        let sign = if n < 0.0 { "-" } else { "" };
+        let body = if (k..=21).contains(&point) {
+            format!("{digits}{}", "0".repeat((point - k) as usize))
+        } else if (1..=21).contains(&point) {
+            format!("{}.{}", &digits[..point as usize], &digits[point as usize..])
+        } else if (-5..=0).contains(&point) {
+            format!("0.{}{digits}", "0".repeat((-point) as usize))
+        } else {
+            let e = point - 1;
+            let rest = if k > 1 { format!(".{}", &digits[1..]) } else { String::new() };
+            format!("{}{rest}e{}{}", &digits[..1], if e < 0 { "-" } else { "+" }, e.abs())
+        };
+        format!("{sign}{body}")
     }
 }
 

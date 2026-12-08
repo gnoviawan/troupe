@@ -121,7 +121,7 @@ fn section(t: &Tokens, title: &str, body: Vec<El>) -> El {
 
 /// `PromptTurn`: a prompt sent to the subagent, clamped to three lines until expanded, with
 /// who sent it over a follow-up.
-fn prompt_turn<S: 'static>(t: &'static Tokens, key: String, prompt: &str, sender: Option<&str>, open: bool, lenses: Lenses<S>) -> El {
+fn prompt_turn<S: 'static>(t: &'static Tokens, session: &str, key: String, prompt: &str, sender: Option<&str>, open: bool, lenses: Lenses<S>) -> El {
     let c = &t.colors;
     let long = prompt.lines().count() > PROMPT_LINES || prompt.chars().count() > PROMPT_CHARS;
     let mut body = text(prompt.to_owned()).font(crate::base::bubble::BUBBLE_TEXT).color(c.foreground).wrap();
@@ -135,14 +135,14 @@ fn prompt_turn<S: 'static>(t: &'static Tokens, key: String, prompt: &str, sender
     }
     turn = turn.child(bubble);
     if long {
-        let toggled = key.clone();
+        let (session, toggled) = (session.to_owned(), key.clone());
         turn = turn.child(
             Button::new(if open { "Show less" } else { "Show full prompt" })
                 .variant(ButtonVariant::Link)
                 .size(ButtonSize::Xs)
                 .build(t)
                 .key(format!("{key}-more"))
-                .on_press(move |s: &mut S| (lenses.reader_mut)(s).toggle_subagent_prompt(&toggled)),
+                .on_press(move |s: &mut S| (lenses.reader_mut)(s).toggle_subagent_prompt(&session, &toggled)),
         );
     }
     turn
@@ -229,7 +229,7 @@ fn steps<S: 'static>(ctx: &Ctx<S>, s: &S, tool: &Object, parent_turn: ParentTurn
             // one's expansion; a message without a seq falls back to its place.
             let key = if m.seq < f64::MAX { format!("subagent-step-{id}-s{}", m.seq) } else { format!("subagent-step-{id}-n{n}") };
             let body = match m.sender {
-                Some(_) => prompt_turn(ctx.t, key.clone(), m.text, m.sender.or(Some(agent_name)), reader.is_subagent_prompt_open(&key), ctx.lenses),
+                Some(_) => prompt_turn(ctx.t, &ctx.session, key.clone(), m.text, m.sender.or(Some(agent_name)), reader.is_subagent_prompt_open(&ctx.session, &key), ctx.lenses),
                 None => markdown::prose(ctx.t, &key, m.text, running && Some(n) == last_agent, &ctx.hooks),
             };
             (m.seq, body)
@@ -326,7 +326,9 @@ pub fn panel<S: 'static>(t: &'static Tokens, state: &S, p: PanelSpec, hooks: Hoo
     };
     let back = {
         let session = p.session.to_owned();
-        move |s: &mut S| (lenses.reader_mut)(s).back_subagent(&session)
+        // The dispatches the chat holds now: Back skips a parent the tool-call window dropped.
+        let held: std::collections::BTreeSet<String> = ctx.tools(state).iter().map(|tool| tool_id(tool).to_owned()).collect();
+        move |s: &mut S| (lenses.reader_mut)(s).back_subagent(&session, |id| held.contains(id))
     };
     let step = |to: Option<String>| {
         let session = p.session.to_owned();
@@ -398,7 +400,7 @@ pub fn panel<S: 'static>(t: &'static Tokens, state: &S, p: PanelSpec, hooks: Hoo
     let prompt = record_str(p.tool, &["prompt"]).filter(|s| !s.trim().is_empty());
     let task_key = format!("subagent-prompt-{id}");
     let task = match prompt {
-        Some(prompt) => prompt_turn(t, task_key.clone(), prompt, None, (lenses.reader)(state).is_subagent_prompt_open(&task_key), lenses),
+        Some(prompt) => prompt_turn(t, p.session, task_key.clone(), prompt, None, (lenses.reader)(state).is_subagent_prompt_open(p.session, &task_key), lenses),
         None => small(t, format!("{} did not share the task it gave this subagent.", p.agent_name)),
     };
     let work = col().w_full().min_w(0.0).child(task).children(steps(&ctx, state, p.tool, p.parent, p.agent_name));

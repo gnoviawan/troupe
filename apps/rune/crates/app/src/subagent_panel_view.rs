@@ -84,7 +84,14 @@ impl State {
         if focused.is_some() || key.mods != rune::Mods::default() || !matches!(key.key, rune::Key::Escape) {
             return false;
         }
-        let Some(session_id) = crate::view::active_chat_session(self) else { return false };
+        // The chat on screen: a shown quick chat covers the workspace, and any other quick view
+        // hides it, so the workspace's tab only counts while the workspace shows.
+        let on_screen = match &self.new_chat.quick {
+            Some(crate::new_chat::QuickView::Chat(session_id)) => Some(session_id.clone()),
+            Some(_) => None,
+            None => crate::view::active_chat_session(self),
+        };
+        let Some(session_id) = on_screen else { return false };
         if self.chat.reader.subagent_panel(&session_id).is_none() {
             return false;
         }
