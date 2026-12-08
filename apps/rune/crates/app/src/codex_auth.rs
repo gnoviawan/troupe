@@ -27,12 +27,16 @@ impl State {
             self.codex_auth.next = None;
             return None;
         }
+        if self.codex_auth.inflight {
+            return None;
+        }
         if self.codex_auth.next.is_none() {
             self.codex_auth.next = Some(now);
         }
-        if self.codex_auth.next.is_some_and(|at| at <= now) && !self.codex_auth.inflight {
+        if self.codex_auth.next.is_some_and(|at| at <= now) {
             self.codex_auth.inflight = true;
             self.call(WsRequestType::ListCodexAccounts, serde_json::json!({}), Pending::CodexAuth);
+            return None;
         }
         self.codex_auth.next
     }
@@ -89,6 +93,8 @@ impl State {
                     if let Some(session) = self.chat.acp.sessions.get_mut(session_id) {
                         session.last_error = Some(Some(codex_auth::SIGNED_OUT.to_owned()));
                     }
+                }
+                for session_id in &group.session_ids {
                     let tab = format!("chat-{session_id}");
                     if let Some(pane) = model::workspace::find_pane_containing_tab(self.workspace.root(), &tab)
                         && pane.active_tab_id.as_deref() == Some(tab.as_str())

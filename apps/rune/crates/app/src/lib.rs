@@ -112,6 +112,8 @@ mod command_editor;
 mod command_editor_view;
 mod command_history;
 mod codex_auth;
+#[cfg(test)]
+mod codex_auth_tests;
 mod composer;
 mod composer_agents;
 mod composer_attach;
