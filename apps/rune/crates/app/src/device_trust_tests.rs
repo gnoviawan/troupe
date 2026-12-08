@@ -41,6 +41,7 @@ fn desktop_about() -> Runtime<State> {
     let mut s = loaded();
     s.device_trust.now_ms_override = Some(1_700_000_000_000);
     s.first_run.remote_policy = Some("unrestricted".into());
+    s.about.host_allows_writes = true;
     open_about_runtime(s)
 }
 
@@ -930,4 +931,134 @@ fn list_error_puts_try_again_inside_the_alert_at_its_right() {
         "{retry:?} in {alert:?}"
     );
     assert!(retry[0] > alert[0] + alert[2] / 2.0, "{retry:?} right half of {alert:?}");
+}
+
+#[test]
+fn desktop_full_control_needs_the_host_to_admit_remote_writes() {
+    let mut s = loaded();
+    s.device_trust.now_ms_override = Some(1_700_000_000_000);
+    s.first_run.remote_policy = Some("unrestricted".into());
+    let mut rt = open_about_runtime(s);
+    assert!(!rt.state.about.host_allows_writes, "fails closed until /health admits writes");
+
+    // Unrestricted policy, remote writes off: pairing works, but only as View only.
+    tap(&mut rt, "device-trust-pair-toggle");
+    let (_, payload) = last_call_of(&rt, WsRequestType::PairingCreate).expect("pairing.create sent");
+    assert_eq!(payload, json!({ "access": "view-only" }));
+    let before = calls_of(&rt, WsRequestType::PairingCreate).len();
+    tap(&mut rt, "device-trust-access-full-control");
+    assert_eq!(calls_of(&rt, WsRequestType::PairingCreate).len(), before, "Full control is not offered");
+
+    // /health admits remote writes: Full control becomes a choice.
+    rt.update_if(|s, _| {
+        s.about_fetched(
+            crate::settings_server::AboutFetch::TunnelHealth,
+            Ok(json!({ "status": "ok", "remotePolicy": "unrestricted", "allowRemoteWrites": true })),
+        );
+        true
+    });
+    settle(&mut rt);
+    tap(&mut rt, "device-trust-access-full-control");
+    let (_, payload) = last_call_of(&rt, WsRequestType::PairingCreate).unwrap();
+    assert_eq!(payload, json!({ "access": "full-control" }));
+
+    // Remote writes turned off again: the Full control code is replaced with View only.
+    rt.update_if(|s, _| {
+        s.about_fetched(
+            crate::settings_server::AboutFetch::TunnelHealth,
+            Ok(json!({ "status": "ok", "remotePolicy": "unrestricted", "allowRemoteWrites": false })),
+        );
+        true
+    });
+    settle(&mut rt);
+    let (_, payload) = last_call_of(&rt, WsRequestType::PairingCreate).unwrap();
+    assert_eq!(payload, json!({ "access": "view-only" }));
+}
+
+fn standalone_server_config(allow_remote_writes: bool) -> Value {
+    json!({
+        "config": {
+            "host": "0.0.0.0",
+            "port": 8195,
+            "sessionsDir": "/srv/sessions",
+            "projectsFile": "/srv/projects.json",
+            "allowRemoteWrites": allow_remote_writes,
+            "updateChannel": "nightly",
+            "updateIntervalSecs": 21600
+        },
+        "lanHost": "192.168.1.4"
+    })
+}
+
+fn standalone_web_about(allow_remote_writes: bool) -> Runtime<State> {
+    let mut s = loaded();
+    s.device_trust.now_ms_override = Some(1_700_000_000_000);
+    s.first_run.gate = Gate::Ok;
+    s.first_run.auth = AuthGate::Ok;
+    s.first_run.writes = Writes::Admitted;
+    s.first_run.remote_policy = Some("unrestricted".into());
+    s.first_run.standalone_server = true;
+    s.first_run.config = Some(client::Config {
+        base_url: "http://192.168.1.4:8195".into(),
+        token: Some("stored-test-token".into()),
+        device_id: "device".into(),
+        client_instance_id: "client".into(),
+        seed: 0,
+        host_local: None,
+        device: None,
+    });
+    let mut rt = open_about_runtime(s);
+    rt.update_if(move |s, _| {
+        s.about_fetched(
+            crate::settings_server::AboutFetch::ServerConfig,
+            Ok(standalone_server_config(allow_remote_writes)),
+        );
+        true
+    });
+    settle(&mut rt);
+    rt
+}
+
+#[test]
+fn web_connect_another_device_pairs_through_pairing_create_not_the_token_link() {
+    let clipboard = rune::clipboard::memory();
+    let mut rt = standalone_web_about(true);
+    rt.use_clipboard(&clipboard);
+    assert!(shows(&rt, "Connect another device"));
+    assert!(!present(&rt, "device-trust-pair-toggle"), "Paired devices keeps no toggle on a standalone server");
+    assert!(rt.state.about.share.is_none(), "no reusable #token= share link is built");
+    assert!(present(&rt, "device-trust-access-row"), "the card offers the access selector");
+
+    let (call, payload) =
+        last_call_of(&rt, WsRequestType::PairingCreate).expect("the card mints a single-use pairing code");
+    assert_eq!(payload, json!({ "access": "full-control" }));
+    reply_ok(
+        &mut rt,
+        call,
+        json!({
+            "url": "https://troupe.example/#pair=card-secret&host=host-1&key=fp-1",
+            "expiresAt": 1_700_000_000_000_u64 + 120_000,
+        }),
+    );
+    assert!(present(&rt, "device-trust-pairing-qr"));
+    assert!(!shows(&rt, "card-secret"), "the pairing secret is never visible text");
+    assert!(!shows(&rt, "stored-test-token"), "the shared token is never visible text");
+    tap(&mut rt, "device-trust-pairing-copy");
+    let copied = clipboard.text().map(|t| t.to_string()).unwrap_or_default();
+    assert!(copied.contains("#pair=card-secret"), "Copy link copies the pairing URL");
+    assert!(!copied.contains("#token="), "never the reusable token link");
+
+    tap(&mut rt, "device-trust-access-view-only");
+    let (_, payload) = last_call_of(&rt, WsRequestType::PairingCreate).unwrap();
+    assert_eq!(payload, json!({ "access": "view-only" }));
+}
+
+#[test]
+fn web_connect_card_offers_full_control_only_when_the_share_link_admits_writes() {
+    let mut rt = standalone_web_about(false);
+    let (_, payload) = last_call_of(&rt, WsRequestType::PairingCreate).expect("pairing.create sent");
+    assert_eq!(payload, json!({ "access": "view-only" }));
+    let before = calls_of(&rt, WsRequestType::PairingCreate).len();
+    tap(&mut rt, "device-trust-access-full-control");
+    assert_eq!(calls_of(&rt, WsRequestType::PairingCreate).len(), before);
 }

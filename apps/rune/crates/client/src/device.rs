@@ -397,6 +397,22 @@ impl DeviceAuth {
         self.clear_host(host_id);
     }
 
+    /// True when the in-memory pairing secret was minted for another host or host key
+    /// than `challenge`: the pairing fragment, not this host's saved trust, is the mismatch.
+    #[must_use]
+    pub fn pairing_mismatches(&self, challenge: &AuthChallenge) -> bool {
+        let pairing = self
+            .inner
+            .pairing
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        pairing.is_some_and(|pairing| {
+            pairing.host_id != challenge.host_id
+                || host_fingerprint(&challenge.public_spki).map_or(true, |fp| fp != pairing.fingerprint)
+        })
+    }
+
     /// Forget the stored credential and any in-memory pairing secret for `host_id`.
     pub fn clear_host(&self, host_id: &str) {
         self.inner.store.clear(host_id);

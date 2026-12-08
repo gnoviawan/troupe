@@ -104,10 +104,12 @@ impl State {
     pub(crate) fn tunnel_fetched(&mut self, tag: AboutFetch, result: Result<Value, HttpError>) {
         if tag == AboutFetch::TunnelHealth {
             self.about.tunnel.health_received = result.is_ok();
+            let host_writes = result.as_ref().is_ok_and(|data| data["status"] == json!("ok") && data["allowRemoteWrites"] == json!(true));
             self.first_run.remote_policy = result.ok().and_then(|data| data["remotePolicy"].as_str().map(str::to_owned));
             self.refresh_connect_link();
             self.request_tunnel_share();
             self.device_trust_policy_updated();
+            self.device_trust_host_writes_updated(host_writes);
             return;
         }
         let saving = tag == AboutFetch::TunnelSave;

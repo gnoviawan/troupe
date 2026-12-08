@@ -59,6 +59,9 @@ pub struct AboutUi {
     /// The LAN address `/server/config` detected, kept so a policy retry can build the link.
     pub lan_host: Option<String>,
     pub allow_writes: bool,
+    /// The host admits remote writes (`/health` `allowRemoteWrites`), React's desktop
+    /// `remoteStatus.allowWrites`; false until `/health` says so.
+    pub host_allows_writes: bool,
     pub qr: Option<rune::Pixels>,
     pub copying_log: bool,
     /// A log tail waiting for the next frame's clipboard.
@@ -84,7 +87,7 @@ fn connect_link_allowed(s: &State) -> bool {
 }
 
 /// The page's origin and host name (`window.location`); empty off the web.
-fn page_location() -> (String, String) {
+pub(crate) fn page_location() -> (String, String) {
     #[cfg(target_arch = "wasm32")]
     {
         if let Some(location) = web_sys::window().map(|w| w.location()) {
@@ -166,6 +169,8 @@ impl State {
         self.about.config = Some(config);
         self.refresh_connect_link();
         self.about.load = Load::Ready;
+        self.device_trust_access_inputs_changed();
+        self.device_trust_connect_card_shown();
     }
 
     /// Builds the share link when the confirmed policy allows remote access. This client's own
@@ -173,6 +178,9 @@ impl State {
     pub(crate) fn refresh_connect_link(&mut self) {
         if self.about.tunnel.stable_share.is_some() && self.remote_controls_allowed() { return; }
         self.about.clear_connect_link();
+        // The web card pairs through `pairing.create` only; it never builds the reusable
+        // `#token=` share link (React `ServerSection` mounts `ServerQrPanel`).
+        if crate::settings_about::is_web(self) { return; }
         let Some(config) = self.about.config.clone() else { return };
         let (origin, hostname) = page_location();
         let admits = self.first_run.writes == model::setup::Writes::Admitted;
@@ -506,7 +514,7 @@ pub(crate) fn groups(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec
     let c = &t.colors;
     let mut out = vec![crate::settings_tunnel::view(s, t, phone, layer)];
     if s.about.config.is_some() {
-        let panel = col().key("server-qr").w_full().px(16.0).py(12.0).child(qr_panel(s, t, phone));
+        let panel = col().key("server-qr").w_full().px(16.0).py(12.0).child(crate::device_trust_view::pairing_panel(s, t, phone));
         out.push(described(
             t,
             "connect",

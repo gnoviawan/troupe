@@ -541,3 +541,52 @@ fn host_key_changed_recovery_clears_only_mismatched_host_and_preserves_other_hos
         "unrelated host credentials must survive HOST_KEY_CHANGED recovery"
     );
 }
+
+#[test]
+fn host_key_changed_from_a_pairing_fragment_discards_the_pairing_and_keeps_the_hosts_credential() {
+    let store = Arc::new(MemoryDeviceStore::new());
+    // A valid credential for the host this origin now serves.
+    store.save("host", &other_host_record());
+    // A pairing fragment minted by a different host.
+    let auth = DeviceAuth::with_pairing(
+        Arc::clone(&store) as Arc<dyn DeviceCredentialStore>,
+        Pairing {
+            code: "host-a-pairing-secret".into(),
+            host_id: "host-a".into(),
+            fingerprint: "host-a-fingerprint".into(),
+        },
+    );
+    let mut host = Host {
+        client: WsClient::new(Config {
+            base_url: "http://host.test:8080".into(),
+            token: None,
+            device_id: "install-device".into(),
+            client_instance_id: "tab".into(),
+            seed: 7,
+            host_local: None,
+            device: Some(auth.clone()),
+        }),
+        store,
+        now: 0.0,
+        socket: None,
+        sent: Vec::new(),
+        closed: Vec::new(),
+    };
+
+    host.open();
+    let out = host.frame(json!({"type":"events","events":[auth_required(),challenge()]}));
+    assert!(
+        out.iter().any(|o| matches!(o, Output::Status(Status::Halted { code, .. }) if code == "HOST_KEY_CHANGED")),
+        "a pairing fragment for another host halts with HOST_KEY_CHANGED"
+    );
+    assert!(host.sent.is_empty(), "nothing is signed for the mismatched pairing");
+
+    // "Clear saved trust and enter token" discards the mismatched pairing, not this host's trust.
+    host.step(Event::Command(Command::CancelPendingDevice));
+    assert!(!auth.has_pairing(), "the other host's pairing secret is discarded");
+    assert_eq!(
+        host.store.load("host").and_then(|r| r.credential),
+        Some("other-host-credential".into()),
+        "the served host's valid credential survives the recovery"
+    );
+}

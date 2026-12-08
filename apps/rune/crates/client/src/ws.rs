@@ -402,7 +402,11 @@ impl WsClient {
             Ok(payload) => payload,
             Err(DeviceAuthError::HostKeyChanged) => {
                 log::warn!("[client] host key changed for {}", challenge.host_id);
-                self.pending_device_host = Some(challenge.host_id.clone());
+                // A pairing fragment minted for another host is the mismatch: recovery discards
+                // that secret and keeps this host's saved credential (React's HostKeyChanged path
+                // only runs `clearInitialDevicePairing`); a stored-key mismatch clears this host.
+                self.pending_device_host =
+                    (!device.pairing_mismatches(&challenge)).then(|| challenge.host_id.clone());
                 self.link_step(
                     LinkEvent::AuthRefused {
                         socket,

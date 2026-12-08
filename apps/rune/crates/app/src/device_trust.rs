@@ -96,16 +96,64 @@ impl State {
         RemotePolicy::from_wire(self.first_run.remote_policy.as_deref())
     }
 
-    /// Whether the pairing panel may offer Full control.
-    /// Fails closed whenever policy is unresolved, off, or view-only.
+    /// Whether the pairing panel may offer Full control (React `ServerQrPanel` `canFullControl`).
+    /// Fails closed whenever policy is unresolved, off, or view-only. The desktop also needs the
+    /// host to admit remote writes (`remoteStatus.allowWrites`); the web Connect another device
+    /// card follows `shareLinkAllowsWrites`, and Paired devices on a shared-live web client
+    /// follows this client's own write admission.
     pub(crate) fn device_trust_can_full_control(&self) -> bool {
         if self.device_trust_policy() != RemotePolicy::Unrestricted {
             return false;
         }
         if !crate::settings_about::is_web(self) {
-            return true;
+            return self.about.host_allows_writes;
         }
-        self.about.allow_writes || self.first_run.writes == Writes::Admitted
+        let admits = self.first_run.writes == Writes::Admitted;
+        match &self.about.config {
+            Some(config) => {
+                let (origin, hostname) = crate::settings_server::page_location();
+                share::link_allows_writes(&origin, &hostname, admits, config.allow_remote_writes)
+            }
+            None => admits,
+        }
+    }
+
+    /// Whether Settings → About shows the web Connect another device card, which pairs
+    /// through `pairing.create` (React `ServerSection` renders `ServerQrPanel` once
+    /// `/server/config` has loaded).
+    pub(crate) fn device_trust_connect_card(&self) -> bool {
+        crate::settings_about::is_web(self) && self.about.config.is_some()
+    }
+
+    /// The Connect another device card became visible: mint its single-use pairing code.
+    pub(crate) fn device_trust_connect_card_shown(&mut self) {
+        if !self.device_trust_connect_card() || self.device_trust.pairing_open {
+            return;
+        }
+        self.device_trust.pairing_open = true;
+        self.start_device_pairing();
+    }
+
+    /// The host's remote-write admission (`/health` `allowRemoteWrites`) changed.
+    pub(crate) fn device_trust_host_writes_updated(&mut self, allows: bool) {
+        if self.about.host_allows_writes != allows {
+            self.about.host_allows_writes = allows;
+            self.device_trust_access_inputs_changed();
+        }
+    }
+
+    /// An input to the Full control choice changed: a live pairing panel whose code no longer
+    /// matches the access it may offer mints a fresh one (React re-derives `effectiveAccess`,
+    /// which re-runs `pairing.create`).
+    pub(crate) fn device_trust_access_inputs_changed(&mut self) {
+        let pairing = &self.device_trust.pairing;
+        if !self.device_trust.pairing_open || pairing.status == PairingStatus::Idle {
+            return;
+        }
+        let access = pairing.resolve_access(self.device_trust_can_full_control(), self.device_trust_policy());
+        if pairing.effective_access != access {
+            self.start_device_pairing();
+        }
     }
 
     /// Whether Paired devices offers its own `Pair a device` toggle (React `canPairFromSection`).
@@ -117,7 +165,10 @@ impl State {
         if !crate::settings_about::is_web(self) {
             return policy.allows_device_trust();
         }
-        if self.first_run.standalone_server || !self.device_trust_can_full_control() {
+        if self.first_run.standalone_server
+            || self.device_trust_connect_card()
+            || !self.device_trust_can_full_control()
+        {
             return false;
         }
         let list = &self.device_trust.list;
@@ -195,6 +246,7 @@ impl State {
                 self.refresh_devices();
             }
         }
+        self.device_trust_connect_card_shown();
     }
 
     /// Settings closed: stop background pairing regeneration and close revoke confirm.

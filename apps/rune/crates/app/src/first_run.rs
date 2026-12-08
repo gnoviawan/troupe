@@ -265,6 +265,7 @@ impl State {
     fn set_write_admission(&mut self, writes: Writes) {
         self.first_run.writes = writes;
         self.refresh_connect_link();
+        self.device_trust_access_inputs_changed();
     }
 
     /// React's resolved-policy coercion: unresolved and unrestricted answers stay as entered;
