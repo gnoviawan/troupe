@@ -1,6 +1,6 @@
 import type { Surface } from '../types'
 import { resetAlpha } from '../world'
-import { click, css, DASHBOARD, id, label, press, see, step, txt } from './dsl'
+import { click, css, DASHBOARD, id, label, press, see, step, txt, type } from './dsl'
 
 const openChanges = click(label('Changes'))
 const CHANGES = step('b-changes', [openChanges], see('README.md', 'notes.txt'))
@@ -176,10 +176,10 @@ export const GIT: Surface[] = [
     steps: [
       DASHBOARD,
       step('b-beta', [click(id('project-item-matrix-beta'))], see('What should we do in beta?')),
-      step('c-changes', [click(label('Changes'))], see('View all')),
+      step('c-changes', [click(label('Changes'))], see('No commits yet')),
       step(
         'd-empty',
-        [click(txt('View all'))],
+        [click(label('Open History in the main panel'))],
         see('No commit history', 'Make your first commit to see it here.')
       )
     ]
