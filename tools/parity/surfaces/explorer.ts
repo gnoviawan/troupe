@@ -68,9 +68,14 @@ export const EXPLORER: Surface[] = [
       DASHBOARD,
       TREE,
       // The name is a text field. Rune's web mirror skips inputs, so the placeholder
-      // is not a check; the frames show the field. The row's name includes its git mark.
+      // is not a check; the frames show the field. Focus moves to the search field,
+      // which does not open the file.
       step('c-field', [click(label('New File'))]),
-      step('d-blur', [click(txt('README.md', false)), wait(400)], [gone('File name...')])
+      step(
+        'd-blur',
+        [click(css('input[aria-label="Search files and content"]')), wait(400)],
+        [gone('File name...')]
+      )
     ]
   },
   {
