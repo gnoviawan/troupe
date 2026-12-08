@@ -108,6 +108,14 @@ impl HostIdentity {
         }
     }
 
+    /// Read the durable identity without creating or repairing anything.
+    /// Offline read-only consumers use this so a list operation never writes
+    /// remote state.
+    pub fn load_existing(dir: &Path) -> Result<Self> {
+        let path = persistence::remote_existing(dir)?.join("identity.json");
+        Self::read_validated(&path)
+    }
+
     pub fn reset(dir: &Path) -> Result<Self> {
         let path = persistence::remote(dir)?.join("identity.json");
         let old = Self::read_validated(&path)?;

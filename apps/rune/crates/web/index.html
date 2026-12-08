@@ -97,7 +97,145 @@ async function startPage({ init, wasm, gpu, global }) {
 }
 // END startPage
 
+
+// Device credentials use the React client's IndexedDB database and object store. Private keys
+// are non-extractable CryptoKey objects and never enter the wasm linear memory; wasm sees only
+// public metadata and asks this bridge to sign each pinned challenge.
+// BEGIN deviceBridge
+async function installDeviceBridge() {
+    if (!globalThis.indexedDB || !globalThis.crypto?.subtle) return;
+    const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes)))
+        .replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+    const openKeys = () => new Promise((resolve, reject) => {
+        const req = indexedDB.open('troupe-remote-v1', 2);
+        req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains('hosts')) db.createObjectStore('hosts', { keyPath: 'id' });
+            if (!db.objectStoreNames.contains('keys')) db.createObjectStore('keys');
+        };
+        req.onerror = () => reject(req.error);
+        req.onsuccess = () => resolve(req.result);
+    });
+    const transact = async (mode, operation) => {
+        const db = await openKeys();
+        try {
+            return await new Promise((resolve, reject) => {
+                const transaction = db.transaction('keys', mode);
+                const req = operation(transaction.objectStore('keys'));
+                let result;
+                if (req) req.onsuccess = () => { result = req.result; };
+                transaction.oncomplete = () => resolve(result);
+                transaction.onabort = () => reject(transaction.error);
+                transaction.onerror = () => reject(transaction.error);
+            });
+        } finally {
+            db.close();
+        }
+    };
+    const loadRows = async () => {
+        const db = await openKeys();
+        try {
+            return await new Promise((resolve, reject) => {
+                const rows = [];
+                const req = db.transaction('keys', 'readonly').objectStore('keys').openCursor();
+                req.onsuccess = () => {
+                    const cursor = req.result;
+                    if (!cursor) {
+                        resolve(rows);
+                        return;
+                    }
+                    rows.push([String(cursor.key), cursor.value]);
+                    cursor.continue();
+                };
+                req.onerror = () => reject(req.error);
+            });
+        } finally {
+            db.close();
+        }
+    };
+
+    const records = new Map();
+    const keysByPublic = new Map();
+    const remember = (hostId, record) => {
+        if (!record || typeof record.publicSpki !== 'string' || !record.privateKey) return;
+        records.set(hostId, record);
+        keysByPublic.set(record.publicSpki, record.privateKey);
+    };
+    for (const [hostId, record] of await loadRows()) remember(hostId, record);
+
+    const makeKey = async () => {
+        const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']);
+        const publicSpki = b64url(await crypto.subtle.exportKey('spki', pair.publicKey));
+        keysByPublic.set(publicSpki, pair.privateKey);
+        return { privateKey: pair.privateKey, publicSpki };
+    };
+    const spare = [];
+    for (let i = 0; i < 3; i += 1) spare.push(await makeKey());
+    let filling = false;
+    const replenish = () => {
+        if (filling || spare.length >= 3) return;
+        filling = true;
+        void makeKey().then((key) => spare.push(key)).catch(() => {}).finally(() => { filling = false; });
+    };
+    const publicMetadata = (record) => {
+        const out = { publicSpki: record.publicSpki };
+        for (const key of ['hostPublicSpki', 'credential', 'deviceId']) {
+            if (typeof record[key] === 'string') out[key] = record[key];
+        }
+        return out;
+    };
+
+    globalThis.TROUPE_DEVICE = {
+        snapshotJson() {
+            const out = {};
+            for (const [hostId, record] of records) out[hostId] = publicMetadata(record);
+            return JSON.stringify({ records: out });
+        },
+        takeKeyJson() {
+            const key = spare.shift();
+            if (!key) return null;
+            replenish();
+            return JSON.stringify({ publicSpki: key.publicSpki });
+        },
+        save(hostId, metadataJson) {
+            let metadata;
+            try { metadata = JSON.parse(metadataJson); } catch { return false; }
+            const privateKey = keysByPublic.get(metadata.publicSpki) || records.get(hostId)?.privateKey;
+            if (!privateKey || typeof metadata.publicSpki !== 'string') return false;
+            const record = { privateKey, ...metadata };
+            remember(hostId, record);
+            void transact('readwrite', (store) => store.put(record, hostId)).catch((error) => {
+                console.warn('troupe: could not persist the device credential', error);
+            });
+            return true;
+        },
+        clear(hostId) {
+            const record = records.get(hostId);
+            records.delete(hostId);
+            if (record?.publicSpki) keysByPublic.delete(record.publicSpki);
+            void transact('readwrite', (store) => store.delete(hostId)).catch((error) => {
+                console.warn('troupe: could not clear the device credential', error);
+            });
+        },
+        sign(publicSpki, transcript) {
+            const privateKey = keysByPublic.get(publicSpki);
+            if (!privateKey) return Promise.resolve(null);
+            return crypto.subtle.sign(
+                { name: 'ECDSA', hash: 'SHA-256' },
+                privateKey,
+                new TextEncoder().encode(transcript),
+            ).then((signature) => (signature.byteLength === 64 ? b64url(signature) : null), () => null);
+        },
+    };
+}
+// END deviceBridge
+
 try {
+    try {
+        await installDeviceBridge();
+    } catch (error) {
+        console.warn('troupe: device credential storage is unavailable', error);
+    }
     await startPage({
         init,
         wasm: () => fetch(new URL('./app_bg.wasm', import.meta.url)),

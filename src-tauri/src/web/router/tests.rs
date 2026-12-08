@@ -1426,6 +1426,7 @@ fn admin_ctx(state_dir: &Path) -> ServerAdminContext {
     ServerAdminContext {
         state_dir: state_dir.to_path_buf(),
         apply_in_flight: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        host_local_credential: None,
         current: ServerSetupAnswers {
             host: "127.0.0.1".to_string(),
             port: 8080,
@@ -1462,6 +1463,22 @@ fn standalone_router_with_origins(
     allow_remote_writes: bool,
     origins: OriginPolicy,
 ) -> Router {
+    standalone_router_with_admin(
+        dir,
+        web_auth,
+        allow_remote_writes,
+        origins,
+        admin_ctx(state_dir),
+    )
+}
+
+fn standalone_router_with_admin(
+    dir: &Path,
+    web_auth: Option<Arc<WebAuth>>,
+    allow_remote_writes: bool,
+    origins: OriginPolicy,
+    admin: ServerAdminContext,
+) -> Router {
     router_with_static(
         Arc::new(AcpManager::new(vec![])),
         crate::web::test_pty_manager(),
@@ -1472,8 +1489,101 @@ fn standalone_router_with_origins(
         false,
         web_auth,
         origins,
-        Some(admin_ctx(state_dir)),
+        Some(admin),
     )
+}
+
+#[tokio::test]
+async fn devices_control_passes_the_bearer_gate_only_with_host_local_proof() {
+    let dir = TempDir::new("devices-control-gate-static");
+    let state_dir = TempDir::new("devices-control-gate-state");
+    let mut admin = admin_ctx(state_dir.path());
+    admin.host_local_credential = Some(
+        crate::web::auth::WebAuthToken::new("devices-control-test-credential").expect("non-empty"),
+    );
+    let bearer = Arc::new(WebAuth::new(
+        crate::web::auth::WebAuthToken::new("devices-control-bearer").expect("non-empty"),
+    ));
+    let app = standalone_router_with_admin(
+        dir.path(),
+        Some(bearer),
+        false,
+        OriginPolicy::default(),
+        admin,
+    );
+
+    // No bearer is needed on this owner-only control path. The request reaches
+    // the handler, which then reports that this reduced router fixture has no
+    // remote-device registry; a generic gate refusal would instead be the
+    // literal 401 UNAUTHORIZED shape.
+    use crate::server_devices_proof as proof;
+    let client = "ab".repeat(32);
+    let server = proof::challenge(&client).unwrap();
+    let mac = proof::proof("devices-control-test-credential", "troupe-control-client", &server, &client);
+    let admitted = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/server/devices")
+                .header(proof::CLIENT_NONCE, &client)
+                .header(proof::SERVER_NONCE, &server)
+                .header(proof::CLIENT_PROOF, &mac)
+                .extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 48181))))
+                .body(Body::empty())
+                .expect("build admitted request"),
+        )
+        .await
+        .expect("admitted response");
+    let parsed = body_json(admitted).await;
+    assert_eq!(parsed["success"], false, "{parsed}");
+    assert_eq!(parsed["code"], "AUTH_UNAVAILABLE", "{parsed}");
+
+    for (label, builder) in [
+        (
+            "missing credential",
+            Request::builder()
+                .uri("/server/devices")
+                .extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 48181)))),
+        ),
+        (
+            "wrong credential",
+            Request::builder()
+                .uri("/server/devices")
+                .header(troupe_protocol::HOST_LOCAL_HEADER, "wrong")
+                .extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 48181)))),
+        ),
+        (
+            "non-loopback peer",
+            Request::builder()
+                .uri("/server/devices")
+                .header(
+                    troupe_protocol::HOST_LOCAL_HEADER,
+                    "devices-control-test-credential",
+                )
+                .extension(ConnectInfo(SocketAddr::from(([192, 0, 2, 8], 48181)))),
+        ),
+        (
+            "proxied loopback peer",
+            Request::builder()
+                .uri("/server/devices")
+                .header(
+                    troupe_protocol::HOST_LOCAL_HEADER,
+                    "devices-control-test-credential",
+                )
+                .header("x-forwarded-for", "203.0.113.8")
+                .extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 48181)))),
+        ),
+    ] {
+        let refused = app
+            .clone()
+            .oneshot(builder.body(Body::empty()).expect("build refused request"))
+            .await
+            .expect("refused response");
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN, "{label}");
+        let parsed = body_json(refused).await;
+        assert_eq!(parsed["success"], false, "{label}: {parsed}");
+        assert_eq!(parsed["code"], "HOST_LOCAL_REQUIRED", "{label}: {parsed}");
+    }
 }
 
 async fn body_json(response: Response) -> serde_json::Value {

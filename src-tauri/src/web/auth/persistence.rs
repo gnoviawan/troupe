@@ -84,6 +84,16 @@ pub(crate) fn remote(dir: &Path) -> Result<PathBuf> {
     validate_dir(&path)?;
     Ok(path)
 }
+
+/// The validated remote-state directory, without creating it. Read-only
+/// consumers use this so listing an absent registry performs no write at all.
+pub(crate) fn remote_existing(dir: &Path) -> Result<PathBuf> {
+    #[cfg(unix)]
+    validate_dir(dir)?;
+    let path = dir.join("remote");
+    validate_dir(&path)?;
+    Ok(path)
+}
 pub(crate) fn read<T: DeserializeOwned>(path: &Path) -> Result<T> {
     let file = super::open_token_file(path)?;
     super::validate_token_file(path, &file).map_err(|_| Error::UnsafePath)?;

@@ -1,3 +1,4 @@
+import './device-pairing'
 /**
  * Web auth token source of truth for the browser client (CAP-1 interim,
  * QA remediation Story 1).
