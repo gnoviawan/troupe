@@ -423,8 +423,11 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
         .px(14.0)
         .gap(8.0)
         .items_center()
+        .key(format!("{pill_key}-fill"))
         .radius(6.0)
-        .fill(c.primary)
+        // `Button`'s default variant: `bg-primary-fill` (the solid fill white text reads on), not
+        // the `primary` text colour.
+        .fill(c.primary_fill)
         .child(
             icon(glyph(pill_glyph), 16.0)
                 .color(c.primary_foreground)

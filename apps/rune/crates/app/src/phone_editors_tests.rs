@@ -138,3 +138,21 @@ fn labels_follow_reacts_editor_tab_label() {
     let browser = tab(Event::AddBrowserTab("bt-1".into(), None), &mut s);
     assert_eq!(label(&s, &browser), "Browser", "no page known yet");
 }
+
+#[test]
+fn every_section_pill_fills_with_primary_fill() {
+    let mut rt = drawer(|_| {});
+    let fill = |rt: &Runtime<State>, key: &str| {
+        rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("no {key}")).fill
+    };
+    let want = rt.state.tokens().colors.primary_fill;
+    for (tab, pill) in [
+        ("drawer-tab-chats", "drawer-new-chat-fill"),
+        ("drawer-tab-terminals", "drawer-new-terminal-fill"),
+        ("drawer-tab-editors", "drawer-browse-files-fill"),
+    ] {
+        tap(&mut rt, tab);
+        rt.frame(1.0);
+        assert_eq!(fill(&rt, pill), want, "{pill} uses bg-primary-fill");
+    }
+}
