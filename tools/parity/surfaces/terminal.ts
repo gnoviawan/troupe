@@ -43,7 +43,10 @@ export const TERMINAL: Surface[] = [
     area: 'terminal',
     title: 'Tool strip shell menu',
     source: { overlay: ['components/shell/tool-strip/TerminalStripButton.tsx'] },
-    steps: [DASHBOARD, step('b-menu', [rclick(label('New terminal'))], see('New terminal with', 'Default'))]
+    steps: [
+      DASHBOARD,
+      step('b-menu', [rclick(label('New terminal'))], see('New terminal with', 'Default'))
+    ]
   },
   {
     id: 'terminal.close-confirm',

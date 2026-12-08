@@ -1,6 +1,7 @@
 use client::link::Status;
 use model::settings::project::Shell;
 use model::workspace::Tab;
+use rune::PointerPress;
 
 use crate::tests::{loaded, present, runtime_at, tap};
 use crate::tool_strip::{self, ShellRows};
@@ -64,4 +65,21 @@ fn the_lamp_offers_a_retry_when_the_host_is_offline() {
         .expect("the connection lamp");
     assert_eq!(lamp.label.as_deref(), Some("Host offline. Select to retry."));
     assert_eq!(lamp.role, "button");
+}
+
+#[test]
+fn the_shell_menu_says_default_where_a_reader_can_hear_it() {
+    let mut rt = runtime_at((1280.0, 800.0));
+    rt.update(|s, _| {
+        s.settings_ui.shells = Some(vec![shell("Bash", "/bin/bash"), shell("Shell", "/bin/sh")]);
+        s.settings_ui.shells_default = Some("/bin/bash".into());
+        s.strip_menu = Some(PointerPress { x: 1100.0, y: 700.0 });
+        s.overlays.open(tool_strip::SHELL_MENU);
+    });
+    rt.frame(0.016);
+    let tree = rt.accessibility_json().to_string();
+    assert!(
+        tree.contains("Default"),
+        "the Default mark stays in the accessibility tree"
+    );
 }

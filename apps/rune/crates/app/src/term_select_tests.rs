@@ -105,7 +105,7 @@ fn a_drag_on_the_screen_selects_and_the_modifier_c_copies() {
 }
 
 #[test]
-fn a_click_on_a_url_asks_before_opening_it() {
+fn a_click_on_a_terminal_url_opens_it_without_asking() {
     let mut rt = shown(b"see https://example.com/a ok");
     let (cx, cy) = rt.find("terminal-pty-1").expect("the terminal screen");
     let m = rt.state.terms.metrics();
@@ -116,7 +116,8 @@ fn a_click_on_a_url_asks_before_opening_it() {
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(0.064);
-    assert_eq!(rt.state.chat.link_confirm.as_deref(), Some("https://example.com/a"));
+    assert!(rt.state.chat.link_confirm.is_none(), "a terminal URL does not ask first");
+    assert_eq!(rt.take_url_requests(), vec!["https://example.com/a".to_owned()]);
 }
 
 #[test]

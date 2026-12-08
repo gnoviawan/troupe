@@ -270,7 +270,9 @@ pub(crate) fn menu(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
                 s.open_terminal(None, Some(chosen.clone()));
             });
             if marked {
-                item = item.shortcut("Default");
+                // "Default" is a status word, not a key chord. A shortcut stays out of the
+                // accessibility tree, so the matrix and a reader would never hear it.
+                item = item.badge("Default");
             }
             menu.item(item)
         }),
