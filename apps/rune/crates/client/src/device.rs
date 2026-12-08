@@ -349,14 +349,19 @@ impl DeviceAuth {
         }
     }
 
+    /// Clear trust for one host id from both memory and the backing store,
+    /// leaving every other host's credential untouched.
+    pub fn clear(&self, host_id: &str) {
+        self.inner.store.clear(host_id);
+        self.records().remove(host_id);
+    }
+
     /// Clear trust when the host proves the credential can never authenticate again.
     pub fn refused(&self, host_id: &str, code: &str) {
         if !matches!(device_refusal_kind(code), Some(RefusalKind::Revoked | RefusalKind::Rejected | RefusalKind::RePair)) {
             return;
         }
-        self.inner.store.clear(host_id);
-        self.records()
-            .remove(host_id);
+        self.clear(host_id);
     }
 
     /// A route payload factory for this host. It never captures the shared token.

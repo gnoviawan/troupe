@@ -53,11 +53,17 @@ pub struct RouteNetworkHint {
     pub last_success_at: u64,
 }
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SavedHost {
     pub id: String,
     pub display_name: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub custom_display_name: bool,
     pub public_spki: String,
     pub routes: Vec<SavedHostRoute>,
     pub archived: bool,
@@ -224,9 +230,16 @@ impl SavedHosts {
         if existing.as_ref().is_some_and(|host| host.public_spki != identity.public_spki) {
             return Err(HostKeyChanged { host_id: identity.id.clone() });
         }
+        let keep_custom_name = existing.as_ref().is_some_and(|h| h.custom_display_name);
+        let display_name = if keep_custom_name {
+            existing.as_ref().map_or_else(|| identity.display_name.clone(), |h| h.display_name.clone())
+        } else {
+            identity.display_name.clone()
+        };
         let host = SavedHost {
             id: identity.id.clone(),
-            display_name: identity.display_name.clone(),
+            display_name,
+            custom_display_name: keep_custom_name,
             public_spki: identity.public_spki.clone(),
             routes: merge_advertised_routes(existing.as_ref().map_or(&[], |h| h.routes.as_slice()), advertised, now),
             archived: existing.as_ref().is_some_and(|h| h.archived),
@@ -309,6 +322,24 @@ impl SavedHosts {
         Some(host)
     }
 
+    /// Rename a saved host locally on this device; preserved across reconnects.
+    pub fn rename_host(&mut self, host_id: &str, display_name: &str, now: u64) -> Option<SavedHost> {
+        let trimmed = display_name.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let mut host = self.get(host_id, now)?;
+        host.display_name = trimmed.to_owned();
+        host.custom_display_name = true;
+        self.hosts.insert(host.id.clone(), host.clone());
+        Some(host)
+    }
+
+    /// Remove only `host_id` from the saved-host map.
+    pub fn remove_host(&mut self, host_id: &str) -> bool {
+        self.hosts.remove(host_id).is_some()
+    }
+
     fn pruned(&self, host: &SavedHost, now: u64) -> SavedHost {
         SavedHost {
             routes: merge_advertised_routes(&host.routes, &[], now),
@@ -316,6 +347,16 @@ impl SavedHosts {
             ..host.clone()
         }
     }
+}
+
+/// Most recent timestamp across a host's routes and network hints, if any.
+#[must_use]
+pub fn saved_host_last_seen_at(host: &SavedHost) -> Option<u64> {
+    host.routes
+        .iter()
+        .map(|route| route.last_seen_at)
+        .chain(host.network_hints.iter().map(|hint| hint.last_success_at))
+        .max()
 }
 
 /// The newest successful route hint for this connectivity epoch.

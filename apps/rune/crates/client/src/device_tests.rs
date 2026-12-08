@@ -288,4 +288,25 @@ mod native {
         native_file::save_credential(&file, "host", &record);
         assert_eq!(native_file::load_hosts(&file), hosts);
     }
+
+    #[test]
+    fn device_auth_clear_removes_only_target_host_credential() {
+        let store = Arc::new(MemoryDeviceStore::new());
+        let mut alpha = generate_device_key().unwrap();
+        alpha.credential = Some("cred-alpha".into());
+        let mut beta = generate_device_key().unwrap();
+        beta.credential = Some("cred-beta".into());
+        store.save("host-alpha", &alpha);
+        store.save("host-beta", &beta);
+
+        let auth = DeviceAuth::new(store.clone());
+        assert!(auth.restore("host-alpha"));
+        assert!(auth.restore("host-beta"));
+
+        auth.clear("host-alpha");
+        assert!(!auth.has_credential("host-alpha"));
+        assert_eq!(store.load("host-alpha"), None);
+        assert!(auth.has_credential("host-beta"));
+        assert_eq!(store.load("host-beta").and_then(|r| r.credential), Some("cred-beta".into()));
+    }
 }

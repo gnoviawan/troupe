@@ -1,5 +1,3 @@
-static STORE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 #[cfg(not(target_arch = "wasm32"))]
 mod native_store {
     use model::remote::SavedHosts;
@@ -18,7 +16,6 @@ mod native_store {
 
     #[test]
     fn the_native_file_is_owner_only_and_round_trips_public_host_data() {
-        let _guard = super::STORE_TEST_LOCK.lock().unwrap();
         let root = std::env::temp_dir().join(format!("troupe-r5-store-{}", std::process::id()));
         let file = root.join("remote").join("client.json");
         store::override_file(Some(file.clone()));
@@ -104,7 +101,6 @@ fn an_authenticated_reply_pins_the_host_and_routes_changed_only_updates_that_hos
 #[cfg(unix)]
 #[test]
 fn persistence_refuses_target_symlink_and_ignores_old_temp_symlink() {
-    let _guard = STORE_TEST_LOCK.lock().unwrap();
     use std::os::unix::fs::{symlink, PermissionsExt};
     let root = std::env::temp_dir().join(format!("troupe-r5-symlink-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
