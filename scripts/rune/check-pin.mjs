@@ -78,26 +78,51 @@ export function check(toml, pin) {
 // The disagreements between one member crate's Cargo.toml and the pinned rev:
 // any dependency taken from the Rune repository at another rev.
 // A Rune git dependency without a full 40-character `rev` (a short rev, a
-// branch or a tag) is a disagreement too.
+// branch or a tag) is a disagreement too. Both dependency forms are read: an
+// inline table (`name = { git = "...", rev = "..." }`) and a dependency
+// subtable (`[dependencies.name]` with `git` and `rev` on their own lines),
+// with single- or double-quoted strings.
+const STR = (key) => new RegExp(`(?:^|[\\s{,])${key}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`)
+const GIT_ANY = STR('git')
+const REV_ANY = STR('rev')
+const DEP_SUBTABLE = /^(.*dependencies)\.(["']?)([A-Za-z0-9_-]+)\2$/
+const str = (m) => (m ? (m[1] ?? m[2]) : undefined)
+
 export function checkMember(toml, pin, label) {
   const errors = []
+  const verdict = (table, name, git, rev) => {
+    if (git === undefined || !RUNE_GIT.test(git)) return
+    if (rev === undefined)
+      errors.push(`${label} [${table}] ${name} has no rev; pin it to rune.pin ${pin}`)
+    else if (rev !== pin) errors.push(`${label} [${table}] ${name} rev ${rev} != rune.pin ${pin}`)
+  }
   let table = ''
+  let sub = null // { table, name, git, rev } while inside a dependency subtable
+  const closeSub = () => {
+    if (sub) verdict(sub.table, sub.name, sub.git, sub.rev)
+    sub = null
+  }
   for (const raw of toml.split('\n')) {
     const line = raw.replace(/#.*$/, '').trim()
     if (!line) continue
     const header = line.match(TABLE)
     if (header) {
+      closeSub()
       table = header[1].trim()
+      const dep = table.match(DEP_SUBTABLE)
+      if (dep) sub = { table: dep[1], name: dep[3], git: undefined, rev: undefined }
       continue
     }
-    const git = line.match(GIT)
-    if (!git || !RUNE_GIT.test(git[1])) continue
-    const name = line.match(ENTRY)?.[1] ?? '?'
-    const rev = line.match(/rev\s*=\s*"([^"]*)"/)?.[1]
-    if (rev === undefined)
-      errors.push(`${label} [${table}] ${name} has no rev; pin it to rune.pin ${pin}`)
-    else if (rev !== pin) errors.push(`${label} [${table}] ${name} rev ${rev} != rune.pin ${pin}`)
+    if (sub) {
+      if (/^git\s*=/.test(line)) sub.git = str(line.match(GIT_ANY))
+      else if (/^rev\s*=/.test(line)) sub.rev = str(line.match(REV_ANY))
+      continue
+    }
+    const git = str(line.match(GIT_ANY))
+    if (git === undefined) continue
+    verdict(table, line.match(ENTRY)?.[1] ?? '?', git, str(line.match(REV_ANY)))
   }
+  closeSub()
   return errors
 }
 

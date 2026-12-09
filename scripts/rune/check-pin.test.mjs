@@ -121,3 +121,30 @@ test('a member crate fails on a short Rune rev or a branch, and passes on the fu
   assert.match(checkMember(dep('branch = "dev"'), PIN, 'desktop')[0], /has no rev/)
   assert.deepEqual(checkMember(dep(`rev = "${PIN}"`), PIN, 'desktop'), [])
 })
+
+test('a member crate reads single-quoted inline Rune deps', () => {
+  const dep = (spec) =>
+    `[dependencies]\nrune-notify = { git = 'https://github.com/anomalyco/rune.git', ${spec} }\n`
+  assert.deepEqual(checkMember(dep(`rev = '${PIN}'`), PIN, 'desktop'), [])
+  assert.match(
+    checkMember(dep(`rev = '${OTHER}'`), PIN, 'desktop')[0],
+    /rev 0123456789ab.* != rune.pin/
+  )
+  assert.match(checkMember(dep("branch = 'dev'"), PIN, 'desktop')[0], /has no rev/)
+})
+
+test('a member crate reads a Rune dep written as a dependency subtable', () => {
+  const sub = (rev, quote = '"') =>
+    `[package]\nname = "x"\n\n[target.'cfg(unix)'.dependencies.rune-notify]\n` +
+    `git = ${quote}https://github.com/anomalyco/rune.git${quote}\n` +
+    (rev ? `rev = ${quote}${rev}${quote}\n` : '') +
+    `features = ["x"]\n\n[dev-dependencies]\nserde = "1"\n`
+  assert.deepEqual(checkMember(sub(PIN), PIN, 'desktop'), [])
+  assert.deepEqual(checkMember(sub(PIN, "'"), PIN, 'desktop'), [])
+  assert.match(checkMember(sub(OTHER), PIN, 'desktop')[0], /rune-notify rev 0123.* != rune.pin/)
+  assert.match(checkMember(sub(null), PIN, 'desktop')[0], /rune-notify has no rev/)
+  assert.deepEqual(
+    checkMember(`[dependencies.other]\ngit = "https://github.com/x/y"\n`, PIN, 'desktop'),
+    []
+  )
+})
