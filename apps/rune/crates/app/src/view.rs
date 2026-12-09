@@ -145,6 +145,8 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
         crate::composer_attach::layer(s, t, window, layer);
         crate::agent_auth::dialog(s, t, layer);
         crate::link_open::menu(s, t, layer);
+        // The thread's composer and other fields have the text field menu too.
+        ui::overlay::text_menu::build::<State>(t, layer);
         toaster(s, t, layer);
         return root.child(banded(screen, caption));
     }

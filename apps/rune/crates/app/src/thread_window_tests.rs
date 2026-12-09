@@ -143,3 +143,28 @@ fn each_blocked_pop_out_keeps_its_own_tab_fallback() {
     assert!(opened[0].tab);
     assert_eq!(s.popout_blocked.values().collect::<Vec<_>>(), ["chat-b"]);
 }
+
+#[test]
+fn a_right_click_on_the_composer_opens_the_text_field_menu() {
+    let mut s = booted();
+    s.apply(listed("s1", "Fix login", "p-a"));
+    s.route = Route::ThreadWindow("s1".into());
+    // The transcript is in, so the draft takes typing.
+    s.chat.loaded.insert("s1".into());
+    s.host = Some(crate::host::Host::quiet());
+    let mut rt = show(s);
+    let field = rt
+        .elements()
+        .iter()
+        .filter_map(|e| e.key.clone())
+        .find(|k| k.ends_with("-field"))
+        .expect("the thread's composer field");
+    let (x, y) = rt.find(&field).expect("drawn");
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(0.1);
+    rt.frame(0.2);
+    let menu = format!("{}-menu", ui::overlay::text_menu::MENU);
+    assert!(present(&rt, &menu), "the thread window draws the menu");
+    ui::overlay::text_menu::close();
+}
