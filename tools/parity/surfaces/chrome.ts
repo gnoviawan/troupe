@@ -114,21 +114,18 @@ export const CHROME: Surface[] = [
       'the shared-live host is desktop only; the web client shows its connection status in that slot',
     steps: []
   },
-  // React mounts components/HostSwitcher.tsx in #2531; keep journey source until #2531 lands on dev.
   {
     id: 'remote.host-switcher',
     area: 'remote',
     title: 'Saved host switcher popover',
-    source: { journey: 'remote.host-switcher' },
-    blocked:
-      'waits for React HostSwitcher (#2531) to land on dev before the React reference has the Switch host button',
+    source: { overlay: ['components/HostSwitcher.tsx'] },
     steps: [DASHBOARD, step('b-switcher', [click(label('Switch host'))], see('Hosts', 'Add host'))]
   },
   {
     id: 'remote.host-remove',
     area: 'remote',
     title: 'Remove saved host confirmation',
-    source: { journey: 'remote.host-remove' },
+    source: { overlay: ['components/HostSwitcher.tsx'] },
     blocked:
       'opens only when removing a saved remote host; the seeded world starts with no saved hosts',
     steps: []
