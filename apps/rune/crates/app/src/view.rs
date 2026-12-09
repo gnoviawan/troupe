@@ -44,6 +44,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let t = s.tokens();
     // Each build records afresh the chats it draws (`chat_view::tab_body`).
     s.chat.drawn.borrow_mut().clear();
+    // The https video is a page element. Hide it while a dialog is open.
+    s.chat.clips.set_covered(s.overlays.depth() > 0);
     // And the consent cards it draws; the modal surfaces it builds are counted afresh.
     s.consent_view_start();
     ui::overlay::take_modal_built();
@@ -75,6 +77,9 @@ fn banded(screen: El, caption: Caption) -> El {
 /// The screen, keyed `ROOT`; its overlays go onto `layer`.
 fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, layer: &mut Vec<El>) -> El {
     // The composers this frame draws record themselves: a page drop lands only in one of them.
+    // The web hit-test uses the rects from the frame that just finished, before this clear.
+    #[cfg(target_arch = "wasm32")]
+    s.publish_composer_drop_zones(cx);
     s.composer.attach.shown.borrow_mut().clear();
     // The HTML preview panes this frame draws record themselves; one not drawn closes.
     s.html_previews.shown_now.borrow_mut().clear();
@@ -139,6 +144,7 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     crate::keys::build(s, t, window.1, layer);
     crate::term_menu::build(s, t, layer);
     crate::tool_strip::menu(s, t, layer);
+    crate::strip_qr::overlay(s, t, layer);
     crate::term_close::build(s, t, phone, layer);
     crate::command_history::build(s, t, phone, window.1, layer);
     crate::git_view::dialogs(s, t, layer);
@@ -428,6 +434,7 @@ fn main_area(
             editor_busy: &|path: &str| {
                 s.editors.docs.docs.get(path).is_some_and(|doc| doc.saving.is_some() || doc.load == model::editor::Load::Loading)
             },
+            editor_slot: &|path: &str| s.editors.editor_slot(path),
             // Rune removes a terminal tab before its kill goes on the wire, so it has no
             // close-in-flight row to guard yet.
             terminal_closing: &|_| false,

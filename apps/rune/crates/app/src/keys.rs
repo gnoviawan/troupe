@@ -141,6 +141,11 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     if crate::keys_route::project_digit(s, key) {
         return true;
     }
+    // Cmd/Ctrl+L focuses the address bar when the active tab is a browser tab
+    // (`BrowserControls`). A chat selection keeps the key on every other tab.
+    if s.browser_address_key(key, tx) {
+        return true;
+    }
     // Cmd+L (Ctrl+L) adds a transcript selection to the chat's composer, when no app
     // shortcut has the key (`SelectionContextLayer`).
     if ui::chat::selection::is_add_shortcut(key, s.shortcuts.platform.mac) && s.can_add_selection(tx.focused()) {

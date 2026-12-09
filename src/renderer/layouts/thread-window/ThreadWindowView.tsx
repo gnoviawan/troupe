@@ -2,6 +2,7 @@ import { UNASSIGNED_PROJECT_ID } from '@shared/types/web-projects.types'
 import { motion, useReducedMotion } from 'framer-motion'
 import { useEffect, useRef, useState } from 'react'
 import { AgentChatPanel } from '@/components/chat/AgentChatPanel'
+import { DevicePendingScreen } from '@/components/DevicePendingScreen'
 import { ProjectIcon } from '@/components/ProjectIcon'
 import { Button } from '@/components/ui/button'
 import { WebTokenGateScreen } from '@/components/WebTokenGateScreen'
@@ -120,7 +121,7 @@ function ThreadWindowLoadError({ onRetry }: { onRetry?: () => void }): React.JSX
       data-testid="thread-window-load-error"
       className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center text-sm"
     >
-      <div className="space-y-1">
+      <div role="status" aria-live="polite" className="space-y-1">
         <div className="text-foreground">The chat list did not load.</div>
         <div className="text-xs text-muted-foreground">Try again. The chat may still be there.</div>
       </div>
@@ -140,7 +141,7 @@ function ThreadWindowMissing(): React.JSX.Element {
       data-testid="thread-window-missing"
       className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center text-sm"
     >
-      <div className="space-y-1">
+      <div role="status" aria-live="polite" className="space-y-1">
         <div className="text-foreground">This chat no longer exists.</div>
         <div className="text-xs text-muted-foreground">
           It was deleted, or the link is out of date.
@@ -227,6 +228,9 @@ export function ThreadWindowView({
   }, [phase, sessionId])
 
   if (gate.status === 'unauthorized') return <WebTokenGateScreen />
+  // A device credential the host has not approved, or rejected: offer Pair
+  // again here too, as the workspace does.
+  if (gate.status === 'waiting' || gate.status === 'rejected') return <DevicePendingScreen />
 
   return (
     // The background is painted from the first frame; only the content waits.

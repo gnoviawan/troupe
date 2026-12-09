@@ -7,11 +7,16 @@ import type { Project } from '@/types/project'
 
 const mocks = vi.hoisted(() => ({
   logFrontendError: vi.fn(),
-  gate: { status: 'ok' as 'ok' | 'unauthorized' | 'checking' | 'network-error' }
+  gate: {
+    status: 'ok' as 'ok' | 'unauthorized' | 'checking' | 'network-error' | 'waiting' | 'rejected'
+  }
 }))
 
 vi.mock('@/lib/log-api', () => ({ logFrontendError: mocks.logFrontendError }))
 vi.mock('@/lib/web-auth-gate', () => ({ useWebAuthGate: () => mocks.gate }))
+vi.mock('@/components/DevicePendingScreen', () => ({
+  DevicePendingScreen: () => <div data-testid="device-pending" />
+}))
 vi.mock('@/components/WebTokenGateScreen', () => ({
   WebTokenGateScreen: () => <div data-testid="token-gate" />
 }))
@@ -166,5 +171,25 @@ describe('ThreadWindowView', () => {
     render(<ThreadWindowView sessionId="s1" historyIndex="ok" />)
     expect(screen.getByTestId('token-gate')).toBeInTheDocument()
     expect(screen.queryByTestId('agent-chat-panel')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    'waiting',
+    'rejected'
+  ] as const)('offers device pairing recovery when the device is %s, as the workspace does', (status) => {
+    mocks.gate.status = status
+    seed({ live: true })
+    render(<ThreadWindowView sessionId="s1" historyIndex="ok" />)
+    expect(screen.getByTestId('device-pending')).toBeInTheDocument()
+    expect(screen.queryByTestId('agent-chat-panel')).not.toBeInTheDocument()
+  })
+
+  it('announces the missing and load-error states politely', () => {
+    seed({ listed: false })
+    const { unmount } = render(<ThreadWindowView sessionId="s1" historyIndex="error" />)
+    expect(screen.getByRole('status')).toHaveTextContent('The chat list did not load.')
+    unmount()
+    render(<ThreadWindowView sessionId="s1" historyIndex="ok" />)
+    expect(screen.getByRole('status')).toHaveTextContent('This chat no longer exists.')
   })
 })

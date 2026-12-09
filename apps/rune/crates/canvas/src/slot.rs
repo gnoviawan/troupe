@@ -194,20 +194,23 @@ impl CanvasCompositor {
     pub fn new() -> CanvasCompositor {
         CanvasCompositor::default()
     }
-}
 
-impl<S: 'static> Compositor<S> for CanvasCompositor {
-    fn render(&mut self, f: &mut Frame<'_, S>) {
-        let empty = MOUNTED.with(|cell| cell.borrow().is_empty());
-        if empty {
-            f.draw_ui();
-            return;
+    /// True when an editor is mounted, even if its slot is off screen.
+    pub fn has_editors(&self) -> bool {
+        MOUNTED.with(|cell| !cell.borrow().is_empty())
+    }
+
+    /// Draws every visible editor into its picture. Returns false when none is mounted,
+    /// and then the caller draws the UI itself. Does not draw the UI pass.
+    pub fn prepare<S: 'static>(&mut self, f: &mut Frame<'_, S>) -> bool {
+        if !self.has_editors() {
+            return false;
         }
         let key = f.device_key();
         if self.blit.as_ref().is_none_or(|(k, _)| *k != key) {
             self.blit = Some((key, Blit::new(f.device, f.format, f.srgb_blend())));
         }
-        let Some((_, blit)) = &self.blit else { return };
+        let Some((_, blit)) = &self.blit else { return true };
         let window = f.rt.window_viewport();
         let ppp = if window.0 > 0.0 { f.size.0 as f32 / window.0 } else { 1.0 };
         let max_side = f.device.limits().max_texture_dimension_2d;
@@ -239,17 +242,33 @@ impl<S: 'static> Compositor<S> for CanvasCompositor {
                 }
             }
         });
+        true
+    }
+
+    /// Copies the editor `site.mark` into the open UI pass. False when this mark is not an editor.
+    pub fn blit(&self, queue: &wgpu::Queue, pass: &mut wgpu::RenderPass<'_>, site: &rune::render::EffectSite<'_>) -> bool {
+        let Some((_, blit)) = &self.blit else { return false };
+        MOUNTED.with(|cell| {
+            let mounted = cell.borrow();
+            let Some(picture) = mounted.get(&site.mark).and_then(|m| m.picture.as_ref()) else { return false };
+            blit.draw(queue, pass, site, &picture.target);
+            true
+        })
+    }
+}
+
+impl<S: 'static> Compositor<S> for CanvasCompositor {
+    fn render(&mut self, f: &mut Frame<'_, S>) {
+        if !self.prepare(f) {
+            f.draw_ui();
+            return;
+        }
         let clear = f.rt.clear_color();
         f.ui.set_fade_stops(f.rt.fade_stops());
         f.ui.prepare(f.device, f.queue, &mut f.rt.text.atlas, &f.rt.instances, f.size);
         let queue = f.queue;
-        MOUNTED.with(|cell| {
-            let mounted = cell.borrow();
-            f.ui.draw_with(f.encoder, f.target, clear, &mut |pass, site| {
-                if let Some(picture) = mounted.get(&site.mark).and_then(|m| m.picture.as_ref()) {
-                    blit.draw(queue, pass, site, &picture.target);
-                }
-            });
+        f.ui.draw_with(f.encoder, f.target, clear, &mut |pass, site| {
+            self.blit(queue, pass, site);
         });
     }
 

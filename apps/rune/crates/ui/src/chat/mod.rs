@@ -11,6 +11,9 @@
 
 pub mod approvals;
 pub mod attachments;
+pub mod audio;
+pub mod page;
+pub mod playable;
 pub mod background;
 pub mod changes;
 pub mod comu_consent;
@@ -140,6 +143,8 @@ pub struct Reader {
     /// The width the subagent panel's prompts last laid out in: a prompt is clamped when it
     /// wraps past three lines there (`PromptTurn` measures its rendered lines).
     subagent_prompt_width: Option<f32>,
+    /// Subagent rows that last laid out under 36rem, by session and row (`subagents.rs`).
+    subagent_narrow: BTreeSet<(String, String)>,
     /// Subagents a stop was sent for, until their record leaves running.
     stopping: BTreeSet<String>,
     /// Tool call cards whose result the reader opened, by card key.

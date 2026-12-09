@@ -28,6 +28,9 @@ mod chain;
 mod chain_tests;
 mod clamp;
 mod close;
+pub mod codex_auth;
+#[cfg(test)]
+mod codex_auth_tests;
 mod comu_consent;
 #[cfg(test)]
 mod close_tests;
@@ -130,6 +133,7 @@ pub use create::{CreateOptions, CreateRequest};
 pub use effect::Effect;
 pub use ensure::{EnsureId, Holder};
 pub use event::Event;
+pub use oneshot::BugReportInput;
 pub use chain::index_entry_from_summary;
 pub use handoff::{build_conversation_context, cap_context_fragment};
 pub use switch::agent_wide_values;

@@ -28,7 +28,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { workspace = true }
 theme = { path = "../theme" }
 troupe-app = { path = "../app" }
-troupe-canvas = { path = "../canvas" }
 troupe-update = { path = "../../../../crates/troupe-update", features = ["fetch"] }
 ui = { path = "../ui" }
 

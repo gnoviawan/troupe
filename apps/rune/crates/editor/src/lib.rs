@@ -14,6 +14,7 @@
 #![forbid(unsafe_code)]
 
 pub mod find;
+pub mod fold;
 pub mod highlight;
 pub mod matching;
 mod history;
@@ -25,6 +26,8 @@ pub mod wrap;
 mod buffer_tests;
 #[cfg(test)]
 mod find_tests;
+#[cfg(test)]
+mod fold_tests;
 #[cfg(test)]
 mod highlight_tests;
 #[cfg(test)]

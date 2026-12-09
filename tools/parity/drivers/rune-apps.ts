@@ -102,6 +102,7 @@ export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'terminal.strip-shells',
   'terminal.open',
   'chat.transcript',
+  'chat.image-gallery',
   'chat.table-download',
   'composer.mention',
   'composer.slash',
@@ -130,6 +131,7 @@ export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'settings.app-preferences',
   'settings.app-terminal',
   'settings.app-ai-agents',
+  'settings.app-provider',
   'settings.app-troupe-mcp',
   'settings.app-shortcuts',
   'settings.app-about',
@@ -141,7 +143,11 @@ export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'snapshots.restore',
   'dialogs.report-bug',
   'automations.inspector-fields',
-  'automations.template-suggestions'
+  'automations.template-suggestions',
+  'explorer.inline-name',
+  'explorer.create-during-search',
+  'editor.fold',
+  'editor.svg'
 ])
 
 const RUNE_UNIT_BY_AREA: Record<AreaId, string> = {

@@ -250,6 +250,14 @@ pub(crate) fn strip(s: &State, t: &'static Tokens, under_caption: bool) -> El {
             Channel::Disconnected => shell::LampTone::Down,
             Channel::HostOffline => shell::LampTone::Offline,
         };
+        if crate::strip_qr::show_server_qr(true, s.first_run.standalone_server) {
+            strip = strip.child(
+                shell::tool_button(t, &i::QR_CODE, "Show server QR code", s.strip_qr.open, false, None)
+                    .key(crate::strip_qr::BUTTON)
+                    .help("Connect device")
+                    .on_press(|s: &mut State| s.toggle_strip_qr()),
+            );
+        }
         strip = strip.child(
             shell::connection_lamp(
                 t,

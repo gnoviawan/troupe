@@ -8,6 +8,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 #[cfg(not(target_arch = "wasm32"))]
 use rune::FileDialogOptions;
@@ -36,6 +37,34 @@ pub struct ReadFile {
 pub(crate) fn paste_swallows_text(file_count: usize) -> bool {
     file_count > 0
 }
+
+/// A desktop drop whose bytes were read off the UI thread. `bytes` is `None` when the read failed.
+struct DroppedRead {
+    host: Host,
+    epoch: u64,
+    incoming: Incoming,
+    bytes: Option<Vec<u8>>,
+}
+
+/// One composer that can take a file drop on the web, in window points.
+#[derive(Clone, Debug)]
+pub(crate) struct DropZone {
+    pub host: Host,
+    pub epoch: u64,
+    pub rect: [f32; 4],
+}
+
+/// The topmost zone under `(x, y)`. Later zones are drawn above earlier ones.
+pub(crate) fn zone_at(zones: &[DropZone], x: f32, y: f32) -> Option<&DropZone> {
+    zones.iter().rev().find(|zone| {
+        let [left, top, w, h] = zone.rect;
+        x >= left && x < left + w && y >= top && y < top + h
+    })
+}
+
+/// A dropped file larger than this is read on a background thread. Smaller files stay on the
+/// drop callback so the chip appears in the same frame.
+const BACKGROUND_READ: usize = 256 * 1024;
 
 /// Files the web's file input or a drop on the page read, for the next poll.
 #[derive(Clone, Debug, Default)]
@@ -82,6 +111,8 @@ pub struct AttachUi {
     /// reads them during the turn, so they are deleted when the session closes.
     pub session_temps: BTreeMap<String, BTreeSet<String>>,
     pub inbox: Rc<RefCell<Vec<Arrival>>>,
+    /// Desktop drops read off the UI thread land here. The next poll stages them.
+    reads: Arc<Mutex<Vec<DroppedRead>>>,
     /// Tests stage as the web does: no temp files.
     pub no_temp_files: bool,
 }
@@ -109,6 +140,16 @@ impl State {
     fn attachment_id(&mut self) -> String {
         self.composer.attach.seq += 1;
         format!("att-{}", self.composer.attach.seq)
+    }
+
+    /// `Some` when `bytes` became the chip's picture. The string is empty: the UI draws the
+    /// decoded thumb, not a `data:` URL.
+    fn thumb_mark(&mut self, id: &str, bytes: &[u8]) -> Option<String> {
+        if bytes.is_empty() || bytes.len() > attach::MAX_IMAGE_BYTES {
+            return None;
+        }
+        self.keep_thumb(id, bytes);
+        Some(String::new())
     }
 
     /// Decodes a staged picture for its chip and the viewer.
@@ -160,20 +201,15 @@ impl State {
             }
             Plan::Link { mime, path } => {
                 let id = self.attachment_id();
-                let preview_url = (file.size <= attach::MAX_IMAGE_BYTES).then(read).flatten().map(|bytes| {
-                    self.keep_thumb(&id, &bytes);
-                    format!("data:{mime};base64,{}", ui::composer::base64(&bytes))
-                });
+                // The chip draws the decoded thumb. A second base64 `data:` URL of the same bytes is never shown.
+                let preview_url = (file.size <= attach::MAX_IMAGE_BYTES).then(read).flatten().and_then(|bytes| self.thumb_mark(&id, &bytes));
                 Ok(Attachment::FileRef { id, name, mime_type: mime, path, preview_url, app_owned_temp: false })
             }
             Plan::TempLink { mime } => {
                 let bytes = read().ok_or(attach::READ_FAILED)?;
                 let path = write_temp(&bytes, &attach::safe_temp_name(&file.name)).ok_or(attach::READ_FAILED)?;
                 let id = self.attachment_id();
-                let preview_url = (bytes.len() <= attach::MAX_IMAGE_BYTES).then(|| {
-                    self.keep_thumb(&id, &bytes);
-                    format!("data:{mime};base64,{}", ui::composer::base64(&bytes))
-                });
+                let preview_url = self.thumb_mark(&id, &bytes);
                 Ok(Attachment::FileRef { id, name, mime_type: mime, path, preview_url, app_owned_temp: true })
             }
             Plan::Embed { mime } => {
@@ -265,36 +301,6 @@ impl State {
         if refusals.contains(&attach::READ_FAILED) {
             self.toast_error(attach::READ_FAILED, "");
         }
-    }
-
-    /// A desktop drop: files on this machine, by `addFiles`' rule, an image the agent can't
-    /// take linked where it lies.
-    pub(crate) fn attach_dropped(&mut self, host: &Host, paths: &[PathBuf]) {
-        if self.composer_locked(host) {
-            return;
-        }
-        let caps = self.attach_caps(host);
-        let (mut staged, mut refusals) = (Vec::new(), Vec::new());
-        for path in paths {
-            let Ok(meta) = std::fs::metadata(path) else {
-                refusals.push(attach::READ_FAILED);
-                continue;
-            };
-            if meta.is_dir() {
-                refusals.push(attach::UNSUPPORTED);
-                continue;
-            }
-            let shown = path.to_string_lossy().into_owned();
-            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let incoming = Incoming { name, mime: None, size: meta.len() as usize, path: Some(shown) };
-            match self.stage(caps, &incoming, &mut || read_bounded(path, attach::MAX_IMAGE_BYTES)) {
-                Ok(a) => staged.push(a),
-                Err(why) => refusals.push(why),
-            }
-        }
-        self.push_attachments(host, staged);
-        self.toast_read_failures(&refusals);
-        self.toast_refusals(&refusals);
     }
 
     /// `pickFiles` on the desktop: picked paths link by path; an image is read inline when the
@@ -402,6 +408,11 @@ impl State {
 
     /// Files the web's input or a page drop read since the last poll.
     pub(crate) fn drain_attachments(&mut self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        let hover = self.apply_web_hover();
+        #[cfg(not(target_arch = "wasm32"))]
+        let hover = false;
+        let deferred = self.drain_deferred_drops();
         #[allow(unused_mut)]
         let mut arrivals = std::mem::take(&mut *self.composer.attach.inbox.borrow_mut());
         #[cfg(target_arch = "wasm32")]
@@ -433,7 +444,7 @@ impl State {
             }
             self.attach_files(&host, arrival.files);
         }
-        any
+        hover || deferred || any
     }
 
     /// Files pasted on the web go to the composer whose field had focus when the paste fired
@@ -767,3 +778,6 @@ pub(crate) fn first_of_each(keys: &[String]) -> Vec<usize> {
 #[cfg(test)]
 #[path = "composer_attach_tests.rs"]
 mod tests;
+
+#[path = "composer_attach_drop.rs"]
+mod drop_io;

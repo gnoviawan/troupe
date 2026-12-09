@@ -119,6 +119,8 @@ pub struct ChatUi {
     pub(crate) pending_arm: std::collections::BTreeMap<String, (String, f64)>,
     /// Pictures for images in replies; set up with the app's waker.
     pub images: Option<std::rc::Rc<crate::chat_images::ChatImages>>,
+    /// Inline video and audio. Shared so a view can read a clip without borrowing the state.
+    pub clips: std::rc::Rc<crate::chat_clips::ChatClips>,
     /// Link-chip previews for this renderer session.
     pub previews: std::rc::Rc<std::cell::RefCell<model::link_previews::LinkPreviews>>,
     /// Bare links reported by rendered rows, scanned once per message version.
@@ -453,6 +455,10 @@ impl State {
                     if crate::chat_restore::is_request(request) =>
                 {
                     self.run_restore_effect(effect);
+                }
+                Effect::ActionResolved { request, value } if self.is_bug_draft(request) => self.bug_draft_resolved(&value),
+                Effect::ActionRejected { request: Some(request), .. } if self.is_bug_draft(request) => {
+                    self.bug_draft_failed();
                 }
                 Effect::ActionResolved { request, value } if self.is_generation(request) => self.git_generation_resolved(&value),
                 Effect::ActionRejected { message, request: Some(request) } if self.is_generation(request) => {

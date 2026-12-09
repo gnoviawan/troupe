@@ -101,6 +101,7 @@ fn the_rail_new_chat_opens_the_launcher() {
     let pane = pane(&rt.state);
     tap(&mut rt, "rail-new-chat");
     assert!(present(&rt, &ui::workspace::launcher_key(&pane)));
+    assert!(present(&rt, "launcher-glow-p-a"), "the launcher draws the ASCII glow");
     assert!(started_nothing(&rt.state));
 }
 

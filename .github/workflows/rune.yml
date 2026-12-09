@@ -537,6 +537,10 @@ jobs:
             // crates/rune/Cargo.toml -> the checkout's root.
             console.log(path.dirname(path.dirname(path.dirname(p.manifest_path))));
           ")
+          log=$(node ../../scripts/rune/apply-patches.mjs --in-place "$rune_root" --only 0004-web-a11y-text-field-name.patch)
+          printf '%s\n' "$log"
+          # A git dependency is fingerprinted by its commit. Clean so this dirty patch is compiled.
+          if [[ $log == *'applied '* ]]; then cargo clean -p rune --target wasm32-unknown-unknown --profile release; fi
           bash "$rune_root/scripts/web-build.sh" hello --out target/web
           bash "$rune_root/scripts/web-build.sh" gallery --out target/web-gallery
           bash "$rune_root/scripts/web-build.sh" troupe-web --out target/web-troupe --no-html
