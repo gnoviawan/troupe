@@ -51,12 +51,17 @@ export function readMirrorText(): string {
     const hint = field.getAttribute('placeholder') ?? field.getAttribute('aria-placeholder') ?? ''
     if (hint) lines.push(hint)
   }
-  // The focused field edits in Rune's input bridge, a textarea beside the mirror that holds its
-  // text (a password field uses an input, which stays out).
-  const focused = document.activeElement
-  if (focused?.tagName === 'TEXTAREA' && !root.contains(focused)) {
-    const draft = (focused as HTMLTextAreaElement).value
-    if (draft) lines.push(draft)
+  // The focused field edits in Rune's input bridge, a field beside the mirror: its draft, or
+  // its hint while empty, as React reads its focused field. A password's value stays out.
+  const focused = document.activeElement as HTMLInputElement | null
+  if (focused && /^(TEXTAREA|INPUT)$/.test(focused.tagName) && !root.contains(focused)) {
+    const label = flat(focused.getAttribute('aria-label'))
+    if (label) lines.push(label)
+    if (focused.value && focused.type !== 'password') lines.push(focused.value)
+    else if (!focused.value) {
+      const hint = focused.getAttribute('placeholder') ?? focused.getAttribute('aria-placeholder')
+      if (hint) lines.push(hint)
+    }
   }
   return lines.join('\n')
 }

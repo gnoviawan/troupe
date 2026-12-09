@@ -97,10 +97,11 @@ export function mirrorPoint(
   nth?: number,
   prefer?: 'control' | 'text' | 'selector',
   part?: string,
-  near?: Point
+  near?: Point,
+  role?: string
 ): Promise<Point | null> {
   return page.evaluate(
-    ({ want, exact, within, nth, prefer, part, near }) => {
+    ({ want, exact, within, nth, prefer, part, near, role }) => {
       const flat = (s: string | null) => (s ?? '').replace(/\s+/g, ' ').trim()
       const root = document.querySelector('[data-rune-a11y]')
       if (!root) return null
@@ -142,6 +143,9 @@ export function mirrorPoint(
       } else {
         const kind = prefer === 'control' ? isControl : prefer === 'text' ? isText : null
         if (kind && hits.some((h) => kind(h.el))) hits = hits.filter((h) => kind(h.el))
+        // A label's role (a menu item named like the button that opened its menu).
+        const roled = (h: (typeof hits)[number]) => h.el.getAttribute('role') === role
+        if (role && role !== 'button' && hits.some(roled)) hits = hits.filter(roled)
         if (prefer === 'text' && !exact && hits.some(leads)) hits = hits.filter(leads)
       }
       const leaves = () => hits.filter((h) => !hits.some((o) => o !== h && h.el.contains(o.el)))
@@ -172,7 +176,7 @@ export function mirrorPoint(
       }
       return best && { x: best.x, y: best.y }
     },
-    { want: normalize(want), exact, within, nth, prefer, part, near }
+    { want: normalize(want), exact, within, nth, prefer, part, near, role }
   )
 }
 
@@ -279,7 +283,17 @@ export function runeWebDriver(page: Page, points: Points, touch = false): Driver
     // match nearest the reference's point is the one the selector's scope meant.
     const near = 'css' in target ? points.get(key) : undefined
     const find = () =>
-      mirrorPoint(page, named, exact, undefined, fromCss?.nth, prefer, spot?.part, near)
+      mirrorPoint(
+        page,
+        named,
+        exact,
+        undefined,
+        fromCss?.nth,
+        prefer,
+        spot?.part,
+        near,
+        'label' in target ? target.role : undefined
+      )
     const seek = async (ms: number): Promise<Point | null> => {
       let at: Point | null = null
       const shown = await poll(async () => {

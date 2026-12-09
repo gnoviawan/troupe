@@ -93,3 +93,17 @@ test("a control's description (its tooltip) is not read", () => {
     read('<button aria-label="Open automations" aria-description="Automations"></button>')
   ).not.toContain('Automations')
 })
+
+test("the focused bridge field's hint is read while it is empty", () => {
+  const dom = new JSDOM(
+    '<body><div data-rune-a11y><p>Go to line</p></div><textarea aria-label="Go to line" aria-placeholder="Line or line:column"></textarea></body>'
+  )
+  const previous = globalThis.document
+  globalThis.document = dom.window.document
+  try {
+    ;(dom.window.document.querySelector('textarea') as HTMLTextAreaElement).focus()
+    expect(readMirrorText()).toContain('Line or line:column')
+  } finally {
+    globalThis.document = previous
+  }
+})
