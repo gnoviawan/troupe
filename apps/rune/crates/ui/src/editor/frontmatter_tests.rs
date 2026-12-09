@@ -152,6 +152,17 @@ fn a_buffer_change_replaces_an_unfocused_draft() {
 }
 
 #[test]
+fn a_plain_value_with_an_indented_continuation_stays_whole() {
+    let block = "---\ndescription: first part\n  second part\ntitle: Doc\n---\n";
+    let entries = frontmatter::parse(block);
+    assert!(matches!(entries[0].value, Value::Nested { .. }), "{entries:?}");
+    let next = frontmatter::apply_edit(block, frontmatter::Edit::Set { key: "title".into(), text: "New".into() });
+    assert!(next.contains("description: first part\n  second part"), "{next}");
+    assert!(next.contains("title: New"), "{next}");
+    assert!(!next.contains("second part\n  second part"), "{next}");
+}
+
+#[test]
 fn an_edit_keeps_a_comment_and_a_block_scalar() {
     let block = "---\n# note\ndescription: |\n  hello\n  world\ntitle: Doc\n---\n";
     let next = frontmatter::apply_edit(block, frontmatter::Edit::Set { key: "title".into(), text: "New".into() });

@@ -110,6 +110,14 @@ pub fn parse(block: &str) -> Vec<Entry> {
             i = next;
             continue;
         }
+        // `description: first` plus an indented ` second` is one value. A scalar
+        // of only the first line would write the old continuation back after an edit.
+        if lines.get(i + 1).is_some_and(|l| l.starts_with([' ', '\t']) && !is_item(l)) {
+            let (display, raw, next) = indented_block(&lines, i);
+            out.push(Entry { key: key.to_owned(), value: Value::Nested { display, raw } });
+            i = next;
+            continue;
+        }
         let line = lines[i].to_owned();
         if let Some(items) = flow_list(&rest) {
             out.push(Entry { key: key.to_owned(), value: Value::List { items, raw: Some(line) } });
