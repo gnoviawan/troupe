@@ -253,6 +253,9 @@ impl ChatClips {
         let (tx, wake) = (self.tx.clone(), self.wake.clone());
         #[cfg(not(target_arch = "wasm32"))]
         {
+            let report = tx.clone();
+            let ping = wake.clone();
+            let id = key.clone();
             let spawned = std::thread::Builder::new()
                 .name("troupe-clip".into())
                 .spawn(move || {
@@ -261,7 +264,7 @@ impl ChatClips {
                     wake();
                 });
             if let Err(error) = spawned {
-                log::warn!("[chat] an inline clip could not start: {error}");
+                report_open_failure(&report, &ping, id, &error);
             }
         }
         #[cfg(target_arch = "wasm32")]
@@ -289,6 +292,17 @@ impl Slot {
             started: false,
         }
     }
+}
+
+/// The open thread did not start. Tell the slot, or it stays on "Loading video".
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+fn report_open_failure(tx: &Sender<Done>, wake: &Waker, key: String, error: &dyn std::fmt::Display) {
+    log::warn!("[chat] an inline clip could not start: {error}");
+    let _ = tx.send(Done {
+        key,
+        result: Err(error.to_string()),
+    });
+    wake();
 }
 
 fn suffix(mime: &str) -> &'static str {

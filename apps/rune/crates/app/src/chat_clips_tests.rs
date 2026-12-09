@@ -29,6 +29,33 @@ fn a_local_video_waits_for_play_then_asks_for_its_bytes() {
 }
 
 #[test]
+fn a_clip_that_cannot_start_says_it_could_not_be_read() {
+    let clips = ChatClips::new(std::sync::Arc::new(|| {}));
+    let clip = file_video();
+    clips.slots.borrow_mut().insert(
+        clip.source.key().to_owned(),
+        super::Slot {
+            clip: clip.clone(),
+            phase: super::Phase::Loading,
+            seen: false,
+            autoplay: false,
+            started: true,
+        },
+    );
+    super::report_open_failure(
+        &clips.tx,
+        &clips.wake,
+        clip.source.key().to_owned(),
+        &"thread limit",
+    );
+    let _ = clips.pump();
+    let ClipFace::Failed(text) = clips.face(&clip) else {
+        panic!("expected the failure")
+    };
+    assert_eq!(text, "demo.mp4 couldn't be read");
+}
+
+#[test]
 fn an_https_video_is_a_player_slot_before_it_is_fetched() {
     let clips = ChatClips::new(std::sync::Arc::new(|| {}));
     let clip = ChatClip {
