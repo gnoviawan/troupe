@@ -145,7 +145,8 @@ fn list_value<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, key: &s
     }
     for (index, item) in items.iter().enumerate() {
         let (path_i, key_i) = (path.to_owned(), key.to_owned());
-        let label = format!("Remove {item} from {key}");
+        let shown = super::unquote(item);
+        let label = format!("Remove {shown} from {key}");
         wrap = wrap.child(
             row()
                 .gap(4.0)
@@ -155,7 +156,7 @@ fn list_value<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, key: &s
                 .px(6.0)
                 .h(24.0)
                 .child(icon(&i::LIST, 12.0).color(c.muted_foreground))
-                .child(text(item.clone()).font(sans(12.0, 400.0, 16.0)).color(c.foreground))
+                .child(text(shown).font(sans(12.0, 400.0, 16.0)).color(c.foreground))
                 .child(
                     Button::icon_only(&i::X, label, ButtonSize::IconXs)
                         .variant(ButtonVariant::Ghost)

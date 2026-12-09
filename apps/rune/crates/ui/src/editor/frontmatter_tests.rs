@@ -155,6 +155,18 @@ fn a_list_of_multi_line_maps_is_not_rewritten() {
 }
 
 #[test]
+fn a_quoted_list_item_stays_a_string_when_another_item_is_removed() {
+    let block = "---\ntags:\n  - \"note: later\"\n  - b\n---\n";
+    let next = frontmatter::apply_edit(block, frontmatter::Edit::RemoveItem { key: "tags".into(), index: 1 });
+    assert!(next.contains("  - \"note: later\""), "{next}");
+    assert!(!next.contains("\n  - note: later\n"), "{next}");
+    assert!(!next.contains("- b"), "{next}");
+    let single = "---\ntags:\n  - 'note: later'\n  - b\n---\n";
+    let next = frontmatter::apply_edit(single, frontmatter::Edit::RemoveItem { key: "tags".into(), index: 1 });
+    assert!(next.contains("  - 'note: later'"), "{next}");
+}
+
+#[test]
 fn removing_one_map_item_keeps_the_other_map() {
     let block = "---\nitems:\n  - name: x\n  - name: y\n---\n";
     let next = frontmatter::apply_edit(block, frontmatter::Edit::RemoveItem { key: "items".into(), index: 0 });

@@ -87,7 +87,9 @@ pub fn parse(block: &str) -> Vec<Entry> {
                 }
                 let mut items = Vec::new();
                 while lines.get(j).is_some_and(|l| is_item(l)) {
-                    items.push(unquote(lines[j].trim().trim_start_matches('-').trim()));
+                    // Keep the source text, including quotes. Unquoting `"note: later"`
+                    // would make a later rewrite emit a map.
+                    items.push(lines[j].trim().trim_start_matches('-').trim().to_owned());
                     j += 1;
                 }
                 let raw = lines[i..j].join("\n");
@@ -370,6 +372,10 @@ fn is_number(text: &str) -> bool {
 /// A list item that is itself a `key: value` stays a map. Quoting it would turn `- name: x` into a string.
 fn write_item(item: &str) -> String {
     let trimmed = item.trim();
+    let bytes = trimmed.as_bytes();
+    if bytes.len() >= 2 && (bytes[0] == b'"' || bytes[0] == b'\'') && bytes[0] == bytes[bytes.len() - 1] {
+        return trimmed.to_owned();
+    }
     if let Some((key, _)) = trimmed.split_once(':')
         && !key.is_empty()
         && !key.contains(char::is_whitespace)
