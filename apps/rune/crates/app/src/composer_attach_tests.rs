@@ -220,7 +220,7 @@ fn the_web_refuses_an_image_for_an_agent_without_images() {
 }
 
 fn text_drop() -> Arrival {
-    Arrival { host: None, files: vec![ReadFile { name: "a.txt".into(), mime: Some("text/plain".into()), size: 2, bytes: b"hi".to_vec() }], failed: 0 }
+    Arrival { host: None, epoch: 0, files: vec![ReadFile { name: "a.txt".into(), mime: Some("text/plain".into()), size: 2, bytes: b"hi".to_vec() }], failed: 0 }
 }
 
 /// A desktop-sized app showing the tabs of `chats`, the last one active.

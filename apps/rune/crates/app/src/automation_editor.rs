@@ -79,8 +79,10 @@ pub struct EditorUi {
     pub step: crate::automation_step_fields::StepFields,
     /// The trigger inspector's Next runs preview.
     pub runs_preview: crate::automation_schedule::Preview,
-    /// The open Runs select, Schedule select, or Run at picker.
+    /// The open Runs select, Schedule select, Run at picker, or schema kind select.
     pub menu: Option<&'static str>,
+    /// The agent Output schema section is expanded.
+    pub schema_open: bool,
     /// The open add menu's request (`adding`).
     pub adding: Option<AddRequest>,
     /// The add menu's "Search steps".
@@ -103,6 +105,7 @@ impl EditorUi {
             step: crate::automation_step_fields::StepFields::default(),
             runs_preview: crate::automation_schedule::Preview::default(),
             menu: None,
+            schema_open: false,
             adding: None,
             add_query: rune::TextEdit::default(),
             dock_open: false,
@@ -173,7 +176,7 @@ impl State {
     }
 
     /// Applies a gesture; says why when it cannot.
-    fn edit_apply(&mut self, ops: Vec<Op>, layout: LayoutPatch) -> bool {
+    pub(crate) fn edit_apply(&mut self, ops: Vec<Op>, layout: LayoutPatch) -> bool {
         let Some(editor) = self.automations.editor.as_mut() else {
             return false;
         };
@@ -226,6 +229,9 @@ impl State {
         editor.preview_due = Some((editor.draft.pending_rev, now + PREVIEW_DELAY));
         if let Some(id) = editor.inspected.clone() {
             editor.fields = fields_of(&editor.draft, &id);
+            if let Some(spec) = editor.draft.doc.graph.node(&id).map(|node| node.spec.clone()) {
+                crate::automation_step_fields::sync_schema_json(&mut editor.step, &spec);
+            }
         }
     }
 
@@ -273,14 +279,33 @@ impl State {
     }
 
     pub fn automation_inspect(&mut self, card: Option<String>) {
+        let id = card.as_deref().unwrap_or("");
+        let mcp = self.automations.editor.as_ref().and_then(|editor| {
+            match &editor.draft.doc.graph.node(id)?.spec {
+                NodeSpec::McpTool {
+                    server_id, tool, ..
+                } => Some((server_id.clone(), tool.clone())),
+                _ => None,
+            }
+        });
+        let schema = mcp.as_ref().and_then(|(server_id, tool)| {
+            crate::automation_step_fields::tool_input_schema(
+                &self.chat.acp.mcp_tools,
+                server_id,
+                tool,
+            )
+        });
         let Some(editor) = self.automations.editor.as_mut() else {
             return;
         };
         if editor.inspected != card {
             editor.menu = None;
+            editor.schema_open = false;
         }
-        let id = card.as_deref().unwrap_or("");
         editor.step = crate::automation_step_fields::load(&editor.draft, id);
+        if let Some(schema) = schema {
+            crate::automation_step_fields::ensure_schema_args(&mut editor.step, &schema);
+        }
         editor.fields = if id.is_empty() {
             Fields::default()
         } else {
@@ -291,7 +316,7 @@ impl State {
 
     /// The inspector's text into the draft, as one `update_node` or `set_trigger`.
     pub fn automation_commit_fields(&mut self) {
-        let Some(editor) = self.automations.editor.as_ref() else {
+        let Some(editor) = self.automations.editor.as_mut() else {
             return;
         };
         let id = editor.fields.card.clone();
@@ -352,66 +377,41 @@ impl State {
             return;
         };
         let mut spec = spec_from(&node.spec, &editor.fields);
-        crate::automation_step_fields::apply(&mut spec, &editor.step);
+        let schema = match &spec {
+            NodeSpec::McpTool { server_id, tool, .. } => {
+                crate::automation_step_fields::tool_input_schema(
+                    &self.chat.acp.mcp_tools,
+                    server_id,
+                    tool,
+                )
+            }
+            _ => None,
+        };
+        if let Some(schema) = &schema {
+            crate::automation_step_fields::ensure_schema_args(&mut editor.step, schema);
+        }
+        crate::automation_step_fields::apply(&mut spec, &editor.step, schema.as_ref());
         let label = editor.fields.label.text.trim().to_owned();
         let label = (!label.is_empty() && label != node.label).then_some(label);
-        let spec = (spec != node.spec).then_some(spec);
+        let changed = spec != node.spec;
+        let spec = changed.then_some(spec);
         if label.is_some() || spec.is_some() {
             self.edit_apply(vec![Op::UpdateNode { id, label, spec }], LayoutPatch::new());
         }
     }
 
-    /// A choice the inspector makes at once (a method, an operator, a trigger kind).
-    pub fn automation_set_spec(&mut self, id: &str, change: impl FnOnce(&mut NodeSpec)) {
-        self.automation_commit_fields();
-        let Some(node) = self
-            .automations
-            .editor
-            .as_ref()
-            .and_then(|e| e.draft.doc.graph.node(id))
-        else {
-            return;
-        };
-        let mut spec = node.spec.clone();
-        change(&mut spec);
-        if spec != node.spec {
-            self.edit_apply(
-                vec![Op::UpdateNode {
-                    id: id.to_owned(),
-                    label: None,
-                    spec: Some(spec),
-                }],
-                LayoutPatch::new(),
-            );
-        }
-    }
-
-    pub fn automation_toggle_menu(&mut self, id: &'static str) {
+    /// The schema JSON box shows the spec after a kind change, Add field, or undo.
+    pub(crate) fn sync_inspected_schema_json(&mut self, id: &str) {
         let Some(editor) = self.automations.editor.as_mut() else {
             return;
         };
-        editor.menu = if editor.menu == Some(id) {
-            None
-        } else {
-            Some(id)
+        if editor.inspected.as_deref() != Some(id) {
+            return;
         };
-    }
-
-    pub fn automation_close_menu(&mut self) {
-        if let Some(editor) = self.automations.editor.as_mut() {
-            editor.menu = None;
-        }
-    }
-
-    pub fn automation_set_trigger(&mut self, trigger: Trigger) {
-        let same = self
-            .automations
-            .editor
-            .as_ref()
-            .is_none_or(|e| e.draft.doc.trigger == trigger);
-        if !same && self.edit_apply(vec![Op::SetTrigger { trigger }], LayoutPatch::new()) {
-            self.automation_inspect(Some(TRIGGER.to_owned()));
-        }
+        let Some(spec) = editor.draft.doc.graph.node(id).map(|node| node.spec.clone()) else {
+            return;
+        };
+        crate::automation_step_fields::sync_schema_json(&mut editor.step, &spec);
     }
 
     /// Deletes the selected cards or edge (`removeSelected`); React's editor asks nothing
@@ -448,6 +448,37 @@ impl State {
             }
             self.automation_inspect(None);
         }
+    }
+
+    /// Adds a row for each schema property of the open MCP step.
+    ///
+    /// The tool list can arrive after the card is open. The form then uses the
+    /// schema, so the rows have to exist before the next paint.
+    pub(crate) fn seed_open_mcp_schema(&mut self) -> bool {
+        let Some((server_id, tool)) = self.automations.editor.as_ref().and_then(|editor| {
+            let id = editor.inspected.as_deref()?;
+            match &editor.draft.doc.graph.node(id)?.spec {
+                NodeSpec::McpTool { server_id, tool, .. } => {
+                    Some((server_id.clone(), tool.clone()))
+                }
+                _ => None,
+            }
+        }) else {
+            return false;
+        };
+        let Some(schema) = crate::automation_step_fields::tool_input_schema(
+            &self.chat.acp.mcp_tools,
+            &server_id,
+            &tool,
+        ) else {
+            return false;
+        };
+        let Some(editor) = self.automations.editor.as_mut() else {
+            return false;
+        };
+        let before = editor.step.args.len();
+        crate::automation_step_fields::ensure_schema_args(&mut editor.step, &schema);
+        editor.step.args.len() != before
     }
 
     /// Sends the dry run once the gestures settle.

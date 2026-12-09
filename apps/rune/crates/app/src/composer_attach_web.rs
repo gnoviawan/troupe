@@ -25,10 +25,16 @@ const PICK_INPUT_ID: &str = "troupe-attach-input";
 thread_local! {
     /// Page drops, for whichever state the app runs now (a reload builds a new one).
     static DROPS: Inbox = Rc::default();
-    /// Files pasted into a focused Rune field, for the composer that has focus.
+    /// Files pasted into a focused Rune field, stamped with the composer focused at paste time.
     static PASTES: Inbox = Rc::default();
+    static FOCUSED: Rc<RefCell<Option<(Host, u64)>>> = Rc::default();
     static WAKE: RefCell<Option<Waker>> = const { RefCell::new(None) };
     static INSTALLED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Updates the composer field currently holding focus and its mount epoch, so `paste` captures both synchronously.
+pub fn set_focused(host: Option<(Host, u64)>) {
+    FOCUSED.with(|f| *f.borrow_mut() = host);
 }
 
 /// The page drops read since the last poll.
@@ -51,10 +57,10 @@ fn pasted_files(data: &DataTransfer) -> Vec<File> {
     all
 }
 
-/// Opens the browser's file picker for `host`; false when no input could be made. One
+/// Opens the browser's file picker for `target`; false when no input could be made. One
 /// listener hears both `change` and `cancel`; whichever comes first removes the input and the
 /// listener, so neither outlives the pick.
-pub fn pick(host: Host, kind: PickKind, inbox: Inbox, wake: Waker) -> bool {
+pub fn pick(target: (Host, u64), kind: PickKind, inbox: Inbox, wake: Waker) -> bool {
     let Some(document) = web_sys::window().and_then(|w| w.document()) else { return false };
     let Some(body) = document.body() else { return false };
     if let Some(stale) = document.get_element_by_id(PICK_INPUT_ID) {
@@ -79,9 +85,9 @@ pub fn pick(host: Host, kind: PickKind, inbox: Inbox, wake: Waker) -> bool {
     let listener: Listener = Rc::default();
     let picked = input.clone();
     let own = listener.clone();
-    let mut answer = Some((host, inbox, wake));
+    let mut answer = Some((target, inbox, wake));
     let on_answer = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
-        let Some((host, inbox, wake)) = answer.take() else { return };
+        let Some((target, inbox, wake)) = answer.take() else { return };
         let files = (event.type_() == "change").then(|| picked.files()).flatten();
         if let Some(callback) = own.borrow().as_ref() {
             let f = callback.as_ref().unchecked_ref();
@@ -95,7 +101,7 @@ pub fn pick(host: Host, kind: PickKind, inbox: Inbox, wake: Waker) -> bool {
             own.borrow_mut().take();
         });
         if let Some(files) = files {
-            read_into(Some(host), list(&files), inbox, wake);
+            read_into(Some(target), list(&files), inbox, wake);
         }
     });
     let f = on_answer.as_ref().unchecked_ref();
@@ -110,6 +116,7 @@ pub fn pick(host: Host, kind: PickKind, inbox: Inbox, wake: Waker) -> bool {
 /// opens a dropped file. The listeners are installed once; `wake` is this state's.
 pub fn install_drop(wake: Waker) {
     WAKE.with(|w| *w.borrow_mut() = Some(wake));
+    set_focused(None);
     if INSTALLED.with(|i| i.replace(true)) {
         return;
     }
@@ -138,7 +145,7 @@ pub fn install_drop(wake: Waker) {
     let _ = window.add_event_listener_with_callback("dragover", over.as_ref().unchecked_ref());
     let _ = window.add_event_listener_with_callback("drop", on_drop.as_ref().unchecked_ref());
     // A paste into Rune's hidden text field: the field takes its text and one PNG, and the
-    // files come here, for whichever composer has focus at the next poll.
+    // files come here, stamped with the composer focused at paste time before async reads run.
     let on_paste = Closure::<dyn FnMut(ClipboardEvent)>::new(move |event: ClipboardEvent| {
         let in_field = web_sys::window()
             .and_then(|w| w.document())
@@ -147,6 +154,10 @@ pub fn install_drop(wake: Waker) {
         if !in_field {
             return;
         }
+        let Some(target) = FOCUSED.with(crate::composer_attach::capture_paste_host) else {
+            log::info!("[composer] pasted files outside a composer; ignored");
+            return;
+        };
         let Some(data) = event.clipboard_data() else { return };
         let files = pasted_files(&data);
         if files.is_empty() {
@@ -157,7 +168,7 @@ pub fn install_drop(wake: Waker) {
             event.prevent_default();
         }
         let Some(wake) = WAKE.with(|w| w.borrow().clone()) else { return };
-        read_into(None, files, PASTES.with(Rc::clone), wake);
+        read_into(Some(target), files, PASTES.with(Rc::clone), wake);
     });
     let _ = window.add_event_listener_with_callback("paste", on_paste.as_ref().unchecked_ref());
     // The page lives as long as the app.
@@ -197,10 +208,14 @@ fn transfer_files(data: &DataTransfer) -> Vec<File> {
 
 /// Reads each file's bytes up to its kind's limit (none past it, none of a type the rule
 /// refuses), then hands them over.
-fn read_into(host: Option<Host>, files: Vec<File>, inbox: Inbox, wake: Waker) {
+fn read_into(target: Option<(Host, u64)>, files: Vec<File>, inbox: Inbox, wake: Waker) {
     if files.is_empty() {
         return;
     }
+    let (host, epoch) = match target {
+        Some((h, e)) => (Some(h), e),
+        None => (None, 0),
+    };
     wasm_bindgen_futures::spawn_local(async move {
         let mut read = Vec::with_capacity(files.len());
         let mut failed = 0;
@@ -222,7 +237,7 @@ fn read_into(host: Option<Host>, files: Vec<File>, inbox: Inbox, wake: Waker) {
             };
             read.push(ReadFile { name: file.name(), mime, size, bytes });
         }
-        inbox.borrow_mut().push(Arrival { host, files: read, failed });
+        inbox.borrow_mut().push(Arrival { host, epoch, files: read, failed });
         wake();
     });
 }

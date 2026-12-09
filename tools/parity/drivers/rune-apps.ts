@@ -97,12 +97,15 @@ export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'phone.terminal-actions',
   'phone.drawer-editors',
   'terminal.new-tab-menu',
+  'terminal.strip-shells',
+  'terminal.open',
   'chat.transcript',
   'chat.table-download',
   'composer.mention',
   'composer.slash',
   'composer.history',
   'composer.add-menu',
+  'composer.connectors',
   'git.changes',
   'git.diff',
   'git.branch-menu',
@@ -128,13 +131,15 @@ export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'settings.app-troupe-mcp',
   'settings.app-shortcuts',
   'settings.app-about',
+  'device-trust.paired-devices',
   'phone.journey-mobile-header-palette-parity',
   'snapshots.page',
   'snapshots.create',
   'snapshots.delete',
   'snapshots.restore',
   'dialogs.report-bug',
-  'automations.inspector-fields'
+  'automations.inspector-fields',
+  'automations.template-suggestions'
 ])
 
 const RUNE_UNIT_BY_AREA: Record<AreaId, string> = {

@@ -13,7 +13,7 @@ use ui::composer::field;
 
 use crate::State;
 use crate::composer::Host;
-use crate::composer_attach::{Arrival, ReadFile};
+use crate::composer_attach::{Arrival, ReadFile, capture_paste_host};
 use crate::composer_drafts::{DEBOUNCE, READ_RETRY, chat_draft_key, launch_draft_key};
 use crate::tests::loaded;
 
@@ -245,6 +245,86 @@ fn a_message_edit_stops_saving_that_chats_draft() {
     assert!(calls(&s, WsRequestType::StoreWrite).is_empty(), "the edited message never comes back as a draft");
 }
 
+#[test]
+fn closing_and_reopening_a_chat_after_a_message_edit_resumes_draft_saving() {
+    let (mut s, host) = chat();
+    let key = chat_key(&s, &host);
+    s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+    s.sync_chats();
+    show(&s, &host);
+    s.composer_drafts_tick();
+    answer_read(&mut s, None);
+
+    s.composer_draft_seeded(&host);
+    type_text(&mut s, &host, "the edited message");
+    let temp_file = std::env::temp_dir().join(format!("faizui-seeded-unmount-{}.png", std::process::id()));
+    std::fs::write(&temp_file, [137_u8, 80, 78, 71]).expect("write temp file");
+    let temp_path = temp_file.to_string_lossy().into_owned();
+    s.draft_mut(&host).attachments.push(Attachment::FileRef {
+        id: "att-seeded-1".into(),
+        name: "shot.png".into(),
+        mime_type: "image/png".into(),
+        path: temp_path.clone(),
+        preview_url: None,
+        app_owned_temp: true,
+    });
+    assert!(std::path::Path::new(&temp_path).exists(), "owned temp file exists while staged");
+
+    // While the tab stays open (even behind another tab when not drawn), suppression holds.
+    s.composer.attach.shown.borrow_mut().clear();
+    s.now = 1.0;
+    s.composer_drafts_tick();
+    assert!(
+        calls(&s, WsRequestType::StoreWrite).is_empty(),
+        "backgrounding an open tab keeps edit-seed suppression"
+    );
+
+    // Closing the chat tab unmounts the panel: the unsent edit seed and temp files are cleaned up.
+    let tab_id = model::workspace::leaves(s.workspace.root())
+        .into_iter()
+        .flat_map(|leaf| leaf.tabs.iter())
+        .find_map(|tab| match tab {
+            model::workspace::Tab::AgentChat { id, session_id, .. } if session_id == "chat-1" => {
+                Some(id.clone())
+            }
+            _ => None,
+        })
+        .expect("chat-1 tab is open");
+    s.workspace.close(&tab_id);
+    s.sync_chats();
+    s.now = 2.0;
+    s.composer_drafts_tick();
+    assert!(
+        calls(&s, WsRequestType::StoreWrite).is_empty(),
+        "closing a seeded chat never writes the edited message"
+    );
+    assert_eq!(text(&s, &host), "", "unmounting discards the edit seed");
+    assert!(!std::path::Path::new(&temp_path).exists(), "unmounting unlinks owned temp attachments");
+    assert!(s.composer.attach.thumbs.is_empty(), "unmounting clears cached attachment thumbnails");
+
+    // Reopening the same chat starts a fresh mount that reads once and saves new drafts again.
+    s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+    s.sync_chats();
+    show(&s, &host);
+    s.composer_drafts_tick();
+    assert_eq!(
+        calls(&s, WsRequestType::StoreRead).len(),
+        2,
+        "remounting reads the chat's persisted draft again"
+    );
+    answer_read(&mut s, None);
+    type_text(&mut s, &host, "new draft after reopen");
+    s.now = 2.1;
+    s.composer_drafts_tick();
+    s.now = 2.6;
+    s.composer_drafts_tick();
+    let writes: Vec<(String, Value)> = calls(&s, WsRequestType::StoreWrite)
+        .into_iter()
+        .map(|(_, k, v)| (k, v))
+        .collect();
+    assert_eq!(writes, [(key, json!("new draft after reopen"))]);
+}
+
 /// A scratch folder for one test, removed when it ends.
 struct Scratch(PathBuf);
 
@@ -282,7 +362,7 @@ fn pasted_files_attach_as_a_drop_and_win_over_the_clipboard_text() {
 #[test]
 fn files_pasted_on_the_web_land_only_in_the_focused_composer() {
     let (mut s, host) = chat();
-    let arrival = || Arrival { host: None, files: vec![ReadFile { name: "a.txt".into(), mime: Some("text/plain".into()), size: 2, bytes: b"hi".to_vec() }], failed: 0 };
+    let arrival = || Arrival { host: None, epoch: 0, files: vec![ReadFile { name: "a.txt".into(), mime: Some("text/plain".into()), size: 2, bytes: b"hi".to_vec() }], failed: 0 };
     s.composer.attach.focused = None;
     assert!(s.pasted_arrivals(vec![arrival()]).is_empty(), "a paste into another field attaches nothing");
     show(&s, &host);
@@ -292,6 +372,171 @@ fn files_pasted_on_the_web_land_only_in_the_focused_composer() {
     assert_eq!(routed.iter().map(|a| a.host.clone()).collect::<Vec<_>>(), [Some(host)]);
     s.note_composer_focus(None);
     assert_eq!(s.composer.attach.focused, None, "focus leaving the composer clears it");
+}
+
+#[test]
+fn pasted_web_files_attach_to_paste_target_even_when_focus_moves_during_read() {
+    let (mut s, host_a) = chat();
+    s.install_new_chat("chat-2", "agent-1");
+    let host_b = Host::Chat("chat-2".into());
+    show(&s, &host_a);
+    show(&s, &host_b);
+
+    // Non-composer paste at paste time captures None even if focus moves into B afterward.
+    s.note_composer_focus(None);
+    assert_eq!(capture_paste_host(&s.composer.attach.paste_target), None);
+
+    // Focus composer A when paste fires, then move focus to composer B during async read.
+    s.note_composer_focus(Some("composer-chat-chat-1-field"));
+    let (target_at_paste, epoch_at_paste) = capture_paste_host(&s.composer.attach.paste_target).expect("target A");
+    assert_eq!(target_at_paste, host_a);
+
+    s.note_composer_focus(Some("composer-chat-chat-2-field"));
+    assert_eq!(s.composer.attach.focused, Some(host_b.clone()));
+
+    let routed = s.pasted_arrivals(vec![Arrival {
+        host: Some(target_at_paste),
+        epoch: epoch_at_paste,
+        files: vec![ReadFile {
+            name: "spec.md".into(),
+            mime: Some("text/markdown".into()),
+            size: 6,
+            bytes: b"# spec".to_vec(),
+        }],
+        failed: 0,
+    }]);
+    assert_eq!(routed.len(), 1);
+    assert_eq!(routed[0].host, Some(host_a.clone()));
+    for arrival in routed {
+        let target = arrival.host.expect("captured target");
+        s.attach_files(&target, arrival.files);
+    }
+    assert_eq!(
+        s.draft(&host_a).map(|d| d.attachments.len()),
+        Some(1),
+        "pasted file attaches to composer A"
+    );
+    assert!(
+        s.draft(&host_b).is_none_or(|d| d.attachments.is_empty()),
+        "composer B receives nothing"
+    );
+}
+
+#[test]
+fn stale_draft_read_from_prior_mount_does_not_settle_reopened_chat() {
+    let (mut s, host) = chat();
+    s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+    s.sync_chats();
+    show(&s, &host);
+    s.composer_drafts_tick();
+    let first_call = calls(&s, WsRequestType::StoreRead)[0].0;
+
+    // Seed an edit and close the chat before the first StoreRead reply arrives.
+    s.composer_draft_seeded(&host);
+    let tab_id = model::workspace::leaves(s.workspace.root())
+        .into_iter()
+        .flat_map(|leaf| leaf.tabs.iter())
+        .find_map(|tab| match tab {
+            model::workspace::Tab::AgentChat { id, session_id, .. } if session_id == "chat-1" => Some(id.clone()),
+            _ => None,
+        })
+        .expect("chat-1 tab");
+    s.workspace.close(&tab_id);
+    s.sync_chats();
+
+    // Reopen the chat: a fresh StoreRead goes out.
+    s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+    s.sync_chats();
+    show(&s, &host);
+    s.composer_drafts_tick();
+    let read_calls = calls(&s, WsRequestType::StoreRead);
+    assert_eq!(read_calls.len(), 2);
+    let second_call = read_calls[1].0;
+
+    // Stale first reply arrives with outdated text and must be ignored.
+    s.apply(Output::Reply {
+        call: first_call,
+        result: Ok(Some(json!({ "revision": 1, "value": model::persistence::stored(json!("stale prior mount")) }))),
+    });
+    assert!(
+        s.composer.saved.by_host.get(&host).is_some_and(|saved| saved.reading),
+        "reopened mount still waits for its own read"
+    );
+    assert_eq!(text(&s, &host), "");
+
+    // Current mount's reply arrives and settles normally.
+    s.apply(Output::Reply {
+        call: second_call,
+        result: Ok(Some(json!({ "revision": 2, "value": model::persistence::stored(json!("fresh draft")) }))),
+    });
+    assert_eq!(text(&s, &host), "fresh draft");
+}
+
+#[test]
+fn late_attachment_read_for_unmounted_chat_is_dropped_while_backgrounded_chat_stays() {
+    let (mut s, host) = chat();
+    s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+    s.sync_chats();
+    show(&s, &host);
+    s.note_composer_focus(Some("composer-chat-chat-1-field"));
+    let (captured_host, captured_epoch) = capture_paste_host(&s.composer.attach.paste_target).expect("captured");
+
+    // Backgrounding the tab (not drawn) keeps the same mount epoch so pending reads still attach.
+    s.composer.attach.shown.borrow_mut().clear();
+    s.composer_drafts_tick();
+    s.composer.attach.inbox.borrow_mut().push(Arrival {
+        host: Some(captured_host.clone()),
+        epoch: captured_epoch,
+        files: vec![ReadFile {
+            name: "bg.md".into(),
+            mime: Some("text/markdown".into()),
+            size: 4,
+            bytes: b"# bg".to_vec(),
+        }],
+        failed: 0,
+    });
+    s.drain_attachments();
+    assert_eq!(s.draft(&host).map(|d| d.attachments.len()), Some(1), "backgrounded chat keeps pending read");
+
+    // Closing the chat tab unmounts it and invalidates any still-pending reads from that mount.
+    s.composer_draft_seeded(&host);
+    let tab_id = model::workspace::leaves(s.workspace.root())
+        .into_iter()
+        .flat_map(|leaf| leaf.tabs.iter())
+        .find_map(|tab| match tab {
+            model::workspace::Tab::AgentChat { id, session_id, .. } if session_id == "chat-1" => Some(id.clone()),
+            _ => None,
+        })
+        .expect("chat-1 tab");
+    s.workspace.close(&tab_id);
+    s.sync_chats();
+
+    let late_pasted = s.pasted_arrivals(vec![Arrival {
+        host: Some(captured_host.clone()),
+        epoch: captured_epoch,
+        files: vec![ReadFile {
+            name: "late.md".into(),
+            mime: Some("text/markdown".into()),
+            size: 6,
+            bytes: b"# late".to_vec(),
+        }],
+        failed: 0,
+    }]);
+    assert!(late_pasted.is_empty(), "unmounted chat drops late paste read");
+
+    s.composer.attach.inbox.borrow_mut().push(Arrival {
+        host: Some(captured_host),
+        epoch: captured_epoch,
+        files: vec![ReadFile {
+            name: "late-pick.md".into(),
+            mime: Some("text/markdown".into()),
+            size: 6,
+            bytes: b"# pick".to_vec(),
+        }],
+        failed: 0,
+    });
+    s.drain_attachments();
+    assert!(s.draft(&host).is_none(), "late picker read does not recreate closed draft");
 }
 
 /// Answers the draft write or delete sent last with `result`.

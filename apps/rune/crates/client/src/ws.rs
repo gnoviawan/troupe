@@ -13,7 +13,7 @@ use rune_core::machine::{Attempt, Effects};
 use serde_json::{Value, json};
 use troupe_protocol::version::WS_PROTOCOL_VERSION;
 use troupe_protocol::ws::{
-    AcpAuthenticatePayload, AcpRuntimePolicy, AuthChallenge, AuthHost,
+    AcpAuthenticatePayload, AcpRuntimePolicy, AuthChallenge, AuthDevice, AuthHost,
     HistoryMode, Route, SessionSnapshotEvent, SessionSubscribeReply, WsError, WsErrorCode,
     WsEvent, WsEventType, WsReply, WsRequest, WsRequestType, WsServerFrame, WsWatchName,
     WsWatchRevision,
@@ -66,18 +66,25 @@ pub enum Command {
         kind: String,
         payload: Value,
     },
+    /// Cancel a pending device enrollment or rejected state: forget stored
+    /// device trust for the pending host and halt the socket.
+    CancelPendingDevice,
+    /// Ask again after the host stopped (`Close` 1001). No-op in any other state.
+    RetryHost,
 }
 
 /// What the machine hands the app.
 /// The `authenticate` reply as the host answered it. Legacy answers carry only
-/// history and policy; a v2 device answer also carries the public host identity
-/// and its advertised routes. No credential material is part of this type.
+/// history and policy; a v2 device answer also carries the public host identity,
+/// the authenticated device projection, and its advertised routes. No credential
+/// material is part of this type.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AuthenticatedReply {
     pub history_mode: Option<HistoryMode>,
     pub runtime_policy: Option<AcpRuntimePolicy>,
     pub protocol_version: Option<u32>,
     pub host: Option<AuthHost>,
+    pub device: Option<AuthDevice>,
     pub routes: Option<Vec<Route>>,
 }
 
@@ -86,7 +93,11 @@ pub enum Output {
     Status(Status),
     Authenticated(AuthenticatedReply),
     /// Device enrollment is pending host approval; polling continues.
-    DeviceWaiting,
+    /// `approval_code` is the six-digit human comparison code when returned at
+    /// enrollment.
+    DeviceWaiting {
+        approval_code: Option<String>,
+    },
     /// A session event in seq order, each seq once, or an agent-level event
     /// (`sid` null, `seq` 0).
     Event(WsEvent),
@@ -148,6 +159,7 @@ struct AuthenticatedReplyWire {
     runtime_policy: Option<AcpRuntimePolicy>,
     protocol_version: Option<u32>,
     host: Option<AuthHost>,
+    device: Option<AuthDevice>,
     routes: Option<Vec<Route>>,
 }
 
@@ -158,6 +170,7 @@ impl From<AuthenticatedReplyWire> for AuthenticatedReply {
             runtime_policy: reply.runtime_policy,
             protocol_version: reply.protocol_version,
             host: reply.host,
+            device: reply.device,
             routes: reply.routes,
         }
     }
@@ -245,6 +258,10 @@ pub struct WsClient {
     watches: BTreeMap<WatchKey, WatchSync>,
     ledger: Ledger<WsRequestType>,
     auth: AuthState,
+    /// Host id of the active/last pending or rejected device-auth attempt so
+    /// `Command::CancelPendingDevice` stays scoped to this host even after the
+    /// socket closes and `auth` resets to `Idle`.
+    pending_device_host: Option<String>,
 }
 
 impl Machine for WsClient {
@@ -270,7 +287,11 @@ impl Machine for WsClient {
                 if self.link.socket() == Some(socket) {
                     log::info!("[client] /ws closed (code {code:?})");
                 }
-                self.link_step(LinkEvent::Closed(socket), now, &mut fx);
+                if code == Some(crate::link::HOST_GOING_AWAY) {
+                    self.link_step(LinkEvent::HostGone(socket), now, &mut fx);
+                } else {
+                    self.link_step(LinkEvent::Closed(socket), now, &mut fx);
+                }
                 if self.link.socket() != Some(socket) {
                     self.reset_auth(socket);
                 }
@@ -300,6 +321,7 @@ impl WsClient {
             sessions: BTreeMap::new(),
             watches: BTreeMap::new(),
             auth: AuthState::Idle,
+            pending_device_host: None,
         }
     }
 
@@ -386,6 +408,11 @@ impl WsClient {
             Ok(payload) => payload,
             Err(DeviceAuthError::HostKeyChanged) => {
                 log::warn!("[client] host key changed for {}", challenge.host_id);
+                // A pairing fragment minted for another host is the mismatch: recovery discards
+                // that secret and keeps this host's saved credential (React's HostKeyChanged path
+                // only runs `clearInitialDevicePairing`); a stored-key mismatch clears this host.
+                self.pending_device_host =
+                    (!device.pairing_mismatches(&challenge)).then(|| challenge.host_id.clone());
                 self.link_step(
                     LinkEvent::AuthRefused {
                         socket,
@@ -418,6 +445,7 @@ impl WsClient {
         if payload.get("deviceId").is_none() {
             payload["deviceId"] = json!(self.config.device_id);
         }
+        self.pending_device_host = Some(challenge.host_id.clone());
         // Not part of the signed transcript. The server compares it in
         // constant time and grants host-local only to a direct loopback peer.
         if let Some(token) = self.config.host_local.as_ref().and_then(HostLocalCredential::read) {
@@ -620,6 +648,28 @@ impl WsClient {
                     }
                 }
             }
+            Command::CancelPendingDevice => {
+                if let Some(device) = &self.config.device {
+                    let target_host = match &self.auth {
+                        AuthState::WaitingApproval { host_id, .. } => Some(host_id.clone()),
+                        AuthState::Device { challenge, .. } => Some(challenge.host_id.clone()),
+                        _ => self.pending_device_host.clone(),
+                    };
+                    if let Some(host_id) = target_host {
+                        device.clear_host(&host_id);
+                    } else {
+                        device.clear_pending_pairing();
+                    }
+                }
+                self.pending_device_host = None;
+                self.auth = AuthState::Idle;
+                self.link_step(LinkEvent::Stop, now, fx);
+            }
+            Command::RetryHost => {
+                if matches!(self.link.state, crate::link::Link::HostOffline) {
+                    self.link_step(LinkEvent::Start, now, fx);
+                }
+            }
         }
     }
 
@@ -811,7 +861,9 @@ impl WsClient {
                     }
                     let refusal = device_refusal_kind(&e.code);
                     if device && matches!(refusal, Some(RefusalKind::Pending)) {
-                        fx.push(Effect::Output(Output::DeviceWaiting));
+                        fx.push(Effect::Output(Output::DeviceWaiting {
+                            approval_code: None,
+                        }));
                     }
                     let fatal = matches!(
                         refusal,
@@ -905,13 +957,19 @@ impl WsClient {
             .and_then(|device| device.get("approval"))
             .and_then(Value::as_str);
         if approval == Some("pending") {
+            let approval_code = raw
+                .get("approvalCode")
+                .and_then(Value::as_str)
+                .filter(|code| !code.is_empty())
+                .map(str::to_owned);
             let next_poll = now + DEVICE_APPROVAL_POLL_S;
+            self.pending_device_host = Some(challenge.host_id.clone());
             self.auth = AuthState::WaitingApproval {
                 socket,
                 host_id: challenge.host_id,
                 next_poll,
             };
-            fx.push(Effect::Output(Output::DeviceWaiting));
+            fx.push(Effect::Output(Output::DeviceWaiting { approval_code }));
             fx.push(Effect::WakeAt(next_poll));
             return false;
         }
@@ -936,6 +994,7 @@ impl WsClient {
         let mut up = Effects::none();
         self.link_step(LinkEvent::AuthOk(socket), now, &mut up);
         if self.link.live() == Some(socket) {
+            self.pending_device_host = None;
             fx.push(Effect::Output(Output::Authenticated(reply)));
         } else {
             self.history = before;

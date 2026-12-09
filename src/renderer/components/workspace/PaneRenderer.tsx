@@ -13,8 +13,8 @@ interface PaneRendererProps {
   node: PaneNode
   onCloseTerminal?: (id: string, tabId: string) => void
   onRenameTerminal?: (id: string, name: string) => void
-  onCloseEditorTab?: (filePath: string) => void
-  onCloseTabs?: (tabs: WorkspaceTab[]) => void
+  onCloseEditorTab?: (filePath: string, paneId?: string) => void
+  onCloseTabs?: (tabs: WorkspaceTab[], paneId?: string) => void
   closingTerminalIds?: string[]
 }
 
@@ -54,8 +54,8 @@ interface PaneLeafRendererProps {
   pane: LeafNode
   onCloseTerminal?: (id: string, tabId: string) => void
   onRenameTerminal?: (id: string, name: string) => void
-  onCloseEditorTab?: (filePath: string) => void
-  onCloseTabs?: (tabs: WorkspaceTab[]) => void
+  onCloseEditorTab?: (filePath: string, paneId?: string) => void
+  onCloseTabs?: (tabs: WorkspaceTab[], paneId?: string) => void
   closingTerminalIds?: string[]
 }
 
@@ -87,8 +87,8 @@ interface PaneSplitRendererProps {
   node: SplitNode
   onCloseTerminal?: (id: string, tabId: string) => void
   onRenameTerminal?: (id: string, name: string) => void
-  onCloseEditorTab?: (filePath: string) => void
-  onCloseTabs?: (tabs: WorkspaceTab[]) => void
+  onCloseEditorTab?: (filePath: string, paneId?: string) => void
+  onCloseTabs?: (tabs: WorkspaceTab[], paneId?: string) => void
   closingTerminalIds?: string[]
 }
 
@@ -195,7 +195,7 @@ interface PaneRendererPanelProps {
   onDragging: (isDragging: boolean) => void
   onCloseTerminal?: (id: string, tabId: string) => void
   onRenameTerminal?: (id: string, name: string) => void
-  onCloseEditorTab?: (filePath: string) => void
+  onCloseEditorTab?: (filePath: string, paneId?: string) => void
   onCloseTabs?: (tabs: WorkspaceTab[]) => void
   closingTerminalIds?: string[]
 }

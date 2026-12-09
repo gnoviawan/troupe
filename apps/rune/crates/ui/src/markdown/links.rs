@@ -163,28 +163,40 @@ pub fn find_paths(text: &str) -> Vec<std::ops::Range<usize>> {
         if run.contains("://") {
             continue;
         }
-        let cut = cut_at_colon(run);
-        // A colon that ends the candidate (not a drive's, not a line suffix) does not end the
-        // scan: `error:src/main.rs:12:4` goes on after it, as React's pattern never spans a `:`.
-        // The cut ends on ASCII, so it is a char boundary; only a colon there is skipped.
-        if cut.len() < run.len() {
-            i = start + cut.len() + usize::from(run.as_bytes()[cut.len()] == b':');
-        }
-        let (mut from, mut cand) = (start, cut);
-        while let Some(c) = cand.chars().next().filter(|&c| matches!(c, '(' | '[' | '\'' | '"')) {
-            let (open, close) = WRAPPERS.into_iter().find(|w| w.0 == c).unwrap_or((c, c));
-            if cand[open.len_utf8()..].contains(close) && !cand.ends_with(close) {
+        // A colon that ends a candidate (not a drive's, not a line suffix) does not end the
+        // run: `error:src/main.rs:12:4` goes on after it, as React's pattern never spans a
+        // `:`. The run's end and its URL check above are found once; its parts are walked by
+        // offset, so a long `a:b:c:…` run is scanned once.
+        let mut at = 0;
+        while at < run.len() {
+            let part = &run[at..];
+            let cut = cut_at_colon(part);
+            push_candidate(&mut out, start + at, cut);
+            if cut.len() == part.len() {
                 break;
             }
-            from += c.len_utf8();
-            cand = &cand[c.len_utf8()..];
-        }
-        let cand = trim_trailing(cand);
-        if cand.contains(['/', '\\']) && has_path_evidence(cand) {
-            out.push(from..from + cand.len());
+            // The cut ends on ASCII, so it is a char boundary; only a colon there is skipped.
+            at += cut.len() + usize::from(part.as_bytes()[cut.len()] == b':');
         }
     }
     out
+}
+
+/// `cand`, starting at byte `from` of the text, as a path when it is one: its opening
+/// wrappers and trailing punctuation dropped.
+fn push_candidate(out: &mut Vec<std::ops::Range<usize>>, mut from: usize, mut cand: &str) {
+    while let Some(c) = cand.chars().next().filter(|&c| matches!(c, '(' | '[' | '\'' | '"')) {
+        let (open, close) = WRAPPERS.into_iter().find(|w| w.0 == c).unwrap_or((c, c));
+        if cand[open.len_utf8()..].contains(close) && !cand.ends_with(close) {
+            break;
+        }
+        from += c.len_utf8();
+        cand = &cand[c.len_utf8()..];
+    }
+    let cand = trim_trailing(cand);
+    if cand.contains(['/', '\\']) && has_path_evidence(cand) {
+        out.push(from..from + cand.len());
+    }
 }
 
 /// A run cut at its first `:` unless that colon is a drive letter's or starts a line suffix.

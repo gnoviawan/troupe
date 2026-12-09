@@ -88,7 +88,8 @@ pub const APP: [Entry; 58] = [
     e("terminal", "Font size", "Terminal text size.", &["text size", "zoom"], Some("terminal-font-size-row")),
     e("terminal", "Default shell", "Set the default shell for new terminals.", &["bash", "zsh", "powershell", "fish"], Some("default-shell")),
     e("terminal", "Screen reader mode", "Make terminal output readable by screen readers.", &["accessibility", "a11y", "talkback", "voiceover", "nvda"], Some("terminal-screen-reader-mode")),
-    inside(e("terminal", "Renderer", "GPU-accelerated rendering for terminal output.", &["webgl", "dom", "gpu"], Some("terminal-renderer")), "terminal-advanced"),
+    // Rune draws one grid. WebGL and DOM do not change it, so the row is not offered.
+    inside(on(e("terminal", "Renderer", "GPU-accelerated rendering for terminal output.", &["webgl", "dom", "gpu"], Some("terminal-renderer")), Runtime::Unported), "terminal-advanced"),
     inside(e("terminal", "Scrollback", "Number of lines to keep in terminal history.", &["history", "lines", "memory", "buffer"], Some("terminal-scrollback")), "terminal-advanced"),
     inside(
         e("terminal", "Automatic completion refresh", "Updates command suggestions while you type.", &["completion", "suggestions", "tab", "autocomplete"], Some("terminal-automatic-completion-refresh")),
@@ -327,7 +328,7 @@ pub const PROJECT: [Entry; 11] = [
 
 /// `appPrefSearchIndex()`: the entries whose rows this runtime draws. The web client has no
 /// updater; the desktop app has no server form; the translucent sidebar is macOS only; paired
-/// devices are not drawn yet.
+/// devices and the terminal renderer row are not drawn yet.
 pub fn app(web: bool) -> Vec<&'static Entry> {
     listed(web, cfg!(target_os = "macos"))
 }

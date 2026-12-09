@@ -143,6 +143,8 @@ pub struct Pane {
     pub html_mode: HtmlMode,
     /// The Markdown blocks, and the buffer version they were split at.
     blocks: BlockCache,
+    /// Bracket and selection-copy ranges, read again only when the text or the caret changed.
+    washes: RefCell<Option<view::WashCache>>,
     /// The outline/table of contents.
     pub toc: Toc,
     /// The last measured editor width, for the narrow-pane outline.
@@ -164,6 +166,7 @@ impl Pane {
             html: model::editor::html_preview::is_html(path),
             html_mode: HtmlMode::default(),
             blocks: RefCell::new(None),
+            washes: RefCell::new(None),
             toc: Toc::default(),
             width: 0.0,
         }
@@ -203,6 +206,17 @@ pub struct Editors {
     pub images: Option<Images>,
     /// Shared Markdown outline settings (`toc-settings-store`).
     pub toc: TocSettings,
+    /// The app's Save file binding, which saves the buffer before any editor key sees it.
+    pub save_shortcut: Option<SaveShortcut>,
+}
+
+/// A Save file binding as the app's shortcuts hold it, and whether a key fires it (the
+/// workspace's capture-phase `handleSaveShortcut`). Mod-s saves as well, as CodeMirror's keymap
+/// keeps it.
+#[derive(Clone)]
+pub struct SaveShortcut {
+    pub binding: String,
+    pub matches: std::rc::Rc<dyn Fn(&rune::KeyEvent) -> bool>,
 }
 
 /// The app's picture for an image `src` of the Markdown file `path`, if it has one yet.
