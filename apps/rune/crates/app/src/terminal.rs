@@ -57,6 +57,15 @@ fn terminal_scrollback(settings: &model::settings::State) -> usize {
     settings.get("terminalBufferSize").as_f64().unwrap_or(10_000.0).clamp(1_000.0, 50_000.0) as usize
 }
 
+/// Which failure toast a spawn shows (`use-tab-openers.ts`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpawnFailure {
+    /// Launch Agent: the error, else "Failed to launch agent".
+    Agent,
+    /// A terminal profile, by its name: "Could not open <name>".
+    Profile(String),
+}
+
 #[derive(Default)]
 pub struct TerminalUi {
     pub host: Option<TermHost>,
@@ -94,6 +103,9 @@ pub struct TerminalUi {
     /// The tab name a spawn's terminal takes, by the spawn call: a respawned restored tab's
     /// saved name, a profile's name or a launched agent's.
     pub restored_names: BTreeMap<CallId, String>,
+    /// The failure toast a spawn shows in place of "Couldn't open a terminal", by the spawn
+    /// call: Launch Agent's and a terminal profile's, as `use-tab-openers.ts` words them.
+    pub spawn_failures: BTreeMap<CallId, SpawnFailure>,
     /// Terminals whose tab closed here and whose focus the next poll hands on.
     pub closed_focus: Vec<String>,
     /// Focus as the last close-free poll saw it: Rune's focus rescue runs in the close's own
@@ -289,6 +301,7 @@ impl State {
                         self.terms.sessions.spawn_failed(call);
                         self.terms.restarts.remove(&call);
                         self.terms.restored_names.remove(&call);
+                        self.terms.spawn_failures.remove(&call);
                         log::error!("[term] unreadable spawn reply: {e}");
                     }
                 },
@@ -297,8 +310,15 @@ impl State {
                     self.terms.restarts.remove(&call);
                     self.terms.restored_names.remove(&call);
                     log::error!("[term] spawn failed: {} {}", e.code, e.message);
-                    if !self.github_sign_in_spawn_failed(call) {
-                        self.toast_error("Couldn't open a terminal", &e.message);
+                    match self.terms.spawn_failures.remove(&call) {
+                        _ if self.github_sign_in_spawn_failed(call) => {}
+                        // `toast.error(result.error || 'Failed to launch agent')`: the error is the title.
+                        Some(SpawnFailure::Agent) => {
+                            let title = if e.message.is_empty() { "Failed to launch agent" } else { e.message.as_str() };
+                            self.toast_error(title, "");
+                        }
+                        Some(SpawnFailure::Profile(name)) => self.toast_error(&format!("Could not open {name}"), &e.message),
+                        None => self.toast_error("Couldn't open a terminal", &e.message),
                     }
                 }
             },
@@ -329,6 +349,7 @@ impl State {
     fn terminal_spawned(&mut self, call: CallId, s: SpawnedTerminal) {
         let restarted = self.terms.restarts.remove(&call);
         let restored_name = self.terms.restored_names.remove(&call);
+        self.terms.spawn_failures.remove(&call);
         let spawned = Spawned { id: s.id.clone(), shell: s.shell, cwd: s.cwd, pid: s.pid, cols: s.cols, rows: s.rows, claim: s.claim.clone() };
         let Some((session, pane)) = self.terms.sessions.spawned(call, spawned) else { return };
         let (project, cols, rows) = (session.project_id.clone(), session.cols, session.rows);
