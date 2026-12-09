@@ -147,6 +147,7 @@ export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'explorer.create-during-search',
   'editor.fold',
   'editor.svg',
+  'editor.frontmatter',
   'editor.outline-depth'
 ])
 

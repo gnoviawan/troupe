@@ -228,3 +228,15 @@ fn a_toast_over_the_open_drawer_can_be_read_and_dismissed() {
     assert!(!toast.inert, "the drawer leaves the toast reachable");
     assert!(rt.state.overlays.is_open(crate::DRAWER), "the drawer stays open");
 }
+
+/// #2525 (6c, 6e): the drawer opens on its Close, not the chat search, so a phone keeps its
+/// keyboard down, and the search reads as React's ("Search chats…").
+#[test]
+fn the_drawer_opens_with_its_search_unfocused() {
+    let rt = drawer(|_| {});
+    let search = rt.elements().into_iter().find(|e| e.label.as_deref() == Some("Search chats")).expect("the search field");
+    assert!(!search.focused, "the search field does not take focus on open");
+    assert!(rt.elements().into_iter().any(|e| e.key.as_deref() == Some("drawer-close") && e.focused), "with no chat on screen it lands on Close");
+    let source = include_str!("phone.rs");
+    assert!(source.contains("\"Search chats…\""), "React's placeholder, with its ellipsis");
+}

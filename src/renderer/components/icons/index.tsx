@@ -151,6 +151,7 @@ import {
   SlidersHorizontalIcon,
   SmartPhone01Icon,
   SparklesIcon,
+  SquareArrowUpRightIcon,
   SquareTerminalIcon,
   StarIcon,
   Tablet01Icon,
@@ -337,6 +338,8 @@ export const PanelRight = hugeIcon('PanelRight', PanelRightIcon)
 export const Paperclip = hugeIcon('Paperclip', PaperclipIconData)
 export const PenTool = hugeIcon('PenTool', PenTool01Icon)
 export const Pin = hugeIcon('Pin', PinIcon)
+/** A box with an arrow out of it: open in a window of its own. */
+export const PopOut = hugeIcon('PopOut', SquareArrowUpRightIcon)
 export const RefreshCcw = hugeIcon('RefreshCcw', RefreshCcwIcon)
 export const RefreshCw = hugeIcon('RefreshCw', RefreshCwIcon)
 export const Regex = hugeIcon('Regex', RegexIcon)

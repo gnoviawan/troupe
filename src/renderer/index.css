@@ -1067,6 +1067,15 @@
   mask-image: linear-gradient(to right, black calc(100% - 68px), transparent calc(100% - 48px));
 }
 
+/* `fade-end` for a Rail chat title while the row shows its two hover actions
+   (pop out at right 36px and "…" at right 12px, 20px each). The title box
+   ends at least 32px from the row's right edge (16px padding, the hidden
+   trail and an 8px gap), and the pop out button starts 56px from it, so the
+   title is clear 26px before its own end, with 2px of air. */
+@utility fade-before-chat-row-actions {
+  mask-image: linear-gradient(to right, black calc(100% - 46px), transparent calc(100% - 26px));
+}
+
 /* `fade-end` for a label whose box hugs its text (a centred title, a label
    next to a chevron): the fade shows only while the text overflows. The
    `useOverflowFade` hook sets `data-overflowing` on the element. */
