@@ -167,3 +167,22 @@ fn a_field_without_a_key_opens_no_menu() {
     assert!(!menu_open(&rt), "a menu whose rows could not act stays closed");
     assert!(!super::is_open());
 }
+
+/// The Menu key opens the menu on the focused field, though its press point is the field's
+/// bottom edge, where a hit test would find what lies below it.
+#[test]
+fn the_menu_key_opens_the_menu_on_the_focused_field() {
+    let (mut rt, _) = runtime("hello world");
+    let (x, y) = rt.find("field").expect("the field");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    rt.key(KeyEvent { key: Key::ContextMenu, mods: Mods::default() });
+    rt.frame(0.032);
+    rt.frame(0.048);
+    assert!(menu_open(&rt), "the Menu key opens it");
+    pick(&mut rt, "Select All");
+    assert_eq!(rt.state.field.range(), (0, 11));
+    assert_eq!(rt.state.secret.text, "hunter2", "the field below is untouched");
+}
+

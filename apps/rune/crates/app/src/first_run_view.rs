@@ -189,10 +189,9 @@ fn wizard(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
             Some(
                 field(t, &w.port, "Port", false)
                     .key("setup-port")
-                    .on_edit_menu(|s: &mut State| {
-                        s.wizard_edited("port");
-                        &mut s.first_run.wizard.port
-                    })
+                    .on_edit_menu(|s: &mut State| &mut s.first_run.wizard.port)
+                    // A change clears its error; the menu and a click only read the field.
+                    .on_input_change(|s: &mut State, _| s.wizard_edited("port"))
                     .on_submit(|s: &mut State, _tx: &mut Tx| s.submit_wizard()),
             ),
             Some(hint(t, "The part after the colon in the address — like :8080. The default works for most people.")),
@@ -252,10 +251,9 @@ fn wizard(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
                 Some(
                     field(t, &w.sessions_dir, "Folder for terminal data", true)
                         .key("setup-sessions-dir")
-                        .on_edit_menu(|s: &mut State| {
-                            s.wizard_edited("sessionsDir");
-                            &mut s.first_run.wizard.sessions_dir
-                        }),
+                        .on_edit_menu(|s: &mut State| &mut s.first_run.wizard.sessions_dir)
+                        // A change clears its error; the menu and a click only read the field.
+                        .on_input_change(|s: &mut State, _| s.wizard_edited("sessionsDir")),
                 ),
                 Some(hint(t, "Where Troupe keeps terminal sessions.")),
                 err("sessionsDir"),
@@ -265,10 +263,9 @@ fn wizard(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
                 Some(
                     field(t, &w.projects_file, "Projects list file", true)
                         .key("setup-projects-file")
-                        .on_edit_menu(|s: &mut State| {
-                            s.wizard_edited("projectsFile");
-                            &mut s.first_run.wizard.projects_file
-                        }),
+                        .on_edit_menu(|s: &mut State| &mut s.first_run.wizard.projects_file)
+                        // A change clears its error; the menu and a click only read the field.
+                        .on_input_change(|s: &mut State, _| s.wizard_edited("projectsFile")),
                 ),
                 Some(hint(t, "Where Troupe stores your project list.")),
                 err("projectsFile"),
@@ -279,10 +276,9 @@ fn wizard(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
                 Some(
                     field(t, &w.interval, "How often to check for updates", false)
                         .key("setup-update-interval")
-                        .on_edit_menu(|s: &mut State| {
-                            s.wizard_edited("updateIntervalSecs");
-                            &mut s.first_run.wizard.interval
-                        }),
+                        .on_edit_menu(|s: &mut State| &mut s.first_run.wizard.interval)
+                        // A change clears its error; the menu and a click only read the field.
+                        .on_input_change(|s: &mut State, _| s.wizard_edited("updateIntervalSecs")),
                 ),
                 Some(hint(t, "Seconds between checks — 21600 is every 6 hours.")),
                 err("updateIntervalSecs"),

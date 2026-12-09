@@ -322,3 +322,31 @@ fn the_text_field_menu_acts_on_the_install_field_it_opened_on() {
     assert!(rt.state.mcp_ui.catalog.query.range().0 == rt.state.mcp_ui.catalog.query.range().1);
     ui::overlay::text_menu::close();
 }
+
+/// A secret field's stored edit is secure, as the drawn field is: with its text selected, the
+/// text field menu keeps Copy and Cut off.
+#[test]
+fn the_text_field_menu_copies_nothing_from_a_secret_install_field() {
+    ui::overlay::text_menu::close();
+    let mut rt = describing();
+    let g = generation(&rt);
+    answer(&mut rt, InstallFetch::Describe(g), Ok(json!({ "outcome": "form", "form": form() })));
+    edit(&mut rt, |s| {
+        let mut e = TextEdit::new("s3cret");
+        e.set_selection(0, 6);
+        s.mcp_ui.install.edits.insert("key".into(), e);
+    });
+    rt.settle_all();
+    rt.frame(0.040);
+    let (x, y) = rt.find("field-key-input").expect("the API key field");
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(0.048);
+    rt.frame(0.064);
+    let row = |name: &str| {
+        rt.elements().into_iter().find(|e| e.role == "menuitem" && e.label.as_deref() == Some(name)).unwrap_or_else(|| panic!("no {name} row"))
+    };
+    assert!(!row("Copy").focusable && !row("Cut").focusable, "Copy and Cut stay off for a secret");
+    assert!(row("Paste").focusable);
+    ui::overlay::text_menu::close();
+}

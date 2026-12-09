@@ -1008,7 +1008,10 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     for due in waits.into_iter().flatten() {
         tx.wake_at(due);
     }
-    changed |= state.workspace.sync_rename_focus(focused.as_deref());
+    // The text field menu holds the keyboard while it is open; the rename it opened over stays.
+    if !ui::overlay::text_menu::is_open() {
+        changed |= state.workspace.sync_rename_focus(focused.as_deref());
+    }
     state.workspace.reveal_active_tabs(tx);
     state.persist_workspace();
     // Last: the route the app moved to this poll, after the store effects wrote theirs.

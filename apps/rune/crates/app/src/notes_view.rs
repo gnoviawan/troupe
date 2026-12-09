@@ -115,6 +115,7 @@ fn note_card(s: &State, t: &'static Tokens, chat: &str, note: &ThreadNote, phone
     if editing {
         let edit = s.chat.notes.edits.get(&note.id).cloned().unwrap_or_else(|| rune::TextEdit::new(&note.comment));
         let (edit_chat, edit_id, cancel_id) = (chat.to_owned(), id.clone(), id.clone());
+        let seed = note.comment.clone();
         let field = text_input(&edit, sans(if phone { 15.0 } else { 13.0 }, 400.0, 19.0))
             .key(format!("note-edit-{id}"))
             .label(if note.kind == NoteKind::Excerpt { "Your note on this excerpt" } else { "Note" })
@@ -128,7 +129,7 @@ fn note_card(s: &State, t: &'static Tokens, chat: &str, note: &ThreadNote, phone
             .fill(c.card)
             .border(1.0, c.field_border)
             .focus_within_ring(1.0, -1.0, c.focus_ring)
-            .on_edit_menu(rune::edit_access(move |s: &mut State| s.chat.notes.edits.entry(edit_id.clone()).or_insert_with(|| rune::TextEdit::new(""))));
+            .on_edit_menu(rune::edit_access(move |s: &mut State| s.chat.notes.edits.entry(edit_id.clone()).or_insert_with(|| rune::TextEdit::new(&seed))));
         let save_chat = edit_chat.clone();
         let save_id = id.clone();
         let buttons = row()

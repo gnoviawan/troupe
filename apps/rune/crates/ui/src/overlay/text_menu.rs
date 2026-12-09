@@ -60,7 +60,12 @@ impl FieldMenu for El {
     fn on_edit_menu<S: 'static>(self, f: impl for<'a> Fn(&'a mut S) -> &'a mut TextEdit + 'static) -> El {
         let f = Rc::new(f);
         let edit = f.clone();
-        self.on_edit(pin(move |s: &mut S| edit(s))).on_secondary_press(move |s: &mut S, at, tx: &mut Tx| {
+        self.on_edit(pin(move |s: &mut S| edit(s))).on_secondary_press_local(move |s: &mut S, p, tx: &mut Tx| {
+            let at = p.window();
+            // The Menu key and Shift+F10 press at the field's bottom-left, on its edge, where a
+            // hit test finds what lies below it. They are the only presses at local x 0; those
+            // test the field's left edge halfway down instead, and the menu still opens below.
+            let hit = if p.x <= 0.0 { (p.window_x + 2.0, p.window_y - p.y / 2.0) } else { (at.x, at.y) };
             let e = f(s);
             let (a, b) = e.range();
             let selected = a != b && !e.is_secure();
@@ -68,7 +73,7 @@ impl FieldMenu for El {
             OPEN.with(|o| *o.borrow_mut() = Some(Request { at, selected, field: None }));
             // The field takes the keyboard, as a browser's right-click focuses it, so the menu
             // hands focus back to it when it closes; a row focuses it again by its key.
-            tx.element_at(at.x, at.y, |_: &mut S, picked, tx| {
+            tx.element_at(hit.0, hit.1, |_: &mut S, picked, tx| {
                 let key = picked.and_then(|p| p.key().map(str::to_owned));
                 let Some(k) = key else {
                     // A row acts through the field's key; without one it could not act, so no
@@ -120,7 +125,7 @@ fn run<S: 'static>(tx: &mut Tx, action: Action) {
         return;
     };
     log::debug!("text field menu: {action:?}");
-    tx.focus(field, false);
+    tx.focus(field.clone(), false);
     match action {
         Action::Copy => tx.send_key(command('c')),
         Action::Cut => tx.send_key(command('x')),
@@ -128,7 +133,15 @@ fn run<S: 'static>(tx: &mut Tx, action: Action) {
         // A paste lands on the field focused when it was asked for, and the menu still has
         // the keyboard in this handler. The field's own paste runs once the clipboard answers,
         // by which time it has the keyboard back, so its paste hook sees it as a typed paste.
-        Action::Paste => tx.read_clipboard(|_: &mut S, _, tx| tx.request_paste()),
+        // The paste is for this field only: when focus left it before the clipboard answered (a
+        // browser can wait seconds on its permission prompt), it is dropped, not pasted elsewhere.
+        Action::Paste => tx.read_clipboard(move |_: &mut S, _, tx| {
+            if tx.focused() == Some(field.as_str()) {
+                tx.request_paste();
+            } else {
+                log::debug!("text field menu: focus left the field before the clipboard answered, so the paste is dropped");
+            }
+        }),
     }
 }
 
