@@ -46,6 +46,17 @@ pub fn close() {
     OPEN.with(|o| *o.borrow_mut() = None);
 }
 
+/// Closes the menu, without running a row, only when it was opened on a field whose key
+/// starts with `prefix`: a list that rebuilds its positional keys closes only its own menu.
+pub fn close_on(prefix: &str) {
+    OPEN.with(|o| {
+        let mut open = o.borrow_mut();
+        if open.as_ref().and_then(|r| r.field.as_deref()).is_some_and(|f| f.starts_with(prefix)) {
+            *open = None;
+        }
+    });
+}
+
 fn pin<S, F: for<'a> Fn(&'a mut S) -> &'a mut TextEdit>(f: F) -> F {
     f
 }
