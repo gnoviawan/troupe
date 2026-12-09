@@ -138,6 +138,20 @@ pub fn selector_panel<S: 'static>(
         );
     }
 
+    // Escape closes an open flyout first and leaves the panel open, wherever focus is in the
+    // panel: on its trigger after a Shift+Tab out of it too (Radix hands Escape to the top
+    // dismissable layer, not the focused one). The flyout's own handler takes it inside it.
+    if spec.open_flyout.is_some() {
+        let close = hooks.act.clone();
+        panel = panel.on_key(move |s: &mut S, k: &rune::KeyEvent, tx: &mut Tx| {
+            if k.key != rune::Key::Escape {
+                return false;
+            }
+            close(s, SelectorAct::ToggleFlyout(None), tx);
+            true
+        });
+    }
+
     panel
 }
 

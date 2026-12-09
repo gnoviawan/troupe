@@ -1134,3 +1134,114 @@ fn the_phone_launchers_effort_opens_from_the_model_sheet_as_on_the_classic_phone
     assert!(rt.state.composer.model_sheet.routes.is_empty(), "the pick goes back to the list");
     assert!(!crate::tests::present(&rt, &format!("{}-model-sonnet-flyout-sheet", host.key())), "no touch flyout");
 }
+
+#[test]
+fn escape_on_a_flyouts_own_trigger_closes_the_flyout_before_the_panel() {
+    let (mut rt, host) = effort_panel();
+    let key = host.key();
+    let row = format!("{key}-model-sonnet");
+    for (trigger, id) in [(format!("{key}-opt-style"), "style".to_owned()), (format!("{row}-edit"), format!("edit:{row}"))] {
+        click(&mut rt, &trigger);
+        assert_eq!(open_flyout(&rt, &host).as_deref(), Some(id.as_str()));
+        // Shift+Tab out of the flyout lands on its trigger, which keeps it open.
+        rt.update(|_, tx| tx.focus(trigger.clone(), true));
+        settle(&mut rt);
+        assert_eq!(focused(&rt).as_deref(), Some(trigger.as_str()));
+        assert_eq!(open_flyout(&rt, &host).as_deref(), Some(id.as_str()), "its trigger keeps the flyout open");
+        key_in(&mut rt, rune::Key::Escape);
+        assert_eq!(open_flyout(&rt, &host), None, "Escape closes the flyout first");
+        assert!(rt.state.draft(&host).is_some_and(|d| d.agent_open), "and leaves the panel open");
+    }
+    key_in(&mut rt, rune::Key::Escape);
+    assert!(rt.state.draft(&host).is_some_and(|d| !d.agent_open), "with no flyout open, Escape closes the panel");
+}
+
+/// A select-backed Fast mode (Off | On) and a Context window (200K | 1M).
+fn fast_and_context() -> [Value; 2] {
+    [
+        json!({ "id": "fast", "name": "Fast mode", "category": "model_config", "type": "select", "currentValue": "off",
+                "options": [{ "value": "off", "name": "Off" }, { "value": "on", "name": "On" }] }),
+        json!({ "id": "context", "name": "Context", "category": "model_config", "type": "select", "currentValue": "200k",
+                "options": [{ "value": "200k", "name": "200K" }, { "value": "1m", "name": "1M" }] }),
+    ]
+}
+
+fn launcher_value(rt: &rune::Runtime<crate::State>, host: &Host, option: &str) -> Value {
+    rt.state.composer.selector.launcher_picks.get(host).map(|(_, p)| p["configValues"][option].clone()).unwrap_or(Value::Null)
+}
+
+#[test]
+fn a_launchers_fast_mode_toggles_off_on_off_from_the_value_it_shows() {
+    let (mut rt, host) = effort_panel_with(&fast_and_context());
+    let key = host.key();
+    let row = format!("{key}-model-sonnet");
+    click(&mut rt, &format!("{row}-edit"));
+    let fast = format!("{row}-flyout-fast");
+    click(&mut rt, &fast);
+    assert_eq!(launcher_value(&rt, &host, "fast"), "on");
+    click(&mut rt, &fast);
+    assert_eq!(launcher_value(&rt, &host, "fast"), "off", "the second press turns it off again");
+    click(&mut rt, &fast);
+    assert_eq!(launcher_value(&rt, &host, "fast"), "on");
+
+    // The phone sheet's switch follows the shown value too.
+    let mut s = rt.state;
+    let mut tx = rune::Tx::default();
+    s.selector_act(&host, SelectorAct::Open(false), &mut tx);
+    let mut rt = crate::tests::runtime_with(s, (390.0, 844.0));
+    rt.frame(0.1);
+    crate::tests::tap(&mut rt, &format!("{key}-agent"));
+    crate::tests::tap(&mut rt, "model-sheet-option-fast");
+    assert_eq!(launcher_value(&rt, &host, "fast"), "off");
+    crate::tests::tap(&mut rt, "model-sheet-option-fast");
+    assert_eq!(launcher_value(&rt, &host, "fast"), "on");
+}
+
+#[test]
+fn a_launchers_context_pick_is_marked_at_once_in_the_flyout_and_the_sheet() {
+    let (mut rt, host) = effort_panel_with(&fast_and_context());
+    let key = host.key();
+    let row = format!("{key}-model-sonnet");
+    click(&mut rt, &format!("{row}-edit"));
+    assert!(element(&rt, &format!("{row}-flyout-context-200k")).fill.a > 0.0);
+    click(&mut rt, &format!("{row}-flyout-context-1m"));
+    assert_eq!(launcher_value(&rt, &host, "context"), "1m");
+    assert!(element(&rt, &format!("{row}-flyout-context-1m")).fill.a > 0.0, "the pick is marked at once");
+    assert_eq!(element(&rt, &format!("{row}-flyout-context-200k")).fill.a, 0.0, "the old window is not");
+
+    let mut s = rt.state;
+    let mut tx = rune::Tx::default();
+    s.selector_act(&host, SelectorAct::Open(false), &mut tx);
+    let mut rt = crate::tests::runtime_with(s, (390.0, 844.0));
+    rt.frame(0.1);
+    crate::tests::tap(&mut rt, &format!("{key}-agent"));
+    assert_eq!(element(&rt, "model-sheet-option-context").label.as_deref(), Some("Context window, 1M"));
+    crate::tests::tap(&mut rt, "model-sheet-option-context");
+    assert!(element(&rt, "model-sheet-choice-context-1m").fill.a > 0.0, "the sheet marks the pick");
+    crate::tests::tap(&mut rt, "model-sheet-choice-context-200k");
+    assert_eq!(launcher_value(&rt, &host, "context"), "200k");
+    assert_eq!(element(&rt, "model-sheet-option-context").label.as_deref(), Some("Context window, 200K"), "back on the list at once");
+}
+
+#[test]
+fn a_mode_category_choice_already_shown_is_not_set_again() {
+    let mode = json!({ "id": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": "ask",
+                       "options": [{ "value": "ask", "name": "Ask" }, { "value": "code", "name": "Code" }] });
+    let (mut rt, host) = effort_panel_with(&[mode]);
+    let set = |rt: &mut rune::Runtime<crate::State>, value: &str| {
+        let act = SelectorAct::SetOption { option_id: "mode".into(), value: value.into() };
+        rt.update_if(|s, tx| {
+            s.selector_act(&host, act.clone(), tx);
+            true
+        });
+    };
+    let sent = rt.state.sync.sent.len();
+    set(&mut rt, "ask");
+    assert_eq!(rt.state.sync.sent.len(), sent, "the advertised value is not set again");
+    assert_eq!(launcher_value(&rt, &host, "mode"), Value::Null);
+    set(&mut rt, "code");
+    assert_eq!(launcher_value(&rt, &host, "mode"), "code");
+    let sent = rt.state.sync.sent.len();
+    set(&mut rt, "code");
+    assert_eq!(rt.state.sync.sent.len(), sent, "nor is the held pick");
+}

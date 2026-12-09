@@ -275,29 +275,28 @@ impl State {
                     ui.open_flyout = None;
                 }
                 // The value already shown is not set again (`if (next !== value)`, and
-                // `useOptimisticSelect`'s no-op); Context's list sets it regardless.
+                // `useOptimisticSelect`'s no-op), whatever its category; the desktop Edit
+                // flyout's Context list sets it regardless (`trySet` with no check), while the
+                // phone sheet skips it before it gets here.
                 let ctx = self.selector_ctx(host);
-                let context = ctx.options.iter().any(|o| {
-                    o.get("id").and_then(Value::as_str) == Some(option_id.as_str()) && sel::is_context_option(o)
-                });
-                if !context && ctx.live_values().get(&option_id) == Some(&value) {
+                let option = ctx.option(&option_id);
+                let context = option.is_some_and(sel::is_context_option);
+                if !context && option.and_then(|o| ctx.effective_value(o)).as_deref() == Some(value.as_str()) {
                     return;
                 }
                 self.selector_set_option(host, &option_id, Value::String(value))
             }
             SelectorAct::ToggleOption { option_id, checked } => {
                 let ctx = self.selector_ctx(host);
-                let option = ctx
-                    .options
-                    .iter()
-                    .find(|o| o.get("id").and_then(Value::as_str) == Some(option_id.as_str()));
+                let option = ctx.option(&option_id);
                 let wire = match option {
                     Some(o) if o.get("type").and_then(Value::as_str) == Some("boolean") => {
                         Some(Value::Bool(checked))
                     }
+                    // The next value follows the one shown, a pick on its way included.
                     Some(o) => {
-                        let stored = sel::stored_config_value(o);
-                        sel::opposite_fast_mode_value(o, stored.as_deref())
+                        let shown = ctx.effective_value(o);
+                        sel::opposite_fast_mode_value(o, shown.as_deref())
                             .and_then(|next| sel::wire_config_value(o, &next))
                     }
                     None => None,
