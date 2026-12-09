@@ -3,19 +3,63 @@
  * so `serverBase()` (`lib/ipc/http.ts`) and `/terminal/ws`
  * (`lib/web-terminal-api.ts`) follow the active machine seamlessly when hosted
  * on `app.usetroupe.dev` or a cross-origin browser tab.
+ *
+ * Kept as a zero-runtime-import leaf module so `remote-db.ts -> log-api.ts ->
+ * ipc/http.ts -> active-remote-route.ts` never forms an import cycle.
  */
 
-import { routeEndpointBase, type SavedHostRoute } from './saved-hosts'
+import type { Route } from '@shared/types/generated/protocol'
+
+export interface MinimalHostRoute {
+  url: string
+  kind: Route['kind']
+}
 
 export interface ActiveRemoteRouteState {
   hostId: string
   hostPublicSpki: string
-  route: SavedHostRoute
+  route: MinimalHostRoute
   endpointBase: string
 }
 
+const CONNECT_SESSION_STORAGE_KEY = 'troupe.connect.session.v1'
+export const RELAY_CONNECT_AUTH_HEADER = 'X-Troupe-Connect-Authorization'
+
 let current: ActiveRemoteRouteState | null = null
+let cachedDeviceSession: { hostId: string; bearer: string; expiresAtMs: number } | null = null
 const listeners = new Set<() => void>()
+
+/** Canonical base URL used for route identity: scheme + host + effective port. */
+export function normalizeRouteUrl(raw: string): string | null {
+  try {
+    const url = new URL(raw)
+    if (url.protocol === 'ws:') url.protocol = 'http:'
+    else if (url.protocol === 'wss:') url.protocol = 'https:'
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
+    if (url.username || url.password) return null
+    return url.origin
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Effective HTTP base URL for reaching `hostId` over `route`. Direct and tunnel
+ * routes use their origin directly; `relay` routes expand to
+ * `${origin}/v1/relay/${encodeURIComponent(hostId)}`.
+ */
+export function routeEndpointBase(
+  route: Pick<MinimalHostRoute, 'url' | 'kind'>,
+  hostId?: string
+): string | null {
+  const origin = normalizeRouteUrl(route.url)
+  if (!origin) return null
+  if (route.kind === 'relay') {
+    if (!hostId) return null
+    return `${origin}/v1/relay/${encodeURIComponent(hostId)}`
+  }
+  return origin
+}
 
 function notifyListeners(): void {
   for (const listener of listeners) {
@@ -31,22 +75,39 @@ export function subscribeActiveRemoteRoute(listener: () => void): () => void {
 }
 
 export function setActiveRemoteRoute(
-  input: { hostId: string; hostPublicSpki: string; route: SavedHostRoute } | null
+  input: { hostId: string; hostPublicSpki: string; route: MinimalHostRoute } | null
 ): void {
   const prevBase = current?.endpointBase ?? null
   if (!input) {
     current = null
+    cachedDeviceSession = null
     if (prevBase !== null) notifyListeners()
     return
   }
   const endpointBase = routeEndpointBase(input.route, input.hostId)
   if (!endpointBase) {
     current = null
+    cachedDeviceSession = null
     if (prevBase !== null) notifyListeners()
     return
   }
+  if (cachedDeviceSession && cachedDeviceSession.hostId !== input.hostId) {
+    cachedDeviceSession = null
+  }
   current = { ...input, endpointBase }
   if (prevBase !== endpointBase) notifyListeners()
+}
+
+export function setActiveRemoteDeviceSession(
+  hostId: string,
+  bearer: string,
+  expiresAtMs: number
+): void {
+  cachedDeviceSession = { hostId, bearer, expiresAtMs }
+}
+
+export function clearActiveRemoteDeviceSession(): void {
+  cachedDeviceSession = null
 }
 
 export function getActiveRemoteRoute(): ActiveRemoteRouteState | null {
@@ -55,6 +116,37 @@ export function getActiveRemoteRoute(): ActiveRemoteRouteState | null {
 
 export function getActiveRemoteHttpBase(): string | null {
   return current?.endpointBase ?? null
+}
+
+/**
+ * Build auth headers for an active remote host without ever leaking the page
+ * origin's `termul.webAuthToken` across hosts. Relayed HTTP requests attach
+ * `X-Troupe-Connect-Authorization` (verified & stripped at the Connect edge).
+ */
+export function getActiveRemoteAuthHeaders(nowMs = Date.now()): Record<string, string> {
+  if (!current) return {}
+  const headers: Record<string, string> = {}
+  if (current.endpointBase.includes('/v1/relay/')) {
+    try {
+      const raw = globalThis.localStorage?.getItem(CONNECT_SESSION_STORAGE_KEY)
+      if (raw) {
+        const parsed = JSON.parse(raw) as { sessionToken?: unknown }
+        if (typeof parsed.sessionToken === 'string' && parsed.sessionToken.length > 0) {
+          headers[RELAY_CONNECT_AUTH_HEADER] = `Bearer ${parsed.sessionToken}`
+        }
+      }
+    } catch {
+      // localStorage unavailable or malformed
+    }
+  }
+  if (
+    cachedDeviceSession &&
+    cachedDeviceSession.hostId === current.hostId &&
+    cachedDeviceSession.expiresAtMs > nowMs + 5_000
+  ) {
+    headers.Authorization = `Bearer ${cachedDeviceSession.bearer}`
+  }
+  return headers
 }
 
 export function getActiveRemoteWsUrl(subpath: '/ws' | '/terminal/ws'): string | null {

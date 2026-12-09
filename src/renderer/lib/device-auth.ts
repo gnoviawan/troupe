@@ -55,7 +55,41 @@ export class DeviceAuth {
   private pairing =
     (typeof location === 'undefined' ? null : consumePairingFragment()) ?? getInitialDevicePairing()
   private record?: DeviceCredential
+  private recordInit?: Promise<DeviceCredential>
   private hostId?: string
+
+  private async ensureRecord(
+    challenge: DeviceChallenge,
+    alternate: boolean,
+    canMintConnectGrant: boolean
+  ): Promise<DeviceCredential> {
+    if (this.record) return this.record
+    if (this.recordInit) return this.recordInit
+    const init = (async () => {
+      const loaded = await loadDeviceCredential(challenge.hostId)
+      if (loaded) {
+        this.record ??= loaded
+        return this.record
+      }
+      if (alternate && !canMintConnectGrant) throw new Error('Device credential required')
+      const generated = await generateDeviceKey()
+      generated.hostPublicSpki = challenge.publicSpki
+      if (!this.record) {
+        this.record = generated
+        await saveDeviceCredential(challenge.hostId, generated)
+      }
+      return this.record
+    })()
+    this.recordInit = init
+    try {
+      return await init
+    } catch (err) {
+      this.recordInit = undefined
+      throw err
+    } finally {
+      if (this.recordInit === init) this.recordInit = undefined
+    }
+  }
 
   async payload(
     challenge: DeviceChallenge,
@@ -68,7 +102,6 @@ export class DeviceAuth {
     }
     if (this.hostId && this.hostId !== challenge.hostId) throw new Error('HostKeyChanged')
     this.hostId = challenge.hostId
-    this.record ??= await loadDeviceCredential(challenge.hostId)
     if (
       this.pairing &&
       (this.pairing.hostId !== challenge.hostId ||
@@ -76,30 +109,20 @@ export class DeviceAuth {
     )
       throw new Error('HostKeyChanged')
     const canMintConnectGrant = hasConnectSession()
-    if (!this.record) {
-      if (alternate && !canMintConnectGrant) throw new Error('Device credential required')
-      this.record = await generateDeviceKey()
-      this.record.hostPublicSpki = challenge.publicSpki
-      await saveDeviceCredential(challenge.hostId, this.record)
-    }
+    const record = await this.ensureRecord(challenge, alternate, canMintConnectGrant)
     let connectGrant: string | null = null
-    if (!this.record.credential && !this.pairing?.code && canMintConnectGrant) {
-      connectGrant = await requestConnectEnrollmentGrant(this.record, challenge.hostId).catch(
-        () => null
-      )
+    if (!record.credential && !this.pairing?.code && canMintConnectGrant) {
+      connectGrant = await requestConnectEnrollmentGrant(record, challenge.hostId).catch(() => null)
     }
     const secret =
-      this.record.credential ?? this.pairing?.code ?? connectGrant ?? (alternate ? null : token)
+      record.credential ?? this.pairing?.code ?? connectGrant ?? (alternate ? null : token)
     if (!secret) throw new Error('Device credential required')
     return {
-      ...buildAuthenticatePayload(
-        undefined,
-        this.record.credential ? this.record.deviceId : undefined
-      ),
+      ...buildAuthenticatePayload(undefined, record.credential ? record.deviceId : undefined),
       version: 2,
-      publicSpki: this.record.publicSpki,
-      signature: await signDeviceChallenge(this.record, challenge, secret),
-      ...(this.record.credential
+      publicSpki: record.publicSpki,
+      signature: await signDeviceChallenge(record, challenge, secret),
+      ...(record.credential
         ? { credential: secret }
         : this.pairing
           ? { pairingCode: secret }

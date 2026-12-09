@@ -426,18 +426,20 @@ export class WebTerminalClient {
     if (this.socket?.readyState === this.WebSocketImpl.OPEN) return Promise.resolve()
     this.connecting = new Promise<void>((resolve, reject) => {
       const remote = getActiveRemoteRoute()
-      const targetUrl =
-        remote && this.url === resolveTerminalWsUrl(window.location)
-          ? (getActiveRemoteWsUrl('/terminal/ws') ?? this.url)
-          : this.url
+      const isRemoteTarget = Boolean(remote && this.url === resolveTerminalWsUrl(window.location))
+      const targetUrl = isRemoteTarget
+        ? (getActiveRemoteWsUrl('/terminal/ws') ?? this.url)
+        : this.url
       const socket =
-        remote?.route.kind === 'relay' && targetUrl.includes('/v1/relay/')
+        isRemoteTarget && remote?.route.kind === 'relay' && targetUrl.includes('/v1/relay/')
           ? createE2eeRelayWebSocket(targetUrl, remote.hostPublicSpki, this.WebSocketImpl)
           : new this.WebSocketImpl(targetUrl)
       this.socket = socket
       this.authed = false
       this.challengeHostId = null
       this.connectingReject = reject
+      let remoteAuthSent = false
+      let remoteDeviceAuth: import('./device-auth').DeviceAuth | null = null
       // Story 10 (F1): a fresh connect (initial or manual). Reconnect-cycle
       // attempts run with reconnectAttempt >= 1 and were already signalled
       // 'reconnecting' by scheduleReconnect — don't flap the indicator.
@@ -480,17 +482,8 @@ export class WebTerminalClient {
         this.scheduleReconnect()
         reject(new Error('Terminal websocket connect timed out'))
       }, HANDSHAKE_TIMEOUT_MS)
-      socket.onopen = () => {
-        // The handshake timer keeps running through `authenticate`: it is
-        // cleared in finishConnect/failConnect, so one ~10 s budget covers the
-        // upgrade AND the token handshake.
-        // Versioned handshake (AD-15): ALWAYS authenticate before any
-        // terminal op — the host no longer treats an ungated connection as
-        // implicitly authed. The payload carries the protocol version and
-        // client identity; the token is added only when one is known. The
-        // authenticate frame goes out via its OWN pending entry — never
-        // request(), which awaits connect() (this very in-flight promise) and
-        // would deadlock, same as WsAcpTransport's auth_required handling.
+
+      const sendAuthenticateFrame = (payload: Record<string, unknown>) => {
         const authId = `terminal-${++this.nextId}`
         const authTimer = setTimeout(() => {
           this.pending.delete(authId)
@@ -500,8 +493,14 @@ export class WebTerminalClient {
           timer: authTimer,
           resolve: (reply) => {
             if (reply.success) {
+              const replyData = reply.data as
+                | { host?: { id?: unknown }; credential?: string; device?: { id?: unknown } }
+                | undefined
+              if (isRemoteTarget && replyData) {
+                void remoteDeviceAuth?.enrolled(replyData)
+              }
               if (!isTauriContext()) {
-                const host = (reply.data as { host?: { id?: unknown } } | undefined)?.host
+                const host = replyData?.host
                 const hostId =
                   (typeof host?.id === 'string' && host.id ? host.id : null) ??
                   (this.socket === socket ? this.challengeHostId : null)
@@ -552,6 +551,9 @@ export class WebTerminalClient {
               this.finishConnect(socket, resolve)
               return
             }
+            if (isRemoteTarget && reply.code) {
+              void remoteDeviceAuth?.refused(reply.code)
+            }
             if (
               reply.code === WEB_TERMINAL_ERROR_CODES.PROTOCOL_VERSION_MISMATCH ||
               reply.code === WEB_TERMINAL_ERROR_CODES.INVALID_CLIENT_IDENTITY
@@ -573,13 +575,43 @@ export class WebTerminalClient {
           JSON.stringify({
             id: authId,
             type: 'authenticate',
-            payload: buildAuthenticatePayload(getWebAuthToken())
+            payload
           })
         )
       }
+
+      socket.onopen = () => {
+        // Remote connections never send the page origin's legacy bearer token;
+        // they wait for `authChallenge` and sign with the host-scoped DeviceAuth.
+        if (isRemoteTarget) return
+        sendAuthenticateFrame(buildAuthenticatePayload(getWebAuthToken()))
+      }
       socket.onmessage = (event) =>
-        this.handleFrame(String(event.data), (hostId) => {
-          if (this.socket === socket && !this.authed) this.challengeHostId = hostId
+        this.handleFrame(String(event.data), (hostId, challengePayload) => {
+          if (this.socket === socket && !this.authed) {
+            this.challengeHostId = hostId
+            if (isRemoteTarget && !remoteAuthSent && challengePayload) {
+              remoteAuthSent = true
+              void import('./device-auth')
+                .then(({ DeviceAuth }) => {
+                  const auth = new DeviceAuth()
+                  remoteDeviceAuth = auth
+                  return auth.payload(challengePayload, null, true)
+                })
+                .then((payload) => {
+                  if (this.socket === socket && socket.readyState === this.WebSocketImpl.OPEN) {
+                    sendAuthenticateFrame(payload)
+                  }
+                })
+                .catch((err) => {
+                  this.failConnect(
+                    socket,
+                    reject,
+                    err instanceof Error ? err : new Error(String(err))
+                  )
+                })
+            }
+          }
         })
       socket.onerror = () => {
         this.clearConnectTimer()
@@ -1248,7 +1280,20 @@ export class WebTerminalClient {
     this.socket?.close()
   }
 
-  private handleFrame(text: string, noteServerHost?: (hostId: string) => void): void {
+  private handleFrame(
+    text: string,
+    noteServerHost?: (
+      hostId: string,
+      challenge?: {
+        version: number
+        hostId: string
+        publicSpki: string
+        carrier: string
+        nonce: string
+        expiresAt: number
+      }
+    ) => void
+  ): void {
     let frame: WebTerminalFrame
     try {
       frame = JSON.parse(text) as WebTerminalFrame
@@ -1265,8 +1310,33 @@ export class WebTerminalClient {
     }
     if (frame.type === 'authChallenge') {
       if (!this.authed) {
-        const id = frame.payload?.hostId
-        if (typeof id === 'string' && id.length > 0) noteServerHost?.(id)
+        const p = frame.payload as
+          | {
+              version?: unknown
+              hostId?: unknown
+              publicSpki?: unknown
+              carrier?: unknown
+              nonce?: unknown
+              expiresAt?: unknown
+            }
+          | undefined
+        const id = p?.hostId
+        if (typeof id === 'string' && id.length > 0) {
+          const challenge =
+            typeof p?.publicSpki === 'string' &&
+            typeof p?.nonce === 'string' &&
+            typeof p?.expiresAt === 'number'
+              ? {
+                  version: typeof p.version === 'number' ? p.version : 2,
+                  hostId: id,
+                  publicSpki: p.publicSpki,
+                  carrier: typeof p.carrier === 'string' ? p.carrier : 'terminal',
+                  nonce: p.nonce,
+                  expiresAt: p.expiresAt
+                }
+              : undefined
+          noteServerHost?.(id, challenge)
+        }
       }
       return
     }

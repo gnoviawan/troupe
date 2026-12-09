@@ -7,6 +7,7 @@ import { Onboarding } from '@/components/onboarding/Onboarding'
 import { useOnboardingGate } from '@/components/onboarding/onboarding-gate'
 import { HostedFleetLobby } from '@/components/settings/troupe-connect/HostedFleetLobby'
 import { ShellFrame } from '@/components/shell/ShellFrame'
+import { Button } from '@/components/ui/button'
 import { WebTokenGateScreen } from '@/components/WebTokenGateScreen'
 import { type NewTabActions, NewTabActionsProvider } from '@/components/workspace/new-tab-actions'
 import { useEditorPersistence } from '@/hooks/use-editor-persistence'
@@ -36,7 +37,8 @@ import { WorkspaceLoadingScreen } from '@/layouts/workspace-layout/WorkspaceLoad
 import { WorkspaceMain } from '@/layouts/workspace-layout/WorkspaceMain'
 import { WorkspaceModals } from '@/layouts/workspace-layout/WorkspaceModals'
 import { startCanvasGateway } from '@/lib/canvas-gateway'
-import { isHostedFleetLobbyActive } from '@/lib/troupe-connect/hosted-mode'
+import { switchHost } from '@/lib/host-context'
+import { isHostedFleetLobbyActive, isHostedWebClient } from '@/lib/troupe-connect/hosted-mode'
 import { useWebAuthGate } from '@/lib/web-auth-gate'
 import { isWorkspaceRoutePath } from '@/lib/workspace-route'
 import { useGitSheetStore } from '@/stores/git-sheet-store'
@@ -227,6 +229,24 @@ export default function WorkspaceLayout(): React.JSX.Element {
     // that made the web client hang forever on an installed PWA.
     if (webAuthGate.status === 'unauthorized') {
       return <WebTokenGateScreen />
+    }
+    if (isHostedWebClient()) {
+      return (
+        <div className="relative h-full w-full">
+          <WorkspaceLoadingScreen isMobileWebShell={isMobileWebShell} />
+          <div className="fixed bottom-6 inset-x-0 flex justify-center pointer-events-none z-50">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="pointer-events-auto"
+              onClick={() => switchHost('local')}
+            >
+              Switch computer
+            </Button>
+          </div>
+        </div>
+      )
     }
     return <WorkspaceLoadingScreen isMobileWebShell={isMobileWebShell} />
   }

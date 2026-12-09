@@ -51,6 +51,7 @@ pub(crate) fn public_device(device: &Device) -> DevicePublic {
         origin: match device.origin {
             DeviceOrigin::Paired => WireDeviceOrigin::Paired,
             DeviceOrigin::LegacyEnrolled => WireDeviceOrigin::LegacyEnrolled,
+            DeviceOrigin::Connect => WireDeviceOrigin::Connect,
             DeviceOrigin::Compat => WireDeviceOrigin::Compat,
         },
         compat: matches!(device.origin, DeviceOrigin::Compat),

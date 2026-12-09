@@ -29,6 +29,7 @@ export function useTroupeConnectBoot(): void {
   const selectedAgentConfigId = useAcpStore((s) => s.selectedAgentConfigId)
   const activeProjectId = useProjectStore((s) => s.activeProjectId)
   const projects = useProjectStore((s) => s.projects)
+  const isProjectsLoaded = useProjectStore((s) => s.isLoaded)
   const consumedRef = useRef(false)
 
   useEffect(() => {
@@ -38,6 +39,7 @@ export function useTroupeConnectBoot(): void {
   useEffect(() => {
     if (consumedRef.current) return
     if (!isTauriContext() && !webAuthGateOk) return
+    if (!isProjectsLoaded) return
     if (agentConfigs.length === 0 && !selectedAgentConfigId) return
 
     const intent = popPendingLaunchForActiveHost()
@@ -85,7 +87,7 @@ export function useTroupeConnectBoot(): void {
             ? [{ type: 'text' as const, text: intent.promptText }]
             : []
 
-        launchChat({
+        const { started } = launchChat({
           configId,
           projectId,
           surface: { kind: 'pane' },
@@ -100,6 +102,7 @@ export function useTroupeConnectBoot(): void {
             blocks: blocks.length > 0 ? blocks : null
           })
         })
+        await started
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
         toast.error(msg)
@@ -110,5 +113,12 @@ export function useTroupeConnectBoot(): void {
         })
       }
     })()
-  }, [webAuthGateOk, agentConfigs, selectedAgentConfigId, activeProjectId, projects])
+  }, [
+    webAuthGateOk,
+    isProjectsLoaded,
+    agentConfigs,
+    selectedAgentConfigId,
+    activeProjectId,
+    projects
+  ])
 }

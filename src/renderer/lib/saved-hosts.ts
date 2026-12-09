@@ -7,8 +7,11 @@
  * store, never secret material.
  */
 import type { AuthHost, Route } from '@shared/types/generated/protocol'
+import { normalizeRouteUrl, routeEndpointBase } from './active-remote-route'
 import { logFrontendError } from './log-api'
 import { openRemoteDb, REMOTE_DB_NAME } from './remote-db'
+
+export { normalizeRouteUrl, routeEndpointBase }
 
 export const SAVED_HOSTS_DB_NAME = REMOTE_DB_NAME
 export const SAVED_HOSTS_STORE_NAME = 'hosts'
@@ -58,38 +61,6 @@ export interface SavedHostsBackend {
 }
 
 const ROUTE_KINDS = new Set<Route['kind']>(['lan', 'tailnet', 'tunnel', 'relay', 'custom'])
-
-/** Canonical base URL used for route identity: scheme + host + effective port. */
-export function normalizeRouteUrl(raw: string): string | null {
-  try {
-    const url = new URL(raw)
-    if (url.protocol === 'ws:') url.protocol = 'http:'
-    else if (url.protocol === 'wss:') url.protocol = 'https:'
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
-    if (url.username || url.password) return null
-    return url.origin
-  } catch {
-    return null
-  }
-}
-
-/**
- * Effective HTTP base URL for reaching `hostId` over `route`. Direct and tunnel
- * routes use their origin directly; `relay` routes expand to
- * `${origin}/v1/relay/${encodeURIComponent(hostId)}`.
- */
-export function routeEndpointBase(
-  route: Pick<SavedHostRoute, 'url' | 'kind'>,
-  hostId?: string
-): string | null {
-  const origin = normalizeRouteUrl(route.url)
-  if (!origin) return null
-  if (route.kind === 'relay') {
-    if (!hostId) return null
-    return `${origin}/v1/relay/${encodeURIComponent(hostId)}`
-  }
-  return origin
-}
 
 function isFiniteTime(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value)

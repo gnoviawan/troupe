@@ -183,13 +183,23 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
 
   setConnectUrl: (url) => {
     const normalized = normalizeConnectServerUrl(url)
-    set({ connectUrl: normalized })
+    const prevUrl = get().connectUrl
     const session = get().session
-    if (session && session.connectUrl !== normalized) {
-      const updated = { ...session, connectUrl: normalized }
-      savePersistedConnectSession(updated)
-      set({ session: updated })
+    if ((session && session.connectUrl !== normalized) || prevUrl !== normalized) {
+      savePersistedConnectSession(null)
+      set({
+        connectUrl: normalized,
+        session: null,
+        entitlement: null,
+        fleetHosts: [],
+        pendingRequests: [],
+        githubRepos: [],
+        error: null,
+        quotaExceeded: null
+      })
+      return
     }
+    set({ connectUrl: normalized })
   },
 
   setComposerTargetHostId: (hostId) => set({ composerTargetHostId: hostId }),

@@ -220,6 +220,9 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
         (None, None, None) => crate::composer_view::chat_dock(s, t, session_id, place),
     };
     let mut chat = col().w_full().grow(1.0).min_h(0.0);
+    if start {
+        chat = chat.child(crate::chat_start::glow(t, session_id));
+    }
     if let Some(banner) = pending_restart_banner(s, t, session_id, phone) {
         chat = chat.child(banner);
     }

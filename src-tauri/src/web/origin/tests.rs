@@ -268,4 +268,42 @@ mod refusal_log {
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert!(logged.contains("/fs/write"), "{logged}");
     }
+
+    #[tokio::test]
+    async fn allowlisted_origin_receives_cors_headers_while_unlisted_does_not() {
+        let app = layer(
+            Router::new().route("/{*rest}", any(|| async { StatusCode::OK })),
+            policy("https://app.usetroupe.dev"),
+        );
+
+        let preflight = Request::builder()
+            .method("OPTIONS")
+            .uri("/projects")
+            .header(header::HOST, "127.0.0.1:8080")
+            .header(header::ORIGIN, "https://app.usetroupe.dev")
+            .body(Body::empty())
+            .expect("preflight");
+        let preflight_res = app.clone().oneshot(preflight).await.expect("response");
+        assert_eq!(preflight_res.status(), StatusCode::NO_CONTENT);
+        assert_eq!(
+            preflight_res
+                .headers()
+                .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                .and_then(|v| v.to_str().ok()),
+            Some("https://app.usetroupe.dev")
+        );
+
+        let get_unlisted = Request::builder()
+            .method("GET")
+            .uri("/health")
+            .header(header::HOST, "127.0.0.1:8080")
+            .header(header::ORIGIN, "https://evil.example")
+            .body(Body::empty())
+            .expect("get unlisted");
+        let unlisted_res = app.oneshot(get_unlisted).await.expect("response");
+        assert!(unlisted_res
+            .headers()
+            .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+            .is_none());
+    }
 }

@@ -159,14 +159,16 @@ export function sendFromChatStart(args: {
     const session = state.sessions[sessionId]
     const configId = session ? chatConfigId(state, session) : null
     if (differentHostId) {
-      handoffLaunchToComputer({
+      const hasAttachments = displayBlocks.some((b) => b.type !== 'text')
+      const handedOff = handoffLaunchToComputer({
         targetHostId: differentHostId,
         baseBranch: pick?.baseBranch ?? targetRepo?.defaultBranch ?? null,
         createWorktree: pick?.isolationMode === 'worktree',
         promptText: textOf(displayBlocks),
-        configId
+        configId,
+        hasAttachments
       })
-      return 'restarted'
+      return handedOff ? 'restarted' : 'blocked'
     }
     if (targetRepo && session && configId) {
       const paneId = findPaneContainingTab(

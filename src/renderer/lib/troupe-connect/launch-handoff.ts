@@ -16,8 +16,10 @@ import type {
   EnsureGithubRepoReply,
   EphemeralGithubCloneToken
 } from '@shared/types/generated/protocol'
+import { toast } from 'sonner'
 import { getActiveHostId, switchHost } from '@/lib/host-context'
 import { logFrontendError } from '@/lib/log-api'
+import { isTauriContext } from '@/lib/tauri-runtime'
 import { useProjectStore } from '@/stores/project-store'
 import { ensureGithubRepoOnActiveHost, mintRepoCloneToken } from './client'
 import {
@@ -134,7 +136,8 @@ export async function provisionSelectedComposerRepo(options?: {
 
 /**
  * Saves a cross-computer launch intent in `sessionStorage` and switches the
- * browser/client to `targetHostId`.
+ * browser/client to `targetHostId`. Returns `false` (leaving composer draft
+ * intact) when the handoff cannot proceed on this surface.
  */
 export function handoffLaunchToComputer(input: {
   targetHostId: string
@@ -142,7 +145,20 @@ export function handoffLaunchToComputer(input: {
   createWorktree: boolean
   promptText: string
   configId: string | null
-}): void {
+  hasAttachments?: boolean
+}): boolean {
+  if (isTauriContext()) {
+    toast.error(
+      'Open Troupe Web (app.usetroupe.dev) to launch a chat on another remote computer; Tauri desktop runs local sessions.'
+    )
+    return false
+  }
+  if (input.hasAttachments) {
+    toast.error(
+      'Switch to the destination computer before attaching local files so attachments are not lost.'
+    )
+    return false
+  }
   const { composerTargetRepo, setComposerTargetHostId, setComposerTargetRepo } =
     useTroupeConnectStore.getState()
   const intent: CrossHostLaunchIntent = {
@@ -162,6 +178,7 @@ export function handoffLaunchToComputer(input: {
     `Handing off chat launch to linked computer ${input.targetHostId} (repo=${intent.repoFullName ?? 'active'})`
   )
   switchHost(input.targetHostId)
+  return true
 }
 
 /** Pops any pending cross-host launch intent targeted at the active host. */

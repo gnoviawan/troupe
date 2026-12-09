@@ -38,6 +38,7 @@ fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
 fn an_empty_chat_asks_about_its_project_over_a_centred_composer() {
     let mut rt = chat(json!({ "agentId": "agent-1", "turnActive": false, "projectId": "p-a" }), (1280.0, 800.0));
     assert!(present(&rt, "chat-start-chat-1"), "the start screen shows");
+    assert!(present(&rt, "chat-glow-chat-1"), "the ASCII glow sits under the empty chat");
     assert!(texts(&rt).iter().any(|t| t == "What should we do in alpha?"), "{:?}", texts(&rt));
     assert!(!present(&rt, "composer-dock-chat-1"), "the composer sits in the start block, not the dock");
     let composer = rect(&rt, "composer-chat-chat-1-card");
@@ -52,7 +53,25 @@ fn an_empty_chat_asks_about_its_project_over_a_centred_composer() {
     rt.frame(0.6);
     rt.frame(1.2);
     assert!(!present(&rt, "chat-start-chat-1"), "the first prompt ends the start screen");
+    assert!(!present(&rt, "chat-glow-chat-1"), "the glow leaves with the start screen");
     assert!(present(&rt, "composer-dock-chat-1"), "and docks the composer");
+}
+
+#[test]
+fn reduced_motion_removes_the_glow_at_once() {
+    let mut rt = chat(json!({ "agentId": "agent-1", "turnActive": false, "projectId": "p-a" }), (1280.0, 800.0));
+    rt.set_system_reduced_motion(true);
+    rt.frame(0.016);
+    assert!(present(&rt, "chat-glow-chat-1"), "the glow is up before the send");
+    rt.update_if(|s, tx| {
+        tx.animated();
+        let prompt = json!({ "_onUserPrompt": [{ "agentId": "agent-1", "sessionId": "chat-1", "turnId": "t1", "blocks": [{ "type": "text", "text": "hi" }] }, 3] });
+        s.acp_step(serde_json::from_value::<Event>(prompt).expect("prompt"));
+        true
+    });
+    rt.frame(0.016);
+    let still = rt.elements().into_iter().any(|e| e.key.as_deref() == Some("chat-glow-chat-1"));
+    assert!(!still, "reduced motion drops the glow on the next frame");
 }
 
 #[test]

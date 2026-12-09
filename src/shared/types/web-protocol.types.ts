@@ -356,7 +356,13 @@ export const WS_COMMAND_CLASSES: Readonly<
   listeners_status: ['read', null],
   listeners_set_lan: ['idempotent', null],
   listeners_set_tunnel: ['idempotent', null],
-  listeners_rotate_token: ['command', 'receipt-only']
+  listeners_rotate_token: ['command', 'receipt-only'],
+  'connect.status': ['read', null],
+  'connect.link': ['idempotent', null],
+  'connect.unlink': ['idempotent', null],
+  'connect.settings': ['idempotent', null],
+  'connect.github_repos': ['read', null],
+  'projects.ensure_repo': ['idempotent', null]
 }
 
 /** A well-formed `commandId`: 1-128 characters of `[A-Za-z0-9_-]`. */

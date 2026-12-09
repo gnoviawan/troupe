@@ -131,7 +131,7 @@ pub const APP_PAGES: [Page; 15] = [
         Some("App"),
         "Globe",
         "Sign in with GitHub once to reach your connected computers and repositories from any browser or phone.",
-        Owner::Later("connect/4-rune-client"),
+        Owner::Here,
     ),
     page(
         "troupe-mcp",

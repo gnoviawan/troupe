@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import type { AgentConfig } from '@/lib/acp-api'
-import { serverBase } from '@/lib/ipc/http'
+import { getActiveRemoteHttpBase } from '@/lib/active-remote-route'
+import { resolveRemoteOrLocalAuthHeaders, serverBase } from '@/lib/ipc/http'
 import { isTauriContext } from '@/lib/tauri-runtime'
 import { authHeader } from '@/lib/web-auth-token'
 
@@ -26,10 +27,12 @@ export const factoryKeyApi = {
     if (isTauriContext()) {
       return invoke<boolean>('acp_factory_key_status')
     }
-    const headers = authHeader()
-    if (!headers?.Authorization) return false
+    const isRemote = Boolean(getActiveRemoteHttpBase())
+    const headers = isRemote ? await resolveRemoteOrLocalAuthHeaders(true) : authHeader()
+    if (!headers || (!isRemote && !headers.Authorization)) return false
     const response = await fetch(`${serverBase()}/acp/factory-key`, { headers })
     if (!response.ok) {
+      if (isRemote && (response.status === 401 || response.status === 403)) return false
       throw new Error(`Could not check Factory API key status (HTTP ${response.status})`)
     }
     const body = (await response.json()) as { configured: boolean }
@@ -55,8 +58,9 @@ export const factoryKeyApi = {
     ) {
       throw new Error('Connect to Troupe over HTTPS to send a Factory API key.')
     }
-    const headers = authHeader()
-    if (!headers?.Authorization) {
+    const isRemote = Boolean(getActiveRemoteHttpBase())
+    const headers = isRemote ? await resolveRemoteOrLocalAuthHeaders(true) : authHeader()
+    if (!headers || (!isRemote && !headers.Authorization)) {
       throw new Error('Sign in to the Troupe server before entering an API key.')
     }
     const response = await fetch(`${serverBase()}/acp/factory-key`, {

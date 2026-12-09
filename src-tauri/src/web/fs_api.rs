@@ -331,7 +331,7 @@ fn check_local_only_with_headers<T>(
     )
 }
 
-pub(super) fn check_local_only_with_policy_and_proof<T>(
+pub(crate) fn check_local_only_with_policy_and_proof<T>(
     peer: SocketAddr,
     allow_remote_writes: bool,
     shared_live_writes_denied: bool,
@@ -388,6 +388,9 @@ pub(super) fn ensure_remote_within_project_root<T>(
     state: &AppState,
 ) -> Option<IpcBody<T>> {
     if peer.ip().is_loopback() {
+        return None;
+    }
+    if crate::web::connect_api::is_within_linked_connect_workspace(state, resolved) {
         return None;
     }
     crate::web::git_api::ensure_within_project_boundary::<T>(resolved, &state.registry)

@@ -117,8 +117,12 @@ export class WebStoreSocket {
   }
 
   async connect(): Promise<void> {
-    if (!this.hasExplicitCarrier && isHostedFleetLobbyActive()) {
-      throw { code: 'HOST_OFFLINE', message: 'no host selected' } satisfies StoreError
+    if (!this.hasExplicitCarrier && isHostedWebClient()) {
+      if (isHostedFleetLobbyActive()) {
+        throw { code: 'HOST_OFFLINE', message: 'no host selected' } satisfies StoreError
+      }
+      const transport = getAcpTransport()
+      if (transport.callHostWs) return
     }
     if (this.halted) throw this.halted
     if (this.socket?.readyState === WebSocket.OPEN && this.authed) return

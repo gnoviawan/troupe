@@ -17,6 +17,7 @@ describe('appPrefCategories', () => {
       'mcp-servers',
       'browser',
       'comu',
+      'troupe-connect',
       'troupe-mcp',
       'shortcuts',
       'experimental',

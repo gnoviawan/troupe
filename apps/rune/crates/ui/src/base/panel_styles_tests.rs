@@ -1,28 +1,33 @@
 use rune::{Env, Runtime, TextEdit};
 
-use super::panel_field;
+use super::{panel_field, panel_field_h};
 
 /// The field keyed `f` at `height` (its own height when `None`) on a `coarse` pointer, focused,
 /// as laid out: `(field rect, caret rect)`.
 fn laid_out(height: Option<f32>, coarse: bool) -> ([f32; 4], [f32; 4]) {
+    laid_out_with(height, coarse, false)
+}
+
+/// [`laid_out`], built with `panel_field_h` at `height` when `sized`.
+fn laid_out_with(height: Option<f32>, coarse: bool, sized: bool) -> ([f32; 4], [f32; 4]) {
     struct S {
         edit: TextEdit,
         height: Option<f32>,
         coarse: bool,
+        sized: bool,
     }
     fn view(s: &S, _: &mut rune::Cx<S>) -> rune::El {
         let t = theme::tokens("termul", true);
-        let f = panel_field(t, &s.edit, "e.g. feature/new-login", s.coarse)
-            .key("f")
-            .w(300.0)
-            .on_edit(|s: &mut S| &mut s.edit);
-        let f = match s.height {
-            Some(h) => f.h(h),
-            None => f,
+        let label = "e.g. feature/new-login";
+        let f = match (s.height, s.sized) {
+            (Some(h), true) => panel_field_h(t, &s.edit, label, s.coarse, h),
+            (Some(h), false) => panel_field(t, &s.edit, label, s.coarse).h(h),
+            (None, _) => panel_field(t, &s.edit, label, s.coarse),
         };
+        let f = f.key("f").w(300.0).on_edit(|s: &mut S| &mut s.edit);
         rune::col().padding(20.0).child(f)
     }
-    let s = S { edit: TextEdit::new("abc"), height, coarse };
+    let s = S { edit: TextEdit::new("abc"), height, coarse, sized };
     let mut rt = Runtime::new(s, view, (400.0, 200.0), Env::new(true, 1.0));
     rt.frame(0.0);
     rt.update(|_, tx| {
@@ -53,4 +58,19 @@ fn the_panel_field_centres_its_line() {
         assert_eq!(field[3], 44.0, "44 px tall on touch: {field:?}");
         assert_eq!(gaps(field, caret), (10.0, 10.0), "centred on touch at {height:?}: {field:?} {caret:?}");
     }
+}
+
+/// A field of another height (the 28 px Git filters, the 36 px shortcut filter) centres its line
+/// at that height through `panel_field_h`; `panel_field(..).h(28.0)` sits it 2 px low.
+#[test]
+fn a_panel_field_of_its_own_height_centres_its_line() {
+    let (field, caret) = laid_out(Some(28.0), false);
+    assert_eq!(gaps(field, caret), (8.0, 4.0), "the 32 px padding in a 28 px box: {field:?} {caret:?}");
+    for (h, gap) in [(28.0, 6.0), (36.0, 10.0), (32.0, 8.0)] {
+        let (field, caret) = laid_out_with(Some(h), false, true);
+        assert_eq!(field[3], h, "{h} px tall: {field:?}");
+        assert_eq!(gaps(field, caret), (gap, gap), "centred at {h} px: {field:?} {caret:?}");
+    }
+    let (field, caret) = laid_out_with(Some(44.0), true, true);
+    assert_eq!(gaps(field, caret), (10.0, 10.0), "centred on touch: {field:?} {caret:?}");
 }

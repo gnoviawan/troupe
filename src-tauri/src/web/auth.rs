@@ -786,3 +786,5 @@ pub mod session;
 pub mod routes;
 #[cfg(test)]
 mod routes_tests;
+
+pub mod connect_grant;

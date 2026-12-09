@@ -1670,6 +1670,12 @@ export type WsRequestType =
   | 'listeners_set_lan'
   | 'listeners_set_tunnel'
   | 'listeners_rotate_token'
+  | 'connect.status'
+  | 'connect.link'
+  | 'connect.unlink'
+  | 'connect.settings'
+  | 'connect.github_repos'
+  | 'projects.ensure_repo'
 
 export const WsRequestTypeValues = [
   'send_prompt',
@@ -1809,7 +1815,13 @@ export const WsRequestTypeValues = [
   'listeners_status',
   'listeners_set_lan',
   'listeners_set_tunnel',
-  'listeners_rotate_token'
+  'listeners_rotate_token',
+  'connect.status',
+  'connect.link',
+  'connect.unlink',
+  'connect.settings',
+  'connect.github_repos',
+  'projects.ensure_repo'
 ] as const
 
 /** Any frame the host writes on `/ws`. */

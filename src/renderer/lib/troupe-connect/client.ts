@@ -162,7 +162,7 @@ export function hasConnectSession(): boolean {
 
 /**
  * Sign a P-256 DPoP proof (`X-Troupe-Dpop`) using the device's non-extractable
- * WebCrypto ECDSA key from `troupe-remote-v1`.
+ * WebCrypto ECDSA key from `remote-db`.
  */
 export async function signConnectDpopHeader(
   record: DeviceCredential,

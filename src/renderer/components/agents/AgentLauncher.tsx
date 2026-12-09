@@ -1304,7 +1304,8 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
         baseBranch: baseBranch ?? targetRepo?.defaultBranch ?? null,
         createWorktree: isolationMode === 'worktree',
         promptText: prompt.trim(),
-        configId: selectedConfig?.id ?? null
+        configId: selectedConfig?.id ?? null,
+        hasAttachments: attachments.length > 0
       })
       return
     }
