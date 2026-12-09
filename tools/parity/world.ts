@@ -153,7 +153,18 @@ Review the router changes.
 
 function seedAlphaRepo(dir: string): string {
   write(dir, 'README.md', '# alpha\n\nThe matrix project.\n')
+  write(
+    dir,
+    'logo.svg',
+    '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="red"/></svg>\n'
+  )
   write(dir, 'src/app.ts', APP_TS)
+  write(
+    dir,
+    'fold.ts',
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the file's own template, not this script
+    'export function greet(name: string): string {\n  return `Hello, ${name}!`\n}\n'
+  )
   write(dir, 'docs/guide.md', GUIDE_MD)
   git(dir, 'init', '-q', '-b', 'main')
   git(dir, 'add', '.')

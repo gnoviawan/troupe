@@ -177,26 +177,33 @@ fn tone(t: &Tokens, status: Status, waiting: bool) -> rune::Color {
     }
 }
 
-/// `SubagentStatusIcon`: a still loader while it runs (a turning glyph freezes the web
-/// client's CPU canvas at the pin), a check when done, a cross otherwise.
+/// `SubagentStatusIcon`: the comet `Spinner` while it runs (held still under reduced motion), a
+/// check when done, a cross otherwise.
 fn status_icon(t: &Tokens, status: Status, waiting: bool, size: f32) -> El {
+    let ink = tone(t, status, waiting);
     let glyph: &'static rune::Icon = match status {
-        Status::Running => &i::LOADER_CIRCLE,
+        Status::Running => return crate::Spinner::new().size(size).decorative().build(ink, crate::base::shimmer_text::reduced_motion()),
         Status::Done => &i::CHECK,
         Status::Failed | Status::Stopped => &i::X,
     };
-    icon(glyph, size).color(tone(t, status, waiting))
+    icon(glyph, size).color(ink)
 }
 
 /// `SubagentStatusLabel`: the icon and "Working", "Needs input", "Done", "Failed" or
 /// "Stopped".
 pub(super) fn status_label(t: &Tokens, status: Status, waiting: bool) -> El {
+    status_label_word(t, status, waiting, true)
+}
+
+/// [`status_label`], with its word only when `word` (`wordClassName="@max-[36rem]:sr-only"`:
+/// a narrow row keeps the icon; the row's label still names it).
+fn status_label_word(t: &Tokens, status: Status, waiting: bool, word: bool) -> El {
+    let out = row().gap(4.0).items_center().child(status_icon(t, status, waiting, 14.0));
+    if !word {
+        return out;
+    }
     let word = if waiting { "Needs input" } else { status.word() };
-    row()
-        .gap(4.0)
-        .items_center()
-        .child(status_icon(t, status, waiting, 14.0))
-        .child(text(word).font(sans(12.0, 400.0, 16.0)).color(tone(t, status, waiting)))
+    out.child(text(word).font(sans(12.0, 400.0, 16.0)).color(tone(t, status, waiting)))
 }
 
 /// The agent's glyph in a 32-point (28 small) circle with the status mark.
@@ -204,7 +211,8 @@ pub(super) fn avatar_frame(t: &Tokens, glyph: El, status: Status, waiting: bool,
     let c = &t.colors;
     let size = if small { 28.0 } else { 32.0 };
     let mark = if status == Status::Running && !waiting {
-        row().size(10.0, 10.0).center().radius(5.0).fill(c.card).child(icon(&i::LOADER_CIRCLE, 10.0).color(c.muted_foreground))
+        let spinner = crate::Spinner::new().size(10.0).decorative().build(c.muted_foreground, crate::base::shimmer_text::reduced_motion());
+        row().size(10.0, 10.0).center().radius(5.0).fill(c.card).child(spinner)
     } else {
         el().size(10.0, 10.0).radius(5.0).fill(tone(t, status, waiting)).border(2.0, c.card)
     };
@@ -476,14 +484,22 @@ pub(crate) fn row_view<S: 'static>(
     let (session_id, id) = (session.to_owned(), tool_id(tool));
     let tools = (lenses.acp)(state).tool_calls.get(session).map(Vec::as_slice).unwrap_or_default();
     let children = child_calls(tools, &id);
+    let reader = (lenses.reader)(state);
+    // `@container` on the row: under 36rem its chips hide and its status keeps only the icon.
+    let width_key = format!("{}{id}", if opens.popover { "popover-" } else { "card-" });
+    let narrow = reader.is_subagent_row_narrow(session, &width_key);
+    // The row whose panel is open wears the keycap (`selected`), in the transcript only.
+    let selected = !opens.popover && reader.subagent_panel(session) == Some(id.as_str());
     let mut head = row()
         .w_full()
         .min_w(0.0)
         .gap(8.0)
         .items_center()
         .child(text(name.clone()).font(sans(14.0, 500.0, 20.0)).color(c.foreground).single_line().truncate().min_w(0.0));
-    for label in chips(tool) {
-        head = head.child(chip(t, label));
+    if !narrow {
+        for label in chips(tool) {
+            head = head.child(chip(t, label));
+        }
     }
     let mut middle = col().grow(1.0).min_w(0.0).child(head);
     if let Some((line, destructive)) = detail(tool, st, &children) {
@@ -501,15 +517,26 @@ pub(crate) fn row_view<S: 'static>(
         .py(8.0)
         .items_center()
         .radius(8.0)
-        .hover(c.foreground.alpha(if opens.popover { 0.06 } else { 0.03 }))
         .focusable(true)
         .child(avatar(t, state, session, tool, lenses, st, false))
         .child(middle)
-        .child(status_label(t, st, wait));
+        .child(status_label_word(t, st, wait, !narrow));
+    out = if selected {
+        crate::paint::shadows(out.fill(c.keycap_fill), &t.shadows.keycap_shadow)
+    } else {
+        out.hover(c.foreground.alpha(if opens.popover { 0.06 } else { 0.03 }))
+    };
     if let Some(time) = elapsed_text(t, duration_ms(tool, st, now)) {
         out = out.child(time.key(format!("subagent-elapsed-{id}")));
     }
+    let measured = session_id.clone();
     out.child(icon(&i::CHEVRON_RIGHT, 14.0).color(c.muted_foreground))
+        .on_layout_tx(move |s: &mut S, [_, _, w, _]: [f32; 4], tx: &mut rune::Tx| {
+            // Only crossing 36rem changes the row; a scroll or a resize within a side runs no view.
+            if !(lenses.reader_mut)(s).set_subagent_row_width(&measured, &width_key, w) {
+                tx.live_only();
+            }
+        })
         .on_press(move |s: &mut S| {
             if let Some(before) = &opens.before {
                 before(s);
@@ -609,18 +636,47 @@ pub fn group<S: 'static>(t: &'static Tokens, state: &S, session: &str, tools: &[
     if let Some(time) = elapsed_text(t, span_ms(&members, now)) {
         header = header.child(time.key(format!("{key}-elapsed")));
     }
-    // A down chevron, not a rotated right one: a rotated icon stops the CPU canvas (pin).
-    header = header.child(icon(if open { &i::CHEVRON_DOWN } else { &i::CHEVRON_RIGHT }, 14.0).color(c.muted_foreground).a11y_hidden());
+    // The chevron turns a quarter on the accordion tween (`CHEVRON_TRANSITION`).
+    header = header.child(super::turn::chevron(open, 14.0, c.muted_foreground).key(format!("{key}-chevron")));
     let toggled = key.clone();
-    let header = header.on_press(move |s: &mut S| (lenses.reader_mut)(s).toggle_subagent_group(&toggled, live));
-    let mut frame = col().key(key).w_full().my(6.0).min_w(0.0).child(header);
+    let header = header.on_press_tx(move |s: &mut S, tx: &mut rune::Tx| {
+        (lenses.reader_mut)(s).toggle_subagent_group(&toggled, live);
+        super::turn::glide(tx, crate::base::shimmer_text::reduced_motion());
+    });
+    let still = crate::base::shimmer_text::reduced_motion();
+    let mut frame = col().key(key.clone()).w_full().my(6.0).min_w(0.0).child(header);
     if open {
-        frame = frame.child(card.mt(4.0));
-    } else if !live {
-        frame = frame.opacity(0.6);
+        // `CollapseExpandMotion motion="chat"`: the list opens and shuts on the 250 ms tween.
+        frame = frame.child(card.key(format!("{key}-body")).mt(4.0).transition(super::turn::fold_body(still)));
     }
-    frame
+    // A folded, settled group dims to 0.6 (`transition-opacity`, 150 ms).
+    let dim = if !open && !live { DIMMED } else { 1.0 };
+    let frame = frame.opacity(dim);
+    let fade = if still { rune::Anim::INSTANT } else { rune::Anim::new(rune::Curve::tween(DIM_SECS, rune::Easing::cubic(0.4, 0.0, 0.2, 1.0))) };
+    frame.opacity_motion(fade)
 }
+
+/// A folded, settled group's opacity (`opacity-60`).
+pub const DIMMED: f32 = 0.6;
+/// Tailwind's `transition-opacity`: 150 ms on `cubic-bezier(0.4, 0, 0.2, 1)`.
+pub const DIM_SECS: f32 = 0.15;
+
+impl super::Reader {
+    /// Whether the subagent row `row` in `session` last laid out under 36rem (576 pt). A row
+    /// not yet measured counts as wide.
+    pub fn is_subagent_row_narrow(&self, session: &str, row: &str) -> bool {
+        self.subagent_narrow.contains(&(session.to_owned(), row.to_owned()))
+    }
+
+    /// Records the row's laid-out width; true when it crossed 36rem.
+    pub fn set_subagent_row_width(&mut self, session: &str, row: &str, width: f32) -> bool {
+        let entry = (session.to_owned(), row.to_owned());
+        if width < NARROW_BELOW { self.subagent_narrow.insert(entry) } else { self.subagent_narrow.remove(&entry) }
+    }
+}
+
+/// `@max-[36rem]`: rows narrower than this hide their chips and status word.
+pub const NARROW_BELOW: f32 = 576.0;
 
 #[cfg(test)]
 #[path = "subagents_tests.rs"]

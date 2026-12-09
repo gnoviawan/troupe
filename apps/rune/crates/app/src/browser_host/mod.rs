@@ -7,6 +7,7 @@ mod chrome;
 mod console_gate;
 mod controls;
 mod debug_console;
+mod offline;
 mod replies;
 mod start_page;
 mod state;
@@ -64,7 +65,7 @@ impl State {
             .step(WorkspaceEvent::AddBrowserTab(tab_id.clone(), pane));
         log::info!("[browser] opened pane tab");
         if !initial_url.is_empty() {
-            self.request_browser_open(&tab_id, &initial_url);
+            self.browser_open_user_url(&tab_id, &initial_url);
         } else {
             self.browser_refresh_local_servers();
         }
@@ -237,7 +238,7 @@ impl State {
             rt.url_dirty = false;
             rt.status_note = None;
         }
-        self.browser_navigate_with(tab_id, json!({ "url": url }), &url);
+        self.browser_open_user_url(tab_id, &url);
     }
 
     pub(super) fn request_browser_open(&mut self, tab_id: &str, url: &str) {
@@ -311,6 +312,9 @@ impl State {
         if self.browser_read_only(tab_id) {
             return;
         }
+        if action == "back" && self.browser_back_from_offline(tab_id) {
+            return;
+        }
         let Some(host_tab_id) = self
             .browser
             .panes
@@ -326,7 +330,7 @@ impl State {
                     .map(|t| t.url.clone())
                     .filter(|u| !u.is_empty())
             {
-                self.request_browser_open(tab_id, &url);
+                self.browser_open_user_url(tab_id, &url);
             }
             return;
         };
@@ -424,6 +428,9 @@ impl State {
             return;
         };
         view.tab_id = tab_id.to_owned();
+        if self.prepare_offline_host_view(tab_id, &view.url) {
+            return;
+        }
         let updated_url = view.url.clone();
         let view_epoch = view.epoch;
         let was_loading = self
@@ -786,5 +793,7 @@ impl State {
 mod annotate_keys_tests;
 #[cfg(test)]
 mod controls_tests;
+#[cfg(test)]
+mod offline_tests;
 #[cfg(test)]
 mod tests;

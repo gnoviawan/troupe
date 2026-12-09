@@ -115,6 +115,9 @@ enum ServerConfigApply {
 const IMAGES: &[&str] = &["image/png", "image/jpeg", "image/webp", "image/gif", "image/svg+xml"];
 /// The distinct content types of [`crate::media_bytes::MEDIA_TYPES`], the only
 /// files `/fs/raw` serves.
+/// Pictures `GET /chat/image` returns.
+const CHAT_IMAGE: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/avif", "image/x-icon", "image/svg+xml"];
+
 pub(super) const MEDIA: &[&str] = &[
     "image/png",
     "image/jpeg",
@@ -214,6 +217,16 @@ pub static ROUTES: &[ApiRoute] = &[
     ApiRoute::delete("/projects/{projectId}", Tag::Projects, "Remove a project")
         .query::<RemoveProjectQuery>()
         .describe("Refused with `PROJECT_BUSY` while sessions or terminals are bound, unless `cascade` is set."),
+    ApiRoute::get("/host/project-secrets", Tag::Host, "Read one project environment secret")
+        .query::<crate::web::project_secrets_api::ProjectSecretQuery>()
+        .ipc::<String>()
+        .describe("The raw value from the OS keychain. The record stores `[REDACTED]` instead. A view-only peer is refused."),
+    ApiRoute::put("/host/project-secrets", Tag::Host, "Store one project environment secret")
+        .json::<crate::web::project_secrets_api::ProjectSecretPut>()
+        .describe("Writes the OS keychain and reads the value back. `KEYRING_ERROR` means the value could not be stored or verified. A failed verification may leave the new value in the keychain."),
+    ApiRoute::delete("/host/project-secrets", Tag::Host, "Delete one project environment secret")
+        .query::<crate::web::project_secrets_api::ProjectSecretQuery>()
+        .describe("The names are query parameters. Deleting a missing entry succeeds."),
     ApiRoute::post("/project/icon", Tag::Projects, "Resolve a project's icon")
         .json::<ProjectIconRequest>()
         .ipc::<Option<ProjectIcon>>(),
@@ -221,6 +234,10 @@ pub static ROUTES: &[ApiRoute] = &[
         .json::<LinkPreviewRequest>()
         .ipc::<Option<LinkPreview>>()
         .describe("Fetches only public http(s) addresses. `null` means show the plain link."),
+    ApiRoute::get("/chat/image", Tag::Host, "Fetch a public https chat image")
+        .query::<crate::web::chat_image_api::ImageQuery>()
+        .reply(Reply::Bytes(CHAT_IMAGE))
+        .describe("The web client draws the bytes. Only public https addresses are fetched, so a picture shows when its host sends no CORS headers."),
     // Files
     ApiRoute::post("/fs/mkdir", Tag::Fs, "Create a directory").json::<MkdirRequest>(),
     ApiRoute::post("/fs/write", Tag::Fs, "Write a text file")

@@ -217,13 +217,14 @@ pub(super) fn sign_in_actions<S: 'static>(
         );
     }
 
+    let factory = sign.methods.iter().find(|m| m.id == "factory-api-key");
     let runnable: Vec<_> = sign
         .methods
         .iter()
-        .filter(|m| m.kind == "agent")
+        .filter(|m| m.kind == "agent" && m.id != "factory-api-key")
         .collect();
     let terminals: Vec<_> = sign.methods.iter().filter(|m| m.kind == "terminal").collect();
-    let api_keys: Vec<_> = sign.methods.iter().filter(|m| m.kind == "api-key").collect();
+    let api_keys: Vec<_> = sign.methods.iter().filter(|m| m.kind == "api-key" && m.id != "factory-api-key").collect();
     let gateway = sign.methods.iter().find(|m| m.kind == "gateway");
     let guidance: Vec<_> = sign.methods.iter().filter(|m| m.kind == "guidance").collect();
 
@@ -362,7 +363,71 @@ pub(super) fn sign_in_actions<S: 'static>(
         );
     }
 
-    if runnable.is_empty() && api_keys.is_empty() && gateway.is_none() {
+    if let Some(method) = factory {
+        let on = hooks.act.clone();
+        let cid = sign.config_id.clone();
+        if sign.factory_open {
+            let edit_access = hooks.factory_key_edit.clone();
+            let input = text_input(sign.factory_key_edit, sans(12.0, 400.0, 16.0))
+                .key(format!("{key}-factory-key"))
+                .label("Factory API key")
+                .placeholder("Factory API key", c.muted_foreground)
+                .color(c.foreground)
+                .w_full()
+                .h(30.0)
+                .px(8.0)
+                .radius(6.0)
+                .fill(c.input)
+                .border(0.5, c.border)
+                .secure()
+                .disabled(sign.factory_saving)
+                .on_edit(rune::edit_access(move |s: &mut S| edit_access(s)));
+            let can_save = !sign.factory_saving && !sign.factory_key_edit.text.trim().is_empty();
+            let save_on = on.clone();
+            let save_id = cid.clone();
+            let save = Button::new(if sign.factory_saving { "Validating…" } else { "Save and connect" })
+                .size(ButtonSize::Sm)
+                .disabled(!can_save)
+                .build(t)
+                .key(format!("{key}-factory-save"))
+                .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                    save_on(s, SelectorAct::SaveFactoryKey { config_id: save_id.clone() }, tx);
+                });
+            let cancel_on = on.clone();
+            let cancel = Button::new("Cancel")
+                .variant(ButtonVariant::Outline)
+                .size(ButtonSize::Sm)
+                .disabled(sign.factory_saving)
+                .build(t)
+                .key(format!("{key}-factory-cancel"))
+                .on_press_tx(move |s: &mut S, tx: &mut Tx| cancel_on(s, SelectorAct::CancelFactoryKey, tx));
+            out = out.child(
+                col()
+                    .key(format!("{key}-factory-form"))
+                    .w_full()
+                    .gap(6.0)
+                    .child(text("Factory API key").font(sans(12.0, 400.0, 16.0)).color(c.foreground))
+                    .child(input)
+                    .child(row().gap(8.0).child(save).child(cancel)),
+            );
+        } else {
+            let name = method.name.clone();
+            out = out.child(
+                Button::new(name)
+                    .variant(if runnable.is_empty() { ButtonVariant::Default } else { ButtonVariant::Secondary })
+                    .size(ButtonSize::Sm)
+                    .disabled(disabled)
+                    .build(t)
+                    .key(format!("{key}-factory-open"))
+                    .w_full()
+                    .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                        on(s, SelectorAct::OpenFactoryKey { config_id: cid.clone() }, tx);
+                    }),
+            );
+        }
+    }
+
+    if runnable.is_empty() && api_keys.is_empty() && gateway.is_none() && factory.is_none() {
         let on = hooks.act.clone();
         out = out.child(
             Button::new("Try again")
