@@ -1,22 +1,27 @@
 #!/usr/bin/env node
 // Checks that apps/rune pins one Rune rev: the `rune` dependency's rev, every
-// [patch.crates-io] entry's rev and `apps/rune/rune.pin` must all be the same
-// 40-character commit. Prints each disagreement and exits 1 when they differ.
+// [patch.crates-io] entry's rev, every Rune git dependency in a member crate's
+// Cargo.toml (`apps/rune/crates/*/Cargo.toml`, such as `rune-notify`) and
+// `apps/rune/rune.pin` must all be the same 40-character commit. Prints each disagreement and exits 1 when they differ.
 // `node scripts/rune/check-pin.mjs [--root DIR]` (default root: the repo).
 
-import { readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 export const PIN_FILE = 'apps/rune/rune.pin'
 export const WORKSPACE_TOML = 'apps/rune/Cargo.toml'
+export const MEMBERS_DIR = 'apps/rune/crates'
 export const EXPECTED_PATCHES = [
   'winit',
   'sctk-adwaita',
   'parley_engine',
   'wgpu-hal',
   'accesskit_windows',
-  'accesskit_macos'
+  'accesskit_macos',
+  'naga',
+  'accesskit_atspi_common',
+  'accesskit_unix'
 ]
 
 const REV = /rev\s*=\s*"([0-9a-f]{40})"/
@@ -70,6 +75,26 @@ export function check(toml, pin) {
   return errors
 }
 
+// The disagreements between one member crate's Cargo.toml and the pinned rev:
+// any dependency taken from the Rune repository at another rev.
+export function checkMember(toml, pin, label) {
+  return entries(toml)
+    .filter((e) => e.git !== null && RUNE_GIT.test(e.git) && e.rev !== pin)
+    .map((e) => `${label} [${e.table}] ${e.name} rev ${e.rev} != rune.pin ${pin}`)
+}
+
+// Every member crate manifest under `root`, as [relative path, text].
+function memberTomls(root) {
+  const dir = join(root, MEMBERS_DIR)
+  if (!existsSync(dir)) return []
+  return readdirSync(dir, { withFileTypes: true })
+    .filter((d) => d.isDirectory() && existsSync(join(dir, d.name, 'Cargo.toml')))
+    .map((d) => {
+      const rel = `${MEMBERS_DIR}/${d.name}/Cargo.toml`
+      return [rel, readFileSync(join(root, rel), 'utf8')]
+    })
+}
+
 // Reads the workspace files under `root` and returns the process exit code.
 export function run(root) {
   let toml
@@ -86,6 +111,7 @@ export function run(root) {
     return 1
   }
   const errors = check(toml, pin)
+  for (const [rel, text] of memberTomls(root)) errors.push(...checkMember(text, pin, rel))
   for (const error of errors) console.error(`check-pin: ${error}`)
   if (errors.length) return 1
   console.log(

@@ -594,7 +594,7 @@ fn agent_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, drift: &rule
             .icon(glyph("Clipboard"))
             .build(t)
             .key("copy-json")
-            .on_press_tx(move |s: &mut State, tx| s.agents_copy_json(&copy_id, tx));
+            .on_press(move |s: &mut State, tx: &mut rune::Tx| s.agents_copy_json(&copy_id, tx));
         let remove = Button::new("Remove")
             .variant(ButtonVariant::Ghost)
             .size(ButtonSize::Sm)

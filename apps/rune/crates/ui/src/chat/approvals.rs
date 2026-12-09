@@ -458,12 +458,12 @@ pub fn question_card<S: 'static>(t: &'static Tokens, q: &PendingQuestion, picked
             .label(heading.clone())
             .w_full()
             .on_key(on_escape)
-            .child(minimized_bar(t, title, None, &heading, None, resume_button(t, resume_key(&qid), phone).on_press_tx(resume), phone));
+            .child(minimized_bar(t, title, None, &heading, None, resume_button(t, resume_key(&qid), phone).on_press(resume), phone));
         return frame(card);
     }
     let minimize = {
         let qid = qid.clone();
-        window_button(t, &i::MINUS, "Minimize questions", minimize_key(&qid), phone).on_press_tx(move |s: &mut S, tx: &mut rune::Tx| {
+        window_button(t, &i::MINUS, "Minimize questions", minimize_key(&qid), phone).on_press(move |s: &mut S, tx: &mut rune::Tx| {
             log::info!("[chat] question minimised");
             (lenses.reader_mut)(s).picks.set_minimized(&qid, true);
             tx.focus(resume_key(&qid), true);

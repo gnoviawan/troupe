@@ -457,7 +457,7 @@ pub fn prompt<S: 'static>(t: &'static Tokens, p: &PendingElicitation, form: &For
     let button = |label: &'static str, action: &'static str, primary: bool| {
         let b = Button::new(label).size(size);
         let b = if primary { b } else { b.variant(ButtonVariant::Outline) };
-        b.build(t).key(format!("elicitation-{action}-{id}")).on_press_tx(answer(action))
+        b.build(t).key(format!("elicitation-{action}-{id}")).on_press(answer(action))
     };
     body = body.child(
         row()

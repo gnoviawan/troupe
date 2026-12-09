@@ -678,7 +678,7 @@ pub(crate) fn unavailable<S: 'static>(t: &'static Tokens, path: &str, why: &mode
                 .icon(&theme::icons::COPY)
                 .build(t)
                 .key("editor-copy-path")
-                .on_press_tx(move |_s: &mut S, tx| tx.copy(copied.clone())),
+                .on_press(move |_s: &mut S, tx: &mut rune::Tx| tx.copy(copied.clone())),
         )
 }
 

@@ -32,7 +32,7 @@ pub(super) fn busy_block<S: 'static>(
         .build(t)
         .key(format!("{key}-busy-wait"))
         .grow(if can_cancel { 2.0 } else { 5.0 })
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| on_wait(s, SelectorAct::Wait, tx));
+        .on_press(move |s: &mut S, tx: &mut Tx| on_wait(s, SelectorAct::Wait, tx));
     let mut actions = row().w_full().gap(8.0).px(4.0).child(wait_btn);
     if can_cancel {
         let on_cancel = hooks.act.clone();
@@ -42,7 +42,7 @@ pub(super) fn busy_block<S: 'static>(
             .build(t)
             .key(format!("{key}-busy-cancel"))
             .grow(3.0)
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            .on_press(move |s: &mut S, tx: &mut Tx| {
                 on_cancel(s, SelectorAct::CancelTurnAndSwitch, tx);
             });
         actions = actions.child(cancel_btn);
@@ -106,7 +106,7 @@ pub(super) fn install_state<S: 'static>(
         .key(format!("{key}-install-{}", tab.config_id))
         .w_full();
     if !installing && !blocked {
-        btn = btn.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        btn = btn.on_press(move |s: &mut S, tx: &mut Tx| {
             on_install(s, SelectorAct::Install(config_id.clone()), tx);
         });
     }
@@ -166,7 +166,7 @@ pub(super) fn status_actions<S: 'static>(
                 .build(t)
                 .key(format!("{key}-status-signin"))
                 .grow(1.0)
-                .on_press_tx(move |s: &mut S, tx: &mut Tx| on(s, SelectorAct::StatusSignIn, tx)),
+                .on_press(move |s: &mut S, tx: &mut Tx| on(s, SelectorAct::StatusSignIn, tx)),
         );
     }
     if status.can_retry {
@@ -179,7 +179,7 @@ pub(super) fn status_actions<S: 'static>(
                 .build(t)
                 .key(format!("{key}-status-retry"))
                 .grow(1.0)
-                .on_press_tx(move |s: &mut S, tx: &mut Tx| on(s, SelectorAct::RetryModels, tx)),
+                .on_press(move |s: &mut S, tx: &mut Tx| on(s, SelectorAct::RetryModels, tx)),
         );
     }
     if has_btn {
@@ -244,7 +244,7 @@ pub(super) fn sign_in_actions<S: 'static>(
                 .build(t)
                 .key(format!("{key}-auth-{}", method.id))
                 .w_full()
-                .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                .on_press(move |s: &mut S, tx: &mut Tx| {
                     on(
                         s,
                         SelectorAct::SignInMethod {
@@ -287,7 +287,7 @@ pub(super) fn sign_in_actions<S: 'static>(
             .build(t)
             .key(format!("{key}-apikey-submit-{}", method.id))
             .w_full()
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            .on_press(move |s: &mut S, tx: &mut Tx| {
                 on(
                     s,
                     SelectorAct::SignInApiKey {
@@ -343,7 +343,7 @@ pub(super) fn sign_in_actions<S: 'static>(
             .build(t)
             .key(format!("{key}-gw-submit"))
             .w_full()
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            .on_press(move |s: &mut S, tx: &mut Tx| {
                 on(
                     s,
                     SelectorAct::SignInGateway {
@@ -390,7 +390,7 @@ pub(super) fn sign_in_actions<S: 'static>(
                 .disabled(!can_save)
                 .build(t)
                 .key(format!("{key}-factory-save"))
-                .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                .on_press(move |s: &mut S, tx: &mut Tx| {
                     save_on(s, SelectorAct::SaveFactoryKey { config_id: save_id.clone() }, tx);
                 });
             let cancel_on = on.clone();
@@ -400,7 +400,7 @@ pub(super) fn sign_in_actions<S: 'static>(
                 .disabled(sign.factory_saving)
                 .build(t)
                 .key(format!("{key}-factory-cancel"))
-                .on_press_tx(move |s: &mut S, tx: &mut Tx| cancel_on(s, SelectorAct::CancelFactoryKey, tx));
+                .on_press(move |s: &mut S, tx: &mut Tx| cancel_on(s, SelectorAct::CancelFactoryKey, tx));
             out = out.child(
                 col()
                     .key(format!("{key}-factory-form"))
@@ -420,7 +420,7 @@ pub(super) fn sign_in_actions<S: 'static>(
                     .build(t)
                     .key(format!("{key}-factory-open"))
                     .w_full()
-                    .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                    .on_press(move |s: &mut S, tx: &mut Tx| {
                         on(s, SelectorAct::OpenFactoryKey { config_id: cid.clone() }, tx);
                     }),
             );
@@ -437,7 +437,7 @@ pub(super) fn sign_in_actions<S: 'static>(
                 .build(t)
                 .key(format!("{key}-auth-retry"))
                 .w_full()
-                .on_press_tx(move |s: &mut S, tx: &mut Tx| on(s, retry_act.clone(), tx)),
+                .on_press(move |s: &mut S, tx: &mut Tx| on(s, retry_act.clone(), tx)),
         );
     }
 
@@ -503,7 +503,7 @@ pub(super) fn setup_view<S: 'static>(
                 .font(sans(12.0, 400.0, 16.0))
                 .color(c.muted_foreground),
         )
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| on_back(s, SelectorAct::SetupBack, tx));
+        .on_press(move |s: &mut S, tx: &mut Tx| on_back(s, SelectorAct::SetupBack, tx));
 
     let hero = |title: String, detail: Option<String>| -> El {
         let mut h = col()
@@ -549,7 +549,7 @@ pub(super) fn setup_view<S: 'static>(
                     .build(t)
                     .key(format!("{key}-setup-start"))
                     .w_full()
-                    .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                    .on_press(move |s: &mut S, tx: &mut Tx| {
                         on_start(s, SelectorAct::SetupStart, tx);
                     }),
             );
@@ -604,7 +604,7 @@ pub(super) fn setup_view<S: 'static>(
                         .build(t)
                         .key(format!("{key}-setup-retry"))
                         .w_full()
-                        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                        .on_press(move |s: &mut S, tx: &mut Tx| {
                             on(s, SelectorAct::SetupRetry, tx);
                         })
                 }
@@ -628,7 +628,7 @@ pub(super) fn setup_view<S: 'static>(
                     .build(t)
                     .key(format!("{key}-setup-retry"))
                     .w_full()
-                    .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                    .on_press(move |s: &mut S, tx: &mut Tx| {
                         on(s, SelectorAct::SetupRetry, tx);
                     }),
             )

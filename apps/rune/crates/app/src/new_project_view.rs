@@ -80,7 +80,7 @@ fn new_project(s: &State, t: &'static Tokens, phone: bool, window_h: f32, layer:
         .border(1.0, c.border)
         .focusable(true)
         .child(text("Browse").font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 16.0)).color(c.foreground))
-        .on_press_tx(|s: &mut State, tx: &mut Tx| s.browse_folder(PickFor::NewProject, tx));
+        .on_press(|s: &mut State, tx: &mut Tx| s.browse_folder(PickFor::NewProject, tx));
     let path = row()
         .key("root-row")
         .w_full()

@@ -19,7 +19,7 @@ const PRIMITIVES: [&str; 25] = [
 
 /// The chat's highlighter: the built-in lexers, re-cut.
 pub fn highlighter() -> Highlighter {
-    Highlighter::new(|lang, code| recut(code, syntax::builtin(lang, code))).key(CUT)
+    Highlighter::new(|lang, code| recut(code, syntax::Highlighter::builtin().highlight(lang, code).to_vec())).key(CUT)
 }
 
 /// Where rune-highlights' kind for a token differs from the scope the web client's grammar gives

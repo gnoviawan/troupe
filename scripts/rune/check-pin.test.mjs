@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { check } from './check-pin.mjs'
+import { check, checkMember } from './check-pin.mjs'
 
 const PIN = '9d4b4636f1f7e6d172053a0b6469a334c0bfc227'
 const OTHER = '0123456789abcdef0123456789abcdef01234567'
@@ -25,17 +25,34 @@ parley_engine = { git = "https://github.com/anomalyco/rune.git", rev = "${patchR
 wgpu-hal = { git = "https://github.com/anomalyco/rune.git", rev = "${patchRevs['wgpu-hal'] ?? PIN}" }
 accesskit_windows = { git = "https://github.com/anomalyco/rune.git", rev = "${patchRevs.accesskit_windows ?? PIN}" }
 accesskit_macos = { git = "https://github.com/anomalyco/rune.git", rev = "${patchRevs.accesskit_macos ?? PIN}" }
+naga = { git = "https://github.com/anomalyco/rune.git", rev = "${patchRevs.naga ?? PIN}" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune.git", rev = "${patchRevs.accesskit_atspi_common ?? PIN}" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune.git", rev = "${patchRevs.accesskit_unix ?? PIN}" }
 `
 
-const fixture = (tomlText, pin) => {
+const member = (rev) =>
+  `
+[package]
+name = "desktop"
+
+[dependencies]
+rune = { workspace = true }
+rune-notify = { git = "https://github.com/anomalyco/rune.git", rev = "${rev}" }
+`
+
+const fixture = (tomlText, pin, memberToml = null) => {
   const dir = mkdtempSync(join(tmpdir(), 'check-pin-'))
   mkdirSync(join(dir, 'apps/rune'), { recursive: true })
   writeFileSync(join(dir, 'apps/rune/Cargo.toml'), tomlText)
   writeFileSync(join(dir, 'apps/rune/rune.pin'), `${pin}\n`)
+  if (memberToml) {
+    mkdirSync(join(dir, 'apps/rune/crates/desktop'), { recursive: true })
+    writeFileSync(join(dir, 'apps/rune/crates/desktop/Cargo.toml'), memberToml)
+  }
   return dir
 }
 
-test('passes when the dependency and all six patch revs equal rune.pin', () => {
+test('passes when the dependency and all nine patch revs equal rune.pin', () => {
   assert.deepEqual(check(toml(PIN), PIN), [])
 })
 
@@ -70,6 +87,29 @@ test('the script exits 0 on a matching tree and 1 on a differing patch rev', () 
         [SCRIPT, '--root', fixture(toml(PIN, { winit: OTHER }), PIN)],
         { stdio: 'pipe' }
       ),
+    (error) => error.status === 1
+  )
+})
+
+test('a member crate passes when its Rune git dependency rev equals rune.pin', () => {
+  assert.deepEqual(checkMember(member(PIN), PIN, 'desktop'), [])
+})
+
+test('a member crate fails when its Rune git dependency rev differs', () => {
+  const errors = checkMember(member(OTHER), PIN, 'desktop')
+  assert.equal(errors.length, 1)
+  assert.match(errors[0], /rune-notify/)
+})
+
+test('the script exits 1 when a member crate pins another Rune rev', () => {
+  execFileSync(process.execPath, [SCRIPT, '--root', fixture(toml(PIN), PIN, member(PIN))], {
+    stdio: 'pipe'
+  })
+  assert.throws(
+    () =>
+      execFileSync(process.execPath, [SCRIPT, '--root', fixture(toml(PIN), PIN, member(OTHER))], {
+        stdio: 'pipe'
+      }),
     (error) => error.status === 1
   )
 })

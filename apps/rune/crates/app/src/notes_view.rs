@@ -56,7 +56,7 @@ fn note_card(s: &State, t: &'static Tokens, chat: &str, note: &ThreadNote, phone
         IconActionButton::new(&i::AT_SIGN, "Mention in the composer")
             .size(IconActionSize::Sm)
             .build(t)
-            .on_press_tx(move |s: &mut State, tx: &mut rune::Tx| s.mention_note(&mention_chat, &mention_id, tx)),
+            .on_press(move |s: &mut State, tx: &mut rune::Tx| s.mention_note(&mention_chat, &mention_id, tx)),
     );
     if !editing {
         let edit_id = id.clone();
@@ -99,7 +99,7 @@ fn note_card(s: &State, t: &'static Tokens, chat: &str, note: &ThreadNote, phone
                 .role("button")
                 .label(format!("Jump to the excerpt in the chat: {title}"))
                 .focusable(true)
-                .on_press_tx(move |s: &mut State, tx: &mut rune::Tx| s.note_jump(&jump_chat, &jump_id, tx));
+                .on_press(move |s: &mut State, tx: &mut rune::Tx| s.note_jump(&jump_chat, &jump_id, tx));
         } else if matches!(source, notes::NoteSource::Gone) {
             well = well.child(
                 text("The message this came from was deleted or compacted")
@@ -422,5 +422,5 @@ fn rail_dot(t: &'static Tokens, chat: &str, note: &ThreadNote) -> El {
         .radius(RAIL_WIDTH / 2.0)
         .focusable(true)
         .child(el().size(6.0, 6.0).radius(3.0).fill(color(t, note)).border(2.0, t.colors.background).a11y_hidden())
-        .on_press_tx(move |s: &mut State, tx: &mut rune::Tx| s.note_jump(&jump_chat, &jump_id, tx))
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| s.note_jump(&jump_chat, &jump_id, tx))
 }

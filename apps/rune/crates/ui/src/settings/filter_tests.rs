@@ -73,7 +73,12 @@ fn a_focused_filter_shows_its_focus_edge_after_a_click() {
         let i = ((y * w + x) * 4) as usize;
         [px[i], px[i + 1], px[i + 2]]
     };
-    let target = [ring.r, ring.g, ring.b].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as i32);
+    // The CPU canvas writes sRGB-encoded bytes; the token is linear.
+    let encode = |v: f32| {
+        let v = v.clamp(0.0, 1.0);
+        if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }
+    };
+    let target = [ring.r, ring.g, ring.b].map(|v| (encode(v) * 255.0).round() as i32);
     let near = |p: [u8; 3]| p.iter().zip(target).all(|(a, b)| (*a as i32 - b).abs() <= 24);
     assert!(!near(probe(&rt)), "at rest the left edge is no focus edge: {:?}", probe(&rt));
     let key = rt.elements().into_iter().filter_map(|e| e.key).find(|k| k.ends_with("input")).expect("the field");

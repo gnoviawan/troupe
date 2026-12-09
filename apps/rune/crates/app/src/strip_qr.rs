@@ -503,7 +503,7 @@ fn ready(s: &State, t: &'static Tokens) -> El {
         c.warning.alpha(0.3),
     ));
     let url = code.url.clone();
-    panel.child(copy_button(t, false, "Copy link").on_press_tx(
+    panel.child(copy_button(t, false, "Copy link").on_press(
         move |s: &mut State, tx: &mut Tx| {
             tx.copy(url.clone());
             log::info!("[shell] strip copied a pairing link");

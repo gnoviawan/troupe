@@ -173,7 +173,7 @@ pub(super) fn dense_model_row<S: 'static>(
         );
     }
     if !args.disabled {
-        main_btn = main_btn.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        main_btn = main_btn.on_press(move |s: &mut S, tx: &mut Tx| {
             on_pick(s, pick_act.clone(), tx);
         });
     }
@@ -228,7 +228,7 @@ pub(super) fn dense_model_row<S: 'static>(
             star = star.group_opacity(0.0, 1.0);
         }
         if !args.disabled {
-            star = star.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            star = star.on_press(move |s: &mut S, tx: &mut Tx| {
                 on_fav(s, fav_act.clone(), tx);
             });
         }
@@ -277,7 +277,7 @@ pub(super) fn dense_model_row<S: 'static>(
             )
             .child(icon(&i::CHEVRON_DOWN, 11.0).color(c.muted_foreground).a11y_hidden());
         if !args.disabled {
-            edit_btn = edit_btn.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            edit_btn = edit_btn.on_press(move |s: &mut S, tx: &mut Tx| {
                 on_fly(s, SelectorAct::ToggleFlyout(next_fly.clone()), tx);
             });
         }
@@ -391,7 +391,7 @@ pub(super) fn choice_list<S: 'static>(
                             .child(icon(&i::CHECK, 12.0).color(c.foreground).a11y_hidden());
                     }
                     if !disabled && !choice.unavailable {
-                        item = item.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                        item = item.on_press(move |s: &mut S, tx: &mut Tx| {
                             on(
                                 s,
                                 SelectorAct::SetOption {
@@ -452,7 +452,7 @@ pub(super) fn choice_list<S: 'static>(
                 }
                 item = item.child(sw);
                 if !disabled {
-                    item = item.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                    item = item.on_press(move |s: &mut S, tx: &mut Tx| {
                         on(
                             s,
                             SelectorAct::ToggleOption {
@@ -528,7 +528,7 @@ pub(super) fn session_options<S: 'static>(
                     )
                     .child(sw);
                 if !disabled {
-                    r = r.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                    r = r.on_press(move |s: &mut S, tx: &mut Tx| {
                         on(
                             s,
                             SelectorAct::ToggleOption {
@@ -583,7 +583,7 @@ pub(super) fn session_options<S: 'static>(
                     )
                     .child(icon(&i::CHEVRON_RIGHT, 12.0).color(c.muted_foreground).a11y_hidden());
                 if !disabled {
-                    r = r.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                    r = r.on_press(move |s: &mut S, tx: &mut Tx| {
                         on(s, SelectorAct::ToggleFlyout(next.clone()), tx);
                     });
                 }
@@ -662,7 +662,7 @@ pub(super) fn agent_row<S: 'static>(
         );
     }
     if !disabled {
-        r = r.on_press_tx(on_pick);
+        r = r.on_press(on_pick);
     }
     r
 }

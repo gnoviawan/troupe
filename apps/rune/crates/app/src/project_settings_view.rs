@@ -67,7 +67,7 @@ fn general(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
         .build(t)
         .key("browse")
         .h(if phone { 44.0 } else { 32.0 })
-        .on_press_tx(|s: &mut State, tx: &mut rune::Tx| s.browse_folder(crate::new_project::PickFor::ProjectSettings, tx));
+        .on_press(|s: &mut State, tx: &mut rune::Tx| s.browse_folder(crate::new_project::PickFor::ProjectSettings, tx));
     let colours = crate::settings_pages::swatches(t, "Project color", &ui.color, phone, |s, colour| s.project_ui.color = colour.to_owned());
     vec![described(
         t,

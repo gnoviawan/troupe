@@ -11,6 +11,9 @@
 //! and `rail_forms`, the theme picker in `theme_picker`, the shortcut menu and the key dispatch
 //! in `keys`, and the phone shell in `phone`. Tabs, panes and the side panel's views are
 //! placeholders here.
+// At Rune 067b993 proving the clip thread's closure `Send` walks wgpu-core's shader
+// validation types past the default depth of 128 (E0275 in `chat_clips.rs`).
+#![recursion_limit = "256"]
 
 #![forbid(unsafe_code)]
 

@@ -115,7 +115,7 @@ fn terminal_row(s: &State, t: &'static Tokens, r: &TerminalRow, active: bool) ->
             let (terminal, current) = (r.terminal.clone(), shown);
             mobile::icon_button(t, glyph("Edit"), &format!("Rename {spoken}"))
                 .key(format!("drawer-terminal-rename-{}", r.terminal))
-                .on_press_tx(move |s: &mut State, tx: &mut Tx| s.drawer_start_rename(&terminal, &current, tx))
+                .on_press(move |s: &mut State, tx: &mut Tx| s.drawer_start_rename(&terminal, &current, tx))
         }
     };
     let tab = r.tab.clone();
