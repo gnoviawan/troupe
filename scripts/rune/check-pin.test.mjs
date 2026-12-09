@@ -148,3 +148,25 @@ test('a member crate reads a Rune dep written as a dependency subtable', () => {
     []
   )
 })
+
+test('a member crate reads quoted keys and dotted keys', () => {
+  const git = 'https://github.com/anomalyco/rune'
+  const quotedSub = (rev) => `[dependencies.rune-notify]\n'git' = '${git}'\n"rev" = '${rev}'\n`
+  assert.deepEqual(checkMember(quotedSub(PIN), PIN, 'desktop'), [])
+  assert.match(
+    checkMember(quotedSub(OTHER), PIN, 'desktop')[0],
+    /rune-notify rev 0123.* != rune.pin/
+  )
+  const quotedInline = (rev) =>
+    `[dependencies]\n"rune-notify" = { "git" = "${git}", 'rev' = "${rev}" }\n`
+  assert.deepEqual(checkMember(quotedInline(PIN), PIN, 'desktop'), [])
+  assert.match(checkMember(quotedInline(OTHER), PIN, 'desktop')[0], /rev 0123.* != rune.pin/)
+  const dotted = (rev) =>
+    `[target.'cfg(unix)'.dependencies]\nrune-notify.git = "${git}"\n` +
+    (rev ? `rune-notify.rev = "${rev}"\n` : '')
+  assert.deepEqual(checkMember(dotted(PIN), PIN, 'desktop'), [])
+  assert.match(checkMember(dotted(OTHER), PIN, 'desktop')[0], /rev 0123.* != rune.pin/)
+  assert.match(checkMember(dotted(null), PIN, 'desktop')[0], /has no rev/)
+  const urlWithHash = `[dependencies]\nrune-notify = { git = "${git}", rev = "${OTHER}" } # note\n`
+  assert.match(checkMember(urlWithHash, PIN, 'desktop')[0], /rev 0123.* != rune.pin/)
+})

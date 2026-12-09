@@ -78,51 +78,118 @@ export function check(toml, pin) {
 // The disagreements between one member crate's Cargo.toml and the pinned rev:
 // any dependency taken from the Rune repository at another rev.
 // A Rune git dependency without a full 40-character `rev` (a short rev, a
-// branch or a tag) is a disagreement too. Both dependency forms are read: an
-// inline table (`name = { git = "...", rev = "..." }`) and a dependency
-// subtable (`[dependencies.name]` with `git` and `rev` on their own lines),
-// with single- or double-quoted strings.
-const STR = (key) => new RegExp(`(?:^|[\\s{,])${key}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`)
-const GIT_ANY = STR('git')
-const REV_ANY = STR('rev')
-const DEP_SUBTABLE = /^(.*dependencies)\.(["']?)([A-Za-z0-9_-]+)\2$/
-const str = (m) => (m ? (m[1] ?? m[2]) : undefined)
+// branch or a tag) is a disagreement too.
+//
+// Each dependency's `git` and `rev` are collected before they are checked, so
+// every way TOML can spell them is read: an inline table
+// (`name = { git = "...", rev = "..." }`), a dependency subtable
+// (`[dependencies.name]` with `git` and `rev` lines), dotted keys
+// (`name.git = "..."`), and bare, single- or double-quoted keys and strings.
+const KEY_PART = /\s*(?:"([^"]*)"|'([^']*)'|([A-Za-z0-9_-]+))\s*/y
+const STRING = /\s*(?:"((?:[^"\\]|\\.)*)"|'([^']*)')\s*/y
+
+// A dotted TOML key at `pos` in `text`, as [parts, end] or null.
+function readKey(text, pos) {
+  const parts = []
+  for (;;) {
+    KEY_PART.lastIndex = pos
+    const m = KEY_PART.exec(text)
+    if (!m) return null
+    parts.push(m[1] ?? m[2] ?? m[3])
+    pos = KEY_PART.lastIndex
+    if (text[pos] !== '.') return [parts, pos]
+    pos += 1
+  }
+}
+
+// A string value at `pos`, as [value, end] or null.
+function readString(text, pos) {
+  STRING.lastIndex = pos
+  const m = STRING.exec(text)
+  return m ? [m[1] ?? m[2], STRING.lastIndex] : null
+}
+
+// The `key = value` pairs of one line: [[keyParts, value]], where a value is a
+// string, an inline table's pairs flattened under the key, or skipped.
+function pairs(text) {
+  const out = []
+  let pos = 0
+  const read = (prefix, stop) => {
+    while (pos < text.length) {
+      while (/[\s,]/.test(text[pos] ?? '')) pos++
+      if (pos >= text.length || text[pos] === stop) return
+      const key = readKey(text, pos)
+      if (!key || text[key[1]] !== '=') return
+      pos = key[1] + 1
+      const parts = [...prefix, ...key[0]]
+      while (text[pos] === ' ' || text[pos] === '\t') pos++
+      if (text[pos] === '{') {
+        pos++
+        read(parts, '}')
+        pos++
+        continue
+      }
+      const str = readString(text, pos)
+      if (str) {
+        out.push([parts, str[0]])
+        pos = str[1]
+        continue
+      }
+      // Not a string or inline table (a number, bool or array): skip to the next pair.
+      let depth = 0
+      while (pos < text.length) {
+        const c = text[pos]
+        if (c === '[' || c === '{') depth++
+        else if (c === ']' || c === '}') {
+          if (depth === 0) break
+          depth--
+        } else if (c === ',' && depth === 0) break
+        pos++
+      }
+    }
+  }
+  read([], null)
+  return out
+}
+
+// The parts of a `[table]` header, with quoted parts unquoted.
+function headerParts(header) {
+  const key = readKey(header, 0)
+  return key && key[1] === header.length ? key[0] : [header]
+}
 
 export function checkMember(toml, pin, label) {
-  const errors = []
-  const verdict = (table, name, git, rev) => {
-    if (git === undefined || !RUNE_GIT.test(git)) return
-    if (rev === undefined)
-      errors.push(`${label} [${table}] ${name} has no rev; pin it to rune.pin ${pin}`)
-    else if (rev !== pin) errors.push(`${label} [${table}] ${name} rev ${rev} != rune.pin ${pin}`)
+  const deps = new Map() // "table\0name" -> { table, name, git, rev }
+  const set = (table, name, field, value) => {
+    const id = `${table}\0${name}`
+    if (!deps.has(id)) deps.set(id, { table, name, git: undefined, rev: undefined })
+    deps.get(id)[field] = value
   }
-  let table = ''
-  let sub = null // { table, name, git, rev } while inside a dependency subtable
-  const closeSub = () => {
-    if (sub) verdict(sub.table, sub.name, sub.git, sub.rev)
-    sub = null
-  }
+  let table = []
   for (const raw of toml.split('\n')) {
-    const line = raw.replace(/#.*$/, '').trim()
+    const line = raw.replace(/(^|\s)#.*$/, '').trim()
     if (!line) continue
     const header = line.match(TABLE)
     if (header) {
-      closeSub()
-      table = header[1].trim()
-      const dep = table.match(DEP_SUBTABLE)
-      if (dep) sub = { table: dep[1], name: dep[3], git: undefined, rev: undefined }
+      table = headerParts(header[1].trim())
       continue
     }
-    if (sub) {
-      if (/^git\s*=/.test(line)) sub.git = str(line.match(GIT_ANY))
-      else if (/^rev\s*=/.test(line)) sub.rev = str(line.match(REV_ANY))
-      continue
+    for (const [parts, value] of pairs(line)) {
+      const full = [...table, ...parts]
+      const at = full.findLastIndex((p) => /dependencies$/.test(p))
+      if (at < 0 || full.length !== at + 3) continue
+      const field = full[at + 2]
+      if (field === 'git' || field === 'rev')
+        set(full.slice(0, at + 1).join('.'), full[at + 1], field, value)
     }
-    const git = str(line.match(GIT_ANY))
-    if (git === undefined) continue
-    verdict(table, line.match(ENTRY)?.[1] ?? '?', git, str(line.match(REV_ANY)))
   }
-  closeSub()
+  const errors = []
+  for (const { table: t, name, git, rev } of deps.values()) {
+    if (git === undefined || !RUNE_GIT.test(git)) continue
+    if (rev === undefined)
+      errors.push(`${label} [${t}] ${name} has no rev; pin it to rune.pin ${pin}`)
+    else if (rev !== pin) errors.push(`${label} [${t}] ${name} rev ${rev} != rune.pin ${pin}`)
+  }
   return errors
 }
 
