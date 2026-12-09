@@ -26,7 +26,32 @@ const fn inside(entry: Entry, id: &'static str) -> Entry {
     Entry { reveal: Some(id), ..entry }
 }
 
-pub const APP: [Entry; 58] = [
+pub const APP: [Entry; 61] = [
+    // Troupe Connect
+    e(
+        "troupe-connect",
+        "Troupe Connect account",
+        "Sign in with GitHub to reach your connected computers and repos.",
+        &["troupe connect", "connect", "remote", "relay", "github", "cloud", "computers", "fleet"],
+        Some("troupe-connect-account"),
+    ),
+    e(
+        "troupe-connect",
+        "Include this computer in Troupe Connect",
+        "Let your signed-in browsers and phones open this computer directly.",
+        &["troupe connect", "link computer", "remote access", "zero qr", "host"],
+        Some("troupe-connect-this-computer"),
+    ),
+    inside(
+        e(
+            "troupe-connect",
+            "End-to-end encrypted relay only",
+            "Carry every remote message over P-256 + AES-256-GCM relay sockets.",
+            &["troupe connect", "e2ee", "encrypted", "relay", "privacy", "security"],
+            Some("setting-troupe-connect-e2ee-only"),
+        ),
+        "troupe-connect-advanced",
+    ),
     // Troupe MCP
     e(
         "troupe-mcp",

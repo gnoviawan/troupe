@@ -1,6 +1,7 @@
 import { BROWSER_ANCHORS } from '@/components/settings/browser-policy-copy'
 import { COMU_ANCHORS } from '@/components/settings/ComuPolicySettings'
 import { rowId } from '@/components/settings/row-id'
+import { TROUPE_CONNECT_ANCHORS } from '@/components/settings/troupe-connect/troupe-connect-copy'
 import { TROUPE_MCP_ANCHORS } from '@/components/settings/troupe-mcp/troupe-mcp-copy'
 import { isTranslucentRailSupported } from '@/hooks/use-translucent-rail'
 import type { SettingsSearchEntry } from '@/lib/settings-search'
@@ -23,6 +24,37 @@ const WEB_ONLY_ANCHORS = new Set([
 ])
 
 const APP_PREF_SEARCH_INDEX: SettingsSearchEntry[] = [
+  // Troupe Connect
+  {
+    categoryId: 'troupe-connect',
+    label: 'Troupe Connect account',
+    description: 'Sign in with GitHub to reach your connected computers and repos.',
+    keywords: [
+      'troupe connect',
+      'connect',
+      'remote',
+      'relay',
+      'github',
+      'cloud',
+      'computers',
+      'fleet'
+    ],
+    anchorId: TROUPE_CONNECT_ANCHORS.account
+  },
+  {
+    categoryId: 'troupe-connect',
+    label: 'Include this computer in Troupe Connect',
+    description: 'Let your signed-in browsers and phones open this computer directly.',
+    keywords: ['troupe connect', 'link computer', 'remote access', 'zero qr', 'host'],
+    anchorId: TROUPE_CONNECT_ANCHORS.thisComputer
+  },
+  {
+    categoryId: 'troupe-connect',
+    label: 'End-to-end encrypted relay only',
+    description: 'Carry every remote message over P-256 + AES-256-GCM relay sockets.',
+    keywords: ['troupe connect', 'e2ee', 'encrypted', 'relay', 'privacy', 'security'],
+    anchorId: rowId(TROUPE_CONNECT_ANCHORS.e2eeOnly)
+  },
   // Troupe MCP
   {
     categoryId: 'troupe-mcp',

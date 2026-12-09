@@ -95,6 +95,8 @@ pub struct RacingWsClient {
     adopted: BTreeMap<Attempt, Attempt>,
     /// The probe reply used to answer the inner machine's one authenticate send.
     adopted_auth: BTreeMap<Attempt, ProbeSuccess>,
+    /// External probe socket -> active E2EE cipher session (for `RouteKind::Relay`).
+    adopted_e2ee: BTreeMap<Attempt, crate::e2ee::E2eeSessionHandle>,
 }
 
 impl RacingWsClient {
@@ -112,6 +114,7 @@ impl RacingWsClient {
             winner: None,
             adopted: BTreeMap::new(),
             adopted_auth: BTreeMap::new(),
+            adopted_e2ee: BTreeMap::new(),
         }
     }
 
@@ -175,12 +178,19 @@ impl RacingWsClient {
         fx: &mut Effects<Effect<Output>>,
     ) {
         let external = self.probe_attempt();
-        let machine = RouteProbe::new(ProbeConfig {
-            base_url: route.url.clone(),
+        let base_url = model::remote::route_endpoint_base(&route, &config.host_id)
+            .unwrap_or_else(|| route.url.clone());
+        let probe_config = ProbeConfig {
+            base_url,
             expected_host_id: config.host_id.clone(),
             expected_public_spki: config.public_spki.clone(),
             authenticate_payload: config.authenticate_payload.clone(),
-        });
+        };
+        let machine = if route.kind == troupe_protocol::ws::RouteKind::Relay {
+            RouteProbe::new_relay(probe_config)
+        } else {
+            RouteProbe::new(probe_config)
+        };
         race.urls.insert(route.url.clone(), external);
         race.probes.insert(external, Probe { machine, route });
         let Some(probe) = race.probes.get_mut(&external) else {
@@ -210,9 +220,12 @@ impl RacingWsClient {
             RaceEffect::Won { route } => {
                 let success = race.successes.remove(&route.url);
                 let winner_attempt = race.urls.get(&route.url).copied();
+                let mut winner_e2ee = None;
                 if let Some(attempt) = winner_attempt {
                     // The winner is already open and authenticated; it is not a loser.
-                    race.probes.remove(&attempt);
+                    if let Some(mut winning_probe) = race.probes.remove(&attempt) {
+                        winner_e2ee = winning_probe.machine.take_e2ee_session();
+                    }
                 }
                 for (attempt, _) in std::mem::take(&mut race.probes) {
                     fx.push(Effect::Close { socket: attempt });
@@ -221,6 +234,9 @@ impl RacingWsClient {
                 let socket = race.inner_socket;
                 race.done = true;
                 if let (Some(success), Some(external)) = (success, winner_attempt) {
+                    if let Some(e2ee) = winner_e2ee {
+                        self.adopted_e2ee.insert(external, e2ee);
+                    }
                     if race.standby {
                         self.switch_policy.note_healthy(&route.url, millis(now));
                         self.standby_ready = Some((route, success, external));
@@ -375,7 +391,18 @@ impl RacingWsClient {
             .ok()
             .is_some_and(|frame| frame.get("type").and_then(serde_json::Value::as_str) == Some("authenticate"));
         if !is_authenticate {
-            fx.push(Effect::Send { socket: external, text });
+            let outbound = if let Some(e2ee) = self.adopted_e2ee.get(&external) {
+                match e2ee.seal_text(&text) {
+                    Ok(sealed) => sealed,
+                    Err(_) => {
+                        fx.push(Effect::Close { socket: external });
+                        return;
+                    }
+                }
+            } else {
+                text
+            };
+            fx.push(Effect::Send { socket: external, text: outbound });
             return;
         }
         let Some(success) = self.adopted_auth.remove(&inner_socket) else {
@@ -407,30 +434,43 @@ impl RacingWsClient {
 
     /// The backend reports an adopted socket by its probe attempt; the inner
     /// machine knows it by the attempt its intercepted open carried.
-    fn adopted_input(&self, event: Event<Command>) -> (Event<Command>, Option<Attempt>) {
-        let inverse = |attempt: Attempt| {
-            self.adopted
+    fn adopted_input(&mut self, event: Event<Command>) -> (Event<Command>, Option<Attempt>) {
+        let inverse = |adopted: &BTreeMap<Attempt, Attempt>, attempt: Attempt| {
+            adopted
                 .iter()
                 .find(|(_, external)| **external == attempt)
                 .map(|(inner, _)| *inner)
         };
         match event {
             Event::Socket(SocketEvent::Opened(attempt)) => {
-                if let Some(inner) = inverse(attempt) {
+                if let Some(inner) = inverse(&self.adopted, attempt) {
                     (Event::Socket(SocketEvent::Opened(inner)), Some(inner))
                 } else {
                     (Event::Socket(SocketEvent::Opened(attempt)), None)
                 }
             }
             Event::Socket(SocketEvent::Text(attempt, text)) => {
-                if let Some(inner) = inverse(attempt) {
+                if let Some(inner) = inverse(&self.adopted, attempt) {
+                    if let Some(e2ee) = self.adopted_e2ee.get(&attempt) {
+                        return match e2ee.open_text(&text) {
+                            Ok(plain) => (Event::Socket(SocketEvent::Text(inner, plain)), Some(inner)),
+                            Err(_) => {
+                                self.adopted_e2ee.remove(&attempt);
+                                (
+                                    Event::Socket(SocketEvent::Closed { socket: inner, code: Some(1008) }),
+                                    Some(inner),
+                                )
+                            }
+                        };
+                    }
                     (Event::Socket(SocketEvent::Text(inner, text)), Some(inner))
                 } else {
                     (Event::Socket(SocketEvent::Text(attempt, text)), None)
                 }
             }
             Event::Socket(SocketEvent::Closed { socket, code }) => {
-                if let Some(inner) = inverse(socket) {
+                self.adopted_e2ee.remove(&socket);
+                if let Some(inner) = inverse(&self.adopted, socket) {
                     (Event::Socket(SocketEvent::Closed { socket: inner, code }), Some(inner))
                 } else {
                     (Event::Socket(SocketEvent::Closed { socket, code }), None)
@@ -484,7 +524,18 @@ impl RacingWsClient {
             }
             return;
         }
-        if self.standby.is_some() || !self.winner.as_ref().is_some_and(|w| matches!(w.route.kind, troupe_protocol::ws::RouteKind::Tunnel | troupe_protocol::ws::RouteKind::Custom)) { return; }
+        if self.standby.is_some()
+            || !self.winner.as_ref().is_some_and(|w| {
+                matches!(
+                    w.route.kind,
+                    troupe_protocol::ws::RouteKind::Tunnel
+                        | troupe_protocol::ws::RouteKind::Custom
+                        | troupe_protocol::ws::RouteKind::Relay
+                )
+            })
+        {
+            return;
+        }
         let Some(config) = self.race.clone() else { return };
         let routes: Vec<_> = model::remote::plan_route_race(&config.routes, config.page_protocol.as_deref(), None).candidates.into_iter().filter(|p| !p.delayed).map(|p| p.route).collect();
         if routes.is_empty() { return; }

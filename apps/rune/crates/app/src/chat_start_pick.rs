@@ -191,18 +191,75 @@ impl State {
         (pick, false)
     }
 
-    /// The strip under an empty chat's composer: None for a folder that is not a git repo, or
-    /// while the folder the chat runs in is not known (`interactive` is false).
+    /// The strip under an empty chat's composer: None for a folder that is not a git repo (unless
+    /// Troupe Connect computer/repo pickers are active), or while the folder is not known.
     pub(crate) fn start_workspace(&self, session: &str, branch: Option<&str>) -> Option<Workspace> {
         let project = self.project_of(&crate::composer::Host::Chat(session.to_owned()))?;
         let p = self.project_by_id(&project)?;
-        if p.client.is_git_repo != Some(true) || self.here(session, &project) == Here::Unknown {
+        if self.here(session, &project) == Here::Unknown {
             return None;
         }
+        let cm = &self.troupe_connect.model;
+        let is_http = crate::remote_hosts::page_protocol().as_deref() == Some("http:");
+        let computers: Vec<ui::composer::view::ComputerChoice> = cm
+            .fleet_hosts
+            .iter()
+            .map(|h| ui::composer::view::ComputerChoice {
+                id: h.host_id.clone(),
+                label: h.display_name.clone(),
+                status: model::connect::human_fleet_status(h, is_http).to_owned(),
+                online: h.online,
+            })
+            .collect();
+        let project_paths: Vec<Option<String>> = self
+            .projects
+            .store
+            .projects
+            .iter()
+            .map(|proj| proj.path.clone())
+            .collect();
+        let repos: Vec<ui::composer::view::RepoChoice> = cm
+            .github_repos
+            .iter()
+            .map(|r| ui::composer::view::RepoChoice {
+                full_name: r.full_name.clone(),
+                cloned: model::connect::is_repo_registered(&r.full_name, &project_paths),
+            })
+            .collect();
+        let current_computer_label = cm
+            .host_status
+            .as_ref()
+            .map_or_else(|| "This computer".to_owned(), |h| h.display_name.clone());
+        let current_project_label = Some(p.name.clone());
         let (pick, _) = self.start_pick(session, &project);
+
+        if p.client.is_git_repo != Some(true) {
+            if !cm.has_composer_pickers() {
+                return None;
+            }
+            return Some(Workspace {
+                is_git_repo: false,
+                computers,
+                computer: cm.composer_target_host_id.clone(),
+                current_computer_label,
+                repos,
+                repo: cm.composer_target_repo.as_ref().map(|r| r.full_name.clone()),
+                current_project_label,
+                open: pick.open,
+                ..Workspace::default()
+            });
+        }
+
         let worktrees = self.chat_worktrees(&project);
         let shared = self.worktrees.picks.get(&project).cloned().unwrap_or_default();
         Some(Workspace {
+            is_git_repo: true,
+            computers,
+            computer: cm.composer_target_host_id.clone(),
+            current_computer_label,
+            repos,
+            repo: cm.composer_target_repo.as_ref().map(|r| r.full_name.clone()),
+            current_project_label,
             mode: pick.mode,
             existing: pick.existing.clone(),
             existing_reason: wt::existing_reason(&worktrees).map(str::to_owned),
@@ -239,6 +296,25 @@ impl State {
                     self.fetch_base(&project);
                 }
                 pick.open = menu;
+                self.worktrees.start_picks.insert(session.to_owned(), pick);
+                return;
+            }
+            WorkspaceAct::Computer(host_id) => {
+                pick.open = None;
+                self.troupe_connect.model.composer_target_host_id = host_id;
+                self.worktrees.start_picks.insert(session.to_owned(), pick);
+                return;
+            }
+            WorkspaceAct::Repo(slug) => {
+                pick.open = None;
+                self.troupe_connect.model.composer_target_repo = slug.and_then(|s| {
+                    self.troupe_connect
+                        .model
+                        .github_repos
+                        .iter()
+                        .find(|r| r.full_name == s)
+                        .cloned()
+                });
                 self.worktrees.start_picks.insert(session.to_owned(), pick);
                 return;
             }

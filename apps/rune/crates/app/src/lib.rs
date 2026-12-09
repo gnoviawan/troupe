@@ -280,6 +280,10 @@ mod settings_browser_tests;
 mod settings_comu;
 #[cfg(test)]
 mod settings_comu_tests;
+mod settings_troupe_connect;
+mod settings_troupe_connect_view;
+#[cfg(test)]
+mod settings_troupe_connect_tests;
 mod settings_troupe_mcp;
 #[cfg(test)]
 mod settings_troupe_mcp_tests;
@@ -488,6 +492,8 @@ pub struct State {
     pub policies: settings_policy::PoliciesUi,
     /// The Computer Use page's OS permissions check.
     pub comu_perms: settings_comu::PermissionsUi,
+    /// Settings → Troupe Connect: account, fleet computers, and Composer target picks.
+    pub troupe_connect: settings_troupe_connect::TroupeConnectUi,
     /// Settings → Troupe MCP: the host's status, its refresh and the copy labels.
     pub troupe_mcp: settings_troupe_mcp::TroupeMcpUi,
     /// The browser-auth paste-back and device-code prompts.
@@ -616,6 +622,7 @@ impl Default for State {
             accounts_ui: settings_accounts::AccountsUi::default(),
             policies: settings_policy::PoliciesUi::default(),
             comu_perms: settings_comu::PermissionsUi::default(),
+            troupe_connect: settings_troupe_connect::TroupeConnectUi::default(),
             troupe_mcp: settings_troupe_mcp::TroupeMcpUi::default(),
             agent_auth: agent_auth::AgentAuthUi::default(),
             sync: sync::Sync::default(),

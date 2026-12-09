@@ -155,6 +155,9 @@ impl State {
         if self.settings_page().id == crate::settings_comu::PAGE {
             self.comu_page_opened();
         }
+        if self.settings_page().id == crate::settings_troupe_connect::PAGE {
+            self.troupe_connect_opened();
+        }
         if self.settings_page().id == model::settings::troupe_mcp::PAGE {
             self.troupe_mcp_opened();
         }

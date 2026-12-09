@@ -11,7 +11,10 @@ use theme::Tokens;
 use theme::icons as i;
 
 use super::field::pill_of;
-pub use super::foot::{Foot, Mode, OnWorkspace, StripMenu, Workspace, WorkspaceAct, WorktreeChoice};
+pub use super::foot::{
+    ComputerChoice, Foot, Mode, OnWorkspace, RepoChoice, StripMenu, Workspace, WorkspaceAct,
+    WorktreeChoice,
+};
 use super::foot::{phone_strip, worktree};
 use super::menu::{Item, Row, Section};
 use super::{Attachment, Pill};

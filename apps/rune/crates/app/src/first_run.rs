@@ -209,6 +209,7 @@ impl State {
                 &self.status,
                 client::link::Status::Halted { code, .. }
                     if code.eq_ignore_ascii_case("unauthorized")
+                        || code == "AUTH_INVALID_SECRET"
                         || code == "DEVICE_AUTH_UNAVAILABLE"
                         || code == "HOST_KEY_CHANGED"
                         || matches!(

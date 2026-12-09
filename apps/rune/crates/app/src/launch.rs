@@ -86,6 +86,16 @@ impl State {
             self.toasts.push(self.now, ui::overlay::ToastKind::Info, STILL_STARTING, Some("Send again once it opens."));
             return;
         }
+        if project_id != QUICK
+            && let Some(target_repo) = self.troupe_connect.model.composer_target_repo.clone()
+        {
+            log::info!("[launch] ensuring GitHub repository {} before launch", target_repo.full_name);
+            self.troupe_connect_ensure_repo_for_launch(
+                &target_repo.full_name,
+                Some(target_repo.default_branch.as_str()),
+            );
+            return;
+        }
         if !self.launcher_ready(project_id) {
             return;
         }

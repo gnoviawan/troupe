@@ -519,6 +519,7 @@ impl State {
                 crate::host::Fetch::Policy(tag) => self.policy_fetched(tag, result),
                 crate::host::Fetch::ComuPermissions(tag) => self.comu_permissions_fetched(tag, result),
                 crate::host::Fetch::Strip(tag) => self.strip_fetched(tag, result),
+                crate::host::Fetch::TroupeConnect(tag) => self.troupe_connect_fetched(tag, result),
                 crate::host::Fetch::TroupeMcp(tag) => self.troupe_mcp_fetched(tag, result),
                 crate::host::Fetch::Shells => self.shells_listed(result),
                 crate::host::Fetch::ProjectEnv { request, project, root } => self.env_read((request, project, root), result),

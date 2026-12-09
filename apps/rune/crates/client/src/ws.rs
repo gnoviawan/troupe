@@ -868,13 +868,14 @@ impl WsClient {
                     let fatal = matches!(
                         refusal,
                         Some(RefusalKind::Revoked | RefusalKind::Rejected | RefusalKind::RePair)
-                    ) || [
-                        WsErrorCode::Unauthorized,
-                        WsErrorCode::ProtocolVersionMismatch,
-                        WsErrorCode::InvalidClientIdentity,
-                    ]
-                    .iter()
-                    .any(|c| c.as_str() == e.code);
+                    ) || e.code == "AUTH_INVALID_SECRET"
+                        || [
+                            WsErrorCode::Unauthorized,
+                            WsErrorCode::ProtocolVersionMismatch,
+                            WsErrorCode::InvalidClientIdentity,
+                        ]
+                        .iter()
+                        .any(|c| c.as_str() == e.code);
                     let refused = LinkEvent::AuthRefused {
                         socket,
                         code: e.code,
