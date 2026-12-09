@@ -230,6 +230,19 @@ fn a_blur_commits_every_changed_field_from_one_read() {
 }
 
 #[test]
+fn a_key_that_starts_with_a_yaml_indicator_is_quoted() {
+    for sample in ["#tags", "\"x", "'x", "[x", "{x", "&id", "*id", "!tag", "|x", ">x", "%x", "@x", "?x"] {
+        let block = "---\ntitle: Doc\n---\n";
+        let next = frontmatter::apply_edit(block, frontmatter::Edit::Add { key: sample.into() });
+        assert!(
+            frontmatter::parse(&next).iter().any(|e| e.key == sample && matches!(e.value, Value::Scalar { ref text, .. } if text.is_empty())),
+            "{sample} -> {next}"
+        );
+        assert!(!next.lines().any(|line| line.starts_with(&format!("{sample}:"))), "{sample} -> {next}");
+    }
+}
+
+#[test]
 fn a_key_with_a_space_or_a_colon_stays_a_property() {
     let path = "/p/docs/meta.md";
     for sample in ["my key", "a: b", "-note", "say \"hi\""] {

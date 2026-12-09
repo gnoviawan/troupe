@@ -245,9 +245,14 @@ fn read_quoted_key(line: &str, quote: char) -> Option<(String, &str)> {
     None
 }
 
-/// A space, a colon, or a leading dash does not survive a plain `key:` line.
+/// A plain key cannot hold a space or a colon, or start with an indicator.
+/// `#tags` would be a comment, and `"x` would be a broken quoted key.
 fn write_key(key: &str) -> String {
-    if key.is_empty() || key.contains(char::is_whitespace) || key.contains(':') || key.starts_with('-') {
+    if key.is_empty()
+        || key.contains(char::is_whitespace)
+        || key.contains(':')
+        || key.starts_with(['-', '#', '"', '\'', '[', '{', '&', '*', '!', '|', '>', '%', '@', '?'])
+    {
         return format!("\"{}\"", key.replace('\\', "\\\\").replace('"', "\\\""));
     }
     key.to_owned()
