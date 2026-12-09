@@ -375,6 +375,7 @@ fn add_host_validates_and_opens_pairing_url_and_archive_is_local_only() {
         s.host_switcher.connect_input = rune::TextEdit::new("javascript:alert(1)");
         true
     });
+    rt.settle_all();
     rt.frame(0.016);
     tap(&mut rt, "host-connect-submit");
     let painted = texts(&rt);
@@ -392,6 +393,7 @@ fn add_host_validates_and_opens_pairing_url_and_archive_is_local_only() {
             rune::TextEdit::new("https://studio.example.com/#pair=abc&host=host-3&key=fp");
         true
     });
+    rt.settle_all();
     rt.frame(0.016);
     tap(&mut rt, "host-connect-submit");
     assert_eq!(

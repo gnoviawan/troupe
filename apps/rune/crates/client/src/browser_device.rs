@@ -82,7 +82,7 @@ pub fn sign(public_spki: &str, transcript: &str) -> Option<js_sys::Promise> {
 /// removal never deletes the saved-host row while credential material remains.
 pub async fn clear_async(host_id: &str) -> Result<(), String> {
     let Some(bridge) = bridge() else {
-        return Ok(());
+        return Err("Browser device credential store is unavailable".to_owned());
     };
     let function = js_sys::Reflect::get(&bridge, &JsValue::from_str("clearAsync"))
         .ok()

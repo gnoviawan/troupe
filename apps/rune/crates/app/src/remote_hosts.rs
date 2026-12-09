@@ -322,7 +322,7 @@ mod store {
 
     pub async fn delete_offline_host_async(host_id: &str) -> Result<(), String> {
         let Some(bridge) = chats_bridge() else {
-            return Ok(());
+            return Err("Offline chat cache store is unavailable".to_owned());
         };
         let function = js_sys::Reflect::get(&bridge, &JsValue::from_str("deleteHost"))
             .ok()
