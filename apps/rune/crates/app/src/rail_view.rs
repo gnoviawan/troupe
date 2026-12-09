@@ -682,7 +682,11 @@ fn chat_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, peek: bool) 
         .on_press(move |s: &mut State| s.open_chat_dropdown(&more_id));
     let facts = crate::rail_live_view::chat_facts(s, chat);
     let trailing = if hovered {
-        more
+        let mut actions = row().key("rail-chat-actions").gap(4.0).items_center();
+        if let Some(popout) = crate::thread_window::popout_button(t, &chat.session_id, chat.label()) {
+            actions = actions.child(popout);
+        }
+        actions.child(more)
     } else {
         el().child(ui::shell::rail_chat_trail(t, facts.state, &facts.age).key("rail-chat-trail"))
             .child(more.absolute(0.0, -2.0))

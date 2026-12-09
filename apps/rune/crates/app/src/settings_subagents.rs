@@ -3,6 +3,7 @@
 //! agent can start. Edits show at once and reach the host one at a time, each built on the
 //! host's answer to the one before. The rules are `model::settings::subagents`.
 
+use ui::overlay::FieldMenu as _;
 use std::collections::VecDeque;
 
 use model::settings::subagents::{self as rules, Object};
@@ -355,7 +356,7 @@ fn details(s: &State, t: &'static Tokens, p: &Object, all: &[Object], agent_name
         .build(t)
         .key("name-input")
         .max_w(320.0)
-        .on_edit(|s: &mut State| &mut s.subagents_ui.name)
+        .on_edit_menu(|s: &mut State| &mut s.subagents_ui.name)
         .on_input_key(move |s: &mut State, key, _| {
             if key.key == rune::Key::Enter {
                 s.subagents_rename(&rename_id);
@@ -399,7 +400,7 @@ fn details(s: &State, t: &'static Tokens, p: &Object, all: &[Object], agent_name
         );
     }
     body = body.child(field_row(t, "approvals-row", "Approvals", approvals));
-    let note = Textarea::new(&s.subagents_ui.note).rows(3).placeholder("e.g. Fast at UI tweaks and CSS; weak at Rust.").label("When to use").build(t).key("note-input").on_edit(|s: &mut State| &mut s.subagents_ui.note);
+    let note = Textarea::new(&s.subagents_ui.note).rows(3).placeholder("e.g. Fast at UI tweaks and CSS; weak at Rust.").label("When to use").build(t).key("note-input").on_edit_menu(|s: &mut State| &mut s.subagents_ui.note);
     body.child(field_row(t, "note", "When to use", vec![note, hint(t, "Tells the calling agent what this profile is good at.", false)]))
 }
 

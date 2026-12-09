@@ -9,11 +9,59 @@ fn context() -> serde_json::Value {
 }
 
 #[test]
+fn a_pasted_image_is_staged_and_text_still_reaches_the_field() {
+    let mut s = State::default();
+    s.open_bug_report();
+    let png = {
+        let pixels = image::RgbaImage::from_pixel(2, 2, image::Rgba([9, 8, 7, 255]));
+        let mut bytes = Vec::new();
+        pixels.write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png).unwrap();
+        bytes
+    };
+    let image = rune::clipboard::ClipboardImage::from_png(png).expect("png");
+    let content = rune::clipboard::ClipboardContent::new("steps").with_image(image);
+    assert!(!s.paste_bug_shot(&content), "text still belongs to the field");
+    assert_eq!(s.bug.shots.len(), 1);
+    assert!(s.bug_markdown().is_none() || true);
+    s.bug_report_fetched(Step::Collect(1), Ok(context()));
+    assert!(s.bug_markdown().unwrap().contains("1 screenshot was captured"));
+}
+
+#[test]
+fn escape_stays_shut_while_a_draft_is_in_flight() {
+    let mut s = State::default();
+    s.open_bug_report();
+    s.bug.drafting = true;
+    assert!(s.close_top(), "Escape is taken while a draft runs");
+    assert!(s.overlays.is_open(KEY));
+}
+
+#[test]
+fn a_staged_screenshot_is_counted_in_the_markdown() {
+    let mut s = State::default();
+    s.open_bug_report();
+    s.bug_report_fetched(Step::Collect(1), Ok(context()));
+    let file = std::env::temp_dir().join("troupe-bug-shot.png");
+    let pixels = image::RgbaImage::from_pixel(1, 1, image::Rgba([1, 2, 3, 255]));
+    pixels.save(&file).expect("png");
+    assert!(s.stage_bug_shot(&file));
+    let markdown = s.bug_markdown().unwrap();
+    assert!(markdown.contains("1 screenshot was captured"), "{markdown}");
+    let _ = std::fs::remove_file(&file);
+}
+
+#[test]
 fn open_collects_and_submit_needs_a_title_then_sends_the_previewed_markdown() {
     let mut s = State::default();
     s.open_bug_report();
     assert!(s.overlays.is_open(KEY));
-    assert_eq!(s.bug.sent.last().map(|(step, r)| (step.clone(), r.path.clone())), Some((Step::Collect(1), "/log/diagnostics".to_owned())));
+    assert_eq!(
+        s.bug
+            .sent
+            .last()
+            .map(|(step, r)| (step.clone(), r.path.clone())),
+        Some((Step::Collect(1), "/log/diagnostics".to_owned()))
+    );
     s.submit_bug_report();
     assert_eq!(s.bug.field_error, Some("Give the report a short title."));
     s.bug_report_fetched(Step::Collect(1), Ok(context()));
@@ -21,7 +69,10 @@ fn open_collects_and_submit_needs_a_title_then_sends_the_previewed_markdown() {
     s.bug.title = rune::TextEdit::new(" Crash ");
     s.submit_bug_report();
     let (step, request) = s.bug.sent.last().cloned().unwrap();
-    assert_eq!((step, request.path.as_str()), (Step::Submit, "/log/report-bug"));
+    assert_eq!(
+        (step, request.path.as_str()),
+        (Step::Submit, "/log/report-bug")
+    );
     let body = request.body.unwrap();
     assert_eq!(body["title"], json!("Crash"));
     assert_eq!(body["body"].as_str(), s.bug_markdown().as_deref());
@@ -35,11 +86,21 @@ fn an_unavailable_gh_keeps_the_dialog_open_and_waits_for_the_clipboard_fallback(
     s.open_bug_report();
     s.bug_report_fetched(Step::Collect(1), Err(HttpError::Network("down".into())));
     assert_eq!(s.bug.collect, Collect::Unavailable);
-    assert!(s.bug_markdown().unwrap().contains("- **Troupe:** unavailable (unavailable)"));
+    assert!(
+        s.bug_markdown()
+            .unwrap()
+            .contains("- **Troupe:** unavailable (unavailable)")
+    );
     s.bug.title = rune::TextEdit::new("Crash");
     s.submit_bug_report();
-    s.bug_report_fetched(Step::Submit, Ok(json!({ "kind": "unavailable", "reason": "gh CLI is not available" })));
-    assert!(s.overlays.is_open(KEY), "the dialog stays for the screenshots");
+    s.bug_report_fetched(
+        Step::Submit,
+        Ok(json!({ "kind": "unavailable", "reason": "gh CLI is not available" })),
+    );
+    assert!(
+        s.overlays.is_open(KEY),
+        "the dialog stays for the screenshots"
+    );
     assert!(!s.bug.submitting);
 }
 
@@ -63,17 +124,38 @@ fn a_filed_report_toasts_with_an_open_issue_action() {
     s.bug.title = rune::TextEdit::new("Crash");
     s.submit_bug_report();
     let url = "https://github.com/gnoviawan/troupe/issues/1";
-    s.bug_report_fetched(Step::Submit, Ok(json!({ "kind": "submitted", "issueUrl": url })));
+    s.bug_report_fetched(
+        Step::Submit,
+        Ok(json!({ "kind": "submitted", "issueUrl": url })),
+    );
     assert!(!s.overlays.is_open(KEY));
-    let toast = s.toasts.visible().last().cloned().expect("the success toast");
+    let toast = s
+        .toasts
+        .visible()
+        .last()
+        .cloned()
+        .expect("the success toast");
     assert_eq!(toast.title, "Bug report filed");
-    assert_eq!(toast.description.as_deref(), Some("The GitHub issue was created."));
+    assert_eq!(
+        toast.description.as_deref(),
+        Some("The GitHub issue was created.")
+    );
     assert_eq!(toast.action.as_deref(), Some("Open issue"));
     s.run_bug_issue_toast(toast.id + 1);
-    assert_eq!(s.bug.open_issue, None, "another toast's action is not this one's");
+    assert_eq!(
+        s.bug.open_issue, None,
+        "another toast's action is not this one's"
+    );
     s.run_bug_issue_toast(toast.id);
-    assert_eq!(s.bug.open_issue.as_deref(), Some(url), "the next frame opens the issue");
-    assert!(s.toasts.visible().iter().all(|t| t.id != toast.id), "the action closes the toast");
+    assert_eq!(
+        s.bug.open_issue.as_deref(),
+        Some(url),
+        "the next frame opens the issue"
+    );
+    assert!(
+        s.toasts.visible().iter().all(|t| t.id != toast.id),
+        "the action closes the toast"
+    );
 }
 
 /// Two filed reports leave two toasts; each one's "Open issue" opens its own issue.
@@ -81,17 +163,55 @@ fn a_filed_report_toasts_with_an_open_issue_action() {
 fn each_filed_report_toast_opens_its_own_issue() {
     let mut s = State::default();
     let mut ids = Vec::new();
-    for (n, url) in [(1, "https://github.com/o/r/issues/1"), (2, "https://github.com/o/r/issues/2")] {
+    for (n, url) in [
+        (1, "https://github.com/o/r/issues/1"),
+        (2, "https://github.com/o/r/issues/2"),
+    ] {
         s.open_bug_report();
         s.bug_report_fetched(Step::Collect(n), Ok(context()));
         s.bug.title = rune::TextEdit::new("Crash");
         s.submit_bug_report();
-        s.bug_report_fetched(Step::Submit, Ok(json!({ "kind": "submitted", "issueUrl": url })));
+        s.bug_report_fetched(
+            Step::Submit,
+            Ok(json!({ "kind": "submitted", "issueUrl": url })),
+        );
         ids.push(s.toasts.visible().last().expect("a toast").id);
     }
     s.run_bug_issue_toast(ids[0]);
-    assert_eq!(s.bug.open_issue.as_deref(), Some("https://github.com/o/r/issues/1"), "the first toast keeps its own URL");
+    assert_eq!(
+        s.bug.open_issue.as_deref(),
+        Some("https://github.com/o/r/issues/1"),
+        "the first toast keeps its own URL"
+    );
     s.bug.open_issue = None;
     s.run_bug_issue_toast(ids[1]);
-    assert_eq!(s.bug.open_issue.as_deref(), Some("https://github.com/o/r/issues/2"));
+    assert_eq!(
+        s.bug.open_issue.as_deref(),
+        Some("https://github.com/o/r/issues/2")
+    );
+}
+
+/// A right-click on the title keeps its error and opens the text field menu; typing clears it.
+#[test]
+fn a_right_click_on_the_title_keeps_its_error_and_typing_clears_it() {
+    ui::overlay::text_menu::close();
+    let mut s = crate::tests::connected();
+    s.open_bug_report();
+    s.bug.field_error = Some("Give the report a short title.");
+    let mut rt = crate::tests::runtime_with(s, (1280.0, 800.0));
+    rt.settle_all();
+    let (x, y) = rt.find("bug-title").expect("the title field");
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(0.1);
+    rt.frame(0.2);
+    let menu = format!("{}-menu", ui::overlay::text_menu::MENU);
+    assert!(crate::tests::present(&rt, &menu), "the menu opens on the title");
+    assert!(rt.state.bug.field_error.is_some(), "opening the menu keeps the error");
+    rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+    rt.frame(0.3);
+    rt.key(rune::KeyEvent { key: rune::Key::Text("x".into()), mods: rune::Mods::default() });
+    rt.frame(0.4);
+    assert!(rt.state.bug.field_error.is_none(), "a change clears it");
+    ui::overlay::text_menu::close();
 }

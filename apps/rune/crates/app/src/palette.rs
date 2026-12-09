@@ -4,6 +4,7 @@
 //! a row's pin toggles it in the shared pinned list. Up and Down move the highlight, Return
 //! runs it, Escape or a press outside closes the palette.
 
+use ui::overlay::FieldMenu as _;
 use ui::overlay::ModalSurface;
 use model::settings::palette::{self, Category, ChatCard, Commands, Event, Heading, QuickChat, Row};
 use model::shortcuts::format_key_for_display;
@@ -415,20 +416,12 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, window: (f32, f32), lay
             s.palette_key(Some(step));
             true
         })
-        .on_edit(|s: &mut State| &mut s.palette.query);
-    let mut band = row()
-        .key("palette-band")
-        .w_full()
-        .h(49.0)
-        .px(12.0)
-        .items_center()
-        .gap(8.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
-        .child(icon(search, 16.0).color(c.foreground).opacity(0.5).a11y_hidden())
-        .child(field);
+        .on_edit_menu(|s: &mut State| &mut s.palette.query);
+    // `CommandInput`'s band: its hairline turns `focus-ring` while the field has focus.
+    let mut band = vec![icon(search, 16.0).color(c.foreground).opacity(0.5).a11y_hidden(), field];
     if phone {
         let x = theme::icons::named("X").expect("bundled icon");
-        band = band.child(
+        band.push(
             row()
                 .key("palette-close")
                 .role("button")
@@ -440,6 +433,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, window: (f32, f32), lay
                 .on_press(|s: &mut State| s.close(KEY)),
         );
     }
+    let band = ui::base::panel_styles::focus_band(t, "palette-band", 49.0, 12.0, band);
     let mut list = col().key("palette-list").role("listbox").label("Commands").w_full().px(4.0).py(4.0).items_stretch();
     if shown.is_empty() {
         list = list.child(row().key("empty").w_full().py(24.0).center().child(text("No commands found.").font(sans(14.0, 400.0, 20.0)).color(c.foreground)));

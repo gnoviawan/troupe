@@ -57,12 +57,14 @@ mod migrations;
 mod native_frame_rate;
 mod path_validation;
 // Console-window hiding + Windows kill-on-close Job Objects for spawned processes.
+mod chat_image;
 mod link_preview;
 mod process_util;
 mod project_icon;
 mod pty;
 mod remote;
 mod rune_handoff;
+mod secrets;
 mod secure_storage;
 // Opt-in `termul-server` self-update subsystem. The library module itself is
 // intentionally NOT feature-gated so its full test suite — including signature
@@ -2548,6 +2550,7 @@ pub fn run() {
             commands::acp_history_get,
             commands::acp_history_save,
             commands::acp_history_get_tail,
+            commands::acp_history_get_before,
             commands::acp_history_delete,
             commands::acp_history_flush,
             commands::acp_history_mark_legacy_import_complete,

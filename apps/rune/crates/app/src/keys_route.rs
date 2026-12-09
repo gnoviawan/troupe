@@ -48,11 +48,13 @@ impl State {
     }
 
     /// `browserZoomTarget`: the active Browser tab while the workspace shows (no SSH
-    /// workspace, no agent launcher) and focus is not in an editor.
-    fn browser_zoom_target(&self, focused: Option<&str>) -> Option<String> {
+    /// workspace, no agent launcher) and focus is neither in an editor nor in a text field
+    /// (React's `isInInput`), where the zoom keys zoom the whole UI instead.
+    fn browser_zoom_target(&self, tx: &Tx) -> Option<String> {
         if self.ssh.model.workspace_open
             || self.workspace.tree().agent_launcher_pane_id.is_some()
-            || focused.is_some_and(|k| k.starts_with("editor-"))
+            || tx.text_focused()
+            || tx.focused().is_some_and(|k| k.starts_with("editor-"))
         {
             return None;
         }
@@ -64,7 +66,7 @@ impl State {
 
     /// Zoom in, out or reset: the active Browser tab's page zoom, else the whole UI's.
     pub(crate) fn zoom_shortcut(&mut self, id: &str, tx: &Tx) {
-        if let Some(tab) = self.browser_zoom_target(tx.focused()) {
+        if let Some(tab) = self.browser_zoom_target(tx) {
             log::info!("[keys] {id} zooms the browser page");
             match id {
                 "zoomIn" => self.browser_step_zoom(&tab, true),

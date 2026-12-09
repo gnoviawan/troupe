@@ -35,6 +35,13 @@ pub(crate) struct SelectorCtx {
     pub cwd: String,
     /// A pick the armed switch holds, over the target's advertised current values.
     pub pending: Option<Value>,
+    /// Option picks not yet the agent's, by option id, in their wire form: a live chat's set
+    /// still on its way, or the launcher's or an armed switch's held `configValues`. Read only
+    /// through [`SelectorCtx::effective_value`].
+    pub picks: serde_json::Map<String, Value>,
+    /// `picks` are a live chat's sets still on their way (`useOptimisticSelect`), not values
+    /// the selector is handed: favorites read past them ([`SelectorCtx::live_values`]).
+    pub picks_unacked: bool,
 }
 
 /// A catalog as the `model`-category option the panel lists (`modelOption`).
@@ -60,8 +67,9 @@ impl SelectorCtx {
         self.armed.as_deref().or(self.current.as_deref())
     }
 
+    /// The option controls, each option carrying the value it shows ([`Self::shown_option`]).
     pub fn controls(&self) -> sel::ComposerOptionControls {
-        sel::composer_option_controls(self.models.as_ref(), self.modes.as_ref(), &self.options)
+        sel::composer_option_controls(self.models.as_ref(), self.modes.as_ref(), &self.shown_options())
     }
 
     /// The model list of the agent the next send runs on, with the armed pick as current.
@@ -73,19 +81,57 @@ impl SelectorCtx {
         Some(catalog)
     }
 
-    /// The current value of each option, with the armed pick's values over them.
-    pub fn live_values(&self) -> BTreeMap<String, String> {
-        let mut values = sel::live_option_values(&self.options);
-        if let Some(picked) = self.pending.as_ref().and_then(|p| p.get("configValues")).and_then(Value::as_object) {
-            for (k, v) in picked {
-                if let Some(v) = v.as_str() {
-                    values.insert(k.clone(), v.to_owned());
-                } else if let Some(b) = v.as_bool() {
-                    values.insert(k.clone(), b.to_string());
-                }
-            }
+    /// The value `option` shows (`useOptimisticSelect`'s `displayValue`): the pick not yet the
+    /// agent's, else the agent's own current value. The one source of an option's value: the
+    /// selected mark, Edit's and the footer's labels, the phone sheet, a toggle's next value
+    /// and the same-value skip all read it, for every category (Thinking, Context, Fast mode,
+    /// mode and the footer's choices).
+    pub fn effective_value(&self, option: &Value) -> Option<String> {
+        let id = option.get("id").and_then(Value::as_str)?;
+        match self.picks.get(id) {
+            Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
+            Some(Value::Bool(b)) => Some(b.to_string()),
+            _ => sel::stored_config_value(option),
         }
-        values
+    }
+
+    /// `option` with its [`Self::effective_value`] as its current value, in the agent's type.
+    pub fn shown_option(&self, option: &Value) -> Value {
+        let mut shown = option.clone();
+        if let Some(wire) = self.effective_value(option).and_then(|v| sel::wire_config_value(option, &v)) {
+            shown["currentValue"] = wire;
+        }
+        shown
+    }
+
+    /// Every option as it shows.
+    pub fn shown_options(&self) -> Vec<Value> {
+        self.options.iter().map(|o| self.shown_option(o)).collect()
+    }
+
+    /// The option `id` names.
+    pub fn option(&self, id: &str) -> Option<&Value> {
+        self.options.iter().find(|o| o.get("id").and_then(Value::as_str) == Some(id))
+    }
+
+    /// Every option's [`Self::effective_value`], by id.
+    pub fn effective_values(&self) -> BTreeMap<String, String> {
+        self.options
+            .iter()
+            .filter_map(|o| Some((o.get("id")?.as_str()?.to_owned(), self.effective_value(o)?)))
+            .collect()
+    }
+
+    /// `liveOptionValues` over the selector's option props: the model-scoped ones (not `model`
+    /// or `mode` category), as a favorite's options snapshot keys them. A live chat's sets on
+    /// their way are not in them (React holds those inside `useOptimisticSelect`), so a
+    /// favorite's selected mark and its star key keep the agent's confirmed values; the
+    /// launcher's and an armed switch's held picks are (`overlayPendingLauncherOptions`).
+    pub fn live_values(&self) -> BTreeMap<String, String> {
+        if self.picks_unacked {
+            return sel::live_option_values(&self.options);
+        }
+        sel::live_option_values(&self.shown_options())
     }
 }
 
@@ -134,10 +180,24 @@ impl State {
                     (None, Some(cfg)) => self.cached_options(cfg),
                     _ => (rest("configOptions").map(|v| text(&v)).unwrap_or_default(), rest("models")),
                 };
+                // A pick on its way to the agent shows at once (`useOptimisticSelect`); an armed
+                // switch shows the picks it holds for its target.
+                let picks = match &armed {
+                    Some(_) => config_values(pending.as_ref()),
+                    None => self
+                        .composer
+                        .selector
+                        .optimistic
+                        .iter()
+                        .filter(|((sid, _), _)| sid == id)
+                        .map(|((_, oid), (v, _))| (oid.clone(), v.clone()))
+                        .collect(),
+                };
                 SelectorCtx {
                     configs,
                     entries,
                     current: self.chat_config_id(id),
+                    picks_unacked: armed.is_none(),
                     armed,
                     options,
                     models,
@@ -146,11 +206,13 @@ impl State {
                     is_draft: false,
                     cwd,
                     pending,
+                    picks,
                 }
             }
             Host::Launcher(_) => {
                 let current = self.shown_agent_id(host);
                 let (options, models) = current.as_deref().map(|c| self.known_options(c, &cwd)).unwrap_or_default();
+                let pending = self.composer.selector.launcher_picks.get(host).map(|(_, p)| p.clone());
                 SelectorCtx {
                     configs,
                     entries,
@@ -162,7 +224,9 @@ impl State {
                     live: None,
                     is_draft: true,
                     cwd,
-                    pending: self.composer.selector.launcher_picks.get(host).map(|(_, p)| p.clone()),
+                    picks: config_values(pending.as_ref()),
+                    picks_unacked: false,
+                    pending,
                 }
             }
         }
@@ -344,15 +408,13 @@ impl State {
         let touch = place == Place::Phone;
         let ctx = self.selector_ctx(host);
         let projection = self.selector_projection(host, &ctx, touch);
-        let controls = ctx.controls();
         let catalog = ctx.catalog();
-        let live_values = ctx.live_values();
         let model_value = catalog.as_ref().and_then(|c| c.current_value.clone());
         let model_name = catalog
             .as_ref()
             .and_then(|c| c.options.iter().find(|m| Some(&m.value) == model_value.as_ref()))
             .map(|m| m.name.clone());
-        let (edit_sections, rest_sections) = option_sections(&controls, &live_values);
+        let (edit_sections, rest_sections) = option_sections(&ctx);
         let effort_name = sel::thinking_label(&edit_sections);
         let name_of = |cid: Option<&str>| -> Option<String> {
             let cid = cid?;
@@ -427,7 +489,8 @@ impl State {
             empty_chat,
             turn_busy,
             current_agent_name: agent_name.unwrap_or_else(|| "The agent".to_owned()),
-            phone_sheet: place == Place::Phone && matches!(host, Host::Chat(_)),
+            // `AgentModelSelector` on a phone: the chat's and the launcher's pill open the sheet.
+            phone_sheet: place == Place::Phone,
             agent_icons: Some(&self.agent_icons),
             chip_icon: crate::agent_icons::shown_data(self, host),
             projection,
@@ -436,24 +499,15 @@ impl State {
 }
 
 /// `SelectorFooter`'s two groups: the active model's Thinking, Context and Fast mode (its Edit
-/// flyout), and the remaining session options.
-pub(crate) fn option_sections(
-    controls: &sel::ComposerOptionControls,
-    live: &BTreeMap<String, String>,
-) -> (Vec<ChoiceSection>, Vec<ChoiceSection>) {
+/// flyout), and the remaining session options, each showing its [`SelectorCtx::effective_value`].
+pub(crate) fn option_sections(ctx: &SelectorCtx) -> (Vec<ChoiceSection>, Vec<ChoiceSection>) {
     let rejected = |_: &str, _: &str| false;
+    let controls = ctx.controls();
     let mut generic = controls.model_config.clone();
     generic.extend(controls.generic_options.iter().cloned());
     let (context, rest) = sel::split_context_option(&generic);
-    let effort = controls
-        .thought_level
-        .as_ref()
-        .and_then(|t| t.get("id").and_then(Value::as_str))
-        .and_then(|id| live.get(id).cloned());
-    // A pending Fast mode pick wins over the advertised value, as the Thinking control reads it.
-    let fast_value = controls.fast_mode.as_ref().and_then(|f| {
-        f.get("id").and_then(Value::as_str).and_then(|id| live.get(id).cloned()).or_else(|| sel::stored_config_value(f))
-    });
+    let effort = controls.thought_level.as_ref().and_then(sel::stored_config_value);
+    let fast_value = controls.fast_mode.as_ref().and_then(sel::stored_config_value);
     let fast_on = controls.fast_mode.as_ref().is_some_and(|f| sel::is_fast_mode_enabled(f, fast_value.as_deref()));
     let has_toggle =
         controls.fast_mode.as_ref().is_some_and(|f| sel::opposite_fast_mode_value(f, fast_value.as_deref()).is_some());
@@ -467,6 +521,11 @@ pub(crate) fn option_sections(
         &rejected,
     );
     (edit, sel::rest_sections(&rest, &rejected))
+}
+
+/// The `configValues` a held pick carries.
+fn config_values(pending: Option<&Value>) -> serde_json::Map<String, Value> {
+    pending.and_then(|p| p.get("configValues")).and_then(Value::as_object).cloned().unwrap_or_default()
 }
 
 fn project(inputs: &PanelInputs<'_>) -> PanelProjection {

@@ -33,6 +33,7 @@ import {
   RailChatRow,
   RailChatRowFrame,
   RailChatRowMore,
+  RailChatRowPopout,
   RailChatStatusDot,
   RailChatTitle,
   RailChatTooltip,
@@ -79,7 +80,8 @@ interface RailProjectChatRowProps extends React.ComponentPropsWithoutRef<'button
  * collapsed Rail the trail gives way to a status dot on the icon; the status
  * stays in the accessible name. Drag the row onto a pane edge to split, or
  * into a pane to open the chat there. Right-click, Shift+F10 or the "…"
- * button (shown on hover, in place of the trail) opens the chat row menu.
+ * button (shown on hover, in place of the trail) opens the chat row menu; the
+ * pop out button beside it opens the chat in a window of its own (#2476).
  */
 function RailProjectChatRow({
   card,
@@ -178,6 +180,11 @@ function RailProjectChatRow({
             )}
           </RailChatRow>
         </RailChatTooltip>
+        <RailChatRowPopout
+          sessionId={entry.id}
+          title={entry.title}
+          source="rail-project-chat-row"
+        />
         <RailChatRowMore
           aria-label={`More actions for ${entry.title}`}
           onClick={(event) => openContextMenuFrom(event.currentTarget)}

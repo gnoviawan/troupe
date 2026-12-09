@@ -3,6 +3,7 @@
 //! the filters (`GithubFilters.tsx`) and the list. The same body fills the phone's GitHub sheet.
 //! The multi-select picker (`GithubPicker.tsx`) lives here too; the item tab opens it as well.
 
+use ui::overlay::FieldMenu as _;
 use model::github::{
     AuthStatus, FilterPatch, KindFilter, LabelMode, ListFilter, RepoResolution, RepoSlot, Sort, StateFilter, Status,
     TokenSource,
@@ -326,7 +327,7 @@ fn filters(s: &State, t: &'static Tokens, cwd: &str, filter: &ListFilter, refres
         .h(if touch { 44.0 } else { 32.0 })
         .py(if touch { 10.0 } else { 8.0 })
         .pl(32.0)
-        .on_edit(|s: &mut State| {
+        .on_edit_menu(|s: &mut State| {
             s.github_search_edited();
             &mut s.github.search
         })
@@ -575,7 +576,7 @@ fn picker_body(s: &State, t: &'static Tokens, touch: bool) -> El {
                 .w_full()
                 .h(if touch { 44.0 } else { 32.0 })
                 .autofocus()
-                .on_edit(picker_query),
+                .on_edit_menu(picker_query),
         ),
     );
     if let PickerFor::LabelFilter(_) = picker.of {
@@ -747,11 +748,11 @@ fn create_form(s: &State, t: &'static Tokens, touch: bool) -> El {
         form = form.child(text("New label").font(sans(12.0, 500.0, 16.0)).color(c.foreground));
     }
     form.child(col().w_full().gap(4.0).child(caption("Name")).child(
-        ui::base::panel_styles::panel_field(t, name, "Name", touch).key("github-create-name").w_full().h(field_h).on_edit(create_name),
+        ui::base::panel_styles::panel_field(t, name, "Name", touch).key("github-create-name").w_full().h(field_h).on_edit_menu(create_name),
     ))
     .child(col().w_full().gap(6.0).child(caption("Colour")).child(swatches))
     .child(col().w_full().gap(4.0).child(caption("Description (optional)")).child(
-        ui::base::panel_styles::panel_field(t, description, "Description (optional)", touch).key("github-create-description").w_full().h(field_h).on_edit(create_description),
+        ui::base::panel_styles::panel_field(t, description, "Description (optional)", touch).key("github-create-description").w_full().h(field_h).on_edit_menu(create_description),
     ))
     .child(row().gap(8.0).items_center().child(caption("Preview")).child(ui::github::label_chip(t, &preview, true)))
     .child(row().w_full().justify_end().gap(8.0).child(back).child(create))

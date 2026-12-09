@@ -301,6 +301,7 @@ export const WS_COMMAND_CLASSES: Readonly<
   recover_session_snapshot: ['read', null],
   get_session_cursor: ['read', null],
   get_session_payload_tail: ['read', null],
+  get_session_payload_before: ['read', null],
   list_acp_catalog: ['read', null],
   set_catalog_opt_in: ['idempotent', null],
   fetch_acp_registry_snapshot: ['read', null],

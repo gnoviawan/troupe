@@ -6,12 +6,18 @@ patch series on top of that rev.
 
 | Patch | What it changes | Upstream issue |
 |---|---|---|
-| `0001-web-a11y-menu-tooltip-combobox-roles.patch` | The web mirror gives menus and tooltips their ARIA role and container, and mirrors a combobox trigger as `role="combobox"` with its name | Drafted, not filed |
+| `0001-web-a11y-tooltip-role.patch` | The web mirror gives tooltips their ARIA role and container. Upstream has since absorbed the rest of the original patch (menu containers and the combobox role and name) | Drafted, not filed |
 | `0002-web-a11y-terminal-grid-rows.patch` | The web mirror reads a `grid` (a terminal screen) as one text line per non-blank row, as the native tree's text runs | Drafted below, not filed |
 | `0003-text-input-centres-a-single-line.patch` | A single-line text field taller than its line centres the line, as a web `<input>` does, instead of drawing it at the top of its box | Drafted below, not filed |
 
-Cargo still builds the pinned rev until a fork carries the series: CI checks that the
-series applies, and local runs use it through a `[patch]` of the scratch clone.
+The former `0004-web-a11y-text-field-name.patch` was dropped at `067b993`: upstream now mirrors
+text fields itself (`runtime/web/a11y/tree.rs`), with the field's label as its name, its hint as
+`aria-placeholder`, and no value for a secret field. One difference remains: with no label,
+upstream names a field from its placeholder.
+
+CI checks that the series applies. The web bundle (`scripts/rune/web-bundle.sh`) compiles
+the pinned rev without the series. A fork can carry the whole series through a `[patch]` of the
+scratch clone.
 
 ## Rules
 
@@ -40,20 +46,18 @@ does nothing and passes.
 
 ### 0002: the web mirror drops a terminal grid's text
 
-At `9d4b463`, `runtime/web/a11y.rs` `web_a11y_items` has no case for an element with
+At `067b993`, `runtime/web/a11y/tree.rs` `web_a11y_items` has no case for an element with
 `vis.grid`. A `grid` has no `TextSpec` of its own, so the mirror emits nothing for it: a
 terminal's screen never reaches a screen reader or the browser's Find on the web, while the
 native tree reads each row as a `TextRun` (`a11y/text.rs` `a11y_grid_rows`). Repro: a
 `grid(20, 8.0, 19.0, rows)` with rows `"$ ls"` and `"hello  world"`; `web_a11y_items()` is
 empty. Suggested fix, which Troupe carries as a patch: mirror each non-blank row the grid shows
 as a `text` item at its row's rect in the row's font (`GridRow::reading` gives the text), with
-the test `mirrors_a_terminal_grids_rows_as_lines_of_text`. Rune sources such as `a11y.rs` are
-CRLF, so `scripts/rune/apply-patches.mjs` runs `git am --keep-cr` and this folder's
-`.gitattributes` keeps patches byte for byte.
+the test `mirrors_a_terminal_grids_rows_as_lines_of_text`.
 
 ### 0003: a single-line text field draws its line at the top of its box
 
-At `9d4b463`, a `text_input(...).single_line()` with a fixed height taller than its line draws
+At `067b993`, a `text_input(...).single_line()` with a fixed height taller than its line draws
 the line at the top of its content box. `Measurement::place` (`runtime/anchor.rs`) copies the
 padding-plus-border insets from layout, and the caret (`selection/caret.rs`), selection, hit
 testing and paint all place the line at `top + inset[1]`. A web `<input>` centres its line, so
@@ -65,6 +69,3 @@ half to `inset[1]` and half to `inset[3]`. A field whose line fills its box and 
 field (a textarea fills from the top) keep their insets. Tests:
 `runtime/single_line_centre_tests.rs` (`a_tall_single_line_field_centres_its_line`,
 `a_single_line_field_its_line_fills_is_unchanged`, `a_multi_line_field_keeps_its_line_at_the_top`).
-At the pinned rev, `cargo test -p rune --lib runtime::` (skipping the GPU-backed render, pixel-snap
-and paint-build tests, which crash without a GPU) passes 910 tests with the patch and 907 without
-it, and no test fails in either run.

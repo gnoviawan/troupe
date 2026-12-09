@@ -84,6 +84,7 @@ pub fn route_hash(route: &Route) -> String {
         Route::Workspace => "#/".to_owned(),
         Route::Snapshots => "#/snapshots".to_owned(),
         Route::NotFound(path) => format!("#{path}"),
+        Route::ThreadWindow(id) => model::thread_window::hash_of(id),
     }
 }
 
@@ -346,6 +347,7 @@ fn route_kind(route: &Route, chat: bool) -> &'static str {
         Route::Workspace => "the workspace",
         Route::Snapshots => "snapshots",
         Route::NotFound(_) => "an unknown route",
+        Route::ThreadWindow(_) => "a thread window",
     }
 }
 

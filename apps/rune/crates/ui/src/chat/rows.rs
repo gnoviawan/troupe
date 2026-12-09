@@ -96,7 +96,7 @@ fn actions<S: 'static>(ctx: &Ctx<S>, id: &str, text: String, second: Second, pin
             IconActionButton::new(&i::EDIT, "Edit")
                 .size(size)
                 .build(t)
-                .on_press_tx(move |s: &mut S, tx: &mut rune::Tx| (lenses.edit_message)(s, &session, typed.clone(), tx)),
+                .on_press(move |s: &mut S, tx: &mut rune::Tx| (lenses.edit_message)(s, &session, typed.clone(), tx)),
         ),
         Second::Retry => buttons.push(
             IconActionButton::new(&i::ROTATE_CCW, "Retry")
@@ -165,7 +165,8 @@ fn select_hint<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, has_actions: bool) -> 
 fn media<S: 'static>(ctx: &Ctx<S>, id: &str, blocks: &[serde_json::Value]) -> Option<El> {
     let items = model::chat_media::attachments(blocks);
     let open = ctx.hooks.chat_media.as_ref().map(|m| &m.open);
-    super::attachments::media_blocks(ctx.t, &format!("media-{id}"), &items, Some(&ctx.hooks.images), open)
+    let clips = ctx.hooks.chat_media.as_ref().and_then(|media| media.clips.as_ref());
+    super::attachments::media_blocks(ctx.t, &format!("media-{id}"), &items, Some(&ctx.hooks.images), open, clips)
 }
 
 /// The user's turn: its attachments, then a tinted bubble at the end of the row,
@@ -262,7 +263,7 @@ fn user_inline<S>(t: &theme::Tokens, display: &str, hooks: &crate::markdown::Hoo
 #[allow(clippy::too_many_arguments)]
 fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, m: &model::acp::types::ChatMessage, words: &str, copy: &str, streaming: bool, tail: bool, pinned: bool, retry: bool) -> El {
     let id = m.id.as_str();
-    let prose = markdown::prose(ctx.t, &format!("md-{id}"), words, streaming, &ctx.hooks);
+    let prose = markdown::prose(ctx.t, &format!("md-{id}"), words, streaming, &ctx.hooks.for_message(id));
     let mut content = col().key(message_key(id)).w_full().min_w(0.0).gap(4.0).child(prose);
     if let Some(media) = media(ctx, id, &m.blocks) {
         content = content.child(media);
@@ -329,7 +330,7 @@ fn activity<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, a: &Activity) -> El {
         header = header.child(text("· needs attention").font(sans(12.0, 400.0, 16.0)).color(ink));
     }
     let (reader_mut, row_key, toggled) = (ctx.lenses.reader_mut, key.to_owned(), a.clone());
-    let header = header.on_press_tx(move |s: &mut S, tx: &mut rune::Tx| {
+    let header = header.on_press(move |s: &mut S, tx: &mut rune::Tx| {
         reader_mut(s).toggle(&row_key, &toggled);
         turn::glide(tx, crate::base::shimmer_text::reduced_motion());
     });
@@ -533,7 +534,7 @@ fn work_run<S: 'static>(ctx: &Ctx<S>, s: &S, items: &[&Item], live: bool) -> El 
         trigger = trigger.child(super::diff::stat(t, added, removed, false, sans(crate::type_::MICRO, 400.0, 18.0)));
     }
     let (reader, toggled) = (ctx.lenses.reader_mut, key.clone());
-    let trigger = trigger.on_press_tx(move |s: &mut S, tx: &mut rune::Tx| {
+    let trigger = trigger.on_press(move |s: &mut S, tx: &mut rune::Tx| {
         reader(s).toggle_tool(&toggled);
         turn::glide(tx, crate::base::shimmer_text::reduced_motion());
     });
@@ -598,7 +599,7 @@ fn step<S: 'static>(ctx: &Ctx<S>, s: &S, item: &Item, active: bool, live_tail: b
         Item::Message(i) => {
             let Some(m) = messages.get(*i) else { return el() };
             scan_message(ctx, m);
-            markdown::prose(t, &format!("md-{}", m.id), &message_text(m), active && m.streaming, &ctx.hooks)
+            markdown::prose(t, &format!("md-{}", m.id), &message_text(m), active && m.streaming, &ctx.hooks.for_message(&m.id))
         }
         Item::Switch(_) => el(),
     }
@@ -632,6 +633,7 @@ pub(super) fn tool_card<S: 'static>(ctx: &Ctx<S>, s: &S, tool: &model::acp::type
     let background = commands.iter().find(|c| c.tool_call_id == id);
     let mcp_server = super::tool_names::external_mcp_server(tool);
     let mcp_image = mcp_server.as_deref().and_then(|name| (ctx.hooks.mcp_icon)(name));
+    let clips = ctx.hooks.chat_media.as_ref().and_then(|media| media.clips.as_ref());
     let shown = tool_call::Shown {
         open: reader.is_tool_open(&key),
         expanded: &expanded,
@@ -641,6 +643,7 @@ pub(super) fn tool_card<S: 'static>(ctx: &Ctx<S>, s: &S, tool: &model::acp::type
         images: Some(&ctx.hooks.images),
         mcp_server,
         mcp_image,
+        clips,
     };
     tool_call::card(ctx.t, &key, tool, shown, actions)
 }

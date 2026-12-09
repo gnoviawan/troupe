@@ -1,7 +1,7 @@
 use model::editor::{Draft, Effect, Event, Read, sha256_hex};
 use rune::{Ime, Key, KeyEvent, Mods};
 
-use super::{Editors, Outcome};
+use super::{EditorSlot, Editors, Outcome};
 
 const PATH: &str = "/p/main.rs";
 
@@ -164,4 +164,35 @@ fn a_line_asked_for_before_the_file_loads_takes_the_caret_once_it_does() {
     let mut ready = loaded("x\ny\n", None, 1.0);
     ready.reveal_line(PATH, 2);
     assert_eq!(ready.docs.docs[PATH].editor.line_col(), (2, 1), "a loaded file moves at once");
+}
+
+#[test]
+fn the_close_slot_names_saving_reloading_and_the_saved_check() {
+    let mut fresh = Editors::default();
+    fresh.open(PATH, None);
+    assert_eq!(fresh.editor_slot(PATH), EditorSlot::Idle, "the first read is not a reload");
+    let mut e = loaded("fn a() {}\n", None, 1.0);
+    e.now = 5_000.0;
+    e.step(Event::Reload { path: PATH.into() });
+    assert_eq!(e.editor_slot(PATH), EditorSlot::Reloading);
+    e.step(Event::Loaded {
+        path: PATH.into(),
+        result: Ok(Read { content: "fn a() {}\n".into(), modified_at: 2.0, content_hash: Some(sha256_hex("fn a() {}\n")) }),
+    });
+    assert_eq!(e.editor_slot(PATH), EditorSlot::Idle);
+    e.step(Event::Save { path: PATH.into() });
+    assert_eq!(e.editor_slot(PATH), EditorSlot::Idle, "a clean file does not flash saved");
+    e.key(PATH, &key(Key::End, Mods::default()));
+    e.key(PATH, &key(Key::Text("!".into()), Mods::default()));
+    e.effects.clear();
+    e.step(Event::Save { path: PATH.into() });
+    assert_eq!(e.editor_slot(PATH), EditorSlot::Saving);
+    let content = e.docs.docs[PATH].editor.text();
+    e.step(Event::Written { path: PATH.into(), content, result: Ok(()) });
+    assert_eq!(e.editor_slot(PATH), EditorSlot::Saved);
+    e.now = 6_400.0;
+    assert!(!e.expire_saved_flash(), "100 ms short of 1500");
+    e.now = 6_500.0;
+    assert!(e.expire_saved_flash());
+    assert_eq!(e.editor_slot(PATH), EditorSlot::Idle);
 }

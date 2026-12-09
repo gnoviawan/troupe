@@ -53,6 +53,7 @@ fn view(s: &S, cx: &mut Cx<S>) -> El {
             glyph: &|_| None,
             chat_tab: &|_| super::ChatTab::default(),
             editor_busy: &|_| false,
+            editor_slot: &|_| crate::editor::EditorSlot::Idle,
             terminal_closing: &|_| false,
             reload_blocked: &|_| None,
             dark: true,

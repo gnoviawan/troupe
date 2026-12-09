@@ -356,7 +356,7 @@ fn result_block(t: &Tokens, words: &str, lang: Option<&str>) -> El {
     let c = &t.colors;
     let mut body = text(words.to_owned()).font(mono(12.0, 400.0, 19.5)).color(c.foreground.alpha(0.9)).wrap();
     if let Some(lang) = lang {
-        let highlights = crate::markdown::recut(words, rune_kit::syntax::builtin(Some(lang), words));
+        let highlights = crate::markdown::recut(words, rune_kit::syntax::Highlighter::builtin().highlight(Some(lang), words).to_vec());
         body = body.spans(crate::markdown::syntax_theme(t).spans(&highlights, 0));
     }
     col()
@@ -399,6 +399,7 @@ fn plain_text(t: &Tokens, words: &str) -> El {
 struct Media<'a, S> {
     images: Option<&'a crate::markdown::Images>,
     open: Option<&'a super::attachments::OnImageOpen<S>>,
+    clips: Option<&'a super::playable::Clips<S>>,
 }
 
 // By hand: a derive would ask `S: Copy`, but only references are copied.
@@ -434,7 +435,7 @@ fn item<S: 'static>(t: &'static Tokens, key: &str, it: &Value, lang: Option<&str
                 // card or embedded text.
                 _ => {
                     let items = model::chat_media::attachments(std::slice::from_ref(block));
-                    super::attachments::media_blocks(t, key, &items, media.images, media.open)
+                    super::attachments::media_blocks(t, key, &items, media.images, media.open, media.clips)
                 }
             }
         }
@@ -473,7 +474,7 @@ pub struct Actions<S> {
 
 /// What the reader set on this card (its result open, and which diffs show in full) and what
 /// the chat knows beside the call.
-pub struct Shown<'a> {
+pub struct Shown<'a, S> {
     pub open: bool,
     pub expanded: &'a dyn Fn(usize) -> bool,
     /// Arrival to the settle the view saw (`endedAt - timestamp`); None for a call loaded settled.
@@ -488,10 +489,12 @@ pub struct Shown<'a> {
     pub mcp_server: Option<String>,
     /// That server's resolved icon, when the host has one and it has decoded.
     pub mcp_image: Option<rune::Image>,
+    /// Inline video and audio in a tool result.
+    pub clips: Option<&'a super::playable::Clips<S>>,
 }
 
 /// The card for `tool` keyed `key`.
-pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Shown, actions: Actions<S>) -> El {
+pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Shown<S>, actions: Actions<S>) -> El {
     let c = &t.colors;
     let items = content(tool);
     let has_diff = items.iter().any(is_diff);
@@ -576,7 +579,7 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
         }
     }
     if has_detail {
-        line = line.key(format!("{key}-toggle")).role("button").label(name).focusable(true).on_press_tx(move |s: &mut S, tx: &mut rune::Tx| {
+        line = line.key(format!("{key}-toggle")).role("button").label(name).focusable(true).on_press(move |s: &mut S, tx: &mut rune::Tx| {
             (actions.toggle)(s);
             // `CollapseExpandMotion motion="chat"`: the result opens and shuts on the 250 ms tween.
             super::turn::glide(tx, crate::base::shimmer_text::reduced_motion());
@@ -611,7 +614,7 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
     }
     if has_detail && shown.open {
         let blocks: Vec<El> = if !detail_items.is_empty() {
-            let media = Media { images: shown.images, open: actions.open_image.as_ref() };
+            let media = Media { images: shown.images, open: actions.open_image.as_ref(), clips: shown.clips };
             detail_items.iter().enumerate().filter_map(|(n, it)| item(t, &format!("{key}-item{n}"), it, lang, json, (terminal_output, exit), media)).collect()
         } else if !result.is_empty() {
             let pretty = if json && lang.is_none() { pretty_json(&result) } else { None };

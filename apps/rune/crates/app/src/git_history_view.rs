@@ -2,6 +2,7 @@
 //! History tab (`GitHistoryView` with its toolbar, scope and author menus, commit table and
 //! detail pane), and the commit diff tab (`CommitDiffTab`).
 
+use ui::overlay::FieldMenu as _;
 use model::git::graph::{self, DESKTOP_GEOMETRY, Geometry, GraphLayout};
 use model::workspace::Tab;
 use rune::{Color, El, LineCap, Path, Shape, canvas, col, el, icon, row, text};
@@ -411,11 +412,10 @@ fn toolbar(s: &State, t: &'static Tokens, tab_id: &str, cwd: &str, count: String
         .item(MenuItem::new("Current branch").checked(scope == Scope::Head).on_select(move |s: &mut State| s.set_history_scope(&head_cwd, Scope::Head)))
         .build(t, layer, scope_trigger);
     let (edit_cwd, key_cwd, key_tab) = (cwd.to_owned(), cwd.to_owned(), tab_id.to_owned());
-    let filter = ui::base::panel_styles::panel_field(t, &s.history_filters(cwd).query, "Filter by message, author or hash", false)
+    let filter = ui::base::panel_styles::panel_field_h(t, &s.history_filters(cwd).query, "Filter by message, author or hash", false, 28.0)
         .key(FILTER)
         .w(260.0)
-        .h(28.0)
-        .on_edit(move |s: &mut State| &mut s.history.filters.entry(edit_cwd.clone()).or_default().query)
+        .on_edit_menu(move |s: &mut State| &mut s.history.filters.entry(edit_cwd.clone()).or_default().query)
         .on_input_key(move |s: &mut State, key, tx| s.history_filter_key(&key_cwd, &key_tab, key, tx));
     let mut authors: Vec<String> = match s.history.log.get(cwd) {
         Some(Read::Ready(commits)) => commits.iter().map(|c| c.author.clone()).collect(),
@@ -499,7 +499,7 @@ fn detail_pane(s: &State, t: &'static Tokens, cwd: &str, commit: &Commit) -> El 
         .icon(glyph("Copy"))
         .build(t)
         .key("git-copy-hash")
-        .on_press_tx(move |s: &mut State, tx| s.history_copy_hash(&copy_hash, tx));
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| s.history_copy_hash(&copy_hash, tx));
     let open = Button::new("Open diff")
         .variant(ButtonVariant::Secondary)
         .size(ButtonSize::Sm)
@@ -587,7 +587,7 @@ fn hash_row(t: &Tokens, commit: &Commit, hash: El) -> El {
     let copy = ui::base::panel_styles::quiet_icon_button(t, glyph("Copy"), "Copy full hash", 24.0, 12.0)
         .key("git-copy-full-hash")
         .help("Copy full hash")
-        .on_press_tx(move |s: &mut State, tx| s.history_copy_hash(&full, tx));
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| s.history_copy_hash(&full, tx));
     row().w_full().gap(6.0).items_center().child(hash.min_w(0.0)).child(copy)
 }
 
@@ -614,7 +614,7 @@ fn parents_row(t: &Tokens, cwd: &str, commit: &Commit) -> El {
                 .focus_ring(2.0, 0.0, c.focus_ring)
                 .hover_group()
                 .child(text(parent[..parent.len().min(7)].to_owned()).font(mono(12.0, 400.0, 16.0)).color(c.foreground.alpha(0.8)).group_color(c.foreground))
-                .on_press_tx(move |s: &mut State, tx| s.history_pick_commit(&pick_cwd, &pick, tx)),
+                .on_press(move |s: &mut State, tx: &mut rune::Tx| s.history_pick_commit(&pick_cwd, &pick, tx)),
         );
     }
     r

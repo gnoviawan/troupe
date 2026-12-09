@@ -504,3 +504,139 @@ fn a_transfer_file_seen_twice_attaches_once_like_data_transfer_files() {
     ];
     assert_eq!(first_of_each(&keys), [0, 1, 3], "the repeat drops; a different modification time stays");
 }
+
+#[test]
+fn a_drop_on_the_composer_keeps_an_image_and_text_and_refuses_the_rest() {
+    let dir = Scratch::new("drop-mix");
+    let (mut s, host) = chat(true, true);
+    let shot = dir.file("shot.png", &png(32));
+    let notes = dir.file("notes.md", b"# hi");
+    let pdf = dir.file("brief.pdf", b"%PDF-1.4");
+    let big = dir.0.join("big.png");
+    std::fs::File::create(&big).unwrap().set_len((attach::MAX_IMAGE_BYTES + 1) as u64).unwrap();
+    s.composer_attachment(&host, AttachAct::Drop(vec![shot, notes, pdf, big, dir.0.clone()]));
+    let kinds: Vec<_> = staged(&s, &host)
+        .iter()
+        .map(|a| match a {
+            Attachment::Image { .. } => "image",
+            Attachment::FileEmbed { text, .. } => {
+                assert_eq!(text, "# hi");
+                "embed"
+            }
+            Attachment::FileRef { .. } => "ref",
+        })
+        .collect();
+    assert_eq!(kinds, ["image", "embed"]);
+    assert_eq!(toasts(&s), [TOO_LARGE, UNSUPPORTED]);
+}
+
+#[test]
+fn a_large_dropped_image_is_not_read_on_the_calling_thread() {
+    let dir = Scratch::new("drop-bg");
+    let (mut s, host) = chat(true, true);
+    s.waker = Some(std::sync::Arc::new(|| {}));
+    let big = dir.file("big.png", &png(super::BACKGROUND_READ + 8));
+    s.attach_dropped(&host, &[big]);
+    assert!(staged(&s, &host).is_empty(), "the drop returns before the read finishes");
+    let started = std::time::Instant::now();
+    while staged(&s, &host).is_empty() && started.elapsed() < std::time::Duration::from_secs(5) {
+        s.drain_attachments();
+        if staged(&s, &host).is_empty() {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+    let all = staged(&s, &host);
+    let [Attachment::Image { base64, .. }] = all.as_slice() else { panic!("an image: {all:?}") };
+    assert_eq!(attach::base64_bytes(base64), super::BACKGROUND_READ + 8);
+}
+
+#[test]
+fn the_web_hit_test_picks_the_composer_under_the_pointer() {
+    let chat = Host::Chat("chat-1".into());
+    let launcher = Host::Launcher("p-a".into());
+    let zones = [
+        super::DropZone { host: launcher.clone(), epoch: 1, rect: [0.0, 0.0, 400.0, 200.0] },
+        super::DropZone { host: chat.clone(), epoch: 2, rect: [100.0, 500.0, 600.0, 160.0] },
+    ];
+    assert_eq!(super::zone_at(&zones, 20.0, 20.0).map(|z| z.host.clone()), Some(launcher));
+    assert_eq!(super::zone_at(&zones, 200.0, 560.0).map(|z| z.epoch), Some(2));
+    assert!(super::zone_at(&zones, 900.0, 10.0).is_none(), "a drop outside every composer attaches nothing");
+}
+
+fn open_chat(size: (f32, f32)) -> rune::Runtime<State> {
+    let mut s = crate::tests::showing_alpha();
+    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.host = Some(crate::host::Host::quiet());
+    s.install_new_chat("chat-1", "agent-1");
+    s.chat.acp.agents.insert(
+        "agent-1".into(),
+        json!({ "capabilities": { "promptCapabilities": { "image": true, "embeddedContext": true } } }),
+    );
+    s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+    let mut rt = rune::Runtime::new(s, crate::view, size, rune::Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.frame(0.05);
+    rt
+}
+
+fn drop_on(rt: &mut rune::Runtime<State>, key: &str, paths: Vec<PathBuf>) {
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no {key}"));
+    rt.drag_files(paths.clone(), Some((x, y)));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    rt.drop_files(paths, Some((x, y)));
+    rt.frame(0.016);
+    rt.frame(0.016);
+}
+
+#[test]
+fn an_os_drop_on_the_chat_composer_shows_the_overlay_then_stages_the_file() {
+    let dir = Scratch::new("os-chat");
+    let notes = dir.file("notes.md", b"# hi");
+    let mut rt = open_chat((1280.0, 800.0));
+    let key = "composer-chat-chat-1-tray";
+    let (x, y) = rt.find(key).expect("the chat composer");
+    rt.drag_files(vec![notes.clone()], Some((x, y)));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(crate::tests::present(&rt, "composer-chat-chat-1-drop-overlay"), "Drop files to attach");
+    assert_eq!(rt.drop_hovered().as_deref(), Some(key));
+    rt.drop_files(vec![notes], Some((x, y)));
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(!crate::tests::present(&rt, "composer-chat-chat-1-drop-overlay"), "the overlay hides on the drop");
+    let host = Host::Chat("chat-1".into());
+    assert!(matches!(staged(&rt.state, &host).as_slice(), [Attachment::FileEmbed { .. }]));
+    rt.drop_files(vec![dir.file("other.md", b"x")], Some((4.0, 4.0)));
+    rt.frame(0.016);
+    assert_eq!(staged(&rt.state, &host).len(), 1, "a drop outside the composer attaches nothing");
+}
+
+#[test]
+fn an_os_drop_on_the_phone_composer_stages_the_file() {
+    let dir = Scratch::new("os-phone");
+    let notes = dir.file("notes.md", b"phone");
+    let mut rt = open_chat((390.0, 844.0));
+    drop_on(&mut rt, "composer-chat-chat-1-tray", vec![notes]);
+    let host = Host::Chat("chat-1".into());
+    assert!(matches!(staged(&rt.state, &host).as_slice(), [Attachment::FileEmbed { .. }]));
+}
+
+#[test]
+fn an_os_drop_on_the_launcher_stages_the_file_there() {
+    let dir = Scratch::new("os-launch");
+    let notes = dir.file("notes.md", b"launch");
+    let mut s = crate::tests::showing_alpha();
+    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.host = Some(crate::host::Host::quiet());
+    s.composer.picked_read = true;
+    let mut rt = rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.frame(0.05);
+    drop_on(&mut rt, "composer-launcher-p-a-tray", vec![notes]);
+    let host = Host::Launcher("p-a".into());
+    assert!(matches!(staged(&rt.state, &host).as_slice(), [Attachment::FileEmbed { .. }]), "the launcher takes the drop");
+    assert!(staged(&rt.state, &Host::Chat("chat-1".into())).is_empty());
+}

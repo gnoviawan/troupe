@@ -139,6 +139,33 @@ fn the_agents_subagent_start_call_folds_into_the_host_card_for_its_run() {
     assert_eq!(a.items, [Item::Tool(1), Item::Tool(2), Item::Tool(3), Item::Tool(4)]);
 }
 
+/// #2473: the host's card can be announced before the agent's call settles. A settled call
+/// still folds into it; a call still launching (its run id unknown) shows beside it.
+#[test]
+fn a_subagent_start_folds_into_a_card_that_arrived_first_and_a_launching_one_stays() {
+    let start = |status: &str| {
+        let mut call = tool("start-a", 3.0, 3_000.0, status);
+        call.insert("title".into(), json!("mcp__troupe__subagent_start"));
+        if status == "completed" {
+            call.insert("rawOutput".into(), json!([{ "type": "text", "text": json!({ "subagentId": "run-a", "state": "running" }).to_string() }]));
+        }
+        call
+    };
+    let card = tool("termul-subagent:run-a", 2.0, 2_000.0, "in_progress");
+    let prompt = [message("u1", "user", "Go", 1.0, 1_000.0)];
+    let activity = |tools: &[Object]| {
+        let out = rows(&prompt, tools, &[], true);
+        out.iter()
+            .find_map(|r| match &r.kind {
+                RowKind::Activity(a) => Some(a.items.clone()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    };
+    assert_eq!(activity(&[card.clone(), start("completed")]), [Item::Tool(0)], "settled: the card stands for both");
+    assert_eq!(activity(&[card, start("in_progress")]), [Item::Tool(0), Item::Tool(1)], "launching: both show");
+}
+
 /// The emptiness shortcut agrees with the full build: a user prompt, a thought, or an agent
 /// reply with text always makes a row; an agent message with no text alone does not count.
 #[test]

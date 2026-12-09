@@ -1,4 +1,5 @@
 //! Tunnel selection uses the server's host-local administration routes on every client.
+use ui::overlay::FieldMenu as _;
 use client::http::{HttpError, HttpRequest, Method};
 use rune::{El, TextEdit, col, text};
 use serde_json::{Value, json};
@@ -210,7 +211,7 @@ pub(crate) fn view(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
     macro_rules! field {
         ($label:expr, $member:ident) => {
             let control = ui::panel_field(t, &state.$member, $label, phone).disabled(disabled);
-            let control = if disabled { control } else { control.on_edit(|s: &mut State| { s.about.tunnel.dirty = true; &mut s.about.tunnel.$member }) };
+            let control = if disabled { control } else { control.key(concat!("tunnel-", stringify!($member))).on_edit_menu(|s: &mut State| &mut s.about.tunnel.$member).on_input_change(|s: &mut State, _| s.about.tunnel.dirty = true) };
             body = body.child(words($label.into())).child(control);
         };
     }

@@ -111,7 +111,11 @@ export const SETTINGS: Surface[] = [
     'Agents your chats can hand work to, and what each one runs with.'
   ),
   pref('skills', 'Skills', 'Skills in your home folder and in the open project.'),
-  pref('provider', 'Accounts', 'The Claude and Codex accounts that agent chats use'),
+  pref(
+    'provider',
+    'Accounts',
+    'The accounts that agent chats use, and how much of each limit is used.'
+  ),
   pref('mcp-servers', 'MCP servers', 'No MCP servers yet', [
     { text: 'Loading the catalog', gone: true, timeoutMs: 15_000 }
   ]),
@@ -216,7 +220,7 @@ export const SETTINGS: Surface[] = [
     'pages/app-preferences/terminal-profiles-section.tsx',
     'Profiles',
     'Add profile',
-    ['New terminal profile']
+    ['New profile']
   ),
   prefDialog(
     'custom-agent',
@@ -224,7 +228,8 @@ export const SETTINGS: Surface[] = [
     'components/agents/CustomAcpAgentDialog.tsx',
     'Agents',
     'Add custom agent',
-    ['Add custom agent']
+    // The dialog's title: the page's own "Add custom agent" button stays painted behind it.
+    ['Add Custom ACP Agent']
   ),
   {
     id: 'settings.icon-picker',

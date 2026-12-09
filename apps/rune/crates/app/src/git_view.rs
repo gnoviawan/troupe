@@ -3,6 +3,7 @@
 //! the git dialogs (`GitPanelDialogs.tsx`): discard, amend, create branch, the branch switch
 //! with uncommitted changes, and stash.
 
+use ui::overlay::FieldMenu as _;
 use model::workspace::Tab;
 use rune::{El, Tx, col, icon, row, text};
 use theme::Tokens;
@@ -21,11 +22,11 @@ pub fn changes_panel(s: &State, t: &'static Tokens, touch: bool) -> El {
     };
     let body = col()
         .w_full()
-        .child(commit_box(s, t, &cwd, touch, false))
+        .child(commit_box(s, t, &cwd, touch, None))
         .child(col().w_full().px(8.0).pt(8.0).pb(2.0).child(
-            parts::filter_field(t, &s.git.filter, touch)
-                .key("git-filter")
-                .on_edit(|s: &mut State| &mut s.git.filter),
+            parts::filter_field(t, &s.git.filter, touch, |f| {
+                f.key("git-filter").on_edit_menu(|s: &mut State| &mut s.git.filter)
+            }),
         ))
         .child(crate::git_change_list::change_list(s, t, &cwd, touch, None));
     col()
@@ -136,7 +137,7 @@ fn summary_field(s: &State, t: &'static Tokens, touch: bool, kp: &str, cwd: &str
     } else {
         let (edit, submit) = (cwd.to_owned(), cwd.to_owned());
         field
-            .on_edit(move |s: &mut State| s.git_draft_mut(&edit).0)
+            .on_edit_menu(move |s: &mut State| s.git_draft_mut(&edit).0)
             .on_submit(move |s: &mut State, _tx: &mut Tx| s.git_commit_in(&submit, false))
     }
 }
@@ -159,7 +160,7 @@ fn description_field(s: &State, t: &'static Tokens, touch: bool, kp: &str, cwd: 
         field.disabled(true)
     } else {
         let cwd = cwd.to_owned();
-        field.on_edit(move |s: &mut State| s.git_draft_mut(&cwd).1)
+        field.on_edit_menu(move |s: &mut State| s.git_draft_mut(&cwd).1)
     }
 }
 
@@ -198,16 +199,19 @@ fn amend_toggle(s: &State, t: &'static Tokens, has_head: bool, touch: bool, kp: 
 
 /// `CommitComposer`'s panel look.
 /// `footer` is the Git tab's look: an edge above it instead of the hairline below.
-fn commit_box(s: &State, t: &'static Tokens, cwd: &str, touch: bool, footer: bool) -> El {
+/// `tab` is the Git tab's id, which keys its text fields apart from another Git tab's.
+fn commit_box(s: &State, t: &'static Tokens, cwd: &str, touch: bool, tab: Option<&str>) -> El {
     let c = &t.colors;
+    let footer = tab.is_some();
     let kp = if footer { "git-tab-" } else { "git-" };
+    let fields = tab.map_or_else(|| kp.to_owned(), |id| format!("git-tab-{id}-"));
     let g = &s.git;
     let context = g.cache.commit_context(cwd);
     let has_head = context.is_some_and(|c| c.has_head);
     // Each working copy has its own commit message: a Git tab on a worktree commits,
     // amends and generates there.
     let field_h = if touch { 44.0 } else { 32.0 };
-    let summary = summary_field(s, t, touch, kp, cwd).w_full().h(field_h).py((field_h - 16.0) / 2.0);
+    let summary = summary_field(s, t, touch, &fields, cwd).w_full().h(field_h).py((field_h - 16.0) / 2.0);
     let can_generate = s.git_can_generate_in(cwd);
     let ink = c.secondary_foreground;
     let generate = row()
@@ -268,7 +272,7 @@ fn commit_box(s: &State, t: &'static Tokens, cwd: &str, touch: bool, footer: boo
     };
     boxed
         .child(summary)
-        .child(description_field(s, t, touch, kp, cwd))
+        .child(description_field(s, t, touch, &fields, cwd))
         .child(row().w_full().justify_between().items_center().gap(8.0).child(amend_toggle(s, t, has_head, false, kp, cwd)).child(generate))
         .child(row().w_full().gap(8.0).child(commit).child(push))
 }
@@ -539,7 +543,7 @@ fn create_branch(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .w_full()
         .h(32.0)
         .autofocus()
-        .on_edit(|s: &mut State| &mut s.git.new_branch)
+        .on_edit_menu(|s: &mut State| &mut s.git.new_branch)
         .on_submit(|s: &mut State, _tx: &mut Tx| s.git_create_branch());
     let cancel = Button::new("Cancel").variant(ButtonVariant::Ghost).size(ButtonSize::Sm).build(t).key("git-branch-cancel").on_press(|s: &mut State| s.close(CREATE_BRANCH));
     let create = Button::new("Create & Switch")
@@ -595,7 +599,7 @@ fn stash_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .w_full()
         .h(32.0)
         .autofocus()
-        .on_edit(|s: &mut State| &mut s.git.stash_message)
+        .on_edit_menu(|s: &mut State| &mut s.git.stash_message)
         .on_submit(|s: &mut State, _tx: &mut Tx| s.git_stash_save());
     let untracked = row()
         .key("git-stash-untracked")
@@ -663,7 +667,7 @@ pub fn phone_panel(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mu
     let body = col()
         .w_full()
         .child(col().w_full().px(8.0).pb(8.0).child(
-            parts::filter_field(t, &s.git.filter, true).key("git-filter").on_edit(|s: &mut State| &mut s.git.filter),
+            parts::filter_field(t, &s.git.filter, true, |f| f.key("git-filter").on_edit_menu(|s: &mut State| &mut s.git.filter)),
         ))
         .child(crate::git_change_list::change_list(s, t, &cwd, true, None));
     col()
@@ -702,7 +706,9 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, layer: &mut Vec<El>) -
             if i == 1 { vec![row().grow(1.0), action] } else { vec![action] }
         }));
     let filter = col().w_full().px(8.0).pb(8.0).child(
-        parts::filter_field(t, &s.git.filter, false).key("git-tab-filter").on_edit(|s: &mut State| &mut s.git.filter),
+        parts::filter_field(t, &s.git.filter, false, |f| {
+            f.key(format!("git-tab-{id}-filter")).on_edit_menu(|s: &mut State| &mut s.git.filter)
+        }),
     );
     let list = ui::base::scroll_area::scroll_area(t, "git-tab-scroll", crate::git_change_list::change_list(s, t, cwd, false, Some(id))).grow(1.0).min_h(0.0);
     let side = col()
@@ -714,7 +720,7 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, layer: &mut Vec<El>) -
         .child(header)
         .child(filter)
         .child(list)
-        .child(commit_box(s, t, cwd, false, true));
+        .child(commit_box(s, t, cwd, false, Some(id.as_str())));
     let selected = s.git.cache.selected_file.clone().filter(|_| s.git.selected_cwd.as_deref() == Some(cwd.as_str()));
     let detail = match selected {
         Some(file) => col()

@@ -8,6 +8,7 @@
 //!
 //! Boundary logs name the step and the outcome only: never the answers, the URL or the token.
 
+use ui::overlay::FieldMenu as _;
 use client::http::{HttpError, HttpRequest, Method};
 use model::bug_report::Context;
 use model::setup::share::{self, Share};
@@ -342,10 +343,9 @@ fn form(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Opti
     } else {
         "Safest. Nothing else on the network can connect."
     };
-    let port = field(t, &w.port, "Port", phone, false).key("server-port").on_edit(|s: &mut State| {
-        s.wizard_edited("port");
-        &mut s.first_run.wizard.port
-    });
+    let port = field(t, &w.port, "Port", phone, false).key("server-port")
+        .on_edit_menu(|s: &mut State| &mut s.first_run.wizard.port)
+        .on_input_change(|s: &mut State, _| s.wizard_edited("port"));
     let channel = a.update_channel.as_deref().unwrap_or("none");
     let channel_index = setup::CHANNELS.iter().position(|(v, ..)| *v == channel).unwrap_or(0);
     let channels = crate::settings_pages::select(
@@ -390,23 +390,20 @@ fn form(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Opti
         }
         r
     };
-    let sessions = field(t, &w.sessions_dir, "Folder for terminal data", phone, true).on_edit(|s: &mut State| {
-        s.wizard_edited("sessionsDir");
-        &mut s.first_run.wizard.sessions_dir
-    });
-    let projects = field(t, &w.projects_file, "Projects list file", phone, true).on_edit(|s: &mut State| {
-        s.wizard_edited("projectsFile");
-        &mut s.first_run.wizard.projects_file
-    });
+    let sessions = field(t, &w.sessions_dir, "Folder for terminal data", phone, true).key("server-sessions-dir-input")
+        .on_edit_menu(|s: &mut State| &mut s.first_run.wizard.sessions_dir)
+        .on_input_change(|s: &mut State, _| s.wizard_edited("sessionsDir"));
+    let projects = field(t, &w.projects_file, "Projects list file", phone, true).key("server-projects-file-input")
+        .on_edit_menu(|s: &mut State| &mut s.first_run.wizard.projects_file)
+        .on_input_change(|s: &mut State, _| s.wizard_edited("projectsFile"));
     let mut advanced = vec![
         stacked("server-sessions-dir", "Folder for terminal data", "Where Troupe keeps terminal sessions.", err("sessionsDir"), sessions),
         stacked("server-projects-file", "Projects list file", "Where Troupe stores your project list.", err("projectsFile"), projects),
     ];
     if a.update_channel.is_some() {
-        let interval = field(t, &w.interval, "How often to check for updates", phone, false).on_edit(|s: &mut State| {
-            s.wizard_edited("updateIntervalSecs");
-            &mut s.first_run.wizard.interval
-        });
+        let interval = field(t, &w.interval, "How often to check for updates", phone, false).key("server-interval-input")
+        .on_edit_menu(|s: &mut State| &mut s.first_run.wizard.interval)
+        .on_input_change(|s: &mut State, _| s.wizard_edited("updateIntervalSecs"));
         advanced.push(form_row(
             t,
             "server-interval-row",

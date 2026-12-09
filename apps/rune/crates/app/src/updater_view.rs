@@ -36,7 +36,7 @@ fn action_button(t: &'static Tokens, b: &updater::Button) -> El {
     if busy {
         return el;
     }
-    el.on_press_tx(move |s: &mut State, tx: &mut Tx| match action {
+    el.on_press(move |s: &mut State, tx: &mut Tx| match action {
         Action::Check => s.updater_check(false),
         Action::Download => s.updater_download(),
         Action::Install => s.updater_install(tx),

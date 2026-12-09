@@ -1,6 +1,7 @@
 //! A terminal tab's body: the theme's terminal surface with React's padding, the screen, and
 //! a line under it once the process has exited or the host has lost it.
 
+use ui::overlay::FieldMenu as _;
 use model::terminal::Status;
 use model::workspace::Tab;
 use rune::{Cursor, El, Key, col, icon, row, text, text_input};
@@ -124,7 +125,7 @@ fn find_bar(t: &'static Tokens, id: &str, find: &Find) -> El {
             .center()
             .radius(4.0)
             .child(icon(theme::icons::named(glyph).unwrap_or(&theme::icons::X), 14.0).color(c.muted_foreground))
-            .on_press_tx(move |s: &mut State, tx| f(s, tx))
+            .on_press(move |s: &mut State, tx: &mut rune::Tx| f(s, tx))
     };
     let (next, prev, close, submit, keyed) = (id.to_owned(), id.to_owned(), id.to_owned(), id.to_owned(), id.to_owned());
     let edited = id.to_owned();
@@ -137,7 +138,7 @@ fn find_bar(t: &'static Tokens, id: &str, find: &Find) -> El {
         .w(200.0)
         .px(8.0)
         .py(3.0)
-        .on_edit(move |s: &mut State| match s.terms.views.get_mut(&edited).and_then(|v| v.find.as_mut()) {
+        .on_edit_menu(move |s: &mut State| match s.terms.views.get_mut(&edited).and_then(|v| v.find.as_mut()) {
             Some(find) => &mut find.edit,
             None => &mut s.terms.spare_edit,
         })

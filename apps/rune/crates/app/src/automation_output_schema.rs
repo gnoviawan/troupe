@@ -1,5 +1,6 @@
 //! The agent step's Output schema section (`OutputSchemaSection` in `AgentForm.tsx`).
 
+use ui::overlay::FieldMenu as _;
 use model::automations::output_schema::{self, SchemaField};
 use model::automations::{NodeSpec, TRIGGER};
 use rune::{El, col, row, text};
@@ -62,7 +63,7 @@ pub fn section(t: &'static Tokens, ed: &EditorUi, layer: &mut Vec<El>) -> El {
                 .label("Output schema JSON")
                 .build(t)
                 .key("automation-schema-json")
-                .on_edit(|s: &mut State| {
+                .on_edit_menu(|s: &mut State| {
                     &mut s
                         .automations
                         .editor

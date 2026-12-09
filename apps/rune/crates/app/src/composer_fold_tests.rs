@@ -70,9 +70,22 @@ fn type_text(rt: &mut Runtime<State>, text: &str, t: &mut f64) {
     tick(rt, t);
 }
 
+/// `claude_chat` with a quiet host: until a host is set the field is disabled, and a disabled
+/// field takes no focus.
+fn chat_with_host() -> Runtime<State> {
+    let mut rt = crate::composer_accounts_tests::claude_chat();
+    rt.update_if(|s, _| {
+        if s.host.is_none() {
+            s.host = Some(crate::host::Host::quiet());
+        }
+        true
+    });
+    rt
+}
+
 #[test]
 fn a_docked_chat_composer_rests_on_one_line_and_opens_on_focus() {
-    let mut rt = crate::composer_accounts_tests::claude_chat();
+    let mut rt = chat_with_host();
     rt.update_if(|s, _| {
         crate::tests::with_history(s, "chat-1");
         true
@@ -108,8 +121,14 @@ fn a_docked_chat_composer_rests_on_one_line_and_opens_on_focus() {
 
 #[test]
 fn a_send_folds_it_and_a_menu_handing_focus_back_keeps_it_folded() {
-    let mut rt = crate::composer_accounts_tests::claude_chat();
+    let mut rt = chat_with_host();
+    // A chat with history docks its composer; an empty chat's start composer never folds.
+    rt.update_if(|s, _| {
+        crate::tests::with_history(s, "chat-1");
+        true
+    });
     let mut t = 10.0;
+    tick(&mut rt, &mut t);
     let host = Host::Chat("chat-1".into());
     crate::tests::tap(&mut rt, &format!("{KEY}-field"));
     tick(&mut rt, &mut t);
@@ -134,3 +153,4 @@ fn a_send_folds_it_and_a_menu_handing_focus_back_keeps_it_folded() {
     tick(&mut rt, &mut t);
     assert!(one_line(&rt), "a quiet refocus keeps one line");
 }
+

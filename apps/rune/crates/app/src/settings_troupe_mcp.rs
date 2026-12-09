@@ -258,7 +258,7 @@ fn endpoint(s: &State, t: &'static Tokens, status: &Status, unreachable: bool) -
     let mut top = row().key("endpoint-row").w_full().px(16.0).py(12.0).gap(12.0).items_center().child(line);
     if let Some(url) = url {
         let label = copy_label(s, "url", "Copy URL");
-        top = top.child(small(t, label, "troupe-mcp-copy-url").on_press_tx(move |s: &mut State, tx: &mut Tx| s.troupe_mcp_copy(tx, "url", url.clone())));
+        top = top.child(small(t, label, "troupe-mcp-copy-url").on_press(move |s: &mut State, tx: &mut Tx| s.troupe_mcp_copy(tx, "url", url.clone())));
     }
     let mut rows = vec![top];
     if let (true, Some(failed)) = (status.enabled, failed) {
@@ -395,7 +395,7 @@ fn connect(s: &State, t: &'static Tokens, status: &Status) -> El {
                 .icon(theme::icons::named("Copy").expect("bundled icon"))
                 .build(t)
                 .key("troupe-mcp-copy-prompt")
-                .on_press_tx({
+                .on_press({
                     let prompt = prompt.clone();
                     move |s: &mut State, tx: &mut Tx| s.troupe_mcp_copy(tx, "prompt", prompt.clone())
                 });

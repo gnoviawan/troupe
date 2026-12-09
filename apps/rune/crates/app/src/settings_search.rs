@@ -4,6 +4,7 @@
 //! seconds (`SETTINGS_TARGET_MS`). App Preferences and a project's settings each search their
 //! own index (`search-index.ts`, `PROJECT_SETTINGS_SEARCH_INDEX`).
 
+use ui::overlay::FieldMenu as _;
 use model::settings::search::{Entry, Hit, search};
 use model::settings::search_index;
 use rune::{El, TextEdit, col, icon, row, text};
@@ -96,7 +97,7 @@ pub(crate) fn field(s: &State, t: &'static Tokens, phone: bool) -> El {
         .radius(6.0)
         .fill(c.foreground.alpha(0.04))
         .border(0.0, c.border)
-        .on_edit(|s: &mut State| &mut s.settings_ui.search);
+        .on_edit_menu(|s: &mut State| &mut s.settings_ui.search);
     if query {
         input = input.pr(side);
     }
@@ -184,7 +185,7 @@ pub(crate) fn results(s: &State, t: &'static Tokens, w: Window, phone: bool) -> 
             // A list row's highlight: the hover wash, and Return presses the focused result.
             .focus_highlight(c.foreground.alpha(0.04))
             .child(words)
-            .on_press_tx(move |s: &mut State, tx: &mut rune::Tx| s.open_search_result(w, entry, tx));
+            .on_press(move |s: &mut State, tx: &mut rune::Tx| s.open_search_result(w, entry, tx));
         if !phone {
             r = r.w_full();
         }

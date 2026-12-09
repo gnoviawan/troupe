@@ -95,7 +95,7 @@ export const TERMINAL: Surface[] = [
       DASHBOARD,
       step(
         'b-modal',
-        [openPalette, click(txt('Command History'))],
+        [openPalette, type('Command History'), press('enter')],
         see('No command history yet', 'Clear History')
       )
     ]
@@ -108,7 +108,7 @@ export const TERMINAL: Surface[] = [
     prepare: seedCommandHistory,
     steps: [
       DASHBOARD,
-      step('b-modal', [openPalette, click(txt('Command History'))], see(HISTORY_COMMAND)),
+      step('b-modal', [openPalette, type('Command History'), press('enter')], see(HISTORY_COMMAND)),
       step('c-confirm', [click(txt('Clear History'))], see('Clear Command History'))
     ]
   },
@@ -122,7 +122,7 @@ export const TERMINAL: Surface[] = [
       OPEN_TERMINAL,
       step(
         'c-exit',
-        [type('exit'), press('Enter'), wait(2500)],
+        [click(css('.xterm-screen')), type('exit'), press('Enter'), wait(2500)],
         see('Session Interrupted', 'Reconnect Session')
       )
     ]
@@ -138,7 +138,15 @@ export const TERMINAL: Surface[] = [
       step(
         'c-commands',
         // The frame is the check: xterm.js's WebGL renderer leaves no output text to read.
-        [type('echo one'), press('Enter'), wait(800), type('echo two'), press('Enter'), wait(1500)]
+        [
+          click(css('.xterm-screen')),
+          type('echo one'),
+          press('Enter'),
+          wait(800),
+          type('echo two'),
+          press('Enter'),
+          wait(1500)
+        ]
       )
     ]
   }

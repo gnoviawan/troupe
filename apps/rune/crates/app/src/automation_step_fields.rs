@@ -2,6 +2,7 @@
 //! (`McpToolForm.tsx` when the tool has no input schema). Name and value rows match
 //! `NamedTemplates` in `node-forms.tsx`.
 
+use ui::overlay::FieldMenu as _;
 use model::automations::NamedTemplate;
 use model::automations::NodeSpec;
 use model::automations::draft::Draft;
@@ -255,7 +256,7 @@ fn number_field(
         .key(key.to_owned())
         .grow(1.0)
         .min_w(0.0)
-        .on_edit(lens)
+        .on_edit_menu(lens)
         .on_submit(|s: &mut State, _tx: &mut Tx| s.automation_commit_fields());
     if let Some(suffix) = suffix {
         input = row().w_full().gap(6.0).items_center().child(input).child(
@@ -363,7 +364,7 @@ pub fn mcp_arguments(
             .key(format!("automation-mcp-arg-{index}-name"))
             .grow(1.0)
             .min_w(0.0)
-            .on_edit(move |s: &mut State| &mut edits(s).args[index].0)
+            .on_edit_menu(move |s: &mut State| &mut edits(s).args[index].0)
             .on_submit(|s: &mut State, _tx: &mut Tx| s.automation_commit_fields());
         let remove = Button::icon_only(glyph("X"), remove_label, ButtonSize::IconSm)
             .variant(ButtonVariant::Ghost)
@@ -384,7 +385,7 @@ pub fn mcp_arguments(
             .label(format!("Argument {} value", index + 1))
             .build(t)
             .key(format!("automation-mcp-arg-{index}-value"))
-            .on_edit(move |s: &mut State| &mut edits(s).args[index].1)
+            .on_edit_menu(move |s: &mut State| &mut edits(s).args[index].1)
             .on_submit(|s: &mut State, _tx: &mut Tx| s.automation_commit_fields());
         let mut card = col()
             .key(format!("automation-mcp-arg-{index}"))
@@ -467,7 +468,7 @@ fn schema_arguments(
             .invalid(problem.is_some())
             .build(t)
             .key(format!("automation-mcp-schema-{}", field.name))
-            .on_edit(move |s: &mut State| &mut edits(s).args[index].1)
+            .on_edit_menu(move |s: &mut State| &mut edits(s).args[index].1)
             .on_submit(|s: &mut State, _| s.automation_commit_fields());
         let mut block = col()
             .w_full()

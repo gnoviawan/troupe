@@ -1,7 +1,10 @@
 use client::terminal::{Command as TermCommand, Output as TermOutput};
 use client::{Config, HostLocalCredential};
+use model::prefs::EnvVar;
 use serde_json::{Value, json};
 use troupe_protocol::terminal::WebTerminalRequestType;
+
+use crate::project_secrets::SecretCall;
 
 use crate::State;
 use crate::tests::{read_reply, showing_alpha};
@@ -94,6 +97,41 @@ fn an_empty_profile_falls_back_to_the_default_shell_and_the_project_folder() {
     assert_eq!(payload["cwd"], "/w/alpha");
 }
 
+fn project_with_a_secret(s: &mut State) {
+    let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").unwrap();
+    project.client.env_vars = Some(vec![
+        EnvVar { key: "PATH".into(), value: "/opt/bin".into(), is_secret: None },
+        EnvVar { key: "TOKEN".into(), value: "[REDACTED]".into(), is_secret: Some(true) },
+    ]);
+}
+
+#[test]
+fn a_launch_gets_the_loaded_secret_and_not_the_placeholder() {
+    let mut s = with_profiles();
+    project_with_a_secret(&mut s);
+    s.run_command("launch-agent");
+    let payload = spawns(&s).remove(0).1;
+    assert_eq!(payload["env"]["PATH"], "/opt/bin");
+    assert!(
+        payload["env"].get("TOKEN").is_none(),
+        "an unloaded secret is not passed as the placeholder: {}",
+        payload["env"]
+    );
+    s.terms.sent.clear();
+    s.project_secret_replied(
+        SecretCall::Load { project_id: "p-a".into(), key: "TOKEN".into() },
+        Ok(json!("raw-secret")),
+    );
+    s.run_command("launch-agent");
+    let payload = spawns(&s).remove(0).1;
+    assert_eq!(payload["env"]["TOKEN"], "raw-secret", "a loaded secret is the keychain value");
+    assert_eq!(payload["env"]["PATH"], "/opt/bin");
+    s.terms.sent.clear();
+    s.run_command("terminal-profile-plain");
+    let payload = spawns(&s).remove(0).1;
+    assert_eq!(payload["env"]["TOKEN"], "raw-secret", "a profile terminal gets the same value");
+}
+
 #[test]
 fn launch_agent_starts_the_first_cli_agent_in_the_active_pane() {
     let mut s = with_profiles();
@@ -131,4 +169,51 @@ fn new_browser_tab_is_a_desktop_row_only() {
     assert!(has(&s), "the desktop app offers it");
     s.shortcuts.platform.desktop = false;
     assert!(!has(&s), "the web client cannot open browser tabs");
+}
+
+/// Fails spawn `call` with `message`.
+fn spawn_fails(s: &mut State, call: u64, message: &str) {
+    s.terminal_output(TermOutput::Reply {
+        call,
+        result: Err(client::terminal::TermError { code: "SPAWN_FAILED".into(), message: message.into() }),
+    });
+}
+
+fn toast_descriptions(s: &State) -> Vec<Option<String>> {
+    s.toasts.visible().iter().map(|t| t.description.clone()).collect()
+}
+
+#[test]
+fn a_failed_launch_agent_toasts_the_error_as_react_does() {
+    let mut s = with_profiles();
+    s.run_command("launch-agent");
+    let call = spawns(&s)[0].0;
+    spawn_fails(&mut s, call, "claude: command not found");
+    assert_eq!(toast_titles(&s), ["claude: command not found"]);
+    assert_eq!(toast_descriptions(&s), [None]);
+
+    let mut s = with_profiles();
+    s.run_command("launch-agent");
+    let call = spawns(&s)[0].0;
+    spawn_fails(&mut s, call, "");
+    assert_eq!(toast_titles(&s), ["Failed to launch agent"], "an empty error falls back");
+}
+
+#[test]
+fn a_failed_profile_says_it_could_not_open_the_profile() {
+    let mut s = with_profiles();
+    s.run_command("terminal-profile-node");
+    let call = spawns(&s)[0].0;
+    spawn_fails(&mut s, call, "no such shell");
+    assert_eq!(toast_titles(&s), ["Could not open Node dev"]);
+    assert_eq!(toast_descriptions(&s), [Some("no such shell".to_owned())]);
+    assert!(s.terms.spawn_failures.is_empty(), "the failure is forgotten once shown");
+}
+
+#[test]
+fn a_plain_new_terminal_keeps_the_generic_failure_toast() {
+    let mut s = with_profiles();
+    let call = s.spawn_terminal_with(None, None, None).expect("a spawn");
+    spawn_fails(&mut s, call, "pty exhausted");
+    assert_eq!(toast_titles(&s), ["Couldn't open a terminal"]);
 }
