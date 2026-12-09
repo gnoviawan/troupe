@@ -181,6 +181,11 @@ impl State {
         page::send(self.first_run.inbox.clone(), self.first_run.waker.clone(), config, ask, request);
     }
 
+    /// Ask `/health` again. The tool-strip QR uses this while remote policy is still unknown.
+    pub(crate) fn request_health(&mut self) {
+        self.first_run_send(Ask::Health, HttpRequest::get("/health"));
+    }
+
     /// Runs the replies that came back and the timers that fell due; the next wake.
     pub(crate) fn first_run_tick(&mut self, now: f64) -> Option<f64> {
         let replies: Vec<Reply> = page::drain(&self.first_run.inbox);

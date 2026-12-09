@@ -26,8 +26,9 @@ pub(crate) fn show_server_qr(web: bool, standalone: bool) -> bool {
     web && standalone
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Access {
+    #[default]
     ViewOnly,
     FullControl,
 }
@@ -41,12 +42,17 @@ impl Access {
     }
 }
 
-/// A minted code. The URL stays out of logs.
+/// A minted code. The URL stays out of logs. `access` is the level this URL was
+/// minted for, which the warning and the copy description keep even if policy
+/// changes before the next mint.
 struct Code {
     origin: String,
     url: String,
+    access: Access,
     /// Frame time when the code expires.
     deadline: f64,
+    /// Seconds left the last time the countdown drew.
+    shown: u64,
     qr: Option<rune::Pixels>,
 }
 
@@ -68,6 +74,10 @@ pub struct StripQr {
     face: Face,
     access: Option<Access>,
     code: Option<Code>,
+    /// The access the in-flight `pairing.create` asked for.
+    sent: Access,
+    /// Drops a reply from an earlier opening or request.
+    mint: u64,
 }
 
 impl Default for Face {
@@ -135,40 +145,67 @@ impl State {
     }
 
     pub(crate) fn close_strip_qr(&mut self) {
+        self.bump_mint();
         self.strip_qr.open = false;
         self.strip_qr.face = Face::Closed;
         self.strip_qr.clear_code();
     }
 
-    /// Remint when the open code has expired.
-    pub(crate) fn strip_qr_tick(&mut self) -> bool {
-        let Some(code) = &self.strip_qr.code else {
-            return false;
-        };
-        if self.strip_qr.open && self.strip_qr.face == Face::Ready && self.now >= code.deadline {
-            self.mint_strip_pairing();
-            return true;
+    fn bump_mint(&mut self) -> u64 {
+        self.strip_qr.mint = self.strip_qr.mint.wrapping_add(1);
+        self.strip_qr.mint
+    }
+
+    /// Remint a Checking panel once policy is known, remint when the shown
+    /// access is no longer allowed, and wake for the next countdown second.
+    pub(crate) fn strip_qr_tick(&mut self) -> (bool, Option<f64>) {
+        if !self.strip_qr.open {
+            return (false, None);
         }
-        false
+        if self.strip_qr.face == Face::Checking && self.first_run.remote_policy.is_some() {
+            self.mint_strip_pairing();
+            return (true, None);
+        }
+        let ready = self.strip_qr.face == Face::Ready;
+        let (access, deadline, shown) = match &self.strip_qr.code {
+            Some(code) if ready => (code.access, code.deadline, code.shown),
+            _ => return (false, None),
+        };
+        if access != self.chosen_access() || self.now >= deadline {
+            self.mint_strip_pairing();
+            return (true, None);
+        }
+        let left = ((deadline - self.now).ceil().max(0.0)) as u64;
+        let changed = left != shown;
+        if changed && let Some(code) = self.strip_qr.code.as_mut() {
+            code.shown = left;
+        }
+        let next = (self.now.floor() + 1.0).min(deadline);
+        (changed, Some(next))
+    }
+
+    /// Full control follows the About card. On the web client it stays off until
+    /// server config is loaded, so a loopback `/health` admission cannot enable it.
+    fn strip_can_full_control(&self) -> bool {
+        if crate::settings_about::is_web(self) && self.about.config.is_none() {
+            return false;
+        }
+        self.device_trust_can_full_control()
     }
 
     fn chosen_access(&self) -> Access {
-        if let Some(access) = self.strip_qr.access {
-            return if self.remote_writes_allowed() {
-                access
-            } else {
-                Access::ViewOnly
-            };
-        }
-        if self.remote_writes_allowed() {
-            Access::FullControl
-        } else {
-            Access::ViewOnly
+        let full = self.strip_can_full_control();
+        match self.strip_qr.access {
+            Some(Access::FullControl) if full => Access::FullControl,
+            Some(_) => Access::ViewOnly,
+            None if full => Access::FullControl,
+            None => Access::ViewOnly,
         }
     }
 
     fn mint_strip_pairing(&mut self) {
         self.strip_qr.clear_code();
+        let generation = self.bump_mint();
         match self.first_run.remote_policy.as_deref() {
             None => {
                 self.strip_qr.face = Face::Checking;
@@ -177,13 +214,14 @@ impl State {
                 self.strip_qr.face = Face::PolicyOff;
             }
             _ => {
+                let access = self.chosen_access();
+                self.strip_qr.sent = access;
                 self.strip_qr.face = Face::Loading;
-                let access = self.chosen_access().wire();
                 log::info!("[shell] strip asks for a pairing code");
                 self.call(
                     WsRequestType::PairingCreate,
-                    json!({ "access": access }),
-                    Pending::StripPairing,
+                    json!({ "access": access.wire() }),
+                    Pending::StripPairing(generation),
                 );
             }
         }
@@ -191,9 +229,15 @@ impl State {
 
     pub(crate) fn strip_pairing_replied(
         &mut self,
+        generation: u64,
         result: Result<Option<Value>, troupe_protocol::ws::WsError>,
     ) {
-        if !self.strip_qr.open {
+        if generation != self.strip_qr.mint || !self.strip_qr.open {
+            return;
+        }
+        let access = self.strip_qr.sent;
+        if access != self.chosen_access() {
+            self.mint_strip_pairing();
             return;
         }
         match result {
@@ -204,10 +248,14 @@ impl State {
                     self.strip_qr.face = Face::Network;
                     return;
                 }
-                let left_ms = expires_at as f64 - unix_ms();
+                let now_ms = unix_ms().max(0.0) as u64;
+                let life = model::device_trust::pairing_lifetime_ms(expires_at, now_ms);
+                let seconds = life / 1000;
                 self.strip_qr.code = Some(Code {
                     origin: origin_of(url),
-                    deadline: self.now + (left_ms / 1000.0).max(0.0),
+                    access,
+                    deadline: self.now + (life as f64 / 1000.0),
+                    shown: seconds,
                     qr: qr_image(url),
                     url: url.to_owned(),
                 });
@@ -263,16 +311,23 @@ pub(crate) fn overlay(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
                         .wrap(),
                 ),
         )
-        .child(body(s, t));
+        .child(body(s, t))
+        .radius(6.0)
+        .fill(t.colors.popover)
+        .border(1.0, t.colors.border)
+        .focus_return(BUTTON);
+    let surface = ui::paint::shadows(surface, &t.shadows.elevation_md);
+    let surface = ui::overlay::modal(surface, true, |s: &mut State| s.close_strip_qr());
     at_anchor(BUTTON, Placement::Left, 4.0, surface, layer);
 }
 
 pub(crate) fn body(s: &State, t: &'static Tokens) -> El {
     let c = &t.colors;
     match s.strip_qr.face {
-        Face::Closed | Face::Checking => text("Checking remote access policy")
+        Face::Closed => text("Checking remote access policy")
             .font(sans(12.0, 400.0, 16.0))
             .color(c.muted_foreground),
+        Face::Checking => checking(t),
         Face::Loading => text("Creating pairing code")
             .font(sans(12.0, 400.0, 16.0))
             .color(c.muted_foreground),
@@ -297,6 +352,26 @@ pub(crate) fn body(s: &State, t: &'static Tokens) -> El {
         ),
         Face::Ready => ready(s, t),
     }
+}
+
+fn checking(t: &'static Tokens) -> El {
+    let c = &t.colors;
+    col()
+        .w_full()
+        .gap(10.0)
+        .child(
+            text("Checking remote access policy")
+                .font(sans(12.0, 400.0, 16.0))
+                .color(c.muted_foreground),
+        )
+        .child(
+            Button::new("Try again")
+                .variant(ButtonVariant::Outline)
+                .size(ButtonSize::Xs)
+                .build(t)
+                .key("strip-qr-health")
+                .on_press(|s: &mut State| s.request_health()),
+        )
 }
 
 fn policy_off(t: &'static Tokens) -> El {
@@ -342,11 +417,17 @@ fn failure(s: &State, t: &'static Tokens, message: &str, retry: bool) -> El {
 
 fn ready(s: &State, t: &'static Tokens) -> El {
     let c = &t.colors;
+    let chosen = s.chosen_access();
     let Some(code) = &s.strip_qr.code else {
         return text("Creating pairing code")
             .font(sans(12.0, 400.0, 16.0))
             .color(c.muted_foreground);
     };
+    if code.access != chosen {
+        return text("Creating pairing code")
+            .font(sans(12.0, 400.0, 16.0))
+            .color(c.muted_foreground);
+    }
     let mut panel = col()
         .key("strip-qr-ready")
         .w_full()
@@ -407,7 +488,7 @@ fn ready(s: &State, t: &'static Tokens) -> El {
                 .color(c.muted_foreground),
         );
     }
-    let warning = if s.chosen_access() == Access::FullControl {
+    let warning = if code.access == Access::FullControl {
         "This single-use link grants full control: prompt agents, run commands, and edit files. Share it only with devices you trust."
     } else {
         "This single-use link grants view-only access to live sessions on this server. Share it only with devices you trust."
@@ -432,7 +513,7 @@ fn ready(s: &State, t: &'static Tokens) -> El {
 
 /// The same sunk Access control the About card uses (`SettingsSegmented`).
 fn access_row(s: &State, t: &'static Tokens) -> El {
-    let full = s.remote_writes_allowed();
+    let full = s.strip_can_full_control();
     let chosen = usize::from(s.chosen_access() == Access::FullControl);
     let locked = s.strip_qr.face() == Face::NotAllowed;
     let selector = segmented(

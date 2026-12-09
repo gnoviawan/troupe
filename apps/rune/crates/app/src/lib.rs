@@ -797,7 +797,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.pump_terminals(now);
     let (connection_changed, next_connection) = state.connection_tick();
     changed |= connection_changed;
-    changed |= state.strip_qr_tick();
+    let (qr_changed, next_qr) = state.strip_qr_tick();
+    changed |= qr_changed;
     state.refocus_after_close(tx);
     changed |= state.blink_flipped();
     state.sync_chats();
@@ -951,6 +952,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_notify,
         next_lifecycle,
         next_connection,
+        next_qr,
     ];
     for due in waits.into_iter().flatten() {
         tx.wake_at(due);
