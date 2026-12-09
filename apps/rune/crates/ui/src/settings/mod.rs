@@ -317,13 +317,15 @@ pub fn filter(
         .pr(if coarse { 44.0 } else { 32.0 })
         .radius(6.0)
         .fill(c.muted)
-        .focus_ring(2.0, -1.0, c.focus_ring);
+        // `FOCUS_RING_CLASS` is `focus-visible:`, which a text field matches on any focus.
+        .focus_within_ring(2.0, -1.0, c.focus_ring);
     let search = theme::icons::named("Search").expect("bundled icon");
     let mut out = row()
         .key(key.to_owned())
         .min_w(0.0)
         .child(wire_input(field))
-        .child(icon(search, 14.0).color(c.muted_foreground).pin(Some(10.0), None, Some(if coarse { 15.0 } else { 9.0 }), None).a11y_hidden());
+        // `left-2.5 top-1/2 -translate-y-1/2`: centred in the 32 (44) px field.
+        .child(icon(search, 14.0).key("search-icon").color(c.muted_foreground).pin(Some(10.0), Some(if coarse { 15.0 } else { 9.0 }), None, None).a11y_hidden());
     if !edit.text.is_empty() {
         let x = theme::icons::named("X").expect("bundled icon");
         let side = if coarse { 44.0 } else { 24.0 };
