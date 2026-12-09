@@ -89,19 +89,19 @@ pub fn parse(block: &str) -> Vec<Entry> {
                 continue;
             }
         }
-        if is_block_scalar(rest) {
+        if is_block_scalar(&rest) {
             let (display, raw, next) = indented_block(&lines, i);
             out.push(Entry { key: key.to_owned(), value: Value::Nested { display, raw } });
             i = next;
             continue;
         }
         let line = lines[i].to_owned();
-        if let Some(items) = flow_list(rest) {
+        if let Some(items) = flow_list(&rest) {
             out.push(Entry { key: key.to_owned(), value: Value::List { items, raw: Some(line) } });
         } else {
             out.push(Entry {
                 key: key.to_owned(),
-                value: Value::Scalar { text: unquote(rest), raw: Some(line) },
+                value: Value::Scalar { text: unquote(&rest), raw: Some(line) },
             });
         }
         i += 1;
@@ -168,15 +168,74 @@ fn indented_block(lines: &[&str], i: usize) -> (String, String, usize) {
     (display.join(" "), raw.join("\n"), j)
 }
 
-fn key_line(line: &str) -> Option<(&str, &str)> {
+fn key_line(line: &str) -> Option<(String, String)> {
     if line.starts_with([' ', '\t', '-']) {
         return None;
+    }
+    if let Some(quote) = line.chars().next().filter(|c| *c == '"' || *c == '\'') {
+        let (key, after) = read_quoted_key(line, quote)?;
+        if key.is_empty() {
+            return None;
+        }
+        let rest = after.trim_start().strip_prefix(':')?.trim();
+        return Some((key, rest.to_owned()));
     }
     let (key, rest) = line.split_once(':')?;
     if key.is_empty() || key.contains(char::is_whitespace) {
         return None;
     }
-    Some((key, rest.trim()))
+    Some((key.to_owned(), rest.trim().to_owned()))
+}
+
+/// The key is quoted, so the text after the closing quote is the rest of the line.
+fn read_quoted_key(line: &str, quote: char) -> Option<(String, &str)> {
+    let body = line.strip_prefix(quote)?;
+    let mut out = String::new();
+    let mut chars = body.chars();
+    if quote == '"' {
+        while let Some(ch) = chars.next() {
+            if ch == '\\' {
+                match chars.next()? {
+                    'n' => out.push('\n'),
+                    't' => out.push('\t'),
+                    'r' => out.push('\r'),
+                    '\\' => out.push('\\'),
+                    '"' => out.push('"'),
+                    '\'' => out.push('\''),
+                    other => {
+                        out.push('\\');
+                        out.push(other);
+                    }
+                }
+                continue;
+            }
+            if ch == '"' {
+                return Some((out, chars.as_str()));
+            }
+            out.push(ch);
+        }
+        return None;
+    }
+    while let Some(ch) = chars.next() {
+        if ch == '\'' {
+            if chars.as_str().starts_with('\'') {
+                out.push('\'');
+                chars.next();
+                continue;
+            }
+            return Some((out, chars.as_str()));
+        }
+        out.push(ch);
+    }
+    None
+}
+
+/// A space, a colon, or a leading dash does not survive a plain `key:` line.
+fn write_key(key: &str) -> String {
+    if key.is_empty() || key.contains(char::is_whitespace) || key.contains(':') || key.starts_with('-') {
+        return format!("\"{}\"", key.replace('\\', "\\\\").replace('"', "\\\""));
+    }
+    key.to_owned()
 }
 
 fn is_item(line: &str) -> bool {
@@ -305,13 +364,13 @@ fn serialize(entries: &[Entry]) -> String {
                 }
             }
             Value::Scalar { text, raw: None } => {
-                body.push_str(&entry.key);
+                body.push_str(&write_key(&entry.key));
                 body.push_str(": ");
                 body.push_str(&write_scalar(text));
                 body.push('\n');
             }
             Value::List { items, raw: None } => {
-                body.push_str(&entry.key);
+                body.push_str(&write_key(&entry.key));
                 body.push_str(":\n");
                 if items.is_empty() {
                     body.push_str("  []\n");

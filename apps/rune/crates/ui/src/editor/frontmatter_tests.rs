@@ -152,6 +152,41 @@ fn removing_one_map_item_keeps_the_other_map() {
 }
 
 #[test]
+fn a_key_with_a_space_or_a_colon_stays_a_property() {
+    let path = "/p/docs/meta.md";
+    for sample in ["my key", "a: b", "-note", "say \"hi\""] {
+        let block = "---\ntitle: Doc\n---\n";
+        let next = frontmatter::apply_edit(block, frontmatter::Edit::Add { key: sample.into() });
+        let entries = frontmatter::parse(&next);
+        assert!(entries.iter().any(|e| e.key == sample && matches!(e.value, Value::Scalar { ref text, .. } if text.is_empty())), "{sample} -> {next}");
+        let again = frontmatter::apply_edit(&next, frontmatter::Edit::Set { key: sample.into(), text: "x".into() });
+        assert!(
+            frontmatter::parse(&again).iter().any(|e| e.key == sample && matches!(e.value, Value::Scalar { ref text, .. } if text == "x")),
+            "{sample} -> {again}"
+        );
+    }
+    let quoted = frontmatter::parse("---\n'my key': hi\n---\n");
+    assert!(quoted.iter().any(|e| e.key == "my key" && matches!(e.value, Value::Scalar { ref text, .. } if text == "hi")));
+    let mut rt = open(DOC);
+    tap(&mut rt, &format!("fm-add-{path}"));
+    rt.update(|e, _| {
+        e.fm.get_mut(path).expect("file").key = rune::TextEdit::new("my key");
+    });
+    rt.frame(0.016);
+    tap(&mut rt, &format!("fm-commit-{path}"));
+    let text = rt.state.docs.docs[path].editor.text();
+    assert!(text.contains("\"my key\":"), "{text}");
+    assert!(shows(&rt, "my key"));
+    tap(&mut rt, &format!("fm-add-{path}"));
+    rt.update(|e, _| {
+        e.fm.get_mut(path).expect("file").key = rune::TextEdit::new("my key");
+    });
+    rt.frame(0.016);
+    tap(&mut rt, &format!("fm-commit-{path}"));
+    assert!(shows(&rt, "Key already exists"));
+}
+
+#[test]
 fn a_value_that_yaml_would_misread_is_quoted() {
     for sample in ["- draft", "*note", "&x", "!tag", "|", ">", "%x", "@x", "'abc", "yes", "no", "~"] {
         let block = "---\ntitle: Doc\n---\n";
