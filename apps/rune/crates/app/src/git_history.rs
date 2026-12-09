@@ -3,7 +3,7 @@
 //! the commit diff tabs' patches. Reads go to `/git/log`, `/git/commit-detail` and
 //! `/git/commit-file-diff`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use client::http::{HttpError, HttpRequest, Method};
 use model::workspace::Tab;
@@ -124,6 +124,9 @@ pub struct HistoryUi {
     pub filters: HashMap<String, Filters>,
     pub section_closed: bool,
     tokens: HashMap<String, u64>,
+    /// Working copies with a log read in flight. A refresh keeps the cached commits, so this
+    /// is what disables Refresh until that read succeeds or fails (`loading` in the store).
+    pub log_pending: HashSet<String>,
     /// Per commit diff tab: the patch read and its view.
     pub diffs: HashMap<String, Read<(String, bool)>>,
     pub diff_views: HashMap<String, DiffState>,
@@ -153,6 +156,7 @@ impl State {
     pub(crate) fn refresh_log(&mut self, cwd: &str) {
         let token = self.bump(format!("log:{cwd}"));
         let all = self.history.scope.get(cwd).copied().unwrap_or_default() == Scope::All;
+        self.history.log_pending.insert(cwd.to_owned());
         if !matches!(self.history.log.get(cwd), Some(Read::Ready(_))) {
             self.history.log.insert(cwd.to_owned(), Read::Loading);
         }
@@ -259,6 +263,7 @@ impl State {
                 if self.history.tokens.get(&format!("log:{cwd}")) != Some(&token) {
                     return;
                 }
+                self.history.log_pending.remove(&cwd);
                 match result.map(serde_json::from_value::<Vec<Commit>>) {
                     Ok(Ok(commits)) => {
                         self.history.log.insert(cwd, Read::Ready(commits));
@@ -344,16 +349,37 @@ pub(crate) fn matches_commit_query(commit: &Commit, query: &str) -> bool {
 }
 
 /// `describeRef`: a ref's label and whether it is HEAD's.
-pub fn describe_ref(raw: &str) -> (String, bool) {
+/// The chip kind of one `%D` decoration (`git-ref.ts` `GitRefKind`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RefKind {
+    Head,
+    Tag,
+    Remote,
+    Branch,
+}
+
+/// One `%D` decoration as a label and a chip kind (`describeRef`).
+pub fn describe_ref(raw: &str) -> (String, RefKind) {
     let raw = raw.trim();
     if let Some(target) = raw.strip_prefix("HEAD -> ") {
-        return (strip_ref(target.trim()).to_owned(), true);
+        return (strip_ref(target.trim()).to_owned(), RefKind::Head);
     }
     if raw == "HEAD" {
-        return ("HEAD".to_owned(), true);
+        return ("HEAD".to_owned(), RefKind::Head);
     }
-    let label = raw.strip_prefix("tag: ").unwrap_or(raw);
-    (strip_ref(label.trim()).to_owned(), false)
+    if let Some(target) = raw.strip_prefix("tag: ") {
+        return (strip_ref(target.trim()).to_owned(), RefKind::Tag);
+    }
+    if let Some(name) = raw.strip_prefix("refs/tags/") {
+        return (name.to_owned(), RefKind::Tag);
+    }
+    if let Some(name) = raw.strip_prefix("refs/remotes/") {
+        return (name.to_owned(), RefKind::Remote);
+    }
+    if let Some(name) = raw.strip_prefix("refs/heads/") {
+        return (name.to_owned(), RefKind::Branch);
+    }
+    (strip_ref(raw).to_owned(), RefKind::Branch)
 }
 
 fn strip_ref(r: &str) -> &str {

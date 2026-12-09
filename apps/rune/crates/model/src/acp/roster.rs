@@ -30,6 +30,9 @@ pub struct BrowserAgentTabEvent {
     pub url: Value,
     #[serde(default)]
     pub session_id: Value,
+    /// The project the tab belongs to. Missing means the app uses the project on screen.
+    #[serde(default)]
+    pub project_id: Value,
 }
 
 /// `acp:browser_tab_closed`.
@@ -242,6 +245,7 @@ impl State {
                 fx.push(Effect::OpenAgentBrowserTab {
                     tab_id: tab_id.clone(),
                     url,
+                    project_id: non_empty(&event.project_id).map(str::to_owned),
                 });
                 fx.push(Effect::info(
                     TAB_SOURCE,

@@ -390,6 +390,7 @@ impl State {
         self.mcp_tools_loaded.remove(id);
         self.mcp_probing.remove(id);
         self.mcp_probe_error.remove(id);
+        self.mcp_server_info.remove(id);
     }
 
     /// The shared registry another browser or device saved.
@@ -418,6 +419,7 @@ impl State {
         self.mcp_tools.insert(id.clone(), json!([]));
         self.mcp_tools_loaded.insert(id.clone(), json!(false));
         self.mcp_probe_error.remove(&id);
+        self.mcp_server_info.remove(&id);
         if server.get("enabled") != Some(&json!(false)) {
             self.probe_mcp_server(&id, fx);
         }
@@ -488,9 +490,11 @@ impl State {
             self.mcp_tools.insert(id.clone(), json!([]));
             self.mcp_tools_loaded.insert(id.clone(), json!(false));
             self.mcp_probe_error.remove(&id);
+            self.mcp_server_info.remove(&id);
             return;
         };
         let status = result.get("status").cloned();
+        set_or_remove(&mut self.mcp_server_info, &id, result.get("serverInfo").cloned());
         set_or_remove(&mut self.mcp_probe_status, &id, status.clone());
         set_or_remove(&mut self.mcp_tools, &id, result.get("tools").cloned());
         self.mcp_tools_loaded.insert(id.clone(), json!(true));

@@ -209,7 +209,8 @@ fn new_button(s: &State, t: &'static Tokens) -> El {
 }
 
 /// `MobileChatShell`'s `headerTitle`: a chat shows its own title ("Agent Chat" before it has
-/// one), a file its name; everything else still reads "Troupe".
+/// one), a file its name, and a Git History tab reads "Git History". Everything else still
+/// reads "Troupe".
 fn header_title(s: &State) -> String {
     if let Some(tab) = s.quick_chat_tab() {
         return crate::chat_view::tab_title(s, &tab).unwrap_or_else(|| "Agent Chat".to_owned());
@@ -231,6 +232,7 @@ fn header_title(s: &State) -> String {
         model::workspace::Reply::Tab(Some(model::workspace::Tab::Canvas { doc_path, .. })) => {
             doc_path.rsplit(['/', '\\']).next().unwrap_or(&doc_path).to_owned()
         }
+        model::workspace::Reply::Tab(Some(model::workspace::Tab::GitHistory { .. })) => "Git History".to_owned(),
         _ => "Troupe".to_owned(),
     }
 }
@@ -247,6 +249,17 @@ pub(crate) fn header_chat(s: &State) -> Option<String> {
     match tab {
         model::workspace::Tab::AgentChat { session_id, .. } => Some(session_id),
         _ => None,
+    }
+}
+
+/// The drawer's Git history button. It stays, disabled, when the project has no folder
+/// (`MobileShellDrawer`'s `disabled={!activeProject?.path}`).
+fn git_history_button(t: &'static Tokens, path: Option<&str>) -> El {
+    let button = mobile::icon_button(t, glyph("History"), "Git history").key("drawer-git-history");
+    if path.is_some_and(|path| !path.trim().is_empty()) {
+        button.on_press(|s: &mut State| s.drawer_open_git_history())
+    } else {
+        button.disabled(true).opacity(0.5)
     }
 }
 
@@ -407,10 +420,6 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
         };
         list = list.child(ui::write_gate(t, !admitted, button).w_full());
     }
-    let foot = |name: &str, label: &str, what: &'static str| {
-        mobile::icon_button(t, glyph(name), label)
-            .on_press(move |s: &mut State| s.toast_later(what))
-    };
     // The section's primary pill: New chat, New terminal on the Terminals list, Browse files
     // on the Editors list.
     let (pill_key, pill_glyph, pill_label) = match section {
@@ -466,7 +475,7 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
             s.open_settings(None);
         }))
         .child(mobile::icon_button(t, glyph("Camera"), "Snapshots").key("drawer-snapshots").on_press(|s: &mut State| s.open_snapshots()))
-        .child(foot("History", "Git history", "Git history"))
+        .child(git_history_button(t, project.and_then(|p| p.path.as_deref())))
         .child(
             mobile::icon_button(t, glyph("CalendarClock"), "Automations")
                 .key("drawer-automations")

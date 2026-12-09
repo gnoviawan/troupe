@@ -84,6 +84,13 @@ pub struct Draft {
     pub(crate) mention_search: MentionSearch,
     /// The ArrowUp and ArrowDown prompt recall running in this draft.
     pub(crate) history: crate::composer_keys::Browse,
+    /// The field's laid-out width in points. Zero until the first layout. Prompt recall uses
+    /// it to measure soft-wrapped lines.
+    pub(crate) wrap_width: f32,
+    /// How many ArrowUp or ArrowDown presses the history hook took. Tests read it. The live
+    /// key path does not return the hook's bool.
+    #[cfg(test)]
+    pub(crate) history_hits: u32,
     /// The queue panel's last reorder words ("Moved to place 2 of 3").
     pub(crate) queue_announcement: String,
 }
@@ -124,6 +131,9 @@ impl Default for Draft {
             quiet_focus: false,
             mention_search: MentionSearch::default(),
             history: crate::composer_keys::Browse::default(),
+            wrap_width: 0.0,
+            #[cfg(test)]
+            history_hits: 0,
             queue_announcement: String::new(),
         }
     }
@@ -184,6 +194,9 @@ pub struct ComposerUi {
     /// Empty chats started again elsewhere: the old session to its replacement, so a late
     /// file read or pick for the old composer lands in the new one.
     pub replaced: BTreeMap<String, String>,
+    /// Options the empty chat was showing when it started again (`optionsToPending`). The
+    /// new session applies them; the agent's saved record is not what was on screen.
+    pub(crate) restart_shown: BTreeMap<String, Value>,
     /// A new chat's first prompt held until the launcher's picks are applied, by request.
     pub(crate) launch_holds: BTreeMap<u64, crate::launch::LaunchHold>,
     /// The last request id a launch hold took.
@@ -884,6 +897,17 @@ impl State {
             history: {
                 let host = host.clone();
                 Rc::new(move |s: &mut State, k: &KeyEvent, tx: &mut Tx| s.composer_history_key(&host, k, tx))
+            },
+            field_width: {
+                let host = host.clone();
+                Rc::new(move |s: &mut State, w: f32, tx: &mut Tx| {
+                    let draft = s.draft_mut(&host);
+                    if (draft.wrap_width - w).abs() < 0.5 {
+                        tx.live_only();
+                        return;
+                    }
+                    draft.wrap_width = w;
+                })
             },
             paste: Rc::new(move |s: &mut State, c: &ClipboardContent, _: &mut Tx| {
                 s.draft_started(&paste_host, true);

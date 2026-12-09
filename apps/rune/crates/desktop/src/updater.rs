@@ -14,6 +14,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -31,6 +32,9 @@ pub const UPDATER_PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYy
 pub const UPDATE_WAIT_ENV: &str = "TROUPE_RUNE_UPDATE_WAIT";
 /// The first check's delay after the window opens.
 const START_CHECK_DELAY: Duration = Duration::from_secs(8);
+/// The classic app's `BASE_CHECK_INTERVAL_MS`: 12 hours, plus up to 2 hours (`CHECK_STAGGER_MS`).
+const BASE_CHECK: Duration = Duration::from_secs(12 * 60 * 60);
+const CHECK_STAGGER: Duration = Duration::from_secs(2 * 60 * 60);
 /// A standalone download's folder beside the exe is `.update-<version>`.
 const STAGING_PREFIX: &str = ".update-";
 /// Written into a staging folder when the updater makes it; cleanup removes only folders that
@@ -63,10 +67,11 @@ impl Source {
     }
 }
 
-/// What a finished download left to switch to.
+/// What a finished download left to switch to. `remove` is true only when this download
+/// unpacked the version. A version that was already installed stays on disk.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Ready {
-    Classic,
+    Classic { root: PathBuf, version: String, remove: bool },
     Standalone { staging: PathBuf },
 }
 
@@ -83,11 +88,25 @@ struct Found {
     source: Source,
 }
 
+/// Bumped when the channel changes, so a check or download already running cannot install
+/// the build it found on the previous channel.
+static EPOCH: AtomicU64 = AtomicU64::new(0);
+static PERIODIC: AtomicBool = AtomicBool::new(false);
+
 static MODE: OnceLock<Mode> = OnceLock::new();
 static HANDLE: Mutex<Option<AppHandle<State>>> = Mutex::new(None);
 static FOUND: Mutex<Option<Found>> = Mutex::new(None);
 static READY: Mutex<Option<Ready>> = Mutex::new(None);
 static PENDING: Mutex<Option<Relaunch>> = Mutex::new(None);
+
+/// Puts `found` back so a retry can download it. A channel change, or a newer check that
+/// already stored its own build, keeps what is there.
+fn restore_found(started: u64, found: Found) {
+    let mut slot = lock(&FOUND);
+    if still_current(started) && slot.is_none() {
+        *slot = Some(found);
+    }
+}
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -132,7 +151,76 @@ pub fn install(data_dir: &Path, classic: Option<Classic>) {
         remove_leftovers(exe);
     }
     let _ = MODE.set(mode);
-    troupe_app::set_updater(UpdaterHooks { version: current_version, check, download, install: install_now });
+    troupe_app::set_updater(UpdaterHooks { version: current_version, check, download, install: install_now, abandon });
+}
+
+/// How long to wait before the next automatic check. `jitter_ms` is any value; the wait is
+/// 12 hours plus `jitter_ms` modulo 2 hours, the classic app's 12 to 14 hour range.
+pub fn periodic_delay(jitter_ms: u64) -> Duration {
+    let span = CHECK_STAGGER.as_millis() as u64;
+    BASE_CHECK + Duration::from_millis(jitter_ms % span.max(1))
+}
+
+fn epoch() -> u64 {
+    EPOCH.load(Ordering::Relaxed)
+}
+
+fn still_current(started: u64) -> bool {
+    started == epoch()
+}
+
+/// Forgets a download from the channel the user left, and removes the folder it unpacked.
+/// The classic handoff starts the newest install, so a folder left behind would run anyway.
+pub fn abandon() {
+    EPOCH.fetch_add(1, Ordering::Relaxed);
+    let found = lock(&FOUND).take();
+    let ready = lock(&READY).take();
+    if let Some(ready) = ready.as_ref() {
+        remove_placed(ready);
+    }
+    if found.is_some() || ready.is_some() {
+        log::info!("[updater] dropped a download from the previous channel");
+    }
+}
+
+/// Keeps `ready` only while `started` is still the current channel. A channel change removes
+/// the folder this download unpacked.
+fn keep_ready(started: u64, ready: Ready) -> bool {
+    if !still_current(started) {
+        remove_placed(&ready);
+        return false;
+    }
+    *lock(&READY) = Some(ready.clone());
+    if still_current(started) {
+        return true;
+    }
+    if lock(&READY).as_ref() == Some(&ready) {
+        lock(&READY).take();
+    }
+    remove_placed(&ready);
+    false
+}
+
+fn jitter_ms() -> u64 {
+    let mut buf = [0u8; 8];
+    let _ = getrandom::fill(&mut buf);
+    u64::from_le_bytes(buf)
+}
+
+/// Checks again on the classic interval. Channel `none` and the automatic-check switch skip
+/// the check inside `updater_auto_check`.
+fn schedule_periodic() {
+    if PERIODIC.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    std::thread::spawn(|| {
+        loop {
+            let wait = periodic_delay(jitter_ms());
+            log::info!("[updater] next automatic check in {}s", wait.as_secs());
+            std::thread::sleep(wait);
+            post(|s| s.updater_auto_check());
+        }
+    });
 }
 
 /// Hands the updater the app, and checks once the window has settled.
@@ -143,8 +231,9 @@ pub fn attach(handle: AppHandle<State>) {
     *lock(&HANDLE) = Some(handle);
     std::thread::spawn(|| {
         std::thread::sleep(START_CHECK_DELAY);
-        post(|s| s.updater_check(false));
+        post(|s| s.updater_auto_check());
     });
+    schedule_periodic();
 }
 
 fn post(f: impl FnOnce(&mut State) + Send + 'static) {
@@ -196,6 +285,7 @@ pub fn compare(manifest: &troupe_update::Manifest, platform: &str, current: &str
 }
 
 fn check(manifest_url: &'static str) {
+    let started = epoch();
     std::thread::spawn(move || {
         let source = Source::pick(manifest_url, |name| std::env::var(name).ok());
         let result = (|| {
@@ -204,6 +294,10 @@ fn check(manifest_url: &'static str) {
             let current = current_version();
             Ok::<_, anyhow::Error>(compare(&manifest, platform, &current)?.map(|asset| (manifest.version, asset)))
         })();
+        if !still_current(started) {
+            log::info!("[updater] check dropped; the channel changed");
+            return;
+        }
         match result {
             Ok(Some((version, asset))) => {
                 log::info!("[updater] Rune {version} is available");
@@ -220,6 +314,7 @@ fn check(manifest_url: &'static str) {
 }
 
 fn download() {
+    let started = epoch();
     let Some(found) = lock(&FOUND).take() else { return };
     let Some(mode) = MODE.get().cloned() else { return };
     std::thread::spawn(move || {
@@ -231,16 +326,31 @@ fn download() {
                 post(move |s| s.updater_progress(p));
             }
         });
+        if !still_current(started) {
+            log::info!("[updater] download dropped; the channel changed");
+            return;
+        }
         let result = bytes.and_then(|bytes| place(&mode, &found.version, &found.asset, &bytes, &public_key()?));
         match result {
             Ok(ready) => {
+                if !keep_ready(started, ready) {
+                    log::info!("[updater] download dropped; the channel changed");
+                    return;
+                }
                 log::info!("[updater] Rune {} is ready to install", found.version);
-                *lock(&READY) = Some(ready);
                 report(Phase::Ready { version: found.version.clone() });
             }
-            Err(e) => fail(Step::Download, &e),
+            Err(e) => {
+                if still_current(started) {
+                    fail(Step::Download, &e);
+                    restore_found(started, found);
+                } else {
+                    log::info!("[updater] download dropped; the channel changed");
+                }
+                return;
+            }
         }
-        *lock(&FOUND) = Some(found);
+        restore_found(started, found);
     });
 }
 
@@ -252,7 +362,7 @@ fn place(mode: &Mode, version: &str, asset: &Asset, bytes: &[u8], key: &minisign
             if installed == Installed::Already {
                 log::info!("[updater] Rune {version} was already installed");
             }
-            Ok(Ready::Classic)
+            Ok(Ready::Classic { root: root.clone(), version: version.to_owned(), remove: installed == Installed::New })
         }
         Mode::Standalone { exe } => Ok(Ready::Standalone { staging: stage(exe, version, asset, bytes, key)? }),
     }
@@ -332,7 +442,7 @@ fn install_now(s: &mut State, tx: &mut Tx) {
     let relaunch = match (mode, ready) {
         // The classic exe (or its AppImage) the switch back would start; its handoff opens the
         // newest install.
-        (Mode::Classic { classic, .. }, Ready::Classic) => classic
+        (Mode::Classic { classic, .. }, Ready::Classic { .. }) => classic
             .target()
             .map(|exe| Relaunch::Classic(Pending { exe, stale: classic.stale.clone() }))
             .map_err(|why| anyhow::anyhow!("{why}")),
@@ -377,6 +487,47 @@ pub fn wait_for_previous() {
     if std::env::var_os(UPDATE_WAIT_ENV).is_some() {
         std::thread::sleep(Duration::from_secs(2));
     }
+}
+
+/// Removes the folder a dropped download unpacked. An install that was already there, the
+/// running copy, and a folder the updater did not make are left alone.
+fn remove_placed(ready: &Ready) {
+    match ready {
+        Ready::Classic { remove: true, root, version } => remove_classic_install(root, version),
+        Ready::Standalone { staging } => remove_staging(staging),
+        Ready::Classic { remove: false, .. } => {}
+    }
+}
+
+fn remove_classic_install(root: &Path, version: &str) {
+    if !troupe_update::is_version(version) || !troupe_update::is_installed(root, version) {
+        return;
+    }
+    let dir = root.join(version);
+    if exe_is_inside(&dir) {
+        log::warn!("[updater] left the running install in place");
+        return;
+    }
+    match std::fs::remove_dir_all(&dir) {
+        Ok(()) => log::info!("[updater] removed the dropped install"),
+        Err(e) => log::warn!("[updater] cannot remove the dropped install: {}", e.kind()),
+    }
+}
+
+fn remove_staging(staging: &Path) {
+    if !is_staging(staging) {
+        return;
+    }
+    if let Err(e) = std::fs::remove_dir_all(staging) {
+        log::warn!("[updater] cannot remove the dropped download: {}", e.kind());
+    }
+}
+
+fn exe_is_inside(dir: &Path) -> bool {
+    let Ok(exe) = std::env::current_exe() else { return false };
+    let Ok(exe) = exe.canonicalize() else { return false };
+    let Ok(dir) = dir.canonicalize() else { return false };
+    exe.starts_with(dir)
 }
 
 /// A folder `stage` made: named `.update-<semver>` and holding the marker.

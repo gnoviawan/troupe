@@ -15,6 +15,13 @@ use crate::State;
 use crate::composer::Host;
 use crate::tests::loaded;
 
+#[test]
+fn a_paste_of_files_does_not_also_type_the_text_beside_them() {
+    assert!(super::paste_swallows_text(1));
+    assert!(super::paste_swallows_text(2));
+    assert!(!super::paste_swallows_text(0), "text alone still types");
+}
+
 fn chat(image: bool, embed: bool) -> (State, Host) {
     let mut s = loaded();
     s.install_new_chat("chat-1", "agent-1");
@@ -213,7 +220,7 @@ fn the_web_refuses_an_image_for_an_agent_without_images() {
 }
 
 fn text_drop() -> Arrival {
-    Arrival { host: None, files: vec![ReadFile { name: "a.txt".into(), mime: Some("text/plain".into()), size: 2, bytes: b"hi".to_vec() }], failed: 0 }
+    Arrival { host: None, epoch: 0, files: vec![ReadFile { name: "a.txt".into(), mime: Some("text/plain".into()), size: 2, bytes: b"hi".to_vec() }], failed: 0 }
 }
 
 /// A desktop-sized app showing the tabs of `chats`, the last one active.

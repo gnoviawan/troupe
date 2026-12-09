@@ -116,12 +116,27 @@ fn dot(t: &Tokens, head: bool, above: bool, below: bool, height: f32) -> El {
     g.child(el().w(1.5).grow(1.0).fill(if below { c.primary } else { rune::Color::TRANSPARENT })).a11y_hidden()
 }
 
-fn ref_chip(t: &Tokens, raw: &str) -> El {
+pub(crate) fn ref_chip(t: &Tokens, raw: &str) -> El {
     let c = &t.colors;
-    let (label, head) = describe_ref(raw);
-    let chip = row().h(16.0).max_w(96.0).px(5.0).items_center().radius(8.0);
-    let chip = if head { chip.fill(c.primary.alpha(0.16)) } else { chip.border(0.5, c.border) };
-    chip.child(text(label).font(sans(10.0, 500.0, 12.0)).color(if head { c.primary } else { c.muted_foreground }).single_line().truncate())
+    let (label, kind) = describe_ref(raw);
+    // `RefChip`: a 16 px chip, primary for HEAD, success for a branch, warning for a tag,
+    // muted for a remote, with the branch or tag icon.
+    let (ink, mark) = match kind {
+        RefKind::Head => (c.primary, "GitBranch"),
+        RefKind::Tag => (c.warning, "Tag"),
+        RefKind::Remote => (c.muted_foreground, "GitBranch"),
+        RefKind::Branch => (c.success, "GitBranch"),
+    };
+    row()
+        .h(16.0)
+        .max_w(160.0)
+        .px(6.0)
+        .gap(4.0)
+        .items_center()
+        .radius(4.0)
+        .fill(ink.alpha(0.15))
+        .child(icon(glyph(mark), 9.0).color(ink))
+        .child(text(label).font(sans(10.0, 500.0, 12.0)).color(ink).single_line().truncate())
 }
 
 fn recent_row(t: &Tokens, commit: &Commit, head: bool, above: bool, below: bool, now: f64) -> El {
@@ -300,7 +315,7 @@ fn disc(center: [f32; 2], radius: f32) -> Vec<[f32; 2]> {
 }
 
 /// `computeGraphLayout` over the loaded commits.
-fn layout_of(commits: &[Commit]) -> GraphLayout {
+pub(crate) fn layout_of(commits: &[Commit]) -> GraphLayout {
     let pairs: Vec<(&str, &[String])> = commits.iter().map(|c| (c.hash.as_str(), c.parents.as_slice())).collect();
     graph::compute_layout(&pairs)
 }
@@ -308,7 +323,7 @@ fn layout_of(commits: &[Commit]) -> GraphLayout {
 /// `LaneGraph`: the parent edges (straight in a lane, a bend between lanes), then each
 /// commit's node with a ring of the background around it. Drawn over the rows, taking no
 /// input.
-fn lane_graph(t: &Tokens, tab_id: &str, layout: &GraphLayout, geometry: &Geometry) -> El {
+pub(crate) fn lane_graph(t: &Tokens, tab_id: &str, layout: &GraphLayout, geometry: &Geometry) -> El {
     let mut shape = Shape::new();
     for segment in graph::segments(layout, geometry) {
         let path = if segment.straight() {

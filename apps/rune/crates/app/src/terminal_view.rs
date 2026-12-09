@@ -44,14 +44,14 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, touch: bool) -> Option
     let blink_on = s.cursor_shown(terminal_id, term.cursor().blink.unwrap_or(true));
     // The command editor holds focus at a prompt, so xterm.js draws its cursor hollow.
     let editing = s.terms.editor.lines.contains_key(terminal_id);
-    let shown = Screen { term: &term, scrolled: view.scrolled, focused: !editing, blink_on, marks: &marks, compact: touch };
+    let shown = Screen { term: &term, scrolled: view.scrolled, focused: !editing, blink_on, marks: &marks, compact: touch, screen_reader: view.screen_reader };
     let id = terminal_id.clone();
     let screen = ui::terminal::screen(&format!("terminal-{terminal_id}"), &shown, &palette, &m, &view.cache)
         .cursor(if view.hover.is_some() { Cursor::Pointer } else { Cursor::Text })
         .on_drag({
             let id = id.clone();
             move |s: &mut State, d, tx| {
-                s.terminal_drag(&id, d);
+                s.terminal_drag(&id, d, tx);
                 s.terminal_path_click(&id, d, tx.mods());
             }
         })

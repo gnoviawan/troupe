@@ -95,7 +95,12 @@ export const SETTINGS: Surface[] = [
   pref(
     'preferences',
     'Preferences',
-    'How Troupe looks, when it notifies you, where links open and how files save.'
+    'How Troupe looks, when it notifies you, where links open and how files save.',
+    // Open links in and the translucent sidebar are desktop-only. Both web clients omit them.
+    [
+      { text: 'Open links in', gone: true },
+      { text: 'Translucent sidebar', gone: true }
+    ]
   ),
   pref('terminal', 'Terminal', 'How terminals draw text, and what new terminals start with.'),
   pref('terminal-profiles', 'Profiles', 'No terminal profiles'),
@@ -140,16 +145,15 @@ export const SETTINGS: Surface[] = [
   },
   // Run this scenario with TROUPE_REMOTE_POLICY=off and =view-only; the
   // seeded server inherits the policy and both clients must paint its literal notice.
-  pref(
-    'about',
-    'About',
-    'This Troupe server, logs for bug reports, and a full reset.',
-    process.env.TROUPE_REMOTE_POLICY === 'off'
+  pref('about', 'About', 'This Troupe server, logs for bug reports, and a full reset.', [
+    // Check for updates automatically is the desktop About page. The web client has no updater.
+    { text: 'Check for updates automatically', gone: true },
+    ...(process.env.TROUPE_REMOTE_POLICY === 'off'
       ? see('Turned off by your administrator')
       : process.env.TROUPE_REMOTE_POLICY === 'view-only'
         ? see('Limited to view-only by your administrator')
-        : []
-  ),
+        : [])
+  ]),
   {
     id: 'settings.app-updates',
     area: 'settings',

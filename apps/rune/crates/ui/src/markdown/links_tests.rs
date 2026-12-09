@@ -57,3 +57,14 @@ fn a_wide_character_right_after_a_line_suffix_does_not_panic() {
     assert_eq!(found("src/a.rs:12中 ok"), ["src/a.rs:12"]);
     assert_eq!(found("src/a.rs:12x/b.rs"), ["src/a.rs:12", "x/b.rs"], "as React's pattern matches again after the suffix");
 }
+
+/// One long colon-separated run (a `PATH`-like value) is scanned once, not once more after
+/// each colon (CodeRabbit on #2539): 60,000 entries take milliseconds, not minutes.
+#[test]
+fn a_long_colon_separated_run_scans_in_linear_time() {
+    let text = format!("{}src/a.rs", "ab:".repeat(60_000));
+    let started = std::time::Instant::now();
+    assert_eq!(found(&text), ["src/a.rs"]);
+    let took = started.elapsed();
+    assert!(took < std::time::Duration::from_secs(2), "took {took:?}");
+}

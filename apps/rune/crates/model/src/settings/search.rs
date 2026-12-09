@@ -26,8 +26,9 @@ pub enum Runtime {
     Any,
     Desktop,
     Web,
-    /// A row this client does not draw yet: the macOS translucent sidebar, "Open links in",
-    /// automatic update checks and paired devices. React's entry stays here, word for word, for when it lands.
+    /// The macOS desktop only. The translucent sidebar row is hidden on Windows, Linux and the web.
+    Macos,
+    /// A row this client does not draw yet. Paired devices stay here until that screen lands.
     Unported,
 }
 

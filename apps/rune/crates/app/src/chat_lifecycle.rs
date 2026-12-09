@@ -296,7 +296,10 @@ impl State {
     /// The reconnect pill: the link has been down past the grace, or the host is offline.
     pub(crate) fn transport_pill_shown(&self) -> Option<bool> {
         let since = self.chat.lifecycle.down_since?;
-        let host_offline = matches!(self.status, client::link::Status::Halted { .. } | client::link::Status::Stopped);
+        let host_offline = matches!(
+            self.status,
+            client::link::Status::Halted { .. } | client::link::Status::Stopped | client::link::Status::HostOffline
+        );
         (host_offline || self.now - since >= RECONNECT_GRACE_S).then_some(host_offline)
     }
 

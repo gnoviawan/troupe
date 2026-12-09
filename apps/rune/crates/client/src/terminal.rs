@@ -44,6 +44,8 @@ pub enum Command {
         payload: Value,
         ledgered: bool,
     },
+    /// Ask again after the host stopped (`Close` 1001). No-op in any other state.
+    RetryHost,
 }
 
 /// A failed `/terminal/ws` request.
@@ -136,8 +138,13 @@ impl Machine for TerminalClient {
             Event::Socket(SocketEvent::Opened(s)) => {
                 self.link_step(LinkEvent::Opened(s), now, &mut fx)
             }
-            Event::Socket(SocketEvent::Closed { socket, .. }) => {
-                self.link_step(LinkEvent::Closed(socket), now, &mut fx)
+            Event::Socket(SocketEvent::Closed { socket, code }) => {
+                if code == Some(crate::link::HOST_GOING_AWAY) {
+                    log::info!("[client] /terminal/ws closed because the host is going away");
+                    self.link_step(LinkEvent::HostGone(socket), now, &mut fx);
+                } else {
+                    self.link_step(LinkEvent::Closed(socket), now, &mut fx);
+                }
             }
             Event::Socket(SocketEvent::Text(s, text)) => {
                 if self.link.socket() == Some(s) {
@@ -306,6 +313,11 @@ impl TerminalClient {
                     return fx.push(Effect::Output(Output::Reply { call, result }));
                 }
                 self.flush_calls(now, fx);
+            }
+            Command::RetryHost => {
+                if matches!(self.link.state, crate::link::Link::HostOffline) {
+                    self.link_step(LinkEvent::Start, now, fx);
+                }
             }
         }
     }

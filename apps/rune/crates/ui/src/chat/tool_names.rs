@@ -150,6 +150,13 @@ pub fn tool_call_name(tool: &Object) -> Option<ToolName> {
     [meta, tool.get("title").and_then(Value::as_str)].into_iter().flatten().find_map(parse_name)
 }
 
+/// The other MCP server a call ran on. Troupe's own tools and native tools are none,
+/// so a tool row keeps today's glyph for those.
+pub fn external_mcp_server(tool: &Object) -> Option<String> {
+    let human = human_title(tool, false)?;
+    (human.icon == "mcp").then_some(human.detail).flatten()
+}
+
 /// `troupeToolName`: the Troupe MCP tool a call ran (`ask_user`, `subagent_start`, ...).
 pub fn troupe_tool_name(tool: &Object) -> Option<String> {
     let name = tool_call_name(tool)?;

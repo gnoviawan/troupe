@@ -54,7 +54,9 @@ mod automation_fields;
 mod automation_inspector;
 mod automation_policy;
 mod automation_schedule;
+mod automation_output_schema;
 mod automation_step_fields;
+mod automation_templates;
 mod automation_run_inspector;
 mod automation_run_view;
 mod automation_secrets;
@@ -81,12 +83,15 @@ mod chat_lightbox;
 mod chat_lifecycle;
 mod chat_restore;
 mod chat_snapshot;
+mod session_effects;
 #[cfg(test)]
 mod chat_restore_tests;
 #[cfg(test)]
 mod chat_lifecycle_tests;
 #[cfg(test)]
 mod chat_snapshot_tests;
+#[cfg(test)]
+mod chat_effects_tests;
 mod chat_start;
 mod chat_start_pick;
 #[cfg(test)]
@@ -142,6 +147,11 @@ mod composer_sheet;
 mod composer_slash;
 mod composer_view;
 mod controls;
+mod device_trust;
+mod device_trust_gate_view;
+#[cfg(test)]
+mod device_trust_tests;
+mod device_trust_view;
 mod editor_host;
 mod editor_images;
 mod html_preview_host;
@@ -179,6 +189,7 @@ mod git_diff;
 mod git_diff_tests;
 mod git_generate;
 mod git_history;
+mod git_history_phone;
 mod git_history_view;
 mod git_history_keys;
 #[cfg(test)]
@@ -203,8 +214,11 @@ mod github_view;
 mod controls_tests;
 mod history_host;
 mod host;
+#[cfg(test)]
+mod host_tests;
 mod ids;
 mod keys;
+mod keys_route;
 mod link_previews;
 mod launch;
 #[cfg(test)]
@@ -222,6 +236,7 @@ mod model_sheet;
 #[cfg(test)]
 mod model_sheet_tests;
 mod palette;
+mod palette_launch;
 mod phone;
 mod new_project;
 mod new_project_view;
@@ -248,6 +263,7 @@ mod mcp_install;
 mod mcp_install_view;
 mod mcp_host;
 mod project_busy;
+mod mcp_icons;
 mod project_icons;
 mod project_settings;
 mod project_settings_view;
@@ -281,6 +297,8 @@ mod settings_profiles;
 mod settings_about;
 #[cfg(test)]
 mod settings_about_tests;
+#[cfg(test)]
+mod settings_pairing_tests;
 mod settings_server;
 mod settings_search;
 mod settings_tunnel;
@@ -309,6 +327,15 @@ mod term_close;
 mod term_layout;
 mod term_menu;
 mod term_select;
+mod connection;
+mod link_open;
+mod tool_strip;
+#[cfg(test)]
+mod connection_tests;
+#[cfg(test)]
+mod link_open_tests;
+#[cfg(test)]
+mod tool_strip_tests;
 mod terminal;
 mod terminal_view;
 mod theme_picker;
@@ -392,6 +419,12 @@ pub struct State {
     pub(crate) device_id: String,
     pub(crate) server: String,
     pub status: Status,
+    /// The tool strip's connection lamp: both sockets, and the offline probe.
+    pub(crate) connection: connection::Book,
+    /// The "Open in Troupe browser" menu: the URL and where it was asked for.
+    pub link_menu: Option<(String, rune::PointerPress)>,
+    /// The tool strip terminal button's shell menu.
+    pub strip_menu: Option<rune::PointerPress>,
     pub projects: projects::Model,
     pub layout: shell_layout::State,
     pub overlays: Overlays,
@@ -449,6 +482,8 @@ pub struct State {
     pub project_ui: project_settings::ProjectSettingsUi,
     /// The MCP servers page, its dialogs and the host side of the registry.
     pub mcp_ui: settings_mcp::McpUi,
+    /// Resolved MCP server icons (`POST /mcp-servers/icons`).
+    pub mcp_icons: mcp_icons::Icons,
     pub subagents_ui: settings_subagents::SubagentsUi,
     pub agents_ui: settings_agents::AgentsUi,
     pub accounts_ui: settings_accounts::AccountsUi,
@@ -462,6 +497,7 @@ pub struct State {
     pub agent_auth: agent_auth::AgentAuthUi,
     pub(crate) remote_hosts: model::remote::SavedHosts,
     pub device_security: client::device::DeviceSecurityState,
+    pub device_trust: device_trust::DeviceTrustUi,
     pub(crate) remote_host: Option<model::remote::SavedHost>,
     pub(crate) remote_epoch: model::remote::ConnectivityEpoch,
     pub(crate) sync: sync::Sync,
@@ -516,9 +552,10 @@ pub enum Edge {
 impl Default for State {
     fn default() -> Self {
         let launch = LAUNCH.get().cloned().unwrap_or_default();
-        State {
+        let mut state = State {
             remote_hosts: remote_hosts::load(),
             device_security: launch.device_security,
+            device_trust: device_trust::DeviceTrustUi::default(),
             remote_host: None,
             remote_epoch: model::remote::ConnectivityEpoch::new(
                 launch.config.as_ref().map_or(1, |config| config.seed),
@@ -535,6 +572,9 @@ impl Default for State {
                 .map(|c| c.base_url.clone())
                 .unwrap_or_default(),
             status: Status::Stopped,
+            connection: connection::Book::default(),
+            link_menu: None,
+            strip_menu: None,
             projects: projects::Model::default(),
             layout: shell_layout::State::default(),
             overlays: Overlays::default(),
@@ -573,6 +613,7 @@ impl Default for State {
             settings_ui: settings_view::SettingsUi::default(),
             project_ui: project_settings::ProjectSettingsUi::default(),
             mcp_ui: settings_mcp::McpUi::default(),
+            mcp_icons: mcp_icons::Icons::default(),
             subagents_ui: settings_subagents::SubagentsUi::default(),
             agents_ui: settings_agents::AgentsUi::default(),
             accounts_ui: settings_accounts::AccountsUi::default(),
@@ -601,7 +642,11 @@ impl Default for State {
             whats_new: whats_new::WhatsNewUi::default(),
             updater: model::updater::Updater::default(),
             waker: None,
-        }
+        };
+        // The Rune client draws the server's browser pane on desktop and on the
+        // web, so an agent tab opens here the way the desktop store opens it.
+        state.chat.acp.book.desktop = true;
+        state
     }
 }
 
@@ -745,6 +790,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.pump_viewers();
     state.sync_terminal_close_setting();
     changed |= state.pump_terminals(now);
+    let (connection_changed, next_connection) = state.connection_tick();
+    changed |= connection_changed;
     state.refocus_after_close(tx);
     changed |= state.blink_flipped();
     state.sync_chats();
@@ -754,6 +801,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.launcher_warm();
     state.link_previews_tick();
     state.project_icons_tick();
+    state.mcp_icons_tick();
     state.read_agents();
     let (mention_search_changed, next_mention_search) = state.mention_search_tick();
     changed |= mention_search_changed;
@@ -819,14 +867,17 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_completion = state.pump_command_editors(tx);
     state.history_tick();
     let next_first_run = state.first_run_tick(now);
+    let (device_trust_changed, next_device_trust) = state.device_trust_tick(now, tx);
+    changed |= device_trust_changed;
     state.bug_report_tick(tx);
-    state.about_tick(tx);
+    changed |= state.about_tick(tx);
     if state.route == Route::Snapshots {
         state.load_snapshots();
     }
     let next_automation = state.automations_tick(now);
     let next_suggestion = state.suggestions_tick(now);
     changed |= state.chat_route_tick();
+    changed |= state.seed_open_mcp_schema();
     let next_preview = state.automation_editor_tick(now);
     let next_runs_preview = state.schedule_preview_tick(now);
     changed |= state.terminal_sheet_tick();
@@ -856,6 +907,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_html_preview,
         state.toasts.next_expiry(),
         next_retry,
+        state.next_icon_retry(),
         next_wait,
         next_arm,
         next_consent,
@@ -869,6 +921,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_github,
         next_mcp,
         next_first_run,
+        next_device_trust,
         next_catalog,
         next_troupe_mcp,
         next_accounts,
@@ -891,6 +944,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_picker,
         next_notify,
         next_lifecycle,
+        next_connection,
     ];
     for due in waits.into_iter().flatten() {
         tx.wake_at(due);
