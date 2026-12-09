@@ -1,4 +1,4 @@
-# Parity matrix: rune-web against react (/root/rune-research/wt-effort-flyout/dist-web), desktop profile
+# Parity matrix: rune-web against react (dist-web), desktop profile
 
 Surfaces: 200 (ported 0, needs-review 1, partial 0, broken 0, blocked 77, unverified 122, pending-unit 0).
 Zero difference on every step: exact 0 of 200, perceptual 0 of 200.

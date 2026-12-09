@@ -1,4 +1,4 @@
-# Parity matrix: rune-web against react (/root/rune-research/wt-effort-flyout/dist-web), phone profile
+# Parity matrix: rune-web against react (dist-web), phone profile
 
 Surfaces: 39 (ported 0, needs-review 1, partial 0, broken 0, blocked 5, unverified 33, pending-unit 0).
 Zero difference on every step: exact 0 of 39, perceptual 0 of 39.
