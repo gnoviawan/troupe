@@ -1,0 +1,126 @@
+use client::ws::Output;
+use rune::Runtime;
+use serde_json::json;
+
+use super::*;
+use crate::Route;
+use crate::tests::{connected, present, projects_frame, read_reply, runtime_with, tap};
+
+fn listed(session: &str, title: &str, project: &str) -> Output {
+    Output::Reply {
+        call: 6,
+        result: Ok(Some(json!([{
+            "sessionId": session,
+            "projectId": project,
+            "title": title,
+            "lastActivityAt": 1.0
+        }]))),
+    }
+}
+
+fn booted() -> State {
+    let mut s = connected();
+    for call in 1..=5 {
+        s.apply(read_reply(call, serde_json::Value::Null));
+    }
+    s.apply(projects_frame());
+    s
+}
+
+fn show(s: State) -> Runtime<State> {
+    force_supported(true);
+    CLOSED.with(|cell| cell.set(false));
+    let _ = take_opens();
+    runtime_with(s, (1280.0, 800.0))
+}
+
+#[test]
+fn a_missing_chat_says_so_and_closes_the_window() {
+    let mut s = booted();
+    s.apply(Output::Reply {
+        call: 6,
+        result: Ok(Some(json!([]))),
+    });
+    s.route = Route::ThreadWindow("gone".into());
+    let mut rt = show(s);
+    assert!(!present(&rt, "shell-rail") && !present(&rt, "project-item-p-a"));
+    assert!(present(&rt, "thread-window-missing"));
+    tap(&mut rt, "thread-window-close");
+    assert!(closed_for_test());
+}
+
+#[test]
+fn a_failed_list_offers_another_read_and_does_not_say_the_chat_is_gone() {
+    let mut s = booted();
+    s.chats_list_error = true;
+    s.route = Route::ThreadWindow("s1".into());
+    let rt = show(s);
+    assert!(present(&rt, "thread-window-load-error"));
+    assert!(!present(&rt, "thread-window-missing"));
+}
+
+#[test]
+fn a_listed_chat_shows_its_project_and_title() {
+    let mut s = booted();
+    s.apply(listed("s1", "Fix login", "p-a"));
+    s.route = Route::ThreadWindow("s1".into());
+    let rt = show(s);
+    assert!(!present(&rt, "thread-window-missing"));
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("thread-window-project")
+                && e.text.as_deref() == Some("alpha"))
+    );
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("thread-window-title")
+                && e.text.as_deref() == Some("Fix login"))
+    );
+}
+
+#[test]
+fn the_row_button_opens_a_named_window_and_a_block_offers_a_tab() {
+    let mut s = booted();
+    s.apply(listed("chat-0", "Chat 0", "p-a"));
+    s.rail.hovered_chat = Some("chat-0".into());
+    let mut rt = show(s);
+    assert!(present(&rt, "rail-chat-popout-chat-0"));
+    tap(&mut rt, "rail-chat-popout-chat-0");
+    let opened = take_opens();
+    assert_eq!(opened.len(), 1);
+    assert_eq!(opened[0].name, "troupe-chat-chat-0");
+    assert!(opened[0].features.starts_with("popup=yes,"));
+    assert_eq!(
+        rt.state.route,
+        Route::Workspace,
+        "the opener keeps its own window"
+    );
+
+    fail_next_open();
+    tap(&mut rt, "rail-chat-popout-chat-0");
+    assert!(rt.state.popout_blocked.is_some());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.label.as_deref() == Some("Open in new tab"))
+    );
+}
+
+#[test]
+fn the_hash_is_a_thread_window_and_a_chat_route_is_not() {
+    assert_eq!(
+        Route::from_hash("#/popout/c/s1"),
+        Route::ThreadWindow("s1".into())
+    );
+    assert_eq!(
+        Route::from_hash("#/popout/c/a%2Fb"),
+        Route::ThreadWindow("a/b".into())
+    );
+    assert_eq!(Route::from_hash("#/c/s1"), Route::Workspace);
+    assert!(matches!(
+        Route::from_hash("#/popout/c/"),
+        Route::NotFound(_)
+    ));
+}

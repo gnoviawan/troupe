@@ -25,7 +25,27 @@ const NO_CLAUDE =
 const NO_CODEX = 'needs a Codex agent signed in with accounts, which the seeded world does not hold'
 const chatMenu = click(css('button[aria-label^="More actions for How does"]'))
 
+const THREAD_WINDOW = {
+  id: 'chat.thread-window',
+  area: 'chat',
+  title: 'A missing chat in its own window',
+  source: { journey: 'thread-window' },
+  start: { hash: '#/popout/c/missing-chat', ready: 'This chat no longer exists.' },
+  steps: [
+    step(
+      'a-missing',
+      [],
+      see(
+        'This chat no longer exists.',
+        'It was deleted, or the link is out of date.',
+        'Close window'
+      )
+    )
+  ]
+} satisfies Surface
+
 export const CHAT: Surface[] = [
+  THREAD_WINDOW,
   {
     id: 'chat.transcript',
     area: 'chat',

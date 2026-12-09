@@ -25,7 +25,23 @@ const switchWorktree = [
 const NO_GROUP =
   'needs a project group, which the seeded world does not hold (seeding groups is a follow-up)'
 
+const POP_OUT = {
+  id: 'rail.pop-out',
+  area: 'rail',
+  title: 'Open a chat in its own window',
+  source: { journey: 'thread-window' },
+  steps: [
+    DASHBOARD,
+    step(
+      'b-menu',
+      [click(css('button[aria-label^="More actions for How does"]'))],
+      see('Open in new window', 'Copy chat ID')
+    )
+  ]
+} satisfies Surface
+
 export const RAIL: Surface[] = [
+  POP_OUT,
   {
     id: 'rail.project-list',
     area: 'rail',

@@ -103,6 +103,15 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
         toaster(s, t, layer);
         return root.child(banded(screen, caption));
     }
+    if let Route::ThreadWindow(id) = &s.route {
+        let id = id.clone();
+        let window = crate::thread_window::screen(s, t, &id, phone);
+        crate::agent_auth::dialog(s, t, layer);
+        crate::link_open::menu(s, t, layer);
+        crate::chat_view::layer(s, t, phone, layer);
+        toaster(s, t, layer);
+        return root.child(banded(window, caption));
+    }
     if let Route::NotFound(path) = &s.route {
         return root.child(banded(not_found(t, path), caption));
     }
@@ -182,6 +191,7 @@ fn toaster(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
                         s.run_refusal_toast(id);
                         s.run_bug_issue_toast(id);
                         s.fs_watch_action(id);
+                        s.popout_toast_action(id);
                     }) as Box<dyn Fn(&mut State)>)
                 },
             )),

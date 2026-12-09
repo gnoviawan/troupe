@@ -17,7 +17,7 @@ test('the list holds the measured inventory plus the starter and phone journeys'
     journeys: count('journey'),
     phone: SURFACES.filter((s) => s.profile === 'phone').length,
     total: SURFACES.length
-  }).toEqual({ overlays: 148, screens: 45, journeys: 36, phone: 38, total: 229 })
+  }).toEqual({ overlays: 151, screens: 43, journeys: 40, phone: 38, total: 234 })
 })
 
 test('the surfaces claim every overlay mount site of the renderer, once', () => {

@@ -463,18 +463,27 @@ impl State {
         }
         match result.map(|r| r.map(parse_chat_list)) {
             Ok(Some(Ok((list, namespaces)))) => {
+                self.chats_list_error = false;
                 for (session_id, namespace) in namespaces {
                     self.composer.namespaces.insert(session_id, namespace);
                 }
                 self.chats.replace(list);
             }
             Ok(Some(Err(e))) => log::warn!("[app] unreadable chat list: {e}"),
-            Ok(None) => self.chats.replace(Vec::new()),
-            Err(e) => log::warn!("[app] listing chats failed: {}: {}", e.code, e.message),
+            Ok(None) => {
+                self.chats_list_error = false;
+                self.chats.replace(Vec::new());
+            }
+            Err(e) => {
+                log::warn!("[app] listing chats failed: {}: {}", e.code, e.message);
+                if !self.chats.is_loaded {
+                    self.chats_list_error = true;
+                }
+            }
         }
     }
 
-    fn list_chats(&mut self) {
+    pub(crate) fn list_chats(&mut self) {
         self.call(
             WsRequestType::ListPersistedSessions,
             json!({}),
