@@ -101,6 +101,7 @@ export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'terminal.open',
   'chat.transcript',
   'chat.image-gallery',
+  'chat.subagents-running',
   'chat.table-download',
   'composer.mention',
   'composer.slash',
