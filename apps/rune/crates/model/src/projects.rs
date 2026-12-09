@@ -292,11 +292,15 @@ pub fn step(model: &mut Model, event: Event, ids: &mut dyn Ids) -> Out {
         }
         Event::RememberProjectPrefs(id, fields) => model.prefs.remember(&id, fields),
         Event::PersistProjectPrefs => {
-            if let Some((record, signature)) = model
+            if let Some(written) = model
                 .prefs
                 .persist(&model.store.projects, &model.store.groups)
             {
-                fx.push(Effect::WritePrefs { record, signature });
+                fx.push(Effect::WritePrefs {
+                    record: written.record,
+                    signature: written.signature,
+                    drop_secrets: written.drop_secrets,
+                });
             }
         }
         Event::PrefsWriteFailed(signature) => model.prefs.write_failed(&signature),

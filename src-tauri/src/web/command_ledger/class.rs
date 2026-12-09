@@ -244,6 +244,7 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("recover_session_snapshot", CommandClass::read()),
     ("get_session_cursor", CommandClass::read()),
     ("get_session_payload_tail", CommandClass::read()),
+    ("get_session_payload_before", CommandClass::read()),
     ("list_acp_catalog", CommandClass::read()),
     ("set_catalog_opt_in", CommandClass::idempotent()),
     ("fetch_acp_registry_snapshot", CommandClass::read()),

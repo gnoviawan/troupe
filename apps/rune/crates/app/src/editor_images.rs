@@ -27,9 +27,38 @@ pub struct EditorImages {
     stale: RefCell<BTreeSet<String>>,
     /// The active project's folder; local images must sit inside it.
     root: RefCell<Option<String>>,
+    /// SVG drawings in flight, newest last. The web decoder drops a request whose
+    /// handle died before the task runs, so each open preview keeps its own.
+    svg: RefCell<Vec<(String, Image)>>,
 }
 
 impl EditorImages {
+    /// The SVG buffer as a drawing (`SvgPreview`'s blob image).
+    pub fn raster_svg(&self, text: &str) -> Image {
+        const KEPT: usize = 8;
+        let found = self.svg.borrow().iter().position(|(held, _)| held == text);
+        if let Some(i) = found {
+            let mut held = self.svg.borrow_mut();
+            let image = held[i].1.clone();
+            let item = held.remove(i);
+            held.push(item);
+            return image;
+        }
+        let (w, h) = ui::editor::svg_points(text);
+        let image = self.cache.svg(text.as_bytes(), w.max(h), 2.0);
+        let mut held = self.svg.borrow_mut();
+        held.push((text.to_owned(), image.clone()));
+        if held.len() > KEPT {
+            held.remove(0);
+        }
+        image
+    }
+
+    /// How many SVG drawings this store is keeping alive.
+    pub(crate) fn svg_held(&self) -> usize {
+        self.svg.borrow().len()
+    }
+
     pub fn new(wake: Waker) -> Rc<Self> {
         Rc::new(EditorImages {
             cache: ImageCache::new(wake),
@@ -38,6 +67,7 @@ impl EditorImages {
             reading: RefCell::default(),
             stale: RefCell::default(),
             root: RefCell::default(),
+            svg: RefCell::default(),
         })
     }
 

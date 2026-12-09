@@ -70,8 +70,8 @@ test('the Rune shell surfaces exist and run; every other surface waits on a name
   expect(chat && runePending(chat)?.unit).toBe('R6')
   const drawer = SURFACES.find((s) => s.id === 'phone.drawer')
   expect(drawer && runePending(drawer)).toBeUndefined()
-  const files = SURFACES.find((s) => s.id === 'phone.files')
-  expect(files && runePending(files)?.unit).toBe('R8')
+  const history = SURFACES.find((s) => s.id === 'phone.journey-text-field-zoom')
+  expect(history && runePending(history)?.unit).toBe('R7')
 })
 
 test('serveRuneClient serves the build and forwards the rest, upgrades included, to the server', async () => {

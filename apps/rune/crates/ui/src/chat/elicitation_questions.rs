@@ -4,6 +4,7 @@
 //! track and `‹ i / N ›` pager, numbered rows, an Other row, Skip, and Next / Submit. A single
 //! pick moves on to the next question; Skip leaves the question unanswered.
 
+use crate::overlay::FieldMenu as _;
 use std::collections::BTreeMap;
 
 use model::acp::Event;
@@ -344,7 +345,7 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
     };
     if form.minimized {
         let (h, rid) = (cx.hooks, cx.id.clone());
-        let resume = resume_button(t, "elicitation-q-resume".into(), phone).on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        let resume = resume_button(t, "elicitation-q-resume".into(), phone).on_press(move |s: &mut S, tx: &mut Tx| {
             log::info!("[chat] elicitation questions restored");
             (h.form)(s, &rid).minimized = false;
             tx.focus("elicitation-q-minimize".to_owned(), true);
@@ -404,7 +405,7 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
     };
     let minimize = {
         let (h, rid) = (cx.hooks, cx.id.clone());
-        window_button(t, &i::MINUS, "Minimize questions", "elicitation-q-minimize".into(), phone).on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        window_button(t, &i::MINUS, "Minimize questions", "elicitation-q-minimize".into(), phone).on_press(move |s: &mut S, tx: &mut Tx| {
             log::info!("[chat] elicitation questions minimised");
             (h.form)(s, &rid).minimized = true;
             tx.focus("elicitation-q-resume".to_owned(), true);
@@ -489,7 +490,7 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
             .single_line()
             .grow(1.0)
             .min_w(0.0)
-            .on_edit(move |s: &mut S| (h.form)(s, &rid).text(&name))
+            .on_edit_menu(move |s: &mut S| (h.form)(s, &rid).text(&name))
             .on_input_change(move |s: &mut S, _tx: &mut Tx| (h.form)(s, &rid2).question_other_changed(&field))
             .on_submit(move |s: &mut S, _tx: &mut Tx| submit.primary(s))
             // A field keeps its arrows: Up back to the last option is the stepper's (`moveRow`).

@@ -147,7 +147,35 @@ fn the_caret_block_draws_as_source_and_a_mermaid_fence_as_a_diagram_elsewhere() 
 }
 
 #[test]
+fn an_svg_preview_uses_the_files_own_size() {
+    assert_eq!(super::svg_points(r#"<svg width="32" height="16"></svg>"#), (32.0, 16.0));
+    assert_eq!(super::svg_points(r#"<svg width="32px" height="16px"></svg>"#), (32.0, 16.0));
+    assert_eq!(super::svg_points(r#"<svg viewBox="0 0 40 20"></svg>"#), (40.0, 20.0));
+    assert_eq!(super::svg_points(r#"<svg viewBox="0,0,24,24"></svg>"#), (24.0, 24.0));
+    assert_eq!(super::svg_points(r#"<svg viewBox="0, 0, 32, 16"></svg>"#), (32.0, 16.0));
+    assert_eq!(super::svg_points("<svg></svg>"), (300.0, 150.0));
+    assert_eq!(
+        super::svg_points(r#"<svg viewBox="0 0 24 24"><rect width="10" height="10"/></svg>"#),
+        (24.0, 24.0)
+    );
+    assert_eq!(
+        super::svg_points(r#"<svg stroke-width="2" viewBox="0 0 32 16"></svg>"#),
+        (32.0, 16.0)
+    );
+    assert_eq!(
+        super::svg_points(r#"<svg width="100%" height="100%" viewBox="0 0 40 20"></svg>"#),
+        (40.0, 20.0)
+    );
+    assert_eq!(super::svg_points(r#"<svg viewBox="0 0 8000 8000"></svg>"#), (300.0, 150.0));
+    assert_eq!(super::svg_points(r#"<svg width="10€" height="10"></svg>"#), (300.0, 10.0));
+}
+
+#[test]
 fn only_markdown_files_have_the_document_view() {
+    assert!(super::is_svg("/p/logo.svg"));
+    assert!(super::is_svg("/p/LOGO.SVG"));
+    assert!(!super::is_svg("/p/.svg"));
+    assert!(!super::is_svg("/p/main.rs"));
     assert!(super::is_markdown("/p/README.md"));
     assert!(super::is_markdown("/p/NOTES.MD"));
     assert!(!super::is_markdown("/p/.md"));
@@ -393,4 +421,19 @@ fn outline_arrows_move_focus_and_a_leaf_ignores_left_and_right() {
     assert_eq!(row_info(&rt, &parent).expect("parent row").expanded, Some(true), "a leaf's arrows leave its parent open");
     press(&mut rt, Key::Up);
     assert_eq!(focused_key(&rt).as_deref(), Some(parent.as_str()), "Up moves back");
+}
+
+#[test]
+fn an_svg_opens_as_a_preview_and_source_shows_the_markup() {
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>"#;
+    let path = "/p/logo.svg";
+    let mut rt = open(path, svg);
+    assert!(rt.state.previewing(path));
+    assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("svg-preview")), "preview draws the image");
+    assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("svg-checker")), "the drawing sits on the checkerboard");
+    rt.update(|e, _| e.set_preview(path, false));
+    rt.frame(0.02);
+    assert!(!rt.state.previewing(path));
+    assert!(rt.elements().iter().filter(|e| !e.exiting).all(|e| e.key.as_deref() != Some("svg-preview")));
+    assert!(rt.elements().iter().any(|e| e.key.as_deref().is_some_and(|k| k.starts_with("editor-surface-"))), "source shows the editor");
 }

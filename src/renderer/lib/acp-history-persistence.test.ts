@@ -12,7 +12,9 @@ const { mockTransport, mockHistoryApi } = vi.hoisted(() => {
     openPersistedSession: Mock
     getSessionPayload: Mock
     getSessionPayloadTail: Mock
+    getSessionPayloadBefore?: Mock
     deleteSession?: Mock
+    deleteEmptySession?: Mock
   } = {
     connect: vi.fn(),
     historyMode: vi.fn(() => 'tauri_store' as const),
@@ -20,16 +22,20 @@ const { mockTransport, mockHistoryApi } = vi.hoisted(() => {
     openPersistedSession: vi.fn(),
     getSessionPayload: vi.fn(),
     getSessionPayloadTail: vi.fn(),
-    deleteSession: vi.fn()
+    getSessionPayloadBefore: vi.fn(),
+    deleteSession: vi.fn(),
+    deleteEmptySession: vi.fn()
   }
   const mockHistoryApi = {
     list: vi.fn(),
     get: vi.fn(),
     getTail: vi.fn(),
+    getBefore: vi.fn(),
     listLegacy: vi.fn(),
     getLegacy: vi.fn(),
     save: vi.fn(),
     delete: vi.fn(),
+    deleteIfEmpty: vi.fn(),
     flush: vi.fn(),
     markLegacyImportComplete: vi.fn()
   }
@@ -49,6 +55,7 @@ vi.mock('@/lib/api', () => ({
 }))
 
 import type { ToolCall } from '@/lib/acp-api'
+import { AcpTransportError } from '@/lib/acp-transport/types'
 import { persistenceApi } from '@/lib/api'
 import { logFrontendError } from '@/lib/log-api'
 import { commandToken, skillToken } from '@/lib/skill-tokens'
@@ -57,6 +64,7 @@ import type { AgentSwitchRecord } from './acp-history-persistence'
 import {
   _clearPayloadCacheForTesting,
   _resetPendingIndexWriteTrackerForTesting,
+  deleteEmptySessionPayload,
   deleteSessionPayload,
   deriveTitle,
   flushSessionHistory,
@@ -68,6 +76,7 @@ import {
   INACTIVE_PAYLOAD_CACHE_BUDGET,
   loadSessionIndex,
   loadSessionPayload,
+  loadSessionPayloadBefore,
   loadSessionPayloadTail,
   MAX_PINNED_PAYLOADS,
   markSessionPayloadPinned,
@@ -830,6 +839,35 @@ describe('provider routing', () => {
   })
 })
 
+describe('deleteEmptySessionPayload (#2529)', () => {
+  it('asks the server to delete only an empty chat, and reports a kept one', async () => {
+    mockTransport.historyMode.mockReturnValue('server')
+    mockTransport.deleteEmptySession?.mockResolvedValueOnce('kept')
+    await expect(deleteEmptySessionPayload('sess-1')).resolves.toBe('kept')
+    expect(mockTransport.deleteEmptySession).toHaveBeenCalledWith('sess-1')
+    expect(mockTransport.deleteSession).not.toHaveBeenCalled()
+  })
+
+  it('treats a not_found server answer as absent', async () => {
+    mockTransport.historyMode.mockReturnValue('server')
+    mockTransport.deleteEmptySession?.mockRejectedValueOnce(
+      Object.assign(new Error('gone'), { code: 'not_found' })
+    )
+    await expect(deleteEmptySessionPayload('sess-2')).resolves.toBe('absent')
+  })
+
+  it('asks the desktop host the same, and skips live-only hosts', async () => {
+    mockTransport.historyMode.mockReturnValue('tauri_store')
+    mockHistoryApi.deleteIfEmpty.mockResolvedValueOnce('deleted')
+    await expect(deleteEmptySessionPayload('sess-3')).resolves.toBe('deleted')
+    expect(mockHistoryApi.deleteIfEmpty).toHaveBeenCalledWith('sess-3')
+
+    mockTransport.historyMode.mockReturnValue('live_only')
+    await expect(deleteEmptySessionPayload('sess-4')).resolves.toBe('absent')
+    expect(mockHistoryApi.deleteIfEmpty).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('deleteSessionPayload routing (CAP-11)', () => {
   function deleteSessionMock(): Mock {
     const mock = mockTransport.deleteSession
@@ -1024,6 +1062,38 @@ describe('bounded full-payload cache', () => {
 
     expect(getCachedSessionPayload('s-same')).toBeUndefined()
     expect(logFrontendError).not.toHaveBeenCalled()
+  })
+
+  it('a failed older page rejects, and a missing page route does not', async () => {
+    mockTransport.historyMode.mockReturnValue('server')
+    mockTransport.getSessionPayloadBefore = vi.fn(async () => {
+      throw new AcpTransportError('unsupported', 'failed to read session payload page')
+    })
+    await expect(loadSessionPayloadBefore('s-page', 40, 50)).rejects.toThrow(
+      'failed to read session payload page'
+    )
+    mockTransport.getSessionPayloadBefore = vi.fn(async () => {
+      throw new AcpTransportError('unsupported', 'persisted history is unavailable')
+    })
+    await expect(loadSessionPayloadBefore('s-page', 40, 50)).resolves.toBeNull()
+    mockTransport.getSessionPayloadBefore = vi.fn(async () => {
+      throw new AcpTransportError(
+        'not_implemented',
+        '`get_session_payload_before` is not implemented by this server'
+      )
+    })
+    await expect(loadSessionPayloadBefore('s-page', 40, 50)).resolves.toBeNull()
+    mockTransport.getSessionPayloadBefore = vi.fn(async () => {
+      throw new AcpTransportError(
+        'forbidden',
+        '`get_session_payload_before` requires write capability; this connection is view-only'
+      )
+    })
+    await expect(loadSessionPayloadBefore('s-page', 40, 50)).resolves.toBeNull()
+    mockTransport.getSessionPayloadBefore = vi.fn(async () => {
+      throw new AcpTransportError('forbidden', 'not allowed')
+    })
+    await expect(loadSessionPayloadBefore('s-page', 40, 50)).rejects.toThrow('not allowed')
   })
 
   it('returns no tail in live-only mode and keeps the cached payload', async () => {

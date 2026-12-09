@@ -26,6 +26,7 @@ export const NO_APPROVED_DIRTY: ReadonlySet<string> = new Set<string>()
 /** Aggregate bulk-close confirmation payload (one dialog per bulk action). */
 export interface BulkCloseRequest {
   tabs: WorkspaceTab[]
+  paneId?: string
   /** Terminals targeted while `confirmTerminalClose` is on. */
   terminalCount: number
   /** Dirty editors targeted (drive the Save & Close / Don't Save actions). */

@@ -4,7 +4,8 @@ use theme::icons;
 
 #[test]
 fn app_icons_by_export_name() {
-    assert_eq!(icons::names().count(), 182);
+    assert_eq!(icons::names().count(), 183);
+    assert!(icons::named("PopOut").is_some());
     let branch = icons::named("GitBranch").expect("GitBranch");
     assert_eq!((branch.name, branch.view), ("GitBranch", 24.0));
     assert!(branch.body.contains("stroke=\"currentColor\""));

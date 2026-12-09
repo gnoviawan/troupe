@@ -135,14 +135,16 @@ export function retryServerRemotePolicy(): void {
  * tunnel not yet up) recovers without a page reload. Safe to call once at
  * web-client boot. */
 export function primeServerCapability(): void {
-  // Desktop: no server to query; writes are always local-admitted.
+  // Desktop: writes are always local-admitted, but administrator remotePolicy
+  // arrives asynchronously from `remote_server_status` — keep it `'unresolved'`
+  // here so desktop remote controls fail closed until that reply arrives.
   if (isTauriContext()) {
     clearRetryTimer()
     serverCapability = {
       admitted: true,
       caseInsensitivePaths: true,
       standaloneServer: false,
-      remotePolicy: 'unrestricted',
+      remotePolicy: 'unresolved',
       inFlight: false,
       resolved: true,
       retryTimer: null,

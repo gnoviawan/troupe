@@ -105,13 +105,16 @@ chrono = { version = "0.4", features = ["serde"] }
 cron = "0.17"
 chrono-tz = "0.10"
 url = "2"
+# MCP server icons: the registrable ("main") domain of a server host, from the
+# embedded Public Suffix List (no network lookup).
+psl = "2"
 
 # ADR-004.6: opt-in, read-only fetch of the ACP Registry (identity/discovery
 # only). rustls-tls matches the backend already pulled in by the updater plugin.
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "http2", "stream"] }
 
 # ACP registry binary install (zip / tar.gz archives)
-zip = "2"
+zip = { version = "9.0.5", default-features = false, features = ["deflate", "deflate64", "bzip2", "lzma", "time"] }
 tar = "0.4"
 flate2 = "1"
 

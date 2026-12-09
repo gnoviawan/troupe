@@ -100,6 +100,7 @@ impl State {
                 Tab::AgentChat { session_id, .. } => Some(session_id),
                 _ => None,
             })
+            .chain(self.thread_window_session())
             .collect()
     }
 
@@ -132,7 +133,7 @@ impl State {
 
     /// Every open chat tab's session: the tree on screen, every parked project's tree (it
     /// stays mounted, `useMountedProjectIds`) and the quick chat view.
-    fn chats_open_anywhere(&self) -> BTreeSet<String> {
+    pub(crate) fn chats_open_anywhere(&self) -> BTreeSet<String> {
         std::iter::once(self.workspace.root())
             .chain(self.workspace.store.parked_trees.values().map(|tree| &tree.root))
             .flat_map(model::workspace::leaves)
@@ -142,6 +143,7 @@ impl State {
                 Tab::AgentChat { session_id, .. } => Some(session_id),
                 _ => None,
             })
+            .chain(self.thread_window_session())
             .collect()
     }
 
@@ -154,6 +156,9 @@ impl State {
         let before = std::mem::replace(&mut self.chat.restore.open, open);
         let closed: Vec<String> = before.difference(&self.chat.restore.open).cloned().collect();
         for session in &closed {
+            let host = crate::composer::Host::Chat(session.clone());
+            self.invalidate_pending_attach_reads(&host);
+            self.composer_unmount_seeded(&host);
             let restore = &mut self.chat.restore;
             let pending = restore.opens.len();
             restore.opens.retain(|_, why| !matches!(why, Why::Restore(id) if id == session));

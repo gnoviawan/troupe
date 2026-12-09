@@ -205,7 +205,7 @@ pub(crate) fn layer(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
             let panel = panel(t, "rail-chat-peek", project)
                 .child(panel_project_row(s, t, project, trail))
                 .children(crate::rail_view::chat_list(s, t, &project.id, chats, true, true));
-            layer.push(if hidden_drag_source { panel.opacity(0.0).a11y_hidden() } else { panel });
+            crate::view::push_floating(layer, if hidden_drag_source { panel.opacity(0.0).a11y_hidden() } else { panel });
         }
         Some(Target::Card(id)) => {
             let Some(project) = s.projects.store.projects.iter().find(|p| p.id == *id) else { return };
@@ -232,7 +232,7 @@ pub(crate) fn layer(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
                         .single_line(),
                 );
             }
-            layer.push(panel(t, "rail-project-card", project).child(panel_project_row(s, t, project, trail)));
+            crate::view::push_floating(layer, panel(t, "rail-project-card", project).child(panel_project_row(s, t, project, trail)));
         }
         None => {}
     }

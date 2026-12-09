@@ -24,11 +24,10 @@ export const FOCUS_RING_OVERLAY_CLASS =
   "focus-visible:outline-hidden after:pointer-events-none after:absolute after:inset-0 after:z-[2] after:rounded-[inherit] after:content-[''] focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-focus-ring"
 
 /**
- * Focus for a bordered (or underlined) text field or select: the hairline
- * turns `--focus-ring` and a 1px ring outside it brings the edge to 2px.
+ * Focus for a bordered (or underlined) text field or select: the 1px hairline
+ * turns `--focus-ring` (4:1 on card, background and popover). No ring around it.
  */
-export const FIELD_FOCUS_CLASS =
-  'focus-visible:outline-hidden focus-visible:border-focus-ring focus-visible:ring-1 focus-visible:ring-focus-ring'
+export const FIELD_FOCUS_CLASS = 'focus-visible:outline-hidden focus-visible:border-focus-ring'
 
 /**
  * Text field or select at rest, the composer's look: a quiet hairline on the

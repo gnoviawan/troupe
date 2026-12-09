@@ -3,6 +3,7 @@
 //! and a Close. The workspace tab bar is hidden on a phone, so these rows are how a terminal is
 //! reached, renamed and closed. The footer's primary pill becomes New terminal.
 
+use ui::overlay::FieldMenu as _;
 use model::workspace::Tab;
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, icon, row, text, text_input};
 use theme::Tokens;
@@ -14,12 +15,13 @@ use crate::{DRAWER, State};
 /// The rename field's key.
 pub const RENAME_FIELD: &str = "drawer-terminal-rename";
 
-/// The section the drawer's list shows (`MobileSection`; Files and GitHub open their own sheets).
+/// The section the drawer's list shows (`MobileSection`; GitHub opens its own sheet).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Section {
     #[default]
     Chats,
     Terminals,
+    Editors,
 }
 
 /// One terminal row: its pane, its tab and its PTY.
@@ -105,7 +107,7 @@ fn terminal_row(s: &State, t: &'static Tokens, r: &TerminalRow, active: bool) ->
         .child(text(shown.clone()).font(sans(16.0, 400.0, 24.0)).color(c.foreground).single_line().truncate().grow(1.0).min_w(0.0))
         .on_press(move |s: &mut State| s.drawer_select_terminal(&pane, &tab));
     if active {
-        select = select.fill(c.secondary).focus_selected(true);
+        select = select.fill(c.secondary).focus_selected(true).autofocus();
     }
     let renaming = s.phone.rename.as_ref().filter(|(id, _)| *id == r.terminal);
     let rename = match renaming {
@@ -114,7 +116,7 @@ fn terminal_row(s: &State, t: &'static Tokens, r: &TerminalRow, active: bool) ->
             let (terminal, current) = (r.terminal.clone(), shown);
             mobile::icon_button(t, glyph("Edit"), &format!("Rename {spoken}"))
                 .key(format!("drawer-terminal-rename-{}", r.terminal))
-                .on_press_tx(move |s: &mut State, tx: &mut Tx| s.drawer_start_rename(&terminal, &current, tx))
+                .on_press(move |s: &mut State, tx: &mut Tx| s.drawer_start_rename(&terminal, &current, tx))
         }
     };
     let tab = r.tab.clone();
@@ -138,7 +140,7 @@ fn rename_field(t: &Tokens, edit: &TextEdit, spoken: &str) -> El {
         .radius(6.0)
         .fill(c.background)
         .border(1.0, c.border)
-        .on_edit(|s: &mut State| if let Some((_, edit)) = &mut s.phone.rename { edit } else { &mut s.terms.spare_edit })
+        .on_edit_menu(|s: &mut State| if let Some((_, edit)) = &mut s.phone.rename { edit } else { &mut s.terms.spare_edit })
         .on_submit(|s: &mut State, _tx: &mut Tx| s.drawer_end_rename(true))
         .on_input_key(|s: &mut State, key: &KeyEvent, _tx: &mut Tx| {
             if matches!(key.key, Key::Escape) {
@@ -150,13 +152,15 @@ fn rename_field(t: &Tokens, edit: &TextEdit, spoken: &str) -> El {
 }
 
 impl State {
-    /// The ☰ button: the drawer opens on the active tab's section (a terminal's is Terminals).
+    /// The ☰ button: the drawer opens on the active tab's section (`sectionForTab`): a
+    /// terminal's is Terminals, an editor, diff, browser or canvas tab's is Editors.
     pub(crate) fn open_drawer(&mut self) {
-        let on_terminal = matches!(
-            model::workspace::query(&self.workspace.store, model::workspace::Query::GetActiveTab),
-            model::workspace::Reply::Tab(Some(Tab::Terminal { .. }))
-        );
-        self.phone.section = if on_terminal { Section::Terminals } else { Section::Chats };
+        let active = model::workspace::query(&self.workspace.store, model::workspace::Query::GetActiveTab);
+        self.phone.section = match active {
+            model::workspace::Reply::Tab(Some(Tab::Terminal { .. })) => Section::Terminals,
+            model::workspace::Reply::Tab(Some(ref tab)) if crate::phone_editors::is_editor_kind(tab) => Section::Editors,
+            _ => Section::Chats,
+        };
         self.drawer_end_rename(true);
         self.overlays.open(DRAWER);
     }
@@ -226,6 +230,26 @@ impl State {
         self.leave_quick_view("drawer-new-terminal");
         self.route = crate::Route::Workspace;
         self.new_terminal(None);
+    }
+
+    /// The drawer's Git history button: the project's Git History tab, the same one a repeat
+    /// press activates again. The main project folder, not the worktree the switcher picked.
+    /// A quick chat or Snapshots would hide the tab, so both get out of the way.
+    pub(crate) fn drawer_open_git_history(&mut self) {
+        let Some(cwd) = self.active_project().and_then(|p| p.path.clone()).filter(|path| !path.trim().is_empty()) else {
+            return;
+        };
+        self.drawer_end_rename(true);
+        self.close(DRAWER);
+        self.leave_ssh_workspace_if_open();
+        self.leave_quick_view("drawer-git-history");
+        // A fullscreen pane would keep the active pane on itself, as a terminal row avoids.
+        if self.workspace.tree().fullscreen_pane_id.is_some() {
+            self.workspace.step(model::workspace::Event::ClearFullscreenPane);
+        }
+        log::info!("[phone] opening git history");
+        self.workspace.step(model::workspace::Event::AddGitHistoryTab(cwd, None));
+        self.route = crate::Route::Workspace;
     }
 }
 

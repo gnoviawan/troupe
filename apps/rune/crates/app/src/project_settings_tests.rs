@@ -1,11 +1,14 @@
-use client::ws::Command;
+use client::http::HttpError;
+use client::ws::{Command, Output};
+use model::prefs::{EnvVar, REDACTED};
 use rune::{Runtime, TextEdit};
 use serde_json::{Value, json};
 use troupe_protocol::ws::WsRequestType;
 
 use super::{LEAVE, PROJECT};
 use crate::State;
-use crate::tests::{present, runtime_at, tap};
+use crate::project_secrets::SecretCall;
+use crate::tests::{connected, present, projects_frame, read_reply, runtime_at, tap};
 
 fn desktop() -> Runtime<State> {
     runtime_at((1280.0, 800.0))
@@ -25,6 +28,22 @@ fn edit(rt: &mut Runtime<State>, f: impl FnOnce(&mut State)) {
 }
 
 /// The `updateProject` payloads sent, oldest first.
+fn prefs_records(rt: &Runtime<State>) -> Vec<Value> {
+    rt.state
+        .sync
+        .sent
+        .iter()
+        .filter_map(|c| match c {
+            Command::Call { kind: WsRequestType::StoreWrite, payload, .. }
+                if payload["key"].as_str().is_some_and(|k| k.ends_with("/project-prefs")) =>
+            {
+                Some(payload["value"]["data"].clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 fn updates(rt: &Runtime<State>) -> Vec<Value> {
     rt.state
         .sync
@@ -35,6 +54,35 @@ fn updates(rt: &Runtime<State>) -> Vec<Value> {
             _ => None,
         })
         .collect()
+}
+
+fn ack_prefs(rt: &mut Runtime<State>) {
+    edit(rt, |s| {
+        let call = s
+            .sync
+            .sent
+            .iter()
+            .rev()
+            .find_map(|c| match c {
+                Command::Call {
+                    call,
+                    kind: WsRequestType::StoreWrite,
+                    payload,
+                    ..
+                } if payload["key"]
+                    .as_str()
+                    .is_some_and(|k| k.ends_with("/project-prefs")) =>
+                {
+                    Some(*call)
+                }
+                _ => None,
+            })
+            .expect("a project-prefs write");
+        s.apply(Output::Reply {
+            call,
+            result: Ok(None),
+        });
+    });
 }
 
 fn beta(rt: &Runtime<State>) -> &model::projects::Project {
@@ -67,12 +115,184 @@ fn an_edit_shows_the_footer_and_save_sends_one_update_with_the_draft() {
     });
     tap(&mut rt, "add-env");
     tap(&mut rt, "save");
+    assert!(present(&rt, "settings-footer"), "the form stays dirty until the prefs write succeeds");
+    ack_prefs(&mut rt);
     assert_eq!(updates(&rt), vec![json!({ "projectId": "p-b", "name": "beta 2", "color": "red" })]);
     let p = beta(&rt);
     assert_eq!(p.client.env_vars.as_ref().map(|v| (v.len(), v[0].key.as_str())), Some((1, "API")), "the blank key is dropped, the other trimmed");
     assert_eq!(p.client.default_shell.as_deref(), Some(""));
     assert!(!present(&rt, "settings-footer"), "saved");
     assert_eq!(rt.state.project_ui.env.len(), 1, "the form shows the normalized list");
+}
+
+#[test]
+fn saving_a_plain_env_var_keeps_it_in_the_project_prefs_record() {
+    let mut rt = desktop();
+    edit(&mut rt, |s| s.open_project_settings(Some("p-b"), Some("env-vars")));
+    tap(&mut rt, "add-env");
+    edit(&mut rt, |s| {
+        s.project_ui.env[0].key = TextEdit::new("PATH");
+        s.project_ui.env[0].value = TextEdit::new("/opt/bin");
+    });
+    tap(&mut rt, "save");
+    let records = prefs_records(&rt);
+    let env = records.last().and_then(|r| r["projects"]["p-b"]["envVars"].as_array()).map(|v| {
+        v.iter().map(|e| (e["key"].as_str().unwrap_or(""), e["value"].as_str().unwrap_or(""))).collect::<Vec<_>>()
+    });
+    assert_eq!(env, Some(vec![("PATH", "/opt/bin")]), "a non-secret project variable is written into project-prefs");
+}
+
+#[test]
+fn saving_a_secret_writes_a_placeholder_only_after_the_keychain_accepts_it() {
+    let mut rt = desktop();
+    edit(&mut rt, |s| {
+        s.secrets.hold = true;
+        s.open_project_settings(Some("p-b"), Some("env-vars"));
+    });
+    tap(&mut rt, "add-env");
+    edit(&mut rt, |s| {
+        s.project_ui.env[0].key = TextEdit::new("TOKEN");
+        s.project_ui.env[0].value = TextEdit::new("raw-secret");
+        s.project_ui.env[0].is_secret = Some(true);
+    });
+    tap(&mut rt, "save");
+    assert!(prefs_records(&rt).is_empty(), "the record waits for the keychain");
+    assert!(present(&rt, "settings-footer"), "the form stays dirty until the secret is stored");
+    let (call, request) = rt
+        .state
+        .secrets
+        .sent
+        .iter()
+        .find(|(call, _)| matches!(call, SecretCall::Put { .. }))
+        .expect("a keychain put")
+        .clone();
+    assert_eq!(request.body.as_ref().and_then(|body| body["value"].as_str()), Some("raw-secret"));
+    edit(&mut rt, move |s| s.project_secret_replied(call, Ok(Value::Null)));
+    assert!(present(&rt, "settings-footer"), "the form stays dirty until the prefs write succeeds");
+    ack_prefs(&mut rt);
+    let record = prefs_records(&rt).pop().expect("the record is written after the keychain accepts the secret");
+    let stored = &record["projects"]["p-b"]["envVars"][0];
+    assert_eq!(stored["key"], "TOKEN");
+    assert_eq!(stored["value"], "[REDACTED]");
+    assert_eq!(stored["isSecret"], true);
+    assert!(!record.to_string().contains("raw-secret"), "the raw secret is not in the record");
+    assert!(!present(&rt, "settings-footer"), "the form is clean once the prefs write succeeds");
+}
+
+#[test]
+fn a_failed_secret_write_does_not_save_a_placeholder() {
+    let mut rt = desktop();
+    edit(&mut rt, |s| {
+        s.secrets.hold = true;
+        s.open_project_settings(Some("p-b"), Some("env-vars"));
+    });
+    tap(&mut rt, "add-env");
+    edit(&mut rt, |s| {
+        s.project_ui.env[0].key = TextEdit::new("TOKEN");
+        s.project_ui.env[0].value = TextEdit::new("raw-secret");
+        s.project_ui.env[0].is_secret = Some(true);
+    });
+    tap(&mut rt, "save");
+    let call = rt
+        .state
+        .secrets
+        .sent
+        .iter()
+        .find_map(|(call, _)| match call { SecretCall::Put { .. } => Some(call.clone()), _ => None })
+        .expect("a keychain put");
+    edit(&mut rt, move |s| {
+        s.project_secret_replied(call, Err(HttpError::Refused {
+            status: 503,
+            code: "KEYRING_ERROR".into(),
+            message: "OS keychain unavailable".into(),
+        }));
+    });
+    assert!(prefs_records(&rt).is_empty(), "a failed secret write does not write [REDACTED] with nothing behind it");
+    assert!(present(&rt, "settings-footer"), "the form stays dirty so the save can be tried again");
+}
+
+#[test]
+fn a_restart_fills_a_placeholder_from_the_keychain() {
+    let mut s = connected();
+    s.secrets.hold = true;
+    s.apply(read_reply(1, Value::Null));
+    s.apply(read_reply(2, Value::Null));
+    s.apply(read_reply(3, json!({
+        "projects": {
+            "p-b": {
+                "envVars": [
+                    { "key": "PATH", "value": "/opt/bin" },
+                    { "key": "TOKEN", "value": "[REDACTED]", "isSecret": true }
+                ]
+            }
+        },
+        "groups": [],
+        "order": ["p-b"]
+    })));
+    s.apply(projects_frame());
+    let vars = s.projects.store.projects.iter().find(|p| p.id == "p-b").unwrap().client.env_vars.clone().unwrap();
+    assert_eq!((vars[0].key.as_str(), vars[0].value.as_str()), ("PATH", "/opt/bin"));
+    assert_eq!(vars[1].value, "[REDACTED]");
+    let call = s.secrets.sent.iter().find_map(|(call, _)| match call {
+        SecretCall::Load { .. } => Some(call.clone()),
+        _ => None,
+    }).expect("a keychain read");
+    s.project_secret_replied(call, Ok(json!("raw-secret")));
+    let vars = s.projects.store.projects.iter().find(|p| p.id == "p-b").unwrap().client.env_vars.clone().unwrap();
+    assert_eq!(vars[1].value, "raw-secret");
+}
+
+fn secret(key: &str) -> EnvVar {
+    EnvVar { key: key.to_owned(), value: REDACTED.to_owned(), is_secret: Some(true) }
+}
+
+#[test]
+fn a_loaded_secret_does_not_fill_a_row_with_a_different_key() {
+    let mut rt = desktop();
+    edit(&mut rt, |s| {
+        let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-b").unwrap();
+        project.client.env_vars = Some(vec![secret("TOKEN"), secret("OTHER")]);
+        s.open_project_settings(Some("p-b"), Some("env-vars"));
+    });
+    edit(&mut rt, |s| {
+        let at = s.project_ui.env.iter().position(|row| row.key.text == "TOKEN").unwrap();
+        s.remove_env_var(at);
+        s.merge_loaded_secret("p-b", "TOKEN", "secret-a");
+    });
+    let rows: Vec<(String, String)> = rt
+        .state
+        .project_ui
+        .env
+        .iter()
+        .map(|row| (row.key.text.clone(), row.value.text.clone()))
+        .collect();
+    assert_eq!(rows, vec![("OTHER".into(), REDACTED.into())]);
+}
+
+#[test]
+fn a_loaded_secret_fills_the_row_it_was_renamed_to() {
+    let mut rt = desktop();
+    edit(&mut rt, |s| {
+        let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-b").unwrap();
+        project.client.env_vars = Some(vec![secret("TOKEN"), secret("OTHER")]);
+        s.open_project_settings(Some("p-b"), Some("env-vars"));
+    });
+    edit(&mut rt, |s| {
+        let row = s.project_ui.env.iter_mut().find(|row| row.key.text == "TOKEN").unwrap();
+        row.key = TextEdit::new("TOKEN2");
+        s.merge_loaded_secret("p-b", "TOKEN", "secret-a");
+    });
+    let rows: Vec<(String, String)> = rt
+        .state
+        .project_ui
+        .env
+        .iter()
+        .map(|row| (row.key.text.clone(), row.value.text.clone()))
+        .collect();
+    assert_eq!(
+        rows,
+        vec![("TOKEN2".into(), "secret-a".into()), ("OTHER".into(), REDACTED.into())]
+    );
 }
 
 #[test]
@@ -167,9 +387,16 @@ fn sync_adds_only_the_new_existing_directories() {
         { "dirName": ".venv", "exists": true },
         { "dirName": "dist", "exists": false }
     ]);
+    // A text field menu open on a row: the rebuilt list would move another row under it.
+    let (x, y) = rt.find("dir-path-1").expect("the blank row");
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    frame(&mut rt);
+    assert!(ui::overlay::text_menu::is_open(), "the right-click opens the menu");
     edit(&mut rt, move |s| s.gitignore_parsed("p-a", super::GitignoreRead::Sync, Ok(reply)));
     let dirs: Vec<&str> = rt.state.project_ui.dirs.iter().map(|d| d.text.as_str()).collect();
     assert_eq!(dirs, ["node_modules", ".venv"], "the blank row goes, as React's merge drops it");
+    assert!(!ui::overlay::text_menu::is_open(), "the rebuilt list closes the menu");
 }
 
 #[test]

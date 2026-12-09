@@ -59,7 +59,9 @@ pub mod mcp_catalog_api;
 #[cfg(test)]
 pub(crate) mod log_capture;
 pub mod mcp_oauth_api;
+pub mod chat_image_api;
 pub mod link_preview_api;
+pub mod mcp_server_icon_api;
 pub mod listeners_api;
 #[cfg(test)]
 mod listeners_api_tests;
@@ -67,6 +69,8 @@ mod listeners_api_tests;
 mod html_preview_api_tests;
 #[cfg(test)]
 mod link_preview_api_tests;
+#[cfg(test)]
+mod mcp_server_icon_api_tests;
 pub mod mcp_probe_api;
 pub mod mcp_registry;
 pub mod openapi;
@@ -78,6 +82,7 @@ pub(crate) mod plugin_store_file;
 pub mod permissions;
 pub mod presence;
 pub mod project_icon_api;
+pub mod project_secrets_api;
 pub mod project_registry;
 pub mod release_notes_api;
 #[cfg(test)]

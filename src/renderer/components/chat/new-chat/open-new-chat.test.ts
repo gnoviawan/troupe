@@ -9,6 +9,11 @@ const { read, write, resolveEntries, tauriRef, readComposerOptions } = vi.hoiste
   readComposerOptions: vi.fn()
 }))
 
+vi.mock('@/lib/acp-history-persistence', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/acp-history-persistence')>()),
+  deleteEmptySessionPayload: vi.fn(async () => 'deleted')
+}))
+
 vi.mock('@/lib/api', () => ({ persistenceApi: { read, write } }))
 vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn(async () => {}) }))
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { error: vi.fn() }) }))
@@ -422,7 +427,7 @@ describe('replaceEmptyChat (another agent picked in an empty chat)', () => {
     )
     const leaf = useWorkspaceStore.getState().root as { tabs: { sessionId: string }[] }
     expect(leaf.tabs.map((t) => t.sessionId)).toEqual(['launch-r'])
-    expect(stubs.deleteHistorySession).toHaveBeenCalledWith('s-empty')
+    await vi.waitFor(() => expect(stubs.deleteHistorySession).toHaveBeenCalledWith('s-empty'))
     expect(stubs.armAgentSwitch).not.toHaveBeenCalled()
   })
 

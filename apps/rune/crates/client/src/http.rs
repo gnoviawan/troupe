@@ -41,7 +41,7 @@ pub struct HttpRequest {
 }
 
 /// Paths whose request bodies carry secret values.
-const SECRET_PATHS: &[&str] = &["/api/automation-secrets"];
+const SECRET_PATHS: &[&str] = &["/api/automation-secrets", "/host/project-secrets"];
 
 impl std::fmt::Debug for HttpRequest {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

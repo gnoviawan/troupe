@@ -1,0 +1,242 @@
+use model::persistence::{Cursor, OpenFile, ViewMode};
+use model::workspace::Event;
+use rune::Runtime;
+
+use super::{label, rows};
+use crate::phone_terminals::Section;
+use crate::State;
+use crate::tests::{present, tap};
+
+/// A phone showing project `p-a`, with `open` applied to its workspace, and the drawer open.
+fn drawer(open: impl FnOnce(&mut State)) -> Runtime<State> {
+    let mut s = crate::tests::showing_alpha();
+    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    open(&mut s);
+    let mut rt = crate::tests::runtime_with(s, (390.0, 844.0));
+    tap(&mut rt, "phone-menu");
+    rt.frame(0.3);
+    rt
+}
+
+fn labels(rt: &Runtime<State>) -> Vec<String> {
+    rows(&rt.state).iter().map(|r| label(&rt.state, &r.tab)).collect()
+}
+
+fn element_label(rt: &Runtime<State>, key: &str) -> Option<String> {
+    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).and_then(|e| e.label)
+}
+
+fn texts(rt: &Runtime<State>) -> Vec<String> {
+    rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect()
+}
+
+fn active_tab(s: &State) -> Option<String> {
+    let pane = s.workspace.tree().active_pane_id.clone();
+    model::workspace::leaves(s.workspace.root()).into_iter().find(|l| l.id == pane).and_then(|l| l.active_tab_id.clone())
+}
+
+fn open_file(path: &str, dirty: bool) -> OpenFile {
+    OpenFile {
+        file_path: path.into(),
+        cursor_position: Cursor { line: 1, col: 1 },
+        scroll_top: 0.0,
+        view_mode: ViewMode::Code,
+        is_dirty: dirty,
+        draft_content: None,
+        last_modified: 0.0,
+    }
+}
+
+#[test]
+fn the_drawer_has_an_editors_tab_that_lists_editor_kind_tabs() {
+    let mut rt = drawer(|s| {
+        s.workspace.step(Event::AddGitHistoryTab("/w/alpha".into(), None));
+        s.workspace.step(Event::AddEditorTab("/w/alpha/src/main.rs".into(), None));
+        s.workspace.step(Event::AddGitTab("/w/alpha".into(), None));
+        s.workspace.step(Event::AddDiffTab("/w/alpha".into(), "src/lib.rs".into(), true, None));
+    });
+    assert_eq!(rt.state.phone.section, Section::Editors, "a Diff tab shows, so Editors is preselected");
+    assert_eq!(element_label(&rt, "drawer-tab-editors").as_deref(), Some("Editors"));
+    assert_eq!(labels(&rt), ["main.rs", "Git Changes", "lib.rs (staged)"], "Git History belongs to no section");
+    for r in rows(&rt.state) {
+        assert!(present(&rt, &format!("drawer-editor-{}", r.tab.id())));
+        assert!(present(&rt, &format!("drawer-editor-close-{}", r.tab.id())));
+    }
+    assert!(!present(&rt, "drawer-search"), "the chat search is the Chats section's");
+    assert_eq!(element_label(&rt, "drawer-browse-files").as_deref(), Some("Browse files"));
+    tap(&mut rt, "drawer-tab-chats");
+    assert!(present(&rt, "drawer-search"));
+    tap(&mut rt, "drawer-tab-editors");
+    assert_eq!(rt.state.phone.section, Section::Editors);
+    assert!(rt.state.overlays.is_open(crate::DRAWER), "a section tab switches the list without closing");
+}
+
+#[test]
+fn no_open_editors_says_so() {
+    let mut rt = drawer(|_| {});
+    tap(&mut rt, "drawer-tab-editors");
+    assert!(present(&rt, "drawer-editors-empty"));
+    assert!(texts(&rt).iter().any(|t| t == "No open editors"));
+}
+
+#[test]
+fn browse_files_hands_off_to_the_files_sheet() {
+    let mut rt = drawer(|_| {});
+    tap(&mut rt, "drawer-tab-editors");
+    tap(&mut rt, "drawer-browse-files");
+    assert!(!rt.state.overlays.is_open(crate::DRAWER));
+    assert!(rt.state.overlays.is_open(ui::explorer::FILES));
+}
+
+#[test]
+fn a_row_shows_its_tab_and_closes_the_drawer() {
+    let mut rt = drawer(|s| {
+        s.workspace.step(Event::AddEditorTab("/w/alpha/a.md".into(), None));
+        s.workspace.step(Event::AddEditorTab("/w/alpha/b.md".into(), None));
+    });
+    let first = rows(&rt.state).remove(0);
+    assert_ne!(active_tab(&rt.state).as_deref(), Some(first.tab.id()));
+    tap(&mut rt, &format!("drawer-editor-{}", first.tab.id()));
+    assert_eq!(active_tab(&rt.state).as_deref(), Some(first.tab.id()));
+    assert!(!rt.state.overlays.is_open(crate::DRAWER));
+}
+
+#[test]
+fn close_removes_a_clean_tab_and_asks_first_for_a_dirty_one() {
+    let mut rt = drawer(|s| {
+        s.workspace.step(Event::AddEditorTab("/w/alpha/clean.md".into(), None));
+        s.workspace.step(Event::AddEditorTab("/w/alpha/dirty.md".into(), None));
+        s.workspace.files.open.push(open_file("/w/alpha/clean.md", false));
+        s.workspace.files.open.push(open_file("/w/alpha/dirty.md", true));
+    });
+    let [clean, dirty]: [super::EditorRow; 2] = rows(&rt.state).try_into().expect("two rows");
+    assert_eq!(element_label(&rt, &format!("drawer-editor-{}", dirty.tab.id())).as_deref(), Some("dirty.md, unsaved changes"));
+    assert!(present(&rt, &format!("drawer-editor-dirty-{}", dirty.tab.id())), "the dirty dot");
+    assert!(!present(&rt, &format!("drawer-editor-dirty-{}", clean.tab.id())));
+    assert_eq!(element_label(&rt, &format!("drawer-editor-close-{}", clean.tab.id())).as_deref(), Some("Close clean.md"));
+    tap(&mut rt, &format!("drawer-editor-close-{}", clean.tab.id()));
+    assert_eq!(labels(&rt), ["dirty.md"], "a clean file closes at once");
+    assert!(rt.state.overlays.is_open(crate::DRAWER), "and the drawer stays");
+    tap(&mut rt, &format!("drawer-editor-close-{}", dirty.tab.id()));
+    assert_eq!(rt.state.workspace.confirm_close.as_deref(), Some("/w/alpha/dirty.md"), "a dirty file asks first");
+    assert_eq!(labels(&rt), ["dirty.md"]);
+    assert!(!rt.state.overlays.is_open(crate::DRAWER), "and the drawer gets out of the confirm's way");
+}
+
+#[test]
+fn labels_follow_reacts_editor_tab_label() {
+    let mut s = crate::tests::showing_alpha();
+    let tab = |e: Event, s: &mut State| {
+        s.workspace.step(e);
+        rows(s).pop().expect("a row").tab
+    };
+    let commit = tab(Event::AddCommitDiffTab("/w".into(), "0123456789abc".into(), "src/x.rs".into(), None, None), &mut s);
+    assert_eq!(label(&s, &commit), "x.rs @ 0123456");
+    let canvas = tab(Event::AddCanvasTab("p-a".into(), "/w/doc.figcraft".into(), None), &mut s);
+    assert_eq!(label(&s, &canvas), "doc.figcraft");
+    let browser = tab(Event::AddBrowserTab("bt-1".into(), None), &mut s);
+    assert_eq!(label(&s, &browser), "Browser", "no page known yet");
+}
+
+#[test]
+fn every_section_pill_fills_with_primary_fill() {
+    let mut rt = drawer(|_| {});
+    let fill = |rt: &Runtime<State>, key: &str| {
+        rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("no {key}")).fill
+    };
+    let want = rt.state.tokens().colors.primary_fill;
+    for (tab, pill) in [
+        ("drawer-tab-chats", "drawer-new-chat-fill"),
+        ("drawer-tab-terminals", "drawer-new-terminal-fill"),
+        ("drawer-tab-editors", "drawer-browse-files-fill"),
+    ] {
+        tap(&mut rt, tab);
+        rt.frame(1.0);
+        assert_eq!(fill(&rt, pill), want, "{pill} uses bg-primary-fill");
+    }
+}
+
+#[test]
+fn closing_the_second_panes_duplicate_editor_row_leaves_the_first_panes_tab_open() {
+    use model::workspace::{Direction, Tab};
+    let mut rt = drawer(|s| {
+        s.workspace.step(Event::AddEditorTab("/w/alpha/a.ts".into(), None));
+        let pane1 = model::workspace::leaves(s.workspace.root())[0].id.clone();
+        s.workspace.step(Event::SplitPane(
+            pane1,
+            Direction::Horizontal,
+            Tab::Editor {
+                id: model::workspace::editor_tab_id("/w/alpha/a.ts"),
+                file_path: "/w/alpha/a.ts".into(),
+            },
+            None,
+            None,
+        ));
+        let pane2 = model::workspace::leaves(s.workspace.root())[1].id.clone();
+        s.workspace.step(Event::AddTabToPane(
+            pane2,
+            Tab::Editor {
+                id: model::workspace::editor_tab_id("/w/alpha/b.ts"),
+                file_path: "/w/alpha/b.ts".into(),
+            },
+            None,
+        ));
+        s.workspace.files.open.push(open_file("/w/alpha/a.ts", false));
+        s.workspace.files.open.push(open_file("/w/alpha/b.ts", false));
+    });
+    let initial = rows(&rt.state);
+    assert_eq!(initial.len(), 3);
+    let (pane1, pane2) = (initial[0].pane.clone(), initial[1].pane.clone());
+    assert_ne!(pane1, pane2);
+    let tab_id = model::workspace::editor_tab_id("/w/alpha/a.ts");
+
+    tap(&mut rt, &format!("drawer-editor-close-{pane2}-{tab_id}"));
+
+    let remaining = rows(&rt.state);
+    assert_eq!(
+        remaining.iter().map(|r| (r.pane.as_str(), r.tab.id())).collect::<Vec<_>>(),
+        [(pane1.as_str(), tab_id.as_str()), (pane2.as_str(), "edit-/w/alpha/b.ts")],
+        "closing pane 2's row leaves pane 1's duplicate tab open"
+    );
+    assert!(
+        rt.state.workspace.files.get("/w/alpha/a.ts").is_some(),
+        "shared open file record stays open while pane 1 still holds a.ts"
+    );
+}
+
+#[test]
+fn a_toast_over_the_open_drawer_can_be_read_and_dismissed() {
+    let mut s = crate::tests::showing_alpha();
+    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
+    let mut rt = rune::Runtime::new(s, crate::view, (390.0, 844.0), rune::Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.frame(0.016);
+    crate::tests::tap(&mut rt, "phone-menu");
+    rt.frame(0.3);
+    rt.update_if(|s, _| {
+        s.toasts.push(s.now, ui::overlay::ToastKind::Success, "Chat reference copied", None);
+        true
+    });
+    rt.frame(0.35);
+    rt.frame(0.6);
+    let toast = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.text.as_deref() == Some("Chat reference copied"))
+        .expect("the toast shows");
+    assert!(!toast.inert, "the drawer leaves the toast reachable");
+    assert!(rt.state.overlays.is_open(crate::DRAWER), "the drawer stays open");
+}
+
+/// #2525 (6c, 6e): the drawer opens on its Close, not the chat search, so a phone keeps its
+/// keyboard down, and the search reads as React's ("Search chats…").
+#[test]
+fn the_drawer_opens_with_its_search_unfocused() {
+    let rt = drawer(|_| {});
+    let search = rt.elements().into_iter().find(|e| e.label.as_deref() == Some("Search chats")).expect("the search field");
+    assert!(!search.focused, "the search field does not take focus on open");
+    assert!(rt.elements().into_iter().any(|e| e.key.as_deref() == Some("drawer-close") && e.focused), "with no chat on screen it lands on Close");
+    let source = include_str!("phone.rs");
+    assert!(source.contains("\"Search chats…\""), "React's placeholder, with its ellipsis");
+}
