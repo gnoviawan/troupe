@@ -83,6 +83,7 @@ mod chat_lightbox;
 mod chat_lifecycle;
 mod chat_restore;
 mod chat_snapshot;
+mod pending_prompts;
 mod session_effects;
 #[cfg(test)]
 mod chat_restore_tests;
@@ -90,6 +91,8 @@ mod chat_restore_tests;
 mod chat_lifecycle_tests;
 #[cfg(test)]
 mod chat_snapshot_tests;
+#[cfg(test)]
+mod pending_prompts_tests;
 #[cfg(test)]
 mod chat_effects_tests;
 mod chat_start;

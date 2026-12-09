@@ -249,6 +249,36 @@ impl Sync {
 }
 
 impl State {
+    /// Question ids whose answer is still on its way (`noteAnswering`).
+    pub(crate) fn question_answers_in_flight(&self) -> std::collections::BTreeSet<String> {
+        self.sync
+            .pending
+            .values()
+            .filter_map(|pending| match pending {
+                Pending::Answer(answer) => match answer.as_ref() {
+                    model::acp::answer::Answer::Question { pending, .. } => Some(pending.question_id.clone()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Elicitation request ids whose answer is still on its way (`noteAnswering`).
+    pub(crate) fn elicitation_answers_in_flight(&self) -> std::collections::BTreeSet<String> {
+        self.sync
+            .pending
+            .values()
+            .filter_map(|pending| match pending {
+                Pending::Answer(answer) => match answer.as_ref() {
+                    model::acp::answer::Answer::Elicitation { pending, .. } => Some(pending.request_id.clone()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Takes the link and asks for everything the shell shows.
     pub(crate) fn connect(&mut self, host: Host) {
         self.chat.previews.borrow_mut().requeue_inflight();
@@ -641,6 +671,8 @@ impl State {
             Output::Subscribed(reply) => {
                 self.comu_recovered(&reply.session_id, reply.comu_state.as_ref());
                 self.replay_mcp_installs(&reply.session_id, reply.pending_mcp_installs);
+                self.replay_pending_questions(&reply.session_id, reply.pending_questions);
+                self.replay_pending_elicitations(&reply.session_id, reply.pending_elicitations);
             }
             Output::Snapshot(snapshot) => self.install_snapshot(snapshot),
             Output::Degraded { session_id } => self.session_degraded(&session_id),
