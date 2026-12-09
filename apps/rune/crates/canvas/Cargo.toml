@@ -25,3 +25,4 @@ wgpu = { version = "~30.0.1", default-features = false }
 
 [dev-dependencies]
 pollster = "1"
+toml = "1"

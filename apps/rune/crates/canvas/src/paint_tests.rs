@@ -33,17 +33,11 @@ fn the_vendored_renderer_never_asks_for_a_staging_view() {
         !code.contains("write_buffer_with"),
         "Rune's Metal backend has no Queue::write_buffer_with (#2644)"
     );
-    let patch = WORKSPACE_MANIFEST
-        .lines()
-        .map(|l| l.split('#').next().unwrap_or("").trim())
-        .find(|l| l.starts_with("egui-wgpu"))
-        .expect("an egui-wgpu patch");
-    let path = patch
-        .split("path")
-        .nth(1)
-        .and_then(|rest| rest.split('"').nth(1))
-        .expect("egui-wgpu is patched to a path");
-    assert_eq!(path, "vendor/egui-wgpu");
+    let manifest: toml::Table = WORKSPACE_MANIFEST
+        .parse()
+        .expect("the workspace manifest parses");
+    let path = manifest["patch"]["crates-io"]["egui-wgpu"]["path"].as_str();
+    assert_eq!(path, Some("vendor/egui-wgpu"));
 }
 
 const SIZE: u32 = 64;

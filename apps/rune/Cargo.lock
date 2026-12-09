@@ -5893,6 +5893,7 @@ dependencies = [
  "pollster",
  "rune",
  "serde_json",
+ "toml",
  "wgpu",
 ]
 
