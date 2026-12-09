@@ -586,7 +586,10 @@ fn a_right_click_on_the_changes_filters_opens_the_text_field_menu() {
         ui::overlay::text_menu::close();
         rt.invalidate();
         rt.frame(0.1 + i as f64);
-        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} on screen"));
+        let (_, y) = rt.find(key).unwrap_or_else(|| panic!("{key} on screen"));
+        let left = rt.presented(key).expect("drawn").0[0];
+        // Over the search icon on the field's left inset: the press still lands on the field.
+        let x = left + 16.0;
         rt.secondary_down(x, y);
         rt.secondary_up(x, y);
         rt.frame(0.2 + i as f64);
