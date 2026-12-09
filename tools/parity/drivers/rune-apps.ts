@@ -144,7 +144,8 @@ export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'automations.template-suggestions',
   'explorer.inline-name',
   'explorer.create-during-search',
-  'editor.svg'
+  'editor.svg',
+  'editor.outline-depth'
 ])
 
 const RUNE_UNIT_BY_AREA: Record<AreaId, string> = {
