@@ -527,7 +527,14 @@ export function ChatMessageList({
   })
   const olderPhase = older.id === sessionId ? older.phase : 'idle'
   const setOlderPhase = useCallback(
-    (phase: OlderHistoryPhase) => setOlder({ id: sessionId, phase }),
+    (phase: OlderHistoryPhase) => {
+      setOlder((current) => {
+        // A completion for a chat the reader already left must not clear the
+        // banner of the chat now on screen.
+        if (phase !== 'loading' && current.id !== sessionId) return current
+        return { id: sessionId, phase }
+      })
+    },
     [sessionId]
   )
   const atHistoryHead = useAcpStore((s) => isHistoryHeadLoaded(sessionId, s.messages[sessionId]))

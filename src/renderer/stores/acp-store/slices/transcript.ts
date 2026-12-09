@@ -689,6 +689,22 @@ function hostSeqOf(message: ChatMessage): number | undefined {
 }
 
 /**
+ * The host-log cursor for one older page. A live `turn:*` or `msg-*` row
+ * stores a renderer counter in `seq` and has no `hostSeq`, so it is not a
+ * page cursor. Restored `snapshot:` and `user:seq-` rows keep the host
+ * position on `seq`.
+ */
+function pageCursor(message: ChatMessage): number | undefined {
+  if (typeof message.hostSeq === 'number' && Number.isFinite(message.hostSeq)) {
+    return message.hostSeq
+  }
+  if (message.id.startsWith('snapshot:') || message.id.startsWith('user:seq-')) {
+    return typeof message.seq === 'number' && Number.isFinite(message.seq) ? message.seq : undefined
+  }
+  return undefined
+}
+
+/**
  * True when `payload` already holds the window's oldest bubble, so paging from
  * it lands right before that bubble. A cached copy left by the trim probe stops
  * at the host seq it was read at, and live events never extend it. A head
@@ -1050,7 +1066,7 @@ export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSli
         // unhandled promise rejection in the UI — the reader keeps the current
         // view and can retry by scrolling up again.
         const cursorHead = get().messages[sessionId]?.[0]
-        const cursor = cursorHead ? hostSeqOf(cursorHead) : undefined
+        const cursor = cursorHead ? pageCursor(cursorHead) : undefined
         const spliced = cursorHead ? spliceOrigin(cursorHead.id) !== null : false
         let payload: SessionPayload | null = null
         // A stamped head that is not a switch splice asks for one older page.

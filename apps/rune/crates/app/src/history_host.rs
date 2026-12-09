@@ -29,14 +29,22 @@ impl State {
             Effect::ReadSessionPayload { session_id, read: PayloadRead::Older { count } } => {
                 let head = self.chat.acp.messages.get(session_id).and_then(|list| list.first());
                 let spliced = head.is_some_and(|head| head.id.starts_with("switch-splice:"));
-                let before = head.and_then(|head| head.host_seq.or(head.seq)).filter(|seq| seq.is_finite() && *seq >= 1.0);
+                let stamped = head.is_some_and(|head| {
+                    head.host_seq.is_some()
+                        || head.id.starts_with("snapshot:")
+                        || head.id.starts_with("user:seq-")
+                });
+                let before = head
+                    .filter(|_| stamped)
+                    .and_then(|head| if head.host_seq.is_some() { head.host_seq } else { head.seq })
+                    .filter(|seq| seq.is_finite() && *seq >= 1.0);
                 if let (false, Some(before)) = (spliced, before) {
                     let payload = json!({
                         "sessionId": session_id,
                         "beforeSeq": before.floor() as u64,
                         "limit": count,
                     });
-                    log::info!("[chat] older page {session_id} before seq {before}");
+                    log::info!("[chat] older page before seq {before}");
                     self.call(WsRequestType::GetSessionPayloadBefore, payload, Pending::Payload(Box::new(effect)));
                 } else {
                     let payload = json!({ "sessionId": session_id });
@@ -74,6 +82,19 @@ impl State {
     /// The payload a history read asked for. A reopened chat is followed live from the end of
     /// the history it installed.
     pub(crate) fn history_payload_read(&mut self, effect: Effect, result: Result<Option<Value>, WsError>) {
+        // A host built before the page route answers `unsupported`. Read the
+        // full transcript and page from that, as React does. A failed page
+        // read uses the same code with a different message and stays an error.
+        if let Effect::ReadSessionPayload { session_id, read: PayloadRead::Older { .. } } = &effect {
+            if let Err(error) = &result {
+                if error.code == "unsupported" && !error.message.contains("failed to read session payload page") {
+                    let payload = json!({ "sessionId": session_id });
+                    log::info!("[chat] older page route is missing; reading the full transcript");
+                    self.call(WsRequestType::GetSessionPayload, payload, Pending::Payload(Box::new(effect)));
+                    return;
+                }
+            }
+        }
         let opened = match &effect {
             Effect::ReadSessionPayload { session_id, read: PayloadRead::History(_) } => Some(session_id.clone()),
             _ => None,
