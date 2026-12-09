@@ -23,7 +23,15 @@ vi.mock('./tauri-runtime', () => ({
 }))
 
 import { type DeviceCredential, deviceDigest } from './device-credential'
-import { __resetDeviceSessionsForTesting, deviceFetch, getDeviceSession } from './device-session'
+import {
+  __resetDeviceSessionsForTesting,
+  clearDeviceSession,
+  deviceFetch,
+  getCachedDeviceSession,
+  getDeviceSession,
+  handleDeviceSessionRefusal,
+  SESSION_EXCHANGE_TIMEOUT_MS
+} from './device-session'
 import { __resetHostAuthenticationForTesting, setActiveHostId } from './host-context'
 import { getJson, postJsonOnce } from './ipc/http'
 import { _resetWebAuthGateForTesting, getWebAuthGateState } from './web-auth-gate'
@@ -487,5 +495,117 @@ describe('device-session', () => {
     ])
     expect(results.every((r) => r.success)).toBe(true)
     expect(sessionExchanges).toBe(1)
+  })
+
+  it('lets a cancelled caller abandon a shared in-flight exchange without cancelling concurrent callers', async () => {
+    await seedCredential('host-a', 'dev-1', 'cred-1')
+    setActiveHostId('host-a')
+    const now = Date.now()
+
+    let releaseChallenge: ((res: Response) => void) | null = null
+    fetchMock.mockImplementation((url: string) => {
+      if (url.endsWith('/api/auth/session/challenge')) {
+        return new Promise<Response>((resolve) => {
+          releaseChallenge = resolve
+        })
+      }
+      if (url.endsWith('/api/auth/session')) {
+        return Promise.resolve(
+          jsonResponse({ session: 'shared-after-abort', expiresAt: now + 300_000 })
+        )
+      }
+      return Promise.resolve(jsonResponse({ success: true, data: { ok: true } }))
+    })
+
+    const callerA = new AbortController()
+    const pA = getJson<{ ok: boolean }>('/fs/read', callerA.signal)
+    const pB = getJson<{ ok: boolean }>('/projects')
+
+    await vi.waitFor(() => expect(releaseChallenge).not.toBeNull())
+    callerA.abort(new Error('caller-a-timed-out'))
+
+    const resA = await pA
+    expect(resA).toEqual({
+      success: false,
+      code: 'NETWORK_ERROR',
+      error: 'caller-a-timed-out'
+    })
+
+    releaseChallenge?.(
+      jsonResponse({ hostId: 'host-a', nonce: 'abort-nonce', expiresAt: now + 30_000 })
+    )
+    expect(await pB).toEqual({ success: true, data: { ok: true } })
+    expect(getCachedDeviceSession('host-a')).toBe('shared-after-abort')
+  })
+
+  it('bounds a stalled session challenge request with SESSION_EXCHANGE_TIMEOUT_MS', async () => {
+    vi.useFakeTimers()
+    await seedCredential('host-a', 'dev-1', 'cred-1')
+    setActiveHostId('host-a')
+
+    fetchMock.mockImplementationOnce(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(init.signal?.reason ?? new Error('aborted'))
+          })
+        })
+    )
+
+    const resultPromise = getJson<unknown>('/projects')
+    await vi.advanceTimersByTimeAsync(SESSION_EXCHANGE_TIMEOUT_MS + 10)
+    const result = await resultPromise
+    expect(result.success).toBe(false)
+    if (!result.success) {
+      expect(result.code).toBe('NETWORK_ERROR')
+      expect(result.error).toContain('timed out')
+    }
+  })
+
+  it('discards a late in-flight session reply if the device was revoked or reset before it arrived', async () => {
+    await seedCredential('host-a', 'dev-1', 'cred-1')
+    setActiveHostId('host-a')
+    const now = Date.now()
+
+    let releaseSession: ((res: Response) => void) | null = null
+    fetchMock
+      .mockResolvedValueOnce(
+        jsonResponse({ hostId: 'host-a', nonce: 'late-nonce', expiresAt: now + 30_000 })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            releaseSession = resolve
+          })
+      )
+
+    const pending = getDeviceSession()
+    await vi.waitFor(() => expect(releaseSession).not.toBeNull())
+
+    await handleDeviceSessionRefusal('host-a', 'DEVICE_REVOKED', 'test')
+    releaseSession?.(jsonResponse({ session: 'stale-revoked-session', expiresAt: now + 300_000 }))
+
+    expect(await pending).toBeNull()
+    expect(getCachedDeviceSession('host-a')).toBeNull()
+
+    // Same invariant for explicit clearDeviceSession mid-flight.
+    await seedCredential('host-a', 'dev-2', 'cred-2')
+    releaseSession = null
+    fetchMock
+      .mockResolvedValueOnce(
+        jsonResponse({ hostId: 'host-a', nonce: 'late-nonce-2', expiresAt: now + 30_000 })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            releaseSession = resolve
+          })
+      )
+    const pending2 = getDeviceSession()
+    await vi.waitFor(() => expect(releaseSession).not.toBeNull())
+    clearDeviceSession('host-a')
+    releaseSession?.(jsonResponse({ session: 'stale-cleared-session', expiresAt: now + 300_000 }))
+    expect(await pending2).toBeNull()
+    expect(getCachedDeviceSession('host-a')).toBeNull()
   })
 })

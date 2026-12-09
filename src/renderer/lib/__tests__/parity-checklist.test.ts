@@ -2120,7 +2120,7 @@ describe('Client identity boot parity (AD-4)', () => {
     for (const client of [
       join('acp-transport', 'ws-transport.ts'),
       'web-terminal-api.ts',
-      'web-persistence-api.ts'
+      'web-store-socket.ts'
     ]) {
       const content = readFileSync(join(LIB_DIR, client), 'utf-8')
       expect(content, client).toMatch(/buildAuthenticatePayload\(/)

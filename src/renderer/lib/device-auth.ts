@@ -1,3 +1,4 @@
+import { bumpAuthRecoveryGeneration } from './auth-recovery-generation'
 import {
   consumePairingFragment,
   type DeviceChallenge,
@@ -229,6 +230,7 @@ export class DeviceAuth {
       this.record.credential = reply.credential
       this.pairing = null
       clearInitialDevicePairing()
+      bumpAuthRecoveryGeneration()
       changed = true
     }
     if (changed) await saveDeviceCredential(this.hostId, this.record)

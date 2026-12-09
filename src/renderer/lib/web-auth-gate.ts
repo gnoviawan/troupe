@@ -31,6 +31,11 @@
 
 import type { IpcResult } from '@shared/types/ipc.types'
 import { useSyncExternalStore } from 'react'
+import {
+  _resetAuthRecoveryGenerationForTesting,
+  bumpAuthRecoveryGeneration,
+  getAuthRecoveryGeneration
+} from './auth-recovery-generation'
 import { deviceRefusalKind } from './device-auth'
 import { clearInitialDevicePairing, getInitialDevicePairing } from './device-pairing'
 import { getJson } from './ipc/http'
@@ -60,23 +65,8 @@ interface WebAuthGateState {
 }
 
 let gateState: WebAuthGateState = { status: 'checking', submitting: false, approvalCode: null }
-let authRecoveryGeneration = 0
 
-/**
- * Monotonic counter bumped whenever the user completes an explicit auth or
- * policy recovery (token accepted, device authenticated, policy retry
- * succeeded, or new device credential saved). Generation-scoped socket halts
- * check this value so recovery re-enables connects without weakening permanent
- * protocol/identity halts.
- */
-export function getAuthRecoveryGeneration(): number {
-  return authRecoveryGeneration
-}
-
-export function bumpAuthRecoveryGeneration(): number {
-  authRecoveryGeneration += 1
-  return authRecoveryGeneration
-}
+export { bumpAuthRecoveryGeneration, getAuthRecoveryGeneration }
 
 const subscribers = new Set<() => void>()
 
@@ -373,7 +363,7 @@ export function _resetWebAuthGateForTesting(): void {
   probeInFlight = false
   probeGeneration = 0
   initialPairingConsumed = false
-  authRecoveryGeneration = 0
+  _resetAuthRecoveryGenerationForTesting()
 }
 
 /** Non-React state read (event handlers, tests, non-React callers). */

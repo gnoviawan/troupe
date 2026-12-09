@@ -26,12 +26,19 @@ vi.mock('@/lib/web-protocol-reload', () => ({
 }))
 
 import { WS_PROTOCOL_VERSION } from '@shared/types/web-protocol.types'
+import { __resetDeviceSessionsForTesting, recordDeviceChannelMigration } from '@/lib/device-session'
 import type { SavedHost } from '@/lib/saved-hosts'
 import {
   flagDeviceAuthenticated,
   flagDeviceWaiting,
   flagWebAuthUnauthorized
 } from '@/lib/web-auth-gate'
+import {
+  clearWebAuthToken,
+  getWebAuthToken,
+  isSharedTokenMigrated,
+  setWebAuthToken
+} from '@/lib/web-auth-token'
 import { WsAcpTransport } from './ws-transport'
 
 const challenge = {
@@ -499,6 +506,52 @@ describe('WsAcpTransport device challenge wire order', () => {
     } finally {
       transport.dispose()
       await initialConnect
+    }
+  })
+
+  it('does not count the ws channel as migrated on initial shared-token enrollment, only on credential auth', async () => {
+    __resetDeviceSessionsForTesting()
+    clearWebAuthToken()
+    setWebAuthToken('legacy-enroll-token')
+    ScriptSocket.openScript = [{ type: 'events', events: [authRequiredFrame, authChallengeFrame] }]
+
+    const enrolling = new WsAcpTransport({
+      url: 'ws://test/ws',
+      WebSocketImpl: ScriptSocket as unknown as typeof WebSocket,
+      savedHost: null
+    })
+    try {
+      await enrolling.connect()
+      expect(socket(0).sent[0].payload.token).toBe('legacy-enroll-token')
+      expect(socket(0).sent[0].payload.credential).toBeUndefined()
+      expect(credentialRecords.has('host-a')).toBe(true)
+
+      // HTTP + terminal complete, but /ws only enrolled via token — shared token must stay.
+      expect(await recordDeviceChannelMigration('host-a', 'http')).toBe(false)
+      expect(await recordDeviceChannelMigration('host-a', 'terminal')).toBe(false)
+      expect(isSharedTokenMigrated()).toBe(false)
+      expect(getWebAuthToken()).toBe('legacy-enroll-token')
+    } finally {
+      enrolling.dispose()
+    }
+
+    // A subsequent /ws handshake presenting the enrolled credential completes 3/3 migration.
+    const verified = new WsAcpTransport({
+      url: 'ws://test/ws',
+      WebSocketImpl: ScriptSocket as unknown as typeof WebSocket,
+      savedHost: null
+    })
+    try {
+      await verified.connect()
+      expect(socket(1).sent[0].payload.credential).toBe('server-credential')
+      expect(socket(1).sent[0].payload.token).toBeUndefined()
+      await until(() => isSharedTokenMigrated())
+      expect(getWebAuthToken()).toBeNull()
+      expect(window.localStorage.getItem('termul.webAuthToken')).toBeNull()
+    } finally {
+      verified.dispose()
+      __resetDeviceSessionsForTesting()
+      clearWebAuthToken()
     }
   })
 })

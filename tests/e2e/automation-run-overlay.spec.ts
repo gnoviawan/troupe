@@ -31,8 +31,8 @@ async function api<T>(method: 'get' | 'post', path: string, data?: unknown): Pro
 }
 
 /** Shape (transform) then Stop (fail), approved and run once; resolves when the run settled. */
-async function finishedRun(name: string): Promise<string> {
-  const { id, project } = await freshAutomation(name)
+async function finishedRun(name: string): Promise<void> {
+  const { id } = await freshAutomation(name)
   const head = await api<{ automation: { revision: number } }>('get', `/api/automations/${id}`)
   const saved = await api<{ automation: { revision: number } }>(
     'post',
@@ -69,7 +69,6 @@ async function finishedRun(name: string): Promise<string> {
       { timeout: 30_000 }
     )
     .toBe('failed')
-  return project
 }
 
 function card(scope: Page | Locator, id: string): Locator {
@@ -105,8 +104,8 @@ test.describe('desktop browser', () => {
     page
   }, info) => {
     const name = `Run desktop ${randomUUID().slice(0, 4)}`
-    const project = await finishedRun(name)
-    await signIn(page, project)
+    await finishedRun(name)
+    await signIn(page)
     await page.getByRole('button', { name: 'Automations' }).first().click()
     await page.getByRole('button', { name: new RegExp(name) }).click()
     await page.getByRole('button', { name: /^Failed/ }).click()
@@ -145,8 +144,8 @@ test.describe('phone', () => {
     page
   }, info) => {
     const name = `Run phone ${randomUUID().slice(0, 4)}`
-    const project = await finishedRun(name)
-    await signIn(page, project, { mobile: true })
+    await finishedRun(name)
+    await signIn(page)
     await page.getByRole('button', { name: 'Open menu' }).tap()
     await page
       .getByRole('dialog', { name: 'Troupe', exact: true })

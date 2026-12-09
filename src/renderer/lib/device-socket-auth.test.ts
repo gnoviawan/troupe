@@ -28,7 +28,10 @@ vi.mock('./web-protocol-reload', () => ({
 }))
 
 import { WS_PROTOCOL_VERSION } from '@shared/types/web-protocol.types'
+import { bumpAuthRecoveryGeneration } from './auth-recovery-generation'
+import { DEVICE_CHALLENGE_WAIT_MS } from './device-auth'
 import { type DeviceCredential, deviceDigest } from './device-credential'
+import { loadDeviceCredential } from './device-credential-store'
 import {
   __resetDeviceSessionsForTesting,
   getDeviceSession,
@@ -575,5 +578,319 @@ describe('store and terminal socket device-credential authentication', () => {
       ['store_write', 'device/server-dev-uuid/active-project'],
       ['store_delete', 'device/server-dev-uuid/active-project']
     ])
+  })
+
+  it('never downgrades WebStoreSocket or WebTerminalClient to shared token when enrolled and authChallenge is missing', async () => {
+    vi.useFakeTimers()
+    try {
+      await seedCredential('host-a', 'dev-1', 'enrolled-cred-1')
+      setActiveHostId('host-a')
+      setWebAuthToken('legacy-shared-token')
+      MockAuthSocket.openFrames = [] // server omits authChallenge
+
+      const storeSocket = new WebStoreSocket({
+        url: 'ws://test/ws',
+        WebSocketImpl: MockAuthSocket as unknown as typeof WebSocket
+      })
+      const storeConnect = storeSocket.connect().catch((err: unknown) => err)
+      await vi.advanceTimersByTimeAsync(DEVICE_CHALLENGE_WAIT_MS + 50)
+      const storeErr = await storeConnect
+      expect(storeErr).toMatchObject({ code: 'DEVICE_CHALLENGE_MISSING' })
+      expect(MockAuthSocket.instances[0].sent).toEqual([])
+
+      const terminalClient = new WebTerminalClient(
+        'ws://test/terminal/ws',
+        MockAuthSocket as unknown as typeof WebSocket
+      )
+      try {
+        const termConnect = terminalClient.connect().catch((err: unknown) => err)
+        await vi.advanceTimersByTimeAsync(DEVICE_CHALLENGE_WAIT_MS + 50)
+        const termErr = await termConnect
+        expect(termErr).toBeInstanceOf(Error)
+        expect((termErr as Error).message).toContain('challenge')
+        expect(MockAuthSocket.instances[1].sent).toEqual([])
+      } finally {
+        terminalClient.dispose()
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('migrates legacy browser-partition device keys into the enrolled v2 partition on first read miss and never resurrects deleted keys', async () => {
+    await seedCredential('host-a', 'server-dev-uuid', 'mig-store-cred')
+    setActiveHostId('host-a')
+    setWebAuthToken('legacy-shared-token')
+    window.localStorage.setItem('termul.deviceId', 'legacy-local-device')
+
+    const hostStore = new Map<string, unknown>([
+      ['device/legacy-local-device/active-project', { _version: 1, data: 'proj-legacy' }]
+    ])
+
+    MockAuthSocket.openFrames = [
+      {
+        type: 'authChallenge',
+        payload: {
+          version: 2,
+          hostId: 'host-a',
+          publicSpki: 'aG9zdC1zcGtp',
+          carrier: 'ws',
+          nonce: 'mig-part-nonce',
+          expiresAt: Date.now() + 30_000
+        }
+      }
+    ]
+    MockAuthSocket.replyFactory = (req) => {
+      if (req.type === 'authenticate') {
+        const isV2 = req.payload.version === 2
+        return {
+          id: req.id,
+          ok: true,
+          payload: isV2
+            ? {
+                version: 2,
+                host: {
+                  id: 'host-a',
+                  displayName: 'Host',
+                  publicSpki: 'aG9zdC1zcGtp',
+                  generation: 1
+                },
+                device: { id: 'server-dev-uuid', approval: 'approved', access: 'full-control' },
+                capabilities: { write: true, hostLocal: false }
+              }
+            : { historyMode: 'live_only' }
+        }
+      }
+      if (req.type === 'store_read') {
+        const key = String(req.payload.key)
+        const value = hostStore.get(key) ?? null
+        return { id: req.id, ok: true, payload: { value, revision: value ? 1 : 0 } }
+      }
+      if (req.type === 'store_write') {
+        const key = String(req.payload.key)
+        hostStore.set(key, req.payload.value)
+        return { id: req.id, ok: true, payload: { revision: 2 } }
+      }
+      if (req.type === 'store_delete') {
+        hostStore.delete(String(req.payload.key))
+        return { id: req.id, ok: true, payload: {} }
+      }
+      return { id: req.id, ok: true, payload: {} }
+    }
+
+    const api = createWebPersistenceApi({
+      url: 'ws://test/ws',
+      WebSocketImpl: MockAuthSocket as unknown as typeof WebSocket
+    })
+
+    // First read misses v2 partition, reads legacy partition, copies into v2 partition, and returns it.
+    expect(await api.read<string>('active-project')).toEqual({
+      success: true,
+      data: 'proj-legacy'
+    })
+    expect(hostStore.get('device/server-dev-uuid/active-project')).toEqual({
+      _version: 1,
+      data: 'proj-legacy'
+    })
+
+    // Deleting removes it from v2 partition and marks it settled so legacy value never resurrects.
+    expect((await api.delete('active-project')).success).toBe(true)
+    const afterDelete = await api.read<string>('active-project')
+    expect(afterDelete.success).toBe(false)
+    if (!afterDelete.success) expect(afterDelete.code).toBe('KEY_NOT_FOUND')
+  })
+
+  it('rejects WebTerminalClient.connect when the socket closes during async credential lookup before authenticate is sent', async () => {
+    await seedCredential('host-a', 'dev-1', 'term-close-cred')
+    setActiveHostId('host-a')
+
+    let releaseLookup: ((val: unknown) => void) | null = null
+    vi.mocked(loadDeviceCredential).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseLookup = resolve
+        })
+    )
+
+    const client = new WebTerminalClient(
+      'ws://test/terminal/ws',
+      MockAuthSocket as unknown as typeof WebSocket
+    )
+    try {
+      const connectPromise = client.connect()
+      await vi.waitFor(() => expect(releaseLookup).not.toBeNull())
+      // Host closes immediately while IndexedDB/WebCrypto is still pending.
+      MockAuthSocket.instances[0].close()
+      await expect(connectPromise).rejects.toThrow(/closed/i)
+      releaseLookup?.(credentialRecords.get('host-a'))
+      expect(MockAuthSocket.instances[0].sent).toEqual([])
+    } finally {
+      client.dispose()
+    }
+  })
+
+  it('recovers WebStoreSocket after DEVICE_REVOKED once explicit recovery bumps auth generation', async () => {
+    await seedCredential('host-a', 'dev-1', 'store-revoked-cred')
+    setActiveHostId('host-a')
+    MockAuthSocket.openFrames = [
+      {
+        type: 'authChallenge',
+        payload: {
+          version: 2,
+          hostId: 'host-a',
+          publicSpki: 'aG9zdC1zcGtp',
+          carrier: 'ws',
+          nonce: 'store-rev-nonce',
+          expiresAt: Date.now() + 30_000
+        }
+      }
+    ]
+    MockAuthSocket.replyFactory = (req) => ({
+      id: req.id,
+      ok: false,
+      err: { code: 'DEVICE_REVOKED', message: 'DEVICE_REVOKED' }
+    })
+
+    const storeSocket = new WebStoreSocket({
+      url: 'ws://test/ws',
+      WebSocketImpl: MockAuthSocket as unknown as typeof WebSocket
+    })
+    await expect(storeSocket.connect()).rejects.toMatchObject({ code: 'DEVICE_REVOKED' })
+    // Still halted before recovery -> does not open a second socket.
+    await expect(storeSocket.connect()).rejects.toMatchObject({ code: 'DEVICE_REVOKED' })
+    expect(MockAuthSocket.instances).toHaveLength(1)
+
+    // User re-pairs / submits valid token -> recovery generation bumps -> connect succeeds.
+    await seedCredential('host-a', 'dev-2', 'store-fresh-cred')
+    bumpAuthRecoveryGeneration()
+    MockAuthSocket.replyFactory = (req) => ({
+      id: req.id,
+      ok: true,
+      payload: {
+        version: 2,
+        host: { id: 'host-a', displayName: 'Host', publicSpki: 'aG9zdC1zcGtp', generation: 1 },
+        device: { id: 'dev-2', approval: 'approved', access: 'full-control' },
+        capabilities: { write: true, hostLocal: false }
+      }
+    })
+    await expect(storeSocket.connect()).resolves.toBeUndefined()
+    expect(MockAuthSocket.instances).toHaveLength(2)
+  })
+
+  it('ignores HostKeyChanged from a superseded WebStoreSocket without closing a newer healthy socket', async () => {
+    const seeded = await seedCredential('host-a', 'dev-1', 'store-superseded-cred', 'aG9zdC1zcGtp')
+    setActiveHostId('host-a')
+
+    let releaseFirstLookup: ((val: unknown) => void) | null = null
+    vi.mocked(loadDeviceCredential)
+      .mockResolvedValueOnce(seeded) // hasStoredDeviceCredential() on socket 0
+      .mockResolvedValueOnce(seeded) // hasStoredDeviceCredential(challenge.hostId) on socket 0
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            releaseFirstLookup = resolve
+          })
+      ) // buildDeviceCredentialPayload() on socket 0
+
+    MockAuthSocket.openFrames = [
+      {
+        type: 'authChallenge',
+        payload: {
+          version: 2,
+          hostId: 'host-a',
+          publicSpki: 'WRONG-HOST-SPKI',
+          carrier: 'ws',
+          nonce: 'superseded-nonce',
+          expiresAt: Date.now() + 30_000
+        }
+      }
+    ]
+
+    const storeSocket = new WebStoreSocket({
+      url: 'ws://test/ws',
+      WebSocketImpl: MockAuthSocket as unknown as typeof WebSocket
+    })
+    const firstConnect = storeSocket.connect().catch((err: unknown) => err)
+    await vi.waitFor(() => expect(releaseFirstLookup).not.toBeNull())
+
+    // Supersede the first attempt by closing it and opening a fresh healthy socket.
+    storeSocket.close()
+    await firstConnect
+    MockAuthSocket.openFrames = [
+      {
+        type: 'authChallenge',
+        payload: {
+          version: 2,
+          hostId: 'host-a',
+          publicSpki: 'aG9zdC1zcGtp',
+          carrier: 'ws',
+          nonce: 'healthy-nonce',
+          expiresAt: Date.now() + 30_000
+        }
+      }
+    ]
+    await storeSocket.connect()
+    expect(MockAuthSocket.instances[1].readyState).toBe(MockAuthSocket.OPEN)
+
+    // Now the stale first lookup finishes and throws HostKeyChanged inside buildDeviceCredentialPayload.
+    releaseFirstLookup?.(seeded)
+    await new Promise((r) => setTimeout(r, 20))
+
+    // Gate must NOT flip to unauthorized and socket 1 must stay open.
+    expect(getWebAuthGateState().status).not.toBe('unauthorized')
+    expect(MockAuthSocket.instances[1].readyState).toBe(MockAuthSocket.OPEN)
+  })
+
+  it('recovers WebTerminalClient after REMOTE_POLICY_OFF once explicit policy recovery succeeds', async () => {
+    await seedCredential('host-a', 'dev-1', 'term-policy-cred')
+    setActiveHostId('host-a')
+    MockAuthSocket.openFrames = [
+      {
+        type: 'authChallenge',
+        payload: {
+          version: 2,
+          hostId: 'host-a',
+          publicSpki: 'aG9zdC1zcGtp',
+          carrier: 'terminal/ws',
+          nonce: 'term-policy-nonce',
+          expiresAt: Date.now() + 30_000
+        }
+      }
+    ]
+    MockAuthSocket.replyFactory = (req) => ({
+      id: req.id,
+      success: false,
+      code: 'REMOTE_POLICY_OFF',
+      error: 'Turned off by your administrator'
+    })
+
+    const client = new WebTerminalClient(
+      'ws://test/terminal/ws',
+      MockAuthSocket as unknown as typeof WebSocket
+    )
+    try {
+      await expect(client.connect()).rejects.toThrow('Turned off by your administrator')
+      expect(getWebAuthGateState()).toMatchObject({ status: 'policy-off', reason: 'policy-off' })
+      // Stays paused until recovery.
+      await expect(client.connect()).rejects.toThrow('Turned off by your administrator')
+      expect(MockAuthSocket.instances).toHaveLength(1)
+
+      // Administrator restores access -> explicit retry bumps auth recovery generation -> client reconnects.
+      bumpAuthRecoveryGeneration()
+      MockAuthSocket.replyFactory = (req) => ({
+        id: req.id,
+        success: true,
+        data: {
+          version: 2,
+          host: { id: 'host-a', displayName: 'Host', publicSpki: 'aG9zdC1zcGtp', generation: 1 },
+          device: { id: 'dev-1', approval: 'approved', access: 'full-control' },
+          capabilities: { write: true, hostLocal: false }
+        }
+      })
+      await expect(client.connect()).resolves.toBeUndefined()
+      expect(MockAuthSocket.instances).toHaveLength(2)
+    } finally {
+      client.dispose()
+    }
   })
 })

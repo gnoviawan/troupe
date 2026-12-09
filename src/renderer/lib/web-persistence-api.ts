@@ -1,10 +1,3 @@
-import {
-  activateAuthenticatedHost,
-  authenticatedHostReady,
-  getActiveHostId,
-  switchHost
-} from './host-context'
-import { isTauriContext } from './tauri-runtime'
 /**
  * Persistence facade over the host store (issue #613, scoped in #1073).
  *
@@ -28,458 +21,28 @@ import {
   type StampedValue
 } from '@shared/types/ipc.types'
 import { scopedKey, scopeOf } from '@shared/types/persistence.types'
-import {
-  type StoreWatchState,
-  WS_ERROR_CODES,
-  type WsRequest,
-  type WsRequestType
-} from '@shared/types/web-protocol.types'
-import { randomUUID } from '@/lib/uuid'
-import { getAcpTransport, resolveWsUrl } from './acp-transport'
-import { HOST_GOING_AWAY_CLOSE_CODE, probeHostHealth } from './acp-transport/host-offline'
-import { HANDSHAKE_TIMEOUT_MS } from './acp-transport/ws-transport-timing'
+import type { StoreWatchState } from '@shared/types/web-protocol.types'
+import { getAcpTransport } from './acp-transport'
 import { findUnresolvedCommand, openCommand, resolveCommand } from './command-journal'
-import { buildDeviceCredentialPayload, SocketChallengeWaiter } from './device-auth'
-import {
-  canUseDeviceSession,
-  handleDeviceSessionRefusal,
-  hasStoredDeviceCredential,
-  isDeviceTrustErrorCode,
-  recordDeviceChannelMigration
-} from './device-session'
+import { canUseDeviceSession } from './device-session'
+import { authenticatedHostReady } from './host-context'
+import { LegacyPartitionMigrator } from './legacy-device-store-migration'
 import { logFrontendError } from './log-api'
 import { STORE_VALUE_MAX_BYTES, STORED_VALUE_VERSION, storedValueBytes } from './persistence-trim'
 import { deepEqual, isRecord, SharedWatchTracker } from './shared-key-watch'
-import { flagDeviceWaiting, flagWebAuthUnauthorized } from './web-auth-gate'
-import { getWebAuthToken } from './web-auth-token'
-import { buildAuthenticatePayload, getDeviceId } from './web-client-identity'
-import { clearProtocolMismatchLatch, handleProtocolVersionMismatch } from './web-protocol-reload'
+import { isTauriContext } from './tauri-runtime'
+import { getDeviceId } from './web-client-identity'
+import { type StoreError, WebStoreSocket } from './web-store-socket'
+
+export { WebStoreSocket }
 
 const DEBOUNCE_MS = 500
 const CURRENT_VERSION = STORED_VALUE_VERSION
-
-/** Transport-level failure carrying the server's stable error `code`. */
-interface StoreError {
-  code: string
-  message: string
-}
-
-interface PendingRequest {
-  resolve: (value: unknown) => void
-  reject: (err: StoreError) => void
-}
 
 interface PendingDebounceEntry {
   timer: ReturnType<typeof setTimeout> | null
   data: unknown
   resolvers: ((result: IpcResult<void>) => void)[]
-}
-
-/**
- * Minimal authenticated WS client for the store request types. Speaks only
- * `authenticate` + `store_read` / `store_write` / `store_delete`; replies are
- * matched by correlation id. The connect promise settles only after the
- * `auth_required` → `authenticate` handshake completes.
- */
-export class WebStoreSocket {
-  private socket: WebSocket | null = null
-  private authed = false
-  private _authenticatedDeviceId: string | null = null
-  private challengeHostId: string | null = null
-  private connecting: Promise<void> | null = null
-  /**
-   * AD-15: the host refused `authenticate` with `protocol_version_mismatch` /
-   * `invalid_client_identity`. Neither succeeds on retry, so every later
-   * request fails fast with the same error instead of re-handshaking (a
-   * version mismatch reloads the page once via the shared helper).
-   */
-  private halted: StoreError | null = null
-  /**
-   * The host closed the socket with `1001` (it stopped). This socket has no
-   * reconnect loop (every request connects on demand), so the flag only makes
-   * the next request ask `GET /health` once instead of opening a doomed socket.
-   */
-  private hostOffline = false
-  private readonly pending = new Map<string, PendingRequest>()
-  private readonly wsUrl: string
-  private readonly wsCtor: typeof WebSocket
-  private readonly deviceId: string | undefined
-  private readonly authToken: () => string | null
-  private readonly keepAliveMs: number
-  private keepAliveTimer: ReturnType<typeof setInterval> | null = null
-
-  constructor(opts?: {
-    url?: string
-    WebSocketImpl?: typeof WebSocket
-    deviceId?: string
-    authToken?: () => string | null
-    keepAliveMs?: number
-  }) {
-    this.deviceId = opts?.deviceId
-    this.authToken = opts?.authToken ?? (() => getWebAuthToken() ?? 'dev')
-    this.keepAliveMs = opts?.keepAliveMs ?? 0
-    this.wsUrl =
-      opts?.url ?? (typeof window !== 'undefined' ? resolveWsUrl() : 'ws://127.0.0.1:8080/ws')
-    this.wsCtor = opts?.WebSocketImpl ?? WebSocket
-  }
-
-  get authenticatedDeviceId(): string | null {
-    return this._authenticatedDeviceId
-  }
-
-  async connect(): Promise<void> {
-    if (this.halted) throw this.halted
-    if (this.socket?.readyState === WebSocket.OPEN && this.authed) return
-    if (this.connecting) return this.connecting
-    if (this.hostOffline) {
-      if (!(await probeHostHealth())) {
-        throw { code: 'HOST_OFFLINE', message: 'host is offline' } satisfies StoreError
-      }
-      this.hostOffline = false
-      if (this.socket?.readyState === WebSocket.OPEN && this.authed) return
-      if (this.connecting) return this.connecting
-    }
-    this.connecting = this.open()
-    try {
-      await this.connecting
-    } finally {
-      this.connecting = null
-    }
-  }
-
-  async request<T>(type: WsRequestType, payload: unknown): Promise<T> {
-    await this.connect()
-    return new Promise<T>((resolve, reject) => {
-      const id = randomUUID()
-      const frame: WsRequest = { id, type, payload }
-      const timer = setTimeout(() => {
-        this.pending.delete(id)
-        reject({ code: 'WS_TIMEOUT', message: 'store request timed out' })
-      }, 15000)
-      this.pending.set(id, {
-        resolve: (value) => {
-          clearTimeout(timer)
-          resolve(value as T)
-        },
-        reject: (err) => {
-          clearTimeout(timer)
-          reject(err)
-        }
-      })
-      this.socket?.send(JSON.stringify(frame))
-    })
-  }
-
-  private open(): Promise<void> {
-    return new Promise((resolve, reject) => {
-      let settled = false
-      let handshakeTimer: ReturnType<typeof setTimeout> | null = null
-      const settleOk = () => {
-        if (settled) return
-        settled = true
-        if (handshakeTimer) clearTimeout(handshakeTimer)
-        resolve()
-      }
-      const settleErr = (err: StoreError) => {
-        if (settled) return
-        settled = true
-        if (handshakeTimer) clearTimeout(handshakeTimer)
-        reject(err)
-      }
-
-      const ws = new this.wsCtor(this.wsUrl)
-      this.socket = ws
-      this.authed = false
-      this._authenticatedDeviceId = null
-      this.challengeHostId = null
-      const challengeWaiter = new SocketChallengeWaiter()
-      const acceptChallenge = (payload: unknown) => {
-        if (this.socket !== ws || this.authed || !payload || typeof payload !== 'object') return
-        const id = (payload as { hostId?: unknown }).hostId
-        if (typeof id === 'string' && id.length > 0) this.challengeHostId = id
-        challengeWaiter.accept(payload)
-      }
-
-      ws.onopen = () => {
-        void this.authenticate(ws, challengeWaiter, () =>
-          this.socket === ws ? this.challengeHostId : null
-        ).then(() => {
-          this.authed = true
-          clearProtocolMismatchLatch()
-          this.startKeepAlive()
-          settleOk()
-        }, settleErr)
-      }
-
-      ws.onmessage = (ev) => {
-        let parsed: unknown
-        try {
-          parsed = JSON.parse(String(ev.data))
-        } catch {
-          return
-        }
-        if (!parsed || typeof parsed !== 'object') return
-        const obj = parsed as Record<string, unknown>
-
-        if (obj.type === 'auth_required') return
-        if (obj.type === 'authChallenge') {
-          if (!this.authed) acceptChallenge(obj.payload)
-          return
-        }
-        if (obj.type === 'events' && Array.isArray(obj.events)) {
-          if (!this.authed) {
-            for (const inner of obj.events) {
-              if (inner && typeof inner === 'object') {
-                const event = inner as Record<string, unknown>
-                if (event.type === 'authChallenge') acceptChallenge(event.payload)
-              }
-            }
-          }
-          return
-        }
-
-        // Reply frame: { id, ok, payload | err }.
-        if (typeof obj.id === 'string' && typeof obj.ok === 'boolean') {
-          const reply = obj as unknown as {
-            id: string
-            ok: boolean
-            payload?: unknown
-            err?: { code: string; message: string }
-          }
-          const pending = this.pending.get(reply.id)
-          if (!pending) return
-          this.pending.delete(reply.id)
-          if (reply.ok) pending.resolve(reply.payload)
-          else pending.reject(reply.err ?? { code: 'WS_ERROR', message: 'store request failed' })
-        }
-      }
-
-      ws.onerror = () => {
-        challengeWaiter.cancel()
-        this.rejectAll({ code: 'WS_ERROR', message: 'WebSocket error' })
-        settleErr({ code: 'WS_ERROR', message: 'WebSocket error' })
-      }
-
-      ws.onclose = (ev?: { code?: number }) => {
-        challengeWaiter.cancel()
-        this.stopKeepAlive()
-        this.socket = null
-        this.authed = false
-        this._authenticatedDeviceId = null
-        this.challengeHostId = null
-        if (ev?.code === HOST_GOING_AWAY_CLOSE_CODE) this.hostOffline = true
-        this.rejectAll({ code: 'WS_ERROR', message: 'WebSocket closed' })
-        settleErr({ code: 'WS_ERROR', message: 'WebSocket closed' })
-      }
-
-      // D8-F2: one ~10 s budget for upgrade + `authenticate`. Without it a
-      // stalled upgrade or an unanswered authenticate leaves `connecting` set
-      // forever and every read/write/`flushPendingWrites` joins the hung
-      // promise. On expiry the socket is closed and every pending caller
-      // (including the authenticate request) settles with `WS_TIMEOUT`.
-      handshakeTimer = setTimeout(() => {
-        if (settled) return
-        challengeWaiter.cancel()
-        const err: StoreError = {
-          code: 'WS_TIMEOUT',
-          message: 'persistence socket handshake timed out'
-        }
-        void logFrontendError({
-          level: 'warn',
-          source: 'WebStoreSocket.handshakeTimeout',
-          message: `persistence socket upgrade/authenticate did not complete within ${HANDSHAKE_TIMEOUT_MS}ms`
-        })
-        ws.onopen = null
-        ws.onmessage = null
-        ws.onerror = null
-        ws.onclose = null
-        if (this.socket === ws) {
-          this.socket = null
-          this.authed = false
-        }
-        try {
-          ws.close()
-        } catch {
-          /* already closing */
-        }
-        this.rejectAll(err)
-        settleErr(err)
-      }, HANDSHAKE_TIMEOUT_MS)
-    })
-  }
-
-  private authenticate(
-    ws: WebSocket,
-    challengeWaiter: SocketChallengeWaiter,
-    getChallengeHostId: () => string | null
-  ): Promise<void> {
-    return new Promise<void>((resolve, reject) => {
-      const sendAuthenticate = (
-        payload: Record<string, unknown>,
-        signedHostId: string | null,
-        signedDeviceId: string | null = null
-      ): void => {
-        if (this.socket !== ws) {
-          reject({ code: 'WS_ERROR', message: 'WebSocket closed' })
-          return
-        }
-        const id = randomUUID()
-        const frame: WsRequest = { id, type: 'authenticate', payload }
-        this.pending.set(id, {
-          resolve: (reply) => {
-            const replyDevice = (
-              reply as { device?: { id?: unknown; approval?: unknown } } | undefined
-            )?.device
-            if (signedHostId && replyDevice?.approval === 'pending') {
-              flagDeviceWaiting()
-              try {
-                ws.close()
-              } catch {
-                /* already closing */
-              }
-              reject({ code: 'DEVICE_PENDING', message: 'device is waiting for approval' })
-              return
-            }
-            const host = (reply as { host?: { id?: string } } | undefined)?.host
-            const hostId =
-              (typeof host?.id === 'string' && host.id ? host.id : null) ?? getChallengeHostId()
-            if (!isTauriContext() && !hostId && getActiveHostId() !== 'local') {
-              const err = {
-                code: 'HOST_ID_REQUIRED',
-                message: 'Authenticated server did not identify the selected remote host'
-              }
-              this.halted = err
-              this.authed = false
-              this.stopKeepAlive()
-              this.socket?.close()
-              this.rejectAll(err)
-              reject(err)
-              return
-            }
-            if (!isTauriContext() && !activateAuthenticatedHost(hostId ?? 'local')) {
-              const err = { code: 'closed', message: 'Host changed; reloading client' }
-              this.halted = err
-              void logFrontendError({
-                level: 'warn',
-                source: 'WebStoreSocket.handshake',
-                message: 'Authenticated host changed; stopping persistence transport before reload'
-              })
-              this.authed = false
-              this.stopKeepAlive()
-              this.socket?.close()
-              this.rejectAll(err)
-              switchHost(hostId ?? 'local')
-              reject(err)
-              return
-            }
-            this._authenticatedDeviceId =
-              typeof replyDevice?.id === 'string' && replyDevice.id.length > 0
-                ? replyDevice.id
-                : (signedDeviceId ?? this.deviceId ?? getDeviceId())
-            this.authed = true
-            void recordDeviceChannelMigration(signedHostId, 'ws')
-            resolve()
-          },
-          reject: (err) => {
-            reject(err)
-            if (isDeviceTrustErrorCode(err.code)) {
-              void handleDeviceSessionRefusal(getChallengeHostId(), err.code, 'WebStoreSocket')
-              if (err.code !== 'DEVICE_PENDING') {
-                this.haltHandshake(err)
-              }
-            } else if (
-              err.code === WS_ERROR_CODES.PROTOCOL_VERSION_MISMATCH ||
-              err.code === WS_ERROR_CODES.INVALID_CLIENT_IDENTITY
-            ) {
-              this.haltHandshake(err)
-            }
-          }
-        })
-        ws.send(JSON.stringify(frame))
-      }
-
-      // CAP-1 interim gate: present the resolved web auth token (URL #token=
-      // fragment → localStorage), falling back to the legacy 'dev' placeholder that
-      // ungated servers accept. A carrier that is its own auth boundary (the
-      // desktop Channel) passes `authToken: () => null` and presents none.
-      if (!canUseDeviceSession()) {
-        sendAuthenticate(buildAuthenticatePayload(this.authToken(), this.deviceId), null)
-        return
-      }
-      void (async () => {
-        try {
-          if (await hasStoredDeviceCredential()) {
-            const challenge = await challengeWaiter.wait()
-            if (this.socket !== ws) {
-              reject({ code: 'WS_ERROR', message: 'WebSocket closed' })
-              return
-            }
-            if (challenge) {
-              const signed = await buildDeviceCredentialPayload(challenge)
-              if (signed) {
-                const signedDeviceId = typeof signed.deviceId === 'string' ? signed.deviceId : null
-                sendAuthenticate(signed, challenge.hostId, signedDeviceId)
-                return
-              }
-            }
-          }
-          sendAuthenticate(buildAuthenticatePayload(this.authToken(), this.deviceId), null)
-        } catch (err) {
-          if (err instanceof Error && err.message === 'HostKeyChanged') {
-            const refusal = { code: 'HostKeyChanged', message: 'HostKeyChanged' }
-            reject(refusal)
-            flagWebAuthUnauthorized('HostKeyChanged')
-            this.haltHandshake(refusal)
-            return
-          }
-          reject({ code: 'WS_ERROR', message: err instanceof Error ? err.message : String(err) })
-        }
-      })()
-    })
-  }
-
-  /**
-   * A carrier with no transport-level pong (the desktop Channel) has the host
-   * close a connection that sends no frame for a while. A `ping` request every
-   * `keepAliveMs` keeps the idle connection open, so a later write does not race
-   * the host closing it.
-   */
-  private startKeepAlive(): void {
-    this.stopKeepAlive()
-    if (this.keepAliveMs <= 0) return
-    this.keepAliveTimer = setInterval(() => {
-      if (this.authed) void this.request('ping', {}).catch(() => undefined)
-    }, this.keepAliveMs)
-  }
-
-  private stopKeepAlive(): void {
-    if (this.keepAliveTimer) clearInterval(this.keepAliveTimer)
-    this.keepAliveTimer = null
-  }
-
-  private haltHandshake(err: StoreError): void {
-    this.stopKeepAlive()
-    this.halted = err
-    try {
-      this.socket?.close()
-    } catch {
-      /* already closing */
-    }
-    if (err.code === WS_ERROR_CODES.PROTOCOL_VERSION_MISMATCH) {
-      handleProtocolVersionMismatch('WebStoreSocket')
-    } else {
-      void logFrontendError({
-        level: 'error',
-        source: 'WebStoreSocket.handshake',
-        message: `authenticate refused (${err.code}); persistence requests are stopped`
-      })
-    }
-  }
-
-  private rejectAll(err: StoreError): void {
-    for (const [, p] of this.pending) p.reject(err)
-    this.pending.clear()
-  }
 }
 
 function isPersistenceErrorCode(code: string): code is PersistenceErrorCode {
@@ -550,6 +113,19 @@ export function createWebPersistenceApi(opts?: {
   keepAliveMs?: number
 }): WebPersistenceApi {
   const socket = new WebStoreSocket(opts)
+  const legacyMigrator = new LegacyPartitionMigrator({
+    explicitDeviceId: opts?.deviceId,
+    authToken: opts?.authToken,
+    createLegacySocket: (legacyDeviceId, token) =>
+      new WebStoreSocket({
+        url: opts?.url,
+        WebSocketImpl: opts?.WebSocketImpl,
+        deviceId: legacyDeviceId,
+        authToken: () => token,
+        forceLegacyAuth: true,
+        silentFailure: true
+      })
+  })
   const pendingDebounce = new Map<string, PendingDebounceEntry>()
   /** Last revision seen per host key; present = the key was read/written in this page. */
   const revisions = new Map<string, number>()
@@ -671,8 +247,28 @@ export function createWebPersistenceApi(opts?: {
         return result
       }
       const reply = result.data
-      const revision = typeof reply?.revision === 'number' ? reply.revision : 0
-      const raw = reply?.value ?? null
+      let revision = typeof reply?.revision === 'number' ? reply.revision : 0
+      let raw: unknown = reply?.value ?? null
+      if (raw !== null) {
+        legacyMigrator.markSettled(logicalKey)
+      } else {
+        const migrated = await legacyMigrator.readAndMigrate(
+          logicalKey,
+          socket.authenticatedDeviceId,
+          async (envelope) => {
+            const copied = await toResult(() =>
+              socket.request<StoreWriteReply>('store_write', { key: hostKey, value: envelope })
+            )
+            return copied.success && typeof copied.data?.revision === 'number'
+              ? copied.data.revision
+              : null
+          }
+        )
+        if (migrated) {
+          raw = migrated.raw
+          revision = migrated.revision
+        }
+      }
       unhydrated.delete(logicalKey)
       revisions.set(logicalKey, raw === null ? 0 : revision)
       if (scopeOf(logicalKey) === 'sharedCas') casValues.set(logicalKey, raw)
@@ -792,6 +388,7 @@ export function createWebPersistenceApi(opts?: {
         return result
       }
       const reply = result.data
+      legacyMigrator.markSettled(logicalKey)
       watchTracker.sendSettled(hostKey, {
         exists: true,
         data: scope === 'device' || reply?.value === undefined ? data : unwrap(reply.value)
@@ -841,6 +438,7 @@ export function createWebPersistenceApi(opts?: {
       if (kind) settleCas(kind, intent, result)
       watchTracker.sendSettled(hostKey, result.success ? { exists: false } : null)
       if (!result.success) return result
+      legacyMigrator.markSettled(logicalKey)
       if (scope !== 'device') revisions.set(logicalKey, 0)
       if (scope === 'sharedCas') casValues.set(logicalKey, null)
       return ok()

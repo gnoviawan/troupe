@@ -28,7 +28,7 @@ import {
 import { getActiveHostId } from './host-context'
 import { logFrontendError } from './log-api'
 import { isTauriContext } from './tauri-runtime'
-import { flagDeviceTrustRefusal } from './web-auth-gate'
+import { flagDeviceTrustRefusal, getWebAuthGateState } from './web-auth-gate'
 import { authHeader, setSharedTokenMigrated } from './web-auth-token'
 
 export type DeviceAuthChannel = 'ws' | 'http' | 'terminal'
@@ -38,6 +38,8 @@ const ALL_DEVICE_CHANNELS: readonly DeviceAuthChannel[] = ['ws', 'http', 'termin
 const CHALLENGE_PATH = '/api/auth/session/challenge'
 const SESSION_PATH = '/api/auth/session'
 const REFRESH_MARGIN_MS = 30_000
+/** Upper bound for each challenge/session exchange request so a blackholed host cannot hang callers. */
+export const SESSION_EXCHANGE_TIMEOUT_MS = 10_000
 const ORIGIN_DISCOVERY_KEY = '__origin__'
 
 interface CachedSession {
@@ -73,8 +75,71 @@ export class DeviceSessionError extends Error {
 const sessions = new Map<string, CachedSession>()
 const inFlight = new Map<string, Promise<string | null>>()
 const authenticatedChannels = new Map<string, Set<DeviceAuthChannel>>()
+const hostGenerations = new Map<string, number>()
+let globalGeneration = 0
 let discoveredOriginHostId: string | null = null
 let handlingRefusal = false
+
+function hostGeneration(hostId: string): number {
+  return hostGenerations.get(hostId) ?? 0
+}
+
+function bumpGeneration(hostId?: string | null): void {
+  if (hostId) {
+    hostGenerations.set(hostId, hostGeneration(hostId) + 1)
+    inFlight.delete(hostId)
+  } else {
+    globalGeneration += 1
+    inFlight.clear()
+  }
+}
+
+function abortError(signal: AbortSignal): Error {
+  const reason: unknown = signal.reason
+  if (reason instanceof Error) return reason
+  return new DOMException('The operation was aborted.', 'AbortError')
+}
+
+/**
+ * Let one caller abandon its wait on a shared `inFlight` exchange when its own
+ * `AbortSignal` fires, without cancelling the exchange for other callers.
+ */
+function awaitWithAbort<T>(promise: Promise<T>, signal?: AbortSignal | null): Promise<T> {
+  if (!signal) return promise
+  if (signal.aborted) return Promise.reject(abortError(signal))
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      reject(abortError(signal))
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(err)
+      }
+    )
+  })
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs = SESSION_EXCHANGE_TIMEOUT_MS
+): Promise<Response> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => {
+    controller.abort(new Error(`Device session request timed out after ${timeoutMs}ms`))
+  }, timeoutMs)
+  try {
+    return await fetch(url, { ...init, signal: controller.signal })
+  } finally {
+    clearTimeout(timer)
+  }
+}
 
 function applySharedTokenMigrationFlag(migrated: boolean): void {
   if (typeof setSharedTokenMigrated === 'function') {
@@ -100,7 +165,7 @@ function isEnrolledRecord(
   )
 }
 
-function resolveKnownHostId(explicitHostId?: string): string | null {
+export function resolveKnownDeviceHostId(explicitHostId?: string): string | null {
   if (explicitHostId && explicitHostId !== 'local') return explicitHostId
   const active = getActiveHostId()
   if (active && active !== 'local') return active
@@ -189,9 +254,10 @@ export function isDeviceTrustErrorCode(code: string | null): code is string {
 
 /**
  * Apply side effects for a typed device-trust or administrator policy refusal:
- * drop any cached session, clear the persisted device credential on terminal
- * refusals (`revoked`, `rejected`, `re-pair`), and update the web-auth-gate
- * state without triggering recursive log fetches.
+ * invalidate in-flight exchanges via generation bump, drop any cached session,
+ * clear the persisted device credential on terminal refusals (`revoked`,
+ * `rejected`, `re-pair`), and update the web-auth-gate state without triggering
+ * recursive log fetches.
  */
 export async function handleDeviceSessionRefusal(
   hostId: string | null,
@@ -199,6 +265,7 @@ export async function handleDeviceSessionRefusal(
   source: string
 ): Promise<boolean> {
   if (!isDeviceTrustErrorCode(code)) return false
+  bumpGeneration(hostId)
   if (hostId) {
     sessions.delete(hostId)
   } else {
@@ -233,7 +300,7 @@ export function canUseDeviceSession(): boolean {
 
 /** Synchronous read of a still-fresh cached session for the active host. */
 export function getCachedDeviceSession(hostId?: string): string | null {
-  const target = resolveKnownHostId(hostId)
+  const target = resolveKnownDeviceHostId(hostId)
   if (!target) return null
   const cached = sessions.get(target)
   if (!cached || Date.now() >= cached.refreshAt) return null
@@ -243,7 +310,7 @@ export function getCachedDeviceSession(hostId?: string): string | null {
 /** Whether this browser has an enrolled device credential (for `hostId` or any host). */
 export async function hasStoredDeviceCredential(hostId?: string): Promise<boolean> {
   if (!canUseDeviceSession()) return false
-  const known = resolveKnownHostId(hostId)
+  const known = resolveKnownDeviceHostId(hostId)
   if (known) {
     const record = await loadDeviceCredential(known).catch(() => undefined)
     return isEnrolledRecord(record)
@@ -257,7 +324,7 @@ export async function hasStoredDeviceCredential(hostId?: string): Promise<boolea
 }
 
 async function requestChallenge(expectedHostId: string | null): Promise<HttpChallengeReply | null> {
-  const res = await fetch(`${originBase()}${CHALLENGE_PATH}`, { method: 'POST' })
+  const res = await fetchWithTimeout(`${originBase()}${CHALLENGE_PATH}`, { method: 'POST' })
   if (!res.ok) {
     const { code, message } = await readErrorBody(res)
     if (isDeviceTrustErrorCode(code)) {
@@ -285,8 +352,10 @@ async function requestChallenge(expectedHostId: string | null): Promise<HttpChal
 
 async function exchangeChallenge(
   challenge: HttpChallengeReply,
-  record: DeviceCredential & { credential: string; deviceId: string }
-): Promise<string> {
+  record: DeviceCredential & { credential: string; deviceId: string },
+  expectedGlobalGen: number,
+  expectedHostGen: number
+): Promise<string | null> {
   const deviceChallenge: DeviceChallenge = {
     version: 2,
     hostId: challenge.hostId,
@@ -297,7 +366,7 @@ async function exchangeChallenge(
   }
   const signature = await signDeviceChallenge(record, deviceChallenge, record.credential)
   const issuedAt = Date.now()
-  const res = await fetch(`${originBase()}${SESSION_PATH}`, {
+  const res = await fetchWithTimeout(`${originBase()}${SESSION_PATH}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
@@ -319,6 +388,12 @@ async function exchangeChallenge(
   const reply = parseSessionReply(await res.json().catch(() => null))
   if (!reply) {
     throw new DeviceSessionError('SESSION_REPLY_INVALID', 'Invalid session reply')
+  }
+  if (
+    expectedGlobalGen !== globalGeneration ||
+    expectedHostGen !== hostGeneration(challenge.hostId)
+  ) {
+    return null
   }
   sessions.set(challenge.hostId, {
     token: reply.session,
@@ -378,6 +453,7 @@ export async function recordDeviceChannelMigration(
 
 /** Forget any cached memory-only session and migration tracking for `hostId` (or all hosts). */
 export function clearDeviceSession(hostId?: string): void {
+  bumpGeneration(hostId)
   if (hostId) {
     sessions.delete(hostId)
     authenticatedChannels.delete(hostId)
@@ -398,19 +474,26 @@ export function resetDeviceMigrationState(hostId?: string): void {
 /**
  * Obtain a valid memory-only HTTP session bearer for the active host, or `null`
  * when no enrolled device credential exists. Concurrent refreshes for the same
- * host are coalesced into one challenge/session exchange.
+ * host are coalesced into one bounded challenge/session exchange; individual
+ * callers may cancel their wait via `signal` without cancelling the shared
+ * refresh for other callers.
  */
 export function getDeviceSession(options?: {
   forceRefresh?: boolean
   failedToken?: string
   hostId?: string
+  signal?: AbortSignal | null
 }): Promise<string | null> {
+  const signal = options?.signal
+  if (signal?.aborted) {
+    return Promise.reject(abortError(signal))
+  }
   if (!canUseDeviceSession() || handlingRefusal) {
     return Promise.resolve(null)
   }
   const forceRefresh = options?.forceRefresh === true
   const failedToken = options?.failedToken
-  const knownHostId = resolveKnownHostId(options?.hostId)
+  const knownHostId = resolveKnownDeviceHostId(options?.hostId)
 
   if (knownHostId) {
     const cached = sessions.get(knownHostId)
@@ -422,7 +505,9 @@ export function getDeviceSession(options?: {
       sessions.delete(knownHostId)
     }
     const existing = inFlight.get(knownHostId)
-    if (existing) return existing
+    if (existing) return awaitWithAbort(existing, signal)
+    const startGlobalGen = globalGeneration
+    const startHostGen = hostGeneration(knownHostId)
     const promise = (async (): Promise<string | null> => {
       const record = await loadDeviceCredential(knownHostId).catch(() => undefined)
       if (!isEnrolledRecord(record)) {
@@ -431,16 +516,17 @@ export function getDeviceSession(options?: {
       }
       const challenge = await requestChallenge(knownHostId)
       if (!challenge) return null
-      return await exchangeChallenge(challenge, record)
+      return await exchangeChallenge(challenge, record, startGlobalGen, startHostGen)
     })().finally(() => {
       if (inFlight.get(knownHostId) === promise) inFlight.delete(knownHostId)
     })
     inFlight.set(knownHostId, promise)
-    return promise
+    return awaitWithAbort(promise, signal)
   }
 
   const existingDiscovery = inFlight.get(ORIGIN_DISCOVERY_KEY)
-  if (existingDiscovery) return existingDiscovery
+  if (existingDiscovery) return awaitWithAbort(existingDiscovery, signal)
+  const startGlobalGen = globalGeneration
   const promise = (async (): Promise<string | null> => {
     const ids = await listStoredHostIds()
     let anyEnrolled = false
@@ -454,24 +540,34 @@ export function getDeviceSession(options?: {
     if (!anyEnrolled) return null
     const challenge = await requestChallenge(null)
     if (!challenge) return null
+    if (startGlobalGen !== globalGeneration) return null
+    const startHostGen = hostGeneration(challenge.hostId)
     const record = await loadDeviceCredential(challenge.hostId).catch(() => undefined)
     if (!isEnrolledRecord(record)) return null
+    if (startGlobalGen !== globalGeneration || startHostGen !== hostGeneration(challenge.hostId)) {
+      return null
+    }
     discoveredOriginHostId = challenge.hostId
-    return await exchangeChallenge(challenge, record)
+    return await exchangeChallenge(challenge, record, startGlobalGen, startHostGen)
   })().finally(() => {
     if (inFlight.get(ORIGIN_DISCOVERY_KEY) === promise) inFlight.delete(ORIGIN_DISCOVERY_KEY)
   })
   inFlight.set(ORIGIN_DISCOVERY_KEY, promise)
-  return promise
+  return awaitWithAbort(promise, signal)
 }
 
 async function fetchWithDeviceSession(
   url: string,
-  buildInit: (auth: Record<string, string> | undefined) => RequestInit
+  buildInit: (auth: Record<string, string> | undefined) => RequestInit,
+  signal?: AbortSignal | null
 ): Promise<Response> {
+  const effectiveSignal = signal ?? buildInit(undefined).signal ?? null
+  if (effectiveSignal?.aborted) {
+    throw abortError(effectiveSignal)
+  }
   let session: string | null
   try {
-    session = await getDeviceSession()
+    session = await getDeviceSession({ signal: effectiveSignal })
   } catch (err) {
     if (err instanceof DeviceSessionError) {
       return errorJsonResponse(err.code, err.message)
@@ -479,11 +575,18 @@ async function fetchWithDeviceSession(
     throw err
   }
   if (!session) {
+    const gate = getWebAuthGateState()
+    if (gate.status === 'policy-off') {
+      return errorJsonResponse('REMOTE_POLICY_OFF', 'Turned off by your administrator')
+    }
+    if (gate.status === 'unauthorized' && gate.reason) {
+      return errorJsonResponse('DEVICE_REVOKED', 'Device authorization revoked')
+    }
     const res = await fetch(url, buildInit(authHeader()))
     if (res.status === 403) {
       const { code } = await readErrorBody(res)
       if (code === 'REMOTE_POLICY_OFF') {
-        await handleDeviceSessionRefusal(resolveKnownHostId(), code, 'http')
+        await handleDeviceSessionRefusal(resolveKnownDeviceHostId(), code, 'http')
       }
     }
     return res
@@ -493,7 +596,7 @@ async function fetchWithDeviceSession(
   if (res.status === 403) {
     const { code } = await readErrorBody(res)
     if (code === 'REMOTE_POLICY_OFF') {
-      await handleDeviceSessionRefusal(resolveKnownHostId(), code, 'http')
+      await handleDeviceSessionRefusal(resolveKnownDeviceHostId(), code, 'http')
     }
     return res
   }
@@ -501,17 +604,22 @@ async function fetchWithDeviceSession(
 
   const { code } = await readErrorBody(res)
   if (isDeviceTrustErrorCode(code)) {
-    await handleDeviceSessionRefusal(resolveKnownHostId(), code, 'http')
+    await handleDeviceSessionRefusal(resolveKnownDeviceHostId(), code, 'http')
     return res
   }
 
   let refreshed: string | null
   try {
-    refreshed = await getDeviceSession({ forceRefresh: true, failedToken: session })
+    refreshed = await getDeviceSession({
+      forceRefresh: true,
+      failedToken: session,
+      signal: effectiveSignal
+    })
   } catch (err) {
     if (err instanceof DeviceSessionError) {
       return errorJsonResponse(err.code, err.message)
     }
+    if (effectiveSignal?.aborted) throw err
     return res
   }
   if (!refreshed) return res
@@ -520,7 +628,7 @@ async function fetchWithDeviceSession(
   if (retryRes.status === 401 || retryRes.status === 403) {
     const retryError = await readErrorBody(retryRes)
     if (isDeviceTrustErrorCode(retryError.code)) {
-      await handleDeviceSessionRefusal(resolveKnownHostId(), retryError.code, 'http')
+      await handleDeviceSessionRefusal(resolveKnownDeviceHostId(), retryError.code, 'http')
     }
   }
   return retryRes
@@ -536,12 +644,13 @@ async function fetchWithDeviceSession(
  */
 export function deviceFetch(
   url: string,
-  buildInit: (auth: Record<string, string> | undefined) => RequestInit
+  buildInit: (auth: Record<string, string> | undefined) => RequestInit,
+  signal?: AbortSignal | null
 ): Promise<Response> {
   if (!canUseDeviceSession() || handlingRefusal) {
     return fetch(url, buildInit(authHeader()))
   }
-  return fetchWithDeviceSession(url, buildInit)
+  return fetchWithDeviceSession(url, buildInit, signal)
 }
 
 /**
@@ -558,6 +667,8 @@ export function __resetDeviceSessionsForTesting(): void {
   sessions.clear()
   inFlight.clear()
   authenticatedChannels.clear()
+  hostGenerations.clear()
+  globalGeneration = 0
   discoveredOriginHostId = null
   handlingRefusal = false
   applySharedTokenMigrationFlag(false)

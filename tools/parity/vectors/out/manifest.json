@@ -165,7 +165,7 @@
       "sources": {
         "src/renderer/lib/git-api.ts": "a359c581abb4405f9bb9e71035999d72670afe6a",
         "src/renderer/lib/web-server-api.ts": "20566e4bb5c71a8851d696c6140414fcdbe2730e",
-        "src/renderer/lib/ipc/http.ts": "45d3aa7ceb3eff9d16c88e8d7509bf1d655ddb47"
+        "src/renderer/lib/ipc/http.ts": "d4c9853ff51e957d41dcb83b30463a7235b850d7"
       },
       "vectors": [
         "reads",
@@ -195,8 +195,8 @@
     },
     "settings-routes": {
       "sources": {
-        "src/renderer/lib/acp-transport/ws-transport.ts": "bb20940ae1d6eb39e049f92cbe91f89afa3c8279",
-        "src/renderer/lib/ipc/http.ts": "45d3aa7ceb3eff9d16c88e8d7509bf1d655ddb47"
+        "src/renderer/lib/acp-transport/ws-transport.ts": "7f89dae5852064b087635e854fa50869a608d921",
+        "src/renderer/lib/ipc/http.ts": "d4c9853ff51e957d41dcb83b30463a7235b850d7"
       },
       "vectors": [
         "idle_window"
@@ -373,7 +373,7 @@
     "automation-routes": {
       "sources": {
         "src/renderer/lib/automation-api.ts": "3eabd5fbed55e434697c4f559fa6b7439bb431bb",
-        "src/renderer/lib/ipc/http.ts": "45d3aa7ceb3eff9d16c88e8d7509bf1d655ddb47"
+        "src/renderer/lib/ipc/http.ts": "d4c9853ff51e957d41dcb83b30463a7235b850d7"
       },
       "vectors": [
         "every route the Rune client calls"

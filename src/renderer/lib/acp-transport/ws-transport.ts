@@ -3592,7 +3592,8 @@ export class WsAcpTransport implements AcpTransport {
       historyMode?: HistoryMode
       runtimePolicy?: AcpRuntimePolicy
     },
-    adopted = false
+    adopted = false,
+    authenticatedWithCredential = adopted
   ): void {
     this.invalidateApprovalPoll()
     if (!adopted && !isTauriContext()) {
@@ -3625,6 +3626,8 @@ export class WsAcpTransport implements AcpTransport {
     this.noteAuthenticatedHost(auth)
     if (this.deviceAuth.hasCredential) {
       flagDeviceAuthenticated()
+    }
+    if (authenticatedWithCredential && this.deviceAuth.hasCredential) {
       const activeId = getActiveHostId()
       const deviceHostId =
         this.activeSavedHost?.id ??
@@ -3716,13 +3719,16 @@ export class WsAcpTransport implements AcpTransport {
       // we deadlock on the in-flight connect promise.
       try {
         const challenge = await this.waitForDeviceChallenge()
-        const auth = await this.sendWhenOpen<AcpAuthenticateReply>(
-          'authenticate',
-          challenge
-            ? await this.deviceAuth.payload(challenge, this.authenticateToken())
-            : buildAuthenticatePayload(this.authenticateToken())
-        )
-        if (challenge) await this.deviceAuth.enrolled(auth)
+        const authPayload = challenge
+          ? await this.deviceAuth.payload(challenge, this.authenticateToken())
+          : buildAuthenticatePayload(this.authenticateToken())
+        const credentialField = 'credential' in authPayload ? authPayload.credential : undefined
+        const authenticatedWithCredential =
+          typeof credentialField === 'string' && credentialField.length > 0
+        const auth = await this.sendWhenOpen<AcpAuthenticateReply>('authenticate', authPayload)
+        if (challenge) {
+          await this.deviceAuth.enrolled(auth)
+        }
         if (this.deviceAuth.hasCredential)
           this.authenticateRoutePayload = ({ challenge }) =>
             this.deviceAuth.payload(challenge as DeviceChallenge, null, true)
@@ -3795,7 +3801,7 @@ export class WsAcpTransport implements AcpTransport {
           )
           return
         }
-        this.finishAuthenticatedHandshake(auth)
+        this.finishAuthenticatedHandshake(auth, false, authenticatedWithCredential)
       } catch (err) {
         if (err instanceof AcpTransportError) {
           await this.deviceAuth.refused(err.code)

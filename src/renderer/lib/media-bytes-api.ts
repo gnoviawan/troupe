@@ -95,7 +95,8 @@ function readWeb(path: string): Promise<MediaReadResult> {
           method: 'GET',
           headers: auth,
           signal
-        })
+        }),
+        signal
       )
       if (res.ok) return { success: true, data: await res.blob() }
       const body: unknown = await res.json().catch(() => null)
