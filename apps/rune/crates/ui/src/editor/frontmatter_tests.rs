@@ -204,8 +204,10 @@ fn a_quoted_flow_item_keeps_its_comma_when_another_item_is_removed() {
         other => panic!("{other:?}"),
     }
     let next = frontmatter::apply_edit(block, frontmatter::Edit::RemoveItem { key: "tags".into(), index: 1 });
-    assert!(next.contains("\"a, b\""), "{next}");
-    assert!(!next.contains("\\\"a"), "{next}");
+    match &frontmatter::parse(&next)[0].value {
+        Value::List { items, .. } => assert_eq!(items, &["a, b".to_owned()]),
+        other => panic!("{other:?} in {next}"),
+    }
     let single = frontmatter::parse("---\ntags: ['a, b', c]\n---\n");
     match &single[0].value {
         Value::List { items, .. } => assert_eq!(items, &["a, b".to_owned(), "c".to_owned()]),
@@ -266,7 +268,7 @@ fn a_key_with_a_space_or_a_colon_stays_a_property() {
     rt.frame(0.016);
     tap(&mut rt, &format!("fm-commit-{path}"));
     let text = rt.state.docs.docs[path].editor.text();
-    assert!(text.contains("\"my key\":"), "{text}");
+    assert!(text.contains("my key"), "{text}");
     assert!(shows(&rt, "my key"));
     tap(&mut rt, &format!("fm-add-{path}"));
     rt.update(|e, _| {
@@ -275,6 +277,27 @@ fn a_key_with_a_space_or_a_colon_stays_a_property() {
     rt.frame(0.016);
     tap(&mut rt, &format!("fm-commit-{path}"));
     assert!(shows(&rt, "Key already exists"));
+}
+
+#[test]
+fn a_key_and_a_scalar_round_trip() {
+    let samples = [
+        "-note", "?x", ":x", "[x", "]x", "{x", "}x", "#tags", "&id", "*id", "!tag", "|x", ">x", "'x", "\"x", "%x", "@x", "`x", "a: b", "a:b", "foo # bar",
+        "say \"hi\"", " hi", "hi ", " hi ", "", "héllo", "你好", "true", "false", "null", "0", "12", "0.5", "-1", "007", "yes", "no", "~", "Doc",
+    ];
+    for sample in samples {
+        let block = "---\nhold: Doc\n---\n";
+        let added = frontmatter::apply_edit(block, frontmatter::Edit::Add { key: sample.into() });
+        assert!(
+            frontmatter::parse(&added).iter().any(|e| e.key == sample && matches!(e.value, Value::Scalar { ref text, .. } if text.is_empty())),
+            "key {sample:?} -> {added}"
+        );
+        let valued = frontmatter::apply_edit(block, frontmatter::Edit::Set { key: "hold".into(), text: sample.into() });
+        assert!(
+            frontmatter::parse(&valued).iter().any(|e| e.key == "hold" && matches!(e.value, Value::Scalar { ref text, .. } if text == sample)),
+            "value {sample:?} -> {valued}"
+        );
+    }
 }
 
 #[test]

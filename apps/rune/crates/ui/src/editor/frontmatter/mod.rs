@@ -113,11 +113,10 @@ pub fn parse(block: &str) -> Vec<Entry> {
         let line = lines[i].to_owned();
         if let Some(items) = flow_list(&rest) {
             out.push(Entry { key: key.to_owned(), value: Value::List { items, raw: Some(line) } });
+        } else if let Some(text) = read_scalar(&rest) {
+            out.push(Entry { key: key.to_owned(), value: Value::Scalar { text, raw: Some(line) } });
         } else {
-            out.push(Entry {
-                key: key.to_owned(),
-                value: Value::Scalar { text: unquote(&rest), raw: Some(line) },
-            });
+            out.push(Entry { key: key.to_owned(), value: Value::Nested { display: rest, raw: line } });
         }
         i += 1;
     }
@@ -189,14 +188,12 @@ fn key_line(line: &str) -> Option<(String, String)> {
     }
     if let Some(quote) = line.chars().next().filter(|c| *c == '"' || *c == '\'') {
         let (key, after) = read_quoted_key(line, quote)?;
-        if key.is_empty() {
-            return None;
-        }
         let rest = after.trim_start().strip_prefix(':')?.trim();
         return Some((key, rest.to_owned()));
     }
     let (key, rest) = line.split_once(':')?;
-    if key.is_empty() || key.contains(char::is_whitespace) {
+    // The key is plain only when parsing that token gives the same string.
+    if plain(key).as_deref() != Some(key) {
         return None;
     }
     Some((key.to_owned(), rest.trim().to_owned()))
@@ -245,17 +242,75 @@ fn read_quoted_key(line: &str, quote: char) -> Option<(String, &str)> {
     None
 }
 
-/// A plain key cannot hold a space or a colon, or start with an indicator.
-/// `#tags` would be a comment, and `"x` would be a broken quoted key.
+/// Quote when `key: z` does not parse back as that same key.
 fn write_key(key: &str) -> String {
-    if key.is_empty()
-        || key.contains(char::is_whitespace)
-        || key.contains(':')
-        || key.starts_with(['-', '#', '"', '\'', '[', '{', '&', '*', '!', '|', '>', '%', '@', '?'])
-    {
-        return format!("\"{}\"", key.replace('\\', "\\\\").replace('"', "\\\""));
+    let line = format!("{key}: z");
+    if key_line(&line).is_some_and(|(got, rest)| got == key && rest == "z") {
+        return key.to_owned();
     }
-    key.to_owned()
+    quote_double(key)
+}
+
+/// What a plain scalar means. `None` when the text is not a plain scalar.
+/// `Some(other)` when YAML would read a different string (`yes` is `true`).
+fn plain(text: &str) -> Option<String> {
+    if text.is_empty()
+        || text != text.trim()
+        || text.chars().any(|c| matches!(c, '\n' | '\r' | '"' | '\''))
+        || text.contains(": ")
+        || text.contains(" #")
+    {
+        return None;
+    }
+    match text.chars().next() {
+        Some(c) if matches!(c, '-' | '?' | ':' | ',' | '[' | ']' | '{' | '}' | '#' | '&' | '*' | '!' | '|' | '>' | '%' | '@' | '`' | '~') => {
+            return None;
+        }
+        Some(_) => {}
+        None => return None,
+    }
+    if let Some(word) = canonical_word(text) {
+        return Some(word);
+    }
+    Some(text.to_owned())
+}
+
+/// YAML 1.1 words. The spelling `true` stays `true`. `yes` is `true`.
+fn canonical_word(text: &str) -> Option<String> {
+    let canonical = match text.to_ascii_lowercase().as_str() {
+        "true" | "yes" | "y" | "on" => "true",
+        "false" | "no" | "n" | "off" => "false",
+        "null" => "null",
+        _ => return None,
+    };
+    Some(canonical.to_owned())
+}
+
+fn quote_double(text: &str) -> String {
+    let mut out = String::from("\"");
+    for ch in text.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            _ => out.push(ch),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn read_scalar(rest: &str) -> Option<String> {
+    if rest.is_empty() {
+        return Some(String::new());
+    }
+    let bytes = rest.as_bytes();
+    if bytes.len() >= 2 && (bytes[0] == b'"' || bytes[0] == b'\'') && bytes[0] == bytes[bytes.len() - 1] {
+        return Some(unquote(rest));
+    }
+    plain(rest).map(|_| rest.to_owned())
 }
 
 fn is_item(line: &str) -> bool {
@@ -391,29 +446,12 @@ fn write_item(item: &str) -> String {
     write_scalar(item)
 }
 
+/// Quote when the plain form does not parse back as the same string.
 fn write_scalar(value: &str) -> String {
-    let trimmed = value.trim();
-    if trimmed == "null" || trimmed == "true" || trimmed == "false" || is_number(trimmed) {
-        return trimmed.to_owned();
+    if plain(value).as_deref() == Some(value) {
+        return value.to_owned();
     }
-    if must_quote(value) {
-        return format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""));
-    }
-    value.to_owned()
-}
-
-/// Plain YAML would treat these as a list, a tag, a bool, or a comment.
-fn must_quote(value: &str) -> bool {
-    if value.is_empty() || value != value.trim() {
-        return true;
-    }
-    if value.contains([':', '#', '\n', '"', '\'', '[', ']', '{', '}', ',', '`']) {
-        return true;
-    }
-    if value.starts_with(['-', '?', '&', '*', '!', '|', '>', '%', '@']) {
-        return true;
-    }
-    matches!(value.to_ascii_lowercase().as_str(), "yes" | "no" | "on" | "off" | "~")
+    quote_double(value)
 }
 
 fn serialize(entries: &[Entry]) -> String {
