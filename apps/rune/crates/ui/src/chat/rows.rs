@@ -263,7 +263,7 @@ fn user_inline<S>(t: &theme::Tokens, display: &str, hooks: &crate::markdown::Hoo
 #[allow(clippy::too_many_arguments)]
 fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, m: &model::acp::types::ChatMessage, words: &str, copy: &str, streaming: bool, tail: bool, pinned: bool, retry: bool) -> El {
     let id = m.id.as_str();
-    let prose = markdown::prose(ctx.t, &format!("md-{id}"), words, streaming, &ctx.hooks);
+    let prose = markdown::prose(ctx.t, &format!("md-{id}"), words, streaming, &ctx.hooks.for_message(id));
     let mut content = col().key(message_key(id)).w_full().min_w(0.0).gap(4.0).child(prose);
     if let Some(media) = media(ctx, id, &m.blocks) {
         content = content.child(media);
@@ -599,7 +599,7 @@ fn step<S: 'static>(ctx: &Ctx<S>, s: &S, item: &Item, active: bool, live_tail: b
         Item::Message(i) => {
             let Some(m) = messages.get(*i) else { return el() };
             scan_message(ctx, m);
-            markdown::prose(t, &format!("md-{}", m.id), &message_text(m), active && m.streaming, &ctx.hooks)
+            markdown::prose(t, &format!("md-{}", m.id), &message_text(m), active && m.streaming, &ctx.hooks.for_message(&m.id))
         }
         Item::Switch(_) => el(),
     }

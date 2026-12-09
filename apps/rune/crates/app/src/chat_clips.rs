@@ -39,8 +39,17 @@ enum Phase {
     Failed(String),
     Video(ui::viewers::video::Player),
     Audio(ui::chat::audio::Player),
+}
+
+/// One browser player. The bytes stay on the source slot. This is one message's element.
+struct PagePlayer {
+    seen: bool,
+    /// This message left the screen, so its player was paused. Another message's player stays.
+    parked: bool,
     #[cfg(target_arch = "wasm32")]
-    Page(ui::chat::page::Page),
+    page: Option<ui::chat::page::Page>,
+    #[cfg(target_arch = "wasm32")]
+    error: Option<String>,
 }
 
 pub struct ChatClips {
@@ -54,6 +63,8 @@ pub struct ChatClips {
     covered: std::cell::Cell<bool>,
     /// Audio was playing on the last tick, so the frame it stops still redraws the Play label.
     audio_was_playing: std::cell::Cell<bool>,
+    /// Browser players, keyed by message id plus URL.
+    pages: std::cell::RefCell<BTreeMap<String, PagePlayer>>,
 }
 
 impl Default for ChatClips {
@@ -74,6 +85,7 @@ impl ChatClips {
             web: std::cell::RefCell::default(),
             covered: std::cell::Cell::new(false),
             audio_was_playing: std::cell::Cell::new(false),
+            pages: std::cell::RefCell::default(),
         }
     }
 
@@ -95,64 +107,47 @@ impl ChatClips {
         playing || was
     }
 
-    /// The control for `clip` this frame. The first draw registers it.
-    pub fn face(&self, clip: &ChatClip) -> ClipFace {
+    /// The control for `clip` this frame. `message_id` keeps one https video's player per
+    /// message. The first draw registers the shared read.
+    pub fn face(&self, clip: &ChatClip, message_id: &str) -> ClipFace {
         let key = clip.source.key().to_owned();
-        let mut slots = self.slots.borrow_mut();
-        let slot = slots
-            .entry(key.clone())
-            .or_insert_with(|| Slot::new(clip.clone()));
-        slot.seen = true;
-        if slot.clip.name.is_empty() && !clip.name.is_empty() {
-            slot.clip.name = clip.name.clone();
-        }
-        #[cfg(target_arch = "wasm32")]
-        if matches!(slot.phase, Phase::Stage) && matches!(slot.clip.source, ClipSource::Web(_)) {
-            match ui::chat::page::Page::open(slot.clip.source.key(), &slot.clip.name) {
-                Ok(page) => slot.phase = Phase::Page(page),
-                Err(error) => {
-                    log::warn!("[chat] the browser video player did not open: {error}");
-                    slot.phase = Phase::Failed(play_failure(&slot.clip.name, "READ_ERROR"));
-                }
+        let web_page = clip.kind == ClipKind::Video && matches!(clip.source, ClipSource::Web(_));
+        let from_slot = {
+            let mut slots = self.slots.borrow_mut();
+            let slot = slots
+                .entry(key.clone())
+                .or_insert_with(|| Slot::new(clip.clone()));
+            slot.seen = true;
+            if slot.clip.name.is_empty() && !clip.name.is_empty() {
+                slot.clip.name = clip.name.clone();
             }
-        }
-        match &slot.phase {
-            Phase::Prompt => ClipFace::Prompt,
-            Phase::Loading => {
-                if slot.clip.kind == ClipKind::Audio {
-                    ClipFace::Quiet
-                } else {
-                    ClipFace::Loading
-                }
-            }
-            Phase::Stage => ClipFace::Stage,
-            Phase::Failed(reason) => ClipFace::Failed(reason.clone()),
-            Phase::Video(player) => {
-                let picture = player.show(el().w_full());
-                ClipFace::Video {
-                    picture,
-                    playing: player.playing(),
-                }
-            }
-            Phase::Audio(player) => ClipFace::Audio {
-                playing: player.playing(),
-                at: player.current(),
-                end: player.duration(),
-            },
+            slot_face(slot)
+        };
+        if web_page {
+            let page_face = self.face_page(message_id, clip);
+            // The desktop fetches one copy of the bytes. The web gives each message its own element.
             #[cfg(target_arch = "wasm32")]
-            Phase::Page(page) => {
-                if self.covered.get() {
-                    page.pause();
-                    page.place(None);
-                } else {
-                    // `layout_with` ignores scroll. The player is `position: fixed`, so it
-                    // needs the window rect.
-                    let rect = rune::memo::window_layout_with(&key, |rect| rect);
-                    page.place(rect);
-                }
-                ClipFace::Stage
-            }
+            return page_face;
+            #[cfg(not(target_arch = "wasm32"))]
+            let _ = page_face;
         }
+        from_slot
+    }
+
+    fn face_page(&self, message_id: &str, clip: &ChatClip) -> ClipFace {
+        let id = ui::chat::playable::page_key(message_id, clip.source.key());
+        let mut pages = self.pages.borrow_mut();
+        let player = pages
+            .entry(id.clone())
+            .or_insert_with(|| PagePlayer::open(clip));
+        player.seen = true;
+        player.parked = false;
+        #[cfg(target_arch = "wasm32")]
+        if let Some(error) = player.error.clone() {
+            return ClipFace::Failed(error);
+        }
+        player.place(self.covered.get(), &id);
+        ClipFace::Stage
     }
 
     /// Play, pause, or ask for the bytes.
@@ -162,6 +157,14 @@ impl ChatClips {
             return;
         };
         let audio_error = match &slot.phase {
+            // The browser element has its own controls. Starting a read here would drop the player.
+            Phase::Stage
+                if cfg!(target_arch = "wasm32")
+                    && slot.clip.kind == ClipKind::Video
+                    && matches!(slot.clip.source, ClipSource::Web(_)) =>
+            {
+                None
+            }
             Phase::Prompt | Phase::Stage => {
                 log::info!(
                     "[chat] inline {} requested",
@@ -182,8 +185,6 @@ impl ChatClips {
             }
             Phase::Audio(player) => player.toggle().err(),
             Phase::Loading | Phase::Failed(_) => None,
-            #[cfg(target_arch = "wasm32")]
-            Phase::Page(_) => None,
         };
         if let Some(error) = audio_error {
             fail_audio(slot, &error);
@@ -195,6 +196,15 @@ impl ChatClips {
     pub fn pump(&self) -> (Vec<String>, Vec<String>) {
         self.finish_opens();
         {
+            let mut pages = self.pages.borrow_mut();
+            for player in pages.values_mut() {
+                if !player.seen {
+                    player.park();
+                }
+                player.seen = false;
+            }
+        }
+        {
             let mut slots = self.slots.borrow_mut();
             for slot in slots.values_mut() {
                 if !slot.seen {
@@ -203,11 +213,6 @@ impl ChatClips {
                         Phase::Video(player) if player.playing() => player.toggle(),
                         Phase::Audio(player) if player.playing() => {
                             let _ = player.toggle();
-                        }
-                        #[cfg(target_arch = "wasm32")]
-                        Phase::Page(page) => {
-                            page.pause();
-                            page.place(None);
                         }
                         _ => {}
                     }
@@ -402,6 +407,88 @@ fn open_wasm(
     match kind {
         ClipKind::Video => ui::viewers::video::Player::open(&named, bytes, None).map(Opened::Video),
         ClipKind::Audio => ui::chat::audio::Player::open(mime, &bytes, wake).map(Opened::Audio),
+    }
+}
+
+fn slot_face(slot: &Slot) -> ClipFace {
+    match &slot.phase {
+        Phase::Prompt => ClipFace::Prompt,
+        Phase::Loading => {
+            if slot.clip.kind == ClipKind::Audio {
+                ClipFace::Quiet
+            } else {
+                ClipFace::Loading
+            }
+        }
+        Phase::Stage => ClipFace::Stage,
+        Phase::Failed(reason) => ClipFace::Failed(reason.clone()),
+        Phase::Video(player) => {
+            let picture = player.show(el().w_full());
+            ClipFace::Video {
+                picture,
+                playing: player.playing(),
+            }
+        }
+        Phase::Audio(player) => ClipFace::Audio {
+            playing: player.playing(),
+            at: player.current(),
+            end: player.duration(),
+        },
+    }
+}
+
+impl PagePlayer {
+    fn open(clip: &ChatClip) -> Self {
+        #[cfg(target_arch = "wasm32")]
+        {
+            match ui::chat::page::Page::open(clip.source.key(), &clip.name) {
+                Ok(page) => Self {
+                    seen: false,
+                    parked: false,
+                    page: Some(page),
+                    error: None,
+                },
+                Err(error) => {
+                    log::warn!("[chat] the browser video player did not open: {error}");
+                    Self {
+                        seen: false,
+                        parked: false,
+                        page: None,
+                        error: Some(play_failure(&clip.name, "READ_ERROR")),
+                    }
+                }
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = clip;
+            Self { seen: false, parked: false }
+        }
+    }
+
+    fn place(&self, covered: bool, key: &str) {
+        #[cfg(target_arch = "wasm32")]
+        if let Some(page) = &self.page {
+            if covered {
+                page.pause();
+                page.place(None);
+            } else {
+                // `layout_with` ignores scroll. The player is `position: fixed`.
+                let rect = rune::memo::window_layout_with(key, |rect| rect);
+                page.place(rect);
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (self, covered, key);
+    }
+
+    fn park(&mut self) {
+        self.parked = true;
+        #[cfg(target_arch = "wasm32")]
+        if let Some(page) = &self.page {
+            page.pause();
+            page.place(None);
+        }
     }
 }
 

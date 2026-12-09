@@ -151,11 +151,20 @@ pub struct ChatMedia<S> {
     /// A decoded 1×1 picture so a video or audio image can be replaced by its player.
     /// None until that picture is ready. The image cache wakes the app when it is.
     pub mark: Option<rune::Image>,
+    /// The message these images belong to. Two messages with the same video each get a player.
+    pub message_id: Option<String>,
 }
 
 impl<S> Clone for ChatMedia<S> {
     fn clone(&self) -> Self {
-        ChatMedia { open: self.open.clone(), cwd: self.cwd.clone(), workspace: self.workspace.clone(), clips: self.clips.clone(), mark: self.mark.clone() }
+        ChatMedia {
+            open: self.open.clone(),
+            cwd: self.cwd.clone(),
+            workspace: self.workspace.clone(),
+            clips: self.clips.clone(),
+            mark: self.mark.clone(),
+            message_id: self.message_id.clone(),
+        }
     }
 }
 
@@ -312,7 +321,13 @@ pub(crate) fn markdown<S: 'static>(t: &'static Tokens, src: String, streaming: b
                 }
                 model::chat_media::markdown_image(raw, cwd.as_deref()).and_then(|source| images(source.key()))
             })
-            .image_frame(image_button(t, media.open, media.cwd, media.clips));
+            .image_frame(image_button(
+                t,
+                media.open,
+                media.cwd,
+                media.clips,
+                media.message_id.clone().unwrap_or_default(),
+            ));
     }
     if let Some(chips) = &hooks.link_chips {
         let chips = chips.clone();
@@ -334,18 +349,36 @@ pub(crate) fn markdown<S: 'static>(t: &'static Tokens, src: String, streaming: b
 /// `ImageLightbox`'s trigger around a shown reply image: a button named "Open image: alt"
 /// that opens the viewer on that one image (`ChatImage`). A video or audio image is the
 /// inline player instead.
+impl<S> Hooks<S> {
+    /// The same hooks, with `message_id` on the chat media, so that message's video is its own.
+    pub fn for_message(&self, message_id: &str) -> Self {
+        let mut hooks = self.clone();
+        if let Some(media) = hooks.chat_media.as_mut() {
+            media.message_id = Some(message_id.to_owned());
+        }
+        hooks
+    }
+}
+
 fn image_button<S: 'static>(
     t: &'static Tokens,
     open: crate::chat::attachments::OnImageOpen<S>,
     cwd: Option<String>,
     clips: Option<crate::chat::playable::Clips<S>>,
+    message_id: String,
 ) -> impl Fn(El, &rune_kit::markdown::ImageFrame<'_>) -> El + 'static {
     move |shown: El, frame: &rune_kit::markdown::ImageFrame<'_>| {
         let raw = chips::image_source(frame.src);
         if let Some(clip) = model::chat_media::markdown_clip(raw, frame.alt, cwd.as_deref()) {
             let Some(clips) = &clips else { return shown };
-            let face = (clips.face)(&clip);
-            return crate::chat::playable::view(t, clip.source.key(), &clip, face, &clips.play, false).unwrap_or(shown);
+            let element_key = match (&clip.kind, &clip.source) {
+                (model::chat_media::ClipKind::Video, model::chat_media::ClipSource::Web(_)) => {
+                    crate::chat::playable::page_key(&message_id, clip.source.key())
+                }
+                _ => clip.source.key().to_owned(),
+            };
+            let face = (clips.face)(&clip, &message_id);
+            return crate::chat::playable::view(t, &element_key, &clip, face, &clips.play, false).unwrap_or(shown);
         }
         // Only an image showing its picture is framed, so its source resolved.
         let Some(source) = model::chat_media::markdown_image(raw, cwd.as_deref()) else { return shown };

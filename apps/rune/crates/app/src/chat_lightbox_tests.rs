@@ -94,15 +94,15 @@ fn a_clip_with_no_host_says_it_could_not_be_read() {
         kind: ClipKind::Video,
         source: ClipSource::Web("https://cdn.example/a.mp4".into()),
     };
-    assert!(matches!(s.chat.clips.face(&file), ClipFace::Prompt));
-    let _ = s.chat.clips.face(&web);
+    assert!(matches!(s.chat.clips.face(&file, ""), ClipFace::Prompt));
+    let _ = s.chat.clips.face(&web, "");
     s.chat.clips.play("/tmp/demo.mp4");
     s.chat.clips.play("https://cdn.example/a.mp4");
     s.pump_chat_images();
-    let ClipFace::Failed(file_text) = s.chat.clips.face(&file) else {
+    let ClipFace::Failed(file_text) = s.chat.clips.face(&file, "") else {
         panic!("the file clip stays on Loading")
     };
-    let ClipFace::Failed(web_text) = s.chat.clips.face(&web) else {
+    let ClipFace::Failed(web_text) = s.chat.clips.face(&web, "") else {
         panic!("the web clip stays on Loading")
     };
     assert_eq!(file_text, "demo.mp4 couldn't be read");

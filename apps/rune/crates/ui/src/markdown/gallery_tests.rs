@@ -77,6 +77,7 @@ fn a_strip_lays_out_112_point_tiles_that_share_one_viewer() {
                 workspace: None,
                 clips: None,
                 mark: None,
+                message_id: None,
             }),
             ..Hooks::default()
         };
@@ -149,6 +150,7 @@ fn hidden_image_destinations_still_open_the_viewer() {
                 workspace: None,
                 clips: None,
                 mark: None,
+                message_id: None,
             }),
             ..Hooks::default()
         };
@@ -193,6 +195,7 @@ fn a_reference_before_the_images_still_links() {
                 workspace: None,
                 clips: None,
                 mark: None,
+                message_id: None,
             }),
             ..Hooks::default()
         };

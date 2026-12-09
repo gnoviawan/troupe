@@ -34,9 +34,19 @@ pub enum ClipFace {
 pub type OnPlay<S> = Rc<dyn Fn(&mut S, &str)>;
 
 /// The app's clip for a source key, and how a control starts it.
+/// `face` also takes the message id, so two messages with the same video each get a player.
 pub struct Clips<S> {
-    pub face: Rc<dyn Fn(&ChatClip) -> ClipFace>,
+    pub face: Rc<dyn Fn(&ChatClip, &str) -> ClipFace>,
     pub play: OnPlay<S>,
+}
+
+/// The browser player's identity: the message plus the URL. The bytes stay keyed by the URL.
+pub fn page_key(message_id: &str, source_key: &str) -> String {
+    if message_id.is_empty() {
+        source_key.to_owned()
+    } else {
+        format!("{message_id}\n{source_key}")
+    }
 }
 
 impl<S> Clone for Clips<S> {

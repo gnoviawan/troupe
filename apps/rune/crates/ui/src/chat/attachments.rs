@@ -113,13 +113,19 @@ pub fn media_blocks<S: 'static>(t: &'static Tokens, key: &str, attachments: &[At
                 image_at += 1;
             }
             Attachment::Video(clip) | Attachment::Audio(clip) => {
+                let element_key = match (&clip.kind, &clip.source) {
+                    (model::chat_media::ClipKind::Video, model::chat_media::ClipSource::Web(_)) => {
+                        super::playable::page_key(&item_key, clip.source.key())
+                    }
+                    _ => clip.source.key().to_owned(),
+                };
                 let face = match clips {
-                    Some(clips) => (clips.face)(clip),
+                    Some(clips) => (clips.face)(clip, &item_key),
                     None if clip.kind == model::chat_media::ClipKind::Video => super::playable::ClipFace::Prompt,
                     None => super::playable::ClipFace::Quiet,
                 };
                 let play = clips.map(|clips| clips.play.clone()).unwrap_or_else(|| Rc::new(|_, _| {}));
-                if let Some(view) = super::playable::view(t, clip.source.key(), clip, face, &play, true) {
+                if let Some(view) = super::playable::view(t, &element_key, clip, face, &play, true) {
                     tiles.push(view);
                 }
             }
