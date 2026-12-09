@@ -86,22 +86,18 @@ impl State {
     /// Open `session_id` in its own window, or focus the window already open.
     pub fn pop_out_chat(&mut self, session_id: &str) {
         if !supported() {
-            log::warn!(
-                "[thread-window] open requested for session {session_id}, unsupported in this shell"
-            );
+            log::warn!("[thread-window] open requested, unsupported in this shell");
             return;
         }
         match open_window(session_id, false) {
             OpenKind::Opened => {
-                log::info!("[thread-window] opened a window for session {session_id}")
+                log::info!("[thread-window] opened a window")
             }
             OpenKind::Focused => {
-                log::info!("[thread-window] focused the open window of session {session_id}")
+                log::info!("[thread-window] focused the open window")
             }
             OpenKind::Blocked => {
-                log::warn!(
-                    "[thread-window] the browser blocked the window of session {session_id}"
-                );
+                log::warn!("[thread-window] the browser blocked the window");
                 let id = self.toasts.push(
                     self.now,
                     ToastKind::Error,
@@ -127,11 +123,9 @@ impl State {
         self.popout_blocked = None;
         match open_window(&session, true) {
             OpenKind::Blocked => {
-                log::warn!("[thread-window] could not open session {session} in a new tab")
+                log::warn!("[thread-window] could not open a new tab after a blocked window")
             }
-            _ => log::info!(
-                "[thread-window] opened session {session} in a new tab after a blocked window"
-            ),
+            _ => log::info!("[thread-window] opened a new tab after a blocked window"),
         }
     }
 

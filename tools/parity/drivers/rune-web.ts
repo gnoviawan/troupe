@@ -336,10 +336,13 @@ export async function openRuneWeb(opts: RuneWebOptions): Promise<RuneWebSession>
 }
 
 /**
- * The matrix's `rune-web` client: the Rune web client's build (`troupe-web`)
- * served on the seeded server's origin through `serveRuneClient`, signed in
- * with the React client's `localStorage` keys. One server serves every session
- * of a run. When the Troupe server serves the build itself, open it there.
+ * The matrix's `rune-web` client, signed in with the React client's
+ * `localStorage` keys. One server serves every session of a run.
+ *
+ * When `TROUPE_RUNE_WEB_DIR` is set, troupe-server serves that bundle at
+ * `/rune/` and the page talks to `/ws` on the same origin. The standalone
+ * proxy cannot: Bun accepts a write on an upgrade socket and never sends
+ * the bytes, so a long-lived handshake never completes.
  */
 export function runeWebClient(opts: { browser: Browser }): ClientLauncher {
   let served: Promise<StaticServer> | null = null
@@ -347,11 +350,15 @@ export function runeWebClient(opts: { browser: Browser }): ClientLauncher {
     client: 'rune-web',
     resolvesTargets: true,
     async session({ world, surface, deviceId, points }, body) {
-      served ??= serveRuneClient(runeWebDist('troupe'), world.server.baseUrl)
       const phone = surface.profile === 'phone'
+      let base = `${world.server.baseUrl}/rune`
+      if (!process.env.TROUPE_RUNE_WEB_DIR) {
+        served ??= serveRuneClient(runeWebDist('troupe'), world.server.baseUrl)
+        base = (await served).url
+      }
       const session = await openRuneWeb({
         browser: opts.browser,
-        url: `${(await served).url}/${surface.start?.hash ?? ''}`,
+        url: `${base}/${surface.start?.hash ?? ''}`,
         ready: surface.start?.ready ?? BOOT_TEXT,
         viewport: phone ? PHONE_VIEWPORT : VIEWPORT,
         touch: phone,

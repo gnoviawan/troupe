@@ -2,6 +2,7 @@ import type { Surface } from '../types'
 import { ensureProject } from '../world'
 import {
   AGENT_PICKED,
+  CHAT_TITLE,
   click,
   css,
   DASHBOARD,
@@ -34,7 +35,10 @@ const POP_OUT = {
     DASHBOARD,
     step(
       'b-menu',
-      [click(css('button[aria-label^="More actions for How does"]'))],
+      [
+        hover(txt(CHAT_TITLE, false)),
+        click(label('More actions for How does the web client decide which routes rend…'))
+      ],
       see('Open in new window', 'Copy chat ID')
     )
   ]
