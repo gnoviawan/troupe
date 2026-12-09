@@ -75,6 +75,34 @@ impl State {
         true
     }
 
+    /// Drops a host view of the page already on screen. A different address
+    /// clears the offline error so the caller can apply that view.
+    /// Returns true when the caller should ignore the view.
+    pub(super) fn prepare_offline_host_view(&mut self, tab_id: &str, host_url: &str) -> bool {
+        if self.offline_keeps_url(tab_id, host_url) {
+            log::info!(
+                "[browser] keeping the offline page; the host view is the page it already showed"
+            );
+            return true;
+        }
+        let replaced = self.browser.session.tabs.get(tab_id).is_some_and(|tab| {
+            tab.load_error.is_some() && tab.url != host_url
+        });
+        if !replaced {
+            return false;
+        }
+        log::info!("[browser] a host navigation replaced the offline page");
+        step_session(
+            &mut self.browser.session,
+            SessionEvent::SetLoadError(tab_id.to_owned(), None),
+            now_u64(),
+        );
+        if let Some(rt) = self.browser.panes.get_mut(tab_id) {
+            rt.stale_host_url = None;
+        }
+        false
+    }
+
     /// Probes `port` before opening or reloading `url` on `tab_id`.
     pub(super) fn start_port_probe(
         &mut self,

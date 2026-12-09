@@ -161,26 +161,15 @@ impl State {
 
     /// Polls the console of a pane's host tab (`browser_tab_console`).
     pub(crate) fn request_browser_console(&mut self, tab_id: &str) {
-        let Some(rt) = self.browser.panes.get(tab_id) else {
-            return;
-        };
-        let Some(host_tab_id) = rt.host_tab_id.clone() else {
-            return;
-        };
+        let Some(rt) = self.browser.panes.get(tab_id) else { return };
+        let Some(host_tab_id) = rt.host_tab_id.clone() else { return };
         let cursor = rt.console_cursor;
         let generation = rt.console_generation;
-        let payload = self.browser_tab_payload(
-            tab_id,
-            &host_tab_id,
-            json!({ "cursor": cursor, "limit": 200 }),
-        );
+        let payload = self.browser_tab_payload(tab_id, &host_tab_id, json!({ "cursor": cursor, "limit": 200 }));
         self.raw_call(
             "browser_tab_console",
             payload,
-            Pending::Browser(BrowserWsPending::Console {
-                tab_id: tab_id.to_owned(),
-                generation,
-            }),
+            Pending::Browser(BrowserWsPending::Console { tab_id: tab_id.to_owned(), generation }),
         );
     }
 
@@ -198,10 +187,7 @@ impl State {
                 self.raw_call(
                     "browser_tab_navigate",
                     payload,
-                    Pending::Browser(BrowserWsPending::Navigate {
-                        tab_id: tab_id.to_owned(),
-                        generation,
-                    }),
+                    Pending::Browser(BrowserWsPending::Navigate { tab_id: tab_id.to_owned(), generation }),
                 );
             }
             None if rt.opening => rt.queued_nav = Some(nav),
@@ -442,23 +428,8 @@ impl State {
             return;
         };
         view.tab_id = tab_id.to_owned();
-        if self.offline_keeps_url(tab_id, &view.url) {
-            log::info!("[browser] keeping the offline page; the host view is the page it already showed");
+        if self.prepare_offline_host_view(tab_id, &view.url) {
             return;
-        }
-        let replaced_offline = self.browser.session.tabs.get(tab_id).is_some_and(|tab| {
-            tab.load_error.is_some() && tab.url != view.url
-        });
-        if replaced_offline {
-            log::info!("[browser] a host navigation replaced the offline page");
-            step_session(
-                &mut self.browser.session,
-                SessionEvent::SetLoadError(tab_id.to_owned(), None),
-                now_u64(),
-            );
-            if let Some(rt) = self.browser.panes.get_mut(tab_id) {
-                rt.stale_host_url = None;
-            }
         }
         let updated_url = view.url.clone();
         let view_epoch = view.epoch;
@@ -518,8 +489,7 @@ impl State {
             if let Some(epoch) = view_epoch {
                 let newest = rt.console_epoch.map_or(epoch, |seen| seen.max(epoch));
                 rt.console_epoch = Some(newest);
-                rt.console
-                    .retain(|entry| entry.epoch.is_some_and(|entry_epoch| entry_epoch >= newest));
+                rt.console.retain(|entry| entry.epoch.is_some_and(|entry_epoch| entry_epoch >= newest));
                 rt.reload_view(&updated_url, epoch);
             }
             if !rt.url_dirty && !updated_url.is_empty() {
