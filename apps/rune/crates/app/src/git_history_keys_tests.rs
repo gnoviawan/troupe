@@ -252,3 +252,17 @@ fn a_parent_the_filter_hides_still_shows_its_details() {
     assert!(crate::tests::present(&rt, "git-commit-detail"), "the parent's details show though the filter hides its row");
     assert_eq!(rt.state.visible_commits(CWD).len(), 1, "the filtered list is unchanged");
 }
+
+/// The 28 px filter centres its line (`panel_field_h`): 6 px above and below the 16 px line,
+/// as an `<input>` centres it, where `panel_field(..).h(28.0)` sat it 2 px low (8 above, 4 below).
+#[test]
+fn the_filter_centres_its_line_in_its_28_px_field() {
+    let (mut rt, _) = history();
+    tap(&mut rt, &row_key(A));
+    press(&mut rt, Key::Text("/".into()));
+    assert_eq!(focused(&rt).as_deref(), Some("git-history-filter"));
+    let e = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("git-history-filter")).expect("the filter");
+    let (f, c) = (e.rect, e.caret.expect("the focused filter's caret"));
+    assert_eq!(f[3], 28.0, "{f:?}");
+    assert_eq!((c[1] - f[1], f[1] + f[3] - (c[1] + c[3])), (6.0, 6.0), "centred: {f:?} {c:?}");
+}
