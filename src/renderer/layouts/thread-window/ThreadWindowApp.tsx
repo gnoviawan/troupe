@@ -1,21 +1,46 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MotionConfig } from 'framer-motion'
 import { useCallback, useState } from 'react'
+import { BrowserAuthDialogHost } from '@/components/agents/BrowserAuthDialog'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { ExternalLinkConfirmHost } from '@/components/external-link/ExternalLinkConfirm'
 import { GlobalContextMenu } from '@/components/GlobalContextMenu'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
-import { ThreadWindowView } from './ThreadWindowView'
+import { logFrontendError } from '@/lib/log-api'
+import { useAcpStore } from '@/stores/acp-store'
+import { type ThreadWindowHistoryIndex, ThreadWindowView } from './ThreadWindowView'
 import { useThreadWindowEffects } from './use-thread-window-effects'
 
 const queryClient = new QueryClient()
 
 function ThreadWindowRoot({ sessionId }: { sessionId: string }): React.JSX.Element {
-  const [historyLoaded, setHistoryLoaded] = useState(false)
-  const onHistoryLoaded = useCallback(() => setHistoryLoaded(true), [])
+  const [historyIndex, setHistoryIndex] = useState<ThreadWindowHistoryIndex>('pending')
+  const onHistoryLoaded = useCallback((outcome: { ok: boolean }) => {
+    setHistoryIndex(outcome.ok ? 'ok' : 'error')
+  }, [])
   useThreadWindowEffects(sessionId, { onHistoryLoaded })
-  return <ThreadWindowView sessionId={sessionId} historyLoaded={historyLoaded} />
+  const loadSessionIndex = useAcpStore((s) => s.loadSessionIndex)
+  const retryHistory = useCallback(() => {
+    setHistoryIndex('pending')
+    void loadSessionIndex()
+      .then(() => setHistoryIndex('ok'))
+      .catch((err) => {
+        void logFrontendError({
+          level: 'warn',
+          source: 'thread-window',
+          message: `[thread-window] history index retry failed: ${String(err)}`
+        })
+        setHistoryIndex('error')
+      })
+  }, [loadSessionIndex])
+  return (
+    <ThreadWindowView
+      sessionId={sessionId}
+      historyIndex={historyIndex}
+      onRetryHistory={retryHistory}
+    />
+  )
 }
 
 /**
@@ -33,6 +58,9 @@ export function ThreadWindowApp({ sessionId }: { sessionId: string }): React.JSX
           <GlobalContextMenu>
             <ErrorBoundary context="Thread Window">
               <ExternalLinkConfirmHost />
+              {/* The composer can start agent sign-in. The opener may already
+                  be closed, so this window hosts the paste-back dialog too. */}
+              <BrowserAuthDialogHost />
               <ThreadWindowRoot sessionId={sessionId} />
             </ErrorBoundary>
             <Toaster />

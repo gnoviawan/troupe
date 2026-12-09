@@ -18,9 +18,19 @@ function focusAtEnd(el: HTMLElement): void {
   selection.addRange(range)
 }
 
+/** True when the user has focused a control. Body and the document are not one. */
+function userHoldsFocus(): boolean {
+  const active = document.activeElement
+  return (
+    active instanceof Element && active !== document.body && active !== document.documentElement
+  )
+}
+
 function focusComposerAtEnd(): void {
   let frames = 0
   const attempt = (): void => {
+    // The user may focus another control while this waits for an editable composer.
+    if (userHoldsFocus()) return
     const editor = document.querySelector<HTMLElement>(EDITABLE_COMPOSER)
     if (editor) {
       focusAtEnd(editor)

@@ -24,7 +24,7 @@ export const THREAD_WINDOW_HASH_PREFIX = '#/popout/c/'
 /** `window.open` target prefix: one named window per thread. */
 export const THREAD_WINDOW_NAME_PREFIX = 'troupe-chat-'
 
-/** Last outer bounds a thread window had (`localStorage`). */
+/** Last content size and outer position a thread window had (`localStorage`). */
 export const THREAD_WINDOW_BOUNDS_KEY = 'termul.threadWindow.bounds'
 
 export const THREAD_WINDOW_DEFAULT_WIDTH = 720
@@ -69,7 +69,8 @@ export function threadWindowUrl(
 
 /**
  * The session id a thread window hash names, or `null` when `hash` is not a
- * thread window. An empty id, or one that decodes to a path, is not one.
+ * thread window. An empty id, or a malformed encoding, is not one. A slash
+ * in the id is kept: session ids are opaque and may contain one.
  */
 export function parseThreadWindowSessionId(hash: string): string | null {
   if (!hash.startsWith(THREAD_WINDOW_HASH_PREFIX)) return null
@@ -81,7 +82,7 @@ export function parseThreadWindowSessionId(hash: string): string | null {
   } catch {
     return null
   }
-  if (!id.trim() || id.includes('/')) return null
+  if (!id.trim()) return null
   return id
 }
 
@@ -90,9 +91,13 @@ export function isThreadWindow(): boolean {
   return typeof window !== 'undefined' && parseThreadWindowSessionId(window.location.hash) !== null
 }
 
-/** `window.open` target for the thread of `sessionId`. */
+/**
+ * `window.open` target for the thread of `sessionId`.
+ * `encodeURIComponent` is injective, so distinct ids never share a window,
+ * and the same id always names the same window.
+ */
 export function threadWindowName(sessionId: string): string {
-  return `${THREAD_WINDOW_NAME_PREFIX}${sessionId.replace(/[^A-Za-z0-9_-]/g, '_')}`
+  return `${THREAD_WINDOW_NAME_PREFIX}${encodeURIComponent(sessionId)}`
 }
 
 /**
@@ -125,11 +130,15 @@ export function readThreadWindowBounds(): ThreadWindowBounds | null {
   }
 }
 
-/** Save the outer bounds of the current window as the next thread window's. */
+/**
+ * Save the content size and outer position of the current window.
+ * `window.open`'s `width` and `height` set the content area, so saving
+ * `outerWidth` would add the browser chrome again on every reopen.
+ */
 export function rememberThreadWindowBounds(win: Window = window): void {
   const bounds: ThreadWindowBounds = {
-    width: Math.round(win.outerWidth),
-    height: Math.round(win.outerHeight),
+    width: Math.round(win.innerWidth),
+    height: Math.round(win.innerHeight),
     left: Math.round(win.screenX),
     top: Math.round(win.screenY)
   }

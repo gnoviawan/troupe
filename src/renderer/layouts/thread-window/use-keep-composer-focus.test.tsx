@@ -84,6 +84,28 @@ describe('useKeepComposerFocusAcrossLayouts (#2476)', () => {
     expect(document.activeElement).toBe(other)
   })
 
+  it('does not take focus the user moved while the new composer was not editable yet', () => {
+    render(<Host />)
+    const before = addComposer('draft')
+    before.focus()
+    act(() => {
+      window.dispatchEvent(new Event('resize'))
+      before.remove()
+    })
+    const after = addComposer('draft')
+    after.removeAttribute('contenteditable')
+    const other = document.createElement('button')
+    document.body.appendChild(other)
+    act(() => {
+      // One frame: the editor is not editable, so restoration waits.
+      vi.advanceTimersByTime(16)
+      other.focus()
+      after.setAttribute('contenteditable', 'true')
+    })
+    resizeAndSettle()
+    expect(document.activeElement).toBe(other)
+  })
+
   it('does nothing when the resize kept the same editor', () => {
     render(<Host />)
     const editor = addComposer('draft')

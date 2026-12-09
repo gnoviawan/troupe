@@ -24,15 +24,21 @@ const REVEAL_RISE_PX = 4
 const UNTITLED = 'Untitled chat'
 const NO_PROJECT = 'No project'
 
-type ThreadWindowPhase = 'loading' | 'ready' | 'missing'
+type ThreadWindowPhase = 'loading' | 'ready' | 'missing' | 'error'
+
+/** The first history-index read: still running, succeeded, or failed. */
+export type ThreadWindowHistoryIndex = 'pending' | 'ok' | 'error'
 
 /**
  * Where the chat of a thread window stands: `ready` once its session record
- * is in the store (its transcript is then on the page), `missing` once the
- * history index has loaded without it and nothing is opening it, else
- * `loading`.
+ * is in the store (its transcript is then on the page), `missing` once a
+ * successful index read omitted it and nothing is opening it, `error` when
+ * that read failed and the chat is not in the index, else `loading`.
  */
-export function useThreadWindowPhase(sessionId: string, historyLoaded: boolean): ThreadWindowPhase {
+export function useThreadWindowPhase(
+  sessionId: string,
+  historyIndex: ThreadWindowHistoryIndex
+): ThreadWindowPhase {
   const hasSession = useAcpStore((s) => sessionId in s.sessions)
   const listed = useAcpStore((s) => s.sessionIndex.some((entry) => entry.id === sessionId))
   const opening = useAcpStore(
@@ -42,7 +48,8 @@ export function useThreadWindowPhase(sessionId: string, historyLoaded: boolean):
       Boolean(s.launchingSessionIds[sessionId])
   )
   if (hasSession) return 'ready'
-  if (historyLoaded && !listed && !opening) return 'missing'
+  if (historyIndex === 'error' && !listed && !opening) return 'error'
+  if (historyIndex === 'ok' && !listed && !opening) return 'missing'
   return 'loading'
 }
 
@@ -103,6 +110,26 @@ export function ThreadWindowTitleBar({
         </ol>
       </nav>
     </header>
+  )
+}
+
+/** The index read failed. The chat may still exist, so offer another read. */
+function ThreadWindowLoadError({ onRetry }: { onRetry?: () => void }): React.JSX.Element {
+  return (
+    <div
+      data-testid="thread-window-load-error"
+      className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center text-sm"
+    >
+      <div className="space-y-1">
+        <div className="text-foreground">The chat list did not load.</div>
+        <div className="text-xs text-muted-foreground">Try again. The chat may still be there.</div>
+      </div>
+      {onRetry && (
+        <Button type="button" variant="outline" size="sm" onClick={onRetry}>
+          Try again
+        </Button>
+      )}
+    </div>
   )
 }
 
@@ -170,13 +197,15 @@ function useReveal(ready: boolean, sessionId: string): boolean {
  */
 export function ThreadWindowView({
   sessionId,
-  historyLoaded
+  historyIndex,
+  onRetryHistory
 }: {
   sessionId: string
-  historyLoaded: boolean
+  historyIndex: ThreadWindowHistoryIndex
+  onRetryHistory?: () => void
 }): React.JSX.Element {
   const gate = useWebAuthGate()
-  const phase = useThreadWindowPhase(sessionId, historyLoaded)
+  const phase = useThreadWindowPhase(sessionId, historyIndex)
   const { title, projectId } = useThreadWindowLabels(sessionId)
   const revealed = useReveal(phase !== 'loading', sessionId)
   const reducedMotion = useReducedMotion() ?? false
@@ -186,11 +215,14 @@ export function ThreadWindowView({
   }, [phase, title])
 
   useEffect(() => {
-    if (phase !== 'missing') return
+    if (phase !== 'missing' && phase !== 'error') return
     void logFrontendError({
       level: 'warn',
       source: 'thread-window',
-      message: `[thread-window] session ${sessionId} is not in the history index; showing the missing state`
+      message:
+        phase === 'missing'
+          ? `[thread-window] session ${sessionId} is not in the history index; showing the missing state`
+          : `[thread-window] history index failed for session ${sessionId}; showing retry`
     })
   }, [phase, sessionId])
 
@@ -208,7 +240,13 @@ export function ThreadWindowView({
       >
         <ThreadWindowTitleBar title={title} projectId={projectId} />
         <main className="relative flex min-h-0 flex-1 flex-col">
-          {phase === 'missing' ? <ThreadWindowMissing /> : <AgentChatPanel sessionId={sessionId} />}
+          {phase === 'missing' ? (
+            <ThreadWindowMissing />
+          ) : phase === 'error' ? (
+            <ThreadWindowLoadError onRetry={onRetryHistory} />
+          ) : (
+            <AgentChatPanel sessionId={sessionId} />
+          )}
         </main>
       </motion.div>
     </div>

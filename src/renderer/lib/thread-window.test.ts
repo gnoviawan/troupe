@@ -51,8 +51,9 @@ describe('thread window paths', () => {
     expect(parseThreadWindowSessionId('#/popout/c/')).toBeNull()
     expect(parseThreadWindowSessionId('#/popout/c/%20')).toBeNull()
     expect(parseThreadWindowSessionId('#/popout/c/%E0%A4%A')).toBeNull()
-    // An id that decodes to a path is not one.
-    expect(parseThreadWindowSessionId('#/popout/c/a%2Fb')).toBeNull()
+    // A slash in an opaque session id is kept.
+    expect(parseThreadWindowSessionId('#/popout/c/a%2Fb')).toBe('a/b')
+    expect(parseThreadWindowSessionId(threadWindowHash('a/b'))).toBe('a/b')
     // A query after the id is ignored.
     expect(parseThreadWindowSessionId('#/popout/c/abc?x=1')).toBe('abc')
   })
@@ -63,9 +64,11 @@ describe('thread window paths', () => {
     )
   })
 
-  it('names one window per thread with a safe name', () => {
+  it('names one window per thread, and distinct ids never share a name', () => {
     expect(threadWindowName('abc-123_x')).toBe('troupe-chat-abc-123_x')
-    expect(threadWindowName('a b/c')).toBe('troupe-chat-a_b_c')
+    expect(threadWindowName('a b/c')).toBe('troupe-chat-a%20b%2Fc')
+    expect(threadWindowName('a.b')).not.toBe(threadWindowName('a:b'))
+    expect(threadWindowName('a.b')).toBe(threadWindowName('a.b'))
   })
 })
 
@@ -102,10 +105,12 @@ describe('threadWindowFeatures', () => {
 })
 
 describe('thread window bounds', () => {
-  it('remembers the outer bounds and reads them back', () => {
+  it('remembers the content size, not the outer frame, and reads it back', () => {
     const win = {
-      outerWidth: 700.4,
-      outerHeight: 820,
+      innerWidth: 700.4,
+      innerHeight: 820,
+      outerWidth: 740,
+      outerHeight: 880,
       screenX: 30,
       screenY: 40,
       localStorage: window.localStorage
@@ -116,8 +121,8 @@ describe('thread window bounds', () => {
 
   it('remembers a phone-sized window, so it reopens that small', () => {
     rememberThreadWindowBounds({
-      outerWidth: 360,
-      outerHeight: 640,
+      innerWidth: 360,
+      innerHeight: 640,
       screenX: 10,
       screenY: 20,
       localStorage: window.localStorage
@@ -130,8 +135,8 @@ describe('thread window bounds', () => {
 
   it('ignores a window below the minimum and a corrupt record', () => {
     rememberThreadWindowBounds({
-      outerWidth: 100,
-      outerHeight: 100,
+      innerWidth: 100,
+      innerHeight: 100,
       screenX: 0,
       screenY: 0,
       localStorage: window.localStorage

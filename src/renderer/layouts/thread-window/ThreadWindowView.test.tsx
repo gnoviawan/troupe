@@ -51,7 +51,7 @@ afterEach(() => {
 describe('ThreadWindowView', () => {
   it('shows only the breadcrumb and the chat: no actions, no Rail, no toolbars', () => {
     seed({ live: true })
-    render(<ThreadWindowView sessionId="s1" historyLoaded />)
+    render(<ThreadWindowView sessionId="s1" historyIndex="ok" />)
     const bar = screen.getByTestId('thread-window-title-bar')
     const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' })
     expect(crumbs).toHaveTextContent('Alpha/Fix login')
@@ -65,7 +65,7 @@ describe('ThreadWindowView', () => {
 
   it('lets the project name give way before the chat title on a narrow window', () => {
     seed({ live: true })
-    render(<ThreadWindowView sessionId="s1" historyLoaded />)
+    render(<ThreadWindowView sessionId="s1" historyIndex="ok" />)
     const project = screen.getByTestId('thread-window-project-crumb')
     // Shrinks and truncates, and never takes more than 40% of the bar.
     expect(project).toHaveClass('min-w-0', 'shrink', 'max-w-[40%]')
@@ -76,7 +76,7 @@ describe('ThreadWindowView', () => {
 
   it('reads "No project" for a quick chat', () => {
     seed({ live: true, projectId: '__unassigned__' })
-    render(<ThreadWindowView sessionId="s1" historyLoaded />)
+    render(<ThreadWindowView sessionId="s1" historyIndex="ok" />)
     expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent(
       'No project/Fix login'
     )
@@ -85,7 +85,7 @@ describe('ThreadWindowView', () => {
   it('says the chat is gone once the index loaded without it, and closes the window', () => {
     seed({ listed: false })
     const close = vi.spyOn(window, 'close').mockImplementation(() => {})
-    render(<ThreadWindowView sessionId="s1" historyLoaded />)
+    render(<ThreadWindowView sessionId="s1" historyIndex="ok" />)
     expect(screen.getByTestId('thread-window-missing')).toHaveTextContent(
       'This chat no longer exists.'
     )
@@ -102,10 +102,10 @@ describe('ThreadWindowView', () => {
 
   it('keeps loading, not missing, while the index has not loaded or the chat is opening', () => {
     seed({ listed: false })
-    const { rerender } = render(<ThreadWindowView sessionId="s1" historyLoaded={false} />)
+    const { rerender } = render(<ThreadWindowView sessionId="s1" historyIndex="pending" />)
     expect(screen.queryByTestId('thread-window-missing')).not.toBeInTheDocument()
     act(() => useAcpStore.setState({ openingHistoryIds: { s1: true } as never }))
-    rerender(<ThreadWindowView sessionId="s1" historyLoaded />)
+    rerender(<ThreadWindowView sessionId="s1" historyIndex="ok" />)
     expect(screen.queryByTestId('thread-window-missing')).not.toBeInTheDocument()
     expect(screen.getByTestId('agent-chat-panel')).toBeInTheDocument()
   })
@@ -113,7 +113,7 @@ describe('ThreadWindowView', () => {
   it('mounts the panel hidden and reveals it two frames after the session is ready', () => {
     vi.useFakeTimers()
     seed({ listed: true, live: false })
-    render(<ThreadWindowView sessionId="s1" historyLoaded />)
+    render(<ThreadWindowView sessionId="s1" historyIndex="ok" />)
     const content = () => screen.getByTestId('thread-window').firstElementChild as HTMLElement
     // The panel loads and lays out while hidden.
     expect(screen.getByTestId('agent-chat-panel')).toBeInTheDocument()
@@ -132,7 +132,7 @@ describe('ThreadWindowView', () => {
   it('reveals a slow chat after the timeout so the window never stays blank', () => {
     vi.useFakeTimers()
     seed({ listed: true, live: false })
-    render(<ThreadWindowView sessionId="s1" historyLoaded={false} />)
+    render(<ThreadWindowView sessionId="s1" historyIndex="pending" />)
     const content = () => screen.getByTestId('thread-window').firstElementChild as HTMLElement
     act(() => {
       vi.advanceTimersByTime(THREAD_WINDOW_REVEAL_TIMEOUT_MS - 1)
@@ -147,10 +147,23 @@ describe('ThreadWindowView', () => {
     )
   })
 
+  it('offers a retry when the index read fails, and does not say the chat is gone', () => {
+    seed({ listed: false })
+    const retry = vi.fn()
+    render(<ThreadWindowView sessionId="s1" historyIndex="error" onRetryHistory={retry} />)
+    expect(screen.queryByTestId('thread-window-missing')).not.toBeInTheDocument()
+    expect(screen.getByTestId('thread-window-load-error')).toHaveTextContent(
+      'The chat list did not load.'
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(retry).toHaveBeenCalledOnce()
+    expect(document.title).not.toBe('Chat not found')
+  })
+
   it('shows the token screen when the server refuses the token', () => {
     mocks.gate.status = 'unauthorized'
     seed({ live: true })
-    render(<ThreadWindowView sessionId="s1" historyLoaded />)
+    render(<ThreadWindowView sessionId="s1" historyIndex="ok" />)
     expect(screen.getByTestId('token-gate')).toBeInTheDocument()
     expect(screen.queryByTestId('agent-chat-panel')).not.toBeInTheDocument()
   })

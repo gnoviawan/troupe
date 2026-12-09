@@ -11,10 +11,15 @@ import { useAcpStore } from '@/stores/acp-store'
  * when a chat is opened. The v2 wipe migration runs first (idempotent) so the
  * pre-`projectId` records are cleared before the index is read (ADR 0002).
  *
- * `onInitialLoad` runs once the first read settles (it ran, or it failed and
- * was logged): a thread window waits for it before deciding its chat is gone.
+ * `onInitialLoad` runs once the first index read settles. `ok` is false when
+ * that read fails. A thread window uses it to tell a missing chat from a
+ * load error: only a successful read that omits the chat means the chat is gone.
  */
-export function useAcpHistory(options: { onInitialLoad?: () => void } = {}): void {
+export type AcpHistoryLoadOutcome = { ok: boolean }
+
+export function useAcpHistory(
+  options: { onInitialLoad?: (outcome: AcpHistoryLoadOutcome) => void } = {}
+): void {
   const onInitialLoadRef = useRef(options.onInitialLoad)
   onInitialLoadRef.current = options.onInitialLoad
   const loadSessionIndex = useAcpStore((s) => s.loadSessionIndex)
@@ -31,14 +36,16 @@ export function useAcpHistory(options: { onInitialLoad?: () => void } = {}): voi
           message: `ACP history wipe migration failed: ${String(err)}`
         })
       }
+      let indexOk = true
       await loadSessionIndex().catch((err) => {
+        indexOk = false
         void logFrontendError({
           level: 'warn',
           source: 'useAcpHistory.initialLoad',
           message: `ACP history index refresh failed: ${String(err)}`
         })
       })
-      onInitialLoadRef.current?.()
+      onInitialLoadRef.current?.({ ok: indexOk })
     })()
 
     const refetch = (source: string): void => {

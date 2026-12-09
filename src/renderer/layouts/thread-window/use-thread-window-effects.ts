@@ -44,7 +44,7 @@ const BOUNDS_SAVE_DEBOUNCE_MS = 300
  */
 export function useThreadWindowEffects(
   sessionId: string,
-  { onHistoryLoaded }: { onHistoryLoaded: () => void }
+  { onHistoryLoaded }: { onHistoryLoaded: (outcome: { ok: boolean }) => void }
 ): void {
   useEffect(() => {
     ensureClientIdentity()
