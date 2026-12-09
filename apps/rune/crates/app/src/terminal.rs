@@ -192,12 +192,17 @@ impl State {
         let shell = self.terminal_shell(options.shell.clone());
         let shell_name = shell.as_deref().unwrap_or("system default").to_owned();
         let (cols, rows) = DEFAULT_SIZE;
+        let env = options.env.clone().or_else(|| {
+            let env = crate::palette_launch::project_env(self, &project);
+            (!env.is_empty()).then_some(env)
+        });
         let options = TerminalSpawnOptions {
             shell,
             cwd: options.cwd.clone().or_else(|| project.path.clone()),
             cols: Some(cols),
             rows: Some(rows),
             project_id: Some(project.id.clone()),
+            env,
             ..options
         };
         let payload = serde_json::to_value(options).unwrap_or(Value::Null);

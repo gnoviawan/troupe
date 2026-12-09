@@ -257,7 +257,7 @@ fn steps<S: 'static>(ctx: &Ctx<S>, s: &S, tool: &Object, parent_turn: ParentTurn
             let key = if m.seq < f64::MAX { format!("subagent-step-{id}-s{}", m.seq) } else { format!("subagent-step-{id}-n{n}") };
             let body = match m.sender {
                 Some(_) => prompt_turn(ctx.t, &ctx.session, key.clone(), m.text, m.sender.or(Some(agent_name)), reader.is_subagent_prompt_open(&ctx.session, &key), reader.subagent_prompt_width(), ctx.lenses),
-                None => markdown::prose(ctx.t, &key, m.text, streams(running, n, last_agent, said.len()), &ctx.hooks),
+                None => markdown::prose(ctx.t, &key, m.text, streams(running, n, last_agent, said.len()), &ctx.hooks.for_message(&key)),
             };
             (m.seq, body)
         })

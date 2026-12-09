@@ -736,6 +736,7 @@ fn requires_token_covers_api_prefixes_and_public_paths() {
         "/projects/default",
         "/projects/p-1",
         "/link/preview",
+        "/chat/image",
         "/mcp-servers",
         "/mcp-servers/probe",
         "/mcp-servers/oauth/start",
@@ -911,6 +912,57 @@ async fn gated_router_admits_bearer_token() {
         .await
         .expect("router response");
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn chat_image_requires_the_bearer_header() {
+    let dir = TempDir::new("gated-chat-image");
+    let app = gated_router_with_fixture(dir.path());
+    // A private address is refused by the handler with 400, so a passed gate
+    // does not open a network fetch.
+    let uri = "/chat/image?url=https://127.0.0.1/a.png";
+    let missing = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(uri)
+                .body(Body::empty())
+                .expect("build request"),
+        )
+        .await
+        .expect("router response");
+    assert_eq!(missing.status(), StatusCode::UNAUTHORIZED);
+    let cookie = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(uri)
+                .header("Cookie", "token=t0ken")
+                .body(Body::empty())
+                .expect("build request"),
+        )
+        .await
+        .expect("router response");
+    assert_eq!(
+        cookie.status(),
+        StatusCode::UNAUTHORIZED,
+        "a cookie is not the gate's credential"
+    );
+    let bearer = app
+        .oneshot(
+            Request::builder()
+                .uri(uri)
+                .header("Authorization", "Bearer t0ken")
+                .body(Body::empty())
+                .expect("build request"),
+        )
+        .await
+        .expect("router response");
+    assert_ne!(
+        bearer.status(),
+        StatusCode::UNAUTHORIZED,
+        "the bearer the web client sends must pass the gate"
+    );
 }
 
 #[tokio::test]

@@ -111,6 +111,30 @@ pub fn pressed_toggle(t: &Tokens, label: impl Into<String>, pressed: bool) -> El
     e
 }
 
+/// `BAND_FOCUS_CLASS` (`focus-within:border-focus-ring`): a search band `h` px tall whose bottom
+/// hairline turns `focus-ring` while focus is anywhere inside it (the palette's field), and is
+/// `border` otherwise. `content` lays out in a row with `px` either side, items centred, 8 apart.
+///
+/// Rune can't recolour one border side on focus, so the band draws a 1 px `focus_within_ring`
+/// just inside its own box, over its hairline, and runs 1 px past the clip on its top, left and
+/// right: only the ring's bottom edge shows.
+pub fn focus_band(t: &Tokens, key: &str, h: f32, px: f32, content: Vec<El>) -> El {
+    let c = &t.colors;
+    let band = rune::row()
+        .key(key.to_owned())
+        .pin(Some(-1.0), Some(-1.0), Some(-1.0), Some(0.0))
+        .pl(px + 1.0)
+        .pr(px + 1.0)
+        .pt(1.0)
+        .pb(1.0)
+        .items_center()
+        .gap(8.0)
+        .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
+        .focus_within_ring(1.0, -1.0, c.focus_ring)
+        .children(content);
+    rune::el().key(format!("{key}-clip")).w_full().h(h).clip_rounded(0.0).child(band)
+}
+
 /// Vertical padding that centres a [`panel_field`]'s line: 8 above and below the 16 px line
 /// makes a 32 px field (`h-8`), 10 around the 24 px coarse line a 44 px one (`h-11`).
 const PANEL_FIELD_PY: f32 = 8.0;

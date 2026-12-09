@@ -1,10 +1,15 @@
-use super::data_url_bytes;
+use super::{data_url_bytes, image_proxy_path};
 
 #[test]
 fn a_base64_data_url_decodes_and_other_sources_do_not() {
     assert_eq!(data_url_bytes("data:image/png;base64,iVBORw0KGgo="), Some(vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]));
     assert_eq!(data_url_bytes("data:image/svg+xml,<svg/>"), None);
     assert_eq!(data_url_bytes("docs/chart.png"), None);
+}
+
+#[test]
+fn a_web_image_is_fetched_through_the_same_origin_route() {
+    assert_eq!(image_proxy_path("https://cdn.example/a b.png"), "/chat/image?url=https%3A%2F%2Fcdn.example%2Fa%20b.png");
 }
 
 #[test]

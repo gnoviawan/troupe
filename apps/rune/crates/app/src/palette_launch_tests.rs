@@ -1,7 +1,10 @@
 use client::terminal::{Command as TermCommand, Output as TermOutput};
 use client::{Config, HostLocalCredential};
+use model::prefs::EnvVar;
 use serde_json::{Value, json};
 use troupe_protocol::terminal::WebTerminalRequestType;
+
+use crate::project_secrets::SecretCall;
 
 use crate::State;
 use crate::tests::{read_reply, showing_alpha};
@@ -92,6 +95,41 @@ fn an_empty_profile_falls_back_to_the_default_shell_and_the_project_folder() {
     assert_eq!(payload["shell"], "/bin/sh", "the app's default shell");
     assert!(payload.get("program").is_none() && payload.get("env").is_none(), "{payload}");
     assert_eq!(payload["cwd"], "/w/alpha");
+}
+
+fn project_with_a_secret(s: &mut State) {
+    let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").unwrap();
+    project.client.env_vars = Some(vec![
+        EnvVar { key: "PATH".into(), value: "/opt/bin".into(), is_secret: None },
+        EnvVar { key: "TOKEN".into(), value: "[REDACTED]".into(), is_secret: Some(true) },
+    ]);
+}
+
+#[test]
+fn a_launch_gets_the_loaded_secret_and_not_the_placeholder() {
+    let mut s = with_profiles();
+    project_with_a_secret(&mut s);
+    s.run_command("launch-agent");
+    let payload = spawns(&s).remove(0).1;
+    assert_eq!(payload["env"]["PATH"], "/opt/bin");
+    assert!(
+        payload["env"].get("TOKEN").is_none(),
+        "an unloaded secret is not passed as the placeholder: {}",
+        payload["env"]
+    );
+    s.terms.sent.clear();
+    s.project_secret_replied(
+        SecretCall::Load { project_id: "p-a".into(), key: "TOKEN".into() },
+        Ok(json!("raw-secret")),
+    );
+    s.run_command("launch-agent");
+    let payload = spawns(&s).remove(0).1;
+    assert_eq!(payload["env"]["TOKEN"], "raw-secret", "a loaded secret is the keychain value");
+    assert_eq!(payload["env"]["PATH"], "/opt/bin");
+    s.terms.sent.clear();
+    s.run_command("terminal-profile-plain");
+    let payload = spawns(&s).remove(0).1;
+    assert_eq!(payload["env"]["TOKEN"], "raw-secret", "a profile terminal gets the same value");
 }
 
 #[test]

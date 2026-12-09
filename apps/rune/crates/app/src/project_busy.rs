@@ -5,7 +5,6 @@
 
 use std::collections::VecDeque;
 
-use model::projects::Event as ProjectEvent;
 use model::working_copies::{BusyKind, busy_copy};
 use rune::El;
 use serde_json::Value;
@@ -121,7 +120,7 @@ impl State {
                 log::info!("[projects] {:?} done", command.kind);
                 // The host dropped it; what this device kept for it goes too.
                 if command.kind == BusyKind::Delete {
-                    self.projects_step(ProjectEvent::ForgetProjectPrefs(command.project_id.clone()));
+                    self.forget_project_secrets(&command.project_id);
                 }
             }
             Err(e) if e.code == PROJECT_BUSY_CODE => {
