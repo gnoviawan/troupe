@@ -332,36 +332,35 @@ fn icon_for(key: &str) -> &'static rune::Icon {
 }
 
 impl Editors {
-    /// Give every scalar a field, once, so the properties editor can edit it.
-    pub fn sync_frontmatter(&mut self) {
-        let paths: Vec<String> = self.docs.docs.keys().cloned().collect();
-        let mut live = BTreeSet::new();
-        for path in paths {
-            let Some(src) = self.docs.docs.get(&path).and_then(block_source) else {
-                continue;
-            };
-            live.insert(path.clone());
-            let entries = parse(&src);
-            let file = self.fm.entry(path).or_default();
-            let keys: BTreeSet<String> = entries.iter().filter(|e| matches!(e.value, Value::Scalar { .. })).map(|e| e.key.clone()).collect();
-            file.drafts.retain(|key, _| keys.contains(key));
-            file.origins.retain(|key, _| keys.contains(key));
-            let mut refresh = Vec::new();
-            for entry in entries {
-                if let Value::Scalar { text: value, .. } = entry.value {
-                    let origin = file.origins.get(&entry.key).map(String::as_str).unwrap_or("");
-                    let untouched = file.drafts.get(&entry.key).is_none_or(|draft| draft.text == origin);
-                    if untouched && file.drafts.get(&entry.key).is_none_or(|draft| draft.text != value) {
-                        refresh.push((entry.key, value));
-                    }
+    /// Refresh the property fields of `path` from its buffer.
+    pub fn sync_frontmatter_path(&mut self, path: &str) {
+        let Some(src) = self.docs.docs.get(path).and_then(block_source) else {
+            self.fm.remove(path);
+            return;
+        };
+        self.sync_entries(path, &src);
+    }
+
+    fn sync_entries(&mut self, path: &str, src: &str) {
+        let entries = parse(src);
+        let file = self.fm.entry(path.to_owned()).or_default();
+        let keys: BTreeSet<String> = entries.iter().filter(|e| matches!(e.value, Value::Scalar { .. })).map(|e| e.key.clone()).collect();
+        file.drafts.retain(|key, _| keys.contains(key));
+        file.origins.retain(|key, _| keys.contains(key));
+        let mut refresh = Vec::new();
+        for entry in entries {
+            if let Value::Scalar { text: value, .. } = entry.value {
+                let origin = file.origins.get(&entry.key).map(String::as_str).unwrap_or("");
+                let untouched = file.drafts.get(&entry.key).is_none_or(|draft| draft.text == origin);
+                if untouched && file.drafts.get(&entry.key).is_none_or(|draft| draft.text != value) {
+                    refresh.push((entry.key, value));
                 }
             }
-            for (key, value) in refresh {
-                file.drafts.insert(key.clone(), TextEdit::new(value.clone()));
-                file.origins.insert(key, value);
-            }
         }
-        self.fm.retain(|path, _| live.contains(path));
+        for (key, value) in refresh {
+            file.drafts.insert(key.clone(), TextEdit::new(value.clone()));
+            file.origins.insert(key, value);
+        }
     }
 
     /// Commit scalar fields whose text changed and that do not hold focus.
@@ -470,12 +469,20 @@ impl Editors {
             file.drafts.clear();
             file.origins.clear();
         }
-        self.sync_frontmatter();
+        self.sync_frontmatter_path(path);
     }
 }
 
 fn block_source(doc: &model::editor::Doc) -> Option<String> {
     let rope = doc.editor.rope();
+    if rope.len_lines() == 0 {
+        return None;
+    }
+    // A file that does not open with a fence has no front matter. Do not scan it.
+    let first = rope.slice(0..troupe_editor::line_len(rope, 0)).to_string();
+    if first.trim() != "---" {
+        return None;
+    }
     let blocks = md::blocks(rope);
     let block = blocks.iter().find(|b| b.kind == Kind::Frontmatter)?;
     Some(md::source(rope, block))

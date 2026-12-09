@@ -353,6 +353,19 @@ pub type Images = std::rc::Rc<dyn Fn(&str, &str) -> Option<rune::Image>>;
 impl Editors {
     pub fn step(&mut self, event: Event) {
         let replaced = buffer_replaced(&self.docs, &event);
+        let touched = match &event {
+            Event::Rename { from, to } => (Some(from.clone()), Some(to.clone())),
+            Event::Open { path, .. }
+            | Event::Loaded { path, .. }
+            | Event::Save { path }
+            | Event::Written { path, .. }
+            | Event::ResolveDraft { path, .. }
+            | Event::Reload { path }
+            | Event::Refreshed { path, .. }
+            | Event::Overwrite { path }
+            | Event::ReadBack { path, .. }
+            | Event::Close { path } => (None, Some(path.clone())),
+        };
         let saving: Vec<String> = self.docs.docs.iter().filter(|(_, doc)| doc.saving.is_some()).map(|(path, _)| path.clone()).collect();
         let fx = store::step(&mut self.docs, event, self.now);
         for effect in &fx {
@@ -363,10 +376,15 @@ impl Editors {
             }
         }
         self.effects.extend(fx);
-        if let Some(path) = replaced {
-            self.drop_folds(&path);
+        if let Some(path) = &replaced {
+            self.drop_folds(path);
         }
-        self.sync_frontmatter();
+        if let Some(from) = touched.0 {
+            self.fm.remove(&from);
+        }
+        if let Some(path) = touched.1 {
+            self.sync_frontmatter_path(&path);
+        }
         let waiting: Vec<String> = self.lines.keys().cloned().collect();
         for path in waiting {
             self.settle_line(&path);
@@ -524,8 +542,8 @@ impl Editors {
                 pane.retarget_closed(edit_line, delta, move_line, caret, &spans);
             }
         }
-        if changed {
-            self.sync_frontmatter();
+        if changed && edits {
+            self.sync_frontmatter_path(path);
         }
         changed
     }
