@@ -36,6 +36,7 @@ import {
 import { useChatStartPickStore } from '@/stores/chat-start-pick-store'
 import { useProjectStore } from '@/stores/project-store'
 import { useQuickChatStore } from '@/stores/quick-chat-store'
+import { leaveSshWorkspaceIfOpen } from '@/stores/ssh-store'
 import { useWorkspaceStore } from '@/stores/workspace-store'
 import { chatNotStarted } from './chat-not-started'
 import { rememberNewChatAgent } from './new-chat-agent'
@@ -172,6 +173,7 @@ export function newChatPlaceholderOptions(
  * project exists. A launcher already on screen keeps its draft and gets focus.
  */
 export function openNewQuickChat(reason: NewChatReason): OpenNewChatResult {
+  leaveSshWorkspaceIfOpen()
   if (useQuickChatStore.getState().view.mode === 'launcher') {
     log('info', `New chat (reason=${reason}) focused the quick chat launcher`)
   } else {
@@ -197,6 +199,9 @@ export function openNewQuickChat(reason: NewChatReason): OpenNewChatResult {
 const PROJECT_SWITCH_WAIT_MS = 8_000
 
 export async function openNewChat(request: OpenNewChatRequest): Promise<OpenNewChatResult> {
+  // The SSH workspace owns the main area while open; the project pane tree
+  // below is not mounted, so leave it before anything targets a pane.
+  leaveSshWorkspaceIfOpen()
   const { reason } = request
   const projectId =
     request.projectId !== undefined ? request.projectId : useProjectStore.getState().activeProjectId

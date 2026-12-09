@@ -24,6 +24,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::{oneshot, watch};
+use tokio_util::sync::CancellationToken;
 
 use crate::acp::events::SessionModelState;
 use crate::acp::session_persistence::SessionRegistration;
@@ -114,7 +115,7 @@ pub(crate) struct DriverState {
     /// signal sender; it is taken (set to `None`) once a cancel has been
     /// signalled, but the key remains until the turn task finishes so a
     /// concurrent turn cannot slip in during the post-cancel grace window.
-    active_turns: HashMap<String, Option<oneshot::Sender<()>>>,
+    active_turns: HashMap<String, Option<(oneshot::Sender<()>, CancellationToken)>>,
     /// Client turn id of each active turn (`None` for turnless callers).
     /// Same lifecycle as `active_turns`; read by the teardown terminator.
     active_turn_ids: HashMap<String, Option<String>>,
@@ -319,6 +320,7 @@ impl Drop for ReopenReservation {
 /// to push back the idle deadline).
 pub(crate) struct TurnHandles {
     pub cancel_rx: oneshot::Receiver<()>,
+    pub cancel_token: CancellationToken,
     pub idle_rx: watch::Receiver<()>,
 }
 
@@ -884,11 +886,18 @@ impl DriverState {
         }
         self.last_active.touch();
         let (cancel_tx, cancel_rx) = oneshot::channel();
+        let cancel_token = CancellationToken::new();
         let (idle_tx, idle_rx) = watch::channel(());
-        self.active_turns
-            .insert(session_id.to_string(), Some(cancel_tx));
+        self.active_turns.insert(
+            session_id.to_string(),
+            Some((cancel_tx, cancel_token.clone())),
+        );
         self.idle_resets.insert(session_id.to_string(), idle_tx);
-        Some(TurnHandles { cancel_rx, idle_rx })
+        Some(TurnHandles {
+            cancel_rx,
+            cancel_token,
+            idle_rx,
+        })
     }
 
     /// Record the client turn id of the turn just admitted by
@@ -962,7 +971,8 @@ impl DriverState {
     /// start during the grace window). No-op if there is no active turn.
     pub(crate) fn signal_cancel(&mut self, session_id: &str) {
         if let Some(slot) = self.active_turns.get_mut(session_id) {
-            if let Some(tx) = slot.take() {
+            if let Some((tx, token)) = slot.take() {
+                token.cancel();
                 let _ = tx.send(());
             }
         }

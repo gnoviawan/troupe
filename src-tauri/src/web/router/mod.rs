@@ -40,6 +40,7 @@ use crate::web::openapi;
 use crate::web::host_allow::{self, HostAllowList};
 use crate::web::origin::{self, OriginPolicy};
 use crate::web::link_preview_api;
+use crate::web::mcp_server_icon_api;
 use crate::web::project_icon_api;
 use crate::web::project_registry::ProjectRegistry;
 use crate::web::projects_api;
@@ -235,6 +236,8 @@ pub fn router(
         // host where stdio commands execute. Mirrors the `acp_probe_mcp_server`
         // Tauri command; returns the same `IpcBody<ProbeResult>` shape.
         .route("/mcp-servers/probe", post(mcp_probe_api::probe))
+        // MCP server icons (gh-2533); mirrors `mcp_server_icons_resolve`.
+        .route("/mcp-servers/icons", post(mcp_server_icon_api::resolve_icons))
         // MCP OAuth (web parity): start flow, check status, disconnect.
         // Registered AHEAD of the static fallback so the SPA mount cannot
         // shadow them.
@@ -484,6 +487,10 @@ pub fn router(
         // (`every_registered_route_is_public_or_gated`) scans this file's
         // source for route-registration literals.
         r = r.route("/server/config", get(server_config_get).post(server_config_post));
+        r = r.route("/server/devices", get(crate::server_devices::control_devices_list));
+        r = r.route("/server/devices/approve", post(crate::server_devices::control_devices_approve));
+        r = r.route("/server/devices/reject", post(crate::server_devices::control_devices_reject));
+        r = r.route("/server/devices/revoke", post(crate::server_devices::control_devices_revoke));
         r = r.route("/server/tunnel", post(server_tunnel_post));
         r = r.route("/server/tunnel/status", post(server_tunnel_status));
         r = r.route("/server/tunnel/share", post(server_tunnel_share));
@@ -581,6 +588,7 @@ pub fn router_with_static(
         .route("/projects", get(projects_api::list))
         .route("/projects/default", post(projects_api::set_default_project))
         .route("/mcp-servers/probe", post(mcp_probe_api::probe))
+        .route("/mcp-servers/icons", post(mcp_server_icon_api::resolve_icons))
         .route("/fs/mkdir", post(fs_api::mkdir))
         .route("/fs/write", post(fs_api::write))
         .route("/fs/ls", get(fs_api::ls))
@@ -746,6 +754,10 @@ pub fn router_with_static(
     // register only when a `ServerAdminContext` is present (gh-1105).
     if server_admin.is_some() {
         r = r.route("/server/config", get(server_config_get).post(server_config_post));
+        r = r.route("/server/devices", get(crate::server_devices::control_devices_list));
+        r = r.route("/server/devices/approve", post(crate::server_devices::control_devices_approve));
+        r = r.route("/server/devices/reject", post(crate::server_devices::control_devices_reject));
+        r = r.route("/server/devices/revoke", post(crate::server_devices::control_devices_revoke));
         r = r.route("/server/tunnel", post(server_tunnel_post));
         r = r.route("/server/tunnel/status", post(server_tunnel_status));
         r = r.route("/server/tunnel/share", post(server_tunnel_share));

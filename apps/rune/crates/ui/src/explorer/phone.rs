@@ -163,7 +163,7 @@ pub fn files_sheet<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static To
         .child(col().key("phone-files-body").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).pt(4.0).child(body))
         .child(row().key("phone-files-corner").absolute(0.0, 6.0).w_full().pr(4.0).justify_end().child(x_button));
     layer.push(scrim("phone-files-scrim".into(), c.overlay.alpha(0.8)));
-    layer.push(row().key("phone-files-layer").absolute(0.0, 0.0).w_full().h_full().justify_end().child(close.modal(panel)));
+    layer.push(row().key("phone-files-layer").absolute(0.0, 0.0).w_full().h_full().justify_end().child(close.surface(panel)));
 }
 
 fn start_create<S>(s: &mut S, lens: Lens<S>, dir: Option<String>, kind: Kind, tx: &mut Tx) {

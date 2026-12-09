@@ -10,6 +10,9 @@
 //! Opened by the classic app (`TROUPE_CLASSIC_EXE`), it offers the way back (`switch_back`).
 
 #![deny(unsafe_code)]
+// A release build on Windows is a GUI app: a console one gets a console window of its own when
+// Explorer or the classic app starts it. Its log goes to the file (`logs`) either way.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod data_lock;
 mod launcher;
@@ -58,13 +61,15 @@ fn main() {
         paths.data_dir.display(),
         log_file.display()
     );
-    let route = Route::from_hash(&std::env::var("TROUPE_ROUTE").unwrap_or_default());
+    let hash = std::env::var("TROUPE_ROUTE").unwrap_or_default();
+    let route = Route::from_hash(&hash);
     if rune::is_headless() {
         log::info!("[startup] headless run; no server");
-        build(Launch { config: None, route }, None, &paths).run();
+        build(Launch { config: None, route, hash, device_security: Default::default() }, None, &paths).run();
         return;
     }
     rune::set_app_id("troupe-rune");
+    set_app_icon();
     // The instance id canonicalizes the folder, which needs it to exist.
     if let Err(e) = std::fs::create_dir_all(&paths.data_dir) {
         log::warn!("[startup] cannot create {}: {e}", paths.data_dir.display());
@@ -91,13 +96,24 @@ fn main() {
         }
     };
     log::info!("[startup] server {:?} at {}", started.mode, launcher::redact_url(&started.config.base_url));
-    let app = build(Launch { config: Some(started.config), route }, started.control.as_ref(), &paths);
+    let app = build(Launch { config: Some(started.config), route, hash, device_security: Default::default() }, started.control.as_ref(), &paths);
     let _tray = services::tray(app.handle());
     *CONTROL.lock().unwrap_or_else(|e| e.into_inner()) = started.control;
     // Rune ends the process right after the quit hooks, so the server stops in its last step.
     rune::fast_exit(stop_server);
     app.run();
     stop_server();
+}
+
+/// The window's, taskbar's and Dock's icon. On Windows it is the exe's icon resource, which
+/// `build.rs` embeds as id 1; a bare macOS binary has no bundle icon, so it gets the PNG.
+fn set_app_icon() {
+    #[cfg(target_os = "windows")]
+    rune::set_app_icon_resource(1);
+    #[cfg(target_os = "macos")]
+    if let Err(e) = rune::set_app_icon(include_bytes!("../../../../../src-tauri/icons/icon.png").as_slice()) {
+        log::warn!("[startup] no app icon: {e}");
+    }
 }
 
 static CONTROL: Mutex<Option<Control>> = Mutex::new(None);
@@ -119,6 +135,7 @@ fn build(launch: Launch, control: Option<&Control>, paths: &Paths) -> rune::App<
     window::track(&paths.window_file());
     troupe_app::set_notifier(services::notify_notice);
     troupe_app::set_explorer_openers(troupe_app::ExplorerOpeners { open_external: services::open_external, reveal: services::reveal_path });
+    troupe_app::install_remote_hosts_dir(&paths.launcher_dir);
     let mut spec = troupe_app::spec(launch);
     spec.size = window::DEFAULT_SIZE;
     spec.min_size = Some(window::MIN_SIZE);

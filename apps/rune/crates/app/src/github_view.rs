@@ -411,7 +411,7 @@ fn filters(s: &State, t: &'static Tokens, cwd: &str, filter: &ListFilter, refres
 /// The active label filters as removable chips, and Clear all.
 fn active_labels(s: &State, t: &'static Tokens, cwd: &str, filter: &ListFilter) -> El {
     let colors = s.github.cache.meta(cwd, filter.repo).and_then(|m| m.data.as_ref()).map(|m| m.labels.clone()).unwrap_or_default();
-    let mut group = row().key("github-active-labels").role("group").label("Active label filters").w_full().gap(6.0).items_center().wrap();
+    let mut group = row().key("github-active-labels").role("group").label("Active label filters").w_full().gap(6.0).items_center().flex_wrap();
     let prefix = match filter.label_mode {
         LabelMode::Any => None,
         LabelMode::All => Some("All of"),
@@ -700,7 +700,7 @@ fn create_form(s: &State, t: &'static Tokens, touch: bool) -> El {
     let Some((name, color, description)) = &picker.create else { return el() };
     let field_h = if touch { 44.0 } else { 32.0 };
     let caption = |line: &str| text(line.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground);
-    let mut swatches = row().gap(8.0).wrap();
+    let mut swatches = row().gap(8.0).flex_wrap();
     for swatch in LABEL_SWATCHES {
         let ink = ui::github::label_colors(swatch, c.popover).map_or(c.muted_foreground, |(ink, _, _)| ink);
         let mut b = row()

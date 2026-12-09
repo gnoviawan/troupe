@@ -6,6 +6,7 @@
 //! The list lives at `projects/<id>/command-history` in this device's store, which the React
 //! client writes as its command editor submits (R8 brings that editor here).
 
+use ui::overlay::ModalSurface;
 use std::collections::BTreeMap;
 
 use model::workspace::{Query, Reply, Tab};
@@ -269,7 +270,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
         .radius(4.0)
         .fill(c.background)
         .border(1.0, c.border)
-        .focus_ring(1.0, 0.0, c.focus_ring)
+        .focus_within_ring(1.0, -1.0, c.focus_ring)
         .autofocus()
         .on_submit(|s: &mut State, _tx: &mut rune::Tx| s.history_key(None))
         .on_input_key(|s: &mut State, key: &rune::KeyEvent, _tx: &mut rune::Tx| {
@@ -386,7 +387,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
         .child(col().w_full().padding(8.0).border_sides([0.0, 0.0, 1.0, 0.0], c.border).child(field))
         .child(body)
         .child(footer.child(clear))
-        .modal(true, |s: &mut State| s.close(KEY));
+        .modal_surface(true, |s: &mut State| s.close(KEY));
     layer.push(
         el().key("command-history-scrim").absolute(0.0, 0.0).w_full().h_full().fill(c.overlay.alpha(0.4)).backdrop_blur(4.0).a11y_hidden(),
     );

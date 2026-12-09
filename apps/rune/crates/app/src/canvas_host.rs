@@ -445,7 +445,8 @@ impl State {
             }
         }
 
-        let next_due_ms = self.canvases.tick(now_ms);
+        changed |= self.drain_canvas_mentions(now_ms);
+        let next_due_ms = [self.canvases.tick(now_ms), self.canvas_mention_due()].into_iter().flatten().reduce(f64::min);
         changed |= self.run_canvas_effects();
         let next_wake = next_due_ms.map(|due| self.now + ((due - now_ms).max(0.0) / 1000.0));
         (changed, next_wake)

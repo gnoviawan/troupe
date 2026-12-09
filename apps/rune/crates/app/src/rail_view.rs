@@ -78,6 +78,7 @@ pub fn body(
                 !has_project,
             )
             .key("rail-automations")
+            .label("Open automations")
             .on_press(|s: &mut State| s.open_automations()),
         );
 
@@ -145,13 +146,19 @@ pub fn body(
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .child(nav)
-        .child(el().h(22.0));
+        .child(nav);
     crate::worktree_switcher::layer(s, t, collapsed, layer);
     crate::rail_peek_view::layer(s, t, layer);
     if collapsed {
-        body = body.child(projects);
+        // The Projects header becomes `RailSectionDivider`, whose 12 px top pad stands in for
+        // 12 of the 22 px over the expanded header, so the project rows keep their y.
+        body = body
+            .child(el().h(10.0))
+            .child(shell::section_divider(t))
+            .child(el().h(2.0))
+            .child(projects);
     } else {
+        body = body.child(el().h(22.0));
         let add = shell::rail_button(
             t,
             &i::PLUS,
@@ -232,12 +239,14 @@ pub fn body(
         .on_press(|s: &mut State| s.overlays.open(keys::MENU)),
     ];
     let footer = if collapsed {
+        // `flex-col-reverse` (`RailFooter`): Settings sits in the bottom corner, the shortcuts
+        // menu on top.
         col()
             .w_full()
             .items_center()
             .gap(6.0)
             .pb(10.0)
-            .children(footer_items)
+            .children(footer_items.into_iter().rev())
     } else {
         row()
             .w_full()
@@ -493,7 +502,8 @@ fn chats_toggle(t: &'static Tokens, project: &Project, lead: El, open: bool, hov
         .child(
             icon(glyph("ChevronRight"), 14.0)
                 .color(c.muted_foreground)
-                .rotate(if open { std::f32::consts::FRAC_PI_2 } else { 0.0 })
+                .key(format!("project-chats-chevron-{}", project.id))
+                .icon_rotation(if open { std::f32::consts::FRAC_PI_2 } else { 0.0 })
                 .a11y_hidden(),
         )
         .on_press(move |s: &mut State| s.toggle_project_chats(&id));
@@ -678,11 +688,29 @@ fn chat_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, peek: bool) 
             .child(more.absolute(0.0, -2.0))
     };
     // The stack's cutouts take the row's surface: the keycap, the hover wash, or the rail.
-    let surface = if open || hovered { c.row_hover_solid } else { c.background };
-    // The open chat sits on the keycap surface (`RailChatRow` `open`); in the peek, the chat
-    // whose rail icon the pointer is on takes the hover fill too.
+    // An open chat's cutouts take its keycap (`CUTOUT_CLASS`). The peek sits on the popover
+    // (`RAIL_HOVER_PANEL_GROUND_CLASS`), so its ground and flattened wash are popover-based.
+    let surface = match (peek, open, hovered) {
+        (false, true, _) => c.rail_keycap_fill,
+        (true, true, _) => c.keycap_fill,
+        (false, false, true) => c.rail_row_hover_solid,
+        (false, false, false) => c.rail_ground,
+        (true, false, true) => peek_row_hover_solid(t),
+        (true, false, false) => c.popover,
+    };
+    // The open chat sits on the keycap (`RailChatRow` `open`): the Rail keycap on the Rail,
+    // the plain one in the peek. In the peek, the chat whose rail icon the pointer is on takes
+    // the hover fill too.
+    let (keycap_fill, keycap_shadow) =
+        if peek { (c.keycap_fill, &t.shadows.keycap_shadow) } else { (c.rail_keycap_fill, &t.shadows.rail_keycap_shadow) };
     let e = row()
-        .fill(if open || (peek && hovered) { c.row_hover } else { rune::Color::TRANSPARENT })
+        .fill(if open {
+            keycap_fill
+        } else if peek && hovered {
+            c.row_hover
+        } else {
+            rune::Color::TRANSPARENT
+        })
         .key(format!("rail-{}chat-{}", if peek { "peek-" } else { "" }, chat.session_id))
         .role("button")
         .label(crate::rail_live_view::chat_label(chat, &facts))
@@ -694,17 +722,20 @@ fn chat_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, peek: bool) 
         .gap(8.0)
         .items_center()
         .radius(8.0)
-        .hover(c.row_hover)
+        .hover(if open { keycap_fill } else { c.row_hover })
         // Focusable, so Shift+F10 and the Menu key open its menu.
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
         .child(crate::rail_live_view::chat_icon(s, t, chat, surface, 12.0, false))
         .child(
+            // `fade-end` (`menus.md`): a long title fades over its last 24 px instead of
+            // ending in "…", so two similar titles stay readable.
             text(chat.label().to_owned())
+                .key("rail-chat-title")
                 .font(sans(12.0, 400.0, 16.0))
                 .color(c.secondary_foreground)
                 .single_line()
-                .truncate()
+                .truncate_fade_width(2.0)
                 .min_w(0.0)
                 .grow(1.0),
         )
@@ -726,8 +757,17 @@ fn chat_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, peek: bool) 
         .on_secondary_press(move |s: &mut State, at: PointerPress, _tx: &mut Tx| {
             s.open_chat_menu(&menu_id, at)
         });
+    let e = if open { ui::paint::shadows(e, keycap_shadow) } else { e };
     let e = crate::rail_drag::draggable(s, chat, peek, e);
     crate::rail_live_view::with_tooltip(e, chat, &facts)
+}
+
+/// The peek's `--rail-row-hover-solid` (`RAIL_HOVER_PANEL_GROUND_CLASS`): the row wash flattened
+/// on the popover, mixed in OKLab like CSS `color-mix(in oklab, …)`.
+fn peek_row_hover_solid(t: &Tokens) -> rune::Color {
+    let (base, ink) = (t.colors.popover.to_oklab(), t.colors.foreground.to_oklab());
+    let k = t.numbers.row_hover_strength;
+    rune::Color::from_oklab(std::array::from_fn(|i| base[i] + (ink[i] - base[i]) * k))
 }
 
 #[cfg(test)]

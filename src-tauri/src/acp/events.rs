@@ -145,6 +145,9 @@ pub const EVENT_MODELS_UPDATE: &str = "acp:models_update";
 pub const EVENT_CONFIG_OPTIONS_UPDATE: &str = "acp:config_options_update";
 /// Event name: the agent requested a permission decision from the user.
 pub const EVENT_PERMISSION_REQUEST: &str = "acp:permission_request";
+/// Event name: a pending permission request was resolved (by a UI client or a
+/// connected MCP client), so every subscribed surface drops its approval card.
+pub const EVENT_PERMISSION_RESOLVED: &str = "acp:permission_resolved";
 /// Event name: an agent asked a structured question (issue #411).
 ///
 /// The renderer shows a morphing `AskUserQuestion` panel (choice cards,
@@ -449,6 +452,20 @@ pub struct PermissionRequestEvent {
     /// so a late registration cannot outlive its `prompt_complete`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub turn_id: Option<String>,
+}
+
+/// `acp:permission_resolved`
+///
+/// Emitted once a pending permission request is answered (from a UI client or
+/// Troupe MCP) so every subscribed surface clears its approval card live.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionResolvedEvent {
+    pub agent_id: AgentId,
+    pub session_id: SessionId,
+    pub request_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub answered_by: Option<String>,
 }
 
 /// `acp:question_request` (issue #411)

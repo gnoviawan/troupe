@@ -154,6 +154,26 @@ const PHONE_OVERLAYS: Surface[] = [
     [MORE, TERMINAL, step('d-sheet', [click(label('Terminal actions'))], see('Terminal 1'))]
   ),
   phone(
+    'drawer-editors',
+    'rail',
+    'Drawer Editors section',
+    // MobileDrawerSectionList is no overlay mount site: the drawer-home e2e journey covers this section.
+    { journey: 'tests/e2e/mobile-drawer-home.spec.ts' },
+    [
+      step(
+        'b-editors',
+        [openDrawer, click(label('Editors'))],
+        see('No open editors', 'Browse files')
+      ),
+      step('c-files', [click(txt('Browse files')), wait(1000)], see('notes.txt')),
+      step(
+        'd-open',
+        [click(label('Open notes.txt')), wait(1500), openDrawer],
+        see('notes.txt', 'Browse files')
+      )
+    ]
+  ),
+  phone(
     'git-sheet',
     'git',
     'Git changes sheet',

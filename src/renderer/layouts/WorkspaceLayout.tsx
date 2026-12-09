@@ -2,6 +2,7 @@ import type { ShellInfo } from '@shared/types/ipc.types'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { CanvasMountLayer } from '@/components/canvas/CanvasMountLayer'
+import { DevicePendingScreen } from '@/components/DevicePendingScreen'
 import { Onboarding } from '@/components/onboarding/Onboarding'
 import { useOnboardingGate } from '@/components/onboarding/onboarding-gate'
 import { ShellFrame } from '@/components/shell/ShellFrame'
@@ -44,6 +45,7 @@ import {
   useProjects,
   useProjectsLoaded
 } from '@/stores/project-store'
+import { leaveSshWorkspaceIfOpen } from '@/stores/ssh-store'
 import { useTerminals } from '@/stores/terminal-store'
 import { useActiveTab, useWorkspaceStore } from '@/stores/workspace-store'
 
@@ -113,9 +115,9 @@ export default function WorkspaceLayout(): React.JSX.Element {
   const handleSelectProject = useCallback(
     (id: string) => {
       selectProject(id)
-      ssh.selectSSHProfile(null) // Leave the SSH workspace when switching to a project
+      leaveSshWorkspaceIfOpen() // Leave the SSH workspace when switching to a project
     },
-    [selectProject, ssh.selectSSHProfile]
+    [selectProject]
   )
   const activeTab = useActiveTab()
   const isAgentLauncherOpen = useWorkspaceStore((s) => s.agentLauncherPaneId !== null)
@@ -208,6 +210,9 @@ export default function WorkspaceLayout(): React.JSX.Element {
 
   // Show loading state while projects are loading.
   if (!isLoaded) {
+    if (webAuthGate.status === 'waiting' || webAuthGate.status === 'rejected') {
+      return <DevicePendingScreen />
+    }
     // #854: a token-gated server refusing our (absent/rotated) token shows
     // the token-entry screen INSTEAD of the Loading state — the missing UX
     // that made the web client hang forever on an installed PWA.
@@ -277,10 +282,14 @@ export default function WorkspaceLayout(): React.JSX.Element {
   // fresh iframe under a session the store still calls ready would show an
   // empty document that autosave could write over the file. Sits BEFORE the
   // mobile branch so web/PWA users get the same re-surface.
-  if (webAuthGate.status === 'unauthorized') {
+  if (
+    webAuthGate.status === 'unauthorized' ||
+    webAuthGate.status === 'waiting' ||
+    webAuthGate.status === 'rejected'
+  ) {
     return (
       <>
-        <WebTokenGateScreen />
+        {webAuthGate.status === 'unauthorized' ? <WebTokenGateScreen /> : <DevicePendingScreen />}
         <CanvasMountLayer key="canvas-mount-layer" />
       </>
     )

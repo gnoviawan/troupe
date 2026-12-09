@@ -181,7 +181,7 @@ brew install --cask termul
 curl -fsSL https://raw.githubusercontent.com/gnoviawan/troupe/main/scripts/install.sh | bash
 ```
 
-Windows users should install the `.exe` or `.msi` from [GitHub Releases](https://github.com/gnoviawan/troupe/releases). Manual DMG downloads in a browser may still hit Gatekeeper, so macOS users should prefer Homebrew or curl.
+Windows users should install the `.exe` or `.msi` from [GitHub Releases](https://github.com/gnoviawan/troupe/releases). macOS builds require macOS 13.3 (Ventura) or later (named browser-automation profiles require macOS 14+); manual DMG downloads in a browser may still hit Gatekeeper, so macOS users should prefer Homebrew or curl.
 
 ## 🚀 Getting Started
 
@@ -204,6 +204,8 @@ Windows users should install the `.exe` or `.msi` from [GitHub Releases](https:/
 
 <details>
 <summary>macOS</summary>
+
+- macOS 13.3 (Ventura) or later (macOS 14+ for named browser-automation profiles)
 
 ```bash
 xcode-select --install

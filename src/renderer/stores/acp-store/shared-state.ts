@@ -989,7 +989,7 @@ export function ensureLiveAgent(
       source: 'acp-store.ensureLiveAgent',
       message: outdatedSpawn
         ? `Not joining the running spawn for ${reuseKey}: it started with an outdated launch`
-        : `Not joining the running spawn for ${reuseKey}: a ${spawnHolder(running?.holders ?? [])} holds it, so this ${options.holder} gets its own process`
+        : `Not joining the running spawn for ${reuseKey}: a ${spawnHolder(running?.holders ?? [])} holds it, so this ${options.holder ?? 'caller'} gets its own process`
     })
   }
 

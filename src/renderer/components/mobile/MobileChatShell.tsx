@@ -32,6 +32,7 @@ import { useOverlayRegistration } from '@/stores/overlay-stack-store'
 import { useActiveProject, useProjectStore } from '@/stores/project-store'
 import { useQuickChatOpen, useQuickChatSessionId } from '@/stores/quick-chat-store'
 import { useShellAnnouncerStore } from '@/stores/shell-announcer-store'
+import { leaveSshWorkspaceIfOpen } from '@/stores/ssh-store'
 import { useTerminalStore } from '@/stores/terminal-store'
 import { getAllLeafPanes, useWorkspaceStore } from '@/stores/workspace-store'
 import { MobileFileExplorer } from './MobileFileExplorer'
@@ -103,7 +104,7 @@ interface MobileChatShellProps {
    * discard unsaved changes. Returns `true` only when it opened the dirty-file
    * confirm.
    */
-  onCloseEditorTab?: (filePath: string) => boolean
+  onCloseEditorTab?: (filePath: string, paneId?: string) => boolean
 }
 
 /**
@@ -340,6 +341,9 @@ export function MobileChatShell({
   const automationsProjectId = activeProject?.id
   const openAutomations = automationsProjectId
     ? (): void => {
+        // The SSH workspace owns the main area while open; leave it so the
+        // Automations tab lands in the mounted project tree.
+        leaveSshWorkspaceIfOpen()
         useWorkspaceStore.getState().addAutomationsTab(automationsProjectId)
         returnToWorkspace()
       }
@@ -364,7 +368,10 @@ export function MobileChatShell({
   const closeActiveOtherTab =
     activeTab && activeTab.type !== 'agent-chat' && activeTab.type !== 'terminal'
       ? (): void => {
-          if (!closePaneTab(activeTab)) return
+          const state = useWorkspaceStore.getState()
+          const leaves = getAllLeafPanes(state.root)
+          const pane = leaves.find((p) => p.id === state.activePaneId) ?? leaves[0]
+          if (!closePaneTab(activeTab, pane?.id)) return
           const restoreFocus = holdSheetReturnTargets('header-more-sheet')
           skipMoreSheetFocusRef.current = true
           cancelHandoffFocusRef.current?.()

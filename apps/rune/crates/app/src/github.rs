@@ -97,6 +97,8 @@ pub struct ItemUi {
     pub all_checks: bool,
     /// Actions jobs whose log tail is open.
     pub logs: HashSet<u64>,
+    /// Head-branch Copy shows Check until this time (seconds).
+    pub branch_copied_until: Option<f64>,
     /// When the item and its pending checks were last read (seconds).
     read: Option<f64>,
     checks_read: Option<f64>,
@@ -584,6 +586,28 @@ impl State {
 
     pub fn github_item_ui(&mut self, at: &ItemRef) -> &mut ItemUi {
         self.github.items.entry(github::item_key(&at.cwd, at.repo, at.number)).or_default()
+    }
+
+    /// `BranchRef`: the head branch name on the clipboard. The button reads Copied for 1.5 s.
+    pub(crate) fn github_copy_branch(&mut self, at: &ItemRef, name: &str, tx: &mut rune::Tx) {
+        tx.copy(name.to_owned());
+        self.github_item_ui(at).branch_copied_until = Some(self.now + 1.5);
+        tx.wake_after(std::time::Duration::from_secs_f64(1.5));
+        log::info!("[github] copied the pull request branch name");
+    }
+
+    /// Drop branch-name Copy ticks whose 1.5 seconds are up, so the wake at that deadline
+    /// turns the button back to Copy.
+    pub(crate) fn github_branch_copy_tick(&mut self) -> bool {
+        let now = self.now;
+        let mut changed = false;
+        for item in self.github.items.values_mut() {
+            if item.branch_copied_until.is_some_and(|until| until <= now) {
+                item.branch_copied_until = None;
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// The merge confirm's Confirm, or an auto-merge button: the action runs on GitHub.

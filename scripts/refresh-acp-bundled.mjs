@@ -1,15 +1,19 @@
 #!/usr/bin/env bun
 // Refreshes Troupe's offline ACP fallbacks from their live sources:
-//   agents.json + manifest.json + <id>.svg  from the official ACP registry
-//   troupe.json                             from Troupe's registry overlay
+//   agents.json + manifest.json + <id>.svg        from the official ACP registry
+//   troupe.json                                   from Troupe's registry overlay
+//   apps/rune/crates/ui/src/agent_icon/data.rs    from manifest.json (Rune icon table)
 // `--check` writes nothing, prints what is stale, and exits 1 when anything is.
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 const UPSTREAM_URL = 'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json'
 const OVERLAY_URL = 'https://gnoviawan.github.io/troupe-acp-registry/v1/troupe.json'
-const ACP_DIR = join(import.meta.dir, '..', 'src', 'renderer', 'assets', 'agent-icons', 'acp')
-const ALIASES = join(import.meta.dir, '..', 'src', 'shared', 'acp-agent-aliases.json')
+const ROOT = join(import.meta.dir, '..')
+const ACP_DIR = join(ROOT, 'src', 'renderer', 'assets', 'agent-icons', 'acp')
+const ALIASES = join(ROOT, 'src', 'shared', 'acp-agent-aliases.json')
+const RUNE_ICON_DATA = join(ROOT, 'apps', 'rune', 'crates', 'ui', 'src', 'agent_icon', 'data.rs')
+const RUNE_ICON_PREFIX = '../../../../../../src/renderer/assets/agent-icons/acp/'
 const SAFE_ID = /^[A-Za-z0-9._-]{1,128}$/
 const MAX_SVG_BYTES = 64 * 1024
 
@@ -30,6 +34,25 @@ function biomeFormat(path, content) {
 }
 
 const json = (value) => `${JSON.stringify(value, null, 2)}\n`
+const rustString = (value) => `"${value.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`
+
+function renderRuneIconData(entries) {
+  const rows = entries.map(
+    ({ id, name, file }) =>
+      `    (${rustString(id)}, ${rustString(name)}, include_str!(${rustString(`${RUNE_ICON_PREFIX}${file}`)})),`
+  )
+  return [
+    '//! The bundled ACP icon catalog (`src/renderer/assets/agent-icons/acp`).',
+    '',
+    '/// `(registry id, display name, svg)`.',
+    'pub const BUNDLED: &[(&str, &str, &str)] = &[',
+    ...rows,
+    '];',
+    '',
+    `pub const TROUPE_OVERLAY: &str = include_str!(${rustString(`${RUNE_ICON_PREFIX}troupe.json`)});`,
+    ''
+  ].join('\n')
+}
 
 async function readText(path) {
   return readFile(path, 'utf8').catch(() => null)
@@ -74,17 +97,18 @@ manifest.sort((a, b) => a.id.localeCompare(b.id))
 const overlay = await (await fetchOk(OVERLAY_URL)).text()
 
 const outputs = [
-  [join(ACP_DIR, 'agents.json'), json(agents)],
-  [manifestPath, json(manifest)],
-  [join(ACP_DIR, 'troupe.json'), overlay.endsWith('\n') ? overlay : `${overlay}\n`],
-  ...newIcons.map(({ file, svg }) => [join(ACP_DIR, file), svg])
+  ['agents.json', join(ACP_DIR, 'agents.json'), json(agents)],
+  ['manifest.json', manifestPath, json(manifest)],
+  ['troupe.json', join(ACP_DIR, 'troupe.json'), overlay.endsWith('\n') ? overlay : `${overlay}\n`],
+  ['apps/rune/crates/ui/src/agent_icon/data.rs', RUNE_ICON_DATA, renderRuneIconData(manifest)],
+  ...newIcons.map(({ file, svg }) => [file, join(ACP_DIR, file), svg])
 ]
 
 const stale = []
-for (const [path, raw] of outputs) {
+for (const [label, path, raw] of outputs) {
   const content = path.endsWith('.json') ? biomeFormat(path, raw) : raw
   if ((await readText(path)) === content) continue
-  stale.push(path.slice(ACP_DIR.length + 1))
+  stale.push(label)
   if (!check) await writeFile(path, content)
 }
 

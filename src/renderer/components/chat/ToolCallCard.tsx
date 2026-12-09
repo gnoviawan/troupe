@@ -1,6 +1,7 @@
 import { motion, useReducedMotion } from 'framer-motion'
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
+import { ConnectorLogo, connectorBrand } from '@/components/chat/composer/connector-logos'
 import {
   AlertCircle,
   Bot,
@@ -25,6 +26,7 @@ import { CollapseExpandMotion } from '@/components/ui/collapse-expand-motion'
 import { IconActionButton } from '@/components/ui/icon-action-button'
 import { ShimmerText } from '@/components/ui/shimmer-text'
 import { Spinner } from '@/components/ui/spinner'
+import { useMcpServerIcons } from '@/hooks/use-mcp-server-icons'
 import type { ContentBlock, DiffContent, ToolCall, ToolCallContent } from '@/lib/acp-api'
 import { resolveDiffLanguage } from '@/lib/diff-highlight'
 import { type FilePathResolutionContext, openFilePathFromTerminal } from '@/lib/file-path-links'
@@ -45,6 +47,8 @@ import {
   type ToolIconName,
   toolIconName
 } from './tool-call-format'
+import { humanToolTitle } from './tool-call-names'
+import { askUserAnswer, askUserAnswerLine } from './tool-call-results'
 import {
   describeToolCall,
   firstString,
@@ -229,6 +233,12 @@ function ToolCallCardComponent({
 }: ToolCallCardProps): React.JSX.Element {
   const reduced = useReducedMotion() ?? false
   const Icon = ICONS[toolIconName(toolCall)]
+  const icons = useMcpServerIcons()
+  const mcpServer = humanToolTitle(toolCall, false)
+  const mcpDetail = mcpServer?.icon === 'mcp' ? mcpServer.detail : null
+  const mcpBrand = mcpDetail ? connectorBrand(mcpDetail) : null
+  const mcpSrc = mcpDetail && !mcpBrand ? icons.byName(mcpDetail) : undefined
+  const [brokenMcpSrc, setBrokenMcpSrc] = useState<string | null>(null)
   const content = toolCall.content ?? []
   const hasContent = content.length > 0
   const hasDiff = content.some((item) => item.type === 'diff')
@@ -290,6 +300,9 @@ function ToolCallCardComponent({
   const language = readLanguage(toolCall)
   const jsonResults = prettyPrintsJson(toolCall)
   const label = `${verb} ${primary}`.trim()
+  // An answered `ask_user` keeps what the user chose under its question.
+  const answer = askUserAnswer(toolCall)
+  const answerLine = askUserAnswerLine(answer)
 
   const openFilePath = filePathContext ? toolCallFilePath(toolCall) : undefined
   const openFileAt = useCallback(
@@ -354,10 +367,25 @@ function ToolCallCardComponent({
     </>
   ) : (
     <>
-      <Icon
-        size={13}
-        className={cn('shrink-0', failed ? 'text-destructive' : 'text-muted-foreground')}
-      />
+      {mcpBrand ? (
+        <ConnectorLogo brand={mcpBrand} size={13} />
+      ) : mcpSrc && brokenMcpSrc !== mcpSrc ? (
+        <img
+          src={mcpSrc}
+          alt=""
+          width={13}
+          height={13}
+          draggable={false}
+          data-mcp-icon={mcpDetail ?? ''}
+          onError={() => setBrokenMcpSrc(mcpSrc)}
+          className="size-[13px] shrink-0 rounded-sm object-contain"
+        />
+      ) : (
+        <Icon
+          size={13}
+          className={cn('shrink-0', failed ? 'text-destructive' : 'text-muted-foreground')}
+        />
+      )}
       <span className="min-w-0 flex-1 truncate" title={label}>
         {running ? (
           <ShimmerText text={`${label}…`} className="block truncate" />
@@ -458,6 +486,23 @@ function ToolCallCardComponent({
               </IconActionButton>
             ) : null}
           </div>
+          {answerLine !== null && (
+            <div
+              data-testid="ask-user-answer"
+              className="ml-4 border-l border-border/50 px-2 pb-1.5 text-xs"
+            >
+              {answer?.cancelled ? (
+                <span className="text-muted-foreground">{answerLine}</span>
+              ) : (
+                <>
+                  <span className="text-muted-foreground">Answered </span>
+                  <span className="whitespace-pre-wrap break-words font-medium text-foreground">
+                    {answerLine}
+                  </span>
+                </>
+              )}
+            </div>
+          )}
           {hasDetail && (
             <CollapseExpandMotion open={open} motion="chat">
               <div className="ml-4 flex flex-col gap-1.5 border-l border-border/50 px-2 pb-2 pt-1.5">

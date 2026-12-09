@@ -42,7 +42,7 @@ fn view(s: &S, _cx: &mut Cx<S>) -> El {
             acp::step(&mut s.acp, e, &mut acp::Env { now: 0.0, ids: &mut NoIds, server_history: true });
         },
         stop_subagent: |_: &mut S, _, _| {},
-        open_file: |_: &mut S, _, _| {},
+        open_file: |_: &mut S, _, _, _| {},
         agent_glyph: |_, t, agent_id, _, name, size| {
             crate::agent_icon::fallback_view_or_bot(t, crate::agent_icon::AgentIconInput { agent_id: Some(agent_id), name, ..crate::agent_icon::AgentIconInput::default() }, size)
         },
@@ -345,4 +345,85 @@ fn a_selection_inside_one_code_block_keeps_its_language() {
     assert_eq!(crate::markdown::code_language(["a/code-0~ts/x", "a/code-1~ts/y"]), None, "two blocks");
     assert_eq!(crate::markdown::code_language(["a/code-0~ts/x", "a/p/#1"]), None, "prose too");
     assert_eq!(crate::markdown::code_language(["a/code-2~/x"]), Some(String::new()), "a block with no language");
+}
+
+/// The latest button's accessible name, while it shows.
+fn latest_label(rt: &Runtime<S>) -> Option<String> {
+    rt.elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.label.as_deref().is_some_and(|l| l.starts_with("Scroll to latest")))
+        .and_then(|e| e.label.clone())
+}
+
+fn badge_text(rt: &Runtime<S>) -> Option<String> {
+    rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("chat-latest-count-c1")).and_then(|e| e.text.clone())
+}
+
+/// `n` more turns arrive at the end of the chat.
+fn arrive(rt: &mut Runtime<S>, from: usize, n: usize) {
+    rt.update_if(move |s, _| {
+        let list = s.acp.messages.get_mut("c1").expect("messages");
+        for k in from..from + n * 2 {
+            let role = if k % 2 == 0 { "user" } else { "agent" };
+            list.push(
+                serde_json::from_value(json!({
+                    "id": format!("m{k}"), "role": role, "streaming": false, "timestamp": k as f64 * 1000.0, "seq": k as f64,
+                    "blocks": [{ "type": "text", "text": format!("Message {k}, a line of prose long enough to read.") }],
+                }))
+                .unwrap(),
+            );
+        }
+        true
+    });
+    settle(rt);
+}
+
+#[test]
+fn scroll_to_latest_counts_the_rows_that_arrived_while_scrolled_up() {
+    let mut rt = chat(30);
+    // Rows arriving at the end are seen: no count once the reader leaves.
+    arrive(&mut rt, 60, 2);
+    for _ in 0..5 {
+        rt.wheel(400.0, 300.0, 300.0);
+        rt.frame(1.0 / 60.0);
+    }
+    settle(&mut rt);
+    assert_eq!(latest_label(&rt).as_deref(), Some("Scroll to latest"), "nothing new yet");
+    assert_eq!(badge_text(&rt), None);
+
+    arrive(&mut rt, 64, 2);
+    let label = latest_label(&rt).expect("the button shows");
+    let new: usize = label.trim_start_matches("Scroll to latest (").trim_end_matches(" new)").parse().expect("a count");
+    assert!(new >= 2, "two turns' rows are new: {label}");
+    assert_eq!(badge_text(&rt), Some(new.to_string()), "the badge shows the count");
+
+    // Back at the end, everything is seen; leaving again starts from zero.
+    let (x, y) = latest_button_any(&rt);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+    assert_eq!(rt.scroll_at_bottom("chat-scroll-c1"), Some(true));
+    for _ in 0..5 {
+        rt.wheel(400.0, 300.0, 300.0);
+        rt.frame(1.0 / 60.0);
+    }
+    settle(&mut rt);
+    assert_eq!(latest_label(&rt).as_deref(), Some("Scroll to latest"), "the count resets at the end");
+}
+
+fn latest_button_any(rt: &Runtime<S>) -> (f32, f32) {
+    rt.elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.label.as_deref().is_some_and(|l| l.starts_with("Scroll to latest")))
+        .map(|e| (e.rect[0] + e.rect[2] / 2.0, e.rect[1] + e.rect[3] / 2.0))
+        .expect("the button")
+}
+
+#[test]
+fn the_count_caps_at_99_plus() {
+    assert_eq!(super::latest::badge(5), "5");
+    assert_eq!(super::latest::badge(99), "99");
+    assert_eq!(super::latest::badge(100), "99+");
+    assert_eq!(super::latest::label(0), "Scroll to latest");
+    assert_eq!(super::latest::label(3), "Scroll to latest (3 new)");
 }

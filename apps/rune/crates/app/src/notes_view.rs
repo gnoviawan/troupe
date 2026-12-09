@@ -126,7 +126,7 @@ fn note_card(s: &State, t: &'static Tokens, chat: &str, note: &ThreadNote, phone
             .radius(8.0)
             .fill(c.card)
             .border(1.0, c.field_border)
-            .focus_ring(1.0, 0.0, c.focus_ring)
+            .focus_within_ring(1.0, -1.0, c.focus_ring)
             .on_edit(rune::edit_access(move |s: &mut State| s.chat.notes.edits.entry(edit_id.clone()).or_insert_with(|| rune::TextEdit::new(""))));
         let save_chat = edit_chat.clone();
         let save_id = id.clone();
@@ -309,7 +309,11 @@ fn note_markdown(t: &'static Tokens, chat: &str, id: &str, source: &str, phone: 
     let mut out = col().w_full().gap(4.0);
     for (n, segment) in model::note_markdown::note_segments(source).into_iter().enumerate() {
         out = out.child(match segment {
-            NoteSegment::Prose(md) => ui::markdown::prose::<State>(t, &format!("note-md-{id}-{n}"), &md, false, &Hooks::default()),
+            NoteSegment::Prose(md) => {
+                let mut hooks = Hooks::default();
+                crate::link_open::bind(&mut hooks);
+                ui::markdown::prose::<State>(t, &format!("note-md-{id}-{n}"), &md, false, &hooks)
+            },
             NoteSegment::Checklist(items) => col().w_full().children(items.into_iter().map(|item| check_row(t, chat, id, item, phone))),
         });
     }

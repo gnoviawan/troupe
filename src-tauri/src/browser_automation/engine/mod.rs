@@ -16,7 +16,6 @@ pub mod assets;
     allow(dead_code, reason = "the Chromium engine uses a subset of the CDP helpers")
 )]
 pub mod cdp;
-#[cfg(unix)]
 pub mod chromium;
 pub mod dialogs;
 pub mod events;

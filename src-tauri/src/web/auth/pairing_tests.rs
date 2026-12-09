@@ -34,6 +34,17 @@ fn host_principal() -> DevicePrincipal {
     }
 }
 
+fn local_peer() -> SocketAddr {
+    SocketAddr::from(([127, 0, 0, 1], 0))
+}
+
+fn default_flags() -> WriteFlags {
+    WriteFlags {
+        allow_remote_writes: false,
+        shared_live_writes_denied: false,
+    }
+}
+
 fn signed_payload(challenge: &Value, secret: &str, key: &TestKey, pairing: bool) -> Value {
     let text = transcript(
         challenge["hostId"].as_str().unwrap(),
@@ -132,11 +143,11 @@ fn same_key_recovery_rechecks_revocation() {
         .create_pairing(&host_principal(), Access::FullControl, 1_000, RemotePolicy::Unrestricted)
         .unwrap();
     let redemption = auth
-        .redeem_pairing(&grant.code, KEY, Some("Alice phone"), Some("ios"), "peer", 2_000, RemotePolicy::Unrestricted)
+        .redeem_pairing(&grant.code, KEY, Some("Alice phone"), Some("ios"), "peer", local_peer(), default_flags(), 2_000, RemotePolicy::Unrestricted)
         .unwrap();
     auth.revoke(&redemption.device.id).unwrap();
     assert_eq!(
-        auth.redeem_pairing(&grant.code, KEY, Some("Alice phone"), Some("ios"), "peer", 3_000, RemotePolicy::Unrestricted).unwrap_err(),
+        auth.redeem_pairing(&grant.code, KEY, Some("Alice phone"), Some("ios"), "peer", local_peer(), default_flags(), 3_000, RemotePolicy::Unrestricted).unwrap_err(),
         Error::Revoked
     );
 }
@@ -164,12 +175,12 @@ fn uncertain_save_outcome_recovers_same_credential_without_a_second_device() {
         .create_pairing(&host_principal(), Access::FullControl, 1_000, RemotePolicy::Unrestricted)
         .unwrap();
     let first = auth
-        .redeem_pairing(&grant.code, KEY, Some("Alice phone"), Some("ios"), "peer", 2_000, RemotePolicy::Unrestricted)
+        .redeem_pairing(&grant.code, KEY, Some("Alice phone"), Some("ios"), "peer", local_peer(), default_flags(), 2_000, RemotePolicy::Unrestricted)
         .unwrap();
     move_recovery_into_uncertain(&auth, &grant.code, &first, 122_000);
 
     let retry = auth
-        .redeem_pairing(&grant.code, KEY, Some("Alice phone"), Some("ios"), "peer", 3_000, RemotePolicy::Unrestricted)
+        .redeem_pairing(&grant.code, KEY, Some("Alice phone"), Some("ios"), "peer", local_peer(), default_flags(), 3_000, RemotePolicy::Unrestricted)
         .unwrap();
     assert!(retry.recovered);
     assert_eq!(retry.device.id, first.device.id);
@@ -186,7 +197,7 @@ fn uncertain_save_outcome_fails_closed_until_the_registry_matches() {
         .create_pairing(&host_principal(), Access::FullControl, 1_000, RemotePolicy::Unrestricted)
         .unwrap();
     let first = auth
-        .redeem_pairing(&grant.code, KEY, Some("Alice phone"), Some("ios"), "peer", 2_000, RemotePolicy::Unrestricted)
+        .redeem_pairing(&grant.code, KEY, Some("Alice phone"), Some("ios"), "peer", local_peer(), default_flags(), 2_000, RemotePolicy::Unrestricted)
         .unwrap();
     move_recovery_into_uncertain(&auth, &grant.code, &first, 122_000);
 
@@ -197,7 +208,7 @@ fn uncertain_save_outcome_fails_closed_until_the_registry_matches() {
     missing.devices.clear();
     missing.save(dir.path()).unwrap();
     assert_eq!(
-        auth.redeem_pairing(&grant.code, KEY, Some("Alice phone"), Some("ios"), "peer", 3_000, RemotePolicy::Unrestricted).unwrap_err(),
+        auth.redeem_pairing(&grant.code, KEY, Some("Alice phone"), Some("ios"), "peer", local_peer(), default_flags(), 3_000, RemotePolicy::Unrestricted).unwrap_err(),
         Error::Unavailable
     );
     assert!(DeviceRegistry::load(dir.path()).unwrap().devices.is_empty());
@@ -219,6 +230,8 @@ fn expired_code_is_refused_after_the_literal_ttl() {
             Some("Alice phone"),
             Some("ios"),
             "peer",
+            local_peer(),
+            default_flags(),
             121_001,
             RemotePolicy::Unrestricted,
         )
@@ -237,10 +250,10 @@ fn concurrent_redemption_creates_exactly_one_device() {
     let second = TestKey::new();
     let outcomes = std::thread::scope(|scope| {
         let one = scope.spawn(|| {
-            auth.redeem_pairing(&grant.code, &first.public, Some("One"), Some("ios"), "one", 2_000, RemotePolicy::Unrestricted)
+            auth.redeem_pairing(&grant.code, &first.public, Some("One"), Some("ios"), "one", local_peer(), default_flags(), 2_000, RemotePolicy::Unrestricted)
         });
         let two = scope.spawn(|| {
-            auth.redeem_pairing(&grant.code, &second.public, Some("Two"), Some("android"), "two", 2_000, RemotePolicy::Unrestricted)
+            auth.redeem_pairing(&grant.code, &second.public, Some("Two"), Some("android"), "two", local_peer(), default_flags(), 2_000, RemotePolicy::Unrestricted)
         });
         [one.join().unwrap(), two.join().unwrap()]
     });
@@ -259,7 +272,7 @@ fn approval_mode_creates_pending_device_with_six_digit_code() {
         .create_pairing(&host_principal(), Access::FullControl, 1_000, RemotePolicy::Unrestricted)
         .unwrap();
     let redemption = auth
-        .redeem_pairing(&grant.code, KEY, Some("Alice phone"), Some("ios"), "peer", 2_000, RemotePolicy::Unrestricted)
+        .redeem_pairing(&grant.code, KEY, Some("Alice phone"), Some("ios"), "peer", local_peer(), default_flags(), 2_000, RemotePolicy::Unrestricted)
         .unwrap();
     assert_eq!(redemption.device.approval, Approval::Pending);
     let code = redemption.approval_code.unwrap();
@@ -280,11 +293,11 @@ fn policy_off_refuses_and_view_only_caps_the_grant() {
         .unwrap();
     assert_eq!(grant.access, Access::ViewOnly);
     assert_eq!(
-        auth.redeem_pairing(&grant.code, KEY, Some("Alice phone"), Some("ios"), "peer", 2_000, RemotePolicy::Off).unwrap_err(),
+        auth.redeem_pairing(&grant.code, KEY, Some("Alice phone"), Some("ios"), "peer", local_peer(), default_flags(), 2_000, RemotePolicy::Off).unwrap_err(),
         Error::PolicyOff
     );
     let redemption = auth
-        .redeem_pairing(&grant.code, KEY, Some("Alice phone"), Some("ios"), "peer", 2_000, RemotePolicy::ViewOnly)
+        .redeem_pairing(&grant.code, KEY, Some("Alice phone"), Some("ios"), "peer", local_peer(), default_flags(), 2_000, RemotePolicy::ViewOnly)
         .unwrap();
     assert_eq!(redemption.device.access, Access::ViewOnly);
 }
@@ -298,24 +311,24 @@ fn device_field_limits_are_literal() {
         .unwrap();
     let long_name = "x".repeat(81);
     assert_eq!(
-        auth.redeem_pairing(&grant.code, KEY, Some(&long_name), Some("ios"), "peer", 2_000, RemotePolicy::Unrestricted).unwrap_err(),
+        auth.redeem_pairing(&grant.code, KEY, Some(&long_name), Some("ios"), "peer", local_peer(), default_flags(), 2_000, RemotePolicy::Unrestricted).unwrap_err(),
         Error::InvalidDeviceField
     );
     let long_platform = "x".repeat(41);
     assert_eq!(
-        auth.redeem_pairing(&grant.code, KEY, Some("Alice phone"), Some(&long_platform), "peer", 2_000, RemotePolicy::Unrestricted).unwrap_err(),
+        auth.redeem_pairing(&grant.code, KEY, Some("Alice phone"), Some(&long_platform), "peer", local_peer(), default_flags(), 2_000, RemotePolicy::Unrestricted).unwrap_err(),
         Error::InvalidDeviceField
     );
     assert_eq!(
-        auth.redeem_pairing(&grant.code, KEY, Some("Alice\u{202e} phone"), Some("ios"), "peer", 2_000, RemotePolicy::Unrestricted).unwrap_err(),
+        auth.redeem_pairing(&grant.code, KEY, Some("Alice\u{202e} phone"), Some("ios"), "peer", local_peer(), default_flags(), 2_000, RemotePolicy::Unrestricted).unwrap_err(),
         Error::InvalidDeviceField
     );
     assert_eq!(
-        auth.redeem_pairing(&grant.code, KEY, Some("Alice\u{200b}phone"), Some("ios"), "peer", 2_000, RemotePolicy::Unrestricted).unwrap_err(),
+        auth.redeem_pairing(&grant.code, KEY, Some("Alice\u{200b}phone"), Some("ios"), "peer", local_peer(), default_flags(), 2_000, RemotePolicy::Unrestricted).unwrap_err(),
         Error::InvalidDeviceField
     );
     assert_eq!(
-        auth.redeem_pairing(&grant.code, KEY, Some("Alice\u{00ad}phone"), Some("ios"), "peer", 2_000, RemotePolicy::Unrestricted).unwrap_err(),
+        auth.redeem_pairing(&grant.code, KEY, Some("Alice\u{00ad}phone"), Some("ios"), "peer", local_peer(), default_flags(), 2_000, RemotePolicy::Unrestricted).unwrap_err(),
         Error::InvalidDeviceField
     );
 }
@@ -328,12 +341,12 @@ fn redemption_attempt_limits_are_literal_per_peer_and_global() {
         .unwrap();
     for _ in 0..10 {
         assert_eq!(
-            auth.redeem_pairing("wrong-code", KEY, Some("Alice phone"), Some("ios"), "peer", 2_000, RemotePolicy::Unrestricted).unwrap_err(),
+            auth.redeem_pairing("wrong-code", KEY, Some("Alice phone"), Some("ios"), "peer", local_peer(), default_flags(), 2_000, RemotePolicy::Unrestricted).unwrap_err(),
             Error::InvalidCode
         );
     }
     assert_eq!(
-        auth.redeem_pairing("wrong-code", KEY, Some("Alice phone"), Some("ios"), "peer", 2_000, RemotePolicy::Unrestricted).unwrap_err(),
+        auth.redeem_pairing("wrong-code", KEY, Some("Alice phone"), Some("ios"), "peer", local_peer(), default_flags(), 2_000, RemotePolicy::Unrestricted).unwrap_err(),
         Error::RateLimited
     );
 
@@ -342,12 +355,12 @@ fn redemption_attempt_limits_are_literal_per_peer_and_global() {
     for attempt in 0..60 {
         let peer = format!("peer-{attempt}");
         assert_eq!(
-            auth.redeem_pairing("wrong-code", KEY, Some("Alice phone"), Some("ios"), &peer, 2_000, RemotePolicy::Unrestricted).unwrap_err(),
+            auth.redeem_pairing("wrong-code", KEY, Some("Alice phone"), Some("ios"), &peer, local_peer(), default_flags(), 2_000, RemotePolicy::Unrestricted).unwrap_err(),
             Error::InvalidCode
         );
     }
     assert_eq!(
-        auth.redeem_pairing("wrong-code", KEY, Some("Alice phone"), Some("ios"), "peer-60", 2_000, RemotePolicy::Unrestricted).unwrap_err(),
+        auth.redeem_pairing("wrong-code", KEY, Some("Alice phone"), Some("ios"), "peer-60", local_peer(), default_flags(), 2_000, RemotePolicy::Unrestricted).unwrap_err(),
         Error::RateLimited
     );
 }
@@ -369,6 +382,7 @@ fn pending_device_cap_is_literal() {
             public_spki: KEY.into(),
             credential_hash: "hash".into(),
             revoked: false,
+            approval_code_hash: None,
             origin: crate::web::auth::registry::DeviceOrigin::Paired,
         })
         .collect();
@@ -378,7 +392,53 @@ fn pending_device_cap_is_literal() {
         .create_pairing(&host_principal(), Access::FullControl, 1_000, RemotePolicy::Unrestricted)
         .unwrap();
     assert_eq!(
-        auth.redeem_pairing(&grant.code, KEY, Some("Alice phone"), Some("ios"), "peer", 2_000, RemotePolicy::Unrestricted).unwrap_err(),
+        auth.redeem_pairing(&grant.code, KEY, Some("Alice phone"), Some("ios"), "peer", local_peer(), default_flags(), 2_000, RemotePolicy::Unrestricted).unwrap_err(),
         Error::PendingLimit
     );
+}
+
+#[test]
+fn proxied_loopback_pairing_redemption_intersects_write_policy() {
+    use crate::web::capabilities::effective_peer;
+    for (header, allow_remote_writes, shared_live_writes_denied, granted, expected) in [
+        (Some("cf-connecting-ip"), false, false, Access::FullControl, Access::ViewOnly),
+        (Some("x-forwarded-for"), false, false, Access::FullControl, Access::ViewOnly),
+        (Some("cf-connecting-ip"), true, false, Access::FullControl, Access::FullControl),
+        (Some("cf-connecting-ip"), true, true, Access::FullControl, Access::ViewOnly),
+        (None, false, false, Access::FullControl, Access::FullControl),
+        (None, false, false, Access::ViewOnly, Access::ViewOnly),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+        let grant = auth
+            .create_pairing(&host_principal(), granted, 1_000, RemotePolicy::Unrestricted)
+            .unwrap();
+        let mut headers = axum::http::HeaderMap::new();
+        if let Some(name) = header {
+            headers.insert(name, "127.0.0.1".parse().unwrap());
+        }
+        let write_peer = effective_peer(SocketAddr::from(([127, 0, 0, 1], 4321)), &headers);
+        let flags = WriteFlags {
+            allow_remote_writes,
+            shared_live_writes_denied,
+        };
+        // Pass a loopback rate-limit identity to prove write_peer, not rate_peer, governs access.
+        let redemption = auth
+            .redeem_pairing(
+                &grant.code,
+                KEY,
+                Some("Alice phone"),
+                Some("ios"),
+                "127.0.0.1",
+                write_peer,
+                flags,
+                2_000,
+                RemotePolicy::Unrestricted,
+            )
+            .unwrap();
+        assert_eq!(redemption.device.access, expected);
+        let stored = DeviceRegistry::load(dir.path()).unwrap();
+        assert_eq!(stored.devices.len(), 1);
+        assert_eq!(stored.devices[0].access, expected);
+    }
 }

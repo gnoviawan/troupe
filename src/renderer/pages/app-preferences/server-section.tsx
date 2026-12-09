@@ -34,6 +34,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ServerQrPanel } from '@/components/ServerQrPanel'
 import { rowId } from '@/components/settings/row-id'
 import { SETTINGS_CARD_CLASS, SettingsGroup } from '@/components/settings/SettingsGroup'
+import { useSettingsSectionVisible } from '@/components/settings/SettingsLayout'
 import { SettingsNotice } from '@/components/settings/SettingsNotice'
 import { ServerSetupWizard } from '@/components/setup/ServerSetupWizard'
 import { Button } from '@/components/ui/button'
@@ -54,8 +55,8 @@ export function ServerSection(): React.JSX.Element | null {
 }
 
 function ServerSectionInner(): React.JSX.Element {
+  const sectionVisible = useSettingsSectionVisible()
   const [config, setConfig] = useState<ServerSetupAnswers | null>(null)
-  const [lanHost, setLanHost] = useState<string | undefined>(undefined)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
@@ -80,7 +81,6 @@ function ServerSectionInner(): React.JSX.Element {
         if (cancelled) return
         if (res.success) {
           setConfig(res.data.config)
-          setLanHost(res.data.lanHost)
           setLoading(false)
         } else {
           void logFrontendError({
@@ -132,11 +132,9 @@ function ServerSectionInner(): React.JSX.Element {
           </p>
           <div id={rowId('server-qr')} className={cn('scroll-mt-4 px-4 py-3', SETTINGS_CARD_CLASS)}>
             <ServerQrPanel
-              shareUrl={tunnel.shareUrl}
-              config={config}
-              lanHost={lanHost}
+              enabled={sectionVisible}
               allowWrites={allowWrites}
-              remotePolicy={remotePolicy === 'unresolved' ? 'off' : remotePolicy}
+              remotePolicy={remotePolicy}
             />
           </div>
         </SettingsGroup>

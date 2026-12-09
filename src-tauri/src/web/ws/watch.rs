@@ -101,7 +101,6 @@ pub(super) fn handle_watch(id: String, payload: &Value, env: &HandlerEnv) -> WsR
                 crate::web::desktop_mode::ssh_state_for(&ssh, &owner)
             })
         }
-        #[cfg(unix)]
         WatchKind::BrowserScreencast => {
             let host = match super::browser_pane::screencast_watch_allowed(&id, &scope, env) {
                 Ok(host) => host,
@@ -117,10 +116,6 @@ pub(super) fn handle_watch(id: String, payload: &Value, env: &HandlerEnv) -> WsR
                 });
             }
             subscribed
-        }
-        #[cfg(not(unix))]
-        WatchKind::BrowserScreencast => {
-            return WsReply::err_with_code(id, "capability_unavailable", "the browser host is not available on this OS yet");
         }
         WatchKind::Fs => {
             let Some(root) = env.registry.canonical_root(&scope) else {
@@ -181,7 +176,6 @@ pub(super) fn handle_unwatch(id: String, payload: &Value, env: &HandlerEnv) -> W
     if kind == WatchKind::Fs {
         was_subscribed |= env.relay.fs_watches().unsubscribe(&scope, &env.out_tx);
     }
-    #[cfg(unix)]
     if kind == WatchKind::BrowserScreencast {
         if let Some(host) = crate::browser_host::installed() {
             let label = scope.clone();

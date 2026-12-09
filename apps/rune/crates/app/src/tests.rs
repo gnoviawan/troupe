@@ -126,6 +126,18 @@ pub(crate) fn tap(rt: &mut Runtime<State>, key: &str) {
     rt.frame(0.032);
 }
 
+/// Runs the consent arming poll for the cards on screen, then again past the arming delay, as
+/// the app's poll does: the test runtime has no poll of its own.
+pub(crate) fn arm_consents(rt: &mut Runtime<State>) {
+    rt.update_if(|s, _| {
+        s.consent_arm_tick(s.now);
+        s.now += model::consent_arm::ARM_DELAY;
+        s.consent_arm_tick(s.now);
+        true
+    });
+    rt.frame(0.016);
+}
+
 pub(crate) fn present(rt: &Runtime<State>, key: &str) -> bool {
     rt.elements()
         .iter()
@@ -434,4 +446,12 @@ fn an_untitled_chat_tab_falls_back_to_its_agent_name() {
     assert_eq!(crate::chat_view::tab_title(&s, &tab).as_deref(), Some("Claude Code"), "the untitled placeholder falls back to the agent");
     s.chat.acp.sessions.get_mut("chat-1").expect("the live session").title = Some("Named chat".into());
     assert_eq!(crate::chat_view::tab_title(&s, &tab).as_deref(), Some("Named chat"), "a live title still wins");
+}
+
+/// Gives `session` a settled reply from earlier, so the chat shows its transcript with the
+/// composer docked under it rather than its start screen.
+pub(crate) fn with_history(s: &mut State, session: &str) {
+    let message = json!({ "id": "earlier", "role": "agent", "blocks": [{ "type": "text", "text": "Earlier." }], "streaming": false, "timestamp": 1.0 });
+    let message = serde_json::from_value(message).expect("a message");
+    s.chat.acp.messages.entry(session.to_owned()).or_default().push(message);
 }

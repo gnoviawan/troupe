@@ -216,3 +216,88 @@ fn a_middle_click_closes_the_tab() {
     let ids: Vec<String> = model::workspace::leaves(rt.state.ws.root()).iter().flat_map(|l| l.tabs.iter().map(|t| t.id().to_owned())).collect();
     assert_eq!(ids, vec![format!("edit-{}", path(0)), format!("edit-{}", path(2))]);
 }
+
+#[test]
+fn closing_a_duplicate_tab_in_the_second_pane_keeps_the_first_pane_and_buffer() {
+    let dup = path(0);
+    let other = path(1);
+    let dup_tab = format!("edit-{dup}");
+    let other_tab = format!("edit-{other}");
+    let record = json!({
+        "_version": 1,
+        "data": {
+            "openFiles": [file(0), file(1)],
+            "activeFilePath": dup,
+            "expandedDirs": [],
+            "activeTabId": dup_tab,
+            "paneLayout": {
+                "type": "split",
+                "id": "split-1",
+                "direction": "horizontal",
+                "sizes": [50.0, 50.0],
+                "children": [
+                    {
+                        "type": "leaf",
+                        "id": "left",
+                        "tabs": [{ "type": "editor", "filePath": dup }],
+                        "activeTabId": dup_tab
+                    },
+                    {
+                        "type": "leaf",
+                        "id": "right",
+                        "tabs": [
+                            { "type": "editor", "filePath": dup },
+                            { "type": "editor", "filePath": other }
+                        ],
+                        "activeTabId": dup_tab
+                    }
+                ]
+            },
+            "activePaneId": "right"
+        }
+    });
+    let mut ws = Workspace::new(Box::new(Counter(0)));
+    let hydrated = hydrate(Some(record), Some("/p"), &[], None, ws.ids(), &mut Vec::new());
+    ws.activate("p", Some(hydrated));
+    let mut rt = Runtime::new(S { ws }, view, (1000.0, 700.0), Env::new(true, 1.0));
+    settle(&mut rt);
+
+    let right_close = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(format!("tab-close-{dup_tab}").as_str()) && !e.exiting && e.rect[0] >= 500.0)
+        .expect("right pane close button");
+    let (cx, cy) = (right_close.rect[0] + right_close.rect[2] / 2.0, right_close.rect[1] + right_close.rect[3] / 2.0);
+    rt.pointer_down(cx, cy);
+    rt.pointer_up(cx, cy);
+    settle(&mut rt);
+
+    let panes = model::workspace::leaves(rt.state.ws.root());
+    assert_eq!(panes.len(), 2);
+    assert_eq!(panes[0].id, "left");
+    assert_eq!(panes[0].tabs.iter().map(|t| t.id()).collect::<Vec<_>>(), vec![dup_tab.as_str()]);
+    assert_eq!(panes[1].id, "right");
+    assert_eq!(panes[1].tabs.iter().map(|t| t.id()).collect::<Vec<_>>(), vec![other_tab.as_str()]);
+    assert!(rt.state.ws.files.get(&dup).is_some(), "shared file buffer stays open for left pane");
+
+    rt.update(|s, _| {
+        s.ws.step(model::workspace::Event::AddEditorTab(dup.clone(), Some("right".to_owned())));
+        s.ws.close_many_in_pane("right", vec![dup_tab.clone()]);
+    });
+    let panes = model::workspace::leaves(rt.state.ws.root());
+    assert_eq!(panes[0].tabs.iter().map(|t| t.id()).collect::<Vec<_>>(), vec![dup_tab.as_str()]);
+    assert_eq!(panes[1].tabs.iter().map(|t| t.id()).collect::<Vec<_>>(), vec![other_tab.as_str()]);
+    assert!(rt.state.ws.files.get(&dup).is_some(), "bulk close in right pane keeps shared file buffer for left pane");
+
+    rt.update(|s, _| {
+        s.ws.step(model::workspace::Event::AddEditorTab(dup.clone(), Some("right".to_owned())));
+        s.ws.confirm_close = Some(dup.clone());
+        s.ws.confirm_close_pane = Some("right".to_owned());
+        s.ws.save_and_close();
+        // Tab leaves right pane before save completes while left pane still holds it.
+        s.ws.step(model::workspace::Event::CloseTab("right".to_owned(), dup_tab.clone()));
+        s.ws.saved(&dup);
+    });
+    assert!(rt.state.ws.files.get(&dup).is_some(), "save completion after right pane lost tab keeps file record for left pane");
+}
+

@@ -27,14 +27,26 @@ fn config() -> Option<client::Config> {
         device_id: std::env::var("TROUPE_DEVICE_ID").unwrap_or_else(|_| "troupe-dev".into()),
         client_instance_id: format!("troupe-dev-{pid}-{nanos:x}"),
         seed: (u64::from(pid) << 32) | u64::from(nanos),
-        host_local: None,
+        // `TROUPE_HOST_LOCAL_TOKEN` is the desktop server's credential, so this window can
+        // draw SSH. Without it the shell stays a remote client.
+        host_local: std::env::var("TROUPE_HOST_LOCAL_TOKEN").ok().filter(|v| !v.is_empty()).map(|token| {
+            client::HostLocalCredential::new(move || Some(token.clone()))
+        }),
+        device: std::env::var("TROUPE_RUNE_DATA_DIR").ok().map(|dir| {
+            client::DeviceAuth::new(std::sync::Arc::new(
+                client::device::native_file::FileDeviceStore::new(std::path::Path::new(&dir)),
+            ))
+        }),
     })
 }
 
 fn main() {
+    let hash = std::env::var("TROUPE_ROUTE").unwrap_or_default();
     let launch = Launch {
         config: config(),
-        route: Route::from_hash(&std::env::var("TROUPE_ROUTE").unwrap_or_default()),
+        route: Route::from_hash(&hash),
+        hash,
+        device_security: Default::default(),
     };
     automation::install_with(troupe_app::app(launch), troupe_canvas::CanvasCompositor::new()).run();
 }

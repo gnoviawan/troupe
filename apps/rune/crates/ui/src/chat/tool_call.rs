@@ -323,7 +323,7 @@ pub fn pretty_json(text: &str) -> Option<String> {
 }
 
 /// Whether the brackets outside strings nest deeper than `max`.
-fn nesting_exceeds(json: &[u8], max: usize) -> bool {
+pub(crate) fn nesting_exceeds(json: &[u8], max: usize) -> bool {
     let (mut depth, mut in_string, mut escaped) = (0usize, false, false);
     for &b in json {
         if in_string {
@@ -484,6 +484,10 @@ pub struct Shown<'a> {
     pub now: f64,
     /// Pictures for image results, from the chat's image cache.
     pub images: Option<&'a crate::markdown::Images>,
+    /// The other MCP server this call ran on, when the row should use that server's icon.
+    pub mcp_server: Option<String>,
+    /// That server's resolved icon, when the host has one and it has decoded.
+    pub mcp_image: Option<rune::Image>,
 }
 
 /// The card for `tool` keyed `key`.
@@ -533,7 +537,12 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
     // turns (the runtime holds it still under reduced motion and off screen).
     let mark = match in_background {
         Some(_) => crate::Spinner::new().size(13.0).decorative().build(c.muted_foreground, false).key(format!("{key}-spinner")),
-        None => icon(glyph(tool), 13.0).color(if failed { c.destructive } else { c.muted_foreground }),
+        None => match shown.mcp_server.as_deref().and_then(|name| {
+            crate::composer::connectors::server_logo(t, name, shown.mcp_image.as_ref(), 14.0)
+        }) {
+            Some(mark) => mark,
+            None => icon(glyph(tool), 13.0).color(if failed { c.destructive } else { c.muted_foreground }),
+        },
     };
     let mut line = row().grow(1.0).min_w(0.0).min_h(28.0).gap(8.0).items_center().child(mark);
     let (words, hover, name) = if let Some(bg) = in_background {
@@ -595,6 +604,11 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
         head = head.child(IconActionButton::new(&i::EXTERNAL_LINK, "Open file").size(IconActionSize::Sm).build(t).key(format!("{key}-open")).on_press(move |s: &mut S| open(s, file.clone(), None)));
     }
     let mut body = col().key(key.to_owned()).w_full().child(head);
+    // An answered `ask_user` keeps what the user chose under its question.
+    let answer = super::tool_results::ask_user_answer(tool);
+    if let Some(words) = super::tool_results::ask_user_answer_line(answer.as_ref()) {
+        body = body.child(answer_line(t, key, &words, answer.is_some_and(|a| a.cancelled)));
+    }
     if has_detail && shown.open {
         let blocks: Vec<El> = if !detail_items.is_empty() {
             let media = Media { images: shown.images, open: actions.open_image.as_ref() };
@@ -627,6 +641,21 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
         Some(inline) => col().w_full().child(inline).child(body),
         None => body,
     }
+}
+
+/// The `ask-user-answer` line: "Answered <choices>" (the choices medium weight), or a muted
+/// "Dismissed", on the result's left rule.
+fn answer_line(t: &Tokens, key: &str, words: &str, dismissed: bool) -> El {
+    let c = &t.colors;
+    let font = sans(12.0, 400.0, 16.0);
+    let line = if dismissed {
+        text(words.to_owned()).font(font).color(c.muted_foreground).wrap()
+    } else {
+        let shown = format!("Answered {words}");
+        let spans = vec![rune::Span::new(shown.len() - words.len(), shown.len()).color(c.foreground).weight(500.0)];
+        text(shown).font(font).color(c.muted_foreground).spans(spans).wrap()
+    };
+    col().key(format!("{key}-answer")).w_full().ml(16.0).px(8.0).pb(6.0).border_sides([0.0, 0.0, 0.0, 1.0], c.border.alpha(0.5)).child(line)
 }
 
 /// `ACTIVITY_PHRASES`: the one and many forms of each category, in `ACTIVITY_CATEGORY_RULES`

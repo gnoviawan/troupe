@@ -24,24 +24,20 @@
 
 use super::*;
 
-#[cfg(unix)]
 #[path = "browser_pane_controls.rs"]
 mod controls;
 
-#[cfg(unix)]
 #[path = "browser_pane_annotate.rs"]
 mod annotate;
 
-#[cfg(all(unix, debug_assertions))]
+#[cfg(debug_assertions)]
 #[path = "browser_pane_debug.rs"]
 mod debug;
 
-#[cfg(unix)]
 use crate::browser_host::{self, input::PaneInput, is_write_auth_class, BrowserHost, TabOwner};
 
 const NO_HOST: &str = "capability_unavailable";
 
-#[cfg(unix)]
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct OpenPayload {
@@ -55,7 +51,6 @@ struct OpenPayload {
     height: Option<f64>,
 }
 
-#[cfg(unix)]
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct TabPayload {
@@ -66,7 +61,6 @@ struct TabPayload {
     project_id: Option<String>,
 }
 
-#[cfg(unix)]
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ConsolePayload {
@@ -81,7 +75,6 @@ struct ConsolePayload {
     project_id: Option<String>,
 }
 
-#[cfg(unix)]
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct NavigatePayload {
@@ -100,7 +93,6 @@ struct NavigatePayload {
     project_id: Option<String>,
 }
 
-#[cfg(unix)]
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct PreviewTarget {
@@ -110,14 +102,12 @@ struct PreviewTarget {
 }
 
 // No `Debug`: the preview token must never reach a log line.
-#[cfg(unix)]
 impl std::fmt::Debug for PreviewTarget {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PreviewTarget").finish_non_exhaustive()
     }
 }
 
-#[cfg(unix)]
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ResizePayload {
@@ -132,7 +122,6 @@ struct ResizePayload {
     project_id: Option<String>,
 }
 
-#[cfg(unix)]
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct InputPayload {
@@ -145,7 +134,6 @@ struct InputPayload {
 }
 
 /// The largest viewport a pane may ask for, in CSS px.
-#[cfg(unix)]
 const MAX_VIEWPORT: u32 = 4096;
 
 pub(super) fn is_pane_request(type_: &str) -> bool {
@@ -173,21 +161,6 @@ pub(super) fn is_pane_request(type_: &str) -> bool {
     )
 }
 
-#[cfg(not(unix))]
-pub(super) async fn handle(
-    id: String,
-    _type: &str,
-    _payload: &Value,
-    _env: &HandlerEnv,
-) -> WsReply {
-    WsReply::err_with_code(
-        id,
-        NO_HOST,
-        "the browser host is not available on this OS yet",
-    )
-}
-
-#[cfg(unix)]
 pub(super) async fn handle(id: String, type_: &str, payload: &Value, env: &HandlerEnv) -> WsReply {
     let Some(host) = browser_host::installed() else {
         return WsReply::err_with_code(
@@ -199,7 +172,6 @@ pub(super) async fn handle(id: String, type_: &str, payload: &Value, env: &Handl
     handle_with_host(id, type_, payload, env, &host).await
 }
 
-#[cfg(unix)]
 async fn handle_with_host(
     id: String,
     type_: &str,
@@ -247,23 +219,19 @@ async fn handle_with_host(
     }
 }
 
-#[cfg(unix)]
 type PaneResult = Result<Value, (WsErrorCode, String)>;
 
-#[cfg(unix)]
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LocalServersPayload {}
 
 /// How long one start-page probe answers repeat requests, so a client asking
 /// in a loop cannot turn the server into a loopback port scanner.
-#[cfg(unix)]
 const LOCAL_SERVERS_TTL: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// The desktop start page's probe (`commands::browser`): same ports, both
 /// loopback families, same labels. Writers only, like `browser_tab_open`;
 /// one probe at a time, cached for [`LOCAL_SERVERS_TTL`].
-#[cfg(unix)]
 async fn local_servers(
     payload: Result<LocalServersPayload, (WsErrorCode, String)>,
     env: &HandlerEnv,
@@ -288,7 +256,6 @@ async fn local_servers(
     Ok(servers)
 }
 
-#[cfg(unix)]
 fn parse<T: serde::de::DeserializeOwned>(payload: &Value) -> Result<T, (WsErrorCode, String)> {
     // The serde message can quote the payload (a URL, typed text), so it
     // never reaches the client or the log.
@@ -302,13 +269,11 @@ fn parse<T: serde::de::DeserializeOwned>(payload: &Value) -> Result<T, (WsErrorC
 
 /// Server-verified auth class. Client-chosen deviceId is display/routing data,
 /// never a credential. All holders of this host's token are one user.
-#[cfg(unix)]
 fn caller_principal(env: &HandlerEnv) -> Option<String> {
     env.browser_principal.get().cloned()
 }
 
 /// The persisted project id of `session_id`, when session persistence knows it.
-#[cfg(unix)]
 fn persisted_session_project(env: &HandlerEnv, session_id: &str) -> Option<String> {
     env.relay
         .persistence()
@@ -319,7 +284,6 @@ fn persisted_session_project(env: &HandlerEnv, session_id: &str) -> Option<Strin
 /// Resolve the stable owner of `tab_id`: user tabs record their owner on
 /// `BrowserHost` at open time; live agent tabs resolve through the core
 /// `TabRegistry` with the same live-agent check as `core/tabs.rs:595-605`.
-#[cfg(unix)]
 fn resolve_owner(host: &BrowserHost, tab_id: &str) -> Option<TabOwner> {
     if let Some(owner) = host.tab_owner(tab_id) {
         return Some(owner);
@@ -332,7 +296,6 @@ fn resolve_owner(host: &BrowserHost, tab_id: &str) -> Option<TabOwner> {
     ))
 }
 
-#[cfg(unix)]
 fn authorize_tab(
     host: &BrowserHost,
     tab_id: &str,
@@ -388,7 +351,6 @@ fn authorize_tab(
 /// (`BrowserControls`: `agentControlled && !agentStopped`), and only then
 /// lets the user navigate, type or answer the page; the server enforces
 /// the same rule so a client cannot skip it.
-#[cfg(unix)]
 fn refuse_agent_drive(host: &BrowserHost, tab_id: &str) -> Result<(), (WsErrorCode, String)> {
     if host.tab_owner(tab_id).is_some() {
         return Ok(());
@@ -404,7 +366,6 @@ fn refuse_agent_drive(host: &BrowserHost, tab_id: &str) -> Result<(), (WsErrorCo
 
 /// [`known_tab`] for requests that drive the page (navigation, input,
 /// history, zoom, find, editing clipboard actions, dialogs, uploads).
-#[cfg(unix)]
 fn drivable_tab(
     host: &BrowserHost,
     tab_id: &str,
@@ -417,7 +378,6 @@ fn drivable_tab(
     known_tab(host, tab_id, claimed_session, claimed_project, env)
 }
 
-#[cfg(unix)]
 fn known_tab(
     host: &BrowserHost,
     tab_id: &str,
@@ -435,7 +395,6 @@ fn known_tab(
     Ok(tabs)
 }
 
-#[cfg(unix)]
 async fn open(
     host: &Arc<BrowserHost>,
     payload: Result<OpenPayload, (WsErrorCode, String)>,
@@ -511,7 +470,6 @@ async fn open(
     Ok(json!({ "tabId": label, "tab": view }))
 }
 
-#[cfg(unix)]
 fn attach(
     host: &Arc<BrowserHost>,
     payload: Result<TabPayload, (WsErrorCode, String)>,
@@ -539,7 +497,6 @@ fn attach(
     })
 }
 
-#[cfg(unix)]
 async fn close(
     host: &Arc<BrowserHost>,
     payload: Result<TabPayload, (WsErrorCode, String)>,
@@ -560,7 +517,6 @@ async fn close(
     Ok(json!({}))
 }
 
-#[cfg(unix)]
 async fn navigate(
     host: &Arc<BrowserHost>,
     payload: Result<NavigatePayload, (WsErrorCode, String)>,
@@ -595,7 +551,6 @@ async fn navigate(
     Ok(json!({}))
 }
 
-#[cfg(unix)]
 async fn resize(
     host: &Arc<BrowserHost>,
     payload: Result<ResizePayload, (WsErrorCode, String)>,
@@ -624,7 +579,6 @@ async fn resize(
     Ok(json!({}))
 }
 
-#[cfg(unix)]
 async fn console(
     host: &Arc<BrowserHost>,
     payload: Result<ConsolePayload, (WsErrorCode, String)>,
@@ -650,7 +604,6 @@ async fn console(
     }))
 }
 
-#[cfg(unix)]
 async fn input(
     host: &Arc<BrowserHost>,
     payload: Result<InputPayload, (WsErrorCode, String)>,
@@ -681,7 +634,6 @@ async fn input(
 
 /// `watch browser_screencast <tabId>`: only for a connection a write-gated pane
 /// request granted the tab, and still matching the tab's stable owner.
-#[cfg(unix)]
 pub(super) fn screencast_watch_allowed(
     id: &str,
     scope: &str,
@@ -697,7 +649,6 @@ pub(super) fn screencast_watch_allowed(
     screencast_watch_allowed_with_host(id, scope, env, host)
 }
 
-#[cfg(unix)]
 fn screencast_watch_allowed_with_host(
     id: &str,
     scope: &str,
@@ -725,6 +676,6 @@ fn screencast_watch_allowed_with_host(
     Ok(host)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[path = "browser_pane_security_tests.rs"]
 mod security_tests;

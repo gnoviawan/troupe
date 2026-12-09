@@ -188,10 +188,21 @@ fn npx_entry_manifest(lower: &str) -> bool {
             let tail = &tail[lead..];
             let hex = tail.chars().take_while(char::is_ascii_hexdigit).count();
             let tail = &tail[hex..];
+            let trail = slashes(tail);
             lead > 0
                 && hex > 0
-                && slashes(tail) > 0
-                && tail[slashes(tail)..].starts_with("package.json")
+                && trail > 0
+                && tail[trail..]
+                    .strip_prefix("package.json")
+                    .is_some_and(|after| {
+                        after.chars().next().is_none_or(|c| {
+                            c.is_whitespace()
+                                || matches!(
+                                    c,
+                                    '\'' | '"' | '\\' | ',' | ':' | ';' | ')' | ']' | '}'
+                                )
+                        })
+                    })
         })
     })
 }

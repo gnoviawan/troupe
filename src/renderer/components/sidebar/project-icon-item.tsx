@@ -82,7 +82,7 @@ export const ProjectIconItem = memo(function ProjectIconItem({
                     <span
                       aria-hidden="true"
                       data-rail-project-worktree=""
-                      className="absolute -right-1.5 -bottom-1.5 flex size-[11px] items-center justify-center rounded-full bg-muted text-foreground ring-[1.5px] ring-background"
+                      className="absolute -right-1.5 -bottom-1.5 flex size-[11px] items-center justify-center rounded-full bg-muted text-foreground ring-[1.5px] ring-rail-ground"
                     >
                       <GitBranch size={7} strokeWidth={2.5} />
                     </span>
@@ -92,7 +92,7 @@ export const ProjectIconItem = memo(function ProjectIconItem({
                       aria-hidden="true"
                       data-rail-project-crashed=""
                       className={cn(
-                        'absolute -right-0.5 size-1.5 rounded-full bg-destructive ring-[1.5px] ring-background',
+                        'absolute -right-0.5 size-1.5 rounded-full bg-destructive ring-[1.5px] ring-rail-ground',
                         // The branch mark holds the bottom corner.
                         worktree ? '-top-0.5' : '-bottom-0.5'
                       )}

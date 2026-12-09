@@ -1,4 +1,5 @@
 import { createContext, useContext, useSyncExternalStore } from 'react'
+import { hostStorageKey } from '@/lib/host-context'
 
 /**
  * Starred models.
@@ -156,16 +157,18 @@ export function localStorageAdapter(
   storageKey = FAVORITES_STORAGE_KEY,
   events: StorageEvents | null = typeof window === 'undefined' ? null : window
 ): FavoritesAdapter {
+  const key = (): string =>
+    storage && 'removeItem' in storage ? hostStorageKey(storage as Storage, storageKey) : storageKey
   const read = (): FavoriteModel[] => {
     try {
-      return parseFavorites(storage?.getItem(storageKey) ?? null)
+      return parseFavorites(storage?.getItem(key()) ?? null)
     } catch {
       return []
     }
   }
   const write = (items: readonly FavoriteModel[]): void => {
     if (!storage) throw new Error('No storage for favorites')
-    storage.setItem(storageKey, JSON.stringify(items))
+    storage.setItem(key(), JSON.stringify(items))
   }
   return {
     load: read,
@@ -183,12 +186,14 @@ export function localStorageAdapter(
       ? (onChange) => {
           const onStorage = (event: StorageEvent): void => {
             // `key` is null when the other window cleared the whole storage.
-            if (event.key !== null && event.key !== storageKey) return
+            if (event.key !== null && event.key !== key()) return
             if (event.storageArea && event.storageArea !== storage) return
             onChange()
           }
           events.addEventListener('storage', onStorage)
-          return () => events.removeEventListener('storage', onStorage)
+          return () => {
+            events.removeEventListener('storage', onStorage)
+          }
         }
       : undefined
   }

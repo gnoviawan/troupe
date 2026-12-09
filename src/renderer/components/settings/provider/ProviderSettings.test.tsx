@@ -8,9 +8,18 @@ import { useProjectStore } from '@/stores/project-store'
 import type { Project } from '@/types/project'
 import { ProviderSettings } from './ProviderSettings'
 
-const { api, toast, admits, applyRemovedClaudeAccount } = vi.hoisted(() => ({
+const {
+  api,
+  toast,
+  admits,
+  applyProjectClaudeAccount,
+  applyRemovedClaudeAccount,
+  renewAgentCredentials
+} = vi.hoisted(() => ({
   admits: { value: true },
+  applyProjectClaudeAccount: vi.fn(),
   applyRemovedClaudeAccount: vi.fn(),
+  renewAgentCredentials: vi.fn(),
   api: {
     signInFlow: vi.fn(),
     startLinkLogin: vi.fn(),
@@ -36,7 +45,11 @@ vi.mock('@/lib/claude-accounts-api', async () => {
   return { ...actual, claudeAccountsApi: api }
 })
 vi.mock('sonner', () => ({ toast }))
-vi.mock('@/stores/claude-account-switch', () => ({ applyRemovedClaudeAccount }))
+vi.mock('@/stores/acp-store', () => ({ renewAgentCredentials }))
+vi.mock('@/stores/claude-account-switch', () => ({
+  applyProjectClaudeAccount,
+  applyRemovedClaudeAccount
+}))
 vi.mock('@/hooks/use-server-admits-remote-writes', () => ({
   useServerAdmitsRemoteWrites: () => admits.value
 }))
@@ -279,17 +292,88 @@ describe('ProviderSettings', () => {
     ])
   })
 
-  it('makes a signed-in account the default from its menu', async () => {
+  it('makes a signed-in account the default from its menu and restarts follower projects only', async () => {
+    useProjectStore.setState({
+      projects: [
+        { id: 'office', name: 'm-pos', color: 'blue', path: '/code/m-pos' } as Project,
+        { id: 'side', name: 'blog', color: 'green', path: '/code/blog' } as Project,
+        { id: 'lab', name: 'lab', color: 'purple', path: '/code/lab' } as Project
+      ]
+    })
     api.list.mockResolvedValue({
       ...SNAPSHOT,
       accounts: [SNAPSHOT.accounts[0], { ...SNAPSHOT.accounts[1], signedIn: true }]
     })
     api.usage.mockResolvedValue([USAGE[0], { ...USAGE[1], status: 'ok', subscriptionType: 'pro' }])
+    const order: string[] = []
+    renewAgentCredentials.mockImplementation((_cfg: string, projectId: string) => {
+      order.push(`renew:${projectId}`)
+    })
+    api.setDefault.mockImplementation(async (accountId: string) => {
+      order.push(`setDefault:${accountId}`)
+    })
+    applyProjectClaudeAccount.mockImplementation(async (projectId: string) => {
+      order.push(`apply:${projectId}`)
+    })
+
     render(<ProviderSettings />)
     await screen.findByTestId('claude-account-ab12')
     openMenu('Work')
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Make default' }))
     await waitFor(() => expect(api.setDefault).toHaveBeenCalledWith('ab12'))
+    await waitFor(() => expect(applyProjectClaudeAccount).toHaveBeenCalledTimes(2))
+    expect(renewAgentCredentials.mock.calls).toEqual([
+      ['acp-registry:claude-acp', 'side'],
+      ['acp-registry:claude-acp', 'lab']
+    ])
+    expect(applyProjectClaudeAccount.mock.calls).toEqual([
+      ['side', { credentialsRenewed: true }],
+      ['lab', { credentialsRenewed: true }]
+    ])
+    expect(order).toEqual(['renew:side', 'renew:lab', 'setDefault:ab12', 'apply:side', 'apply:lab'])
+  })
+
+  it('does not restart follower projects when making an account default fails', async () => {
+    useProjectStore.setState({
+      projects: [
+        { id: 'office', name: 'm-pos', color: 'blue', path: '/code/m-pos' } as Project,
+        { id: 'side', name: 'blog', color: 'green', path: '/code/blog' } as Project
+      ]
+    })
+    api.list.mockResolvedValue({
+      ...SNAPSHOT,
+      accounts: [SNAPSHOT.accounts[0], { ...SNAPSHOT.accounts[1], signedIn: true }]
+    })
+    api.usage.mockResolvedValue([USAGE[0], { ...USAGE[1], status: 'ok', subscriptionType: 'pro' }])
+    api.setDefault.mockRejectedValueOnce(new Error('disk full'))
+
+    render(<ProviderSettings />)
+    await screen.findByTestId('claude-account-ab12')
+    openMenu('Work')
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Make default' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalled())
+    expect(applyProjectClaudeAccount).not.toHaveBeenCalled()
+  })
+
+  it('restarts follower projects when Make default is clicked in the Add account dialog', async () => {
+    useProjectStore.setState({
+      projects: [
+        { id: 'office', name: 'm-pos', color: 'blue', path: '/code/m-pos' } as Project,
+        { id: 'side', name: 'blog', color: 'green', path: '/code/blog' } as Project
+      ]
+    })
+    render(<ProviderSettings />)
+    await screen.findByTestId('claude-account-default')
+    fireEvent.click(screen.getByRole('button', { name: /add account/i }))
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Side' } })
+    fireEvent.click(screen.getByRole('button', { name: /continue/i }))
+    await screen.findByText('Side is ready')
+    fireEvent.click(screen.getByRole('button', { name: 'Make default' }))
+    await waitFor(() => expect(api.setDefault).toHaveBeenCalledWith('cd34'))
+    await waitFor(() =>
+      expect(applyProjectClaudeAccount).toHaveBeenCalledWith('side', { credentialsRenewed: true })
+    )
+    expect(applyProjectClaudeAccount).toHaveBeenCalledTimes(1)
   })
 
   it('does not make a signed-out account the default and says why', async () => {

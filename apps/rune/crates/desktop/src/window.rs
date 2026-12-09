@@ -91,6 +91,9 @@ pub fn options(saved: Option<&Frame>) -> WindowOptions {
         min_size: Some(MIN_SIZE),
         position: saved.map(|f| f.position),
         physical_size: saved.map(|f| f.size),
+        // The macOS window is transparent, as `tauri.macos.conf.json` is, so the sidebar
+        // material can show the desktop. The shell paints an opaque fill everywhere else.
+        transparent: cfg!(target_os = "macos"),
         ..WindowOptions::default()
     }
 }

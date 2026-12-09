@@ -404,7 +404,7 @@ export function RailChatStatusDot({
         aria-hidden="true"
         data-rail-chat-status={state}
         className={cn(
-          'absolute -right-1 -bottom-1 flex size-2.5 items-center justify-center rounded-full bg-background text-primary',
+          'absolute -right-1 -bottom-1 flex size-2.5 items-center justify-center rounded-full bg-rail-ground text-primary',
           className
         )}
         {...props}
@@ -420,7 +420,7 @@ export function RailChatStatusDot({
       aria-hidden="true"
       data-rail-chat-status={state}
       className={cn(
-        'absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full ring-[1.5px] ring-background',
+        'absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full ring-[1.5px] ring-rail-ground',
         fill,
         className
       )}

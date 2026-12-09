@@ -4,6 +4,7 @@
 //! a row's pin toggles it in the shared pinned list. Up and Down move the highlight, Return
 //! runs it, Escape or a press outside closes the palette.
 
+use ui::overlay::ModalSurface;
 use model::settings::palette::{self, Category, ChatCard, Commands, Event, Heading, QuickChat, Row};
 use model::shortcuts::format_key_for_display;
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, icon, row, text, text_input};
@@ -73,7 +74,7 @@ impl State {
 }
 
 /// The commands `WorkspaceModals` gives the palette on this client, in its order. The browser
-/// tab and SSH rows are desktop-app only in React and stay out.
+/// tab and SSH rows are desktop-app only (`isTauriContext()`).
 pub(crate) fn rows(s: &State, phone: bool) -> Vec<Row> {
     use Category::{Navigation, Projects, Tools, Workspace};
     let mut out = vec![command("new-terminal", Workspace, "New Terminal", "Open a new shell in the active pane", &["shell", "console", "pty", "workspace"])];
@@ -100,9 +101,11 @@ pub(crate) fn rows(s: &State, phone: bool) -> Vec<Row> {
     if !phone {
         out.push(command("open-canvas", Workspace, "Open Canvas", "Open the project's .figcraft design document as a canvas tab", &["canvas", "figcraft", "design", "drawing", "vector"]));
     }
-    let mut browser = command("new-browser-tab", Workspace, "New Browser Tab", "Open a browser tab in the active pane", &["browser", "web", "preview", "url", "tab"]);
-    browser.shortcut = s.shortcut_label("newBrowserTab");
-    out.push(browser);
+    if s.shortcuts.platform.desktop {
+        let mut browser = command("new-browser-tab", Workspace, "New Browser Tab", "Open a browser tab in the active pane", &["web", "url", "workspace"]);
+        browser.shortcut = s.shortcut_label("newBrowserTab");
+        out.push(browser);
+    }
     out.push(command("open-project-settings", Navigation, "Project Settings", "Configure the active project workspace", &["settings", "project", "configure", "config"]));
     out.push(command("open-app-preferences", Navigation, "App Preferences", "Open global application preferences", &["preferences", "prefs", "settings", "app", "global"]));
     out.push(command(
@@ -136,6 +139,7 @@ pub(crate) fn rows(s: &State, phone: bool) -> Vec<Row> {
         out.push(command("open-shortcut-menu", Tools, "Open Shortcut Menu", "View and edit common keyboard shortcuts", &["keyboard", "shortcuts", "hotkeys", "keys"]));
     }
     out.push(command("report-bug", Tools, "Report a Bug", "File a GitHub issue with diagnostics and screenshots", &["bug", "report", "issue", "github", "feedback", "diagnostics"]));
+    out.extend(crate::palette_launch::ssh_rows(s));
     if crate::client_switch::OFFERED {
         let (id, label) = (crate::client_switch::PALETTE_ID, crate::client_switch::LABEL);
         out.push(command(id, Navigation, label, "Open the classic client on this device", &["classic", "react", "rune", "switch", "client", "experimental", "old"]));
@@ -243,6 +247,7 @@ fn glyph(id: &str) -> &'static rune::Icon {
         "open-shortcut-menu" => "Keyboard",
         "report-bug" => "Bug",
         crate::client_switch::PALETTE_ID => "ArrowRightLeft",
+        ssh if ssh.starts_with(crate::palette_launch::SSH) => "Monitor",
         _ => "Terminal",
     };
     theme::icons::named(name).expect("bundled icon")
@@ -486,7 +491,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, window: (f32, f32), lay
                 .child(hint(t, "Esc", "Close")),
         );
     }
-    let card = ui::paint::shadows(card, &t.shadows.elevation_2xl).modal(true, |s: &mut State| s.close(KEY));
+    let card = ui::paint::shadows(card, &t.shadows.elevation_2xl).modal_surface(true, |s: &mut State| s.close(KEY));
     layer.push(el().key("palette-scrim").absolute(0.0, 0.0).w_full().h_full().fill(c.overlay.alpha(0.4)).backdrop_blur(4.0).a11y_hidden());
     let placed = col().key("palette-layer").absolute(0.0, 0.0).w_full().h_full().items_center();
     layer.push(if phone { placed.justify_end().px(12.0).pb(32.0).child(card) } else { placed.pt(window.1 * 0.07).child(card) });
@@ -558,7 +563,7 @@ impl State {
             _ => {
                 if let Some(project) = id.strip_prefix("project-") {
                     self.select_project(project);
-                } else {
+                } else if !self.run_launch_command(id) {
                     let label = rows(self, self.palette.phone).into_iter().find(|r| r.id == id).map(|r| r.label);
                     later(self, &label.unwrap_or_else(|| id.to_owned()));
                 }

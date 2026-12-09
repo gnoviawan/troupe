@@ -102,8 +102,18 @@ impl State {
 
     /// A paste with an image becomes an attachment (`handlePaste`, then `addFiles`): inline
     /// when the agent takes images (10 MB at most), else a temp file linked by path on the
-    /// desktop; the web refuses it. Text pastes as usual.
+    /// desktop; the web refuses it. Copied files come first and attach as a drop does
+    /// (`dataTransferFiles`, then `addFiles`). Text pastes as usual.
     pub(crate) fn composer_paste(&mut self, host: &Host, content: &ClipboardContent) -> bool {
+        self.set_focused_composer(Some(host.clone()));
+        let files = content.files();
+        if !files.is_empty() {
+            if !self.composer_locked(host) {
+                log::info!("[composer] pasted {} file(s)", files.len());
+                self.attach_dropped(host, files);
+            }
+            return true;
+        }
         let Some(image) = content.image() else {
             return false;
         };
@@ -116,10 +126,13 @@ impl State {
         true
     }
 
-    /// The launcher's composer while its chat starts (`composerLocked`): nothing writes into
-    /// the draft the launch is sending.
+    /// The launcher's composer while its chat starts (`composerLocked`), or an empty chat's
+    /// while it starts again elsewhere: nothing writes into the draft the launch is sending.
     pub(crate) fn composer_locked(&self, host: &Host) -> bool {
-        matches!(host, Host::Launcher(_)) && self.composer.launching.is_some()
+        match host {
+            Host::Launcher(_) => self.composer.launching.is_some(),
+            Host::Chat(session) => self.restart_pending(session),
+        }
     }
 
     /// The launcher's agent menu: `rememberLastSelectedAgent`, then back to the field. A

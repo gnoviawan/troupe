@@ -4,6 +4,7 @@
 //! `settings/keyboard-shortcuts` record, so a rebinding survives a reload and reaches the React
 //! client too.
 
+use ui::overlay::ModalSurface;
 use model::shortcuts::{
     self, Event, KeyEvent as Chord, Platform, Shortcuts, find_conflicting_shortcut,
     format_key_for_display,
@@ -126,12 +127,18 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     if s.question_key(key, tx) {
         return true;
     }
+    if s.subagent_key(key, tx.focused()) {
+        return true;
+    }
     if matches!(key.key, Key::Escape) {
         return false;
     }
     let id = chord(key, s.shortcuts.platform).and_then(|chord| shortcuts::find_match(&s.shortcuts, &chord).map(|sc| sc.id.clone()));
     if let Some(id) = id {
         s.fire(&id, tx);
+        return true;
+    }
+    if crate::keys_route::project_digit(s, key) {
         return true;
     }
     // Cmd+L (Ctrl+L) adds a transcript selection to the chat's composer, when no app
@@ -141,6 +148,9 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if ui::chat::selection::is_save_shortcut(key, s.shortcuts.platform.mac) && s.can_add_selection(tx.focused()) {
         return s.save_selection_note(tx);
+    }
+    if s.ssh_search_slash(key, tx) {
+        return true;
     }
     false
 }
@@ -182,7 +192,17 @@ impl State {
         self.save_shortcuts();
     }
 
-    fn reset_shortcut(&mut self, id: &str) {
+    /// Ends the recording and drops its pending conflict, as the recorder's blur does.
+    pub(crate) fn stop_recording(&mut self) {
+        self.keys.recording = None;
+        self.keys.conflict = None;
+    }
+
+    pub(crate) fn reset_shortcut(&mut self, id: &str) {
+        // The reset button takes focus from a recording recorder in React, whose blur ends it.
+        if self.keys.recording.as_deref() == Some(id) {
+            self.stop_recording();
+        }
         shortcuts::step(&mut self.shortcuts, Event::ResetShortcut(id.to_owned()));
         self.save_shortcuts();
     }
@@ -229,11 +249,7 @@ impl State {
             "colorThemePicker" => self.open_theme_picker(),
             "settings" => self.open_settings(None),
             "commandHistory" => self.open_command_history(),
-            "terminalSearch" => {
-                if !self.open_terminal_find(tx) {
-                    self.toast_later(&label);
-                }
-            }
+            "terminalSearch" => self.terminal_search_shortcut(tx),
             "newProject" => self.overlays.open(crate::rail::NEW_PROJECT),
             // React's Ctrl+T is the agent launcher, not a terminal.
             "newTerminal" => self.launcher_shortcut(),
@@ -241,15 +257,10 @@ impl State {
             "nextTerminal" => self.cycle_tab(1),
             "prevTerminal" => self.cycle_tab(-1),
             "closeTab" => self.close_active_tab(),
-            "newBrowserTab" => self.open_browser_tab(None, None),
-            "zoomIn" => self.set_zoom(self.zoom.zoom_in()),
-            "zoomOut" => self.set_zoom(self.zoom.zoom_out()),
-            "zoomReset" => self.set_zoom(ui::Zoom::DEFAULT),
-            "saveFile" => {
-                if !self.save_active_canvas() {
-                    self.toast_later(&label);
-                }
-            }
+            "newBrowserTab" if self.shortcuts.platform.desktop => self.open_browser_tab(None, None),
+            "newBrowserTab" => log::info!("[keys] browser tabs are desktop-app only"),
+            "zoomIn" | "zoomOut" | "zoomReset" => self.zoom_shortcut(id, tx),
+            "saveFile" => self.save_file_shortcut(),
             "worktreeCreate" => self.worktree_create_shortcut(),
             // F2 and Delete act on the explorer's selection while the tree has focus; elsewhere
             // they do nothing, as React's explorer keyboard hook checks the panel holds focus.
@@ -272,7 +283,7 @@ impl State {
         }
     }
 
-    fn set_zoom(&mut self, zoom: ui::Zoom) {
+    pub(crate) fn set_zoom(&mut self, zoom: ui::Zoom) {
         self.zoom = zoom;
         // Two decimals as the web client stores them, not the f32's widened digits.
         let level = (f64::from(zoom.factor()) * 100.0).round() / 100.0;
@@ -498,7 +509,7 @@ pub fn build(s: &State, t: &'static Tokens, height: f32, layer: &mut Vec<El>) {
                     stick_bottom: false,
                 }),
         )
-        .modal(true, |s: &mut State| s.close(MENU));
+        .modal_surface(true, |s: &mut State| s.close(MENU));
     layer.push(
         rune::el()
             .key("shortcut-menu-scrim")

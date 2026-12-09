@@ -20,6 +20,8 @@ mod style;
 mod table;
 
 #[cfg(test)]
+mod action_tests;
+#[cfg(test)]
 mod fences_tests;
 #[cfg(test)]
 mod links_tests;
@@ -35,6 +37,8 @@ mod seam_tests;
 mod segments_tests;
 #[cfg(test)]
 mod table_tests;
+#[cfg(test)]
+mod links_utf8_tests;
 
 use std::rc::Rc;
 
@@ -50,13 +54,16 @@ pub use links::{FILE_SCHEME, LinkTarget, classify, find_paths, link_file_paths};
 pub use rendered::{Rendered, rendered_text};
 pub use segments::{Segment, segments};
 pub use style::{markdown_style, syntax_colour, syntax_theme};
-pub use table::{TABLE_ZOOM, ZoomedTable, table_zoom};
+pub use table::{TABLE_ZOOM, TABLE_ZOOM_COPY, ZoomedTable, table_csv, table_markdown, table_zoom};
 
 use crate::type_::mono;
 use crate::{IconActionButton, IconActionSize, icon_action_group};
+use crate::base::icon_swap::icon_swap_hover;
 
 /// A press on a link: a file to open, a URL or a fragment.
 pub type OnLink<S> = Rc<dyn Fn(&mut S, LinkTarget, &mut rune::Tx)>;
+/// A right-click on a link: the destination and the press point.
+pub type OnLinkSecondary<S> = Rc<dyn Fn(&mut S, &str, rune::PointerPress, &mut rune::Tx)>;
 /// A request for a table's full-window view, with the table's own Markdown and what it draws.
 pub type OnTableZoom<S> = Rc<dyn Fn(&mut S, ZoomedTable)>;
 /// The app's picture for an image source, if it has one: in chat, an image source key (a
@@ -67,20 +74,66 @@ pub type LinkChips = Rc<dyn Fn(&str, bool) -> Option<LinkChipView>>;
 /// Reports one rendered chat message for link scanning (session, message,
 /// whether the report is part of the visible-row snapshot).
 pub type LinkScan = Rc<dyn Fn(&str, &model::acp::types::ChatMessage, bool)>;
+/// Reports the row keys in the transcript's visible snapshot (session, keys); true when
+/// it changed state the view reads.
+pub type VisibleRows<S> = Rc<dyn Fn(&mut S, &str, Vec<String>) -> bool>;
+/// A text download a Markdown action asks the app to start.
+pub type OnDownload<S> = Rc<dyn Fn(&mut S, Download, &mut rune::Tx)>;
+/// Whether one Copy button is showing its Copied tick in this frame.
+pub type Copied = Rc<dyn Fn(&str) -> bool>;
+/// Copies text and starts the Copy button's tick (`useMessageCopy`).
+pub type OnCopy<S> = Rc<dyn Fn(&mut S, &str, String, &mut rune::Tx)>;
+/// Opens a table Download menu anchored to its trigger.
+pub type OnTableDownloadMenu<S> = Rc<dyn Fn(&mut S, TableDownload)>;
+
+/// A text file a Markdown Download button saves (`downloadCodeFile`, the table downloads).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Download {
+    pub filename: String,
+    pub contents: String,
+    pub mime: String,
+    /// The save dialog's title on desktop.
+    pub title: String,
+    /// The toast title when the download cannot start or write.
+    pub error: String,
+}
+
+/// The table whose Download menu is open: the trigger key it anchors to and what renders it
+/// (with the reply's reference definitions).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TableDownload {
+    pub key: String,
+    pub drawn: String,
+}
 
 /// What a reply's Markdown hands back to the app.
 pub struct Hooks<S> {
     pub on_link: OnLink<S>,
+    /// Right-click (or the context-menu key) on a link. None leaves the press alone.
+    pub on_link_secondary: Option<OnLinkSecondary<S>>,
     pub on_table_zoom: OnTableZoom<S>,
+    /// Starts a code or table download. Chat transcripts set it.
+    pub on_download: Option<OnDownload<S>>,
+    /// Copy-button tick lookup for this frame. Chat transcripts set it.
+    pub copied: Option<Copied>,
+    /// Copy with its tick. Chat transcripts set it; without it Copy still writes the clipboard.
+    pub on_copy: Option<OnCopy<S>>,
+    /// Opens the table Download format menu. Chat transcripts set it.
+    pub on_table_download_menu: Option<OnTableDownloadMenu<S>>,
     pub images: Images,
     /// Link-chip lookup. Chat replies set it; Markdown outside chat leaves it None.
     pub link_chips: Option<LinkChips>,
     /// Rendered-message report for link scanning. Chat transcripts set it.
     pub link_scan: Option<LinkScan>,
+    /// Visible transcript row keys. Chat transcripts set it.
+    pub visible_rows: Option<VisibleRows<S>>,
     /// Chat images. Chat transcripts set it: a reply's image sources resolve as
     /// `chatMediaFromMarkdown` has them before `images` sees their key, and a shown image is
     /// a button that opens the viewer. Without it `images` gets each source as written.
     pub chat_media: Option<ChatMedia<S>>,
+    /// A configured MCP server's icon, by the name a tool call parsed.
+    /// None when that server has no resolved icon.
+    pub mcp_icon: std::rc::Rc<dyn Fn(&str) -> Option<rune::Image>>,
 }
 
 /// How a chat reply's images resolve and open.
@@ -89,11 +142,14 @@ pub struct ChatMedia<S> {
     pub open: crate::chat::attachments::OnImageOpen<S>,
     /// The chat's folder: a relative image path reads from it.
     pub cwd: Option<String>,
+    /// A subagent's own checkout, while its panel shows: its file links resolve there
+    /// (`useRecordFilePathContext`).
+    pub workspace: Option<String>,
 }
 
 impl<S> Clone for ChatMedia<S> {
     fn clone(&self) -> Self {
-        ChatMedia { open: self.open.clone(), cwd: self.cwd.clone() }
+        ChatMedia { open: self.open.clone(), cwd: self.cwd.clone(), workspace: self.workspace.clone() }
     }
 }
 
@@ -101,11 +157,18 @@ impl<S> Clone for Hooks<S> {
     fn clone(&self) -> Self {
         Hooks {
             on_link: self.on_link.clone(),
+            on_link_secondary: self.on_link_secondary.clone(),
             on_table_zoom: self.on_table_zoom.clone(),
+            on_download: self.on_download.clone(),
+            copied: self.copied.clone(),
+            on_copy: self.on_copy.clone(),
+            on_table_download_menu: self.on_table_download_menu.clone(),
             images: self.images.clone(),
             link_chips: self.link_chips.clone(),
             link_scan: self.link_scan.clone(),
+            visible_rows: self.visible_rows.clone(),
             chat_media: self.chat_media.clone(),
+            mcp_icon: self.mcp_icon.clone(),
         }
     }
 }
@@ -114,11 +177,18 @@ impl<S> Default for Hooks<S> {
     fn default() -> Self {
         Hooks {
             on_link: Rc::new(|_, _, _| {}),
+            on_link_secondary: None,
             on_table_zoom: Rc::new(|_, _| {}),
+            on_download: None,
+            copied: None,
+            on_copy: None,
+            on_table_download_menu: None,
             images: Rc::new(|_| None),
             link_chips: None,
             link_scan: None,
+            visible_rows: None,
             chat_media: None,
+            mcp_icon: Rc::new(|_| None),
         }
     }
 }
@@ -152,10 +222,10 @@ pub fn prose<S: 'static>(t: &'static Tokens, key: &str, raw: &str, streaming: bo
         // The other runs' definitions draw nothing; Copy and the full view keep the run's own text.
         let linked = |src: &str| format!("{}{src}", defs[n]);
         let block = match &part {
-            Segment::Prose(src) => prose_run(t, linked(src), live, hooks),
-            Segment::Table(src) => table::framed(t, src, &linked(src), live, hooks),
+            Segment::Prose(src) => prose_run(t, &format!("{key}-seg{n}"), linked(src), live, streaming, hooks),
+            Segment::Table(src) => table::framed(t, src, &linked(src), live, hooks, &format!("{key}-table-{n}")),
             // `pre` text never fades (Streamdown's animate plugin skips it).
-            Segment::Code(src) => prose_run(t, src.clone(), Live { fade: false, ..live }, hooks),
+            Segment::Code(src) => prose_run(t, &format!("{key}-seg{n}"), src.clone(), Live { fade: false, ..live }, streaming, hooks),
         };
         prev = Some(part);
         let block = block.key(format!("seg{n}"));
@@ -215,6 +285,11 @@ pub(crate) fn markdown<S: 'static>(t: &'static Tokens, src: String, streaming: b
         })
         .images(move |src| images(chips::image_source(src)))
         .highlighter(highlighter());
+    if let Some(secondary) = hooks.on_link_secondary.clone() {
+        md = md.on_link_secondary(move |s: &mut S, url: &str, at, tx: &mut rune::Tx| {
+            secondary(s, url.strip_prefix(EXPLICIT_SCHEME).unwrap_or(url), at, tx)
+        });
+    }
     if let Some(media) = hooks.chat_media.clone() {
         let images = hooks.images.clone();
         let cwd = media.cwd.clone();
@@ -252,21 +327,25 @@ fn image_button<S: 'static>(open: crate::chat::attachments::OnImageOpen<S>, cwd:
     }
 }
 
-fn prose_run<S: 'static>(t: &'static Tokens, src: String, live: Live, hooks: &Hooks<S>) -> El {
+fn prose_run<S: 'static>(t: &'static Tokens, key: &str, src: String, live: Live, streaming: bool, hooks: &Hooks<S>) -> El {
     let mut style = markdown_style(t);
     if hooks.link_chips.is_some() {
         style = style.link_icons(14.0, 4.0);
     }
     // Selectable as one selection with the rest of the transcript (`SelectionContextLayer`).
+    let code_hooks = hooks.clone();
+    let code_key = key.to_owned();
+    let diagram_hooks = hooks.clone();
+    let diagram_key = key.to_owned();
     stream_reveal(t, markdown(t, src, live.parse, hooks), live)
         .selectable(true)
         .code_frame(move |card, frame| {
             if frame.language == Some(PLAN_LANGUAGE) {
                 return el().a11y_hidden();
             }
-            code_card::<S>(t, card, frame.index, frame.language.unwrap_or(""), frame.source.to_owned(), frame.open)
+            code_card::<S>(t, card, frame.index, frame.language.unwrap_or(""), frame.source.to_owned(), frame.open || streaming, &code_key, &code_hooks)
         })
-        .diagram_frame(move |card, frame| code_card::<S>(t, card, frame.index, "mermaid", frame.source.to_owned(), frame.open))
+        .diagram_frame(move |card, frame| code_card::<S>(t, card, frame.index, "mermaid", frame.source.to_owned(), frame.open || streaming, &diagram_key, &diagram_hooks))
         .render(&style)
 }
 
@@ -275,8 +354,32 @@ pub(crate) fn copies<S: 'static>(text: String) -> impl Fn(&mut S, &mut rune::Tx)
     move |_: &mut S, tx: &mut rune::Tx| tx.copy(text.clone())
 }
 
+/// A Copy action with the web client's Copied tick: the glyph cross-fades to a success Check
+/// and the label reads Copied while `hooks.copied` says the key is fresh. A `disabled` Copy
+/// (a streaming reply) is dimmed and inert, as the web client's `disabled={isAnimating}`.
+pub(crate) fn copy_button<S: 'static>(t: &'static Tokens, size: IconActionSize, key: &str, text: String, hooks: &Hooks<S>, disabled: bool) -> El {
+    if disabled {
+        return IconActionButton::new(&i::COPY, "Copy").size(size).disabled(true).build(t).key(format!("{key}-action"));
+    }
+    let copied = hooks.copied.as_ref().is_some_and(|copied| copied(key));
+    let (glyph, state, ink) = if copied { (&i::CHECK, "copied", t.colors.success) } else { (&i::COPY, "copy", t.colors.muted_foreground) };
+    let label = if copied { "Copied" } else { "Copy" };
+    let button = IconActionButton::new(glyph, label)
+        .size(size)
+        .icon_element(icon_swap_hover(glyph, state, 14.0, ink, (!copied).then_some(t.colors.foreground)))
+        .build(t)
+        .key(format!("{key}-action"));
+    if let Some(copy) = hooks.on_copy.clone() {
+        let key = key.to_owned();
+        button.on_press_tx(move |s: &mut S, tx: &mut rune::Tx| copy(s, &key, text.clone(), tx))
+    } else {
+        button.on_press_tx(copies::<S>(text))
+    }
+}
+
 /// Streamdown's `CodeBlock`: a rounded card with the language and the Download and Copy
 /// buttons over the code (or a diagram), which sits in its own inset panel.
+#[allow(clippy::too_many_arguments)]
 fn code_card<S: 'static>(
     t: &'static Tokens,
     code: El,
@@ -284,19 +387,37 @@ fn code_card<S: 'static>(
     language: &str,
     source: String,
     open: bool,
+    parent_key: &str,
+    hooks: &Hooks<S>,
 ) -> El {
     let c = &t.colors;
-    let buttons = vec![
-        IconActionButton::new(&i::DOWNLOAD, "Download")
-            .size(IconActionSize::Sm)
-            .disabled(open)
-            .build(t),
-        IconActionButton::new(&i::COPY, "Copy")
-            .size(IconActionSize::Sm)
-            .disabled(open)
-            .build(t)
-            .on_press_tx(copies::<S>(source)),
-    ];
+    // Troupe's `CodeDownloadAction`: the fence language itself is the extension.
+    let ext = if language.is_empty() || language == "text" { "txt" } else { language };
+    let download = IconActionButton::new(&i::DOWNLOAD, "Download")
+        .size(IconActionSize::Sm)
+        .disabled(open)
+        .build(t);
+    let download = if open || source.is_empty() {
+        download
+    } else if let Some(save) = hooks.on_download.clone() {
+        let file = Download {
+            filename: format!("file.{ext}"),
+            contents: source.clone(),
+            mime: "text/plain;charset=utf-8".to_owned(),
+            title: "Save code".to_owned(),
+            error: "Failed to download".to_owned(),
+        };
+        download.key(format!("code-download-{parent_key}-{index}")).on_press_tx(move |s: &mut S, tx: &mut rune::Tx| save(s, file.clone(), tx))
+    } else {
+        download
+    };
+    let copy = if open {
+        IconActionButton::new(&i::COPY, "Copy").size(IconActionSize::Sm).disabled(true).build(t)
+    } else {
+        let copy_key = format!("copy:{parent_key}:code:{index}");
+        copy_button(t, IconActionSize::Sm, &copy_key, source, hooks, false)
+    };
+    let buttons = vec![download, copy];
     col()
         .w_full()
         .my(16.0)

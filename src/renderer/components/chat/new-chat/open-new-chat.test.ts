@@ -31,6 +31,7 @@ import { useAcpStore } from '@/stores/acp-store'
 import { useProjectStore } from '@/stores/project-store'
 import { useQuickChatStore } from '@/stores/quick-chat-store'
 import { useShellLayoutStore } from '@/stores/shell-layout-store'
+import { useSSHStore } from '@/stores/ssh-store'
 import { agentChatTabId, useWorkspaceStore } from '@/stores/workspace-store'
 import {
   newChatPlaceholderOptions,
@@ -108,6 +109,26 @@ describe('openNewChat', () => {
     expect(useAcpStore.getState().sessions).toEqual({})
     expect(placeholder).not.toHaveBeenCalled()
     expect(start).not.toHaveBeenCalled()
+  })
+
+  it('leaves an open SSH workspace before opening the launcher', async () => {
+    useQuickChatStore.setState({ view: { mode: 'closed' } })
+    useSSHStore.setState({ workspaceOpen: true, selectedProfileId: 'host-1' })
+
+    expect(await openNewChat({ reason: 'rail' })).toEqual({ kind: 'launcher' })
+
+    expect(useSSHStore.getState().workspaceOpen).toBe(false)
+    expect(useWorkspaceStore.getState().agentLauncherPaneId).toBe('pane-1')
+  })
+
+  it('keeps the SSH workspace closed when none is open, and still opens the launcher', async () => {
+    useQuickChatStore.setState({ view: { mode: 'closed' } })
+    useSSHStore.setState({ workspaceOpen: false })
+
+    expect(await openNewChat({ reason: 'rail' })).toEqual({ kind: 'launcher' })
+
+    expect(useSSHStore.getState().workspaceOpen).toBe(false)
+    expect(useWorkspaceStore.getState().agentLauncherPaneId).toBe('pane-1')
   })
 
   it('puts focus in the launcher composer once it can take typing', async () => {
@@ -288,6 +309,17 @@ describe('openNewQuickChat', () => {
     } finally {
       main.remove()
     }
+  })
+
+  it('leaves an open SSH workspace when opening or focusing the quick chat launcher', () => {
+    useSSHStore.setState({ workspaceOpen: true, selectedProfileId: 'host-1' })
+    expect(openNewQuickChat('quick-chats-header')).toEqual({ kind: 'launcher' })
+    expect(useSSHStore.getState().workspaceOpen).toBe(false)
+
+    // When the launcher was already open before switching to SSH, clicking + again still leaves SSH.
+    useSSHStore.setState({ workspaceOpen: true, selectedProfileId: 'host-1' })
+    expect(openNewQuickChat('command-palette-quick')).toEqual({ kind: 'launcher' })
+    expect(useSSHStore.getState().workspaceOpen).toBe(false)
   })
 })
 

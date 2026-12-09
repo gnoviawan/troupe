@@ -1,6 +1,8 @@
 //! Silent migration of shared-token clients into per-device credentials.
 
-use crate::web::capabilities::WriteFlags;
+use std::net::SocketAddr;
+
+use crate::web::capabilities::{write_decision_with_policy, WriteFlags};
 use crate::web::host_policy::RemotePolicy;
 
 use super::pairing::{validate_device_field, Error};
@@ -17,10 +19,10 @@ pub(crate) struct CompatEnrollment {
     pub(crate) credential: String,
 }
 
-/// The ceiling the bearer token grants: write only when the operator enabled
-/// remote writes on a deployment that permits them, and never past admin policy.
-pub(crate) fn token_access(flags: WriteFlags, policy: RemotePolicy) -> Access {
-    if flags.allow_remote_writes && !flags.shared_live_writes_denied && !policy.forces_view_only() {
+/// The ceiling the bearer token grants this peer: exactly what the shared
+/// write predicate would allow the plain token connection it replaces.
+pub(crate) fn token_access(peer: SocketAddr, flags: WriteFlags, policy: RemotePolicy) -> Access {
+    if write_decision_with_policy(peer, flags, policy, false).is_allowed() {
         Access::FullControl
     } else {
         Access::ViewOnly
@@ -90,6 +92,7 @@ impl RemoteAuth {
                 device.access = Access::ViewOnly;
             }
             device.approval = Approval::Approved;
+            device.approval_code_hash = None;
             let device = device.clone();
             persist_replacement(&mut registry, self.dir(), next)?;
             log::info!("Remote legacy token enrollment reused a proven device key");
@@ -108,6 +111,7 @@ impl RemoteAuth {
             public_spki: public_spki.to_string(),
             credential_hash: credential.hash(),
             revoked: false,
+            approval_code_hash: None,
             origin: DeviceOrigin::LegacyEnrolled,
         };
         let mut next = registry.clone();
@@ -148,7 +152,9 @@ impl RemoteAuth {
             let mut next = registry.clone();
             let device = &mut next.devices[index];
             device.last_seen = now;
-            device.access = access;
+            if access == Access::ViewOnly {
+                device.access = Access::ViewOnly;
+            }
             device.credential_hash = credential.hash();
             persist_replacement(&mut registry, self.dir(), next)?;
             return Ok(Some(CompatEnrollment { credential: credential.expose().to_string() }));
@@ -165,6 +171,7 @@ impl RemoteAuth {
             public_spki: String::new(),
             credential_hash: credential.hash(),
             revoked: false,
+            approval_code_hash: None,
             origin: DeviceOrigin::Compat,
         };
         let mut next = registry.clone();

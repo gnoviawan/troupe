@@ -154,7 +154,7 @@ fn preapprovals(
                 .key("words")
                 .min_w(0.0)
                 .gap(4.0)
-                .wrap()
+                .flex_wrap()
                 .child(text(p.action.label()).font(sans(12.0, 400.0, 16.0)).color(c.foreground))
                 .child(text("on").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground))
                 .child(text(p.origin.clone()).font(mono(12.0, 400.0, 16.0)).color(c.foreground).wrap());

@@ -16,23 +16,24 @@ function blackWashOn(wash: string, surface: string): string {
 }
 
 describe('termul light chrome', () => {
-  it('uses the Interfere gray ramp', () => {
-    expect(emitted(TERMUL_LIGHT_CHROME.background)).toBe('#fcfcfc')
+  it('uses the neutral gray ramp', () => {
+    expect(emitted(TERMUL_LIGHT_CHROME.background)).toBe('#ffffff')
     expect(emitted(TERMUL_LIGHT_CHROME.card)).toBe('#ffffff')
-    expect(emitted(TERMUL_LIGHT_CHROME.sidebar ?? '')).toBe('#f6f6f6')
-    expect(emitted(TERMUL_LIGHT_CHROME.foreground)).toBe('#202020')
-    expect(emitted(TERMUL_LIGHT_CHROME.border)).toBe('#ededed')
-    expect(emitted(TERMUL_LIGHT_CHROME.input ?? '')).toBe('#d9d9d9')
+    expect(emitted(TERMUL_LIGHT_CHROME.sidebar ?? '')).toBe('#f5f5f5')
+    expect(emitted(TERMUL_LIGHT_CHROME.foreground)).toBe('#171717')
+    expect(emitted(TERMUL_LIGHT_CHROME.border)).toBe('#e3e3e3')
+    expect(emitted(TERMUL_LIGHT_CHROME.input ?? '')).toBe('#e0e0e0')
     expect(emitted(TERMUL_LIGHT_CHROME.secondary ?? '')).toBe('#f0f0f0')
-    expect(emitted(TERMUL_LIGHT_CHROME.mutedForeground)).toBe('#646464')
+    expect(emitted(TERMUL_LIGHT_CHROME.secondaryForeground)).toBe('#4d4d4d')
+    expect(emitted(TERMUL_LIGHT_CHROME.mutedForeground)).toBe('#6b6b6b')
   })
 
   it('carries elevation in shadows instead of a flat override', () => {
     const tokens = TERMUL_LIGHT_CHROME.tokens ?? {}
-    expect(tokens['--elevation-sm']).toContain('0 0 0 0.5px #0000000f')
-    expect(tokens['--elevation-lg']).toContain('0 3px 12px -4px #0000001a')
-    expect(tokens['--elevation-2xl']).toContain('0 12px 32px -16px #00000026')
-    expect(tokens['--skeleton']).toBe('#00000017')
+    expect(tokens['--elevation-sm']).toContain('0 0 0 0.5px #1717170f')
+    expect(tokens['--elevation-lg']).toContain('0 3px 12px -4px #1717171a')
+    expect(tokens['--elevation-2xl']).toContain('0 12px 32px -16px #17171726')
+    expect(tokens['--skeleton']).toBe('#17171717')
     expect(TERMUL_LIGHT_CHROME).not.toHaveProperty('flatElevation')
   })
 
@@ -47,7 +48,7 @@ describe('termul light chrome', () => {
 
   it('gives the off switch a 3:1 boundary on every Light surface (WCAG 1.4.11)', () => {
     const tokens = TERMUL_LIGHT_CHROME.tokens ?? {}
-    const surfaces = ['#ffffff', '#fcfcfc', '#f6f6f6', '#f2f2f2', '#f0f0f0']
+    const surfaces = ['#ffffff', '#f5f5f5', '#f3f3f3', '#f0f0f0']
     for (const name of [
       '--switch-track-off',
       '--switch-track-off-hover',

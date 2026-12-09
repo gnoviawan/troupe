@@ -2,6 +2,7 @@ import { renderHook } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAgentChatLifetimeStore } from '@/stores/agent-chat-lifetime-store'
+import { useSSHStore } from '@/stores/ssh-store'
 import { useWorkspaceStore } from '@/stores/workspace-store'
 import { useProjectRail } from './use-project-rail'
 
@@ -47,6 +48,7 @@ beforeEach(() => {
   })
   useWorkspaceStore.setState({ addAgentChatTab } as never)
   useAgentChatLifetimeStore.setState({ requestFocus } as never)
+  useSSHStore.setState({ workspaceOpen: false, selectedProfileId: null })
 })
 
 describe('useProjectRail', () => {
@@ -71,8 +73,10 @@ describe('useProjectRail', () => {
     expect(mocks.navigate).toHaveBeenCalledWith('/')
   })
 
-  it('opens the chat that needs you as a tab in the active project', () => {
+  it('opens the chat that needs you as a tab in the active project and leaves SSH', () => {
+    useSSHStore.setState({ workspaceOpen: true, selectedProfileId: 'host-1' })
     renderRail('p1').result.current.openNeedsYou('p1')
+    expect(useSSHStore.getState().workspaceOpen).toBe(false)
     expect(addAgentChatTab).toHaveBeenCalledWith('s1')
     expect(onSelectProject).not.toHaveBeenCalled()
   })

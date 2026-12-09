@@ -3,7 +3,7 @@
 
 use model::automations::draft::Draft;
 use model::automations::{
-    ConditionOp, HttpMethod, MergeMode, NodeSpec, Schedule, TRIGGER, Trigger,
+    ConditionOp, HttpMethod, MergeMode, NamedTemplate, NodeSpec, Schedule, TRIGGER, Trigger,
 };
 use rune::TextEdit;
 
@@ -15,6 +15,24 @@ pub struct Fields {
     pub a: TextEdit,
     pub b: TextEdit,
     pub c: TextEdit,
+    pub pairs: Vec<(TextEdit, TextEdit)>,
+}
+
+fn pairs_of(items: &[NamedTemplate]) -> Vec<(TextEdit, TextEdit)> {
+    items
+        .iter()
+        .map(|item| (TextEdit::new(&item.name), TextEdit::new(&item.value)))
+        .collect()
+}
+
+fn templates_of(pairs: &[(TextEdit, TextEdit)]) -> Vec<NamedTemplate> {
+    pairs
+        .iter()
+        .map(|(name, value)| NamedTemplate {
+            name: name.text.clone(),
+            value: value.text.clone(),
+        })
+        .collect()
 }
 
 fn ms_text(ms: u64, unit: f64) -> String {
@@ -44,7 +62,16 @@ pub(crate) fn fields_of(draft: &Draft, id: &str) -> Fields {
                 set(&mut f.a, expr);
                 set(&mut f.b, timezone);
             }
-            _ => {}
+            Trigger::Schedule {
+                schedule: Schedule::At { at },
+            } => set(
+                &mut f.a,
+                &model::automations::format::local_input(
+                    *at,
+                    crate::automations_view::offset_min(),
+                ),
+            ),
+            Trigger::Manual => {}
         }
         return f;
     }
@@ -55,6 +82,7 @@ pub(crate) fn fields_of(draft: &Draft, id: &str) -> Fields {
     match &node.spec {
         NodeSpec::Http {
             url,
+            headers,
             allowed_hosts,
             body,
             ..
@@ -62,6 +90,7 @@ pub(crate) fn fields_of(draft: &Draft, id: &str) -> Fields {
             set(&mut f.a, url);
             set(&mut f.b, &allowed_hosts.join(", "));
             set(&mut f.c, body.as_deref().unwrap_or_default());
+            f.pairs = pairs_of(headers);
         }
         NodeSpec::Agent {
             agent_id,
@@ -99,7 +128,10 @@ pub(crate) fn fields_of(draft: &Draft, id: &str) -> Fields {
             set(&mut f.a, server_id);
             set(&mut f.b, tool);
         }
-        NodeSpec::Transform { .. } | NodeSpec::Merge { .. } => {}
+        NodeSpec::Transform { fields } => {
+            f.pairs = pairs_of(fields);
+        }
+        NodeSpec::Merge { .. } => {}
     }
     f
 }
@@ -117,11 +149,13 @@ pub(crate) fn spec_from(spec: &NodeSpec, f: &Fields) -> NodeSpec {
     match &mut spec {
         NodeSpec::Http {
             url,
+            headers,
             allowed_hosts,
             body,
             ..
         } => {
             *url = a;
+            *headers = templates_of(&f.pairs);
             *allowed_hosts = b
                 .split(',')
                 .map(str::trim)
@@ -180,7 +214,10 @@ pub(crate) fn spec_from(spec: &NodeSpec, f: &Fields) -> NodeSpec {
             *server_id = a;
             *tool = b;
         }
-        NodeSpec::Transform { .. } | NodeSpec::Merge { .. } => {}
+        NodeSpec::Transform { fields } => {
+            *fields = templates_of(&f.pairs);
+        }
+        NodeSpec::Merge { .. } => {}
     }
     spec
 }
@@ -214,6 +251,16 @@ pub fn trigger_of(kind: &str) -> Trigger {
     }
 }
 
+/// A fresh "Once" schedule: the start of this minute, plus one hour (`newSchedule('at')`).
+pub fn trigger_at(now_ms: f64) -> Trigger {
+    let now = (now_ms as i64).div_euclid(60_000) * 60_000;
+    Trigger::Schedule {
+        schedule: Schedule::At {
+            at: now + 3_600_000,
+        },
+    }
+}
+
 pub fn set_method(spec: &mut NodeSpec, to: HttpMethod) {
     if let NodeSpec::Http { method, .. } = spec {
         *method = to;
@@ -237,3 +284,127 @@ pub fn set_mode(spec: &mut NodeSpec, to: MergeMode) {
         *mode = to;
     }
 }
+
+/// Human label for a [`ConditionOp`] choice (`CONDITION_OPS` in `node-forms.tsx`).
+pub fn condition_op_label(op: ConditionOp) -> &'static str {
+    match op {
+        ConditionOp::Eq => "equals",
+        ConditionOp::Ne => "does not equal",
+        ConditionOp::Contains => "contains",
+        ConditionOp::Gt => "is greater than",
+        ConditionOp::Lt => "is less than",
+        ConditionOp::Exists => "exists",
+    }
+}
+
+/// Empty or duplicate names across a `NamedTemplates` list (`nameErrors` in `checks.ts`).
+pub fn name_errors(pairs: &[(TextEdit, TextEdit)]) -> Vec<Option<String>> {
+    pairs
+        .iter()
+        .enumerate()
+        .map(|(index, (name, _))| {
+            let trimmed = name.text.trim();
+            if trimmed.is_empty() {
+                return Some("Needs a name".to_owned());
+            }
+            pairs[..index]
+                .iter()
+                .any(|(earlier, _)| earlier.text.trim() == trimmed)
+                .then(|| format!("{trimmed} is already used"))
+        })
+        .collect()
+}
+
+pub fn add_pair(spec: &mut NodeSpec) {
+    let empty = NamedTemplate {
+        name: String::new(),
+        value: String::new(),
+    };
+    match spec {
+        NodeSpec::Transform { fields } => fields.push(empty),
+        NodeSpec::Http { headers, .. } => headers.push(empty),
+        _ => {}
+    }
+}
+
+pub fn remove_pair(spec: &mut NodeSpec, index: usize) {
+    let remove = |items: &mut Vec<NamedTemplate>| {
+        if index < items.len() {
+            items.remove(index);
+        }
+    };
+    match spec {
+        NodeSpec::Transform { fields } => remove(fields),
+        NodeSpec::Http { headers, .. } => remove(headers),
+        _ => {}
+    }
+}
+
+impl crate::State {
+    /// A choice the inspector makes at once (a method, an operator, a trigger kind, or pair add/remove).
+    pub fn automation_set_spec(&mut self, id: &str, change: impl FnOnce(&mut NodeSpec)) {
+        self.automation_commit_fields();
+        let Some(node) = self
+            .automations
+            .editor
+            .as_ref()
+            .and_then(|e| e.draft.doc.graph.node(id))
+        else {
+            return;
+        };
+        let mut spec = node.spec.clone();
+        change(&mut spec);
+        if spec != node.spec {
+            let id = id.to_owned();
+            if self.edit_apply(
+                vec![model::automations::Op::UpdateNode {
+                    id: id.clone(),
+                    label: None,
+                    spec: Some(spec),
+                }],
+                model::automations::draft::LayoutPatch::new(),
+            ) {
+                if let Some(editor) = self.automations.editor.as_mut()
+                    && editor.inspected.as_deref() == Some(id.as_str())
+                {
+                    editor.fields = fields_of(&editor.draft, &id);
+                }
+                self.sync_inspected_schema_json(&id);
+            }
+        }
+    }
+
+    pub fn automation_toggle_menu(&mut self, id: &'static str) {
+        let Some(editor) = self.automations.editor.as_mut() else {
+            return;
+        };
+        editor.menu = if editor.menu == Some(id) {
+            None
+        } else {
+            Some(id)
+        };
+    }
+
+    pub fn automation_close_menu(&mut self) {
+        if let Some(editor) = self.automations.editor.as_mut() {
+            editor.menu = None;
+        }
+    }
+
+    pub fn automation_set_trigger(&mut self, trigger: Trigger) {
+        let same = self
+            .automations
+            .editor
+            .as_ref()
+            .is_none_or(|e| e.draft.doc.trigger == trigger);
+        if !same
+            && self.edit_apply(
+                vec![model::automations::Op::SetTrigger { trigger }],
+                model::automations::draft::LayoutPatch::new(),
+            )
+        {
+            self.automation_inspect(Some(TRIGGER.to_owned()));
+        }
+    }
+}
+

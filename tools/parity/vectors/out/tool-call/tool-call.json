@@ -1,7 +1,8 @@
 {
  "sources": {
-  "src/renderer/components/chat/tool-call-format.ts": "b5301bca08001e7c92c636d1a934e0efc5abec1b",
-  "src/renderer/components/chat/tool-call-names.ts": "9b8327a4c6a345d4ddc11eb3d2eb963f72ff0fc7",
+  "src/renderer/components/chat/tool-call-format.ts": "850834bffea7ec77af75ace7f3cd9a042e37648e",
+  "src/renderer/components/chat/tool-call-names.ts": "21454816c5d567a2daedf9f5b52ca064b0988b10",
+  "src/renderer/components/chat/tool-call-results.ts": "dfa1d4840ce028f4ce80e666e200683237b50a02",
   "src/renderer/components/chat/tool-call-summary.ts": "a942d7b89d4b6a7899be90450e4be53547d3b1fa"
  },
  "calls": [
@@ -22,7 +23,10 @@
     "detail": null
    },
    "icon": "question",
-   "prettyJson": true
+   "prettyJson": true,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": null
   },
   {
    "name": "running ask_user",
@@ -41,7 +45,10 @@
     "detail": null
    },
    "icon": "question",
-   "prettyJson": true
+   "prettyJson": true,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": null
   },
   {
    "name": "ask_user without a question",
@@ -57,7 +64,10 @@
     "detail": null
    },
    "icon": "question",
-   "prettyJson": true
+   "prettyJson": true,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": null
   },
   {
    "name": "subagent_start with a title",
@@ -78,7 +88,10 @@
     "detail": null
    },
    "icon": "agent",
-   "prettyJson": true
+   "prettyJson": true,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": null
   },
   {
    "name": "subagent_start without a title",
@@ -98,7 +111,10 @@
     "detail": null
    },
    "icon": "agent",
-   "prettyJson": true
+   "prettyJson": true,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": null
   },
   {
    "name": "subagent_list_agents",
@@ -114,7 +130,10 @@
     "detail": null
    },
    "icon": "agent",
-   "prettyJson": true
+   "prettyJson": true,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": null
   },
   {
    "name": "running subagent_wait",
@@ -130,7 +149,10 @@
     "detail": null
    },
    "icon": "agent",
-   "prettyJson": true
+   "prettyJson": true,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": null
   },
   {
    "name": "subagent_task_create",
@@ -160,7 +182,10 @@
     "detail": null
    },
    "icon": "agent",
-   "prettyJson": true
+   "prettyJson": true,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": null
   },
   {
    "name": "start_chat",
@@ -180,7 +205,10 @@
     "detail": null
    },
    "icon": "chat",
-   "prettyJson": true
+   "prettyJson": true,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": null
   },
   {
    "name": "browser",
@@ -199,7 +227,10 @@
     "detail": null
    },
    "icon": "fetch",
-   "prettyJson": true
+   "prettyJson": true,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": null
   },
   {
    "name": "mcp_install",
@@ -215,7 +246,10 @@
     "detail": null
    },
    "icon": "mcp",
-   "prettyJson": true
+   "prettyJson": true,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": null
   },
   {
    "name": "unlisted troupe tool",
@@ -231,7 +265,10 @@
     "detail": null
    },
    "icon": "mcp",
-   "prettyJson": true
+   "prettyJson": true,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": null
   },
   {
    "name": "unlisted troupe tool, colon form",
@@ -247,7 +284,10 @@
     "detail": null
    },
    "icon": "mcp",
-   "prettyJson": true
+   "prettyJson": true,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": null
   },
   {
    "name": "claude meta tool name",
@@ -268,7 +308,10 @@
     "detail": null
    },
    "icon": "chat",
-   "prettyJson": true
+   "prettyJson": true,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": null
   },
   {
    "name": "other server",
@@ -284,7 +327,10 @@
     "detail": "github"
    },
    "icon": "mcp",
-   "prettyJson": true
+   "prettyJson": true,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": null
   },
   {
    "name": "other server, colon form",
@@ -300,7 +346,10 @@
     "detail": "github"
    },
    "icon": "mcp",
-   "prettyJson": true
+   "prettyJson": true,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": null
   },
   {
    "name": "other server, kebab tool",
@@ -316,7 +365,10 @@
     "detail": "claude_ai_Notion"
    },
    "icon": "mcp",
-   "prettyJson": true
+   "prettyJson": true,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": null
   },
   {
    "name": "gemini mcp title",
@@ -332,7 +384,10 @@
     "detail": "github"
    },
    "icon": "mcp",
-   "prettyJson": true
+   "prettyJson": true,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": null
   },
   {
    "name": "prose with a colon",
@@ -348,7 +403,10 @@
     "detail": null
    },
    "icon": "tool",
-   "prettyJson": true
+   "prettyJson": true,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": null
   },
   {
    "name": "one-word colon tool",
@@ -364,7 +422,10 @@
     "detail": null
    },
    "icon": "tool",
-   "prettyJson": true
+   "prettyJson": true,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": null
   },
   {
    "name": "ToolSearch select",
@@ -383,7 +444,10 @@
     "detail": null
    },
    "icon": "search",
-   "prettyJson": true
+   "prettyJson": true,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": null
   },
   {
    "name": "running ToolSearch",
@@ -402,7 +466,10 @@
     "detail": null
    },
    "icon": "search",
-   "prettyJson": true
+   "prettyJson": true,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": null
   },
   {
    "name": "Skill",
@@ -421,7 +488,10 @@
     "detail": null
    },
    "icon": "skill",
-   "prettyJson": true
+   "prettyJson": true,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": null
   },
   {
    "name": "KillShell",
@@ -436,7 +506,10 @@
     "detail": null
    },
    "icon": "execute",
-   "prettyJson": true
+   "prettyJson": true,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": null
   },
   {
    "name": "plain title",
@@ -452,7 +525,10 @@
     "detail": null
    },
    "icon": "tool",
-   "prettyJson": true
+   "prettyJson": true,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": null
   },
   {
    "name": "no title or kind",
@@ -466,7 +542,10 @@
     "detail": null
    },
    "icon": "tool",
-   "prettyJson": true
+   "prettyJson": true,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": null
   },
   {
    "name": "a kind wins over the tool name",
@@ -485,7 +564,10 @@
     "detail": null
    },
    "icon": "fetch",
-   "prettyJson": true
+   "prettyJson": true,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": null
   },
   {
    "name": "a command keeps its output",
@@ -504,7 +586,10 @@
     "detail": null
    },
    "icon": "execute",
-   "prettyJson": false
+   "prettyJson": false,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": null
   },
   {
    "name": "a read keeps its contents",
@@ -524,7 +609,10 @@
     "detail": "L1-9"
    },
    "icon": "read",
-   "prettyJson": false
+   "prettyJson": false,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": null
   },
   {
    "name": "mcp tool with odd characters",
@@ -540,7 +628,10 @@
     "detail": null
    },
    "icon": "tool",
-   "prettyJson": true
+   "prettyJson": true,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": null
   },
   {
    "name": "switch_mode keeps its own description",
@@ -556,7 +647,10 @@
     "detail": null
    },
    "icon": "switch",
-   "prettyJson": true
+   "prettyJson": true,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": null
   },
   {
    "name": "switch_mode running",
@@ -572,7 +666,10 @@
     "detail": null
    },
    "icon": "switch",
-   "prettyJson": true
+   "prettyJson": true,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": null
   },
   {
    "name": "colon name with a NEL separator is not a tool name",
@@ -588,7 +685,10 @@
     "detail": null
    },
    "icon": "tool",
-   "prettyJson": true
+   "prettyJson": true,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": null
   },
   {
    "name": "colon name with a BOM separator",
@@ -604,7 +704,349 @@
     "detail": "github"
    },
    "icon": "mcp",
-   "prettyJson": true
+   "prettyJson": true,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": null
+  },
+  {
+   "name": "ask_user answered, claude raw output blocks",
+   "call": {
+    "toolCallId": "t1",
+    "kind": "other",
+    "status": "completed",
+    "title": "mcp__troupe__ask_user",
+    "rawInput": {
+     "question": "Which branch?",
+     "options": [
+      {
+       "label": "main"
+      },
+      {
+       "label": "dev"
+      }
+     ]
+    },
+    "rawOutput": [
+     {
+      "type": "text",
+      "text": "{\"answers\":[\"main\",\" dev \",\" \"],\"free_text\":null,\"cancelled\":false}"
+     }
+    ]
+   },
+   "summary": {
+    "verb": "Asked",
+    "primary": "Which branch?",
+    "detail": null
+   },
+   "icon": "question",
+   "prettyJson": true,
+   "answer": {
+    "answers": [
+     "main",
+     "dev"
+    ],
+    "freeText": null,
+    "cancelled": false
+   },
+   "answerLine": "main, dev",
+   "subagentRun": null
+  },
+  {
+   "name": "ask_user answered, text content with free text",
+   "call": {
+    "toolCallId": "t1",
+    "kind": "other",
+    "status": "completed",
+    "title": "troupe: ask_user",
+    "rawInput": {
+     "question": "Why?"
+    },
+    "content": [
+     {
+      "type": "content",
+      "content": {
+       "type": "text",
+       "text": "{\"answers\":[],\"free_text\":\"  because\\nit is \",\"cancelled\":false}"
+      }
+     }
+    ]
+   },
+   "summary": {
+    "verb": "Asked",
+    "primary": "Why?",
+    "detail": null
+   },
+   "icon": "question",
+   "prettyJson": true,
+   "answer": {
+    "answers": [],
+    "freeText": "because\nit is",
+    "cancelled": false
+   },
+   "answerLine": "because\nit is",
+   "subagentRun": null
+  },
+  {
+   "name": "ask_user dismissed, codex envelope",
+   "call": {
+    "toolCallId": "t1",
+    "kind": "other",
+    "status": "completed",
+    "title": "ask_user (troupe MCP Server)",
+    "rawInput": {
+     "question": "Go?"
+    },
+    "rawOutput": {
+     "Ok": {
+      "content": [
+       {
+        "type": "text",
+        "text": "{\"answers\":[],\"free_text\":null,\"cancelled\":true}"
+       }
+      ]
+     }
+    }
+   },
+   "summary": {
+    "verb": "Asked",
+    "primary": "Go?",
+    "detail": null
+   },
+   "icon": "question",
+   "prettyJson": true,
+   "answer": {
+    "answers": [],
+    "freeText": null,
+    "cancelled": true
+   },
+   "answerLine": "Dismissed",
+   "subagentRun": null
+  },
+  {
+   "name": "ask_user structured content",
+   "call": {
+    "toolCallId": "t1",
+    "kind": "other",
+    "status": "completed",
+    "title": "mcp__troupe__ask_user",
+    "rawInput": {
+     "question": "Pick"
+    },
+    "rawOutput": {
+     "structuredContent": {
+      "answers": [
+       "a",
+       7,
+       "b"
+      ],
+      "free_text": "c"
+     }
+    }
+   },
+   "summary": {
+    "verb": "Asked",
+    "primary": "Pick",
+    "detail": null
+   },
+   "icon": "question",
+   "prettyJson": true,
+   "answer": {
+    "answers": [
+     "a",
+     "b"
+    ],
+    "freeText": "c",
+    "cancelled": false
+   },
+   "answerLine": "a, b, c",
+   "subagentRun": null
+  },
+  {
+   "name": "ask_user with no answer at all",
+   "call": {
+    "toolCallId": "t1",
+    "kind": "other",
+    "status": "completed",
+    "title": "mcp__troupe__ask_user",
+    "rawInput": {
+     "question": "Pick"
+    },
+    "rawOutput": "{\"answers\":[],\"free_text\":\"   \",\"cancelled\":false}"
+   },
+   "summary": {
+    "verb": "Asked",
+    "primary": "Pick",
+    "detail": null
+   },
+   "icon": "question",
+   "prettyJson": true,
+   "answer": {
+    "answers": [],
+    "freeText": null,
+    "cancelled": false
+   },
+   "answerLine": null,
+   "subagentRun": null
+  },
+  {
+   "name": "ask_user still running",
+   "call": {
+    "toolCallId": "t1",
+    "kind": "other",
+    "status": "in_progress",
+    "title": "mcp__troupe__ask_user",
+    "rawInput": {
+     "question": "Pick"
+    },
+    "rawOutput": "{\"answers\":[\"a\"],\"cancelled\":false}"
+   },
+   "summary": {
+    "verb": "Asking",
+    "primary": "Pick",
+    "detail": null
+   },
+   "icon": "question",
+   "prettyJson": true,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": null
+  },
+  {
+   "name": "ask_user failed",
+   "call": {
+    "toolCallId": "t1",
+    "kind": "other",
+    "status": "failed",
+    "title": "mcp__troupe__ask_user",
+    "rawInput": {
+     "question": "Pick"
+    },
+    "rawOutput": "question must not be empty"
+   },
+   "summary": {
+    "verb": "Asked",
+    "primary": "Pick",
+    "detail": null
+   },
+   "icon": "question",
+   "prettyJson": true,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": null
+  },
+  {
+   "name": "ask_user result nested too deep",
+   "call": {
+    "toolCallId": "t1",
+    "kind": "other",
+    "status": "completed",
+    "title": "mcp__troupe__ask_user",
+    "rawInput": {
+     "question": "Pick"
+    },
+    "rawOutput": "{\"answers\":[\"a\"],\"z\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}"
+   },
+   "summary": {
+    "verb": "Asked",
+    "primary": "Pick",
+    "detail": null
+   },
+   "icon": "question",
+   "prettyJson": true,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": null
+  },
+  {
+   "name": "another server ask_user is not troupe",
+   "call": {
+    "toolCallId": "t1",
+    "kind": "other",
+    "status": "completed",
+    "title": "mcp__other__ask_user",
+    "rawOutput": "{\"answers\":[\"a\"],\"cancelled\":false}"
+   },
+   "summary": {
+    "verb": "",
+    "primary": "Ask user",
+    "detail": "other"
+   },
+   "icon": "mcp",
+   "prettyJson": true,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": null
+  },
+  {
+   "name": "subagent_start launched a run",
+   "call": {
+    "toolCallId": "t1",
+    "kind": "other",
+    "status": "completed",
+    "title": "mcp__troupe__subagent_start",
+    "rawInput": {
+     "agent": "codex",
+     "task": "x",
+     "title": "Review PR"
+    },
+    "rawOutput": [
+     {
+      "type": "text",
+      "text": "{\"subagentId\":\" run-7 \",\"state\":\"running\",\"title\":\"Review PR\",\"workspace\":\"/w\"}"
+     }
+    ]
+   },
+   "summary": {
+    "verb": "Started sub-agent",
+    "primary": "Review PR",
+    "detail": null
+   },
+   "icon": "agent",
+   "prettyJson": true,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": "run-7"
+  },
+  {
+   "name": "subagent_start refused",
+   "call": {
+    "toolCallId": "t1",
+    "kind": "other",
+    "status": "failed",
+    "title": "mcp__troupe__subagent_start",
+    "rawOutput": "{\"error\":\"too many running subagents (max 4)\"}"
+   },
+   "summary": {
+    "verb": "",
+    "primary": "Started sub-agent",
+    "detail": null
+   },
+   "icon": "agent",
+   "prettyJson": true,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": null
+  },
+  {
+   "name": "subagent_send names a run but is not a launch",
+   "call": {
+    "toolCallId": "t1",
+    "kind": "other",
+    "status": "completed",
+    "title": "mcp__troupe__subagent_send",
+    "rawOutput": "{\"subagentId\":\"run-7\",\"state\":\"running\",\"queued\":true}"
+   },
+   "summary": {
+    "verb": "",
+    "primary": "Messaged sub-agent",
+    "detail": null
+   },
+   "icon": "agent",
+   "prettyJson": true,
+   "answer": null,
+   "answerLine": null,
+   "subagentRun": null
   }
  ],
  "json": [

@@ -2,7 +2,7 @@
 //! (the chat window and time limits), Keyboard shortcuts and About. Every control writes
 //! `settings/app` through `model::settings`, as `useUpdateAppSetting` does.
 
-use model::settings::{Event, Timeout};
+use model::settings::{project, Event, Timeout};
 use rune::{El, col, icon, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
@@ -28,7 +28,7 @@ pub fn page(s: &State, t: &'static Tokens, id: &str, phone: bool, layer: &mut Ve
         "preferences" => preferences(s, t, phone, layer),
         "terminal" => terminal(s, t, layer),
         "ai-agents" => agents(s, t, phone, layer),
-        "shortcuts" => settings_shortcuts::shortcuts(s, t),
+        "shortcuts" => settings_shortcuts::shortcuts(s, t, phone),
         "experimental" => vec![crate::client_switch::experimental_page(t)],
         "about" => crate::settings_about::about(s, t, phone, layer),
         _ => Vec::new(),
@@ -133,26 +133,40 @@ fn preferences(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) 
     } else {
         "Ctrl+=, Ctrl+- and Ctrl+0"
     };
+    let mut appearance_rows = vec![
+        setting(t, "color-theme", "Theme", &theme_name, Some(change)),
+        setting(
+            t,
+            "ui-zoom-row",
+            "Interface zoom",
+            &format!("Make everything larger or smaller, from 50% to 300%. {zoom_keys} also work."),
+            Some(zoom_stepper),
+        ),
+    ];
+    if cfg!(target_os = "macos") {
+        let on = s.settings.get("translucentRail") == &Value::Bool(true);
+        appearance_rows.push(switch_row(
+            t,
+            "translucent-rail",
+            "Translucent sidebar",
+            "Show the desktop through the project sidebar, like Finder. Chats, terminals and editors stay solid.",
+            on,
+            move |e| {
+                e.on_press(move |s: &mut State| {
+                    let enabled = !on;
+                    log::info!("[settings] translucent sidebar {}", if enabled { "enabled" } else { "disabled" });
+                    s.set_setting("translucentRail", json!(enabled));
+                })
+            },
+        ));
+    }
     let appearance = described(
         t,
         "appearance",
         "Appearance",
         "Theme, interface zoom, and window chrome.",
         vec![],
-        vec![card(
-            t,
-            "appearance-card",
-            vec![
-                setting(t, "color-theme", "Theme", &theme_name, Some(change)),
-                setting(
-                    t,
-                    "ui-zoom-row",
-                    "Interface zoom",
-                    &format!("Make everything larger or smaller, from 50% to 300%. {zoom_keys} also work."),
-                    Some(zoom_stepper),
-                ),
-            ],
-        )],
+        vec![card(t, "appearance-card", appearance_rows)],
     );
     let notifications = described(
         t,
@@ -236,6 +250,7 @@ fn preferences(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) 
             )],
         )],
     );
+    let links = links_group(s, t, layer);
     let colours = swatches(t, "Default project color", s.settings.str("defaultProjectColor"), phone, |s, colour| s.set_setting("defaultProjectColor", json!(colour)));
     let new_projects = described(
         t,
@@ -255,7 +270,48 @@ fn preferences(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) 
             )],
         )],
     );
-    vec![appearance, notifications, editor, new_projects]
+    let mut page = vec![appearance, notifications];
+    page.extend(links);
+    page.push(editor);
+    page.push(new_projects);
+    page
+}
+
+/// `LinksGroup`. The Troupe browser is the desktop app's, so the web client has no row.
+fn links_group(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Option<El> {
+    if crate::settings_about::is_web(s) {
+        return None;
+    }
+    let mode = s.settings.str("linkOpenMode");
+    let picked = Some(usize::from(mode == "troupe"));
+    let click_key = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" };
+    let control = select(
+        s,
+        t,
+        layer,
+        ("link-open-mode", "Open links in"),
+        &["Default browser", "Troupe browser"],
+        picked,
+        |s, i| s.set_setting("linkOpenMode", json!(if i == 1 { "troupe" } else { "system" })),
+    );
+    Some(described(
+        t,
+        "links",
+        "Links",
+        "Control where links from chats and terminals open.",
+        vec![],
+        vec![card(
+            t,
+            "links-card",
+            vec![setting(
+                t,
+                "link-open-mode",
+                "Open links in",
+                &format!("For links in chats, terminals, Markdown and files. In a terminal, {click_key}\u{2011}click a link."),
+                Some(control),
+            )],
+        )],
+    ))
 }
 
 pub(crate) const COLOURS: [&str; 9] = ["blue", "purple", "pink", "red", "orange", "yellow", "green", "cyan", "gray"];
@@ -406,12 +462,11 @@ fn terminal(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Vec<El> {
             ],
         )],
     );
-    let shell = s.settings.str("defaultShell");
-    let shells: Vec<&str> = if shell.is_empty() {
-        vec!["System default"]
-    } else {
-        vec!["System default", shell]
-    };
+    let stored = s.settings.str("defaultShell");
+    let value = project::shell_value(stored, s.shells());
+    let options = project::shell_options(&value, s.shells(), "System default");
+    let labels: Vec<&str> = options.iter().map(|o| o.label.as_str()).collect();
+    let chosen = options.iter().position(|o| o.value == value);
     let new_terminals = described(
         t,
         "new-terminals",
@@ -432,11 +487,14 @@ fn terminal(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Vec<El> {
                         t,
                         layer,
                         ("default-shell", "Default shell"),
-                        &shells,
-                        Some(usize::from(!shell.is_empty())),
+                        &labels,
+                        chosen,
                         |s, i| {
-                            if i == 0 {
-                                s.set_setting("defaultShell", json!(""));
+                            let stored = s.settings.str("defaultShell");
+                            let value = project::shell_value(stored, s.shells());
+                            let options = project::shell_options(&value, s.shells(), "System default");
+                            if let Some(picked) = options.get(i) {
+                                s.set_setting("defaultShell", json!(project::shell_from_value(&picked.value)));
                             }
                         },
                     )),
@@ -449,13 +507,21 @@ fn terminal(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Vec<El> {
                         "Screen reader mode",
                         "Makes terminal output readable by screen readers. Can repeat typed characters in some setups. Changes apply to new terminals.",
                         on,
-                        move |e| e.on_press(move |s: &mut State| s.set_setting("terminalScreenReaderMode", json!(!on))),
+                        move |e| {
+                            e.on_press(move |s: &mut State| {
+                                let next = !on;
+                                log::info!(
+                                    "[settings] terminal screen reader mode {}; applies to new terminals only",
+                                    if next { "enabled" } else { "disabled" }
+                                );
+                                s.set_setting("terminalScreenReaderMode", json!(next));
+                            })
+                        },
                     )
                 },
             ],
         )],
     );
-    const RENDERERS: [(&str, &str); 3] = [("auto", "Auto"), ("webgl", "WebGL"), ("dom", "DOM")];
     const BUFFERS: [(u64, &str); 5] = [
         (1000, "1,000 lines"),
         (5000, "5,000 lines"),
@@ -463,14 +529,13 @@ fn terminal(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Vec<El> {
         (25000, "25,000 lines"),
         (50000, "50,000 lines"),
     ];
-    let renderer = s.settings.str("terminalRenderer");
-    let renderer_at = RENDERERS.iter().position(|(v, _)| *v == renderer);
     let buffer = number(s, "terminalBufferSize").unwrap_or(10000.0) as u64;
     let buffer_at = BUFFERS.iter().position(|(v, _)| *v == buffer);
     let refresh = s.settings.get("automaticCompletionRefresh") != &Value::Bool(false);
+    // Rune draws one grid. The React renderer menu (Auto / WebGL / DOM) does not change it,
+    // so the row is not shown. The stored `terminalRenderer` key is left as it is.
     let summary = format!(
-        "{} renderer · {} · completion refresh {}",
-        renderer_at.map_or("Auto", |i| RENDERERS[i].1),
+        "{} · completion refresh {}",
         buffer_at.map_or_else(|| format!("{buffer} lines"), |i| BUFFERS[i].1.to_owned()),
         if refresh { "on" } else { "off" }
     );
@@ -479,26 +544,9 @@ fn terminal(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Vec<El> {
         t,
         "terminal-advanced",
         "Advanced",
-        "Renderer, scrollback history, and command completions.",
+        "Scrollback history and command completions.",
         &summary,
         vec![
-            setting(
-                t,
-                "terminal-renderer",
-                "Renderer",
-                "WebGL is fastest. Auto falls back to DOM when WebGL is not available. Applies to new terminals.",
-                Some(select(
-                    s,
-                    t,
-                    layer,
-                    ("terminal-renderer", "Renderer"),
-                    &RENDERERS.map(|(_, l)| l),
-                    renderer_at,
-                    |s, i| {
-                        s.set_setting("terminalRenderer", json!(RENDERERS[i].0));
-                    },
-                )),
-            ),
             setting(
                 t,
                 "terminal-scrollback",

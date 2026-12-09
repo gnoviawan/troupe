@@ -150,6 +150,12 @@ export function toolCallName(toolCall: ToolCall): ToolName | null {
   return null
 }
 
+/** The Troupe MCP tool a call ran (`ask_user`, `subagent_start`, ...), or null. */
+export function troupeToolName(toolCall: ToolCall): string | null {
+  const name = toolCallName(toolCall)
+  return name?.server != null && TROUPE_SERVERS.has(name.server.toLowerCase()) ? name.tool : null
+}
+
 /** `create_issue` → "Create issue". */
 function sentence(tool: string): string {
   const words = tool.replace(/[_-]+/g, ' ').trim().toLowerCase()
