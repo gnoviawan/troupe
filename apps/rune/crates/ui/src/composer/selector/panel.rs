@@ -8,10 +8,11 @@ use rune::{El, Tx, col, row, text};
 use theme::Tokens;
 
 use super::chip::{search_bar, tab_strip};
+use super::options::session_options;
 use super::rows::{
     Glyphs,
     DenseRowArgs, agent_row, context_summary, dense_model_row, divider, hint_row, inset_divider,
-    list_message, section_label, session_options,
+    list_message, section_label,
 };
 use super::setup::{busy_block, install_state, setup_view, sign_in_actions, status_actions};
 use super::{SelectorAct, SelectorHooks, SelectorSpec};

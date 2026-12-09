@@ -6,6 +6,7 @@
 //! [`SelectorHooks`].
 
 pub mod chip;
+pub mod options;
 pub mod panel;
 pub mod rows;
 pub mod setup;
@@ -21,7 +22,8 @@ use crate::agent_icon::{AgentIconData, AgentIcons};
 
 pub use chip::selector_chip;
 pub use panel::selector_panel;
-pub use rows::{edit_flyout_id, is_edit_flyout, tab_icon_data};
+pub use options::{edit_flyout_id, is_edit_flyout};
+pub use rows::tab_icon_data;
 
 /// One advertised auth method for in-picker sign-in (`AuthMethod`).
 #[derive(Clone, Debug, PartialEq, Eq)]
