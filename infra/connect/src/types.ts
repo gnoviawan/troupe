@@ -1,0 +1,101 @@
+export type PlanTier = 'free' | 'pro' | 'team'
+
+export interface ConnectConfig {
+  connectPublicUrl: string
+  appPublicUrl: string
+  defaultMaxHosts: number
+  proMaxHosts: number
+  teamMaxHosts: number
+  issuerPrivateKeyPkcs8?: string
+  issuerPublicKeySpki?: string
+  githubClientId?: string
+  githubClientSecret?: string
+  githubAppId?: string
+  githubAppPrivateKeyPem?: string
+  billingWebhookSecret?: string
+  cloudflareApiToken?: string
+  cloudflareAccountId?: string
+  cloudflareTunnelZoneId?: string
+  cloudflareTunnelDomain?: string
+  enableDevAuth?: boolean
+  devRepos?: DevRepoSeed[]
+}
+
+export interface DevRepoSeed {
+  fullName: string
+  defaultBranch: string
+  isPrivate: boolean
+  description?: string
+  cloneBaseUrl?: string
+}
+
+export interface ConnectUser {
+  githubUserId: number
+  githubLogin: string
+  avatarUrl: string | null
+  githubAccessToken: string | null
+  githubInstallationId: number | null
+  createdAtMs: number
+  updatedAtMs: number
+}
+
+export interface AccountEntitlement {
+  githubUserId: number
+  plan: PlanTier
+  maxHosts: number
+  overrideMaxHosts: number | null
+  billingCustomerId: string | null
+  updatedAtMs: number
+}
+
+export interface AdvertisedRouteRecord {
+  url: string
+  kind: 'lan' | 'tailnet' | 'tunnel' | 'relay' | 'custom'
+  source: 'advertised'
+}
+
+export interface HostRecord {
+  hostId: string
+  githubUserId: number
+  displayName: string
+  publicSpki: string
+  hostLinkTokenHash: string
+  e2eeOnly: boolean
+  routes: AdvertisedRouteRecord[]
+  repos: string[]
+  managedTunnelId: string | null
+  managedHostname: string | null
+  managedDnsRecordId: string | null
+  managedTunnelToken: string | null
+  tunnelReleasedAtMs: number | null
+  lastSeenAtMs: number
+  createdAtMs: number
+}
+
+export interface HostLinkRequestRecord {
+  requestId: string
+  code: string
+  targetGithubLogin: string
+  hostId: string
+  displayName: string
+  publicSpki: string
+  status: 'pending' | 'approved' | 'claimed' | 'cancelled'
+  approvedGithubUserId: number | null
+  hostLinkToken: string | null
+  expiresAtMs: number
+  createdAtMs: number
+}
+
+export interface ManagedTunnelAllocation {
+  tunnelId: string
+  hostname: string
+  dnsRecordId: string
+  tunnelToken: string
+}
+
+export const HOST_ONLINE_WINDOW_MS = 90_000
+export const IDLE_TUNNEL_REAP_MS = 10 * 60 * 1000
+export const ENROLLMENT_GRANT_TTL_MS = 5 * 60 * 1000
+export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000
+export const HOST_REQUEST_TTL_MS = 7 * 24 * 60 * 60 * 1000
+export const DPOP_SKEW_MS = 60_000
