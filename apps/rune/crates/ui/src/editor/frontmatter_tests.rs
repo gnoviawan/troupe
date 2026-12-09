@@ -143,6 +143,18 @@ fn an_edit_keeps_a_comment_and_a_block_scalar() {
 }
 
 #[test]
+fn a_list_of_multi_line_maps_is_not_rewritten() {
+    let block = "---\nitems:\n  - name: x\n    value: 1\n  - name: y\n    value: 2\ntitle: Doc\n---\n";
+    let entries = frontmatter::parse(block);
+    assert!(matches!(entries[0].value, Value::Nested { .. }), "{entries:?}");
+    let removed = frontmatter::apply_edit(block, frontmatter::Edit::RemoveItem { key: "items".into(), index: 0 });
+    assert_eq!(removed, block);
+    let next = frontmatter::apply_edit(block, frontmatter::Edit::Set { key: "title".into(), text: "New".into() });
+    assert!(next.contains("  - name: x\n    value: 1\n  - name: y\n    value: 2"), "{next}");
+    assert!(next.contains("title: New"), "{next}");
+}
+
+#[test]
 fn removing_one_map_item_keeps_the_other_map() {
     let block = "---\nitems:\n  - name: x\n  - name: y\n---\n";
     let next = frontmatter::apply_edit(block, frontmatter::Edit::RemoveItem { key: "items".into(), index: 0 });

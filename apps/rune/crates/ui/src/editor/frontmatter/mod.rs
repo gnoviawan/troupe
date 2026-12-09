@@ -69,6 +69,22 @@ pub fn parse(block: &str) -> Vec<Entry> {
         if rest.is_empty() {
             let mut j = i + 1;
             if lines.get(j).is_some_and(|l| is_item(l)) {
+                // A continuation under an item is part of that item. A one-line
+                // split would move those lines when another item is removed.
+                let mut k = j;
+                let mut spans = false;
+                while lines.get(k).is_some_and(|l| l.starts_with([' ', '\t'])) {
+                    if !is_item(lines[k]) {
+                        spans = true;
+                    }
+                    k += 1;
+                }
+                if spans {
+                    let (display, raw, next) = indented_block(&lines, i);
+                    out.push(Entry { key: key.to_owned(), value: Value::Nested { display, raw } });
+                    i = next;
+                    continue;
+                }
                 let mut items = Vec::new();
                 while lines.get(j).is_some_and(|l| is_item(l)) {
                     items.push(unquote(lines[j].trim().trim_start_matches('-').trim()));
