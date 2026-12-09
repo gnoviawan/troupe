@@ -56,14 +56,21 @@ impl SecureStorageResponse<()> {
     }
 }
 
-fn get_entry(key: &str) -> Result<Entry, String> {
+pub(crate) fn get_entry(key: &str) -> Result<Entry, String> {
     Entry::new(SERVICE_NAME, key).map_err(|e| format!("Failed to create keyring entry: {}", e))
 }
 
-#[tauri::command]
-pub fn secure_storage_set(request: SecureStorageSetRequest) -> SecureStorageResponse<()> {
-    match get_entry(&request.key) {
-        Ok(entry) => match entry.set_password(&request.value) {
+/// `true` when `keyring` would accept a write and then forget it. The HTTP
+/// project-secret route treats that as the keychain being unavailable.
+pub(crate) fn is_mock(key: &str) -> bool {
+    get_entry(key)
+        .ok()
+        .is_some_and(|entry| entry.get_credential().is::<keyring::mock::MockCredential>())
+}
+
+pub(crate) fn set_password(key: &str, value: &str) -> SecureStorageResponse<()> {
+    match get_entry(key) {
+        Ok(entry) => match entry.set_password(value) {
             Ok(_) => SecureStorageResponse::success_void(),
             Err(e) => SecureStorageResponse::error(
                 format!("Failed to store secret: {}", e),
@@ -74,13 +81,12 @@ pub fn secure_storage_set(request: SecureStorageSetRequest) -> SecureStorageResp
     }
 }
 
-#[tauri::command]
-pub fn secure_storage_get(request: SecureStorageRequest) -> SecureStorageResponse<String> {
-    match get_entry(&request.key) {
+pub(crate) fn get_password(key: &str) -> SecureStorageResponse<String> {
+    match get_entry(key) {
         Ok(entry) => match entry.get_password() {
             Ok(value) => SecureStorageResponse::success(value),
             Err(keyring::Error::NoEntry) => SecureStorageResponse::error(
-                format!("Secret not found for key: {}", request.key),
+                format!("Secret not found for key: {}", key),
                 "KEY_NOT_FOUND".to_string(),
             ),
             Err(e) => SecureStorageResponse::error(
@@ -92,15 +98,11 @@ pub fn secure_storage_get(request: SecureStorageRequest) -> SecureStorageRespons
     }
 }
 
-#[tauri::command]
-pub fn secure_storage_delete(request: SecureStorageRequest) -> SecureStorageResponse<()> {
-    match get_entry(&request.key) {
+pub(crate) fn delete_password(key: &str) -> SecureStorageResponse<()> {
+    match get_entry(key) {
         Ok(entry) => match entry.delete_credential() {
             Ok(_) => SecureStorageResponse::success_void(),
-            Err(keyring::Error::NoEntry) => {
-                // Deleting a non-existent key is considered success
-                SecureStorageResponse::success_void()
-            }
+            Err(keyring::Error::NoEntry) => SecureStorageResponse::success_void(),
             Err(e) => SecureStorageResponse::error(
                 format!("Failed to delete secret: {}", e),
                 "DELETE_ERROR".to_string(),
@@ -108,4 +110,19 @@ pub fn secure_storage_delete(request: SecureStorageRequest) -> SecureStorageResp
         },
         Err(e) => SecureStorageResponse::error(e, "KEYRING_ERROR".to_string()),
     }
+}
+
+#[tauri::command]
+pub fn secure_storage_set(request: SecureStorageSetRequest) -> SecureStorageResponse<()> {
+    set_password(&request.key, &request.value)
+}
+
+#[tauri::command]
+pub fn secure_storage_get(request: SecureStorageRequest) -> SecureStorageResponse<String> {
+    get_password(&request.key)
+}
+
+#[tauri::command]
+pub fn secure_storage_delete(request: SecureStorageRequest) -> SecureStorageResponse<()> {
+    delete_password(&request.key)
 }

@@ -454,6 +454,10 @@ impl State {
                 {
                     self.run_restore_effect(effect);
                 }
+                Effect::ActionResolved { request, value } if self.is_bug_draft(request) => self.bug_draft_resolved(&value),
+                Effect::ActionRejected { request: Some(request), .. } if self.is_bug_draft(request) => {
+                    self.bug_draft_failed();
+                }
                 Effect::ActionResolved { request, value } if self.is_generation(request) => self.git_generation_resolved(&value),
                 Effect::ActionRejected { message, request: Some(request) } if self.is_generation(request) => {
                     self.git_generation_rejected(&message);

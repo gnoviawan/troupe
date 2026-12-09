@@ -86,8 +86,8 @@ pub struct FirstRun {
     pub wizard: Wizard,
     pub writes: Writes,
     pub remote_policy: Option<String>,
-    /// `/health` says this is a standalone troupe-server, whose Connect another device
-    /// card already offers pairing on the web client.
+    /// `/health` says this is a standalone troupe-server. The About card and
+    /// the web tool strip both use it to offer pairing.
     pub standalone_server: bool,
     /// The onboarding decision once it stopped being pending (`useOnboardingGate`'s latch).
     pub latched: Option<Decision>,
@@ -179,6 +179,11 @@ impl State {
         #[cfg(test)]
         self.first_run.sent.push((ask.clone(), request.clone()));
         page::send(self.first_run.inbox.clone(), self.first_run.waker.clone(), config, ask, request);
+    }
+
+    /// Ask `/health` again. The tool-strip QR uses this while remote policy is still unknown.
+    pub(crate) fn request_health(&mut self) {
+        self.first_run_send(Ask::Health, HttpRequest::get("/health"));
     }
 
     /// Runs the replies that came back and the timers that fell due; the next wake.

@@ -5,10 +5,11 @@
 //! `termul-plan` fences hidden.
 //!
 //! A reply renders as segments: runs of prose, runs of table lines and top-level code
-//! fences (which never fade in while the reply streams), each its own
-//! `Markdown` keyed by its index. A stream only grows the last segment or adds one after it,
-//! so earlier segments keep their keys, and a byte-at-a-time stream ends on the same element
-//! tree as the whole reply drawn at once (`stream_tests.rs`).
+//! fences, each its own `Markdown` keyed by its index. A stream only grows the last
+//! segment or adds one after it, so earlier segments keep their keys, and a byte-at-a-time
+//! stream ends on the same element tree as the whole reply drawn at once (`stream_tests.rs`).
+//! New words draw on the frame they arrive. A chained word fade held the tail at alpha 0
+//! (`pace_tests.rs`).
 
 mod chips;
 mod fences;
@@ -27,6 +28,8 @@ mod fences_tests;
 mod links_tests;
 #[cfg(test)]
 mod rendered_tests;
+#[cfg(test)]
+mod pace_tests;
 #[cfg(test)]
 mod reveal_tests;
 #[cfg(test)]
@@ -215,8 +218,8 @@ pub fn prose<S: 'static>(t: &'static Tokens, key: &str, raw: &str, streaming: bo
     let defs = segments::shared_definitions(&src, &parts);
     let mut prev: Option<Segment> = None;
     let blocks = parts.into_iter().enumerate().map(|(n, part)| {
-        // Only the last segment is still being written, but every segment of a streaming reply
-        // keeps its reveal, so words still fading as a new segment opens finish their fade.
+        // Only the last segment is still being written. Every segment draws its words on this
+        // frame: a fade would hold the tail invisible (`stream_reveal`).
         let live = Live { parse: streaming && n == last, fade: streaming };
         let top = segments::seam_margin(prev.as_ref(), &part);
         // The other runs' definitions draw nothing; Copy and the full view keep the run's own text.
@@ -224,7 +227,7 @@ pub fn prose<S: 'static>(t: &'static Tokens, key: &str, raw: &str, streaming: bo
         let block = match &part {
             Segment::Prose(src) => prose_run(t, &format!("{key}-seg{n}"), linked(src), live, streaming, hooks),
             Segment::Table(src) => table::framed(t, src, &linked(src), live, hooks, &format!("{key}-table-{n}")),
-            // `pre` text never fades (Streamdown's animate plugin skips it).
+            // A fence is its own card. Its text is not a prose run, so it is not parsed as one.
             Segment::Code(src) => prose_run(t, &format!("{key}-seg{n}"), src.clone(), Live { fade: false, ..live }, streaming, hooks),
         };
         prev = Some(part);
@@ -260,16 +263,23 @@ pub fn thought_prose<S: 'static>(t: &'static Tokens, key: &str, raw: &str, strea
 pub(crate) struct Live {
     /// The segment's source is still growing: parse its unfinished tail (`parseIncompleteMarkdown`).
     pub parse: bool,
-    /// The reply is streaming: its new words fade in (`isAnimating`).
+    /// The reply is streaming: table and code actions stay inert (`disabled={isAnimating}`).
     pub fade: bool,
 }
 
-/// Streamdown's `fadeIn` (`STREAMDOWN_ANIMATED` in `chat-agent-prose.tsx`): while a reply
-/// streams, each word that arrives fades in over `--stream-fade`, one word after another. A
-/// settled reply carries no reveal, so it never replays. Under reduced motion there is no
-/// reveal at all (`animated={reduced ? false : ...}`): the toolkit would only shorten the fade.
-pub(crate) fn stream_reveal(t: &Tokens, md: Markdown, live: Live) -> Markdown {
-    if live.fade && !crate::base::shimmer_text::reduced_motion() { md.reveal(t.numbers.stream_fade / 1000.0) } else { md }
+/// Leave `md` without a word fade.
+///
+/// `Markdown::reveal` spaces new words 5.5–20 ms apart and holds each at alpha 0 until its
+/// turn, then fades it for `--stream-fade` (350 ms). There is no cap. A stream faster than
+/// the 5.5 ms floor never catches up. Measured before this stopped calling `reveal`: an
+/// append of 300 words stayed fading for 120 frames (2.0 s), and 80 frames of 8 words were
+/// still fading 129 frames (2.15 s) after the last chunk (`pace_tests`). React starts each
+/// word within 320 ms (`MAX_WORD_DELAY_MS`) because its fade is a CSS opacity delay.
+/// Streamdown's `maxBacklogMs` is the cap. This `reveal` call has no such argument, so a
+/// streaming run keeps the toolkit default: words draw on the frame they arrive
+/// (`with_reveal` uses `reveal(0)` while `streaming`). Reduced motion is that same path.
+pub(crate) fn stream_reveal(_t: &Tokens, md: Markdown, _live: Live) -> Markdown {
+    md
 }
 
 /// The rune-kit `Markdown` for one prose run, with Troupe's hooks.

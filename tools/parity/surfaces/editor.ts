@@ -1,6 +1,6 @@
 import type { Surface } from '../types'
 import { resetAlpha } from '../world'
-import { click, css, DASHBOARD, label, press, see, step, txt, type } from './dsl'
+import { click, css, DASHBOARD, label, press, see, step, txt, type, wait } from './dsl'
 import { openExplorer } from './explorer'
 
 const OPEN_APP = [
@@ -21,6 +21,17 @@ export const EDITOR: Surface[] = [
     title: 'Code editor on a TypeScript file',
     source: { screen: 'pane', name: 'editor' },
     steps: OPEN_APP
+  },
+  {
+    id: 'editor.svg',
+    area: 'editor',
+    title: 'SVG preview',
+    source: { journey: 'starter' },
+    steps: [
+      DASHBOARD,
+      step('b-tree', [openExplorer], see('logo.svg')),
+      step('c-preview', [click(txt('logo.svg')), wait(1500)], see('Preview', 'Source'))
+    ]
   },
   {
     id: 'editor.markdown',

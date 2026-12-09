@@ -526,6 +526,35 @@ fn a_new_terminal_uses_the_project_shell_then_the_app_shell() {
 }
 
 #[test]
+fn a_new_terminal_gets_the_project_env_and_not_an_unloaded_secret() {
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    s.projects.store.projects.iter_mut().filter(|p| p.id == "p-a").for_each(|p| {
+        p.client.env_vars = Some(vec![
+            model::prefs::EnvVar { key: "PATH".into(), value: "/opt/bin".into(), is_secret: None },
+            model::prefs::EnvVar { key: "TOKEN".into(), value: "[REDACTED]".into(), is_secret: Some(true) },
+        ]);
+    });
+    s.spawn_terminal(None);
+    let payload = s.terms.sent.iter().rev().find_map(|c| match c {
+        client::terminal::Command::Call { kind: troupe_protocol::terminal::WebTerminalRequestType::Spawn, payload, .. } => Some(payload),
+        _ => None,
+    }).expect("a spawn");
+    assert_eq!(payload["env"]["PATH"], "/opt/bin");
+    assert!(payload["env"].get("TOKEN").is_none(), "the placeholder is not the secret: {}", payload["env"]);
+    s.project_secret_replied(
+        crate::project_secrets::SecretCall::Load { project_id: "p-a".into(), key: "TOKEN".into() },
+        Ok(json!("raw-secret")),
+    );
+    s.spawn_terminal(None);
+    let payload = s.terms.sent.iter().rev().find_map(|c| match c {
+        client::terminal::Command::Call { kind: troupe_protocol::terminal::WebTerminalRequestType::Spawn, payload, .. } => Some(payload),
+        _ => None,
+    }).expect("a second spawn");
+    assert_eq!(payload["env"]["TOKEN"], "raw-secret");
+    assert_eq!(payload["env"]["PATH"], "/opt/bin");
+}
+
+#[test]
 fn scrollback_for_a_new_terminal_follows_the_setting() {
     let mut s = alpha_with_layout(serde_json::Value::Null);
     assert_eq!(super::terminal_scrollback(&s.settings), 10_000);
