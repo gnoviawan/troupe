@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod agents;
 pub mod share;
 
 /// The two bind hosts the server accepts.

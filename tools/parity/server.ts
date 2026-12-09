@@ -9,20 +9,15 @@ import { mkdir, rm } from 'node:fs/promises'
 import net from 'node:net'
 import path from 'node:path'
 import { seededServerArgs } from '../../tests/e2e/seeded-server-args'
-
-/** The shells whose prompt integration draws separators and status dots (`inject.rs`). */
-const INTEGRATED_SHELLS = ['/bin/bash', '/usr/bin/bash', '/bin/zsh', '/usr/bin/zsh']
+import { hostShell } from './shell'
 
 /**
- * The shell the seeded server's terminals open: bash or zsh, so the terminal surfaces
- * draw command separators and status dots whatever `$SHELL` the machine has. Without
- * either, the frames would show no separators, so the run says so.
+ * `env` with `SHELL` set to `shell`, or without `SHELL` when there is none, so the server
+ * falls back to the passwd login shell.
  */
-function integratedShell(): string {
-  const found = INTEGRATED_SHELLS.find((shell) => existsSync(shell))
-  if (found) return found
-  console.error('[parity] no bash or zsh found: terminal surfaces will show no command separators')
-  return process.env.SHELL ?? '/bin/sh'
+function withShell(env: NodeJS.ProcessEnv, shell: string | undefined): NodeJS.ProcessEnv {
+  const { SHELL: _unset, ...rest } = env
+  return shell ? { ...rest, SHELL: shell } : rest
 }
 
 export const REPO_DIR = path.resolve(import.meta.dir, '../..')
@@ -99,13 +94,12 @@ export async function startTestServer(opts: {
     ],
     {
       env: {
-        ...process.env,
+        ...withShell(process.env, hostShell()),
         HOME: home,
         XDG_CONFIG_HOME: path.join(home, '.config'),
         XDG_DATA_HOME: path.join(home, '.local/share'),
         XDG_STATE_HOME: path.join(home, '.local/state'),
         XDG_CACHE_HOME: path.join(home, '.cache'),
-        SHELL: integratedShell(),
         TROUPE_WEB_AUTH_TOKEN: opts.token,
         RUST_LOG: 'termul_manager_lib=info'
       },

@@ -200,6 +200,7 @@ mod git_history_tests;
 #[cfg(test)]
 mod git_tests;
 mod git_view;
+mod first_run_agents;
 mod github;
 mod github_handoff;
 mod github_handoff_pr;
@@ -218,6 +219,7 @@ mod host;
 mod host_tests;
 mod ids;
 mod keys;
+mod keys_route;
 mod link_previews;
 mod launch;
 #[cfg(test)]
@@ -235,6 +237,7 @@ mod model_sheet;
 #[cfg(test)]
 mod model_sheet_tests;
 mod palette;
+mod palette_launch;
 mod phone;
 mod new_project;
 mod new_project_view;
