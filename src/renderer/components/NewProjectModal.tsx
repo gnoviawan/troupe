@@ -274,10 +274,17 @@ export function NewProjectModal({ isOpen, onClose, onCreateProject }: NewProject
         : undefined
 
       const runScaffoldAndGit = async () => {
-        // Ensure root directory exists
+        // Ensure root directory exists. If a remote host refuses /fs/mkdir with
+        // OUTSIDE_PROJECT_ROOT on an existing unregistered folder, tolerate it
+        // when /fs/ls confirms the directory already exists.
         const dirResult = await filesystemApi.createDirectory(trimmedPath)
         if (!dirResult.success) {
-          throw new Error(dirResult.error || 'Failed to create root directory')
+          const alreadyExists =
+            dirResult.code === 'OUTSIDE_PROJECT_ROOT' &&
+            (await filesystemApi.readDirectory(trimmedPath)).success
+          if (!alreadyExists) {
+            throw new Error(dirResult.error || 'Failed to create root directory')
+          }
         }
 
         let gitInitSucceeded = false

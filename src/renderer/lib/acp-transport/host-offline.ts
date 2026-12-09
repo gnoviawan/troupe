@@ -10,6 +10,7 @@
  * reconnects once the host answers.
  */
 
+import { serverBase } from '../ipc/http'
 import { authHeader } from '../web-auth-token'
 
 /** WebSocket close code the host sends when it stops (`CLOSE_GOING_AWAY`). */
@@ -24,10 +25,12 @@ export const HOST_OFFLINE_PROBE_TIMEOUT_MS = 5_000
 /** Ask the host `GET /health`. True when it answers with a 2xx status. */
 export async function probeHostHealth(): Promise<boolean> {
   if (typeof window === 'undefined' || typeof fetch !== 'function') return false
+  const base = serverBase()
+  if (!base) return false
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), HOST_OFFLINE_PROBE_TIMEOUT_MS)
   try {
-    const res = await fetch(`${window.location.origin}/health`, {
+    const res = await fetch(`${base}/health`, {
       method: 'GET',
       headers: authHeader(),
       cache: 'no-store',

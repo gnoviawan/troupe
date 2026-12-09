@@ -37,19 +37,21 @@ import {
 } from '@shared/types/ipc.types'
 import { WS_ERROR_CODES } from '@shared/types/web-protocol.types'
 import { AcpTransportError, COMMAND_IN_PROGRESS_CODE } from '../acp-transport/types'
+import { getActiveRemoteHttpBase } from '../active-remote-route'
 import { runCommand } from '../command-engine'
-
 import { isTauriContext } from '../tauri-runtime'
 import { authHeader } from '../web-auth-token'
 
 /**
- * Same-origin base for the embedded server. In web/remote mode the browser is
- * served by `termul-server` itself, so `window.location.origin` is the
- * server. Returns the empty string under Tauri (desktop build) so a
- * misconfigured call fails fast rather than hitting a phantom origin.
+ * Same-origin base for the embedded server, or the winning route endpoint base
+ * when connected to a saved remote machine from `app.usetroupe.dev`. Returns
+ * the empty string under Tauri (desktop build) so a misconfigured call fails
+ * fast rather than hitting a phantom origin.
  */
 export function serverBase(): string {
   if (isTauriContext()) return ''
+  const remoteBase = getActiveRemoteHttpBase()
+  if (remoteBase) return remoteBase
   if (typeof window === 'undefined' || !window.location) return ''
   return window.location.origin
 }

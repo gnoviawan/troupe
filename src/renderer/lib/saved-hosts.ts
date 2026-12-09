@@ -57,7 +57,7 @@ export interface SavedHostsBackend {
   clear(): Promise<void>
 }
 
-const ROUTE_KINDS = new Set<Route['kind']>(['lan', 'tailnet', 'tunnel', 'custom'])
+const ROUTE_KINDS = new Set<Route['kind']>(['lan', 'tailnet', 'tunnel', 'relay', 'custom'])
 
 /** Canonical base URL used for route identity: scheme + host + effective port. */
 export function normalizeRouteUrl(raw: string): string | null {
@@ -71,6 +71,24 @@ export function normalizeRouteUrl(raw: string): string | null {
   } catch {
     return null
   }
+}
+
+/**
+ * Effective HTTP base URL for reaching `hostId` over `route`. Direct and tunnel
+ * routes use their origin directly; `relay` routes expand to
+ * `${origin}/v1/relay/${encodeURIComponent(hostId)}`.
+ */
+export function routeEndpointBase(
+  route: Pick<SavedHostRoute, 'url' | 'kind'>,
+  hostId?: string
+): string | null {
+  const origin = normalizeRouteUrl(route.url)
+  if (!origin) return null
+  if (route.kind === 'relay') {
+    if (!hostId) return null
+    return `${origin}/v1/relay/${encodeURIComponent(hostId)}`
+  }
+  return origin
 }
 
 function isFiniteTime(value: unknown): value is number {

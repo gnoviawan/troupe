@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import type { AgentConfig } from '@/lib/acp-api'
+import { serverBase } from '@/lib/ipc/http'
 import { isTauriContext } from '@/lib/tauri-runtime'
 import { authHeader } from '@/lib/web-auth-token'
 
@@ -27,7 +28,7 @@ export const factoryKeyApi = {
     }
     const headers = authHeader()
     if (!headers?.Authorization) return false
-    const response = await fetch(`${window.location.origin}/acp/factory-key`, { headers })
+    const response = await fetch(`${serverBase()}/acp/factory-key`, { headers })
     if (!response.ok) {
       throw new Error(`Could not check Factory API key status (HTTP ${response.status})`)
     }
@@ -58,7 +59,7 @@ export const factoryKeyApi = {
     if (!headers?.Authorization) {
       throw new Error('Sign in to the Troupe server before entering an API key.')
     }
-    const response = await fetch(`${window.location.origin}/acp/factory-key`, {
+    const response = await fetch(`${serverBase()}/acp/factory-key`, {
       method: 'POST',
       headers: { ...headers, 'content-type': 'application/json' },
       body: JSON.stringify({ config, key: key.trim() })

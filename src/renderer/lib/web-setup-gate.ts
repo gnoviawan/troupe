@@ -34,6 +34,7 @@
  */
 
 import { useEffect, useSyncExternalStore } from 'react'
+import { getActiveHostId } from './host-context'
 import { logFrontendError } from './log-api'
 import { isTauriContext } from './tauri-runtime'
 
@@ -119,6 +120,12 @@ export function checkWebSetupGate(): void {
     resolve('ok')
     return
   }
+  // A saved remote host (e.g. linked via Troupe Connect on app.usetroupe.dev)
+  // is already configured; probing the static web origin's /health would fail.
+  if (getActiveHostId() !== 'local') {
+    resolve('ok')
+    return
+  }
   if (gateState.status !== 'checking') return
   if (gateState.inFlight) return
   // A backoff retry is already scheduled — treat it as in-flight so a second
@@ -136,6 +143,10 @@ export function checkWebSetupGate(): void {
     .then((res): Promise<SetupHealthBody> => {
       if (!res.ok) {
         return Promise.reject(new Error(`HTTP ${res.status} ${res.statusText}`))
+      }
+      const contentType = res.headers?.get?.('content-type') ?? ''
+      if (contentType.includes('text/html')) {
+        return Promise.resolve({ setupRequired: false })
       }
       return res.json() as Promise<SetupHealthBody>
     })

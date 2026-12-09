@@ -33,7 +33,19 @@ import { useSyncExternalStore } from 'react'
 import { getJson } from './ipc/http'
 import { logFrontendError } from './log-api'
 import { isTauriContext } from './tauri-runtime'
+import { isHostedFleetLobbyActive } from './troupe-connect/hosted-mode'
 import { setWebAuthToken } from './web-auth-token'
+
+function hasStoredConnectSession(): boolean {
+  try {
+    const raw = globalThis.localStorage?.getItem('troupe.connect.session.v1')
+    if (!raw) return false
+    const parsed = JSON.parse(raw) as { sessionToken?: unknown }
+    return typeof parsed?.sessionToken === 'string' && parsed.sessionToken.length > 0
+  } catch {
+    return false
+  }
+}
 
 export type WebAuthGateStatus =
   | 'checking'
@@ -174,6 +186,14 @@ export function checkWebAuthGate(): void {
   if (!initialPairingConsumed && getInitialDevicePairing()) {
     initialPairingConsumed = true
     setState({ status: 'ok' })
+    return
+  }
+  if (hasStoredConnectSession()) {
+    setState({ status: 'ok' })
+    return
+  }
+  if (isHostedFleetLobbyActive()) {
+    setState({ status: 'unauthorized' })
     return
   }
   if (probeInFlight) return
@@ -349,4 +369,14 @@ export function flagDeviceAuthenticated(): void {
   probeInFlight = false
   probeGeneration += 1
   setState({ status: 'ok', submitting: false, approvalCode: null })
+}
+
+/**
+ * Mark the web auth gate satisfied once the user signs into Troupe Connect,
+ * letting the `/ws` transport enroll this browser via a DPoP-bound `connectGrant`.
+ */
+export function satisfyWebAuthWithConnect(): void {
+  probeInFlight = false
+  probeGeneration += 1
+  setState({ status: 'ok', submitting: false })
 }

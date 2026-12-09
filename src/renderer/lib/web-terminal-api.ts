@@ -75,11 +75,17 @@ const RECONNECT_MAX_ATTEMPTS = 10
  * server's Ping interval and its Pong-timeout. Tunable. */
 const VISIBILITY_STALE_THRESHOLD_MS = 30_000
 
-export function resolveTerminalWsUrl(
-  locationLike: { protocol: string; host: string } = window.location
-): string {
-  const protocol = locationLike.protocol === 'https:' ? 'wss:' : 'ws:'
-  return `${protocol}//${locationLike.host}/terminal/ws`
+import { getActiveRemoteRoute, getActiveRemoteWsUrl } from '@/lib/active-remote-route'
+import { createE2eeRelayWebSocket } from '@/lib/troupe-connect/e2ee-ws'
+
+export function resolveTerminalWsUrl(locationLike?: { protocol: string; host: string }): string {
+  if (!locationLike) {
+    const remoteWs = getActiveRemoteWsUrl('/terminal/ws')
+    if (remoteWs) return remoteWs
+  }
+  const loc = locationLike ?? window.location
+  const protocol = loc.protocol === 'https:' ? 'wss:' : 'ws:'
+  return `${protocol}//${loc.host}/terminal/ws`
 }
 
 type Pending = {
@@ -419,7 +425,15 @@ export class WebTerminalClient {
     // completed, so `connecting` is null) resolves immediately.
     if (this.socket?.readyState === this.WebSocketImpl.OPEN) return Promise.resolve()
     this.connecting = new Promise<void>((resolve, reject) => {
-      const socket = new this.WebSocketImpl(this.url)
+      const remote = getActiveRemoteRoute()
+      const targetUrl =
+        remote && this.url === resolveTerminalWsUrl(window.location)
+          ? (getActiveRemoteWsUrl('/terminal/ws') ?? this.url)
+          : this.url
+      const socket =
+        remote?.route.kind === 'relay' && targetUrl.includes('/v1/relay/')
+          ? createE2eeRelayWebSocket(targetUrl, remote.hostPublicSpki, this.WebSocketImpl)
+          : new this.WebSocketImpl(targetUrl)
       this.socket = socket
       this.authed = false
       this.challengeHostId = null

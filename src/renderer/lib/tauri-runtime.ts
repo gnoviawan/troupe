@@ -1,7 +1,9 @@
 import type { RemotePolicy } from '@shared/types/ipc.types'
 import type { UnlistenFn } from '@tauri-apps/api/event'
 import { logFrontendError } from '@/lib/log-api'
+import { getActiveRemoteHttpBase, subscribeActiveRemoteRoute } from './active-remote-route'
 import { isTauriContext } from './tauri-context'
+import { isHostedWebClient } from './troupe-connect/hosted-mode'
 
 type MaybeUnlisten = Promise<UnlistenFn> | UnlistenFn | null | undefined
 
@@ -128,6 +130,23 @@ export function retryServerRemotePolicy(): void {
   primeServerCapability()
 }
 
+export function refreshServerCapability(): void {
+  if (isTauriContext()) return
+  clearRetryTimer()
+  serverCapability = {
+    ...serverCapability,
+    inFlight: false,
+    resolved: false,
+    retryTimer: null,
+    retryCount: 0
+  }
+  primeServerCapability()
+}
+
+subscribeActiveRemoteRoute(() => {
+  refreshServerCapability()
+})
+
 /** Prime the remote-write admission cache from `GET /health`. No-op on desktop
  * (always local → writes admitted). Idempotent while a fetch is in-flight; if
  * the last attempt failed (not resolved or resolved false), a later call retries
@@ -153,6 +172,20 @@ export function primeServerCapability(): void {
     notifyServerCapabilitySubscribers()
     return
   }
+  const remoteBase = getActiveRemoteHttpBase()
+  if (!remoteBase && isHostedWebClient()) {
+    clearRetryTimer()
+    serverCapability = {
+      ...serverCapability,
+      admitted: false,
+      inFlight: false,
+      resolved: false,
+      retryTimer: null,
+      retryCount: 0
+    }
+    notifyServerCapabilitySubscribers()
+    return
+  }
   // Already in-flight: don't stack a second fetch.
   if (serverCapability.inFlight) return
   // Already resolved-true: no point re-fetching (admission is static per boot).
@@ -166,7 +199,8 @@ export function primeServerCapability(): void {
     resolved: false
   }
   notifyServerCapabilitySubscribers()
-  void fetch(`${window.location.origin}/health`, { method: 'GET' })
+  const baseUrl = remoteBase ?? window.location.origin
+  void fetch(`${baseUrl}/health`, { method: 'GET' })
     .then((res): Promise<HealthBody | null> => {
       // Trust only a 2xx JSON body with status === "ok" — a misconfigured
       // gateway returning 200 with a JSON-shaped error body must not be

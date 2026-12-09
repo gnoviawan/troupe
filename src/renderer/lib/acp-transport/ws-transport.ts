@@ -1,3 +1,4 @@
+import { setActiveRemoteRoute } from '../active-remote-route'
 import {
   DeviceApprovalRefusal,
   DeviceAuth,
@@ -7,6 +8,8 @@ import {
 import { type DeviceChallenge, deviceSecurityState } from '../device-credential'
 import { activateAuthenticatedHost, getActiveHostId, switchHost } from '../host-context'
 import { isTauriContext } from '../tauri-runtime'
+import { hasConnectSession } from '../troupe-connect/client'
+import { isHostedFleetLobbyActive } from '../troupe-connect/hosted-mode'
 import { flagDeviceAuthenticated, flagDeviceRejected, flagDeviceWaiting } from '../web-auth-gate'
 /**
  * Web/server ACP transport (Story 1.6): the multiplexed `/ws` client —
@@ -196,6 +199,7 @@ function isHandshakeRefusal(err: unknown): boolean {
   return (
     err instanceof AcpTransportError &&
     (err.code === WS_ERROR_CODES.UNAUTHORIZED ||
+      err.code === 'AUTH_INVALID_SECRET' ||
       err.code === WS_ERROR_CODES.PROTOCOL_VERSION_MISMATCH ||
       err.code === WS_ERROR_CODES.INVALID_CLIENT_IDENTITY)
   )
@@ -298,9 +302,14 @@ export interface WsAcpTransportOptions {
 
 async function savedHostForPageOrigin(): Promise<SavedHost | null> {
   if (typeof window === 'undefined') return null
+  const hosts = await savedHostsStore().listHosts()
+  const activeId = getActiveHostId()
+  if (activeId && activeId !== 'local') {
+    const pinned = hosts.find((host) => !host.archived && host.id === activeId)
+    if (pinned) return pinned
+  }
   const origin = normalizeRouteUrl(window.location.origin)
   if (!origin) return null
-  const hosts = await savedHostsStore().listHosts()
   return (
     hosts.find(
       (host) =>
@@ -720,6 +729,9 @@ export class WsAcpTransport implements AcpTransport {
     // Disposed first: a torn-down transport is a silent no-op, never a
     // rejection (matches the pre-halt contract for late callers).
     if (this.disposed) return
+    if (isHostedFleetLobbyActive()) {
+      throw new AcpTransportError('closed', 'no host selected')
+    }
     // Issue #907 (F3): while a token-class refusal is outstanding, the
     // channel is deliberately down — the token-entry screen is up and the
     // user has not yet submitted a (possibly new) token. Stay dormant: the
@@ -2174,6 +2186,11 @@ export class WsAcpTransport implements AcpTransport {
     }
   }
 
+  async callHostWs<T>(type: string, payload: Record<string, unknown> = {}): Promise<T> {
+    await this.connect()
+    return this.request<T>(type as WsRequestType, payload)
+  }
+
   /** Race a saved host's routes and adopt the authenticated winning socket. */
   private async openRacedSocket(host: SavedHost): Promise<void> {
     const probe = (
@@ -2215,6 +2232,16 @@ export class WsAcpTransport implements AcpTransport {
       winner.connection.close()
       throw error
     }
+    if (winner.rawAuthReply && typeof winner.rawAuthReply === 'object') {
+      await this.deviceAuth
+        .enrolled(winner.rawAuthReply as { credential?: string; device?: { id?: unknown } })
+        .catch(() => {})
+    }
+    setActiveRemoteRoute({
+      hostId: host.id,
+      hostPublicSpki: host.publicSpki,
+      route: winner.route
+    })
     this.adoptAuthenticatedSocket(winner)
     this.activeSavedHost = host
     this.activeRoute = winner.route
@@ -2263,7 +2290,7 @@ export class WsAcpTransport implements AcpTransport {
   }
 
   /**
-   * While a tunnel/custom route is carrying the session, prove one direct
+   * While a tunnel/relay/custom route is carrying the session, prove one direct
    * standby route continuously before voluntarily re-racing onto it. The probe
    * only authenticates and waits; no session mutation is sent on it.
    */
@@ -2275,7 +2302,7 @@ export class WsAcpTransport implements AcpTransport {
     const current = this.activeRoute
     if (!host || !current) return
     if (!this.routeProbe && !this.authenticateRoutePayload) return
-    if (current.kind !== 'tunnel' && current.kind !== 'custom') return
+    if (current.kind !== 'tunnel' && current.kind !== 'relay' && current.kind !== 'custom') return
     const securePage = typeof window !== 'undefined' && window.location.protocol === 'https:'
     const candidates = host.routes.filter(
       (route) =>
@@ -2543,7 +2570,7 @@ export class WsAcpTransport implements AcpTransport {
     if (
       savedHost &&
       !this.authenticateRoutePayload &&
-      (await this.deviceAuth.restore(savedHost.id))
+      ((await this.deviceAuth.restore(savedHost.id)) || hasConnectSession())
     ) {
       this.authenticateRoutePayload = ({ challenge }) =>
         this.deviceAuth.payload(challenge as DeviceChallenge, null, true)
@@ -2570,6 +2597,7 @@ export class WsAcpTransport implements AcpTransport {
               'AUTH_NOT_APPROVED',
               'AUTH_WRONG_KEY',
               'AUTH_UNKNOWN_CREDENTIAL',
+              'AUTH_INVALID_SECRET',
               WS_ERROR_CODES.UNAUTHORIZED,
               WS_ERROR_CODES.PROTOCOL_VERSION_MISMATCH,
               WS_ERROR_CODES.INVALID_CLIENT_IDENTITY
@@ -2588,6 +2616,7 @@ export class WsAcpTransport implements AcpTransport {
           this.emitConnectionState('disconnected')
           if (
             refusal.code === WS_ERROR_CODES.UNAUTHORIZED ||
+            refusal.code === 'AUTH_INVALID_SECRET' ||
             refusalKind === 'revoked' ||
             refusalKind === 'rejected' ||
             refusalKind === 're-pair'
@@ -3810,6 +3839,7 @@ export class WsAcpTransport implements AcpTransport {
         if (
           err instanceof AcpTransportError &&
           (err.code === WS_ERROR_CODES.UNAUTHORIZED ||
+            err.code === 'AUTH_INVALID_SECRET' ||
             ['revoked', 'rejected', 're-pair'].includes(deviceRefusalKind(err.code) ?? ''))
         ) {
           this.haltTokenReconnect('WsAcpTransport')

@@ -5,6 +5,7 @@ import {
   switchHost
 } from './host-context'
 import { isTauriContext } from './tauri-runtime'
+import { isHostedFleetLobbyActive, isHostedWebClient } from './troupe-connect/hosted-mode'
 /**
  * Persistence facade over the host store (issue #613, scoped in #1073).
  *
@@ -96,6 +97,7 @@ export class WebStoreSocket {
   private readonly deviceId: string | undefined
   private readonly authToken: () => string | null
   private readonly keepAliveMs: number
+  private readonly hasExplicitCarrier: boolean
   private keepAliveTimer: ReturnType<typeof setInterval> | null = null
 
   constructor(opts?: {
@@ -105,6 +107,7 @@ export class WebStoreSocket {
     authToken?: () => string | null
     keepAliveMs?: number
   }) {
+    this.hasExplicitCarrier = Boolean(opts?.url || opts?.WebSocketImpl)
     this.deviceId = opts?.deviceId
     this.authToken = opts?.authToken ?? (() => getWebAuthToken() ?? 'dev')
     this.keepAliveMs = opts?.keepAliveMs ?? 0
@@ -114,6 +117,9 @@ export class WebStoreSocket {
   }
 
   async connect(): Promise<void> {
+    if (!this.hasExplicitCarrier && isHostedFleetLobbyActive()) {
+      throw { code: 'HOST_OFFLINE', message: 'no host selected' } satisfies StoreError
+    }
     if (this.halted) throw this.halted
     if (this.socket?.readyState === WebSocket.OPEN && this.authed) return
     if (this.connecting) return this.connecting
@@ -134,6 +140,15 @@ export class WebStoreSocket {
   }
 
   async request<T>(type: WsRequestType, payload: unknown): Promise<T> {
+    if (!this.hasExplicitCarrier && isHostedWebClient()) {
+      if (isHostedFleetLobbyActive()) {
+        throw { code: 'HOST_OFFLINE', message: 'no host selected' } satisfies StoreError
+      }
+      const transport = getAcpTransport()
+      if (transport.callHostWs) {
+        return transport.callHostWs<T>(type, (payload ?? {}) as Record<string, unknown>)
+      }
+    }
     await this.connect()
     return new Promise<T>((resolve, reject) => {
       const id = randomUUID()
