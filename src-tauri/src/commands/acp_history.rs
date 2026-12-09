@@ -181,19 +181,16 @@ pub async fn acp_history_get_before(
     limit: Option<u32>,
     host: State<'_, HostHistoryStore>,
 ) -> Result<IpcResult<Option<serde_json::Value>>, String> {
-    let log_session_id = crate::logging::redact_session_id(&session_id);
+    let redacted = crate::logging::redact_session_id(&session_id);
     let limit = limit.unwrap_or(50).clamp(1, 500) as usize;
     log::info!(
         "[acp-history] get_before start session_id={} before_seq={} limit={}",
-        log_session_id,
+        redacted,
         before_seq,
         limit
     );
     let Some(persistence) = host.0.as_ref().map(Arc::clone) else {
-        log::info!(
-            "[acp-history] get_before not_found session_id={}",
-            log_session_id
-        );
+        log::info!("[acp-history] get_before not_found session_id={}", redacted);
         return Ok(IpcResult::success(None));
     };
     match persistence
@@ -203,7 +200,7 @@ pub async fn acp_history_get_before(
         Ok(payload) => {
             log::info!(
                 "[acp-history] get_before success session_id={} messages={} exhausted={}",
-                log_session_id,
+                redacted,
                 payload.messages.len(),
                 payload.exhausted
             );
@@ -211,16 +208,13 @@ pub async fn acp_history_get_before(
             Ok(IpcResult::success(Some(value)))
         }
         Err(crate::acp::SessionPersistenceError::SessionNotFound) => {
-            log::info!(
-                "[acp-history] get_before not_found session_id={}",
-                log_session_id
-            );
+            log::info!("[acp-history] get_before not_found session_id={}", redacted);
             Ok(IpcResult::success(None))
         }
         Err(error) => {
             log::error!(
                 "[acp-history] get_before failure session_id={} error={}",
-                log_session_id,
+                redacted,
                 error
             );
             Ok(IpcResult::error(

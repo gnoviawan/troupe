@@ -3,6 +3,7 @@
 use super::tail_scan::FULL_PARSES;
 use super::*;
 use serde_json::json;
+use std::io::Write;
 
 fn temp_dir(label: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!(
@@ -94,7 +95,14 @@ async fn before_page_matches_the_full_transcript_slice_and_stops_early() {
         .session_payload_before_async(&session_id, before_seq, 5)
         .await
         .unwrap();
-    let expect = &full.messages[anchor_at - 5..=anchor_at];
+    // Five older messages, moved back to the user row that opens their turn.
+    let start = (0..=anchor_at - 5)
+        .rev()
+        .find(|&i| full.messages[i].role == "user")
+        .unwrap();
+    assert!(start < anchor_at - 5, "the cut fell inside a turn");
+    let expect = &full.messages[start..=anchor_at];
+    assert_eq!(page.messages[0].role, "user");
     assert_eq!(page.messages.len(), expect.len());
     for (got, want) in page.messages.iter().zip(expect.iter()) {
         assert_eq!(got.id, want.id);
@@ -103,7 +111,7 @@ async fn before_page_matches_the_full_transcript_slice_and_stops_early() {
     }
     assert!(!page.exhausted, "a page in the middle is not the start");
     let parsed = FULL_PARSES.lock().get(&session_id).copied().unwrap_or(0);
-    // 24 turns are 72 records. The page is five older messages plus the anchor.
+    // 24 turns are 72 records. The page is one turn more than five older messages plus the anchor.
     assert!(
         parsed < 40,
         "parsed {parsed} records for one page of a {}-record chat",
@@ -138,5 +146,44 @@ async fn before_page_unknown_session_is_not_found() {
         .await
         .unwrap_err();
     assert!(matches!(error, SessionPersistenceError::SessionNotFound));
+    let _ = fs::remove_dir_all(root);
+}
+
+/// A tool record that reuses a message's seq is corrupt, as the full read says.
+/// The page read reaches the same verdict instead of folding both records.
+#[tokio::test]
+async fn before_page_rejects_a_seq_shared_by_both_logs_like_the_full_read() {
+    let (root, persistence, session_id) = long_chat("shared-seq", 4).await;
+    persistence.shutdown().await.unwrap();
+    let metadata = persistence.metadata(&session_id).unwrap();
+    let tool_calls = persistence
+        .inner
+        .root
+        .join(&metadata.storage_key)
+        .join(TOOL_CALLS_FILE);
+    let mut line = serde_json::to_vec(&record(
+        &session_id,
+        5,
+        "tool_call",
+        json!({ "sessionId": session_id, "toolCallId": "call-1", "title": "Read" }),
+    ))
+    .unwrap();
+    line.push(b'\n');
+    fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&tool_calls)
+        .unwrap()
+        .write_all(&line)
+        .unwrap();
+    drop(persistence);
+
+    let reopened = SessionPersistence::open(root.join("store")).await.unwrap();
+    let full = reopened.session_payload_async(&session_id).await;
+    let page = reopened
+        .session_payload_before_async(&session_id, 12, 50)
+        .await;
+    assert!(matches!(full, Err(SessionPersistenceError::CorruptSession)));
+    assert!(matches!(page, Err(SessionPersistenceError::CorruptSession)));
     let _ = fs::remove_dir_all(root);
 }

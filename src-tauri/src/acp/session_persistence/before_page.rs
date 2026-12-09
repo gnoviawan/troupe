@@ -1,27 +1,22 @@
 //! One older page of a chat transcript (`get_session_payload_before`).
 //!
 //! The page holds the anchor message (`seq <= before_seq`, the newest such
-//! message) and at most `older_limit` messages before it. The fold starts at
-//! a turn boundary, so those older messages match a full read. Only that
-//! window is parsed. `exhausted` is set when the page includes the first
-//! stored message.
+//! message) and at least `older_limit` messages before it. The fold starts at
+//! a turn start, and the page starts at a user row, so its older messages
+//! match a full read and a hidden turn is never cut in half (the client
+//! hides a greeting's replies only after it sees the turn's empty prompt).
+//! Only that window is parsed. `exhausted` is set when the page includes the
+//! first stored message.
 
 use std::io;
 use std::sync::Arc;
 
 use super::tail_scan::{
-    note_full_parses, read_message_records, scan_messages_log, scan_tool_log, tool_stubs,
-    MessageEntry, MessageKind, ToolLogOutcome, ToolLogScan,
+    check_logs_disjoint, note_full_parses, read_message_records, scan_messages_log, scan_tool_log,
+    tool_stubs, MessageEntry, ToolLogOutcome, ToolLogScan,
 };
 use super::*;
 use crate::acp::session_payload::{materialize_session_payload, MaterializedSessionPayload};
-
-fn resets(kind: MessageKind) -> bool {
-    matches!(
-        kind,
-        MessageKind::TurnStart | MessageKind::Switch | MessageKind::ToolCall
-    )
-}
 
 fn empty_tools() -> ToolLogScan {
     ToolLogScan {
@@ -31,7 +26,8 @@ fn empty_tools() -> ToolLogScan {
     }
 }
 
-/// Keep the last `older_limit + 1` messages at or before `before_seq`.
+/// Keep the last `older_limit + 1` messages at or before `before_seq`, moved
+/// back to the user row that opens the first kept turn when the fold has it.
 /// `reached_head` is true when this fold started at the first stored record.
 fn finish_page(
     mut payload: MaterializedSessionPayload,
@@ -43,7 +39,10 @@ fn finish_page(
     let keep = older_limit.saturating_add(1).max(1);
     let mut exhausted = reached_head && payload.messages.len() <= keep;
     if payload.messages.len() > keep {
-        let drop_count = payload.messages.len() - keep;
+        let mut drop_count = payload.messages.len() - keep;
+        while drop_count > 0 && payload.messages[drop_count].role != "user" {
+            drop_count -= 1;
+        }
         payload.messages.drain(..drop_count);
         exhausted = false;
     }
@@ -132,6 +131,8 @@ impl SessionPersistence {
             }
             Err(error) => return Err(error),
         };
+        // A seq in both logs is corrupt, as in the full read (`validate_and_sort`).
+        check_logs_disjoint(&messages.entries, &tools.entries)?;
         let end = messages
             .entries
             .partition_point(|entry| entry.seq <= before_seq);
@@ -152,21 +153,11 @@ impl SessionPersistence {
                 0
             } else {
                 let window = &prefix[prefix.len() - lines..];
-                let floor = window[0].seq;
-                let message_reset = window
-                    .iter()
-                    .find(|entry| resets(entry.kind))
-                    .map(|entry| entry.seq);
-                let tool_reset = tools
-                    .entries
-                    .iter()
-                    .skip(tools.entries.partition_point(|entry| entry.seq < floor))
-                    .find(|entry| entry.tool_call)
-                    .map(|entry| entry.seq);
-                match (message_reset, tool_reset) {
-                    (Some(message), Some(tool)) => message.min(tool),
-                    (Some(seq), None) | (None, Some(seq)) => seq,
-                    (None, None) => {
+                // Only a turn start: a fold from a tool call inside a turn
+                // would page that turn's replies without its prompt.
+                match window.iter().find(|entry| entry.kind.starts_turn()) {
+                    Some(entry) => entry.seq,
+                    None => {
                         lines = lines.saturating_mul(2);
                         continue;
                     }

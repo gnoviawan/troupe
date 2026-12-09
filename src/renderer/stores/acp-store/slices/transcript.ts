@@ -1107,7 +1107,12 @@ export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSli
     const running = loadingOlderSessions.get(sessionId)
     if (running) return running
     const headNow = get().messages[sessionId]?.[0]
-    if (headNow && isHistoryHeadLoaded(sessionId, [headNow])) return Promise.resolve('head')
+    // A switched chat continues into the bands before it, so its own first
+    // message is not the conversation's head.
+    const hasBands = (get().agentSwitches[sessionId]?.length ?? 0) > 0
+    if (headNow && !hasBands && isHistoryHeadLoaded(sessionId, [headNow])) {
+      return Promise.resolve('head')
+    }
     const run = (async (): Promise<LoadOlderResult> => {
       try {
         // Best-effort read: a disk/server failure must not surface as an
@@ -1214,7 +1219,7 @@ export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSli
           page = await visiblePagePastHidden(sessionId, head, count, payload)
         }
         if (page.length === 0) {
-          if (payload?.exhausted === false && !origin) return 'ok'
+          if (payload?.exhausted === false && !origin) return 'loaded'
           // Nothing older anywhere: this head is the start of the chat.
           noteHistoryHead(sessionId, head.id)
           return 'head'
